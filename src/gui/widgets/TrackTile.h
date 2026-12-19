@@ -43,6 +43,8 @@ public:
     static RectF motionBadge(RectF bounds, const tokens::Palette&, const TrackSummary&);
     static void drawName(DrawList&, const UiContext&, float x, float y, float width, TextStyleId, std::uint32_t ink,
                          std::string_view name, float tracking = 0);
+    // The playback glyph of TrackSummary::loopGlyph (→ one shot, ⟲ loop, else its text) centred in r, in `ink`.
+    static void drawPlaybackGlyph(DrawList&, RectF r, std::uint32_t ink, std::string_view glyph);
     static constexpr int kLevelSegments = 10;
     // The number of lit mini-level segments (0–10, 5 dB each from −48 dB) for a level in dB.
     static int levelSegments(float db) noexcept;

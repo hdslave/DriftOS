@@ -1,10 +1,10 @@
-// RingView (07-ui-design/screens/sampling.md "LIVE SAMPLING", UID-786/787; SMP-020…026): the live
-// sampler's ring buffer in the editor area 328, 152, 856 × 360 — the last 6 bars of the input as min/max columns
-// (3 lpx pitch, `text-2`) up to a 2 lpx `playhead` NOW line at 75 %, the next 2 bars to its right, bar lines in `play`
-// 35 % labelled −6 … −1, NOW, +1; the pending take region (`rec` 12 % with a dashed 1.5 lpx `rec` outline and its
-// length caption) where the engine will record it: from its next PATTERN QUANTIZE boundary (RETRO: the REC LENGTH that
-// ends there, with a RETRO tag), filling with the take's waveform in the track colour while it records; a countdown /
-// state chip right of NOW.
+// RingView (07-ui-design/screens/sampling.md "LIVE SAMPLING", UID-786; SMP-020…026): the live sampler's ring buffer in
+// the editor area 328, 152, 856 × 360 (LIVE SAMPLING: a strip of that width under its track tiles, setRect) — the last
+// 6 bars of the input as min/max columns (3 lpx pitch, `text-2`) up to a 2 lpx `playhead` NOW line at 75 %, the next 2
+// bars to its right, bar lines in `play` 35 % labelled −6 … −1, NOW, +1; the pending take region (`rec` 12 % with a
+// dashed 1.5 lpx `rec` outline and its length caption) where the engine will record it: from its next PATTERN QUANTIZE
+// boundary (RETRO: the REC LENGTH that ends there, with a RETRO tag), filling with the take's waveform in the track
+// colour while it records; a countdown / state chip right of NOW.
 //
 // Incremental (RingView ≤ 1.0 ms): update() reads only the ring frames written since the last
 // call (≤ kChunk per read into a fixed scratch) and folds them into per-column min/max buckets kept in a circular
@@ -46,6 +46,10 @@ class RingView
 {
 public:
     static constexpr RectF kRect {328, 152, 856, 360};
+    // The view's place: kRect's columns (x, width) at another height (LIVE SAMPLING's strip under its track tiles);
+    // the bar labels, the waveform, the take region, the RETRO tag and the chip keep their distances from the edges.
+    void setRect(float y, float h) noexcept { rect_ = {kRect.x, y, kRect.w, h}; }
+    RectF rect() const noexcept { return rect_; }
     static constexpr int kColumns = 280, kPast = 210; // 8 bars over 840 lpx at a 3 lpx pitch; NOW at 75 %
     static constexpr int kChunk = 2048;
 
@@ -78,6 +82,7 @@ private:
     static constexpr int kCache = 512;
 
     LiveSamplingFeed feed_ {};
+    RectF rect_ = kRect;
     std::array<Column, kCache> cache_ {};
     std::array<float, kChunk> l_ {}, r_ {};
     std::int64_t now_ = 0, done_ = -1; // done_: frames folded up to (exclusive)
@@ -85,25 +90,5 @@ private:
     std::int64_t sourceStart_ = 0;
     double fpc_ = 0;
     int built_ = 0;
-};
-
-// TakeStrip (UID-787): the overview area 328, 528, 856 × 64 of LIVE SAMPLING — caption LAST TAKE, the take as a
-// track-colour 35 % block in the ring's last 8 bars (right edge = NOW), its saved window framed 2 lpx `text-1` and
-// offset by NUDGE, the caption `NUDGE ±n ms`.
-struct TakeStripModel
-{
-    bool hasTake = false;
-    std::string_view name {};
-    double take0 = 0, take1 = 0; // the take's window as fractions of the strip (0 = 8 bars before NOW, 1 = NOW)
-    double nudge = 0;            // the nudge as a fraction of the strip
-    std::string_view caption {}; // "NUDGE +12 ms"
-    std::uint32_t colour = 0;
-};
-class TakeStrip
-{
-public:
-    static constexpr RectF kRect {328, 528, 856, 64};
-    static constexpr RectF kRename {1000, 528, 184, 64};
-    static void draw(DrawList&, const UiContext&, const TakeStripModel&);
 };
 } // namespace gui

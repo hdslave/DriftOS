@@ -478,9 +478,10 @@ BENCH(live_retro_capture, 2500)
     stage.prepare(base::kEngineRate);
     stage.install(&hub);
     stage.setSource(engine::taps::kSourceResample);
-    stage.live().setMode(true);
-    stage.live().setRetro(true);
-    stage.live().setLengthIndex(2);
+    stage.setLiveMode(true);
+    stage.setLiveRetro(true);
+    stage.setLiveLength(2);
+    stage.setLiveInput(0, engine::taps::kSourceResample);
     engine::seq::ScenePatternSwitcher sw;
     sw.setUnit(engine::seq::SwitchUnit::Beat);
     auto b = std::make_unique<engine::BlockBuffers>();
@@ -491,8 +492,8 @@ BENCH(live_retro_capture, 2500)
     std::array<float, engine::kBlockFrames> tap {};
     base::rt::ScopedRealtimeThread rt;
     state.run([&] {
-        if (stage.live().state() != base::capture::LiveState::Armed)
-            stage.live().arm(0, 0);
+        if (stage.lane(0).state() != base::capture::LiveState::Armed)
+            stage.liveArm(0, 0, 0, false);
         ctx.ppqStart = ctx.ppqEnd;
         ctx.ppqEnd += step;
         if (ctx.ppqStart >= b->timing.patternStartPpq + 4.0)

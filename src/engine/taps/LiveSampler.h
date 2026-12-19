@@ -1,9 +1,16 @@
 // Live sampling while the sequencer plays (SMP-020…027; ported from v1 engine/sampling/LiveSampler). Audio thread
 // only, O(1) per block, no allocation.
 //
+// One LiveSampler is one track's lane: its take, its LOOP AFTER REC loop and its OVERDUB. The SamplingStage keeps one
+// per track (bind()), so takes on several tracks record, finish and loop at the same time, each published in its own
+// CaptureStatus::lane(). A take's input (setInput(), fixed at arm()) says what of the ring it is: a stereo input both
+// channels, a mono one one channel of the ring's pair (FinishedTake channels / side: LINE IN L the left, LINE IN R the
+// right), so tracks with LINE IN L and LINE IN R record from one ring at the same time.
+//
 //   arm(scene, track)          Armed: short RETRO takes end at the latest completed bar (or beat for sub-bar takes),
 //                              once that grid has captured some input. Forward takes and 8-bar RETRO use the next
 //                              PATTERN QUANTIZE boundary, including a queued switch where one lands.
+//                              A pad arm starts a forward take immediately while stopped and out of count-in.
 //   schedule(…)                before the PerfStage and the router: Armed + a boundary → Recording with the ring window
 //                              start = head + frame + latency (SMP-027: LINE IN arrives `latency` frames after the
 //                              transport frame it belongs to; 0 for RESAMPLE). Quantized RETRO ends on that frame.
@@ -55,6 +62,7 @@
 #include "engine/notes/NoteEvent.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "model/Enums.h"
+#include "model/InputCodes.h"
 
 #include <array>
 #include <cstdint>
@@ -103,6 +111,27 @@ struct RetroBoundary
     bool completed = false;
 };
 
+// The transport's tempo history a RETRO window is measured in: one anchor per tempo change in a continuous run. No
+// per-sample storage or unbounded search. The lanes of a SamplingStage share one (remembered once a block).
+struct TempoHistory
+{
+    struct Point
+    {
+        double ppq = 0.0, framesPerBeat = 0.0;
+        std::int64_t frame = 0;
+        int first = 0;
+    };
+    static constexpr unsigned kPoints = 64;
+    std::array<Point, kPoints> points {};
+    unsigned next = 0, count = 0;
+    double lastPpq = 0.0, lastBpm = 0.0;
+    std::int64_t nextHead = 0;
+    // Every block, before the lanes' schedule(): the block's tempo (a re-anchor at least every maxFrames).
+    void remember(const BlockContext& ctx, std::int64_t head, double sampleRate, std::int64_t maxFrames) noexcept;
+    void clear() noexcept { count = 0; }
+    const Point& at(unsigned i) const noexcept { return points[(next + kPoints - count + i) % kPoints]; }
+};
+
 struct LiveTake
 {
     std::int64_t start = -1, length = 0; // ring window [start, start + length)
@@ -115,7 +144,10 @@ class LiveSampler
 {
 public:
     void prepare(double sampleRate) noexcept;
-    void reset() noexcept; // Idle (a new hub)
+    void reset() noexcept; // Idle (a new hub); the lane keeps its track
+    // A SamplingStage's lane: its track, the stage's take counter (liveSeq across the lanes) and its tempo history
+    // (the stage remembers it; null = the lane's own, remembered in schedule()).
+    void bind(int track, std::uint32_t* seqCounter, TempoHistory* tempo) noexcept;
 
     // ---- audio thread (the bridge's typed setters) ----
     void setMode(bool on) noexcept; // SMP-020; off disarms an armed track (a running take completes)
@@ -125,8 +157,22 @@ public:
     void setLoopAfterRec(bool on) noexcept { loopAfterRec_ = on; }
     void setRetro(bool on) noexcept { retro_ = on; }
     bool retro() const noexcept { return retro_; }
+    // The track's input for its next take (model/InputCodes.h; RESAMPLE = kCodeSpecial): fixed at arm().
+    void setInput(int code) noexcept;
+    int input() const noexcept { return input_; }
+    int takeInput() const noexcept { return takeInput_; } // the take's (armed, recording or last)
     // id: the app's number for this REC, echoed in CaptureStatus liveArmAck whether the arm is taken or refused.
-    void arm(int scene, int track, std::uint32_t id = 0) noexcept;
+    // now: start at once while the transport is stopped (a pad, see the header).
+    void arm(int scene, int track, std::uint32_t id = 0, bool now = false) noexcept;
+    // An arm the SamplingStage refuses (another track records from another input pair): only the echo.
+    void refuseArm(std::uint32_t id) noexcept;
+    // Armed by a pad: a stopped transport starts the take in this block.
+    bool startsNow() const noexcept { return state_ == LiveState::Armed && now_; }
+    // Armed, recording or capturing an OVERDUB: the ring's input pair is this lane's (SamplingStage).
+    bool inFlight() const noexcept
+    {
+        return state_ == LiveState::Armed || state_ == LiveState::Recording || capturingOverdub();
+    }
     void disarm() noexcept;       // Armed → Idle; Recording → stops at once (a shorter take; MANUAL's end)
     // Fade a looping take into LoopPending. A PLAY-key pause keeps the phrase position for Continue.
     // A STOP restarts at the first boundary. An unfinished overdub is canceled.
@@ -157,7 +203,7 @@ public:
     void publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency, CaptureStatus* status,
                      int frame = -1, double nextBpm = 0.0, RetroBoundary rolling = {}) const noexcept;
     // ---- after the ring write ----
-    void afterWrite(std::int64_t head, int channels, CaptureStatus* status) noexcept;
+    void afterWrite(std::int64_t head, CaptureStatus* status) noexcept;
 
     LiveState state() const noexcept { return state_; }
     const LiveTake& take() const noexcept { return take_; }
@@ -165,6 +211,7 @@ public:
     std::int32_t margin() const noexcept { return margin_; }
     std::int64_t lastLoopFrame() const noexcept { return loopFrame_; }
     int scene() const noexcept { return scene_; }
+    int track() const noexcept { return take_.track; }
 
 private:
     void publish(CaptureStatus* s) const noexcept;
@@ -175,20 +222,14 @@ private:
     bool pushLoop(int frame, std::int64_t skip, bool stretch, notes::NoteRouter* router) noexcept;
     double nextPassPpq(double from) const noexcept;
     int nextPassFrame(const BlockContext& ctx) const noexcept;
-    // One anchor per tempo change in a continuous run. No per-sample storage or unbounded search.
-    struct TempoPoint
-    {
-        double ppq = 0.0, framesPerBeat = 0.0;
-        std::int64_t frame = 0;
-        int first = 0;
-    };
-    static constexpr unsigned kTempoPoints = 64;
-    std::array<TempoPoint, kTempoPoints> tempo_ {};
-    unsigned tempoNext_ = 0, tempoCount_ = 0;
-    double lastPpq_ = 0.0, lastBpm_ = 0.0;
-    std::int64_t nextHead_ = 0;
-    void rememberTempo(const BlockContext& ctx, std::int64_t head) noexcept;
+    const TempoHistory& tempo() const noexcept { return sharedTempo_ != nullptr ? *sharedTempo_ : ownTempo_; }
     std::int64_t windowFrames(double& beats, double bpm, double gridPpq, std::int64_t end) const noexcept;
+    // A mono take input's channels / side as the FinishedTake and the OVERDUB record them.
+    static int channelsOf(int code) noexcept;
+
+    TempoHistory ownTempo_ {};
+    TempoHistory* sharedTempo_ = nullptr; // bind(): the stage's
+    std::uint32_t* seqCounter_ = nullptr; // bind(): the stage's take counter (null: seq_ + 1)
 
     double sampleRate_ = 44100.0;
     bool mode_ = false, loopAfterRec_ = false, retro_ = false;
@@ -208,6 +249,11 @@ private:
     double passPpq_ = 0.0;          // that pass in the bars
     std::int64_t passAt_ = -1;      // its ring frame: exact when plain; at the Continue's tempo when stretched
     float bars_ = 1.0f;
+    float beats_ = 0.0f;            // the REC LENGTH the take runs for in beats; 0 = MANUAL or ended early (disarm)
+    bool now_ = false;              // armed by a pad (startsNow)
+    int input_ = 0;                 // setInput(): the track's input for its next take
+    int takeInput_ = 0;             // the take's input (arm)
+    int overdubInput_ = 0;          // the OVERDUB's input (setOverdub)
     std::uint32_t seq_ = 0;
     std::uint32_t armAck_ = 0; // the last arm()'s id
     std::int64_t loopFrame_ = -1;

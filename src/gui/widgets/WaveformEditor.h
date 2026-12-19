@@ -86,6 +86,9 @@ void waveTones(std::uint32_t colour, bool lightPlot, std::uint32_t& muted, std::
 struct WaveformModel
 {
     const WaveOverview* overview = nullptr; // null = empty track (editor and overview surface-1 only)
+    // A stereo sample's channels apart (L, R; both set): drawEditor draws two lanes, L over R, each with its own
+    // centre line. Null = one lane of `overview` (a mono sample, or the channels not built yet).
+    std::array<const WaveOverview*, 2> channels {};
     std::int64_t frames = 0, start = 0, loopStart = 0, end = 0, play = -1; // play < 0 = idle
     bool loop = false, reverse = false, gridSnap = false;
     int gridCount = 16;

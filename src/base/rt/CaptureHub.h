@@ -17,12 +17,16 @@
 //                 on the Cortex-A9: ldrexd/strexd, no libatomic). A take is published as {seq, start, end}: the audio
 //                 thread writes start / end before it stores the state with release; readers load the state with
 //                 acquire.
+//   LiveLaneStatus one track's live take (LIVE SAMPLING): each track has its own (CaptureStatus::lane), so takes on
+//                 several tracks record, finish and loop at the same time.
 //   FinishedTake  the finished live takes, kept apart from the live state so that arming the next take (REC again
 //                 before this one is built, in its trailing beat) cannot lose it: the last kFinishedSlots of them, in
 //                 slots taken in turn, so takes that finish between two of the reader's frames are all there. Each
 //                 slot is a seqlock: writeFinished() (the audio thread, the one writer) makes the slot's count odd
 //                 while it writes; readFinished() returns false when it overlapped a write (the reader tries again).
 #pragma once
+
+#include "base/Limits.h"
 
 #include <algorithm>
 #include <array>
@@ -145,12 +149,41 @@ struct FinishedTake
     std::int64_t start = -1, length = 0; // ring window (latency compensated, no nudge; start may be < 0: RETRO)
     std::int32_t margin = 0;             // one beat at the take's tempo (frames)
     std::int32_t track = 0, scene = 0;
-    std::int32_t channels = 2;           // the ring's source when the take finished: 1 = mono on both sides
+    std::int32_t channels = 2;           // the take's input: 1 = mono (one channel of the ring, `side`), 2 = stereo
     std::int64_t sourceStart = 0;        // first frame of the current uninterrupted SOURCE
     std::int32_t nudge = 0;              // audible window at completion, even if another take is armed
-    float bpm = 0.0f;                    // the take's tempo (its bars' at the start): the sample's BPM
+    float bpm = 0.0f;                    // the take's tempo (its bars' at the start): the sample's BPM, its name's
+    float beats = 0.0f;                  // the REC LENGTH it ran for in beats; 0 = MANUAL or ended early (its name)
+    std::int32_t side = 0;               // a mono take's ring channel: 0 = left, 1 = right (model::input::sideOf)
 };
-inline constexpr int kFinishedSlots = 4;
+inline constexpr int kFinishedSlots = 16; // every track's take can finish between two of the reader's frames
+
+// One track's live take (engine/taps/LiveSampler, one per track). The state, window and loop of the take recording or
+// last recorded on the track, and its OVERDUB.
+struct LiveLaneStatus
+{
+    std::atomic<std::uint32_t> liveSeq {0};          // the take's liveSeq (CaptureStatus::lastLiveSeq when it started)
+    std::atomic<std::int32_t> liveState {0};         // LiveState
+    std::atomic<std::uint32_t> liveArmAck {0};       // the id of the last LIVE ARM of this track the engine processed,
+                                                     // taken or refused (stored after the state: read it first)
+    std::atomic<std::int64_t> liveStart {-1};        // ring frame of the take window (latency compensated, no nudge)
+    std::atomic<std::int64_t> liveLength {0};        // frames (exactly the record length)
+    std::atomic<std::int32_t> liveTrack {0}, liveScene {0};
+    std::atomic<std::int32_t> liveNudge {0};         // frames, clamped to ±liveMargin (SMP-024)
+    std::atomic<std::int32_t> liveMargin {0};        // one beat at the take's tempo (frames)
+    std::atomic<std::int32_t> liveInput {0};         // the take's input code (model/InputCodes.h)
+    std::atomic<float> liveBpm {120.0f};
+    std::atomic<std::int32_t> liveStretched {0}; // 1: the loop plays at another tempo than the take's (TIME
+                                                 // STRETCH); OVERDUB waits until it is back
+    std::atomic<float> liveBars {1.0f};              // the record length in bars (1/4 … 8, or MANUAL's measure)
+    std::atomic<std::int64_t> loopStartFrame {-1};   // ring frame (transport) of the last loop-after-rec trigger
+    std::atomic<std::int32_t> overdubState {0};
+    std::atomic<std::uint32_t> overdubSeq {0};
+    std::atomic<std::int64_t> overdubStart {-1};
+    std::atomic<std::int32_t> overdubNudge {0};
+    std::atomic<std::int32_t> overdubChannels {2};   // as FinishedTake channels / side: the input it recorded
+    std::atomic<std::int32_t> overdubSide {0};
+};
 
 struct CaptureStatus
 {
@@ -160,36 +193,25 @@ struct CaptureStatus
     std::atomic<std::int64_t> takeStart {-1};        // ring frame of the take's first frame (−1 = not started)
     std::atomic<std::int64_t> takeEnd {-1};          // exclusive end (−1 = still open)
     std::atomic<std::int32_t> takeChannels {2};      // 1 = mono source (LINE IN L or R), 2 = stereo
+    std::atomic<std::int32_t> takeSide {0};          // a mono take's ring channel: 0 = left, 1 = right
     std::atomic<std::int32_t> takeTrack {0};         // the target track
     std::atomic<std::int32_t> takeScene {0};
     std::atomic<float> takeBpm {120.0f};             // the sequencer BPM at the start (SMP-007; barTempo())
     std::atomic<std::int32_t> takeBars {0};          // REC LENGTH bars (0 = OFF: not synced)
     std::atomic<std::int32_t> takeQuantize {0};      // REC QUANTIZE of the take in beats (0 = OFF)
     std::atomic<float> startInBeats {-1.0f};         // standby with REC QUANTIZE: beats to the start (−1 = stopped)
-    // ---- live sampling (SMP-020…027) ----
-    std::atomic<std::uint32_t> liveSeq {0};          // +1 at every take that starts recording
-    std::atomic<std::int32_t> liveState {0};         // LiveState
-    std::atomic<std::uint32_t> liveArmAck {0};       // the id of the last LIVE ARM the engine has processed, taken or
-                                                     // refused (stored after the state it left: read it first)
-    std::atomic<std::int64_t> liveStart {-1};        // ring frame of the take window (latency compensated, no nudge)
-    std::atomic<std::int64_t> liveLength {0};        // frames (exactly the record length)
-    std::atomic<std::int32_t> liveTrack {0}, liveScene {0};
-    std::atomic<std::int32_t> liveNudge {0};         // frames, clamped to ±liveMargin (SMP-024)
-    std::atomic<std::int32_t> liveMargin {0};        // one beat at the take's tempo (frames)
-    std::atomic<float> liveBpm {120.0f};
-    std::atomic<std::int32_t> liveStretched {0}; // 1: the loop plays at another tempo than the take's (TIME
-                                                 // STRETCH); OVERDUB waits until it is back
-    std::atomic<float> liveBars {1.0f};              // the record length in bars (1/4 … 8, or MANUAL's measure)
-    std::atomic<std::int64_t> liveNextAt {-1}; // the boundary for the next take (latency compensated)
+    // ---- live sampling (SMP-020…027): each track's take in its lane ----
+    std::array<LiveLaneStatus, kTracks> lanes {};
+    LiveLaneStatus& lane(int track) noexcept { return lanes[static_cast<std::size_t>(track & (kTracks - 1))]; }
+    const LiveLaneStatus& lane(int track) const noexcept
+    {
+        return lanes[static_cast<std::size_t>(track & (kTracks - 1))];
+    }
+    std::atomic<std::uint32_t> lastLiveSeq {0};      // +1 at every take that starts recording, on any track
+    std::atomic<std::int64_t> liveNextAt {-1};     // the boundary for the next take (latency compensated)
     std::atomic<std::int64_t> liveNextLength {0};    // … and the frames a take armed now records (0 = MANUAL)
     std::atomic<bool> liveNextCompleted{false};      // the short RETRO window ends at an already completed grid point
     std::atomic<float> liveNextBars {0.0f};          // … in bars (REC LENGTH, halved past the 64 s take limit)
-    std::atomic<std::int64_t> loopStartFrame {-1};   // ring frame (transport) of the last loop-after-rec trigger
-    std::atomic<std::int32_t> overdubState {0};
-    std::atomic<std::uint32_t> overdubSeq {0};
-    std::atomic<std::int64_t> overdubStart {-1};
-    std::atomic<std::int32_t> overdubNudge {0};
-    std::atomic<std::int32_t> overdubChannels {2};
     // ---- input meter (SMP-003): what is recorded: the input after its limiter, clip = raw input ≥ full scale;
     // RESAMPLE: the master's tap, clip = over what a 16-bit take holds ----
     // The highest peak since the UI took it (takePeaks), so that no block between two UI frames is lost.
@@ -205,7 +227,8 @@ struct CaptureStatus
     }
     std::atomic<std::uint32_t> clips {0};            // blocks with a clipped input since the hub was installed
     std::atomic<std::int32_t> latency {0};           // what the ring's source lags the transport (frames)
-    std::atomic<std::int32_t> ringChannels {2};      // 1 = the ring holds a mono source on both sides
+    std::atomic<std::int32_t> ringChannels {2};      // 1 = the ring holds a mono source on both sides (SAMPLING/EDIT;
+                                                     // LIVE SAMPLING's ring holds the source's whole pair)
     std::atomic<std::uint64_t> blocks {0};           // engine blocks captured (liveness)
     // The ring is continuous even across SOURCE changes. Each take remembers the first valid frame. Retain
     // recent changes too, since another source can start during the trailing beat kept for NUDGE.
@@ -247,9 +270,9 @@ struct CaptureStatus
         std::atomic<std::uint32_t> writes {0}; // odd while the audio thread writes the slot
         std::atomic<std::uint32_t> seq {0};
         std::atomic<std::int64_t> start {-1}, length {0};
-        std::atomic<std::int32_t> margin {0}, track {0}, scene {0}, channels {2}, nudge {0};
+        std::atomic<std::int32_t> margin {0}, track {0}, scene {0}, channels {2}, side {0}, nudge {0};
         std::atomic<std::int64_t> sourceStart {0};
-        std::atomic<float> bpm {0.0f};
+        std::atomic<float> bpm {0.0f}, beats {0.0f};
     };
     std::array<FinishedSlot, kFinishedSlots> finished {};
     std::atomic<std::uint32_t> finishedCount {0}; // records written; the next goes to slot finishedCount % slots
@@ -270,9 +293,11 @@ struct CaptureStatus
         f.track.store(t.track, rx);
         f.scene.store(t.scene, rx);
         f.channels.store(t.channels, rx);
+        f.side.store(t.side, rx);
         f.sourceStart.store(t.sourceStart, rx);
         f.nudge.store(t.nudge, rx);
         f.bpm.store(t.bpm, rx);
+        f.beats.store(t.beats, rx);
         f.writes.store(w + 2, std::memory_order_release);
         finishedCount.store(n + 1, std::memory_order_release);
     }
@@ -292,9 +317,11 @@ struct CaptureStatus
         t.track = f.track.load(rx);
         t.scene = f.scene.load(rx);
         t.channels = f.channels.load(rx);
+        t.side = f.side.load(rx);
         t.sourceStart = f.sourceStart.load(rx);
         t.nudge = f.nudge.load(rx);
         t.bpm = f.bpm.load(rx);
+        t.beats = f.beats.load(rx);
         std::atomic_thread_fence(std::memory_order_acquire);
         return f.writes.load(rx) == w;
     }

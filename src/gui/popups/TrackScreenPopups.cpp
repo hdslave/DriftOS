@@ -359,7 +359,7 @@ std::unique_ptr<PopupWidget> makeBrowseSetting(const PopupSpec& s, ScreenHost& h
     return std::make_unique<SettingPopup>(std::move(req));
 }
 
-// ---- SAMPLING/EDIT: the unsaved take's leave question (UID-784).
+// ---- SAMPLING/EDIT: the unsaved take's leave question (UID-784). SAVE… offers the take's own name.
 std::unique_ptr<PopupWidget> makeSamplingDiscard(const PopupSpec&, ScreenHost& h)
 {
     MessageRequest m;
@@ -386,16 +386,17 @@ int scene0(const ScreenHost& h) noexcept
 
 std::unique_ptr<PopupWidget> makeSaveSelection(const PopupSpec& s, ScreenHost& h)
 {
-    const auto* name = h.viewAs<std::string>("sampling.saveName");
-    auto d = sampleName(std::string(s.title), name != nullptr ? *name : "SELECTION");
-    d.prompt = "Save selection as";
+    const bool recording = s.id == "sampling.saveRecording";
+    const auto* name = h.viewAs<std::string>(recording ? "sampling.recordingName" : "sampling.saveName");
+    auto d = sampleName(std::string(s.title), name != nullptr ? *name : recording ? "RECORDING" : "SELECTION");
+    d.prompt = recording ? "Save recording as" : "Save selection as";
     d.buttons = {{"CANCEL", ButtonStyle::Plain}, {"SAVE & REPLACE", ButtonStyle::Primary}, {"SAVE", ButtonStyle::Plain}};
     const int t = track0(h), sc = scene0(h);
-    d.onResult = [&h, t, sc](int button, std::string_view text)
+    d.onResult = [&h, t, sc, recording](int button, std::string_view text)
     {
         if ((button != 1 && button != 2) || ! sampleNameError(text).empty())
             return;
-        const std::string id = "sampling.saveSelection." + std::string(text); // the name rides on the id
+        const std::string id = (recording ? "sampling.saveRecording." : "sampling.saveSelection.") + std::string(text);
         h.command({id, t, sc, button == 1 ? 1 : 0});
     };
     return std::make_unique<Dialog>(std::move(d));
@@ -422,6 +423,7 @@ void registerTrackScreenPopups(PopupRegistry& r)
     r.add({.kind = K::Setting, .id = "browse.setting", .title = "SETTING", .create = &makeBrowseSetting});
     r.add({.kind = K::Message, .id = "sampling.discard", .title = "Unsaved recording", .create = &makeSamplingDiscard});
     r.add({.kind = K::Setting, .id = "sampling.editList", .title = "EDIT", .create = &makeEditList});
+    r.add({.kind = K::Dialog, .id = "sampling.saveRecording", .title = "SAVE RECORDING", .create = &makeSaveSelection});
     r.add({.kind = K::Dialog, .id = "sampling.saveSelection", .title = "SAVE SELECTION", .create = &makeSaveSelection});
 }
 } // namespace gui::popups

@@ -312,7 +312,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             pads_.pad(hal::indexOf(c) - 1, e.value, press, nowMs);
         else if (e.kind == Kind::Pressure)
             perf_.padPressure(hal::indexOf(c) - 1, e.value);
-        if ((cap & kSharePads) != 0)
+        const bool trackPads = pads_.mode() == domain::PadMode::Play || pads_.mode() == domain::PadMode::Track;
+        if ((cap & kSharePads) != 0 || ((cap & kShareTrackPads) != 0 && trackPads))
             shell_.forward(e, nowMs);
         return;
     }

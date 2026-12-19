@@ -1,7 +1,9 @@
 // What the screens know about a track's loaded sample (v1 ui/screens/playback/SampleViews.h): its overview pyramid (the
 // waveform widgets), length, rate and name — view "samples" (SampleViews, one per track). The app fills it from the
 // library's pool and the model's sample references; null or an empty entry = the track reads as empty (editor and
-// thumbnails drawn empty, PLAYBACK columns 2–4 still editable).
+// thumbnails drawn empty, PLAYBACK columns 2–4 still editable). A view that draws a stereo sample's channels apart
+// asks for one track's (command samples.channels, a = track + 1, 0 = none): `channels` then holds its L and R
+// pyramids once a worker has built them.
 #pragma once
 
 #include "gui/core/Feeds.h"
@@ -23,6 +25,7 @@ struct SampleView
     double sampleRate = 44100;
     std::string_view name {};
     double resampleRate = 1.0; // tempo ratio for the 2000 pad graph
+    std::array<const WaveOverview*, 2> channels {}; // L, R apart (samples.channels' track, stereo, built); else null
     bool empty() const noexcept { return overview == nullptr || frames <= 0; }
 };
 

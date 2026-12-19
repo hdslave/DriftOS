@@ -148,11 +148,29 @@ void LiveSampler::prepare(double sampleRate) noexcept
     reset();
 }
 
+void LiveSampler::bind(int track, std::uint32_t* seqCounter, TempoHistory* tempo) noexcept
+{
+    take_.track = static_cast<std::uint8_t>(track & (kTracks - 1));
+    seqCounter_ = seqCounter;
+    sharedTempo_ = tempo;
+    statusDirty_ = true;
+}
+
+void LiveSampler::setInput(int code) noexcept { input_ = model::input::clampCode(code); }
+
+int LiveSampler::channelsOf(int code) noexcept
+{
+    // RESAMPLE: the master's both sides; a mono input: its one channel.
+    return code != model::input::kCodeSpecial && model::input::decode(code).mono ? 1 : 2;
+}
+
 void LiveSampler::reset() noexcept
 {
     state_ = LiveState::Idle;
-    tempoCount_ = 0;
+    ownTempo_.clear();
+    const auto track = take_.track; // a lane keeps its track
     take_ = {};
+    take_.track = track;
     lastRetroBeat_ = lastRetroBar_ = {};
     loopFrame_ = -1;
     overdub_ = OverdubState::Idle;
@@ -182,15 +200,23 @@ void LiveSampler::setLengthIndex(int index) noexcept
     lengthIndex_ = index < 0 ? 0 : (index > kLiveManual ? kLiveManual : index);
 }
 
-void LiveSampler::arm(int scene, int track, std::uint32_t id) noexcept
+void LiveSampler::refuseArm(std::uint32_t id) noexcept
+{
+    armAck_ = id;
+    statusDirty_ = true; // the echo: the app stops holding the slot
+}
+
+void LiveSampler::arm(int scene, int track, std::uint32_t id, bool now) noexcept
 {
     armAck_ = id;
     statusDirty_ = true; // the echo, also for a refusal: the app stops holding the slot
     if (state_ == LiveState::Recording || capturingOverdub())
-        return; // one take at a time (the running one completes first)
+        return; // one take at a time on a track (the running one completes first)
     setOverdub(false, scene_, take_.track);
     scene_ = scene & (kScenes - 1);
     take_.track = static_cast<std::uint8_t>(track & (kTracks - 1));
+    takeInput_ = input_;
+    now_ = now;
     state_ = LiveState::Armed;
     pausedLoop_ = false;
     statusDirty_ = true;
@@ -201,7 +227,10 @@ void LiveSampler::disarm() noexcept
     if (state_ == LiveState::Armed)
         state_ = LiveState::Idle;
     else if (state_ == LiveState::Recording && ! retroTake_)
-        take_.length = -1; // a forward take stops at the head; RETRO has already chosen its end
+    {
+        take_.length = -1; // afterWrite() ends it at the current head
+        beats_ = 0.0f;     // ended early: no REC LENGTH in its name
+    }
     statusDirty_ = true;
 }
 
@@ -240,6 +269,8 @@ void LiveSampler::setOverdub(bool on, int scene, int track) noexcept
                scene != scene_ || track != take_.track || capturingOverdub()))
         return;
     overdub_ = on ? OverdubState::Armed : OverdubState::Idle;
+    if (on)
+        overdubInput_ = input_; // the track's input now
     overdubAt_ = overdubStart_ = -1;
     statusDirty_ = true;
 }
@@ -320,7 +351,11 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
                            notes::NoteRouter* router, CaptureStatus* status, double gridPpq, double forwardBpm,
                            RetroBoundary rolling) noexcept
 {
-    rememberTempo(ctx, head);
+    if (sharedTempo_ == nullptr)
+        ownTempo_.remember(ctx, head, sampleRate_, maxFrames_);
+    // Nothing to do on a track with no take in flight, no loop and nothing new to publish (most lanes, most blocks).
+    if ((state_ == LiveState::Idle || state_ == LiveState::Done) && ! capturingOverdub() && ! statusDirty_)
+        return;
     if (! ctx.playing && ctx.locatedThisBlock && ctx.ppqStart == 0.0)
         pausedLoop_ = false; // a STOP returned the song to its beginning
     // A start while Looping (a loop that played on through a STOP that cut no loops, a pause, a restart: Stop then
@@ -390,12 +425,15 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
         const double endPpq = rolling.at >= 0 ? rolling.ppq : gridPpq;
         take_.length = manual_ ? maxFrames_ : windowFrames(beats, bpm_, endPpq, captureAt);
         bars_ = static_cast<float>(beats / model::musictime::kQuartersPerBar);
+        beats_ = manual_ ? 0.0f : static_cast<float>(beats);
         take_.start = retro_ ? at - take_.length : at; // RETRO: may begin before the ring's first frame (< 0)
         take_.loopAfterRec = loopAfterRec_;
         margin_ = static_cast<std::int32_t>(kSecondsPerMinute / bpm_ * sampleRate_ + 0.5);
         const std::int32_t m = margin_;
         take_.nudge = pendingNudge_ < -m ? -m : (pendingNudge_ > m ? m : pendingNudge_);
-        ++seq_;
+        seq_ = seqCounter_ != nullptr ? ++*seqCounter_ : seq_ + 1;
+        if (status != nullptr)
+            status->lastLiveSeq.store(seq_, std::memory_order_relaxed);
         state_ = LiveState::Recording;
         statusDirty_ = true;
     }
@@ -431,37 +469,39 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
     }
 }
 
-void LiveSampler::rememberTempo(const BlockContext& ctx, std::int64_t head) noexcept
+void TempoHistory::remember(const BlockContext& ctx, std::int64_t head, double sampleRate,
+                            std::int64_t maxFrames) noexcept
 {
     // The follower's block-by-block phase corrections must not change the nominal loop duration.
     if (! ctx.playing)
         return; // a completed RETRO edge can still use the last run's tempo history while paused
     if (! (ctx.bpm > 0.0) || ctx.bpm != ctx.barTempo())
     {
-        tempoCount_ = 0;
+        count = 0;
         return;
     }
-    if (ctx.startedThisBlock || head != nextHead_ || ctx.ppqStart < lastPpq_ - kEps || ctx.ppqStart > lastPpq_ + kEps)
-        tempoCount_ = 0;
+    if (ctx.startedThisBlock || head != nextHead || ctx.ppqStart < lastPpq - kEps || ctx.ppqStart > lastPpq + kEps)
+        count = 0;
     // Re-anchor even a constant tempo occasionally so converting a position never spans a long run.
-    if (tempoCount_ == 0 || ctx.bpm != lastBpm_ || head - tempo_[(tempoNext_ - 1) % kTempoPoints].frame >= maxFrames_)
+    if (count == 0 || ctx.bpm != lastBpm || head - points[(next - 1) % kPoints].frame >= maxFrames)
     {
-        tempo_[tempoNext_] = {ctx.ppqStart, kSecondsPerMinute * sampleRate_ / ctx.bpm, head,
-                              ctx.startedThisBlock ? ctx.startFrame : 0};
-        tempoNext_ = (tempoNext_ + 1) % kTempoPoints;
-        if (tempoCount_ < kTempoPoints)
-            ++tempoCount_;
-        lastBpm_ = ctx.bpm;
+        points[next] = {ctx.ppqStart, kSecondsPerMinute * sampleRate / ctx.bpm, head,
+                        ctx.startedThisBlock ? ctx.startFrame : 0};
+        next = (next + 1) % kPoints;
+        if (count < kPoints)
+            ++count;
+        lastBpm = ctx.bpm;
     }
-    lastPpq_ = ctx.ppqEnd;
-    nextHead_ = head + kBlockFrames;
+    lastPpq = ctx.ppqEnd;
+    nextHead = head + kBlockFrames;
 }
 
 std::int64_t LiveSampler::windowFrames(double& beats, double bpm, double gridPpq, std::int64_t end) const noexcept
 {
     // Use both grid edges. Subtracting a rounded duration loses the first sample on some fractional
     // beats and loses part of the phrase after a tempo increase. Latency shifts both ends equally.
-    if (! retro_ || gridPpq < 0.0 || tempoCount_ == 0)
+    const auto& history = tempo();
+    if (! retro_ || gridPpq < 0.0 || history.count == 0)
         return beatsToFrames(beats, bpm, sampleRate_);
     // An edit to a slower tempo just before REC can make a nominal window exceed the cap
     // even though all requested beats fit. Only halve the measured span when it is too long.
@@ -469,10 +509,8 @@ std::int64_t LiveSampler::windowFrames(double& beats, double bpm, double gridPpq
     for (;;)
     {
         const double wanted = gridPpq - requested;
-        const auto point = [&](unsigned i) -> const TempoPoint& {
-            return tempo_[(tempoNext_ + kTempoPoints - tempoCount_ + i) % kTempoPoints];
-        };
-        unsigned lo = 0, hi = tempoCount_;
+        const auto point = [&](unsigned i) -> const TempoHistory::Point& { return history.at(i); };
+        unsigned lo = 0, hi = history.count;
         while (lo + 1 < hi)
         {
             const unsigned mid = (lo + hi) / 2;
@@ -640,13 +678,17 @@ void LiveSampler::rejoin(const BlockContext& ctx, std::int64_t head, notes::Note
     statusDirty_ = true;
 }
 
-void LiveSampler::afterWrite(std::int64_t head, int channels, CaptureStatus* status) noexcept
+void LiveSampler::afterWrite(std::int64_t head, CaptureStatus* status) noexcept
 {
     if (overdub_ == OverdubState::Recording && head >= overdubStart_ + take_.length)
     {
         overdub_ = OverdubState::Done;
         if (status != nullptr)
-            status->overdubChannels.store(channels, std::memory_order_relaxed);
+        {
+            auto& lane = status->lane(take_.track);
+            lane.overdubChannels.store(channelsOf(overdubInput_), std::memory_order_relaxed);
+            lane.overdubSide.store(model::input::sideOf(overdubInput_), std::memory_order_relaxed);
+        }
         publish(status);
     }
     if (state_ != LiveState::Recording)
@@ -664,18 +706,20 @@ void LiveSampler::afterWrite(std::int64_t head, int channels, CaptureStatus* sta
     {
         state_ = LiveState::Done;
         if (status != nullptr) // the record the services build from: the next arm leaves it
-            status->writeFinished({seq_, take_.start, take_.length, margin_, take_.track, scene_, channels,
-                                   status->sourceStart.load(std::memory_order_relaxed), take_.nudge,
-                                   static_cast<float>(bpm_)});
+            status->writeFinished({seq_, take_.start, take_.length, margin_, take_.track, scene_,
+                                   channelsOf(takeInput_), status->sourceStart.load(std::memory_order_relaxed),
+                                   take_.nudge, static_cast<float>(bpm_), beats_, model::input::sideOf(takeInput_)});
         publish(status);
     }
 }
 
-void LiveSampler::publish(CaptureStatus* s) const noexcept
+void LiveSampler::publish(CaptureStatus* status) const noexcept
 {
-    if (s == nullptr)
+    if (status == nullptr)
         return;
     constexpr auto rx = std::memory_order_relaxed;
+    auto* s = &status->lane(take_.track);
+    s->liveInput.store(takeInput_, rx);
     s->liveStart.store(take_.start, rx);
     s->liveLength.store(take_.length, rx);
     s->liveTrack.store(take_.track, rx);
