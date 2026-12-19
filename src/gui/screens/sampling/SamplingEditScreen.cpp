@@ -22,8 +22,8 @@
 //   - Pads: as on the stock unit the screen leaves them to the pad mode. PLAY plays the pad's own track, MUTE mutes,
 //     SLICE and SCALE play this track; none records or selects. TRACK mode ends when the screen opens and the TRACK key
 //     does nothing here (surface::kNoTrackMode). While a take runs the screen keeps its track (SelectionKeeper).
-//   - Leaving with an unsaved take asks `Discard the recording?` (popup `sampling.discard`, UID-784, LeaveGuard), but not
-//     for CHOP, whose BACK returns here.
+//   - Leaving or selecting another track with an unsaved take asks `Discard the recording?` (UID-784).
+//     CHOP can still open on that take, and its BACK returns here.
 //   - Rotary, as on the stock unit: zooms about the chosen flag (a tap on S or E chooses it, filled; another lets go), with
 //     none about the middle of the screen; SHIFT + rotary zooms the height. Its push plays and stops the selection;
 //     SHIFT + push gives it to the rail.
@@ -417,26 +417,31 @@ public:
     // --- LeaveGuard (UID-784) ----------------------------------------------------------------------------------------
     bool mayLeave(std::string_view target) override
     {
-        const auto* v = settings_.view();
-        if (target == "track.playback.setSlice") // CHOP works on the take where it is, and BACK comes back here
-            return true;
-        if (host_ == nullptr || v == nullptr || recording() || ((v->unsaved >> track()) & 1U) == 0)
-            return true;
-        // `Unsaved recording` — Discard the recording? CANCEL / DISCARD / SAVE…: the popup's DISCARD sends
-        // sampling.discard, after which the take is no longer unsaved and the next BACK / HOME leaves.
-        host_->open("sampling.discard");
-        return false;
+        // CHOP works on the take where it is, and BACK comes back here.
+        return target == "track.playback.setSlice" || mayLeaveTake();
     }
 
-    // --- SelectionKeeper ---------------------------------------------------------------------------------------------
-    // A take in standby or recording keeps its track on screen, whatever would select another.
     bool keepsSelection(int track1) const override
     {
-        const int busy = host_ != nullptr ? busyTrack() : -1;
-        return busy >= 0 && ((track1 - 1) & (base::kTracks - 1)) != busy;
+        if (host_ == nullptr || track1 == track() + 1)
+            return false;
+        if (const int busy = busyTrack(); busy >= 0)
+            return track1 != busy + 1;
+        return ! mayLeaveTake();
     }
 
 private:
+    bool mayLeaveTake() const
+    {
+        const auto* v = settings_.view();
+        if (host_ == nullptr || v == nullptr || recording() || ((v->unsaved >> track()) & 1U) == 0)
+            return true;
+        // Keep the take selected for CANCEL, DISCARD or SAVE. The next attempt can leave once it is resolved.
+        if (! host_->popupOpen())
+            host_->open("sampling.discard");
+        return false;
+    }
+
     float param(std::string_view key) const
     {
         auto& values = host_->values();
