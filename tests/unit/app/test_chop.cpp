@@ -494,6 +494,7 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     REQUIRE(displayed("EXPORT MARKED"));
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 3}, ++now);
     REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(shell.textKey(gui::TextKey::Return)); // accept the folder name
     const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
     // The WAV can already be published while the UI still owns the cancellable progress popup.
     REQUIRE(wait([&] { return fs::exists(dir / "Take 002.wav"); }));
@@ -563,6 +564,27 @@ TEST_CASE("CHOP reverse reads both compressed channels backwards across block bo
             difference = std::max(difference, std::abs(b[j] - a[reverse.value()->frames - 1 - j]));
         CHECK(difference < 0.00001f);
     }
+}
+
+TEST_CASE("CHOP measures the heard end of a long reversed audition", "[chop]")
+{
+    Recording recording;
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), 8000, 1, platform::shared::WavSampleFormat::Float32));
+    std::vector<float> samples(31 * 8000, 0.25f);
+    samples.front() = 1.0f;
+    REQUIRE(wav.write(samples));
+    REQUIRE(wav.close());
+    app::chop::Options opts;
+    opts.parts = 1;
+    app::chop::Progress progress;
+    auto plan = app::chop::planSlices(recording.input, opts, progress);
+    REQUIRE(plan);
+    plan->slices[0].reverse = true;
+    auto preview = app::chop::auditionSlice(plan.value(), 0, true, progress);
+    REQUIRE(preview);
+    CHECK(preview.value()->frames == 30 * 8000);
+    CHECK(std::abs(dsp::sampleAt(*preview.value(), 0, 0) - 0.9885531f) < 0.00001f);
 }
 
 TEST_CASE("CHOP pitch and tempo have independent measured frequency and duration", "[chop]")
@@ -691,11 +713,23 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
     REQUIRE(shell.typeText("12"));
     REQUIRE(shell.textKey(gui::TextKey::Return));
     turn(8); push(); // TIME STRETCH
-    turn(12); push(); // TRIM SILENCE for both slices
+    turn(13); push(); // PAUL STRETCH for the same targets
+    turn(6);
+    REQUIRE(visible("STRETCH   8 x"));
+    push();
+    REQUIRE(shell.typeText("1.5"));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    turn(6);
+    REQUIRE(visible("STRETCH   1.5 x"));
+    turn(6); push(); // turn PAUL STRETCH off and restore the original processing
+    turn(6);
+    REQUIRE(visible("REVERSE   ON"));
+    turn(6); push(); // TRIM SILENCE for both slices
     turn(12); // the refreshed editor opens at its first row
     REQUIRE(visible("TRIM SILENCE   ON"));
     back();
     turn(2); push(); // EXPORT ALL
+    REQUIRE(shell.textKey(gui::TextKey::Return)); // accept the folder name
     const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
     REQUIRE(wait([&] { host.router().frame(++now); return fs::exists(dir / "Take 002.wav"); }));
     app::chop::Options options;
@@ -888,13 +922,20 @@ TEST_CASE("CHOP confirms track replacement and loads a persistent chain or kit i
         turn(1); push(); turn(-13); push(); // three slices
         turn(10); push(); turn(kit ? 2 : 1); push(); // AFTER EXPORT
         turn(-2); push(); // EXPORT TO SAMPLES
+        REQUIRE(visible("EXPORT CHOPS"));
+        push(); // accept the folder name
         REQUIRE(visible(kit ? "MAKE KIT" : "LOAD TO TRACK"));
     };
     open();
     push(); // default button cancels
     CHECK_FALSE(fs::exists(recording.directory / "Samples" / "Take chops"));
     CHECK(document.bus().project().samples.empty());
-    open();
+    // Cancelling leaves the original CHOP settings focused on EXPORT TO SAMPLES.
+    REQUIRE(shell.popupDepth() == 1);
+    push();
+    REQUIRE(visible("EXPORT CHOPS"));
+    push();
+    REQUIRE(visible(kit ? "MAKE KIT" : "LOAD TO TRACK"));
     turn(1); push();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     if (trial == Trial::CancelLoading || trial == Trial::ProjectChanged || trial == Trial::MissingKitFile)
@@ -1032,6 +1073,7 @@ TEST_CASE("CHOP loads a 48 kHz chain whose trimmed silent slices are shorter tha
     REQUIRE(visible("TRIM SILENCE   ON"));
     back();
     turn(2); push();                    // EXPORT ALL
+    push(); // accept the folder name
     REQUIRE(visible("LOAD TO TRACK"));
     turn(1); push();                    // confirm
     REQUIRE(wait([&] { return ! document.bus().project().samples.empty(); }));
@@ -1305,4 +1347,90 @@ TEST_CASE("CHOP AUTO SLICE in the slice editor keeps a moved slice 1 start", "[c
     turn(1); push(); // confirm
     // EQUAL 4 again over [37, 8000): 7963 frames, the first cut at 37 + 1990.
     REQUIRE(wait([&] { return visible(first(37, 2027)); }));
+}
+
+TEST_CASE("CHOP Paul Stretch keeps cancelling stereo silent in normalized mono", "[chop][paulstretch]")
+{
+    Recording recording;
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), 8000, 2, platform::shared::WavSampleFormat::Float32));
+    std::vector<float> audio(16000);
+    for (std::size_t i = 0; i < audio.size(); i += 2)
+    {
+        audio[i] = static_cast<float>(0.25 * std::sin(0.13 * static_cast<double>(i)));
+        audio[i + 1] = -audio[i];
+    }
+    REQUIRE(wav.write(audio));
+    REQUIRE(wav.close());
+    app::chop::Options options;
+    options.parts = 1;
+    options.normalize = true;
+    app::chop::Progress progress;
+    auto generated = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(generated);
+    auto plan = std::make_shared<app::chop::SlicePlan>(std::move(generated.value()));
+    auto& slice = plan->slices.front();
+    slice.paulStretch = slice.mono = true;
+    slice.paul = {1.5, 16384};
+    options.edited = plan;
+    const std::vector<float> silence(12000, 0.0f);
+    auto preview = app::chop::auditionSlice(*plan, 0, true, progress);
+    REQUIRE(preview);
+    CHECK(preview.value()->channels == 1);
+    CHECK(floatsOf(*preview.value(), 0) == silence);
+    auto result = app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress);
+    REQUIRE(result);
+    services::library::DecodeReport report;
+    auto output = services::library::Decoder::decode(result->folder / "Take 001.wav", 8000, report);
+    REQUIRE(output);
+    CHECK(output->buffer->channels == 1);
+    CHECK(floatsOf(*output->buffer, 0) == silence);
+}
+
+TEST_CASE("CHOP Paul Stretch matches its normalized audition, marked exports and chain boundaries", "[chop][paulstretch]")
+{
+    Recording recording;
+    app::chop::Options options;
+    options.parts = 3;
+    options.normalize = true;
+    options.after = app::chop::AfterExport::LoadTrack;
+    options.folderStem = "Atmosphere";
+    options.markedOnly = true;
+    app::chop::Progress progress;
+    auto generated = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(generated);
+    auto plan = std::make_shared<app::chop::SlicePlan>(std::move(generated.value()));
+    options.edited = plan;
+    auto& first = plan->slices[0];
+    CHECK_FALSE(plan->processed());
+    first.marked = first.paulStretch = true;
+    CHECK(plan->processed()); // CHOP IN PLACE must never drop the stretch
+    first.paul = {1.5, 4096};
+    first.reverse = true;
+    first.durationRatio = 2.0;
+    first.semitones = 12;
+    plan->slices[2].marked = true;
+    const auto expected = first.paul.frames(plan->boundary(1));
+    auto audition = app::chop::auditionSlice(*plan, 0, true, progress);
+    REQUIRE(audition);
+    CHECK(audition.value()->frames == expected);
+    auto result = app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress);
+    REQUIRE(result);
+    REQUIRE(result->chainStarts == std::vector<std::int64_t>{0, expected});
+    CHECK(result->files == 2);
+    CHECK(result->folder.filename() == "Atmosphere chops");
+    services::library::DecodeReport report;
+    auto chain = services::library::Decoder::decode(result->folder / "Take_chain.wav", 8000, report);
+    REQUIRE(chain);
+    REQUIRE(chain->buffer->frames == expected + plan->end - plan->boundary(2));
+    const auto rendered = floatsOf(*chain->buffer, 0, expected);
+    CHECK(rendered == floatsOf(*audition.value(), 0));
+    float peak = 0;
+    for (float v : rendered)
+        peak = std::max(peak, std::abs(v));
+    CHECK(peak == Catch::Approx(0.988553).margin(1e-5));
+    CHECK_FALSE(fs::exists(result->folder / "Take 002.wav"));
+    CHECK(fs::exists(result->folder / "Take 003.wav"));
+    options.folderStem = "../invalid";
+    CHECK_FALSE(app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress));
 }

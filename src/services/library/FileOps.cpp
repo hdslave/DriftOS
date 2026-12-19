@@ -46,16 +46,17 @@ bool within(const fs::path& inner, const fs::path& outer)
 std::atomic<unsigned> tmpSerial {0};
 } // namespace
 
-fs::path FileOps::uniqueChild(const fs::path& folder, const std::string& fileName)
+fs::path FileOps::uniqueChild(const fs::path& folder, const std::string& fileName, std::string_view sidecar)
 {
     fs::path f = folder / fileName;
-    if (! present(f))
+    const auto available = [&] { return ! present(f) && (sidecar.empty() || ! present(fs::path(f) += sidecar)); };
+    if (available())
         return f;
     const std::string stem = f.stem().string(), ext = f.extension().string();
     for (int n = 2;; ++n)
     {
         f = folder / (stem + " " + std::to_string(n) + ext);
-        if (! present(f))
+        if (available())
             return f;
     }
 }

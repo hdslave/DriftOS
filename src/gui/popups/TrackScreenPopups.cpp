@@ -11,6 +11,7 @@
 #include "gui/core/UiState.h"
 #include "gui/popups/SampleEditPanel.h"
 #include "gui/popups/Popups.h"
+#include "gui/popups/SampleName.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/screens/lfo/LfoView.h"
@@ -379,24 +380,14 @@ int scene0(const ScreenHost& h) noexcept
 
 std::unique_ptr<PopupWidget> makeSaveSelection(const PopupSpec& s, ScreenHost& h)
 {
-    DialogRequest d;
-    d.title.assign(s.title);
-    d.prompt = "Save selection as:";
     const auto sample = screens::sampleOf(h, h.state().selectedTrack);
-    d.text = sample.name.empty() ? std::string("SELECTION") : std::string(sample.name) + " SEL";
+    auto d = sampleName(std::string(s.title), sample.name.empty() ? "SELECTION" : std::string(sample.name) + " SEL");
+    d.prompt = "Save selection as";
     d.buttons = {{"CANCEL", ButtonStyle::Plain}, {"SAVE & REPLACE", ButtonStyle::Primary}, {"SAVE", ButtonStyle::Plain}};
-    d.validate = [](std::string_view text) -> std::string
-    {
-        if (text.empty())
-            return "Enter a name";
-        if (text.find_first_of("/\\:") != std::string_view::npos)
-            return "A name cannot contain / \\ or :";
-        return {};
-    };
     const int t = track0(h), sc = scene0(h);
     d.onResult = [&h, t, sc](int button, std::string_view text)
     {
-        if ((button != 1 && button != 2) || text.empty())
+        if ((button != 1 && button != 2) || ! sampleNameError(text).empty())
             return;
         const std::string id = "sampling.saveSelection." + std::string(text); // the name rides on the id
         h.command({id, t, sc, button == 1 ? 1 : 0});

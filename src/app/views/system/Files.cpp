@@ -20,6 +20,8 @@
 #include "gui/core/ColumnSpec.h"
 #include "gui/core/UiState.h"
 #include "gui/widgets/Progress.h"
+#include "gui/popups/SampleName.h"
+#include "base/os/Fpu.h"
 #include "hal/Platform.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/library/AudioFile.h"
@@ -82,6 +84,8 @@ public:
 
     ~Files()
     {
+        if (progress_)
+            progress_->progress.cancelled = true;
         if (audition_)
             audition_->cancelled = true;
     }
@@ -173,7 +177,7 @@ private:
     lib::Workers& workers()
     {
         if (! worker_)
-            worker_ = std::make_unique<lib::Workers>(1);
+            worker_ = std::make_unique<lib::Workers>(ctx_.platform ? ctx_.platform->threadMap() : base::threads::ThreadMap {}, 1);
         return *worker_;
     }
 
@@ -572,6 +576,8 @@ private:
     {
         if (! ctx_.samples)
             return;
+        if (! workers().threads())
+            return ctx_.host->showToast("No worker available for audition");
         if (audition_)
             stopAudition();
         else
@@ -585,7 +591,14 @@ private:
         using Clip = base::Result<lib::SampleBufferPtr>;
         auto clip = std::make_shared<std::optional<Clip>>();
         workers().run([clip, progress, plan, normalize = session->options.normalize] {
-            clip->emplace(chop::auditionSlice(*plan, 0, normalize, *progress));
+            try
+            {
+                clip->emplace(chop::auditionSlice(*plan, 0, normalize, *progress));
+            }
+            catch (...)
+            {
+                clip->emplace(Clip::failure("Could not prepare the audition"));
+            }
         }, [weak = weak_from_this(), clip, progress, file = plan->source] {
             auto self = weak.lock();
             if (! self || self->audition_ != progress)
@@ -778,23 +791,64 @@ private:
             session->process(i, [mono](auto& s) { s.mono = mono; });
             sliceMenu(session, i);
         }});
-        entries.push_back({settings.reverse ? "REVERSE   ON" : "REVERSE   OFF", [this, session, i, reverse = ! settings.reverse] {
-            session->process(i, [reverse](auto& s) { s.reverse = reverse; });
-            sliceMenu(session, i);
-        }});
-        number("PITCH (semitones)", settings.semitones, -24, 24, [session, i](auto v) {
-            session->process(i, [v](auto& s) { s.semitones = static_cast<int>(v); });
-        });
-        const double bpm = std::clamp(ctx_.bus->project().settings.tempo, 20.0, 300.0);
-        char stretch[96];
-        std::snprintf(stretch, sizeof(stretch), "TIME STRETCH   %s   %.1f > %.1f BPM",
-                      settings.durationRatio == 1.0 ? "OFF" : "ON", session->options.bpm, bpm);
-        entries.push_back({stretch, [this, session, i, ratio = settings.durationRatio == 1.0 ? session->options.bpm / bpm : 1.0] {
-            session->process(i, [ratio](auto& s) { s.durationRatio = ratio; });
-            sliceMenu(session, i);
-            if (ratio == 1.0 && session->options.bpm == ctx_.bus->project().settings.tempo)
-                ctx_.host->showToast("Source and project already have the same tempo");
-        }});
+        if (! settings.paulStretch)
+        {
+            entries.push_back({settings.reverse ? "REVERSE   ON" : "REVERSE   OFF", [this, session, i, reverse = ! settings.reverse] {
+                session->process(i, [reverse](auto& s) { s.paulStretch = false; s.reverse = reverse; });
+                sliceMenu(session, i);
+            }});
+            number("PITCH (semitones)", settings.semitones, -24, 24, [session, i](auto v) {
+                session->process(i, [v](auto& s) { s.paulStretch = false; s.semitones = static_cast<int>(v); });
+            });
+            const double bpm = std::clamp(ctx_.bus->project().settings.tempo, 20.0, 300.0);
+            char stretch[96];
+            std::snprintf(stretch, sizeof(stretch), "TIME STRETCH   %s   %.1f > %.1f BPM",
+                          settings.durationRatio == 1.0 ? "OFF" : "ON", session->options.bpm, bpm);
+            entries.push_back({stretch, [this, session, i, ratio = settings.durationRatio == 1.0 ? session->options.bpm / bpm : 1.0] {
+                session->process(i, [ratio](auto& s) { s.paulStretch = false; s.durationRatio = ratio; });
+                sliceMenu(session, i);
+                if (ratio == 1.0 && session->options.bpm == ctx_.bus->project().settings.tempo)
+                    ctx_.host->showToast("Source and project already have the same tempo");
+            }});
+        }
+        else
+        {
+            char ratio[48];
+            std::snprintf(ratio, sizeof ratio, "STRETCH   %.10g x", settings.paul.ratio);
+            entries.push_back({ratio, [this, session, i, value = settings.paul.ratio] {
+                gui::DialogRequest request;
+                request.title = "STRETCH";
+                request.prompt = "Multiplier from 1 to 16";
+                char text[32];
+                std::snprintf(text, sizeof text, "%.10g", value);
+                request.text = text;
+                request.buttons = {{"CANCEL"}, {"APPLY", gui::ButtonStyle::Primary}};
+                const auto parse = [](std::string_view input) {
+                    double v = 0;
+                    const auto [ptr, ec] = std::from_chars(input.data(), input.data() + input.size(), v);
+                    return ec == std::errc{} && ptr == input.data() + input.size() && v >= 1 && v <= dsp::stretch::PaulSettings::maxRatio ? v : 0.0;
+                };
+                request.validate = [parse](std::string_view input) { return parse(input) ? "" : "Enter 1 to 16"; };
+                request.onResult = [this, session, i, parse](int button, std::string_view input) {
+                    if (const double v = parse(input); button == 1 && v > 0)
+                        session->process(i, [v](auto& s) { s.paulStretch = true; s.paul.ratio = v; });
+                    sliceMenu(session, i);
+                };
+                ctx_.host->showDialog(std::move(request));
+            }});
+            const auto windowText = [rate = plan.rate](int n) {
+                return std::to_string(n) + "  (" + std::to_string(std::lround(1000.0 * n / rate)) + " ms)";
+            };
+            entries.push_back({"WINDOW   " + windowText(settings.paul.window), [this, session, i, windowText] {
+                std::vector<Entry> windows;
+                for (int n : {4096, 8192, 16384})
+                    windows.push_back({windowText(n), [this, session, i, n] {
+                        session->process(i, [n](auto& s) { s.paulStretch = true; s.paul.window = n; });
+                        sliceMenu(session, i);
+                    }});
+                list("WINDOW", std::move(windows), false, [this, session, i] { sliceMenu(session, i); });
+            }});
+        }
         number("GAIN (dB)", settings.gainDb, -60, 24, [session, i](auto v) {
             session->process(i, [v](auto& s) { s.gainDb = static_cast<int>(v); });
         });
@@ -806,6 +860,11 @@ private:
         });
         entries.push_back({settings.trimSilence ? "TRIM SILENCE   ON" : "TRIM SILENCE   OFF", [this, session, i, trim = ! settings.trimSilence] {
             session->process(i, [trim](auto& s) { s.trimSilence = trim; });
+            sliceMenu(session, i);
+        }});
+        entries.push_back({settings.paulStretch ? "PAUL STRETCH   ON" : "PAUL STRETCH   OFF",
+                           [this, session, i, enable = ! settings.paulStretch] {
+            session->process(i, [enable](auto& s) { s.paulStretch = enable; });
             sliceMenu(session, i);
         }});
         entries.push_back({"EXPORT THIS SLICE", [this, session, i] { exportEdited(session, static_cast<int>(i)); }});
@@ -850,6 +909,41 @@ private:
     using Load = std::shared_ptr<ChopLoad>;
 
     void exportChop(const fs::path& file, chop::Options options)
+    {
+        if (busy_)
+            return;
+        auto request = gui::popups::sampleName("EXPORT CHOPS", file.stem().string());
+        request.prompt = "Folder name (adds “ chops”)";
+        if (const auto& plan = options.edited)
+        {
+            double sum = 0;
+            bool longSlice = false;
+            for (std::size_t i = 0; i < plan->slices.size(); ++i)
+            {
+                const auto& slice = plan->slices[i];
+                if ((options.onlySlice >= 0 && options.onlySlice != static_cast<int>(i)) ||
+                    (options.markedOnly && ! slice.marked))
+                    continue;
+                const auto frames = plan->boundary(i + 1) - plan->boundary(i);
+                const double seconds = static_cast<double>(frames) / plan->rate *
+                                       (slice.paulStretch ? slice.paul.ratio : slice.durationRatio);
+                longSlice |= seconds > 64.0;
+                sum += seconds;
+            }
+            if (longSlice || (options.after == chop::AfterExport::LoadTrack && sum > 64.0))
+                request.hint = "Over 64 s before trimming. Long files export without loading.";
+        }
+        request.buttons[1].label = "NEXT";
+        request.onResult = [this, file, options](int button, std::string_view stem) mutable {
+            if (button != 1 || ! gui::popups::sampleNameError(stem).empty())
+                return;
+            options.folderStem = stem;
+            confirmChop(file, std::move(options));
+        };
+        ctx_.host->showDialog(std::move(request));
+    }
+
+    void confirmChop(const fs::path& file, chop::Options options)
     {
         if (options.after == chop::AfterExport::Files)
             return renderChop(file, std::move(options), {});
@@ -1084,8 +1178,20 @@ private:
     {
         if (! canChange(root, file))
             return ctx_.host->showToast("This location is protected or unavailable");
-        job<fs::path>("NORMALIZE COPY", [file](chop::Progress& progress) {
-            return chop::normalizeCopy(file, progress);
+        if (busy_)
+            return;
+        auto request = gui::popups::sampleName("NORMALIZE COPY", file.stem().string() + " NORM");
+        request.onResult = [this, file, path, root](int button, std::string_view stem) {
+            if (button == 1 && gui::popups::sampleNameError(stem).empty() && canChange(root, file))
+                writeNormalizedCopy(file, path, root, std::string(stem));
+        };
+        ctx_.host->showDialog(std::move(request));
+    }
+
+    void writeNormalizedCopy(const fs::path& file, const fs::path& path, const fs::path& root, const std::string& stem)
+    {
+        job<fs::path>("NORMALIZE COPY", [file, stem](chop::Progress& progress) {
+            return chop::normalizeCopy(file, progress, stem);
         }, [this, path, root](const auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
@@ -1243,6 +1349,8 @@ private:
     {
         if (busy_)
             return;
+        if (! workers().threads())
+            return ctx_.host->showToast("No file worker available");
         busy_ = true;
         if (editsFiles)
             ctx_.document->setFileEditInProgress(true);
@@ -1258,10 +1366,18 @@ private:
         run->popup = ctx_.host->showProgress(std::move(request));
         progress_ = run;
         workers().run([result, run, work = std::move(work)] {
-            if constexpr (cancellable)
-                result->emplace(work(run->progress));
-            else
-                result->emplace(work());
+            try
+            {
+                const base::os::ScopedDenormalsOff ftz;
+                if constexpr (cancellable)
+                    result->emplace(work(run->progress));
+                else
+                    result->emplace(work());
+            }
+            catch (...)
+            {
+                result->emplace(base::Result<T>::failure("File operation failed"));
+            }
         }, [weak = weak_from_this(), result, run, done = std::move(done), editsFiles] {
             if (const auto self = weak.lock())
             {

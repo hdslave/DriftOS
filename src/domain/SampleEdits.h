@@ -59,6 +59,9 @@ struct RegionSend
     std::int64_t start = 0, length = 0;
 };
 bool sendRegions(edit::CommandBus&, int scene, int from, std::span<const RegionSend>, std::string_view label);
+// Project the source selection into the stretched copy, including its loop, slice map and step locks.
+bool assignStretchedSample(edit::CommandBus&, int scene, int track, const SampleLoad&, std::int64_t start,
+                           std::int64_t length, std::int64_t sourceFrames);
 bool unloadSample(edit::CommandBus&, int scene, int track);
 // Set a track's source tempo and enable tempo-following if needed. Zero restores automatic BPM.
 bool setSampleBpm(edit::CommandBus&, int scene, int track, double bpm);

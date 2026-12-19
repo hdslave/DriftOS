@@ -42,7 +42,9 @@ public:
     void setForceCrossVolume(bool on) noexcept { forceCrossVolume_ = on; } // tests: two folders act as volumes
 
     // A non-existing name in `folder`: "name.ext", then "name 2.ext", …
-    static std::filesystem::path uniqueChild(const std::filesystem::path& folder, const std::string& fileName);
+    // If supplied, also skip names whose sidecar (e.g. ".dat") already exists.
+    static std::filesystem::path uniqueChild(const std::filesystem::path& folder, const std::string& fileName,
+                                             std::string_view sidecar = {});
 
 private:
     base::Result<std::filesystem::path> copyTo(const std::filesystem::path& source,

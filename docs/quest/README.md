@@ -390,7 +390,7 @@ Once slices are on the steps, one button deals them again.
 **Also new**
 
 - **Four ways to CHOP.** Equal parts, a BPM grid, transients, or slices you place by hand.
-- **Edit each slice.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades or mono to one slice, the marked ones, or all.
+- **Edit each slice.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.
 - **AUTO SLICE.** Finds the transients for you in SET SLICE and proposes a grid to confirm.
 - **RANDOMIZE SLICES.** Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.
 - **RETRO sampling.** With RETRO ON in LIVE SAMPLING, REC keeps the selected REC LENGTH ending at the next PATTERN QUANTIZE boundary. With PATTERN QUANTIZE at OFF, a running transport captures up to the REC press. Only audio in the live sampler's history can be recovered.
@@ -548,6 +548,7 @@ Once slices are on the steps, one button deals them again.
 
 - **Slice 1 can start later.** In SET SLICE, move slice 1's START past silence or a count-in.
 - **AUTO TRIM and REVERSE SELECTION.** In SAMPLING/EDIT, cut the quiet ends off a selection or render it backwards to a new file.
+- **PAUL STRETCH.** In SAMPLING/EDIT, choose EDIT › PAUL STRETCH. Set a multiplier from 1× to 16× and choose a window. Larger windows soften attacks. RENDER shows the new length and size. Name the copy and save it to Recordings. Undo restores the track and keeps the file. Rename it later in FILES.
 - **Preview in the headphones only.** With PREVIEW MONITOR at HEADPHONES, a preview on the SP-16 never reaches MAIN or a resample.
 - **Trash with a way back.** Trash entries can be put back where they were. TRASH AUTO-EMPTY can delete entries older than 7 or 30 days.
 - **FIND UNUSED SAMPLES.** Checks the open project, your saved projects and stock projects on mounted storage.
