@@ -971,6 +971,25 @@ the page is local to the computer unless you select an interface with `network_i
 
 ### DriftNet network audio to a Mac
 
+Open **UTILITY › AUDIO › NETWORK AUDIO › PROTOCOL**. Choose **DriftNet**
+(the default) or **VBAN / EMBERLINE**. Set **SEND 16 TRACKS** to **AUTO**
+and choose the matching protocol on the Mac before selecting your SP-16.
+Changing protocol ends the current connection. Select the sampler again.
+
+**VBAN / EMBERLINE** sends 40 channels as six named streams on UDP 6980.
+It follows the [Emberline TRACKS layout](https://github.com/spember16/ember16/blob/efce729ab3488308ddd0e9a2957e758a3898fb2a/juce/app/Vban.h)
+at 44.1 kHz, 24-bit PCM, 48 frames per packet. **SP16-T01-04**,
+**SP16-T05-08**, **SP16-T09-12** and **SP16-T13-16** each carry four
+stereo tracks. **SP16-MASTER** carries the master. **SP16-BUSES** carries
+the FX return, headphones and dry input in that order. **NETWORK MASTER**
+still selects the side of the analog filter. This layout always sends all
+six streams, so the individual stereo options are hidden.
+
+For another VBAN receiver, choose **OFF**, enter its IPv4 address in **MAC IP
+1–4** and choose **MAC IP**. **MULTICAST** uses 239.16.0.16. Auto discovery
+requires a matching DriftNet app. VBAN has no repair packets. The following
+setup and repair options describe the default DriftNet protocol.
+
 DriftNet sends 16 post-fader tracks, in mono or true stereo, and three
 optional stereo buses over Ethernet to a Mac using the
 [DriftNet](https://github.com/hdslave/DriftNet-protocol) network audio protocol.
@@ -1030,7 +1049,7 @@ When the master insert is bypassed, or in 8CH, where the filter sits on OUT 1–
 Global mute applies to every track and bus channel. The headphone feed is tapped
 before the hardware output trim.
 
-**UTILITY › AUDIO › NETWORK AUDIO › DriftNet 16 TRACKS** defaults to **AUTO**. While available,
+**UTILITY › AUDIO › NETWORK AUDIO › SEND 16 TRACKS** defaults to **AUTO**. While available,
 the SP-16 sends a short discovery broadcast once a second to UDP 52167.
 The sender starts only after the selected Mac returns the unicast challenge.
 Stopping the app releases the stream. Four seconds without renewals also

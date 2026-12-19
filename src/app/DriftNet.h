@@ -98,6 +98,12 @@ void repairPacket(RepairPacket& out, const std::array<Packet, kFlows>& tick, boo
 
 void encode(Packet& pkt, const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
             std::uint32_t ssrc, bool first, Layout layout = Layout::Mono) noexcept;
+enum class Transport { DriftNet, Vban };
+constexpr std::uint16_t kVbanPort = 6980;
+constexpr std::size_t kVbanHeader = 28;
+constexpr std::size_t kVbanStreams = 6;
+using VbanTick = std::array<std::array<std::byte, kVbanHeader + kFrames * kChannels * 3>, kVbanStreams>;
+
 // One packet's frames where they lie in the engine's blocks: 48 frames touch
 // one block or two.
 struct Slice
@@ -108,6 +114,8 @@ struct Slice
 using Slices = std::array<Slice, 2>; // the second may be empty
 void encode(Packet& pkt, const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
             std::uint32_t ssrc, bool first) noexcept; // native
+void encodeVban(VbanTick& packets, std::array<base::os::Outgoing, kVbanStreams>& batch,
+                const Slices& audio, std::uint32_t frame) noexcept;
 std::optional<base::os::Ipv4> destination(std::string_view text) noexcept;
 
 // The direct media timeline counts samples. Rescheduling an empty producer
@@ -331,11 +339,14 @@ private:
 class Sender
 {
 public:
-    Sender(int period, engine::TrackTap& source, bool buses = false, Layout layout = Layout::Mono, bool repair = false)
-        : tap(source), buses_(buses), layout_(layout), repair_(repair), droppedAtStart_(tap.dropped())
+    Sender(int period, engine::TrackTap& source, bool buses = false, Layout layout = Layout::Mono,
+           bool repair = false, Transport transport = Transport::DriftNet)
+        : tap(source), transport_(transport), buses_(buses || transport == Transport::Vban),
+          layout_(transport == Transport::Vban ? Layout::Native : layout),
+          repair_(repair && transport == Transport::DriftNet), droppedAtStart_(tap.dropped())
     {
         // Only the one this session needs: both are large, and the engine shares the cache.
-        if (layout == Layout::Native)
+        if (layout_ == Layout::Native)
             packer_ = std::make_unique<Packer>(period);
         else
             converter_ = std::make_unique<Converter>(period, buses, layout != Layout::Mono);
@@ -349,11 +360,12 @@ public:
 
 private:
     void run() noexcept;
-    void runNative() noexcept;
+    template <bool Vban> void runNative() noexcept;
     unsigned send(std::span<const base::os::Outgoing> batch) noexcept;
     engine::TrackTap& tap;
     std::unique_ptr<Converter> converter_;
     std::unique_ptr<Packer> packer_; // native
+    const Transport transport_;
     const bool buses_;
     const Layout layout_;
     std::atomic<bool> repair_; // native only

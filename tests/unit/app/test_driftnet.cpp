@@ -652,6 +652,7 @@ TEST_CASE("DriftNet route follows Utility only without an explicit launch settin
             base::os::sleepForNs(2'000'000);
         return r->status();
     };
+    CHECK(prefs.get("driftnet.transport", 0) == 0);
     CHECK(prefs.get("driftnet.mode", 0) == 3);
     prefs.set("driftnet.mode", 0, 0);
     route->frame(prefs, std::nullopt);
@@ -682,12 +683,13 @@ TEST_CASE("DriftNet route follows Utility only without an explicit launch settin
         auto rx = base::os::UdpSocket::bind(base::os::Ipv4::loopback(), kPort, false);
         REQUIRE(rx);
         std::array<engine::StereoBlock, base::kTracks> live {};
-        const auto type = [&](unsigned wanted) {
+        const auto type = [&](unsigned wanted, bool switchingTransport = false) {
             Packet packet;
             base::os::Datagram info;
             for (int i = 0; i < 2000; ++i)
             {
-                if (route->status() != "127.0.0.1")
+                const auto state = route->status();
+                if (state != "127.0.0.1" && !(switchingTransport && state == "STARTING"))
                     return 0u;
                 if (i % 2 == 0)
                     route->tap.capture(live, 0xffff, nullptr);
@@ -706,6 +708,35 @@ TEST_CASE("DriftNet route follows Utility only without an explicit launch settin
         prefs.set("driftnet.buses", 0, 1);
         route->frame(prefs, std::nullopt);
         CHECK(type(98) == 98);
+
+        auto vban = base::os::UdpSocket::bind(base::os::Ipv4::loopback(), kVbanPort, false);
+        REQUIRE(vban);
+        prefs.set("driftnet.transport", 0, 1);
+        route->frame(prefs, std::nullopt);
+        VbanTick packets;
+        std::size_t received = 0;
+        for (int i = 0; i < 2000 && received < packets.size(); ++i)
+        {
+            route->tap.capture(live, 0xffff, nullptr);
+            base::os::Datagram info;
+            while (received < packets.size() && vban->receive(packets[received], info))
+            {
+                CHECK(info.size == kVbanHeader + 3 * kFrames * (received == 0 ? 2 : received == 5 ? 6 : 8));
+                CHECK(std::memcmp(packets[received].data(), "VBAN", 4) == 0);
+                ++received;
+            }
+            base::os::sleepForNs(1'500'000);
+        }
+        REQUIRE(received == kVbanStreams);
+        Packet discard;
+        base::os::Datagram datagram;
+        while (rx->receive(discard, datagram)) {}
+        prefs.set("driftnet.transport", 0, 0);
+        route->frame(prefs, std::nullopt);
+        // The IP is unchanged. Only a fresh RTP packet proves the new
+        // sender is ready after the manual route's settling interval.
+        REQUIRE(type(98, true) == 98);
+        CHECK(reaches(route, "127.0.0.1") == "127.0.0.1");
     }
     prefs.set("driftnet.ip4", 0, 2);
     route->frame(prefs, std::nullopt);
@@ -1511,6 +1542,72 @@ TEST_CASE("DriftNet encodes from the engine's blocks exactly as from a copy", "[
         }
         CHECK(packer.release() == 3); // 5 packets use 240 of 256 frames: the last block is begun, not done
     }
+}
+
+TEST_CASE("VBAN sends all 40 Emberline channels in six aligned PCM24 streams", "[driftnet]")
+{
+    constexpr std::array<const char*, 6> names {
+        "SP16-MASTER", "SP16-T01-04", "SP16-T05-08", "SP16-T09-12", "SP16-T13-16", "SP16-BUSES"};
+    constexpr int rows[] {32, 0, 8, 16, 24, 34};
+    engine::TrackTap::Block a {}, b {};
+    for (int ch = 0; ch < kTotal; ++ch)
+        for (int i = 0; i < 64; ++i)
+        {
+            a.samples[ch][i] = static_cast<float>(-4000000 + ch * 157003 + i) * 0x1p-23f;
+            b.samples[ch][i] = static_cast<float>(3000000 - ch * 112301 - i) * 0x1p-23f;
+        }
+    b.present &= ~(std::uint64_t{1} << 35);
+    const Slices slices {{{&a, 48, 16}, {&b, 0, 32}}};
+    VbanTick packets;
+    std::array<base::os::Outgoing, kVbanStreams> batch;
+    for (auto& packet : packets)
+        packet.fill(std::byte {0xff});
+    encodeVban(packets, batch, slices, 0x781234ff);
+    for (std::size_t i = 0; i < batch.size(); ++i)
+    {
+        const auto bytes = batch[i].payload;
+        const int channels = i == 0 ? 2 : i == 5 ? 6 : 8;
+        CHECK(batch[i].port == 6980);
+        REQUIRE(bytes.size() == static_cast<std::size_t>(28 + 48 * 3 * channels));
+        CHECK(std::memcmp(bytes.data(), "VBAN", 4) == 0);
+        CHECK(bytes[4] == std::byte{16});
+        CHECK(bytes[5] == std::byte{47});
+        CHECK(bytes[6] == static_cast<std::byte>(channels - 1));
+        CHECK(bytes[7] == std::byte{2});
+        std::array<char, 16> name {};
+        std::memcpy(name.data(), names[i], std::strlen(names[i]));
+        CHECK(std::memcmp(bytes.data() + 8, name.data(), 16) == 0);
+        CHECK(std::memcmp(bytes.data() + 24, "\xff\x34\x12\x78", 4) == 0);
+        for (int f = 0; f < 48; ++f)
+            for (int c = 0; c < channels; ++c)
+            {
+                const auto x = f < 16 ? a.row(rows[i] + c)[48 + f] : b.row(rows[i] + c)[f - 16];
+                const auto word = static_cast<std::uint32_t>(static_cast<int>(x * 0x1p23f));
+                for (int j = 0; j < 3; ++j)
+                    REQUIRE(bytes[28 + 3 * (f * channels + c) + j] == static_cast<std::byte>(word >> (8 * j)));
+            }
+    }
+}
+
+TEST_CASE("VBAN discovery cannot pair with an RTP-only peer", "[driftnet]")
+{
+    const std::string id = "0123456789abcdef";
+    Subscription vban(id, Transport::Vban), rtp(id);
+    const auto ip = base::os::Ipv4::loopback();
+    const auto word = std::string(kVbanWord);
+    CHECK(vban.hellos()[0] == word + " SP16 " + id);
+    CHECK(vban.hellos()[1].empty());
+    CHECK(vban.handle(ip, "DRIFTNET1 SELECT " + id, 0).empty());
+    CHECK(rtp.handle(ip, word + " SELECT " + id, 0).empty());
+    const auto reply = vban.handle(ip, word + " SELECT " + id, 0);
+    REQUIRE(reply.starts_with(word + " OFFER " + id + " "));
+    const auto key = reply.substr(reply.size() - 16);
+    vban.handle(ip, "DRIFTNET1 PLAY " + key, 1);
+    CHECK_FALSE(vban.target());
+    vban.handle(ip, word + " PLAY " + key, 2);
+    CHECK(vban.target() == ip);
+    vban.handle(ip, word + " STOP " + key, 3);
+    CHECK_FALSE(vban.target());
 }
 
 TEST_CASE("A DriftNet repair packet rebuilds any one lost packet of its tick", "[driftnet]")

@@ -1,4 +1,4 @@
-// Four planar columns of signed PCM to four rows of packed big-endian L24.
+// Four planar columns of signed PCM to four rows of packed signed 24-bit PCM in wire order.
 #pragma once
 
 #include "base/simd/F32x4.h"
@@ -11,7 +11,8 @@
 
 namespace base::simd
 {
-APP_ALWAYS_INLINE void storeS24BETransposed(std::byte* dst, std::size_t stride, const I32x4* cols) noexcept
+template <bool LittleEndian>
+APP_ALWAYS_INLINE void storeS24Transposed(std::byte* dst, std::size_t stride, const I32x4* cols) noexcept
 {
 #if APP_SIMD_NEON
     if constexpr (std::endian::native == std::endian::little)
@@ -21,9 +22,9 @@ APP_ALWAYS_INLINE void storeS24BETransposed(std::byte* dst, std::size_t stride, 
         // tails. Never overwrite the next channel or the end of a packet.
         const auto pair = [stride](std::byte* out, uint8x8x4_t table)
         {
-            const uint8x8_t first = {2, 1, 0, 10, 9, 8, 18, 17};
-            const uint8x8_t second = {6, 5, 4, 14, 13, 12, 22, 21};
-            const uint8x8_t tails = {16, 26, 25, 24, 20, 30, 29, 28};
+            const auto first = LittleEndian ? uint8x8_t{0, 1, 2, 8, 9, 10, 16, 17} : uint8x8_t{2, 1, 0, 10, 9, 8, 18, 17};
+            const auto second = LittleEndian ? uint8x8_t{4, 5, 6, 12, 13, 14, 20, 21} : uint8x8_t{6, 5, 4, 14, 13, 12, 22, 21};
+            const auto tails = LittleEndian ? uint8x8_t{18, 24, 25, 26, 22, 28, 29, 30} : uint8x8_t{16, 26, 25, 24, 20, 30, 29, 28};
             const auto ends = vreinterpret_u32_u8(vtbl4_u8(table, tails));
             vst1_u8(reinterpret_cast<std::uint8_t*>(out), vtbl4_u8(table, first));
             vst1_u8(reinterpret_cast<std::uint8_t*>(out + stride), vtbl4_u8(table, second));
@@ -60,9 +61,9 @@ APP_ALWAYS_INLINE void storeS24BETransposed(std::byte* dst, std::size_t stride, 
         {
             const auto word = static_cast<std::uint32_t>(words[i]);
             auto* p = dst + i * stride + c * 3;
-            p[0] = static_cast<std::byte>(word >> 16);
+            p[LittleEndian ? 2 : 0] = static_cast<std::byte>(word >> 16);
             p[1] = static_cast<std::byte>(word >> 8);
-            p[2] = static_cast<std::byte>(word);
+            p[LittleEndian ? 0 : 2] = static_cast<std::byte>(word);
         }
     }
 }
