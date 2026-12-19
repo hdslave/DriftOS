@@ -352,19 +352,21 @@ To use it for all <kbd>MASTER TEMPO</kbd> tracks, set <kbd>UTILITY</kbd> › <kb
 
 ### Chop
 
-CHOP cuts a long recording into slices. Open it from FILES or BROWSE. LOAD TO TRACK joins the exported slices into one sample and replaces the sample on the chosen track. Play the slices in SLICE pad mode. MAKE KIT assigns the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.
+**From a file.** Open <kbd>CHOP</kbd> from FILES or BROWSE and choose how to cut. <kbd>CHOP IN PLACE ON TRACK</kbd> loads the original file and adds its slices to the chosen SAMPLE track. For processed slices, use <kbd>EXPORT TO SAMPLES</kbd>. Set <kbd>AFTER EXPORT</kbd> to <kbd>LOAD TO TRACK</kbd> to join the exports into one sliced sample on the chosen track, or <kbd>MAKE KIT</kbd> to assign the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.
 
 <img src="img/chop.svg" alt="A waveform is cut into sixteen coloured slices. Sixteen pads below carry the same colours and flash in order as each slice plays." width="100%">
 
 *Illustration.* The colours here are for show. On the instrument you choose each slice's PAD COLOR, or let AUTO cycle them.
 
-<img src="img/shot-chop.webp" alt="The CHOP list open over BROWSE. Its rows read CUT MODE EQUAL, EQUAL PARTS 16, SOURCE / GRID BPM 120, BEATS PER SLICE 1, FIRST CUT (SECONDS) 0, TRANSIENT SENSITIVITY 50, MANUAL CUT TIMES, ZERO SNAP OFF, NORMALIZE EACH SLICE OFF, EXPORT TO SAMPLES, EDIT SLICES, AFTER EXPORT FILES ONLY and DESTINATION TRACK 1." width="100%">
+<img src="img/shot-chop.webp" alt="The CHOP menu in BROWSE, set to 16 equal slices with ZERO SNAP on. CHOP IN PLACE ON TRACK is below DESTINATION TRACK 1." width="100%">
 
-*Screenshot.* CHOP, opened from BROWSE › SAMPLE ACTIONS › OPEN IN CHOP. CUT MODE chooses how to cut. AFTER EXPORT chooses FILES ONLY, LOAD TO TRACK or MAKE KIT.
+*Screenshot.* BROWSE › SAMPLE ACTIONS › OPEN IN CHOP, with 16 equal slices ready to put on a track or export.
 
-<img src="img/shot-set-slice.webp" alt="The DriftOS SET SLICE screen. The waveform of a two-bar drum break is divided into sixteen numbered slices, and slice 1 is selected. Four buttons on the left read ADD SLICE, DELETE SLICE, GRID SLICE and AUTO SLICE." width="100%">
+**On a track.** Hold <kbd>SHIFT</kbd> and press <kbd>SLICE</kbd> to open <kbd>CHOP</kbd> on the loaded sample. With <kbd>LISTEN</kbd> on, tap the waveform to hear a slice. Move the green POSITION bar with knob 2 and tap <kbd>ADD SLICE</kbd>, or turn on <kbd>TAP CUTS</kbd> to cut wherever you tap. Drag a cut line to move it. <kbd>ZERO SNAP</kbd> places cuts at nearby zero crossings. Hold <kbd>SHIFT</kbd> to place a cut freely. Use <kbd>TO PAD</kbd> to put the selected slice on another track. To play the slices on the original track, use <kbd>SLICE</kbd> pad mode.
 
-*Screenshot.* SET SLICE, with a two-bar break in sixteen slices. These are the numbers the steps show in the next section. AUTO SLICE is the fourth button on the left.
+<img src="img/shot-track-chop.webp" alt="A two-bar drum break in the full-width CHOP editor, split into sixteen numbered slices. Slice 1 is selected. The overview, cutting tools and destination pads sit under the waveform." width="100%">
+
+*Screenshot.* CHOP on a track. Slice numbers 1–16 match the numbers shown on sequenced steps.
 
 ### Randomize slices
 
@@ -397,7 +399,7 @@ Once slices are on the steps, one button deals them again.
 
 - **Four ways to CHOP.** Equal parts, a BPM grid, transients, or slices you place by hand.
 - **Edit each slice.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.
-- **AUTO SLICE.** Finds the transients for you in SET SLICE and proposes a grid to confirm.
+- **AUTO SLICE.** Detects transients in the track's sample. CHOP asks you to confirm the slice count before replacing the grid.
 - **RANDOMIZE SLICES.** Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.
 - **RETRO sampling.** With RETRO ON in LIVE SAMPLING, REC keeps the selected REC LENGTH ending at the next PATTERN QUANTIZE boundary. With PATTERN QUANTIZE at OFF, a running transport captures up to the REC press. Only audio in the live sampler's history can be recovered.
 - **OVERDUB.** Layer new passes onto a looping take. UNDO LAYER steps back through up to eight versions.
@@ -552,7 +554,7 @@ Once slices are on the steps, one button deals them again.
 
 **Samples and files**
 
-- **Slice 1 can start later.** In SET SLICE, move slice 1's START past silence or a count-in.
+- **Slice 1 can start later.** In CHOP on the track, move slice 1's START past silence or a count-in.
 - **AUTO TRIM and REVERSE SELECTION.** In SAMPLING/EDIT, cut the quiet ends off a selection or render it backwards to a new file.
 - **PAUL STRETCH.** In SAMPLING/EDIT, choose EDIT › PAUL STRETCH. Set a multiplier from 1× to 16× and choose a window. Larger windows soften attacks. RENDER shows the new length and size. Name the copy and save it to Recordings. Undo restores the track and keeps the file. Rename it later in FILES.
 - **Preview in the headphones only.** With PREVIEW MONITOR at HEADPHONES, a preview on the SP-16 never reaches MAIN or a resample.
@@ -662,7 +664,8 @@ tools do not generate. `img/caustics.svg`, `img/wave.svg` and `img/wave-lime.svg
 `img/home-themes.gif` is a copy of `.github/screenshots/home-themes.gif`. The `img/shot-*.webp` files show SP-16 CLASSIC
 at 1280 × 768. TRACK MENU was captured with `GuiHost::writeScreenshot` on a Linux headless build at `5d607b45` with
 four effects on track 1 and LO-FI bypassed. Both SELECT FX screens, SEQUENCE, RANDOMIZE SLICES and TRACK TYPE come
-from the Linux desktop build at `8935218`. The other frames come from `9604b5a`. To take them again on the desktop,
+from the Linux desktop build at `8935218`. The two CHOP frames use the Linux desktop preview based on `3fdafc97`.
+The other frames come from `9604b5a`. To take them again on the desktop,
 choose SP-16 CLASSIC under UTILITY › DISPLAY › THEME and use a window scale of 1.6.
 
 ```bash
