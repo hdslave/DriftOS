@@ -936,7 +936,10 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     constexpr auto& kNoteLocks = model::kNoteSlots;
     for (auto& c : chords)
     {
-        std::sort(c.keys.begin(), c.keys.begin() + c.n);
+        // The printed chord holds at most eight voices. Sort only the sounding prefix.
+        for (int i = 1; i < c.n; ++i)
+            for (int j = i; j > 0 && c.keys[at(j - 1)] > c.keys[at(j)]; --j)
+                std::swap(c.keys[at(j - 1)], c.keys[at(j)]);
         const int root = c.keys[0] - heard.transpose;
         if (root < 0 || root > kMaxNote)
         {

@@ -1,8 +1,11 @@
+#include "app/GuiHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 #include "domain/Chords.h"
 #include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
+#include "gui/core/Shell.h"
+#include "gui/core/Touch.h"
 #include "gui/screens/miditrack/ChordView.h"
 #include "model/Project.h"
 
@@ -146,4 +149,78 @@ TEST_CASE("An explicit step overrides the whole default and survives a later ass
     CHECK_FALSE(ch::assign(bus, at, {}, 0));
     track.type = model::TrackType::Thru;
     CHECK_FALSE(ch::write(bus, at, 1, keys, 0, 90, 1));
+}
+
+TEST_CASE("NOTE and SET SCALE expose the same editor, step keys and encoder strip", "[app][chord-mode]")
+{
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    edit::CommandBus bus(std::move(project));
+    app::GuiHost host{bus, nullptr, ""};
+    auto& shell = host.shell();
+    gui::DrawList draw;
+    double now = 1000;
+    const auto frame = [&]
+    {
+        draw.clear();
+        shell.frame(draw, now);
+        now += 300;
+    };
+    const auto tap = [&](int x, int y)
+    {
+        const auto px = static_cast<int>(static_cast<float>(x) / gui::touch::kToCanvas);
+        const auto py = static_cast<int>(static_cast<float>(y) / gui::touch::kToCanvas);
+        host.touch({hal::TouchEvent::Kind::Down, px, py}, now++);
+        host.touch({hal::TouchEvent::Kind::Up, px, py}, now++);
+        frame();
+    };
+    REQUIRE(shell.open("track.note"));
+    frame();
+    tap(174, 606);
+    REQUIRE(shell.current().id == "track.chords");
+    tap(350, 176);
+    const auto* v = shell.viewAs<ChordView>("chords");
+    REQUIRE(v);
+    REQUIRE(v->mode == 1);
+    tap(297, 432); // E5
+    tap(449, 432); // G5
+    CHECK(v->resultNotes == "C5 E5 G5");
+    const auto& last = shell.strip().model().columns.back();
+    REQUIRE(last.spec);
+    CHECK(last.spec->label == "Strum");
+    using enum hal::ControlEvent::Kind;
+    host.control({Turn, hal::Control::Knob6, -1}, now++);
+    frame();
+    CHECK(last.valueText == "-5 ms");
+    host.control({Press, hal::step(5)}, now++);
+    host.control({Release, hal::step(5)}, now++);
+    frame();
+    REQUIRE(v->step == 4);
+    CHECK_FALSE(v->occupied());
+    tap(842, 590);
+    const auto& pattern = bus.project().scenes[0].patterns[0];
+    REQUIRE(pattern.lock(4, 0, model::LockSlot::Strum));
+    CHECK(pattern.lock(4, 0, model::LockSlot::Strum)->value == -1);
+    tap(590, 174);
+    host.control({Press, hal::pad(1), 97}, now++);
+    host.control({Release, hal::pad(1)}, now++);
+    frame();
+    CHECK(v->selectedPad == 0);
+    shell.back();
+    frame();
+    CHECK(shell.current().id == "track.note");
+    shell.selectTrack(2);
+    REQUIRE(shell.open("track.playback.setScale"));
+    frame();
+    REQUIRE(shell.open("track.chords"));
+    frame();
+    CHECK(v->mode == 0);
+    shell.back();
+    frame();
+    CHECK(shell.current().id == "track.playback.setScale");
+    shell.selectTrack(1);
+    REQUIRE(shell.open("track.chords"));
+    frame();
+    CHECK(v->mode == 2);
+    CHECK(v->selectedPad == 0);
 }

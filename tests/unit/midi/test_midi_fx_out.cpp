@@ -2180,3 +2180,32 @@ TEST_CASE("MIDI IN on a MIDI track is polyphonic: held keys each sound and each 
     CHECK(f.r.sent(0x80).size() == 5);
     CHECK(f.r.e->midi().out().soundingCount() == 0);
 }
+
+TEST_CASE("Eight descending attacks reach MIDI output once each, before and through MIDI FX", "[chord-mode][midi]")
+{
+    for (const int shift : {0, 1})
+    {
+        Fx f;
+        if (shift)
+            f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, shift}});
+        f.step(0);
+        for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
+            f.pattern().setLock({0, 0, model::kNoteSlots[i], i ? static_cast<double>(2 * i) : 48.0});
+        f.pattern().setLock({0, 0, model::LockSlot::Strum, -40.0});
+        f.install();
+        f.play();
+        f.r.blocks(270);
+        const auto on = f.ons();
+        REQUIRE(on.size() == base::kMidiNotesPerStep);
+        for (int i = 0; i < base::kMidiNotesPerStep; ++i)
+        {
+            CHECK(on[i].bytes[1] == 62 - 2 * i + shift);
+            CHECK(std::abs(on[i].frame - f.start - i * 1260) <= 1);
+        }
+        auto off = f.r.sent(0x80);
+        for (const auto& s : f.r.sent(0x90))
+            if (s.bytes[2] == 0)
+                off.push_back(s);
+        CHECK(off.size() == on.size());
+    }
+}

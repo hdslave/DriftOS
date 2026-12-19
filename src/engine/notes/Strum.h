@@ -10,6 +10,26 @@
 
 namespace engine::notes
 {
+// Compact sparse NOTE slots and sort their active pitches with bounded work.
+// The prefix before the returned iterator contains at most eight keys.
+inline auto orderedKeys(std::array<int, base::kMidiNotesPerStep>& keys) noexcept
+{
+    auto end = keys.begin();
+    for (const int key : keys)
+    {
+        if (key < 0)
+            continue;
+        auto insert = end++;
+        while (insert != keys.begin() && insert[-1] > key)
+        {
+            *insert = insert[-1];
+            --insert;
+        }
+        *insert = key;
+    }
+    return end;
+}
+
 struct Preview
 {
     std::array<std::uint8_t, base::kMidiNotesPerStep> pitches{};
@@ -64,11 +84,10 @@ public:
     {
         if (! a.strum || size_ == kGroups)
             return;
-        auto end = std::remove(a.keys.begin(), a.keys.end(), -1);
+        const auto end = orderedKeys(a.keys);
         const auto count = static_cast<int>(end - a.keys.begin());
         if (count < 2)
             return;
-        std::sort(a.keys.begin(), end);
         if (a.strum < 0)
             std::reverse(a.keys.begin(), end);
         auto& g = groups_[index(size_++)];

@@ -1,4 +1,5 @@
 #include "engine/sources/SampleInstrument.h"
+#include "engine/notes/Strum.h"
 
 #include "base/simd/Gain.h"
 #include "dsp/BlockOps.h"
@@ -527,10 +528,9 @@ void SampleInstrument::pushChord(const notes::NoteEvent& e, const notes::PluginP
             if (play && slice < 0 && params.stretch == model::StretchMode::Off && ! base_.printed)
             {
                 auto keys = play->keys;
-                const auto end = std::remove(keys.begin(), keys.end(), -1);
+                const auto end = notes::orderedKeys(keys);
                 if (end != keys.begin())
                 {
-                    std::sort(keys.begin(), end);
                     transpose += keys.front() - 60;
                     params.chord.strum = play->strum;
                     for (auto it = keys.begin() + 1; it != end; ++it)
