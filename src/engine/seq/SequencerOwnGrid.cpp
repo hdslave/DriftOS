@@ -101,10 +101,14 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     const double offset = offsets[ti] != 0 || ((pd.stepOffsetTracks | segMoved_) & track) != 0 ? kStepPpq : kEps;
     // GENERATE's FREE SLIDE moves a note up to half of the track's own step either way, on top of any OFF SET, and DRIFT
     // up to half a step more.
+    // A track with a point seen ahead that has not sounded keeps a step either way: a knob that turns FREE SLIDE or
+    // DRIFT off can move that note back before this block, to be played late, not lost (Sequencer.h GenStep).
     const bool offGrid = (genOffGrid_[static_cast<std::size_t>(w.scene)] & track) != 0;
     const auto& timing = generative(w.scene, t);
     const double slideRoom =
-        offGrid ? ((offGridSlide(timing) ? 0.5 : 0.0) + (timing.drift != 0 ? 0.5 : 0.0)) * g.step : 0.0;
+        (genPending_ & track) != 0
+            ? g.step
+            : offGrid ? ((offGridSlide(timing) ? 0.5 : 0.0) + (timing.drift != 0 ? 0.5 : 0.0)) * g.step : 0.0;
     const double swingRoom = g.swings || moved ? swingFraction * g.step : 0.0;
     const double early = offset + slideRoom - shift, late = swingRoom + offset + slideRoom;
     long long jLo = 0, jHi = 0;
@@ -138,30 +142,42 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const auto& spec = generative(w.scene, t);
             const bool generate = spec.enabled && (pd.frozenGenerators & track) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart, g.step);
-            // FREE SLIDE times the note off its step (in 1/48 of the track's own step), so decide the rhythm first.
-            const bool slides = generate && offGrid;
-            int slide = 0, drift = 0;
-            const bool slid = slides && slideStep(c, spec, stored, s - g.start, g.length, clock, t, slide, drift);
+            // GENERATE decides the point before the block places it (FREE SLIDE and DRIFT time the note off its step,
+            // in the track's own step) and keeps that decision until the point's time comes: Sequencer.h GenStep.
+            GenStep* gs = generate ? &genStep(spec, stored, s - g.start, g.length, clock, t) : nullptr;
+            if (gs != nullptr && gs->heard)
+                continue;
+            const GenDecision d = gs != nullptr ? heardDecision(*gs, spec, stored, t) : GenDecision {};
+            if (gs != nullptr)
+                dressStep(c, spec, d);
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
             // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
-            const double u = swung + off * kOffsetPpq + slide * g.step / kOffsetsPerStep +
-                             static_cast<double>(drift) * g.step / kGenDriftUnits;
+            const double u = swung + off * kOffsetPpq + d.offset * g.step / kOffsetsPerStep +
+                             static_cast<double>(d.drift) * g.step / kGenDriftUnits;
             double at = u + shift;
             const bool future = at >= hi;
+            if (gs != nullptr && future)
+                markAhead(*gs, d, t);
             if (future && (! c.zeroVelocity() || at >= scanHi))
                 continue;
             if (! moved)
             {
+                // A GENERATE point that was still to come (seen ahead, or its step is in this block) and that a knob has
+                // since moved before this block plays now, late, rather than not at all.
                 if (at < lo)
-                    continue;
+                {
+                    if (gs == nullptr || ! (gs->ahead || (swung >= lo && ! ctxReset_)))
+                        continue;
+                    at = a;
+                }
             }
             else if (u < segFrom_[ti] - kEps)
                 continue;
             else
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
-            // Otherwise only evaluate the rhythm for a point in this block or an upcoming zero-velocity fade.
-            const bool play = slides ? slid : generate ? generateStep(c, spec, stored, s - g.start, g.length, clock, t)
-                                                       : stored;
+            if (gs != nullptr && ! future)
+                markHeard(*gs, d, t);
+            const bool play = gs != nullptr ? d.play : stored;
             const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
             if ((! stored && ! play) || (future && ! zeroVelocity))
                 continue;
