@@ -6,6 +6,7 @@
 #pragma once
 
 #include "base/simd/F32x4.h"
+#include "base/simd/Peak.h"
 
 namespace dsp
 {
@@ -53,11 +54,11 @@ inline float dot(const float* x, const float* y, int n) noexcept
 inline float peakAbs(const float* x, int n) noexcept
 {
     using base::simd::F32x4;
-    F32x4 p = F32x4::zero();
+    base::simd::Peak peak;
     const int body = n - n % 4;
     for (int i = 0; i < body; i += 4)
-        p = max(p, abs(F32x4::load(x + i)));
-    float r = horizontalMax(p);
+        peak.add(F32x4::load(x + i));
+    float r = peak.result();
     for (int i = body; i < n; ++i)
     {
         const float a = x[i] < 0.0f ? -x[i] : x[i];
