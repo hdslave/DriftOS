@@ -1206,7 +1206,7 @@ TEST_CASE("A pad's hold sets its step's LENGTH on a note track: the longest hold
     auto project = model::newProject();
     auto& scene = project->scenes[0];
     scene.tracks[2].type = model::TrackType::Plugin;
-    scene.tracks[3].type = model::TrackType::Midi;
+    scene.tracks[3].type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
     scene.patterns[0].setLock({6, 2, LockSlot::MidiLength, 8.0}); // an older take's LENGTH on step 7
     edit::CommandBus bus(std::move(project));
     domain::Recorder rec(bus);
@@ -1237,7 +1237,7 @@ TEST_CASE("A pad's hold sets its step's LENGTH on a note track: the longest hold
     CHECK(rec.onEvent(lifted(2, 8, 2.0f), 0, 0)); // no pad was recorded there: nothing
     CHECK(lockOf(bus, 2, 8, LockSlot::MidiLength) == nullptr);
 
-    REQUIRE(rec.onEvent(pad(3, 4, 90), 0, 0)); // a MIDI track: its pad's release sets LENGTH too (issue #64)
+    REQUIRE(rec.onEvent(pad(3, 4, 90), 0, 0)); // MIDI and AS-1 pads record LENGTH too (issue #64)
     CHECK(rec.onEvent(lifted(3, 4, 2.0f), 0, 0));
     CHECK(lockValue(bus, 3, 4, LockSlot::MidiLength) == 2.0);
     REQUIRE(rec.onEvent(pad(0, 4, 90), 0, 0)); // a SAMPLE track has no LENGTH

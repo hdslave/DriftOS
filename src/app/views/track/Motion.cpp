@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -39,13 +40,6 @@ namespace
 bool midiType(model::TrackType t) noexcept
 {
     return t == model::TrackType::Midi || t == model::TrackType::As1;
-}
-
-// Tracks whose notes are MIDI-style notes (Midi / AS-1 / PLUGIN): their midi.* lock slots (NOTE, LENGTH, …) are
-// real lanes. A PLUGIN track still carries insert FX, so it is not a "midi type" above (which hides FX slots).
-bool noteType(model::TrackType t) noexcept
-{
-    return midiType(t) || t == model::TrackType::Plugin;
 }
 
 int lockSlotOfParam(std::string_view key) noexcept
@@ -109,7 +103,8 @@ struct MotionPart
         const int t = sh.track();
         const auto& track = scene.tracks[static_cast<std::size_t>(t)];
         slots.clear();
-        view.lanes = domain::lockedSlots(pat, t, &view.stepsMask, &view.lanesHi, sh.maxSteps());
+        view.length = sh.playedSteps(pat.length);
+        view.lanes = domain::lockedSlots(pat, t, nullptr, &view.lanesHi, sh.maxSteps());
         view.recordedSteps.reset();
         view.recordedSlots = 0;
         view.recordedSlotsHi = 0;
@@ -120,23 +115,16 @@ struct MotionPart
                 continue;
             const int slot = lockSlotOfParam(lane.param);
             if (slot >= 0 && slot < gui::screens::MotionView::kSlotBits)
-            {
-                if (! view.isRecorded(slot))
-                {
-                    setSlotBit(view.recordedSlots, view.recordedSlotsHi, slot);
-                    if (! view.lane(slot))
-                        ++view.recordedLanes;
-                }
-            }
+                setSlotBit(view.recordedSlots, view.recordedSlotsHi, slot);
             else
                 ++view.recordedLanes;
             if (lane.enabled)
                 for (const auto& point : lane.points)
-                    if (std::isfinite(point.position) && point.position >= 0.0 && point.position < base::kStepsPerPattern)
+                    if (std::isfinite(point.position) && point.position >= 0.0 && point.position < view.length)
                         view.recordedSteps[static_cast<int>(point.position)] = true;
         }
         const bool midi = midiType(track.type);
-        const bool notes = noteType(track.type);
+        const bool notes = midi || track.type == model::TrackType::Plugin;
         const bool grain = track.playback.stretch == model::StretchMode::Grain;
         const bool wave = track.playback.stretch == model::StretchMode::Wave;
         for (int s = 0; s < model::kLockSlotCount; ++s)
@@ -162,7 +150,8 @@ struct MotionPart
             const bool midiKey = spec->key.substr(0, 5) == "midi.";
             const bool chordNote = s >= static_cast<int>(model::LockSlot::Note2) &&
                                    s <= static_cast<int>(model::LockSlot::Note4);
-            if (midiKey != notes || (chordNote && track.usesAs1()))
+            // Plug-in tracks have note locks alongside their existing track and mixer locks.
+            if ((midiKey ? ! notes : midi) || (chordNote && track.usesAs1()))
                 continue;
             if (spec->group == "GRAIN" && ! grain && ! view.lane(s) && ! view.isRecorded(s)) // GRAIN knobs: on GRAIN tracks (or recorded)
                 continue;
@@ -170,7 +159,20 @@ struct MotionPart
                 continue;
             slots.push_back({s, spec->key, spec->group});
         }
-        view.length = sh.playedSteps(pat.length);
+        // Count only the step locks that have a lane, and only steps inside the playing range.
+        std::uint64_t visible = 0, visibleHi = 0;
+        for (const auto& slot : slots)
+            setSlotBit(visible, visibleHi, slot.slot);
+        view.lanes &= visible;
+        view.lanesHi &= visibleHi;
+        view.stepsMask.reset();
+        for (const auto& lock : pat.locks)
+            if (lock.track == static_cast<unsigned>(t) && lock.step < view.length &&
+                view.lane(static_cast<int>(lock.slot)))
+                view.stepsMask[lock.step] = true;
+        view.recordedLanes += std::popcount(view.recordedSlots & ~view.lanes) +
+                              std::popcount(view.recordedSlotsHi & ~view.lanesHi);
+
         if (addedAt != where())
             added = 0, addedHi = 0, addedAt = where();
         added &= ~(view.lanes | view.recordedSlots); // a lane with a lock or recorded motion is no longer an empty added lane
@@ -178,33 +180,6 @@ struct MotionPart
         view.added = added;
         view.addedHi = addedHi;
         view.slots = slots;
-        // The overview counts only the slots this track can show (MotionView::slots), so it can never report
-        // automation the editors do not list (a PLUGIN track's midi.* locks, orphaned FX locks): mask the raw
-        // lock bits down to the visible ones, and the step mask to steps holding a visible lock.
-        {
-            std::uint64_t keep = 0, keepHi = 0;
-            for (const auto& ms : slots)
-            {
-                constexpr int kWord = gui::screens::MotionView::kSlotBits / 2;
-                if (ms.slot < kWord)
-                    keep |= std::uint64_t {1} << ms.slot;
-                else
-                    keepHi |= std::uint64_t {1} << (ms.slot - kWord);
-            }
-            view.lanes &= keep;
-            view.lanesHi &= keepHi;
-            base::StepMask visibleSteps;
-            const int visibleLen = std::min(sh.maxSteps(), base::kStepsPerPattern);
-            for (const auto& lock : pat.locks)
-            {
-                if (lock.track != static_cast<unsigned>(t) || lock.step >= visibleLen)
-                    continue;
-                const int s = static_cast<int>(lock.slot);
-                if (gui::screens::MotionView::bit(keep, keepHi, s))
-                    visibleSteps[lock.step] = true;
-            }
-            view.stepsMask = visibleSteps;
-        }
         view.playStep = sh.playStep(view.length);
         return &view;
     }

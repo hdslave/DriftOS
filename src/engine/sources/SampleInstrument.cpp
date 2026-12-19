@@ -17,6 +17,9 @@ namespace
 using notes::NoteKind;
 using notes::NoteSource;
 constexpr float kFadeMs = voice::TrackVoice::kFadeMs; // TRK-002 / TRK-020: 2 ms
+constexpr std::uint64_t kRegionLocks = (std::uint64_t {1} << voice::lockslot::Start) |
+                                       (std::uint64_t {1} << voice::lockslot::LoopStart) |
+                                       (std::uint64_t {1} << voice::lockslot::Length);
 
 std::uint8_t clampFrame(int f) noexcept
 {
@@ -244,7 +247,8 @@ void SampleInstrument::exchange(SampleInstrument& o) noexcept
     swap(heldSlice_, o.heldSlice_);
     swap(liveSlice_, o.liveSlice_);
     swap(noteSlice_, o.noteSlice_);
-    swap(noteParams_, o.noteParams_);
+    swap(noteRegion_, o.noteRegion_);
+    swap(noteRegionLocks_, o.noteRegionLocks_);
     swap(carrying_, o.carrying_);
     swap(closing_, o.closing_);
     swap(carryHasSample_, o.carryHasSample_);
@@ -286,7 +290,7 @@ void SampleInstrument::setPlayback(const voice::PlaybackParams& p) noexcept
     auto resolved = locks_.resolve(base_, 0, nullptr, nullptr); // held locks stay on the sounding note
     applyTune(resolved);
     basePitch_ = resolved.pitchCents;
-    voice_.update(withNoteRegion(withNoteSlice(resolved), 0, 0), changeDirection);
+    voice_.update(withNoteRegion(resolved, 0), changeDirection);
 }
 
 // The slice an On plays (−1 = the track's region). A slice lock with change Hold / Glide stays for the following
@@ -323,32 +327,21 @@ bool SampleInstrument::applySlice(voice::PlaybackParams& p, int slice) const noe
     return true;
 }
 
-voice::PlaybackParams SampleInstrument::withNoteSlice(voice::PlaybackParams p) const noexcept
-{
-    if (noteSlice_ >= 0 && voice_.mainActive())
-        applySlice(p, noteSlice_);
-    return p;
-}
-
-voice::PlaybackParams SampleInstrument::withNoteRegion(voice::PlaybackParams p, std::uint64_t mask,
-                                                       std::uint64_t maskHi) const noexcept
+voice::PlaybackParams SampleInstrument::withNoteRegion(voice::PlaybackParams p, std::uint64_t mask) const noexcept
 {
     if (! voice_.mainActive())
         return p;
-    // A held (Hold/Glide) frame lock already put its value in p via resolve(); an explicit lock on this step sets
-    // its own field. Only a field neither locked nor held falls back to the sounding note's started region, so a
-    // Revert frame lock from the note's own step is not undone mid-note by an unrelated param step.
-    const std::uint64_t held = locks_.heldMask(), heldHi = locks_.heldMaskHi();
-    const auto keep = [&](int slot, std::int64_t& field, std::int64_t sounding) noexcept {
-        const std::uint64_t bit = std::uint64_t {1} << (slot % 64);
-        const bool locked = slot < 64 ? (mask & bit) != 0 : (maskHi & bit) != 0;
-        const bool isHeld = slot < 64 ? (held & bit) != 0 : (heldHi & bit) != 0;
-        if (! locked && ! isHeld)
-            field = sounding;
-    };
-    keep(voice::lockslot::Start, p.region.start, noteParams_.region.start);
-    keep(voice::lockslot::LoopStart, p.region.loopStart, noteParams_.region.loopStart);
-    keep(voice::lockslot::Length, p.region.length, noteParams_.region.length);
+    if (noteSlice_ >= 0)
+        applySlice(p, noteSlice_);
+    // Explicit locks on this step and held locks already supplied their values through resolve().
+    // Only fall back to the fields explicitly locked at onset, so unlocked track edits still reach the head.
+    const std::uint64_t keep = noteRegionLocks_ & ~(mask | locks_.heldMask());
+    if (keep & (std::uint64_t {1} << voice::lockslot::Start))
+        p.region.start = noteRegion_.start;
+    if (keep & (std::uint64_t {1} << voice::lockslot::LoopStart))
+        p.region.loopStart = noteRegion_.loopStart;
+    if (keep & (std::uint64_t {1} << voice::lockslot::Length))
+        p.region.length = noteRegion_.length;
     return p;
 }
 
@@ -546,9 +539,11 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             const int slice = resolveSlice(e, mask, values, change);
             if (! applySlice(params, slice))
                 return; // the slice does not exist on this grid: no note
-            const Start start{static_cast<std::uint8_t>(frame),
-                              static_cast<float>(e.semitones) * voice::kPitchCentsPerUnit, params,
-                              static_cast<std::int8_t>(slice)};
+            Start start{static_cast<std::uint8_t>(frame),
+                        static_cast<float>(e.semitones) * voice::kPitchCentsPerUnit, params,
+                        static_cast<std::int8_t>(slice)};
+            if (slice < 0 && values != nullptr)
+                start.regionLocks = mask & kRegionLocks & ~locks_.heldMask();
             const bool idle =
                 (! voice_.mainActive() || bank_->stage(lane_) == mod::AmpEnvStage::Idle) && ! voice_.deferred() && numStarts_ == 0;
             const bool canStart = voice_.hasSampleForStarts() && ! params.bypass && ! base_.printed;
@@ -583,7 +578,7 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
                 auto resolved = locks_.resolve(base_, mask, values, change, maskHi);
                 applyTune(resolved);
                 basePitch_ = resolved.pitchCents;
-                voice_.update(withNoteRegion(withNoteSlice(resolved), mask, maskHi));
+                voice_.update(withNoteRegion(resolved, values != nullptr ? mask : 0));
             }
             {
                 const float offset = numStarts_ > 0 ? starts_[static_cast<std::size_t>(numStarts_ - 1)].cents
@@ -609,7 +604,7 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
                 auto resolved = locks_.resolve(base_, mask, values, change, maskHi);
                 applyTune(resolved);
                 basePitch_ = resolved.pitchCents;
-                voice_.update(withNoteRegion(withNoteSlice(resolved), mask, maskHi));
+                voice_.update(withNoteRegion(resolved, values != nullptr ? mask : 0));
             }
             return;
         case NoteKind::Off:
@@ -739,7 +734,8 @@ bool SampleInstrument::render(float* l, float* r, voice::LayerRead* layer) noexc
             const float tail = s.frame > 0 ? gain_[s.frame - 1] : before;
             voice_.start(s.params, s.cents, s.frame, s.params.region.printedPhrase ? (s.rejoin ? 1.0f : 0.0f) : tail);
             noteSlice_ = s.slice; // later knob changes keep the sounding slice's region
-            noteParams_ = s.params; // ... and its frame-locked region (a param step must not revert it)
+            noteRegion_ = s.params.region;
+            noteRegionLocks_ = s.regionLocks;
             if (s.rise)
             {
                 riseAt = s.frame;

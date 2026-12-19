@@ -123,6 +123,7 @@ private:
         std::int8_t slice; // −1 = the track's region
         bool rejoin = false; // a printed phrase started off its own loop (a locate, a switch): the old one fades
         bool rise = false;   // the raw loop taking over from its stretched head on its downbeat: it fades in
+        std::uint64_t regionLocks = 0; // explicit Revert frame locks captured at onset
     };
 
     struct PendingStart
@@ -141,10 +142,8 @@ private:
 
     int resolveSlice(const notes::NoteEvent& e, std::uint64_t mask, const float* values,
                      const std::uint8_t* change) noexcept;
-    voice::PlaybackParams withNoteSlice(voice::PlaybackParams p) const noexcept; // the sounding slice's region
-    // The sounding note's frame region (start / loopStart / length) for fields the update does not lock: a param
-    // step must not revert a slice started by frame locks (stock imports) to the track's default region.
-    voice::PlaybackParams withNoteRegion(voice::PlaybackParams p, std::uint64_t mask, std::uint64_t maskHi) const noexcept;
+    // Keep the sounding numbered slice or the frame locks it started with through unrelated edits.
+    voice::PlaybackParams withNoteRegion(voice::PlaybackParams p, std::uint64_t mask) const noexcept;
     bool applySlice(voice::PlaybackParams& p, int slice) const noexcept;
     void recordScaleHit(const notes::NoteEvent& e, float relativeCents) noexcept;
 
@@ -186,7 +185,8 @@ private:
     std::uint16_t scalePadHits_ = 0;
     const voice::SliceMap* sliceMap_ = nullptr;
     int heldSlice_ = -1, liveSlice_ = -1, noteSlice_ = -1; // Hold lock, last pad slice (REPEAT hits), sounding
-    voice::PlaybackParams noteParams_ {}; // the sounding note's started params (frame region for withNoteRegion)
+    voice::Region noteRegion_ {};
+    std::uint64_t noteRegionLocks_ = 0;
     alignas(16) float gain_[kBlockFrames] {};
     alignas(16) float tailL_[kBlockFrames] {};
     alignas(16) float tailR_[kBlockFrames] {};

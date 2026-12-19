@@ -1093,7 +1093,7 @@ TEST_CASE("AUTOMATION: the knob and a new point start at the recorded value unde
     CHECK(volume.locked);
 }
 
-TEST_CASE("AUTOMATION: a PLUGIN track's midi.* locks are its lanes, and orphaned FX locks stay out of the count",
+TEST_CASE("AUTOMATION: PLUGIN tracks show note and mixer locks, with orphaned FX locks excluded",
           "[app][motion-lanes]")
 {
     // The Discord report: TRACK MENU said "2 PARAMS · 4 STEPS" (midi.note + midi.length on four steps — what
@@ -1109,15 +1109,19 @@ TEST_CASE("AUTOMATION: a PLUGIN track's midi.* locks are its lanes, and orphaned
         scene.patterns[0].setLock({static_cast<std::uint8_t>(s), 0, model::LockSlot::MidiNote, 60.0 + s});
         scene.patterns[0].setLock({static_cast<std::uint8_t>(s), 0, model::LockSlot::MidiLength, 1.0});
     }
-    // An orphaned insert-FX lock (its effect was removed): no slot names it, so it must not inflate the count.
-    scene.patterns[0].setLock({0, 0, model::LockSlot::Fx1P1, 0.5});
+    scene.patterns[0].setLock({4, 0, model::LockSlot::Volume, 80.0});
+    scene.patterns[0].setLock({5, 0, model::LockSlot::Pan, 20.0});
+    // A lock on a removed effect counts neither as a parameter nor as a step.
+    scene.patterns[0].setLock({6, 0, model::LockSlot::Fx1P1, 0.5});
 
     const auto* mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
     REQUIRE(mv != nullptr);
     CHECK(mv->lane(static_cast<int>(model::LockSlot::MidiNote)));
     CHECK(mv->lane(static_cast<int>(model::LockSlot::MidiLength)));
+    CHECK(mv->lane(static_cast<int>(model::LockSlot::Volume)));
+    CHECK(mv->lane(static_cast<int>(model::LockSlot::Pan)));
     CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::Fx1P1)));
-    CHECK(mv->stepsMask.count() == 4);
+    CHECK(mv->stepsMask.count() == 6);
 
     double now = 1000;
     const auto textsOf = [&] {
@@ -1138,7 +1142,7 @@ TEST_CASE("AUTOMATION: a PLUGIN track's midi.* locks are its lanes, and orphaned
 
     REQUIRE(shell.open("track.menu"));
     const auto menuTexts = textsOf();
-    CHECK(hasText(menuTexts, "2 PARAMS · 4 STEPS"));
+    CHECK(hasText(menuTexts, "4 PARAMS · 6 STEPS"));
     CHECK_FALSE(hasText(menuTexts, "NO AUTOMATION"));
 
     REQUIRE(shell.open("track.motion"));
@@ -1146,4 +1150,35 @@ TEST_CASE("AUTOMATION: a PLUGIN track's midi.* locks are its lanes, and orphaned
     CHECK_FALSE(hasText(motionTexts, "NO AUTOMATION ON THIS TRACK"));
     CHECK(hasText(motionTexts, "NOTE"));
     CHECK(hasText(motionTexts, "LENGTH"));
+    CHECK(hasText(motionTexts, "VOLUME"));
+    CHECK(hasText(motionTexts, "PAN"));
+}
+
+TEST_CASE("AUTOMATION: overview step counts follow the active pattern length", "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& scene = doc(bus).scenes[0];
+    auto& pattern = scene.patterns[0];
+    pattern.length = base::kStepsPerBar;
+    const auto later = static_cast<std::uint8_t>(2 * base::kStepsPerBar - 1);
+    pattern.setLock({0, 0, model::LockSlot::Volume, 90.0});
+    pattern.setLock({later, 0, model::LockSlot::Volume, 80.0});
+    scene.tracks[0].motion.push_back(lane("track.volume", 0, {{2, 70, {}}, {later, 60, {}}}));
+
+    const auto view = [&] { return static_cast<const gui::screens::MotionView*>(host.router().view("motion")); };
+    const auto* mv = view();
+    REQUIRE(mv != nullptr);
+    CHECK(mv->lane(static_cast<int>(model::LockSlot::Volume)));
+    CHECK(mv->recordedLanes == 0); // the step and recorded lanes for VOLUME count once
+    CHECK(mv->stepsMask.count() == 1);
+    CHECK_FALSE(mv->stepsMask[later]);
+    CHECK(mv->recordedSteps.count() == 1);
+    CHECK_FALSE(mv->recordedSteps[later]);
+
+    pattern.length = 2 * base::kStepsPerBar;
+    mv = view();
+    REQUIRE(mv != nullptr);
+    CHECK(mv->stepsMask[later]);
+    CHECK(mv->recordedSteps[later]);
 }
