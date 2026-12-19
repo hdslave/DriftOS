@@ -664,8 +664,8 @@ void Engine::publishFeed() noexcept
     feedAcc_.stripNotes = touchArp_.size();
     feedAcc_.stripChord = touchArp_.chord();
     feedAcc_.stripLinkedChord = touchArp_.linkedChord();
-    if (const auto& scale = touchArp_.padScale())
-        feedAcc_.stripRootPads = scale->rootPads();
+    if (touchArp_.padScale())
+        feedAcc_.stripRootPads = touchArp_.rootPads();
     else
         feedAcc_.stripRootPads.reset();
     feedAcc_.stripStep = touchArp_.playhead();

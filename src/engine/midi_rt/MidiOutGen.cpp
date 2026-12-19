@@ -799,7 +799,7 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         return;
     for (int pad = 0; pad < base::kPads; ++pad)
     {
-        const int note = link ? link->key(pad) : notes::midiScalePadNote(settings, pad);
+        const int note = link ? engine_->touchArp().padKey(pad) : notes::midiScalePadNote(settings, pad);
         if (note >= model::scales::kDrumOff)
             continue;
         if ((keys[static_cast<std::size_t>(note / kKeysPerWord)] >> (note % kKeysPerWord) & 1u) != 0)

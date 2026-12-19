@@ -572,7 +572,7 @@ void NoteRouter::process(TouchArp* arp) noexcept
         const bool captured = arp && arp->capture(e);
         if (arp && e.kind == NoteKind::On && e.scalePad && t == arp->track() && arp->padScale())
         {
-            const int key = arp->padScale()->key(e.pad);
+            const int key = arp->padKey(e.pad);
             e.absoluteNote = static_cast<std::int8_t>(key);
             e.semitones = clampSemis(key - ts.midiNote1); // record the pitch heard on this press
         }

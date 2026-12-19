@@ -1715,14 +1715,18 @@ TEST_CASE("Link Pads: held pad degrees follow the key under HOLD without double 
         CHECK(off[i].bytes[1] == pitches[i]);
 }
 
-TEST_CASE("Link Pads: direct plug-in notes release on the pitch they started with", "[midifx][ribbon][plugin]")
+TEST_CASE("Link Pads: overlapping plug-in notes release by their original pitch and ID", "[midifx][ribbon][plugin]")
 {
     namespace a = model::touch;
+    const bool chain = GENERATE(false, true);
+    const int transpose = chain ? 12 : 0;
     Fx f;
     f.track().type = model::TrackType::Plugin;
     f.track().midi.notes = {48, 4, 7, 0};
     f.track().midiScale.rootNote = 65;
     f.track().midiScale.type = 6;
+    if (chain)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, transpose}});
     Recorder rec(*f.r.e);
     f.install();
     f.r.e->setInstrument(0, 0, &rec);
@@ -1741,32 +1745,120 @@ TEST_CASE("Link Pads: direct plug-in notes release on the pitch they started wit
     pad.velocity = 100;
     REQUIRE(router.pushLive(pad));
     f.r.blocks(1);
-    REQUIRE(rec.of(NoteKind::On).size() == 1);
-    CHECK(rec.of(NoteKind::On).front().e.semitones + 60 == 66);
+    auto other = pad;
+    other.pad = 4;
+    REQUIRE(router.pushLive(other));
+    f.r.blocks(1);
+    auto on = rec.of(NoteKind::On);
+    REQUIRE(on.size() == 2);
+    CHECK(on[0].e.semitones + 60 == 66 + transpose);
+    CHECK(on[1].e.semitones + 60 == 69 + transpose);
     bank.arp[a::Scale] = a::MinorPenta;
     bank.arpRoot = 0; // F minor pentatonic, third degree B-flat
     ribbon.setBank(0, bank);
     f.r.blocks(1);
-    REQUIRE(rec.of(NoteKind::On).size() == 1);
-    CHECK(rec.of(NoteKind::Off).empty());
-    pad.velocity = 0;
-    REQUIRE(router.pushLive(pad));
-    f.r.blocks(1);
-    REQUIRE(rec.of(NoteKind::Off).size() == 1);
-    CHECK(rec.of(NoteKind::Off).front().e.semitones + 60 == 66);
-    pad.velocity = 100;
-    REQUIRE(router.pushLive(pad));
-    f.r.blocks(1);
     REQUIRE(rec.of(NoteKind::On).size() == 2);
-    CHECK(rec.of(NoteKind::On).back().e.semitones + 60 == 70);
+    CHECK(rec.of(NoteKind::Off).empty());
+    REQUIRE(router.pushLive(pad)); // a second down replaces the first note without lifting the other pad
+    f.r.blocks(1);
+    on = rec.of(NoteKind::On);
+    REQUIRE(on.size() == 3);
+    CHECK(on.back().e.semitones + 60 == 70 + transpose);
+    REQUIRE(rec.of(NoteKind::Off).size() == 1);
     bank.arpLinkPads = false;
     ribbon.setBank(0, bank);
-    pad.velocity = 0;
+    other.velocity = pad.velocity = 0;
+    REQUIRE(router.pushLive(other));
     REQUIRE(router.pushLive(pad));
     f.r.blocks(1);
-    REQUIRE(rec.of(NoteKind::Off).size() == 2);
-    CHECK(rec.of(NoteKind::Off).back().e.semitones + 60 == 70);
+    const auto off = rec.of(NoteKind::Off);
+    REQUIRE(off.size() == on.size());
+    for (std::size_t i = 0; i < on.size(); ++i)
+    {
+        CHECK(off[i].e.noteId == on[i].e.noteId);
+        CHECK(off[i].e.semitones == on[i].e.semitones);
+    }
     f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("Link Pads: the last pad lift ends the arp after live key changes", "[midifx][ribbon]")
+{
+    namespace a = model::touch;
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::As1, model::TrackType::Plugin);
+    Fx f;
+    f.track().type = type;
+    f.track().midiScale.type = 6;
+    Recorder rec(*f.r.e);
+    f.install();
+    const bool plugin = type == model::TrackType::Plugin;
+    if (plugin)
+        f.r.e->setInstrument(0, 0, &rec);
+    auto& router = f.r.e->router();
+    router.setPadMode(engine::notes::PadMode::Scale);
+    auto& ribbon = armStrip(f, true);
+    engine::mod::RibbonBank bank;
+    bank.arp = ribbon.arp();
+    bank.arpLinkPads = true;
+    ribbon.setBank(0, bank);
+    f.r.blocks(1);
+    const auto pad = [&](int i, std::uint8_t velocity) {
+        engine::notes::LiveNote note;
+        note.pad = static_cast<std::int8_t>(i);
+        note.velocity = velocity;
+        REQUIRE(router.pushLive(note));
+    };
+    const auto t0 = f.r.frame();
+    const auto trigger = [&](int step) {
+        while (f.r.frame() < t0 + (step + .15) * kSps)
+            f.r.blocks(1);
+        CHECK(f.r.e->touchArp().playhead() == step);
+    };
+    pad(0, 100);
+    pad(2, 100);
+    ribbon.onStrip(87, true);
+    trigger(0);
+    bank.arpRoot = 3;
+    bank.arp[a::Scale] = a::Major;
+    ribbon.setBank(0, bank);
+    trigger(1);
+    bank.arpRoot = 5;
+    bank.arp[a::Scale] = a::MinorPenta;
+    ribbon.setBank(0, bank);
+    trigger(2);
+    pad(0, 0);
+    trigger(3);
+    const auto lift = f.r.frame();
+    pad(2, 0);
+    f.r.blocks(180); // keep the strip touched, so the pad lift must stop the notes on its own
+    CHECK(f.r.e->touchArp().playhead() == -1);
+    CHECK(f.r.e->touchArp().size() == 0);
+    constexpr int pitches[]{60, 66, 64, 69};
+    if (plugin)
+    {
+        const auto on = rec.of(NoteKind::On), off = rec.of(NoteKind::Off);
+        REQUIRE(on.size() == std::size(pitches));
+        REQUIRE(off.size() == on.size());
+        for (std::size_t i = 0; i < on.size(); ++i)
+        {
+            CHECK(on[i].e.semitones + 60 == pitches[i]);
+            CHECK(off[i].e.semitones == on[i].e.semitones);
+            CHECK(off[i].e.noteId == on[i].e.noteId);
+        }
+        CHECK(off.back().frame == lift);
+        f.r.e->setInstrument(0, 0, nullptr);
+    }
+    else
+    {
+        const auto on = f.ons(), off = f.r.sent(0x80);
+        REQUIRE(on.size() == std::size(pitches));
+        REQUIRE(off.size() == on.size());
+        for (std::size_t i = 0; i < on.size(); ++i)
+        {
+            CHECK(on[i].bytes[1] == pitches[i]);
+            CHECK(off[i].bytes[1] == on[i].bytes[1]);
+        }
+        CHECK(off.back().frame == lift);
+    }
 }
 
 TEST_CASE("Touch strip: an active CC sweeps and returns without a trigger", "[midi][ribbon]")

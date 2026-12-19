@@ -23,6 +23,7 @@ bool TouchArp::capture(const NoteEvent& e) noexcept
     {
         n_ = 0;
         inputCount_ = count_ = 0;
+        inputDirty_ = chordDirty_ = true;
         return false;
     }
     if (e.source != NoteSource::Pad && e.source != NoteSource::Midi)
@@ -32,6 +33,7 @@ bool TouchArp::capture(const NoteEvent& e) noexcept
         if (n_ >= static_cast<int>(keys_.size()))
             return false;
         inputCount_ = 0; // a new press replaces the chord retained by HOLD
+        inputDirty_ = true;
         keys_[static_cast<std::size_t>(n_++)] = {e.noteId, e.semitones, e.absoluteNote, e.scalePad ? e.pad : -1};
         return true;
     }
@@ -42,6 +44,7 @@ bool TouchArp::capture(const NoteEvent& e) noexcept
         if (e.kind == NoteKind::Off || e.padReleased)
         {
             --n_;
+            inputDirty_ = true;
             for (int j = i; j < n_; ++j)
                 keys_[static_cast<std::size_t>(j)] = keys_[static_cast<std::size_t>(j + 1)];
         }
@@ -55,6 +58,8 @@ void TouchArp::setPadScale(std::optional<model::touch::PadScale> scale) noexcept
     if (scale == padScale_)
         return;
     padScale_ = scale;
+    chordDirty_ = true;
+    rootPads_ = padScale_ ? padScale_->rootPads() : 0;
     if (padScale_)
         for (int pad = 0; pad < base::kPads; ++pad)
             padKeys_[static_cast<std::size_t>(pad)] = padScale_->key(pad);
@@ -62,8 +67,13 @@ void TouchArp::setPadScale(std::optional<model::touch::PadScale> scale) noexcept
 
 void TouchArp::updateChord(int firstNote, bool hold) noexcept
 {
-    if (! hold || ! inputCount_ || ! count_)
+    // HOLD keeps the captured inputs, including their pad identities. The current layout still resolves those pads.
+    const bool refreshInputs = ! hold || ! inputCount_ || ! count_;
+    if (refreshInputs && (inputDirty_ || firstNote_ != firstNote || (holdingChord_ && ! hold)))
     {
+        firstNote_ = firstNote;
+        inputDirty_ = false;
+        chordDirty_ = true;
         inputCount_ = n_;
         for (int i = 0; i < n_; ++i)
         {
@@ -72,19 +82,26 @@ void TouchArp::updateChord(int firstNote, bool hold) noexcept
             inputs_[static_cast<std::size_t>(i)] = {k.absolute >= 0 ? k.absolute : key, k.pad};
         }
     }
+    holdingChord_ = hold;
+    if (! chordDirty_)
+        return;
+    chordDirty_ = false;
     count_ = 0;
     linkedChord_ = 0;
     for (int i = 0; i < inputCount_; ++i)
     {
         const auto& input = inputs_[static_cast<std::size_t>(i)];
         const bool linked = padScale_ && input.pad >= 0;
-        const int key = linked ? padKeys_[static_cast<std::size_t>(input.pad)] : input.key;
+        const int key = linked ? padKey(input.pad) : input.key;
         if (key < 0 || key > 127)
             continue;
         bool duplicate = false;
         for (int j = 0; j < count_; ++j)
             if (chord_[static_cast<std::size_t>(j)] == key && ((linkedChord_ >> j & 1u) != 0) == linked)
+            {
                 duplicate = true;
+                break;
+            }
         if (! duplicate)
         {
             if (linked)
