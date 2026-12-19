@@ -2,6 +2,7 @@
 
 #include "gui/theme/Draw.h"
 #include "gui/widgets/WaveformEditor.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -287,9 +288,18 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
 void TakeStrip::draw(DrawList& dl, const UiContext& ctx, const TakeStripModel& m)
 {
     const auto& p = ctx.palette;
-    const auto r = kRect;
+    auto r = kRect;
+    if (! m.name.empty())
+        r.w = kRename.x - r.x - 8;
     draw::plotPanel(dl, p, r, tk::radiusS);
     dl.text(r.x + 16, r.y + 18, Align::Left, TextStyleId::Caption, p.text3, "LAST TAKE");
+    if (! m.name.empty())
+    {
+        char fit[256];
+        const auto name = TrackTile::middleTruncate(m.name, r.w - 300, TextStyleId::Label, ctx.measure, fit, sizeof fit);
+        dl.text(r.x + 136, r.y + 18, Align::Left, TextStyleId::Label, p.text1, name);
+        dl.text(r.right() - 16, r.y + 18, Align::Right, TextStyleId::Caption, p.text2, m.caption);
+    }
     if (! m.hasTake)
         return;
     const float x0 = r.x + 24, w = r.w - 48;
@@ -298,6 +308,7 @@ void TakeStrip::draw(DrawList& dl, const UiContext& ctx, const TakeStripModel& m
     dl.fill({tx, r.y + 28, tw, 28}, theme::withOpacity(m.colour, 0.35f), tk::radiusXs);
     const float nx = tx + w * static_cast<float>(m.nudge);
     dl.stroke({nx, r.y + 28, tw, 28}, p.text1, 2, tk::radiusXs);
-    dl.text(tx + tw + 20, r.y + 42, Align::Left, TextStyleId::Caption, p.text2, m.caption);
+    if (m.name.empty())
+        dl.text(tx + tw + 20, r.y + 42, Align::Left, TextStyleId::Caption, p.text2, m.caption);
 }
 } // namespace gui
