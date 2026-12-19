@@ -569,11 +569,15 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     }
 
     // A live loop uses note locks, but pads and a reopened project use the track's stored playback region.
-    void nudgeLive(int nudge)
+    void nudgeLive(int nudge, edit::Coalesce coalesce)
     {
+        const bool onLiveTake = liveTrack >= 0 && ! liveSample.empty() && ownsLiveWindow() &&
+                                plays(liveScene, liveTrack, liveSample);
+        if (onLiveTake)
+            nudge = static_cast<int>(std::clamp<std::int64_t>(nudge, -liveMargin, liveMargin));
         settings[gui::screens::kLiveNudge] = static_cast<float>(nudge);
         send(gui::screens::kLiveNudge);
-        if (liveTrack < 0 || liveSample.empty() || ! ownsLiveWindow() || ! plays(liveScene, liveTrack, liveSample))
+        if (! onLiveTake)
             return;
         const auto r = liveRegion(liveMargin, liveLength, nudge);
         const auto& p = sh.project().scenes[static_cast<std::size_t>(liveScene)]
@@ -581,7 +585,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (p.start == r.start && p.loopStart == r.loopStart && p.length == r.length)
             return;
         const auto scope = base::Scope::ofTrack(base::SceneIndex {liveScene}, base::TrackIndex {liveTrack});
-        auto group = std::make_unique<edit::CommandGroup>("NUDGE LIVE TAKE", edit::Coalesce::Yes);
+        auto group = std::make_unique<edit::CommandGroup>("NUDGE LIVE TAKE", coalesce);
         using Id = params::ParamId;
         group->add(std::make_unique<edit::SetParam>(Id::PlaybackStart, scope, static_cast<double>(r.start)));
         group->add(std::make_unique<edit::SetParam>(Id::PlaybackLoopStart, scope, static_cast<double>(r.loopStart)));
@@ -1827,7 +1831,7 @@ void registerSampling(UiRouter& r, Shared& sh)
             return false;
         if (c.a == gui::screens::kLiveNudge)
         {
-            part->nudgeLive(c.b);
+            part->nudgeLive(c.b, edit::Coalesce::Yes);
             return true;
         }
         part->settings[static_cast<std::size_t>(c.a)] = static_cast<float>(c.b);
@@ -1872,7 +1876,7 @@ void registerSampling(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("live.nudge", [part](const gui::UiCommand& c) {
-        part->nudgeLive(c.a);
+        part->nudgeLive(c.a, edit::Coalesce::No);
         return true;
     });
     // UNLOAD: the live take off its own slot (the header), whatever scene and track the screen names.
