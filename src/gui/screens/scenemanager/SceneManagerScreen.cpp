@@ -1123,7 +1123,10 @@ private:
         ListRequest r;
         r.title = "IMPORT SCENE";
         for (int i = 0; i < static_cast<int>(entries.size()); ++i)
-            r.items.push_back({entries[static_cast<std::size_t>(i)].name, {}, {}, i});
+        {
+            const auto& entry = entries[static_cast<std::size_t>(i)];
+            r.items.push_back({.label = entry.name, .value = i, .detail = entry.location});
+        }
         r.onChoose = [this, &source, scene, entries = std::move(entries)](int, const ListItem& item)
         {
             const auto entry = entries[static_cast<std::size_t>(item.value)];

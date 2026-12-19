@@ -35,8 +35,10 @@ inline constexpr std::size_t kMaxWavDatBytes = 64 * 1024;
 Result<WavDat> parseWavDat(std::span<const std::byte>);
 
 // "…/PIONEER DJ SAMPLER/Projects/x.prj" → "…/PIONEER DJ SAMPLER" (a TORAIZ folder likewise); else the parent of a
-// Projects/ or System/ folder; else the file's folder.
+// containing Projects/ or System/ folder; else the file's folder.
 fs::path inferDiskRoot(const fs::path& projectFile);
+// The volume itself and any standard stock disk directories directly inside it.
+std::vector<fs::path> stockDiskRoots(const fs::path& volume);
 
 // The stock projects on a disk: every *.prj in its Projects/ folders (their subfolders included), the resume file
 // System/data.rsm, and *.prj files at the disk's root, sorted by path. `root` is a volume, its "PIONEER DJ SAMPLER"
@@ -60,6 +62,7 @@ struct StockProjects
 enum class StockScan : std::uint8_t
 {
     ProjectList, // the disk's Projects/ and System/ folders only (fast: the project list on the unit)
+    ProjectBrowser, // same walk, also include visible .tpkg files for OPEN
     References   // every folder below root, kMaxProjectDepth deep (sample reference checks)
 };
 Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan = StockScan::ProjectList);
@@ -72,8 +75,8 @@ struct StockVolume
 
 struct StockDiskOptions
 {
-    fs::path diskRoot;                // the project's disk (inferDiskRoot); every volume falls back to it
-    std::vector<StockVolume> volumes; // tried before diskRoot for their volume
+    fs::path diskRoot;                // the project's disk (inferDiskRoot) for unmapped URLs
+    std::vector<StockVolume> volumes; // an explicit mapping confines that volume to these roots
     bool searchByName = true;         // a URL not found where it points: the first file of that name on the disks
     int indexMaxFiles = 20000, indexMaxDepth = 8;
 };
