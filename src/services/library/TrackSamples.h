@@ -74,6 +74,8 @@ public:
     void cancel(base::SceneIndex, base::TrackIndex);
     void clear(base::SceneIndex, base::TrackIndex);
     void clearAll();
+    // A verified move of the same audio and tempo file. Keep installed voices and buffers in place.
+    void moved(const std::filesystem::path& source, const std::filesystem::path& target);
     // Moves every slot holding `oldBuffer` to `newBuffer` (wire SamplePool::onReplaced here).
     void replace(const dsp::SampleBuffer* oldBuffer, const dsp::SampleBuffer* newBuffer);
 

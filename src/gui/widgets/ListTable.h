@@ -38,6 +38,7 @@ struct ListTableModel
     bool previewing = false;     // ▶ PREVIEW after the focused file
     float loading = -1;          // progress 0–1 of the focused row's load, < 0 none
     int loadingRow = -1;
+    bool sortable = false;
     std::function<std::string_view(int)> folderCount {}; // visible folder rows only
 };
 
@@ -45,6 +46,7 @@ class ListTable
 {
 public:
     static constexpr RectF kPanel{224, 152, 1040, 456};
+    static constexpr RectF kSort{1032, 152, 232, 48};
     static constexpr float kRowY0 = 200, kRowH = 44;
     static constexpr int kVisible = 9;
     static void draw(DrawList&, const UiContext&, const ListTableModel&);

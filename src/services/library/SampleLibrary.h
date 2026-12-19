@@ -26,6 +26,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -107,8 +108,10 @@ public:
 
     // Count exactly the visible direct children without probing audio headers or sorting.
     static std::optional<std::size_t> countChildren(const std::filesystem::path&, bool libraryRoot);
-    static std::vector<Entry> listIn(const std::vector<Location>&, std::string_view aliasPath, SortOrder);
-    static std::vector<Entry> searchIn(const std::vector<Location>&, std::string_view text, std::size_t maxResults);
+    static std::vector<Entry> listIn(const std::vector<Location>&, std::string_view aliasPath, SortOrder,
+                                     std::stop_token stop = {});
+    static std::vector<Entry> searchIn(const std::vector<Location>&, std::string_view text, std::size_t maxResults,
+                                       std::stop_token stop = {});
 
 private:
     Workers& workers_;

@@ -9,6 +9,7 @@
 // an interface the domain implements rather than a set of command ids.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -28,13 +29,17 @@ struct ProjectEntry
     std::string path;             // where it is (the source's key: two locations may hold the same name)
     bool foreign = false;         // a reference project (.prj) in a read-only location: OPEN imports it as a copy
     bool v1 = false;              // saved by freesp16 v1 (V1 badge): OPEN imports its stock project again
+    std::array<std::uint64_t, 3> volumeId {}; // USB project location at scan time
 };
 
 enum class ProjectSort : std::uint8_t
 {
     Modified, // newest first (default)
-    Name      // A → Z
+    Name,     // A → Z
+    Scenes,
+    Location
 };
+void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool reverse = false);
 enum class SaveTarget : std::uint8_t
 {
     Save,   // the current file (an unsaved project takes `name`)
@@ -101,6 +106,12 @@ public:
         done(false, "EXPORT SCENE is not available yet");
     }
     virtual std::vector<ProjectEntry> scenePacks() { return {}; }
+    using Listed = std::function<void(std::vector<ProjectEntry>)>;
+    // Complete on the message thread. The screen may have closed during the scan.
+    virtual void requestList(ProjectSort sort, bool scenes, Listed done)
+    {
+        done(scenes ? scenePacks() : list(sort));
+    }
     virtual void importScene(const ProjectEntry& entry, std::function<void(bool ok, std::string message)> done, int scene = -1)
     {
         (void) entry, (void) scene;

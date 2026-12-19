@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/Result.h"
+#include "base/os/File.h"
 #include "services/library/Locations.h"
 
 #include <chrono>
@@ -42,8 +43,30 @@ struct Change
     friend bool operator==(const Change&, const Change&) = default;
 };
 
+struct FileStamp
+{
+    fs::path path;
+    std::uintmax_t size = 0;
+    fs::file_time_type writeTime {};
+    friend bool operator==(const FileStamp&, const FileStamp&) = default;
+};
+struct FileSource
+{
+    base::os::OpenDirectory::Identity directory;
+    FileStamp primary, companion;
+    friend bool operator==(const FileSource&, const FileSource&) = default;
+};
+struct TrashSource
+{
+    fs::path root;
+    FileSource files;
+    friend bool operator==(const TrashSource&, const TrashSource&) = default;
+};
+
 struct References
 {
+    std::vector<FileSource> sources;
+    std::vector<base::os::OpenDirectory::Identity> destinations;
     std::vector<fs::path> native, stock, recovery;
     // Values this build does not name (a newer version's) in the project.cbor of `native`: a move rewrites that chunk
     // with the defaults (the scenes are carried over), and the review says so.
@@ -56,14 +79,10 @@ struct TrashItem
     fs::path entry, original;
     fs::path savedFile() const;
 };
-struct TrashSource
-{
-    fs::path root, file;
-    std::uintmax_t size = 0;
-    fs::file_time_type writeTime {};
-    friend bool operator==(const TrashSource&, const TrashSource&) = default;
-};
 
+// Check a generated take name without enumerating the entire recordings folder.
+base::Result<bool> recordingNameFree(const fs::path& file);
+base::Result<FileSource> inspectRecording(const fs::path& file);
 base::Result<References> references(const Catalog&, std::span<const Change>);
 bool rebind(std::vector<model::SampleRef>&, const services::library::SampleRoots&, std::span<const Change>);
 bool uses(std::span<const model::SampleRef>, const services::library::SampleRoots&, std::span<const Change>);
@@ -78,6 +97,7 @@ std::vector<std::string> missingSamples(const model::Project&, const services::l
 struct RelinkedProject
 {
     std::string before, after; // manifest ids, empty if the open project was not rewritten
+    std::size_t removed = 0; // originals actually removed in order, including a partial cleanup
 };
 
 // Copy first, commit each referenced bundle, then remove originals. A failed bundle write leaves both copies.

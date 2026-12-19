@@ -245,6 +245,20 @@ void TrackSamples::clearAll()
             clear(s, t);
 }
 
+void TrackSamples::moved(const fs::path& source, const fs::path& target)
+{
+    pool_.moved(source, target);
+    const auto path = modelPathOf(target, roots_);
+    for (auto& sl : slots_)
+        if (sl.buffer && sl.file == source)
+        {
+            if (sl.fileLoad && sl.replaces == sl.path)
+                sl.replaces = path;
+            sl.path = path;
+            sl.file = target;
+        }
+}
+
 void TrackSamples::replace(const dsp::SampleBuffer* oldBuffer, const dsp::SampleBuffer* newBuffer)
 {
     if (oldBuffer == nullptr || oldBuffer == newBuffer)
