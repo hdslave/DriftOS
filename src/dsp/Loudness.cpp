@@ -1,8 +1,10 @@
 #include "dsp/Loudness.h"
 
 #include "base/simd/F32x4.h"
+#include "base/simd/MultiplyLane.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace dsp::loudness
@@ -51,20 +53,31 @@ KWeighting kWeighting(double sampleRate) noexcept
 
 double KFilter::sumSquares(const float* x, int n) noexcept
 {
+    // Skip only settled digital silence. Even a very quiet filter tail contributes to the open step.
+    if (n > 0 && x[0] == 0.0f && s1_ == 0.0 && s2_ == 0.0 && h1_ == 0.0 && h2_ == 0.0 &&
+        std::all_of(x, x + n, [](float sample) { return sample == 0.0f; }))
+        return 0.0;
     const auto& a = k_.shelf;
     const auto& b = k_.highpass;
     double s1 = s1_, s2 = s2_, h1 = h1_, h2 = h2_, sum = 0.0;
-    for (int i = 0; i < n; ++i)
-    {
-        const auto in = static_cast<double>(x[i]);
-        const double y1 = a.b0 * in + s1;
-        s1 = a.b1 * in - a.a1 * y1 + s2;
-        s2 = a.b2 * in - a.a2 * y1;
-        const double y2 = b.b0 * y1 + h1;
-        h1 = b.b1 * y1 - b.a1 * y2 + h2;
-        h2 = b.b2 * y1 - b.a2 * y2;
-        sum += y2 * y2;
-    }
+    // The standard high-pass has unit outer coefficients at every rate. Keep the general case for custom setups.
+    const auto process = [&](bool unit) {
+        for (int i = 0; i < n; ++i)
+        {
+            const auto in = static_cast<double>(x[i]);
+            const double y1 = a.b0 * in + s1;
+            s1 = a.b1 * in - a.a1 * y1 + s2;
+            s2 = a.b2 * in - a.a2 * y1;
+            const double y2 = (unit ? y1 : b.b0 * y1) + h1;
+            h1 = b.b1 * y1 - b.a1 * y2 + h2;
+            h2 = (unit ? y1 : b.b2 * y1) - b.a2 * y2;
+            sum += y2 * y2;
+        }
+    };
+    if (b.b0 == 1.0 && b.b2 == 1.0)
+        process(true);
+    else
+        process(false);
     // A long silence decays the state towards denormals: below −400 dB it is silence.
     constexpr double kTiny = 1e-20;
     const auto flush = [](double& v) noexcept {
@@ -100,7 +113,16 @@ float TruePeak::process(const float* x, int n) noexcept
     constexpr int kChunk = 64, kPast = kTaps - 1; // the engine's block
     std::array<float, kPast + kChunk> w;          // the last 11 inputs and this chunk's
     auto peak = F32x4::zero();
-    float rest = 0.0f;
+    // One vector holds all four phases of a tap. Read the twelve samples in three groups of four,
+    // newest first. Each lane adds in the original tap order, even at the end of a short block.
+    static_assert(kTaps % 4 == 0);
+    static constexpr auto coefficients = [] {
+        std::array<std::array<float, kPhases>, kTaps> c {};
+        for (std::size_t k = 0; k < kTaps; ++k)
+            for (std::size_t p = 0; p < kPhases; ++p)
+                c[k][p] = kTruePeakFir[p][k];
+        return c;
+    }();
     for (int at = 0; at < n; at += kChunk)
     {
         const int m = std::min(n - at, kChunk);
@@ -108,31 +130,24 @@ float TruePeak::process(const float* x, int n) noexcept
         std::copy_n(x + at, m, w.data() + kPast);
         std::copy_n(w.data() + m, kPast, past_.data());
         const float* now = w.data() + kPast;
-        // Four samples at a time, a phase after the other; every value adds its twelve products in the order of the
-        // taps. What is left over of a chunk is done with the samples before it again.
-        for (const auto& phase : kTruePeakFir)
+        for (int i = 0; i < m; ++i)
         {
-            std::array<F32x4, kTaps> c;
-            for (std::size_t k = 0; k < c.size(); ++k)
-                c[k] = F32x4::splat(phase[k]);
-            for (int i = 0; m >= 4 && i < m; i += 4)
+            const float* s = now + i;
+            auto y = F32x4::zero();
+            for (int k = 0; k < kTaps; k += 4)
             {
-                const float* s = now + std::min(i, m - 4);
-                auto y = F32x4::load(s) * c[0];
-                for (int k = 1; k < kTaps; ++k)
-                    y = y + F32x4::load(s - k) * c[static_cast<std::size_t>(k)];
-                peak = max(peak, abs(y));
+                const auto v = F32x4::load(s - k - 3);
+                const auto* taps = coefficients.data() + k;
+                const auto first = multiplyLane<3>(F32x4::load(taps[0].data()), v);
+                y = k == 0 ? first : y + first;
+                y = y + multiplyLane<2>(F32x4::load(taps[1].data()), v);
+                y = y + multiplyLane<1>(F32x4::load(taps[2].data()), v);
+                y = y + multiplyLane<0>(F32x4::load(taps[3].data()), v);
             }
-            for (int i = 0; m < 4 && i < m; ++i)
-            {
-                float y = now[i] * phase[0];
-                for (int k = 1; k < kTaps; ++k)
-                    y += now[i - k] * phase[static_cast<std::size_t>(k)];
-                rest = std::max(rest, std::abs(y));
-            }
+            peak = max(peak, abs(y));
         }
     }
-    return std::max(horizontalMax(peak), rest);
+    return horizontalMax(peak);
 }
 
 float TruePeak::processAbove(const float* x, int n, float samplePeak, float floor) noexcept
@@ -149,14 +164,14 @@ void LoudnessHistogram::allocate() // rt-ok: message thread (prepare)
 {
     counts_.assign(kBins, 0u);  // rt-ok: message thread
     energy_.assign(kBins, 0.0); // rt-ok: message thread
-    energySum_ = 0.0;
-    count_ = 0;
+    clear();
 }
 
 void LoudnessHistogram::clear() noexcept
 {
-    std::fill(counts_.begin(), counts_.end(), 0u);
-    std::fill(energy_.begin(), energy_.end(), 0.0);
+    occupied_.fill(0);
+    first_ = kBins;
+    end_ = 0;
     energySum_ = 0.0;
     count_ = 0;
 }
@@ -172,7 +187,18 @@ void LoudnessHistogram::add(double energy) noexcept
     const double l = lufs(energy);
     if (counts_.empty() || ! (l > kAbsoluteGateLufs))
         return;
-    const auto b = static_cast<std::size_t>(binOf(l));
+    const int bin = binOf(l);
+    const auto b = static_cast<std::size_t>(bin);
+    auto& bits = occupied_[b / kGroup];
+    const auto bit = 1u << (b % kGroup);
+    if ((bits & bit) == 0)
+    {
+        bits |= bit;
+        first_ = std::min(first_, bin);
+        end_ = std::max(end_, bin + 1);
+        counts_[b] = 0;
+        energy_[b] = 0.0;
+    }
     ++counts_[b];
     energy_[b] += energy;
     energySum_ += energy;
@@ -185,13 +211,33 @@ int LoudnessHistogram::gateBin(double relativeLu, double& gate) const noexcept
         return -1;
     gate = lufs(energySum_ / static_cast<double>(count_)) + relativeLu;
     if (gate < kLowLufs)
-        return 0;
+        return first_;
     int b = binOf(gate);
     // The gate's own bin: its blocks lie within 0.01 LU of the gate; take them by their mean loudness.
     const auto at = static_cast<std::size_t>(b);
-    if (counts_[at] != 0 && ! (lufs(energy_[at] / counts_[at]) > gate))
+    if ((occupied_[at / kGroup] & (1u << (at % kGroup))) && counts_[at] != 0 &&
+        ! (lufs(energy_[at] / counts_[at]) > gate))
         ++b;
-    return b < kBins ? b : -1;
+    return b < end_ ? std::max(b, first_) : -1;
+}
+
+// Keep the original order of additions, including when a program fills many bins.
+template <class Visitor>
+void LoudnessHistogram::visit(int first, Visitor visitBin) const noexcept
+{
+    auto mask = ~0u << (first % kGroup);
+    for (int group = first / kGroup; group * kGroup < end_; ++group)
+    {
+        auto bits = occupied_[static_cast<std::size_t>(group)] & mask;
+        while (bits != 0)
+        {
+            const auto b = static_cast<std::size_t>(group * kGroup + std::countr_zero(bits));
+            if (! visitBin(b))
+                return;
+            bits &= bits - 1;
+        }
+        mask = ~0u;
+    }
 }
 
 double LoudnessHistogram::gated(double relativeLu) const noexcept
@@ -202,12 +248,11 @@ double LoudnessHistogram::gated(double relativeLu) const noexcept
         return static_cast<double>(kSilenceLufs);
     double e = 0.0;
     std::uint64_t n = 0;
-    for (int b = first; b < kBins; ++b)
-    {
-        const auto at = static_cast<std::size_t>(b);
+    visit(first, [&](std::size_t at) {
         e += energy_[at];
         n += counts_[at];
-    }
+        return true;
+    });
     return n != 0 ? lufs(e / static_cast<double>(n)) : static_cast<double>(kSilenceLufs);
 }
 
@@ -218,8 +263,10 @@ bool LoudnessHistogram::percentiles(double relativeLu, double& low, double& high
     if (first < 0)
         return false;
     std::uint64_t n = 0;
-    for (int b = first; b < kBins; ++b)
-        n += counts_[static_cast<std::size_t>(b)];
+    visit(first, [&](std::size_t at) {
+        n += counts_[at];
+        return true;
+    });
     if (n == 0)
         return false;
     // Ranks in the sorted values (0-based, rounded), as the reference implementation of Tech 3342 picks them.
@@ -227,9 +274,8 @@ bool LoudnessHistogram::percentiles(double relativeLu, double& low, double& high
     const auto highRank = static_cast<std::uint64_t>(static_cast<double>(n - 1) * 0.95 + 0.5);
     std::uint64_t seen = 0;
     bool haveLow = false;
-    for (int b = first; b < kBins; ++b)
-    {
-        seen += counts_[static_cast<std::size_t>(b)];
+    visit(first, [&](std::size_t b) {
+        seen += counts_[b];
         const double centre = kLowLufs + (static_cast<double>(b) + 0.5) * kStepLu;
         if (! haveLow && seen > lowRank)
         {
@@ -239,9 +285,10 @@ bool LoudnessHistogram::percentiles(double relativeLu, double& low, double& high
         if (seen > highRank)
         {
             high = centre;
-            return true;
+            return false;
         }
-    }
-    return false;
+        return true;
+    });
+    return seen > highRank;
 }
 } // namespace dsp::loudness

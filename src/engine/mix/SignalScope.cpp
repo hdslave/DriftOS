@@ -25,9 +25,11 @@ void picked(SignalScope::Stereo s, int channel, Trace& out) noexcept
         return copied(s.r, out);
     if (s.l == nullptr || s.r == nullptr)
     {
-        copied(s.l != nullptr ? s.l : s.r, out);
-        for (auto& v : out)
-            v *= 0.5f;
+        const auto* x = s.l != nullptr ? s.l : s.r;
+        if (x == nullptr)
+            return out.fill(0.0f);
+        for (std::size_t i = 0; i < out.size(); ++i)
+            out[i] = x[i] * 0.5f;
         return;
     }
     using base::simd::F32x4;
@@ -78,20 +80,21 @@ void SignalScope::process(Stereo first, Stereo second) noexcept
         return;
     if (lost_)
         ++take_;
-    chunk_.take = take_;
-    chunk_.first = first_;
-    chunk_.second = second_;
-    chunk_.channel = channel_;
-    if (paired())
-    {
-        picked(first, channel_, chunk_.a);
-        picked(second, channel_, chunk_.b);
-    }
-    else
-    {
-        copied(first.l, chunk_.a);
-        copied(first.r, chunk_.b);
-    }
-    lost_ = ! chunks_.push(chunk_);
+    lost_ = ! chunks_.pushWith([&](ScopeChunk& chunk) noexcept {
+        chunk.take = take_;
+        chunk.first = first_;
+        chunk.second = second_;
+        chunk.channel = channel_;
+        if (paired())
+        {
+            picked(first, channel_, chunk.a);
+            picked(second, channel_, chunk.b);
+        }
+        else
+        {
+            copied(first.l, chunk.a);
+            copied(first.r, chunk.b);
+        }
+    });
 }
 } // namespace engine::mix

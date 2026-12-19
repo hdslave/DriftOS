@@ -318,3 +318,54 @@ TEST_CASE("loudness: the K-filter state does not decay into denormals", "[loudne
         last = f.sumSquares(x.data(), 64);
     CHECK(last == 0.0);
 }
+
+TEST_CASE("loudness: sparse and dense bins keep the exact gate, ranks and reset", "[loudness]")
+{
+    L::LoudnessHistogram h;
+    h.allocate();
+    const auto energy = [](int bin) { return L::energyOf(-70.0 + (bin + 0.5) * 0.01); };
+    const auto check = [&](int stride) {
+        h.clear();
+        double lo = 0.0, hi = 0.0;
+        REQUIRE_FALSE(h.percentiles(-200.0, lo, hi));
+        double sum = 0.0;
+        std::vector<int> bins;
+        for (int i = 0; i < L::LoudnessHistogram::kBins; i += stride)
+            bins.push_back(i);
+        for (auto it = bins.rbegin(); it != bins.rend(); ++it)
+            h.add(energy(*it));
+        for (int bin : bins)
+            sum += energy(bin);
+        REQUIRE(h.count() == bins.size());
+        CHECK(h.gated(-200.0) == L::lufs(sum / static_cast<double>(bins.size())));
+        REQUIRE(h.percentiles(-200.0, lo, hi));
+        const auto rank = [&](double fraction) {
+            const auto i = static_cast<std::size_t>(static_cast<double>(bins.size() - 1) * fraction + 0.5);
+            return -70.0 + (bins[i] + 0.5) * 0.01;
+        };
+        CHECK(lo == rank(0.10));
+        CHECK(hi == rank(0.95));
+    };
+    for (int stride : {1, 32, 31, 127, 7999})
+        check(stride);
+    h.clear();
+    h.add(energy(32));
+    h.add(energy(32));
+    h.add(energy(31));
+    CHECK(h.gated(-200.0) == L::lufs((energy(31) + 2.0 * energy(32)) / 3.0));
+    CHECK(h.gated(1.0) == static_cast<double>(L::kSilenceLufs));
+}
+
+TEST_CASE("loudness: non-unit high-pass coefficients and a tail into silence", "[loudness]")
+{
+    L::KWeighting k;
+    k.highpass.b0 = 0.25;
+    k.highpass.b2 = 0.125;
+    L::KFilter filter;
+    filter.setup(k);
+    constexpr float input[] {1.0f, 2.0f, 4.0f};
+    constexpr float silence[] {0.0f, 0.0f, 0.0f};
+    CHECK(filter.sumSquares(input, 3) == 0.25 * 0.25 + 0.5 * 0.5 + 1.125 * 1.125);
+    CHECK(filter.sumSquares(silence, 3) == 0.25 * 0.25 + 0.5 * 0.5);
+    CHECK(filter.sumSquares(silence, 3) == 0.0);
+}

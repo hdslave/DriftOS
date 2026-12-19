@@ -225,3 +225,23 @@ TEST_CASE("MpscQueue: neighboring sequence numbers across both counter boundarie
     STATIC_REQUIRE(sequenceDistance(last, 0) == -1);
     STATIC_REQUIRE(sequenceDistance(0, last) == 1);
 }
+
+TEST_CASE("SpscQueue: fill in place skips a full queue and preserves FIFO across wrap")
+{
+    SpscQueue<int, 2> q;
+    int calls = 0;
+    const auto fill = [&](int& slot) noexcept { slot = ++calls; };
+    REQUIRE(q.push(7));
+    REQUIRE(q.pushWith(fill));
+    REQUIRE_FALSE(q.pushWith(fill));
+    REQUIRE(calls == 1);
+    int value = 0;
+    REQUIRE(q.pop(value));
+    REQUIRE(value == 7);
+    REQUIRE(q.pushWith(fill));
+    REQUIRE(q.pop(value));
+    REQUIRE(value == 1);
+    REQUIRE(q.pop(value));
+    REQUIRE(value == 2);
+    REQUIRE_FALSE(q.pop(value));
+}
