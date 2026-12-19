@@ -376,7 +376,7 @@ bool writeFxKnob(model::EffectSlot& s, const fx::EffectParamSet* set, std::uint8
         return true;
     }
     const auto* param = set ? fx::paramByK(*set, k) : nullptr;
-    if (! param || s.knob(k, fx::defaultFor(*param, bit)) == value)
+    if (! param || s.knob(k, static_cast<double>(fx::defaultFor(*param, bit))) == value)
         return false;
     if (k < base::kEffectPage)
     {
@@ -385,7 +385,8 @@ bool writeFxKnob(model::EffectSlot& s, const fx::EffectParamSet* set, std::uint8
             s.shiftParams.emplace();
             for (const auto& d : set->params)
                 if (d.k >= base::kKnobs && d.k < base::kEffectPage)
-                    (*s.shiftParams)[static_cast<std::size_t>(d.k - base::kKnobs)] = fx::defaultFor(d, bit);
+                    (*s.shiftParams)[static_cast<std::size_t>(d.k - base::kKnobs)] =
+                        static_cast<double>(fx::defaultFor(d, bit));
         }
         (*s.shiftParams)[static_cast<std::size_t>(k - base::kKnobs)] = value;
     }
@@ -398,7 +399,8 @@ bool writeFxKnob(model::EffectSlot& s, const fx::EffectParamSet* set, std::uint8
             for (const auto& d : set->params)
                 if (d.k >= base::kEffectPage && d.k < base::kEffectKnobs &&
                     static_cast<std::size_t>(d.k - base::kEffectPage) >= old)
-                    s.extraParams[static_cast<std::size_t>(d.k - base::kEffectPage)] = fx::defaultFor(d, bit);
+                    s.extraParams[static_cast<std::size_t>(d.k - base::kEffectPage)] =
+                        static_cast<double>(fx::defaultFor(d, bit));
         }
         s.extraParams[static_cast<std::size_t>(k - base::kEffectPage)] = value;
     }

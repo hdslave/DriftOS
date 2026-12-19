@@ -788,9 +788,9 @@ void renderGallery(bool dynamic)
         constexpr int qSteps[] = {12, 24, 40, 5};
         for (int band = 0; band < base::deq::kBands; ++band)
         {
-            domain::setFxKnob(b.bus, 0, 0, 0, band, ranges[band]);
+            domain::setFxKnob(b.bus, 0, 0, 0, band, static_cast<double>(ranges[band]));
             domain::setFxKnob(b.bus, 0, 0, 0, base::deq::index(band, base::deq::Q), qSteps[band] / 117.0);
-            domain::setFxKnob(b.bus, 0, 0, 0, base::deq::index(band, base::deq::Gain), gains[band]);
+            domain::setFxKnob(b.bus, 0, 0, 0, base::deq::index(band, base::deq::Gain), static_cast<double>(gains[band]));
         }
         domain::setFxKnob(b.bus, 0, 0, 0, base::deq::index(3, base::deq::Shape), 1);
         b.host.router().command({"fx.eqBand", 0, 1});

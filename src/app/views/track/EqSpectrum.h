@@ -48,7 +48,7 @@ public:
                 window_[i] = static_cast<float>((1.0 - std::cos(2 * std::numbers::pi * i / kSize)) * (2.0 / kSize));
             for (std::size_t i = 0; i <= columns_.size(); ++i)
             {
-                const double hz = base::deq::frequency(static_cast<float>(i) / columns_.size());
+                const double hz = static_cast<double>(base::deq::frequency(static_cast<float>(i) / columns_.size()));
                 edge_[i] = std::clamp(static_cast<int>(std::lround(hz * kSize / base::kEngineRate)), 1, kSize / 2 - 1);
             }
         }

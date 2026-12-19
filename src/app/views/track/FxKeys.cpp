@@ -201,7 +201,7 @@ float FxKeys::get(std::string_view key, std::uint16_t scope) const
         return e->defaultValue; // another effect holds the slot
     if (e->def != nullptr)
     {
-        const float v = static_cast<float>(s.knob(e->def->k, e->defaultValue));
+        const float v = static_cast<float>(s.knob(e->def->k, static_cast<double>(e->defaultValue)));
         return s.type == model::EffectType::DynamicEq ? eqValue(s, e->def->k, v) : v;
     }
     return static_cast<float>(domain::fxOptionValue(s, e->opt->key));
@@ -222,15 +222,16 @@ void FxKeys::set(std::string_view key, std::uint16_t scope, float value)
         if (s.type == model::EffectType::DynamicEq)
         {
             target = eqValue(s, e->def->k, value);
-            const float current = static_cast<float>(s.knob(e->def->k, e->defaultValue));
+            const float current = static_cast<float>(s.knob(e->def->k, static_cast<double>(e->defaultValue)));
             if (target == eqValue(s, e->def->k, current))
                 return;
         }
+        const double knobValue = static_cast<double>(target);
         const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
         if (e->spec.lockable && unit >= 0 && shared_.ctx.motionGesture)
             shared_.ctx.motionGesture(params::spec(params::fxParamId(unit, e->def->k)).key,
-                                      base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), target);
-        domain::setFxKnob(shared_.bus(), e->slot, scene, track, e->def->k, target);
+                                      base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), knobValue);
+        domain::setFxKnob(shared_.bus(), e->slot, scene, track, e->def->k, knobValue);
     }
     else
         domain::setFxOption(shared_.bus(), e->slot, scene, track, e->opt->key,
