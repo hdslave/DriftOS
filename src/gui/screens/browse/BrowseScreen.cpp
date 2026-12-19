@@ -154,18 +154,18 @@ public:
         drawnProgress_ = m.loading;
         if (v != nullptr)
             m.folderCount = v->folderCount;
-        if (m.loadingRow >= 0)
+        if (m.loading >= 0)
             m.freeSpace = "LOADING";
         ListTable::draw(dl, ctx, m);
-        if (m.loadingRow >= 0)
+        if (m.loading >= 0)
             wheel_.draw(dl, ctx.nowMs, host_->state().reduceMotion, ListTable::kSort.x - 46, 176, 31);
     }
 
     bool dirty(double nowMs) const override
     {
         const auto* v = view();
-        return v != nullptr && (v->focusSerial != focusSerial_ || (v->loadingRow >= 0 &&
-            (wheel_.dirty(nowMs) || v->loading != drawnProgress_)));
+        return v != nullptr && (v->focusSerial != focusSerial_ || v->loading != drawnProgress_ ||
+                                (v->loading >= 0 && wheel_.dirty(nowMs)));
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override

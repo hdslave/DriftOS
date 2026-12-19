@@ -299,7 +299,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     {
         cancelScan();
         const auto locations = library().locations();
-        auto task = active = std::make_shared<Scan>();
+        auto task = std::make_shared<Scan>();
+        active = task;
         task->locations.assign(locations.begin(), locations.end());
         auto work = [task, read = std::move(read)] {
             try
@@ -437,6 +438,11 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         auto end = nodes.begin() + i + 1;
         while (end != nodes.end() && end->level > n.level)
             ++end;
+        if (loadingRow > i)
+        {
+            const auto removed = static_cast<int>(end - (nodes.begin() + i + 1));
+            loadingRow = loadingRow <= i + removed ? -1 : loadingRow - removed;
+        }
         nodes.erase(nodes.begin() + i + 1, end);
     }
 
@@ -529,9 +535,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return ref != nullptr ? ref->path : std::string {};
     }
 
-    // The track's sample as a row of the tree ("" = none): its model path resolved to a file that exists, named by the
-    // location it lies in. A "$Bundle/..." or absolute path (an imported stock sample used where it is) counts when the
-    // file is inside a browsable location; a moved or deleted file, or one outside every location, gives "".
+    // Only resolve the alias here. The worker walking its parent folders checks whether it still exists.
     std::string assignedRow(int scene, int track) const
     {
         const std::string model = assignedPath(scene, track);
@@ -569,7 +573,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         const auto alias = validRow(i) ? std::string_view(nodes[static_cast<std::size_t>(i)].alias) : std::string_view {};
         const auto* loc = library().findLocation(alias.substr(0, alias.find('/')));
         const fs::path root = loc ? loc->root : fs::path {};
-        if (root == spaceRoot)
+        if (! root.empty() && root == spaceRoot)
             return;
         spaceRoot = root;
         freeSpace.clear();

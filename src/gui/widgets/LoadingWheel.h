@@ -81,9 +81,10 @@ private:
             const float phase = turn * static_cast<float>(index) / kFrames;
             dot(0, 0, 39, 0xD3070F3F);
             dot(0, 0, 30, 0xE721167D);
-            for (int arm = 0; arm < 6; ++arm)
+            constexpr int pairs = 3;
+            for (int arm = 0; arm < pairs * 2; ++arm)
             {
-                const float start = (phase + static_cast<float>(arm) * turn / 2) / 3;
+                const float start = (phase + static_cast<float>(arm) * turn / 2) / pairs;
                 const bool ice = arm % 2 == 0;
                 // Sweep a tapered ribbon, then trace a broken arc of white fire along its edge.
                 for (int layer = 0; layer < 3; ++layer)
@@ -109,7 +110,7 @@ private:
                 for (int i = 0; i < 15; ++i)
                 {
                     const float t = static_cast<float>(i) / 15;
-                    const float r = 24 + t * 10 + (i > 6 && i < 10 ? -2 : 0);
+                    const float r = 24 + t * 10 + (i >= 7 && i < 10 ? -2 : 0);
                     const float angle = side - 0.32f * t + 0.05f * std::sin(phase);
                     dot(r * std::cos(angle), r * std::sin(angle), 1.7f - t, ice ? 0xD585FCFF : 0xDCDF9BFF);
                 }

@@ -147,7 +147,7 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
     dl.fill({kX, 152, kW, 48}, p.surface2, tk::radiusM);
     dl.fill({kX, 188, kW, 12}, p.surface2);
     const auto titleStyle = p.driftos ? TextStyleId::Value : TextStyleId::Title;
-    const float freeSpaceRight = m.sortable ? kSort.x - (m.loadingRow >= 0 ? 84 : 20) : kX + kW - 80;
+    const float freeSpaceRight = m.sortable ? kSort.x - (m.loading >= 0 ? 84 : 20) : kX + kW - 80;
     char fit[512];
     const auto title = TrackTile::middleTruncate(m.title,
         freeSpaceRight - kX - 48 - textW(ctx, TextStyleId::Caption, m.freeSpace), titleStyle, ctx.measure, fit, sizeof fit);

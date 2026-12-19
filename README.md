@@ -179,6 +179,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
+- **Loading**. An electric pinwheel shows when DriftOS is reading a folder, searching, or opening a project.
+  Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
+  it finishes in the background and your current project stays open. Sample loads leave BROWSE available.
 - **SORT** in BROWSE and FILES offers name or date in either direction, with folders first. Drag the BROWSE list
   to scroll. Changing the order keeps the selected sample in view and preserves expanded folders.
 - **Naming recordings**. When leaving SAMPLING/EDIT with an unsaved take, choose SAVE… to name the recording

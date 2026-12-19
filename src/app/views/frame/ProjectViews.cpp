@@ -94,8 +94,14 @@ public:
 
     void requestList(ProjectSort sort, bool scenes, Listed done) override
     {
-        if (! samples_ || ! samples_->workers().threads())
+        if (! samples_)
             return ProjectSource::requestList(sort, scenes, std::move(done));
+        if (! samples_->workers().threads())
+        {
+            if (context_.host)
+                context_.host->showToast("No project worker available");
+            return done({});
+        }
 
         // Snapshot the locations here. The worker owns its paths and never touches the document,
         // the platform's volume list, or a screen that may have closed by the time it finishes.

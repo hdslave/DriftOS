@@ -512,6 +512,7 @@ public:
         touch_.cancel();
         auto& src = projectSource(shell_);
         seen_ = src.revision();
+        scanCancelled_ = false;
         listing_ = std::make_shared<bool>(true);
         src.requestList(memory().sort, importing_,
                         [this, ticket = std::weak_ptr<bool>(listing_), previous = std::move(previous)](auto rows) {
@@ -583,7 +584,8 @@ public:
         if (rows_.empty())
         {
             dl.text(640, 400, Align::Centre, TextStyleId::Body, p.text3,
-                    importing_ ? "No scene files yet. EXPORT SCENE makes one."
+                    scanCancelled_ ? "Scan cancelled. Tap REFRESH to try again."
+                    : importing_ ? "No scene files yet. EXPORT SCENE makes one."
                     : deleting_ ? "No projects yet. CREATE NEW makes one."
                                 : "No projects here, on the internal disk or a USB stick. CREATE NEW makes one.");
             return;
@@ -655,6 +657,7 @@ public:
                 (e.control == hal::Control::SelectorPush && e.kind == Kind::Press))
             {
                 listing_.reset();
+                scanCancelled_ = true;
                 shell_->requestRedraw();
                 return true;
             }
@@ -781,6 +784,8 @@ private:
     {
         if (rows_.empty()) // a push on an empty list says so (it did nothing before)
         {
+            if (scanCancelled_)
+                return refresh();
             toast(*shell_, importing_ ? "No scene file to import"
                            : deleting_ ? "No project to delete" : "No project to open");
             return;
@@ -956,6 +961,7 @@ private:
     int focus_ = 0, first_ = 0;
     std::uint32_t seen_ = 0;
     LoadingWheel wheel_;
+    bool scanCancelled_ = false;
     std::shared_ptr<bool> listing_;
     mutable FixedText<64> summary_;
     mutable FixedText<8> scenes_;

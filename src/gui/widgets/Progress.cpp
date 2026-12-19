@@ -51,7 +51,7 @@ void Progress::cancel()
         req_.onCancel();
 }
 
-bool Progress::handle(const hal::ControlEvent& e, UiContext&)
+bool Progress::handle(const hal::ControlEvent& e, UiContext& ctx)
 {
     if ((e.control == hal::Control::SelectorPush || e.control == hal::Control::Back) && e.kind == Kind::Press)
     {
@@ -61,7 +61,7 @@ bool Progress::handle(const hal::ControlEvent& e, UiContext&)
     if (touch::isTouch(e) && e.value == touch::kDown)
     {
         const auto b = bounds();
-        if (req_.cancellable &&
+        if (req_.cancellable && visibleAt(ctx.nowMs) &&
             contains(hitArea({b.x + b.w - 24 - 144, b.y + b.h - 72, 144, 48}), touch::x(e), touch::y(e)))
             cancel();
         return true;
@@ -84,9 +84,9 @@ void Progress::build(DrawList& dl, const UiContext& ctx) const
     const auto& p = ctx.palette;
     const auto b = bounds();
     draw::panel(dl, p, b);
-    wheel_.draw(dl, ctx.nowMs, state && state->reduceMotion, b.x + 76, b.y + (indeterminate_ ? 70 : 56), indeterminate_ ? 64 : 48);
     const float x = b.x + 152, right = b.x + b.w - tk::space[5];
     const float centre = b.y + (indeterminate_ ? 70 : 56);
+    wheel_.draw(dl, ctx.nowMs, state && state->reduceMotion, b.x + 76, centre, indeterminate_ ? 64 : 48);
     dl.text(x, centre - (req_.detail.empty() ? 0 : 20), Align::Left, TextStyleId::Title, p.text1,
             req_.title, 0, {x, right - (indeterminate_ ? 0 : 112)});
     if (! req_.detail.empty())
