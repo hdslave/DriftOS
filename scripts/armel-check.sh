@@ -7,6 +7,13 @@
 #   scripts/armel-check.sh [toolchain image] --smoke    after scripts/unit-build.sh
 # Smoke mode checks the packaged executable's command-line entry point and runs selected OS tests and the i.MX6 suite.
 set -euo pipefail
+job_slots=exclusive
+if [ "${2:-}" = --smoke ]; then job_slots=shared; fi
+job_hook="${SP16_JOB_HOOK:-${HOME:-}/Library/Application Support/hdslave-development/test-job.sh}"
+if [ -r "$job_hook" ]; then
+    . "$job_hook"
+    sp16_test_job "$(cd "$(dirname "$0")/.." && pwd -P)" --colima "$job_slots" -- "$(cd "$(dirname "$0")" && pwd -P)/${0##*/}" "$@"
+fi
 image=${1:-sp16-toolchain:v2-gcc13}
 mode=${2:-}
 if [[ -n "$mode" && "$mode" != --smoke ]] || [[ $# -gt 2 ]]; then
@@ -14,7 +21,7 @@ if [[ -n "$mode" && "$mode" != --smoke ]] || [[ $# -gt 2 ]]; then
   exit 2
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
-docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e CHECK_MODE="$mode" "$image" sh -ec '
+docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e CMAKE_BUILD_PARALLEL_LEVEL -e CHECK_MODE="$mode" "$image" sh -ec '
   trap "chown -R \$HOST_UID:\$HOST_GID build/armel-headless" EXIT
   cmake --preset armel-headless >/dev/null
   command -v qemu-arm >/dev/null || { apt-get update >/dev/null && apt-get install -y --no-install-recommends qemu-user >/dev/null; } # images before v2
@@ -30,7 +37,7 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
     cmake --build --preset unit-armel --parallel 2 --target test_deck_audio
     timeout 15 qemu-arm -L "$sysroot" build/unit-armel/test_deck_audio
 
-    cmake --build --preset armel-headless --parallel 4 --target tests_base_os tests_platform_imx6 sp16_example_synth
+    cmake --build --preset armel-headless --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}" --target tests_base_os tests_platform_imx6 sp16_example_synth
     scan_dir=$(mktemp -d)
     mkdir "$scan_dir/Plugins"
     cp build/armel-headless/tests/clap-fixtures/sp16_example_synth.clap "$scan_dir/Plugins/"

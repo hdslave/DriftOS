@@ -4,6 +4,11 @@
 #
 #   scripts/smoke-boot.sh <path to driftos> [extra settings…]
 set -euo pipefail
+job_hook="${SP16_JOB_HOOK:-${HOME:-}/Library/Application Support/hdslave-development/test-job.sh}"
+if [ -r "$job_hook" ]; then
+    . "$job_hook"
+    sp16_test_job "$(cd "$(dirname "$0")/.." && pwd -P)"  -- "$(cd "$(dirname "$0")" && pwd -P)/${0##*/}" "$@"
+fi
 exe=${1:?usage: scripts/smoke-boot.sh <driftos> [settings…]}
 shift
 out=$(mktemp -d)
