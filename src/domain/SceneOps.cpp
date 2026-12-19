@@ -635,7 +635,16 @@ public:
     {
         return std::make_unique<ExchangeStepRange>(label_, slot_, range_, values_);
     }
-    void collectChanges(edit::ChangeSet& changes) const override { changes.add(slot_.where); }
+    void collectChanges(edit::ChangeSet& changes) const override
+    {
+        // A range edit leaves length and masks alone. Reinstall just the pattern, even on repeated SHIFT pastes.
+        const auto& where = slot_.where;
+        const auto scope = range_.endTrack == range_.firstTrack + 1
+                               ? base::Scope::ofTrack(where.scope.scene, base::TrackIndex {range_.firstTrack})
+                               : where.scope;
+        changes.add({edit::Structure::Cells, scope, where.pattern});
+        changes.add({edit::Structure::Locks, scope, where.pattern});
+    }
     std::size_t sizeBytes() const override
     {
         return sizeof(*this) + sizeof(StepRangeValues) + values_->cells.capacity() * sizeof(model::StepCell) +

@@ -630,6 +630,32 @@ TEST_CASE("surface in the app: SEQUENCE takes the step keys; HOME's step keys en
     CHECK(r.bus.project().scenes[0].patterns[0].cells[0][2].trig == model::Trig::Full);
 }
 
+TEST_CASE("surface in the app: SHIFT + step on SEQUENCE leaves targets and the Scene Manager copy alone", "[step-copy]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    r.tap(Control::Step1);
+    REQUIRE(shell.command({"pattern.copy", 0, 0}));
+    REQUIRE(shell.open("track.sequence"));
+    r.tap(Control::Step4); // the only selected target
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Press, Control::Step1);
+    CHECK(shell.state().heldPatternStep() == 0);
+    r.tap(Control::Step2);
+    r.ev(Kind::Release, Control::Step1, 0);
+    r.ev(Kind::Release, Control::Shift, 0);
+    const auto& patterns = r.bus.project().scenes[0].patterns;
+    CHECK(patterns[0].cells[0][0].trig == model::Trig::Full);
+    CHECK(patterns[0].cells[0][1].trig == model::Trig::Full);
+    r.ev(Kind::Turn, Control::Knob2, 2);
+    CHECK(patterns[0].lock(3, 0, model::LockSlot::RetriggerCount) != nullptr);
+    CHECK(patterns[0].lock(0, 0, model::LockSlot::RetriggerCount) == nullptr);
+    CHECK(patterns[0].lock(1, 0, model::LockSlot::RetriggerCount) == nullptr);
+    REQUIRE(shell.command({"pattern.paste", 0, 1}));
+    CHECK(patterns[1].cells[0][0].trig == model::Trig::Full);
+    CHECK(patterns[1].cells[0][1].empty());
+}
+
 TEST_CASE("surface in the app: GENERATE and STEP accept consecutive panel edits between draws", "[generative]")
 {
     Rig r;

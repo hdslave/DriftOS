@@ -43,6 +43,7 @@ enum class ChordAction : std::uint8_t
     Generate,          // open GENERATE (shown: close it)
     UndoRecordingPass, // undo the last dynamic-recording pass
     PatternLength,     // pattern-length mode on the step keys
+    CopyPasteStep,     // SHIFT + step, unless a SCENE, PATTERN or length mode owns the keys
     ClearTriggers,     // clear that pad's track's triggers in the current pattern (SLICE / SCALE: the selected track)
     Solo,              // toggle that pad's track's solo
     MuteOthers,        // mute every other track; the same again unmutes all
@@ -58,6 +59,7 @@ enum class Target : std::uint8_t
 {
     Control,  // exactly `control`
     AnyPad,
+    AnyStep,
     AnyKnob,
 };
 
@@ -80,6 +82,7 @@ inline constexpr Chord kChords[] = {
     {kHeldTrack,             Target::AnyPad,  Control::Count,          When::Always,      ChordAction::SelectTrack,       "DriftOS"}, // SHIFT after TRACK too (SHIFT first: LIVE SAMPLING)
     {kHeldShift,             Target::AnyPad,  Control::Count,          When::MuteMode,    ChordAction::MuteOthers,        "A p.89"},
     {kHeldShift,             Target::AnyPad,  Control::Count,          When::NotMuteMode, ChordAction::PauseTrack,        "A p.89"},
+    {kHeldShift,             Target::AnyStep, Control::Count,          When::Always,      ChordAction::CopyPasteStep,     "EMBER16"},
     {kHeldShift,             Target::AnyKnob, Control::Count,          When::Always,      ChordAction::Shell,             "A p.89"}, // fine adjust
     {kHeldShift,             Target::Control, Control::Selector,       When::Always,      ChordAction::Shell,             "A p.89"}, // folder jump, zoom, 0.1 BPM
     {kHeldShift,             Target::Control, Control::SelectorPush,   When::Always,      ChordAction::Shell,             "A p.89"}, // ARRANGER start from

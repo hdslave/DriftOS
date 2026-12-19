@@ -20,6 +20,7 @@
 //                    selected track's loop in the shown bar (BAR keys choose the bar); step key k = a loop of steps
 //                    1…k, holding one step key and pressing another = a loop from the first to the second. A further
 //                    SHIFT + PATTERN returns to LENGTH; PATTERN or BACK leaves either mode.
+//   SHIFT + step     outside the modes above, copy a step and its locks, then paste on each press until SHIFT is up.
 //   step entry       no mode on and the screen does not take the step keys: a short press of step key n toggles a
 //                    trigger of the selected track on step (bar × 16 + n) of the current pattern (SEQ-040). Holding the
 //                    keys and turning a knob writes locks instead (the shell's UID-166); those releases do not
@@ -53,8 +54,8 @@ public:
     void sceneKey(bool pressed);
     void patternKey(bool pressed, bool shift);
     void padWhilePatternHeld() noexcept { patternUsed_ = true; }
-    // A step key (1–16) press / release; true = the surface took it (a mode is on: nothing else may act on it).
-    bool stepKey(int key, bool pressed, bool shift = false); // shift: SHIFT is held (PATTERN mode's chain)
+    // A step key (1–16) press / release. Modes and SHIFT + step take the press exclusively.
+    bool stepKey(int key, bool pressed, bool shift = false);
     // The bar (1–8; 1–4 in BAR MODE 4 BARS) selected with a BAR key.
     bool barKey(int bar);
     // BAR MODE (model/BarMode.h): the bars a pattern can have, 4 or 8 (SHIFT + BAR reaches 5–8 only with 8).

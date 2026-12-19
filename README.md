@@ -216,6 +216,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   **ON** follows playback in either mode. Select a bar to pin it, then select it again to resume following.
   **OFF** keeps the edit bar where you select it. When following, holding a step key or touching a step keeps the
   edit page in place until release. Playback and the playhead keep moving.
+- **Copy and paste a step.** Hold SHIFT, tap the source step key, then tap each destination. Each paste replaces the
+  step and its locks. Copy a blank step to erase a destination. Release SHIFT to end the copy. On SEQUENCE, hold the
+  step first, then press SHIFT to edit its locks with the knobs. The gesture follows [EMBER16](https://github.com/spember16/ember16).
 - **POLYMETER** from tristantinus's EMBER16: each track can loop its own steps
   at its own rate. In TRACK MENU › SEQUENCE, hold SHIFT for RESET (knob 4: FREE, PATTERN, 1/2/4/8/16 BARS), RATE
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +

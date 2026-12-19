@@ -110,6 +110,11 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
         if (pressed)
         {
             const int step = (shownBar() - 1) * kKeys + key - 1;
+            if (shift)
+            {
+                perf_.copyOrPasteStep(scene, pattern, shell_.selectedTrack(), step);
+                return true;
+            }
             if (press.patternStep < 0 && step < perf_.patternLength(scene, pattern))
             {
                 const int track = shell_.selectedTrack();

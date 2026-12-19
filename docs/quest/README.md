@@ -157,6 +157,12 @@ Use <kbd>BAR 1–4</kbd> to select bars 1 to 4 for editing, or <kbd>SHIFT</kbd> 
 2. **Release <kbd>SHIFT</kbd>**, then press the <kbd>BAR 4</kbd> button on the panel. The pattern now loops after four bars (64 steps).
 3. Press <kbd>BACK</kbd> to exit LENGTH mode.
 
+### Copy and paste a step
+
+Hold <kbd>SHIFT</kbd> and tap the step key you want to copy. Keep holding <kbd>SHIFT</kbd> and tap one or more destination keys. Each paste replaces the trigger, velocity, timing, retriggers and parameter locks, including their end modes. Copy a step with no trigger or locks to clear the destination. Release <kbd>SHIFT</kbd> to finish.
+
+For example, copy a snare on step 5 to steps 9 and 13. You can change the bar or selected track between taps. The shortcut works on HOME and SEQUENCE. Exit PATTERN, SCENE or either length mode first.
+
 ### Polymeter, conditions and probability
 
 POLYMETER gives each track its own loop and rate. CONDITION picks which passes can play a step. PROBABILITY sets the chance it plays on those passes.
@@ -169,7 +175,7 @@ POLYMETER gives each track its own loop and rate. CONDITION picks which passes c
 
 *Illustration.* STEP PROBABILITY: some steps only play sometimes.
 
-**Try it.** In TRACK MENU › SEQUENCE, hold a step and <kbd>SHIFT</kbd>. Turn knob 2 to 4:4 and knob 3 to 50%. The step now has a 50% chance of playing on every fourth pass. You can also select several steps first. With no held or selected steps, the knobs set the track defaults. Knobs 4–6 set POLYMETER's RESET, RATE and LENGTH.
+**Try it.** In TRACK MENU › SEQUENCE, hold a step first, then press <kbd>SHIFT</kbd>. Turn knob 2 to 4:4 and knob 3 to 50%. The step now has a 50% chance of playing on every fourth pass. You can also select several steps first. With no held or selected steps, the knobs set the track defaults. Knobs 4–6 set POLYMETER's RESET, RATE and LENGTH.
 
 <img src="img/shot-sequence.webp" alt="The DriftOS SEQUENCE screen with SHIFT held, on an eight-bar pattern. Eight of the sixteen steps hold triggers, each showing a slice number. The bar buttons read BAR5, BAR6, BAR7 and BAR8. The six knobs read OFFSET 0, RETRIGGER CNT 1, PROBABILITY 100, RESET FREE, RATE 1/16 and LENGTH 128." width="100%">
 

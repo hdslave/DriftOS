@@ -4,6 +4,7 @@
 #include "surface/InputRouter.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "domain/EngineSync.h"
 #include "domain/PadTriggers.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
@@ -371,6 +372,8 @@ TEST_CASE("key chords: the first matching row in its context")
     CHECK(find(Control::Pad3, surface::kHeldTrack | surface::kHeldPattern) == int(ChordAction::ClearTriggers));
     CHECK(find(Control::Pad3, surface::kHeldTrack | surface::kHeldMute) == int(ChordAction::Solo));
     CHECK(find(Control::Step3, surface::kHeldTrack) == -1); // TRACK modifies the pads only
+    CHECK(find(Control::Step3, surface::kHeldShift) == int(ChordAction::CopyPasteStep));
+    CHECK(find(Control::Step3, surface::kHeldNone) == -1);
     CHECK(find(Control::Pad3, surface::kHeldNone) == -1);
     CHECK(find(Control::Pattern, surface::kHeldShift) == int(ChordAction::PatternLength));
     CHECK(find(Control::Home, surface::kHeldShift) == int(ChordAction::Shell));
@@ -1842,6 +1845,138 @@ TEST_CASE("step entry: press sets a trigger; hold + turn keeps the trigger; a sc
     r.tap(Control::Step16); // beyond the shown bar's length: nothing
     r.tap(Control::Bar2);   // the pattern has one bar: the shown bar stays 1
     CHECK(r.router.steps().shownBar() == 1);
+}
+
+TEST_CASE("SHIFT + step copies once and replaces each destination with the cell and its locks", "[step-copy]")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& pat = project->scenes[0].patterns[0];
+    pat.length = 128;
+    pat.cells[2][4] = {model::Trig::Half, 93, -3, 2};
+    pat.setLock({4, 2, model::LockSlot::Volume, 42, model::LockChange::Hold});
+    pat.setLock({4, 2, model::LockSlot::Fx1P1, 55, model::LockChange::Ring});
+    pat.cells[2][6].trig = model::Trig::Full;
+    pat.setLock({6, 2, model::LockSlot::Pan, 12});
+    pat.setLock({6, 3, model::LockSlot::Pan, 34});
+    const auto before = pat;
+    r.bus.replaceProject(std::move(project));
+    r.shell.selected = 2;
+    domain::EngineSync sync {r.bridge, r.engine->fx()};
+    r.bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { sync.apply(c, p); });
+
+    r.press(Control::Shift);
+    r.tap(Control::Step5);
+    r.tap(Control::Step5); // pasting onto itself changes nothing
+    CHECK_FALSE(r.bus.canUndo());
+    CHECK_FALSE(r.bus.dirty());
+    CHECK_FALSE(r.shell.forwardedControl(Control::Step5));
+    r.press(Control::Step7);
+    CHECK(pat.cells[2][6] == before.cells[2][4]); // paste on press
+    r.release(Control::Step7);
+    CHECK(pat.lock(6, 2, model::LockSlot::Pan) == nullptr);
+    REQUIRE(pat.lock(6, 3, model::LockSlot::Pan));
+    CHECK(pat.lock(6, 3, model::LockSlot::Pan)->value == 34);
+    REQUIRE(pat.lock(6, 2, model::LockSlot::Volume));
+    CHECK(pat.lock(6, 2, model::LockSlot::Volume)->change == model::LockChange::Hold);
+
+    r.shell.selected = 5;
+    r.tap(Control::Bar4); // SHIFT + BAR 4 reaches bar 8
+    r.press(Control::Step16);
+    r.release(Control::Shift);
+    r.release(Control::Step16);
+    CHECK_FALSE(r.shell.forwardedControl(Control::Step16));
+    CHECK(pat.cells[5][127] == before.cells[2][4]);
+    REQUIRE(pat.lock(127, 5, model::LockSlot::Fx1P1));
+    CHECK(*pat.lock(127, 5, model::LockSlot::Fx1P1) ==
+          model::StepLock {127, 5, model::LockSlot::Fx1P1, 55, model::LockChange::Ring});
+    CHECK(sync.stats().patterns == 2);
+    CHECK(sync.stats().scenes == 0);
+    runBlocks(*r.engine, 1);
+    const auto* installed = r.engine->sequencer().installed(0, 0);
+    REQUIRE(installed);
+    CHECK(installed->cells[127][5].kind == engine::notes::NoteKind::Half);
+    CHECK(installed->lockOf(installed->cells[127][5]) != nullptr);
+    REQUIRE(r.perf.undo());
+    CHECK(pat.cells[5][127].empty());
+    CHECK(pat.cells[2][6] == before.cells[2][4]);
+    REQUIRE(r.perf.undo());
+    CHECK(pat == before);
+    CHECK_FALSE(r.bus.canUndo());
+    REQUIRE(r.perf.redo());
+    CHECK(pat.cells[2][6] == before.cells[2][4]);
+}
+
+TEST_CASE("SHIFT + step skips keys past LENGTH and an empty source clears the whole destination", "[step-copy]")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& pat = project->scenes[0].patterns[0];
+    pat.length = 6;
+    pat.cells[0][0].trig = model::Trig::Param;
+    pat.setLock({0, 0, model::LockSlot::Probability, 75});
+    pat.cells[0][6].trig = model::Trig::Full;
+    r.bus.replaceProject(std::move(project));
+    r.press(Control::Shift);
+    r.tap(Control::Step7);
+    r.tap(Control::Step1);
+    r.tap(Control::Step7);
+    CHECK_FALSE(r.bus.canUndo());
+    r.tap(Control::Step6);
+    r.release(Control::Shift);
+    REQUIRE(pat.cells[0][5].trig == model::Trig::Param);
+    REQUIRE(pat.lock(5, 0, model::LockSlot::Probability));
+
+    r.press(Control::Shift);
+    r.tap(Control::Step3);
+    r.tap(Control::Step6);
+    r.release(Control::Shift);
+    CHECK(pat.cells[0][5] == model::StepCell {});
+    CHECK(pat.lock(5, 0, model::LockSlot::Probability) == nullptr);
+    CHECK(pat.cells[0][6].trig == model::Trig::Full);
+    REQUIRE(r.perf.undo());
+    CHECK(pat.cells[0][5].trig == model::Trig::Param);
+    CHECK(pat.lock(5, 0, model::LockSlot::Probability) != nullptr);
+}
+
+TEST_CASE("a copied step key's release leaves another device's held step active", "[step-copy]")
+{
+    Rig r;
+    r.tap(Control::Step1);
+    r.ev(Kind::Press, Control::Step1, 100, hal::kSourceMidi);
+    r.shell.forwarded.clear();
+
+    r.ev(Kind::Press, Control::Shift, 100, hal::kSourcePanel);
+    r.ev(Kind::Press, Control::Step1, 100, hal::kSourcePanel);
+    r.ev(Kind::Release, Control::Step1, 0, hal::kSourcePanel);
+    CHECK_FALSE(r.shell.forwardedControl(Control::Step1));
+    REQUIRE(r.perf.stepTrig(0, 0, 0, 0) == 1);
+    r.ev(Kind::Press, Control::Step2, 100, hal::kSourcePanel);
+    r.ev(Kind::Release, Control::Step2, 0, hal::kSourcePanel);
+    r.ev(Kind::Release, Control::Shift, 0, hal::kSourcePanel);
+    CHECK(r.perf.stepTrig(0, 0, 0, 1) == 1);
+
+    r.ev(Kind::Release, Control::Step1, 0, hal::kSourceMidi);
+    CHECK(r.shell.forwardedControl(Control::Step1));
+    CHECK(r.perf.stepTrig(0, 0, 0, 0) == 0);
+}
+
+TEST_CASE("SHIFT + step keeps a snapshot until SHIFT goes up or the project changes", "[step-copy]")
+{
+    Rig r;
+    r.tap(Control::Step1);
+    r.press(Control::Shift);
+    r.tap(Control::Step1);
+    REQUIRE(r.perf.undo()); // remove the original after copying it
+    r.tap(Control::Step2);
+    REQUIRE(r.perf.stepTrig(0, 0, 0, 1) == 1);
+    r.bus.replaceProject(model::newProject());
+    r.tap(Control::Step3);
+    r.release(Control::Shift);
+    CHECK_FALSE(r.bus.canUndo());
+    CHECK(r.perf.stepTrig(0, 0, 0, 2) == 0);
+    r.tap(Control::Step3);
+    CHECK(r.perf.stepTrig(0, 0, 0, 2) == 1);
 }
 
 TEST_CASE("encoders: the panel's fast turns accelerate, capped by the column; other sources never")

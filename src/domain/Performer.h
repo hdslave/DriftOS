@@ -73,6 +73,11 @@ class TapTempo;
 
 namespace domain
 {
+namespace scenes
+{
+class Clipboard;
+}
+
 // = engine::notes::PadMode (checked in Performer.cpp). PLAY = no mode key lit.
 enum class PadMode : std::uint8_t { Play, Track, Mute, Slice, Scale };
 
@@ -231,6 +236,8 @@ public:
     bool setTrackLoop(int scene, int pattern, int track, int start, int steps);
     bool toggleStep(int scene, int pattern, int track, int step);
     bool setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry);
+    // The first step pressed under SHIFT is the source for every subsequent press until SHIFT is released.
+    void copyOrPasteStep(int scene, int pattern, int track, int step);
     void setStepTrig(int trig) noexcept { stepTrig_ = trig; } // the TRIGGER TYPE step entry writes (1 FULL, 2 HALF)
     bool undo();
     bool redo();
@@ -267,6 +274,8 @@ private:
     void postPadState() noexcept;
     int selected_ = 0;
     bool shift_ = false;
+    std::unique_ptr<scenes::Clipboard> stepCopy_; // independent of the Scene Manager clipboard
+    std::uint64_t stepCopyGeneration_ = 0;
     TransportState state_ = TransportState::Stopped;
     bool recArmed_ = false, stopCutsAll_ = false;
     bool gating_ = false; // a GATE PLAY is held (gateStart until gateEnd, play, stop or a start elsewhere)

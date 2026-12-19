@@ -1,6 +1,7 @@
 #include "domain/Performer.h"
 
 #include "domain/MuteMemory.h"
+#include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
 
 #include "edit/CommandBus.h"
@@ -247,6 +248,8 @@ void Performer::setShift(bool held) noexcept
     if (held == shift_)
         return;
     shift_ = held;
+    if (! held)
+        stepCopy_.reset();
     if (bridge_ != nullptr)
         bridge_->control(ControlId::Shift, 0.0f, held);
 }
@@ -671,6 +674,22 @@ bool Performer::setStepTrigger(int scene, int pattern, int track, int step, bool
     edit::StepAt at {sceneOf(scene), patternOf(pattern), trackOf(track), step};
     bus_.execute(std::make_unique<edit::SetStepCell>(at, cell, edit::Coalesce::No));
     return true;
+}
+
+void Performer::copyOrPasteStep(int scene, int pattern, int track, int step)
+{
+    if (! shift_ || track < 0 || track >= base::kTracks || step < 0 || step >= patternLength(scene, pattern))
+        return;
+
+    if (! stepCopy_ || stepCopyGeneration_ != bus_.generation())
+    {
+        stepCopy_ = std::make_unique<scenes::Clipboard>();
+        stepCopyGeneration_ = bus_.generation();
+        if (! stepCopy_->copySteps(bus_.project(), scene, pattern, track, step, 1))
+            stepCopy_.reset();
+        return;
+    }
+    bus_.execute(stepCopy_->pasteSteps(bus_.project(), scene, pattern, track, step, maxPatternSteps()));
 }
 
 bool Performer::undo()
