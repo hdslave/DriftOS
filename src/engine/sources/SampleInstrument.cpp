@@ -473,7 +473,7 @@ void SampleInstrument::startPrint(int start, int length, int offset, int frame, 
     printFading_ = false;
 }
 
-void SampleInstrument::push(const notes::NoteEvent& e) noexcept
+void SampleInstrument::pushChord(const notes::NoteEvent& e, const notes::PluginPlay* play) noexcept
 {
     if (closing_)
         applyCarried();
@@ -523,8 +523,22 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             const int slice = resolveSlice(e, mask, values, change);
             if (! applySlice(params, slice))
                 return; // the slice does not exist on this grid: no note
+            int transpose = e.semitones;
+            if (play && slice < 0 && params.stretch == model::StretchMode::Off && ! base_.printed)
+            {
+                auto keys = play->keys;
+                const auto end = std::remove(keys.begin(), keys.end(), -1);
+                if (end != keys.begin())
+                {
+                    std::sort(keys.begin(), end);
+                    transpose += keys.front() - 60;
+                    params.chord.strum = play->strum;
+                    for (auto it = keys.begin() + 1; it != end; ++it)
+                        params.chord.intervals[params.chord.count++] = static_cast<std::int8_t>(*it - keys.front());
+                }
+            }
             const Start start{static_cast<std::uint8_t>(frame),
-                              static_cast<float>(e.semitones) * voice::kPitchCentsPerUnit, params,
+                              static_cast<float>(transpose) * voice::kPitchCentsPerUnit, params,
                               static_cast<std::int8_t>(slice)};
             const bool idle =
                 (! voice_.mainActive() || bank_->stage(lane_) == mod::AmpEnvStage::Idle) && ! voice_.deferred() && numStarts_ == 0;

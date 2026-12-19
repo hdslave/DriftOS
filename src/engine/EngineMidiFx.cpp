@@ -6,7 +6,7 @@
 //             a negative SHIFT moves the sequencer's steps early (Sequencer::setEarlyShift); PLUGIN tracks that route
 //             have their notes held back from the instrument (SourceBank::setNoteDivert)
 //   inputs    (after the router, so live hits are recorded as played: REC never records MIDI FX output)
-//               MIDI / AS-1   per On / Half: the trigger's NOTE…NOTE4 with its VELOCITY and LENGTH in samples
+//               MIDI / AS-1   per On / Half: the trigger's NOTE…NOTE8 with its VELOCITY and LENGTH in samples
 //                             (MidiStage::notePlay, as the direct path sends them); the router's Offs are not needed
 //                             (the LENGTH gate ends every note)
 //               PLUGIN        the sequencer's notes with their gate (Sequencer::gateFrames; their own Off is replaced
@@ -166,7 +166,7 @@ void Engine::stepMidiFx() noexcept
                 }
             return false;
         };
-        for (const auto& e : router_.blockEvents())
+        for (const auto& e : router_.performanceEvents())
         {
             const int t = e.track;
             if (((routed >> t) & 1u) == 0)
@@ -215,7 +215,7 @@ void Engine::stepMidiFx() noexcept
                     mfxNumChord_ = kept;
                     continue;
                 }
-                // What the trigger plays, as the direct path does (MidiStage::pluginPlay): NOTE … NOTE4 with the
+                // What the trigger plays, as the direct path does (MidiStage::pluginPlay): NOTE … NOTE8 with the
                 // step's locks. NOTE enters under the trigger's own id (its Off, or its gate, ends it); a further note
                 // gets an id of its own, and one that is held is ended with the trigger's Off (mfxChord_).
                 const auto play = midi_.pluginPlay(e);
@@ -223,7 +223,7 @@ void Engine::stepMidiFx() noexcept
                 x.vel = static_cast<std::uint8_t>(std::clamp(play.velocity, 1, 127)); // lint-ok: MIDI velocity
                 const std::int64_t gate = fromSeq ? sequencer_.gateFrames(e) : 0;
                 x.len = gate > 0 ? static_cast<std::int32_t>(std::min<std::int64_t>(gate, INT32_MAX)) : -1;
-                bool first = true;
+                bool first = ! e.chordMember;
                 for (const int key : play.keys)
                 {
                     if (key < 0)
@@ -279,7 +279,7 @@ void Engine::stepMidiFx() noexcept
             const auto play = midi_.notePlay(e, noteScene, ctx_.bpm);
             x.kind = mfx::On;
             if (held) // a MIDI IN key enters as MidiStage::keyboardOut plays it: the track's NOTE + its semitones, alone,
-            {         // at the key's velocity (VELOCITY, NOTE2–4 and LENGTH belong to steps and pads)
+            {         // at the key's velocity (VELOCITY, NOTE2–8 and LENGTH belong to steps and pads)
                 if (play.keys[0] < 0)
                     continue;
                 x.vel = static_cast<std::uint8_t>(std::clamp<int>(e.velocity, 1, 127)); // lint-ok: the MIDI velocity range

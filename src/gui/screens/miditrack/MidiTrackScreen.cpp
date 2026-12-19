@@ -2,10 +2,10 @@
 // MID-040…050; v1 ui/screens/miditrack). Screen ids `track.note`, `track.cc1`, `track.cc2` over the midi.*
 // parameters. The NOTE strip follows the selected track, with no chord columns for an AS-1.
 //   - MIDI NOTE: the PianoKeyboard (two octaves in bands, the overview C0–B9 with the shown window framed, ‹ ›); NOTE
-//     in the track colour, NOTE2–4 at 60 % with their index. Knobs NOTE, VELOCITY, LENGTH, NOTE2, NOTE3, NOTE4 —
-//     NOTE2–4 are semitones from NOTE (`+7`; −127 ~ OFF ~ +127, the manual's MIDI NOTE settings), so a new NOTE
+//     in the track colour, NOTE2–8 at 60 % with their index. Knobs NOTE, VELOCITY, LENGTH, NOTE2, NOTE3, NOTE4 —
+//     NOTE2–8 are semitones from NOTE (`+7`; −127 ~ OFF ~ +127, the manual's MIDI NOTE settings), so a new NOTE
 //     moves the chord. Rotary: the window by octaves; a tap on a key sets NOTE, SHIFT + tap puts the key on the
-//     first free chord note (NOTE2–4). A TORAIZ AS-1 track has no chord (manual p.41): knobs 4–6 blank, no chord
+//     first free chord note (NOTE2–8). A TORAIZ AS-1 track has no chord (manual p.41): knobs 4–6 blank, no chord
 //     keys, SHIFT + tap does nothing.
 //   - MIDI CC1 / CC2: six CcCards (CC1: Pitch Bend, After Touch, CC #7, #1, #2, #10 — numbers 3–6 programmable; CC2:
 //     #71…#76) with ACTIVE toggles; knobs = the six values (an inactive card's column `text-3`, still editable).
@@ -50,7 +50,8 @@ constexpr StripSpec kNoteStrip {"NOTE",
 constexpr StripSpec kAs1NoteStrip {"NOTE", {"midi.note", "midi.velocity", "midi.length", "", "", ""}};
 constexpr StripSpec kPluginNoteStrip {
     "NOTE", {"midi.note", "env.velocitySensitive", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
-constexpr std::array<std::string_view, kChordNotes> kNoteIds = {{"midi.note", "midi.note2", "midi.note3", "midi.note4"}};
+constexpr std::array<std::string_view, kChordNotes> kNoteIds = {{"midi.note", "midi.note2", "midi.note3", "midi.note4",
+    "midi.note5", "midi.note6", "midi.note7", "midi.note8"}};
 
 // The value of a track parameter of the selected track, `fallback` while the ParamSource does not know it.
 float value(ScreenHost& h, std::string_view id, float fallback)
@@ -63,6 +64,7 @@ void setValue(ScreenHost& h, std::string_view id, float v)
 }
 
 // ---- MIDI NOTE ------------------------------------------------------------------------------------------------------
+constexpr RectF kChordButton {16, 584, 320, 48};
 class MidiNoteBody final : public Widget, public StripOwner
 {
 public:
@@ -71,7 +73,7 @@ public:
 
     PianoKeyboardModel model() const
     {
-        PianoKeyboardModel m; // NOTE2–4 are offsets from NOTE (0 = OFF): the keyboard shows their keys
+        PianoKeyboardModel m; // NOTE2–8 are offsets from NOTE (0 = OFF): the keyboard shows their keys
         m.notes[0] = static_cast<int>(std::lround(value(*host_, kNoteIds[0], 60.0f)));
         for (int k = 1; k < kChordNotes && ! as1(); ++k) // an AS-1 track plays no chord: NOTE alone
         {
@@ -99,7 +101,10 @@ public:
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         if (host_ != nullptr)
+        {
             PianoKeyboard::draw(dl, ctx, model());
+            Button::draw(dl, ctx, kChordButton, {"CHORD MODE", ButtonStyle::Primary});
+        }
     }
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
@@ -115,6 +120,8 @@ public:
             return true;
         if (! touch::isTouch(e) || e.value != touch::kDown)
             return false;
+        if (contains(kChordButton, touch::x(e), touch::y(e)))
+            return host_->open("track.chords");
         const auto m = model();
         const int note = PianoKeyboard::noteAt(m, touch::x(e), touch::y(e));
         if (note < 0)

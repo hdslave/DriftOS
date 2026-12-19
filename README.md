@@ -321,7 +321,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   CC32 select no scene or pattern; a SAMPLE, MIDI or External Synth track on the same channel still gets its own notes. A held
   key keeps playing through a scene switch until you let go, and the sustain pedal is lifted on the instrument you
   leave. A key plays from the track's NOTE: at its default of 60 it plays itself.
-- **Notes on PLUGIN tracks.** Set NOTE, LENGTH and up to three extra notes (NOTE2–4) on the **NOTE** card in
+- **[Chord Mode](docs/chords.md)** previews and writes up to eight pitches on plug-in, MIDI, External Synth and pitched
+  sample tracks. Choose NOTE → CHORD MODE or SET SCALE → CHORDS. Strum up or down over 5–200 ms in 5 ms increments.
+- **Notes on PLUGIN tracks.** Set NOTE, LENGTH and the first three intervals (NOTE2–4) on the **NOTE** card in
   TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. NOTE defaults to 60 and sets the
   root for steps, pads and keys. Pads play the chord and MIDI IN keys play individually. REC saves the chord you
   play on each step with its loudest velocity and the length you held it. SCALE pads record their pitch too.

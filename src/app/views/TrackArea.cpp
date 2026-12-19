@@ -14,6 +14,7 @@ void registerTrackArea(UiRouter& router, AppContext& context)
     // The router's handlers keep the shared state alive (they live as long as the router).
     auto shared = std::make_shared<track::Shared>(context);
     router.addFrame([shared](double) {}); // owner of last resort: frames live as long as the router
+    track::registerChords(router, *shared);
     track::registerSequence(router, *shared);
     track::registerEffects(router, *shared);
     track::registerBrowse(router, *shared);

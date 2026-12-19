@@ -268,3 +268,29 @@ TEST_CASE("voice.rt: nothing allocates after prepare", "[voice][rt]")
     }
     CHECK(base::rt::violationCount() == before);
 }
+
+TEST_CASE("A pitched sample strum shares the region and releases all retained heads", "[chord-mode][voice]")
+{
+    auto data = ramp(40000, 0.25f, 0.0f);
+    TestBuffer b(data);
+    TrackVoice v;
+    v.prepare(kRate, engine::kBlockFrames);
+    v.setSample(b.get());
+    auto params = playback();
+    params.chord.count = 2;
+    params.chord.intervals = {4, 7};
+    params.chord.strum = -40;
+    const auto out = run(v, 145, [&](int block) {
+        if (! block)
+            v.start(params, 0.0f, 0, 1.0f);
+        if (block == 140)
+            v.stop(0, 2.0f);
+    });
+    const double gain = 0.25 / std::sqrt(3.0);
+    CHECK_THAT(out.mainL[0], WithinAbs(gain, 0.0001));
+    CHECK_THAT(out.mainL[4409], WithinAbs(gain, 0.0001));
+    CHECK_THAT(out.mainL[4410], WithinAbs(2 * gain, 0.0001));
+    CHECK_THAT(out.mainL[8820], WithinAbs(3 * gain, 0.0001));
+    CHECK(out.mainL.back() == 0);
+    CHECK(b.refs() == 1);
+}

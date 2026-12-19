@@ -55,12 +55,9 @@ const notes::PluginPlay* SourceBank::HeldPrint::observe(const notes::NoteEvent& 
         clear();
     else if (e.kind == NoteKind::Off || e.kind == NoteKind::Choke)
     {
-        for (int i = 0; i < count; ++i)
+        for (int i = count - 1; i >= 0; --i)
             if (notes[static_cast<std::size_t>(i)].noteId == e.noteId)
-            {
-                erase(i);
-                break;
-            }
+                erase(i); // every strummed attack of this trigger
     }
     else if ((e.kind == NoteKind::On || e.kind == NoteKind::Half) && ! e.stepSuppressed &&
              e.noteId != notes::kNoNote &&
@@ -315,7 +312,20 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
         return;
     switch (types_[idx(t)])
     {
-        case notes::TrackType::Sample: sample_[idx(t)].push(e); return;
+        case notes::TrackType::Sample:
+            if (e.kind == notes::NoteKind::On && pluginPlay_ && e.source != notes::NoteSource::Midi && ! e.loopRestart)
+            {
+                auto root = e;
+                root.semitones = 0;
+                const auto chord = resolvePlugin(root);
+                if (chord.sampleChord)
+                {
+                    sample_[idx(t)].pushChord(e, &chord);
+                    return;
+                }
+            }
+            sample_[idx(t)].push(e);
+            return;
         case notes::TrackType::Thru: return; // no notes: the input plays
         case notes::TrackType::Midi:
         case notes::TrackType::As1:
@@ -345,7 +355,7 @@ notes::PluginPlay SourceBank::resolvePlugin(const notes::NoteEvent& e) const noe
 }
 
 // A PLUGIN track's full and half triggers play the track's notes (PluginPlaySource): NOTE with the event's
-// own noteId, NOTE2–4 with ids of their own, each remembered with its pitch. The trigger's Off (or the choke of that
+// own noteId, NOTE2–8 with ids of their own, each remembered with its pitch. The trigger's Off (or the choke of that
 // one note) then ends every note it started, each on the key it sounds: the Off itself names only the trigger. A
 // track-wide AllOff / Choke forgets the track's notes. The other kinds pass as they are.
 void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, const notes::PluginPlay* resolved) noexcept
@@ -376,7 +386,7 @@ void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, c
             endPluginNotes(e.track, oldest->owner, off, inst);
         }
         const auto order = pluginOrder_++;
-        bool first = true;
+        bool first = ! e.chordMember;
         for (const int key : play.keys)
         {
             if (key < 0)

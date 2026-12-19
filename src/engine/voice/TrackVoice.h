@@ -184,6 +184,17 @@ private:
         ScratchFade scratchFade;
     };
     Head main_;
+    // Pitched samples use the same region, amp envelope, track processing and
+    // choke as the main head. No extra stretch engines or sample copies.
+    struct Harmony
+    {
+        std::array<Head, base::kMidiNotesPerStep - 1> heads{};
+        std::array<int, base::kMidiNotesPerStep> wait{};
+        std::size_t count = 0;
+        float gain = 1.0f;
+    } harmony_;
+    void endHarmony() noexcept;
+    void renderHarmony(float* const out[2], int frames, float* const scratch[2]) noexcept;
     Tail tail_, cut_;
     PlaybackParams note_ {};  // the sounding note's parameters (with its locks)
     std::array<float, static_cast<int>(ModSource::Count)> mod_ {};

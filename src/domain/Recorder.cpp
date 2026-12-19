@@ -26,8 +26,7 @@ constexpr double kMaxPitch = 24.0;
 constexpr double kLengthStep = 0.25; // MIDI LENGTH resolution and minimum, steps
 constexpr double kMaxLength = 64.0;  // MIDI LENGTH maximum, steps
 constexpr double kDefaultNote = 60.0; // NOTE when the track has none
-constexpr std::array<model::LockSlot, base::kMidiNotesPerStep> kChordSlots {
-    model::LockSlot::MidiNote, model::LockSlot::Note2, model::LockSlot::Note3, model::LockSlot::Note4};
+constexpr auto& kChordSlots = model::kNoteSlots;
 
 constexpr double kCentsPerSemitone = 100.0;
 
@@ -164,7 +163,7 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         return true;
     }
     const auto& track = bus_.project().scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
-    // A MIDI IN key on a MIDI / AS-1 / PLUGIN track (a PLUGIN track's steps play their NOTE … NOTE4 too): the keys
+    // A MIDI IN key on a MIDI / AS-1 / PLUGIN track (a PLUGIN track's steps play their NOTE … NOTE8 too): the keys
     // played on a step are its chord.
     const bool plugin = track.type == model::TrackType::Plugin;
     if (e.origin == engine::EngineEvent::kOriginMidi && (noteOut(track.type) || plugin))
@@ -249,7 +248,7 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
         const auto softest = static_cast<std::size_t>(
             std::min_element(c.velocities.begin(), c.velocities.end()) - c.velocities.begin());
         if (c.velocities[softest] >= velocity)
-            return true; // four keys at least as loud already: this one is not kept (the step stays)
+            return true; // eight keys at least as loud already: this one is not kept (the step stays)
         c.keys[softest] = key;
         c.velocities[softest] = velocity;
     }
@@ -277,9 +276,10 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
         bus_.execute(std::make_unique<edit::SetStepLock>(at, slot, l));
     };
     lock(kChordSlots[0], sorted[0]);
-    // One SCALE pad alone on the step sounded the track's own NOTE2–4 on top of its note (a MIDI IN key sounds alone):
-    // the step keeps no NOTE2–4 of its own, so that it plays them too. A DRUM MAP pad sounded its drum note alone.
+    // One SCALE pad alone on the step sounded the track's own NOTE2–8 on top of its note (a MIDI IN key sounds alone):
+    // the step keeps no NOTE2–8 of its own, so that it plays them too. A DRUM MAP pad sounded its drum note alone.
     const bool trackChord = pad && c.count == 1 && track.midiScale.type != model::scales::kDrumMap;
+    lock(model::LockSlot::Strum, trackChord ? std::optional<double>{} : 0.0);
     for (std::size_t i = 1; ! mono && i < kChordSlots.size(); ++i)
     {
         std::optional<double> offset; // none: the track's own

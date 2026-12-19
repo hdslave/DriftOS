@@ -21,8 +21,7 @@ constexpr std::array<LockSlot, kCcSlots> kCcLocks {LockSlot::Cc1P3, LockSlot::Cc
 // The MOTION RECORD rows (engine::mod::midiMotionRow order): PITCH BEND, AFTER TOUCH, the CC slots, then CC3 / CC4.
 constexpr int kRowPb = 0, kRowAt = 1, kRowCc = 2, kRowExtra = kRowCc + kCcSlots;
 static_assert(kRowExtra + 2 * base::kKnobs == mod::kMidiMotionRows);
-constexpr std::array<LockSlot, base::kMidiNotesPerStep> kNoteLocks {LockSlot::MidiNote, LockSlot::Note2, LockSlot::Note3,
-                                                                    LockSlot::Note4};
+constexpr auto& kNoteLocks = model::kNoteSlots;
 
 int lockOr(const notes::NoteEvent& e, LockSlot slot, int fallback) noexcept
 {
@@ -43,16 +42,16 @@ bool isNoteOut(model::TrackType t) noexcept { return t == model::TrackType::Midi
 std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, const TxTrack& track, bool mono) noexcept
 {
     if (e.absoluteNote >= 0)
-        return {e.absoluteNote, -1, -1, -1};
+        return {e.absoluteNote, -1, -1, -1, -1, -1, -1, -1};
     const int root = lockOr(e, LockSlot::MidiNote, static_cast<int>(track.notes[0])) + e.semitones;
     const int count = mono ? kAs1Tx.maxNotes : kGenericTx.maxNotes;
-    std::array<int, base::kMidiNotesPerStep> pitches {-1, -1, -1, -1};
+    std::array<int, base::kMidiNotesPerStep> pitches {-1, -1, -1, -1, -1, -1, -1, -1};
     for (int i = 0; i < count; ++i)
     {
         const auto index = static_cast<std::size_t>(i);
         const int offset = i == 0 ? 0 : lockOr(e, kNoteLocks[index], static_cast<int>(track.notes[index]));
         if (i > 0 && offset == 0)
-            continue; // NOTE2–4 OFF
+            continue; // NOTE2–8 OFF
         const int note = root + offset;
         if (note >= 0 && note <= 127 && std::find(pitches.begin(), pitches.end(), note) == pitches.end())
             pitches[index] = note;
@@ -361,7 +360,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
 
     mixerActive_ = true;
     sendMixer(scene, mask, ports, recallFrame);
-    for (const auto& e : router.blockEvents())
+    for (const auto& e : router.performanceEvents())
     {
         const int t = e.track;
         if (e.stripKey || ! (audible >> t & 1u))
@@ -420,6 +419,14 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             continue;
         const auto& s = tracks_[static_cast<std::size_t>(noteScene)][static_cast<std::size_t>(t)];
         const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
+        if (e.chordMember)
+        {
+            if (! fx.routes(t) || e.dry)
+                for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
+                    if (m & 1u)
+                        outSched_.note(static_cast<int>(p), ch, e.absoluteNote, e.velocity, at, e.memberLength, t);
+            continue; // the original hit already sent the CC rows
+        }
         // CC1 / CC2 (A p.51: "sent when pressing pads of a MIDI track or triggered by a sequence"): the ACTIVE values,
         // unless bypassed, just before the trigger's notes. CC1 P1 / P2 are pitch bend and aftertouch.
         // A MOTION RECORD lane of the row (engine::mod::MotionPlayer) plays in the stored value's place; a step lock of
@@ -490,6 +497,26 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     laneOut(scene, audible, ports, recallFrame);
 }
 
+notes::Attack MidiStage::attack(const notes::NoteEvent& e, int scene, model::TrackType type, double bpm) const noexcept
+{
+    const auto& s = track(scene, e.track);
+    const int ticks = lockOr(e, LockSlot::Strum, s.strum);
+    if (! ticks || e.absoluteNote >= 0 || e.source == notes::NoteSource::Midi)
+        return {};
+    if (type == model::TrackType::Plugin)
+        return {pitchesOf(e, s, false), ticks, e.velocity, 0};
+    const auto play = notePlay(e, scene, bpm);
+    if (type == model::TrackType::As1 && s.as1Profile && play.length > 0)
+    {
+        // An explicit arpeggio uses separate gates on the monophonic profile.
+        const auto keys = pitchesOf(e, s, false);
+        const int count = static_cast<int>(std::count_if(keys.begin(), keys.end(), [](int k) { return k >= 0; }));
+        const int gap = notes::attackDelay(ticks, 1, count, sampleRate_);
+        return {keys, ticks, play.velocity, std::max(1, std::min(gap - 1, static_cast<int>(play.length)))};
+    }
+    return {play.keys, ticks, play.velocity, static_cast<int>(play.length)};
+}
+
 MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept
 {
     const auto& s = tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(e.track & kTracksMask)];
@@ -497,6 +524,13 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
                       engine_->router().settings(scene, e.track).type == model::TrackType::As1;
     const double framesPerStep = 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate_;
     NotePlay r;
+    if (e.chordMember)
+    {
+        r.keys[0] = e.absoluteNote;
+        r.velocity = e.velocity;
+        r.length = e.memberLength;
+        return r;
+    }
     // A step explicitly locked to OFF plays no keys, including through MIDI FX. Only an unlocked
     // trigger can inherit track VELOCITY OFF and use the pad or step's own strength.
     const int locked = lockOr(e, LockSlot::MidiVelocity, -1);
@@ -507,6 +541,8 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100);
     const float steps = lockOr(e, LockSlot::MidiLength, strip.length >= 0 ? strip.length : s.length);
     r.length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
+    if (e.memberLength > 0)
+        r.length = e.memberLength;
     r.keys = pitchesOf(e, s, mono);
     return r;
 }
@@ -521,8 +557,10 @@ notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcep
     // step keeps what was played, so turning it back ON brings the dynamics back), as a SAMPLE track does.
     r.velocity = ! s.velocitySensitive ? 127 : (e.velocity > 0 ? e.velocity : 100); // lint-ok: full MIDI velocity
     r.keys = pitchesOf(e, s, false);
+    r.strum = lockOr(e, LockSlot::Strum, s.strum);
+    r.sampleChord = s.sampleChord || (e.locks && e.locks->has(static_cast<int>(LockSlot::Strum)));
     if (e.source == notes::NoteSource::Midi && e.gate) // a MIDI IN key: its own pitch, no chord
-        r.keys[1] = r.keys[2] = r.keys[3] = -1;
+        std::fill(r.keys.begin() + 1, r.keys.end(), -1);
     return r;
 }
 
@@ -571,7 +609,7 @@ void MidiStage::midiFxOut(std::uint32_t ports, std::uint16_t audible) noexcept
 
 // A MIDI IN key on a MIDI / AS-1 track (MidiStage::keyboardNote): one note, the track's NOTE + the key's semitones
 // (key − 60), at the key's velocity on the track's OUT channel, held until the key's Off ends exactly what was sent.
-// The track's NOTE2–4, VELOCITY, LENGTH and CC values belong to its steps and pads; a key plays only what is played.
+// The track's NOTE2–8, VELOCITY, LENGTH and CC values belong to its steps and pads; a key plays only what is played.
 void MidiStage::keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t ports, std::int64_t at) noexcept
 {
     // A track with MIDI FX sends no key's On from here: the chain takes the key as a held note (the same NOTE and

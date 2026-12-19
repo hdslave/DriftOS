@@ -39,7 +39,7 @@ void PianoKeyboard::draw(DrawList& dl, const UiContext& ctx, const PianoKeyboard
         {
             const int note = base + kSemitoneOfWhite[i];
             int mark = -1;
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < base::kMidiNotesPerStep; ++k)
                 if (m.notes[static_cast<std::size_t>(k)] == note && mark < 0)
                     mark = k;
             const float x = ox + 88 * static_cast<float>(i) + 2;
@@ -64,7 +64,7 @@ void PianoKeyboard::draw(DrawList& dl, const UiContext& ctx, const PianoKeyboard
         {
             const int note = base + kSemitoneOfWhite[i] + 1;
             int mark = -1;
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < base::kMidiNotesPerStep; ++k)
                 if (m.notes[static_cast<std::size_t>(k)] == note && mark < 0)
                     mark = k;
             const RectF r {ox + 88 * static_cast<float>(i + 1) - 26, kKeyY, kBlackW, kBlackH};

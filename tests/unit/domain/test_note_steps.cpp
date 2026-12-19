@@ -177,7 +177,9 @@ TEST_CASE("domain: ROLL voices a PARAM step and refuses a full one", "[domain]")
     REQUIRE(domain::addStepNote(bus, kAt, 0, 64, model::Trig::Full));
     REQUIRE(domain::addStepNote(bus, kAt, 0, 67, model::Trig::Full));
     REQUIRE(domain::addStepNote(bus, kAt, 0, 72, model::Trig::Full));
-    CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 76, model::Trig::Full)); // four notes already
+    for (const int pitch : {76, 79, 83, 86})
+        REQUIRE(domain::addStepNote(bus, kAt, 0, pitch, model::Trig::Full));
+    CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 88, model::Trig::Full)); // all eight occupied
     CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 60, model::Trig::Full)); // the root again
 }
 

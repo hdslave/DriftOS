@@ -253,8 +253,10 @@ constexpr bool isAs1SynthPreset(std::string_view key) noexcept
 
 struct MidiTrack // MidiTrackData (plan §9.5)
 {
-    // NOTE 0–119 (C0–B9), then NOTE2–4 as semitones from it (−127…+127, 0 = OFF).
-    std::array<int, base::kMidiNotesPerStep> notes {60, 0, 0, 0};
+    // NOTE 0–119 (C0–B9), then NOTE2–8 as semitones from it (−127…+127, 0 = OFF).
+    std::array<int, base::kMidiNotesPerStep> notes {60};
+    bool sampleChord = false;
+    int strum = 0; // signed 5 ms steps, from the first attack to the last
     int velocity = 100;  // 0 = OFF (pad/step velocity), 1–127
     double length = 1.0; // steps, 0.25–64
     bool noteBypass = false;

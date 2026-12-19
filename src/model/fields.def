@@ -4,7 +4,7 @@
 //   APP_FIELD(S, member, tag, "param.key")      tag: the member's number in the native format, unique in S, never
 //                                               reused or renumbered (a rename keeps the tag, so files keep working);
 //                                               param key: the parameter(s) that edit it ("" = none). A member edited
-//                                               by several parameters (an array: NOTE…NOTE4, FX1/FX2 P1–6) gives their
+//                                               by several parameters (an array: NOTE…NOTE8, FX1/FX2 P1–6) gives their
 //                                               common prefix. params/catalogue.def is checked against these keys.
 //
 // The block must list every member of S except `unknown` (Reflect.h checks the count at compile time), so a member
@@ -221,6 +221,8 @@ APP_FIELD(MidiTrack, mixValue,        21, "midi.mix.")
 APP_FIELD(MidiTrack, mixCc,           22, "midi.mixCc.")
 APP_FIELD(MidiTrack, synthPreset,     23, "")
 APP_FIELD(MidiTrack, guideLabels,     24, "")
+APP_FIELD(MidiTrack, strum,           25, "midi.strum")
+APP_FIELD(MidiTrack, sampleChord,     26, "midi.sampleChord")
 APP_MODEL_END(MidiTrack)
 
 APP_MODEL_STRUCT(FrozenPhrase)

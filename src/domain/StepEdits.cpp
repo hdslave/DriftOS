@@ -12,6 +12,7 @@
 #include "model/TrackLoop.h"
 
 #include <algorithm>
+#include <span>
 #include <array>
 #include <cmath>
 #include <random>
@@ -40,8 +41,7 @@ void commit(edit::CommandBus& bus, TrackPattern at, model::Pattern next, std::st
     bus.execute(edit::makeSetValue(label, patternValue(at.scene, at.pattern), std::move(next), c, subkey));
 }
 
-constexpr std::array<model::LockSlot, 3> kChordLocks {model::LockSlot::Note2, model::LockSlot::Note3,
-                                                      model::LockSlot::Note4};
+constexpr auto kChordLocks = std::span {model::kNoteSlots}.subspan(1);
 } // namespace
 
 StepRange shiftRange(int length, int bar) noexcept
@@ -438,10 +438,11 @@ bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, mo
         next.setLock(model::StepLock {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),
                                       model::LockSlot::MidiNote, static_cast<double>(pitch),
                                       model::LockChange::Revert});
-        // The new note starts from the track's chord and velocity: a leftover NOTE2–4 lock would add keys the tap
+        // The new note starts from the track's chord and velocity: a leftover NOTE2–8 lock would add keys the tap
         // never placed, and a MidiVelocity lock of 0 would keep the step silent.
         for (const auto slot : kChordLocks)
             next.clearLock(step, static_cast<int>(t), slot);
+        next.clearLock(step, static_cast<int>(t), model::LockSlot::Strum);
         if (const auto* vel = next.lock(step, static_cast<int>(t), model::LockSlot::MidiVelocity);
             vel != nullptr && std::lround(vel->value) == 0)
             next.clearLock(step, static_cast<int>(t), model::LockSlot::MidiVelocity);

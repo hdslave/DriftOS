@@ -16,6 +16,7 @@
 
 #include "base/Types.h"
 #include "engine/BlockContext.h"
+#include "engine/notes/Strum.h"
 #include "params/Params.h"
 
 #include <cstdint>
@@ -207,6 +208,6 @@ struct MuteArmMsg
     bool toPattern = false; // MUTE / SOLO MEMORY = PATTERN: they land in the playing pattern's mutes (MuteLayers.h)
 };
 
-using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg, MuteArmMsg>;
+using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg, MuteArmMsg, notes::Preview>;
 static_assert(std::is_trivially_copyable_v<EngineMsg>);
 } // namespace engine::bridge

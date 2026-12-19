@@ -11,6 +11,7 @@
 #include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
 #include "gui/screens/setslice/SliceView.h"
+#include "gui/screens/miditrack/ChordView.h"
 #include "hal/Input.h"
 #include "hal/Platform.h"
 #include "model/AftertouchLaw.h"
@@ -39,6 +40,7 @@ constexpr ScreenCapture kCaptures[] = {
     {"sampling.edit", surface::kCaptureRec | surface::kNoTrackMode}, // REC records; the pads play, as anywhere
     {"sampling.live", surface::kCaptureRec},
     {"track.sequence", surface::kCaptureSteps},                       // its step editor
+    {"track.chords", surface::kCaptureSteps},
     {"sceneManager", surface::kSharePads},                             // the track tab follows the pads
 };
 
@@ -108,6 +110,10 @@ public:
         for (const auto& c : kCaptures)
             if (c.screen == id)
                 mask = c.mask;
+        if (id == "track.chords" && ! shell_.topPopup() &&
+            shell_.state().padMuteView == gui::UiState::PadMuteView::None)
+            if (const auto* v = shell_.viewAs<gui::screens::ChordView>("chords"); v && v->mode == 2 && ! v->more)
+                mask |= surface::kCapturePads;
         if (const auto* popup = shell_.topPopup(); popup && popup->capturesPads())
             return surface::kCapturePads | (mask & (surface::kNoTrackMode | surface::kCaptureRec)); // TRACK mode and REC stay the screen's
         return mask;

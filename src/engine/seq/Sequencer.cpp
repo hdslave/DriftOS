@@ -946,7 +946,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 const auto type = stockMidiGateTiming && ! generate ? router.settings(w.scene, t).type
                                                                    : model::TrackType::Sample;
                 const bool stockMidi = type == model::TrackType::Midi || type == model::TrackType::As1;
-                e.gateFrames = framesForGate(gate, stockMidi ? swingDelay : 0.0);
+                e.gateFrames = framesForGate(gate, stockMidi ? swingDelay : 0.0) + router.strumFrames(w.scene, e);
             }
             if (! router.push(e))
             {

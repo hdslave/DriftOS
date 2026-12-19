@@ -39,9 +39,8 @@ TEST_CASE("snapshot.track_menu: the device chain spans the old three inserts wit
         fx.values.set("track.type", fx.shell->state().trackScope(), static_cast<float>(mode));
         REQUIRE(fx.shell->open("track.menu"));
         const auto& dl = fx.settle();
-        const int first = mode == 4 ? 1 : 2;
-        const auto start = gui::ModuleCard::rect(first, true);
-        const auto end = gui::ModuleCard::rect(first + 2, true);
+        const auto start = gui::ModuleCard::rect(2, true);
+        const auto end = gui::ModuleCard::rect(4, true);
         const auto cmds = dl.commands();
         CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
             return c.op == gui::DrawCmd::Op::Fill && c.rect.x == start.x && c.rect.right() == end.right() &&
@@ -54,8 +53,8 @@ TEST_CASE("snapshot.track_menu: the device chain spans the old three inserts wit
             });
         };
         CHECK(hasLabel("DEVICE CHAIN", start));
-        CHECK(hasLabel("MIXER", gui::ModuleCard::rect(first + 3, true)));
-        CHECK(hasLabel("LFO", gui::ModuleCard::rect(first + 4, true)));
+        CHECK(hasLabel("MIXER", gui::ModuleCard::rect(5, true)));
+        CHECK(hasLabel("LFO", gui::ModuleCard::rect(6, true)));
     }
 }
 

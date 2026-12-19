@@ -11,10 +11,7 @@ namespace domain
 {
 namespace
 {
-constexpr std::array<model::LockSlot, base::kMidiNotesPerStep> kNoteLocks {model::LockSlot::MidiNote,
-                                                                           model::LockSlot::Note2,
-                                                                           model::LockSlot::Note3,
-                                                                           model::LockSlot::Note4};
+constexpr auto& kNoteLocks = model::kNoteSlots;
 
 int lockPitch(const model::Pattern& pat, int step, int track, model::LockSlot slot, int fallback) noexcept
 {
@@ -40,7 +37,8 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
     const int root = lockPitch(pat, step, static_cast<int>(t), model::LockSlot::MidiNote, midi.notes[0]);
     // Mono only where the engine sends the AS-1 profile (MidiStage: as1Profile, the AS-1 synth preset); an AS-1 track
     // set to another synth plays its chords.
-    const bool mono = type == model::TrackType::As1 && model::isAs1SynthPreset(midi.synthPreset);
+    const bool mono = type == model::TrackType::As1 && model::isAs1SynthPreset(midi.synthPreset) &&
+                      lockPitch(pat, step, track, model::LockSlot::Strum, midi.strum) == 0;
     const int count = mono ? 1 : static_cast<int>(base::kMidiNotesPerStep);
     int n = 0;
     for (int i = 0; i < count; ++i)
@@ -48,7 +46,7 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
         const auto index = static_cast<std::size_t>(i);
         const int offset = i == 0 ? 0 : lockPitch(pat, step, static_cast<int>(t), kNoteLocks[index], midi.notes[index]);
         if (i > 0 && offset == 0)
-            continue; // NOTE2–4 OFF
+            continue; // NOTE2–8 OFF
         const int pitch = root + offset;
         if (pitch < 0 || pitch > 127)
             continue;

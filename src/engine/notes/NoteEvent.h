@@ -26,7 +26,7 @@ enum class NoteKind : std::uint8_t
 {
     On, Half, LockOnly, Off, Choke, AllOff, Bend, Pressure, Cc, Expr, PolyPressure, Program
 };
-enum class NoteSource : std::uint8_t { Pad, Midi, Sequencer, Retrigger, Repeat };
+enum class NoteSource : std::uint8_t { Pad, Midi, Sequencer, Retrigger, Repeat, Preview };
 
 // A step's locks: a view owned by the sender for the whole block (the sequencer's pattern image, the slice-pad bank).
 // The slots past 63 (the GRAIN knobs) are in the second word, so the senders and readers of slots 0–63 use `mask`
@@ -87,6 +87,8 @@ struct NoteEvent
     std::uint8_t ratchet = 0;       // step count 1–16, including GENERATE bursts, or 0 for the track default
     bool scalePad = false;           // physical pad pressed in SCALE mode
     bool pluginScalePad = false;    // a physical SCALE press routed to a plug-in, even at zero transpose
+    bool chordMember = false; // a delayed attack owned by noteId, already resolved
+    int memberLength = 0; // MIDI duration at the original attack
     bool loopRestart = false;       // a live loop starting (again) at its pass (LiveSampler): 2000 MODE keeps its level
     std::int32_t gateFrames = 0;    // a sequenced note's scheduled duration, also used by retriggers and MIDI FX
 };

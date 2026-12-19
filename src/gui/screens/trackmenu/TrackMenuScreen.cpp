@@ -277,9 +277,9 @@ constexpr Chain kChains[kModes + 3] = {
       Action {AK::Value, "PROG CHANGE", "as1.progChange", "P01", &kAs1ProgStrip},
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
-    // The instrument feeds the device chain and mixer. LFO and NOTE keep their own cards.
-    {{kPlugin, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNote, kNoCard},
-     0b1001,
+    // NOTE comes first, then the instrument, its device chain and mixer.
+    {{kNote, kPlugin, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNoCard},
+     0b10011,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
       Action {AK::Button, "PRESETS", "plugin.presets", {}, &kPresetsStrip},
@@ -570,14 +570,13 @@ private:
     bool compactCards() const noexcept { return ! chain().cards[kCardSlots - 1].id.empty(); }
     bool hasRack() const noexcept { return mode_ == 0 || mode_ == 2 || mode_ == 3 || mode_ == kPluginMode; }
     // The DEVICE CHAIN: its card (kCard0 + rackCard() is its item) and the first of the three places it spans.
-    int rackCard() const noexcept { return mode_ == 3 ? kSynthRackCard : mode_ == kPluginMode ? 1 : 2; }
-    int rackPlace() const noexcept { return mode_ == kPluginMode ? 1 : 2; }
+    int rackCard() const noexcept { return mode_ == 3 ? kSynthRackCard : 2; }
     RectF rackRect() const noexcept
     {
         if (mode_ == 3)
             return synthCardRect(kSynthRackCard);
-        const auto first = ModuleCard::rect(rackPlace(), compactCards());
-        const auto last = ModuleCard::rect(rackPlace() + 2, compactCards());
+        const auto first = ModuleCard::rect(rackCard(), compactCards());
+        const auto last = ModuleCard::rect(rackCard() + 2, compactCards());
         return {first.x, first.y, last.right() - first.x, first.h};
     }
     // Where card `s` is drawn and touched (w 0: nowhere, a place past the row).
@@ -1231,7 +1230,9 @@ private:
     {
         if (mode_ != kPluginMode || ! hasFrozenClip())
             return false;
-        if (i == kCard0 || i == kSeqItem || isNoteCard(i) || (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
+        const bool instrument = i >= kCard0 && i < kSeqItem &&
+                                chain().cards[static_cast<std::size_t>(i - kCard0)].strip == &kPluginStrip;
+        if (instrument || i == kSeqItem || isNoteCard(i) || (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
             return true;
         if (i < 0 || i >= kCard0)
             return false;

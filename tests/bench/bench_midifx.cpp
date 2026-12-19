@@ -301,3 +301,26 @@ BENCH(engine_link_pads, 60000)
         bench::doNotOptimize(e->touchArp().chord());
     });
 }
+
+BENCH(engine_chord_strum, 60000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig{});
+    auto& router = e->router();
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        router.setTrackParam(0, t, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+        engine::midi_rt::TxTrack track;
+        track.notes = {48, 4, 7, 11, 14, 17, 19, 23};
+        track.strum = model::kMaxStrum;
+        e->midi().setTrack(0, t, track);
+    }
+    int block = 0;
+    state.run([&] {
+        if (block++ % 160 == 0)
+            for (int t = 0; t < base::kTracks; ++t)
+                router.push({.track = static_cast<std::uint8_t>(t), .velocity = 100});
+        router.process();
+        bench::doNotOptimize(router.performanceEvents().size());
+    });
+}

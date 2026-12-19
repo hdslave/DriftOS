@@ -84,7 +84,7 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
                              ionian.position, ionian.degreeOffset) == 63);
 
     const auto& midi = sc.tracks[1].midi;
-    CHECK(midi.notes == std::array<int, 4> {48, 7, -5, 0});
+    CHECK(midi.notes == std::array<int, base::kMidiNotesPerStep> {48, 7, -5, 0});
     CHECK(midi.velocity == 94);
     CHECK(midi.length == 2.0); // 8 quarter steps
     CHECK(midi.pitchBend == -2000);
