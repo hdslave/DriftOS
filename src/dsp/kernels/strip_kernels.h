@@ -191,13 +191,27 @@ struct Svf
         F32x2 q1 = F32x2::set(second.l1, second.r1), q2 = F32x2::set(second.l2, second.r2);
         F32x2 between = step<R>(k1, p1, p2, block.load(0)); // first's frame 0
         F32x4 c1 = join(p1, q1), c2 = join(p2, q2);
-        for (int t = 1; t < n; ++t)
-        {
+        const auto processFrame = [&](int t) {
             if constexpr (R != Ramp::None)
                 delta.advance<R>(k);
             const F32x4 y = step<R>(k, c1, c2, join(block.load(t), between));
             between = lowHalf(y);
             block.store(t - 1, highHalf(y));
+        };
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        // Two frames hide part of the ramp latency on the Cortex-A9.
+        // Larger unrolls spill live coefficients from the NEON registers.
+        if constexpr (R == Ramp::Full)
+        {
+#pragma GCC unroll 2
+            for (int t = 1; t < n; ++t)
+                processFrame(t);
+        }
+        else
+#endif
+        {
+            for (int t = 1; t < n; ++t)
+                processFrame(t);
         }
         p1 = lowHalf(c1);
         p2 = lowHalf(c2);

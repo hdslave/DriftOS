@@ -24,6 +24,20 @@ namespace
 {
 constexpr int kTimeSteps = 100;
 
+// Every detent scales to within one float step of an integer in [0, 100].
+// Those integers have their low 16 bits clear. Reject fractional automation
+// here to avoid fetching up to eight cold table lines on a slot change.
+constexpr bool nearTimeStep(float scaled) noexcept
+{
+    return ((std::bit_cast<std::uint32_t>(scaled) + 1u) & 0xffffu) <= 2u;
+}
+static_assert([] {
+    for (int i = 0; i <= kTimeSteps; ++i)
+        if (!nearTimeStep((static_cast<float>(i) / kTimeSteps) * kTimeSteps))
+            return false;
+    return true;
+}());
+
 // Positive normal peaks only. Split the mantissa into 32 intervals and
 // evaluate log(1 + r) with |r| <= 1/65. Keep the result in double until
 // the meter and threshold detector share the same rounded dB value.
@@ -97,15 +111,20 @@ float decayStep(float rate) noexcept
     static_assert(1000.0 * kSub / (0.2 * base::kEngineRate) < 1.815);
     const float x = -rate;
     const auto bits = std::bit_cast<std::uint32_t>(rate);
-    const int n = (bits > 0x3eb17218u) + (bits >= 0x3f851592u) + (bits >= 0x3fddce9eu);
-    constexpr float ln2Hi = std::bit_cast<float>(0x3f317180u);
-    constexpr float ln2Lo = std::bit_cast<float>(0x3717f7d1u);
-    static constexpr float hiPart[] = {0, ln2Hi, 2 * ln2Hi, 3 * ln2Hi};
-    static constexpr float loPart[] = {0, ln2Lo, 2 * ln2Lo, 3 * ln2Lo};
-    const float hi = x + hiPart[n];
-    const float lo = loPart[n];
-    const float r = hi + lo;
-    const float c = (hi - r) + lo;
+    float r = x, c = 0;
+    int n = 0;
+    if (bits > 0x3eb17218u)
+    {
+        n = 1 + (bits >= 0x3f851592u) + (bits >= 0x3fddce9eu);
+        constexpr float ln2Hi = std::bit_cast<float>(0x3f317180u);
+        constexpr float ln2Lo = std::bit_cast<float>(0x3717f7d1u);
+        static constexpr float hiPart[] = {0, ln2Hi, 2 * ln2Hi, 3 * ln2Hi};
+        static constexpr float loPart[] = {0, ln2Lo, 2 * ln2Lo, 3 * ln2Lo};
+        const float hi = x + hiPart[n];
+        const float lo = loPart[n];
+        r = hi + lo;
+        c = (hi - r) + lo;
+    }
     const float h = 0.5f * r;
     const float z = h * r;
     const float q5 = 4.0082177293e-06f - z * 2.0109921195e-07f;
@@ -163,7 +182,8 @@ void DynamicEq::reset() noexcept
         b.audio.on = false;
         b.designedDb = 0;
         const bool changedHold = (b.currentShape == deq::LowShelf) != (b.shape == deq::LowShelf);
-        b.retune |= b.frequency.moving() || changedHold;
+        b.retune |= changedHold || std::bit_cast<std::uint32_t>(b.frequency.cur) !=
+                                   std::bit_cast<std::uint32_t>(b.frequency.target);
         b.frequency.snap(b.frequency.target);
         b.q.snap(b.q.target);
         b.gain.cur = b.mode == deq::Off ? 0 : b.gain.target;
@@ -179,10 +199,14 @@ void DynamicEq::reset() noexcept
 
 APP_NOINLINE float DynamicEq::coefficient(float v, bool attack) const noexcept
 {
-    const int i = static_cast<int>(v * kTimeSteps + 0.5f);
-    // Automation between detents keeps the original continuous time law.
-    if (times_ && std::bit_cast<std::uint32_t>(v) == std::bit_cast<std::uint32_t>(times_[i].normalized))
-        return attack ? times_[i].attack : times_[i].release;
+    const float scaled = v * kTimeSteps;
+    if (times_ && nearTimeStep(scaled))
+    {
+        const int i = static_cast<int>(scaled + 0.5f);
+        // Only exact matches use the table. Keep the continuous law between detents.
+        if (std::bit_cast<std::uint32_t>(v) == std::bit_cast<std::uint32_t>(times_[i].normalized))
+            return attack ? times_[i].attack : times_[i].release;
+    }
     const float rate = timeRate(v, attack, static_cast<float>(fs_));
     return times_ ? decayStep(rate) : -std::expm1(-rate);
 }
@@ -323,7 +347,8 @@ void DynamicEq::Band::tuneKey() noexcept
     }
     else
     {
-        shelfK = 1.0 / static_cast<double>(std::min(q.cur, 2.0f));
+        const auto qBits = std::min(std::bit_cast<std::uint32_t>(q.cur), std::bit_cast<std::uint32_t>(2.0f));
+        shelfK = 1.0 / static_cast<double>(std::bit_cast<float>(qBits));
         filter.designWarped(currentShape == deq::LowShelf ? Svf::LowPass : Svf::HighPass, warped, 0.7071, 1);
     }
     // Low pass takes v2 directly. Give it unity scale when paired with a bell.
@@ -350,10 +375,13 @@ float DynamicEq::Band::targetDb() const noexcept
     const float over = mode == deq::Above ? level - threshold : threshold - level;
     // A 3 dB soft knee, then the chosen ratio, capped by the signed range.
     constexpr float knee = 3;
-    float excess = over;
-    if (over < knee * 0.5f)
+    // Only the interior of the knee needs the quadratic. Test its
+    // magnitude once, including the lower half when over is negative.
+    const auto delta = std::bit_cast<std::uint32_t>(over);
+    float excess = (delta >> 31) ? 0.0f : over;
+    if ((delta & 0x7fffffffu) < std::bit_cast<std::uint32_t>(knee * 0.5f))
     {
-        const float x = std::max(over + knee * 0.5f, 0.0f);
+        const float x = over + knee * 0.5f;
         excess = x * x / (2 * knee);
     }
     const auto bits = std::bit_cast<std::uint32_t>(range);
@@ -370,23 +398,81 @@ static base::simd::F32x4 flushTiny(base::simd::F32x4 x) noexcept
     return select(lessThan(bitsOf(abs(x)), tiny), F32x4::zero(), x);
 }
 
+// With four high-pass keys, all lanes use the same mix. Run both channels
+// independently over all four bands, sharing the poles and one peak vector.
+void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) noexcept
+{
+    using namespace base::simd;
+    using Key = Band::KeyCoefficients;
+    const auto pack = [&](float Key::*member) {
+        return F32x4::set(bands_[0].key.*member, bands_[1].key.*member,
+                          bands_[2].key.*member, bands_[3].key.*member);
+    };
+    const auto a1 = pack(&Key::a1), a2 = pack(&Key::a2), a3 = pack(&Key::a3);
+    const auto m1 = F32x4::splat(bands_[0].key.m1); // fixed high-pass damping
+    const auto history = [&](int i) { return join(states_[i].c1, states_[i].c2); };
+    auto l1 = history(0), r1 = history(1), l2 = history(2), r2 = history(3);
+    transpose4(l1, r1, l2, r2);
+    const auto step = [&](F32x4& c1, F32x4& c2, F32x4 x) {
+        const auto v3 = x - c2;
+        const auto v1 = a1 * c1 + a2 * v3;
+        const auto v2 = c2 + a2 * c1 + a3 * v3;
+        c1 = v1 + v1 - c1;
+        c2 = v2 + v2 - c2;
+        return abs(x + m1 * v1 - v2);
+    };
+    for (int w = 0; w < windows; ++w)
+    {
+        auto high = F32x4::zero();
+        for (int j = 0; j < kSub; ++j)
+        {
+            const auto* in = stereo + 2 * (w * kSub + j);
+            const auto left = step(l1, l2, F32x4::splat(in[0]));
+            const auto right = step(r1, r2, F32x4::splat(in[1]));
+            high = max(high, max(left, right));
+        }
+        high.store(peaks[w]);
+        l1 = flushTiny(l1);
+        r1 = flushTiny(r1);
+        l2 = flushTiny(l2);
+        r2 = flushTiny(r2);
+    }
+    transpose4(l1, r1, l2, r2);
+    const auto unpack = [](F32x4 row) { return KeyState{lowHalf(row), highHalf(row)}; };
+    states_[0] = unpack(l1);
+    states_[1] = unpack(r1);
+    states_[2] = unpack(l2);
+    states_[3] = unpack(r2);
+}
+
 // One stereo pair of detectors per vector. Accumulate the peaks in registers
 // instead of storing and rescanning eight streams of filtered samples.
 void DynamicEq::detectKeys(const float* stereo, int windows, Peaks& peaks) noexcept
 {
     using namespace base::simd;
+    // Pair high-pass keys together when possible, so the other pair can
+    // skip the high-pass mix. Keep the histories in original band order.
+    static_assert(deq::kBands == 4);
+    const auto highKey = [&](int k) { return bands_[k].currentShape == deq::HighShelf; };
+    if (highKey(0) && highKey(1) && highKey(2) && highKey(3))
+        return detectHighKeys(stereo, windows, peaks);
+    const bool regroup = highKey(0) != highKey(1) && highKey(2) != highKey(3);
+    const int partner = ! regroup ? 1 : (highKey(0) == highKey(2) ? 2 : 3);
+    const int order[] = {0, partner, partner == 2 ? 1 : 2, partner == 3 ? 1 : 3};
     for (int i = 0; i < deq::kBands; i += 2)
     {
-        const auto& a = bands_[i].key;
-        const auto& b = bands_[i + 1].key;
+        const int p = order[i], q = order[i + 1];
+        const auto& a = bands_[p].key;
+        const auto& b = bands_[q].key;
         const auto pair = [](float x, float y) { return join(F32x2::splat(x), F32x2::splat(y)); };
         const auto a1 = pair(a.a1, b.a1), a2 = pair(a.a2, b.a2), a3 = pair(a.a3, b.a3);
         const auto m1 = pair(a.m1, b.m1), m2 = pair(a.m2, b.m2);
         // For the key filters m2 is +1 for low pass, 0 for bell, -1 for high pass.
         const auto low = equal(bitsOf(m2), bitsOf(F32x4::splat(1)));
         const auto highPass = equal(bitsOf(m2), bitsOf(F32x4::splat(-1)));
-        auto& state = states_[i / 2];
-        auto c1 = state.c1, c2 = state.c2;
+        auto& firstState = states_[p];
+        auto& secondState = states_[q];
+        auto c1 = join(firstState.c1, secondState.c1), c2 = join(firstState.c2, secondState.c2);
         const auto scan = [&](auto key, bool scalePeak) {
             for (int w = 0; w < windows; ++w)
             {
@@ -403,16 +489,18 @@ void DynamicEq::detectKeys(const float* stereo, int windows, Peaks& peaks) noexc
                 if (scalePeak)
                     high = high * m1;
                 high = max(high, swapPairs(high));
-                peaks[w][i] = high.lane(0);
-                peaks[w][i + 1] = high.lane(2);
+                peaks[w][p] = high.lane(0);
+                peaks[w][q] = high.lane(2);
                 c1 = flushTiny(c1);
                 c2 = flushTiny(c2);
             }
         };
-        const int first = bands_[i].currentShape, second = bands_[i + 1].currentShape;
+        const int first = bands_[p].currentShape, second = bands_[q].currentShape;
         // Without a high pass, the positive bell scale can follow the peak scan.
         if (first == deq::Bell && second == deq::Bell)
             scan([](F32x4, F32x4 v1, F32x4) { return v1; }, true);
+        else if (first == deq::HighShelf && second == deq::HighShelf)
+            scan([&](F32x4 x, F32x4 v1, F32x4 v2) { return x + m1 * v1 - v2; }, false);
         else if (first != deq::HighShelf && second != deq::HighShelf)
             scan([&](F32x4, F32x4 v1, F32x4 v2) { return select(low, v2, v1); }, true);
         else
@@ -420,7 +508,8 @@ void DynamicEq::detectKeys(const float* stereo, int windows, Peaks& peaks) noexc
                 const auto mid = m1 * v1;
                 return select(highPass, x + mid - v2, select(low, v2, mid));
             }, false);
-        state = {c1, c2};
+        firstState = {lowHalf(c1), lowHalf(c2)};
+        secondState = {highHalf(c1), highHalf(c2)};
     }
 }
 
@@ -461,6 +550,13 @@ void DynamicEq::Band::detect(float sample, bool refresh) noexcept
         change = target;
 }
 
+// Keep Glide's floating-point equality check off the settled control path.
+// It still handles the two representations of zero when the bits differ.
+static APP_NOINLINE bool advanceGlide(dsp::strip::Glide& g) noexcept
+{
+    return g.step();
+}
+
 void DynamicEq::Band::update() noexcept
 {
     // Fade the band through unity when switching shape, without resetting other bands.
@@ -473,7 +569,7 @@ void DynamicEq::Band::update() noexcept
         gain.target = saved;
     }
     else if (std::bit_cast<std::uint32_t>(gain.cur) != std::bit_cast<std::uint32_t>(gain.target))
-        gain.step();
+        advanceGlide(gain);
     const float db = static_cast<float>(static_cast<double>(gain.cur) + change);
     start = audio.on ? Svf::Mix{audio.m0, audio.m1, audio.m2} : Svf::Mix{};
     if (nonzero(db))
@@ -531,12 +627,12 @@ void DynamicEq::process(float* left, float* right, const ProcessContext&) noexce
             const auto moving = [](const dsp::strip::Glide& g) {
                 return std::bit_cast<std::uint32_t>(g.cur) != std::bit_cast<std::uint32_t>(g.target);
             };
-            if ((moving(b.frequency) && b.frequency.step()) || b.retune)
+            if ((moving(b.frequency) && advanceGlide(b.frequency)) || b.retune)
             {
                 b.tuneFrequency(fs_);
                 b.dirty = true;
             }
-            if ((moving(b.q) && b.q.step()) || b.dirty)
+            if ((moving(b.q) && advanceGlide(b.q)) || b.dirty)
             {
                 b.tuneKey();
                 b.dirty = true;
@@ -577,15 +673,7 @@ void DynamicEq::process(float* left, float* right, const ProcessContext&) noexce
             b.detect(peaks[stable ? w : 0][k], w == 0);
             b.update();
             if (b.dirty) // A shape transition needs a fresh detector. Preserve its neighbour.
-            {
-                using namespace base::simd;
-                const auto clear = [k](F32x4 x) {
-                    const auto zero = F32x2::splat(0);
-                    return k % 2 ? join(lowHalf(x), zero) : join(zero, highHalf(x));
-                };
-                auto& state = states_[k / 2];
-                state = {clear(state.c1), clear(state.c2)};
-            }
+                states_[k] = {};
             if (b.audio.on)
                 active[count++] = &b;
         }
