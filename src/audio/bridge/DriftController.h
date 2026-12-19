@@ -11,6 +11,7 @@
 //            SecondaryBridge uses 1/48 during acquisition and 1/160 after 9 s or early lock.
 //   acquire  Defaults Kp 4e-3, Ki 4e-6. SecondaryBridge uses 5e-3 and 6.25e-6 (Ki = Kp² / 4, τ ≈ 2.3 s).
 //            A seeded device can lock once the error stays below P/4 and the integrator moves < 10 ppm for 1 s.
+//            USB allows early lock after three windows only when the raw fill stayed within 50 us of target.
 //            SecondaryBridge waits for the same stability on an unseeded device after 9 s, up to 27 s total.
 //            At 9 s the default gains still have ~20 % of the offset to integrate (1 − 4e⁻³), which the
 //            track gains take minutes over: an output-only device 1000 ppm fast tracked from 715 ppm with its fill
@@ -31,7 +32,8 @@
 //   priming  the owner starts (and re-primes) with the estimated fill at exactly the target, discarding the excess: a
 //            start-up error of a whole burst would wind the integrator up by hundreds of ppm.
 //   clamp    ±1000 ppm by default, ±1200 ppm for the USB bridge. The GUI reports a fault after 2 s at the limit.
-//   seed     the integrator starts from the device's stored ppm, so a re-plug locks in well under a second.
+//            USB keeps the integrator within ±1000 ppm so the remaining ±200 ppm is transient fill correction.
+//   seed     a trusted stored offset can shorten acquisition. USB checks it against the new stream first.
 //
 // Deviations from the plan's §8.3 sketch, found in tests/unit/audio/test_drift_controller.cpp and test_bridge_sim.cpp:
 // acquisition ends on a settled integrator or after 9 s, not after 3 s (which left 30–50 ppm of bias for the slow
@@ -71,6 +73,7 @@ struct DriftTuning
     double referencePeriod = 256.0; // the period the gains are stated for
     bool scaleRate = false;         // the period counted in frames at referenceRate, not at the loop's rate
     double referenceRate = 44100.0; // the rate the gains are stated for (with scaleRate)
+    double integralClamp = 0.0;     // limit on the learned offset. Zero uses the full correction range
 };
 
 class DriftController
@@ -97,7 +100,8 @@ public:
     void relearn() noexcept;
     // Raises the learned burst to `frames` if that is more: a bound the owner can state only once the window is over
     // (SecondaryBridge::pullCapture). Before the loop runs only, as the burst it learned.
-    void raiseBurst(double frames) noexcept;
+    // The optional acquisition reserve increases the target only, never the reported USB burst.
+    void raiseBurst(double frames, double reserve = 0.0) noexcept;
     bool learned() const noexcept { return observed_ >= learnPeriods_; }
     double target() const noexcept { return target_; }
     double burst() const noexcept { return burst_; }
@@ -121,7 +125,7 @@ private:
     double m_ = 0.0, integral_ = 0.0, u_ = 0.0, calmRef_ = 0.0, alpha_ = 1.0 / 32.0;
     double trackAlpha_ = 1.0 / 32.0;
     double g_ = 1.0; // the period in referencePeriod units (the gains' scale)
-    bool primed_ = false, seeded_ = false;
+    bool primed_ = false, seeded_ = false, quietSeed_ = false;
     Stage stage_ = Stage::Acquire;
     std::int64_t periods_ = 0, calmPeriods_ = 0, pinnedPeriods_ = 0, blendPeriods_ = 0, observed_ = 0;
     std::int64_t acquirePeriods_ = 0, lockPeriods_ = 0, learnPeriods_ = 0, pinnedLimit_ = 0;
@@ -143,7 +147,8 @@ private:
 // every later bound by the gap, and the max would hold the old edge for gap / decay (5 ms at 44.1 kHz: 3.7 s), the
 // estimate a phantom gap above the truth: the loop runs the ring that much too low and it dries in fragments. So the
 // bounds are also kept per 100 ms window. When the envelope stands more than 3 ms above the best bound of the
-// last two windows, it is cut down to it. The threshold is 3.5 ms for grouped wakes. cuts() counts these changes.
+// last two windows, it is cut down to it. For grouped or sparse wakes the threshold is 3.5 ms and a suspect
+// window stays open for another 20 ms to confirm the gap. cuts() counts confirmed changes.
 //
 // A reader whose ring ran dry (the writer stalled or lost time) reseeds the envelope instead of waiting for the cut:
 // it restarts from the first commit made after the drop, which is past the event, so the ring primes on where the
@@ -158,6 +163,7 @@ public:
     static constexpr double kLostSeconds = 0.003;
     static constexpr double kGroupedLostSeconds = 0.0035;
     static constexpr std::int64_t kWindowNs = 100'000'000;
+    static constexpr std::int64_t kSettleNs = 20'000'000;
     void reset() noexcept { *this = FillEstimator {}; }
     // Restart from the first commit after `produced` (written + skipped, as the writer counts them now). Until then
     // update() returns the raw fill: no frames are taken as produced but undelivered.
@@ -207,14 +213,21 @@ public:
         if (nowNs - windowNs_ >= kWindowNs)
         {
             const double recent = std::max(best_, previous_);
-            if (c_ - recent > (grouped ? kGroupedLostSeconds : kLostSeconds) * framesPerSecond)
+            const bool lost = c_ - recent > (grouped ? kGroupedLostSeconds : kLostSeconds) * framesPerSecond;
+            // A long reader period can miss the best stamp of several USB packets.
+            // Leave a suspect window open for catch-up, as for the reader clock.
+            // A dry ring still re-primes immediately, independently of this check.
+            if (! lost || ! grouped || nowNs - windowNs_ >= kWindowNs + kSettleNs)
             {
-                c_ = recent;
-                ++cuts_;
+                if (lost)
+                {
+                    c_ = recent;
+                    ++cuts_;
+                }
+                previous_ = best_;
+                best_ = std::numeric_limits<double>::lowest();
+                windowNs_ = nowNs;
             }
-            previous_ = best_;
-            best_ = std::numeric_limits<double>::lowest();
-            windowNs_ = nowNs;
         }
         const double position = r * base::toDouble(nowNs - originNs_) + c_ - k; // back in delivered frames
         // Not clamped to the raw fill: a reader that woke late sees commits made after its own clock's `now`, and

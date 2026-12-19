@@ -570,3 +570,115 @@ TEST_CASE("bridge: a near-periodic USB beat settles before the acquisition timeo
     CHECK(r.rmsRateErrorPpm < 80.0);
     CHECK(r.end.drops + r.end.playDrops + r.end.overflows == 0);
 }
+
+TEST_CASE("bridge: a quiet attach can take late USB wakes after learning", "[audio][bridge][events]")
+{
+    // The device thread starts waking late after its initial delivery pattern is frozen.
+    // At 176.4 kHz a single master callback can span more than twenty device periods.
+    struct Case
+    {
+        int period, rate, device;
+        double burst, ppm, changeAt, masterJitter;
+        unsigned seed;
+        dsp::AsrcQuality quality;
+        double prior = 0.0;
+    };
+    constexpr Case cases[] = {
+        {64, 44100, 128, 1.0, -1000.0, 2.0, 3.0, 11, dsp::AsrcQuality::Standard},
+        {256, 176400, 48, 3.0, 600.0, 1.4, 3.0, 22833, dsp::AsrcQuality::Standard, -200.0},
+        {64, 192000, 256, 1.0, -1000.0, 1.1, 3.0, 202259, dsp::AsrcQuality::Standard, 200.0},
+        {128, 44100, 512, 7.0, -600.0, 2.0, 0.0, 19040, dsp::AsrcQuality::LowCpu},
+    };
+    for (const auto& c : cases)
+    {
+        Scenario s;
+        s.period = c.period;
+        s.deviceRate = c.rate;
+        s.devicePeriod = c.device;
+        s.ppm = c.ppm;
+        s.burstMs = c.burst;
+        s.seed = c.seed;
+        s.quality = c.quality;
+        s.seeded = c.prior != 0.0;
+        s.seedPpm = c.prior;
+        s.engineLoad = c.prior > 0.0 ? 0.9 : 1.0;
+        s.newLoad = 1.0;
+        s.changeAt = c.changeAt;
+        s.newJitterMs = c.masterJitter;
+        s.newDeviceJitterMs = 3.0;
+        s.record = false;
+        s.seconds = 13.0;
+        const Run r = simulate(s);
+        INFO("rate " << c.rate << " P " << c.period << " device " << c.device);
+        CHECK(r.rtClean);
+        CHECK(r.firstAudio > 0.0);
+        CHECK(r.firstCapture > 0.0);
+        CHECK(r.end.state == BridgeState::Running);
+        CHECK(r.end.drops + r.end.playDrops + r.end.overflows == 0);
+        // The acquisition reserve goes into capture once. It cannot inflate the measured burst.
+        const double base = std::round(s.period * s.deviceRate / kFs) + r.end.burst + 0.003 * s.deviceRate;
+        CHECK(r.end.captureTarget <= base + 0.00125 * s.deviceRate + 1.0);
+    }
+}
+
+TEST_CASE("bridge: a stale re-plug estimate cannot force an early lock", "[audio][bridge][events]")
+{
+    for (const int inputs : {0, 2})
+        for (const double prior : {0.0, -1000.0})
+        {
+            Scenario s;
+            s.period = 512;
+            s.deviceInputs = inputs;
+            s.devicePeriod = 480;
+            s.ppm = 1000.0;
+            s.seeded = true;
+            s.seedPpm = prior;
+            s.engineLoad = 0.9;
+            s.jitterMs = 3.0;
+            s.seconds = 38.0;
+            s.lockSeconds = 22.0;
+            s.record = false;
+            const Run r = simulate(s);
+            INFO("inputs " << inputs << " prior " << prior << " first lock " << r.firstLock);
+            CHECK(r.rtClean);
+            CHECK(r.firstAudio > 0.0);
+            CHECK(r.firstLock >= 3.9);
+            CHECK(r.firstLock < 29.0);
+            CHECK(r.end.locked);
+            CHECK_FALSE(r.end.pinned);
+            CHECK(r.end.drops + r.end.playDrops + r.end.overflows == 0);
+            CHECK(r.rmsRateErrorPpm < 60.0);
+        }
+}
+
+TEST_CASE("bridge: sustained late wakes cannot wind up the clock after lock", "[audio][bridge][events]")
+{
+    // A quiet attach followed by near-full render load and both threads waking late.
+    // With the correction reserve folded into the learned offset the capture ring
+    // could drain tens of seconds after the controller first reported lock.
+    Scenario s;
+    s.deviceRate = 48000.0;
+    s.devicePeriod = 96;
+    s.period = 64;
+    s.ppm = 1000.0;
+    s.quality = dsp::AsrcQuality::High;
+    s.seed = 50143;
+    s.changeAt = 2.5;
+    s.engineLoad = 0.9;
+    s.newJitterMs = 3.0;
+    s.newDeviceJitterMs = 3.0;
+    s.record = false;
+    s.seconds = 65.0;
+    s.lockSeconds = 35.0;
+    const Run r = simulate(s);
+    CHECK(r.rtClean);
+    CHECK(r.firstAudio > 0.0);
+    CHECK(r.firstCapture > 0.0);
+    CHECK(r.firstLock > 0.0);
+    CHECK(r.firstLock < s.lockSeconds);
+    CHECK(r.end.locked);
+    CHECK_FALSE(r.end.pinned);
+    CHECK(r.end.state == BridgeState::Running);
+    CHECK(r.end.drops + r.end.playDrops + r.end.overflows == 0);
+    CHECK(r.rmsRateErrorPpm < 40.0);
+}
