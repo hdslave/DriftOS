@@ -9,7 +9,9 @@ validation) needs names and progress callbacks, so the screens call the `Project
 show the untitled project and empty lists, and every action reports "Project storage is not available".
 
 OPEN, DELETE and IMPORT SCENE request a background listing. A late result is ignored after leaving the table.
-Tap a column header to sort, tap again to reverse it, or drag to scroll. The selection follows the path across
-sorts and refreshes. OPEN exposes the selector shortcut's actions on the touchscreen. First SAVE and SAVE AS
-both offer SAVE TO USB. After changing sticks, tap REFRESH. A row from an earlier scan cannot open, rename,
-duplicate or delete a native project on a replacement stick.
+Tap NAME, SIZE, SCENES or LOCATION to sort, tap again to reverse it, or drag to scroll. TIME orders newest first.
+The selection follows the path across sorts and refreshes. OPEN exposes the selector shortcut's actions on the touchscreen.
+First SAVE and SAVE AS both offer SAVE TO USB for a native copy under `driftos-projects/`.
+SAVE AS PACKAGE offers SAVE TO USB for a `.tpkg` at the root of the selected stick. Both accept the boot stick.
+After changing sticks, tap REFRESH. A row from an earlier scan cannot open, rename, duplicate or delete
+a native project on a replacement stick.
