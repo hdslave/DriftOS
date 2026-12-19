@@ -277,6 +277,16 @@ void PluginFx::set(std::string_view key, std::uint16_t scope, float value)
                          nowMs(), true);
 }
 
+bool PluginFx::reset(std::string_view key, std::uint16_t scope)
+{
+    int slot = 0, control = 0, scene = 0, track = 0;
+    if (! parse(key, slot, control))
+        return false;
+    sceneTrackOf(scope, scene, track);
+    const auto l = live(slot, scene, track);
+    return l.controls != nullptr && l.controls->reset(encoderFor(control), control >= base::kKnobs);
+}
+
 // ---- SELECT EFFECT PLUGIN ----
 
 const gui::popups::FxPluginSelectView* PluginFx::fillSelect(bool scan)

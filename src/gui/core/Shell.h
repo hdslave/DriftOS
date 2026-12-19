@@ -147,6 +147,7 @@ private:
     std::string_view muteModeSummary();
     void turnEncoder(int n0, int detents, double nowMs);
     bool tapLockEnd(int n0); // a tap on a held step's locked column: its lock end mode cycles (true = changed)
+    void resetColumn(int n0);
     void activateRail(int index, float x = -1, float y = -1);
     bool railAvailable(int index) const noexcept;
     bool railFocusable(int index) const noexcept;
@@ -255,8 +256,10 @@ private:
         Body
     } touchOwner_ = TouchOwner::None;
     int dragColumn_ = -1, touchDrags_ = 0;
-    float dragY_ = 0, touchY_ = 0;
+    float dragY_ = 0, touchX_ = 0, touchY_ = 0;
     bool stripTurned_ = false; // the running strip touch turned its column (else its lift is a tap)
+    bool stripShiftTap_ = false; // SHIFT was already held when the column touch started
+    std::uint16_t stripTouchScope_ = 0;
     // A popup changed the screen on a touch's down (CREATE NEW goes HOME): until the next frame draws that screen, a
     // new touch (a second tap queued while CREATE NEW saved, a bounce of the same tap) was aimed at the popup and is
     // ignored, down, drags and lift.

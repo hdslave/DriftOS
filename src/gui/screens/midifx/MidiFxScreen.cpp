@@ -261,6 +261,7 @@ public:
     {
         return knobs_.stripTurn(spec, detents, fine);
     }
+    bool stripReset(int, std::string_view key) override { return knobs_.stripReset(key); }
 
 private:
     const MidiFxSlotsView* view() const { return host_ == nullptr ? nullptr : viewOf(*host_); }
