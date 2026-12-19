@@ -41,7 +41,8 @@ void Engine::beginTouchArp() noexcept
 {
     const auto& pads = router_.padState();
     const int t = pads.selected, scene = router_.scene();
-    const auto type = router_.settings(scene, t).type;
+    const auto& track = router_.settings(scene, t);
+    const auto type = track.type;
     const bool plugin = type == notes::TrackType::Plugin;
     const bool armed = ribbon_.arpArmed();
     // USER2 XY FX takes the strip in USER2 (EngineBridge sends it every strip message), so USER2's arp never plays.
@@ -60,6 +61,14 @@ void Engine::beginTouchArp() noexcept
         touchArp_.interrupt();
     }
     touchArp_.arm(scene, enabled ? t : -1, enabled && ribbon_.arp()[model::touch::Source], plugin);
+    std::optional<model::touch::PadScale> padScale;
+    if (enabled && ribbon_.arpLinkPads() && track.midiScaleType != model::scales::kDrumMap)
+    {
+        const int pitchClass = track.midiRoot % 12;
+        padScale = model::touch::PadScale{track.midiRoot - pitchClass + model::touch::rootNote(pitchClass, ribbon_.arpRoot()),
+                                         ribbon_.arp()[model::touch::Scale], track.midiWindow, track.midiDegreeOffset};
+    }
+    touchArp_.setPadScale(padScale);
 }
 
 void Engine::renderTouchArp() noexcept

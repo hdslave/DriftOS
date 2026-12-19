@@ -22,6 +22,7 @@ UtilitySync::Config UtilitySync::wanted() const
         const auto& r = bus_->project().ribbon;
         c.arp = r.arp;
         c.arpRoot = r.arpRoot;
+        c.arpLinkPads = r.arpLinkPads;
         for (int s = 0; s <= model::kAftertouchMappings; ++s)
             for (int k = 0; k < model::kRibbonItems; ++k)
             {
@@ -76,11 +77,13 @@ void UtilitySync::frame()
     // One install per bank. A gesture can never start on half of a preset or an old range.
     for (std::size_t i = 0; i < c.arp.size(); ++i)
     {
-        if (! all && c.arp[i] == old.arp[i] && c.arpRoot[i] == old.arpRoot[i] && c.user[i] == old.user[i])
+        if (! all && c.arp[i] == old.arp[i] && c.arpRoot[i] == old.arpRoot[i] &&
+            c.arpLinkPads[i] == old.arpLinkPads[i] && c.user[i] == old.user[i])
             continue;
         auto bank = std::make_unique<engine::mod::RibbonBank>();
         bank->arp = c.arp[i];
         bank->arpRoot = c.arpRoot[i];
+        bank->arpLinkPads = c.arpLinkPads[i];
         for (std::size_t k = 0; k < bank->items.size(); ++k)
         {
             const auto& p = c.user[i][k];

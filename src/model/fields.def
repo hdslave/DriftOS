@@ -435,6 +435,7 @@ APP_FIELD(RibbonSettings, aftertouch,        4, "")
 APP_FIELD(RibbonSettings, aftertouchRelease, 5, "")
 APP_FIELD(RibbonSettings, arp, 6, "")
 APP_FIELD(RibbonSettings, arpRoot, 7, "")
+APP_FIELD(RibbonSettings, arpLinkPads, 8, "")
 APP_MODEL_END(RibbonSettings)
 
 APP_MODEL_STRUCT(MidiPortSettings)

@@ -119,9 +119,9 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
             heldPads_[static_cast<std::size_t>(pad)] = HeldPad {static_cast<std::int8_t>(t), e.semitones, e.noteId, 0, true};
         return push(e);
     }
-    // A second down on one SCALE pad replaces its previous press. Reserve both events before changing
+    // A second down on one pitched SCALE pad replaces its previous press. Reserve both events before changing
     // the held slot, so a full live queue can retry the press without losing the original lift.
-    if (e.pluginScalePad && pad >= 0)
+    if (e.scalePad && pad >= 0)
     {
         const auto& old = heldPads_[static_cast<std::size_t>(pad)];
         if (old.track >= 0 && ! old.toggle)
@@ -234,6 +234,7 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             {
                 e.track = pads_.selected;
                 const auto& settings = settings_[scene_][pads_.selected];
+                e.scalePad = isNoteTrack(settings.type);
                 e.pluginScalePad = settings.type == TrackType::Plugin;
                 if (settings.midiScaleType == model::scales::kDrumMap && isNoteTrack(settings.type))
                 {
@@ -241,7 +242,7 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
                     if (drum == model::scales::kDrumOff)
                         return true;
                     semis = scalePadSemitones(settings, pad);
-                    e.drumNote = static_cast<std::int8_t>(drum);
+                    e.absoluteNote = static_cast<std::int8_t>(drum);
                 }
                 else
                     semis += scalePadSemitones(settings, pad);
@@ -568,11 +569,18 @@ void NoteRouter::process(TouchArp* arp) noexcept
         const int t = e.track & (kTracks - 1); // push() refused larger tracks
         const TrackSettings& ts = settings_[scene_][t];
         const bool step = e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger;
-        if (arp && arp->capture(e))
+        const bool captured = arp && arp->capture(e);
+        if (arp && e.kind == NoteKind::On && e.scalePad && t == arp->track() && arp->padScale())
+        {
+            const int key = arp->padScale()->key(e.pad);
+            e.absoluteNote = static_cast<std::int8_t>(key);
+            e.semitones = clampSemis(key - ts.midiNote1); // record the pitch heard on this press
+        }
+        if (captured)
         {
             e.stripKey = true;
             if (liveHits_ && e.kind == NoteKind::On)
-                liveHits_->onLiveHit(e, e.source == NoteSource::Midi || pads_.mode == PadMode::Scale);
+                liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad || pads_.mode == PadMode::Scale);
             if (liveHits_ && e.kind == NoteKind::Off)
                 liveHits_->onLiveRelease(e);
             continue;
@@ -677,7 +685,7 @@ void NoteRouter::process(TouchArp* arp) noexcept
             sinks_->push(e);
         if (liveHits_ != nullptr && e.kind == NoteKind::On
             && (e.source == NoteSource::Pad || e.source == NoteSource::Midi || e.source == NoteSource::Repeat))
-            liveHits_->onLiveHit(e, e.source == NoteSource::Midi
+            liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad
                                         || ((e.source == NoteSource::Pad || e.source == NoteSource::Repeat)
                                             && pads_.mode == PadMode::Scale));
         else if (liveHits_ != nullptr && e.kind == NoteKind::Off &&

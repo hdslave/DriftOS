@@ -370,7 +370,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   root and knob 6 for scale. The next arp trigger uses the new key, even under HOLD. Each USER bank
   remembers its own root. Tap **TRACK** to follow the track again. Tap **PIANO ROLL** or press BACK
   to return to PLAY, where knob 5 controls octaves. You can press the hardware **SCALE** button and
-  play pads with either screen open. Choose **NOTES › HELD KEYS** to feed them to the arp.
+  play pads with either screen open. Turn on **LINK PADS** on the grid to give the pads the same root
+  and scale as the arp. Choose **NOTES › HELD KEYS** to feed those pads to the arp.
   [Scale order and controls](src/gui/screens/touchstrip/Commands.md#live-scales)
 - **ASSIGN** gives each USER bank eight simultaneous controls. The quickest way is the quick map above. Or turn
   a parameter on its usual page, open the editor, choose a USER bank and tap **ASSIGN › ADD** with its name. Or tap an empty place, then

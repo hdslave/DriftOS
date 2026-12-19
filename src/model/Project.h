@@ -79,6 +79,7 @@ struct RibbonSettings // RibbonData
 {
     std::array<std::array<RibbonItem, kRibbonItems>, kRibbonUserSets> user {};
     std::array<touch::Arp, kRibbonUserSets> arp{touch::defaults, touch::defaults};
+    std::array<bool, kRibbonUserSets> arpLinkPads{};
     std::array<int, kRibbonUserSets> arpRoot{}; // 0 follows the track, 1..12 select C..B
     std::array<RibbonItem, kRibbonItems> aftertouch {};
     auto& mappings(int bank) noexcept

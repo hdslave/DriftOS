@@ -49,10 +49,16 @@ With **NOTES › TRACK CHORD**, play the pads normally over the arp. They keep t
 own tuning. With **NOTES › HELD KEYS**, the pads supply the arp chord. Touch the strip
 to hear it, or use HOLD to free a hand. The pads do not double the generated notes.
 
-The pad layout always follows the track. For example, hold pad 3 on a C natural minor
-track with the standard pad layout and pitch at zero. The input stays E♭. The arp plays
-E♭ in C minor, F in D minor and F♯ in D major. TRACK returns the root to C and leaves
-the chosen scale on Major, so the arp plays E. Switch back to Minor to hear E♭ again.
+**LINK PADS** shares the arp root and scale with the selected track's SCALE pads. Each USER bank
+starts with the link off and remembers its own setting across projects and presets. The track
+keeps its saved scale, root and AREA. Drum Map keeps its assigned notes.
+
+With TRACK CHORD, each new pad press uses the linked pitch. Notes already sounding keep their
+pitch for the rest of their gate. With HELD KEYS, the arp remembers the physical pads and
+uses their new degrees at the next trigger, including under HOLD. For example, pad 3 in the
+standard area plays F♯ in D major and G in D minor pentatonic. The root lights follow the new
+layout. Turn the link off to return the pads to the track's own scale. TRACK restores the
+track's root and keeps the selected arp scale.
 
 The two rows follow the printed [volca modular panel](https://cdn.korg.com/jp/support/download/files/a6239268f4cb238b09bd87d9872b5777.pdf#page=3)
 from left to right. The numbers identify panel positions. Each tile shows the twelve semitones

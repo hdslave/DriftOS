@@ -1801,6 +1801,21 @@ TEST_CASE("surface in the app: SCALE and pad notes stay live while editing the t
     CHECK(audio.touchArp().chord()[0] == 63);
     CHECK(audio.touchArp().hit().key == 66);
     CHECK(audio.touchArp().playhead() == 2);
+    // Link the pad while it is still held and switch to D minor pentatonic. Pad 3 becomes G.
+    gui.touch({hal::TouchEvent::Kind::Down, 732, 164}, now += 5);
+    gui.touch({hal::TouchEvent::Kind::Up, 732, 164}, now += 5);
+    frame();
+    REQUIRE(bus.project().ribbon.arpLinkPads[0]);
+    CHECK_FALSE(bus.project().ribbon.arpLinkPads[1]);
+    send(Kind::Turn, Control::Knob6, 10);
+    frame();
+    REQUIRE(audio.ribbon().arp()[a::Scale] == a::MinorPenta);
+    for (int b = 0; b < 86; ++b)
+        audio.processBlock();
+    CHECK(audio.touchArp().chord()[0] == 67);
+    CHECK(audio.touchArp().hit().key == 67);
+    CHECK(audio.touchArp().playhead() == 3);
+    CHECK(audio.uiFeed().stripRootPads == 0x8421u); // degrees 1, 6, 11 and 16
     CHECK(bus.project().scenes[0].tracks[0].midiScale.type == 6);
     CHECK(bus.project().scenes[0].tracks[0].midiScale.rootNote == 60);
     CHECK(shell.current().id == "utility.touchStrip.live");

@@ -346,6 +346,8 @@ public:
         v.root = selected.midiScale.rootNote % 12;
         v.arp = selection.project().ribbon.arp;
         v.arpRoot = selection.project().ribbon.arpRoot;
+        v.arpLinkPads = selection.project().ribbon.arpLinkPads;
+        v.drumMap = selected.midiScale.type == model::scales::kDrumMap;
         for (auto& a : v.arp)
             a = model::touch::sanitize(a);
         v.noteTrack = domain::midifx::takesMidiFx(selected.type);
@@ -439,6 +441,7 @@ public:
         v.step = -1;
         v.marks = {};
         v.chord = {};
+        v.linkedChord = 0;
         v.trackNotes = 0;
         v.trackChord = {};
         v.armed = false;
@@ -456,6 +459,7 @@ public:
                 v.step = feed.stripStep;
                 v.marks = feed.stripMarks;
                 v.chord = feed.stripChord;
+                v.linkedChord = feed.stripLinkedChord;
                 v.notes = feed.stripNotes;
             }
             v.live = feed.stripValues;
@@ -509,6 +513,8 @@ public:
         {
             if (c.id == "ribbon.root")
                 return sys::setTouchRoot(*ctx_.bus, c.a, c.b);
+            if (c.id == "ribbon.linkPads" && (c.b == 0 || c.b == 1))
+                return sys::setTouchLinkPads(*ctx_.bus, c.a, c.b != 0);
             if (c.id == "ribbon.arp" && c.b >= 0 && c.b < model::touch::Count)
             {
                 auto arp = ctx_.bus->project().ribbon.arp[static_cast<std::size_t>(c.a)];

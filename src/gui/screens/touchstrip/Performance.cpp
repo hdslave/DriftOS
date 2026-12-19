@@ -134,6 +134,7 @@ enum Action
     Axis,
     SetScale,
     SetRoot,
+    LinkPads,
     Focus,
     Cell,
     Choose,
@@ -770,6 +771,10 @@ public:
             page_ = static_cast<Page>(arg);
             cursor_ = 0;
             break;
+        case LinkPads:
+            if (! v.drumMap)
+                host_->command({"ribbon.linkPads", bank(), ! v.arpLinkPads[ix(bank())]});
+            break;
         case SetRoot:
             host_->command({"ribbon.root", bank(), arg});
             break;
@@ -1139,7 +1144,9 @@ public:
                 b.dl.fill(tile, p.surface2, tokens::radiusXs);
                 b.label(tile, i == 4 && count > 5 ? "+" + to_string(count - 4) : note(key), Style::Title, colour);
             }
-            const int n = a::playKey(key, v.root, v.arpRoot[ix(bank())], arp[a::Pitch], arp[a::Scale]);
+            const bool linked = live && (v.linkedChord >> i & 1u);
+            const int n = linked ? a::linkedPlayKey(key, rootNote(v), arp[a::Pitch], arp[a::Scale])
+                                 : a::playKey(key, v.root, v.arpRoot[ix(bank())], arp[a::Pitch], arp[a::Scale]);
             if (n >= 0 && n <= 127)
                 keys.push_back(n);
         }
@@ -1221,9 +1228,15 @@ public:
                 tones += pitchNames[(root + offset) % 12];
             }
         }
-        b.label({580, 236, 510, 58}, tones, Style::Body, p.text1);
-        b.label({1090, 236, 166, 58}, last < 0 ? "K5 / K6" : note(last) + "  " + to_string(last), Style::Title, p.text1,
-                Align::Right);
+        b.label({566, 236, 343, 58}, tones, Style::Body, p.text1);
+        b.label({909, 236, 144, 58}, last < 0 ? "K5 / K6" : note(last) + "  " + to_string(last), Style::Body,
+                p.text1, Align::Right);
+        const RectF link{1062, 236, 202, 58};
+        if (v.drumMap)
+            b.label(link, "DRUM MAP", Style::Body, p.text2);
+        else
+            b.button(link, v.arpLinkPads[ix(bank())] ? "LINK PADS ON" : "LINK PADS OFF", LinkPads, 0,
+                     v.arpLinkPads[ix(bank())]);
 
         b.button({224, 302, 104, 62}, "TRACK", SetRoot, 0, v.arpRoot[ix(bank())] == 0);
         for (int k = 0; k < 12; ++k)

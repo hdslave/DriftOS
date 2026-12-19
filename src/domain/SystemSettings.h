@@ -58,6 +58,7 @@ bool setRibbonRange(edit::CommandBus& bus, int set, int place, bool top, double 
 // range. An empty target deletes. True when changed.
 bool setTouchArp(edit::CommandBus&, int set, model::touch::Arp, int field = -1);
 bool setTouchRoot(edit::CommandBus&, int set, int choice);
+bool setTouchLinkPads(edit::CommandBus&, int set, bool linked);
 bool setRibbonResponse(edit::CommandBus&, int set, int place, int column, int value);
 bool assignRibbonItem(edit::CommandBus& bus, int set, int place, const std::string& target);
 // Removes the item; the later ones move up. True when there was one.

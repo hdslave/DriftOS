@@ -1385,8 +1385,8 @@ TEST_CASE("ribbon.repeat: rapid SCALE taps in DRUM MAP survive until their first
         REQUIRE(kit.step(n).empty());
     auto hits = kit.step(86);
     REQUIRE(hits.size() == 2);
-    CHECK(hits[0].drumNote == 60);
-    CHECK(hits[1].drumNote == 44);
+    CHECK(hits[0].absoluteNote == 60);
+    CHECK(hits[1].absoluteNote == 44);
     auto ends = kit.step(87);
     REQUIRE(ends.size() == 2);
     CHECK(ends[0].kind == NoteKind::Off);

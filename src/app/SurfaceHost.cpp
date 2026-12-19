@@ -530,6 +530,12 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
         trigFlashes_.observe(feed->trackHits, feed->blocks, nowMs);
         for (int t = 0; t < base::kTracks; ++t)
             lf.trackTrigMs[static_cast<std::size_t>(t)] = trigFlashes_.trigMs(t, nowMs);
+        if (feed->stripRootPads)
+        {
+            lf.linkedScene = feed->scene;
+            lf.linkedTrack = feed->stripTrack;
+            lf.linkedRootPads = *feed->stripRootPads;
+        }
         if (engine_ != nullptr && feed->scalePads.track >= 0)
         {
             lf.scaleScene = feed->scalePads.scene;

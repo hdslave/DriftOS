@@ -1951,6 +1951,7 @@ TEST_CASE("Touch strip: project sidecar restores native banks without leaking FX
     auto source = model::newProject();
     source->ribbon.arp[0] = model::touch::preset(2);
     source->ribbon.arpRoot = {3, 12};
+    source->ribbon.arpLinkPads[1] = true;
     auto& row = source->ribbon.user[0][0];
     row.target = "strip.mfx.0.5.1";
     row.bottom = .5;
@@ -1970,6 +1971,7 @@ TEST_CASE("Touch strip: project sidecar restores native banks without leaking FX
     CHECK(imported->ribbon.user == source->ribbon.user);
     CHECK(imported->ribbon.arp == source->ribbon.arp);
     CHECK(imported->ribbon.arpRoot == source->ribbon.arpRoot);
+    CHECK(imported->ribbon.arpLinkPads == source->ribbon.arpLinkPads);
 }
 
 TEST_CASE("export: editing a locally numbered pattern in a mixed scene updates its original node",

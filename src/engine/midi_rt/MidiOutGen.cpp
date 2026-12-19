@@ -42,8 +42,8 @@ bool isNoteOut(model::TrackType t) noexcept { return t == model::TrackType::Midi
 
 std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, const TxTrack& track, bool mono) noexcept
 {
-    if (e.drumNote >= 0)
-        return {e.drumNote, -1, -1, -1};
+    if (e.absoluteNote >= 0)
+        return {e.absoluteNote, -1, -1, -1};
     const int root = lockOr(e, LockSlot::MidiNote, static_cast<int>(track.notes[0])) + e.semitones;
     const int count = mono ? kAs1Tx.maxNotes : kGenericTx.maxNotes;
     std::array<int, base::kMidiNotesPerStep> pitches {-1, -1, -1, -1};
@@ -762,8 +762,11 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         return;
     }
 
-    const int scaleType = sample ? settings.scaleType : settings.midiScaleType;
-    const int root = sample ? settings.keyShift : settings.midiRoot;
+    const auto& link = engine_->touchArp().padScale();
+    // Use a separate range of scale IDs to invalidate stale sequencer flashes on a link change.
+    const int scaleType = link ? model::scales::kDrumMap + 1 + link->scale
+                               : sample ? settings.scaleType : settings.midiScaleType;
+    const int root = link ? link->root : sample ? settings.keyShift : settings.midiRoot;
     const int window = sample ? settings.window : settings.midiWindow;
     const int degreeOffset = sample ? 0 : settings.midiDegreeOffset;
     if (scalePadHits_.track != track || scalePadHits_.scene != scene || scalePadHits_.trackType != settings.type ||
@@ -796,7 +799,7 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         return;
     for (int pad = 0; pad < base::kPads; ++pad)
     {
-        const int note = notes::midiScalePadNote(settings, pad);
+        const int note = link ? link->key(pad) : notes::midiScalePadNote(settings, pad);
         if (note >= model::scales::kDrumOff)
             continue;
         if ((keys[static_cast<std::size_t>(note / kKeysPerWord)] >> (note % kKeysPerWord) & 1u) != 0)
