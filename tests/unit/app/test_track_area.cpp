@@ -1617,12 +1617,14 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     CHECK(a.cmd("sampling.set", gui::screens::kSmpLength, 2));
     const auto* v = a.view<gui::screens::SamplingView>("sampling");
     REQUIRE(v != nullptr);
-    CHECK(v->hub == nullptr); // allocated on the first REC
+    REQUIRE(v->hub != nullptr); // status is available for metering
+    CHECK(v->hub->ring.capacity() == 0);
     CHECK(v->settings[gui::screens::kSmpLength] == 2.0f);
 
     REQUIRE(a.cmd("sampling.record", 1, 0));
     v = a.view<gui::screens::SamplingView>("sampling");
     REQUIRE(v->hub != nullptr);
+    REQUIRE(v->hub->ring.capacity() > 0);
     // What the engine's SamplingStage would do (no engine here): fill the ring, publish a finished take on track 2.
     auto* hub = const_cast<base::capture::CaptureHub*>(v->hub); // test only: the stage's side
     std::vector<float> block(4096);
