@@ -444,18 +444,21 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   resolution: a 24-bit or float sample stays one.
 - **LIVE SAMPLING overdub** is in LAST TAKE after a take is looping. Select an input source, then arm OVERDUB. The
   pass starts at the next loop wrap. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
-- **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON, and REC takes the REC LENGTH that ends at the next PATTERN
-  QUANTIZE boundary instead of starting there, so a phrase can be kept after it happened. LIVE SAMPLING keeps its
-  input from when RETRO goes on with the screen open (or the screen opens with RETRO on), or from the first REC; the
-  part of a take from before that is silent. The ring view draws every pending take where PATTERN QUANTIZE will put
-  it, with a RETRO tag while RETRO is on. Quantized RETRO follows both ends of the phrase across internal tempo
-  changes. A take lands on its track as a looped sample with TIME STRETCH on (the track's own mode, else MASTER
-  TEMPO, as the stock unit gives a LOOP sample), its BPM in a `.wav.dat` beside the WAV. LOOP AFTER REC plays it as
+- **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON to capture what just played. With REC LENGTH below 8 BARS,
+  REC takes the latest completed window shown in the ring view. The window advances on each bar line for 1, 2 and
+  4 BARS, and on each beat for shorter lengths. With fresh input history, REC can arm for the first available
+  bar or beat. At 8 BARS, the window ends at the next PATTERN QUANTIZE boundary. LIVE SAMPLING buffers input from
+  when RETRO goes on with the screen open (or the screen opens with RETRO on), or from the first REC. Any earlier
+  part of the window is silent. Quantized RETRO follows both ends of the phrase across internal tempo changes.
+  A take lands on its track as a looped sample with TIME STRETCH on (the track's own mode, else MASTER TEMPO),
+  with its BPM in a `.wav.dat` beside the WAV. LOOP AFTER REC plays it as
   recorded at its own tempo. When the tempo moves away (or back), the loop plays on until its next pass in the bars,
-  then starts again there, stretched (or as recorded), so its phrase stays where it was. A stretched loop follows
-  later tempo changes through TIME STRETCH, and OVERDUB waits until the tempo is the take's again. A followed clock's
-  tempo moves all the time, so there the loop plays stretched. With quantization OFF, a steering clock, or missing
-  timing history, the length uses the tempo at the end of the take. A length over 64 seconds is halved until it fits.
+  then starts again there, stretched (or as recorded), so its phrase stays where it was. A PLAY-key pause fades the
+  loop. A MIDI Stop can leave it sounding. Continue resumes at the loop's position in the phrase and plays the
+  whole loop again from its next pass. A stretched loop follows later tempo changes through TIME STRETCH.
+  OVERDUB waits until the tempo is the take's again. A followed clock's tempo moves all the time, so the loop
+  plays stretched. With a steering clock or missing timing history, the length uses the tempo at the end of
+  the take. An 8-bar take with PATTERN QUANTIZE OFF uses that tempo too. A length over 64 seconds is halved until it fits.
   Changing SOURCE, opening a project or creating one starts fresh history. Missing audio is silent and the take
   still ends on the selected beat. The WAV in `Recordings/` keeps a beat on either side for NUDGE. Pads and saved
   projects use the selected window. LOOP AFTER REC is canceled if its track is in another scene.
@@ -683,8 +686,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   apply when a FOLLOW ACTION's STOP, the song's end, an Ableton Link stop or MIDI CLOCK LOSS set to STOP stops the
   transport. A MIDI Stop only pauses, so loops and REPEAT keep playing.
 - **PLAY pauses as on the stock unit**: PLAY during playback fades looping samples, whatever FIRST PRESS CUTS LOOPS
-  says, and after the next PLAY they stay silent until their next step or pad hit; a LOOP AFTER REC take starts again
-  at the next boundary. One-shots, effect tails and the touch strip's REPEAT go on as before.
+  says. After the next PLAY they stay silent until their next step or pad hit, while a LOOP AFTER REC take resumes
+  its position in the phrase. One-shots, effect tails and the touch strip's REPEAT go on as before.
 - **GATE PLAY**, the DJS-1000's STOP/GATE played like a CDJ's CUE: from stop, hold STOP and press PLAY to play from
   step 1 at once, without the count-in, for as long as PLAY stays down. Letting go of PLAY cuts all the audio at once,
   as the second STOP press does (voices, effect tails, REPEAT and plug-in notes), and returns to step 1, so the cue

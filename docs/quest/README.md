@@ -431,7 +431,7 @@ Once slices are on the steps, one button deals them again.
 - **Edit each slice.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.
 - **AUTO SLICE.** Detects transients in the track's sample. CHOP asks you to confirm the slice count before replacing the grid.
 - **RANDOMIZE SLICES.** Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.
-- **RETRO sampling.** With RETRO ON in LIVE SAMPLING, REC keeps the selected REC LENGTH ending at the next PATTERN QUANTIZE boundary. With PATTERN QUANTIZE at OFF, a running transport captures up to the REC press. Only audio in the live sampler's history can be recovered.
+- **RETRO sampling.** With RETRO ON in LIVE SAMPLING, REC grabs the latest completed window shown on screen. Short windows advance each beat, and 1-, 2- and 4-bar windows advance each bar. An 8-bar window ends at the next PATTERN QUANTIZE boundary. Audio is recoverable once the live sampler is buffering that source.
 - **OVERDUB.** Layer new passes onto a looping take. UNDO LAYER steps back through up to eight versions.
 - **SAMPLE velocity.** Turning LOOP on sets VELOCITY to OFF for a fixed level. Turning LOOP off restores velocity response. You can override either choice in TRACK SETTING.
 - **SCRATCH on the touch strip.** <kbd>SHIFT</kbd> + touch-strip <kbd>MODE</kbd> turns the strip into a platter for the playing sample.

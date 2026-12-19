@@ -39,6 +39,8 @@ struct BlockContext
                          // steer, else the stored tempo; no nudge), what a take of bars is sized at; 0 = bpm
     bool playing = false, startedThisBlock = false, stoppedThisBlock = false;
     bool hardStopThisBlock = false;          // the second STOP (Transport::hardStopThisBlock: tails are cut)
+    bool continuedThisBlock = false; // the start edge is a Continue's (a pause resumed, a MIDI Continue): the song
+                                     // position goes on, not Play's new run from step 1
     std::uint64_t blockIndex = 0;            // blocks rendered before this one
     bool locatedThisBlock = false;           // explicit locate or a hard external-clock phase correction
 

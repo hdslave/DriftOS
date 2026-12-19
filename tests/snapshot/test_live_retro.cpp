@@ -42,7 +42,7 @@ constexpr std::int64_t kHead = 120 * 2520; // the ring frames written (NOW)
 // takeBars: the lengths in bars the engine publishes (liveNextBars, liveBars); by default the frames at 120 BPM.
 Drawn draw(bool retro, base::capture::LiveState state, bool playing = true, std::int64_t takeStart = -1,
            std::int64_t takeLength = 0, std::int64_t nextAhead = 44100, std::int64_t nextLength = 88200,
-           float nextBars = -1, float takeBars = -1, double bpm = 120)
+           float nextBars = -1, float takeBars = -1, double bpm = 120, bool completed = false)
 {
     base::capture::CaptureRing ring;
     REQUIRE(ring.allocate(1 << 19));
@@ -56,6 +56,7 @@ Drawn draw(bool retro, base::capture::LiveState state, bool playing = true, std:
     feed.bpm = bpm;
     feed.ppq = 2.0; // bar 1, beat 3
     feed.nextAt = kHead + nextAhead;
+    feed.nextCompleted = completed;
     feed.nextLength = nextLength;
     feed.state = static_cast<int>(state);
     feed.retro = retro;
@@ -108,6 +109,24 @@ TEST_CASE("live retro: RETRO draws the pending take behind NOW, ending at the ne
     CHECK(behind.x0 < kNowX);
     CHECK(behind.tag);
     CHECK_FALSE(ahead.tag);
+}
+
+TEST_CASE("live retro: the latest completed section stays available after a take and on pause", "[snapshot][live]")
+{
+    using base::capture::LiveState;
+    const auto pending = draw(true, LiveState::Idle, true, -1, 0, -44100, 88200, 1.0f, -1, 120, true);
+    const auto afterTake =
+        draw(true, LiveState::Done, true, kHead - 3 * 88200, 88200, -44100, 88200, 1.0f, 1.0f, 120, true);
+    const auto paused = draw(true, LiveState::Armed, false, -1, 0, -44100, 88200, 1.0f, -1, 120, true);
+    REQUIRE(pending.regions == 1);
+    CHECK(afterTake.regions == 1);
+    CHECK(afterTake.x0 == pending.x0);
+    CHECK(afterTake.x1 == pending.x1);
+    CHECK(paused.regions == 1);
+    CHECK(paused.x0 == pending.x0);
+    CHECK(paused.x1 == pending.x1);
+    CHECK_FALSE(paused.drew("ENDS WITH PLAY"));
+    CHECK_FALSE(paused.drew("REC IN 0.0 BAR"));
 }
 
 TEST_CASE("live retro: a RETRO take that began before the ring still draws its region; stopped, RETRO ends with PLAY",
