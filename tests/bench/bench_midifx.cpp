@@ -258,3 +258,46 @@ BENCH(engine_touch_arp, 60000)
             bench::doNotOptimize(e->touchArp().playhead());
         });
 }
+
+BENCH(engine_link_pads, 60000)
+{
+    namespace arp = model::touch;
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig{});
+    const auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Midi;
+    e->installScene(*engine::scene::buildSceneImage(*project, 0, e->fx()));
+    auto& router = e->router();
+    router.setPadMode(engine::notes::PadMode::Scale);
+    auto& ribbon = e->ribbon();
+    auto bank = engine::mod::RibbonBank{};
+    bank.arp = arp::preset(0);
+    bank.arp[arp::Source] = 1;
+    bank.arpLinkPads = true;
+    ribbon.setBank(0, bank);
+    ribbon.setMode(model::ribbon::Mode::User1);
+    ribbon.setHold(true);
+    ribbon.onStrip(100, true);
+    for (int i = 0; i < base::kPads; ++i)
+    {
+        engine::notes::LiveNote note;
+        note.pad = static_cast<std::int8_t>(i);
+        note.velocity = 100;
+        router.pushLive(note);
+    }
+    e->processBlock();
+    ribbon.onStrip(0, false);
+
+    int block = 0;
+    state.run([&] {
+        // Revoice all sixteen held degrees when a scale or root edit reaches the engine.
+        if (block++ % 8 == 0)
+        {
+            bank.arpRoot = 1 + block / 8 % 12;
+            bank.arp[arp::Scale] = block / 8 % arp::ScaleCount;
+            ribbon.setBank(0, bank);
+        }
+        e->processBlock();
+        bench::doNotOptimize(e->touchArp().chord());
+    });
+}

@@ -663,6 +663,11 @@ void Engine::publishFeed() noexcept
     feedAcc_.stripTaken = xfader_.stripEnabled() || xyFx_.stripEnabled();
     feedAcc_.stripNotes = touchArp_.size();
     feedAcc_.stripChord = touchArp_.chord();
+    feedAcc_.stripLinkedChord = touchArp_.linkedChord();
+    if (touchArp_.padScale())
+        feedAcc_.stripRootPads = touchArp_.rootPads();
+    else
+        feedAcc_.stripRootPads.reset();
     feedAcc_.stripStep = touchArp_.playhead();
     feedAcc_.stripTrack = touchArp_.track();
     feedAcc_.stripBank = ribbon_.userBank();

@@ -49,6 +49,7 @@ public:
         std::array<std::array<Place, model::kRibbonItems>, model::kRibbonUserSets + 1> user {};
         std::array<model::touch::Arp, 2> arp{model::touch::defaults, model::touch::defaults};
         std::array<int, model::kRibbonUserSets> arpRoot{};
+        std::array<bool, model::kRibbonUserSets> arpLinkPads{};
         int applyTo = 1, metronomeVolume = 100;
         int repeatZones = 0, repeatPriority = 0, pitchMode = 0; // PITCH MODE: BIPOLAR / UP
         bool restartLfos = true, scratchDirect = false, user2Xy = false;

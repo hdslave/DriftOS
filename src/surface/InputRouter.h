@@ -75,6 +75,8 @@ struct LampFeed
     bool afsActive = false; // the analog filter's ACTIVE (red)
     bool afsOver = false;   // its OVER (amber): the filter input (ACTIVE off: the master) above +5.1 dBFS
     int scaleScene = -1, scaleTrack = -1;
+    int linkedScene = -1, linkedTrack = -1;
+    std::uint16_t linkedRootPads = 0;
     std::array<std::optional<double>, base::kPads> scaleHitMs {};
     std::array<std::optional<int>, base::kPads> sliceColours {}; // empty pads have no slice
     // Each track's newest trigger from the engine (any source; ≤ −1e11 = none): PAD TRIG FLASH's flash start.

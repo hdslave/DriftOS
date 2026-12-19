@@ -82,6 +82,7 @@ struct RibbonBank
     model::touch::Arp arp = model::touch::defaults;
     std::array<RibbonItem, model::kRibbonItems> items{};
     int arpRoot = 0;
+    bool arpLinkPads = false;
 };
 
 class Ribbon
@@ -132,6 +133,7 @@ public:
     int userBank() const noexcept { return mode_ == Mode::User1 ? 0 : mode_ == Mode::User2 ? 1 : -1; }
     const model::touch::Arp& arp() const noexcept { return arp_[mode_ == Mode::User2 ? 1 : 0]; }
     int arpRoot() const noexcept { return arpRoot_[mode_ == Mode::User2 ? 1 : 0]; }
+    bool arpLinkPads() const noexcept { return arpLinkPads_[mode_ == Mode::User2 ? 1 : 0]; }
     bool arpArmed() const noexcept { return userBank() >= 0 && arp()[model::touch::Enabled]; }
     void advanceUser() noexcept;
     float mapped(int i) const noexcept { return mapped_[static_cast<std::size_t>(i)]; }
@@ -271,6 +273,7 @@ private:
 
     std::array<model::touch::Arp, 2> arp_{model::touch::defaults, model::touch::defaults};
     std::array<int, model::kRibbonUserSets> arpRoot_{};
+    std::array<bool, model::kRibbonUserSets> arpLinkPads_{};
     std::array<float, model::kRibbonItems> mapped_{};
     int smoothingBank_ = -1;
     bool blocked_ = false;
@@ -299,7 +302,7 @@ private:
         double pressFrame = -1e9, catchUpPpq = 0.0;
         std::int32_t pressId = notes::kNoNote;
         std::uint8_t track = 0, velocity = 0;
-        std::int8_t semitones = 0, drumNote = -1;
+        std::int8_t semitones = 0, absoluteNote = -1;
         std::int16_t pressure = -1;
     };
     double blockStart_ = 0.0; // running sample count, including stopped transport

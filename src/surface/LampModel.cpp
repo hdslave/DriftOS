@@ -85,7 +85,9 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         p.soloed = look.soloed;
         p.anySolo = anySolo;
         if (mode == LampPadMode::Scale)
-            p.root = perf_.scaleRoot(scene, selected, pad);
+            p.root = feed.linkedScene == scene && feed.linkedTrack == selected
+                         ? (feed.linkedRootPads >> pad & 1u) != 0
+                         : perf_.scaleRoot(scene, selected, pad);
         else if (mode == LampPadMode::Slice)
         {
             const auto colour = feed.sliceColours[static_cast<std::size_t>(pad)];

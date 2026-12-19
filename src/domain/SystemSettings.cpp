@@ -325,6 +325,19 @@ bool setTouchRoot(edit::CommandBus& bus, int set, int choice)
     return true;
 }
 
+bool setTouchLinkPads(edit::CommandBus& bus, int set, bool linked)
+{
+    if (set < 0 || set >= model::kRibbonUserSets)
+        return false;
+    const auto i = static_cast<std::size_t>(set);
+    if (bus.project().ribbon.arpLinkPads[i] == linked)
+        return false;
+    auto next = std::make_unique<model::RibbonSettings>(bus.project().ribbon);
+    next->arpLinkPads[i] = linked;
+    bus.execute(edit::makeExchange("LINK PADS", ribbonValue(), std::move(next)));
+    return true;
+}
+
 bool setTouchArp(edit::CommandBus& bus, int set, model::touch::Arp arp, int field)
 {
     if (set < 0 || set >= model::kRibbonUserSets)

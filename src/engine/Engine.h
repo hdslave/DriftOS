@@ -73,6 +73,7 @@
 #include "model/InputCodes.h"
 
 #include <array>
+#include <optional>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -197,6 +198,8 @@ struct UiFeed
     // Every track's VOLUME, PAN, SEND and PITCH as heard (the docks' and the MIXER strips' live marks; TrackLive).
     mix::TrackLive trackLive {};
     std::array<int, 16> stripChord{};
+    std::uint16_t stripLinkedChord = 0;
+    std::optional<std::uint16_t> stripRootPads;
     params::display::TouchArpMarks stripMarks{};
     int stripTrack = -1, stripBank = -1;
     std::array<float, model::kRibbonItems> stripValues{};

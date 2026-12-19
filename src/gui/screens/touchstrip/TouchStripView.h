@@ -52,6 +52,9 @@ struct TouchStripView
     std::vector<std::string> recent;
     std::array<params::display::touch::Arp, 2> arp{params::display::touch::defaults, params::display::touch::defaults};
     std::array<int, 2> arpRoot{};
+    std::array<bool, 2> arpLinkPads{};
+    std::uint16_t linkedChord = 0;
+    bool drumMap = false;
     std::array<int, 16> chord{};
     params::display::TouchArpMarks marks{};
     std::array<int, base::kMidiNotesPerStep> trackChord{};

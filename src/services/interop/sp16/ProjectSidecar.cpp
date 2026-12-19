@@ -393,6 +393,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         extras->ribbon.user = project.ribbon.user;
         extras->ribbon.arp = project.ribbon.arp;
         extras->ribbon.arpRoot = project.ribbon.arpRoot;
+        extras->ribbon.arpLinkPads = project.ribbon.arpLinkPads;
         extras->settings.masterKey = project.settings.masterKey;
         extras->settings.sendIntoMaster = project.settings.sendIntoMaster;
         // SWING past the unit's 100 % (a third of a step): the file holds 100 %, the sidecar this app's value.
@@ -569,6 +570,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         project.ribbon.user = extras->ribbon.user;
         project.ribbon.arp = extras->ribbon.arp;
         project.ribbon.arpRoot = extras->ribbon.arpRoot;
+        project.ribbon.arpLinkPads = extras->ribbon.arpLinkPads;
     }
     const Parts parts {flag("envelopeAndPressure"), flag("midiMixer"), flag("midiFx"), flag("grainWave")};
     if (parts.envelopeAndPressure)

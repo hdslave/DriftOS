@@ -68,7 +68,7 @@ std::size_t Ribbon::rememberPress(const notes::NoteEvent& e) noexcept
     note.pressId = e.noteId;
     note.velocity = e.velocity;
     note.semitones = e.semitones;
-    note.drumNote = e.drumNote;
+    note.absoluteNote = e.absoluteNote;
     note.pressure = -1;
     note.pressFrame = blockStart_ + e.frame;
     return index;
@@ -548,7 +548,7 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
                 ! first && ! repeatFixedVelocity_ && note.pressure >= 0 ? note.pressure : note.velocity;
             e.velocity = static_cast<std::uint8_t>(std::max(1, velocity));
             e.semitones = note.semitones;
-            e.drumNote = note.drumNote;
+            e.absoluteNote = note.absoluteNote;
             if (! pad && (sliceMask_ & bit))
                 e.locks = &sliceLock_[e.track];
         }
@@ -718,6 +718,7 @@ void Ribbon::setBank(int set, const RibbonBank& bank) noexcept
         cancelPerformance();
     a = next;
     arpRoot_[static_cast<std::size_t>(set)] = bank.arpRoot;
+    arpLinkPads_[static_cast<std::size_t>(set)] = bank.arpLinkPads;
     // An arp edit arrives as a whole bank. Keep ongoing mapping ramps at their current values.
     if (items_[static_cast<std::size_t>(set)] == bank.items)
         return;

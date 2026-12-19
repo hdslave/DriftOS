@@ -79,12 +79,13 @@ struct NoteEvent
     float value = 0.0f;              // Bend / Pressure / Cc / Expr
     const LockSet* locks = nullptr;  // null = no locks (pads)
     std::int8_t pad = -1;            // physical pad for live notes and their pressure
-    std::int8_t drumNote = -1;       // absolute MIDI note for a DRUM MAP pad
+    std::int8_t absoluteNote = -1;   // single-note pitch for a DRUM MAP or linked SCALE pad
     bool padReleased = false;       // pressure reset on a TOGGLE lift, with the note still latched
     bool stepSuppressed = false;    // a STOP STEPS mute discarded this onset
     bool stripKey = false;          // chord input only, still observed by live recording
     bool dry = false;               // a step of a pattern whose MIDI FX are OFF for its track: the chain passes it by
     std::uint8_t ratchet = 0;       // step count 1–16, including GENERATE bursts, or 0 for the track default
+    bool scalePad = false;           // physical pad pressed in SCALE mode
     bool pluginScalePad = false;    // a physical SCALE press routed to a plug-in, even at zero transpose
     bool loopRestart = false;       // a live loop starting (again) at its pass (LiveSampler): 2000 MODE keeps its level
 };

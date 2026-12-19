@@ -91,7 +91,7 @@ TEST_CASE("snapshot.touchstrip: Classic performance page, picker, assignments an
     };
     CHECK(shell.strip().model().columns[5].value == 2.f); // Minor is third on the panel.
     tap(726, 375);                                        // SCALES
-    check("scales", {"C  MINOR", "CHROMATIC", "HARM MIN", "JAPANESE", "MAJ PENTA", "REVERSE", "G5  67"});
+    check("scales", {"LINK PADS OFF", "C  MINOR", "CHROMATIC", "HARM MIN", "JAPANESE", "MAJ PENTA", "REVERSE", "G5  67"});
     v.root = 1;
     v.arp[0][arp::Scale] = arp::Reverse;
     check("reverse", {"C#  REVERSE CHROMATIC", "C#  C  B  A#  A  G#  G  F#  F  E  D#  D", "G5  67"});
@@ -100,7 +100,8 @@ TEST_CASE("snapshot.touchstrip: Classic performance page, picker, assignments an
     check("japanese", {"C  JAPANESE", "C  C#  F  G  G#", "G5  67"});
     CHECK(shell.strip().model().columns[5].value == 10.f);
     v.arpRoot[0] = 3;
-    check("root", {"ROOT", "TRACK", "D  JAPANESE", "D  D#  G  A  A#", "G5  67"});
+    v.arpLinkPads[0] = true;
+    check("root", {"LINK PADS ON", "ROOT", "TRACK", "D  JAPANESE", "D  D#  G  A  A#", "G5  67"});
     CHECK(shell.strip().model().columns[4].value == 2.f);
     shell.back();
     check("root-change", {"OCTAVES", "JAPANESE", "67"});

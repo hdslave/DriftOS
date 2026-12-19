@@ -125,6 +125,29 @@ inline constexpr int playKey(int key, int trackRoot, int choice, int degrees, in
     const int root = std::clamp(trackRoot, 0, 11);
     return transpose(key, root, degrees, scale) + rootNote(root, choice) - root;
 }
+inline constexpr int linkedPlayKey(int key, int root, int degrees, int scale) noexcept
+{
+    return degrees == 0 ? key : transpose(key, root, degrees, scale);
+}
+
+// The track supplies the octave and pad range. The active arp supplies the pitch class and intervals.
+struct PadScale
+{
+    int root = 60, scale = Chromatic, window = 0, degreeOffset = 0;
+
+    constexpr std::uint16_t mask() const noexcept { return scaleMasks[std::clamp(scale, 0, ScaleCount - 1)]; }
+    constexpr int key(int pad) const noexcept { return scales::midiPadNote(pad, mask(), root, window, degreeOffset); }
+    constexpr std::uint16_t rootPads() const noexcept
+    {
+        std::uint16_t result = 0;
+        for (int pad = 0; pad < scales::kPads; ++pad)
+            if (scales::isRootPad(pad, mask(), window, degreeOffset) && key(pad) % 12 == root % 12)
+                result = static_cast<std::uint16_t>(result | (1u << pad));
+        return result;
+    }
+    friend constexpr bool operator==(const PadScale&, const PadScale&) = default;
+};
+
 inline constexpr float curve(float t, int shape) noexcept
 {
     switch (shape)
