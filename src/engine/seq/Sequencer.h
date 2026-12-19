@@ -79,6 +79,7 @@
 #include "engine/EngineEvent.h"
 #include "engine/notes/NoteRouter.h"
 #include "engine/seq/Generative.h"
+#include "engine/seq/GenPerformance.h"
 #include "engine/seq/PatternData.h"
 #include "engine/seq/Quantize.h"
 
@@ -190,6 +191,17 @@ public:
     const GenSpec& generative(int scene, int track) const noexcept
     {
         return gen_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
+    }
+    void perform(int key, int value) noexcept { performance_.control(key, value); }
+    const GenPerformance::Bar* lastGenBar() const noexcept
+    {
+        const auto n = performance_.held >= 0 ? performance_.held : performance_.bar - 1;
+        const auto& b = performance_.history[static_cast<std::size_t>(n & 1)];
+        return n >= 0 && n == b.number && !b.overflow ? &b : nullptr;
+    }
+    int performanceStatus() const noexcept
+    {
+        return performance_.held >= 0 ? 3 : performance_.filling ? 2 : performance_.fill >= 0 ? 1 : 0;
     }
     std::uint64_t chanceSeed() const noexcept { return seed_; }
     std::uint64_t chanceStarts() const noexcept { return starts_; }
@@ -341,6 +353,12 @@ private:
     void applyCut() noexcept;
     void clearSources() noexcept;
 
+    GenPerformance performance_{};
+    const auto& playingGenerators(int scene) const noexcept
+    {
+        return performance_.active ? performance_.live : gen_[static_cast<std::size_t>(scene)];
+    }
+    void replayBar(const Where&, double, double, notes::NoteRouter&, int) noexcept;
     struct GenStep;
     // GENERATE's decision for a grid point of a GENERATE track, made before the block places its note (FREE SLIDE and
     // DRIFT can time it off the point) and kept until the point sounds. GenStep says how to place it.

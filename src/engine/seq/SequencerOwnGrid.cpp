@@ -102,8 +102,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     // Reserve room for GROOVE or FREE SLIDE plus DRIFT, in the track's own steps, on top of OFF SET.
     // A track with a point seen ahead that has not sounded keeps a step either way: a knob that turns FREE SLIDE or
     // DRIFT off can move that note back before this block, to be played late, not lost (Sequencer.h GenStep).
-    const bool offGrid = (genOffGrid_[static_cast<std::size_t>(w.scene)] & track) != 0;
-    const auto& timing = generative(w.scene, t);
+    const bool offGrid = performance_.gesture == 2 || (genOffGrid_[static_cast<std::size_t>(w.scene)] & track) != 0;
+    const auto& timing = playingGenerators(w.scene)[ti];
     const double slideRoom =
         (genPending_ & track) != 0
             ? g.step
@@ -138,7 +138,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const double gridAt = origin + static_cast<double>(k) * g.step;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             StepCell c = pd.cells[static_cast<std::size_t>(s)][ti];
-            const auto& spec = generative(w.scene, t);
+            const auto& spec = playingGenerators(w.scene)[static_cast<std::size_t>(t)];
             const bool generate = spec.enabled && (pd.frozenGenerators & track) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart, g.step);
             // GENERATE decides the point before the block places it (FREE SLIDE and DRIFT time the note off its step,
@@ -231,7 +231,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 queueZeroLockFade(w.scene, t, at, a, locks);
                 continue;
             }
-            if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.kitHits))) &&
+            if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.reacts()))) &&
                 ! finishGenerated(w, pd, router, *gs, d, c, t, gridAt, swung != gridAt))
                 continue;
             notes::NoteEvent e {};
@@ -256,6 +256,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 continue;
             }
             ++pushed_;
+            if (genVoice_[static_cast<std::size_t>(w.scene)] && !zeroVelocity && router.stepAudible(t, e.locks))
+                performance_.remember(at - w.runStart, e, s, gate);
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)

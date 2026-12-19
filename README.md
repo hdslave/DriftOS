@@ -283,7 +283,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   off. A clap can catch a skipped snare, closed hats cover a muted open hat and percussion can move to a
   quieter subdivision. **HITS CAN CHANGE** warns when another track can vary the part. The first two
   drums with the same role get different parts. Use knob 1 to choose a role for an unfamiliar sample or
-  override AUTO. OFF restores the original cell. UNLINK ALL does this for the scene in one undoable edit.
+  override AUTO. **LIBRARY** keeps all fourteen Zularic rhythms, EUCLID and RANDOM available while linked.
+  Choose **USE ROLE BEAT** to hear the suggested part again. OFF removes the role from one track.
+  **UNLINK ALL** clears the scene's roles in one undoable edit.
+  Tap **PERFORM** for PART, KIT, PHRASE, PATCH and JAM. In PART the six knobs control CELL, FUNKY ROLL,
+  ACTIVITY, POCKET, WOGGLE and RATE. SHIFT gives ROTATE, MAX COUNT, RESPONSE, DRIFT, SEED and CLOCK.
+  Try **LISTEN** on a drum that has programmed steps and choose ANSWER. **CATCH BAR** repeats the last full
+  sequenced bar with its rolls until RELEASE. [Open the eight-track listening lab](docs/quest/generator.html)
+  from an extracted checkout or see the [Quest walkthrough](docs/quest/README.md#generate-in-depth).
   Turn **FUNKY ROLL** on knob 2 with a named rhythm, or knob 4 with Woggle alone. Tap its tile for 25% steps.
   Start at 25% for quiet doubles. At 45–65% the part answers on offbeats. Above 75% listen for a four-stroke
   pickup at the end of the phrase. The roll leaves the first pulse clear on multi-step cells. It reads nearby

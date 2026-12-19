@@ -142,7 +142,26 @@ struct GenerativeSettings
     // GROOVE keeps the cell intact. PATCH (false) recalls the saved HITS, ROTATE and SLIDE connections.
     bool groove = false;
     int roll = 0; // 0–100, seeded fills on generated notes
-    int kitRole = kit::Off; // a role masks the manual cell until switched off
+    int kitRole = kit::Off;
+    // Performance controls. Keep the role and cell independent. Defaults preserve the original pattern.
+    // LISTEN is 1-based (0 = kit), relation 0 AUTO, 1 WITH, 2 ANSWER, 3 AVOID.
+    // PHRASE packs four 2-bit bar shapes. Pins and rests repeat every 16 track steps.
+    bool kitCell = false;
+    bool fixed = false;
+    int activity = 50;
+    int pocket = 0;
+    int maxCount = 4;
+    int response = 100;
+    int listen = 0;
+    int relation = 0;
+    int phrase = 0;
+    int balance = 50;
+    int pins = 0;
+    int rests = 0;
+    int hitDepth = 100;
+    int turnDepth = 100;
+    int slideDepth = 100;
+    int accentDepth = 100;
     Unknown unknown {};
     friend bool operator==(const GenerativeSettings&, const GenerativeSettings&) = default;
 };

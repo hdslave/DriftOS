@@ -491,6 +491,18 @@ footer p + p{margin-top:8px}
 .live-water .sheet .pool{display:none}
 .water.gl{--pools:radial-gradient(92vw 90vh at 96% 76%,#000,transparent 76%),radial-gradient(70vw 64vh at -4% 102%,rgba(0,0,0,.9),transparent 72%),radial-gradient(62vw 50vh at 102% -2%,rgba(0,0,0,.75),transparent 72%),linear-gradient(rgba(0,0,0,.3),rgba(0,0,0,.3))}
 /* GENERATE, in depth: a live panel that runs the generator, then cards with small animated rows */
+.kit-lab{display:grid;grid-template-columns:minmax(0,.83fr) minmax(0,1.4fr);align-items:center;gap:24px;margin-top:22px;background:#10161a;border-radius:18px;padding:clamp(16px,2.5vw,30px);color:#eef3f5}
+.kit-intro>span{font-size:13px;letter-spacing:.14em;color:#80ceff;font-weight:700}
+.kit-intro h4{font-size:32px;margin:6px 0 10px;color:#fff}
+.kit-intro p,.kit-help p{line-height:1.5;font-size:17px;margin:10px 0}
+.kit-intro .note{color:#b7c8d3;font-size:15px}
+.kit-lab img,.kit-help img{display:block;width:100%;height:auto;border-radius:8px}
+.kit-lab a.kit-launch{display:inline-block;margin:8px 0;padding:11px 16px;border-radius:6px;background:#77dcd2;color:#081616;font-weight:700;text-decoration:none}
+.kit-launch:hover{filter:brightness(1.12)}
+.kit-help{margin:16px 0 28px;padding:12px 0}
+.kit-help summary{cursor:pointer;font-size:20px;font-weight:700}
+.kit-help img{max-width:800px;margin-top:20px}
+@media(max-width:760px){.kit-lab{grid-template-columns:1fr}}
 .genlab{margin-top:22px;padding:clamp(12px,2.2vw,22px);border-radius:clamp(16px,2.6vw,28px);border:1px solid transparent;
   background:linear-gradient(180deg,#082a35,#020d11) padding-box,var(--steel) border-box;box-shadow:0 30px 70px -40px rgba(70,200,240,.8)}
 .gl-top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
@@ -888,6 +900,28 @@ footer p + p{margin-top:8px}
   </figure>
 
   <h3 class="sub" id="generate">GENERATE, in depth</h3>
+  <div class="kit-lab">
+    <div class="kit-intro">
+      <span>ON MAIN &nbsp; / &nbsp; GENERATE</span>
+      <h4>Play the kit</h4>
+      <p>Put BEMBE on a conga. Make it answer a rim, mute the rim and listen to what changes. Try all 14 Zularic rhythms, four parts and Funky Roll.</p>
+      <a class="kit-launch" href="generator.html">Open the eight-track lab &nbsp; ↗</a>
+      <p class="note">A browser instrument with synthesized drums. The sampler runs its own engine.</p>
+    </div>
+    <a href="generator.html" aria-label="Open the playable GENERATE lab"><img loading="lazy" src="img/generate-perform.png" width="800" height="480" alt="DriftOS Classic GENERATE screen with BEMBE on the wheel and the activity and pocket pad"></a>
+  </div>
+  <details class="kit-help"><summary>Using PERFORM on the SP-16</summary>
+    <p><b>Find every Zularic rhythm.</b> Tap <kbd>LIBRARY</kbd> beside the wheel, even with KIT or Woggle open. All fourteen named rhythms, EUCLID and RANDOM live here. Linking a named rhythm keeps your choice. Try a conga on BEMBE and switch from BODY to HALF. Seven hits become four. BEMBE and FUME-FUME use twelve pulses. On a 16-step loop the first four pulses play again before the loop resets. <kbd>USE ROLE BEAT</kbd> returns to the kit suggestion.</p>
+    <p><b>Play the knobs.</b> Tap <kbd>PERFORM</kbd>. The six knobs are CELL, FUNKY ROLL, ACTIVITY, POCKET, WOGGLE and RATE. SHIFT gives ROTATE, MAX COUNT, RESPONSE, DRIFT, SEED and CLOCK. <kbd>EDITOR</kbd> returns to the full wheel, patch, scope, PLAY, GATE and ADD.</p>
+    <p><b>Keep the pocket.</b> In PART, start at 50% activity and 0 ms. Drag left to push or right to lay back. Move up to add quieter hits and down to thin the pattern. Tap a bottom step to pin a hit, tap again for a rest, then tap to let the generator decide. These overrides repeat every 16 track steps. A written count still wins.</p>
+    <p><b>Know what moves.</b> <kbd>FIXED</kbd> repeats the generated figure and stops it reacting. <kbd>REACT</kbd> keeps the figure and lets linked parts listen. <kbd>EVOLVE</kbd> also runs the four-bar phrase and structural Woggle patch. Track chance, step locks and conditions still apply. Read HITS REPEAT or HITS CAN CHANGE above the wheel. Timing, velocity and roll counts can vary in all three modes.</p>
+    <p><b>Play call and response.</b> Leave GENERATE off on a programmed rim track. On the conga, tap <kbd>LISTEN</kbd>, pick that track and choose ANSWER. Mute the rim or lower its chance. WITH reinforces a hit, ANSWER uses the next clear subdivision, AVOID leaves its place empty and AUTO returns to the kit. Turn SHIFT + knob 3 to reduce the influence.</p>
+    <p><b>Read the kit.</b> In PERFORM, <kbd>KIT</kbd> has two banks of eight. SOURCE shows the first 16 steps before chance. LAST BAR marks positions the sequencer played, folded to 16 columns. Tap M to mute, a name to select, or the right edge to change track chance. A grid tap edits a programmed step or cycles a generator pin.</p>
+    <p><b>Shape a phrase.</b> In <kbd>PHRASE</kbd>, select a bar and choose BODY, ANSWER, BREAK or FILL. Try BODY, BODY, ANSWER, FILL. Editing a shape switches on EVOLVE. BALANCE changes density and roll intensity on the selected generator. In PATCH drag the HITS, ROTATE, SLIDE and ACCENT depths. Tap the first three labels to switch the connection.</p>
+    <p><b>Perform and return.</b> Start playback. In <kbd>JAM</kbd>, hold a pad or use LATCH. Strip Back thins the kit, Lay Back delays generated notes, Trade Hits answers programmed snare and kick parts, and Turnaround leans into beat one. The strip adds temporary rolls. <kbd>FILL</kbd> queues one bar. <kbd>CATCH BAR</kbd> loops the last completed bar of sequencer onsets, including chance results, timing and roll counts. Sounds, locks and mutes remain live. RELEASE returns to the running pattern. Stop or change pattern to clear the hold. This is temporary and does not sample the audio.</p>
+    <img loading="lazy" src="img/generate-library.png" width="800" height="480" alt="All fourteen named rhythms and both algorithmic generators available while KIT is linked">
+  </details>
+  <h4 class="sub">Single-track editor</h4>
   <p class="sub-lead">Stock has no rhythm generator. GENERATE builds a rhythm for one track from three layers: a cell that says where the hits fall, a part that picks a version of it, and a clock that keeps moving it. A route then decides how that rhythm meets the steps you programmed. It all plays live, so your pattern only changes when you tap WRITE STEPS.</p>
 
   <figure class="genlab" id="genlab" aria-labelledby="genlab-cap">
@@ -965,7 +999,7 @@ footer p + p{margin-top:8px}
     <div class="gen-card">
       <span class="lab">6 · FUNKY ROLL</span>
       <h4>Add a pickup before the beat</h4>
-      <p><b>Link a kit on the unit.</b> Enable GENERATE on the tracks you want. Tap KIT, then LINK ACTIVE GEN. AUTO reads the sample name and chooses a part. Try BD, SD, CH and OH for kick, snare, closed hat and open hat. Try BODY with GROOVE. Program a snare on another track and leave GENERATE off there. Lower its probability or mute it while playing. A linked clap can catch a missing backbeat. Closed hats cover missing open hats. When a programmed hit takes their place, percussion, shakers and toms can rest or play a quieter note nearby. HITS CAN CHANGE warns when another part can vary the rhythm. The preview shows one pass before live step modulation. Knob 1 changes KIT ROLE. Pick a role yourself for an unfamiliar name, or choose OFF to restore the original cell. UNLINK ALL restores every cell in the scene in one undoable edit. The sandbox above demonstrates a single part.</p>
+      <p><b>Link a kit on the unit.</b> Enable GENERATE on the tracks you want. Tap KIT, then LINK ACTIVE GEN. AUTO reads the sample name and chooses a part. Try BD, SD, CH and OH for kick, snare, closed hat and open hat. Try BODY with GROOVE. Program a snare on another track and leave GENERATE off there. Lower its probability or mute it while playing. A linked clap can catch a missing backbeat. Closed hats cover missing open hats. When a programmed hit takes their place, percussion, shakers and toms can rest or play a quieter note nearby. HITS CAN CHANGE warns when another part can vary the rhythm. The preview shows one pass before live step modulation. In the editor, knob 1 selects KIT ROLE when the role supplies the beat. Choose a role for an unfamiliar name. OFF removes the role from this track. UNLINK ALL removes all roles in the scene in one undoable edit. The sandbox above demonstrates a single part.</p>
       <p>Start at 25% for quiet doubles. From 40% listen for a soft middle stroke and a stronger pickup. From 75% a four-stroke run can lead into the next phrase. The first pulse stays clear on multi-step cells. Rolls follow a four-bar phrase in 4/4. A linked kit hears other tracks wherever their steps line up, even across different rates and loop lengths. Without a kit, rolls use tracks with the same rate and length. At each roll, the sequencer checks nearby generated and programmed hits against mutes, solos, step conditions and track or step probability. A skipped hit leaves space for the roll. Muting the rolling track cuts off pending roll taps. It leaves space around accents and shortens rolls on late swung steps. Tap the tile for 25% steps. It works even at WOGGLE 0. Only notes the generator adds can roll, so GATE adds none. Programmed counts and speed locks take priority. LEGACY keeps an older project's BURST sound until the first edit. Undo restores it.</p>
     </div>
     <div class="gen-card">

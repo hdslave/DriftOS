@@ -84,6 +84,8 @@ struct KitWindow
 
     Beat previous{}, now{}, next{};
     unsigned rollers = 0;
+    unsigned listeners = 0, directHits = 0;
+    unsigned programmed = 0, lastProgrammed = 0;
     int mainPhase = -1; // the common grid already knows the step, no division per lane
 
     // Inspect only points actually aligned with this subdivision. Pattern steps
@@ -96,7 +98,7 @@ struct KitWindow
         const unsigned bit = 1u << track;
         const int stride = own ? static_cast<int>(std::lround(grid.step * GenClock::kTicks * 4)) : GenClock::kTicks;
         const auto period = own && grid.period > 0.0 ? GenClock::at(grid.period).tick : 0;
-        const bool moving = g.enabled && ((! g.kitHits && g.cell == model::kGenCellRandom) ||
+        const bool moving = g.enabled && (g.shaped() || (! g.kitHits && g.cell == model::kGenCellRandom) ||
                                            (! g.groove && g.woggle && g.dest));
         const int n = g.enabled ? cellSteps(g, grid.length) : 1;
         const auto role = model::kit::checked(g.role > model::kit::Auto ? g.role : g.sampleRole);
@@ -130,10 +132,12 @@ struct KitWindow
                 phase = grid.stepOf(tick / stride) - grid.start;
             }
             const bool hit = g.enabled &&
-                (moving ? landAt(g, g.part, phase, grid.length, point, seed, starts, nullptr).hit
+                (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, nullptr).hit
                         : cellHit(g, g.hits, n, g.rotate, g.part, phase, point, seed, starts));
-            const auto option = g.enabled && ! hit ? kitOption(g, phase, grid.length) : KitOption::None;
-            if (g.enabled && ! hit && option == KitOption::None && g.route != 2)
+            const bool react = g.enabled && g.route != 1 && responds(g, phase);
+            const bool direct = react && listens(g);
+            const auto option = react && !direct && !hit ? kitOption(g, phase, grid.length) : KitOption::None;
+            if (g.enabled && !hit && option == KitOption::None && g.route != 2 && !(direct && g.relation <= 2))
                 continue;
 
             KitStep step;
@@ -142,14 +146,31 @@ struct KitWindow
             auto& beat = delta == 0 ? now : delta < 0 ? previous : next;
             const bool stored = step.stored && (! g.enabled || hit || g.route == 2);
             const bool generated = hit && g.route != 1 && ! step.stored;
-            if (delta == 0 && generated && ! step.manual && g.roll && (n == 1 || phase % n))
+            if (stored && !g.enabled)
+            {
+                if (delta == 0)
+                    programmed |= bit;
+                if (delta == -1)
+                    lastProgrammed |= bit;
+            }
+            if (delta == 0 && generated && !step.manual && g.roll && g.maxCount >= 2 &&
+                !(g.pins & stepBit(phase)) && (n == 1 || phase % n))
                 rollers |= bit;
-            if (stored || (generated && (! g.kitHits || step.param || step.manual)))
+            if (direct && !stored && !step.param && !step.manual)
+            {
+                if (!delta)
+                {
+                    listeners |= bit;
+                    if (generated)
+                        directHits |= bit;
+                }
+            }
+            else if (stored || (generated && (!react || step.param || step.manual)))
             {
                 beat.fixed |= bit;
                 beat.fixedRoles |= 1u << role;
             }
-            else if (g.kitHits && g.enabled && ! stored && ! step.param && ! step.manual)
+            else if (react && !stored && !step.param && !step.manual)
             {
                 if (generated)
                     beat.movable |= bit;
@@ -180,12 +201,27 @@ struct KitWindow
         const auto pickups = now.pickup & next.movable & ~next.sounding;
         if (pickups && ! now.fixed && !(now.sounding & ~now.roles[model::kit::Closed]))
             now.sounding |= pickups & (0u - pickups);
+        // Named relationships read programmed notes only. Evaluate all followers against
+        // the same immutable source masks so track order cannot create a feedback loop.
+        const unsigned occupied = now.sounding;
+        for (unsigned remaining = listeners; remaining; remaining &= remaining - 1)
+        {
+            const auto i = static_cast<std::size_t>(std::countr_zero(remaining));
+            const auto& g = tracks[i];
+            const auto bit = 1u << i;
+            const unsigned source = (1u << (g.listen - 1)) & ~bit;
+            const bool lead = (programmed & source) != 0;
+            const bool reply = g.relation == 2 && (lastProgrammed & source) && !occupied;
+            const bool play = lead ? g.relation == 1 : (directHits & bit) || reply;
+            if (play)
+                now.sounding |= bit;
+        }
         RollRow result;
         result.before = std::popcount(previous.sounding);
         result.here = now.sounding;
         result.after = std::popcount(next.sounding);
-        result.rest = now.movable & ~now.sounding;
-        result.fill = now.sounding & (now.cover | now.answer | now.pickup);
+        result.rest = (now.movable | directHits) & ~now.sounding;
+        result.fill = now.sounding & (now.cover | now.answer | now.pickup | (listeners & ~directHits));
         result.soften = now.quiet;
         for (unsigned bits = rollers & now.sounding; bits; bits &= bits - 1)
         {

@@ -585,3 +585,189 @@ TEST_CASE("A programmed peer on an independent loop only displaces coincident hi
     CHECK(std::abs(hits[2].frame - frameOf(2.75)) <= 1);
     CHECK(std::abs(hits[3].frame - frameOf(3.25)) <= 1);
 }
+
+TEST_CASE("Every Zularic cell keeps its period and four parts inside a linked kit", "[generative][perform]")
+{
+    using namespace engine::seq;
+    std::array<GenSpec, base::kTracks> tracks{};
+    auto& g = tracks[0];
+    g.enabled = g.kitCell = g.groove = true;
+    g.role = model::kit::Perc;
+    g.woggle = 80;
+    arrangeKit(tracks);
+    REQUIRE(g.linked());
+    REQUIRE(g.kitHits == 0);
+    for (int i = 1; i < model::kGenCellRandom; ++i)
+    {
+        const auto* rhythm = model::genRhythm(i);
+        REQUIRE(rhythm);
+        g.cell = static_cast<std::uint8_t>(i);
+        const int n = rhythm->steps;
+        REQUIRE(cellSteps(g, 16) == n);
+        for (int part = 0; part < 4; ++part)
+        {
+            g.part = static_cast<std::uint8_t>(part);
+            for (int rotate = 0; rotate < n; ++rotate)
+            {
+                g.rotate = static_cast<std::uint8_t>(rotate);
+                int rank = 0;
+                for (int s = 0; s < n; ++s)
+                {
+                    const int at = (s + rotate) % n;
+                    const bool body = (rhythm->hits & (1u << s)) != 0;
+                    const bool echo = (rhythm->hits & (1u << ((s + n/2) % n))) != 0;
+                    const bool expected = part == 0 ? body : part == 1 ? echo :
+                                          part == 2 ? !body : body && rank % 2 == 0;
+                    rank += body;
+                    CHECK(decide(g, false, at, n, at, 5, 1).play == expected);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("LISTEN reads the same programmed winner, leaves misses alone and never follows itself",
+          "[generative][perform]")
+{
+    for (int mode : {1, 2, 3})
+        for (int probability : {0, 50, 100})
+        {
+            Rig r;
+            r.setPattern(0, 0, pattern(16, 1, {2, 6, 10, 14}));
+            r.seq.setTrackProbability(0, 1, probability);
+            GenSpec g;
+            g.enabled = g.groove = true;
+            g.listen = 2;
+            g.relation = static_cast<std::uint8_t>(mode);
+            g.hits = mode == 3 ? 16 : 0;
+            r.seq.setGenerative(0, 0, g);
+            r.clock.play();
+            r.runUntilPpq(3.95);
+            const auto leader = r.of(NoteKind::On, 1);
+            const auto plays = r.of(NoteKind::On, 0);
+            if (mode == 3)
+                CHECK(plays.size() + leader.size() == 16);
+            else
+                REQUIRE(plays.size() == leader.size());
+            for (std::size_t i = 0; i < leader.size(); ++i)
+                if (mode != 3)
+                    CHECK(std::abs(plays[i].frame - leader[i].frame - (mode == 2 ? frameOf(0.25) : 0)) <= 1);
+                else
+                    CHECK(std::none_of(plays.begin(), plays.end(), [&](const Hit& h) { return h.frame == leader[i].frame; }));
+        }
+}
+
+TEST_CASE("Performance density is monotonic, pins and written counts are protected, and timings track tempo",
+          "[generative][perform]")
+{
+    using namespace engine::seq;
+    model::GenerativeSettings settings;
+    settings.enabled = settings.groove = true;
+    settings.pins = 2;
+    settings.rests = 1;
+    settings.roll = 100;
+    settings.maxCount = 2;
+    settings.pocket = 12;
+    for (int bpm : {85, 120, 170})
+    {
+        auto g = specFrom(settings, bpm);
+        unsigned before = 0;
+        for (int amount = 0; amount <= 100; ++amount)
+        {
+            g.activity = static_cast<std::uint8_t>(amount);
+            unsigned mask = 0;
+            for (int step = 0; step < base::kStepsPerBar; ++step)
+            {
+                const auto d = decide(g, false, step, 16, step, 123, 1);
+                if (!d.play)
+                    continue;
+                mask |= 1u << step;
+                CHECK(d.burst <= 2);
+                if (step == 1)
+                {
+                    CHECK(d.drift == 0);
+                    CHECK(d.burst == 0);
+                }
+                else
+                    CHECK(std::abs(d.drift * 15000.0 / (bpm * kGenDriftUnits) - 12.0) < 0.13);
+            }
+            CHECK((mask & 3u) == 2u);
+            CHECK((mask & before) == before);
+            before = mask;
+        }
+    }
+}
+
+TEST_CASE("CATCH BAR repeats the played notes and rolls without another probability draw and releases on stop",
+          "[generative][perform]")
+{
+    Rig r;
+    auto p = pattern(16, 1, {2, 3, 8, 10, 12, 13, 14, 15});
+    p.loops.rate[0] = model::TrackRate::Eighth;
+    r.setPattern(0, 0, p);
+    GenSpec g;
+    g.enabled = g.groove = true;
+    g.hits = 16;
+    g.roll = 100;
+    g.woggle = 20;
+    g.pocket = 8;
+    r.seq.setGenerative(0, 0, g);
+    r.seq.setTrackProbability(0, 1, 50);
+    r.clock.play();
+    r.runUntilPpq(4.05);
+    REQUIRE(r.seq.lastGenBar() != nullptr);
+    const auto first = r.of(NoteKind::On);
+    r.seq.perform(3, 0);
+    REQUIRE(r.seq.performanceStatus() == 3);
+    r.seq.setTrackProbability(0, 1, 0);
+    r.seq.setTrackProbability(0, 0, 0);
+    r.runUntilPpq(12.0);
+    const auto all = r.of(NoteKind::On);
+    std::size_t compared = 0;
+    for (const auto& h : first)
+    {
+        if (h.frame >= frameOf(4))
+            continue;
+        const auto same = [&](const Hit& a) {
+            return std::abs(a.frame - h.frame - frameOf(8)) <= 1 && a.e.track == h.e.track &&
+                   a.e.velocity == h.e.velocity && a.e.ratchet == h.e.ratchet &&
+                   a.e.rollShape == h.e.rollShape && a.e.ratchetSpeed == h.e.ratchetSpeed;
+        };
+        CHECK(std::count_if(all.begin(), all.end(), same) == 1);
+        ++compared;
+    }
+    CHECK(compared >= 8);
+    r.clock.stop();
+    r.step();
+    CHECK(r.seq.performanceStatus() == 0);
+    CHECK_FALSE(r.seq.lastGenBar());
+}
+
+TEST_CASE("One shot fills and held gestures never edit the generator", "[generative][perform]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {}));
+    GenSpec g;
+    g.enabled = g.groove = true;
+    g.hits = 0;
+    r.seq.setGenerative(0, 0, g);
+    const auto saved = r.seq.generative(0, 0);
+    r.clock.play();
+    r.runUntilPpq(0.5);
+    r.seq.perform(2, 0);
+    REQUIRE(r.seq.performanceStatus() == 1);
+    r.runUntilPpq(4.05);
+    CHECK(r.seq.performanceStatus() == 2);
+    r.runUntilPpq(8.05);
+    CHECK(r.seq.performanceStatus() == 0);
+    const auto hits = r.of(NoteKind::On, 0).size();
+    REQUIRE(hits >= 2);
+    r.runUntilPpq(12.0);
+    CHECK(r.of(NoteKind::On, 0).size() == hits);
+    r.seq.perform(0, 4);
+    r.runUntilPpq(16.0);
+    CHECK(r.of(NoteKind::On, 0).size() > hits);
+    r.seq.perform(0, 0);
+    r.step();
+    CHECK(r.seq.generative(0, 0) == saved);
+}

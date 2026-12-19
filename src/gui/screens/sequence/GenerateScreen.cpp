@@ -116,7 +116,8 @@ constexpr RectF stepCellRect(int n) noexcept
 
 constexpr std::string_view kRouteLabels[3] = {"PLAY", "GATE", "ADD"};
 constexpr std::string_view kPartLabels[4] = {"BODY", "ECHO", "GHOST", "HALF"};
-constexpr std::string_view kModeLabels[2] = {"STEP", "GENERATE"};
+constexpr std::string_view kModeLabels[2] = {"STEP", "PERFORM"};
+constexpr std::string_view kEditLabels[2] = {"STEP", "EDITOR"};
 constexpr const char* kRateNames[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "4 BARS"};
 enum Focus
 {
@@ -271,7 +272,7 @@ struct Panels
     bool browse = false; // temporarily show the library while Woggle keeps playing
 };
 
-class GenerateBody final : public Widget, public StripOwner
+class GenerateBody final : public Widget, public StripOwner, public LeaveGuard
 {
 public:
     explicit GenerateBody(const BodyArgs& a) noexcept : host_(a.host) {}
@@ -287,9 +288,13 @@ public:
 
         buildTopBar(dl, ctx, v, trackInk);
         const auto open = panels(v);
-        buildWheelModule(dl, ctx, v, trackInk, liveInk, open);
-        if (open_.kit || (v.kit != 0 && ! open.woggle))
+        const bool band = perform_ && page_ == 1;
+        if (!band)
+            buildWheelModule(dl, ctx, v, trackInk, liveInk, open);
+        if (open_.kit || (v.kit != 0 && !v.kitCell && !open.woggle && !open.browse && !perform_))
             buildKit(dl, ctx, v);
+        else if (perform_ && !open.browse)
+            performancePanel(dl, ctx, v);
         else if (open.woggle)
         {
             buildPatchBridge(dl, ctx, v, liveInk);
@@ -299,7 +304,8 @@ public:
             buildLibrary(dl, ctx, v);
         else
             buildAddCards(dl, ctx);
-        buildStepStrip(dl, ctx, v, trackInk, liveInk);
+        if (!band)
+            buildStepStrip(dl, ctx, v, trackInk, liveInk);
         drawnBar_ = shownBar();
         drawnPlaying_ = host_ != nullptr && host_->state().playing;
     }
@@ -351,13 +357,49 @@ public:
         static constexpr auto random = variants(RhythmPage::Random);
         const auto v = currentControls();
         const auto open = panels(v);
-        const auto& choices = ! open.zularic ? plain : v.kit ? kit : v.fixedRhythm() ? fixed : v.cellName == "RANDOM" ? random : euclid;
+        if (perform_)
+        {
+            static constexpr StripSpec live{"PERFORM",
+                {"seq.gen.cell", "seq.gen.roll", "seq.gen.activity", "seq.gen.pocket", "seq.gen.woggle", "seq.gen.rate"},
+                0, {"seq.gen.rotate", "seq.gen.maxCount", "seq.gen.response", "seq.gen.drift", "seq.gen.seed", "seq.gen.clock"},
+                "PERFORM SHIFT"};
+            static constexpr auto freeLive = [] {
+                auto result = live;
+                result.columns[5] = "seq.gen.freeRate";
+                return result;
+            }();
+            return v.clock ? &freeLive : &live;
+        }
+        const auto& choices = ! open.zularic ? plain : v.kit && !v.kitCell ? kit : v.fixedRhythm() ? fixed : v.cellName == "RANDOM" ? random : euclid;
         // Browsing temporarily covers the Woggle panel. Keep the knobs in place.
         return &choices[open.woggle || open.browse ? (v.clock == 1 ? 2 : 1) : 0];
     }
 
-    bool stripTurn(int column, const ColumnSpec&, int, bool) override
+    void stripColumn(int column, ParamColumnModel& c) const override
     {
+        if (!perform_ || column != 0 || !host_ || host_->state().shift)
+            return;
+        const int t = host_->state().selectedTrack;
+        if (trackFlag(*host_, "seq.gen.kit", t) && !trackFlag(*host_, "seq.gen.kitCell", t))
+            c.valueText = "ROLE BEAT";
+    }
+
+    bool stripTurn(int column, const ColumnSpec&, int detents, bool) override
+    {
+        if (perform_)
+        {
+            const auto v = currentControls();
+            if (v.performance == 3)
+                return true;
+            if (column == 0 && !host_->state().shift && v.kit && !v.kitCell)
+            {
+                const auto* spec = params::find("seq.gen.cell");
+                if (spec && !spec->enumLabels.empty())
+                    editGen(host_->state().selectedTrack, 0, detents < 0 ? static_cast<int>(spec->enumLabels.size())-1 : 0);
+                return true;
+            }
+            return false;
+        }
         // Keep a module open while its last active control crosses zero.
         const auto* strip = contextualStrip();
         const auto key = (host_->state().shift ? strip->shiftColumns : strip->columns)[static_cast<std::size_t>(column)];
@@ -378,11 +420,11 @@ private:
             project_ = v.projectGeneration;
             open_ = {};
         }
-        const bool z = open_.zularic || v.hasZularic();
+        const bool z = perform_ || open_.zularic || v.hasZularic();
         const bool w = open_.woggle || v.hasWoggle();
-        if (! z || ! w)
+        if (!z || (!w && !perform_ && !v.kit))
             open_.browse = false;
-        return {z, w && ! open_.browse, open_.kit, open_.browse};
+        return {z, w && !perform_ && ! open_.browse, open_.kit, open_.browse};
     }
 
     void togglePanel(int which, const GenerateControls& v)
@@ -423,6 +465,22 @@ private:
             const int t = host_->state().selectedTrack;
             v.enabled = std::lround(trackParam(*host_, "seq.gen.on", t, 0)) != 0;
             v.kit = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.kit", t, 0)));
+            v.kitCell = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.kitCell", t, 0))) != 0;
+            v.fixed = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.fixed", t, 0))) != 0;
+            v.activity = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.activity", t, 50)));
+            v.pocket = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.pocket", t, 0)));
+            v.maxCount = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.maxCount", t, 4)));
+            v.response = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.response", t, 100)));
+            v.listen = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.listen", t, 0)));
+            v.relation = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.relation", t, 0)));
+            v.phrase = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.phrase", t, 0)));
+            v.balance = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.balance", t, 50)));
+            v.pins = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.pins", t, 0)));
+            v.rests = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.rests", t, 0)));
+            v.hitDepth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.hitDepth", t, 100)));
+            v.turnDepth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.turnDepth", t, 100)));
+            v.slideDepth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.slideDepth", t, 100)));
+            v.accentDepth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.accentDepth", t, 100)));
             v.hits = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.hits", t, 4)));
             v.length = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.length", t, 16)));
             v.rotate = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.rotate", t, 0)));
@@ -538,24 +596,36 @@ private:
             draw::focusRing(dl, p, kActiveBtn, tk::radiusS);
 
         // 2. ROUTE (PLAY / GATE / ADD)
-        drawPillBar(dl, ctx, kRouteSeg, kRouteLabels, v.route, focus_ == Route, on ? trackInk : p.surface3, on);
+        if (perform_)
+        {
+            Button::draw(dl, ctx, catchButton, {v.performance == 3 ? "RELEASE" : "CATCH BAR",
+                         v.performance == 3 ? ButtonStyle::Primary : ButtonStyle::Plain});
+            Button::draw(dl, ctx, fillButton, {v.performance == 1 ? "QUEUED" : v.performance == 2 ? "FILLING" : "FILL",
+                         v.performance == 1 || v.performance == 2 ? ButtonStyle::Primary : ButtonStyle::Plain});
+        }
+        else
+            drawPillBar(dl, ctx, kRouteSeg, kRouteLabels, v.route, focus_ == Route, on ? trackInk : p.surface3, on);
 
         // Describe the generator over successive passes, not just this frame's draw.
         // PATCH must reach half a step before rounding can move a hit.
         const int n = std::max(1, v.effectiveLength);
-        const bool random = v.cellName == "RANDOM" && v.hits > 0 && v.hits < n;
+        const bool random = !v.fixed && v.cellName == "RANDOM" && v.hits > 0 && v.hits < n;
         const bool canRotate = v.fixedRhythm() || (v.hits > 0 && v.hits < n);
+        const bool phrase = !v.groove && v.phrase != 0;
         const bool patch = ! v.groove &&
-                           ((! v.fixedRhythm() && v.toHits && v.woggle * std::max(1, n / 4) >= 50) ||
-                            (canRotate && v.toRotate && v.woggle * std::max(1, n / 2) >= 50) ||
-                            ((v.fixedRhythm() || v.hits > 0) && v.toSlide && v.woggle * std::clamp(n / 4, 1, 8) >= 50));
+                           ((! v.fixedRhythm() && v.toHits && (v.woggle * v.hitDepth + 50) / 100 * std::max(1, n / 4) >= 50) ||
+                            (canRotate && v.toRotate && (v.woggle * v.turnDepth + 50) / 100 * std::max(1, n / 2) >= 50) ||
+                            ((v.fixedRhythm() || v.hits > 0) && v.toSlide && (v.woggle * v.slideDepth + 50) / 100 * std::clamp(n / 4, 1, 8) >= 50));
         const bool rolls = v.burst > 0 && v.route != 1 && v.canRoll;
         const bool timing = v.drift > 0 || (v.woggle > 0 && (v.groove || (v.toSlide && v.slide != 0)));
         const bool accents = v.woggle > 0 && v.route != 1 && v.added.any();
         const bool feel = timing || accents;
-        const bool changing = ! v.frozen && (random || patch || v.variesByStep || v.preStepLfo || v.kitVaries);
-        const auto headline = v.frozen ? "FROZEN" : changing ? "HITS CAN CHANGE" : "HITS REPEAT";
-        const std::string_view detail = v.frozen ? "MIDI FX take"
+        const bool changing = ! v.frozen && (phrase || random || patch || v.variesByStep || v.preStepLfo || v.kitVaries);
+        const auto headline = v.performance == 3 ? "BAR HELD" : v.frozen ? "FROZEN" : changing ? "HITS CAN CHANGE" : "HITS REPEAT";
+        const std::string_view detail = v.performance == 3 ? "Last bar / mutes live"
+                                        : v.performance == 2 ? "One-bar fill"
+                                        : phrase ? "Four-bar phrase"
+                                        : v.frozen ? "MIDI FX take"
                                         : random ? "RANDOM redraws hits"
                                         : patch ? "PATCH moves hits"
                                         : v.variesByStep ? "Chance / conditions"
@@ -585,7 +655,9 @@ private:
                 p.text1, line);
 
         // Keep the edit range and the number of changed triggers visible before the tap.
-        if (! on)
+        if (perform_ && (v.performance || gesture_ || ribbon_))
+            Button::draw(dl, ctx, kWriteBtn, {"LIVE ONLY", ButtonStyle::Plain});
+        else if (! on)
             Button::draw(dl, ctx, kWriteBtn, {"WRITE STEPS", ButtonStyle::Plain, true, false, focus_ == Write});
         else
         {
@@ -602,7 +674,10 @@ private:
         }
 
         // 5. STEP | GENERATE mode switcher
-        drawPillBar(dl, ctx, kModeSeg, kModeLabels, 1, focus_ == Step, p.accent);
+        if (perform_)
+            drawPillBar(dl, ctx, kModeSeg, kEditLabels, 1, focus_ == Step, p.accent);
+        else
+            drawPillBar(dl, ctx, kModeSeg, kModeLabels, 1, focus_ == Step, p.accent);
     }
 
     void buildAddCards(DrawList& dl, const UiContext& ctx) const
@@ -682,9 +757,12 @@ private:
     {
         const auto& p = ctx.palette;
         draw::plotPanel(dl, p, kWogglePanel, tk::radiusM);
-        dl.text(kWogglePanel.x + 16, CapMid{kHeaderMid}, Align::Left, TextStyleId::Label, p.text2, "CHOOSE A RHYTHM");
+        if (v.kit)
+            Button::draw(dl, ctx, sourceSwitch, {"USE ROLE BEAT", ButtonStyle::Plain});
+        else
+            dl.text(kWogglePanel.x + 16, CapMid{kHeaderMid}, Align::Left, TextStyleId::Label, p.text2, "CHOOSE A RHYTHM");
         if (open_.browse)
-            Button::draw(dl, ctx, kWoggleButton, {"BACK TO WOGGLE", ButtonStyle::Plain});
+            Button::draw(dl, ctx, kWoggleButton, {perform_ || v.kit ? "BACK" : "BACK TO WOGGLE", ButtonStyle::Plain});
         else
             panelButton(dl, ctx, Woggle, false);
         if (const auto* spec = params::find("seq.gen.cell"))
@@ -725,7 +803,7 @@ private:
     {
         const auto& p = ctx.palette;
         if (showLibrary)
-            Button::draw(dl, ctx, kLibraryButton, {v.kit ? "ROLES" : "LIBRARY", ButtonStyle::Plain});
+            Button::draw(dl, ctx, kLibraryButton, {"LIBRARY", ButtonStyle::Plain});
         else
             dl.text(kWheelPanel.x + 16, CapMid{kHeaderMid}, Align::Left, TextStyleId::Label, p.text2, "ZULARIC");
         const float mid = (kPrevArrow.right() + kNextArrow.x) * 0.5f;
@@ -748,10 +826,12 @@ private:
         const auto& p = ctx.palette;
         draw::plotPanel(dl, p, kWheelPanel, tk::radiusM);
         if (open.zularic)
-            buildCellPicker(dl, ctx, v, open.woggle);
+            buildCellPicker(dl, ctx, v, open.woggle || perform_ || v.kit);
         else
             dl.text(kWheelPanel.x + 18, CapMid{kHeaderMid}, Align::Left, TextStyleId::BodyStrong, p.text1, "EUCLIDEAN");
-        if (open.zularic || open.woggle)
+        if (perform_)
+            Button::draw(dl, ctx, kZularicButton, {listening_ ? "POCKET" : "LISTEN", ButtonStyle::Plain});
+        else if (open.zularic || open.woggle)
             panelButton(dl, ctx, Zularic, open.zularic, v.hasZularic());
         Button::draw(dl, ctx, kKitButton, {v.kit == 1 ? "AUTO" : "KIT",
                                               v.kit || open_.kit ? ButtonStyle::Primary : ButtonStyle::Plain});
@@ -1303,6 +1383,9 @@ private:
             else
                 dl.stroke(r, beat ? p.borderStrong : p.border, 1.0f, tk::radiusXs);
 
+            const auto bit = 1 << ((s - v.loopStart) % base::kStepsPerBar);
+            if (perform_ && ((v.pins | v.rests) & bit))
+                dl.fill({r.x+4, r.y+1, r.w-8, 4}, (v.pins & bit) ? p.accent : p.warn, 2);
             // Step number + burst badge
             char num[8];
             std::snprintf(num, sizeof num, "%d", i + 1);
@@ -1379,6 +1462,17 @@ private:
     bool touchAt(const hal::ControlEvent& e)
     {
         const float x = touch::x(e), y = touch::y(e);
+        if (e.value == touch::kUp || e.value == touch::kDown)
+        {
+            if (!latch_ && (gesture_ || ribbon_))
+                stopGesture();
+            drag_ = -1;
+        }
+        if (e.value == touch::kDrag && drag_ >= 0)
+        {
+            dragPerformance(x, y);
+            return true;
+        }
         if (e.value == touch::kDrag && dragSteps_ != 0)
         {
             const auto v = currentControls();
@@ -1399,6 +1493,21 @@ private:
             return false;
 
         // Top bar
+        if (perform_ && contains(catchButton, x, y))
+        {
+            stopGesture();
+            sendLive(3, 0);
+            return true;
+        }
+        if (perform_ && contains(fillButton, x, y))
+        {
+            sendLive(2, 0);
+            return true;
+        }
+        if (perform_ && contains(kRouteSeg, x, y))
+            return true;
+        if (perform_ && currentControls().performance == 3 && (contains(kActiveBtn, x, y) || contains(kWriteBtn, x, y)))
+            return true;
         if (contains(kActiveBtn, x, y))
         {
             pressed_ = Active;
@@ -1414,11 +1523,12 @@ private:
         }
         if (contains(kWriteBtn, x, y))
         {
-            if (! currentControls().enabled)
+            const auto values = currentControls();
+            if (!values.enabled || (perform_ && (values.performance || gesture_ || ribbon_)))
                 return true;
             pressed_ = Write;
             focus_ = Write;
-            writeSteps(currentControls());
+            writeSteps(values);
             return true;
         }
         if (const int seg = segmentAt(kModeSeg, 2, x, y); seg >= 0)
@@ -1426,18 +1536,36 @@ private:
             focus_ = Step;
             if (seg == 0)
                 host_->open("track.sequence");
+            else
+            {
+                cancelInlineEdit();
+                if (currentControls().performance == 3)
+                    sendLive(3, 0);
+                perform_ = !perform_;
+                page_ = 0;
+                listening_ = open_.kit = open_.browse = false;
+            }
             return true;
         }
 
         const auto v = currentControls();
         const auto open = panels(v);
-        if (contains(kKitButton, x, y) || (v.kit && open.woggle && contains(kLibraryButton, x, y)))
+        if (perform_ && !open_.kit && !open.browse && touchPerformance(v, x, y))
+            return true;
+        if (perform_ && (open_.kit || open.browse) && contains(kZularicButton, x, y))
+        {
+            open_.kit = open_.browse = false;
+            return touchPerformance(v, x, y);
+        }
+        if (perform_ && (open_.kit || open.browse) && y >= kBarTag.y)
+            return touchPerformance(v, x, y);
+        if (contains(kKitButton, x, y))
         {
             open_.kit = ! open_.kit;
             open_.browse = false;
             return true;
         }
-        if ((open_.kit || (v.kit && ! open.woggle)) && contains(kWogglePanel, x, y))
+        if ((open_.kit || (v.kit && !v.kitCell && !open.woggle && !open.browse && !perform_)) && contains(kWogglePanel, x, y))
         {
             if (contains(kWoggleButton, x, y))
             {
@@ -1478,9 +1606,21 @@ private:
             return true;
         }
 
-        if (open.zularic && open.woggle && contains(kLibraryButton, x, y))
+        if (open.zularic && (open.woggle || perform_ || v.kit) && contains(kLibraryButton, x, y))
         {
-            open_.browse = true;
+            open_.kit = false;
+            open_.browse = !open_.browse;
+            return true;
+        }
+        if (open.browse && contains(kWoggleButton, x, y))
+        {
+            open_.browse = false;
+            return true;
+        }
+        if (v.kit && !open.woggle && contains(sourceSwitch, x, y))
+        {
+            setParam("seq.gen.kitCell", 0);
+            open_.browse = false;
             return true;
         }
         if (! open.zularic)
@@ -1506,7 +1646,10 @@ private:
                 for (int i = 0; i < static_cast<int>(spec->enumLabels.size()); ++i)
                     if (contains(rhythmButton(i), x, y))
                     {
-                        setParam("seq.gen.cell", static_cast<float>(i));
+                        if (v.kit)
+                            editGen(host_->state().selectedTrack, 0, i);
+                        else
+                            setParam("seq.gen.cell", static_cast<float>(i));
                         open_.browse = false;
                         return true;
                     }
@@ -1516,7 +1659,7 @@ private:
         const bool prev = contains(kPrevArrow, x, y);
         if (open.zularic && (prev || contains(kNextArrow, x, y)))
         {
-            const auto key = v.kit ? "seq.gen.kit" : "seq.gen.cell";
+            const auto key = v.kit && !v.kitCell && !perform_ ? "seq.gen.kit" : "seq.gen.cell";
             const auto* spec = params::find(key);
             if (spec == nullptr || spec->enumLabels.empty())
                 return false;
@@ -1524,7 +1667,11 @@ private:
             const int count = static_cast<int>(spec->enumLabels.size());
             const int cell =
                 static_cast<int>(std::lround(trackParam(*host_, key, host_->state().selectedTrack, 0)));
-            setParam(key, static_cast<float>((cell + (prev ? count - 1 : 1)) % count));
+            const int next = (cell + (prev ? count - 1 : 1)) % count;
+            if (perform_ && v.kit)
+                editGen(host_->state().selectedTrack, 0, v.kitCell ? next : prev ? count-1 : 0);
+            else
+                setParam(key, static_cast<float>(next));
             return true;
         }
 
@@ -1581,7 +1728,12 @@ private:
             if (const int mode = segmentAt(kWoggleMode, 2, x, y); mode >= 0)
             {
                 if ((mode == 1) != v.groove)
-                    setParam("seq.gen.groove", static_cast<float>(mode));
+                {
+                    if (v.fixed && !mode)
+                        editGen(host_->state().selectedTrack, 1, 2);
+                    else
+                        setParam("seq.gen.groove", static_cast<float>(mode));
+                }
                 return true;
             }
             const bool patched[kJacks] = {v.toHits, v.toRotate, v.toSlide};
@@ -1628,6 +1780,365 @@ private:
                 return true;
             }
 
+        return false;
+    }
+
+    static constexpr RectF pages{648, 218, 616, 52}, modes{648, 278, 616, 52};
+    static constexpr RectF pad{654, 340, 604, 194}, sourceSwitch{658, 220, 232, 48};
+    static constexpr RectF catchButton{208, 152, 160, 56}, fillButton{374, 152, 110, 56};
+    static constexpr RectF pageRow(int i) { return {652, 336 + 52.0f * static_cast<float>(i), 608, 48}; }
+    static constexpr RectF kitRow(int i) { return {18, 275 + 45.0f * static_cast<float>(i), 1244, 43}; }
+    static constexpr std::string_view pageNames[] = {"PART", "KIT", "PHRASE", "PATCH", "JAM"};
+    static constexpr std::string_view modeNames[] = {"FIXED", "REACT", "EVOLVE"};
+    static constexpr std::string_view shapeNames[] = {"BODY", "ANSWER", "BREAK", "FILL"};
+    static constexpr std::string_view relations[] = {"AUTO", "WITH", "ANSWER", "AVOID"};
+    static constexpr std::string_view jams[] = {"STRIP BACK", "LAY BACK", "TRADE HITS", "TURNAROUND"};
+    static constexpr std::string_view depthKeys[] = {"seq.gen.hitDepth", "seq.gen.turnDepth",
+                                                     "seq.gen.slideDepth", "seq.gen.accentDepth"};
+    static constexpr std::string_view depthNames[] = {"HITS", "ROTATE", "SLIDE", "ACCENT"};
+    bool perform_ = false, listening_ = false, latch_ = false;
+    int page_ = 0, bank_ = 0, phraseBar_ = 3, gesture_ = 0, ribbon_ = 0;
+    static constexpr int kRollStrip = 6;
+    int drag_ = -1;
+
+    bool sendLive(int action, int value)
+    {
+        return host_ && host_->command({"seq.gen.perform", action, value, 0});
+    }
+    void stopGesture()
+    {
+        if (gesture_ && sendLive(0, 0))
+            gesture_ = 0;
+        if (ribbon_ && sendLive(1, 0))
+            ribbon_ = 0;
+    }
+    void cancelInlineEdit() override
+    {
+        drag_ = -1;
+        dragSteps_ = 0;
+        stopGesture();
+    }
+    bool mayLeave(std::string_view) override
+    {
+        cancelInlineEdit();
+        if (host_ && currentControls().performance == 3)
+            sendLive(3, 0);
+        return true;
+    }
+    void editGen(int track, int action, int value)
+    {
+        host_->command({"seq.gen.edit", track - 1, action, value});
+    }
+    void showKitRows(DrawList& dl, const UiContext& ctx) const
+    {
+        const auto& p = ctx.palette;
+        const auto* view = host_->viewAs<GenerateKitView>("generate.kit");
+        constexpr std::string_view banks[] = {"1 - 8", "9 - 16"};
+        drawPillBar(dl, ctx, {20, 218, 210, 52}, banks, bank_, false, p.accent);
+        dl.text(250, CapMid{244}, Align::Left, TextStyleId::Label, p.text1,
+                view && view->played ? "LAST BAR  /  MUTE + CHANCE" : "SOURCE  /  MUTE + CHANCE");
+        if (!view)
+            return;
+        for (int r = 0; r < 8; ++r)
+        {
+            const auto row = kitRow(r);
+            const auto i = static_cast<std::size_t>(bank_ * 8 + r);
+            const int t = static_cast<int>(i) + 1;
+            const auto ink = padInk(*host_, t);
+            const bool chosen = host_->state().selectedTrack == t;
+            dl.fill(row, chosen ? p.surface3 : p.surface1, 4);
+            Button::draw(dl, ctx, {20, row.y, 72, row.h}, {view->muted[i] ? "OFF" : "M",
+                         view->muted[i] ? ButtonStyle::Primary : ButtonStyle::Plain});
+            char text[40];
+            const auto name = view->names[i];
+            std::snprintf(text, sizeof text, "%02d %.*s", t, static_cast<int>(name.size()), name.data());
+            dl.text(100, CapMid{row.y+21}, Align::Left, TextStyleId::Label, ink, text);
+            dl.text(282, CapMid{row.y+21}, Align::Centre, TextStyleId::Caption, p.text2,
+                    view->enabled[i] ? "GEN" : "STEP");
+            for (int s = 0; s < base::kStepsPerBar; ++s)
+            {
+                const float x = 320 + 51.0f * static_cast<float>(s);
+                const bool hit = (view->notes[i] & (1u << s)) != 0;
+                dl.fill({x, row.y + 4, 47, 35}, hit ? ink : s % 4 == 0 ? p.surface3 : p.bg, 3);
+                if (view->rolls[i] & (1u << s))
+                    dl.fill({x+5, row.y+29, 37, 6}, p.bg, 2);
+            }
+            std::snprintf(text, sizeof text, "%d%%", view->chance[i]);
+            dl.fill({1140, row.y+36, 1.16f * static_cast<float>(view->chance[i]), 4}, ink);
+            dl.text(1198, CapMid{row.y+18}, Align::Centre, TextStyleId::Label, p.text1, text);
+        }
+    }
+    void performancePanel(DrawList& dl, const UiContext& ctx, const GenerateView& v) const
+    {
+        const auto& p = ctx.palette;
+        drawPillBar(dl, ctx, pages, pageNames, page_, false, p.accent);
+        if (page_ == 1)
+        {
+            showKitRows(dl, ctx);
+            return;
+        }
+        drawPillBar(dl, ctx, modes, modeNames, v.fixed ? 0 : v.groove ? 1 : 2, false, v.groove ? p.accent : p.warn);
+        const auto bar = [&](int i, std::string_view label, int value, bool active = true) {
+            const auto r = pageRow(i);
+            dl.fill(r, p.surface1, 4);
+            if (value > 0)
+                dl.fill({r.x+168, r.y+7, static_cast<float>(value)*3.45f, 34}, active ? p.accent : p.surface3, 3);
+            dl.text(r.x+12, CapMid{r.y+24}, Align::Left, TextStyleId::Label, active ? p.text1 : p.text2, label);
+            char text[12];
+            std::snprintf(text, sizeof text, "%d%%", value);
+            dl.text(1246, CapMid{r.y+24}, Align::Right, TextStyleId::Label, p.text1, text);
+        };
+        if (page_ == 0 && !listening_)
+        {
+            dl.fill(pad, p.bg, 6);
+            for (int i = 1; i < 8; ++i)
+                draw::vline(dl, pad.x+pad.w*static_cast<float>(i)/8, pad.y, pad.bottom(), i == 4 ? p.borderStrong : p.border);
+            for (int i = 1; i < 4; ++i)
+                draw::hline(dl, pad.x, pad.right(), pad.y+pad.h*static_cast<float>(i)/4, p.border);
+            const float x = pad.x + 10 + (pad.w-20)*static_cast<float>(v.pocket+24)/48;
+            const float y = pad.y + 10 + (pad.h-20)*static_cast<float>(100-v.activity)/100;
+            draw::vline(dl, x, pad.y, pad.bottom(), p.accent);
+            draw::hline(dl, pad.x, pad.right(), y, p.accent);
+            dl.fill({x-9, y-9, 18, 18}, p.accent, 9);
+            char text[64];
+            std::snprintf(text, sizeof text, "ACTIVITY %d%%    /    POCKET %+d ms", v.activity, v.pocket);
+            dl.text(956, CapMid{364}, Align::Centre, TextStyleId::Label, p.text1, text);
+            dl.text(668, CapMid{510}, Align::Left, TextStyleId::Label, p.text2, "PUSH");
+            dl.text(1244, CapMid{510}, Align::Right, TextStyleId::Label, p.text2, "LATE");
+            dl.text(956, CapMid{510}, Align::Centre, TextStyleId::Caption, p.text2, "TAP STEP  /  PIN, REST, AUTO");
+        }
+        else if (page_ == 0)
+        {
+            for (int i = 0; i < base::kTracks; ++i)
+            {
+                const auto r = pageRow(i / 8);
+                char number[8];
+                std::snprintf(number, sizeof number, "%02d", i+1);
+                Button::draw(dl, ctx, {r.x + static_cast<float>(i % 8)*76, r.y, 72, r.h},
+                             {number, v.listen == i+1 ? ButtonStyle::Primary : ButtonStyle::Plain});
+            }
+            drawPillBar(dl, ctx, pageRow(2), relations, v.relation, false, p.accent);
+            if (v.listen)
+            {
+                const auto r = pageRow(3);
+                Button::draw(dl, ctx, {r.x, r.y, 155, r.h},
+                    {trackFlag(*host_, "track.mute", v.listen) ? "UNMUTE" : "MUTE", ButtonStyle::Plain});
+                const float chance = trackParam(*host_, "seq.probability", v.listen, 100);
+                dl.fill({r.x+168, r.y, chance*4.4f, r.h}, p.surface3, 4);
+                char text[32];
+                std::snprintf(text, sizeof text, "T%02d  CHANCE  %d%%", v.listen, static_cast<int>(chance));
+                dl.text(1040, CapMid{r.y+24}, Align::Centre, TextStyleId::Label, p.text1, text);
+            }
+            else
+                dl.text(956, CapMid{516}, Align::Centre, TextStyleId::Label, p.text2, "CHOOSE A PROGRAMMED TRACK");
+        }
+        else if (page_ == 2)
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                const float x = 652+152.0f*static_cast<float>(i);
+                const auto label = shapeNames[(v.phrase >> (2*i)) & 3];
+                Button::draw(dl, ctx, {x, 338, 148, 76}, {label, i == phraseBar_ ? ButtonStyle::Primary : ButtonStyle::Plain});
+                if (!v.groove && v.currentBar == i)
+                    dl.fill({x, 414, 148, 5}, p.warn);
+            }
+            drawPillBar(dl, ctx, pageRow(2), shapeNames, (v.phrase >> (2*phraseBar_)) & 3, false, p.accent);
+            bar(3, "BALANCE", v.balance);
+        }
+        else if (page_ == 3)
+        {
+            const int values[] = {v.hitDepth, v.turnDepth, v.slideDepth, v.accentDepth};
+            const bool enabled[] = {v.toHits, v.toRotate, v.toSlide, true};
+            for (int i = 0; i < 4; ++i)
+                bar(i, depthNames[i], values[i], i == 3 || (enabled[i] && !v.groove));
+        }
+        else
+        {
+            constexpr std::string_view holds[] = {"HOLD", "LATCH"};
+            drawPillBar(dl, ctx, pageRow(0), holds, latch_ ? 1 : 0, false, p.accent);
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto row = pageRow(1 + i / 2);
+                Button::draw(dl, ctx, {row.x + 304.0f*static_cast<float>(i%2), row.y, 300, row.h},
+                    {jams[i], gesture_ == i+1 ? ButtonStyle::Primary : ButtonStyle::Plain});
+            }
+            bar(3, "ROLL", ribbon_);
+        }
+    }
+    void dragPerformance(float x, float y)
+    {
+        if (dragScope_ != host_->state().patternTrackScope() || dragProject_ != currentControls().projectGeneration)
+        {
+            cancelInlineEdit();
+            return;
+        }
+        const auto percent = [](float f) { return std::round(std::clamp(f, 0.0f, 1.0f) * 100); };
+        const float value = percent((x-820)/345);
+        if (drag_ == 0)
+        {
+            setParam("seq.gen.pocket", std::round(std::clamp((x-pad.x-10)/(pad.w-20), 0.0f, 1.0f)*48-24));
+            setParam("seq.gen.activity", percent((pad.bottom()-10-y)/(pad.h-20)));
+        }
+        else if (drag_ >= 1 && drag_ <= 4)
+            setParam(depthKeys[drag_-1], value);
+        else if (drag_ == 5)
+            setParam("seq.gen.balance", value);
+        else if (drag_ == kRollStrip)
+        {
+            const int next = static_cast<int>(value);
+            if (next != ribbon_ && sendLive(1, next))
+                ribbon_ = next;
+        }
+        else if (drag_ == 7)
+        {
+            const int lead = currentControls().listen;
+            if (lead)
+                setTrackParam(*host_, "seq.probability", lead, percent((x-820)/440));
+        }
+        else if (drag_ >= 8 && drag_ < 24)
+            setTrackParam(*host_, "seq.probability", drag_-7, percent((x-1140)/116));
+    }
+
+    bool touchPerformance(const GenerateControls& v, float x, float y)
+    {
+        const int track = host_->state().selectedTrack;
+        const auto start = [&](int which) {
+            drag_ = which;
+            dragScope_ = host_->state().patternTrackScope();
+            dragProject_ = v.projectGeneration;
+            dragPerformance(x, y);
+        };
+        if (const int page = segmentAt(pages, 5, x, y); page >= 0)
+        {
+            stopGesture();
+            page_ = page;
+            listening_ = false;
+            if (page == 1)
+                bank_ = (track - 1) / 8;
+            return true;
+        }
+        if (page_ == 1)
+        {
+            const int bank = segmentAt({20, 218, 210, 52}, 2, x, y);
+            if (bank >= 0)
+                bank_ = bank;
+            for (int r = 0; r < 8; ++r)
+            {
+                if (!contains(kitRow(r), x, y))
+                    continue;
+                const int t = bank_*8+r+1;
+                if (x < 96)
+                    setTrackParam(*host_, "track.mute", t, trackFlag(*host_, "track.mute", t) ? 0.0f : 1.0f);
+                else if (x < 320)
+                    host_->selectTrack(t);
+                else if (v.performance == 3)
+                    return true;
+                else if (x >= 1140)
+                    start(7+t);
+                else if (x < 1136)
+                {
+                    const int step = static_cast<int>((x-320)/51);
+                    if (trackFlag(*host_, "seq.gen.on", t))
+                        editGen(t, 2, step);
+                    else
+                        host_->command({"seq.toggleStep", t-1, step, 0});
+                }
+                break;
+            }
+            return true;
+        }
+        if (v.performance == 3)
+            return true;
+        if (const int mode = segmentAt(modes, 3, x, y); mode >= 0)
+        {
+            editGen(track, 1, mode);
+            return true;
+        }
+        if (contains(kZularicButton, x, y))
+        {
+            stopGesture();
+            listening_ = page_ != 0 || !listening_;
+            page_ = 0;
+            return true;
+        }
+        if (contains(kWogglePanel, x, y))
+        {
+            const int row = std::clamp(static_cast<int>((y-336)/52), 0, 3);
+            const auto rect = pageRow(row);
+            if (page_ == 0 && !listening_ && contains(pad, x, y))
+                start(0);
+            else if (page_ == 0 && listening_ && contains(rect, x, y))
+            {
+                if (row < 2)
+                {
+                    const int lead = 1 + row*8 + segmentAt(rect, 8, x, y);
+                    if (lead != track)
+                        setParam("seq.gen.listen", static_cast<float>(lead));
+                }
+                else if (row == 2)
+                {
+                    const int mode = segmentAt(rect, 4, x, y);
+                    if (mode && (!v.listen || trackFlag(*host_, "seq.gen.on", v.listen)))
+                        host_->showToast("Choose a track playing steps");
+                    else
+                    {
+                        setParam("seq.gen.relation", static_cast<float>(mode));
+                        if (mode && v.fixed)
+                            editGen(track, 1, 1);
+                    }
+                }
+                else if (v.listen && x < 810)
+                    setTrackParam(*host_, "track.mute", v.listen, trackFlag(*host_, "track.mute", v.listen) ? 0.0f : 1.0f);
+                else if (v.listen)
+                    start(7);
+            }
+            else if (page_ == 2 && x >= 652 && x < 1260)
+            {
+                const int i = static_cast<int>((x-652)/152);
+                if (y >= 338 && y < 416)
+                    phraseBar_ = i;
+                else if (row == 2 && contains(rect, x, y))
+                    editGen(track, 3, (v.phrase & ~(3 << (2*phraseBar_))) | (i << (2*phraseBar_)));
+                else if (row == 3 && contains(rect, x, y))
+                    start(5);
+            }
+            else if (page_ == 3 && contains(rect, x, y))
+            {
+                if (row < 3 && x < 816)
+                {
+                    const bool on[] = {v.toHits, v.toRotate, v.toSlide};
+                    setParam(kJackKeys[row], on[row] ? 0.0f : 1.0f);
+                }
+                else
+                    start(row+1);
+            }
+            else if (page_ == 4 && contains(rect, x, y))
+            {
+                if (!row)
+                {
+                    stopGesture();
+                    latch_ = x >= 956;
+                }
+                else if (row == 3)
+                    start(kRollStrip);
+                else
+                {
+                    const int id = 1 + (row-1)*2 + (x >= 956 ? 1 : 0);
+                    const int next = gesture_ == id && latch_ ? 0 : id;
+                    if (sendLive(0, next))
+                        gesture_ = next;
+                }
+            }
+            return true;
+        }
+        for (int i = 0; i < base::kStepsPerBar; ++i)
+            if (contains(stepCellRect(i), x, y))
+            {
+                const int step = shownBar() * 16 + i;
+                if (v.editable(step))
+                    editGen(track, 2, (step - v.loopStart) % 16);
+                return true;
+            }
         return false;
     }
 

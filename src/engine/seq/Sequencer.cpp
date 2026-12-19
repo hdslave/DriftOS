@@ -141,17 +141,19 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     g.clock = std::min<std::uint8_t>(g.clock, 1);
     g.freeRate = std::min<std::uint8_t>(g.freeRate, static_cast<std::uint8_t>(model::kGenFreeHz.size() - 1));
     g.freeSteps = freePeriod(g.freeRate, genBpm_);
+    g.retimePocket(genBpm_);
     const auto s = static_cast<std::size_t>(scene & kSceneMask);
     const int t = track & kTrackMask;
     auto& previous = gen_[s][static_cast<std::size_t>(t)];
-    const bool arrange = previous.role != g.role || (g.role != model::kit::Off && previous.enabled != g.enabled);
+    const bool arrange = previous.role != g.role || previous.kitCell != g.kitCell || (g.role != model::kit::Off && previous.enabled != g.enabled);
     g.kitHits = previous.kitHits;
     previous = g;
+    performance_.dirty = true;
     if (arrange)
         arrangeKit(gen_[s]);
     const auto bit = static_cast<std::uint16_t>(1u << t);
     const auto other = static_cast<std::uint16_t>(~bit);
-    if (g.enabled && previous.kitHits && g.route != 1)
+    if (g.enabled && previous.reacts() && g.route != 1)
         kitVoices_[s] |= bit;
     else
         kitVoices_[s] &= other;
@@ -241,10 +243,15 @@ Sequencer::GenStep& Sequencer::genStep(const GenSpec& spec, bool stored, int pha
 void Sequencer::retimeFree(double bpm) noexcept
 {
     genBpm_ = bpm;
+    performance_.dirty = true;
     for (auto& scene : gen_)
         for (auto& g : scene)
+        {
             if (freeClock(g))
-                g.freeSteps = freePeriod(g.freeRate, bpm); // a SYNC track's keeps its decisions (setGenerative)
+                g.freeSteps = freePeriod(g.freeRate, bpm);
+            if (g.pocket)
+                g.retimePocket(bpm);
+        }
 }
 
 GenDecision Sequencer::heardDecision(const GenStep& m, const GenSpec& spec, bool stored, int track) const noexcept
@@ -339,12 +346,12 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
     }
     const int n = cellSteps(spec, point.span);
     const bool roll = d.hit && spec.roll && (n == 1 || point.phase % n);
-    if ((! spec.kitHits && ! roll) || ! router.stepAudible(track, pattern.lockOf(cell)))
+    if ((! spec.reacts() && ! roll) || ! router.stepAudible(track, pattern.lockOf(cell)))
         return d.play;
 
     auto& cache = rollCache_;
     const auto scene = static_cast<std::size_t>(w.scene);
-    const bool linked = kitVoices_[scene] != 0;
+    const bool linked = kitVoices_[scene] != 0 || performance_.gesture == 3;
     if (cache.pattern != &pattern || cache.clock.tick != point.clock.tick ||
         cache.clock.stride != point.clock.stride || (! linked && (cache.phase != point.phase || cache.span != point.span)))
     {
@@ -379,7 +386,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
             const auto& lane = pat->grids[i];
             const bool own = fromSource || (pat->ownGridMask & bit);
             const double unit = own ? kStepPpq / GenClock::kTicks : kStepPpq;
-            auto peer = gen_[scene][i];
+            auto peer = playingGenerators(w.scene)[i];
             if (pat->frozenGenerators & bit)
                 peer.enabled = false;
             const auto read = [&](int step, GenClock clock, KitStep& info) {
@@ -421,7 +428,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
                     });
         }
         if (linked)
-            cache.row = window.finish(gen_[scene]);
+            cache.row = window.finish(playingGenerators(w.scene));
     }
     const auto swing = swung ? static_cast<int>(swing_ * model::musictime::kSwingPerStep / kStepPpq + 0.5) : 0;
     const auto parts = cache.row.forTrack(track, swing);
@@ -708,6 +715,8 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     if (arrivedTracks_ || timing.boundary.has || ctx.startedThisBlock || rejoin)
         joinFrozen(ctx, timing, rejoin);
     ctxReset_ = rejoin || ctx.startedThisBlock || timing.scene != cur_.scene || timing.pattern != cur_.pattern;
+    if (ctxReset_ || (!ctx.playing && playing_))
+        performance_.reset();
     if (ctxReset_ || ! ctx.playing)
         ++genEpoch_; // GENERATE's kept decisions and heard SLIDE hits belong to the run that took them (GenStep)
     genPending_ = static_cast<std::uint16_t>(genAhead_ != 0 ? genPending() : 0u);
@@ -913,6 +922,59 @@ void Sequencer::queueZeroLockFade(int scene, int track, double at, double from, 
                                      static_cast<std::uint8_t>(start), locks};
 }
 
+// Recreate the held onsets in PPQ. Tempo and mixer mutes stay live. Rebind
+// the current pattern's locks and issue fresh note IDs and gate releases.
+void Sequencer::replayBar(const Where& w, double a, double b, notes::NoteRouter& router, int frameEnd) noexcept
+{
+    const auto& bar = performance_.bank(performance_.held);
+    const auto first = GenPerformance::barOf(a - w.runStart);
+    for (auto number = first; number <= first + 1; ++number)
+    {
+        const double base = w.runStart + 4.0 * static_cast<double>(number);
+        if (base >= b - kEpsPpq)
+            break;
+        const auto end = bar.hits.begin() + static_cast<std::ptrdiff_t>(bar.used);
+        const auto begin = std::lower_bound(bar.hits.begin(), end, a - base - kEpsPpq,
+                                            [](const auto& h, double t) { return h.time < t; });
+        for (auto it = begin; it != end && base + it->time < b - kEpsPpq; ++it)
+        {
+            const auto& h = *it;
+            const int frame = std::max(firstFrame_, frameAt(base + h.time, p0_, ppf_));
+            if (frame >= frameEnd)
+                continue;
+            const int source = sourced(w, h.track) ? src_[h.track] - 1 : w.pattern;
+            const auto* pd = installed(w.scene, source);
+            if (!pd || (pd->frozenTracks & (1u << h.track)))
+                continue;
+            notes::NoteEvent e{};
+            e.track = h.track;
+            e.velocity = h.velocity;
+            e.kind = h.kind;
+            e.source = notes::NoteSource::Sequencer;
+            e.frame = static_cast<std::uint8_t>(frame);
+            e.ducks = h.kind != notes::NoteKind::LockOnly;
+            e.locks = pd->lockOf(pd->cells[h.step][h.track]);
+            e.dry = h.dry;
+            e.ratchet = h.count;
+            e.ratchetSpeed = h.speed;
+            e.rollShape = h.shape;
+            if (h.gate > 0.0f)
+            {
+                e.noteId = router.newNoteId();
+                e.gateFrames = framesForGate(h.gate, 0.0);
+            }
+            if (!router.push(e))
+            {
+                ++routerDropped_;
+                continue;
+            }
+            ++pushed_;
+            if (e.gateFrames > 0)
+                scheduleOff(h.track, e.noteId, blockStart_ + frame + e.gateFrames, router, e.dry);
+        }
+    }
+}
+
 void Sequencer::emit(const Where& w, double a, double b, bool current, notes::NoteRouter& router, int frameEnd) noexcept
 {
     rollCache_.pattern = nullptr; // never reuse peer gates across audio blocks or pattern switches
@@ -938,6 +1000,18 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     }
     const unsigned sources = w.scene == srcScene_ && w.pattern == srcPattern_ ? srcMask_ : 0;
     const unsigned gen = genVoice_[static_cast<std::size_t>(w.scene)] & ~static_cast<unsigned>(pd->frozenGenerators);
+    if (!gen && performance_.bar >= 0)
+        performance_.reset();
+    if (gen || performance_.active || performance_.held >= 0 || performance_.dirty)
+    {
+        performance_.begin(w.scene, a - w.runStart, gen_[static_cast<std::size_t>(w.scene)], genBpm_);
+        if (performance_.held >= 0)
+        {
+            replayBar(w, a, b, router, frameEnd);
+            decidedValid_ = false;
+            return;
+        }
+    }
     const unsigned voiced = pd->tracksWithSteps | gen;
     const unsigned ownTracks = pd->ownGridMask & voiced;
     const unsigned mainTracks = voiced & ~(pd->ownGridMask | sources);
@@ -993,7 +1067,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     // GENERATE tracks that SLIDE or DRIFT, and any with a point seen ahead that has not sounded: a knob can move such a
     // note off its step, or back from after this block to before it (Sequencer.h GenStep).
     const unsigned displaced = pd->stepOffsetTracks | offsetTracks_[static_cast<std::size_t>(w.scene)] | movedTracks |
-                               genLook_[static_cast<std::size_t>(w.scene)] | genPending_;
+                               genLook_[static_cast<std::size_t>(w.scene)] | genPending_ | (performance_.gesture == 2 ? gen : 0u);
     for (int n = nLo; (mainTracks != 0 || pd->frozenTracks != 0) && n < nHi; ++n)
     {
         const int s = wrapStep(n, len);
@@ -1028,7 +1102,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const int t = std::countr_zero(tracks);
             const bool stored = (pd->stepTracks[static_cast<std::size_t>(s)] >> t & 1u) != 0;
             StepCell c = row[static_cast<std::size_t>(t)];
-            const auto& spec = generative(w.scene, t);
+            const auto& spec = playingGenerators(w.scene)[static_cast<std::size_t>(t)];
             const bool generate = spec.enabled && (pd->frozenGenerators & (1u << t)) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart);
             // GENERATE decides the point before the block places it (FREE SLIDE and DRIFT time the note off its step),
@@ -1108,7 +1182,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 queueZeroLockFade(w.scene, t, at, a, locks);
                 continue;
             }
-            if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.kitHits))) &&
+            if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.reacts()))) &&
                 ! finishGenerated(w, *pd, router, *gs, d, c, t, gridAt, grid != gridAt))
                 continue;
             notes::NoteEvent e {};
@@ -1140,6 +1214,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 continue;
             }
             ++pushed_;
+            if (gen && !zeroVelocity && router.stepAudible(t, e.locks))
+                performance_.remember(at - w.runStart, e, s, gate);
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (e.gateFrames > 0)
@@ -1327,6 +1403,7 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(gate_[s][i], gate_[s][j]);
     std::swap(condition_[s][i], condition_[s][j]);
     std::swap(prob_[s][i], prob_[s][j]);
+    performance_.reset();
     std::swap(gen_[s][i], gen_[s][j]);
     if (gen_[s][i].role != model::kit::Off || gen_[s][j].role != model::kit::Off)
         arrangeKit(gen_[s]);

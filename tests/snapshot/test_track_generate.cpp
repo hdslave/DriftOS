@@ -671,3 +671,46 @@ TEST_CASE("GENERATE protects hidden cells and fixed preset values", "[snapshot][
     tap(sh, 885, 176, 2000);
     CHECK(writes == 1);
 }
+
+TEST_CASE("GENERATE performance offers a full rhythm library, two banks and the live and shift knobs",
+          "[snapshot][generative][perform]")
+{
+    snapshot::ShellFixture fx(false);
+    auto& sh = *fx.shell;
+    REQUIRE(sh.open("track.generate"));
+    fx.settle();
+    const auto touch = [&](float x, float y) {
+        tap(sh, x, y, fx.now + 100);
+        fx.settle();
+    };
+    touch(1200, 180); // PERFORM
+    const auto& cols = sh.strip().model().columns;
+    const std::string_view base[] = {"CELL", "FUNKY ROLL", "ACTIVITY", "POCKET", "WOGGLE", "RATE"};
+    const std::string_view advanced[] = {"ROTATE", "MAX COUNT", "RESPONSE", "DRIFT", "SEED", "CLOCK"};
+    for (std::size_t i = 0; i < std::size(base); ++i)
+    {
+        REQUIRE(cols[i].spec != nullptr);
+        CHECK(cols[i].spec->label == base[i]);
+    }
+    sh.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Shift, 1}, fx.now + 100);
+    fx.settle();
+    for (std::size_t i = 0; i < std::size(advanced); ++i)
+    {
+        REQUIRE(cols[i].spec != nullptr);
+        CHECK(cols[i].spec->label == advanced[i]);
+    }
+    sh.dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift, 0}, fx.now + 100);
+    fx.settle();
+    touch(48, 244); // LIBRARY
+    touch(1180, 372); // BEMBE
+    CHECK(fx.values.get("seq.gen.cell", sh.state().trackScope()) == 7);
+    touch(1110, 368); // pocket and activity
+    CHECK(fx.values.get("seq.gen.activity", sh.state().trackScope()) > 70);
+    CHECK(fx.values.get("seq.gen.pocket", sh.state().trackScope()) > 0);
+    touch(838, 240); // KIT
+    touch(170, 240); // bank two
+    touch(146, 300);
+    CHECK(sh.state().selectedTrack == 9);
+    touch(1200, 178); // EDITOR
+    CHECK(sh.strip().model().columns[0].spec->label != "KIT ROLE");
+}

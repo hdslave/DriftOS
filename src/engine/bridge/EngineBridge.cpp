@@ -844,6 +844,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))
                 e.motion().setTaken(m.a, static_cast<params::ParamId>(v), m.flag);
             break;
+        case ControlId::GenPerformance: e.sequencer().perform(m.a, v); break;
         case ControlId::KitSampleRole:
         {
             auto g = e.sequencer().generative(m.a, m.b);

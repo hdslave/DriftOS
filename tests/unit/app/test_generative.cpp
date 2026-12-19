@@ -1163,3 +1163,59 @@ TEST_CASE_METHOD(GenerateArea, "KIT honours existing notes, locks, GATE and link
     CHECK(preview().stepVel[7] == 91);
     CHECK_FALSE(preview().added[7]);
 }
+
+TEST_CASE_METHOD(GenerateArea, "A named Zularic keeps its own clock and part when linked, edited and undone",
+                 "[app][generative][perform]")
+{
+    auto& track = scene.tracks[0];
+    track.playback.sample = "Conga 12.wav";
+    gen.cell = 7;
+    gen.part = model::GenPart::Half;
+    const auto before = gen;
+    REQUIRE(router.command({"seq.gen.linkKit", 0, 1, 0}));
+    CHECK(gen.kitRole == model::kit::Auto);
+    CHECK(gen.kitCell);
+    CHECK(preview().cellName == "BEMBE");
+    CHECK(preview().effectiveLength == 12);
+    CHECK(std::popcount(preview().partMasks[3]) == 4);
+    REQUIRE(router.command({"seq.gen.edit", 0, 0, 8}));
+    CHECK(preview().cellName == "FUME-FUME");
+    CHECK(preview().effectiveLength == 12);
+    CHECK(gen.part == model::GenPart::Half);
+    REQUIRE(bus.undo());
+    CHECK(preview().cellName == "BEMBE");
+    REQUIRE(bus.undo());
+    CHECK(gen == before);
+}
+
+TEST_CASE_METHOD(GenerateArea, "Performance edits are reversible and leave programmed steps in place",
+                 "[app][generative][perform]")
+{
+    pat.cells[0][9].trig = model::Trig::Full;
+    const auto original = pat;
+    REQUIRE(router.command({"seq.gen.edit", 0, 1, 0}));
+    CHECK(gen.fixed);
+    CHECK(gen.groove);
+    REQUIRE(router.command({"seq.gen.edit", 0, 1, 1}));
+    CHECK_FALSE(gen.fixed);
+    CHECK(gen.groove);
+    REQUIRE(router.command({"seq.gen.edit", 0, 3, 208}));
+    CHECK(gen.phrase == 208);
+    CHECK_FALSE(gen.groove);
+    REQUIRE(bus.undo());
+    CHECK(gen.groove);
+    CHECK(gen.phrase == 0);
+    REQUIRE(router.command({"seq.gen.edit", 0, 2, 15}));
+    CHECK(gen.pins == 32768);
+    CHECK(preview().output[15]);
+    REQUIRE(router.command({"seq.gen.edit", 0, 2, 15}));
+    CHECK(gen.rests == 32768);
+    CHECK_FALSE(preview().output[15]);
+    REQUIRE(router.command({"seq.gen.edit", 0, 2, 15}));
+    CHECK((gen.pins | gen.rests) == 0);
+    REQUIRE(bus.undo());
+    CHECK(gen.rests == 32768);
+    CHECK(pat == original);
+    CHECK_FALSE(router.command({"seq.gen.edit", -1, 2, 15}));
+    CHECK_FALSE(router.command({"seq.gen.edit", 0, 2, 16}));
+}

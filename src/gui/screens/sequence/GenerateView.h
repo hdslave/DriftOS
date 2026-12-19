@@ -19,6 +19,25 @@ struct GenerateControls
     std::uint64_t projectGeneration = 0;
 
     // Settings
+    int performance = 0;
+    bool barReady = false;
+    int currentBar = 0;
+    bool kitCell = false;
+    bool fixed = false;
+    int activity = 50;
+    int pocket = 0;
+    int maxCount = 4;
+    int response = 100;
+    int listen = 0;
+    int relation = 0;
+    int phrase = 0;
+    int balance = 50;
+    int pins = 0;
+    int rests = 0;
+    int hitDepth = 100;
+    int turnDepth = 100;
+    int slideDepth = 100;
+    int accentDepth = 100;
     int kit = 0; // saved role selector, 1 follows the sample
     std::string_view roleName{}; // resolved role, empty for the manual cell
     int linked = 0;
@@ -62,6 +81,15 @@ struct GenerateControls
     {
         return step >= loopStart && step < loopStart + loopLength && step < patternLength;
     }
+};
+
+struct GenerateKitView
+{
+    bool played = false;
+    std::array<std::uint16_t, base::kTracks> notes{}, rolls{};
+    std::array<std::string_view, base::kTracks> names{};
+    std::array<bool, base::kTracks> muted{}, enabled{};
+    std::array<int, base::kTracks> chance{};
 };
 
 struct GenerateView : GenerateControls
