@@ -18,10 +18,12 @@
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/MidiHost.h"
+#include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/StripLive.h"
 #include "app/TemperatureReadout.h"
 #include "app/TouchCalibrate.h"
+#include "app/WallClock.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 #include "app/WebDisplay.h"
@@ -161,7 +163,9 @@ touchstrip::TouchStripView::Target stripTarget(const params::ParamSpec& p, const
 class SystemArea
 {
 public:
-    explicit SystemArea(AppContext& c) : ctx_(c), temperature_(c.platform != nullptr ? &c.platform->sensors() : nullptr)
+    explicit SystemArea(AppContext& c)
+        : ctx_(c), temperature_(c.platform ? &c.platform->sensors() : nullptr),
+          clock_(c.platform ? &c.platform->clock() : nullptr, c.settings, c.samples ? &c.samples->workers() : nullptr)
     {
         utility_.unitAudio = c.platform != nullptr && c.platform->id() == "imx6";
         utility_.audioOverrides = c.audioOverrides;
@@ -209,6 +213,12 @@ public:
         v.standby = ctx_.platform != nullptr && ctx_.platform->caps().standby;
         v.touchCalibration = ctx_.platform != nullptr && ctx_.platform->caps().touchCalibration;
         v.temperature = temperature_.available();
+        v.settableClock = clock_.canSet();
+        if (ctx_.host && ctx_.host->current().id == "utility.dateTime")
+        {
+            v.currentTime = clock_.dateTime();
+            v.clockStatus = clock_.status();
+        }
         v.bootmenu = static_cast<bool>(ctx_.exitToBootmenu);
         v.files = ctx_.document != nullptr;
         fillLibrary(v, now);
@@ -285,6 +295,7 @@ public:
         const bool shown = ctx_.settings != nullptr && ctx_.settings->spec("ui.showCpuTemp") != nullptr &&
                            ctx_.settings->get("ui.showCpuTemp", 0) >= 0.5f;
         temperature_.frame(nowMs, shown, ctx_.host->state());
+        clock_.frame(ctx_.host->state());
     }
 
     const gui::popups::InputSourcesView* inputsView()
@@ -562,6 +573,19 @@ public:
             utilityAt_ = 0;
             return true;
         }
+        if (ctx_.host != nullptr && clock_.canSet())
+        {
+            if (c.id == "clock.syncNow")
+            {
+                clock_.syncNow(*ctx_.host);
+                return true;
+            }
+            if (c.id == "clock.set")
+            {
+                clock_.setTime(*ctx_.host);
+                return true;
+            }
+        }
         if (c.id == "system.exitBootmenu")
         {
             if (! ctx_.exitToBootmenu)
@@ -734,6 +758,7 @@ private:
 
     AppContext& ctx_;
     TemperatureReadout temperature_;
+    WallClock clock_;
     utility::UtilityView utility_;
     gui::popups::InputSourcesView inputs_;
     std::int64_t inputsAt_ = 0;
@@ -758,7 +783,7 @@ void registerSystemArea(UiRouter& router, AppContext& context)
     router.addFrame([area](double nowMs) { area->frame(nowMs); });
     const auto cmd = [area](const gui::UiCommand& c) { return area->command(c); };
     for (const char* id : {"audio.selectInterface", "library.selectLocation", "library.removeLocation",
-                           "midi.resetChannels", "system.exitBootmenu", "system.webDisplay"})
+                           "midi.resetChannels", "system.exitBootmenu", "system.webDisplay", "clock.syncNow", "clock.set"})
         router.addCommand(id, cmd);
     router.addCommand("ribbon.", cmd);
     registerControllerPages(router, context);

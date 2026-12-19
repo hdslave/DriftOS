@@ -63,6 +63,12 @@ int formatDefault5(const void*, float v, char* buf, int n) noexcept // "5 (Defau
     const long i = std::lround(v);
     return i == 5 ? put(buf, n, "%ld (Default)", i) : put(buf, n, "%ld", i);
 }
+int formatUtcOffset(const void*, float v, char* buf, int n) noexcept
+{
+    const int minutes = static_cast<int>(std::lround(v));
+    const int magnitude = std::abs(minutes);
+    return put(buf, n, "UTC%c%02d:%02d", minutes < 0 ? '-' : '+', magnitude / 60, magnitude % 60);
+}
 int formatOffsetMs(const void*, float v, char* buf, int n) noexcept // CLOCK OFFSET "+0 ms" (v1 midi.cpp formatMs)
 {
     return put(buf, n, "%+d ms", static_cast<int>(v < 0 ? v - 0.5f : v + 0.5f));
@@ -90,6 +96,7 @@ int formatAtThreshold(const void*, float v, char* buf, int n) noexcept // AT THR
 
 // ---- labels (v1 catalogue wording) ----
 constexpr std::string_view kOffOn[] = {"OFF", "ON"};
+constexpr std::string_view kClockFormat[] = {"OFF", "12-HOUR (AM/PM)", "24-HOUR"};
 constexpr std::string_view kEnable[] = {"DISABLE", "ENABLE"};                                   // ProjectSettings.cpp
 constexpr std::string_view kSyncSource[] = {"INTERNAL", "MIDI CLOCK", "PRO DJ LINK", "AUDIO IN", "ABLETON LINK"}; // SYN-010, A p.13; v2
 constexpr std::string_view kPdjlMaster[] = {"AUTO", "PLAYER 1", "PLAYER 2", "PLAYER 3", "PLAYER 4"}; // A p.72
@@ -127,6 +134,7 @@ constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHON
 
 #define APP_LABELS(name, array) constexpr Labels name {array, static_cast<int>(std::size(array))};
 APP_LABELS(lOffOn, kOffOn)
+APP_LABELS(lClockFormat, kClockFormat)
 APP_LABELS(lEnable, kEnable)
 APP_LABELS(lSyncSource, kSyncSource)
 APP_LABELS(lClockLoss, kClockLoss)
@@ -322,6 +330,9 @@ constexpr Setting kSettings[] = {
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),
     // v2: the platform's CPU / SoC temperature in the status row (app/TemperatureReadout), where it has a sensor.
     choice("ui.showCpuTemp", "CPU TEMP", lOffOn, 0),
+    choice("clock.format", "CLOCK DISPLAY", lClockFormat, 2),
+    choice("clock.network", "NETWORK TIME", lOffOn, 1, Kind::Bool),
+    integer("clock.utcOffset", "UTC OFFSET", -720, 840, 0, &formatUtcOffset, 60, 15),
     // How sample waveforms are drawn (gui::WaveStyle, gui/widgets/WaveformEditor.h WaveLook): STANDARD by default.
     choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
     // TRACK MENU: the FX cards' icons move with their effect while the track sounds (trackmenu/FxIconMotion.h): ON.
