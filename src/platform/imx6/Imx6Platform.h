@@ -15,6 +15,7 @@
 #include "platform/imx6/io/CdcStrip.h"
 #include "platform/imx6/DeckPanel.h"
 #include "platform/imx6/midi/Imx6MidiSystem.h"
+#include "platform/imx6/system/Imx6Clock.h"
 #include "platform/imx6/system/Imx6Network.h"
 #include "platform/imx6/system/Imx6Power.h"
 #include "platform/imx6/system/Imx6Storage.h"
@@ -79,7 +80,7 @@ private:
     deck::platform::imx6::io::Unit unit_;
     hal::PlatformSettings settings_;
     base::threads::ThreadMap map_;
-    hal::SystemClock clock_ {true};
+    Imx6Clock clock_;
     Imx6Tuning tuning_;
     DjsAudioState djsAudio_;
     Imx6AudioSystem audio_;

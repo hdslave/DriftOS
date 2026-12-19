@@ -16,7 +16,9 @@ namespace
 constexpr double kJitterSeconds = 0.003;
 // Reserve for an unseeded loop at the edge of its range. The playback converter also needs
 // its own lookahead. Long capture packets need extra room as their phase walks across a period.
-constexpr double kPlayAcquireSeconds = 0.0009;
+constexpr double kAcquireSeconds = 0.0009;
+constexpr double kDeviceRangePpm = 1000.0;
+constexpr double kHeadroomPpm = 200.0;
 // Leave room for the phase of a single device period as it walks across a USB packet boundary.
 constexpr double kPacketPhaseSeconds = 0.0014;
 constexpr double kCaptureAcquireSeconds = 0.00125;
@@ -26,6 +28,13 @@ constexpr std::int64_t kBurstGapNs = 1000000; // periods handled closer together
 // The most a real device holds back beyond its period: 8 ms URBs and 2 ms of lateness. Sizes the rings, not the target.
 constexpr double kUrbAndLateSeconds = 0.010;
 constexpr std::uint64_t kNoBound = 0x7ff0000000000000ull; // +∞
+
+// A long period leaves few observations per window. Its packet boundary can
+// walk across the window in either direction just as it can with grouped wakes.
+bool sparseWakes(const BridgeConfig& config) noexcept
+{
+    return config.devicePeriod >= 2.0 * kJitterSeconds * config.deviceRate;
+}
 
 void storeRatio(std::atomic<std::uint64_t>& bits, double r) noexcept
 {
@@ -171,7 +180,13 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
                              kJitterSeconds * config_.deviceRate - tableIn_.history() - config_.devicePeriod);
     relearns_ = cutRelearns_ = 0;
     stallUntilNs_ = 0;
-    const double seed = config_.seeded ? config_.seedPpm : 0.0;
+    // A saved offset is a hint. Even an in-range clock can return at the opposite
+    // edge after a rate or clock-source change. If the initial error could exceed
+    // the correction range, acquire from nominal with the normal latency budget.
+    config_.seeded = config_.seeded && std::fabs(config_.seedPpm) <= kHeadroomPpm;
+    if (! config_.seeded)
+        config_.seedPpm = 0.0;
+    const double seed = config_.seedPpm;
     DriftTuning tuning;
     tuning.scaleAlpha = true; // the prefilter's time constant the same at every BUFFER SIZE (DriftController.h)
     // Bring the fill back faster on initial clock mismatch (Ki = Kp² / 4). Average out the
@@ -185,7 +200,10 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
     // Devices run up to ±1000 ppm off; the correction may go 20 % past that. Clamped at the range's edge, a device
     // that far off left the loop no headroom: what its fill lost while the loop acquired could never come back
     // (capture drops at 96 kHz −1000 ppm), and it was reported as pinned (a fault) while in range.
-    tuning.clamp = 1.2e-3;
+    tuning.clamp = (kDeviceRangePpm + kHeadroomPpm) * 1e-6;
+    // Keep that headroom for transient fill correction. Learning it as clock drift
+    // can keep draining the ring long after the burst that caused the error.
+    tuning.integralClamp = kDeviceRangePpm * 1e-6;
     if (hasCapture_)
         control_.reset(static_cast<int>(std::lround(config_.masterPeriod * nominal_)), config_.deviceRate,
                        config_.seeded, seed, tuning);
@@ -196,7 +214,7 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
     // Keep the actual filter reach in addition to the shortfall while an unseeded loop acquires.
     const double jitter = kJitterSeconds * config_.masterRate;
     const double period = config_.devicePeriod / nominal_;
-    playReserve_ = std::min(kPlayAcquireSeconds * config_.masterRate + tableOut_.lookahead(), jitter);
+    playReserve_ = std::min(kAcquireSeconds * config_.masterRate + tableOut_.lookahead(), jitter);
     // Very long periods can span two scheduling windows. Allow for phase and filter reach
     // independently so a late single packet cannot starve the converter.
     if (period >= 2.0 * jitter)
@@ -365,7 +383,8 @@ void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
     // on the reader's base: it runs from the first commit on, so it has settled by the time playback starts (a fresh
     // envelope jumps by up to a burst while it finds its edge).
     const double devOffset = playClock_.offsetNs();
-    const std::int64_t devNow = playClock_.update(devFrames_, io.wakeNs, config_.deviceRate, devGrouped_);
+    const std::int64_t devNow = playClock_.update(devFrames_, io.wakeNs, config_.deviceRate,
+                                                 devGrouped_ || sparseWakes(config_));
     devFrames_ += static_cast<std::uint64_t>(n);
     // The clock jumped: lost time (an xrun) if it still stands that much higher once a catch-up would be over.
     if (playClock_.lostNs() > 0 && devSettleNs_ == 0)
@@ -641,7 +660,7 @@ void SecondaryBridge::pullCapture(int n) noexcept
     {
         const double raw = avail - asrcIn_.frac();
         estDev = capFillEst_.update(raw, w, stamp, masterNowNs_, config_.deviceRate, skipped,
-                                    largest > config_.devicePeriod) - raw;
+                                    largest > config_.devicePeriod || sparseWakes(config_)) - raw;
         if (heldBound != std::bit_cast<double>(kNoBound))
             held = capFillEst_.heldBack(heldBound);
     }
@@ -711,17 +730,30 @@ void SecondaryBridge::pullCapture(int n) noexcept
         // With long grouped deliveries a single unusually close wake can put the minimum below a
         // period. Bound the leftover from the mean interval too. When wake variation consumes
         // more than half the jitter margin, allow for acquisition during that slow phase walk.
-        if (runGaps_ > 0 && largest > config_.devicePeriod)
+        const double meanGap = runGapSum_ / std::max(1, runGaps_);
+        if (largest > config_.devicePeriod && meanGap >= config_.devicePeriod &&
+            meanGap > 2.0 * kJitterSeconds * config_.deviceRate)
         {
-            const double mean = runGapSum_ / runGaps_;
-            if (mean >= config_.devicePeriod && mean > 2.0 * kJitterSeconds * config_.deviceRate)
-            {
-                const double excess = mean - runGapMin_ - 0.5 * kJitterSeconds * config_.deviceRate;
-                const double reserve = std::clamp(excess, 0.0, kCaptureAcquireSeconds * config_.deviceRate);
-                pendingMax_ = std::max(pendingMax_, mean + config_.devicePeriod - 1 + tableIn_.lookahead() + reserve);
-            }
+            const double excess = meanGap - runGapMin_ - 0.5 * kJitterSeconds * config_.deviceRate;
+            const double reserve = std::clamp(excess, 0.0, kCaptureAcquireSeconds * config_.deviceRate);
+            pendingMax_ = std::max(pendingMax_, meanGap + config_.devicePeriod - 1 + tableIn_.lookahead() + reserve);
         }
-        control_.raiseBurst(std::min(pendingMax_, burstCap_));
+        // A quiet learning window can hide the entire wake jitter until after priming.
+        // Leave room for acquisition while the loop catches a slow device. Credit any
+        // headroom already measured above a regular delivery and its leftover frames.
+        // Sub-millisecond periods have less than a millisecond of slack in one callback.
+        const double gap = runGaps_ > 0 ? runGapMin_ : 0.0;
+        const double regular = std::max(gap, static_cast<double>(config_.devicePeriod)) +
+                               config_.devicePeriod - 1 + tableIn_.lookahead();
+        const bool shortPeriod = config_.devicePeriod < 0.001 * config_.deviceRate;
+        // A fast seed on a slow device increases the initial shortfall by up to 20 %.
+        const double mismatch = 1.0 + std::max(0.0, config_.seedPpm) / kDeviceRangePpm;
+        const double margin = (shortPeriod ? kCaptureAcquireSeconds : kAcquireSeconds * mismatch) * config_.deviceRate;
+        const double burst = std::min(std::max(control_.burst(), pendingMax_), burstCap_);
+        const double extra = std::round(std::clamp(regular + margin - burst, 0.0, margin));
+        const double reserve = std::min(extra, burstCap_ - burst);
+        control_.raiseBurst(burst, reserve);
+        pendingMax_ += reserve;
     }
     updatePlayTarget();
     BridgeState st = state();

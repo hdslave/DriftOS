@@ -4,8 +4,10 @@
 // column n = encoder n; dividers between populated columns, stronger between groups. Never hidden.
 #pragma once
 
-#include "gui/widgets/ParamColumn.h"
+#include "base/Limits.h"
 #include "gui/core/Widget.h"
+#include "gui/widgets/NoirNumber.h"
+#include "gui/widgets/ParamColumn.h"
 
 #include <array>
 #include <cstdint>
@@ -18,7 +20,7 @@ struct KnobStripModel
     std::string_view tab{};
     int stepHeld = 0;           // > 0: tab "STEP n" on mod (UID-166)
     std::uint8_t groupMask = 0; // bit n set = separator before column n (1…5), e.g. MIXER 1–3 | 4–6 = bit 3
-    std::array<ParamColumnModel, 6> columns{};
+    std::array<ParamColumnModel, base::kKnobs> columns{};
 };
 
 class KnobStrip final : public Widget
@@ -27,6 +29,7 @@ public:
     KnobStrip() noexcept;
     KnobStripModel& model() noexcept { return model_; }
     const KnobStripModel& model() const noexcept { return model_; }
+    void enableNumberMotion(bool enabled, std::uint16_t scope);
     RectF bounds() const noexcept override;
     void build(DrawList&, const UiContext&) const override;
     bool dirty(double nowMs) const override;
@@ -35,5 +38,8 @@ public:
 
 private:
     KnobStripModel model_;
+    mutable std::array<noir::Number, base::kKnobs> numbers_{};
+    std::uint16_t scope_ = 0;
+    bool motion_ = false;
 };
 } // namespace gui

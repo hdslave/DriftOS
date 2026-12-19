@@ -17,13 +17,16 @@ void DriftController::reset(int masterPeriod, double masterRate, bool seeded, do
                             const DriftTuning& tuning) noexcept
 {
     t_ = tuning;
+    if (! (t_.integralClamp > 0.0 && t_.integralClamp < t_.clamp))
+        t_.integralClamp = t_.clamp;
     seeded_ = seeded;
+    quietSeed_ = seeded;
     period_ = masterPeriod > 0 ? masterPeriod : 1;
     rate_ = masterRate > 0.0 ? masterRate : 44100.0;
     burst_ = t_.minBurst;
     target_ = period_ + burst_ + t_.jitterSeconds * rate_;
     m_ = 0.0;
-    integral_ = clampTo(seedPpm * 1e-6, t_.clamp);
+    integral_ = clampTo(seedPpm * 1e-6, t_.integralClamp);
     u_ = integral_;
     primed_ = false;
     stage_ = Stage::Acquire;
@@ -59,12 +62,10 @@ void DriftController::relearn() noexcept
     target_ = period_ + burst_ + t_.jitterSeconds * rate_;
 }
 
-void DriftController::raiseBurst(double frames) noexcept
+void DriftController::raiseBurst(double frames, double reserve) noexcept
 {
-    if (frames <= burst_)
-        return;
-    burst_ = frames;
-    target_ = period_ + burst_ + t_.jitterSeconds * rate_;
+    burst_ = std::max(burst_, frames);
+    target_ = period_ + burst_ + t_.jitterSeconds * rate_ + reserve;
 }
 
 double DriftController::update(double fill) noexcept
@@ -82,7 +83,10 @@ double DriftController::update(double fill) noexcept
         if (periods_ == acquirePeriods_)
             alpha_ = trackAlpha_;
         // Calm: the error is small and the integrator (the clock offset found so far) has stopped moving.
-        const bool calm = std::fabs(m_) < 0.25 * period_ && std::fabs(integral_ - calmRef_) < t_.settledPpm * 1e-6;
+        // The USB integrator can also stop moving at its own limit while the output
+        // is pinned. That is not a settled window.
+        const bool calm = (! t_.settleAcquire || ! pinned()) && std::fabs(m_) < 0.25 * period_ &&
+                          std::fabs(integral_ - calmRef_) < t_.settledPpm * 1e-6;
         if (calm)
             ++calmPeriods_;
         else
@@ -92,7 +96,13 @@ double DriftController::update(double fill) noexcept
         }
         const bool settled = calmPeriods_ >= lockPeriods_;
         const bool over = t_.settleAcquire ? settled || periods_ >= 3 * acquirePeriods_ : true;
-        if ((periods_ >= acquirePeriods_ && over) || (seeded_ && settled))
+        // Packet jitter can briefly cancel a stale seed's error. Only fast-track a USB
+        // re-plug that stayed within 50 us of target for the first three lock windows.
+        // A noisier stream gets the same acquisition interval as a fresh connection.
+        if (quietSeed_ && std::fabs(e) > 0.00005 * rate_)
+            quietSeed_ = false;
+        const bool seedReady = seeded_ && (! t_.settleAcquire || (quietSeed_ && periods_ >= 3 * lockPeriods_));
+        if ((periods_ >= acquirePeriods_ && over) || (seedReady && settled))
         {
             stage_ = Stage::Track;
             alpha_ = trackAlpha_; // a seeded loop can lock before the initial interval ends
@@ -111,7 +121,7 @@ double DriftController::update(double fill) noexcept
 
     const double dz = t_.deadZone * burst_;
     const double mp = m_ > dz ? m_ - dz : (m_ < -dz ? m_ + dz : 0.0);
-    integral_ = clampTo(integral_ + ki * m_ / period_, t_.clamp);
+    integral_ = clampTo(integral_ + ki * m_ / period_, t_.integralClamp);
     const double raw = kp * mp / period_ + integral_;
     u_ = clampTo(raw, t_.clamp);
     pinnedPeriods_ = std::fabs(raw) >= t_.clamp ? pinnedPeriods_ + 1 : 0;
