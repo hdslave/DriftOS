@@ -369,7 +369,7 @@ TEST_CASE("track popups: EDIT shows BAR and BPM and runs each edit with one tap,
         CHECK(drawn("111.8") == 1);
         CHECK(drawn("BAR  FIXED") == 1); // the one set last
         for (const std::string_view label : {"TRIM TO", "AUTO TRIM", "WHOLE SAMPLE", "FADE IN", "FADE OUT", "SILENCE", "REVERSE",
-                                             "SNAP ENDS", "TO ZERO", "CHOP", "TO PAD", "SAVE"})
+                                             "SNAP ENDS", "TO ZERO", "PAUL STRETCH", "CHOP", "TO PAD", "SAVE"})
         {
             CAPTURE(label);
             CHECK(drawn(label) == 1);
@@ -416,14 +416,17 @@ TEST_CASE("track popups: EDIT shows BAR and BPM and runs each edit with one tap,
         // One tap, and the panel is out of the way of the result.
         const std::string_view edits[] = {"sampling.trim", "sampling.autoTrim", "sampling.normalize", "sampling.normalizeWhole",
                                           "sampling.fadeIn", "sampling.fadeOut", "sampling.silence", "sampling.reverse",
-                                          "sampling.zeroSnap"};
+                                          "sampling.zeroSnap", "sampling.paulStretch"};
         for (int i = 0; i < static_cast<int>(std::size(edits)); ++i)
         {
             CAPTURE(i);
             if (! fx.shell->popupOpen())
                 open();
             fx.sent.clear();
-            tap(258 + 255 * static_cast<float>(i % 4), 286 + 112 * static_cast<float>(i / 4));
+            if (i >= 8)
+                tap(232 + 204 * static_cast<float>(i - 8), 510);
+            else
+                tap(258 + 255 * static_cast<float>(i % 4), 286 + 112 * static_cast<float>(i / 4));
             CHECK(fx.sent == std::vector<std::string> {std::string(edits[i]) + " 0 0 0"});
             CHECK_FALSE(fx.shell->popupOpen());
         }

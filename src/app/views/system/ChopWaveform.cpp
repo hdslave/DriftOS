@@ -102,6 +102,10 @@ public:
         {
             const bool lit = (n == Cut && cut_) || (n == Zero && zeroSnap()) || (n == Mark && plan_->slices[selected_].marked);
             auto key = kTools[n];
+            const auto& slice = plan_->slices[selected_];
+            if (n == Listen && slice.paulStretch &&
+                static_cast<double>(slice.paul.frames(plan_->boundary(selected_ + 1) - slice.start)) > plan_->rate * 30)
+                key.line2 = "FIRST 30 s";
             key.on = lit;
             key.disabled = ! usable(n);
             drawWaveKey(dl, ctx, button(n), key);

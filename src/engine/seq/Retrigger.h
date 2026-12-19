@@ -3,7 +3,7 @@
 //
 //   timing     repeat k (1 … n − 1) of a step at integer frame t0 fires at frame t0 + round(k · f · stepSamples)
 //              (round half up, computed as k · stepSamples / divisor):
-//              f = the speed's step fraction (1/8, 1/6, 1/4, 1/3, 1/2, 1 step: the seq.retriggerSpeed labels),
+//              f = the speed's step fraction (base::retrig::kRates),
 //              stepSamples = the unswung step length at the step's tempo (15 · rate / BPM), t0 = the step's swung and
 //              offset frame as the sequencer emitted it. Rounded per repeat from t0 (no accumulated drift). The
 //              interval is fixed when the step fires (our choice): a tempo change meanwhile moves only later steps.
@@ -29,6 +29,7 @@
 // router adapter, or a test's recorder).
 #pragma once
 
+#include "base/RetriggerRates.h"
 #include "engine/Block.h"
 #include "engine/notes/NoteEvent.h"
 #include "model/Enums.h"
@@ -51,10 +52,10 @@ concept RepeatSink = requires(S& s, const notes::NoteEvent& e, int track, std::i
 struct RetrigSpec
 {
     std::uint8_t count = 1;      // 1–16 (1 = a single trigger, no repeat)
-    std::uint8_t speedIndex = 2; // 0–5: 1/8, 1/6, 1/4, 1/3, 1/2, 1 step
+    std::uint8_t speedIndex = 2; // index in base::retrig::kRates
 };
 
-constexpr int kRetrigSpeeds = 6;     // lint-ok: the RETRIGGER SPD values
+constexpr int kRetrigSpeeds = base::retrig::kCount;
 constexpr int kMaxRetrigCount = 16;  // lint-ok: RETRIGGER CNT 1–16
 constexpr std::uint8_t kDefaultRetrigSpeed = 2; // 1/4 step (SEQ-030, M p.40)
 constexpr int kLockSlotRetrigCount = static_cast<int>(model::LockSlot::RetriggerCount);
@@ -63,11 +64,7 @@ constexpr int kRetrigLockSlots = model::kLockSlotCount;
 
 // The speed index's interval as 1/divisor step, and as a fraction. Repeat offsets are computed as k · stepSamples / divisor — one correctly rounded division of exact
 // operands — so a repeat that falls exactly on half a frame (e.g. 1/6 of 2205 frames) always rounds up.
-constexpr int retrigDivisor(int speedIndex) noexcept
-{
-    constexpr int d[kRetrigSpeeds] = {8, 6, 4, 3, 2, 1}; // lint-ok: 1/8 … 1 step
-    return d[speedIndex < 0 ? 0 : (speedIndex >= kRetrigSpeeds ? kRetrigSpeeds - 1 : speedIndex)];
-}
+constexpr double retrigDivisor(int speedIndex) noexcept { return base::retrig::divisor(speedIndex); }
 constexpr double retrigFraction(int speedIndex) noexcept { return 1.0 / retrigDivisor(speedIndex); }
 // The unswung step length in frames at `bpm` (a step = 1/16 note = 0.25 PPQ).
 constexpr double stepSamplesAt(double sampleRate, double bpm) noexcept

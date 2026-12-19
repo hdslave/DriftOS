@@ -25,8 +25,8 @@ struct EditKey
 {
     std::string_view label, line2, command; // no command: the key opens a screen or a popup
 };
-enum : int { kChop = 9, kToPad = 10, kSave = 11 };
-constexpr std::array<EditKey, 12> kEdits {{{"TRIM TO", "SELECTION", "sampling.trim"},
+enum : int { kChop = 10, kToPad = 11, kSave = 12 };
+constexpr std::array<EditKey, 13> kEdits {{{"TRIM TO", "SELECTION", "sampling.trim"},
                                            {"AUTO TRIM", {}, "sampling.autoTrim"},
                                            {"NORMALIZE", "SELECTION", "sampling.normalize"},
                                            {"NORMALIZE", "WHOLE SAMPLE", "sampling.normalizeWhole"},
@@ -35,6 +35,7 @@ constexpr std::array<EditKey, 12> kEdits {{{"TRIM TO", "SELECTION", "sampling.tr
                                            {"SILENCE", {}, "sampling.silence"},
                                            {"REVERSE", {}, "sampling.reverse"},
                                            {"SNAP ENDS", "TO ZERO", "sampling.zeroSnap"},
+                                           {"PAUL STRETCH", {}, "sampling.paulStretch"},
                                            {"CHOP", {}, {}},
                                            {"SELECTION", "TO PAD", {}},
                                            {"SAVE", "SELECTION", {}}}};
@@ -197,6 +198,8 @@ private:
     RectF cell(int i) const noexcept
     {
         const auto b = bounds();
+        if (i >= 8) // five keys on the last row, keeping the first two rows and the tempo controls in place
+            return {b.x + 24 + 204 * static_cast<float>(i - 8), b.y + 396, 192, 100};
         return {b.x + 24 + 255 * static_cast<float>(i % 4), b.y + 172 + 112 * static_cast<float>(i / 4), 243, 100};
     }
     RectF autoKey() const noexcept

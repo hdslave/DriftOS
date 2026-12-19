@@ -261,11 +261,21 @@ float TrackSamples::progress(SceneIndex s, TrackIndex t) const
     return sl.request != 0 ? pool_.progress(sl.request) : 1.0f;
 }
 
-model::SampleRef TrackSamples::refFor(const fs::path& file, const LoadInfo& info) const
+model::SampleRef TrackSamples::refFor(const fs::path& file, const LoadInfo& info, const model::Project* project) const
 {
     model::SampleRef ref;
     ref.id = info.contentId;
     ref.path = modelPathOf(file, roots_);
+    if (project != nullptr && ! ref.id.empty())
+    {
+        int copy = 1;
+        while (const auto* existing = project->sample(ref.id))
+        {
+            if (existing->path == ref.path)
+                break;
+            ref.id = info.contentId + "#" + std::to_string(++copy);
+        }
+    }
     ref.name = file.stem().string();
     return ref;
 }

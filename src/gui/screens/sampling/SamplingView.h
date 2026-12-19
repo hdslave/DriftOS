@@ -52,6 +52,7 @@ struct SamplingView
 {
     const base::capture::CaptureHub* hub = nullptr;
     std::uint32_t unsaved = 0; // bit t = track t of the current scene
+    int finishingTrack = -1; // capture complete, awaiting the next frame to build the take
     int liveTrack = -1;
     bool liveUnsaved = false, otherLiveUnsaved = false; // another live take, in any scene
     bool liveCanNormalize = false;

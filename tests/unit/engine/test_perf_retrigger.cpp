@@ -1,5 +1,5 @@
 // RetriggerScheduler on its own (SEQ-030, OQ-09; ported from v1 test_perf_retrigger): repeat k of a step at frame t0
-// fires at t0 + round(k · fraction · stepSamples), exactly, across block boundaries, for every count 1–16, all six
+// fires at t0 + round(k · fraction · stepSamples), exactly, across block boundaries, for every count 1–16, all nine
 // speeds and the step lengths of 60 / 120 / 300 BPM; a new step cancels; locks are copied; gated repeats are paired.
 #include "engine/seq/Retrigger.h"
 
@@ -77,7 +77,7 @@ void drain(RetriggerScheduler& s, Recorder& r, int maxBlocks = 100000)
 
 TEST_CASE("perf.retrig: the speed table follows seq.retriggerSpeed; the default is 1/4 step", "[perf][retrig]")
 {
-    constexpr double fractions[] = {1.0 / 8, 1.0 / 6, 1.0 / 4, 1.0 / 3, 1.0 / 2, 1.0};
+    constexpr double fractions[] = {1.0 / 8, 1.0 / 6, 1.0 / 4, 1.0 / 3, 1.0 / 2, 1.0, 1.0 / 16, 1.0 / 12, 2.0 / 3};
     for (int i = 0; i < seq::kRetrigSpeeds; ++i)
         CHECK(seq::retrigFraction(i) == fractions[i]);
     CHECK(seq::retrigFraction(seq::kDefaultRetrigSpeed) == 0.25); // SEQ-030: default 1/4 step (M p.40)
@@ -118,11 +118,12 @@ TEST_CASE("perf.retrig: every ratchet onset lands on t0 + round(k * speed * step
                     // Exact: 2 · step is whole at these tempos; k · step / divisor rounded half up.
                     const auto step2 = static_cast<long long>(2.0 * step);
                     REQUIRE(static_cast<double>(step2) == 2.0 * step);
-                    const long long d = seq::retrigDivisor(speed);
+                    const auto fraction = base::retrig::rate(speed);
+                    const long long d = fraction.denominator;
                     for (int k = 1; k < count; ++k)
                     {
                         const auto& e = r.events[static_cast<std::size_t>(k - 1)];
-                        CHECK(r.abs[static_cast<std::size_t>(k - 1)] == t0 + (k * step2 + d) / (2 * d));
+                        CHECK(r.abs[static_cast<std::size_t>(k - 1)] == t0 + (k * step2 * fraction.numerator + d) / (2 * d));
                         CHECK(e.track == 5);
                         CHECK(e.velocity == 99);
                         CHECK(e.kind == NoteKind::On);

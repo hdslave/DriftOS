@@ -671,21 +671,15 @@ private:
                     ProgressRequest pr;
                     pr.title = "LOADING";
                     pr.detail = entry.name;
-                    pr.cancellable = true;
-                    pr.onCancel = [&shell] { projectSource(&shell).cancel(); };
-                    auto live = std::make_shared<Progress*>(shell.showProgress(std::move(pr)));
+                    auto* loading = shell.showProgress(std::move(pr));
+                    if (loading != nullptr)
+                        loading->setIndeterminate();
                     projectSource(&shell).open(
-                        entry,
-                        [live](float f)
+                        entry, {},
+                        [&shell, loading](bool ok, std::string why, std::vector<std::string> missing)
                         {
-                            if (*live != nullptr)
-                                (*live)->set(f);
-                        },
-                        [&shell, live](bool ok, std::string why, std::vector<std::string> missing)
-                        {
-                            if (*live != nullptr)
-                                (*live)->done();
-                            *live = nullptr;
+                            if (loading != nullptr)
+                                loading->done();
                             if (! ok)
                             {
                                 error(shell, std::move(why));

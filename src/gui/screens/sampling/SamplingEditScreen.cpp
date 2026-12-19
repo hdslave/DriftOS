@@ -22,8 +22,8 @@
 //   - Pads: as on the stock unit the screen leaves them to the pad mode. PLAY plays the pad's own track, MUTE mutes,
 //     SLICE and SCALE play this track; none records or selects. TRACK mode ends when the screen opens and the TRACK key
 //     does nothing here (surface::kNoTrackMode). While a take runs the screen keeps its track (SelectionKeeper).
-//   - Leaving with an unsaved take asks `Discard the recording?` (popup `sampling.discard`, UID-784, LeaveGuard), but not
-//     for CHOP, whose BACK returns here.
+//   - Leaving or selecting another track with an unsaved take asks `Discard the recording?` (UID-784).
+//     CHOP can still open on that take, and its BACK returns here.
 //   - Rotary, as on the stock unit: zooms about the chosen flag (a tap on S or E chooses it, filled; another lets go), with
 //     none about the middle of the screen; SHIFT + rotary zooms the height. Its push plays and stops the selection;
 //     SHIFT + push gives it to the rail.
@@ -198,6 +198,7 @@ public:
     {
         const float length = param("playback.length"); // the values are floats: compared as such, long samples round
         return param("playback.start") == static_cast<float>(m.start) &&
+               (param("playback.loop") == 0.0f || param("playback.loopStart") == static_cast<float>(m.start)) &&
                (length > 0 ? std::min(length, static_cast<float>(m.frames - m.start)) : static_cast<float>(m.frames - m.start)) ==
                    static_cast<float>(m.end - m.start);
     }
@@ -214,12 +215,16 @@ public:
         const auto measure = [&](TextStyleId st, std::string_view t) {
             return ctx.measure ? ctx.measure(st, t) : 8.0f * static_cast<float>(t.size());
         };
-        const float captionW = measure(TextStyleId::Caption, "SELECTION"), textW = measure(TextStyleId::BodyStrong, text);
+        const auto* view = settings_.view();
+        const bool temporary = view != nullptr && (view->unsaved & (1u << track())) != 0;
+        const auto caption = temporary ? "RECORDED TEMP." : "SELECTION";
+        const float captionW = measure(TextStyleId::Caption, caption), textW = measure(TextStyleId::BodyStrong, text);
         selRect_ = {kHeader.x, kHeader.y + 2, 12 + captionW + 10 + textW + 34, 32};
         const float cy = selRect_.y + 16;
         dl.fill(selRect_, p.surface2, tk::radiusS);
         dl.stroke(selRect_, p.borderStrong, 1, tk::radiusS);
-        dl.text(selRect_.x + 12, CapMid {cy}, Align::Left, TextStyleId::Caption, p.text3, "SELECTION");
+        dl.text(selRect_.x + 12, CapMid {cy}, Align::Left, TextStyleId::Caption,
+                temporary ? p.warn : p.text3, caption);
         dl.text(selRect_.x + 22 + captionW, CapMid {cy}, Align::Left, TextStyleId::BodyStrong, p.text1, text);
         glyph::draw(dl, glyph::Kind::ChevronDown, selRect_.right() - 26, cy - 8, tk::sizeIconS, p.text2);
     }
@@ -417,26 +422,33 @@ public:
     // --- LeaveGuard (UID-784) ----------------------------------------------------------------------------------------
     bool mayLeave(std::string_view target) override
     {
-        const auto* v = settings_.view();
-        if (target == "track.playback.setSlice") // CHOP works on the take where it is, and BACK comes back here
-            return true;
-        if (host_ == nullptr || v == nullptr || recording() || ((v->unsaved >> track()) & 1U) == 0)
-            return true;
-        // `Unsaved recording` — Discard the recording? CANCEL / DISCARD / SAVE…: the popup's DISCARD sends
-        // sampling.discard, after which the take is no longer unsaved and the next BACK / HOME leaves.
-        host_->open("sampling.discard");
-        return false;
+        // CHOP works on the take where it is, and BACK comes back here.
+        return target == "track.playback.setSlice" || mayLeaveTake();
     }
 
-    // --- SelectionKeeper ---------------------------------------------------------------------------------------------
-    // A take in standby or recording keeps its track on screen, whatever would select another.
     bool keepsSelection(int track1) const override
     {
-        const int busy = host_ != nullptr ? busyTrack() : -1;
-        return busy >= 0 && ((track1 - 1) & (base::kTracks - 1)) != busy;
+        if (host_ == nullptr || track1 == track() + 1)
+            return false;
+        if (const int busy = busyTrack(); busy >= 0)
+            return track1 != busy + 1;
+        return ! mayLeaveTake();
     }
 
 private:
+    bool mayLeaveTake() const
+    {
+        const auto* v = settings_.view();
+        if (host_ != nullptr && v != nullptr && v->finishingTrack == track())
+            return false; // the audio thread finished, but the take is not available to save or discard yet
+        if (host_ == nullptr || v == nullptr || recording() || ((v->unsaved >> track()) & 1U) == 0)
+            return true;
+        // Keep the take selected for CANCEL, DISCARD or SAVE. The next attempt can leave once it is resolved.
+        if (! host_->popupOpen())
+            host_->open("sampling.discard");
+        return false;
+    }
+
     float param(std::string_view key) const
     {
         auto& values = host_->values();

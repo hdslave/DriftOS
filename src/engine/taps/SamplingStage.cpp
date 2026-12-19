@@ -54,7 +54,8 @@ void SamplingStage::install(CaptureHub* hub) noexcept
 {
     if (hub == hub_)
         return;
-    const bool replaced = hub_ != nullptr; // the first hub keeps a REC / arm of this same block (same drain)
+    // A meter-only hub has no take to cancel. As with the first install, its upgrade can arrive with REC.
+    const bool replaced = hub_ != nullptr && hub_->ring.capacity() > 0;
     hub_ = hub;
     inputValidFrom_ = 0;
     if (replaced || hub == nullptr)
@@ -160,7 +161,7 @@ void SamplingStage::input(BlockBuffers& b) noexcept
 void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing& timing,
                              const seq::ScenePatternSwitcher& switcher, notes::NoteRouter* router) noexcept
 {
-    if (hub_ == nullptr)
+    if (hub_ == nullptr || hub_->ring.capacity() == 0)
         return;
     if (live_.capturingOverdub() && (timing.scene != live_.scene() || timing.sceneChanged))
         live_.setOverdub(false, live_.scene(), live_.take().track);
@@ -194,6 +195,20 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
     selectRingSource(); // also handles capture without schedule (standalone SAMPLING/EDIT)
     if (hub_ == nullptr)
         return;
+    auto& status = hub_->status;
+    const auto publishMeter = [&] {
+        status.peakL.store(input_.peak(monitorL_), rx);
+        status.peakR.store(input_.peak(monitorR_), rx);
+        if (input_.clipped(monitorL_) || input_.clipped(monitorR_))
+            status.clips.store(status.clips.load(rx) + 1, rx);
+        status.blocks.store(status.blocks.load(rx) + 1, std::memory_order_release);
+    };
+    auto& ring = hub_->ring;
+    if (ring.capacity() == 0)
+    {
+        publishMeter();
+        return;
+    }
     const float* l = zeros_.data();
     const float* r = zeros_.data();
     if (isResample(ringSource_))
@@ -216,7 +231,6 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
             r = inR;
         }
     }
-    auto& ring = hub_->ring;
     const std::int64_t head = ring.head(); // ring index of this block's frame 0
     // The first input arriving after a project switch can still belong to the previous project.
     // RESAMPLE has no input delay. Preserve the valid suffix of a partial block.
@@ -306,14 +320,8 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
     live_.afterWrite(after, channels, &hub_->status);
     takeSentSource(); // a deferred change must be available even if the next drain immediately arms RETRO
 
-    // Meters and liveness (SMP-003).
-    auto& s = hub_->status;
-    s.peakL.store(input_.peak(monitorL_), rx);
-    s.peakR.store(input_.peak(monitorR_), rx);
-    if (input_.clipped(monitorL_) || input_.clipped(monitorR_))
-        s.clips.store(s.clips.load(rx) + 1, rx);
-    s.latency.store(latencyFor(ringSource_), rx);
-    s.ringChannels.store(channels, rx);
-    s.blocks.store(s.blocks.load(rx) + 1, std::memory_order_release);
+    status.latency.store(latencyFor(ringSource_), rx);
+    status.ringChannels.store(channels, rx);
+    publishMeter();
 }
 } // namespace engine::taps

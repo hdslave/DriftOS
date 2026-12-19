@@ -1,6 +1,8 @@
 // Message thread only (allocates): the `rt-ok` lines are the builder's own storage.
 #include "engine/seq/PatternData.h"
 
+#include "base/RetriggerRates.h"
+
 #include "model/BarMode.h"
 #include "model/MusicTime.h"
 #include "model/Pattern.h"
@@ -105,7 +107,7 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
             else if (m.retrig != 0)
                 c.retrigCount = m.retrig;
             if (lk != nullptr && lk->get(slot(model::LockSlot::RetriggerSpeed), v))
-                c.retrigSpeed = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 5) + 1);
+                c.retrigSpeed = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, base::retrig::kCount - 1) + 1);
             // A generated note can also use an empty step's offset and zero-velocity lock.
             if (s < d.length)
             {

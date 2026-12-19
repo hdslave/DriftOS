@@ -42,6 +42,7 @@
 #include "model/Project.h"
 #include "params/Params.h"
 #include "services/interop/sp16/StockDisk.h"
+#include "services/store/Bundle.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -1098,6 +1099,82 @@ TEST_CASE("track area: the delays' MODE is DIGITAL or TAPE, an option of the del
     CHECK(sc.tracks[0].insertFx[0].type1 == 1);
 }
 
+TEST_CASE("track area: stock loops with identical audio keep their own tempo through save and reopen",
+          "[app][source-bpm][stock-project]")
+{
+    namespace sp = services::interop::sp16;
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "stock-loop-copy";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    for (int i = 0; i < 2; ++i)
+    {
+        writeWav(lib / "Samples" / (i == 0 ? "a.wav" : "b.wav"), 88200);
+        sp::Node dat;
+        dat.type = "SampleAdjunctData";
+        dat.props = {{"bar", sp::Var::ofDouble(i == 0 ? 1.0 : 0.5)}, {"bpm", sp::Var::ofDouble(i == 0 ? 120 : 60)}};
+        REQUIRE(base::os::writeFileSynced((lib / "Samples" / (i == 0 ? "A.WAV.DAT" : "b.wav.dat")).string(),
+                                          sp::encodeTree(dat)));
+    }
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    Area a(&samples);
+    REQUIRE(a.cmd("browse.open", 0));
+    REQUIRE(a.cmd("browse.toggle", 0, 0));
+    const auto rowOf = [&](std::string_view name) {
+        const auto* view = a.view<gui::screens::BrowseView>("browse");
+        for (std::size_t i = 0; i < view->rows.size(); ++i)
+            if (view->rows[i].name == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
+    for (int i = 0; i < 2; ++i)
+    {
+        REQUIRE(a.cmd("browse.load", i, rowOf(i == 0 ? "a.wav" : "b.wav"), 0));
+        samples.workers().drain();
+        samples.frame();
+    }
+    const auto& tracks = a.bus.project().scenes[0].tracks;
+    REQUIRE(tracks[0].playback.sample != tracks[1].playback.sample);
+    CHECK(tracks[0].playback.stretch == model::StretchMode::MasterTempo);
+    CHECK(tracks[1].playback.stretch == model::StretchMode::MasterTempo);
+    const auto bundle = lib / "Loops.sixteen";
+    REQUIRE(services::store::saveBundle(a.bus.project(), bundle));
+    const auto reopened = services::store::openBundle(bundle);
+    REQUIRE(reopened);
+    app::SampleHost fresh(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    fresh.tracks().syncAll(*reopened->project, 44100.0);
+    fresh.workers().drain();
+    fresh.frame();
+    CHECK(fresh.sourceBpm(base::SceneIndex {0}, base::TrackIndex {0}) == 120.0f);
+    CHECK(fresh.sourceBpm(base::SceneIndex {0}, base::TrackIndex {1}) == 60.0f);
+
+    // SAVE leaves the pad alone, numbers the next proposal, and keeps the corrected source tempo.
+    app::Document::Config config;
+    config.dataDir = lib / "data";
+    config.autosave = false;
+    app::Document doc(config);
+    REQUIRE(doc.open(bundle));
+    a.ctx.document = &doc;
+    const auto first = tracks[0].playback.sample;
+    const auto* name = a.view<std::string>("sampling.saveName");
+    REQUIRE(name != nullptr);
+    CHECK(*name == "RE000000");
+    REQUIRE(a.cmd("sampling.bars", 0, 1000));
+    REQUIRE(a.cmd("sampling.select", 0, 0, 44100));
+    REQUIRE(a.cmd("sampling.saveSelection.RE000000", 0, 0, 0));
+    samples.edits().drain();
+    CHECK(tracks[0].playback.sample == first);
+    const auto saved = lib / "Samples" / "Saved" / "Loops" / "RE000000.wav";
+    REQUIRE(fs::is_regular_file(saved));
+    const auto bytes = base::os::readFile(saved.string() + ".dat", sp::kMaxWavDatBytes);
+    REQUIRE(bytes);
+    const auto tag = sp::parseWavDat(bytes.value());
+    REQUIRE(tag);
+    CHECK(tag->bpm == 120.0);
+    CHECK(tag->bar == 0.5);
+    CHECK(*a.view<std::string>("sampling.saveName") == "RE000001");
+}
+
 TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and unloads it", "[app][track]")
 {
     const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-browse";
@@ -1541,12 +1618,14 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     CHECK(a.cmd("sampling.set", gui::screens::kSmpLength, 2));
     const auto* v = a.view<gui::screens::SamplingView>("sampling");
     REQUIRE(v != nullptr);
-    CHECK(v->hub == nullptr); // allocated on the first REC
+    REQUIRE(v->hub != nullptr); // status is available for metering
+    CHECK(v->hub->ring.capacity() == 0);
     CHECK(v->settings[gui::screens::kSmpLength] == 2.0f);
 
     REQUIRE(a.cmd("sampling.record", 1, 0));
     v = a.view<gui::screens::SamplingView>("sampling");
     REQUIRE(v->hub != nullptr);
+    REQUIRE(v->hub->ring.capacity() > 0);
     // What the engine's SamplingStage would do (no engine here): fill the ring, publish a finished take on track 2.
     auto* hub = const_cast<base::capture::CaptureHub*>(v->hub); // test only: the stage's side
     std::vector<float> block(4096);
@@ -1564,7 +1643,9 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     st.takeChannels = 1;
     st.takeSeq = 1;
     st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
+    CHECK(a.view<gui::screens::SamplingView>("sampling")->finishingTrack == 1);
     a.router.frame(0);
+    CHECK(a.view<gui::screens::SamplingView>("sampling")->finishingTrack == -1);
     const auto file = lib / "Recordings" / "REC S01 T02 001.wav";
     REQUIRE(fs::exists(file));
     samples.workers().drain();
@@ -1786,6 +1867,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     const float first = dsp::sampleAt(*original, 0, 1000), last = dsp::sampleAt(*original, 0, 2999);
 
     REQUIRE(a.cmd("sampling.normalize", 0, 0));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(fs::exists(lib / "Recordings" / "tone NORM.wav"));
@@ -1806,6 +1888,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK(std::abs(dsp::sampleAt(*buf, 0, 3100)) < 0.3f); // outside the selection: untouched (tone peak 8000 / 32768)
 
     REQUIRE(a.cmd("sampling.fadeIn", 0, 0));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     buf = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
@@ -1813,6 +1896,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK(std::abs(dsp::sampleAt(*buf, 0, 1000)) < 1e-3f);
 
     REQUIRE(a.cmd("sampling.saveSelection.my take", 0, 0, 1)); // SAVE & REPLACE
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(fs::exists(lib / "Recordings" / "my take.wav"));
@@ -2611,6 +2695,7 @@ TEST_CASE("track area: SAMPLING/EDIT silences the selection and sends it to a pa
     CHECK_FALSE(a.cmd("sampling.toPad", 0, 0, 0));
     const auto kept = tracks[4].playback.sample;
     REQUIRE(a.cmd("sampling.silence", 0, 0));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     const auto* b = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
@@ -2723,6 +2808,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     CHECK(sel().bars == Catch::Approx(1.0));
     CHECK(sel().bpm == Catch::Approx(240.0));
     REQUIRE(a.cmd("sampling.fadeOut", 0, 0)); // … and a guess is not written as if it were known
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(dat("loop FADE OUT.wav") == services::interop::sp16::WavDat {});
@@ -2749,6 +2835,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     CHECK(playback.sourceBpm == Catch::Approx(120.0));
     REQUIRE(a.cmd("sampling.fadeOut", 0, 0));
     CHECK_FALSE(a.cmd("sampling.fadeIn", 0, 0)); // refused while that one loads: it would start from the audio before it
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     const auto faded = a.bus.project().scenes[0].tracks[0].playback.sample;
@@ -2770,6 +2857,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     // SAVE & REPLACE keeps it beside the file, as the stock unit does, and the engine's host reads it back.
     REQUIRE(a.cmd("sampling.select", 0, 0, 44100));
     REQUIRE(a.cmd("sampling.saveSelection.cut", 0, 0, 1));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(dat("cut.wav").bpm == Catch::Approx(100.0));
@@ -2782,6 +2870,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     // Every edit that writes a new file carries it on: TRIM to half keeps the tempo.
     REQUIRE(a.cmd("sampling.select", 0, 0, 22050));
     REQUIRE(a.cmd("sampling.trim", 0, 0));
+    samples.edits().drain();
     for (int i = 0; i < 4; ++i)
     {
         samples.workers().drain();

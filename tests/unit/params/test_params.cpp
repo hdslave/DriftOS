@@ -155,6 +155,24 @@ TEST_CASE("scopes: a parameter needs its own scope", "[params]")
     CHECK(project->scenes[2].routing.fxMode == model::FxMode::Master);
 }
 
+TEST_CASE("retrigger duration runs in musical order and keeps CC 56 compatible", "[params]")
+{
+    const auto& speed = params::spec(ParamId::SeqRetriggerSpeed);
+    constexpr int ordered[] = {6, 7, 0, 1, 2, 3, 4, 8, 5};
+    for (int i = 0; i < 9; ++i)
+    {
+        CHECK(speed.step(6, i, false) == ordered[i]);
+        CHECK(speed.step(5, i - 8, true) == ordered[i]);
+    }
+    for (int cc = 0; cc < 128; ++cc)
+        CHECK(speed.fromMidi(cc) == std::round(cc / 127.0 * 5));
+    for (int i = 0; i < 6; ++i)
+        CHECK(speed.fromMidi(speed.toMidi(i)) == i);
+    CHECK(speed.toMidi(6) == 0);
+    CHECK(speed.toMidi(7) == 0);
+    CHECK(speed.toMidi(8) == speed.toMidi(4));
+}
+
 TEST_CASE("encoder steps, MIDI and normalised positions", "[params]")
 {
     const auto& volume = params::spec(ParamId::TrackVolume);

@@ -36,7 +36,8 @@ constexpr LockRule kSample[] = {
     {1, LockSlot::Start, LockCodec::Frames, 16, Doc, "START"},
     {2, LockSlot::LoopStart, LockCodec::Frames, 17, Doc, "LOOP START"},
     {3, LockSlot::Length, LockCodec::Frames, 18, Doc, "LENGTH"},
-    {4, LockSlot::Velocity, LockCodec::Raw, -1, As, "VELOCITY"},
+    // Stock 1.60 writes this raw 0–127 word when a step's AMP ENVELOPE VELOCITY is edited.
+    {4, LockSlot::Velocity, LockCodec::Raw, -1, Ob, "VELOCITY"},
     {5, LockSlot::Attack, LockCodec::Norm127, -1, Ob, "ATTACK"},
     {6, LockSlot::Hold, LockCodec::EnvHoldRelease, -1, Ob, "HOLD"},
     {7, LockSlot::Release, LockCodec::EnvHoldRelease, -1, Ob, "RELEASE"},
@@ -51,15 +52,15 @@ constexpr LockRule kSample[] = {
     {21, LockSlot::Reverse, LockCodec::Raw, -1, As, "REVERSE"},
     {22, LockSlot::Slice, LockCodec::Raw, -1, As, "SLICE"},
 };
-// FW fn_00354924 / fn_003533bc (plan §11.2): the slot meanings on MIDI/AS-1 tracks; value codecs of PB and LENGTH open.
+// MIDI/AS-1 locks. Stock 1.60 saves signed PITCH BEND and LENGTH in quarter steps on MIDI tracks.
 constexpr LockRule kMidi[] = {
     {0, LockSlot::MidiNote, LockCodec::Raw, -1, Fw, "NOTE"},
     {1, LockSlot::Note2, LockCodec::Raw, -1, Fw, "NOTE2"},
     {2, LockSlot::Note3, LockCodec::Raw, -1, Fw, "NOTE3"},
     {3, LockSlot::Note4, LockCodec::Raw, -1, Fw, "NOTE4"},
     {4, LockSlot::MidiVelocity, LockCodec::MidiVelocity, -1, Fw, "VELOCITY"},
-    {5, LockSlot::PitchBend, LockCodec::Raw, -1, As, "PITCH BEND"},
-    {6, LockSlot::MidiLength, LockCodec::QuarterSteps, -1, As, "LENGTH"},
+    {5, LockSlot::PitchBend, LockCodec::Raw, -1, Ob, "PITCH BEND"},
+    {6, LockSlot::MidiLength, LockCodec::QuarterSteps, -1, Ob, "LENGTH"},
     {7, LockSlot::Aftertouch, LockCodec::Raw, -1, Fw, "AFTER TOUCH"},
     {8, LockSlot::LfoSpeed, LockCodec::Norm127, -1, Ob, "LFO SPEED"},
     {9, LockSlot::LfoDepth, LockCodec::Raw, -1, Ob, "LFO DEPTH"},
@@ -379,6 +380,10 @@ void mapEffect(Ctx& c, const ir::Effect& in, model::EffectSlot& out, const std::
         {
             case EffectType::MultiModeFilter: v = which == 1 ? lookup(*s, kMmf1, {}) : lookup(*s, kMmf2, {}); break;
             case EffectType::LoFi: v = which == 1 ? lookup(*s, kLoFi1, {}) : lookup(*s, kLoFi2, {}); break;
+            case EffectType::Compressor:
+                if (! c.layout.legacyCompressorOptions)
+                    v = which == 1 ? lookup(*s, kCompressorKnee, {}) : lookup(*s, kCompressorDetector, {});
+                break;
             case EffectType::ParametricEq2: v = lookup(*s, kEqBand, {}); break;
             case EffectType::Ducker:
                 if (which == 1 && s->starts_with("SourceTrack"))
@@ -603,11 +608,13 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
             const auto i = asInt(*v);
             if (const auto r = i ? packedRatio(*i) : std::nullopt)
             {
-                // (1, n): 1/n of a step (observed 1/4 by default).
-                constexpr int kDenominators[] = {8, 6, 4, 3, 2, 1};
-                const auto it = std::find(std::begin(kDenominators), std::end(kDenominators), r->second);
-                if (r->first == 1 && it != std::end(kDenominators))
-                    out.seq.retriggerSpeed = static_cast<int>(it - std::begin(kDenominators));
+                const auto* begin = base::retrig::kRates;
+                const auto* end = begin + (c.layout.legacyRetrig ? 6 : base::retrig::kCount);
+                const auto* rate = std::find_if(begin, end, [&](base::retrig::Rate x) {
+                    return x.numerator == r->first && x.denominator == r->second;
+                });
+                if (rate != end)
+                    out.seq.retriggerSpeed = static_cast<int>(rate - begin);
                 else
                     c.lost(p + "retriggerSpeed", describe(*v), "unknown step fraction", As);
             }
@@ -941,7 +948,8 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                             value = v;
                             if (c.layout.sequencer == StockSequencerLayout::Stock)
                             {
-                                const int rate = kRetrigFromStock[std::clamp(w.value22, 0, 8)];
+                                const auto* rates = c.layout.legacyRetrig ? kLegacyRetrigFromStock : kRetrigFromStock;
+                                const int rate = rates[std::clamp(w.value22, 0, base::retrig::kCount - 1)];
                                 value = rate;
                                 if (kRetrigToStock[rate] != w.value22)
                                     ++tally.approximatedRates;

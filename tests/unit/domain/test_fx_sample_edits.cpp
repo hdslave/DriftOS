@@ -331,3 +331,66 @@ TEST_CASE("domain: pattern length, master key, and AFS coalesce cleanly", "[doma
     REQUIRE(bus.execute(domain::frame::setAfs(bus.project(), 0, a, false)));
     CHECK(bus.history().undoDepth() == 2); // toggle stays separate
 }
+
+TEST_CASE("Paul Stretch scales loop, slice and lock positions in one undo", "[domain][sample][paulstretch]")
+{
+    edit::CommandBus bus;
+    auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+    auto& tr = scene.tracks[0];
+    auto& pat = scene.patterns[0];
+    tr.playback.sample = "original";
+    tr.playback.stretch = model::StretchMode::MasterTempo;
+    tr.playback.loopStart = 400;
+    tr.slices.gridCount = 4;
+    tr.slices.grids = {1, 300, domain::slice::kAddedTag, 350};
+    tr.slices.colours = {2, 3, 4, 5, 6};
+    const auto slices = tr.slices;
+    domain::SampleLoad load;
+    load.ref = {"stretched", "$Lib/Recordings/long.wav", "long", {}};
+    pat.setLock({0, 0, model::LockSlot::Start, 200});
+    pat.setLock({1, 0, model::LockSlot::LoopStart, 400});
+    pat.setLock({2, 0, model::LockSlot::Length, 80});
+    pat.setLock({3, 0, model::LockSlot::Length, static_cast<double>(model::playback::kWholeSample)});
+    pat.setLock({4, 0, model::LockSlot::Slice, 3});
+    pat.setLock({5, 0, model::LockSlot::Start, 700});
+    SECTION("whole sample keeps editable grid and added points")
+    {
+        load.frames = 2000;
+        REQUIRE(domain::assignStretchedSample(bus, 0, 0, load, 0, 1000, 1000));
+        CHECK(tr.slices.gridCount == 4);
+        CHECK(tr.slices.grids == std::vector<std::int64_t>{1, 600, domain::slice::kAddedTag, 700});
+        CHECK(tr.slices.colours == slices.colours);
+        CHECK(tr.playback.loopStart == 800);
+        CHECK(pat.lock(0, 0, model::LockSlot::Start)->value == 400);
+        CHECK(pat.lock(2, 0, model::LockSlot::Length)->value == 160);
+    }
+    SECTION("partial selection rebases points, pad area and lock indices")
+    {
+        tr.slices.padOffset = 1;
+        tr.playback.start = 320;
+        tr.playback.length = 380;
+        load.frames = 1140;
+        REQUIRE(domain::assignStretchedSample(bus, 0, 0, load, 320, 380, 1000));
+        CHECK(tr.playback.start == 0);
+        CHECK(tr.playback.loopStart == 240);
+        CHECK(tr.playback.length == 1140);
+        const auto points = domain::slice::slicePoints(tr.slices, load.frames);
+        REQUIRE(points.count == 3);
+        CHECK(points.start(1) == 90);
+        CHECK(points.start(2) == 540);
+        CHECK(tr.slices.padOffset == 0);
+        CHECK(tr.slices.colours == std::vector<std::int64_t>{3, 4, 5});
+        CHECK(pat.lock(0, 0, model::LockSlot::Start)->value == 0);
+        CHECK(pat.lock(1, 0, model::LockSlot::LoopStart)->value == 240);
+        CHECK(pat.lock(2, 0, model::LockSlot::Length)->value == 240);
+        CHECK(pat.lock(4, 0, model::LockSlot::Slice)->value == 2);
+        CHECK_FALSE(pat.lock(5, 0, model::LockSlot::Start));
+    }
+    CHECK(tr.playback.stretch == model::StretchMode::Off);
+    CHECK(pat.lock(3, 0, model::LockSlot::Length)->value == static_cast<double>(model::playback::kWholeSample));
+    REQUIRE(bus.undo());
+    CHECK(tr.playback.sample == "original");
+    CHECK(tr.playback.stretch == model::StretchMode::MasterTempo);
+    CHECK(tr.slices.grids == slices.grids);
+    CHECK(pat.lock(5, 0, model::LockSlot::Start)->value == 700);
+}

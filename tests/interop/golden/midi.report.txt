@@ -1,7 +1,5 @@
-Imported 16 scenes, 256 tracks (1 MIDI, 1 AS-1), 4 notes, 25 locks, 1 sample (1 missing); 2 values approximated, 4 values lost.
+Imported 16 scenes, 256 tracks (1 MIDI, 1 AS-1), 4 notes, 25 locks, 1 sample (1 missing); 4 values lost.
 lost  Scene 1 › Track 1 › PlaybackData.audioSourceUrl: string "$Int0/%Smp/kick.wav" → default (sample not found (kept as missing); observed)
 lost  Scene 1 › Track 5 › LfoData.destination: int 11 → default (playback.start is unavailable as an LFO destination on this track; documented)
 lost  Scene 1 › Track 6 › LfoData.destination: int 1000 → default (midi.velocity is unavailable as an LFO destination on this track; documented)
 lost  MIDI › Input.channelNo[14]: int 99 → default (not a channel 0–15; documented)
-approx  Step locks: 1 locks → MIDI track slot 5 → PITCH BEND (the slot's meaning is assumed; assumed)
-approx  Step locks: 1 locks → MIDI track slot 6 → LENGTH (the slot's meaning is assumed; assumed)

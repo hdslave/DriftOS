@@ -47,6 +47,7 @@
 #include "gui/widgets/Segmented.h"
 #include "gui/widgets/StepGrid.h"
 #include "gui/widgets/StepRuler.h"
+#include "params/Params.h"
 
 #include <algorithm>
 #include <array>
@@ -429,11 +430,29 @@ public:
             return true;
         }
         const auto steps = held ? host_->state().heldPatternSteps() : targets_;
-        if (column >= kTargetColumns || steps.none())
-            return false; // no target: the shell edits the track value
-        // Held steps and offsets move independently. Touch targets share the first value otherwise.
+        if (column >= kTargetColumns)
+            return false;
         const std::string_view key = columnKey(column);
         const auto scope = host_->state().trackScope();
+        // RETRIGGER SPD runs in duration order. Its native indices keep older songs compatible.
+        const bool speed = key == "seq.retriggerSpeed";
+        const auto turn = [&](float value) {
+            if (speed)
+            {
+                const auto& rate = params::spec(params::ParamId::SeqRetriggerSpeed);
+                return static_cast<float>(rate.step(static_cast<double>(value), detents, fine));
+            }
+            return spec.step(value, detents, fine);
+        };
+        if (steps.none())
+        {
+            if (! speed)
+                return false;
+            auto& values = host_->values();
+            values.set(key, scope, turn(values.get(key, scope)));
+            return true;
+        }
+        // Held steps and offsets move independently. Touch targets share the first value otherwise.
         std::array<ParamSource::LockEdit, base::kStepsPerPattern> edits;
         std::size_t count = 0;
         float next = 0;
@@ -441,7 +460,7 @@ public:
             if (steps[i])
             {
                 if (count == 0 || held || column == 0)
-                    next = spec.step(targetValue(column, i), detents, fine);
+                    next = turn(targetValue(column, i));
                 edits[count++] = {key, i + 1, next};
             }
         host_->values().setLocks(scope, {edits.data(), count});

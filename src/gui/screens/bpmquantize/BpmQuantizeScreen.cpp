@@ -5,7 +5,7 @@
 // until it is known; SET takes it over) · NUDGE ◀ RESET ▶ · metronome toggle with its LED; QUANTIZE as one Segmented
 // row of the record quantise list; the hint line.
 //   - The BPM field has the focus on open (UID-626); the rotary edits the focused field (BPM ±1, SHIFT ±0.1; SWING;
-//     QUANTIZE one segment per detent), push moves the focus BPM → SWING → QUANTIZE (UID-631); SHIFT + push toggles
+//     QUANTIZE one segment per detent), push cycles BPM, SWING, QUANTIZE, COUNT IN and MASTER KEY; SHIFT + push toggles
 //     the metronome. A tap focuses a field; a tap on its stepper's + / − half step steps it; a tap on a QUANTIZE
 //     segment selects it at once (UID-628). LIVE QNT (bottom left) is an LED toggle like the metronome's: live pad
 //     hits play on the QUANTIZE row's grid while the transport runs (command seq.liveQuantize).
@@ -49,10 +49,12 @@ using Kind = hal::ControlEvent::Kind;
 constexpr RectF kTap {120, 164, 336, 160}, kBpm {472, 164, 336, 160}, kSwing {824, 164, 336, 160},
     kAudio {120, 372, 336, 96}, kSet {328, 388, 112, 64}, kSlower {472, 372, 184, 96}, kReset {664, 372, 184, 96},
     kFaster {856, 372, 184, 96}, kMetronome {1056, 372, 104, 96}, kQuantize {120, 516, 1040, 88},
-    kLiveQuant {120, 638, 212, 52}, kMasterKey {948, 638, 212, 52};
+    kLiveQuant {120, 638, 212, 52}, kCountIn {462, 638, 466, 52}, kMasterKey {948, 638, 212, 52};
 constexpr std::string_view kQuantizeLabels[] = {"OFF", "1/32", "1/16T", "1/16", "1/8T", "1/8"};
 constexpr int kQuantizeCount = 6;
+constexpr std::string_view kCountInLabels[] = {"OFF", "1 BAR", "2 BARS"};
 constexpr std::string_view kTempo = "project.tempo", kSwingKey = "project.swing", kMasterKeyParam = "project.masterKey";
+constexpr std::string_view kCountInParam = "transport.preCount";
 constexpr double kAudioRefreshMs = 250.0;
 
 class BpmQuantizePanel final : public Widget
@@ -139,11 +141,14 @@ public:
         draw::toggleLamp(dl, p, {kLiveQuant.x + 12, kLiveQuant.y + 7, kLiveQuant.w - 24, 4}, live, p.accent);
         dl.text(kLiveQuant.x + kLiveQuant.w / 2, CapMid{kLiveQuant.y + kLiveQuant.h / 2 + 4}, Align::Centre,
                 TextStyleId::Label, p.text1, "LIVE QNT");
+        dl.text(352, CapMid{kCountIn.y + kCountIn.h / 2}, Align::Left, TextStyleId::Label, p.text1, "COUNT IN");
+        const SegmentedModel preCount {kCountInLabels, countIn(), 0, {}, p.surface1, focus_ == 3};
+        Segmented::draw(dl, ctx, kCountIn, preCount);
+        if (! preCount.focused)
+            dl.stroke(kCountIn, p.border, 1.6f, tk::radiusM);
         const auto key = params::masterKey::kLabels[static_cast<std::size_t>(masterKey())];
         masterKeyText_.format("KEY  %.*s", static_cast<int>(key.size()), key.data());
-        Button::draw(dl, ctx, kMasterKey, {masterKeyText_.view(), ButtonStyle::Plain, false, focus_ == 3});
-        dl.text(360, 664, Align::Left, TextStyleId::Body, p.driftos ? p.text2 : p.text3,
-                "SHIFT + turn for 0.1 BPM \xC2\xB7 BACK closes");
+        Button::draw(dl, ctx, kMasterKey, {masterKeyText_.view(), ButtonStyle::Plain, false, focus_ == 4});
     }
     // The AUDIO INPUT BPM reading refreshes four times per second (domain/InputBpm polls as the view is read).
     bool dirty(double nowMs) const override
@@ -167,7 +172,7 @@ public:
             if (state.shift) // SHIFT + push toggles the metronome (its LED toggle is touch-only)
                 toggleMetronome();
             else
-                focus_ = (focus_ + 1) % 4; // BPM → SWING → QUANTIZE → MASTER KEY
+                focus_ = (focus_ + 1) % 5; // BPM → SWING → QUANTIZE → COUNT IN → MASTER KEY
             return true;
         }
         if (e.control == hal::Control::ExtTap && e.kind == Kind::Press && tapEnabled(view(), external))
@@ -234,7 +239,7 @@ public:
         }
         if (contains(kMasterKey, x, y))
         {
-            focus_ = 3;
+            focus_ = 4;
             ListRequest request;
             request.title = "MASTER KEY";
             request.current = masterKey();
@@ -252,6 +257,13 @@ public:
                                        kQuantizeCount - 1);
             host_->command({"seq.recordQuantize", seg});
             focus_ = 2;
+            return true;
+        }
+        if (contains(kCountIn, x, y))
+        {
+            focus_ = 3;
+            const int choice = static_cast<int>((x - kCountIn.x) / (kCountIn.w / 3));
+            set(kCountInParam, static_cast<float>(std::clamp(choice, 0, 2)));
             return true;
         }
         if (contains(kSlower, x, y) || contains(kFaster, x, y))
@@ -284,6 +296,7 @@ private:
         return std::clamp(static_cast<int>(value(kMasterKeyParam, 0)), 0, params::masterKey::kLast);
     }
     int quantize() const { return std::clamp(view().recordQuantize, 0, kQuantizeCount - 1); }
+    int countIn() const { return std::clamp(static_cast<int>(value(kCountInParam, 0)), 0, 2); }
     float value(std::string_view key, float fallback) const
     {
         return host_ != nullptr && host_->values().spec(key) != nullptr ? host_->values().get(key, 0) : fallback;
@@ -329,6 +342,9 @@ private:
             break;
         case 2:
             host_->command({"seq.recordQuantize", std::clamp(quantize() + detents, 0, kQuantizeCount - 1)});
+            break;
+        case 3:
+            set(kCountInParam, static_cast<float>(countIn() + detents));
             break;
         default:
             set(kMasterKeyParam, static_cast<float>(std::clamp(masterKey() + detents, 0, params::masterKey::kLast)));

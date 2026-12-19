@@ -342,18 +342,44 @@ void Document::newProject()
 base::Result<void> Document::open(const fs::path& bundle)
 {
     waitForSave();
-    auto volume = externalVolume(bundle, true);
-    auto opened = store::openBundle(bundle);
+    auto prepared = readProject(bundle, projectsDir());
+    return prepared ? applyOpen(std::move(prepared).value()) : prepared.error();
+}
+
+base::Result<Document::PreparedOpen> Document::readProject(const fs::path& bundle, const fs::path& projectsDir)
+{
+    std::optional<UsbVolume> volume;
+    std::optional<base::os::OpenDirectory> directory;
+    auto path = bundle;
+    const auto folder = bundle.parent_path();
+    if (! bundle.empty() && folder.lexically_normal() != projectsDir.lexically_normal())
+    {
+        auto parent = base::os::OpenDirectory::open(folder.string());
+        if (! parent)
+            return parent.error();
+        volume = UsbVolume {folder, parent->identity()};
+        path = onUsb(parent.value(), *volume, bundle);
+        directory = std::move(parent).value(); // retain the mount while its files are read
+    }
+    auto opened = store::openBundle(path);
     if (! opened)
-        return base::Result<void>::failure(opened.error().message, opened.error().detail);
-    protection_ = {opened->damagedChunks, opened->readOnly};
-    unread_ = opened.value().unreadScenes;
-    unreadFiles_ = std::move(opened.value().unreadFiles);
+        return opened.error();
+    auto manifest = volume ? store::bundleManifestId(path) : std::string {};
+    return PreparedOpen {bundle, std::move(opened).value(), std::move(volume), std::move(manifest)};
+}
+
+base::Result<void> Document::applyOpen(PreparedOpen prepared)
+{
+    if (prepared.volume && ! openUsbVolume(*prepared.volume))
+        return base::Result<void>::failure("The selected USB location is unavailable", prepared.bundle.string());
+    auto& opened = prepared.opened;
+    protection_ = {opened.damagedChunks, opened.readOnly};
+    unread_ = opened.unreadScenes;
+    unreadFiles_ = std::move(opened.unreadFiles);
     restored({});
-    unknownValues_ = opened.value().unknownValues;
-    auto manifest = volume ? store::bundleManifestId(bundle) : std::string {};
-    target(bundle, std::move(volume), std::move(manifest));
-    bus_.replaceProject(std::move(opened.value().project));
+    unknownValues_ = opened.unknownValues;
+    target(std::move(prepared.bundle), std::move(prepared.volume), std::move(prepared.manifest));
+    bus_.replaceProject(std::move(opened.project));
     selection_ = {};
     (void) resume_.markLoaded(bundle_, selection_, {}, usbManifest_);
     return {};

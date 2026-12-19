@@ -5,6 +5,7 @@
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   plugin_scale_roll          16 held plug-in SCALE pads at 1/64 and 300 BPM through the touch strip and router
 //   sample_retrigger_tail      one stereo track over a retrigger, its release tail and steady playback
+//   sampling_input_meter      stereo line input metering before the capture ring is allocated
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
@@ -70,6 +71,7 @@
 #include "engine/scene/SceneImage.h"
 #include "engine/mix/TrackSlot.h"
 #include "engine/seq/PatternData.h"
+#include "engine/seq/Retrigger.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "engine/mix/MasterMeter.h"
 #include "engine/mix/Ramps.h"
@@ -93,6 +95,31 @@
 
 using engine::Engine;
 using params::ParamId;
+
+// A dense synthetic burst across all stock rates, including the 2/3-step interval.
+BENCH(stock_retrigger_rates, 30000)
+{
+    struct Sink
+    {
+        bool push(const engine::notes::NoteEvent& e) noexcept
+        {
+            bench::doNotOptimize(e.frame);
+            return true;
+        }
+        std::int32_t newNoteId() noexcept { return 1; }
+        void scheduleOff(int, std::int32_t, std::int64_t, bool) noexcept {}
+    } sink;
+    auto scheduler = std::make_unique<engine::seq::RetriggerScheduler>();
+    state.run([&] {
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const auto index = static_cast<std::uint8_t>(t % engine::seq::kRetrigSpeeds);
+            scheduler->onStep(t, 0, 100, {16, index}, 32.0);
+        }
+        bench::doNotOptimize(scheduler->emitBlock(sink));
+        scheduler->endBlock();
+    });
+}
 
 BENCH(stock_sample_onsets, 120000)
 {
@@ -392,6 +419,27 @@ BENCH(engine_empty, 15000)
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(sampling_input_meter, 1500)
+{
+    base::capture::CaptureHub hub;
+    engine::taps::SamplingStage stage;
+    stage.prepare(base::kEngineRate);
+    stage.install(&hub);
+    auto buffers = std::make_unique<engine::BlockBuffers>();
+    engine::BlockContext ctx;
+    std::array<float, engine::kBlockFrames> line {};
+    line.fill(0.25f);
+    buffers->inputs[model::input::kInLineL] = line.data();
+    buffers->inputs[model::input::kInLineR] = line.data();
+
+    base::rt::ScopedRealtimeThread rt;
+    state.run([&] {
+        stage.input(*buffers);
+        stage.capture(ctx, *buffers, nullptr, nullptr, 0);
+        bench::doNotOptimize(hub.status.peakL.load(std::memory_order_relaxed));
     });
 }
 

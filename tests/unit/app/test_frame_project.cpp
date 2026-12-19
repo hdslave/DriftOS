@@ -335,8 +335,74 @@ TEST_CASE("Frame area: SAVE AS PACKAGE exports a snapshot on the worker and refu
     REQUIRE(entries.front().name == "Background");
     bool opened = false;
     src.open(entries.front(), {}, [&](bool success, std::string, std::vector<std::string>) { opened = success; });
+    CHECK_FALSE(opened);
+    CHECK(doc.fileEditInProgress());
+    CHECK(doc.bus().project().settings.tempo == 111.0);
+    samples.workers().drain();
     REQUIRE(opened);
+    CHECK_FALSE(doc.fileEditInProgress());
     CHECK(doc.bus().project().settings.tempo == 99.0);
+
+    auto missingEntry = entries.front();
+    missingEntry.path = (dir / "Projects" / "missing.tpkg").string();
+    std::string error;
+    src.open(missingEntry, {}, [&](bool success, std::string message, std::vector<std::string>) {
+        CHECK_FALSE(success);
+        error = std::move(message);
+    });
+    CHECK(error.empty());
+    samples.workers().drain();
+    CHECK_FALSE(error.empty());
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(doc.bus().project().settings.tempo == 99.0);
+}
+
+TEST_CASE("Frame area: OPEN preserves new edits and recording guards while the worker reads")
+{
+    const auto dir = scratch("open-concurrent-edit");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    context.samples = &samples;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    REQUIRE(doc.create(doc.projectsDir() / "Next.sixteen"));
+    const auto rows = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(rows.size() == 1);
+    doc.newProject();
+    std::string message;
+    bool called = false;
+    src.open(rows.front(), {}, [&](bool ok, std::string why, std::vector<std::string>) {
+        called = true;
+        CHECK_FALSE(ok);
+        message = std::move(why);
+    });
+    REQUIRE_FALSE(called);
+    SECTION("an edit after confirmation")
+    {
+        REQUIRE(doc.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo,
+                                                                   base::Scope::project(), 89.0)));
+        samples.workers().drain();
+        CHECK(message.find("changed while loading") != std::string::npos);
+        CHECK(doc.bus().dirty());
+        CHECK(doc.bus().project().settings.tempo == 89.0);
+    }
+    SECTION("a recording started after confirmation")
+    {
+        context.projectChangeBlocked = [] { return std::string("Recording"); };
+        samples.workers().drain();
+        CHECK(message == "Recording");
+    }
+    CHECK(called);
+    CHECK(doc.bundle().empty());
+    CHECK_FALSE(doc.fileEditInProgress());
 }
 
 TEST_CASE("Frame area: stock export warns about extended bars in the exported scenes")
@@ -561,12 +627,12 @@ TEST_CASE("Frame area: OPEN resolves stock sample URLs to the matching internal 
         CHECK(fs::equivalent(fromInt->path, intDisk / "Samples" / "loop.wav"));
         CHECK(fs::equivalent(fromUsb->path, extDisk / "Samples" / "loop.wav"));
     }
-    fs::create_directories(extDisk / "Scenes");
+    fs::create_directories(extDisk / "SCENES");
     auto scene = sp::packTree(sp::exportTree(*model::newProject(), nullptr)->tree, "Clip", {}, 0);
     REQUIRE(scene);
     auto archive = sp::writePackage(scene.value());
     REQUIRE(archive);
-    REQUIRE(base::os::writeFileSynced((extDisk / "Scenes" / "Clip.SCN").string(), archive.value()));
+    REQUIRE(base::os::writeFileSynced((extDisk / "SCENES" / "Clip.SCN").string(), archive.value()));
     const auto scenes = rig.src->scenePacks();
     REQUIRE(scenes.size() == 1);
     CHECK(scenes[0].name == "Clip");

@@ -13,6 +13,7 @@ app_module(dsp
         stretch/Backends.cpp
         stretch/GrainStretcher.cpp
         stretch/NoneStretcher.cpp
+        stretch/PaulStretcher.cpp
         stretch/PvocStretcher.cpp
         stretch/ScratchScrubber.cpp
         stretch/StretchFft.cpp

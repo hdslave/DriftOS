@@ -799,6 +799,156 @@ TEST_CASE("stock mixer locks: a SAMPLE track's slot 13 is VOLUME, 14 PAN, 15 SEN
     sameWords(exportOf(*imported, &stock).tree);
 }
 
+TEST_CASE("stock compressor options survive import, edits and earlier sidecars", "[interop][compressor]")
+{
+    const auto effect = [](std::string name, const char* knee, const char* detector) {
+        return Node {std::move(name), {{"effectType", Var::ofString("FxType_Compressor")},
+                                       {"bType1", Var::ofString(knee)}, {"bType2", Var::ofString(detector)}}, {}};
+    };
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {effect("InsertFx0", "CompressorKneeSoft", "LevelDetectPeak")}},
+        effect("SendFx", "CompressorKneeSoft", "LevelDetectRMS"),
+        effect("MasterFx", "CompressorKneeHard", "LevelDetectRMS"),
+    }}}};
+
+    auto project = importOf(stock);
+    auto& scene = project->scenes[0];
+    CHECK(scene.masterFx.type1 == 0);
+    CHECK(scene.masterFx.type2 == 1);
+    CHECK(scene.sendFx.type1 == 1);
+    CHECK(scene.sendFx.type2 == 1);
+    CHECK(scene.tracks[0].insertFx[0].type1 == 1);
+    CHECK(scene.tracks[0].insertFx[0].type2 == 0);
+    CHECK(firstDiff(stock, exportOf(*project, &stock).tree).empty());
+
+    // A sidecar written against importer 15 must match its reading of the stock options.
+    const StockProjectLayout legacy {.legacyCompressorOptions = true};
+    auto old = importTree(stock, {.layout = legacy});
+    REQUIRE(old);
+    old->project->origin.importer = kStockCompressorOptionsImporterVersion - 1;
+    CHECK(old->project->scenes[0].masterFx.type2 == 0);
+    CHECK(firstDiff(stock, exportOf(*old->project, &stock).tree).empty());
+    old->project->settings.masterKey = 9;
+    const auto extra = makeProjectSidecar(*old->project, stock, -1, legacy);
+    REQUIRE(extra);
+    const auto restored = restoreProjectSidecar(extra.value(), stock, *project);
+    REQUIRE(restored);
+    CHECK_FALSE(restored->legacyCompressorOptions);
+    CHECK(project->settings.masterKey == 9);
+    CHECK(scene.masterFx.type2 == 1);
+
+    scene.masterFx.type1 = 1;
+    scene.masterFx.type2 = 0;
+    const auto edited = exportOf(*project, &stock);
+    const auto* sc = child(edited.tree, "SceneData0");
+    REQUIRE(sc);
+    const auto* master = child(*sc, "MasterFx");
+    REQUIRE(master);
+    REQUIRE(master->prop("bType1"));
+    REQUIRE(master->prop("bType2"));
+    CHECK(master->prop("bType1")->s == "CompressorKneeSoft");
+    CHECK(master->prop("bType2")->s == "LevelDetectPeak");
+}
+
+TEST_CASE("stock sample step locks use raw amp-envelope velocity", "[interop][sequence]")
+{
+    std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
+    constexpr int levels[] = {0, 32, 64, 96, 127};
+    for (int step = 0; step < static_cast<int>(std::size(levels)); ++step)
+    {
+        auto& rec = records[recordIndex(step, 0)];
+        rec.trigger = 0;
+        rec.value2 = step;
+        rec.slots[4] = {0, levels[step], 4, false};
+    }
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {{"AmpEnvelopeData", {{"bVelocityEffective", Var::ofBool(false)}}, {}}}},
+        {"PatternData0", {{"Steps", Var::ofBinary(encodeSteps(records))}}, {}},
+    }}}};
+
+    auto imported = importTree(stock);
+    REQUIRE(imported);
+    CHECK(imported->report.count(Severity::Approx) == 0);
+    CHECK(imported->report.count(Severity::Lost) == 0);
+    auto& scene = imported->project->scenes[0];
+    CHECK_FALSE(scene.tracks[0].ampEnv.velocitySensitive);
+    CHECK(scene.tracks[0].ampEnv.volume == 127);
+    for (int step = 0; step < static_cast<int>(std::size(levels)); ++step)
+    {
+        const auto* lock = scene.patterns[0].lock(step, 0, LockSlot::Velocity);
+        REQUIRE(lock);
+        CHECK(lock->value == levels[step]);
+    }
+    CHECK(firstDiff(stock, exportOf(*imported->project, &stock).tree).empty());
+}
+
+TEST_CASE("stock MIDI step locks use signed pitch bend and quarter-step note length", "[interop][sequence]")
+{
+    std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
+    auto& rec = records[recordIndex(0, 0)];
+    rec.trigger = 0;
+    rec.value2 = 0;
+    rec.slots[5] = {0, -640, 0x85, false};
+    rec.slots[6] = {0, 13, 0x86, false};
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData0", {{"trackMode", Var::ofString("Midi")}}, {}},
+        {"PatternData0", {{"Steps", Var::ofBinary(encodeSteps(records))}}, {}},
+    }}}};
+
+    auto imported = importTree(stock);
+    REQUIRE(imported);
+    CHECK(imported->report.count(Severity::Approx) == 0);
+    CHECK(imported->report.count(Severity::Lost) == 0);
+    const auto& pat = imported->project->scenes[0].patterns[0];
+    const auto* bend = pat.lock(0, 0, LockSlot::PitchBend);
+    const auto* length = pat.lock(0, 0, LockSlot::MidiLength);
+    REQUIRE(bend);
+    REQUIRE(length);
+    CHECK(bend->value == -640);
+    CHECK(length->value == 3.25);
+    CHECK(firstDiff(stock, exportOf(*imported->project, &stock).tree).empty());
+}
+
+TEST_CASE("stock sequence timing preserves all packed retrigger fractions through editing", "[interop][sequence]")
+{
+    constexpr int packed[] = {65544, 65542, 65540, 65539, 65538, 65537, 65552, 65548, 131075};
+    Node scene {"SceneData0", {}, {}};
+    for (int i = 0; i < 9; ++i)
+        scene.children.push_back({"TrackData" + std::to_string(i), {},
+                                  {{"SequencerData", {{"retriggerSpeed", Var::ofInt(packed[i])}}, {}}}});
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {scene}};
+    auto imported = importTree(stock);
+    REQUIRE(imported);
+    CHECK(imported->report.count(Severity::Lost) == 0);
+    auto& p = *imported->project;
+
+    // Earlier sidecars signed the six-rate reading. Restore the extras without replacing the exact rates.
+    const StockProjectLayout legacy {.legacyRetrig = true};
+    auto previous = importTree(stock, {.layout = legacy});
+    REQUIRE(previous);
+    previous->project->settings.masterKey = 9;
+    const auto extra = makeProjectSidecar(*previous->project, stock, -1, legacy);
+    REQUIRE(extra);
+    auto decoded = services::store::cbor::decode(extra.value());
+    REQUIRE(decoded);
+    decoded->set("allRetrigRates", services::store::cbor::Value(false));
+    const auto restored = restoreProjectSidecar(services::store::cbor::encode(decoded.value()), stock, p);
+    REQUIRE(restored);
+    CHECK_FALSE(restored->legacyRetrig);
+    CHECK(p.settings.masterKey == 9);
+
+    for (std::size_t i = 0; i < std::size(packed); ++i)
+    {
+        auto& index = p.scenes[0].tracks[i].seq.retriggerSpeed;
+        CHECK(index == static_cast<int>(i));
+        index = (index + 1) % 9;
+    }
+    const auto edited = exportOf(p, &stock);
+    const auto roundTrip = importOf(edited.tree);
+    for (std::size_t i = 0; i < std::size(packed); ++i)
+        CHECK(roundTrip->scenes[0].tracks[i].seq.retriggerSpeed == static_cast<int>((i + 1) % 9));
+}
+
 TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[services][interop][sequence]")
 {
     std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
@@ -827,7 +977,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     REQUIRE(scene.tracks[1].type == model::TrackType::Midi);
     REQUIRE(scene.tracks[2].type == model::TrackType::As1);
 
-    constexpr int nativeRates[] = {0, 0, 0, 1, 2, 3, 4, 4, 5};
+    constexpr int nativeRates[] = {6, 7, 0, 1, 2, 3, 4, 8, 5};
     for (int track = 0; track < 3; ++track)
         for (int step = 0; step < 9; ++step)
         {
@@ -899,7 +1049,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     REQUIRE(preserved.lock(0, 2, LockSlot::RetriggerCount));
     CHECK(preserved.lock(0, 2, LockSlot::RetriggerCount)->value == 4);
     REQUIRE(preserved.lock(7, 2, LockSlot::RetriggerSpeed));
-    CHECK(preserved.lock(7, 2, LockSlot::RetriggerSpeed)->value == 4);
+    CHECK(preserved.lock(7, 2, LockSlot::RetriggerSpeed)->value == 8);
 
     // This importer reads the unit's own values: an even one over an odd word is an edit, written as it is.
     REQUIRE(project->origin.importer >= kStockOffsetImporterVersion);

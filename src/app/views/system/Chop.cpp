@@ -3,6 +3,7 @@
 #include "app/views/system/ChopStretch.h"
 #include "base/ZeroCrossing.h"
 #include "base/os/File.h"
+#include "gui/popups/SampleName.h"
 #include "model/SliceTable.h"
 #include "platform/shared/audio/WavWriter.h"
 #include "services/library/AudioFile.h"
@@ -69,6 +70,7 @@ private:
 class Reader
 {
 public:
+    dsp::stretch::PaulStretcher paul; // scratch shared by the passes on this reader
     Reader(lib::ByteSource& source, const lib::AudioFileInfo& info) : source_(source), info_(info) {}
 
     base::Result<void> open()
@@ -289,6 +291,8 @@ Format sliceFormat(const lib::AudioFileInfo& info)
 
 Frame renderedFrames(Frame sourceFrames, const Slice& edit)
 {
+    if (edit.paulStretch)
+        return edit.paul.frames(sourceFrames);
     constexpr double maxStretch = 4.0 * 4.0; // two stretch passes
     if (! std::isfinite(edit.durationRatio) || edit.durationRatio < 1.0 / maxStretch || edit.durationRatio > maxStretch ||
         edit.semitones < -24 || edit.semitones > 24)
@@ -308,6 +312,10 @@ base::Result<void> processRegion(Reader& reader, const lib::AudioFileInfo& info,
     };
     const Frame fadeIn = fadeFrames(edit.fadeInMs), fadeOut = fadeFrames(edit.fadeOutMs);
     gain *= std::pow(10.0, edit.gainDb / 20.0);
+    // An exactly cancelling pair must be silent before the FFT. Otherwise normalization
+    // can amplify round-off in the two transformed channels to full scale.
+    const bool foldInput = edit.paulStretch && edit.mono && info.channels == 2;
+    const int inputChannels = foldInput ? 1 : info.channels;
     std::vector<float> samples(2 * kChunk);
     const auto emit = [&](Frame at, int count, const float* l, const float* r) {
         for (std::size_t j = 0; j < static_cast<std::size_t>(count); ++j)
@@ -318,7 +326,7 @@ base::Result<void> processRegion(Reader& reader, const lib::AudioFileInfo& info,
                 level *= static_cast<double>(index) / static_cast<double>(fadeIn);
             if (length - 1 - index < fadeOut)
                 level *= static_cast<double>(length - 1 - index) / static_cast<double>(fadeOut);
-            const float left = edit.mono && info.channels == 2 ? 0.5f * (l[j] + r[j]) : l[j];
+            const float left = edit.mono && inputChannels == 2 ? 0.5f * (l[j] + r[j]) : l[j];
             samples[j * channels] = static_cast<float>(static_cast<double>(left) * level);
             if (channels == 2)
                 samples[j * channels + 1] = static_cast<float>(static_cast<double>(r[j]) * level);
@@ -327,7 +335,8 @@ base::Result<void> processRegion(Reader& reader, const lib::AudioFileInfo& info,
         progress.fraction.store(from + (to - from) * static_cast<float>(fraction), std::memory_order_relaxed);
         return consume(at, std::span(samples).first(static_cast<std::size_t>(count) * channels));
     };
-    if (! edit.reverse && edit.durationRatio == 1.0 && edit.semitones == 0)
+    const bool reverse = edit.reverse && ! edit.paulStretch;
+    if (! edit.paulStretch && ! reverse && edit.durationRatio == 1.0 && edit.semitones == 0)
         return reader.visit(begin, begin + outputLimit, progress, [&](Frame at, int n, const float* l, const float* r) {
             return emit(at - begin, n, l, r);
         });
@@ -335,14 +344,20 @@ base::Result<void> processRegion(Reader& reader, const lib::AudioFileInfo& info,
     Frame consumed = 0;
     const auto pull = [&](int count, float* const* dst) -> base::Result<void> {
         const auto available = std::min<Frame>(count, end - begin - consumed);
-        const Frame first = edit.reverse ? end - consumed - available : begin + consumed;
+        const Frame first = reverse ? end - consumed - available : begin + consumed;
         if (available > 0)
         {
             auto result = reader.visit(first, first + available, progress, [&](Frame at, int n, const float* l, const float* r) {
-                for (int ch = 0; ch < info.channels; ++ch)
+                if (foldInput)
+                {
+                    for (int j = 0; j < n; ++j)
+                        dst[0][at - first + j] = 0.5f * (l[j] + r[j]);
+                    return true;
+                }
+                for (int ch = 0; ch < inputChannels; ++ch)
                 {
                     const auto* in = ch == 0 ? l : r;
-                    if (edit.reverse)
+                    if (reverse)
                         std::reverse_copy(in, in + n, dst[ch] + (available - (at - first) - n));
                     else
                         std::copy_n(in, n, dst[ch] + (at - first));
@@ -352,11 +367,13 @@ base::Result<void> processRegion(Reader& reader, const lib::AudioFileInfo& info,
             if (! result)
                 return result;
         }
-        for (int ch = 0; ch < info.channels; ++ch)
+        for (int ch = 0; ch < inputChannels; ++ch)
             std::fill(dst[ch] + available, dst[ch] + count, 0.0f);
         consumed += available;
         return {};
     };
+    if (edit.paulStretch)
+        return renderPaulStretch(reader.paul, edit.paul, inputChannels, end - begin, outputLimit, pull, emit, progress);
     return renderAudio(info.sampleRate, info.channels, end - begin, edit.durationRatio, edit.semitones,
                        outputLimit, pull, emit, progress);
 }
@@ -394,18 +411,19 @@ base::Result<Region> trimmedRegion(Reader& reader, const lib::AudioFileInfo& inf
 }
 
 base::Result<double> regionGain(Reader& reader, const lib::AudioFileInfo& info, Region region, Slice edit,
-                                bool normalize, Progress& progress, float from, float to)
+                                bool normalize, Progress& progress, float from, float to, Frame limit = INT64_MAX)
 {
     if (region.silent || ! normalize)
         return region.silent ? 0.0 : 1.0;
     edit.gainDb = edit.fadeInMs = edit.fadeOutMs = 0;
-    if (edit.semitones == 0 && edit.durationRatio == 1.0)
+    // Only a full-slice peak is order independent. A reversed preview starts at the far end.
+    if (edit.semitones == 0 && edit.durationRatio == 1.0 && limit >= region.end - region.begin)
         edit.reverse = false;
     const Frame frames = renderedFrames(region.end - region.begin, edit);
     if (frames < 1)
         return base::Result<double>::failure("Invalid pitch or time stretch ratio");
     float peak = 0;
-    auto measured = processRegion(reader, info, region.begin, region.end, frames, edit, 1.0, progress,
+    auto measured = processRegion(reader, info, region.begin, region.end, std::min(frames, limit), edit, 1.0, progress,
         from, to, [&](Frame, std::span<float> samples) {
             for (float sample : samples)
                 peak = std::max(peak, std::abs(sample));
@@ -540,7 +558,7 @@ SlicePlan SlicePlan::sourceOnly() const
 bool SlicePlan::processed() const
 {
     return std::any_of(slices.begin(), slices.end(), [](const Slice& s) {
-        return s.mono || s.reverse || s.trimSilence || s.semitones != 0 || s.durationRatio != 1.0 || s.gainDb != 0 ||
+        return s.paulStretch || s.mono || s.reverse || s.trimSilence || s.semitones != 0 || s.durationRatio != 1.0 || s.gainDb != 0 ||
                s.fadeInMs != 0 || s.fadeOutMs != 0;
     });
 }
@@ -624,6 +642,8 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
 {
     if (progress.cancelled.load(std::memory_order_relaxed))
         return base::Result<Output>::failure("Cancelled");
+    if (! opts.folderStem.empty() && ! gui::popups::sampleNameError(opts.folderStem).empty())
+        return base::Result<Output>::failure("Invalid export folder name");
     auto plan = opts.edited;
     if (! plan)
     {
@@ -646,13 +666,19 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
                (! opts.markedOnly || plan->slices[i].marked);
     };
     struct Part { std::size_t index; Region region; double gain; Frame frames; };
+    const auto format = sliceFormat(info.value());
+    const std::uint64_t bytes = format == Format::Pcm24 ? 3 : format == Format::Pcm16 ? 2 : 4;
+    std::uint64_t required = 0;
+    Frame total = 0;
+    int chainChannels = 1;
     std::vector<Part> parts;
     Reader reader(*source.value(), info.value());
     if (auto opened = reader.open(); ! opened)
         return opened.error();
     const float start = opts.mode == Mode::Transient ? 0.45f : 0.0f;
     const bool trim = std::any_of(plan->slices.begin(), plan->slices.end(), [](const auto& slice) { return slice.trimSilence; });
-    const float writeStart = (opts.normalize || trim) ? start + (1.0f - start) * 0.5f : start;
+    const float measureStart = trim ? start + (1.0f - start) * 0.2f : start;
+    const float writeStart = opts.normalize ? (measureStart + 1.0f) * 0.5f : measureStart;
     const auto fractionAt = [&](Frame frame) {
         return static_cast<float>(static_cast<double>(frame - plan->boundary(0)) /
                                   static_cast<double>(plan->end - plan->boundary(0)));
@@ -665,25 +691,46 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
         if (! include(i))
             continue;
         const auto& edit = plan->slices[i];
-        const float from = start + (writeStart - start) * fractionAt(begin);
-        const float to = start + (writeStart - start) * fractionAt(end);
-        const float trimmedAt = ! edit.trimSilence ? from : opts.normalize ? (from + to) * 0.5f : to;
-        auto region = trimmedRegion(reader, info.value(), begin, end, edit, progress, from, trimmedAt);
+        const float from = start + (measureStart - start) * fractionAt(begin);
+        const float to = start + (measureStart - start) * fractionAt(end);
+        auto region = trimmedRegion(reader, info.value(), begin, end, edit, progress, from, to);
         if (! region)
             return region.error();
         const auto frames = renderedFrames(region->end - region->begin, edit);
         if (frames < 1)
             return base::Result<Output>::failure("Invalid pitch or time stretch ratio");
-        auto gain = regionGain(reader, info.value(), region.value(), edit, opts.normalize, progress, trimmedAt, to);
-        if (! gain)
-            return gain.error();
-        parts.push_back({i, region.value(), gain.value(), frames});
+        const auto stride = bytes * static_cast<unsigned>(edit.mono ? 1 : info->channels);
+        if (static_cast<std::uint64_t>(frames) > (UINT32_MAX - 64u) / stride)
+            return base::Result<Output>::failure("A slice exceeds the WAV size limit");
+        required += static_cast<std::uint64_t>(frames) * stride + 64;
+        if (! edit.mono)
+            chainChannels = info->channels;
+        total += frames;
+        parts.push_back({i, region.value(), 1.0, frames});
     }
     if (parts.empty())
         return base::Result<Output>::failure("No valid slices selected");
     fs::create_directories(directory, ec);
     if (ec)
         return base::Result<Output>::failure("Could not open the Samples folder", ec.message());
+    const auto rate = static_cast<double>(std::lround(info->sampleRate));
+    const bool canChain = parts.size() <= model::slice::kTableSlices && static_cast<double>(total) <= kMaxTrackSeconds * rate;
+    if (opts.after == AfterExport::LoadTrack && canChain)
+        required += static_cast<std::uint64_t>(total) * bytes * static_cast<unsigned>(chainChannels) + 64;
+    const auto space = base::os::freeBytes(directory.string());
+    if (! space || space.value() < required)
+        return base::Result<Output>::failure("Not enough space for the exported slices");
+    // Check exact trimmed lengths and disk space before an expensive normalized render.
+    const auto measureFraction = [&](Frame frame) { return measureStart + (writeStart - measureStart) * fractionAt(frame); };
+    for (auto& part : parts)
+    {
+        const auto i = part.index;
+        auto gain = regionGain(reader, info.value(), part.region, plan->slices[i], opts.normalize, progress,
+                               measureFraction(plan->boundary(i)), measureFraction(plan->boundary(i + 1)));
+        if (! gain)
+            return gain.error();
+        part.gain = gain.value();
+    }
     auto lock = base::os::FolderLock::acquire(directory.string());
     if (! lock)
         return lock.error();
@@ -694,24 +741,20 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
         --keep;
     stem.resize(keep);
     Output output;
-    output.folder = lib::FileOps::uniqueChild(directory, lib::safeFileName(stem + " chops"));
+    output.folder = lib::FileOps::uniqueChild(directory, (opts.folderStem.empty() ? stem : opts.folderStem) + " chops");
     services::store::AtomicWriter writer(output.folder);
     const auto writeFraction = [&](Frame frame) { return writeStart + (0.98f - writeStart) * fractionAt(frame); };
-    const auto format = sliceFormat(info.value());
-    output.rate = static_cast<double>(std::lround(info->sampleRate)); // the rate in the chain's WAV header
+    output.rate = rate;
     platform::shared::WavWriter chain;
-    int chainChannels = 1;
     if (opts.after == AfterExport::LoadTrack)
     {
-        Frame total = 0;
+        Frame offset = 0;
         for (const auto& part : parts)
         {
-            output.chainStarts.push_back(total);
-            total += part.frames;
-            if (! plan->slices[part.index].mono)
-                chainChannels = info->channels;
+            output.chainStarts.push_back(offset);
+            offset += part.frames;
         }
-        if (parts.size() > model::slice::kTableSlices || static_cast<double>(total) > kMaxTrackSeconds * output.rate)
+        if (! canChain)
             output.notice = "Chain exceeds 64 slices or 64 seconds. Select fewer slices.";
         else
         {
@@ -782,7 +825,7 @@ base::Result<lib::SampleBufferPtr> auditionSlice(const SlicePlan& plan, std::siz
         return Result::failure("Invalid pitch or time stretch ratio");
     const Frame frames = std::min<Frame>(rendered, static_cast<Frame>(plan.rate * lib::PreviewService::kMaxSeconds));
     const int channels = edit.mono ? 1 : info->channels;
-    auto gain = regionGain(reader, info.value(), region.value(), edit, normalize, progress, trimmedAt, 0.5f);
+    auto gain = regionGain(reader, info.value(), region.value(), edit, normalize, progress, trimmedAt, 0.5f, frames);
     if (! gain)
         return gain.error();
     lib::SampleBufferPtr buffer(dsp::allocateSampleBuffer(frames, channels, plan.rate));
@@ -844,7 +887,7 @@ base::Result<Frame> zeroFrame(const SlicePlan& plan, Frame frame, int direction,
     return found >= lo && found <= hi ? found : frame;
 }
 
-base::Result<fs::path> normalizeCopy(const fs::path& input, Progress& progress)
+base::Result<fs::path> normalizeCopy(const fs::path& input, Progress& progress, std::string_view stem)
 {
     if (progress.cancelled.load(std::memory_order_relaxed))
         return base::Result<fs::path>::failure("Cancelled");
@@ -863,7 +906,10 @@ base::Result<fs::path> normalizeCopy(const fs::path& input, Progress& progress)
     auto lock = base::os::FolderLock::acquire(input.parent_path().string());
     if (! lock)
         return lock.error();
-    const auto target = lib::FileOps::uniqueChild(input.parent_path(), lib::safeFileName(input.stem().string() + " NORM.wav"));
+    if (! stem.empty() && ! gui::popups::sampleNameError(stem).empty())
+        return base::Result<fs::path>::failure("Invalid file name");
+    const auto nameWav = stem.empty() ? lib::safeFileName(input.stem().string() + " NORM.wav") : std::string(stem) + ".wav";
+    const auto target = lib::FileOps::uniqueSample(input.parent_path(), nameWav);
     services::store::AtomicWriter writer(target);
     constexpr auto name = "normalized.wav";
     if (auto written = writeRegion(reader, info.value(), 0, info->frames, writer.stagingFile(name), Format::Pcm24,
