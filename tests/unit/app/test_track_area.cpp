@@ -1641,7 +1641,9 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     st.takeChannels = 1;
     st.takeSeq = 1;
     st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
+    CHECK(a.view<gui::screens::SamplingView>("sampling")->finishingTrack == 1);
     a.router.frame(0);
+    CHECK(a.view<gui::screens::SamplingView>("sampling")->finishingTrack == -1);
     const auto file = lib / "Recordings" / "REC S01 T02 001.wav";
     REQUIRE(fs::exists(file));
     samples.workers().drain();

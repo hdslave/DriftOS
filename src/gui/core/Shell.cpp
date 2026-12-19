@@ -318,7 +318,8 @@ void Shell::home()
 {
     if (blocksNavigation())
         return; // a blocking progress ignores HOME until done
-    if (! popupOpen() && leaveGuard_ != nullptr && nav_.hasCurrent() && nav_.current().id != Navigator::kRoot &&
+    // HOME leaves the screen even with a popup open. An outstanding save/discard question still applies.
+    if (leaveGuard_ != nullptr && nav_.hasCurrent() && nav_.current().id != Navigator::kRoot &&
         ! leaveGuard_->mayLeave(Navigator::kRoot))
         return;
     nav_.rememberFocus(focus_.focused);

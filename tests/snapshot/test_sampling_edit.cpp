@@ -362,6 +362,44 @@ TEST_CASE("snapshot.sampling_edit: the actions, CHOP and back, even with a take 
     e.session.unsaved = 0;
 }
 
+TEST_CASE("snapshot.sampling_edit: track selection keeps an unsaved take on its track", "[snapshot][sampling]")
+{
+    Edit e;
+    e.session.finishingTrack = 0;
+    e.fx.shell->selectTrack(2);
+    e.key(hal::Control::Back, Kind::Press);
+    e.fx.settle();
+    CHECK(e.fx.shell->state().selectedTrack == 1);
+    CHECK(e.fx.shell->current().id == "sampling.edit");
+    CHECK_FALSE(e.fx.shell->popupOpen());
+    e.session.finishingTrack = -1;
+    e.session.unsaved = 1;
+    e.fx.shell->selectTrack(2);
+    e.fx.settle();
+    CHECK(e.fx.shell->state().selectedTrack == 1);
+    REQUIRE(e.fx.shell->popupDepth() == 1);
+    CHECK(e.drew("Unsaved recording"));
+
+    e.fx.shell->selectTrack(3);
+    e.key(hal::Control::Home, Kind::Press);
+    e.fx.settle();
+    CHECK(e.fx.shell->current().id == "sampling.edit");
+    CHECK(e.fx.shell->popupDepth() == 1);
+    e.key(hal::Control::Back, Kind::Press);
+    e.fx.settle();
+    CHECK(e.fx.shell->state().selectedTrack == 1);
+    CHECK_FALSE(e.fx.shell->popupOpen());
+
+    e.fx.shell->selectTrack(2);
+    e.key(hal::Control::Selector, Kind::Turn, 1);
+    e.key(hal::Control::SelectorPush, Kind::Press);
+    REQUIRE(e.sent == std::vector<std::string> {"sampling.discard 0 0 0"});
+    e.session.unsaved = 0; // DISCARD applied by the app
+    e.fx.settle();
+    e.fx.shell->selectTrack(2);
+    CHECK(e.fx.shell->state().selectedTrack == 2);
+}
+
 TEST_CASE("snapshot.sampling_edit: while a take runs two keys keep it or drop it", "[snapshot][sampling]")
 {
     Edit e;
