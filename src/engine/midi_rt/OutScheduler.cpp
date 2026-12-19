@@ -2,6 +2,7 @@
 
 #include "engine/ExchangeBits.h"
 
+#include <algorithm>
 #include <bit>
 
 namespace engine::midi_rt
