@@ -291,3 +291,29 @@ TEST_CASE("step LFO: a live pad rings through a suppressed step and its mixer lo
     CHECK(muted.r == reference.r);
     CHECK(buf.refs() == 0);
 }
+
+TEST_CASE("engine feed: waveform marks appear, clear at voice end and stay clear on idle periods",
+          "[engine][stretch][idle]")
+{
+    voicetest::TestBuffer buf(voicetest::sine(44100, 440.0, voicetest::kRate, 0.5f));
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    EngineBridge b(*e);
+    REQUIRE(b.installSample(0, 0, buf.get(), false, 120.0f));
+    REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, 0), 3.0f)); // GRAIN
+    render(*e, 256, 256);
+    CHECK(e->uiFeed().resynth[0].head < 0.0f);
+    REQUIRE(b.postNote(pad(0, 0)));
+    render(*e, 4096, 256);
+    REQUIRE(e->uiFeed().resynth[0].head >= 0.0f);
+    REQUIRE(b.installSample(0, 0, nullptr));
+    render(*e, 4096, 256);
+    const auto cleared = e->uiFeed();
+    CHECK(cleared.resynth[0].head < 0.0f);
+    CHECK(cleared.resynth[0].count == 0);
+    render(*e, 256, 256);
+    const auto idle = e->uiFeed();
+    CHECK(idle.publishes == cleared.publishes + 1);
+    CHECK(idle.resynth[0].head < 0.0f);
+    CHECK(idle.resynth[0].count == 0);
+}

@@ -15,7 +15,7 @@ constexpr float kWholeFloor = 1e-6f, kBandFloor = 1e-7f; // mean squares: −60 
 
 struct Biquad
 {
-    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    double b0 = 1, b1 = 0, a1 = 0, a2 = 0;
 };
 // Second-order Butterworth; two in a row are the 24 dB / octave Linkwitz–Riley section.
 Biquad butterworth(double hz, double fs, bool high) noexcept
@@ -23,7 +23,7 @@ Biquad butterworth(double hz, double fs, bool high) noexcept
     const double w = 2.0 * std::numbers::pi * std::min(hz, 0.45 * fs) / fs, c = std::cos(w);
     const double alpha = std::sin(w) / std::numbers::sqrt2, a0 = 1.0 + alpha;
     const double edge = high ? 1.0 + c : 1.0 - c;
-    return {0.5 * edge / a0, (high ? -edge : edge) / a0, 0.5 * edge / a0, -2.0 * c / a0, (1.0 - alpha) / a0};
+    return {0.5 * edge / a0, (high ? -edge : edge) / a0, -2.0 * c / a0, (1.0 - alpha) / a0};
 }
 F32x4 pairs(double a, double b) noexcept
 {
@@ -69,7 +69,6 @@ void StereoImage::prepare(double sampleRate) noexcept // rt-ok: message thread
             auto& f = filters_[static_cast<std::size_t>(q)][static_cast<std::size_t>(s)];
             f.b0 = pairs(a.b0, b.b0);
             f.b1 = pairs(a.b1, b.b1);
-            f.b2 = pairs(a.b2, b.b2);
             f.a1 = pairs(a.a1, b.a1);
             f.a2 = pairs(a.a2, b.a2);
         }
@@ -124,39 +123,36 @@ void StereoImage::process(const float* l, const float* r, int frames, bool count
     if (! active_ || frames <= 0 || frames > base::kBlockFrames || l == nullptr || r == nullptr)
         return;
     std::array<Sums, kSignals> block {};
-    std::array<float, 4 * static_cast<std::size_t>(base::kBlockFrames)> both; // {L R L R} a frame: two bands at once
+    // Run the two band pairs side by side. Each stage has b2 == b0, so its outer taps share a product.
+    const auto filter = [](Stage& f, F32x4 x) {
+        const auto edge = f.b0 * x;
+        const auto y = edge + f.s1;
+        f.s1 = f.b1 * x - f.a1 * y + f.s2;
+        f.s2 = edge - f.a2 * y;
+        return y;
+    };
+    auto filters = filters_;
+    auto full = F32x4::zero();
+    std::array<F32x4, kBands / 2> squares {}, products {};
     for (int i = 0; i < frames; ++i)
     {
-        const auto at = 4 * static_cast<std::size_t>(i);
-        both[at] = both[at + 2] = l[i];
-        both[at + 1] = both[at + 3] = r[i];
-        block[0].ll += l[i] * l[i];
-        block[0].rr += r[i] * r[i];
-        block[0].lr += l[i] * r[i];
-    }
-    for (int q = 0; q < kBands / 2; ++q)
-    {
-        auto f = filters_[static_cast<std::size_t>(q)][0], g = filters_[static_cast<std::size_t>(q)][1];
-        auto squares = F32x4::zero(), products = F32x4::zero();
-        for (int i = 0; i < frames; ++i)
+        const auto x = F32x4::set(l[i], r[i], l[i], r[i]);
+        // LL, RR and LR in sample order, including on a short block.
+        full = full + x * F32x4::set(l[i], r[i], r[i], l[i]);
+        for (std::size_t q = 0; q < filters.size(); ++q)
         {
-            const auto x = F32x4::load(both.data() + 4 * i);
-            const auto y = f.b0 * x + f.s1;
-            f.s1 = f.b1 * x - f.a1 * y + f.s2;
-            f.s2 = f.b2 * x - f.a2 * y;
-            const auto z = g.b0 * y + g.s1;
-            g.s1 = g.b1 * y - g.a1 * z + g.s2;
-            g.s2 = g.b2 * y - g.a2 * z;
-            squares = squares + z * z;
-            products = products + z * swapPairs(z);
+            const auto y = filter(filters[q][0], x);
+            const auto z = filter(filters[q][1], y);
+            squares[q] = squares[q] + z * z;
+            products[q] = products[q] + z * swapPairs(z);
         }
-        filters_[static_cast<std::size_t>(q)][0] = f;
-        filters_[static_cast<std::size_t>(q)][1] = g;
-        float s[4], p[4];
-        squares.store(s);
-        products.store(p);
-        block[static_cast<std::size_t>(1 + 2 * q)] = {s[0], s[1], p[0]};
-        block[static_cast<std::size_t>(2 + 2 * q)] = {s[2], s[3], p[2]};
+    }
+    block[0] = {full.lane(0), full.lane(1), full.lane(2)};
+    filters_ = filters;
+    for (std::size_t q = 0; q < filters.size(); ++q)
+    {
+        block[1 + 2 * q] = {squares[q].lane(0), squares[q].lane(1), products[q].lane(0)};
+        block[2 + 2 * q] = {squares[q].lane(2), squares[q].lane(3), products[q].lane(2)};
     }
     const float alpha =
         frames == base::kBlockFrames ? alphaBlock_ : 1.0f - std::exp(-perFrame_ * static_cast<float>(frames));

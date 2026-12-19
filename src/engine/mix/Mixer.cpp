@@ -195,6 +195,7 @@ void Mixer::prepare(double, int, MeterDetail meters)
     }
     busyRamps_ = 0;
     hardCut_ = 0;
+    silentTracks_ = false;
     returnRoute_.reset(static_cast<float>(global(GlobalParam::SendIntoMaster)));
     returnRamp_.reset(faderGain(global(GlobalParam::SendReturnVolume)));
     masterRamp_.reset(faderGain(global(GlobalParam::MasterVolume)));
@@ -268,6 +269,7 @@ void Mixer::setModulation(int track, StripMod which, float offset, bool hasOverr
 void Mixer::retarget(int track, int frame) noexcept
 {
     const StripParams p = effective(track);
+    levels_[static_cast<std::size_t>(track)] = {p.volume, p.send, p.pan};
     float gl = 1.0f, gr = 1.0f;
     panGains(p.pan, gl, gr);
     auto& r = rt_[static_cast<std::size_t>(track)].ramps;
@@ -370,6 +372,7 @@ void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     if (! live)
         return;
     std::swap(locks_[i], locks_[j]);
+    std::swap(levels_[i], levels_[j]);
     std::swap(mod_[i], mod_[j]);
     std::swap(override_[i], override_[j]);
     std::swap(overrideWeight_[i], overrideWeight_[j]);
@@ -478,11 +481,26 @@ bool Mixer::finishLanes(int track, const float* acc) noexcept
 void Mixer::beginTracks(BlockBuffers& b) noexcept
 {
     b.mainBus.clear();
+    silentTracks_ = false;
     if (xyTracks_ != 0)
         xyBus_.clear();
     sendUsed_ = false; // the send bus is cleared by its first tap (or by processSend): most blocks have no send
     stripOut_ = 0;
     std::memset(&meters_, 0, sizeof meters_);
+}
+
+bool Mixer::finishSilentTracks() noexcept
+{
+    if (busyRamps_ != 0 || hardCut_ != 0)
+        return false;
+    for (const auto& tr : rt_)
+        if (! tr.mute.settled())
+            return false;
+    silentTracks_ = true;
+    // beginTracks cleared the buses, meters and valid strips. Only the direct routing can still change.
+    for (std::size_t i = 0; i < mainGain_.size(); ++i)
+        mainGain_[i] = ((mainExcluded_ >> i) & 1u) != 0 ? 0.0f : 1.0f;
+    return true;
 }
 
 void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noexcept
@@ -605,8 +623,25 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
     res.out = true;
 }
 
+namespace
+{
+// Four consecutive strips routed to the same bus. Keep the partial sum in registers and preserve
+// the original left-to-right additions, including the first addition to the cleared bus.
+void addFour(float* dst, const float* a, const float* b, const float* c, const float* d) noexcept
+{
+    using base::simd::F32x4;
+    static_assert(kN % 4 == 0);
+    for (int i = 0; i < kN; i += 4)
+    {
+        const auto ab = F32x4::load(dst + i) + F32x4::load(a + i) + F32x4::load(b + i);
+        (ab + F32x4::load(c + i) + F32x4::load(d + i)).store(dst + i);
+    }
+}
+} // namespace
+
 void Mixer::endTracks(BlockBuffers& b) noexcept
 {
+    int summed = 0;
     for (int t = 0; t < kTracks; ++t)
     {
         const auto ti = static_cast<std::size_t>(t);
@@ -624,10 +659,25 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
         float& g = mainGain_[ti];
         if (g == target)
         {
-            if (target != 0.0f)
+            // Grouped strips still run their own sends and meters below.
+            if (target != 0.0f && t >= summed)
             {
-                dsp::add(bus.l, blk.l, kN);
-                dsp::add(bus.r, blk.r, kN);
+                const auto steady = [&](std::size_t i) { return rt_[i].result.out && mainGain_[i] == 1.0f; };
+                if (t + 4 <= kTracks && ((mainExcluded_ | xyTracks_) & (15u << t)) == 0 &&
+                    steady(ti + 1) && steady(ti + 2) && steady(ti + 3))
+                {
+                    const auto& next = b.track[ti + 1];
+                    const auto& third = b.track[ti + 2];
+                    const auto& last = b.track[ti + 3];
+                    addFour(bus.l, blk.l, next.l, third.l, last.l);
+                    addFour(bus.r, blk.r, next.r, third.r, last.r);
+                    summed = t + 4;
+                }
+                else
+                {
+                    dsp::add(bus.l, blk.l, kN);
+                    dsp::add(bus.r, blk.r, kN);
+                }
             }
         }
         else // to or from a direct output: a linear ramp of kMainFadeFrames
@@ -694,6 +744,14 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
+    // No return, monitor, click, preview, FX or gain changes: the cleared master meter already matches.
+    if (silentTracks_ && ! returnActive_ && monitorL_ == nullptr && ! b.auxActive && h.masterFx == nullptr &&
+        h.xyFx == nullptr && returnRoute_.idle() && masterRamp_.idle() && trimRamp_.idle())
+    {
+        b.master.clear();
+        return;
+    }
+    silentTracks_ = false;
     if (xyTracks_ != 0)
     {
         if (h.xyFx != nullptr)

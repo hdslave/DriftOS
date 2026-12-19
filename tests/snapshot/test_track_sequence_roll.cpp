@@ -1,7 +1,7 @@
 // SEQUENCE ROLL (PianoRoll.h, sequence/Commands.md): on a note track the switcher reads STEP | ROLL | GENERATE;
-// ROLL shows the whole pattern's notes (ruler, keys, bars, velocity lane, playhead). A tap selects the tapped note
+// ROLL shows the pattern or one bar (ruler, keys, bars, velocity lane, playhead). A tap selects the tapped note
 // (a second tap on it deselects), the step keys walk a step's chord, a drag pans the pitches, a tap on the keys
-// refits them, the velocity lane opens MOTION. The edits behind the gestures live in test_note_steps (domain).
+// refits them, the velocity lane opens AUTOMATION. The edits behind the gestures live in test_note_steps (domain).
 #include "snapshot/Screens.h"
 
 #include "gui/screens/sequence/SequenceView.h"
@@ -13,11 +13,11 @@
 namespace
 {
 // The roll's geometry over kRollPanel {16, 152, 1248, 300}: inner {32, 158, 1216, 288}, grid {96, 184, 1152, 218},
-// lane {96, 406, 1152, 40}, keys {32, 184, 64, 218}. Notes 60–72 fit two octaves plus margin (58–83), so a row is
-// 218/26 lpx and pitch p's bar stands at y 184 + (83 − p) * 218/26 + 2.
+// lane {96, 406, 1152, 40}, keys {32, 184, 64, 218}. Notes 60–72 fit with two rows of margin (58–74), so a row is
+// 218/17 lpx. Aim for the middle of the row.
 constexpr float kGridX0 = 96, kGridY0 = 184, kGridW = 1152, kGridH = 218;
-constexpr float kRowH = kGridH / 26, kTop = 83;
-float noteY(int pitch) { return kGridY0 + (kTop - pitch) * kRowH + 2; }
+constexpr float kRowH = kGridH / 17, kTop = 74;
+float noteY(int pitch) { return kGridY0 + (kTop - pitch + 0.5f) * kRowH; }
 float tickX(int tick) { return kGridX0 + kGridW * tick / (16 * 120); } // a 16-step pattern
 
 struct RollFixture
@@ -38,46 +38,49 @@ struct RollFixture
         REQUIRE(fx.shell->open("track.sequence"));
         fx.settle();
     }
-    void tap(float x, float y)
+    void touch(float x, float y, std::int16_t value)
     {
         hal::ControlEvent e;
         e.kind = hal::ControlEvent::Kind::Touch;
         e.control = hal::Control::Screen;
         e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
         e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
-        e.value = gui::touch::kDown;
-        fx.shell->dispatch(e, fx.now);
-        e.value = gui::touch::kUp;
-        fx.shell->dispatch(e, fx.now + 10);
+        e.value = value;
+        fx.shell->dispatch(e, fx.now += 10);
+    }
+    void tap(float x, float y)
+    {
+        touch(x, y, gui::touch::kDown);
+        touch(x, y, gui::touch::kUp);
     }
     void drag(float x0, float y0, float x1, float y1)
     {
-        hal::ControlEvent e;
-        e.kind = hal::ControlEvent::Kind::Touch;
-        e.control = hal::Control::Screen;
-        e.value = gui::touch::kDown;
-        e.x = static_cast<std::int16_t>(std::lround(x0 / gui::touch::kToCanvas));
-        e.y = static_cast<std::int16_t>(std::lround(y0 / gui::touch::kToCanvas));
-        fx.shell->dispatch(e, fx.now);
-        e.value = gui::touch::kDrag;
-        e.x = static_cast<std::int16_t>(std::lround(x1 / gui::touch::kToCanvas));
-        e.y = static_cast<std::int16_t>(std::lround(y1 / gui::touch::kToCanvas));
-        fx.shell->dispatch(e, fx.now + 10);
-        e.value = gui::touch::kUp;
-        fx.shell->dispatch(e, fx.now + 20);
+        touch(x0, y0, gui::touch::kDown);
+        touch(x1, y1, gui::touch::kDrag);
+        touch(x1, y1, gui::touch::kUp);
     }
     void toRoll()
     {
         tap(1088, 332); // the STEP | ROLL | GENERATE switcher's middle segment
         fx.settle();
     }
-    bool textPresent(std::string_view text)
+    bool textPresent(std::string_view text, bool inTools = false)
     {
         const auto& dl = fx.settle();
         for (const auto& c : dl.commands())
-            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text &&
+                (! inTools || (c.rect.y >= 456 && c.rect.y < 512)))
                 return true;
         return false;
+    }
+    void secondBar(int length = 32)
+    {
+        seq.length = seq.loopLength = length;
+        notes.push_back({64, 97, 17 * 120, 180, 17, 0});
+        seq.notes = notes;
+        seq.cells[17].kind = gui::StepKind::Full;
+        fx.shell->state().bars.setCount(2);
+        toRoll();
     }
     int ringStrokes() // the selection ring: strokes inside the grid (buttons focus outside it)
     {
@@ -100,7 +103,8 @@ TEST_CASE("snapshot.track_sequence.roll: note tracks offer ROLL; the roll draws 
     CHECK(f.textPresent("GENERATE"));
     f.toRoll();
     CHECK(f.textPresent("ROLL"));
-    CHECK(f.textPresent("1.1")); // the ruler's first bar
+    CHECK(f.textPresent("BAR 1")); // one bar uses the step keys' numbers
+    CHECK(f.textPresent("16"));
     CHECK(f.textPresent("C5"));  // the keys' strip labels every C in view (60, 72)
     CHECK(f.textPresent("C6"));
     CHECK(f.ringStrokes() == 0); // nothing selected yet
@@ -173,7 +177,7 @@ TEST_CASE("snapshot.track_sequence.roll: a drag pans the pitches, a tap on the k
     RollFixture f;
     f.toRoll();
     REQUIRE(f.textPresent("C5"));
-    f.drag(500, 300, 500, 400); // a row per row's height: C5 scrolls out, C7 in
+    f.drag(500, 230, 500, 390); // a row per row's height: C5 scrolls out, C7 in
     f.fx.settle();
     CHECK(! f.textPresent("C5"));
     CHECK(f.textPresent("C7"));
@@ -182,7 +186,7 @@ TEST_CASE("snapshot.track_sequence.roll: a drag pans the pitches, a tap on the k
     CHECK(f.textPresent("C5"));
 }
 
-TEST_CASE("snapshot.track_sequence.roll: the velocity lane opens MOTION", "[snapshot][roll]")
+TEST_CASE("snapshot.track_sequence.roll: the velocity lane opens AUTOMATION", "[snapshot][roll]")
 {
     RollFixture f;
     f.toRoll();
@@ -196,12 +200,288 @@ TEST_CASE("piano roll: a tap on a bar hits its own row, not the one above", "[ro
     m.panel = {16, 152, 1248, 300};
     m.lengthSteps = 16;
     m.topNote = 83;
-    m.rowH = 218.0f / 26; // the fit for notes 60–72 (two octaves plus margin: 58–83)
+    m.rowH = 218.0f / 26; // a dense pitch view
     const gui::RollNote note {64, 90, 120, 120, 1, 0};
     m.notes = std::span<const gui::RollNote>(&note, 1);
     const float x = (m.xOfTick(120) + m.xOfTick(240)) / 2;
     const float y = m.noteY(64) + m.rowH / 2; // the middle of pitch 64's bar
+    CHECK(m.noteAt(x, m.gridRect().y) == 83); // the pixel on the top boundary belongs to its own row
     CHECK(m.noteAt(x, y) == 64);
     CHECK(m.pick(x, y) == 0);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: zoom centres a selection, FIT restores pitch range and row height",
+          "[snapshot][roll]")
+{
+    RollFixture f;
+    f.toRoll();
+    CHECK(f.textPresent("TAP TO ADD OR SELECT"));
+    CHECK(f.textPresent("VEL"));
+    f.tap(tickX(180), noteY(64));
+    CHECK(f.textPresent("E5", true));
+    CHECK(f.textPresent("BAR 1", true));
+    CHECK(f.textPresent("STEP 02", true));
+    CHECK(f.textPresent("VEL 90", true));
+    CHECK(f.textPresent("LEN 1.00", true));
+    f.tap(264, 484); // ZOOM +
+    CHECK(f.ringStrokes() == 1);
+    CHECK_FALSE(f.textPresent("C6"));
+    CHECK(f.textPresent("F#5")); // the larger keys have labels between Cs
+    f.tap(65, 484); // ZOOM -
+    f.fx.settle();
+    f.tap(264, 484);
+    f.fx.settle();
+    f.tap(166, 484); // FIT
+    CHECK(f.textPresent("C6"));
+    CHECK(f.textPresent("C5"));
+    f.tap(820, 484); // DONE leaves the note intact
+    CHECK(f.ringStrokes() == 0);
+    f.tap(tickX(180), noteY(64)); // the original geometry is back
+    CHECK(f.ringStrokes() == 1);
+    f.drag(64, 300, 64, 200); // zoom by dragging the keys
+    f.fx.settle();
+    f.tap(64, 300);
+    CHECK(f.textPresent("C6"));
+    CHECK(f.textPresent("C5"));
+    f.tap(tickX(180), noteY(64));
+    CHECK(f.ringStrokes() == 0);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: one bar magnifies the selection, bar keys page and ALL restores the overview",
+          "[snapshot][roll]")
+{
+    RollFixture f;
+    f.secondBar();
+    REQUIRE(f.textPresent("1 BAR"));
+    f.tap(tickX(17 * 60 + 30), noteY(64)); // step 18 in a 32-step grid
+    REQUIRE(f.textPresent("E5", true));
+    CHECK(f.textPresent("BAR 2", true));
+    CHECK(f.textPresent("STEP 02", true));
+    f.tap(468, 484);
+    CHECK(f.textPresent("BAR 2"));
+    CHECK_FALSE(f.textPresent("BAR 1"));
+    CHECK(f.ringStrokes() == 1);
+    f.tap(tickX(180), noteY(64));
+    CHECK(f.ringStrokes() == 0);
+    f.tap(565, 580); // BAR1
+    CHECK(f.textPresent("BAR 1"));
+    CHECK_FALSE(f.textPresent("BAR 2"));
+    f.tap(374, 484); // ALL
+    CHECK(f.textPresent("2.1"));
+}
+
+TEST_CASE("snapshot.track_sequence.roll: an edit on a partial last bar addresses the absolute step and pitch",
+          "[snapshot][roll]")
+{
+    RollFixture f;
+    f.secondBar(20);
+    f.tap(684, 580); // BAR2
+    f.fx.settle();
+    f.tap(468, 484);
+    REQUIRE(f.textPresent("BAR 2"));
+    CHECK_FALSE(f.textPresent("16"));
+    gui::UiCommand add {};
+    f.fx.onCommand = [&](const auto& c) {
+        if (c.id == "seq.rollAdd")
+            add = c;
+        return false;
+    };
+    f.tap(kGridX0 + kGridW * 0.875f, noteY(69));
+    CHECK(add.id == "seq.rollAdd");
+    CHECK(add.b == 19);
+    CHECK(add.c == 69);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: CLEAR and QUANTIZE act on the selected note across bars", "[snapshot][roll]")
+{
+    RollFixture f;
+    f.secondBar();
+    f.tap(tickX(17 * 60 + 30), noteY(64));
+    REQUIRE(f.ringStrokes() == 1);
+    gui::UiCommand edit {};
+    f.fx.onCommand = [&](const auto& c) {
+        if (c.id == "seq.confirmClear" || c.id == "seq.quantize")
+            edit = c;
+        return true;
+    };
+    f.tap(1068, 580);
+    CHECK(edit.id == "seq.confirmClear");
+    CHECK(edit.b == 1);
+    CHECK(edit.c == 2);
+    f.tap(1204, 580);
+    CHECK(edit.id == "seq.quantize");
+    CHECK(edit.b == 1);
+    CHECK(edit.c == 2);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: bar follow during touch cannot add to another page", "[snapshot][roll]")
+{
+    RollFixture f;
+    f.secondBar();
+    f.tap(468, 484);
+    REQUIRE(f.textPresent("BAR 1"));
+    int edits = 0;
+    f.fx.onCommand = [&](const auto& c) {
+        if (c.id == "seq.rollAdd")
+            ++edits;
+        return true;
+    };
+    f.touch(tickX(540), noteY(68), gui::touch::kDown);
+    f.fx.shell->state().bars.followStep(16, false);
+    REQUIRE(f.textPresent("BAR 2"));
+    f.touch(tickX(540), noteY(68), gui::touch::kUp);
+    CHECK(edits == 0);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: a high isolated note fits and empty patterns explain the first tap",
+          "[snapshot][roll]")
+{
+    RollFixture f;
+    f.seq.notes = {};
+    f.toRoll();
+    CHECK(f.textPresent("TAP GRID TO ADD A NOTE"));
+    const gui::RollNote high {127, 127, 0, 120, 0, 0};
+    f.seq.notes = {&high, 1};
+    f.fx.settle();
+    f.tap(tickX(60), kGridY0 + 6);
+    CHECK(f.textPresent("G10", true));
+    CHECK(f.textPresent("BAR 1", true));
+    CHECK(f.textPresent("STEP 01", true));
+    CHECK(f.textPresent("VEL 127", true));
+    CHECK(f.ringStrokes() == 1);
+    f.seq.notes = {};
+    CHECK_FALSE(f.textPresent("DONE"));
+}
+
+TEST_CASE("snapshot.track_sequence.roll: DONE cancels a double tap without removing the note", "[snapshot][roll]")
+{
+    RollFixture f;
+    f.toRoll();
+    int deletes = 0;
+    f.fx.onCommand = [&](const auto& c) {
+        if (c.id == "seq.rollDelete")
+            ++deletes;
+        return false;
+    };
+    f.tap(tickX(60), noteY(60));
+    f.tap(820, 484);
+    f.tap(tickX(60), noteY(60));
+    CHECK(deletes == 0);
+    f.tap(tickX(60), noteY(60));
+    CHECK(deletes == 1);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: double tap also removes an already selected note", "[snapshot][roll]")
+{
+    RollFixture f;
+    f.toRoll();
+    int deletes = 0;
+    f.fx.onCommand = [&](const auto& c) {
+        if (c.id == "seq.rollDelete")
+            ++deletes;
+        return false;
+    };
+    const auto tapNote = [&] { f.tap(tickX(60), noteY(60)); };
+    tapNote();
+    REQUIRE(f.ringStrokes() == 1);
+    f.fx.now += 600; // the selection is older than the double-tap window
+    tapNote();
+    CHECK(deletes == 0);
+    // Draw one frame between taps. settle() would advance two seconds past the double-tap window.
+    f.fx.dl.clear();
+    f.fx.shell->frame(f.fx.dl, f.fx.now += 32);
+    tapNote();
+    CHECK(deletes == 1);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: a pinned bar only draws its own playhead", "[snapshot][roll]")
+{
+    RollFixture f;
+    f.secondBar();
+    f.tap(684, 580);
+    f.fx.settle();
+    f.tap(468, 484);
+    REQUIRE(f.textPresent("BAR 2"));
+    f.fx.shell->state().playing = true;
+    const auto playhead = [&](int step) {
+        f.seq.playStep = step;
+        f.seq.playFraction = 0.5f;
+        for (const auto& c : f.fx.settle().commands())
+            if (c.op == gui::DrawCmd::Op::Fill && c.rect.y == 158 && c.rect.w == 2 && c.rect.bottom() == 446)
+                return c.rect.x + 1;
+        return -1.0f;
+    };
+    CHECK(playhead(1) < 0);
+    CHECK(playhead(17) == tickX(60));
+    CHECK(playhead(32) == tickX(15 * 120 + 60));
+}
+
+TEST_CASE("piano roll: key and inspector labels span the complete MIDI range", "[roll]")
+{
+    CHECK(gui::PianoRoll::noteName(0) == "C0");
+    CHECK(gui::PianoRoll::noteName(61) == "C#5");
+    CHECK(gui::PianoRoll::noteName(119) == "B9");
+    CHECK(gui::PianoRoll::noteName(120) == "C10");
+    CHECK(gui::PianoRoll::noteName(126) == "F#10");
+    CHECK(gui::PianoRoll::noteName(127) == "G10");
+}
+
+TEST_CASE("piano roll: selection lines up across ruler, overlapping notes and velocity lane", "[roll]")
+{
+    gui::PianoRollModel m;
+    m.firstStep = 16;
+    m.lengthSteps = 16;
+    const gui::RollNote notes[] = {{66, 100, 2040, 360, 17, 0}, {66, 90, 2160, 120, 18, 0}};
+    m.notes = notes;
+    m.selected = 0;
+    gui::DrawList dl;
+    gui::FocusState focus;
+    const gui::TextMeasure measure;
+    const gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
+    gui::PianoRoll::draw(dl, ctx, m);
+
+    const float x = m.xOfTick(notes[0].start);
+    const float stepW = m.xOfTick(notes[1].start) - x;
+    const float y = m.noteY(notes[0].note);
+    bool ruler = false, lane = false, laterNote = false, outline = false, labelled = false;
+    for (const auto& c : dl.commands())
+    {
+        const auto& r = c.rect;
+        if (c.op == gui::DrawCmd::Op::Fill)
+        {
+            if (r.y == m.inner().y && c.argb == ctx.palette.accent)
+                ruler = r.x + r.w / 2 == x + stepW / 2;
+            if (r.y == m.laneRect().y && r.x == x && r.w == stepW)
+                lane = true;
+            if (r.x == x + stepW && r.y > y && r.bottom() < y + m.rowH)
+                laterNote = true;
+        }
+        if (c.op == gui::DrawCmd::Op::Stroke && r.x < x && r.right() > x + stepW)
+            outline = laterNote;
+        if (c.op == gui::DrawCmd::Op::Text && r.x < m.gridRect().x && dl.textOf(c) == "F#5")
+            labelled = true;
+    }
+    CHECK(labelled);
+    CHECK(ruler);
+    CHECK(lane);
+    CHECK(outline);
+}
+
+TEST_CASE("piano roll: clipped notes and close neighbours in a later bar", "[roll]")
+{
+    gui::PianoRollModel m;
+    m.firstStep = 16;
+    m.lengthSteps = 16;
+    m.topNote = 70;
+    const gui::RollNote notes[] = {{60, 100, 1800, 180, 15, 0}, {60, 100, 1980, 120, 16, 0},
+                                   {60, 100, 3840, 120, 32, 0}};
+    m.notes = notes;
+    const float y = m.noteY(60) + m.rowH / 2;
+    CHECK(m.tickAt(kGridX0) == 1920);
+    CHECK(m.pick(kGridX0 + 1, y) == 0);
+    CHECK(m.pick(m.xOfTick(1980) - 1, y) == 0);
+    CHECK(m.pick(m.xOfTick(1980) + 1, y) == 1);
+    CHECK(m.pick(m.gridRect().right() - 1, y) == -1);
+    CHECK(m.noteAt(m.gridRect().right(), y) == -1);
 }
 } // namespace

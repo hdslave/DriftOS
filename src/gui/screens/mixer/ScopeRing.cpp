@@ -1,5 +1,7 @@
 #include "gui/screens/mixer/ScopeRing.h"
 
+#include "gui/screens/mixer/ScopePeak.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -57,14 +59,8 @@ ScopeRing::Peaks ScopeRing::take(const ScopeView& v) noexcept
         return {};
     count_ = static_cast<int>(v.total - 2 - next_); // … and two after it
     const auto mask = static_cast<std::uint32_t>(v.capacity) - 1u;
-    Peaks p;
-    for (int i = 0; i < count_; ++i)
-    {
-        const auto at = (static_cast<std::uint32_t>(next_) + static_cast<std::uint32_t>(i)) & mask;
-        p.x = std::max(p.x, std::abs(v.traces[0].samples[at]));
-        p.y = std::max(p.y, std::abs(v.traces[1].samples[at]));
-    }
-    return p;
+    const auto first = static_cast<std::uint32_t>(next_);
+    return {scopePeak(v.traces[0].samples, mask, first, count_), scopePeak(v.traces[1].samples, mask, first, count_)};
 }
 
 void ScopeRing::draw(const ScopeView& v, Peaks gain, float seconds, float trailSeconds) noexcept

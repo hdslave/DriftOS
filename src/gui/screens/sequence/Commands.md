@@ -18,24 +18,28 @@
 
 ### ROLL
 
-On a note track (MIDI / AS-1 / PLUGIN) the mode switcher reads STEP | ROLL | GENERATE and ROLL shows the piano roll
-(PianoRoll.h) instead of the grid: the whole pattern's sounding notes, derived from the steps' triggers and NOTE locks
-(domain/NoteSteps.h, as the engine sends them). The roll spans the pattern's LENGTH and shows the stored triggers;
-GENERATE paints the grid only. The selection is one note (its step and chord slot) and mirrors into the targets, so
-columns 1–3, CLEAR and QUANTIZE act on the selected note's step; it survives edits and clears on track, scene, pattern
-or project change. A tap selects a note (an empty tap adds the step's note at that pitch), a second tap on one note
-removes it, a drag pans the pitches, a drag on the keys' strip zooms them, a tap there refits them; the velocity lane
-opens MOTION. Touch holds the step only in STEP mode. The SELECTOR push removes the selected note (then its neighbour,
-so repeated pushes clear a run); the step keys select the notes of their steps (a chord's in turn, then nothing).
-SHIFT moves the selected note a step per detent (fine: its micro timing ±47; no selection: the whole pattern, as STEP
-mode's SHIFT + ALL), LENGTH its gate in steps (the MidiLength lock; the track's LENGTH without a selection), NOTE its
-pitch (an octave, fine a semitone, per detent; a chord member's NOTE lock holds its offset from the root).
+On MIDI, AS-1 and PLUGIN tracks, tap ROLL in STEP | ROLL | GENERATE to see the stored triggers and NOTE locks.
+GENERATE paints the STEP grid only. ALL shows the full pattern. On longer patterns, 1 BAR expands the selected
+note's bar or the current edit bar. It uses the same BAR buttons and follow setting as the step keys. A short
+last bar fills the grid. A touch interrupted by a page change writes nothing.
 
-- `seq.rollAdd` — a = track, b = step 0–127, c = pitch 0–127: the pitch sounds on the step (an empty or PARAM step gets
-a trigger of the entry type — PARAM entry voices FULL — and a NOTE lock, a trigger silenced by a MidiVelocity lock of 0
-the NOTE lock; the voiced step loses any NOTE2–4 lock and a MidiVelocity lock of 0. A sounding step takes the pitch as a
-chord member when a slot is free). One undo step. False when the pitch already sounds there or the step is full (the
-second note of an AS-1 track with the AS-1 synth preset). The screen refuses a silenced step ("Step silenced").
+Tap an empty cell to add a pitch. Tap a note to select it, tap DONE to deselect, or double-tap the note to
+remove it. Pressing SELECTOR removes the selection and selects the next note. The step keys cycle through a
+step's chord and then deselect. Drag the grid vertically to pan. Drag the keys to zoom or tap ZOOM + or ZOOM -
+to zoom around the selected pitch or the middle of the view. FIT or a tap on the keys restores the full pitch
+range of the phrase. Tap VEL or its lane to open AUTOMATION.
+
+The highlighted key, step and velocity stem identify the selection. The readout shows its pitch, bar,
+step within the bar, velocity and gate length in steps. Timing, velocity and length belong to the whole step.
+Columns 1–3, CLEAR and QUANTIZE target the selected step, even across bars. SHIFT moves it to an empty step
+(fine adjusts micro timing by 1/48 step). Without a selection, SHIFT rotates the whole pattern. LENGTH adjusts
+the selected step's gate or the track default. NOTE changes pitch by octaves or, in fine mode, semitones.
+Chord members store an offset from the root, so changing the root transposes the chord.
+
+- `seq.rollAdd` — a = track, b = step 0–127, c = pitch 0–127. An empty or PARAM step gets a trigger of the entry
+type (FULL for PARAM entry) and a NOTE lock. A sounding step takes a chord member when a slot is free.
+The screen refuses a silenced step ("Step silenced"). One undo step. False for an existing pitch or a full
+step, including a second note on an AS-1 track with the AS-1 synth preset.
 - `seq.rollMove` — a = track, b = from step, c = to step: the trigger and its locks move to an empty step. One undo
 step; consecutive moves coalesce. False when the target holds a trigger; the target's own locks give way to the moved
 ones.

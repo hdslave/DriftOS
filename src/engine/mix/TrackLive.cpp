@@ -15,7 +15,8 @@ void publishTrackLive(const Mixer& mixer, const sources::SourceBank& sources, Tr
     {
         const auto i = static_cast<std::size_t>(t);
         const auto bit = static_cast<std::uint16_t>(1u << t);
-        const StripParams heard = mixer.applied(t), stored = mixer.strip(mixer.scene(), t);
+        const auto heard = mixer.levels(t);
+        const auto& stored = mixer.strip(mixer.scene(), t);
         out.volume[i] = heard.volume;
         out.pan[i] = heard.pan;
         out.send[i] = heard.send;
