@@ -90,9 +90,8 @@ struct SamplePool::Job
     // The stock "<sample>.dat" (SampleAdjunctData: bars, BPM), when present and readable.
     void readSidecar()
     {
-        const fs::path dat = file.string() + ".dat";
-        std::error_code ec;
-        if (! fs::is_regular_file(dat, ec))
+        const auto dat = interop::sp16::sampleSidecar(file);
+        if (dat.empty())
             return;
         auto bytes = base::os::readFile(dat.string(), interop::sp16::kMaxWavDatBytes + 1);
         if (! bytes)

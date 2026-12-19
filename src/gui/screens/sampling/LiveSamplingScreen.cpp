@@ -316,8 +316,6 @@ public:
             return true;
         }
         settings_.set(k, spec.step(settings_.get(k), detents, fine));
-        if (k == kLiveNudge) // SMP-024: the window slides, the loop follows
-            host_->command({"live.nudge", static_cast<int>(std::lround(settings_.get(k))), 0, 0});
         return true;
     }
 

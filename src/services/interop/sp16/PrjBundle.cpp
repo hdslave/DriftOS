@@ -104,7 +104,10 @@ Result<PrjBundleImport> importPrjFile(const fs::path& prj, const fs::path& bundl
     auto o = options;
     if (o.disk.diskRoot.empty())
         o.disk.diskRoot = inferDiskRoot(fs::absolute(prj));
-    auto sidecar = readOptionalSidecar(prj.string() + std::string(kProjectSidecarSuffix));
+    const auto extra = stockChild(prj.string() + std::string(kProjectSidecarSuffix));
+    std::error_code ec;
+    auto sidecar = extra.empty() || fs::is_symlink(extra, ec) ? Result<std::vector<std::byte>>(std::vector<std::byte> {})
+                                                            : readOptionalSidecar(extra);
     if (! sidecar)
         return sidecar.error();
     return importPrjBytes(bytes.value(), prj.filename().string(), bundle, o, sidecar.value());

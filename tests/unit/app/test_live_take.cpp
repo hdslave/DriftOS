@@ -1442,7 +1442,8 @@ TEST_CASE("live take: the stored region, engine and reopened project play just t
     playPad(500);
     REQUIRE(r.cmd("live.nudge", -700));
     check(0);
-    REQUIRE(r.cmd("sampling.set", gui::screens::kLiveNudge, 125));
+    REQUIRE(r.cmd("sampling.set", gui::screens::kLiveNudge, 100));
+    REQUIRE(r.cmd("sampling.set", gui::screens::kLiveNudge, 125)); // one knob gesture after the direct nudge
     check(625);
     REQUIRE(r.bus().undo());
     check(0);

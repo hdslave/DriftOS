@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cctype>
 #include <memory>
-#include <set>
 #include <system_error>
 
 namespace services::library
@@ -126,12 +125,16 @@ Entry fileEntry(const fs::path& f, std::string aliasPath, bool removable, bool m
     else
         e.readable = false;
     if (maySidecar)
-        if (auto bytes = base::os::readFile(f.string() + ".dat", interop::sp16::kMaxWavDatBytes + 1))
-            if (auto dat = interop::sp16::parseWavDat(bytes.value()))
-            {
-                e.bpm = std::max(0.0, dat.value().bpm);
-                e.bars = std::max(0.0, dat.value().bar);
-            }
+    {
+        const auto file = interop::sp16::sampleSidecar(f);
+        if (! file.empty())
+            if (auto bytes = base::os::readFile(file.string(), interop::sp16::kMaxWavDatBytes + 1))
+                if (auto dat = interop::sp16::parseWavDat(bytes.value()))
+                {
+                    e.bpm = std::max(0.0, dat.value().bpm);
+                    e.bars = std::max(0.0, dat.value().bar);
+                }
+    }
     return e;
 }
 
@@ -150,7 +153,7 @@ std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPa
 {
     std::vector<Entry> out;
     std::vector<std::string> audio;
-    std::set<std::string> sidecars; // "<sample>" of each "<sample>.dat": no lookup for the common no-sidecar case
+    bool sidecars = false; // no lookup for the common no-sidecar folder
     for (auto& item : readFolder(folder))
     {
         if (item.folder)
@@ -158,11 +161,11 @@ std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPa
         else if (isAudioFileName(item.name)) // LIB-010: non-audio files are not listed
             audio.push_back(std::move(item.name));
         else if (endsWithNoCase(item.name, ".dat"))
-            sidecars.insert(item.name.substr(0, item.name.size() - 4));
+            sidecars = true;
     }
     out.reserve(out.size() + audio.size());
     for (const auto& name : audio)
-        out.push_back(fileEntry(folder / name, aliasPath + "/" + name, removable, sidecars.count(name) != 0));
+        out.push_back(fileEntry(folder / name, aliasPath + "/" + name, removable, sidecars));
     sortEntries(out, sort);
     return out;
 }

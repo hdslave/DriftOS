@@ -56,6 +56,34 @@ TEST_CASE("stock disk: URLs resolve through volumes and aliases; sidecars are re
     CHECK_FALSE(strict.locate("$Int0/%Tmp/elsewhere/kick.wav", r)); // no name search
 }
 
+TEST_CASE("stock disk: FAT path spelling survives a backup without guessing between duplicates", "[services][interop]")
+{
+    INTEROP_FIXTURE(g, "full");
+    const auto usb = interop_test::runDir() / "mixed-case";
+    const auto folder = usb / "SAMPLES" / "Drums";
+    fs::create_directories(folder);
+    std::ofstream(folder / "KICK.WAV") << "RIFF";
+    fs::copy_file(g.diskRoot / "Samples" / "kick.wav.dat", folder / "kick.Wav.DAT");
+    StockDisk disk({g.diskRoot, {{"$Ext0", usb}}, true, 20000, 8});
+    MigrationReport r;
+    const auto hit = disk.locate("$Ext0/%Smp/drums/Kick.wav", r);
+    REQUIRE(hit);
+    REQUIRE(hit->sidecar);
+    CHECK(hit->sidecar->sampleNum == 20671);
+    CHECK_FALSE(hit->byName);
+    std::ofstream(folder / "kick.wav") << "another";
+    if (! fs::equivalent(folder / "KICK.WAV", folder / "kick.wav"))
+    {
+        CHECK_FALSE(disk.locate("$Ext0/%Smp/drums/Kick.wav", r));
+        REQUIRE(disk.locate("$Ext0/%Smp/Drums/KICK.WAV", r));
+    }
+    fs::create_directories(usb / "Other");
+    std::ofstream(usb / "Other" / "kick.wav") << "other";
+    StockDisk backup({usb, {}, true, 20000, 8});
+    CHECK_FALSE(backup.locate("$Int0/%Smp/Lost/kick.wav", r));
+    CHECK(reported(r, "kick.wav", "ambiguous"));
+}
+
 TEST_CASE("stock disk: a mapped volume is tried first; a link off the disk is refused", "[services][interop]")
 {
     INTEROP_FIXTURE(g, "full");

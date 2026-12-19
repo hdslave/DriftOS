@@ -11,6 +11,7 @@
 #include "services/interop/sp16/PrjBundle.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StepMatrix.h"
+#include "services/interop/sp16/StockDisk.h"
 #include "services/interop/sp16/StockPackage.h"
 #include "services/library/Decoder.h"
 
@@ -126,8 +127,7 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
                 return std::nullopt;
             }
             sp::PackSample s {std::move(data.value()), std::nullopt};
-            const fs::path dat = it->second.string() + ".dat";
-            if (fs::is_regular_file(dat, ec))
+            if (const auto dat = sp::sampleSidecar(it->second); ! dat.empty())
                 if (auto d = base::os::readFile(dat.string(), kMaxSidecarBytes))
                     s.sidecar = std::move(d.value());
             ++out.samples;

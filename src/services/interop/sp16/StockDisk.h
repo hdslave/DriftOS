@@ -24,6 +24,11 @@ namespace services::interop::sp16
 {
 namespace fs = std::filesystem;
 
+// A copied FAT folder on a case-sensitive host. Prefer exact names, otherwise require a unique match.
+// Returns an empty path for missing or ambiguous names. Callers enforce their own link policy.
+fs::path stockChild(const fs::path& path);
+fs::path sampleSidecar(const fs::path& audio);
+
 // SampleAdjunctData (.wav.dat): an uncompressed tree, at most 64 KB.
 struct WavDat
 {
@@ -77,7 +82,7 @@ struct StockDiskOptions
 {
     fs::path diskRoot;                // the project's disk (inferDiskRoot) for unmapped URLs
     std::vector<StockVolume> volumes; // an explicit mapping confines that volume to these roots
-    bool searchByName = true;         // a URL not found where it points: the first file of that name on the disks
+    bool searchByName = true;         // a URL not found where it points: only a unique name on the disks
     int indexMaxFiles = 20000, indexMaxDepth = 8;
 };
 
@@ -109,7 +114,7 @@ private:
     StockDiskOptions options_;
     std::map<std::string, StockSample> found_;
     std::map<std::string, std::string> idOfFile_; // canonical path → pool id
-    std::map<std::string, fs::path> index_;       // lower-case file name → first file of that name
+    std::map<std::string, fs::path> index_;       // lower-case file name → unique match or empty
     bool indexed_ = false;
 };
 } // namespace services::interop::sp16

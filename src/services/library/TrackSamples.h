@@ -98,7 +98,9 @@ public:
     }
     // The pool entry for a file just loaded with loadFile: id = LoadInfo::contentId, path = its alias under the roots
     // (absolute outside them), name = the file name without extension.
-    model::SampleRef refFor(const std::filesystem::path& file, const LoadInfo& info) const;
+    // Identical audio can have different stock tempo files. Keep the two paths distinct in the project.
+    model::SampleRef refFor(const std::filesystem::path& file, const LoadInfo& info,
+                            const model::Project* project = nullptr) const;
 
     std::function<void(base::SceneIndex, base::TrackIndex, const dsp::SampleBuffer*)> onInstalled;
 

@@ -17,7 +17,6 @@
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "gui/screens/setslice/SliceView.h"
-#include "gui/screens/playback/SampleView.h"
 #include "gui/widgets/Dialog.h"
 #include "gui/widgets/ListPopup.h"
 #include "gui/widgets/Message.h"
@@ -382,8 +381,8 @@ std::unique_ptr<PopupWidget> makeSaveSelection(const PopupSpec& s, ScreenHost& h
     DialogRequest d;
     d.title.assign(s.title);
     d.prompt = "Save selection as:";
-    const auto sample = screens::sampleOf(h, h.state().selectedTrack);
-    d.text = sample.name.empty() ? std::string("SELECTION") : std::string(sample.name) + " SEL";
+    const auto* name = h.viewAs<std::string>("sampling.saveName");
+    d.text = name != nullptr ? *name : "SELECTION";
     d.buttons = {{"CANCEL", ButtonStyle::Plain}, {"SAVE & REPLACE", ButtonStyle::Primary}, {"SAVE", ButtonStyle::Plain}};
     d.validate = [](std::string_view text) -> std::string
     {
