@@ -603,7 +603,7 @@ const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& c
     return ctx_;
 }
 
-void FxSlotBank::publish(FxMeterFeed& f) const noexcept
+void FxSlotBank::publish(FxMeterFeed& f) noexcept
 {
     f.blockIndex = blockIndex_;
     f.meteredSlot = static_cast<std::int8_t>(metered_);
@@ -619,14 +619,16 @@ void FxSlotBank::publish(FxMeterFeed& f) const noexcept
     }
     if (metered_ >= 0)
     {
-        const auto& p = slot(metered_);
-        f.inPeak = p.inPeak();
-        f.outPeak = p.outPeak();
-        f.telemetry[0] = p.telemetry(0);
-        f.telemetry[1] = p.telemetry(1);
+        const auto m = slot(metered_).takeMeters();
+        for (int c = 0; c < 2; ++c)
+        {
+            f.inPeak[c] = m.in[c];
+            f.outPeak[c] = m.out[c];
+            f.telemetry[c] = m.telemetry[c];
+        }
     }
     else
-        f.inPeak = f.outPeak = f.telemetry[0] = f.telemetry[1] = 0.0f;
+        f.inPeak[0] = f.inPeak[1] = f.outPeak[0] = f.outPeak[1] = f.telemetry[0] = f.telemetry[1] = 0.0f;
 }
 void FxSlotBank::publishInserts(int track, FxInsertLive& f) const noexcept
 {

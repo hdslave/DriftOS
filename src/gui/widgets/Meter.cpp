@@ -365,7 +365,7 @@ MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const Ui
     const auto& f = feeds != nullptr ? *feeds : silent;
     const bool send = binds == "send";
     const bool xy = binds == "xy";
-    const auto& l = xy ? f.xy() : (send ? f.send() : f.master());
+    const auto& l = xy ? f.xy() : (send ? f.send() : (binds == "phones" ? f.phones() : f.master()));
     MeterModel m;
     m.caption = xy ? kXyOutputLabels[f.xyOutput()] : (send ? "SEND" : "MASTER");
     for (int ch = 0; ch < 2; ++ch)

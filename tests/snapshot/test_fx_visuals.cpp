@@ -240,7 +240,8 @@ TEST_CASE("fx visuals: the compressor's IN / GR bars follow view fx.live", "[sna
                 ++n;
         return n;
     };
-    CHECK(bars(pal.meterLow, start, 0.7f) == 2);
-    CHECK(bars(pal.meterLow, start, 0.4f) == 2);
+    const auto onScale = [](float linear) { return 1 + 20 * std::log10(linear) / 52; }; // −52 … 0 dBFS, as THRESHOLD
+    CHECK(bars(pal.meterLow, start, onScale(0.7f)) == 2);
+    CHECK(bars(pal.meterLow, start, onScale(0.4f)) == 2);
     CHECK(bars(pal.text2, (start + end) / 2, 0.5f) == 1);
 }

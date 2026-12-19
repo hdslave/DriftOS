@@ -175,7 +175,9 @@ public:
         if (! r.missing.empty())
             APP_LOG_WARN("render", "%s: rendered without %zu plug-in(s): %s", file.filename().string().c_str(),
                          r.missing.size(), r.missing.front().c_str());
-        status_.peakDb = peakDb;
+        const double over = job.bitDepth < 32 ? std::max(peakDb, 0.0) : 0.0; // lint-ok: a bit depth
+        status_.clippedDb = std::max(status_.clippedDb, over);
+        status_.peakDb = std::max(status_.written > 1 ? status_.peakDb : -120.0, peakDb - over);
         status_.bars = r.sixteenths / 16.0; // lint-ok: sixteenths per bar
         status_.bpm = r.bpm;
         if (toTrack_)

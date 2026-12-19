@@ -2,8 +2,9 @@
 // response, 2 lpx with a 12 % fill. 256 points, evaluated only when the model changes (≤ 0.3 ms on the A9).
 //   eqCurve (2 BAND EQ; CHANNEL EQ draws up to 5 bands): 0 dB line, the combined response of the model's bands,
 //     numbered handles ① ② … (Ø 24) at each band's frequency / gain.
-//   filterCurve (FILTER): TYPE / SLOPE / RESONANCE / GAIN response, a 1 lpx text-2 cut-off line.
-// The responses are display approximations (analogue prototypes), not the effect's exact transfer function.
+//   filterCurve (FILTER, AUTO WAH): TYPE / SLOPE / RESONANCE / GAIN / MIX response, a 1 lpx text-2 cut-off line.
+// The responses are the effects' own (EffectLaws.h).
+#include "gui/screens/effects/visuals/EffectLaws.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
 #include "gui/screens/effects/visuals/VisualDraw.h"
 
@@ -23,40 +24,22 @@ float frequencyAt(int i) noexcept
     return 20.0f * std::pow(10.0f, 3.0f * static_cast<float>(i) / (kPoints - 1));
 }
 
-// Second-order magnitude (dB) of a low/high/band-pass prototype at ratio r = f / fc.
-float poleDb(int type, float r, float q) noexcept
+// The points' warped frequencies (EffectLaws.h), once: they never change.
+const std::array<float, kPoints>& warpedPoints() noexcept
 {
-    const float qq = std::max(q, 0.2f), a = 1 - r * r, b = r / qq;
-    const float den = std::sqrt(a * a + b * b);
-    float h = 1;
-    if (type == 0)
-        h = 1 / den; // low-pass
-    else if (type == 1)
-        h = r * r / den; // high-pass
-    else
-        h = b / den; // band-pass
-    return 20 * std::log10(std::max(h, 1e-5f));
+    static const auto points = [] {
+        std::array<float, kPoints> w {};
+        for (int i = 0; i < kPoints; ++i)
+            w[static_cast<std::size_t>(i)] = warped(frequencyAt(i));
+        return w;
+    }();
+    return points;
 }
 
-float eqBandDb(const VisualModel::EqBand& b, float f) noexcept
+// The point nearest to a band's centre stands on it, so that a narrow peak is drawn to its top.
+int pointAt(float hz) noexcept
 {
-    const float r = f / std::max(b.freqHz, 1.0f);
-    switch (b.type)
-    {
-    case 0: // low shelf
-        return b.gainDb / (1 + r * r);
-    case 1: // high shelf
-        return b.gainDb * r * r / (1 + r * r);
-    case 2: // peaking: a bell over log frequency, narrower with Q
-    {
-        const float o = std::log2(r) * std::max(b.q, 0.1f) * 1.4f;
-        return b.gainDb / (1 + o * o);
-    }
-    case 3: // low-pass
-        return poleDb(0, r, b.q);
-    default: // high-pass
-        return poleDb(1, r, b.q);
-    }
+    return std::clamp(static_cast<int>(std::lround(std::log10(hz / 20.0f) / 3 * (kPoints - 1))), 0, kPoints - 1);
 }
 
 class ResponseBase : public FxVisual
@@ -87,22 +70,29 @@ public:
         {
             const auto &n = m.band[static_cast<std::size_t>(b)], &o = model_.band[static_cast<std::size_t>(b)];
             changed |= n.type != o.type || n.freqHz != o.freqHz || n.gainDb != o.gainDb || n.q != o.q ||
-                       n.enabled != o.enabled;
+                       n.enabled != o.enabled || n.passDb != o.passDb;
         }
         model_ = m;
         if (! changed)
             return false;
         built_ = true;
+        std::array<EqLaw, VisualModel::kMaxBands> laws {};
+        int count = 0;
+        for (int b = 0; b < bands(model_); ++b)
+            if (const auto& band = model_.band[static_cast<std::size_t>(b)]; band.enabled)
+                laws[static_cast<std::size_t>(count++)] = EqLaw(band);
+        std::array<float, kPoints> at {}; // a point's band centre, 0 = its own frequency
+        for (int b = 0; b < bands(model_); ++b)
+            if (const auto& band = model_.band[static_cast<std::size_t>(b)]; band.enabled && band.freqHz >= 20)
+                at[static_cast<std::size_t>(pointAt(band.freqHz))] = band.freqHz;
         for (int i = 0; i < kPoints; ++i)
         {
-            const float f = frequencyAt(i);
-            float db = model_.outputGainDb;
-            for (int b = 0; b < bands(model_); ++b)
-            {
-                const auto& band = model_.band[static_cast<std::size_t>(b)];
-                if (band.enabled)
-                    db += eqBandDb(band, f);
-            }
+            const float own = at[static_cast<std::size_t>(i)], f = own > 0 ? own : frequencyAt(i);
+            const float w = own > 0 ? warped(own) : warpedPoints()[static_cast<std::size_t>(i)];
+            float power = 1;
+            for (int b = 0; b < count; ++b)
+                power *= laws[static_cast<std::size_t>(b)].power(w);
+            const float db = model_.outputGainDb + 10 * std::log10(std::max(power, 1e-12f));
             xs_[static_cast<std::size_t>(i)] = logX(f, x0(), x1());
             ys_[static_cast<std::size_t>(i)] = zeroY() - clampDb(db) * kEqDbScale;
         }
@@ -189,32 +179,27 @@ class FilterCurve final : public ResponseBase
 public:
     using ResponseBase::ResponseBase;
     std::string_view kind() const noexcept override { return "filterCurve"; }
-    float topY() const noexcept { return zone_.y + 40; } // 0 dB
+    float zeroY() const noexcept { return zone_.y + 64; } // 0 dB, with room for a resonance of +24 dB over it
+    static constexpr float kPerDb = 2.5f;
     float floorY() const noexcept { return zone_.bottom() - 8; }
 
     bool setModel(const VisualModel& m) override
     {
         const bool changed = ! built_ || m.filterType != model_.filterType || m.slopeDb != model_.slopeDb ||
                              m.cutoffHz != model_.cutoffHz || m.filterGainDb != model_.filterGainDb ||
-                             m.resonance != model_.resonance;
+                             m.resonance != model_.resonance || m.mix != model_.mix || m.wah != model_.wah;
         model_ = m;
         if (! changed)
             return false;
         built_ = true;
-        const float fc = std::max(model_.cutoffHz, 1.0f);
+        const FilterLaw law(model_);
+        const int peak = pointAt(std::max(model_.cutoffHz, 20.0f));
         for (int i = 0; i < kPoints; ++i)
         {
-            const float f = frequencyAt(i);
-            float db = 0;
-            if (model_.filterType < 3)
-            {
-                db = poleDb(model_.filterType, f / fc, model_.resonance);
-                if (model_.slopeDb >= 24)
-                    db *= 2;
-            }
-            db = std::max(-30.0f, db + model_.filterGainDb);
+            const float f = i == peak ? std::max(model_.cutoffHz, 20.0f) : frequencyAt(i);
+            const float db = law.db(i == peak ? warped(f) : warpedPoints()[static_cast<std::size_t>(i)]);
             xs_[static_cast<std::size_t>(i)] = logX(f, x0(), x1());
-            ys_[static_cast<std::size_t>(i)] = std::clamp(topY() - db * 3.2f, zone_.y + 4, floorY());
+            ys_[static_cast<std::size_t>(i)] = std::clamp(zeroY() - db * kPerDb, zone_.y + 4, floorY());
         }
         curve_.build(xs_.data(), ys_.data(), kPoints, 2, floorY());
         return true;

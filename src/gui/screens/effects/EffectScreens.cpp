@@ -316,6 +316,13 @@ public:
             if (sourceLit(live, currentOptions()[1]) != paintedFlash_)
                 return true;
         }
+        if (visual_ && visual_->kind() == "meters") // so do the bars
+        {
+            const auto* live = host_->viewAs<FxLiveView>("fx.live");
+            if (live != nullptr && live->valid &&
+                std::max({live->in[0], live->in[1], live->out[0], live->out[1]}) > 1e-3f)
+                return true;
+        }
         if (rack_ && base::isFxSend(slot_) && (track() != key_.track || scene() != key_.scene ||
                                              value(kSendAmount) != paintedSend_))
             return true;

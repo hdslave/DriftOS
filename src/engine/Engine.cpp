@@ -76,6 +76,8 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     }
     mixer_.prepare(fs, kBlockFrames);
     peakHold_.setSampleRate(fs); // MIXER's peak readouts: the 2 s hold and the 20 dB/s fall
+    peakCarry_.setSampleRate(fs); // the bars: no peak between two UI frames is lost
+    otherCarry_.setSampleRate(fs);
     feedFrames_ = 0;
     mixer_.setTrimInMaster(false); // the output stage trims every logical output (MIX-023)
     router_.attach(&sources_, &mixer_);
@@ -620,6 +622,11 @@ void Engine::accumulateFeed() noexcept
         for (int c = 0; c < 2; ++c)
             feedAcc_.peak[k][c] = std::max(feedAcc_.peak[k][c], m.peak[k][c]);
     feedAcc_.clip |= m.clip;
+    constexpr auto phones = 2 * static_cast<std::size_t>(OutPort::Phones);
+    feedAcc_.phones = outputs_.hasPhones();
+    if (feedAcc_.phones && b_->port[phones] != nullptr) // null = silent
+        for (std::size_t c = 0; c < 2; ++c)
+            feedAcc_.phonesPeak[c] = std::max(feedAcc_.phonesPeak[c], dsp::peakAbs(b_->port[phones + c], kBlockFrames));
     const int xy = xyFx_.output();
     if (feedAcc_.xyOutput != xy)
         feedAcc_.xyPeak = {};
@@ -738,6 +745,25 @@ void Engine::publishFeed() noexcept
         feedAcc_.leadFrames = static_cast<std::int32_t>(std::lround(lead)); // the device's: AudioBeatSync adds the loop's
     }
     peakHold_.period(feedAcc_.peak, feedFrames_);
+    const bool taken = peaksTaken_.load(std::memory_order_relaxed) == feedAcc_.publishes;
+    peakCarry_.period(feedAcc_.peak, taken, feedFrames_);
+    if (carriedXy_ != feedAcc_.xyOutput || carriedSlot_ != feedAcc_.fx.meteredSlot) // another signal
+        otherCarry_.clear();
+    carriedXy_ = feedAcc_.xyOutput;
+    carriedSlot_ = feedAcc_.fx.meteredSlot;
+    auto& fx = feedAcc_.fx;
+    float other[5][2] {{feedAcc_.xyPeak[0], feedAcc_.xyPeak[1]}, {feedAcc_.phonesPeak[0], feedAcc_.phonesPeak[1]},
+                       {fx.inPeak[0], fx.inPeak[1]}, {fx.outPeak[0], fx.outPeak[1]}, {fx.telemetry[0], 0.0f}};
+    otherCarry_.period(other, taken, feedFrames_);
+    for (std::size_t c = 0; c < 2; ++c)
+    {
+        feedAcc_.xyPeak[c] = other[0][c];
+        feedAcc_.phonesPeak[c] = other[1][c];
+        fx.inPeak[c] = other[2][c];
+        fx.outPeak[c] = other[3][c];
+    }
+    fx.telemetry[0] = other[4][0];
+    ++feedAcc_.publishes;
     feedFrames_ = 0;
     for (int k = 0; k < mix::kMeters; ++k)
         for (int c = 0; c < 2; ++c)
@@ -745,6 +771,7 @@ void Engine::publishFeed() noexcept
     feed_.store(feedAcc_);
     feedAcc_.clip = 0;
     feedAcc_.xyPeak = {};
+    feedAcc_.phonesPeak = {};
     for (auto& k : feedAcc_.peak)
         k[0] = k[1] = 0.0f;
 }

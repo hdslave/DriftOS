@@ -2,6 +2,7 @@
 // widget registrations). Each adapter reads the knob fractions in the page order of the effect that introduced the
 // kind (screens/effects.md "The 12 effects") and maps them to plausible units for the drawing; the effects from
 // tristantinus's SP-16 APP read their own page orders (visualAdapter(kind, effect)).
+#include "base/Limits.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
 #include "gui/screens/effects/visuals/VisualModel.h"
 #include "gui/theme/Theme.h"
@@ -41,6 +42,9 @@ void lfo(const VisualInputs& in, VisualModel& m) noexcept
     m.phase = in.knob01[2] * 0.5f;
 }
 
+// CHANNEL EQ's and PARAM EQ's bands go no higher (dsp::strip::Svf::design).
+constexpr float kHighestBand = 0.45f * static_cast<float>(base::kEngineRate);
+
 // B1 Q · B1 FREQ · B1 GAIN · B2 Q · B2 FREQ · B2 GAIN; options BAND1 TYPE, BAND2 TYPE
 // UI option order (fx/knobs/eq2.cpp): 0 HPF, 1 LPF, 2 PEAK, 3 HI-SHELF, 4 LO-SHELF → internal type = 4 − o.
 void eq(const VisualInputs& in, VisualModel& m) noexcept
@@ -57,7 +61,10 @@ void eq(const VisualInputs& in, VisualModel& m) noexcept
         band.q = 0.1f + 9.9f * std::clamp(in.knob01[static_cast<std::size_t>(3 * b)], 0.0f, 1.0f);
         band.freqNorm = eqFreqToNorm("eq2", b, in.knob01[static_cast<std::size_t>(3 * b + 1)]);
         band.freqHz = expMap(in.knob01[static_cast<std::size_t>(3 * b + 1)], 20, 20000);
-        band.gainDb = hg ? eqGainDb("eq2", b, in.knob01[static_cast<std::size_t>(3 * b + 2)]) : 0.0f;
+        const float gain = eqGainDb("eq2", b, in.knob01[static_cast<std::size_t>(3 * b + 2)]);
+        band.gainDb = hg ? gain : 0.0f;
+        band.passDb = hg ? 0.0f : gain; // HPF and LPF play at GAIN too
+        band.ownShelves = true;
         band.enabled = true;
         band.hasGain = hg;
         band.active = true;
@@ -70,10 +77,11 @@ void filter(const VisualInputs& in, VisualModel& m) noexcept
 {
     common(in, m);
     m.cutoffHz = expMap(in.knob01[0], 20, 20000);
-    m.filterGainDb = (in.knob01[1] - 0.5f) * 24;
-    m.resonance = 0.5f + in.knob01[2] * 9.5f;
+    m.filterGainDb = in.knob01[1] * 45 - 30; // GAIN −30 … +15 dB, RESONANCE 0.2 … 10 (fx/effects/MultiModeFilter)
+    m.resonance = 0.2f + in.knob01[2] * 9.8f;
     m.filterType = static_cast<std::uint8_t>(in.options[0] >= 0 && in.options[0] <= 3 ? in.options[0] : 0);
     m.slopeDb = in.options[1] == 1 ? 24 : 12;
+    m.mix = in.knob01[5];
 }
 
 // TIME · FEEDBACK · HI CUT · (LO CUT) · (SPREAD) · MIX
@@ -118,9 +126,11 @@ void reverseCurve(const VisualInputs& in, VisualModel& m) noexcept
 void meters(const VisualInputs& in, VisualModel& m) noexcept
 {
     common(in, m);
-    m.ratio = 1 + 19 * in.knob01[0];
+    m.ratio = 1 + 29 * in.knob01[0]; // 1 … 30; THRESHOLD −52 … 0 dB, GAIN 0 … 50 dB, the knee 18 dB either side
     m.threshold = in.knob01[3];
-    m.softKnee = in.options[2] == 1;
+    m.makeupDb = 50 * in.knob01[4];
+    m.kneeDb = in.options[2] == 1 ? 18.0f : 0.0f;
+    m.mix = in.knob01[5];
 }
 
 // ATTACK · CURVE · RELEASE · CURVE · — · DEPTH; options SYNC, SOURCE (track 1–16 → 0–15)
@@ -190,11 +200,12 @@ void ringmod(const VisualInputs& in, VisualModel& m) noexcept
 void autowah(const VisualInputs& in, VisualModel& m) noexcept
 {
     common(in, m);
-    m.filterType = 2; // BPF
+    m.wah = true; // a band-pass whose peak rises with RESONANCE
+    m.filterType = 2;
     m.slopeDb = 12;
     m.cutoffHz = 100.0f * std::pow(10.0f, std::clamp(in.knob01[1], 0.0f, 1.0f));
     m.resonance = 0.7f + 9.3f * std::clamp(in.knob01[3], 0.0f, 1.0f);
-    m.filterGainDb = 0;
+    m.mix = in.knob01[5];
 }
 // LIMITER: GAIN · CEILING · RELEASE. The transfer graph spans −52 … 0 dB of input (the Compressor's THRESHOLD
 // range); limiting starts where the input plus GAIN reaches CEILING, and is flat above it.
@@ -205,7 +216,7 @@ void limiter(const VisualInputs& in, VisualModel& m) noexcept
     const float ceilingDb = -12.0f + 12.0f * std::clamp(in.knob01[1], 0.0f, 1.0f);
     m.threshold = std::clamp((ceilingDb - gainDb + 52.0f) / 52.0f, 0.0f, 1.0f);
     m.ratio = 100;
-    m.softKnee = false;
+    m.makeupDb = gainDb;
 }
 // CHANNEL EQ shows all five handles (LC, L, M, H, HC) across both knob pages plus OUTPUT GAIN offset.
 // Inactive cuts (LO CUT = 0, HI CUT = 100) stay dimmed at the plot edges and do not bend the curve until engaged.
@@ -237,8 +248,8 @@ void channeleq(const VisualInputs& in, VisualModel& m) noexcept
     m.band[3] = {1, expMap(k[base::kKnobs + 3], 1000, 16000), hiGain, 0.7071f,
                  eqFreqToNorm("channeleq", 3, k[base::kKnobs + 3]), hiGain != 0.0f, true, true,
                  eqBandTag("channeleq", 3)};
-    m.band[4] = {3, highCut < 100 ? expMap(100.0f * kHi / 99.0f, 1000, 20000) : 20000.0f, 0.0f, 0.7071f,
-                 eqFreqToNorm("channeleq", 4, kHi), highCut < 100, false, highCut < 100,
+    const float high = highCut < 100 ? std::min(expMap(100.0f * kHi / 99.0f, 1000, 20000), kHighestBand) : 20000.0f;
+    m.band[4] = {3, high, 0.0f, 0.7071f, eqFreqToNorm("channeleq", 4, kHi), highCut < 100, false, highCut < 100,
                  eqBandTag("channeleq", 4)};
 }
 
@@ -254,8 +265,9 @@ void parameq(const VisualInputs& in, VisualModel& m) noexcept
         const std::size_t k = b * 3;
         const float gain = eqGainDb("parameq", band, in.knob01[k + 1]);
         const float q = 0.1f + 9.9f * std::clamp(in.knob01[k + 2], 0.0f, 1.0f);
-        m.band[b] = {shapes[b], expMap(in.knob01[k], 20, 20000), gain, shapes[b] == 2 ? q : std::min(q, 2.0f),
-                     eqFreqToNorm("parameq", band, in.knob01[k]), gain != 0.0f, true, (band < 2) != in.shiftHeld,
+        m.band[b] = {shapes[b], std::min(expMap(in.knob01[k], 20, 20000), kHighestBand), gain,
+                     shapes[b] == 2 ? q : std::min(q, 2.0f), eqFreqToNorm("parameq", band, in.knob01[k]),
+                     gain != 0.0f, true, (band < 2) != in.shiftHeld,
                      eqBandTag("parameq", band)};
     }
 }

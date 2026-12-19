@@ -195,13 +195,18 @@ void MasterMeter::output(const float* l, const float* r, int frames, bool playin
     if (image_.tap() == static_cast<int>(MeterTap::Output))
         image_.process(x[0], x[1], frames, accNow_);
     const float fall = fallOver(frames);
+    double squares[2] {};
     for (int c = 0; c < 2; ++c)
     {
         const auto ps = dsp::peakSum(x[c], frames);
-        ballistics(tap[static_cast<std::size_t>(c)], frames, ps.peak, static_cast<double>(ps.sumSquares));
-        const float v = tp_[static_cast<std::size_t>(c)].process(x[c], frames);
+        squares[c] = static_cast<double>(ps.sumSquares);
+        ballistics(tap[static_cast<std::size_t>(c)], frames, ps.peak, squares[c]);
+        // The filter gives up to half a dB away above 18 kHz; a true peak is never below the samples' own.
         auto& shown = tpShown_[static_cast<std::size_t>(c)];
-        shown = flushed(std::max(v, shown * fall));
+        const float falling = shown * fall, floor = accNow_ ? std::min(falling, s_.truePeakMax) : falling;
+        const float v =
+            std::max(tp_[static_cast<std::size_t>(c)].processAbove(x[c], frames, ps.peak, floor), ps.peak);
+        shown = flushed(std::max(v, falling));
         if (! accNow_)
             continue;
         s_.truePeakMax = std::max(s_.truePeakMax, v);
@@ -209,14 +214,7 @@ void MasterMeter::output(const float* l, const float* r, int frames, bool playin
             for (int i = 0; i < frames; ++i)
                 s_.overs += (x[c][i] >= 1.0f || x[c][i] <= -1.0f) ? 1u : 0u;
     }
-    double lr = 0.0, ll = 0.0, rr = 0.0;
-    for (int i = 0; i < frames; ++i)
-    {
-        const auto a = static_cast<double>(x[0][i]), b = static_cast<double>(x[1][i]);
-        lr += a * b;
-        ll += a * a;
-        rr += b * b;
-    }
+    const double lr = static_cast<double>(dsp::dot(x[0], x[1], frames)), ll = squares[0], rr = squares[1];
     const auto alpha = static_cast<double>(rmsAlpha(frames));
     corrLR_ += alpha * (lr / frames - corrLR_);
     corrLL_ += alpha * (ll / frames - corrLL_);

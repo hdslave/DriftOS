@@ -236,6 +236,17 @@ TEST_CASE("render: WAV encoding and file names")
     CHECK(s16(46) == 0);
     CHECK(s16(50) == 32767);  // 1.0
     CHECK(peakDb == Catch::Approx(0.0).margin(1e-6));
+    // A 16-bit sample that plays at unity is written as it was.
+    Rendered codes;
+    for (int v = -32768; v < 32768; ++v)
+        codes.left.push_back(static_cast<float>(v) / 32768.0f);
+    codes.right = codes.left;
+    double ignored = 0;
+    wav = encodeWav(codes, 16, false, ignored);
+    int changed = 0;
+    for (int v = -32768; v < 32768; ++v)
+        changed += s16(44 + 4 * static_cast<std::size_t>(v + 32768)) == v ? 0 : 1;
+    CHECK(changed == 0);
     CHECK(encodeWav(r, 24, false, peakDb).size() == 44 + 2 * 2 * 3);
     CHECK(encodeWav(r, 32, false, peakDb).size() == 44 + 2 * 2 * 4);
     encodeWav(r, 24, true, peakDb);

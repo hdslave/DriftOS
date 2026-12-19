@@ -8,18 +8,23 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "domain/FxEdits.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "engine/Engine.h"
+#include "engine/bridge/EngineBridge.h"
 #include "engine/fx/FxSlotBank.h"
 #include "engine/fx/FxSlotState.h"
 #include "fx/EffectRegistryOrder.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/FxView.h"
 #include "model/Project.h"
+#include "platform/shared/display/MemorySurface.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -66,6 +71,7 @@ struct Rig
             }
         }
         host.collect();
+        host.takeFeed(); // as GuiHost's frame does
         bus.flush();
         router.frame(now += 16);
     }
@@ -159,6 +165,95 @@ TEST_CASE("Ducker: DEPTH edits only gain and the source outline follows stopped 
     r.bus.flush();
     CHECK(effect.params[5] < depth);
     CHECK(playback.pitchCents == pitch);
+}
+
+TEST_CASE("fx live: the bars show every peak since the frame before, and nothing of a muted track", "[app][fx]")
+{
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> buf(
+        dsp::allocateSampleBuffer(44100, 2, 44100.0));
+    Rig r;
+    const auto* sel = static_cast<const gui::popups::FxSelectView*>(r.router.view("fx.select"));
+    REQUIRE(r.cmd("fx.select", 0, 0, choiceOf(*sel, "compressor"))); // FX1 of track 1
+    REQUIRE(r.cmd("fx.meter", 0, 0, 0));
+    for (int c = 0; c < 2; ++c) // a click every 2000 frames, silence between them
+        for (int i = 0; i < 44100; ++i)
+            dsp::writableChannel(buf.get(), c)[i] = i % 2000 == 900 ? 0.5f : 0.0f;
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+    REQUIRE(r.host.bridge().installSample(0, 0, buf.get()));
+    r.host.bridge().setParam(params::ParamId::PlaybackLoop, scope, 1.0f);
+    r.run(16);
+    engine::notes::NoteEvent n;
+    n.track = 0;
+    n.velocity = 127;
+    REQUIRE(r.host.engine().router().push(n));
+    r.run(16);
+    // A frame takes its snapshot and reads the live view later, with the audio going on in between.
+    float heard = 0.0f;
+    const auto periods = [&](int count)
+    {
+        for (int k = 0; k < count; ++k)
+        {
+            engine::AudioIO io;
+            io.in = r.in.data();
+            io.numIn = engine::Engine::kInputs;
+            io.out = r.out.data();
+            io.numOut = engine::Engine::kOutputs;
+            io.frames = engine::kBlockFrames;
+            base::rt::ScopedRealtimeThread rt;
+            r.host.engine().process(io);
+            for (const float x : r.bufs[0])
+                heard = std::max(heard, std::abs(x));
+        }
+    };
+    int clicks = 0, wrong = 0;
+    for (int frame = 0; frame < 600; ++frame)
+    {
+        const float before = heard;
+        r.host.takeFeed();
+        heard = 0.0f;
+        periods(3);
+        const auto* live = r.live();
+        REQUIRE(live != nullptr);
+        REQUIRE(live->valid);
+        if (frame == 0)
+        {
+            periods(8); // the first snapshot holds what came before the loop
+            continue;
+        }
+        clicks += before > 0.1f ? 1 : 0;
+        wrong += (before > 0.1f) != (live->out[0] > 0.1f) || (before > 0.1f) != (live->in[0] > 0.1f) ? 1 : 0;
+        periods(8);
+    }
+    CHECK(clicks > 150);
+    CHECK(wrong == 0);
+    // Muted in the middle of it: the insert is not run, and its bars do not stay.
+    r.host.bridge().setParam(params::ParamId::TrackMute, scope, 1.0f);
+    for (int frame = 0; frame < 4; ++frame)
+        r.run(11);
+    CHECK(r.live()->in[0] == 0.0f);
+    CHECK(r.live()->out[0] == 0.0f);
+    CHECK(r.live()->telemetry[0] == 0.0f);
+    r.host.bridge().installSample(0, 0, nullptr);
+    r.run(4);
+}
+
+TEST_CASE("fx live: GuiHost's frame takes the snapshot the live view shows", "[app][fx]")
+{
+    Rig r;
+    app::GuiHost gui {r.bus, &r.host, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    r.run(3);
+    const auto shown = r.host.shownFeed().publishes;
+    engine::AudioIO io;
+    io.in = r.in.data();
+    io.numIn = engine::Engine::kInputs;
+    io.out = r.out.data();
+    io.numOut = engine::Engine::kOutputs;
+    io.frames = engine::kBlockFrames;
+    r.host.engine().process(io);
+    CHECK(r.host.shownFeed().publishes == shown);
+    REQUIRE(gui.frame(surface, 1000));
+    CHECK(r.host.shownFeed().publishes == shown + 1);
 }
 
 TEST_CASE("fx live: no engine, no live view", "[app][fx]")

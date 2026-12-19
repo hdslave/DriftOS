@@ -394,8 +394,11 @@ private:
         else
         {
             char buf[160];
-            std::snprintf(buf, sizeof buf, "%d file%s rendered \xC2\xB7 peak %.1f dBFS \xC2\xB7 %.2f bars %.1f BPM",
-                          s.written, s.written == 1 ? "" : "s", s.peakDb, s.bars, s.bpm);
+            char clipped[40] = "";
+            if (s.clippedDb >= 0.05)
+                std::snprintf(clipped, sizeof clipped, " (clipped by %.1f dB)", s.clippedDb);
+            std::snprintf(buf, sizeof buf, "%d file%s rendered \xC2\xB7 peak %.1f dBFS%s \xC2\xB7 %.2f bars %.1f BPM",
+                          s.written, s.written == 1 ? "" : "s", s.peakDb, clipped, s.bars, s.bpm);
             text = buf;
         }
         ToastRequest t;

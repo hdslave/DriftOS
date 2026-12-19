@@ -126,6 +126,29 @@ TEST_CASE("meter: a -23 dBFS 1 kHz stereo sine reads -23 LUFS, its peak, RMS and
     CHECK(f.correlation == Catch::Approx(1.0).margin(1e-3));
 }
 
+TEST_CASE("meter: the true peak is never below the samples' own, up to the top of the band", "[engine][meter]")
+{
+    for (const double hz : {100.0, 5000.0, 11025.0, 18000.0, 20000.0, 21500.0})
+    {
+        CAPTURE(hz);
+        Rig rig;
+        for (int b = 0; b < blocksOf(1.0); ++b)
+        {
+            for (int i = 0; i < kBlockFrames; ++i)
+            {
+                const double t = static_cast<double>(rig.frame + i) / kFs;
+                rig.l[static_cast<std::size_t>(i)] = rig.r[static_cast<std::size_t>(i)] =
+                    static_cast<float>(0.5 * std::min(1.0, 5.0 * t) * std::sin(2.0 * std::numbers::pi * hz * t));
+            }
+            rig.frame += kBlockFrames;
+            rig.push(true);
+        }
+        const auto f = rig.feed();
+        CHECK(f.truePeakMax >= f.max[kOut][0]);
+        CHECK(dbOf(f.truePeakMax) == Catch::Approx(-6.02).margin(0.3));
+    }
+}
+
 TEST_CASE("meter: 100 ms steps are cut at the exact frame, whatever the block", "[engine][meter]")
 {
     Rig rig;

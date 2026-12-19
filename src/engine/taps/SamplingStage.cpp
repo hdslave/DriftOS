@@ -1,5 +1,6 @@
 #include "engine/taps/SamplingStage.h"
 
+#include "dsp/BlockOps.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "engine/taps/Threshold.h"
 #include "model/MusicTime.h"
@@ -147,7 +148,7 @@ void SamplingStage::publishTake() noexcept
 void SamplingStage::input(BlockBuffers& b) noexcept
 {
     input_.process(b);
-    // The monitored input (INPUT MONITOR, the input meter, BPM detection): the SOURCE's channels, the unit's LINE IN
+    // The monitored input (INPUT MONITOR and BPM detection): the SOURCE's channels, the unit's LINE IN
     // while it resamples. A mono SOURCE is heard on both sides; a missing channel = no input.
     const auto c = model::input::decode(isResample(source_) ? kSourceLineIn : source_);
     monitorL_ = c.left;
@@ -197,9 +198,17 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
         return;
     auto& status = hub_->status;
     const auto publishMeter = [&] {
-        status.peakL.store(input_.peak(monitorL_), rx);
-        status.peakR.store(input_.peak(monitorR_), rx);
-        if (input_.clipped(monitorL_) || input_.clipped(monitorR_))
+        const bool resampling = isResample(ringSource_);
+        float peakL = input_.peak(monitorL_), peakR = input_.peak(monitorR_);
+        bool clipped = input_.clipped(monitorL_) || input_.clipped(monitorR_);
+        if (resampling)
+        {
+            peakL = tapL != nullptr ? dsp::peakAbs(tapL, kBlockFrames) : 0.0f;
+            peakR = tapR != nullptr && tapL != nullptr ? dsp::peakAbs(tapR, kBlockFrames) : peakL;
+            clipped = std::max(peakL, peakR) > 1.0f;
+        }
+        status.addPeaks(peakL, peakR);
+        if (clipped)
             status.clips.store(status.clips.load(rx) + 1, rx);
         status.blocks.store(status.blocks.load(rx) + 1, std::memory_order_release);
     };
