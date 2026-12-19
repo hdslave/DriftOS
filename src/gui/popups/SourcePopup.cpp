@@ -38,6 +38,7 @@
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/ListRow.h"
+#include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/Scrollbar.h"
 #include "gui/widgets/TrackTile.h"
 
@@ -74,14 +75,7 @@ public:
         if (view != nullptr)
             view_ = *view;
         std::snprintf(title_.data(), title_.size(), "%.*s", static_cast<int>(title.size()), title.data());
-        buildRows();
-        for (int d = 0; d < kDevices; ++d)
-        {
-            stops_.push_back({d, -1});
-            for (int r = 0; r < static_cast<int>(rows_[d].size()); ++r)
-                if (! rows_[d][static_cast<std::size_t>(r)].header)
-                    stops_.push_back({d, r});
-        }
+        rebuildRows();
         const int dev = static_cast<int>(sourceDevice(current_));
         focus_ = stopOf(dev, rowOf(dev, current_));
         for (int d = 0; d < kDevices; ++d)
@@ -93,8 +87,16 @@ public:
         return place(L::centred(kW, L::popupTitleH + L::rowH * static_cast<float>(kVisibleRows)));
     }
 
+    bool dirty(double nowMs) const override
+    {
+        return ! closed && (inputsChanged(liveInputs()) ||
+                            (view_.state == State::Connecting && wave_.dirty(nowMs)));
+    }
+
     void build(DrawList& dl, const UiContext& ctx) const override
     {
+        if (! closed)
+            refreshInputs();
         const auto& p = ctx.palette;
         const auto b = bounds();
         draw::panel(dl, p, b);
@@ -107,6 +109,7 @@ public:
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
+        refreshInputs();
         const bool shift = state != nullptr && state->shift;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
@@ -165,6 +168,7 @@ public:
 
     bool textKey(TextKey k) override
     {
+        refreshInputs();
         switch (k)
         {
         case TextKey::Up: moveFocus(-1); return true;
@@ -207,7 +211,49 @@ private:
         return std::max(kOfflineUsbInputs, needed);
     }
 
-    void buildRows()
+    const InputSourcesView* liveInputs() const
+    {
+        return host ? host->viewAs<InputSourcesView>(kInputSourcesView) : nullptr;
+    }
+
+    bool inputsChanged(const InputSourcesView* live) const
+    {
+        return live ? ! known_ || *live != view_ : known_ && host != nullptr;
+    }
+
+    void refreshInputs() const
+    {
+        const auto* live = liveInputs();
+        if (! inputsChanged(live))
+            return;
+        const auto focused = stops_[static_cast<std::size_t>(focus_)];
+        const int code = focused.row < 0 ? -1 : rows_[focused.device][static_cast<std::size_t>(focused.row)].code;
+        known_ = live != nullptr;
+        view_ = live ? *live : InputSourcesView{};
+        rebuildRows();
+        for (int d = 0; d < kDevices; ++d)
+            first_[d] = std::min(first_[d], std::max(0, static_cast<int>(rows_[d].size()) - kVisibleRows));
+        const int row = rowOf(focused.device, code);
+        focus_ = stopOf(focused.device, row);
+        scrollTo(focused.device, row);
+    }
+
+    void rebuildRows() const
+    {
+        stops_.clear();
+        for (auto& rows : rows_)
+            rows.clear();
+        buildRows();
+        for (int d = 0; d < kDevices; ++d)
+        {
+            stops_.push_back({d, -1});
+            for (int r = 0; r < static_cast<int>(rows_[d].size()); ++r)
+                if (! rows_[d][static_cast<std::size_t>(r)].header)
+                    stops_.push_back({d, r});
+        }
+    }
+
+    void buildRows() const
     {
         const auto missing = [&](int code)
         { return sourcePresent(known_ ? &view_ : nullptr, code, use_) ? std::string() : std::string("NOT AVAILABLE"); };
@@ -265,7 +311,7 @@ private:
     }
     int shown() const noexcept { return stops_[static_cast<std::size_t>(focus_)].device; }
 
-    void scrollTo(int device, int row)
+    void scrollTo(int device, int row) const
     {
         const int n = static_cast<int>(rows_[device].size());
         auto& first = first_[device];
@@ -351,6 +397,8 @@ private:
         std::uint32_t ink = p.text2;
         statusOf(d, status, sizeof status, ink, p);
         dl.text(x, r.y + 68, Align::Left, TextStyleId::Caption, ink, status);
+        if (d == 1 && view_.state == State::Connecting && ! closed)
+            wave_.draw(dl, p, ctx.nowMs, state && state->reduceMotion, {r.right() - 101, r.y + 55, 85, 26});
         if (static_cast<int>(sourceDevice(current_)) == d)
         {
             const bool present = sourcePresent(known_ ? &view_ : nullptr, current_, use_);
@@ -449,13 +497,15 @@ private:
     }
 
     SourceUse use_;
-    int current_ = 0, focus_ = 0;
+    int current_ = 0;
     Write write_;
-    bool known_ = false;
-    InputSourcesView view_ {};
-    std::array<std::vector<Row>, kDevices> rows_ {};
-    std::array<int, kDevices> first_ {};
-    std::vector<Stop> stops_;
+    mutable int focus_ = 0;
+    mutable bool known_ = false;
+    mutable InputSourcesView view_ {};
+    mutable std::array<std::vector<Row>, kDevices> rows_ {};
+    mutable std::array<int, kDevices> first_ {};
+    mutable std::vector<Stop> stops_;
+    LoadingWave wave_ {52, 24};
     std::array<char, 40> title_ {};
 };
 

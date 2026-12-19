@@ -91,7 +91,9 @@ void PluginEffect::Delay::clear(std::uint32_t delay) noexcept
 
 void PluginEffect::process(const engine::BlockContext& ctx, float* l, float* r) noexcept
 {
-    const auto frames = static_cast<std::uint32_t>(std::min(ctx.frames, engine::kBlockFrames));
+    const auto frames = static_cast<std::uint32_t>(std::clamp(ctx.frames, 0, engine::kBlockFrames));
+    if (frames == 0)
+        return;
     float* inL = scratch_.data();
     float* inR = inL + engine::kBlockFrames;
     float* outL = inR + engine::kBlockFrames;

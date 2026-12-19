@@ -181,10 +181,14 @@ public:
     bool beginEdit(clap_id id) noexcept;
     bool edit(clap_id id, double value) noexcept;
     bool endEdit(clap_id id) noexcept;
-    bool setValue(clap_id id, double value) noexcept
+    bool setValue(clap_id id, double value) noexcept;
+    struct RtParamView
     {
-        return hasEditRoom(3) && beginEdit(id) && edit(id, value) && endEdit(id);
-    }
+        clap_id id = 0;
+        void* cookie = nullptr;
+    };
+    // Audio thread: lock-free lookup of a parameter's cookie from the latest published ParamSnapshot.
+    bool rtParam(clap_id id, RtParamView& out) const noexcept;
     const lv2::Description* lv2Description() const noexcept { return lv2Description_; }
     // Main-thread producer: the audio thread can only increase the room left during a batch of edits.
     bool hasEditRoom(std::size_t count) const noexcept
@@ -313,11 +317,35 @@ public:
     // reset() of a processing plug-in, here on the audio thread (CLAP: active and processing): its buffers, voices and
     // tails cleared, its parameter values kept. Nothing when it is not processing.
     void resetNow() noexcept;
-    std::uint64_t droppedEvents() const noexcept { return events_.dropped() + droppedNotes_; }
+    std::uint64_t droppedEvents() const noexcept
+    {
+        return events_.dropped() + out_.dropped() + droppedNotes_ + droppedFromAudio_;
+    }
+    std::uint64_t droppedOutputEvents() const noexcept { return out_.dropped() + droppedFromAudio_; }
 
 private:
     friend struct HostCallbacks;
     enum AudioState : std::uint8_t { Idle, Running, DetachRequested, Detached };
+    struct ParamSnapshot
+    {
+        struct Entry
+        {
+            clap_id id = 0;
+            void* cookie = nullptr;
+        };
+        std::vector<Entry> entries; // sorted by id
+    };
+    struct ScopedAudioCall
+    {
+        std::atomic<int>& counter;
+        explicit ScopedAudioCall(std::atomic<int>& c) noexcept : counter(c)
+        {
+            counter.fetch_add(1, std::memory_order_seq_cst);
+        }
+        ~ScopedAudioCall() noexcept { counter.fetch_sub(1, std::memory_order_seq_cst); }
+        ScopedAudioCall(const ScopedAudioCall&) = delete;
+        ScopedAudioCall& operator= (const ScopedAudioCall&) = delete;
+    };
 
     Instance() = default;
     void queryExtensions();
@@ -325,6 +353,9 @@ private:
     void queryNotePorts();
     void queryLatency();
     void refreshParams();
+    void publishSnapshot() noexcept;
+    void pruneRetiredSnapshots() noexcept;
+    bool waitForAudioQuiesce() noexcept;
     base::Result<std::vector<std::byte>> saveParamsState(std::span<const ParamValue> finalValues = {});
     // state.save; `delivered` = the edits delivered before it was called (an edit delivered during it may or may not
     // be in it).
@@ -386,6 +417,10 @@ private:
     std::vector<ParamInfo> params_;
     std::vector<double> values_;
     std::unordered_map<clap_id, std::size_t> paramIndex_;
+    std::unique_ptr<ParamSnapshot> snapshot_;
+    std::vector<std::unique_ptr<ParamSnapshot>> retiredSnapshots_;
+    std::atomic<const ParamSnapshot*> snapshotPub_ {nullptr};
+    mutable std::atomic<int> inAudioCall_ {0};
     std::vector<clap_id> clearedParamIds_;
     std::uint32_t paramsSerial_ = 0;
 
@@ -468,6 +503,7 @@ private:
     std::uint32_t tailFrames_ = 0;
     std::int64_t steadyTime_ = 0;
     std::uint64_t droppedNotes_ = 0;
+    std::uint64_t droppedFromAudio_ = 0;
     // Buffers of every port (activate() sizes them).
     std::vector<std::vector<float>> scratch_;
     std::vector<std::vector<float*>> inPtrs_, outPtrs_;

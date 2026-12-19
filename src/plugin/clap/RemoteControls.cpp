@@ -16,10 +16,23 @@ std::string fixedString(const char (&s)[N])
 
 RemoteControls::RemoteControls(Instance& instance) : inst_(instance)
 {
+    lastRestarts_ = inst_.restarts();
     v1_ = screenV1(inst_);
     if (v1_ != nullptr && v1_->knobs == nullptr)
         v1_ = nullptr;
     lastSuggestion_ = inst_.pageSuggestionSerial();
+    refresh();
+}
+
+void RemoteControls::syncExtensions()
+{
+    const std::uint32_t r = inst_.restarts();
+    if (r == lastRestarts_)
+        return;
+    lastRestarts_ = r;
+    v1_ = screenV1(inst_);
+    if (v1_ != nullptr && v1_->knobs == nullptr)
+        v1_ = nullptr;
     refresh();
 }
 
@@ -161,6 +174,7 @@ void RemoteControls::followSuggestion()
 
 void RemoteControls::idle(std::uint32_t nowMs)
 {
+    syncExtensions();
     flushPad();
     if (inst_.takeRemoteControlsChanged())
         refresh();
@@ -213,12 +227,14 @@ const ParamInfo* RemoteControls::paramFor(int knob, bool shift) const noexcept
 
 bool RemoteControls::turn(int knob, bool shift, int detents, std::uint32_t nowMs, bool fine)
 {
+    syncExtensions();
     syncScreenBank(); // the knob turns the parameter the plug-in's /1 bank names now (PR #16)
     followSuggestion(); // a screen tap and a turn can arrive before the next frame
     const ParamInfo* p = paramFor(knob, shift);
     if (p == nullptr || p->readOnly() || detents == 0 || ! flushPad())
         return false;
     auto& g = gestures_[static_cast<std::size_t>(knob)];
+    bool startedGesture = false;
     if (g.closing || g.id != p->id)
     {
         if (! endGesture(g))
@@ -229,6 +245,7 @@ bool RemoteControls::turn(int knob, bool shift, int detents, std::uint32_t nowMs
             if (! inst_.hasEditRoom(2) || ! inst_.beginEdit(p->id))
                 return false;
             g.id = p->id;
+            startedGesture = true;
         }
     }
     g.lastMs = nowMs;
@@ -240,7 +257,13 @@ bool RemoteControls::turn(int knob, bool shift, int detents, std::uint32_t nowMs
     v = std::clamp(v, p->minValue, p->maxValue);
     if (p->stepped())
         v = std::round(v);
-    return inst_.edit(p->id, v);
+    if (! inst_.edit(p->id, v))
+    {
+        if (startedGesture)
+            static_cast<void>(endGesture(g));
+        return false;
+    }
+    return true;
 }
 
 void RemoteControls::movePad(const std::array<clap_id, 2>& ids, const std::array<double, 2>& values)

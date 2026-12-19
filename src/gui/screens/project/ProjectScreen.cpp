@@ -468,7 +468,7 @@ public:
                            auto& source = projectSource(&shell);
                            if (auto why = source.validateName(name); ! why.empty())
                                return toast(shell, why);
-                           source.exportScene(name, [&shell](bool, std::string text) { toast(shell, text); });
+                           exportSceneWithProgress(shell, name);
                        });
             break;
         case 8:
@@ -811,7 +811,7 @@ private:
                 [&shell, entry](int b)
                 {
                     if (b == 1)
-                        projectSource(&shell).importScene(entry, [&shell](bool, std::string text) { toast(shell, text); });
+                        importSceneWithProgress(shell, entry);
                 });
     }
 
@@ -916,7 +916,6 @@ private:
         r.onChoose = [this, entry](int, const ListItem& item)
         {
             auto& shell = *shell_;
-            std::string why;
             switch (item.value)
             {
             case 0:
@@ -940,10 +939,20 @@ private:
                            });
                 break;
             case 2:
-                if (! projectSource(shell_).duplicate(entry, why))
-                    error(shell, why);
-                refresh();
+            {
+                auto* progress = shell.showProgress({"DUPLICATING PROJECT", entry.name, false, {}});
+                if (progress)
+                    progress->setIndeterminate();
+                projectSource(&shell).requestDuplicate(entry, [&shell, progress](bool ok, std::string text) {
+                    if (progress)
+                        progress->done();
+                    if (! ok)
+                        error(shell, text);
+                    else if (! text.empty())
+                        toast(shell, text);
+                });
                 break;
+            }
             default:
                 askDelete(entry);
                 break;

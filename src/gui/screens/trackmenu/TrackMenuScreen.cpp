@@ -66,6 +66,7 @@
 #include "gui/screens/mixer/MidiMix.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ModuleCard.h"
 #include "gui/widgets/Toggle.h"
@@ -428,7 +429,8 @@ public:
         if (const auto* m = midiFx(); m != nullptr && m->changes + 1 != drawnMidiFx_)
             return true; // the MIDI FX tiles
         const auto* v = mode_ == kPluginMode ? host_->viewAs<PluginPageView>("plugin.page") : nullptr;
-        return (mode_ == kPluginMode && drawnFreeze_ != freezeState()) ||
+        return (mode_ == kPluginMode && (drawnFreeze_ != freezeState() ||
+                                         (drawnFreeze_ == PluginFreezeState::Printing && freezeWave_.dirty(nowMs)))) ||
                (v != nullptr && v->changes != pluginChanges_); // the plug-in's values on the strip
     }
 
@@ -1476,13 +1478,19 @@ private:
         muteModeButton(dl, ctx, t);
         if (mode_ == 3)
             audioInButton(dl, ctx, t);
-        if (s.loading >= 0) // UI-410: a 4 lpx accent bar 536 wide instead of the name
+        if (s.loading >= 0) // UI-410: keep the measured progress below the wave
         {
+            sampleWave_.draw(dl, p, ctx.nowMs, state().reduceMotion, {32, 198, 92, 24});
             dl.fill({32, 222, 536, 4}, p.surface3, 2);
             dl.fill({32, 222, std::max(4.0f, 536 * std::min(1.0f, s.loading)), 4}, p.accent, 2);
             return;
         }
         nameRow(dl, ctx, s);
+        if (mode_ == kPluginMode && drawnFreeze_ == PluginFreezeState::Printing)
+        {
+            dl.text(32, CapMid{252}, Align::Left, TextStyleId::Caption, p.text2, "FREEZING TRACK");
+            freezeWave_.draw(dl, p, ctx.nowMs, state().reduceMotion, {182, 240, 92, 24});
+        }
     }
 
     // The name row: the name in title (text-3 without a sample, "----" with neither), with a name of its own the
@@ -1922,6 +1930,7 @@ private:
 
     ScreenHost* host_;
     PluginKnobs knobs_;
+    LoadingWave sampleWave_ {52, 24}, freezeWave_ {52, 24};
     mutable PluginFreezeState drawnFreeze_ = PluginFreezeState::Empty;
     MidiFxKnobs midiFxKnobs_;
     MidiCcStrip ccStrip_;
