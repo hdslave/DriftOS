@@ -13,6 +13,7 @@
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
+//   sequencer_stock_midi_gates eight bars of swung MIDI triggers with stock note-off timing
 //   sequencer_zero_locks       sparse pattern with AMP ENVELOPE velocity zero on triggered steps
 //   sequencer_polymeter        eight bars with short independent loops, mixed rates, swing, and step probability
 //   sequencer_generate         16 RANDOM HALF tracks with clocked modulation on the fast grids
@@ -197,7 +198,7 @@ enum class Conditions { Off, Pattern, Frozen };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
                     Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false,
-                    int slide = -1, bool groove = false) // slide >= 0 patches SLIDE as well, model::GenSlide
+                    int slide = -1, bool stockMidiGates = false, bool groove = false)
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -290,6 +291,15 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
     for (int t = 0; t < shiftedTracks; ++t)
         sequencer->setEarlyShift(t, -0.5);
     router->prepare();
+    if (stockMidiGates)
+    {
+        sequencer->setStockMidiGateTiming(0, true);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            router->setTrackParam(0, t, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+            sequencer->setGateSteps(0, t, 2.0f);
+        }
+    }
     engine::BlockContext ctx {};
     ctx.playing = ctx.startedThisBlock = true;
     ctx.bpm = 160.0;
@@ -493,6 +503,11 @@ BENCH(sequencer_sparse, 12000)
     sequencerBench(state, false);
 }
 
+BENCH(sequencer_stock_midi_gates, 16000)
+{
+    sequencerBench(state, false, false, -1, Conditions::Off, 0, false, -1, true);
+}
+
 BENCH(sequencer_zero_locks, 12000)
 {
     sequencerBench(state, false, true);
@@ -520,7 +535,7 @@ BENCH(sequencer_generate_euclid, 18000)
 
 BENCH(sequencer_generate_groove, 18000)
 {
-    sequencerBench(state, true, false, 1, Conditions::Off, 0, false, -1, true);
+    sequencerBench(state, true, false, 1, Conditions::Off, 0, false, -1, false, true);
 }
 
 BENCH(sequencer_generate_slide, 18000)

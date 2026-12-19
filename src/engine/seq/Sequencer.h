@@ -23,9 +23,9 @@
 //              installed PatternData, alive ≥ 2 blocks after a swap).
 //   gate       (new in v2) a track with a gate (setGateSteps: MIDI / AS-1 / PLUGIN tracks get LENGTH 0.25–64 steps, a
 //              step's MidiLength lock overrides it; 0 = none, the sample tracks' default) gets every On / Half paired
-//              with an Off of the same noteId, `gate` steps later at the tempo of the step (a later tempo change does
-//              not move it, our choice). Pending Offs wait in a fixed min-heap of absolute frames; a refused push is
-//              retried at the next block start; a full heap sends its earliest Off at once (counted). When the
+//              with an Off of the same noteId, at the tempo of the step. On stock MIDI / AS-1 tracks the gate's end
+//              stays on the straight grid as swing delays the onset. Pending Offs wait in a fixed min-heap of absolute
+//              frames; a refused push is retried at the next block start; a full heap sends its earliest Off at once. When the
 //              transport stops or pauses every pending Off goes out at frame 0 of that block: no stuck notes.
 //   generate   (GENERATE, model/Generative.h, engine/seq/Generative.h) a track with it on takes its triggers from a
 //              Euclidean cell instead of, or together with, the stored steps (PLAY / GATE / ADD). The cell and the
@@ -165,6 +165,10 @@ public:
     void setSwing(int percent) noexcept; // project.swing 0–225 %, the unit's: swing / 300 of a step (SEQ-004)
     void setTrackOffset(int scene, int track, int offset48) noexcept;
     void setGateSteps(int scene, int track, float steps) noexcept; // 0 = no Off (sample tracks); 0.25–64
+    void setStockMidiGateTiming(int scene, bool enabled) noexcept
+    {
+        stockMidiGateTiming_[static_cast<std::size_t>(scene & kSceneMask)] = enabled;
+    }
     // MIDI FX (engine/notes/mfx): the tracks whose MIDI FX a pattern turns OFF (their steps leave as NoteEvent::dry),
     // and a track's negative SHIFT (−1…0 steps; the steps of the other patterns play that much early, as a negative
     // OFF SET does: a step that would sound before PLAY waits for the next pass). Set every block by the MIDI FX stage.
@@ -207,9 +211,8 @@ public:
     std::span<const ZeroLockFade> zeroLockFades() const noexcept { return {zeroFades_.data(), numZeroFades_}; }
     void onLiveHit(const notes::NoteEvent&, bool pitched) noexcept override; // record capture → EngineEvent
     void onLiveRelease(const notes::NoteEvent&) noexcept override;           // a recorded key's length
-    // The ratchet stage (engine/seq/PerfStage.h) pairs its repeats through these: a step event of this block's gate
-    // in frames (0 = ungated), an Off for `noteId` at absolute frame `at`, and the step's own Off moved earlier (to
-    // the first repeat: one key never overlaps itself).
+    // The ratchet stage reads a step's duration, schedules an Off for `noteId` at absolute frame `at`,
+    // and moves the step's own Off earlier to its first repeat.
     std::int64_t gateFrames(const notes::NoteEvent& step) const noexcept;
     // dry: the Off of a step whose pattern turns its MIDI FX OFF passes the chain by, as its On did.
     void scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router, bool dry = false) noexcept;
@@ -363,6 +366,7 @@ private:
     GenDecision heardDecision(const GenStep& m, const GenSpec& spec, bool stored, int track) const noexcept;
     static void dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
+    std::int32_t framesForGate(float steps, double swingDelay = 0.0) const noexcept;
     bool conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept;
     bool stepWins(int scene, int track, const PatternData& pattern, const notes::LockSet* locks,
                   double gridPpq, double gridUnit) const noexcept;
@@ -378,6 +382,7 @@ private:
     std::array<std::array<const PatternData*, base::kPatterns>, kScenes> patterns_ {};
     std::array<std::array<std::int8_t, kTracks>, kScenes> trackOffset_ {};
     std::array<std::array<float, kTracks>, kScenes> gate_ {};
+    std::array<bool, kScenes> stockMidiGateTiming_ {};
     std::array<std::array<std::uint8_t, kTracks>, kScenes> condition_ {};
     std::array<std::array<std::uint8_t, kTracks>, kScenes> prob_ {}; // seq.probability (filled with 100)
     std::array<std::array<GenSpec, kTracks>, kScenes> gen_ {};

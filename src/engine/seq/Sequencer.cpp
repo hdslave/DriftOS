@@ -510,18 +510,26 @@ float Sequencer::gateOf(float trackGate, const notes::LockSet* locks) noexcept
     return trackGate;
 }
 
+std::int32_t Sequencer::framesForGate(float steps, double swingDelay) const noexcept
+{
+    const double length = static_cast<double>(steps) * kStepPpq;
+    // A very short gate can end before its swung note starts. Keep its programmed duration in that case.
+    const double duration = length > swingDelay ? length - swingDelay : length;
+    return static_cast<std::int32_t>(std::llround(std::clamp(duration / ppf_, 1.0, static_cast<double>(INT32_MAX))));
+}
+
 std::int64_t Sequencer::gateFrames(const notes::NoteEvent& step) const noexcept
 {
+    if (step.gateFrames > 0)
+        return step.gateFrames;
     if (! playing_ || ppf_ <= 0.0 || (step.kind != notes::NoteKind::On && step.kind != notes::NoteKind::Half))
         return 0;
-    // The pattern that emitted it: the old one before a switch boundary in this block.
+    // A repeat reads the gate of the pattern that is playing at its frame.
     const int scene = boundary_ && step.frame < boundaryFrame_ ? prev_.scene : cur_.scene;
-    const float gate = gateOf(gate_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(step.track & kTrackMask)],
-                              step.locks);
-    if (gate <= 0.0f)
-        return 0;
-    const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf_);
-    return frames < 1 ? 1 : frames;
+    const auto sceneIndex = static_cast<std::size_t>(scene & kSceneMask);
+    const auto track = static_cast<std::size_t>(step.track & kTrackMask);
+    const float gate = gateOf(gate_[sceneIndex][track], step.locks);
+    return gate > 0.0f ? framesForGate(gate) : 0;
 }
 
 void Sequencer::clampOff(std::int32_t noteId, std::int64_t at) noexcept
@@ -980,6 +988,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const double offsetPpq = kStepPpq / kOffsetsPerStep;
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
+    const bool stockMidiGateTiming = stockMidiGateTiming_[static_cast<std::size_t>(w.scene)];
 
     // GENERATE tracks that SLIDE or DRIFT, and any with a point seen ahead that has not sounded: a knob can move such a
     // note off its step, or back from after this block to before it (Sequencer.h GenStep).
@@ -993,7 +1002,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         if (tracks == 0 && ! downbeat)
             continue;
         const double gridAt = w.start + n * kStepPpq;
-        const double grid = gridAt + ((s & 1) != 0 ? swing_ : 0.0);
+        const double swingDelay = (s & 1) != 0 ? swing_ : 0.0;
+        const double grid = gridAt + swingDelay;
         if (downbeat && grid >= lo && grid < hi)
         {
             const int frame = frameAt(grid, p0, ppf);
@@ -1117,7 +1127,13 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             // The step's gate: its LENGTH lock, else the track's; a gated note carries its own id for the Off.
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
             if (gate > 0.0f)
+            {
                 e.noteId = router.newNoteId();
+                const auto type = stockMidiGateTiming && ! generate ? router.settings(w.scene, t).type
+                                                                   : model::TrackType::Sample;
+                const bool stockMidi = type == model::TrackType::Midi || type == model::TrackType::As1;
+                e.gateFrames = framesForGate(gate, stockMidi ? swingDelay : 0.0);
+            }
             if (! router.push(e))
             {
                 ++routerDropped_;
@@ -1126,11 +1142,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             ++pushed_;
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
-            if (gate > 0.0f)
-            {
-                const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);
-                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router, dry);
-            }
+            if (e.gateFrames > 0)
+                scheduleOff(t, e.noteId, blockStart_ + frame + e.gateFrames, router, dry);
         }
     }
     if ((ownTracks | sources) != 0)
