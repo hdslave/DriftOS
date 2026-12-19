@@ -1161,18 +1161,19 @@ footer p + p{margin-top:8px}
     <figcaption><span class="lab">Screenshots</span>PLAYBACK with SHIFT held on a GRAIN track. The strip under it is the same knob row on a WAVE track, cut from a second screenshot.</figcaption>
   </figure>
   <h3 class="sub">Chop</h3>
-  <p class="sub-lead">CHOP cuts a long recording into slices. Open it from FILES or BROWSE. LOAD TO TRACK joins the exported slices into one sample and replaces the sample on the chosen track. Play the slices in SLICE pad mode. MAKE KIT assigns the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.</p>
+  <p class="sub-lead"><b>From a file.</b> Open <kbd>CHOP</kbd> from FILES or BROWSE and choose how to cut. <kbd>CHOP IN PLACE ON TRACK</kbd> loads the original file and adds its slices to the chosen SAMPLE track. For processed slices, use <kbd>EXPORT TO SAMPLES</kbd>. Set <kbd>AFTER EXPORT</kbd> to <kbd>LOAD TO TRACK</kbd> to join the exports into one sliced sample on the chosen track, or <kbd>MAKE KIT</kbd> to assign the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.</p>
   <figure class="shot" style="margin-top:16px">
     <img src="img/chop.svg" width="960" height="540" loading="lazy" alt="A waveform is cut into sixteen coloured slices. Sixteen pads below carry the same colours and flash in order as each slice plays.">
     <figcaption><span class="lab">Illustration</span>The colours here are for show. On the instrument you choose each slice's PAD COLOR, or let AUTO cycle them.</figcaption>
   </figure>
   <figure class="shot screen">
-    <div class="screen-frame"><img src="img/shot-chop.webp" width="1280" height="768" loading="lazy" alt="The CHOP list open over BROWSE. Its rows read CUT MODE EQUAL, EQUAL PARTS 16, SOURCE / GRID BPM 120, BEATS PER SLICE 1, FIRST CUT (SECONDS) 0, TRANSIENT SENSITIVITY 50, MANUAL CUT TIMES, ZERO SNAP OFF, NORMALIZE EACH SLICE OFF, EXPORT TO SAMPLES, EDIT SLICES, AFTER EXPORT FILES ONLY and DESTINATION TRACK 1."></div>
-    <figcaption><span class="lab">Screenshot</span>CHOP, opened from BROWSE › SAMPLE ACTIONS › OPEN IN CHOP. CUT MODE chooses how to cut. AFTER EXPORT chooses FILES ONLY, LOAD TO TRACK or MAKE KIT.</figcaption>
+    <div class="screen-frame"><img src="img/shot-chop.webp" width="1280" height="768" loading="lazy" alt="The CHOP menu in BROWSE, set to 16 equal slices with ZERO SNAP on. CHOP IN PLACE ON TRACK is below DESTINATION TRACK 1."></div>
+    <figcaption><span class="lab">Screenshot</span>BROWSE › SAMPLE ACTIONS › OPEN IN CHOP, with 16 equal slices ready to put on a track or export.</figcaption>
   </figure>
+  <p class="sub-lead"><b>On a track.</b> Hold <kbd>SHIFT</kbd> and press <kbd>SLICE</kbd> to open <kbd>CHOP</kbd> on the loaded sample. With <kbd>LISTEN</kbd> on, tap the waveform to hear a slice. Move the green POSITION bar with knob 2 and tap <kbd>ADD SLICE</kbd>, or turn on <kbd>TAP CUTS</kbd> to cut wherever you tap. Drag a cut line to move it. <kbd>ZERO SNAP</kbd> places cuts at nearby zero crossings. Hold <kbd>SHIFT</kbd> to place a cut freely. Use <kbd>TO PAD</kbd> to put the selected slice on another track. To play the slices on the original track, use <kbd>SLICE</kbd> pad mode.</p>
   <figure class="shot screen">
-    <div class="screen-frame"><img src="img/shot-set-slice.webp" width="1280" height="768" loading="lazy" alt="The DriftOS SET SLICE screen. The waveform of a two-bar drum break is divided into sixteen numbered slices, and slice 1 is selected. Four buttons on the left read ADD SLICE, DELETE SLICE, GRID SLICE and AUTO SLICE."></div>
-    <figcaption><span class="lab">Screenshot</span>SET SLICE, with a two-bar break in sixteen slices. These are the numbers the steps show in the next section. AUTO SLICE is the fourth button on the left.</figcaption>
+    <div class="screen-frame"><img src="img/shot-track-chop.webp" width="1280" height="768" loading="lazy" alt="A two-bar drum break in the full-width CHOP editor, split into sixteen numbered slices. Slice 1 is selected. The overview, cutting tools and destination pads sit under the waveform."></div>
+    <figcaption><span class="lab">Screenshot</span>CHOP on a track. Slice numbers 1–16 match the numbers shown on sequenced steps.</figcaption>
   </figure>
   <h3 class="sub">Randomize slices</h3>
   <p class="sub-lead">Once slices are on the steps, one button deals them again.</p>
@@ -1206,7 +1207,7 @@ footer p + p{margin-top:8px}
     <ul>
       <li><b>Four ways to CHOP.</b> <small>Equal parts, a BPM grid, transients, or slices you place by hand.</small></li>
       <li><b>Edit each slice.</b> <small>In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.</small></li>
-      <li><b>AUTO SLICE.</b> <small>Finds the transients for you in SET SLICE and proposes a grid to confirm.</small></li>
+      <li><b>AUTO SLICE.</b> <small>Detects transients in the track's sample. CHOP asks you to confirm the slice count before replacing the grid.</small></li>
       <li><b>RANDOMIZE SLICES.</b> <small>Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.</small></li>
       <li><b>RETRO sampling.</b> <small>With RETRO ON in LIVE SAMPLING, REC keeps the selected REC LENGTH ending at the next PATTERN QUANTIZE boundary. With PATTERN QUANTIZE at OFF, a running transport captures up to the REC press. Only audio in the live sampler's history can be recovered.</small></li>
       <li><b>OVERDUB.</b> <small>Layer new passes onto a looping take. UNDO LAYER steps back through up to eight versions.</small></li>
@@ -1412,7 +1413,7 @@ footer p + p{margin-top:8px}
     <div class="grp">
       <h3>Samples and files</h3>
       <ul>
-        <li><b>Slice 1 can start later.</b> <small>In SET SLICE, move slice 1's START past silence or a count-in.</small></li>
+        <li><b>Slice 1 can start later.</b> <small>In CHOP on the track, move slice 1's START past silence or a count-in.</small></li>
         <li><b>AUTO TRIM and REVERSE SELECTION.</b> <small>In SAMPLING/EDIT, cut the quiet ends off a selection or render it backwards to a new file.</small></li>
         <li><b>PAUL STRETCH.</b> <small>In SAMPLING/EDIT, choose EDIT › PAUL STRETCH. Set a multiplier from 1× to 16× and choose a window. Larger windows soften attacks. RENDER shows the new length and size. Name the copy and save it to Recordings. Undo restores the track and keeps the file. Rename it later in FILES.</small></li>
         <li><b>Preview in the headphones only.</b> <small>With PREVIEW MONITOR at HEADPHONES, a preview on the SP-16 never reaches MAIN or a resample.</small></li>

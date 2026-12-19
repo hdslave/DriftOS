@@ -31,7 +31,7 @@ STILLS = [  # (output name, frame, crop box or None)
     ("shot-grain", "grain.png", None),
     ("shot-wave-knobs", "wave.png", (0, 646, 1280, 768)),  # the knob row only
     ("shot-chop", "chop.png", None),
-    ("shot-set-slice", "set-slice.png", None),
+    ("shot-track-chop", "track-chop.png", None),
     ("shot-motion-slice", "motion-slice.png", None),
     ("shot-midi-fx", "midi-fx.png", None),
     ("shot-lfo", "lfo.png", None),
