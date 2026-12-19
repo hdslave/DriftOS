@@ -49,7 +49,7 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kTitle{16, 152, 1248, 48};
-constexpr float kRowH = 43;
+constexpr float kActionRowH = 43, kRowH = 44;
 constexpr std::string_view kRows[] = {"CREATE NEW",      "OPEN",         "SAVE",         "SAVE AS",     "DELETE",
                                       "SAVE AS PACKAGE", "RENDER AUDIO", "EXPORT SCENE", "IMPORT SCENE",
                                       "COPY CURRENT SCENE TO"};
@@ -342,7 +342,7 @@ public:
             m.focused = i == memory().lastRow;
             m.opens = true;
             m.labelX = 40;
-            ListRow::draw(dl, ctx, {16, 200 + kRowH * static_cast<float>(i), 1248, kRowH}, m);
+            ListRow::draw(dl, ctx, {16, 200 + kActionRowH * static_cast<float>(i), 1248, kActionRowH}, m);
         }
     }
 
@@ -364,7 +364,7 @@ public:
         if (touch::isTouch(e) && e.value == touch::kDown)
         {
             const float y = touch::y(e);
-            const int i = static_cast<int>(std::floor((y - 200) / kRowH));
+            const int i = static_cast<int>(std::floor((y - 200) / kActionRowH));
             if (y < 200 || i < 0 || i >= kRowCount)
                 return false;
             if (i == row)

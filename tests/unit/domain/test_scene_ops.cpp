@@ -64,6 +64,18 @@ TEST_CASE("scenes: scene copy / paste / swap / delete and undo")
     REQUIRE(bus.undo());
     CHECK(bus.project() == original);
 
+    CHECK_FALSE(copySceneTo(bus.project(), -1, 2));
+    CHECK_FALSE(copySceneTo(bus.project(), 0, base::kScenes));
+    CHECK_FALSE(copySceneTo(bus.project(), 0, 0));
+    REQUIRE(run(bus, copySceneTo(bus.project(), 0, 5)));
+    CHECK(bus.project().scenes[5] == original.scenes[0]);
+    CHECK_FALSE(copySceneTo(bus.project(), 0, 5));
+    REQUIRE(bus.undo());
+    CHECK(bus.project() == original);
+    REQUIRE(bus.redo());
+    CHECK(bus.project().scenes[5] == original.scenes[0]);
+    REQUIRE(bus.undo());
+
     REQUIRE(run(bus, swapScenes(bus.project(), 0, 3)));
     CHECK(bus.project().scenes[3].name == "INTRO");
     CHECK(bus.project().scenes[0] == original.scenes[3]);
