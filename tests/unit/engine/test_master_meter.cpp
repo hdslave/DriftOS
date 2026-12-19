@@ -821,14 +821,19 @@ TEST_CASE("scope.engine: the two inputs as samples, whole blocks of one take", "
         const auto source = networkPre ? MeterSource::DriftNetPost : MeterSource::DriftNetPre;
         field(ScopeField::Second, static_cast<float>(source));
         run(*e, kBlockFrames, true);
-        const float scopePeak = peakOf(take(*e).last.b);
-        CHECK(scopePeak == Catch::Approx(networkPre ? kReturn : 0.25f).margin(0.002f));
+        const auto scope = take(*e);
+        CHECK(scope.b == Catch::Approx(networkPre ? kReturn : 0.25f).margin(0.002f));
         float networkPeak = 0.0f;
-        REQUIRE(tap->consume([&](const engine::TrackTap::Block& block) {
+        int networkBlocks = 0;
+        // run() supplies whole device periods. Drain every block before changing the sender's tap.
+        while (tap->consume([&](const engine::TrackTap::Block& block) {
             const float* channel = block.row(engine::TrackTap::kBusBase);
             for (int frame = 0; frame < kBlockFrames; ++frame)
                 networkPeak = std::max(networkPeak, std::abs(channel[frame]));
-        }));
+        }))
+            ++networkBlocks;
+        REQUIRE(networkBlocks == scope.count);
+        REQUIRE(networkBlocks > 0);
         CHECK(networkPeak == Catch::Approx(networkPre ? 0.25f : kReturn).margin(0.002f));
     }
     e->setTrackTap(nullptr); // the test owns the tap
