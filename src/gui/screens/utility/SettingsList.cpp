@@ -120,7 +120,6 @@ constexpr RowSpec kSequence[] = {
 constexpr RowSpec kMetronome[] = {
     {kValue, "MONITOR", "transport.metronomeMonitor"},
     {kValue, "VOLUME", "transport.metronomeVolume"},
-    {kValue, "COUNT IN", "transport.preCount"},
 };
 // What the STOP key's first press cuts (the second press, stopped, always cuts every voice and FX tail).
 constexpr RowSpec kStopButton[] = {

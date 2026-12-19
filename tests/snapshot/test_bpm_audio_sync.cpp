@@ -159,3 +159,22 @@ TEST_CASE("BPM/QUANTIZE: the selector changes BPM in coarse and fine steps", "[g
     fx.send({Kind::Turn, Control::Selector, -1});
     CHECK(fx.values.get("project.tempo", 0) == Catch::Approx(120.0f));
 }
+
+TEST_CASE("BPM/QUANTIZE: count-in uses the saved setting and responds to touch and the selector", "[gui][popup]")
+{
+    BpmFixture fx;
+    fx.values.set("transport.preCount", 0, 1);
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    fx.settle();
+    CHECK(fx.drewText("COUNT IN"));
+    CHECK(fx.values.get("transport.preCount", 0) == 1);
+
+    for (int i = 0; i < 3; ++i)
+        fx.send({Kind::Press, Control::SelectorPush});
+    fx.send({Kind::Turn, Control::Selector, 1});
+    CHECK(fx.values.get("transport.preCount", 0) == 2);
+    fx.send({Kind::Turn, Control::Selector, 1});
+    CHECK(fx.values.get("transport.preCount", 0) == 2);
+    fx.tap(515, 664);
+    CHECK(fx.values.get("transport.preCount", 0) == 0);
+}
