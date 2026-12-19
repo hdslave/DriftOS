@@ -6,7 +6,8 @@
 //                                                                                          engine (k frames)
 //   device outputs (device rate) ← Asrc (step 44.1k / fs_dev) ← output FIFO ← engine outputs ┘
 //
-// Same clock on both sides, so the steps are constants (no controller): 147/160 for 48 kHz, exactly 1/2 for 88.2.
+// Same clock on both sides, so the steps are constants (no controller): 147/160 for 48 kHz, exactly 1/2 for 88.2. The
+// input step is the output step's 32.32 inverse rounded down (dsp::Asrc::inverseStep), so the input FIFO never drains.
 // Each device period the output converter says how many engine frames it needs; the engine runs for exactly that many
 // (a varying k: the engine's block adapter absorbs it), and the input converter makes the same k frames out of the
 // device's inputs, which are primed by a few frames so it never runs dry. Long device periods are cut into chunks.
@@ -63,6 +64,9 @@ public:
     std::uint64_t inputOverruns() const noexcept { return overruns_.load(std::memory_order_relaxed); }
     std::uint64_t engineFrames() const noexcept { return engineFrames_.load(std::memory_order_relaxed); }
 
+    // The MIDI time anchor and playhead count engine frames. The device reports its queue in device frames.
+    int engineOutputLatency(std::int64_t deviceFrames) const noexcept;
+
     // hal::AudioCallback
     void prepare(const hal::AudioFormat& device) override;
     void process(const hal::AudioIO& io) noexcept override;
@@ -86,6 +90,7 @@ private:
     std::array<float*, kMaxChannels> outReadPtr_ {}, outWritePtr_ {}, devOutPtr_ {}, inEnginePtr_ {};
     std::array<const float*, kMaxChannels> inReadPtr_ {}, inEngineConst_ {};
     std::uint64_t innerPeriods_ = 0;
+    bool pendingDiscontinuity_ = false; // consumed by the next chunk that actually runs the engine
     std::atomic<std::uint64_t> underruns_ {0}, overruns_ {0}, engineFrames_ {0};
 };
 } // namespace audio

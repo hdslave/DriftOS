@@ -9,6 +9,7 @@
 #include "gui/render/DrawList.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -32,12 +33,13 @@ public:
     GlowPicture(const GlowPicture&) = delete; // the image points into it
     GlowPicture& operator= (const GlowPicture&) = delete;
 
-    void resize(int side); // dark
+    void resize(int side, bool uniformBeam = false); // dark
     int side() const noexcept { return side_; }
     // The parts that stay, to fill after resize() or when the colours change; then settle().
     std::uint32_t& ground(int x, int y) noexcept { return ground_[index(x, y)]; }
     std::uint32_t& ink(int x, int y) noexcept { return ink_[index(x, y)]; }
-    void settle(bool light); // the ground shows; what glows shows again with the next render()
+    // With a uniform beam, supply the panel and beam colours here instead of setting ink() per pixel.
+    void settle(bool light, std::uint32_t face = 0, std::uint32_t beam = 0);
     void clear() noexcept;
 
     void fade(float seconds, float trailSeconds) noexcept;
@@ -74,6 +76,8 @@ private:
 
     int side_ = 0, tiles_ = 0; // tiles_: a row's
     bool light_ = false, glowing_ = false;
+    std::uint32_t face_ = 0, beam_ = 0;
+    std::array<std::uint32_t, 256> palette_ {};
     std::vector<std::uint32_t> ground_, ink_, pixels_;
     std::vector<std::uint16_t> glow_;
     std::vector<std::uint8_t> lit_;

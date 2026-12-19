@@ -1,10 +1,11 @@
 #include "dsp/Asrc.h"
 
-#include "base/Compiler.h"
+#include "base/IntMath.h"
 #include "base/simd/F32x4.h"
 #include "dsp/Interp.h"
 
 #include <cmath>
+#include <cstdint>
 
 namespace dsp
 {
@@ -29,19 +30,29 @@ struct Design
     double beta;
 };
 
+// (s1 − s0) / n, truncated toward zero as the 64-bit division is. The A9 has no divide instruction: a 64-bit one is a
+// library call of about a hundred instructions, a 32-bit one a quarter of that, and a step change fits 32 bits.
+inline std::int64_t perFrame(std::int64_t d, int n) noexcept
+{
+    if (d >= INT32_MIN && d <= INT32_MAX)
+        return static_cast<std::int32_t>(d) / n;
+    return d / n;
+}
+
+// The windowed-sinc lengths: Asrc::process instantiates sincFrames for these two.
+constexpr int kStandardTaps = 16, kHighTaps = 32;
+
 constexpr Design designOf(AsrcQuality q) noexcept
 {
     switch (q)
     {
-    case AsrcQuality::High: return {32, 7, 10.0};
-    case AsrcQuality::Standard: return {16, 7, 10.0};
+    case AsrcQuality::High: return {kHighTaps, 7, 10.0};
+    case AsrcQuality::Standard: return {kStandardTaps, 7, 10.0};
     case AsrcQuality::LowCpu: break;
     }
     return {4, 0, 0.0};
 }
 
-constexpr int kStandardTaps = designOf(AsrcQuality::Standard).taps;
-constexpr int kHighTaps = designOf(AsrcQuality::High).taps;
 static_assert(kHighTaps <= Asrc::kMaxTaps && kHighTaps % 4 == 0 && kStandardTaps % 4 == 0);
 
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
@@ -56,45 +67,56 @@ APP_ALWAYS_INLINE bool neonMatchesVfp() noexcept
 }
 #endif
 
-// One output frame of the polyphase path with the tap count known at compile time: the interpolated taps stay in
-// registers across every channel instead of a stack copy re-read per channel. Each lane does the same operations in
-// the same order as the generic loop (interpolate, then from zero add tap × input four lanes at a time, then
-// ((l0 + l1) + (l2 + l3))), so the output is bit-identical to it. `paired`: that last sum as two NEON pairwise adds
-// on ARMv7 (only where neonMatchesVfp(), so the bits stay those of the scalar sum).
-template <int kTaps>
-APP_ALWAYS_INLINE void polyphaseFrame(const float* h0, float a, const float* const* in, float* const* out, int channels,
-                                      std::ptrdiff_t at, int i, [[maybe_unused]] bool paired) noexcept
+// The windowed-sinc frames of one process() call for a tap count known at compile time (designOf), so the
+// interpolated coefficients stay in registers across the channels. src[c] points `history` frames before the base
+// frame. The same products as a loop over a runtime count, added in the same order. Returns the position after it.
+// Channels > 0 fixes the channel count too (stereo, the common case): the channel loop unrolls and its pointers stay
+// in registers, where the runtime loop reloaded them and spent 10 of its 25 instructions a channel-frame on itself
+// (on the unit's core: 18 % of a 64-frame device period, 14 % of a master one).
+template <int Taps, int Channels>
+std::uint64_t sincFrames(const AsrcTable& t, const float* const* src, float* const* dst, int channels, int n,
+                         std::uint64_t pos, std::int64_t s, std::int64_t delta, std::uint64_t s1) noexcept
 {
     using base::simd::F32x4;
-    constexpr int kVectors = kTaps / 4;
-    const F32x4 va = F32x4::splat(a);
-    F32x4 h[kVectors];
-#pragma GCC unroll 8
-    for (int j = 0; j < kVectors; ++j)
-    {
-        const F32x4 c0 = F32x4::load(h0 + 4 * j);
-        h[j] = c0 + va * (F32x4::load(h0 + kTaps + 4 * j) - c0);
-    }
-    for (int c = 0; c < channels; ++c)
-    {
-        float* const o = out[c];
-        if (o == nullptr)
-            continue;
-        const float* x = in[c] + at;
-        F32x4 acc = F32x4::zero();
-#pragma GCC unroll 8
-        for (int j = 0; j < kVectors; ++j, x += 4) // a walking pointer: post-increment loads on NEON
-            acc = acc + h[j] * F32x4::load(x);
+    constexpr int kVectors = Taps / 4;
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-        if (paired)
-        {
-            const float32x2_t p = vpadd_f32(vget_low_f32(acc.v), vget_high_f32(acc.v)); // l0 + l1, l2 + l3
-            vst1_lane_f32(o + i, vpadd_f32(p, p), 0);
-            continue;
-        }
+    const bool paired = neonMatchesVfp();
 #endif
-        o[i] = horizontalSum(acc);
+    const int count = Channels > 0 ? Channels : channels;
+    const int phaseBits = t.phaseBits();
+    const float* table = t.phase(0);
+    for (int i = 0; i < n; ++i)
+    {
+        const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
+        const auto frac = static_cast<std::uint32_t>(pos);
+        const auto p = static_cast<int>(frac >> (32 - phaseBits));
+        const F32x4 a = F32x4::splat(static_cast<float>(frac << phaseBits) * (1.0f / 4294967296.0f));
+        const float* h0 = table + static_cast<std::ptrdiff_t>(p) * Taps;
+        F32x4 h[kVectors];
+        for (int j = 0; j < kVectors; ++j, h0 += 4)
+        {
+            const F32x4 c0 = F32x4::load(h0);
+            h[j] = c0 + a * (F32x4::load(h0 + Taps) - c0);
+        }
+        for (int c = 0; c < count; ++c)
+        {
+            const float* x = src[c] + k;
+            F32x4 acc = F32x4::zero();
+            for (int j = 0; j < kVectors; ++j, x += 4)
+                acc = acc + h[j] * F32x4::load(x);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+            if (! paired)
+            {
+                dst[c][i] = horizontalSum(acc);
+                continue;
+            }
+#endif
+            storeSum(dst[c] + i, acc);
+        }
+        s += delta;
+        pos += i + 1 < n ? static_cast<std::uint64_t>(s) : s1;
     }
+    return pos;
 }
 } // namespace
 
@@ -136,7 +158,18 @@ void AsrcTable::build(AsrcQuality quality, double cutoff)
 std::uint64_t Asrc::toFixed(double step) noexcept
 {
     step = step < 0.0625 ? 0.0625 : (step > 16.0 ? 16.0 : step);
-    return static_cast<std::uint64_t>(step * 4294967296.0 + 0.5);
+    return base::truncToUnsigned(step * 4294967296.0 + 0.5); // the cast, without the unit's library routine
+}
+
+double Asrc::inverseStep(double step) noexcept
+{
+    // ⌊2⁶⁴ / f⌋ without 128-bit arithmetic: (2⁶⁴ − 1) / f, plus one when f divides 2⁶⁴. f ≥ 2²⁸, so the quotient is at
+    // most 2³⁶ and the double holds it exactly (toFixed gives it back unchanged).
+    const std::uint64_t f = toFixed(step);
+    std::uint64_t q = ~std::uint64_t {0} / f;
+    if (~std::uint64_t {0} % f == f - 1)
+        ++q;
+    return static_cast<double>(q) * (1.0 / 4294967296.0);
 }
 
 void Asrc::prepare(const AsrcTable& table, double step) noexcept
@@ -157,7 +190,7 @@ void Asrc::reset(double step, double frac) noexcept
 Asrc::Walk Asrc::walk(int n, std::uint64_t s1) const noexcept
 {
     const auto s0 = static_cast<std::int64_t>(step_);
-    const std::int64_t delta = n > 0 ? (static_cast<std::int64_t>(s1) - s0) / n : 0;
+    const std::int64_t delta = n > 0 ? perFrame(static_cast<std::int64_t>(s1) - s0, n) : 0;
     const auto m = static_cast<std::int64_t>(n > 0 ? n - 1 : 0);
     const std::int64_t span = m * s0 + delta * (m * (m + 1) / 2);
     const std::uint64_t last = pos_ + static_cast<std::uint64_t>(span);
@@ -180,13 +213,12 @@ int Asrc::advance(int n, double stepEnd) const noexcept
 
 int Asrc::process(const float* const* in, float* const* out, int channels, int n, double stepEnd) noexcept
 {
-    using base::simd::F32x4;
     if (n <= 0)
         return 0;
     channels = channels > kMaxChannels ? kMaxChannels : channels;
     const std::uint64_t s1 = toFixed(stepEnd);
     const auto s0 = static_cast<std::int64_t>(step_);
-    const std::int64_t delta = (static_cast<std::int64_t>(s1) - s0) / n;
+    const std::int64_t delta = perFrame(static_cast<std::int64_t>(s1) - s0, n);
     std::int64_t s = s0;
     std::uint64_t pos = pos_;
     const AsrcTable& t = *table_;
@@ -211,50 +243,25 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
     }
     else
     {
-        const int phaseBits = t.phaseBits();
-#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-        const bool paired = neonMatchesVfp();
-#else
-        constexpr bool paired = false;
-#endif
-        alignas(16) float h[kMaxTaps];
-        for (int i = 0; i < n; ++i)
-        {
-            const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
-            const auto frac = static_cast<std::uint32_t>(pos);
-            const auto p = static_cast<int>(frac >> (32 - phaseBits));
-            const float a = static_cast<float>(frac << phaseBits) * (1.0f / 4294967296.0f);
-            const float* h0 = t.phase(p);
-            if (taps == kHighTaps || taps == kStandardTaps)
+        // The channels that are written, with their windows' first frames: no per-frame test of out[c].
+        const float* src[kMaxChannels];
+        float* dst[kMaxChannels];
+        int active = 0;
+        for (int c = 0; c < channels; ++c)
+            if (out[c] != nullptr)
             {
-                if (taps == kHighTaps)
-                    polyphaseFrame<kHighTaps>(h0, a, in, out, channels, k - centre, i, paired);
-                else
-                    polyphaseFrame<kStandardTaps>(h0, a, in, out, channels, k - centre, i, paired);
-                s += delta;
-                pos += i + 1 < n ? static_cast<std::uint64_t>(s) : s1;
-                continue;
+                src[active] = in[c] - centre;
+                dst[active] = out[c];
+                ++active;
             }
-            const float* h1 = h0 + taps;
-            const F32x4 va = F32x4::splat(a);
-            for (int j = 0; j < taps; j += 4)
-            {
-                const F32x4 c0 = F32x4::load(h0 + j);
-                (c0 + va * (F32x4::load(h1 + j) - c0)).store(h + j);
-            }
-            for (int c = 0; c < channels; ++c)
-            {
-                if (out[c] == nullptr)
-                    continue;
-                const float* x = in[c] + k - centre;
-                F32x4 acc = F32x4::zero();
-                for (int j = 0; j < taps; j += 4)
-                    acc = acc + F32x4::load(h + j) * F32x4::load(x + j);
-                out[c][i] = horizontalSum(acc);
-            }
-            s += delta;
-            pos += i + 1 < n ? static_cast<std::uint64_t>(s) : s1;
-        }
+        if (active == 0)
+            pos = walk(n, s1).next;
+        else if (taps == kHighTaps)
+            pos = active == 2 ? sincFrames<kHighTaps, 2>(t, src, dst, active, n, pos, s, delta, s1)
+                              : sincFrames<kHighTaps, 0>(t, src, dst, active, n, pos, s, delta, s1);
+        else
+            pos = active == 2 ? sincFrames<kStandardTaps, 2>(t, src, dst, active, n, pos, s, delta, s1)
+                              : sincFrames<kStandardTaps, 0>(t, src, dst, active, n, pos, s, delta, s1);
     }
     step_ = s1;
     const auto whole = static_cast<int>(pos >> 32);

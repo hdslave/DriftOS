@@ -11,22 +11,46 @@ std::uint64_t nextPictureSerial() noexcept
     return ++serials;
 }
 
-void GlowPicture::resize(int side)
+namespace
+{
+std::uint32_t shade(std::uint32_t ground, std::uint32_t ink, std::uint32_t core, std::uint32_t g) noexcept
+{
+    static const auto kTone = [] {
+        std::array<std::uint16_t, 256> t {};
+        for (std::size_t i = 0; i < t.size(); ++i)
+            t[i] = static_cast<std::uint16_t>(256.0f * (1.0f - std::exp(-static_cast<float>(i) / 22.0f)) + 0.5f);
+        return t;
+    }();
+    if (g > 40)
+        ink = blendedPixel(ink, core, std::min((g - 40) * 2 / 3, 110u));
+    return blendedPixel(ground, ink, kTone[g]);
+}
+} // namespace
+
+void GlowPicture::resize(int side, bool uniformBeam)
 {
     side_ = std::max(side, 2);
     tiles_ = (side_ + kTile - 1) / kTile;
     const auto square = static_cast<std::size_t>(side_) * static_cast<std::size_t>(side_);
     ground_.assign(square, 0);
-    ink_.assign(square, 0);
+    ink_.assign(uniformBeam ? 0 : square, 0);
     glow_.assign(square, 0);
     lit_.assign(static_cast<std::size_t>(tiles_) * static_cast<std::size_t>(tiles_), 0);
     glowing_ = false;
 }
 
-void GlowPicture::settle(bool light)
+void GlowPicture::settle(bool light, std::uint32_t face, std::uint32_t beam)
 {
     light_ = light;
     pixels_ = ground_;
+    // Most of PHASE has a uniform background and beam. Grid lines and coloured fields use their own inks.
+    if (ink_.empty())
+    {
+        face_ = face;
+        beam_ = beam;
+        for (std::uint32_t g = 0; g < palette_.size(); ++g)
+            palette_[g] = shade(face_, beam_, light ? 0xFF000000u : 0xFFFFFFFFu, g);
+    }
     const auto side = static_cast<std::uint16_t>(side_);
     image_ = {pixels_.data(), side, side, side, nextPictureSerial(), {}};
 }
@@ -58,12 +82,6 @@ void GlowPicture::fade(float seconds, float trailSeconds) noexcept
 
 void GlowPicture::render() noexcept
 {
-    static const auto kTone = [] {
-        std::array<std::uint16_t, 256> t {};
-        for (std::size_t i = 0; i < t.size(); ++i)
-            t[i] = static_cast<std::uint16_t>(256.0f * (1.0f - std::exp(-static_cast<float>(i) / 22.0f)) + 0.5f);
-        return t;
-    }();
     const std::uint32_t core = light_ ? 0xFF000000u : 0xFFFFFFFFu;
     glowing_ = false;
     for (int ty = 0; ty < tiles_; ++ty)
@@ -84,10 +102,10 @@ void GlowPicture::render() noexcept
                         pixels_[i] = ground_[i];
                         continue;
                     }
-                    auto ink = ink_[i];
-                    if (g > 40)
-                        ink = blendedPixel(ink, core, std::min((g - 40) * 2 / 3, 110u));
-                    pixels_[i] = blendedPixel(ground_[i], ink, kTone[g]);
+                    if (ink_.empty())
+                        pixels_[i] = ground_[i] == face_ ? palette_[g] : shade(ground_[i], beam_, core, g);
+                    else
+                        pixels_[i] = shade(ground_[i], ink_[i], core, g);
                 }
             glowing_ = glowing_ || any > 255;
             lit = any != 0 ? 1 : 0;

@@ -28,6 +28,15 @@ public:
     // Producer thread only. False when full (the caller decides: drop, coalesce or retry next block).
     bool push(const T& value) noexcept
     {
+        return pushWith([&](T& slot) noexcept { slot = value; });
+    }
+
+    // Fill a large payload in place, only if there is room. The producer must write the whole value,
+    // never retain the reference or re-enter this queue. The consumer sees it only after fill returns.
+    template <class Fill>
+    bool pushWith(Fill fill) noexcept
+    {
+        static_assert(std::is_nothrow_invocable_v<Fill&, T&>);
 #if APP_RT_CHECKS
         checkOwner(producer_, "push");
 #endif
@@ -38,7 +47,7 @@ public:
             if (head - tailCache_ == Capacity)
                 return false;
         }
-        slots_[head & (Capacity - 1)] = value;
+        fill(slots_[head & (Capacity - 1)]);
         head_.store(head + 1, std::memory_order_release);
         return true;
     }

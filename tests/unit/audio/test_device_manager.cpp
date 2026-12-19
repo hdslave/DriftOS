@@ -255,6 +255,43 @@ TEST_CASE("devices: a wanted interface opens rate first and joins the master", "
     CHECK(r.mgr.status().front().bridge.masterPeriods == 4); // the master runs it
 }
 
+TEST_CASE("devices: every routing change reaches the bridge (the manager frees retired routings)", "[audio][devices]")
+{
+    // Before: nothing freed the routings the master had let go of; the bridge holds 64, and from the 64th change on it
+    // kept its routing for good (a USB input routed later stayed silent until the device was reopened).
+    Rig r;
+    r.boot();
+    r.mgr.setWanted({kFuse}, kFuse);
+    r.mgr.setUsbInputMask(0b01);
+    r.plugSettled();
+    REQUIRE(r.state() == DeviceState::Running);
+    const auto routedInputs = [&r] {
+        const float* in[36] = {};
+        r.master.collectInputs(in, 36);
+        std::uint64_t mask = 0;
+        for (int i = 0; i < 36; ++i)
+            if (in[i] != nullptr)
+                mask |= std::uint64_t {1} << i;
+        return mask;
+    };
+    std::uint64_t expected[2] = {};
+    int wrong = 0;
+    for (int i = 0; i < 200; ++i)
+    {
+        r.mgr.setUsbInputMask(i % 2 == 0 ? 0b10 : 0b01);
+        r.run(0.02); // a poll, then the master's periods: the old routing fades out, the new one comes in
+        const std::uint64_t now = routedInputs();
+        if (i < 2)
+            expected[i] = now;
+        else if (now != expected[i % 2])
+            ++wrong;
+    }
+    REQUIRE(expected[0] != 0);
+    REQUIRE(expected[1] != 0);
+    CHECK(expected[0] != expected[1]);
+    CHECK(wrong == 0);
+}
+
 TEST_CASE("devices: a failed open retries the same rate once, then another, after the 4 s hold-off", "[audio][devices]")
 {
     Rig r;
