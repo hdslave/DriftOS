@@ -34,6 +34,9 @@ public:
     // Steady value with the reference shortcuts applied (1 when near 1, 0 when |v| < ε): x·steady() equals what
     // apply() leaves, except for the sign of a zero.
     float steady() const noexcept;
+    // Mix one full block when both ramps continue past it. False leaves all buffers and state untouched.
+    static bool tryMixBlock(SmoothFloat& dry, SmoothFloat& wet, float* l, float* r,
+                            const float* cl, const float* cr) noexcept;
 
     bool ramping() const noexcept { return state_ != 0; }
     float current() const noexcept { return cur_; }

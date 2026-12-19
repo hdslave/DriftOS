@@ -1,5 +1,6 @@
 #include "dsp/Ramps.h"
 
+#include "base/simd/F32x2.h"
 #include "dsp/Vec.h"
 
 namespace dsp
@@ -120,6 +121,49 @@ void SmoothFloat::block(float* g, int n) noexcept
         g[k] = c;
     cur_ = c;
     rem_ = rem;
+}
+
+bool SmoothFloat::tryMixBlock(SmoothFloat& dry, SmoothFloat& wet, float* l, float* r,
+                              const float* cl, const float* cr) noexcept
+{
+    APP_FX_NOFUSE
+    using namespace base::simd;
+    static_assert(kMaxBlock % 4 == 0);
+    if (! dry.ramping() || ! wet.ramping() || dry.rem_ <= kMaxBlock || wet.rem_ <= kMaxBlock)
+        return false;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    // The scalar ramp follows VFP. ARMv7 NEON always rounds to nearest and flushes subnormals.
+    unsigned fpscr;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
+    constexpr unsigned kFlushToZero = 1u << 24, kRoundingMode = 3u << 22;
+    if ((fpscr & (kFlushToZero | kRoundingMode)) != kFlushToZero)
+        return false;
+#endif
+    // Accumulate each ramp in order, including the first sample at its current value.
+    // Both channels use the same four gains without writing two scratch buffers.
+    auto gain = F32x2::set(dry.cur_, wet.cur_);
+    const auto step = F32x2::set(dry.step_, wet.step_);
+    for (int i = 0; i < kMaxBlock; i += 4)
+    {
+        const auto a = gain, b = a + step, c = b + step, d = c + step;
+        gain = d + step;
+#if APP_SIMD_NEON
+        const auto gains = vuzpq_f32(join(a, b).v, join(c, d).v);
+        const F32x4 gd{gains.val[0]}, gw{gains.val[1]};
+#else
+        const auto gd = F32x4::set(a.lo(), b.lo(), c.lo(), d.lo());
+        const auto gw = F32x4::set(a.hi(), b.hi(), c.hi(), d.hi());
+#endif
+        (F32x4::load(l + i) * gd + F32x4::load(cl + i) * gw).store(l + i);
+        (F32x4::load(r + i) * gd + F32x4::load(cr + i) * gw).store(r + i);
+    }
+    dry.cur_ = gain.lo();
+    wet.cur_ = gain.hi();
+    // A shared gain must advance only once. Read both counts before either write.
+    const int nextDry = dry.rem_ - kMaxBlock, nextWet = wet.rem_ - kMaxBlock;
+    dry.rem_ = nextDry;
+    wet.rem_ = nextWet;
+    return true;
 }
 
 float SmoothFloat::steady() const noexcept

@@ -60,7 +60,9 @@ The filters and detectors tune up to 20 kHz at the SP-16's 44.1 kHz sample rate.
 between settings and update their tuning every 16 frames as needed. Within each interval the
 output coefficients move sample by sample to smooth fast gain changes. The envelope uses
 double precision to track small changes even at the slowest release. Shape changes pass through
-unity. On the SP-16, NEON processes pairs of stereo detectors together.
+unity. On the SP-16, NEON groups high-shelf detectors together. With four high
+shelves, it processes all four bands per channel. Changing a neighbour’s shape keeps
+each band’s stereo history intact.
 With steady tuning, the detectors scan a full 64-frame block while retaining separate peaks for
 each 16-frame interval. Both the detectors and the audio filters share one interleaved stereo
 block. Flat audio bands skip filtering.
