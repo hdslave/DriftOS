@@ -4,7 +4,7 @@ app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cp
                       MidiHost.cpp LinkSync.cpp LinkStatus.cpp AudioBeatSync.cpp ExtAudioHost.cpp UtilitySync.cpp PluginHost.cpp PluginPresets.cpp FxPresetSource.cpp
                       ControllerHost.cpp ControllerProfiles.cpp
                       PowerHost.cpp TemperatureReadout.cpp TouchCalibrate.cpp SampleVolumes.cpp FirstFrameReceipt.cpp
-                      StandbyHandoff.cpp WaveTables.cpp WebDisplay.cpp
+                      StandbyHandoff.cpp WaveTables.cpp WebDisplay.cpp WebDisplayFrame.cpp
                       units/djs1000/DeckTempo.cpp units/djs1000/DjsSection.cpp
                       views/FrameArea.cpp views/SystemArea.cpp views/TrackArea.cpp views/system/Controllers.cpp
                       views/system/Files.cpp views/system/Chop.cpp views/system/ChopStretch.cpp views/system/ChopWaveform.cpp views/FolderCounts.cpp
