@@ -255,6 +255,94 @@ TEST_CASE("transport.stop: STOP returns to step 1 with tails; STOP twice raises 
     CHECK(t.state() == State::Stopped);
 }
 
+TEST_CASE("transport.continue: a Continue's start edge is continuedThisBlock (from a pause, after a Locate, a MIDI "
+          "Continue's startAt), Play's and a MIDI Start's not; one block only, none left by a pause and Continue in "
+          "one drain or by a Play that follows a Continue",
+          "[transport]")
+{
+    Transport t;
+    t.prepare(44100.0);
+    t.command({TransportCmd::Play, 0});
+    auto c = block(t);
+    CHECK(c.startedThisBlock);
+    CHECK_FALSE(c.continuedThisBlock);
+    for (int i = 0; i < 30; ++i)
+        CHECK_FALSE(block(t).continuedThisBlock);
+    t.command({TransportCmd::Pause, 0}); // PLAY while playing (SEQ-006), a MIDI Stop
+    CHECK_FALSE(block(t).continuedThisBlock);
+    t.command({TransportCmd::Continue, 0});
+    c = block(t);
+    CHECK(c.startedThisBlock);
+    CHECK(c.continuedThisBlock);
+    c = block(t);
+    CHECK_FALSE(c.startedThisBlock);
+    CHECK_FALSE(c.continuedThisBlock);
+
+    // A pause and a Continue in one drain: no start edge, and nothing left for a later Play.
+    t.command({TransportCmd::Pause, 0});
+    t.command({TransportCmd::Continue, 0});
+    c = block(t);
+    CHECK_FALSE(c.startedThisBlock);
+    CHECK_FALSE(c.continuedThisBlock);
+    t.command({TransportCmd::Stop, 1});
+    block(t);
+    t.command({TransportCmd::Play, 0});
+    c = block(t);
+    CHECK(c.startedThisBlock);
+    CHECK_FALSE(c.continuedThisBlock);
+
+    // Pause, then Play: a new run from step 1, not a Continue; so too a Continue, a pause and a Play in one drain.
+    t.command({TransportCmd::Pause, 0});
+    block(t);
+    t.command({TransportCmd::Play, 0});
+    c = block(t);
+    CHECK(c.startedThisBlock);
+    CHECK(c.ppqStart == 0.0);
+    CHECK_FALSE(c.continuedThisBlock);
+    for (int i = 0; i < 10; ++i)
+        block(t);
+    t.command({TransportCmd::Pause, 0});
+    block(t);
+    t.command({TransportCmd::Continue, 0});
+    t.command({TransportCmd::Pause, 0});
+    t.command({TransportCmd::Play, 0});
+    c = block(t);
+    CHECK(c.startedThisBlock);
+    CHECK(c.ppqStart == 0.0);
+    CHECK_FALSE(c.continuedThisBlock);
+
+    // Stopped, Locate and Continue (ProjectStoreSession): it resumes there.
+    t.command({TransportCmd::Stop, 1});
+    block(t);
+    t.command({TransportCmd::Locate, 8.5});
+    block(t);
+    t.command({TransportCmd::Continue, 0});
+    t.command({TransportCmd::Play, 0}); // playing already: no-op, the Continue stands
+    c = block(t);
+    CHECK(c.startedThisBlock);
+    CHECK(c.ppqStart == 8.5);
+    CHECK(c.continuedThisBlock);
+
+    // Following a clock: startAt with `resume` (a MIDI Continue) and without (a MIDI Start), also while playing.
+    t.command({TransportCmd::Pause, 0});
+    block(t);
+    t.startAt(12.0, 5.0, 120.0, true);
+    c = block(t);
+    CHECK(c.startedThisBlock);
+    CHECK(c.startFrame == 5);
+    CHECK(c.startPpq == 12.0);
+    CHECK(c.continuedThisBlock);
+    CHECK_FALSE(block(t).continuedThisBlock);
+    t.startAt(0.0, 0.0, 120.0); // a restart: Stop then Start in one block
+    c = block(t);
+    CHECK(c.startedThisBlock);
+    CHECK_FALSE(c.continuedThisBlock);
+    t.startAt(20.0, 0.0, 120.0, true); // a Continue while playing (a new SPP): a restart there
+    c = block(t);
+    CHECK(c.startedThisBlock);
+    CHECK(c.continuedThisBlock);
+}
+
 TEST_CASE("transport.play: Play starts at 0, Continue at the located position, Locate jumps", "[transport]")
 {
     Transport t;

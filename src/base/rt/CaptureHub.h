@@ -180,9 +180,9 @@ struct CaptureStatus
     std::atomic<std::int32_t> liveStretched {0}; // 1: the loop plays at another tempo than the take's (TIME
                                                  // STRETCH); OVERDUB waits until it is back
     std::atomic<float> liveBars {1.0f};              // the record length in bars (1/4 … 8, or MANUAL's measure)
-    std::atomic<std::int64_t> liveNextAt {-1};       // every block: ring frame of the next PATTERN QUANTIZE boundary
-                                                     // (latency compensated; −1 = no block yet)
+    std::atomic<std::int64_t> liveNextAt {-1}; // the boundary for the next take (latency compensated)
     std::atomic<std::int64_t> liveNextLength {0};    // … and the frames a take armed now records (0 = MANUAL)
+    std::atomic<bool> liveNextCompleted{false};      // the short RETRO window ends at an already completed grid point
     std::atomic<float> liveNextBars {0.0f};          // … in bars (REC LENGTH, halved past the 64 s take limit)
     std::atomic<std::int64_t> loopStartFrame {-1};   // ring frame (transport) of the last loop-after-rec trigger
     std::atomic<std::int32_t> overdubState {0};

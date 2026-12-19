@@ -124,7 +124,7 @@ void RingView::update() noexcept
     {
         // Stopped: the view is frozen (sampling.md "Transport stopped"); the ring and the engine's boundary move on
         // together, so the pending take stays where it is against the frozen NOW.
-        next_ = feed_.nextAt < 0 ? -1 : now_ + (feed_.nextAt - ring->head());
+        next_ = feed_.nextCompleted || feed_.nextAt < 0 ? feed_.nextAt : now_ + (feed_.nextAt - ring->head());
         return;
     }
     now_ = ring->head();
@@ -205,11 +205,12 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
         const float top = kWaveCy - hi * kWaveHalf, bottom = kWaveCy - lo * kWaveHalf;
         dl.fill({x - 0.9f, top, 1.8f, std::max(1.0f, bottom - top)}, ink);
     }
-    // The take region: pending (from the engine's next PATTERN QUANTIZE boundary; RETRO: the REC LENGTH that ends
-    // there), recording, or looping (track colour). Lengths in the engine's bars.
+    // Show what REC can grab, what is recording, or the loop. Both ends come from the engine's window.
     const auto state = static_cast<LiveState>(feed_.state);
+    const bool showNext = state == LiveState::Armed || state == LiveState::Idle ||
+                          (feed_.retro && feed_.nextCompleted && state != LiveState::Recording);
     std::int64_t r0 = -1, r1 = -1;
-    if (state == LiveState::Armed || state == LiveState::Idle)
+    if (showNext)
     {
         if (feed_.nextLength > 0 && feed_.nextAt >= 0)
         {
@@ -228,11 +229,11 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
         if (x1 > x0)
         {
             const RectF region {x0, kRegionY, x1 - x0, kRegionH};
-            const bool looping = state == LiveState::Looping || state == LiveState::LoopPending;
+            const bool looping = ! showNext && (state == LiveState::Looping || state == LiveState::LoopPending);
             dl.fill(region, theme::withOpacity(looping ? feed_.colour : p.rec, 0.12f));
             if (! looping)
                 dashedRect(dl, region, 1.5f, p.rec);
-            if (state == LiveState::Armed || state == LiveState::Idle)
+            if (showNext)
             {
                 char cap[24];
                 const auto bars = static_cast<double>(feed_.nextBars);
@@ -257,9 +258,9 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
         // Paused mid-pattern or counting in (PPQ < 0), it is ahead of the frozen NOW: the distance, as while playing.
         const double away = static_cast<double>(std::max<std::int64_t>(next_ - now_, 0)) / bar;
         const double shown = std::round(away * 10.0) / 10.0; // as %.1f prints it
-        if (! feed_.playing && (feed_.nextAt < 0 || (feed_.ppq >= 0.0 && away < 1.0 / 32.0)))
+        if (! feed_.nextCompleted && ! feed_.playing && (feed_.nextAt < 0 || (feed_.ppq >= 0.0 && away < 1.0 / 32.0)))
             std::snprintf(chip, sizeof chip, feed_.retro ? "ENDS WITH PLAY" : "STARTS WITH PLAY");
-        else if (state == LiveState::Armed && feed_.nextAt >= 0)
+        else if (! feed_.nextCompleted && state == LiveState::Armed && feed_.nextAt >= 0)
             std::snprintf(chip, sizeof chip, shown > 1.0 ? "REC IN %.1f BARS" : "REC IN %.1f BAR", away);
     }
     else if (state == LiveState::Recording && feed_.takeLength > 0)

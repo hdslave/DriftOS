@@ -34,6 +34,7 @@ struct LiveSamplingFeed
     int state = 0;          // base::capture::LiveState
     std::int64_t takeStart = -1, takeLength = 0; // ring frames of the take window (Recording … Looping; a RETRO
                                                  // window may begin before the ring: start < 0); length 0 = none
+    bool nextCompleted = false;
     std::int64_t nextAt = -1, nextLength = 0; // the engine's next take (CaptureStatus liveNextAt / liveNextLength):
                                               // its boundary (ring frame) and REC LENGTH in frames; 0 = none
     float nextBars = 0, takeBars = 0; // … its length in bars (liveNextBars), and the recording take's (liveBars)
