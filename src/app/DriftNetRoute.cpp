@@ -40,8 +40,7 @@ NetInterface wired(const std::string& name, bool unit, base::os::WiredLease& lea
     if (unit && name == "eth0" && present)
     {
         const bool ready = found.address != Ipv4::any() && ! linkLocal(found.address);
-        if (alias.name.empty() || lease.ownsAlias())
-            lease.poll(now, ready);
+        lease.poll(now, ready);
         if (! ready && ! alias.name.empty())
             return alias;
     }

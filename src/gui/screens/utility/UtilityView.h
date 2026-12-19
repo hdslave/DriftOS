@@ -50,6 +50,8 @@ struct UtilityView
     bool backlight = false;             // the platform drives the display's backlight: LCD BRIGHTNESS is offered
     bool standby = false;               // the platform has a standby: AUTO STANDBY is offered
     bool touchCalibration = false;      // the touch panel can be calibrated: TOUCH PANEL CALIBRATION is offered
+    bool settableClock = false;
+    std::string currentTime, clockStatus;
     bool temperature = false;           // the platform reads a CPU / SoC temperature: CPU TEMP is offered
     bool bootmenu = false;              // launching from bootmenu: EXIT TO BOOTMENU is offered
     bool files = false;                 // Files can browse the current document's library and removable storage

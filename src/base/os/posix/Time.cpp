@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <ctime>
+#include <sys/time.h>
 
 namespace base::os
 {
@@ -35,6 +36,33 @@ std::int64_t rawMonotonicNs() noexcept
 }
 std::int64_t threadCpuNs() noexcept { return read(CLOCK_THREAD_CPUTIME_ID, -1); }
 std::int64_t wallNs() noexcept { return read(CLOCK_REALTIME); }
+
+bool setWallNs(std::int64_t ns, bool fromNetwork) noexcept
+{
+    if (! validWallTime(ns))
+        return false;
+    const auto offset = ns - wallNs();
+    if (fromNetwork && offset > -1'000'000'000 && offset < 1'000'000'000)
+    {
+        // Do not step the clock for routine drift. Realtime-based OS waits can hang across a backward step.
+        const timeval correction {static_cast<time_t>(offset / 1'000'000'000),
+                                  static_cast<suseconds_t>((offset % 1'000'000'000) / 1'000)};
+        return ::adjtime(&correction, nullptr) == 0;
+    }
+    const auto stamp = toTimespec(ns);
+    return ::clock_settime(CLOCK_REALTIME, &stamp) == 0;
+}
+
+std::tm localWallTime(std::int64_t seconds, std::optional<int> utcOffsetMinutes) noexcept
+{
+    const auto stamp = static_cast<std::time_t>(seconds + utcOffsetMinutes.value_or(0) * 60);
+    std::tm result {};
+    if (utcOffsetMinutes)
+        ::gmtime_r(&stamp, &result);
+    else
+        ::localtime_r(&stamp, &result);
+    return result;
+}
 
 void sleepUntilNs(std::int64_t deadline) noexcept
 {

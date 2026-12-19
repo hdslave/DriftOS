@@ -292,7 +292,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE",
           "TOUCH PANEL CALIBRATION"}},
         {"utility.system",
-         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP"}},
+         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "KEYBOARD MAP"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
     };
     for (const auto& [page, labels] : pages)
@@ -566,7 +566,7 @@ TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by 
     view.backlight = view.standby = view.touchCalibration = view.temperature = true;
     view.files = true;
     CHECK(u::rowLabels("utility.system", values, &view) ==
-          std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "FILES",
+          std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "FILES",
                                     "TRASH AUTO-EMPTY", "KEYBOARD MAP"});
     const auto* s = u::findSetting("files.trashAutoEmpty");
     REQUIRE(s != nullptr);
@@ -577,4 +577,42 @@ TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by 
         s->column.format(s->column.ctx, v, text, sizeof text);
         CHECK(std::string(text) == label);
     }
+}
+
+TEST_CASE("snapshot.utility: the clock sits to the right of the activity and meter readouts", "[snapshot][wall-clock]")
+{
+    namespace u = gui::screens::utility;
+    u::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    u::UtilityView view;
+    view.settableClock = true;
+    fx.views[std::string(u::kUtilityView)] = &view;
+    REQUIRE(fx.shell->open("utility.dateTime"));
+    CHECK(u::rowLabels("utility.dateTime", fx.values, &view) ==
+          std::vector<std::string> {"CLOCK DISPLAY", "CURRENT TIME", "CLOCK STATUS", "UTC OFFSET",
+                                    "NETWORK TIME", "SYNC NOW", "SET DATE & TIME"});
+    view.settableClock = false;
+    CHECK(u::rowLabels("utility.dateTime", fx.values, &view).size() == 3);
+
+    CHECK(fx.values.get("clock.format", 0) == 2);
+    push(fx);
+    turn(fx, -1);
+    push(fx);
+    CHECK(fx.values.get("clock.format", 0) == 1);
+    push(fx);
+    turn(fx, -1);
+    push(fx);
+    CHECK(fx.values.get("clock.format", 0) == 0);
+
+    fx.shell->state().cpuTemp.set("47 C");
+    fx.shell->state().wallClock.set("12:00 AM");
+    REQUIRE(fx.shell->dirty(fx.now));
+    const auto texts = statusTexts(fx.settle());
+    REQUIRE(count(texts, "12:00 AM") == 1);
+    const auto x = xOf(texts, "12:00 AM");
+    CHECK(x > 1200);
+    CHECK(std::all_of(texts.begin(), texts.end(), [x](const auto& t) { return t.second <= x; }));
+    fx.shell->state().wallClock.set({});
+    CHECK(count(statusTexts(fx.settle()), "12:00 AM") == 0);
+    CHECK(fx.shell->current().parent == "utility.system");
 }
