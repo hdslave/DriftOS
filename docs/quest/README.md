@@ -302,6 +302,7 @@ Six places need something to fill them. DriftOS adds eighteen effects to the sto
 - **REVERSE REVERB.** Its reflections swell up to the set TIME, 80 to 1200 ms after the sound, then stop, like a reverb played backwards. Knobs: TIME, SHAPE, TONE, WIDTH and MIX RATIO.
 - **SELECT FX in three groups.** STOCK holds the eleven recreations of the SP-16's own effects, NEW holds the eighteen DriftOS adds, and PLUGIN opens the effect plug-in picker. Each card says how many it holds.
 - **Two more for XY FX.** FREQ SHIFTER and RESONATOR are also in XY FX.
+- **Throw the XY point.** Turn on MARBLE in XY FX and flick the pad. Touch again to catch it. The button splits to reveal GRAVITY. Turn it on to throw in an arc or lift a still finger to drop the ball. HOLD sustains the bounce if enabled before the throw. Switch HOLD off to slow the ball as the effect fades over RELEASE. MARBLE temporarily uses 1.50 s at the 10 ms minimum. Turning MARBLE off resets GRAVITY.
 - **XY FX on chosen tracks.** In XY FX › TRACKS, tap pads to put a group of tracks through the effect, then press DONE. LIMIT, ON by default, keeps the effect's wet signal under −0.3 dBFS.
 - **ANALOG FILTER CTRL.** Puts the SP-16's analog filter on a track's LFO and step locks: HP CUTOFF, DRIVE and ACTIVE.
 - **An XY pad for plug-ins.** On a plug-in device, XY PAD opens a touch pad. Assign one control to X and one to Y.

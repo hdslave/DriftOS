@@ -327,6 +327,218 @@ TEST_CASE("xyfx: RELEASE lets the effect ring out after the release, then the dr
     CHECK_FALSE(r.e->xyFx().running());
 }
 
+TEST_CASE("xyfx: a marble rolls on the wet envelope even at partial mix", "[xyfx][marble]")
+{
+    Rig r;
+    auto& xy = r.e->xyFx();
+    r.set(XyField::Marble, 1);
+    r.set(XyField::Release, 1000);
+    r.set(XyField::Mix, 40);
+    r.set(XyField::X, 0.1f);
+    r.set(XyField::Y, 0.7f);
+    r.set(XyField::Touch, 1);
+    r.run(1024);
+    r.set(XyField::Touch, 0);
+    r.set(XyField::Throw, 1);
+    r.run(22050);
+    CHECK_FALSE(xy.engaged()); // no knob nudge or extra hold
+    REQUIRE(xy.rolling());
+    CHECK(xy.wetGain() == Catch::Approx(0.2f).margin(0.002f));
+    CHECK(xy.x() == Catch::Approx(0.475f).margin(0.002f)); // integrated linear slowdown
+    CHECK(xy.y() == 0.7f);
+    CHECK(r.e->uiFeed().xyActive);
+    CHECK(r.e->uiFeed().xyX == xy.x());
+    SECTION("the last step and dry output arrive together")
+    {
+        r.run(22336);
+        CHECK(xy.x() == Catch::Approx(0.6f).margin(0.002f));
+    }
+    SECTION("shortening RELEASE changes the remaining slope in place")
+    {
+        r.set(XyField::Release, 200);
+        r.run(4608);
+        CHECK(xy.x() == Catch::Approx(0.5f).margin(0.002f));
+    }
+    CHECK_FALSE(xy.rolling());
+    CHECK_FALSE(xy.running());
+    CHECK_FALSE(r.e->uiFeed().xyActive);
+    const auto rest = xy.x();
+    r.run(1024);
+    CHECK(xy.x() == rest);
+}
+
+TEST_CASE("xyfx: gravity curves a drop and HOLD keeps the bounce height", "[xyfx][marble]")
+{
+    Rig r;
+    auto& xy = r.e->xyFx();
+    r.set(XyField::Marble, 1);
+    r.set(XyField::Gravity, 1);
+    r.set(XyField::Release, 500);
+    r.set(XyField::Hold, 1);
+    r.set(XyField::Mix, 40);
+    r.set(XyField::X, 0.3f);
+    r.set(XyField::Y, 0.375f);
+    r.set(XyField::Touch, 1);
+    r.run(1024);
+    r.set(XyField::Touch, 0);
+    r.set(XyField::Throw, 0);
+    r.run(5504); // half the time to the first impact, a quarter of the drop
+    REQUIRE(xy.rolling());
+    CHECK(xy.y() == Catch::Approx(0.28125f).margin(0.002f));
+    r.run(5504);
+    CHECK(xy.y() < 0.005f);
+    r.run(11008);
+    CHECK(xy.y() == Catch::Approx(0.375f).margin(0.001f));
+    CHECK(xy.x() == 0.3f);
+    SECTION("HOLD off keeps the bounce inside the wet fade at a partial mix")
+    {
+        r.set(XyField::Hold, 0);
+        r.run(11008);
+        CHECK(xy.rolling());
+        CHECK(xy.wetGain() == Catch::Approx(0.2f).margin(0.002f));
+        r.run(11264);
+        CHECK_FALSE(xy.rolling());
+        CHECK_FALSE(xy.running());
+        const float y = xy.y();
+        r.run(256);
+        CHECK(xy.y() == y);
+    }
+    SECTION("switch gravity live and catch the throw")
+    {
+        r.run(4096);
+        r.set(XyField::Gravity, 0);
+        const float y = xy.y();
+        r.run(1024);
+        const float first = xy.y();
+        CHECK(first < y);
+        r.run(1024);
+        CHECK(xy.y() - first == Catch::Approx(first - y).margin(0.0001f));
+        r.set(XyField::Gravity, 1);
+        r.run(1024);
+        CHECK(xy.y() < first + 2 * (first - y));
+        r.set(XyField::Marble, 0);
+        r.run(128);
+        CHECK_FALSE(xy.rolling());
+    }
+}
+
+TEST_CASE("xyfx: gravity reflects hard upward throws from the ceiling then the floor", "[xyfx][marble]")
+{
+    Rig r;
+    auto& xy = r.e->xyFx();
+    r.set(XyField::Marble, 1);
+    r.set(XyField::Gravity, 1);
+    r.set(XyField::Release, 2000);
+    r.set(XyField::Y, 0.95f);
+    r.set(XyField::Touch, 1);
+    r.run(1024);
+    r.set(XyField::Touch, 0);
+    REQUIRE(r.b->control(ControlId::Xy, 4.0f, false, static_cast<int>(XyField::Throw), 1));
+    r.run(512);
+    CHECK(xy.y() > 0.98f);
+    r.run(4096);
+    CHECK(xy.y() < 0.8f);
+    float low = 1.0f, rebound = 0.0f;
+    for (int i = 0; i < 460; ++i)
+    {
+        r.run(engine::kBlockFrames);
+        const float y = xy.y();
+        REQUIRE(y >= 0.0f);
+        REQUIRE(y <= 1.0f);
+        low = std::min(low, y);
+        if (low < 0.01f)
+            rebound = std::max(rebound, y);
+    }
+    CHECK(low < 0.01f);
+    CHECK(rebound > 0.5f);
+    CHECK(rebound < 0.99f);
+}
+
+TEST_CASE("xyfx: a whole flick in one block attacks and releases without a knob preview", "[xyfx][marble]")
+{
+    Rig r;
+    auto& xy = r.e->xyFx();
+    r.set(XyField::Marble, 1);
+    r.set(XyField::Release, 100);
+    r.set(XyField::Touch, 1);
+    r.set(XyField::X, 0.25f);
+    r.set(XyField::Touch, 0);
+    r.set(XyField::Throw, 2);
+    r.run(64);
+    REQUIRE(xy.rolling());
+    CHECK(xy.x() > 0.25f);
+    CHECK(xy.wetGain() > 0.0f);
+    CHECK(xy.wetGain() < 1.0f);
+    r.run(448);
+    CHECK(xy.wetGain() > 0.95f);
+    r.run(4608);
+    CHECK_FALSE(xy.rolling());
+    CHECK_FALSE(xy.running());
+}
+
+TEST_CASE("xyfx: the marble reflects at corners and hands control back", "[xyfx][marble]")
+{
+    Rig r;
+    auto& xy = r.e->xyFx();
+    r.set(XyField::Marble, 1);
+    r.set(XyField::Release, 100);
+    r.set(XyField::Hold, 1);
+    r.set(XyField::X, 0.99f);
+    r.set(XyField::Y, 0.01f);
+    r.set(XyField::Touch, 1);
+    r.run(1024);
+    r.set(XyField::Touch, 0);
+    r.set(XyField::Throw, 2);
+    REQUIRE(r.b->control(ControlId::Xy, -2, false, static_cast<int>(XyField::Throw), 1));
+    r.run(11008); // HOLD rolls past RELEASE
+    REQUIRE(xy.rolling());
+    CHECK(xy.x() == Catch::Approx(0.51f).margin(0.002f));
+    CHECK(xy.y() == Catch::Approx(0.49f).margin(0.002f));
+    CHECK(xy.wetGain() == 1.0f);
+    SECTION("lifting HOLD fades both sound and movement")
+    {
+        r.set(XyField::Hold, 0);
+        r.run(4608);
+        CHECK_FALSE(xy.running());
+    }
+    SECTION("a new finger wins immediately")
+    {
+        r.set(XyField::X, 0.2f);
+        r.set(XyField::Y, 0.3f);
+        r.set(XyField::Touch, 1);
+        r.run(512);
+        CHECK(xy.x() == 0.2f);
+        CHECK(xy.y() == 0.3f);
+    }
+    SECTION("switching off stops movement at the current point")
+    {
+        const float x = xy.x();
+        r.set(XyField::Marble, 0);
+        r.run(512);
+        CHECK(xy.x() == x);
+        CHECK(xy.engaged());
+    }
+    SECTION("the strip takes over")
+    {
+        r.set(XyField::Strip, 1);
+        r.strip(100, true);
+        r.run(512);
+        CHECK(xy.x() == xy.y());
+    }
+    SECTION("hard stop")
+    {
+        xy.stop();
+        r.run(1024);
+        CHECK_FALSE(xy.running());
+    }
+    SECTION("bypass")
+    {
+        r.set(XyField::Tracks, 0);
+        r.run(1024);
+    }
+    CHECK_FALSE(xy.rolling());
+}
+
 TEST_CASE("xyfx: FILTER TYPE HPF (an option) keeps the 441 Hz tone at a low cutoff", "[xyfx]")
 {
     Rig r;

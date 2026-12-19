@@ -1,6 +1,7 @@
 // XY FX's effect list under a finger on the SP-16's resistive panel: the finger wanders while it rests and as it lifts,
 // so a tap must still pick the effect it went down on, and a real drag must still scroll the list. The touches go
 // through GuiHost as the panel sends them: down, a move for each new position, up.
+#include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Touch.h"
@@ -47,12 +48,47 @@ TEST_CASE("a tap on XY FX's effect list that wanders as a finger does on the uni
     {
         auto& values = host.router().values();
         REQUIRE(values.get("xy.limiter", 0) == 1.0f);
-        path({{1020, 558}});
+        path({{1020, 566}}); // lower edge of the taller button
         CHECK(values.get("xy.limiter", 0) == 0.0f);
         CHECK(values.get("xy.hold", 0) == 0.0f);
         CHECK(values.get("xy.strip", 0) == 0.0f);
         path({{1020, 558}});
         CHECK(values.get("xy.limiter", 0) == 1.0f);
+    }
+    SECTION("MARBLE is accessible by touch and the selector without altering the other buttons")
+    {
+        auto& values = host.router().values();
+        const auto gravityVisible = [&] {
+            for (const auto& c : dl.commands())
+                if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == "GRAVITY")
+                    return true;
+            return false;
+        };
+        CHECK_FALSE(gravityVisible());
+        path({{1110, 618}}); // initially the entire row opens MARBLE
+        REQUIRE(values.get("xy.marble", 0) == 1);
+        CHECK(gravityVisible());
+        CHECK(values.get("xy.gravity", 0) == 0);
+        path({{1110, 618}}); // the same spot now hits GRAVITY
+        CHECK(values.get("xy.gravity", 0) == 1);
+        shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
+        CHECK(values.get("xy.gravity", 0) == 0);
+        path({{1060, 590}});
+        CHECK(values.get("xy.gravity", 0) == 1);
+        path({{952, 618}});
+        CHECK_FALSE(gravityVisible());
+        CHECK(values.get("xy.marble", 0) == 0);
+        CHECK(values.get("xy.gravity", 0) == 0);
+        CHECK(values.get("xy.hold", 0) == 0);
+        CHECK(values.get("xy.limiter", 0) == 1);
+        CHECK(values.get("xy.strip", 0) == 0);
+        shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
+        REQUIRE(values.get("xy.marble", 0) == 1);
+        hal::ControlEvent turn {hal::ControlEvent::Kind::Turn, hal::Control::Selector};
+        turn.value = 1;
+        shell.dispatch(turn, ++now);
+        shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
+        CHECK(values.get("xy.gravity", 0) == 1);
     }
     SECTION("TRACKS edits the pad grid without touching the effect or changing XFADER")
     {
@@ -145,4 +181,104 @@ TEST_CASE("a tap on XY FX's effect list that wanders as a finger does on the uni
         path({{120, 296}, {48, 296}, {8, 296}});
         CHECK(effect() == 2);
     }
+}
+
+TEST_CASE("XY FX sends pad flicks and gravity drops to the engine and follows their motion", "[app][xyfx][marble]")
+{
+    using K = hal::TouchEvent::Kind;
+    edit::CommandBus bus;
+    app::EngineHost engine(2, 0, 44100.0);
+    app::GuiHost host(bus, &engine, {});
+    auto& values = host.router().values();
+    auto& xy = engine.engine().xyFx();
+    gui::DrawList dl;
+    double now = 1000.0;
+    const auto frame = [&](int blocks) {
+        engine::AudioIO io;
+        io.frames = blocks * engine::kBlockFrames;
+        engine.engine().process(io);
+        now += 50;
+        host.router().frame(now);
+        dl.clear();
+        host.shell().frame(dl, now);
+    };
+    REQUIRE(host.shell().open("xyfx"));
+    for (int i = 0; i < 10; ++i)
+        frame(1);
+    const auto sample = [&](K kind, int x, int y, int ms) {
+        // Different panel times even if the GUI drains the events in a single frame.
+        host.touch({kind, x, y, 0, ms * 1'000'000LL}, now);
+    };
+    enum class Mode { Direct, Marble, Gravity };
+    const auto mode = GENERATE(Mode::Direct, Mode::Marble, Mode::Gravity);
+    const bool enabled = mode != Mode::Direct;
+    if (enabled)
+    {
+        sample(K::Down, 637, 367, 100);
+        sample(K::Up, 637, 367, 110);
+        if (mode == Mode::Gravity) // drop a stationary touch without inventing sideways motion
+        {
+            sample(K::Down, 675, 375, 120);
+            sample(K::Up, 675, 375, 130);
+            REQUIRE(values.get("xy.gravity", 0) == 1);
+            sample(K::Down, 300, 180, 150);
+            frame(16);
+            const auto start = xy.y();
+            const auto column = xy.x();
+            sample(K::Up, 300, 180, 300);
+            frame(32);
+            CHECK(xy.rolling());
+            CHECK(xy.y() < start);
+            CHECK(xy.x() == column);
+            sample(K::Down, 171, 388, 350); // rim touches both walls at the lower left
+            frame(16);
+            CHECK_FALSE(xy.rolling());
+            CHECK(xy.x() == 0.0f);
+            CHECK(xy.y() == 0.0f);
+            REQUIRE(host.shell().open("home"));
+            frame(16);
+            CHECK_FALSE(xy.rolling());
+            return;
+        }
+    }
+    sample(K::Down, 260, 280, 200);
+    frame(16);
+    REQUIRE(xy.engaged());
+    sample(K::Move, 300, 260, 245);
+    sample(K::Move, 330, 245, 280);
+    const float x = values.get("xy.x", 0), y = values.get("xy.y", 0);
+    SECTION("lift while moving")
+    {
+        sample(K::Up, 330, 245, 285);
+        frame(32);
+        CHECK(xy.rolling() == enabled);
+        if (enabled)
+        {
+            CHECK(xy.x() > x);
+            CHECK(xy.y() > y);
+            CHECK(xy.releaseMs() == 1500);
+            CHECK(values.get("xy.x", 0) == xy.x());
+            CHECK(values.get("xy.y", 0) == xy.y());
+            const float after = xy.x();
+            frame(32);
+            CHECK(xy.x() > after);
+            CHECK_FALSE(xy.engaged()); // the UI didn't send the movement back as knob turns
+        }
+        else
+            CHECK(xy.x() == x);
+        sample(K::Down, 210, 320, 400);
+        sample(K::Move, 215, 322, 415); // lift wobble after catching the previous stroke
+        sample(K::Up, 215, 322, 425);
+    }
+    SECTION("rest before lifting")
+    {
+        sample(K::Up, 330, 245, 490);
+    }
+    SECTION("leave without lifting")
+    {
+        REQUIRE(host.shell().open("home"));
+    }
+    frame(16);
+    CHECK(values.get("xy.touch", 0) == 0);
+    CHECK_FALSE(xy.rolling());
 }

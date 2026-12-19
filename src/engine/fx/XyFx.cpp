@@ -20,6 +20,7 @@ namespace engine::fxbank
 namespace
 {
 constexpr int kWrapFrames = 256;
+constexpr float kGravity = 12.0f; // pad heights per second squared, about 410 ms from top to floor
 
 float stereoPeak(const float* l, const float* r) noexcept
 {
@@ -151,6 +152,7 @@ void XyFx::build(const ::fx::EffectRegistry& registry)
 bool XyFx::prepare(double sampleRate, int maxBlock)
 {
     sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0; // lint-ok: a fallback rate
+    blockSeconds_ = static_cast<float>(kBlockFrames / sampleRate_);
     gainStep_ = static_cast<float>(1.0 / (kFadeSeconds * sampleRate_));
     nudgeLength_ = static_cast<int>(kNudgeSeconds * sampleRate_);
     limRel_ = static_cast<float>(
@@ -171,6 +173,8 @@ bool XyFx::prepare(double sampleRate, int maxBlock)
     routedTracks_ = base::xy::kOutput;
     changingTracks_ = false;
     running_ = hardStopping_ = false;
+    catchMarble();
+    marbleSteps_ = 0;
     gain_ = 0.0f;
     onField(XyField::Release, releaseMs_);
     select(effect_);
@@ -222,6 +226,7 @@ bool XyFx::engaged() const noexcept
 
 void XyFx::stop() noexcept
 {
+    catchMarble();
     latched_ = false;
     nudgeFrames_ = 0;
     hardStopping_ = running_ || touch_ || stripTouch_;
@@ -231,6 +236,8 @@ void XyFx::routeOutput(std::uint16_t available, std::uint16_t groupB) noexcept
 {
     const int next = (available & (1u << output_)) != 0 ? output_ : -1;
     const int tracks = base::xy::resolve(tracks_, groupB);
+    if (tracks != routedTracks_)
+        catchMarble();
     if (tracks == 0)
         nudgeFrames_ = 0; // no process() while bypassed to count down a knob gesture
     // A track edit (including a pattern's A/B change) keeps the gesture. Fade to dry on the old
@@ -271,6 +278,7 @@ void XyFx::setContact(bool& contact, bool on) noexcept
 
 void XyFx::select(int effect) noexcept
 {
+    catchMarble();
     const int next = std::clamp(effect, 0, kXyFxCount - 1);
     const auto& a = kXyFxEffects[effect_];
     const auto& b = kXyFxEffects[next];
@@ -327,8 +335,8 @@ void XyFx::pushXY() noexcept
         restoreKnob(appliedKy_);
     if (kx >= 0)
         setKnob(kx, x_);
-    if (ky >= 0)
-        setKnob(ky, ky == kx ? x_ : y_); // the same knob on both axes: X decides
+    if (ky >= 0 && ky != kx)
+        setKnob(ky, y_); // the same knob on both axes: X decides
     appliedKx_ = kx;
     appliedKy_ = ky;
 }
@@ -344,6 +352,7 @@ void XyFx::onField(XyField field, float value, int b) noexcept
             break;
         case XyField::X:
         case XyField::Y:
+            catchMarble();
             (field == XyField::X ? x_ : y_) = clamp01(value);
             if (! touch_ && ! stripTouch_ && ! hardStopping_) // a knob: it sounds for a moment
                 nudgeFrames_ = nudgeLength_;
@@ -353,12 +362,42 @@ void XyFx::onField(XyField field, float value, int b) noexcept
             // Pad-down and settings replay both send X/Y before the contact flag.
             // Those coordinates must not start a knob preview or delay RELEASE.
             nudgeFrames_ = 0;
+            if (on)
+                catchMarble();
             setContact(touch_, on);
+            break;
+        case XyField::Marble:
+            marble_ = on;
+            if (! on)
+            {
+                gravity_ = false;
+                catchMarble();
+            }
+            break;
+        case XyField::Gravity:
+            gravity_ = marble_ && on;
+            if (gravity_ && rolling_)
+                floorSpeed_ = std::sqrt(dy_ * dy_ + 2 * kGravity * y_);
+            break;
+        case XyField::Throw:
+            if (marble_ && ! hardStopping_ && ! touch_ && ! stripTouch_ && routedOutput_ == output_ &&
+                routedTracks_ != 0 && mix_ > 0.0f && std::isfinite(value))
+            {
+                (b == 0 ? dx_ : dy_) = std::clamp(value, -5.0f, 5.0f);
+                rolling_ = dx_ != 0.0f || dy_ != 0.0f || (gravity_ && y_ > 0.0f);
+                if (gravity_)
+                    floorSpeed_ = std::sqrt(dy_ * dy_ + 2 * kGravity * y_);
+                setLaunchGain(gain_);
+            }
             break;
         case XyField::Hold:
             hold_ = on;
             if (! on)
+            {
+                if (latched_ && rolling_)
+                    setLaunchGain(gain_);
                 latched_ = false;
+            }
             break;
         case XyField::Mix: mix_ = clamp01(value / 100.0f); break;
         case XyField::XParam:
@@ -407,6 +446,7 @@ void XyFx::onStrip(int position, bool contact) noexcept
 {
     if (contact)
     {
+        catchMarble();
         x_ = y_ = clamp01(static_cast<float>(position) / 127.0f); // along the diagonal
         pushXY();
     }
@@ -609,12 +649,80 @@ float XyFx::limitBlock(float* l, float* r) noexcept
     return -1.0f;
 }
 
+void XyFx::setLaunchGain(float gain) noexcept
+{
+    launchGain_ = gain;
+    releaseSeconds_ = gain > 0.0f ? blockSeconds_ / gain : blockSeconds_;
+}
+
+void XyFx::roll() noexcept
+{
+    // The wet envelope is also the velocity envelope. Turning RELEASE mid-throw
+    // changes the slope of both without restarting either one. HOLD is elastic.
+    const bool held = hold_ && latched_;
+    const float oldX = x_, oldY = y_;
+    const float dt = held || launchGain_ == 0.0f ? blockSeconds_ : gain_ * releaseSeconds_;
+    const float bounce = held ? 1.0f : 0.91f;
+    const auto advance = [dt, bounce](float& position, float& velocity) {
+        position += velocity * dt;
+        if (position < 0.0f || position > 1.0f)
+        {
+            // Reflect the unused part of the step too, even at a corner.
+            const float wall = position < 0.0f ? 0.0f : 1.0f;
+            position = clamp01(wall - (position - wall) * bounce);
+            velocity *= -bounce;
+        }
+    };
+    advance(x_, dx_);
+    if (! gravity_)
+        advance(y_, dy_);
+    else
+    {
+        // A ballistic arc has constant v² + 2gh. Reflect velocity at impact
+        // and carry the rest of this block through the next arc. This keeps
+        // HOLD at the same height even through thousands of floor bounces.
+        dy_ -= kGravity * dt;
+        if (dy_ < -floorSpeed_)
+        {
+            const float excess = dy_ + floorSpeed_;
+            if (! held)
+                floorSpeed_ *= 0.78f;
+            dy_ = floorSpeed_ + excess;
+            if (floorSpeed_ < 0.22f) // rebounds shorter than a display pixel
+                floorSpeed_ = dy_ = 0.0f;
+        }
+        else if (dy_ > 0.0f && floorSpeed_ * floorSpeed_ - dy_ * dy_ > 2 * kGravity)
+        {
+            const float ceiling = std::sqrt(floorSpeed_ * floorSpeed_ - 2 * kGravity);
+            dy_ -= (1.0f + bounce) * ceiling;
+            if (! held)
+                floorSpeed_ = std::sqrt(2 * kGravity + bounce * bounce * ceiling * ceiling);
+        }
+        y_ = clamp01((floorSpeed_ * floorSpeed_ - dy_ * dy_) * (0.5f / kGravity));
+    }
+    // Only assignment edits need pushXY's mapping and restore work. During
+    // flight write each moving knob once, including when the axes share it.
+    if (oldX == x_ && oldY == y_)
+        return;
+    ++marbleSteps_;
+    if (type() >= 0)
+    {
+        if (oldX != x_ && appliedKx_ >= 0)
+            setKnob(appliedKx_, x_);
+        if (oldY != y_ && appliedKy_ >= 0 && appliedKy_ != appliedKx_)
+            setKnob(appliedKy_, y_);
+    }
+}
+
 void XyFx::process(float* l, float* r) noexcept
 {
     if (hardStopping_ && ! running_ && ! touch_ && ! stripTouch_)
         hardStopping_ = false;
     inPeak_ = stereoPeak(l, r);
-    const bool on = engaged() && ! changingTracks_;
+    // The panel can deliver a whole flick between two blocks. Give that
+    // throw the usual attack before starting its release from silence.
+    const bool startingThrow = rolling() && launchGain_ == 0.0f;
+    const bool on = (engaged() || startingThrow) && ! changingTracks_;
     // Preserve the original phrase for a long HOLD. A new touch during release starts
     // recording again immediately, and cannot pick a beat from the gap in the history.
     if (running_ && (looper() || own() == XyOwn::Repeat) && (wasOn_ || ! on) &&
@@ -636,6 +744,8 @@ void XyFx::process(float* l, float* r) noexcept
     {
         if (target <= 0.0f || ctx_ == nullptr)
         {
+            if (startingThrow)
+                catchMarble();
             outPeak_ = inPeak_;
             frame_ += kBlockFrames;
             return;
@@ -653,6 +763,8 @@ void XyFx::process(float* l, float* r) noexcept
         bridge = true;
     }
     wasOn_ = on;
+    if (rolling())
+        roll();
     const bool fullWet = gain_ == 1.0f && target == 1.0f;
     if (! fullWet)
     {
@@ -730,9 +842,22 @@ void XyFx::process(float* l, float* r) noexcept
                 g = gain_ = std::min(target, gain_ + gainStep_);
         else if (moving)
         {
-            const float down = on || hardStopping_ || changingTracks_ ? gainStep_ : releaseStep_;
-            for (auto& g : ramp)
-                g = gain_ = std::max(target, gain_ - down);
+            // Start the throw's full RELEASE at the current mix, including a
+            // partial DRY / WET setting or a lift during the attack.
+            const float fall = rolling() ? releaseStep_ * launchGain_ : releaseStep_;
+            const float down = on || hardStopping_ || changingTracks_ ? gainStep_ : fall;
+            // Most release blocks cannot reach zero. Keep the same sequence
+            // of float subtractions but skip 64 serial clamps until the end.
+            if (target == 0.0f && gain_ > (kBlockFrames + 1) * down)
+            {
+                for (auto& g : ramp)
+                    g = gain_ -= down;
+            }
+            else
+            {
+                for (auto& g : ramp)
+                    g = gain_ = std::max(target, gain_ - down);
+            }
         }
         for (int n = 0; n < kBlockFrames; n += 4)
         {
@@ -746,6 +871,10 @@ void XyFx::process(float* l, float* r) noexcept
         }
         outPeak_ = horizontalMax(peak);
     }
+    if (gain_ <= 0.0f)
+        catchMarble();
+    else if (startingThrow && gain_ == target)
+        setLaunchGain(gain_);
     if (! on && gain_ <= 0.0f) // released and faded out: stop the effect (its tails go with it)
     {
         if (! processorless())

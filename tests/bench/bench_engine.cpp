@@ -63,6 +63,8 @@
 //   scope_capture_block        two stereo inputs folded to mono and delivered as one scope chunk
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
 //   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
+//   engine_xyfx_marble         XY FX FILTER, continuous two-axis throw on HOLD
+//   engine_xyfx_gravity        the same throw with a sustained ballistic bounce
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
 //   engine_16_voices_xfader    engine_16_voices with XFADER in the middle and both groups' HP on (a biquad and a
 //                              gain ramp per track)
@@ -1688,6 +1690,31 @@ BENCH(engine_xyfx_reverb, 37000)
         bench::doNotOptimize(io.bufs[0][3]);
     });
 }
+
+static void marbleThrow(bench::State& state, bool gravity)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    using F = engine::fxbank::XyField;
+    auto& xy = e->xyFx();
+    xy.onField(F::Marble, 1);
+    xy.onField(F::Gravity, gravity ? 1.0f : 0.0f);
+    xy.onField(F::Hold, 1);
+    xy.onField(F::Touch, 1);
+    Io io;
+    for (int i = 0; i < 8; ++i)
+        e->process(io.io);
+    xy.onField(F::Touch, 0);
+    xy.onField(F::Throw, 2.7f);
+    xy.onField(F::Throw, -1.8f, 1);
+    state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(engine_xyfx_marble, 25000) { marbleThrow(state, false); }
+BENCH(engine_xyfx_gravity, 25000) { marbleThrow(state, true); }
 
 BENCH(engine_xyfx_limiter, 19500)
 {
