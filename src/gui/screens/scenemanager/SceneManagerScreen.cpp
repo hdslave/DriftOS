@@ -1120,7 +1120,7 @@ private:
         auto* progress = shell_->showProgress({"FINDING SCENES", {}, true, [cancelled] { *cancelled = true; }});
         if (progress)
             progress->setIndeterminate();
-        source.requestList(ProjectSort::Modified, true, [host = shell_, scene, progress, cancelled](auto rows) {
+        source.requestList(ProjectSort::Sequence, true, [host = shell_, scene, progress, cancelled](auto rows) {
             if (*cancelled)
                 return;
             if (progress)

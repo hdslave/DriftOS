@@ -38,12 +38,18 @@ TEST_CASE("wall clock shows AM/PM, 24-hour time or nothing and refreshes by the 
     app::SettingsValues prefs;
     app::WallClock readout(&clock, &prefs, nullptr);
     gui::UiState state;
-    readout.frame(state);
-    CHECK(state.wallClock.view() == "--:--");
-
     clock.trusted = true;
     clock.wall = app::parseClockTime("2026-12-19 0000", 0).value();
+    readout.frame(state);
+    CHECK(state.wallClock.view().empty());
+
+    clock.trusted = false;
     prefs.set(app::kClockFormat, 0, 1);
+    readout.frame(state);
+    CHECK(state.wallClock.view().empty());
+
+    clock.trusted = true;
+    clock.mono += 1'000'000'000;
     readout.frame(state);
     CHECK(state.wallClock.view() == "12:00 AM");
     prefs.set(app::kClockOffset, 0, 720);

@@ -219,7 +219,6 @@ public:
         v.settableClock = clock_.canSet();
         if (ctx_.host && ctx_.host->current().id == "utility.dateTime")
         {
-            v.currentTime = clock_.dateTime();
             v.clockStatus = clock_.status();
             v.clockSyncing = clock_.syncing();
         }

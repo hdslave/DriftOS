@@ -6,14 +6,14 @@
 
 namespace base
 {
-enum class FileOrder { AToZ, ZToA, Newest, Oldest };
-inline constexpr std::string_view kFileOrderLabels[] = {"A→Z", "Z→A", "NEWEST", "OLDEST"};
-inline constexpr std::string_view kFileOrderChoices[] = {"NAME   A → Z", "NAME   Z → A", "DATE   NEWEST FIRST",
-                                                         "DATE   OLDEST FIRST"};
+enum class FileOrder { AToZ, ZToA, Smallest, Largest, Sequence };
+inline constexpr std::string_view kFileOrderLabels[] = {"A→Z", "Z→A", "SMALLEST", "LARGEST", "TIME"};
+inline constexpr std::string_view kFileOrderChoices[] = {"NAME   A → Z", "NAME   Z → A", "SIZE   SMALLEST FIRST",
+                                                        "SIZE   LARGEST FIRST", "TIME"};
 
 inline FileOrder fileOrder(int index) noexcept
 {
-    return static_cast<FileOrder>(std::clamp(index, 0, static_cast<int>(FileOrder::Oldest)));
+    return static_cast<FileOrder>(std::clamp(index, 0, static_cast<int>(FileOrder::Sequence)));
 }
 
 // Natural order without case, with a deterministic tie-break for case and leading zeros.

@@ -13,9 +13,7 @@
 // state.
 #include "app/Document.h"
 #include "app/SampleHost.h"
-#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
-#include "app/WallClock.h"
 #include "app/views/frame/FrameParts.h"
 #include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
@@ -66,12 +64,29 @@ using gui::screens::ProjectEntry;
 using gui::screens::ProjectSort;
 using gui::screens::SaveTarget;
 
-void formatProjectDates(std::vector<ProjectEntry>& rows, std::optional<int> utcOffset)
+// A bundle's size includes its local assets. A link inside it does not count towards the total.
+std::optional<std::uintmax_t> projectSize(const fs::path& path)
 {
-    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-    for (auto& entry : rows)
-        entry.modified = pj::modifiedText(entry.modifiedKey, now, utcOffset);
+    std::error_code ec;
+    if (! fs::is_directory(path, ec))
+    {
+        const auto bytes = fs::file_size(path, ec);
+        return ec ? std::nullopt : std::optional(bytes);
+    }
+    std::uintmax_t bytes = 0;
+    for (fs::recursive_directory_iterator it(path, ec), end; ! ec && it != end; it.increment(ec))
+    {
+        if (fs::is_regular_file(it->symlink_status(ec)))
+        {
+            const auto size = it->file_size(ec);
+            if (ec)
+                return std::nullopt;
+            bytes += size;
+        }
+        if (ec)
+            return std::nullopt;
+    }
+    return ec ? std::nullopt : std::optional(bytes);
 }
 
 // SAVE's message when the file held parameters a newer version wrote, in what the save rewrote: they are their
@@ -94,7 +109,7 @@ public:
 
     std::vector<ProjectEntry> list(ProjectSort sort) override
     {
-        return scanProjects(doc_.projectsDir(), stockVolumes(), sort, fileUtcOffset());
+        return scanProjects(doc_.projectsDir(), stockVolumes(), sort);
     }
 
     void requestList(ProjectSort sort, bool scenes, Listed done) override
@@ -112,10 +127,10 @@ public:
         // the platform's volume list, or a screen that may have closed by the time it finishes.
         auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
         samples_->workers().run([rows, sort, scenes, folder = scenes ? scenesDir() : doc_.projectsDir(),
-                                 volumes = stockVolumes(), utcOffset = fileUtcOffset()] {
+                                 volumes = stockVolumes()] {
             try
             {
-                rows->emplace(scenes ? scanScenes(folder, volumes, utcOffset) : scanProjects(folder, volumes, sort, utcOffset));
+                rows->emplace(scenes ? scanScenes(folder, volumes) : scanProjects(folder, volumes, sort));
             }
             catch (...)
             {
@@ -132,14 +147,14 @@ public:
     }
 
     static std::vector<ProjectEntry> scanProjects(const fs::path& folder, const std::vector<hal::Volume>& volumes,
-                                                  ProjectSort sort, std::optional<int> utcOffset)
+                                                  ProjectSort sort)
     {
         std::vector<ProjectEntry> out;
         for (auto& info : pj::list(folder))
         {
             ProjectEntry e;
             e.name = info.name;
-            e.modifiedKey = info.modifiedSeconds;
+            e.sequence = info.modifiedSeconds;
             e.scenes = info.scenesWithContent;
             e.path = info.path.string();
             if (info.v1)
@@ -157,8 +172,9 @@ public:
             out.push_back(std::move(stock));
         for (auto& other : otherApps(volumes, folder)) // freesp16's and LiveSP16's projects (UNIVERSAL PROJECT LOADING)
             out.push_back(std::move(other));
+        for (auto& entry : out)
+            entry.bytes = projectSize(entry.path);
         gui::screens::sortProjects(out, sort);
-        formatProjectDates(out, utcOffset);
         return out;
     }
     const std::string& currentName() const override { return doc_.name(); }
@@ -455,9 +471,8 @@ public:
                 done(true, stockSaveMessage(report.value()));
             });
     }
-    std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes(), fileUtcOffset()); }
-    static std::vector<ProjectEntry> scanScenes(const fs::path& local, const std::vector<hal::Volume>& volumes,
-                                               std::optional<int> utcOffset)
+    std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes()); }
+    static std::vector<ProjectEntry> scanScenes(const fs::path& local, const std::vector<hal::Volume>& volumes)
     {
         auto out = filesIn(local, sp::kScenePackExtension);
         for (auto& entry : out)
@@ -488,10 +503,12 @@ public:
                 }
             }
         }
-        formatProjectDates(out, utcOffset);
         for (auto& e : out)
+        {
+            e.bytes = projectSize(e.path);
             e.scenes = 1;
-        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.modifiedKey > b.modifiedKey; });
+        }
+        gui::screens::sortProjects(out, ProjectSort::Sequence);
         return out;
     }
     void importScene(const ProjectEntry& entry, std::function<void(bool, std::string)> done, int scene) override
@@ -613,13 +630,6 @@ public:
     std::uint32_t revision() const override { return revision_; }
 
 private:
-    std::optional<int> fileUtcOffset() const
-    {
-        if (! context_.platform || ! context_.platform->clock().canSetWall() || ! context_.settings)
-            return std::nullopt;
-        return static_cast<int>(context_.settings->get(kClockOffset, 0));
-    }
-
     // The .tpkg files in the projects folder (manual A p.74: packages are listed with the projects), and the stock .prj
     // files copied there.
     static std::vector<ProjectEntry> packages(const fs::path& folder)
@@ -659,7 +669,7 @@ private:
             ProjectEntry e;
             e.name = p.stem().string();
             const auto when = fs::last_write_time(p, typeError);
-            e.modifiedKey = typeError ? 0
+            e.sequence = typeError ? 0
                                : std::chrono::duration_cast<std::chrono::seconds>(
                                      std::chrono::file_clock::to_sys(when).time_since_epoch())
                                      .count();
@@ -694,7 +704,7 @@ private:
             {
                 ProjectEntry e;
                 e.name = f.name;
-                e.modifiedKey = f.modifiedSeconds;
+                e.sequence = f.modifiedSeconds;
                 e.path = f.path.string();
                 e.foreign = true;
                 e.external = v.removable;
@@ -772,7 +782,7 @@ private:
                 {
                     ProjectEntry e;
                     e.name = info.name;
-                    e.modifiedKey = info.modifiedSeconds;
+                    e.sequence = info.modifiedSeconds;
                     e.scenes = info.scenesWithContent;
                     e.path = info.path.string();
                     e.external = true;
@@ -815,7 +825,7 @@ private:
         {
             ProjectEntry e;
             e.name = o.name;
-            e.modifiedKey = o.modifiedSeconds;
+            e.sequence = o.modifiedSeconds;
             e.path = o.path.string();
             e.foreign = true;
             e.external = true; // the badge names the app the project belongs to

@@ -330,8 +330,8 @@ constexpr Setting kSettings[] = {
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),
     // v2: the platform's CPU / SoC temperature in the status row (app/TemperatureReadout), where it has a sensor.
     choice("ui.showCpuTemp", "CPU TEMP", lOffOn, 0),
-    choice("clock.format", "CLOCK DISPLAY", lClockFormat, 2),
-    choice("clock.network", "NETWORK TIME", lOffOn, 1, Kind::Bool),
+    choice("clock.format", "CLOCK DISPLAY", lClockFormat, 0),
+    choice("clock.network", "NETWORK TIME", lOffOn, 0, Kind::Bool),
     integer("clock.utcOffset", "UTC OFFSET", -720, 840, 0, &formatUtcOffset, 60, 15),
     // How sample waveforms are drawn (gui::WaveStyle, gui/widgets/WaveformEditor.h WaveLook): STANDARD by default.
     choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
