@@ -87,6 +87,7 @@ struct LayerRead
     const SampleBuffer* buffer = nullptr;
     Fixed pos = 0, step = 0;
     bool stock = false;
+    InterpolatorKind interp = InterpolatorKind::Hermite4;
     StereoBlock raw;
 };
 

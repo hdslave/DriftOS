@@ -168,7 +168,7 @@ TEST_CASE("tracks: layered samples match independent reads across retriggers and
 {
     const auto l = noise(1024, 11), r = noise(1024, 13);
     const voicetest::TestBuffer sample(l, r), copy(l, r);
-    for (bool stock : {false, true})
+    for (int mode : {0, 1, 2})
     {
         Side layers(sample), independent(sample);
         // Alternating allocations prevent read sharing even when the voices start in sync.
@@ -176,14 +176,14 @@ TEST_CASE("tracks: layered samples match independent reads across retriggers and
             independent.rig->src(t).setSample(copy.get());
         for (auto* side : {&layers, &independent})
         {
-            side->rig->sources.setMode2000(! stock);
-            side->rig->sources.setStockPlayback(stock);
+            side->rig->sources.setMode2000(mode == 2);
+            side->rig->sources.setStockPlayback(mode == 1);
             for (int t = 0; t < engine::kTracks; ++t)
                 side->rig->src(t).setPlayback(voicetest::playback(0, 1024, true, 0, false, -900.0f));
         }
         for (int block = 0; block < 64; ++block)
         {
-            CAPTURE(stock, block);
+            CAPTURE(mode, block);
             for (auto* side : {&layers, &independent})
             {
                 for (int t = 0; t < engine::kTracks; ++t)

@@ -19,12 +19,15 @@ struct MeterAcc
 {
     base::simd::Peak pl, pr;
     F32x4 sl = F32x4::zero(), sr = F32x4::zero();
-    void add(F32x4 xl, F32x4 xr) noexcept
+    void add(F32x4 xl, F32x4 xr, bool sumSquares) noexcept
     {
         pl.add(xl);
         pr.add(xr);
-        sl = sl + xl * xl;
-        sr = sr + xr * xr;
+        if (sumSquares)
+        {
+            sl = sl + xl * xl;
+            sr = sr + xr * xr;
+        }
     }
     StereoMeter result() const noexcept
     {
@@ -78,7 +81,7 @@ template <bool kRamp, bool kMute, bool kSend, bool kMain> StereoMeter stripT(con
             (F32x4::load(a.mainL + i) + xl).store(a.mainL + i);
             (F32x4::load(a.mainR + i) + xr).store(a.mainR + i);
         }
-        m.add(xl, xr);
+        m.add(xl, xr, a.sumSquares);
     }
     return m.result();
 }
@@ -112,7 +115,7 @@ StereoMeter unity(const float* l, const float* r, float* mainL, float* mainR, in
         const auto xl = F32x4::load(l + i), xr = F32x4::load(r + i);
         (F32x4::load(mainL + i) + xl).store(mainL + i);
         (F32x4::load(mainR + i) + xr).store(mainR + i);
-        m.add(xl, xr);
+        m.add(xl, xr, true);
     }
     return m.result();
 }
@@ -167,27 +170,38 @@ void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
     }
 }
 
-StereoMeter meter(const float* l, const float* r, int n) noexcept
+StereoMeter meter(const float* l, const float* r, int n, bool sumSquares) noexcept
 {
     MeterAcc m;
     for (int i = 0; i < n; i += 4)
-        m.add(F32x4::load(l + i), F32x4::load(r + i));
+        m.add(F32x4::load(l + i), F32x4::load(r + i), sumSquares);
     return m.result();
 }
 
-unsigned clearNonFinite(float* left, float* right) noexcept
+unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
 {
     // Removing the sign orders IEEE-754 magnitudes as unsigned integers. This reduces to
     // vector shifts and maxima, with one test per stereo block and no writes on finite input.
     constexpr auto infinity = 0xff000000u; // magnitude of infinity after shifting out the sign bit
-    std::uint32_t largest = 0;
+    std::uint32_t largestL = 0, largestR = 0;
     for (int i = 0; i < base::kBlockFrames; ++i)
     {
-        largest = std::max(largest, std::bit_cast<std::uint32_t>(left[i]) << 1);
-        largest = std::max(largest, std::bit_cast<std::uint32_t>(right[i]) << 1);
+        largestL = std::max(largestL, std::bit_cast<std::uint32_t>(left[i]) << 1);
+        largestR = std::max(largestR, std::bit_cast<std::uint32_t>(right[i]) << 1);
     }
-    if (largest < infinity)
+    if (std::max(largestL, largestR) < infinity)
+    {
+        if (peaks != nullptr)
+        {
+            // Use the meter's floating maximum for the platform's subnormal handling.
+            const auto pair = F32x4::set(std::bit_cast<float>(largestL >> 1), std::bit_cast<float>(largestR >> 1),
+                                         0.0f, 0.0f);
+            float values[4];
+            max(pair, F32x4::zero()).store(values);
+            *peaks = {values[0], values[1]};
+        }
         return 0;
+    }
     unsigned count = 0;
     for (auto* channel : {left, right})
         for (int i = 0; i < base::kBlockFrames; ++i)
@@ -196,6 +210,8 @@ unsigned clearNonFinite(float* left, float* right) noexcept
                 channel[i] = 0.0f;
                 ++count;
             }
+    if (peaks != nullptr)
+        *peaks = meter(left, right, base::kBlockFrames, false);
     return count;
 }
 } // namespace engine::mix::kernels

@@ -63,6 +63,12 @@ struct StripParams // per [scene][track]
     friend bool operator== (const StripParams&, const StripParams&) = default;
 };
 
+enum class MeterDetail : std::uint8_t
+{
+    Full,
+    Peaks // Leave sumSq at zero. Peaks and clip flags are identical in both modes.
+};
+
 // Per block. peak = max |x|, sumSq = Σ x² of the block's 64 frames, per channel; clip bit m = peak of meter m ≥ 1.0.
 // Tracks are metered post-fader, the send return after its fader, the master after the limiter and before the trim.
 struct MeterBlock
@@ -112,7 +118,8 @@ class Mixer
 public:
     Mixer() noexcept;
 
-    void prepare(double sampleRate, int maxBlock); // message thread: settles every ramp at its current target
+    // Message thread. Settles every ramp at its current target.
+    void prepare(double sampleRate, int maxBlock, MeterDetail meters = MeterDetail::Full);
     void setStrip(int scene, int track, const StripParams&, int frame) noexcept; // ramps start at `frame`
     void setGlobal(GlobalParam p, float value) noexcept { setGlobal(p, value, 0); }
     void setGlobal(GlobalParam, float value, int frame) noexcept;
@@ -197,6 +204,7 @@ public:
         kernels::Ramp4 lanes {};
         MuteRamp::Kind mute = MuteRamp::Kind::Open;
         bool busy = false;
+        bool metered = false;
     };
     bool beginStrip(int track, BlockBuffers& b, const Hooks& h, bool active, StripPass& pass) noexcept;
     void endStrip(int track, BlockBuffers& b, const StripPass& pass) noexcept;
@@ -212,9 +220,9 @@ public:
     void processMaster(BlockBuffers& b, const Hooks& h) noexcept; // steps 10–11 (+ trim of step 13)
 
     // Each track has a single writer through fork/join. Read the cumulative counters after audio stops.
-    void guardTrack(int track, float* left, float* right) noexcept
+    void guardTrack(int track, float* left, float* right, kernels::StereoMeter* peaks = nullptr) noexcept
     {
-        if (const unsigned repaired = kernels::clearNonFinite(left, right))
+        if (const unsigned repaired = kernels::clearNonFinite(left, right, peaks))
             invalidSamples_[static_cast<std::size_t>(track & (kTracks - 1))] += repaired;
     }
     std::uint64_t invalidSendSamples() const noexcept { return invalidSend_; }
@@ -313,6 +321,7 @@ private:
 
     std::array<std::uint64_t, kTracks> invalidSamples_{};
     std::uint64_t invalidSend_ = 0, invalidMaster_ = 0;
+    bool sumSquares_ = true;
     MeterBlock meters_ {};
     alignas(kCacheLine) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)
     alignas(kCacheLine) float muteGain_[kTracks][kBlockFrames] {};

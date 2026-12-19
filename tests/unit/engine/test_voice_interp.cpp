@@ -6,6 +6,7 @@
 #include "base/simd/Interpolation.h"
 #include "engine/voice/InterpKernels.h"
 #include "engine/voice/Interpolators.h"
+#include "engine/voice/VoiceHead.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -355,4 +356,34 @@ TEST_CASE("voice.sinc16: stereo matches independent mono bit for bit and agrees 
         CHECK(std::bit_cast<std::uint32_t>(edgeL[at]) == std::bit_cast<std::uint32_t>(edgeMonoL[at]));
         CHECK(std::bit_cast<std::uint32_t>(edgeR[at]) == std::bit_cast<std::uint32_t>(edgeMonoR[at]));
     }
+}
+
+TEST_CASE("voice.layers: a shared sample and phase still need the right interpolator", "[voice][interp]")
+{
+    using namespace engine::voice;
+    const voicetest::TestBuffer sample(noise(512, 13), noise(512, 17));
+    LayerRead layer;
+    const StockPlayback carried {};
+    for (const bool stock : {false, true})
+        for (const auto kind : {InterpolatorKind::Linear, InterpolatorKind::Hermite4, InterpolatorKind::Sinc16,
+                                InterpolatorKind::Linear})
+        {
+            CAPTURE(kind, stock);
+            const auto render = [&](LayerRead* cached) {
+                Head head;
+                beginHead(head, sample.get(), Region {32, 32, 400}, k::toFixed(0.691), kind, stock ? &carried : nullptr);
+                engine::StereoBlock out, scratch;
+                float* channels[] = {out.l, out.r};
+                float* temp[] = {scratch.l, scratch.r};
+                renderHead(head, channels, engine::kBlockFrames, temp, cached);
+                endHead(head);
+                return out;
+            };
+            const auto expected = render(nullptr);
+            for (int repeat = 0; repeat < 2; ++repeat)
+            {
+                const auto actual = render(&layer);
+                CHECK(std::memcmp(&expected, &actual, sizeof(expected)) == 0);
+            }
+        }
 }

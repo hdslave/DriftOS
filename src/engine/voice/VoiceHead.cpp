@@ -143,9 +143,9 @@ Fixed readAt(const Head& h, Fixed d, float* const out[2], int offset, int m, Lay
     float* o[2] = {out[0] + offset, out[1] + offset};
     // A stock return to unity can settle the phase during the read. Leave
     // that path, plain copies and the crossfade's partial reads alone.
-    const bool share = layer != nullptr && m == kBlockFrames && h.step != kOne &&
-                       (h.stock || h.interp == InterpolatorKind::Linear);
-    if (share && layer->buffer == h.buf && layer->pos == pos && layer->step == step && layer->stock == h.stock)
+    const bool share = layer != nullptr && m == kBlockFrames && h.step != kOne;
+    if (share && layer->buffer == h.buf && layer->pos == pos && layer->step == step &&
+        layer->stock == h.stock && layer->interp == h.interp)
     {
         std::memcpy(o[0], layer->raw.l, sizeof(layer->raw.l));
         if (channelsOf(h) == 2)
@@ -170,6 +170,7 @@ Fixed readAt(const Head& h, Fixed d, float* const out[2], int offset, int m, Lay
         layer->pos = pos;
         layer->step = step;
         layer->stock = h.stock;
+        layer->interp = h.interp;
         std::memcpy(layer->raw.l, o[0], sizeof(layer->raw.l));
         if (channelsOf(h) == 2)
             std::memcpy(layer->raw.r, o[1], sizeof(layer->raw.r));

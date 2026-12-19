@@ -9,6 +9,7 @@
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
+//   engine_16_voices_*_mixed*  16 independent sources at different pitches (SP16 OFF or 2000 RESAMPLE)
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
@@ -766,6 +767,58 @@ BENCH(engine_16_voices_stock, 350000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+// Separate samples and rates exercise every reader even when the voices start together.
+// Use the same 16-voice budgets as the layered cases above.
+static void mixedVoices(bench::State& state, bool stock, bool packed)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    std::array<dsp::SampleBuffer*, base::kTracks> samples {};
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        b.setParam(stock ? ParamId::ProjectStockPlayback : ParamId::ProjectMode2000, base::Scope::project(), 1.0f);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const auto index = static_cast<std::size_t>(t);
+            const float offset = static_cast<float>(t);
+            samples[index] = packed ? stereoSine16() : stereoSine(0.031f + offset * 0.0054f);
+            b.installSample(0, t, samples[index], false, 96.0f + offset * 4.0f);
+            b.setParam(ParamId::PlaybackLoop, trackScope(t), 1.0f);
+            b.setParam(ParamId::PlaybackPitch, trackScope(t), -13.7f + offset * 0.82f);
+            b.setParam(ParamId::PlaybackStretch, trackScope(t), stock ? 0.0f : 1.0f);
+        }
+        b.setParam(ParamId::ProjectTempo, base::Scope::project(), 100.0f);
+        b.transport(engine::TransportCmd::Play);
+        e->process(io.io);
+        postPads(b);
+        for (int i = 0; i < 64; ++i)
+            e->process(io.io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    for (auto* sample : samples)
+        dsp::freeSampleBuffer(sample);
+}
+
+BENCH(engine_16_voices_2000_mixed, 111000)
+{
+    mixedVoices(state, false, false);
+}
+
+BENCH(engine_16_voices_2000_mixed_int16, 111000)
+{
+    mixedVoices(state, false, true);
+}
+
+BENCH(engine_16_voices_stock_mixed_int16, 350000)
+{
+    mixedVoices(state, true, true);
 }
 
 BENCH(engine_16_voices_stock_master_tempo, 350000)

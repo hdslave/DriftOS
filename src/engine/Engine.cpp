@@ -74,7 +74,8 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
         for (int t = 0; t < kTracks; ++t)
             sources_.sample(t).voice().attachStretch(&stretch_, t);
     }
-    mixer_.prepare(fs, kBlockFrames);
+    // MeterFeed consumes peaks and clips. The master loudness meter runs separately.
+    mixer_.prepare(fs, kBlockFrames, mix::MeterDetail::Peaks);
     peakHold_.setSampleRate(fs); // MIXER's peak readouts: the 2 s hold and the 20 dB/s fall
     feedFrames_ = 0;
     mixer_.setTrimInMaster(false); // the output stage trims every logical output (MIX-023)

@@ -1,6 +1,6 @@
 #include "engine/sources/SampleInstrument.h"
 
-#include "base/simd/F32x4.h"
+#include "base/simd/Gain.h"
 #include "dsp/BlockOps.h"
 #include "model/Mode2000.h"
 
@@ -39,14 +39,24 @@ void mixStart(float* l, float* r, const float* gain, const float* tailL, const f
 
 // The addition still matters for signed zero and subnormals. Use a register
 // of positive zeros instead of clearing and reading two unused tail buffers.
-void addSilentTail(float* l, float* r) noexcept
+void addSilentTail(float* l, float* r, float gain) noexcept
 {
     using base::simd::F32x4;
     static_assert(kBlockFrames % 4 == 0);
+    if (gain == 0.0f)
+    {
+        std::fill_n(l, kBlockFrames, 0.0f);
+        std::fill_n(r, kBlockFrames, 0.0f);
+        return;
+    }
+    const auto g = F32x4::splat(gain);
+    const auto apply = [=](F32x4 x) {
+        return gain == 1.0f ? x + F32x4::zero() : gainWithSilentTail(x, g);
+    };
     for (int i = 0; i < kBlockFrames; i += 4)
     {
-        (F32x4::load(l + i) + F32x4::zero()).store(l + i);
-        (F32x4::load(r + i) + F32x4::zero()).store(r + i);
+        apply(F32x4::load(l + i)).store(l + i);
+        apply(F32x4::load(r + i)).store(r + i);
     }
 }
 } // namespace
@@ -742,17 +752,20 @@ bool SampleInstrument::render(float* l, float* r, voice::LayerRead* layer) noexc
     else
     {
         voice_.render(l, r, tailL_, tailR_, layer);
-        if (! playingPrint_ && ! printFading_)
+        // Combine the held gain and the silent tail only when no fade lies between them.
+        float gain = 1.0f;
+        if (! playingPrint_ && ! printFading_ &&
+            (mixTails || rising_ > 0 || ! bank_->takeConstantGain(lane_, gain)))
             bank_->process(lane_, l, r);
         fadeIn(l, r, 0, kBlockFrames);
+        if (! mixTails)
+            addSilentTail(l, r, gain);
     }
     if (mixTails)
     {
         dsp::add(l, tailL_, kBlockFrames);
         dsp::add(r, tailR_, kBlockFrames);
     }
-    else if (! starting)
-        addSilentTail(l, r);
     if (muted != 0 || printClosing_ != 0)
         gatePrint(l, r, muted);
     if (! voice_.active() && ! voice_.deferred())
