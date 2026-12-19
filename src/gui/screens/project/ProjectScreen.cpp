@@ -191,6 +191,8 @@ void savePackage(ScreenHost& shell, const std::string& name, PackageTarget targe
 
 void savePackageToChosenUsb(ScreenHost& shell, const std::string& name)
 {
+    if (const auto why = projectSource(&shell).validateName(name); ! why.empty())
+        return error(shell, why);
     if (! projectSource(&shell).wouldReplaceUsbPackage(name))
         return savePackage(shell, name, PackageTarget::Usb);
     message(shell, glyph::Kind::Caution, "SAVE AS PACKAGE", {"Replace the existing package " + name + "?"},
