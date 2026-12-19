@@ -30,6 +30,7 @@ struct Playback // PlaybackData
     std::array<int, kGrainKnobs> grain {0, 32, 40, 80, 0, 0};
     // TIME STRETCH WAVE's knobs: POSITION, SCAN (−64…63), FRAME SIZE (0 AUTO, 1–5 = 256…4096), MORPH, DETUNE, TONE.
     std::array<int, kWaveKnobs> wave {0, 0, 0, 127, 0, 127};
+    double sourceBpm = 0.0; // 0 uses the sample's metadata or the playback estimate
     Unknown unknown {};
     friend bool operator== (const Playback&, const Playback&) = default;
 };

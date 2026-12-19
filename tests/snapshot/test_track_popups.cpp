@@ -335,7 +335,7 @@ TEST_CASE("track popups: MIDI modulation settings offer live poly pressure", "[p
 
 TEST_CASE("track popups: EDIT shows BAR and BPM and runs each edit with one tap, every label whole", "[popups][sampling]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Dark})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Dark, gui::theme::Skin::Light})
     {
         CAPTURE(static_cast<int>(skin));
         PopupFixture fx;
@@ -401,9 +401,17 @@ TEST_CASE("track popups: EDIT shows BAR and BPM and runs each edit with one tap,
         fx.sent.clear();
         fx.settle();
         CHECK(drawn("BAR  FIXED") == 0);
-        CHECK(drawn("BAR and BPM are a guess until you set one of them") == 1);
+        CHECK(drawn("Set BAR or BPM to sync this track to project tempo") == 1);
+        CHECK(drawn("AUTO BPM") == 1);
+        tap(1000, 595); // reset is disabled without a manual tempo
         tap(252, 176); // BAR −
         CHECK(fx.sent.empty());
+
+        session.selection = {0, 0, 44100, 0.5, 120.0, true, true, 120.0};
+        fx.settle();
+        CHECK(drawn("TRACK 01    SOURCE 120.0 BPM") == 1);
+        tap(1000, 595);
+        CHECK(fx.sent == std::vector<std::string> {"sampling.autoBpm 0 0 0"});
 
         // One tap, and the panel is out of the way of the result.
         const std::string_view edits[] = {"sampling.trim", "sampling.autoTrim", "sampling.normalize", "sampling.normalizeWhole",

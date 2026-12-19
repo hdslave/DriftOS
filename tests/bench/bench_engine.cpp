@@ -943,7 +943,7 @@ BENCH(engine_16_voices_forkjoin, 111000)
 
 namespace
 {
-enum class StretchLoad { Sine, Retrigger, Chord, Packed };
+enum class StretchLoad { Sine, Retrigger, Chord, Packed, ManualTempo };
 
 dsp::SampleBuffer* sustainedChord()
 {
@@ -977,13 +977,16 @@ void stretchVoices(bench::State& state, int mode, StretchLoad load = StretchLoad
     Io io;
     {
         engine::bridge::EngineBridge b(*e);
+        if (load == StretchLoad::ManualTempo)
+            for (int t = 0; t < base::kTracks; ++t)
+                b.setParam(ParamId::PlaybackSourceBpm, trackScope(t), 120.0f);
         if (packed)
             voices(*e, b, buf, mode, io, 0.0f, 240.0f);
         else if (load == StretchLoad::Chord)
             voices(*e, b, buf, mode, io, 0.0f, 96.0f);
         else
             voices(*e, b, buf, mode, io);
-        if (load != StretchLoad::Sine)
+        if (load != StretchLoad::Sine && load != StretchLoad::ManualTempo)
             state.disableBatching();
         unsigned block = 0;
         state.run([&] {
@@ -999,6 +1002,7 @@ void stretchVoices(bench::State& state, int mode, StretchLoad load = StretchLoad
 } // namespace
 
 BENCH(engine_16_master_tempo, 400000) { stretchVoices(state, 2); }
+BENCH(engine_16_master_tempo_source_bpm, 400000) { stretchVoices(state, 2, StretchLoad::ManualTempo); }
 BENCH(engine_16_two_band, 400000) { stretchVoices(state, 5); }
 BENCH(engine_16_retrigger_master_tempo, 400000) { stretchVoices(state, 2, StretchLoad::Retrigger); }
 BENCH(engine_16_retrigger_two_band, 400000) { stretchVoices(state, 5, StretchLoad::Retrigger); }

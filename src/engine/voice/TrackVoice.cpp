@@ -174,7 +174,24 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
         fadeHead(main_, fadeFrames_);
     bypass_ = params.bypass;
     const bool reverse = note_.region.reverse;
+    // A source correction can enable MASTER TEMPO while a loop is already playing. Reuse the
+    // scratch-release path to prime at this position within the block budget, including on redo.
+    const bool switchLoop = main_.active && main_.loop && ! main_.fading() && ! params.printed &&
+                            params.stretch != note_.stretch && (params.sourceBpm > 0 || note_.sourceBpm > 0);
     note_ = params;
+    if (switchLoop)
+    {
+        scratchFade_.start(lastMainSample_);
+        stretch_.end();
+        resynth_.end();
+        playMode_ = params.stretch;
+        resumeStretch_ = model::usesMasterTempo(playMode_);
+        appliedCents_ = totalCents();
+        appliedRate_ = 0;
+        main_.step = resumeStretch_ ? stepForRate(1.0) : stepFor(appliedCents_);
+        if (playMode_ == StretchMode::Grain || playMode_ == StretchMode::Wave)
+            resynth_.begin(playMode_, main_);
+    }
     if (! changeDirection || model::usesMasterTempo(playMode_))
         note_.region.reverse = reverse;
     setHeadRegion(main_, note_.region);

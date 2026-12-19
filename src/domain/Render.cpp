@@ -750,6 +750,7 @@ std::unique_ptr<edit::Command> placeOnTracks(const model::Project& p, int scene,
         const int t = free[i];
         auto next = std::make_unique<model::Track>(p.scenes[at(scene)].tracks[at(t)]);
         next->playback.sample = refs[i].id;
+        next->playback.sourceBpm = 0.0;
         g->add(edit::makeExchange("RENDER TO TRACK", edit::trackSlot(base::SceneIndex {scene}, base::TrackIndex {t}),
                                   std::move(next)));
     }

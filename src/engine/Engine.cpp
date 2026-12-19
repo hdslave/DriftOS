@@ -1169,7 +1169,8 @@ void Engine::stepTracks() noexcept
         const bool scratch = (scratchTargets & (1u << t)) != 0 && ! playback_.at(scene, t).printed;
         if (scratch || src.voice().scratchEngaged())
             src.voice().setScratch(scratch, scratchPos, scratchContact, scratchHold, scratchDirect);
-        src.voice().setTempo(ctx_.bpm, src.playbackTempo(stretch_.sampleTempo(scene, t)));
+        const float sourceBpm = playback_.at(scene, t).sourceBpm;
+        src.voice().setTempo(ctx_.bpm, src.playbackTempo(sourceBpm > 0.0f ? sourceBpm : stretch_.sampleTempo(scene, t)));
         src.voice().grantPrimes(stretch_.grantPrimes(src.masterTempoStarts()));
     }
     // Tracks on a direct output leave the main bus (faded) for it (step 12).

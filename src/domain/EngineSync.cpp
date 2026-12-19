@@ -470,7 +470,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                 // not update the voice's stored region (pads, undo and DISCARD must follow the model too).
                 for (const auto id : {params::ParamId::PlaybackStart, params::ParamId::PlaybackLoopStart,
                                       params::ParamId::PlaybackLength, params::ParamId::PlaybackLoop,
-                                      params::ParamId::PlaybackStretch}) // a live take lands looped and stretched
+                                      params::ParamId::PlaybackSourceBpm, params::ParamId::PlaybackStretch})
                     sendParam(project, {id, c.scope});
                 sampleTracks[static_cast<std::size_t>(s)] |= static_cast<std::uint16_t>(1u << c.scope.track.value());
             }

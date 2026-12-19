@@ -115,9 +115,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   further. Drag across the waveform to select, tap to hear it. **LOOP** repeats the selection, and its ends can be moved
   while it sounds. The keys under the overview act on the selection: **CHOP**, **TO PAD**, **TRIM** and **PAD PLAYS
   SELECTION**, which makes it the track's PLAYBACK range. **EDIT** has BAR and BPM, then trim, auto trim, normalize (the
-  selection or the whole sample), fades, silence, reverse and snap to zero, one tap each. The BAR or BPM you set last
-  stays and the other follows the selection's length. SAVE CHANGES and every edit keep them with the sample, in the stock
-  unit's own file. A take can be chopped straight away, and BACK returns from CHOP.
+  selection or the whole sample), fades, silence, reverse and snap to zero, one tap each. A take can be chopped
+  straight away, and BACK returns from CHOP.
+- **Correct a loop in SAMPLING/EDIT → EDIT**. Set **BPM** to the original tempo or select a known length and
+  set **BAR** to its bar count. SHIFT gives fine steps. The track follows project tempo immediately using
+  MASTER TEMPO, or keeps its existing RESAMPLE, MASTER TEMPO or TWO BAND mode. The project saves the correction
+  for this track without writing a WAV or changing other pads. Moving the selection later leaves the track's
+  source BPM alone. **AUTO BPM** returns to the file tempo or estimate. Use **PAD PLAYS SELECTION** to change
+  the playback range too.
 - **CHOP on a track** (SET SLICE on the stock unit) cuts the loaded sample in place, full screen, with nothing to export.
   Open it from PLAYBACK, SAMPLING/EDIT or SHIFT + SLICE. Tap a slice to select and hear it. The green **POSITION** bar
   stays where you touched, and knob 2 moves it: **ADD SLICE** cuts there, or on a slice's start at the playhead, else in

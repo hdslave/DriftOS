@@ -40,7 +40,9 @@ PLAYBACK's. It refuses frames outside the sample.
 
 `sampling.bars` (a = track, b = thousandths) and `sampling.bpm` (a = track, b = hundredths): the selection's BAR and BPM. The
 one set last is held and the other follows the length. A file without a tempo starts with the guess TIME STRETCH makes,
-BAR held. Once known, by the file's `.dat` sidecar or set here, every file this screen writes gets a sidecar of its own.
+BAR held. Setting either writes the resulting source tempo (20–300 BPM) to this track in the project and enables
+tempo following. Moving START or END alone does not change playback. `sampling.autoBpm` (a = track) clears the override.
+File edits keep writing known tempo to the new file's `.dat` sidecar.
 
 ## Popups (by id; another lane draws them)
 

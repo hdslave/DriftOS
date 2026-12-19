@@ -2697,6 +2697,28 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     CHECK(sel().bars == Catch::Approx(1.0));
     CHECK(sel().bpm == Catch::Approx(120.0));
     CHECK_FALSE(sel().holdBpm);
+    const auto& playback = a.bus.project().scenes[0].tracks[0].playback;
+    const auto original = playback;
+    const auto stamp = fs::last_write_time(lib / "Samples" / "loop.wav");
+    REQUIRE(a.cmd("sampling.bpm", 0, 9560));
+    CHECK(playback.sourceBpm == Catch::Approx(95.6));
+    CHECK(playback.stretch == model::StretchMode::MasterTempo);
+    CHECK(playback.sample == original.sample);
+    CHECK_FALSE(fs::exists(lib / "Samples" / "loop.wav.dat"));
+    CHECK(fs::last_write_time(lib / "Samples" / "loop.wav") == stamp);
+    CHECK(a.bus.project().samples.size() == 1);
+    REQUIRE(a.bus.undo());
+    CHECK(playback == original);
+    CHECK_FALSE(sel().known);
+    REQUIRE(a.bus.redo());
+    CHECK(sel().bpm == Catch::Approx(95.6));
+    REQUIRE(a.cmd("sampling.screen", 0));
+    REQUIRE(a.cmd("sampling.screen", 1));
+    CHECK(sel().sourceBpm == Catch::Approx(95.6));
+    REQUIRE(a.cmd("sampling.autoBpm", 0));
+    CHECK_FALSE(sel().known);
+    CHECK(playback.sourceBpm == 0);
+    CHECK_FALSE(a.cmd("sampling.bars", 0, 5000)); // 600 BPM is outside the source range
     REQUIRE(a.cmd("sampling.select", 0, 0, 44100));
     CHECK(sel().bars == Catch::Approx(1.0));
     CHECK(sel().bpm == Catch::Approx(240.0));
@@ -2707,6 +2729,9 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
 
     // The one set last is held; the other follows the length.
     REQUIRE(a.cmd("sampling.bars", 0, 500)); // half a bar in 1 s
+    CHECK(playback.sourceBpm == Catch::Approx(120.0));
+    CHECK(playback.start == 0);
+    CHECK(playback.length == 88200);
     CHECK(sel().bpm == Catch::Approx(120.0));
     REQUIRE(a.cmd("sampling.bpm", 0, 10000)); // 100.00
     CHECK(sel().holdBpm);
@@ -2721,6 +2746,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     REQUIRE(a.cmd("sampling.bars", 0, 1000));
     REQUIRE(a.cmd("sampling.select", 0, 66150, 88200));
     CHECK(sel().bpm == Catch::Approx(480.0));
+    CHECK(playback.sourceBpm == Catch::Approx(120.0));
     REQUIRE(a.cmd("sampling.fadeOut", 0, 0));
     CHECK_FALSE(a.cmd("sampling.fadeIn", 0, 0)); // refused while that one loads: it would start from the audio before it
     samples.workers().drain();

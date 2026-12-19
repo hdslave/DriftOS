@@ -60,6 +60,8 @@ struct RegionSend
 };
 bool sendRegions(edit::CommandBus&, int scene, int from, std::span<const RegionSend>, std::string_view label);
 bool unloadSample(edit::CommandBus&, int scene, int track);
+// Set a track's source tempo and enable tempo-following if needed. Zero restores automatic BPM.
+bool setSampleBpm(edit::CommandBus&, int scene, int track, double bpm);
 // DISCARD of an unsaved take (SMP-010): the track's playback and slices back to what they were before the take
 // (one undo step, `label`). False when they already are.
 bool restoreSample(edit::CommandBus&, int scene, int track, const model::Playback&, const model::SliceSettings&,

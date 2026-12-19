@@ -21,6 +21,8 @@ const model::Track& trackOf(const model::Project& p, int scene, int track) noexc
 model::Playback loadedPlayback(const model::Track& now, const SampleLoad& load)
 {
     model::Playback next = now.playback;
+    if (next.sample != load.ref.id && ! load.keepRegion)
+        next.sourceBpm = 0.0;
     next.sample = load.ref.id;
     if (load.loop)
         next.loop = *load.loop;
@@ -232,8 +234,34 @@ bool unloadSample(edit::CommandBus& bus, int scene, int track)
         return false;
     model::Playback next = now;
     next.sample.clear();
+    next.sourceBpm = 0.0;
     bus.execute(edit::makeSetValue("UNLOAD SAMPLE", playbackValue(scene, track), std::move(next), edit::Coalesce::No));
     return true;
+}
+
+bool setSampleBpm(edit::CommandBus& bus, int scene, int track, double bpm)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks || ! std::isfinite(bpm) ||
+        (bpm != 0.0 && (bpm < 20.0 || bpm > 300.0)))
+        return false;
+    const auto& current = trackOf(bus.project(), scene, track);
+    if (current.type != model::TrackType::Sample || current.playback.sample.empty())
+        return false;
+    using params::ParamId;
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track});
+    const auto stretch = current.playback.stretch;
+    if (bpm == 0.0 || stretch == model::StretchMode::Resample || model::usesMasterTempo(stretch))
+    {
+        const auto coalesce = bpm == 0.0 ? edit::Coalesce::No : edit::Coalesce::Yes;
+        return bpm != current.playback.sourceBpm &&
+               bus.execute(std::make_unique<edit::SetParam>(ParamId::PlaybackSourceBpm, scope, bpm, coalesce));
+    }
+    auto group = std::make_unique<edit::CommandGroup>("SOURCE BPM", edit::Coalesce::Yes);
+    if (bpm != current.playback.sourceBpm)
+        group->add(std::make_unique<edit::SetParam>(ParamId::PlaybackSourceBpm, scope, bpm));
+    group->add(std::make_unique<edit::SetParam>(ParamId::PlaybackStretch, scope,
+                                                static_cast<int>(model::StretchMode::MasterTempo)));
+    return bus.execute(std::move(group));
 }
 
 bool restoreSample(edit::CommandBus& bus, int scene, int track, const model::Playback& playback,

@@ -45,6 +45,7 @@ struct SamplingSelection
     double bars = 0, bpm = 0;
     bool holdBpm = false;
     bool known = false; // false: BAR and BPM are the guess TIME STRETCH would make
+    double sourceBpm = 0; // the track override, independent of moving the selection after setting BAR
 };
 
 struct SamplingView

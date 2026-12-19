@@ -400,6 +400,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     // A new project: nothing recorded into the old one belongs to it.
     void projectReplaced()
     {
+        selectionScene = -1;
         takes.clear();
         projectResetPending = installed;
         resetProjectIfNeeded();
@@ -636,22 +637,34 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             static const gui::screens::SamplingSelection none;
             return none;
         }
-        const auto& id = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].playback.sample;
+        const auto& playback = sh.project().scenes[static_cast<std::size_t>(scene)]
+                                   .tracks[static_cast<std::size_t>(track)].playback;
+        const auto& id = playback.sample;
         const bool family = std::find(selectionSamples.begin(), selectionSamples.end(), id) != selectionSamples.end();
-        // Not touched yet, a buffer that arrives after its id still brings its own tempo.
-        if (selectionScene == scene && selection.track == track && selectionFrames == b->frames && family &&
-            (selectionTouched || selectionBuffer == b))
+        const bool same = selectionScene == scene && selection.track == track && selectionFrames == b->frames &&
+                          family && (selectionTouched || selectionBuffer == b);
+        // Undo, redo and AUTO change the track tempo without changing its buffer or selection.
+        if (same && selection.sourceBpm == playback.sourceBpm)
             return selection;
-        selectionScene = scene;
-        selectionFrames = b->frames;
-        selectionBuffer = b;
-        selectionSamples = {id};
-        selectionTouched = false;
+        if (! same)
+        {
+            selectionScene = scene;
+            selectionFrames = b->frames;
+            selectionBuffer = b;
+            selectionSamples = {id};
+            selectionTouched = false;
+            selection = {track, 0, b->frames};
+        }
+        // Sidecar bars describe the whole file even when AUTO is pressed with a shorter range selected.
         const auto tag = sh.ctx.samples->tracks().tempo(base::SceneIndex {scene}, base::TrackIndex {track});
-        const auto tempo = engine::voice::stretch::sampleTempo(tag.bpm, tag.bars, static_cast<double>(b->frames) / b->sampleRate,
+        const auto tempo = engine::voice::stretch::sampleTempo(playback.sourceBpm > 0 ? playback.sourceBpm : tag.bpm,
+                                                               tag.bars, static_cast<double>(b->frames) / b->sampleRate,
                                                                sh.project().settings.tempo);
         knownBpm = tempo.estimated ? 0.0 : tempo.bpm;
-        selection = {track, 0, b->frames, tempo.bars, tempo.bpm, knownBpm > 0, knownBpm > 0};
+        selection = {track, selection.start, selection.end, tempo.bars, tempo.bpm, knownBpm > 0, knownBpm > 0,
+                     playback.sourceBpm};
+        if (same)
+            followLength();
         return selection;
     }
     double selectedSeconds() const
@@ -688,13 +701,24 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     }
     bool setTempo(int track, double value, bool bpm)
     {
-        track &= base::kTracks - 1;
-        if (selected(sh.scene(), track).track != track || ! (value > 0))
+        const int scene = sh.scene();
+        if (track < 0 || track >= base::kTracks || selected(scene, track).track != track ||
+            sh.ctx.samples->tracks().loading(base::SceneIndex {scene}, base::TrackIndex {track}) || value <= 0)
+            return false;
+        const double seconds = selectedSeconds();
+        if (! (seconds > 0))
+            return false;
+        const double source = bpm ? value : value * 240.0 / seconds;
+        if (source < 20.0 || source > 300.0)
+        {
+            sh.toast("Source tempo must be 20 to 300 BPM");
+            return false;
+        }
+        if (! domain::setSampleBpm(sh.bus(), scene, track, source) && selection.sourceBpm != source)
             return false;
         selection.holdBpm = bpm;
-        (bpm ? selection.bpm : selection.bars) = bpm ? std::clamp(value, 1.0, 999.0) : std::clamp(value, 0.01, 999.0);
-        followLength();
-        knownBpm = selection.bpm; // said of this stretch, true of all of it
+        selection.bars = source * seconds / 240.0;
+        selection.bpm = selection.sourceBpm = knownBpm = source;
         selection.known = selectionTouched = true;
         return true;
     }
@@ -1782,10 +1806,13 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("sampling.fadeOut", [part](const gui::UiCommand& c) {
         return part->edit(c.b, c.a, SamplingPart::Edit::FadeOut);
     });
-    // SELECTION START / END, BAR (b = thousandths) and BPM (b = hundredths): the screen's own state, no edit of the project.
+    // START / END are local. BAR (thousandths) and BPM (hundredths) set the track's source tempo.
     r.addCommand("sampling.select", [part](const gui::UiCommand& c) { return part->select(c.a, c.b, c.c); });
     r.addCommand("sampling.bars", [part](const gui::UiCommand& c) { return part->setTempo(c.a, c.b / 1000.0, false); });
     r.addCommand("sampling.bpm", [part](const gui::UiCommand& c) { return part->setTempo(c.a, c.b / 100.0, true); });
+    r.addCommand("sampling.autoBpm", [part](const gui::UiCommand& c) {
+        return domain::setSampleBpm(part->sh.bus(), part->sh.scene(), c.a, 0.0);
+    });
     r.addCommand("sampling.usePlayback", [part](const gui::UiCommand& c) { return part->usePlayback(c.b, c.a); });
     r.addCommand("sampling.silence", [part](const gui::UiCommand& c) {
         return part->edit(c.b, c.a, SamplingPart::Edit::Silence);

@@ -38,7 +38,7 @@ constexpr std::array<EditKey, 12> kEdits {{{"TRIM TO", "SELECTION", "sampling.tr
                                            {"CHOP", {}, {}},
                                            {"SELECTION", "TO PAD", {}},
                                            {"SAVE", "SELECTION", {}}}};
-constexpr int kBar = 0, kBpm = 1, kFirstEdit = 2, kItems = kFirstEdit + static_cast<int>(kEdits.size());
+constexpr int kBar = 0, kBpm = 1, kFirstEdit = 2, kAuto = kFirstEdit + static_cast<int>(kEdits.size());
 
 class SampleEditPanel final : public PopupWidget
 {
@@ -49,7 +49,7 @@ public:
     {
     }
 
-    RectF bounds() const noexcept override { return place({112, 64, 1056, 552}); }
+    RectF bounds() const noexcept override { return place({112, 64, 1056, 576}); }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
@@ -63,13 +63,14 @@ public:
         draw::panel(dl, p, b);
         draw::titleBand(dl, p, b, layout::gridTitleH, "EDIT", false, true, true);
         const auto s = selection();
+        const bool disabled = empty();
         for (const int field : {kBar, kBpm})
         {
             const auto r = card(field);
             const bool editing = editing_ && focus_ == field, holds = s.holdBpm == (field == kBpm);
             draw::controlFace(dl, p, r, editing ? p.surface3 : p.surface1, tk::radiusS);
             char text[24] = "\xE2\x80\x94"; // —
-            if (! empty())
+            if (! disabled)
                 std::snprintf(text, sizeof text, field == kBar ? "%.2f" : "%.1f", field == kBar ? s.bars : s.bpm);
             const float cx = r.x + r.w / 2;
             dl.text(cx, CapMid {r.y + 20}, Align::Centre, TextStyleId::Caption, holds ? p.accent : p.text2,
@@ -79,17 +80,24 @@ public:
                 draw::focusRing(dl, p, r, tk::radiusS);
             static constexpr std::string_view kSigns[] = {"\xC3\xB7" "2", "\xE2\x88\x92", "+", "\xC3\x97" "2"}; // ÷2 − + ×2
             for (int k = 0; k < 4; ++k)
-                Button::draw(dl, ctx, sign(field, k), {.label = kSigns[k], .disabled = empty(), .pressed = held_ == field * 4 + k});
+                Button::draw(dl, ctx, sign(field, k), {.label = kSigns[k], .disabled = disabled, .pressed = held_ == field * 4 + k});
         }
         for (int i = 0; i < static_cast<int>(kEdits.size()); ++i)
         {
             const auto& edit = kEdits[static_cast<std::size_t>(i)];
-            drawWaveKey(dl, ctx, cell(i), {.label = edit.label, .line2 = edit.line2, .disabled = empty(),
+            drawWaveKey(dl, ctx, cell(i), {.label = edit.label, .line2 = edit.line2, .disabled = disabled,
                                            .focused = focus_ == kFirstEdit + i});
         }
-        dl.text(b.x + b.w / 2, b.bottom() - 22, Align::Centre, TextStyleId::Label, p.text2,
-                s.known || empty() ? "BAR and BPM are kept with the sample when you save, trim or edit it"
-                                   : "BAR and BPM are a guess until you set one of them");
+        const auto reset = autoKey();
+        char status[64];
+        std::snprintf(status, sizeof status, "TRACK %02d    SOURCE %.1f BPM", track_ + 1, s.sourceBpm);
+        const auto hint = disabled ? "Load a sample to edit its tempo"
+                          : s.sourceBpm > 0 ? status
+                          : s.known ? "Using sample tempo. Set BAR or BPM to override it"
+                                    : "Set BAR or BPM to sync this track to project tempo";
+        dl.text(b.x + 24, CapMid {reset.y + reset.h / 2}, Align::Left, TextStyleId::Label, p.text2, hint);
+        Button::draw(dl, ctx, reset, {.label = "AUTO BPM", .disabled = disabled || s.sourceBpm <= 0,
+                                      .focused = focus_ == kAuto});
     }
     bool dirty(double) const override { return held_ >= 0; }
 
@@ -100,12 +108,14 @@ public:
             if (editing_)
                 turn(focus_, e.value, host_.state().shift);
             else
-                focus_ = std::clamp(focus_ + e.value, 0, kItems - 1);
+                focus_ = std::clamp(focus_ + e.value, 0, kAuto);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            if (focus_ >= kFirstEdit)
+            if (focus_ == kAuto)
+                resetTempo();
+            else if (focus_ >= kFirstEdit)
                 run(focus_ - kFirstEdit);
             else
                 editing_ = ! editing_ && ! empty();
@@ -133,6 +143,11 @@ public:
         if (! contains(b, x, y) || (y < b.y + layout::gridTitleH && x >= b.right() - 64))
         {
             cancel();
+            return true;
+        }
+        if (contains(autoKey(), x, y))
+        {
+            resetTempo();
             return true;
         }
         for (const int field : {kBar, kBpm})
@@ -184,7 +199,25 @@ private:
         const auto b = bounds();
         return {b.x + 24 + 255 * static_cast<float>(i % 4), b.y + 172 + 112 * static_cast<float>(i / 4), 243, 100};
     }
-    bool empty() const { return screens::sampleOf(host_, track_ + 1).empty(); }
+    RectF autoKey() const noexcept
+    {
+        const auto b = bounds();
+        return {b.right() - 267, b.bottom() - 68, 243, 48};
+    }
+    void resetTempo()
+    {
+        if (! empty() && selection().sourceBpm > 0)
+        {
+            editing_ = false;
+            focus_ = kBpm;
+            host_.command({"sampling.autoBpm", track_});
+        }
+    }
+    bool empty() const
+    {
+        return host_.state().scene != scene_ + 1 || host_.state().selectedTrack != track_ + 1 ||
+               screens::sampleOf(host_, track_ + 1).empty();
+    }
     screens::SamplingSelection selection() const
     {
         const auto* v = host_.viewAs<screens::SamplingView>("sampling");
@@ -197,7 +230,7 @@ private:
         if (field == kBar)
             host_.command({"sampling.bars", track_, static_cast<int>(std::lround(std::clamp(value, 0.01, 999.0) * 1000.0))});
         else
-            host_.command({"sampling.bpm", track_, static_cast<int>(std::lround(std::clamp(value, 1.0, 999.0) * 100.0))});
+            host_.command({"sampling.bpm", track_, static_cast<int>(std::lround(std::clamp(value, 20.0, 300.0) * 100.0))});
     }
     // BAR in quarters (from one that lies between two, to the next that way), BPM by whole ones; fine: 0.01 and 0.1.
     void turn(int field, int detents, bool fine) const
