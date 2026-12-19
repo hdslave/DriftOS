@@ -388,6 +388,7 @@ void Shell::resolveStrip()
     const bool shiftPage = top == nullptr && state_.shift && ! strip.shiftTab.empty();
     if (source == boundSource_ && shiftPage == boundShiftPage_)
         return;
+    strip_.enableNumberMotion(false, 0); // a new binding starts with its own value
     boundSource_ = source;
     boundShiftPage_ = shiftPage;
     boundShiftFine_ = shiftPage ? strip.shiftFine : 0;
@@ -703,6 +704,7 @@ void Shell::updateFrameModels(double nowMs)
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
     cb.alignToPads = s.alignToPads;
+    cb.animateNumbers = state_.skin == theme::Skin::Noir && ! state_.reduceMotion && ! popupOpen();
     cb.evenMenuKeys = state_.skin == theme::Skin::Noir;
     bool projectPage = false;
     for (const auto id : nav_.path())
@@ -891,7 +893,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
         }
     }
 
-    // The frame regions never animate (UID-015: static chrome).
+    // Chrome stays fixed during navigation. NOIR animates only the figures inside its readouts.
     const auto headerCtx = state_.skin == theme::Skin::Classic && focus_.screen == "home"
                                ? context(kClassicHomeHeader, nowMs)
                                : ctx;
@@ -909,6 +911,8 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     };
     const bool covered = std::any_of(stack_.begin(), stack_.end(), overlapsStrip) ||
                          std::any_of(closing_.begin(), closing_.end(), overlapsStrip);
+    strip_.enableNumberMotion(base.noir && ! state_.reduceMotion && ! covered && (! modal || popupStrip_),
+                              state_.trackScope());
     if (! covered)
         strip_.build(dl, ctx);
     buildPopups(dl, base, ctx, nowMs);
@@ -997,7 +1001,7 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
             return true;
     }
     if (changedSinceFrame_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 || strip_.dirty(nowMs) ||
-        statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
+        contextBar_.dirty(nowMs) || statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
         state_.cpuTemp.view() != drawnCpuTemp_.view())
         return true;
     if (const auto strip = touchStrip(); strip.count != drawnStrip_.count || strip.owners != drawnStrip_.owners)

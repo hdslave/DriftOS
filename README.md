@@ -708,6 +708,8 @@ and tempo controls stay in the same places. The slideshow above shows Home in ea
   a black 4 × 4 grid. Large numbers mark loaded pads and a small cross marks each empty pad. The ten bars beside
   the number form a level meter. A loop arrow or stretch mode appears when active.
   Selection turns the pad ivory, and a line through a track number marks a mute. Mixer levels rise from silver to white, with red for high levels.
+  Changing digits glide into place in the header, encoder strip and BPM and swing controls. The position counter
+  uses a shorter movement to keep pace with playback.
 
 On Home in DRIFTOS, DARK and LIGHT, filled track numbers mark loaded pads and outlines mark empty pads.
 

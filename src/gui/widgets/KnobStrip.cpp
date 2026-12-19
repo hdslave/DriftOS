@@ -81,12 +81,25 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         draw::vline(dl, x + 1.6f, L::separatorY0, L::separatorY1 - 12, group ? p.borderStrong : p.border);
     }
     for (int n = 0; n < base::kKnobs; ++n)
-        ParamColumn::draw(dl, ctx, n, model_.columns[static_cast<std::size_t>(n)]);
+    {
+        const auto i = static_cast<std::size_t>(n);
+        ParamColumn::draw(dl, ctx, n, model_.columns[i], motion_ ? &numbers_[i] : nullptr);
+    }
+}
+
+void KnobStrip::enableNumberMotion(bool enabled, std::uint16_t scope)
+{
+    if (motion_ && (! enabled || scope != scope_))
+        for (auto& number : numbers_)
+            number.reset();
+    motion_ = enabled;
+    scope_ = scope;
 }
 
 bool KnobStrip::dirty(double nowMs) const
 {
-    return nowMs - lastTouchMs < timing::recentlyTouchedMs + 20;
+    return nowMs - lastTouchMs < timing::recentlyTouchedMs + 20 ||
+           (motion_ && std::any_of(numbers_.begin(), numbers_.end(), [](const auto& n) { return n.dirty(); }));
 }
 
 int KnobStrip::columnAt(float x, float y) const noexcept
