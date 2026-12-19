@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace base::os
 {
@@ -27,6 +28,14 @@ struct ModuleLock
 };
 // Locks every PT_LOAD segment of the loaded shared object that owns `symbol` (without enabling MCL_FUTURE).
 ModuleLock lockModuleMemory(const void* symbol) noexcept;
+// The PT_LOAD segments of the loaded shared object that owns `symbol`, each widened to whole pages, in program-header
+// order (what lockModuleMemory() locks). Empty when no loaded object owns it. For locking a library in pieces.
+struct MemoryRange
+{
+    const void* address = nullptr;
+    std::size_t bytes = 0;
+};
+std::vector<MemoryRange> moduleSegments(const void* symbol);
 // Touches every page of [address, address + bytes) so it is mapped now.
 void prefault(void* address, std::size_t bytes) noexcept;
 // Touches `bytes` of the calling thread's stack (call at thread start).

@@ -1156,6 +1156,19 @@ updating plug-ins can take longer. Loading a selected plug-in or preset can stil
 To scan in the background on first use, set `plugin_scan=lazy` in `driftos.conf`. This is the desktop
 default. Set `plugin_scan=boot` to scan at startup or `plugins=0` to disable plug-ins entirely.
 
+Set `plugin_load_pacing=1` to spread out the work of loading a CLAP plug-in during playback. A background thread
+reads the file at a set pace, opens it, and locks it in memory in pieces. Its track or FX slot comes up when that is done.
+The loader gives the current and queued scenes priority. Reads are paced by file size at `plugin_load_rate`
+(8192 KiB/s by default), with a pacing window capped at `plugin_load_max_ms` (2000 ms by default). That gives
+a 1 MiB plug-in about 125 ms, a 3.6 MiB plug-in about 450 ms and a 35 MiB plug-in about 2 seconds. A slow stick
+can take longer.
+
+At most two new plug-ins in the current scene come up per screen frame, as when a project opens.
+The queued scene's ready plug-ins come up together so they can play at the switch. A binary still loading at the
+switch becomes available when its load completes. Set `plugin_warmup_blocks=4` to run four silent blocks
+on the UI thread before the audio thread first uses a CLAP instance. Warm-up can advance the plug-in's
+internal state before the first note. Paced loading and warm-up both default to 0. LV2 skips the paced reads and warm-up.
+
 Choose **PLUGIN** as the track type for an instrument, then use **SELECT PLUGIN** and **OPEN UI** in TRACK
 MENU. For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
 

@@ -21,6 +21,7 @@
 #include <clap/entry.h>
 #include <clap/factory/plugin-factory.h>
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -42,6 +43,7 @@ public:
 
 private:
     friend class DsoRegistry;
+    bool lockPending_ = false; // opened with LockMode::Later, its segments not locked yet (under the registry lock)
     std::string path_;
     base::os::DynLib lib_;
     const clap_plugin_entry_t* entry_ = nullptr;
@@ -56,12 +58,26 @@ public:
     DsoRegistry(const DsoRegistry&) = delete;
     DsoRegistry& operator= (const DsoRegistry&) = delete;
 
+    // When a binary opened after the app locked its memory (base::os::currentMemoryLocked) gets its segments locked.
+    // Now: before acquire() returns. Later: LibraryLoader locks them in pieces and calls lockDone(); a Now caller that
+    // gets the binary before that locks what is left itself, so no instance created through acquire(…, Now) runs code
+    // that may still be read from storage on the audio thread.
+    enum class LockMode : std::uint8_t
+    {
+        Now,
+        Later
+    };
     // The loaded, initialised binary at `path` (loaded on first use). Fails when it does not load, exports no
     // compatible clap_entry, its init fails or it has no plug-in factory. A failure is remembered (not retried until
     // forget(path)).
-    base::Result<Dso*> acquire(const std::string& path);
+    base::Result<Dso*> acquire(const std::string& path, LockMode lock = LockMode::Now);
+    // The binary's segments are locked (LockMode::Later): later acquire()s need not lock them.
+    void lockDone(Dso& dso);
     void forget(const std::string& path); // drops a remembered failure (a new file at the same path)
     std::size_t loaded() const;
+    // Loaded and initialised (its segments locked or not). Unless `wait`, does not wait: false while another thread
+    // holds the registry's lock (opening a binary), so the message thread can ask every frame.
+    bool holds(const std::string& path, bool wait = false) const;
 
     // Runs fn() with the factory lock held (create_plugin, preset discovery).
     template <typename Fn>
@@ -72,6 +88,7 @@ public:
     }
 
 private:
+    static void lockSegments(Dso& dso); // under the registry lock
     static std::mutex& libraryMutex() noexcept; // every registry's
     std::map<std::string, std::unique_ptr<Dso>> dsos_;
     std::map<std::string, base::Error> failed_;

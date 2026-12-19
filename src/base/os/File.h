@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -17,6 +18,11 @@ namespace base::os
 // Writes `bytes` to `path` (created or truncated) and syncs its data to the medium before returning.
 Result<void> writeFileSynced(const std::string& path, std::span<const std::byte> bytes);
 Result<std::vector<std::byte>> readFile(const std::string& path, std::size_t maxBytes = SIZE_MAX);
+// Reads `path` from start to end in pieces of `chunkBytes` and keeps none of it: the pages stay in the page cache, so a
+// mapping of the file made afterwards finds them there (a library's segments then lock without reading storage).
+// `between(done, total)` runs after each piece (the caller's pace); false stops the read early. The bytes read.
+Result<std::uint64_t> readThrough(const std::string& path, std::size_t chunkBytes,
+                                  const std::function<bool(std::uint64_t done, std::uint64_t total)>& between);
 // Makes a file's data durable (fdatasync) / a directory's entries durable (fsync of the directory).
 Result<void> syncFile(const std::string& path);
 Result<void> syncDirectory(const std::string& path);

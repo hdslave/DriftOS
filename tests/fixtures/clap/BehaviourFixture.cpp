@@ -568,6 +568,8 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                 st.timers = static_cast<const clap_host_timer_support_t*>(
                     st.host->get_extension(st.host, CLAP_EXT_TIMER_SUPPORT));
                 expectMain(st);
+                if (gInfo.refuseInit.load())
+                    return false;
                 ++gInfo.inits;
                 if (st.timers != nullptr)
                     st.timers->register_timer(st.host, 10, &st.timer);

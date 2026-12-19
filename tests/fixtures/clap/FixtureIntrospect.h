@@ -42,6 +42,7 @@ struct FixtureIntrospect
     std::atomic<bool> localSequence {false};     // keep a local sequence running with the host stopped
     std::atomic<int> sequenceRestBlocks {0};    // play a pulse after this many silent blocks in PLAY
     std::atomic<bool> refuseActivate {false};    // activate() fails (counted in activates)
+    std::atomic<bool> refuseInit {false};        // the plug-in's init() fails (not counted in inits)
     std::atomic<bool> refuseOfflineStart {false}, failOfflineProcess {false};
     std::atomic<int> offlineFailures {0};
     std::atomic<bool> stampState {false};        // state save appends a count of saves: other bytes every time
@@ -90,6 +91,7 @@ struct FixtureIntrospect
         localSequence = false;
         sequenceRestBlocks = 0;
         refuseActivate = false;
+        refuseInit = false;
         refuseOfflineStart = false;
         failOfflineProcess = false;
         offlineFailures = 0;

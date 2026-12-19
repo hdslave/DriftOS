@@ -24,6 +24,7 @@
 #include "plugin/clap/Instance.h"
 #include "plugin/clap/PluginScreen.h"
 #include "plugin/clap/RemoteControls.h"
+#include "plugin/host/BringUp.h"
 #include "plugin/host/PluginRef.h"
 
 #include "base/Limits.h"
@@ -34,8 +35,10 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::bridge
@@ -95,6 +98,8 @@ public:
     base::Result<int> saveDirty(const clap::StateStore& store, bool settle = false);
     // The engine's current scene and the queued one (−1 = none).
     void setScenes(int current, int queued);
+    // How slots come up from now on (BringUp: the warm-up).
+    void setBringUp(const BringUp& b) noexcept { bringUp_ = b; }
     // The UI frame: instance pumps, the encoders' gesture timeouts, uninstalls the bridge's queue refused. (The
     // bridge's collect() is the caller's: PluginTracks::idle runs it.)
     void idle(std::uint32_t nowMs);
@@ -135,6 +140,7 @@ private:
         std::uint16_t busyTries = 0; // bringUp()s the engine's install queue refused in a row
         adapters::PluginEffect* node = nullptr;
         std::unique_ptr<clap::Instance> waiting; // replace(): the instance bringUp() takes instead of creating one
+        bool waitingFresh = false;               // place()'s check instance: it gets the slot's state or preset
         std::unique_ptr<clap::RemoteControls> controls;
         std::unique_ptr<clap::PluginScreen> screen;
         std::uint64_t generation = 0;
@@ -156,6 +162,9 @@ private:
     clap::HostInfo info_;
     int current_ = 0, queued_ = -1;
     std::vector<Slot> slots_; // kScenes × kSlots
+    BringUp bringUp_;
+    // (binary, plug-in id) created as an effect and inited once: place() outside the window does not create it again.
+    std::set<std::pair<std::string, std::string>> created_;
     std::string lastError_;
 };
 } // namespace plugin::host

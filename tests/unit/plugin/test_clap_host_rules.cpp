@@ -278,12 +278,17 @@ TEST_CASE("clap rules: processing starts and stops on the audio thread", "[plugi
     DsoRegistry reg;
     auto rig = std::make_unique<EngineRig>();
     auto tracks = std::make_unique<plugin::host::PluginTracks>(reg, *rig->bridge, 44100.0);
+    tracks->setBringUp({4});
     REQUIRE(tracks->mount(0, kTrack, plugintest::effectFixture(), "test.instrument"));
-    CHECK(fx.delta(&P::starts) == 0); // mounting it on the message thread does not start it
+    // Its warm-up (plugin::host::BringUp) before the engine has it: started, run and stopped on the message thread
+    // while that is the audio thread (checkInTurn() below), and left stopped.
+    CHECK(fx.delta(&P::starts) == 1);
+    CHECK(fx.delta(&P::stops) == 1);
+    CHECK(fx.delta(&P::processing) == 0);
     rig->note(100);
     rig->block();
     CHECK(rig->block() > 0.1f);
-    CHECK(fx.delta(&P::starts) == 1);
+    CHECK(fx.delta(&P::starts) == 2); // the audio thread starts it again for the note
     CHECK(fx.delta(&P::heldKeys) == 1);
 
     SECTION("retired: unmounted")
@@ -295,7 +300,7 @@ TEST_CASE("clap rules: processing starts and stops on the audio thread", "[plugi
             tracks->idle(0);
         }
         REQUIRE_FALSE(tracks->busy());
-        CHECK(fx.delta(&P::stops) == 1);
+        CHECK(fx.delta(&P::stops) == 2);
         for (int k = 0; k < 4; ++k)
             rig->block();
         rig->bridge->collect();
@@ -312,7 +317,7 @@ TEST_CASE("clap rules: processing starts and stops on the audio thread", "[plugi
             tracks->idle(now += 50);
         }
         REQUIRE_FALSE(tracks->busy());
-        CHECK(fx.delta(&P::stops) == 1);
+        CHECK(fx.delta(&P::stops) == 2);
         CHECK(fx.delta(&P::heldKeys) == 0); // the switch's all-notes-off reached it
         for (int k = 0; k < 4; ++k)
             rig->block();
@@ -323,7 +328,7 @@ TEST_CASE("clap rules: processing starts and stops on the audio thread", "[plugi
     {
         tracks.reset();
         rig.reset(); // no audio thread is left
-        CHECK(fx.delta(&P::stops) == 1);
+        CHECK(fx.delta(&P::stops) == 2);
         CHECK(fx.delta(&P::instances) == 0);
     }
     CHECK(fx.delta(&P::processing) == 0);

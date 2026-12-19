@@ -153,6 +153,15 @@ public:
     base::Result<void> activate(double sampleRate, std::uint32_t maxFrames = engine::kBlockFrames);
     void deactivate();
     bool active() const noexcept { return activated_; }
+    // Before the engine has it (active, never installed, no other thread calling it): `blocks` silent blocks on this
+    // thread, which is marked as the audio thread meanwhile (CLAP lets a host mark any thread, the main thread
+    // included, while no other thread is it). start_processing, process() with no events, no transport and no steady
+    // time, stop_processing: what a plug-in leaves to its first blocks (lazy set-up, the first touch of its buffers,
+    // start_processing's own work) happens here, not on the audio thread; the audio thread starts it again on demand.
+    // The output is dropped; parameter values it reports reach the cache as process() hands them on; a request_process
+    // it makes is dropped. start_processing still runs on the audio thread when it wakes. False when it did not run
+    // (an LV2 adapter, not active, processing, restarting, notes or a refused start: the audio thread asks it again).
+    bool warmUp(int blocks);
     // The main-thread pump (the UI frame): on_main_thread, rescans, restart, timers, value cache.
     void idle(std::uint32_t nowMs);
     void requestRestart() noexcept; // as the plug-in's request_restart
