@@ -141,6 +141,7 @@ private:
 // clamped to the ParamSpec range (FX-084 / LFO-003); an Override replaces that base, the Offsets add:
 //   playback.pitch      → the track's TrackVoice::setModCents(voice::ModSource::Lfo, …): the matrix sum in one slot,
 //                         clamped against the pitch the notes play (SampleInstrument::basePitchCents)
+//   playback.start/length → SampleInstrument latches the modulation at each start, within the sample or selected slice
 //   env.velocity/attack/hold/release → AmpEnvelopeBank::setModulation (from its next segment or trigger)
 //   track.volume/pan, send.amount → mix::Mixer::setModulation (index offset, absolute override; MIX-002 ramps)
 // Any other id: not a track destination yet (modulate() returns false; MIDI / plugin destinations come with their

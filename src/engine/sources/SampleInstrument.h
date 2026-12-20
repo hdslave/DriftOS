@@ -56,6 +56,7 @@ public:
                     double transportBpm, bool wrap) noexcept;
     float playbackTempo(float sampleBpm) const noexcept { return playingPrint_ ? printTempo_ : sampleBpm; }
     void setPlayback(const voice::PlaybackParams& p) noexcept; // the track's current playback parameters
+    void setRegionModulation(bool start, const mod::ModValue& value) noexcept;
     // The track's installed slice table (null = the default grid). An On with a slice lock (SLICE pad mode, a
     // sequencer step) plays [start, next start) of that slice with the track's envelope, pitch, loop and FX
     // (SLC-004; the loop runs inside the slice); a slice the grid lacks is silent.
@@ -117,6 +118,13 @@ public:
     int masterTempoStarts() const noexcept;
 
 private:
+    struct RegionModulation
+    {
+        mod::ModValue start, length;
+        static bool active(const mod::ModValue& value) noexcept { return value.hasOverride || value.offset01 != 0.0f; }
+        bool active() const noexcept { return active(start) || active(length); }
+    };
+
     struct Start
     {
         std::uint8_t frame;
@@ -127,6 +135,7 @@ private:
         bool rise = false;   // the raw loop taking over from its stretched head on its downbeat: it fades in
         std::int32_t noteId = 0;
         std::uint64_t regionLocks = 0; // explicit Revert frame locks captured at onset
+        unsigned envelopeStart = 0;
     };
 
     struct PendingStart
@@ -139,14 +148,15 @@ private:
     };
     void queueStart(notes::NoteEvent, Start) noexcept;
     void applyTune(voice::PlaybackParams&) const noexcept;
-    mod::Mode2000Note mode2000Note(const Start&) const noexcept; // 2000 MODE: the region length (pitch resolves at render)
+    mod::Mode2000Note mode2000Note(const voice::PlaybackParams&) const noexcept;
     void startPendingThrough(int frame) noexcept;
     void releasePending(std::int32_t noteId) noexcept;
 
     int resolveSlice(const notes::NoteEvent& e, std::uint64_t mask, const float* values,
                      const std::uint8_t* change) noexcept;
-    // Keep the sounding numbered slice or the frame locks it started with through unrelated edits.
+    // Keep the sounding numbered slice, frame locks and modulation through unrelated edits.
     voice::PlaybackParams withNoteRegion(voice::PlaybackParams p, std::uint64_t mask) const noexcept;
+    voice::Region modulatedRegion(voice::Region region, int slice, const RegionModulation& modulation) const noexcept;
     bool applySlice(voice::PlaybackParams& p, int slice) const noexcept;
     void recordScaleHit(const notes::NoteEvent& e, float relativeCents) noexcept;
 
@@ -158,6 +168,7 @@ private:
     float basePitch_ = 0.0f;
     std::array<Start, kMaxStarts> starts_; // written before read
     int numStarts_ = 0;
+    unsigned envelopeStarts_ = 0; // unique IDs within the queued gain events for the current block
     int onsetFrames_ = 44;
     PendingStart pending_;
     // A STOP STEPS mute or a choke gates the playing print while its read head follows the transport: it fades out
@@ -190,6 +201,7 @@ private:
     int heldSlice_ = -1, liveSlice_ = -1, noteSlice_ = -1; // Hold lock, last pad slice (REPEAT hits), sounding
     voice::Region noteRegion_ {};
     std::uint64_t noteRegionLocks_ = 0;
+    RegionModulation regionMod_ {}, noteRegionMod_ {};
     alignas(16) float gain_[kBlockFrames] {};
     alignas(16) float tailL_[kBlockFrames] {};
     alignas(16) float tailR_[kBlockFrames] {};

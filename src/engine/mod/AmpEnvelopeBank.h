@@ -113,18 +113,19 @@ public:
     {
         float track = 0, note = 0; // locked track cents and the note's own transposition
         model::StretchMode stretch = model::StretchMode::Off;
+        unsigned sampleStart = 0; // links an On event to its queued sample start, zero for Half
     };
     void trigger(const notes::NoteEvent&, bool gate, const Mode2000Note* m2k = nullptr, TriggerPitch pitch = {}) noexcept;
     // The router queues notes before this block's motion, modulation and tempo reach the voice.
     // Resolve each start once, after those updates. Never retime an already sounding envelope.
-    template <class Resolve> void resolve2000Pitch(int lane, Resolve resolve) noexcept
+    template <class Resolve> void resolve2000Notes(int lane, Resolve resolve) noexcept
     {
         auto& l = lanes_[static_cast<std::size_t>(lane)];
         for (std::size_t i = 0; i < l.events; ++i)
         {
             auto& e = l.queue[i];
             if (e.m2k)
-                e.note.pitchStep = resolve(e.pitch);
+                resolve(e.note, e.pitch);
         }
     }
     void setMode2000(bool on) noexcept { mode2000_ = on; } // from the next note on

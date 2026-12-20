@@ -6,7 +6,9 @@
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/scene/SceneImage.h"
 #include "model/Pattern.h"
+#include "model/Project.h"
 #include "unit/engine/VoiceHarness.h"
 
 #include <catch_amalgamated.hpp>
@@ -292,6 +294,63 @@ TEST_CASE("step LFO: a live pad rings through a suppressed step and its mixer lo
     CHECK(muted.l == reference.l);
     CHECK(muted.r == reference.r);
     CHECK(buf.refs() == 0);
+}
+
+TEST_CASE("engine: Sample LFO START and LENGTH set each note's region at its onset", "[engine][sample-region-lfo]")
+{
+    constexpr int frames = 6144;
+    constexpr int baseStart = 256;
+    constexpr int startDepth = 21;
+    constexpr int modStart = baseStart + (frames * startDepth + 63) / 127;
+    constexpr int modLength = frames - baseStart - frames / 2;
+    const bool mode2000 = GENERATE(false, true);
+    const bool reverse = GENERATE(false, true);
+    voicetest::TestBuffer buf(voicetest::sine(frames, 440.0, voicetest::kRate, 0.5f));
+    const auto play = [&](bool modulate) {
+        auto e = std::make_unique<Engine>();
+        e->prepare(engine::EngineConfig {});
+        EngineBridge b(*e);
+        auto project = model::newProject();
+        auto& track = project->scenes[0].tracks[0];
+        track.playback.start = modulate ? baseStart : modStart;
+        track.playback.length = modulate ? 0 : modLength; // default LENGTH uses the remainder of the file
+        track.playback.reverse = reverse;
+        if (modulate)
+        {
+            track.lfo.shape = model::LfoShape::Square;
+            track.lfo.destination = "playback.start";
+            track.lfo.depth = startDepth; // positive depth over the full 0–127 range at phase zero
+            track.lfo.destination2 = "playback.length";
+            track.lfo.depth2 = -32; // −1/2 of the sample
+        }
+        REQUIRE(b.install(InstallKind::Scene, 0, 0, engine::scene::buildSceneImage(*project, 0, e->fx())));
+        REQUIRE(b.setParam(ParamId::ProjectMode2000, base::Scope::project(), mode2000 ? 1.0f : 0.0f));
+        REQUIRE(b.installSample(0, 0, buf.get()));
+        render(*e, 64, 64);
+        REQUIRE(b.postNote(pad(0, 0)));
+        auto audio = render(*e, 64, 64).l;
+
+        // The running voice keeps its region when the LFO is bypassed and another marker is edited.
+        REQUIRE(b.setParam(ParamId::LfoBypass, trackScope(0, 0), 1.0f));
+        REQUIRE(b.setParam(ParamId::PlaybackLoopStart, trackScope(0, 0), 64.0f));
+        const auto tail = render(*e, frames - 64, 64).l;
+        audio.insert(audio.end(), tail.begin(), tail.end());
+        CHECK_FALSE(e->sources().sample(0).voice().mainActive());
+        if (modulate)
+        {
+            REQUIRE(b.postNote(pad(0, 0)));
+            render(*e, 64, 64);
+            const auto position = e->sources().sample(0).voice().position();
+            if (reverse)
+                CHECK(position > frames - 128);
+            else
+                CHECK(position == baseStart + 64);
+        }
+        return audio;
+    };
+    const auto reference = play(false);
+    REQUIRE(peak(reference) > 0.1f);
+    CHECK(play(true) == reference);
 }
 
 TEST_CASE("engine feed: waveform marks appear, clear at voice end and stay clear on idle periods",

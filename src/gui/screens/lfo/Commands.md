@@ -6,6 +6,10 @@ Popup ids opened: `lfo.destination` (grouped target list, current ✓, SHIFT + t
 
 Hold SHIFT on the LFO screen to turn encoder 4 for DESTINATION 2 and encoder 5 for DEPTH 2. The destination rail opens `lfo.destination2` while SHIFT is held.
 
+On Sample tracks, both slots offer PLAYBACK START and LENGTH. Each note reads the current LFO value
+when it starts and keeps that modulation while it plays. Depth scales to the whole sample or the
+selected slice. Playback stays within those bounds and leaves the saved markers intact.
+
 Both destination lists end with SEQUENCE on all track types, including MIDI and AS-1.
 STEP PROB (`seq.probability`) adds the waveform times the signed depth to the effective chance.
 STEP MUTE (`track.mute` as an LFO route) skips a trigger when the wave exceeds 1 minus the normalized

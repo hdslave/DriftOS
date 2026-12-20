@@ -70,8 +70,8 @@ struct LfoPart
     explicit LfoPart(Shared& s) : sh(s) {}
     Shared& sh;
     std::vector<gui::screens::LfoTarget> targets;
+    std::vector<gui::screens::LfoTarget> sampleModTargets;
     std::vector<gui::screens::LfoTarget> mixerFxTargets;
-    std::size_t nonStepCount = 0;
     std::vector<std::string> names; // the FX rows' names (stable until the next rebuild)
     std::array<gui::screens::LfoTargetsView, model::kTrackModDestinations.size()> views;
     std::array<std::string, model::kTrackModDestinations.size()> shown;
@@ -111,6 +111,8 @@ struct LfoPart
                 if (! p.has(params::kLfoTarget) || params::isStepLfoTarget(p.id) ||
                     p.key.starts_with("midi.") != midi || ! pick(p))
                     continue;
+                if (params::isSampleRegionLfoTarget(p.id) && t.type != model::TrackType::Sample)
+                    continue;
                 if (p.group == "GRAIN" && t.playback.stretch != model::StretchMode::Grain)
                     continue; // the GRAIN knobs: on GRAIN tracks
                 if (p.group == "WAVE" && t.playback.stretch != model::StretchMode::Wave)
@@ -142,12 +144,20 @@ struct LfoPart
                 }
         addGroup([](const params::ParamSpec& p) { return p.group == "MIXER"; });
         addGroup([&](const params::ParamSpec& p) { return ! first(p) && p.group != "MIXER"; });
+        sampleModTargets.clear();
         mixerFxTargets.clear();
-        if (! midi && t.type != model::TrackType::Sample)
+        if (t.type == model::TrackType::Sample)
+        {
+            for (const auto& target : targets)
+                if (target.id < 0 || ! params::isSampleRegionLfoTarget(static_cast<params::ParamId>(target.id)))
+                    sampleModTargets.push_back(target);
+        }
+        else if (! midi)
+        {
             for (const auto& target : targets)
                 if (target.id < 0 || mixerOrFx(params::spec(static_cast<params::ParamId>(target.id))))
                     mixerFxTargets.push_back(target);
-        nonStepCount = targets.size();
+        }
         targets.insert(targets.end(), kStepTargets.begin() + 1, kStepTargets.end());
     }
 
@@ -168,8 +178,11 @@ struct LfoPart
             view.targets = kStepTargets;
         else if (route == Route::Envelope || route == Route::Aftertouch)
         {
-            view.targets = view.targets.first(view.midi ? 1 : nonStepCount);
-            if (! view.midi && t.type != model::TrackType::Sample)
+            if (view.midi)
+                view.targets = view.targets.first(1);
+            else if (t.type == model::TrackType::Sample)
+                view.targets = sampleModTargets;
+            else
                 view.targets = mixerFxTargets;
         }
         const auto& dest = t.lfo.*model::kTrackModDestinations[slot];
@@ -217,6 +230,9 @@ void registerLfo(UiRouter& r, Shared& sh)
         if (spec != nullptr)
         {
             if (! spec->has(params::kLfoTarget))
+                return false;
+            if (params::isSampleRegionLfoTarget(spec->id) &&
+                (current.type != model::TrackType::Sample || (route != Route::Lfo && route != Route::LfoSecond)))
                 return false;
             if (params::isStepLfoTarget(spec->id))
             {
