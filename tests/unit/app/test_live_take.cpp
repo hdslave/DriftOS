@@ -1275,9 +1275,9 @@ TEST_CASE("live take: TRACK CYCLE cancels an armed take when its scene is left",
     while (frame < kBeatFrames)
         runMarked(host, frame);
 
-    auto& lane = rig.status().lane(3);
     REQUIRE(rig.cmd("live.arm", 0, 3));
     runMarked(host, frame);
+    auto& lane = rig.status().lane(3); // arming upgrades the meter-only hub to the recording ring
     REQUIRE(static_cast<cap::LiveState>(lane.liveState.load()) == cap::LiveState::Armed);
     const auto ack = lane.liveArmAck.load();
     REQUIRE(ack != 0);
