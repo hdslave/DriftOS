@@ -15,7 +15,7 @@
 //            sample, the kick. INPUT feeds the destinations that woggled value (unstepped) or the stepped sample
 //            itself, and WOGGLE scales how far it moves each one patched: HITS, ROTATE (the cell turns under the
 //            playhead) and SLIDE (each hit moves from its own step, by whole steps on GRID or by 1/48 step on FREE).
-//            Velocity follows INPUT. At WOGGLE 0 the cell is still and bare hits use velocity 100.
+//            At WOGGLE 0 the original hits use velocity 100. ACTIVITY adds softer notes in the gaps.
 //   roll     FUNKY ROLL adds two to four strokes to selected generated hits (empty or PARAM steps). Old
 //            projects keep their clocked BURST (2–8 strokes) until the first roll edit.
 //   groove   GROOVE bypasses the three patch jacks. WOGGLE now fades in accents and small timing changes together.
@@ -745,18 +745,48 @@ struct Groove
     int timing = 0;
 };
 
+constexpr int grooveReach(int at, bool triple) noexcept
+{
+    if (at == 0)
+        return 0;
+    if (triple ? at % 3 == 0 : at % 4 == 0)
+        return kGenGrooveReach / 4;
+    return ! triple && at % 4 == 2 ? kGenGrooveReach / 2 : kGenGrooveReach;
+}
+
 inline Groove grooveAt(const GenSpec& spec, const GenChaos& c, int phase, int steps) noexcept
 {
     const int at = detail::wrap(phase, steps);
     const bool triple = steps == 12;
     const bool beat = triple ? at % 3 == 0 : at % 4 == 0;
+    const bool backbeat = ((triple ? at / 3 : at / 4) & 1) != 0;
     const bool half = ! triple && at % 4 == 2;
-    const int accent = at == 0 ? 18 : beat ? 8 : half ? -6 : -18;
-    const int reach = at == 0 ? 0 : beat ? kGenGrooveReach / 4 : half ? kGenGrooveReach / 2 : kGenGrooveReach;
+    const bool skip = triple && at % 3 == 2;
+    int accent = at == 0 ? 18 : beat ? 8 : half ? -6 : skip ? -10 : -18;
     const int in = spec.input == static_cast<std::uint8_t>(model::GenInput::Stepped) ? c.stepped : c.woggled;
+    // Let the snare sit behind the hat on two and four. The kick leans into
+    // the next count. Keep some of INPUT's movement on either side of each bias.
+    using namespace model::kit;
+    int timing = skip || (! triple && at % 4 == 1) ? 350 + in * 13 / 20 : in;
+    if ((spec.role == Snare || spec.role == Clap) && beat && backbeat)
+    {
+        accent = 18;
+        timing = 700 + in * 3 / 10;
+    }
+    else if (spec.role == Kick && ! beat)
+    {
+        accent = half ? 2 : -5;
+        timing = -420 + in / 2;
+    }
+    else if (spec.role == Closed || spec.role == Open || spec.role == Shaker)
+    {
+        // A light downstroke and a brighter offbeat, or a ride skip in threes.
+        accent = beat ? (backbeat ? 10 : -6) : half || skip ? 5 : -22;
+        timing = beat ? -300 + in / 2 : (half || skip ? 300 : 500) + in / 2;
+    }
     // One rounding after scaling the accent and its ±8 velocity variation. At depth 0 even a strong beat is 100.
     return {100 + detail::scaled(accent * 1000 + in * 8, (spec.woggle * spec.accentDepth + 50) / 100, 1),
-            detail::scaled(in, spec.woggle, reach)};
+            detail::scaled(timing, spec.woggle, grooveReach(at, triple))};
 }
 
 // A rest is only a candidate. No extra draws or probability rolls are consumed.
@@ -821,6 +851,60 @@ inline int stepRank(const GenSpec& g, int phase, unsigned salt) noexcept
     return static_cast<int>((v ^ (v >> 13)) % 100u);
 }
 
+// ACTIVITY opens the gaps in a fixed order. Give the two halves of the bar
+// different answers even when the entire kit shares a seed. Ranks 45 and up
+// stay silent at maximum density. Only called between beats.
+inline int ornamentRank(const GenSpec& g, int phase, int beat) noexcept
+{
+    using namespace model::kit;
+    const int slot = beat == 3 ? phase % 3 : phase % 4;
+    const int count = (beat == 3 ? phase / 3 : phase / 4) % 4;
+    const bool pickup = slot == beat - 1;
+    const bool backbeat = (count & 1) != 0;
+    const int rank = stepRank(g, phase, 479u + 31u * g.role);
+    switch (g.role)
+    {
+    case Kick: return pickup && backbeat ? rank / 3 : 33 + rank;
+    case Snare:
+    case Clap: return (count == 1 && slot == 1) || (count == 2 && pickup) ? rank / 5 : 24 + rank;
+    case Closed:
+    case Open:
+        if (beat == 3)
+            return pickup && backbeat ? rank / 6 : 25 + rank;
+        return slot == 1 && ! backbeat ? rank / 4 : 19 + rank;
+    case Shaker: return pickup && ! backbeat ? rank / 4 : 21 + rank;
+    case Perc:
+    case Tom: return (count == 1 && pickup) || (count == 3 && slot == 1) ? rank / 4 : 18 + rank;
+    default:
+        if (beat == 3)
+            return pickup && backbeat ? rank / 5 : 18 + rank;
+        return pickup ? rank / 2 : 10 + rank;
+    }
+}
+
+// On the last count share the pickup between the kit voices. A single,
+// unassigned track can play both strokes.
+inline bool fillStroke(const GenSpec& g, int slot, int beat) noexcept
+{
+    using namespace model::kit;
+    if (slot < 3 * beat)
+        return false;
+    const bool first = slot == 3 * beat + 1;
+    const bool last = slot == 4 * beat - 1;
+    switch (g.role)
+    {
+    case Kick:
+    case Tom:
+    case Perc: return last;
+    case Snare:
+    case Clap:
+    case Shaker: return first;
+    case Closed:
+    case Open: return slot == 3 * beat + 2;
+    default: return first || last;
+    }
+}
+
 inline bool responds(const GenSpec& g, int phase) noexcept
 {
     return g.reacts() && ! ((g.pins | g.rests) & stepBit(phase)) && g.activity != 0 &&
@@ -872,7 +956,7 @@ inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
     const bool answer = (count == 1 || (count == 2 && reply)) && beat >= 3 && ! last;
     const bool ending = count == 3 || last;
     const bool anchor = slot == 0;
-    if (anchor && (parts.here || parts.after || count == 0))
+    if (anchor && (parts.before || parts.here || parts.after || count == 0))
         return;
     // In a busy sixteenth pattern choose one voice for the subdivision.
     // Leave the "a" open after an answer, and avoid two rolls in succession.
@@ -885,7 +969,12 @@ inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
     const int draw = detail::woggleSample(spec, beatIndex, 0x524F4C4C, seed, starts);
     const int push = draw / 115 + d.rollSample / 220;
     const int target = anchor ? 80 : pickup || middle ? opening[bar][count] : 87;
-    const int threshold = std::clamp(target + push + (parts.here ? 24 : 0) - std::min(2, parts.after) * 4, 4, 100);
+    // Leave a beat of space in a running line. Trade the gap from the
+    // back half to the front for the reply. The top of the knob opens it up.
+    const bool busy = parts.before && parts.after;
+    const bool breath = busy && (reply ? count == 0 : count == 2);
+    const int threshold = std::clamp(target + push + (parts.here ? 24 : 0) - std::min(2, parts.after) * 4,
+                                     breath ? 94 : 4, 100);
     const int fill = barShape(spec, clock) == 3 && ending ? 25 : 0;
     const int amount = std::clamp((spec.roll * (150 + spec.balance) + 100) / 200 + fill, 0, 100);
     if (amount < threshold)
@@ -895,14 +984,20 @@ inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
     // the main hit, then a soft middle stroke leads into a stronger response.
     int shape = amount < threshold + 18 || parts.here || anchor ? rt::Ghost : rt::Lift;
     if (! parts.here && ! anchor && amount >= std::max(40, threshold + (reply ? 26 : 39)))
-        shape = pickup ? rt::Pickup : rt::Answer;
+        shape = pickup && (ending || ! reply) ? rt::Pickup : rt::Answer;
     if (pickup && ending && reply && ! parts.here && amount >= std::max(bar == 3 ? 75 : 92, threshold + 36))
         shape = rt::Turn;
 
-    // A late swung step has less room. Pick a real native speed so the edit
-    // and playback agree. Shorten the run if even the fastest rate is too long.
-    const int space = stride * (model::musictime::kSwingPerStep - parts.swing);
-    const int room = space * (parts.after > 1 ? 61 : parts.after ? 76 : 88) / model::musictime::kSwingPerStep;
+    // Count the note's own lateness as well as SWING. Reserve room for the
+    // next GROOVE hit to lean forward without drawing its modulation again.
+    constexpr int unit = model::musictime::kSwingPerStep;
+    const int next = point + 1 == span || at + 1 == n ? 0 : at + 1;
+    const int advance = parts.after && grooves(spec) ? (grooveReach(next, n == 12) * spec.woggle + 99) / 100 : 0;
+    const int late = std::max(0, d.drift + d.offset * kGenDriftPerOffset) + advance;
+    const int space = unit - parts.swing - (late * unit + kGenDriftUnits - 1) / kGenDriftUnits;
+    if (space <= 0)
+        return;
+    const int room = stride * space * (parts.after > 1 ? 61 : parts.after ? 76 : 88) / unit;
     for (;;)
     {
         const int strokes = rt::strokes(shape);
@@ -913,7 +1008,12 @@ inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
             shape = strokes == 4 ? rt::Pickup : rt::Lift;
             continue;
         }
-        const int targetSpeed = strokes == 2 ? (shape == rt::Ghost && parts.after > 1 ? 3 : 4) : strokes == 3 ? 3 : 2;
+        // Answer long, then short. A skip takes the 2/3 interval. Tuck
+        // a grace tap up against its parent when another voice is playing.
+        const bool shortTap = parts.here || parts.after > 1;
+        const bool longTap = ! shortTap && (middle || pickup) && (reply || beat == 3);
+        const int doubleSpeed = shortTap ? (reply ? 2 : 3) : longTap ? 8 : 4;
+        const int targetSpeed = strokes == 2 ? doubleSpeed : strokes == 3 ? 3 : 2;
         const int tail = rt::stroke(shape, strokes - 1).time * GenClock::kTicks;
         for (int i = rt::kPosition[targetSpeed]; i >= 0; --i)
         {
@@ -1015,21 +1115,27 @@ inline GenLanding landAt(const GenSpec& g, int part, int phase, int span, GenClo
         result.hit = (g.pins & bit) != 0;
         return result;
     }
-    const int slot = detail::wrap(phase, 16);
-    if (shape == 2 && slot >= 8 && slot < 14)
+    const int slot = detail::wrap(phase, 4 * beat);
+    if (shape == 2 && slot >= 2 * beat && slot < 4 * beat - 2)
         return {};
     const int density = std::clamp(g.activity + (g.balance - 50) * 2 / 3 +
                                        (shape == 3   ? 12
                                         : shape == 2 ? -25
                                                      : 0),
                                    0, 100);
-    if (result.hit && density < 50 && stepRank(g, phase, 307) >= density * 2)
-        result.hit = false;
-    else if (! result.hit && ((density > 55 && slot % 4 && stepRank(g, phase, 479) < density - 55) ||
-                              (shape == 3 && (slot == 13 || slot == 15))))
+    if (result.hit && density < 50)
+    {
+        // Thin the syncopations before losing the kick or the backbeat.
+        const int rank = stepRank(g, phase, 307u + 31u * g.role);
+        const bool foundation = g.role == model::kit::Kick || g.role == model::kit::Snare || g.role == model::kit::Clap;
+        result.hit = (foundation && ! slotInBeat ? rank / 4 : rank) < density * 2;
+    }
+    else if (! result.hit && slotInBeat && ((density > 55 && ornamentRank(g, phase, beat) < density - 55) ||
+                                            (shape == 3 && fillStroke(g, slot, beat))))
     {
         result.hit = true;
-        result.chaos.velocity = 60;
+        result.chaos.velocity = g.role == model::kit::Snare || g.role == model::kit::Clap ? 48
+                              : g.role == model::kit::Kick || (beat == 3 && slotInBeat == 2) ? 78 : 60;
     }
     return result;
 }
@@ -1128,14 +1234,6 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     d.hit = hit;
     d.from = hit ? l.from : 0;
     d.velocity = c.velocity;
-    if (hit && spec.roll > 0 && spec.route != 1)
-    {
-        d.rollSample = static_cast<std::int16_t>(c.stepped);
-        if (! parts.defer)
-            funkyRoll(d, spec, phase, span, clock, seed, starts, parts);
-    }
-    else if (hit && c.burstRatchet >= 2)
-        d.burst = c.burstRatchet;
     switch (spec.route)
     {
     case 1: // GATE
@@ -1150,8 +1248,6 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         d.bare = hit && ! stored;
         break;
     }
-    if (d.bare)
-        d.ratchet = d.burst;
     // A FREE hit carries its timing to the note it plays. Under ADD a programmed step keeps its own.
     if (hit && d.play && (spec.route != 2 || d.bare))
         d.offset = l.offset;
@@ -1167,11 +1263,23 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         if (grooves(spec) && (hit || d.option))
         {
             const auto feel = grooveAt(spec, c, phase, cellSteps(spec, span));
-            d.velocity = feel.velocity;
+            // Shade an ACTIVITY ghost at its own level instead of promoting it to a full hit.
+            d.velocity = (c.velocity * feel.velocity + 50) / 100;
             if (spec.route != 2 || d.bare || d.option) // ADD leaves the timing of programmed steps alone
                 d.drift += feel.timing;
         }
     }
+    // The preview and WRITE STEPS need the same timing as the deferred live decision.
+    if (hit && spec.roll > 0 && spec.route != 1)
+    {
+        d.rollSample = static_cast<std::int16_t>(c.stepped);
+        if (! parts.defer)
+            funkyRoll(d, spec, phase, span, clock, seed, starts, parts);
+    }
+    else if (hit && c.burstRatchet >= 2)
+        d.burst = c.burstRatchet;
+    if (d.bare)
+        d.ratchet = d.burst;
     if (d.bare && (spec.pins & stepBit(phase)))
     {
         d.drift = d.offset = d.burst = d.ratchet = 0;
