@@ -49,6 +49,29 @@ Edges edges(const gui::DrawList& dl, float keyTop)
 }
 } // namespace
 
+TEST_CASE("snapshot.header: the original four themes keep the same readout size at two- and three-digit tempos",
+          "[snapshot][theme][header-size]")
+{
+    using gui::theme::Skin;
+    snapshot::ShellFixture fx;
+    for (const auto skin : {Skin::Classic, Skin::Dark, Skin::Light, Skin::DriftOS})
+        for (const auto* tempo : {"90.0", "120.0"})
+        {
+            CAPTURE(static_cast<int>(skin), tempo);
+            fx.shell->state().skin = skin;
+            fx.shell->state().bpm.format("%s", tempo);
+            const auto& dl = fx.settle();
+            int found = 0;
+            for (const auto& c : dl.commands())
+                if (c.op == gui::DrawCmd::Op::Text && c.rect.y < gui::layout::slotA.bottom() && dl.textOf(c) == tempo)
+                {
+                    CHECK(gui::baseTextStyle(c.style) == gui::TextStyleId::Value);
+                    ++found;
+                }
+            CHECK(found == 1);
+        }
+}
+
 TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snapshot]")
 {
     using gui::theme::Skin;

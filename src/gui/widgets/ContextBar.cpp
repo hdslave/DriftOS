@@ -135,14 +135,14 @@ struct SplitText
 HeaderType headerType(const tk::Palette& p, const TextMeasure& m, const HeaderLayout& slots, const SplitText& tempo,
                       const SplitText& scene)
 {
-    const bool stock = p.classic && ! p.driftos;
     // Captions from body-strong in every theme (as the Classic geometry set them first), a size at a time.
     const auto caption = [&](std::string_view text, float room)
     { return fitStyle(m, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, text, room); };
     const auto value = [&](std::string_view text, float room)
     {
-        return stock ? fitStyle(m, {TextStyleId::Value, TextStyleId::ValueS}, text, room)
-                     : fitStyle(m, {TextStyleId::ValueL, TextStyleId::Value}, text, room);
+        // A two-digit tempo must not enlarge the whole row when switching away from Classic.
+        return p.noir ? fitStyle(m, {TextStyleId::ValueL, TextStyleId::Value}, text, room)
+                      : fitStyle(m, {TextStyleId::Value, TextStyleId::ValueS}, text, room);
     };
     // A caption keeps 6 lpx to the key's edge and to the divider; a readout 6 lpx to its well's sides.
     const float tempoHalf = slots.tempo.w / 2, sceneHalf = slots.scene.w / 2, wells = 2 * rows.wellInset + 12;
