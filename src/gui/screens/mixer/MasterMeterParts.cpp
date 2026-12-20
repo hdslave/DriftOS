@@ -13,9 +13,11 @@ namespace gui::screens::metering
 {
 namespace
 {
-constexpr float kFootX = 702, kFootY = 588, kFootH = 44;
-constexpr RectF kPages {850, kFootY, 196, kFootH}, kReset {1058, kFootY, 98, kFootH}, kPause {1166, kFootY, 98, kFootH};
-constexpr std::string_view kPageNames[] = {"LEVELS", "STEREO"};
+constexpr float kFootX = 688, kFootY = 588, kFootH = 44;
+constexpr RectF kPages {784, kFootY, 140, kFootH}, kAnalysis {928, kFootY, 180, kFootH};
+constexpr RectF kReset {1116, kFootY, 72, kFootH}, kPause {1192, kFootY, 72, kFootH};
+constexpr std::string_view kPageNames[] = {"LEVELS", "STEREO"}, kAnalysisNames[] = {"TUNER", "SPECTRUM"};
+constexpr std::string_view kPageIds[] = {"mixer.meter", "mixer.image", "mixer.tuner", "mixer.spectrum"};
 
 float capHeight(TextStyleId s) noexcept
 {
@@ -162,7 +164,7 @@ void footer(DrawList& dl, const UiContext& ctx, const Footer& f)
     const auto& p = ctx.palette;
     const char* state = ! f.live              ? "STARTING"
                         : f.paused            ? "PAUSED"
-                        : ! f.accumulating    ? "WAITING FOR PLAY"
+                        : ! f.accumulating    ? "WAITING"
                                               : "MEASURING";
     const auto ink = ! f.live ? p.text3 : f.paused ? p.text2 : ! f.accumulating ? p.warn : p.play;
     const long total = static_cast<long>(f.seconds);
@@ -171,12 +173,13 @@ void footer(DrawList& dl, const UiContext& ctx, const Footer& f)
         std::snprintf(t, sizeof t, "%ld:%02ld:%02ld", total / 3600, (total / 60) % 60, total % 60);
     else
         std::snprintf(t, sizeof t, "%02ld:%02ld", total / 60, total % 60);
-    const float cy = kFootY + kFootH / 2, x = kFootX + 18;
-    dl.fill({kFootX, cy - 16, 10, 10}, ink, 5);
-    dl.text(x, CapMid {cy - 11}, Align::Left,
-            fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, state, kPages.x - x - 8), ink, state);
-    dl.text(x, CapMid {cy + 11}, Align::Left, TextStyleId::ValueS, p.text1, t);
-    Segmented::draw(dl, ctx, kPages, {kPageNames, static_cast<int>(f.page)});
+    const float cy = kFootY + kFootH / 2;
+    dl.text(kFootX, CapMid {cy - 11}, Align::Left, TextStyleId::Caption, ink, state);
+    dl.fill({kFootX, cy + 7, 8, 8}, ink, 4);
+    dl.text(kFootX + 12, CapMid {cy + 11}, Align::Left,
+            fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Label, TextStyleId::Caption}, t, kPages.x - kFootX - 14),
+            p.text1, t);
+    pageTabs(dl, ctx, f.page);
     Button::draw(dl, ctx, kReset, {"RESET"});
     Button::draw(dl, ctx, kPause, {"PAUSE", f.paused ? ButtonStyle::Primary : ButtonStyle::Plain});
 }
@@ -187,14 +190,27 @@ bool footerTouch(ScreenHost& host, Page page, float x, float y)
         host.command({"meter.reset"});
     else if (contains(kPause, x, y))
         host.command({"meter.pause"});
-    else if (contains(kPages, x, y))
-    {
-        const auto to = x < kPages.x + kPages.w / 2 ? Page::Levels : Page::Stereo;
-        if (to != page)
-            host.open(to == Page::Stereo ? "mixer.image" : "mixer.meter");
-    }
     else
+        return tabTouch(host, page, x, y);
+    return true;
+}
+
+void pageTabs(DrawList& dl, const UiContext& ctx, Page page)
+{
+    const int selected = static_cast<int>(page);
+    Segmented::draw(dl, ctx, kPages, {kPageNames, selected});
+    Segmented::draw(dl, ctx, kAnalysis, {kAnalysisNames, selected - 2});
+}
+
+bool tabTouch(ScreenHost& host, Page page, float x, float y)
+{
+    const bool analysis = contains(kAnalysis, x, y);
+    if (! analysis && ! contains(kPages, x, y))
         return false;
+    const auto& pair = analysis ? kAnalysis : kPages;
+    const std::size_t index = (analysis ? 2u : 0u) + (x >= pair.x + pair.w / 2 ? 1u : 0u);
+    if (index != static_cast<std::size_t>(page))
+        host.open(kPageIds[index]);
     return true;
 }
 } // namespace gui::screens::metering

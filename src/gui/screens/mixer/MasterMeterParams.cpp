@@ -1,6 +1,7 @@
 #include "gui/screens/mixer/MasterMeterParams.h"
 
 #include "base/Limits.h"
+#include "gui/screens/mixer/AnalysisView.h"
 
 #include <algorithm>
 #include <array>
@@ -27,6 +28,14 @@ constexpr std::string_view kZooms[] = {"AUTO", "0 dB", "+6 dB", "+12 dB", "+18 d
 constexpr float kZoomDb[] = {kZoomAuto, 0, 6, 12, 18, 24};
 constexpr std::string_view kTrails[] = {"0.2 S", "0.5 S", "1 S", "2 S"};
 constexpr float kTrailSeconds[] = {0.2f, 0.5f, 1.0f, 2.0f};
+constexpr std::string_view kAnalysisChannels[] = {"STEREO", "LEFT", "RIGHT"};
+constexpr std::string_view kTunerViews[] = {"NEEDLE", "STROBE"};
+constexpr std::string_view kSpans[] = {"50 ct", "25 ct", "10 ct", "5 ct"};
+constexpr float kSpanCents[] = {50, 25, 10, 5};
+constexpr std::string_view kLocks[] = {"0.1 ct", "0.5 ct", "1 ct", "2 ct", "5 ct"};
+constexpr float kLockCents[] = {0.1f, 0.5f, 1, 2, 5};
+constexpr std::string_view kDepths[] = {"48 dB", "72 dB", "96 dB", "120 dB"};
+constexpr float kDepthDb[] = {48, 72, 96, 120};
 constexpr std::string_view kScopeViews[] = {"WAVE", "OVERLAY", "PHASE"};
 constexpr std::string_view kScopeTimes[] = {"5 MS", "10 MS", "20 MS", "50 MS", "100 MS", "200 MS", "500 MS", "1 S"};
 constexpr float kScopeMs[] = {5, 10, 20, 50, 100, 200, 500, 1000};
@@ -100,6 +109,37 @@ int formatChannel(const void*, float v, char* buf, int n) noexcept
 {
     return formatLabel(kScopeChannels, v, buf, n);
 }
+int formatAnalysisChannel(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kAnalysisChannels, v, buf, n);
+}
+int formatReference(const void*, float v, char* buf, int n) noexcept
+{
+    return std::snprintf(buf, sz(n), "%ld Hz", std::lround(v));
+}
+int formatTunerView(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kTunerViews, v, buf, n);
+}
+int formatSpan(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kSpans, v, buf, n);
+}
+int formatLock(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kLocks, v, buf, n);
+}
+int formatCursor(const void*, float v, char* buf, int n) noexcept
+{
+    const auto column = static_cast<int>(std::lround(v)) - 1;
+    if (column < 0)
+        return std::snprintf(buf, sz(n), "PEAK");
+    return std::snprintf(buf, sz(n), "%.1f Hz", static_cast<double>(meterBandHz(column)));
+}
+int formatDepth(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kDepths, v, buf, n);
+}
 int formatSource(const void*, float v, char* buf, int n) noexcept
 {
     return formatLabel(kSources, v, buf, n);
@@ -163,6 +203,13 @@ const MeterParam kParams[] = {
     {"meter.field", enumColumn("RANGE", std::size(kRanges), &formatRange), 2},
     {"meter.zoom", enumColumn("ZOOM", std::size(kZooms), &formatZoom), 0},
     {"meter.trail", enumColumn("TRAIL", std::size(kTrails), &formatTrail), 1},
+    {"meter.analysisChannel", enumColumn("CHANNEL", std::size(kAnalysisChannels), &formatAnalysisChannel), 0},
+    {"meter.reference", intColumn("A4", 400, 480, &formatReference), 440},
+    {"meter.tunerView", enumColumn("VIEW", std::size(kTunerViews), &formatTunerView), 0},
+    {"meter.span", enumColumn("SPAN", std::size(kSpans), &formatSpan), 0},
+    {"meter.lock", enumColumn("LOCK", std::size(kLocks), &formatLock), 2},
+    {"meter.cursor", intColumn("CURSOR", 0, AnalysisView::kPoints, &formatCursor), 0, true},
+    {"meter.depth", enumColumn("RANGE", std::size(kDepths), &formatDepth), 2},
     {"meter.scope1", enumColumn("INPUT 1", kExtIn + 1, &formatOutput), 0, true, "meter.output"},
     {"meter.scope2", enumColumn("INPUT 2", kExtIn + 2, &formatSecond), 0, true},
     {"meter.scopeView", enumColumn("VIEW", std::size(kScopeViews), &formatView), 0},
@@ -189,6 +236,23 @@ const MeterParam* meterParam(std::string_view key) noexcept
         if (p.key == key)
             return &p;
     return nullptr;
+}
+float meterSpanCents(float index) noexcept
+{
+    return pick(kSpanCents, index);
+}
+float meterLockCents(float index) noexcept
+{
+    return pick(kLockCents, index);
+}
+float meterBandHz(int column) noexcept
+{
+    using V = AnalysisView;
+    return V::kLowHz * std::pow(V::kHighHz / V::kLowHz, static_cast<float>(column) / (V::kPoints - 1));
+}
+float meterDepthDb(float index) noexcept
+{
+    return pick(kDepthDb, index);
 }
 float meterTimeSeconds(float index) noexcept
 {

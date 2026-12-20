@@ -6,11 +6,20 @@
   one every 250 ms) and stops a second after the last.
 - `meter.keepImage` — the same from STEREO IMAGE (`mixer.image`): the engine measures the stereo image as well.
 - `meter.keepScope` — the same from OSCILLOSCOPE (`mixer.scope`): the engine hands the two inputs' samples over.
-- `meter.holdScope` — a touch on its picture: it stands still, or runs on.
+- `meter.keepAnalysis` keeps the stereo samples of METER flowing to TUNER and SPECTRUM. The message thread
+  fills `meter.analysis` from a contiguous 8,192-sample window up to 25 times per second. Set `a` to 1
+  for SPECTRUM to request the plot, or 0 for TUNER. The last transform is available during HOLD.
+- `meter.holdScope` freezes or resumes the oscilloscope or the shared TUNER and SPECTRUM window.
+- `meter.tunerView` switches between NEEDLE and STROBE. The strobe compares the strongest harmonic's phase
+  against the target note and uses audio time to count cycles between windows.
+- `meter.analysisChannel` and `meter.reference` set the channel and A4 tuning. `meter.span` sets the tuner's
+  scale in cents. `meter.lock` sets the in-tune tolerance. `meter.depth` sets the spectrum range in dB.
+  `meter.cursor` selects peak tracking (0) or a frequency band (1–361) until reset for this session.
+  The spectrum shares `meter.hold` with LEVELS.
 - `meter.reset` — MASTER METER's RESET: INTEGRATED, LOUDNESS RANGE, the maxima, OVERS and the history start again.
 - `meter.pause` — PAUSE on / off: the program values stop growing; the level meters keep moving.
 - The page's knobs are values, not commands: `meter.target`, `meter.ceiling`, `meter.time`, `meter.range`, `meter.hold`,
   `meter.measure` (MasterMeterParams.h), kept in the settings file. PEAK HOLD and MEASURE reach the engine. STEREO
   IMAGE's own: `meter.source` (reaches the engine), `meter.field`, `meter.zoom`, `meter.trail`.
-- `meter.output` is METER on both pages' SHIFT strip: the signal measured (MAIN OUT, DRIFTNET, TRACK 1 … 16, EXT IN 1-2). It
-  reaches the engine and is not kept in the settings file.
+- `meter.output` is METER on the LEVELS and STEREO SHIFT strips and knob 1 on both analysis pages.
+  It selects MAIN OUT, DRIFTNET, TRACK 1 … 16 or EXT IN 1-2 for this session.

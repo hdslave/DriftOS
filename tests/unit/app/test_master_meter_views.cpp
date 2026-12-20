@@ -10,6 +10,7 @@
 #include "edit/CommandBus.h"
 #include "engine/Engine.h"
 #include "engine/mix/SignalScope.h"
+#include "gui/screens/mixer/AnalysisView.h"
 #include "gui/screens/mixer/MasterMeterView.h"
 #include "gui/screens/mixer/ScopeView.h"
 #include "gui/screens/mixer/StereoImageView.h"
@@ -20,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -140,6 +142,9 @@ TEST_CASE("MASTER METER views: the knobs, their defaults and the settings file",
     kept.setText("meter.target", "-23");
     kept.setText("meter.range", "2");
     kept.setText("meter.time", "junk"); // unreadable: the default
+    kept.setText("meter.analysisChannel", "nan");
+    kept.setText("meter.reference", "432Hz");
+    kept.setText("meter.lock", "1.7");
     edit::CommandBus bus;
     app::AppContext context;
     context.bus = &bus;
@@ -149,6 +154,11 @@ TEST_CASE("MASTER METER views: the knobs, their defaults and the settings file",
     CHECK(text(again, "meter.target") == "\xE2\x88\x92" "23 LUFS");
     CHECK(text(again, "meter.range") == "36 dB");
     CHECK(text(again, "meter.time") == "1 MIN");
+    CHECK(again.values().get("meter.analysisChannel", 0) == 0);
+    CHECK(again.values().get("meter.reference", 0) == 440);
+    CHECK(again.values().get("meter.lock", 0) == 2);
+    again.values().set("meter.cursor", 0, std::numeric_limits<float>::quiet_NaN());
+    CHECK(again.values().get("meter.cursor", 0) == 0);
 }
 
 TEST_CASE("MASTER METER views: the engine measures while the page is open; MEASURE PLAYING holds while stopped",
@@ -339,13 +349,14 @@ struct ScopeRig : Rig
     std::function<float(double)> a = [](double n) { return static_cast<float>(0.5 * std::sin(0.03 * n)); };
     std::function<float(double)> b = a;
     double at = 0.0;
+    bool analysing = false, plot = false;
 
     void play(int frames, bool open = true)
     {
         for (int f = 0; f < frames; ++f)
         {
             if (open)
-                router.command({"meter.keepScope", 0, 0, 0});
+                router.command({analysing ? "meter.keepAnalysis" : "meter.keepScope", plot ? 1 : 0});
             {
                 engine::AudioIO io; // a block of the engine's own, for its messages; its silence is dropped
                 io.in = in.data();
@@ -518,4 +529,117 @@ TEST_CASE("OSCILLOSCOPE views: PHASE measures the pair, a held picture too", "[m
     REQUIRE(v.offsetValid);
     CHECK(v.offsetMs == Catch::Approx(1000.0 * 100.0 / 44100.0).margin(0.005));
     CHECK(v.correlated[0]);
+}
+
+TEST_CASE("Analysis uses the selected meter in stereo, holds a window and hands both inputs back to the scope",
+          "[meter][meter-analysis]")
+{
+    ScopeRig r;
+    auto& values = r.router.values();
+    CHECK(text(r.router, "meter.reference") == "440 Hz");
+    CHECK(text(r.router, "meter.span") == "50 ct");
+    CHECK(text(r.router, "meter.depth") == "96 dB");
+    CHECK(text(r.router, "meter.lock") == "1 ct");
+    CHECK(text(r.router, "meter.cursor") == "PEAK");
+    values.set("meter.cursor", 0, 361);
+    CHECK(text(r.router, "meter.cursor") == "20000.0 Hz");
+    CHECK(r.settings.text("meter.cursor").empty());
+    REQUIRE(values.reset("meter.cursor", 0));
+    values.set("meter.reference", 0, 432);
+    CHECK(r.settings.text("meter.reference") == "432");
+    REQUIRE(values.reset("meter.reference", 0));
+    CHECK(text(r.router, "meter.reference") == "440 Hz");
+    values.set("meter.scope2", 0, 6); // preserve INPUT 2 even on an immediate switch
+    values.set("meter.scopeView", 0, 2);
+    r.play(6);
+    REQUIRE(r.scope().paired);
+    r.analysing = true;
+    r.a = [](double n) { return static_cast<float>(0.5 * std::sin(6.283185307179586 * 439.75 * n / 44100.0)); };
+    r.b = [&](double n) { return -r.a(n); };
+    r.play(120); // past a wrap of the scope ring
+    const auto* v = static_cast<const gui::screens::AnalysisView*>(r.router.view(gui::screens::kAnalysisView));
+    REQUIRE(v != nullptr);
+    REQUIRE(v->ready);
+    CHECK_FALSE(r.scope().paired);
+    CHECK(v->pitchHz == Catch::Approx(439.75).margin(0.005));
+    CHECK(v->peakDb == Catch::Approx(-6.02).margin(0.01));
+    CHECK(r.scope().capacity == 8192);
+    CHECK(*std::max_element(v->spectrum.begin(), v->spectrum.end()) == gui::screens::AnalysisView::kFloor);
+
+    r.router.command({"meter.holdScope"});
+    r.plot = true;
+    r.play(1); // even held, SPECTRUM can read the last TUNER window without another transform
+    CHECK(*std::max_element(v->spectrum.begin(), v->spectrum.end()) > -7.0f);
+    const auto serial = v->serial;
+    r.a = [](double) { return 0.0f; };
+    r.b = [](double n) { return static_cast<float>(0.3 * std::sin(6.283185307179586 * 82.41 * n / 44100.0)); };
+    r.play(24);
+    CHECK(v->held);
+    CHECK(v->serial == serial);
+    CHECK(v->pitchHz == Catch::Approx(439.75).margin(0.005));
+
+    values.set("meter.output", 0, 18);
+    r.play(3);
+    CHECK_FALSE(v->held);
+    CHECK_FALSE(v->ready);
+    CHECK(v->pitchHz == 0);
+    r.play(20);
+    CHECK(r.scope().traces[0].signal == gui::screens::MeterSignal::ExtIn);
+    CHECK(v->pitchHz == Catch::Approx(82.41).margin(0.005));
+    r.router.command({"meter.holdScope"});
+    values.set("meter.analysisChannel", 0, 1);
+    r.play(1);
+    CHECK(v->held);
+    CHECK(v->pitchHz == 0);
+    CHECK(v->peakHz == 0);
+    values.set("meter.analysisChannel", 0, 2);
+    r.play(1);
+    CHECK(v->pitchHz == Catch::Approx(82.41).margin(0.005));
+    r.analysing = false;
+    r.play(5);
+    CHECK_FALSE(r.scope().held);
+    CHECK(r.scope().paired);
+    CHECK(values.get("meter.scope2", 0) == 6);
+    CHECK_FALSE(v->ready);
+    r.analysing = true;
+    r.play(20);
+    CHECK(v->ready);
+    r.play(80, false);
+    CHECK_FALSE(v->ready);
+    CHECK_FALSE(r.host.engine().signalScope().active());
+}
+
+TEST_CASE("HOLD keeps the displayed samples through channel and page changes between readings", "[meter][meter-analysis]")
+{
+    ScopeRig r;
+    r.analysing = true;
+    r.a = [](double n) { return static_cast<float>(0.5 * std::sin(6.283185307179586 * 220 * n / 44100.0)); };
+    r.b = r.a;
+    r.play(18);
+    const auto* v = static_cast<const gui::screens::AnalysisView*>(r.router.view(gui::screens::kAnalysisView));
+    REQUIRE(v != nullptr);
+    REQUIRE(v->ready);
+    const auto last = v->serial;
+    for (int n = 0; n < 4 && v->serial == last; ++n)
+        r.play(1);
+    REQUIRE(v->serial != last);
+    const double time = v->seconds;
+    const float phase = v->phase;
+    r.a = r.b = [](double) { return 0.0f; };
+    r.play(2); // 32 ms of newer samples in the ring, still displaying the same window
+    REQUIRE(v->seconds == time);
+    r.router.command({"meter.holdScope"});
+    r.router.values().set("meter.analysisChannel", 0, 1);
+    r.plot = true;
+    r.play(1);
+    CHECK(v->held);
+    CHECK(v->seconds == time);
+    CHECK(v->phase == phase);
+    CHECK(v->pitchHz == Catch::Approx(220).margin(0.005));
+    r.router.command({"meter.holdScope"});
+    r.play(15);
+    CHECK_FALSE(v->held);
+    CHECK(v->ready);
+    CHECK(v->pitchHz == 0);
+    CHECK(*std::max_element(v->spectrum.begin(), v->spectrum.end()) == gui::screens::AnalysisView::kFloor);
 }
