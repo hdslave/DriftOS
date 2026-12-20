@@ -357,25 +357,8 @@ bool readHermiteBlock(Head& h, float* const out[2]) noexcept
         for (int c = 0; c < 2; ++c)
         {
             const auto* input = b.int16s(c) + first;
-#if APP_SIMD_NEON
-            // Convert whole groups in pairs. The last four taps can overlap the preceding
-            // group, but never read beyond the first or last tap, even at the sample pad.
-            int i = 0;
-            for (; i <= count - 16; i += 16)
-                base::simd::readS16(input + i, 16, window[c] + i);
-            if (i <= count - 8)
-            {
-                base::simd::readS16(input + i, 8, window[c] + i);
-                i += 8;
-            }
-            if (i < count - 4)
-                base::simd::readS16(input + i, 4, window[c] + i);
-            if (i < count)
-                base::simd::readS16(input + count - 4, 4, window[c] + count - 4);
-#else
             for (int i = base::simd::readS16(input, count, window[c]); i < count; ++i)
                 window[c][i] = dsp::toFloat(input[i]);
-#endif
         }
         const float* src[2] = {window[0], window[1]};
         kernels::hermite4(src, 2, h.d - first * kOne, h.step, out, kBlockFrames);
