@@ -1,7 +1,7 @@
 # Official SP-16 releases included by default. Verify all hashes when changing a pin.
 # An optional final hash pins PluginDocs/<docs_folder>/LICENSES.txt instead of the hdslave Plug-in License.
 # plugin	version	repository	tag	asset	zip_sha256	clap_sha256	docs_folder	licenses_sha256
-Anvil	0.11.9	hdslave/hdslave-Anvil-Synth	sp16-v0.11.9	Anvil-0.11.9-SP-16.zip	454748161e980f1bfcf7b0c09a63b26acec2db2fcd2fd5e88320f52b145169e3	cf142399aab8eec62ae468b79926bf3c63a0aee97d821bb942dff50a4768b19c	hdslave Anvil-docs
+Anvil	0.11.10	hdslave/hdslave-Anvil-Synth	sp16-v0.11.10	Anvil-0.11.10-SP-16.zip	9a48474b23ee4f7c44619126989d86ea7a424e0d9620c78b83b040bf670533ed	f614c9feb555444b700dd55e10309689e9a8b9ad81c78cc44f3af4fd25509434	hdslave Anvil-docs
 Cortex Filter	0.4.2	hdslave/hdslave-Cortex-Filter	sp16-v0.4.2	CortexFilter-0.4.2-SP-16.zip	79700e1fce844ab20f7b88d4ed49985ab7589d80d1456db1b4f0a50c146c9c75	eb482dbb7eb9e9bb32e7a08f7186de057b04d208cfe90b2a83c1f77b759da862	hdslave Cortex Filter-docs
 Echelon	0.4.10	hdslave/hdslave-Echelon-Synth	sp16-v0.4.10	Echelon-0.4.10-SP-16.zip	2eb4963393ad4c5f9aa9100e9d8503db967dcb8cfd2fb6a6c769e950133988ad	76563cb7e80f0505bd98aed25f61c8f07fab05171ba136794703e765f9251685	hdslave Echelon-docs
 Foundry	0.7.2-sp16.1	hdslave/hdslave-Foundry-Drum-Machine	sp16-v0.7.2-sp16.1	Foundry-0.7.2-sp16.1-SP-16.zip	e31991399a247f9c6f6fe63fe1982bb6eccfa23bfcc260e7bf05d816aee7fccf	9da0bec4b6878142f52877348c1f0b57f0a83b0cf515b319ed2694441195059d	hdslave Foundry-docs
