@@ -82,7 +82,10 @@ TEST_CASE("touch calibration: three touches send the points, then touch.calibrat
         CHECK(r.commands[static_cast<std::size_t>(i)].a == i);
     }
     CHECK(r.commands[0].b == 900);
-    CHECK(r.commands[0].c == kTargets[0].y - 2);
+    CHECK(r.commands[0].c == 200);
+    CHECK(r.commands[1].b == 110);
+    CHECK(r.commands[1].c == 202);
+    CHECK(r.commands[2].b == 500);
     CHECK(r.commands[2].c == 740);
     CHECK(r.ids[3] == "touch.calibrate");
 
