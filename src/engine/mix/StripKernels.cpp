@@ -1,5 +1,6 @@
 #include "engine/mix/StripKernels.h"
 
+#include "base/Compiler.h"
 #include "base/Limits.h"
 #include "base/simd/F32x4.h"
 #include "base/simd/Interpolation.h"
@@ -178,18 +179,39 @@ StereoMeter meter(const float* l, const float* r, int n, bool sumSquares) noexce
     return m.result();
 }
 
+namespace
+{
+constexpr auto kShiftedInfinity = 0xff000000u; // float infinity with the sign shifted out
+
+// Keep the repair loop and its fallback meter out of the steady-state scan.
+// Otherwise ARMv7 saves the address of every group for the unlikely second pass.
+APP_COLD APP_NOINLINE unsigned repairInvalid(float* left, float* right, StereoMeter* peaks) noexcept
+{
+    unsigned count = 0;
+    for (auto* channel : {left, right})
+        for (int i = 0; i < base::kBlockFrames; ++i)
+            if ((std::bit_cast<std::uint32_t>(channel[i]) << 1) >= kShiftedInfinity)
+            {
+                channel[i] = 0.0f;
+                ++count;
+            }
+    if (peaks != nullptr)
+        *peaks = meter(left, right, base::kBlockFrames, false);
+    return count;
+}
+} // namespace
+
 unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
 {
     // Removing the sign orders IEEE-754 magnitudes as unsigned integers. This reduces to
     // vector shifts and maxima, with one test per stereo block and no writes on finite input.
-    constexpr auto infinity = 0xff000000u; // magnitude of infinity after shifting out the sign bit
     std::uint32_t largestL = 0, largestR = 0;
     for (int i = 0; i < base::kBlockFrames; ++i)
     {
         largestL = std::max(largestL, std::bit_cast<std::uint32_t>(left[i]) << 1);
         largestR = std::max(largestR, std::bit_cast<std::uint32_t>(right[i]) << 1);
     }
-    if (std::max(largestL, largestR) < infinity)
+    if (std::max(largestL, largestR) < kShiftedInfinity)
     {
         if (peaks != nullptr)
         {
@@ -202,16 +224,6 @@ unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
         }
         return 0;
     }
-    unsigned count = 0;
-    for (auto* channel : {left, right})
-        for (int i = 0; i < base::kBlockFrames; ++i)
-            if ((std::bit_cast<std::uint32_t>(channel[i]) << 1) >= infinity)
-            {
-                channel[i] = 0.0f;
-                ++count;
-            }
-    if (peaks != nullptr)
-        *peaks = meter(left, right, base::kBlockFrames, false);
-    return count;
+    return repairInvalid(left, right, peaks);
 }
 } // namespace engine::mix::kernels

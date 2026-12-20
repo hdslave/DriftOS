@@ -413,6 +413,34 @@ TEST_CASE("voice: retriggering a stationary scratch keeps both outgoing tails si
     CHECK(std::all_of(signal.tailR.begin(), signal.tailR.end(), silent));
 }
 
+TEST_CASE("voice.int16: every packed stereo Hermite window length matches float storage", "[voice][int16][interp]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(257, 2, 173u, dsp::SampleFormat::Int16);
+    for (int span = 0; span <= 2 * (kBlockFrames - 1); ++span)
+    {
+        // Move the last of 64 cursors across exactly span source frames. The
+        // four taps make the shortest window four samples and the longest 130.
+        const auto step = std::min(2 * k::kOne, span * k::kOne / (kBlockFrames - 1) + 1);
+        engine::voice::Head h;
+        engine::voice::beginHead(h, pair.packed.get(), {}, step, InterpolatorKind::Hermite4);
+        for (const auto pos : {k::Fixed {0}, h.stopD - kBlockFrames * step - 1})
+        {
+            CAPTURE(span, pos);
+            h.d = pos;
+            engine::StereoBlock actual, expected;
+            float* dst[] {actual.l, actual.r};
+            float* ref[] {expected.l, expected.r};
+            engine::voice::readFrames(pair.float32.get(), pos, step, h.interp, ref, kBlockFrames);
+            REQUIRE(engine::voice::readHermiteBlock(h, dst));
+            CHECK(h.d == pos + kBlockFrames * step);
+            CHECK(std::memcmp(actual.l, expected.l, sizeof(actual.l)) == 0);
+            CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
+        }
+        engine::voice::endHead(h);
+    }
+}
+
 TEST_CASE("voice.int16: stereo Hermite blocks agree with the general reader up to the last tap",
           "[voice][int16][interp]")
 {

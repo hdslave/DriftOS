@@ -263,3 +263,27 @@ TEST_CASE("sample guard preserves finite bit patterns and clears either sign of 
         REQUIRE(same(right.data(), cleanR.data()));
     }
 }
+
+TEST_CASE("sample guard reports the repaired peaks and clears the previous meter", "[mixer][kernels]")
+{
+    std::array<float, kN> left {}, right {};
+    left[0] = -0.75f;
+    right[kN - 1] = 0.25f;
+    k::StereoMeter peaks {1.0f, 1.0f, 1.0f, 1.0f};
+    for (unsigned invalid : {0u, 2u})
+    {
+        if (invalid != 0)
+        {
+            left[kN - 1] = std::bit_cast<float>(0xff800000u);
+            right[0] = std::bit_cast<float>(0x7fc00001u);
+            peaks = {};
+        }
+        CHECK(k::clearNonFinite(left.data(), right.data(), &peaks) == invalid);
+        CHECK(peaks.peakL == 0.75f);
+        CHECK(peaks.peakR == 0.25f);
+        CHECK(peaks.sumL == 0.0f);
+        CHECK(peaks.sumR == 0.0f);
+        CHECK(left[kN - 1] == 0.0f);
+        CHECK(right[0] == 0.0f);
+    }
+}
