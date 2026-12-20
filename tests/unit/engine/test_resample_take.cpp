@@ -209,31 +209,52 @@ TEST_CASE("resample take: PLAY uses the output mode that takes effect on its fir
 {
     using engine::mix::AssignMode;
     using engine::mix::RoutingParam;
+    const bool stock = GENERATE(false, true);
+    const bool analog = GENERATE(false, true);
     const auto selected = GENERATE(AssignMode::EightChannel, AssignMode::MasterPlus6);
     const auto initial = selected == AssignMode::EightChannel ? AssignMode::MasterPlus6 : AssignMode::EightChannel;
-    CAPTURE(static_cast<int>(selected));
+    CAPTURE(stock, analog, static_cast<int>(selected));
 
     auto eng = std::make_unique<engine::Engine>();
     eng->prepare(engine::EngineConfig {});
-    eng->setStockPlayback(true);
+    eng->setStockPlayback(stock);
     enableMasterLookAhead(*eng);
     auto& outputs = eng->outputs();
     const auto setMode = [&](AssignMode mode) {
         REQUIRE(outputs.set(RoutingParam::AssignMode, base::Scope::ofScene(base::SceneIndex {0}),
                             static_cast<float>(mode)));
     };
+    constexpr int frames = engine::kBlockFrames;
+    constexpr int send = 2 * static_cast<int>(engine::OutPort::FilterSend);
+    std::array<float, frames> silence {}, sendL {}, sendR {};
+    std::array<const float*, engine::Engine::kInputs> input {};
+    std::array<float*, engine::Engine::kOutputs> output {};
+    engine::AudioIO io;
+    io.frames = frames;
+    if (analog)
+    {
+        input[model::input::kInReturnL] = input[model::input::kInReturnR] = silence.data();
+        output[send] = sendL.data();
+        output[send + 1] = sendR.data();
+        io.in = input.data();
+        io.numIn = engine::Engine::kInputs;
+        io.out = output.data();
+        io.numOut = engine::Engine::kOutputs;
+        eng->analogFilter().setLoopLatencyFrames(frames, false);
+        eng->analogFilter().setConfig({.active = true, .track = -1});
+    }
     const auto step = [&] {
-        engine::AudioIO io;
-        io.frames = engine::kBlockFrames;
         base::rt::ScopedRealtimeThread rt;
         eng->process(io);
     };
     setMode(initial);
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 16; ++i)
         step();
     REQUIRE(outputs.router().mode() == initial);
     const auto masterDelay = eng->fx().masterLatency();
     REQUIRE(masterDelay > 0);
+    const auto filterDelay = eng->analogFilter().masterLatencyFrames();
+    REQUIRE(filterDelay == (analog ? 2 * frames : 0));
 
     std::unique_ptr<cap::CaptureHub, decltype(&cap::releaseCaptureHub)> hub(new cap::CaptureHub(), cap::releaseCaptureHub);
     REQUIRE(hub->ring.allocate(static_cast<std::int64_t>(2 * base::kEngineRate)));
@@ -253,7 +274,8 @@ TEST_CASE("resample take: PLAY uses the output mode that takes effect on its fir
     step();
 
     REQUIRE(outputs.router().mode() == selected);
-    const auto expected = selected == AssignMode::EightChannel ? 0 : masterDelay;
+    const auto expected = selected == AssignMode::EightChannel ? (stock ? filterDelay : masterDelay)
+                                                               : masterDelay + filterDelay;
     CHECK(hub->status.latency.load() == expected);
     CHECK(smp.takeStart() == head + expected);
     smp.install(nullptr);

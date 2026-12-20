@@ -388,6 +388,8 @@ base::Result<void> check(const Description& desc, scan::AbiPolicy abi)
         abi.unit = abi.unit || native->armSoftFloat();
         return scan::checkCompatible(elf.value(), *native, abi, scan::BinaryFormat::Lv2);
     }
+    if (abi.unit)
+        return R::failure("The host's ARM ABI could not be checked", base::os::executablePath());
     return {};
 }
 } // namespace plugin::lv2
