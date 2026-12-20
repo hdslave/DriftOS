@@ -19,4 +19,24 @@ APP_ALWAYS_INLINE F32x4 gainWithSilentTail(F32x4 x, F32x4 gain) noexcept
     return product + F32x4::zero();
 #endif
 }
+
+// Apply a held, non-unity gain to one planar channel with a silent release tail.
+// On ARMv7 a paired load/store covers eight frames, with no lane crossing the block.
+template <int Frames>
+APP_ALWAYS_INLINE void gainWithSilentTailBlock(float* samples, F32x4 gain) noexcept
+{
+    static_assert(Frames % 8 == 0);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    for (int i = 0; i < Frames; i += 8)
+    {
+        auto pair = vld2q_f32(samples + i);
+        pair.val[0] = gainWithSilentTail(F32x4 {pair.val[0]}, gain).v;
+        pair.val[1] = gainWithSilentTail(F32x4 {pair.val[1]}, gain).v;
+        vst2q_f32(samples + i, pair);
+    }
+#else
+    for (int i = 0; i < Frames; i += 4)
+        gainWithSilentTail(F32x4::load(samples + i), gain).store(samples + i);
+#endif
+}
 } // namespace base::simd

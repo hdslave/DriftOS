@@ -101,6 +101,9 @@ private:
     int lane_ = 0;
     int grants_ = -1; // primed starts granted this block (−1 = take them from the bank, StretcherBank::tryPrime)
     double projectBpm_ = kDefaultBpm;
+    bool active_ = false, feeding_ = false, twoBand_ = false, stock_ = false;
+    float sampleBpm_ = 0.0f;
+    int tailLen_ = 0, tailPos_ = 0;
     struct PlanKey // everything planFor() is given
     {
         StretchMode mode = StretchMode::Off;
@@ -110,13 +113,11 @@ private:
         friend bool operator== (const PlanKey&, const PlanKey&) = default;
     };
     base::Memo<PlanKey, StretchPlan> plan_;
-    float sampleBpm_ = 0.0f;
     const SampleBuffer* estimatedFor_ = nullptr;
     double estimatedBpm_ = 0.0;
     bool estimatedStock_ = false;
 
     StockTempo stockTempo_;
-    bool active_ = false, feeding_ = false, twoBand_ = false, stock_ = false;
     int fadeIn_ = kFadeIn; // frames of the fade-in played
     std::uint32_t generation_ = 0;
     double timeRatio_ = 1.0, pitch_ = 1.0;
@@ -124,6 +125,5 @@ private:
     double remainder_ = 0.0;  // fractional input frame at the audible playhead
 
     alignas(16) float tail_[2][kMaxTail] {};
-    int tailLen_ = 0, tailPos_ = 0;
 };
 } // namespace engine::voice::stretch

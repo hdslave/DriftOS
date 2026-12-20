@@ -110,3 +110,27 @@ TEST_CASE("ampenv: a held gain and a silent tail preserve both operations bit fo
                 CHECK(std::bit_cast<std::uint32_t>(actual[j]) == std::bit_cast<std::uint32_t>(expected[j]));
         }
 }
+
+TEST_CASE("ampenv: block gain keeps lane order and writes only the channel span", "[ampenv][kernels]")
+{
+    using base::simd::F32x4;
+    constexpr int frames = 64;
+    const std::uint32_t special[] = {0u, 0x80000000u, 0x80000001u, 0x007fffffu, 0x00800000u, 0x80800000u,
+                                     0x7f800000u, 0xff800000u, 0x7fc00005u, 0xffc00003u};
+    for (float gain : {0.25f, 0.867f, 1.125f})
+        for (int offset = 0; offset < 4; ++offset)
+        {
+            CAPTURE(gain, offset);
+            alignas(16) float actual[frames + 8], expected[frames + 8];
+            for (int i = 0; i < frames + 8; ++i)
+                actual[i] = expected[i] = static_cast<float>(i - 32) / 31.0f;
+            for (int i = 0; i < 10; ++i)
+                actual[offset + i] = expected[offset + i] = std::bit_cast<float>(special[i]);
+            const auto g = F32x4::splat(gain);
+            for (int i = offset; i < offset + frames; i += 4)
+                (F32x4::load(expected + i) * g + F32x4::zero()).store(expected + i);
+            base::simd::gainWithSilentTailBlock<frames>(actual + offset, g);
+            for (int i = 0; i < frames + 8; ++i)
+                CHECK(std::bit_cast<std::uint32_t>(actual[i]) == std::bit_cast<std::uint32_t>(expected[i]));
+        }
+}

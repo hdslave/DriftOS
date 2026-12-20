@@ -53,14 +53,17 @@ void addSilentTail(float* l, float* r, float gain) noexcept
         std::fill_n(r, kBlockFrames, 0.0f);
         return;
     }
-    const auto g = F32x4::splat(gain);
-    const auto apply = [=](F32x4 x) {
-        return gain == 1.0f ? x + F32x4::zero() : gainWithSilentTail(x, g);
-    };
+    if (gain != 1.0f)
+    {
+        const auto g = F32x4::splat(gain);
+        base::simd::gainWithSilentTailBlock<kBlockFrames>(l, g);
+        base::simd::gainWithSilentTailBlock<kBlockFrames>(r, g);
+        return;
+    }
     for (int i = 0; i < kBlockFrames; i += 4)
     {
-        apply(F32x4::load(l + i)).store(l + i);
-        apply(F32x4::load(r + i)).store(r + i);
+        (F32x4::load(l + i) + F32x4::zero()).store(l + i);
+        (F32x4::load(r + i) + F32x4::zero()).store(r + i);
     }
 }
 } // namespace

@@ -97,11 +97,17 @@ struct Weights
 APP_ALWAYS_INLINE Weights weightsFor(F32x4 x) noexcept
 {
     const F32x4 half = F32x4::splat(0.5f), one = F32x4::splat(1.0f), two = F32x4::splat(2.0f);
-    const F32x4 oneHalf = F32x4::splat(1.5f), twoHalf = F32x4::splat(2.5f);
+    const F32x4 twoHalf = F32x4::splat(2.5f);
     const F32x4 x2 = x * x;
     const F32x4 halfX = base::simd::halfFraction(x);
     const F32x4 wm1 = accumulateTap(F32x4::splat(-0.5f), one - halfX, x) * x;
-    const F32x4 scaled = oneHalf * x;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    // halfX is exact. The addition rounds the same 1.5x product once and
+    // avoids keeping another constant live across both channels.
+    const F32x4 scaled = x + halfX;
+#else
+    const F32x4 scaled = F32x4::splat(1.5f) * x;
+#endif
     const F32x4 w0 = accumulateTap(one, scaled - twoHalf, x2);
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
     // ARMv7 NEON always rounds to nearest, so the negative product is exactly the negation of scaled.

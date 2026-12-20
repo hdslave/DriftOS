@@ -72,7 +72,9 @@ private:
         return first | (rest & (0u - rest));
     }
 
-    static constexpr int kSpinLoads = 256;
+    // Give the helper the same bounded polling window at join as at wake-up.
+    // A completion during that window avoids parking and waking the audio thread.
+    static constexpr int kSpinLoads = 512;
     static constexpr int kEarlyLoads = 512;
     alignas(64) std::atomic<std::uint32_t> bell_ {0};
     alignas(64) std::atomic<std::uint32_t> state_ {0}; // unclaimed tracks and the helper's in-flight bit

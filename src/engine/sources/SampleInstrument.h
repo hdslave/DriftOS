@@ -160,17 +160,12 @@ private:
     bool applySlice(voice::PlaybackParams& p, int slice) const noexcept;
     void recordScaleHit(const notes::NoteEvent& e, float relativeCents) noexcept;
 
+    // The pending frame and the flags checked by render stay together, ahead of the voice and event arrays.
+    PendingStart pending_;
     mod::AmpEnvelopeBank* bank_ = nullptr;
     int lane_ = 0;
-    voice::TrackVoice voice_;
-    voice::PlaybackLocks locks_;
-    voice::PlaybackParams base_ {};
-    float basePitch_ = 0.0f;
-    std::array<Start, kMaxStarts> starts_; // written before read
     int numStarts_ = 0;
     unsigned envelopeStarts_ = 0; // unique IDs within the queued gain events for the current block
-    int onsetFrames_ = 44;
-    PendingStart pending_;
     // A STOP STEPS mute or a choke gates the playing print while its read head follows the transport: it fades out
     // over the choke fade (printClosing_: its frames so far) and stays silent until the next real hit opens the gate
     // at its exact frame, including a ratchet.
@@ -186,6 +181,13 @@ private:
     int rising_ = 0; // frames of the raw loop's fade-in still to play (Start::rise)
     // The carried print (beginCarry), then its fade (closing_): what setSample / setPlayback gave meanwhile.
     bool carrying_ = false, closing_ = false;
+
+    voice::TrackVoice voice_;
+    voice::PlaybackLocks locks_;
+    voice::PlaybackParams base_ {};
+    float basePitch_ = 0.0f;
+    std::array<Start, kMaxStarts> starts_; // written before read
+    int onsetFrames_ = 44;
     bool carryHasSample_ = false, carryKeepVoice_ = false, carryHasPlayback_ = false;
     const voice::SampleBuffer* carrySample_ = nullptr; // one reference while held
     voice::PlaybackParams carryPlayback_ {};

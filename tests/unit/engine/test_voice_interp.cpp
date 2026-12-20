@@ -176,6 +176,34 @@ TEST_CASE("voice.hermite: tap transpose preserves frame order and all sample bit
     }
 }
 
+TEST_CASE("voice: Q32 ramps preserve rounding at each exponent and across zero", "[voice][interp][simd]")
+{
+    using base::simd::F32x4;
+    for (unsigned bit = 0; bit < 32; ++bit)
+        for (std::uint32_t step : {1u, 0xffffffffu, 0x7fffff81u, 0x55555555u})
+        {
+            std::uint32_t phase = (1u << bit) - 2u * step;
+            base::simd::FractionRamp ramp(phase, step);
+            for (int group = 0; group < 16; ++group)
+            {
+                float expected[4], actual[4], halves[4];
+                for (float& x : expected)
+                {
+                    x = k::fractionOf(phase);
+                    phase += step;
+                }
+                const auto x = ramp.next([&] { return F32x4::load(expected); });
+                x.store(actual);
+                base::simd::halfFraction(x).store(halves);
+                CAPTURE(bit, step, group);
+                REQUIRE(std::memcmp(actual, expected, sizeof actual) == 0);
+                for (float& value : expected)
+                    value *= 0.5f;
+                REQUIRE(std::memcmp(halves, expected, sizeof halves) == 0);
+            }
+        }
+}
+
 TEST_CASE("voice.hermite: Q32 fractions round and wrap identically in both directions", "[voice][interp][simd]")
 {
     const auto l = noise(512, 19), r = noise(512, 29);

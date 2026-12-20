@@ -182,6 +182,7 @@ private:
     bool usesStockPlayback(StretchMode mode) const noexcept;
     bool usesStockTempo(StretchMode mode) const noexcept;
     void setHeadStep(Fixed step) noexcept;
+    void updateScratch() noexcept;
     bool rejoinStretch() const noexcept
     {
         return playMode_ == StretchMode::Resample && note_.stretch == StretchMode::MasterTempo &&
@@ -196,7 +197,6 @@ private:
     int fadeFrames_ = 88;
     InterpolatorKind quality_ = InterpolatorKind::Hermite4;
     bool stockPlayback_ = false;
-    StockPlayback stockCarry_ {};
     const SampleBuffer* sample_ = nullptr; // the track's buffer (one reference)
 
     struct ScratchFade
@@ -212,8 +212,23 @@ private:
         dsp::stretch::ScratchScrubber scrubber;
         ScratchFade scratchFade;
     };
-    // A lookup accelerator, independent of the head state exchanged between tracks.
-    [[no_unique_address]] kernels::HermiteCycle cycle_;
+    // The continuing head checks these fields every block, even with no events or tails.
+    struct ScratchInput
+    {
+        float position = 0;
+        bool active = false, contact = false, hold = false, direct = false;
+    } scratchInput_;
+    std::array<float, 2> lastMainSample_ {};
+    ScratchFade scratchFade_;
+    int numEvents_ = 0;
+    bool resumeStretch_ = false;
+    bool stockTempo_ = false;                 // the MASTER TEMPO backend latched for this note
+    StretchMode playMode_ = StretchMode::Off;  // the main note's effective mode
+    bool checkPitch_ = true;                 // OFF: note, modulation or tuning rules changed
+    bool checkRate_ = true;
+    double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
+    bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget
+
     Head main_;
     // Pitched samples use the same region, amp envelope, track processing and
     // choke as the main head. No extra stretch engines or sample copies.
@@ -230,6 +245,7 @@ private:
     void cancelChordAttacks() noexcept;
     void renderHarmony(float* const out[2], int frames, float* const scratch[2]) noexcept;
     Tail tail_, cut_;
+    StockPlayback stockCarry_ {};
     PlaybackParams note_ {};  // the sounding note's parameters (with its locks)
     std::array<float, static_cast<int>(ModSource::Count)> mod_ {};
     mod::ModValue pitchModulation_ {};
@@ -237,28 +253,14 @@ private:
     bool bypass_ = false, ended_ = false;
 
     std::array<Event, kMaxEventsPerBlock> events_ {};
-    int numEvents_ = 0;
 
     stretch::VoiceStretch stretch_;
     ResynthStage resynth_;                     // GRAIN, WAVE
     dsp::stretch::ScratchScrubber scrubber_;
-    struct ScratchInput
-    {
-        float position = 0;
-        bool active = false, contact = false, hold = false, direct = false;
-    } scratchInput_;
-    std::array<float, 2> lastMainSample_ {};
-    ScratchFade scratchFade_;
-    bool resumeStretch_ = false;
-    bool stockTempo_ = false;                 // the MASTER TEMPO backend latched for this note
-    void updateScratch() noexcept;
-    StretchMode playMode_ = StretchMode::Off;  // the main note's effective mode
-    bool checkPitch_ = true;                 // OFF: note, modulation or tuning rules changed
-    bool checkRate_ = true;
-    double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
-    bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget
     Event deferredEvent_ {};
 
+    // A lookup accelerator, independent of the head state exchanged between tracks.
+    [[no_unique_address]] kernels::HermiteCycle cycle_;
     alignas(16) float scratchA_[2][kBlockFrames] {};
     alignas(16) float scratchB_[2][kBlockFrames] {};
 };

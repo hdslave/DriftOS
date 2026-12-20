@@ -45,6 +45,16 @@ APP_ALWAYS_INLINE bool sameBits(F32x4 a, F32x4 b) noexcept
     const auto diff = vreinterpretq_u64_u32(veorq_u32(vreinterpretq_u32_f32(a.v), vreinterpretq_u32_f32(b.v)));
     return vget_lane_u64(vorr_u64(vget_low_u64(diff), vget_high_u64(diff)), 0) == 0;
 }
+
+// Inputs here are nonnegative. The smallest nonzero input remains normal
+// after scaling. Clamp the exponent change at zero to preserve +0.
+template <unsigned Bits>
+APP_ALWAYS_INLINE F32x4 scaleFractionDown(F32x4 x) noexcept
+{
+    const auto bits = vreinterpretq_u32_f32(x.v);
+    const auto shift = vminq_u32(bits, vdupq_n_u32(Bits << 23));
+    return {vreinterpretq_f32_u32(vsubq_u32(bits, shift))};
+}
 #endif
 
 // Q32 fractions are either +0 or at least 2^-32. Decreasing the exponent
@@ -52,9 +62,7 @@ APP_ALWAYS_INLINE bool sameBits(F32x4 a, F32x4 b) noexcept
 APP_ALWAYS_INLINE F32x4 halfFraction(F32x4 x) noexcept
 {
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-    const auto bits = vreinterpretq_u32_f32(x.v);
-    const auto unit = vdupq_n_u32(1u << 23);
-    return {vreinterpretq_f32_u32(vsubq_u32(bits, vminq_u32(bits, unit)))};
+    return scaleFractionDown<1>(x);
 #else
     return F32x4::splat(0.5f) * x;
 #endif
@@ -97,10 +105,13 @@ public:
  #if ! APP_SIMD_NEON_64
         if (! nearest_)
             return scalar();
+        // Integer-to-float rounds once. The exact 2^-32 scaling can use
+        // the integer pipeline, including when the word rounds up to 2^32.
+        const auto result = scaleFractionDown<32>({vcvtq_f32_u32(values_)}).v;
  #else
         (void) scalar;
- #endif
         const auto result = vcvtq_n_f32_u32(values_, 32);
+ #endif
         values_ = vaddq_u32(values_, delta_);
         return {result};
 #else

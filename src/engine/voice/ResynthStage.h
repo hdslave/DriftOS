@@ -75,6 +75,7 @@ public:
 
 private:
     StretchMode mode_ = StretchMode::Off;
+    int tailLen_ = 0, tailPos_ = 0;
     float rate_ = 44100.0f;
     std::uint32_t notes_ = 0; // seeds each note's random stream
     std::array<mod::ModValue, kGrainKnobs> mod_ {};
@@ -85,6 +86,5 @@ private:
     const wave::WaveTable* table_ = nullptr;
 
     alignas(16) float tail_[2][kMaxTail] {};
-    int tailLen_ = 0, tailPos_ = 0;
 };
 } // namespace engine::voice
