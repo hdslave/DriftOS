@@ -653,6 +653,56 @@ TEST_CASE("FUNKY ROLL trades space and adjusts double timing to the backing", "[
     CHECK(base::retrig::divisor(hit(31).rollSpeed) > 4.0);
 }
 
+TEST_CASE("LISTEN includes adjacent hits in the roll window without chaining replies", "[generative][kit][roll]")
+{
+    using namespace engine::seq;
+    constexpr int length = 16;
+    const auto grid = model::trackloop::gridOf(length, 0, length, model::TrackRate::Sixteenth, model::PhaseReset::Free);
+    std::array<GenSpec, base::kTracks> tracks{};
+    auto& follower = tracks[0];
+    follower.enabled = follower.groove = true;
+    follower.listen = 2;
+    follower.hits = length;
+    follower.rate = 1;
+    follower.roll = follower.woggle = follower.drift = 100;
+    const auto observe = [&](int i, int source) {
+        KitWindow window;
+        window.mainPhase = i % length;
+        for (int t : {0, 1})
+            window.observe(t, tracks[t], grid, false, at(i), 0, kSeed, kStarts,
+                           [&](int step, GenClock, KitStep& info) {
+                               info.stored = t == 1 && step == source;
+                               return t == 0 || info.stored;
+                           });
+        return window.finish(tracks);
+    };
+    for (int mode : {1, 2, 3})
+    {
+        follower.relation = static_cast<std::uint8_t>(mode);
+        const int sounding = mode == 1 ? 2 : 1;
+        CHECK(observe(3, 2).before == sounding);
+        CHECK(observe(3, 4).after == sounding);
+        for (int i = 1; i < 64; i += 2)
+        {
+            const auto row = observe(i, -1);
+            CHECK(row.before == 1);
+            CHECK(row.after == 1);
+            const auto d = decide(follower, false, i % length, length, at(i), kSeed, kStarts, nullptr,
+                                  row.forTrack(0, model::musictime::kMaxSwing));
+            if (! d.ratchet)
+                continue;
+            const auto next = decide(follower, false, (i + 1) % length, length, at(i + 1), kSeed, kStarts);
+            const auto stroke = base::retrig::stroke(d.rollShape, d.ratchet - 1);
+            const double tail = stroke.time / (100.0 * base::retrig::divisor(d.rollSpeed));
+            CHECK(tail + static_cast<double>(d.drift - next.drift) / kGenDriftUnits < 0.25);
+        }
+    }
+    follower.hits = 0;
+    follower.relation = 2;
+    CHECK(observe(3, 3).after == 1); // programmed hit invites a reply
+    CHECK(observe(3, 2).after == 0); // a generated reply cannot invite another
+}
+
 TEST_CASE("An early POCKET on both hits keeps the same room for a swung roll", "[generative][roll]")
 {
     GenSpec g;
