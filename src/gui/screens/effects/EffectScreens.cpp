@@ -518,7 +518,12 @@ public:
             if (oi < 0)
                 continue;
             if (contains(optionRects_[static_cast<std::size_t>(oi)], x, y))
+            {
+                const auto key = slot().options[static_cast<std::size_t>(oi)].key;
+                if (! key.empty() && host_->mapParameter(key, host_->state().trackScope()))
+                    return true;
                 return activate(index, x), true;
+            }
             ++index;
         }
         // A drag on a knob glyph turns its strip column (UID-163, effects.md "Interactions"): the shell turns it.

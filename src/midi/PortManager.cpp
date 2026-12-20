@@ -22,6 +22,14 @@ struct PortManager::Slot
     base::os::Event stop;
     std::atomic<bool> stopping {false};
     Parser parser;
+    base::rt::SpscQueue<MappedCc, kTapQueue> mapped;
+    std::array<std::atomic<std::uint32_t>, CcRoute{}.channels.size()> cc {};
+    void route(const CcRoute& r) noexcept
+    {
+        // One atomic load in the reader. Publish each channel mask and its revision together.
+        for (std::size_t i = 0; i < cc.size(); ++i)
+            cc[i].store((std::uint32_t{r.revision} << 16) | r.channels[i], std::memory_order_relaxed);
+    }
     Writer writer;
     base::os::Thread reader, writerThread;
     std::atomic<std::uint64_t> bytesIn {0}, messagesIn {0}, parseDropped {0}, sysexAborted {0}, inDropped {0}, merged {0},
@@ -31,8 +39,9 @@ struct PortManager::Slot
     base::rt::SpscQueue<TapMessage, kTapQueue> tap; // reader → takeTapped() (PortOptions::tap)
 };
 
-PortManager::PortManager(engine::midi_rt::MidiHub& hub, const base::threads::ThreadMap& map) noexcept
-    : hub_(hub), map_(map), merge_(std::make_unique<std::array<std::array<base::rt::SpscQueue<MergeMsg, kMergeQueue>, kSlots>,
+PortManager::PortManager(engine::midi_rt::MidiHub& hub, const base::threads::ThreadMap& map,
+                         base::os::Event* ccWake) noexcept
+    : hub_(hub), map_(map), ccWake_(ccWake), merge_(std::make_unique<std::array<std::array<base::rt::SpscQueue<MergeMsg, kMergeQueue>, kSlots>,
                                                                kSlots>>())
 {
 }
@@ -70,6 +79,7 @@ base::Result<void> PortManager::attach(int slot, std::unique_ptr<hal::MidiPort> 
     auto s = std::make_unique<Slot>();
     s->index = slot;
     s->options = options;
+    s->route(options.cc);
     const auto& info = port->info();
     s->hasIn = options.input && info.input && port->inputHandle() >= 0;
     s->hasOut = options.output && info.output;
@@ -176,6 +186,22 @@ PortStats PortManager::stats(int slot) const noexcept
     return st;
 }
 
+void PortManager::setCcRoute(int slot, const CcRoute& route) noexcept
+{
+    if (attached(slot))
+        slots_[static_cast<std::size_t>(slot)]->route(route);
+}
+
+bool PortManager::takeCc(int slot, MappedCc& out) noexcept
+{
+    return attached(slot) && slots_[static_cast<std::size_t>(slot)]->mapped.pop(out);
+}
+
+bool PortManager::hasInput(int slot) const noexcept
+{
+    return attached(slot) && slots_[static_cast<std::size_t>(slot)]->hasIn;
+}
+
 std::size_t PortManager::takeTapped(int slot, std::span<TapMessage> out) noexcept
 {
     if (! attached(slot))
@@ -243,6 +269,7 @@ void PortManager::readerLoop(Slot& s) noexcept
     poller.add(s.port->inputHandle(), base::os::kReadable, 1);
     std::array<base::os::PollReady, 2> ready {};
     std::array<std::uint8_t, 512> buffer {};
+    bool mapped = false;
     const auto sink = [&](const Message& m) noexcept
     {
         if (m.kind == Message::Kind::Short)
@@ -255,7 +282,16 @@ void PortManager::readerLoop(Slot& s) noexcept
                 e.bytes[i] = m.bytes[i];
             s.messagesIn.fetch_add(1, std::memory_order_relaxed);
             bool ok = true;
-            if (s.options.tap)
+            const auto channel = static_cast<std::uint8_t>(e.bytes[0] & (base::kMidiChannels - 1));
+            const auto route = e.size == 3 && (e.bytes[0] & 0xf0) == 0xb0 && e.bytes[1] < s.cc.size()
+                                 ? s.cc[e.bytes[1]].load(std::memory_order_relaxed) : 0u;
+            if ((route & (1u << channel)) != 0)
+            {
+                ok = s.mapped.push({e.timeNs, static_cast<std::uint16_t>(route >> 16),
+                                    static_cast<std::uint8_t>(channel + 1), e.bytes[1], e.bytes[2]});
+                mapped |= ok;
+            }
+            else if (s.options.tap)
             {
                 TapMessage tm;
                 tm.timeNs = m.timeNs;
@@ -290,6 +326,10 @@ void PortManager::readerLoop(Slot& s) noexcept
                 break;
             s.bytesIn.fetch_add(static_cast<std::uint64_t>(got), std::memory_order_relaxed);
             s.parser.feed({buffer.data(), static_cast<std::size_t>(got)}, t != 0 ? t : base::os::monotonicNs(), sink);
+            // Wake an idle panel once per read, even for a burst of encoder messages.
+            if (mapped && ccWake_)
+                ccWake_->signal();
+            mapped = false;
             s.parseDropped.store(s.parser.dropped(), std::memory_order_relaxed);
             s.sysexAborted.store(s.parser.sysexAborted(), std::memory_order_relaxed);
         }

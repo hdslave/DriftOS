@@ -22,6 +22,7 @@ struct PluginParamView
     std::string_view value; // the value as the plug-in writes it
     float norm = 0;         // 0–1 in the parameter's range
     bool stepped = false, bipolar = false;
+    std::uint32_t id = UINT32_MAX; // stable CLAP parameter id of this slot
 };
 
 struct PluginPageView

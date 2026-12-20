@@ -1388,6 +1388,18 @@ footer p + p{margin-top:8px}
     <div class="screen-frame"><img src="img/shot-midi-fx.webp" width="1280" height="768" loading="lazy" alt="The DriftOS MIDI FX screen for an External Synth track. Three slots read FX1 ARP UP, FX2 NOTE ECHO x3 and FX3 VELOCITY 100%. FX1 is selected, with MODE UP, RATE 1/16, OCTAVES 1, GATE 50% and LATCH OFF. Buttons on the left read SLOT FX1, SELECT FX ARP, BYPASS, PATTERN OFF and FREEZE TO PATTERN."></div>
     <figcaption><span class="lab">Screenshot</span>MIDI FX on an External Synth track: ARP, then NOTE ECHO, then VELOCITY. PATTERN OFF and FREEZE TO PATTERN sit on the left.</figcaption>
   </figure>
+  <h3 class="sub" id="midi-touch-n-turn">MIDI Touch-n-Turn</h3>
+  <div class="try">
+    <span class="lab">Try it · Put two tracks on two faders</span>
+    <ol>
+      <li>Enable the input in <b>MIDI PORTS</b>. Leave its role on AUTO to play notes too. Open <b>MIXER</b> and tap <b>SHIFT</b> three times quickly.</li>
+      <li>Tap track 1’s meter and move the first fader. Tap track 2’s meter and move the second. The meters show the assigned CCs.</li>
+      <li>Triple-tap <b>SHIFT</b> again or tap <b>DONE</b>. Both faders keep their tracks in the current scene when you select another pad. Save the project to keep the links.</li>
+    </ol>
+  </div>
+  <p class="sub-lead">Turn a knob before selecting a parameter to check its input, channel and CC. Try a mixer pan or send, an envelope handle, a waveform marker or a MIDI FX value. Sample positions scale to the loaded sample. The learning turn leaves the sound alone. After <b>DONE</b>, the next turn takes control.</p>
+  <p class="sub-lead">Look for <b>TAP TO MAP</b> below the controls on each page, including plug-in pages. Tap again to stop waiting or unlink. Opening a popup stops the pending assignment and keeps your completed links. Reusing an input, channel and CC moves the link. <b>CANCEL</b> discards this session. <b>UNDO</b> reverses a finished session in one step.</p>
+  <p class="sub-lead">Use <b>ABS</b> for 7-bit CCs. Tap it before learning an endless encoder to choose <b>REL 1</b> (+1 sends 1, −1 sends 127) or <b>REL 2</b> (+1 sends 65, −1 sends 63). On a Faderfox EC4 these match <b>CCAb</b>, <b>CCr1</b> and <b>CCr2</b> respectively. Each link keeps its own mode. Pause other CC automation while learning. Notes, clock, sustain and CC 120–127 keep their normal routing. Mapped CCs take priority over built-in CCs and controller profiles. <b>LEARN</b> in <b>CONTROLLERS</b> temporarily takes the selected input until you finish that assignment.</p>
   <h3 class="sub" id="chord-mode">Chord Mode</h3>
   <p class="sub-lead">On a PLUGIN, MIDI or External Synth track, open <b>TRACK MENU › NOTE › CHORD MODE</b>. For this example, choose an instrument that can play five notes at once. On a pitched SAMPLE track, set TIME STRETCH to OFF and open <b>PLAYBACK › SET SCALE › CHORDS</b>.</p>
   <div class="try">

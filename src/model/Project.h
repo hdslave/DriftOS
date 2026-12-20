@@ -115,12 +115,15 @@ struct MidiSettings
     friend bool operator== (const MidiSettings&, const MidiSettings&) = default;
 };
 
-struct MidiLearn // one learnt control: a CC (or note) of a channel drives a parameter of a track
+struct MidiLearn // a controller and a stable parameter key, shared across the scenes of one project
 {
     int channel = 1;   // 1–16
     int controller = 0; // CC number 0–127
     std::string param {}; // parameter key
-    int track = -1;       // −1 = the selected track
+    int track = -1;       // −1 = the selected track or a bus
+    std::string port {};  // MIDI input id. Older projects without one match any port.
+    int mode = 0;         // 0 absolute, 1 two's complement, 2 binary offset
+    std::string pluginId {}, pluginParam {}; // for plug-in targets only: CLAP id or LV2 symbol
     Unknown unknown {};
     friend bool operator== (const MidiLearn&, const MidiLearn&) = default;
 };
