@@ -490,3 +490,36 @@ TEST_CASE("voice.pitch: held OFF steps follow note, modulation and tuning edits"
     CHECK(sameBits(held.tailL, refreshed.tailL));
     CHECK(sameBits(held.tailR, refreshed.tailR));
 }
+
+TEST_CASE("voice.pitch: held stereo chords keep every harmony head through pitch edits", "[voice][pitch][chord-mode]")
+{
+    Pair pair(8192, 2, 407, dsp::SampleFormat::Int16);
+    TrackVoice chord, reference;
+    auto p = playback(0, 8192, false, 0, false, -373.0f);
+    p.chord.count = 2;
+    p.chord.intervals = {4, 7};
+    for (auto* voice : {&chord, &reference})
+    {
+        voice->prepare(kRate, kBlockFrames);
+        voice->setSample(pair.packed.get());
+        voice->start(p, 0.0f, 0, 1.0f);
+    }
+    for (int block = 0; block < 24; ++block)
+    {
+        if (block == 10)
+            for (auto* voice : {&chord, &reference})
+                voice->setModCents(static_cast<int>(engine::voice::ModSource::Transpose), 228.0f);
+        // Passing a layer forces the general reader. A single-head shortcut would drop the other two voices.
+        engine::voice::LayerRead layer;
+        float l[kBlockFrames] {}, r[kBlockFrames] {}, expectedL[kBlockFrames] {}, expectedR[kBlockFrames] {};
+        float tailL[kBlockFrames] {}, tailR[kBlockFrames] {};
+        {
+            base::rt::ScopedRealtimeThread realtime;
+            chord.render(l, r, tailL, tailR);
+            reference.render(expectedL, expectedR, tailL, tailR, &layer);
+        }
+        CAPTURE(block);
+        REQUIRE(std::memcmp(l, expectedL, sizeof(l)) == 0);
+        REQUIRE(std::memcmp(r, expectedR, sizeof(r)) == 0);
+    }
+}

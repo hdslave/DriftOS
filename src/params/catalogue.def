@@ -745,3 +745,28 @@ APP_PARAM(SeqGenSlideDepth, APP_ON(Track, GenerativeSettings, slideDepth, seq.ge
 APP_PARAM(SeqGenAccentDepth, APP_ON(Track, GenerativeSettings, accentDepth, seq.gen.accentDepth),
     .key = "seq.gen.accentDepth", .label = "ACCENT DEPTH", .shortLabel = "ACCENT", .group = "GENERATE",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%", .scope = ParamScope::Track)
+
+// Additional chord slots are appended so existing controller and project IDs remain stable.
+APP_PARAM(MidiNote5, APP_ON(Track, MidiTrack, notes, midi.notes[4]),
+    .key = "midi.note5", .label = "NOTE5", .shortLabel = "NOTE5", .group = "MIDI NOTE", .type = ParamType::Integer,
+    .minValue = -127, .maxValue = 127, .specialValue = 0, .specialLabel = "OFF", .flags = kLockable | kBipolar, .scope = ParamScope::Track,
+    .lockSlot = model::LockSlot::Note5)
+APP_PARAM(MidiNote6, APP_ON(Track, MidiTrack, notes, midi.notes[5]),
+    .key = "midi.note6", .label = "NOTE6", .shortLabel = "NOTE6", .group = "MIDI NOTE", .type = ParamType::Integer,
+    .minValue = -127, .maxValue = 127, .specialValue = 0, .specialLabel = "OFF", .flags = kLockable | kBipolar, .scope = ParamScope::Track,
+    .lockSlot = model::LockSlot::Note6)
+APP_PARAM(MidiNote7, APP_ON(Track, MidiTrack, notes, midi.notes[6]), // lint-ok: index of NOTE7
+    .key = "midi.note7", .label = "NOTE7", .shortLabel = "NOTE7", .group = "MIDI NOTE", .type = ParamType::Integer,
+    .minValue = -127, .maxValue = 127, .specialValue = 0, .specialLabel = "OFF", .flags = kLockable | kBipolar, .scope = ParamScope::Track,
+    .lockSlot = model::LockSlot::Note7)
+APP_PARAM(MidiNote8, APP_ON(Track, MidiTrack, notes, midi.notes[7]),
+    .key = "midi.note8", .label = "NOTE8", .shortLabel = "NOTE8", .group = "MIDI NOTE", .type = ParamType::Integer,
+    .minValue = -127, .maxValue = 127, .specialValue = 0, .specialLabel = "OFF", .flags = kLockable | kBipolar, .scope = ParamScope::Track,
+    .lockSlot = model::LockSlot::Note8)
+APP_PARAM(MidiStrum, APP_ON(Track, MidiTrack, strum, midi.strum),
+    .key = "midi.strum", .label = "STRUM", .shortLabel = "STRUM", .group = "MIDI NOTE", .type = ParamType::Integer,
+    .minValue = -40, .maxValue = 40, .specialValue = 0, .specialLabel = "OFF", .flags = kLockable | kBipolar,
+    .scope = ParamScope::Track, .lockSlot = model::LockSlot::Strum)
+APP_PARAM(SampleChord, APP_ON(Track, MidiTrack, sampleChord, midi.sampleChord),
+    .key = "midi.sampleChord", .label = "SAMPLE CHORD", .shortLabel = "CHORD", .group = "MIDI NOTE",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)

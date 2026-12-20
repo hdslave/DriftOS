@@ -476,10 +476,10 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     fx.settle();
     CHECK(fx.drew("OPEN UI"));
     CHECK(fx.drew("SELECT PLUGIN"));
-    // Seven cards (NOTE is the last), so the narrow ones, as a SAMPLE or MIDI track's. A title that shows whole inside
+    // The seven-place row starts with NOTE and then PLUGIN. A title that shows whole inside
     // its card is one still, centred title. A longer one keeps its caption in place and the plug-in's name scrolls
     // inside the card after it (SCROLL NAMES, ON by default), as an effect's does on its FX card (test_track_menu).
-    const auto pluginCard = gui::ModuleCard::rect(0, true);
+    const auto pluginCard = gui::ModuleCard::rect(1, true);
     const auto stillTitle = [&](std::string_view title) {
         return std::any_of(fx.dl.commands().begin(), fx.dl.commands().end(), [&](const auto& c) {
             return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == title && ! c.textClip.active() &&
@@ -537,6 +537,15 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     fx.settle();
     CHECK_FALSE(fx.shell->dirty(fx.now + 1));
 
+    const auto noteCard = gui::ModuleCard::rect(0, true);
+    fx.tap(noteCard.x + noteCard.w / 2, noteCard.y + noteCard.h / 2);
+    REQUIRE(fx.shell->current().id == "track.menu");
+    CHECK(fx.shell->strip().model().tab == "NOTE");
+    fx.send(hal::Control::Selector, Kind::Turn, 1);
+    CHECK(fx.shell->strip().model().tab == "Main");
+    fx.send(hal::Control::Selector, Kind::Turn, -1);
+    CHECK(fx.shell->strip().model().tab == "NOTE");
+
     // PRESETS (the second header action) lists the plug-in's presets.
     fx.tap(752 + 80, 168 + 36);
     REQUIRE(fx.browser() != nullptr);
@@ -548,7 +557,7 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     REQUIRE(fx.shell->current().id == "track.menu");
 
     // The PLUGIN card: the first tap binds the plug-in's encoders, the second opens its page.
-    const auto card = gui::ModuleCard::rect(0, true);
+    const auto card = gui::ModuleCard::rect(1, true);
     fx.tap(card.x + card.w / 2, card.y + card.h / 2);
     CHECK(fx.shell->current().id == "track.menu");
     REQUIRE(fx.column(0).spec != nullptr);
@@ -602,7 +611,7 @@ TEST_CASE("track menu: a focused card's scrolling plug-in name is drawn over the
     fx.select.currentName = name;
     REQUIRE(fx.shell->open("track.menu"));
     fx.settle();
-    const auto card = gui::ModuleCard::rect(0, true); // the first of seven cards
+    const auto card = gui::ModuleCard::rect(1, true); // after NOTE
     fx.tap(card.x + card.w / 2, card.y + card.h / 2); // the first tap puts the focus on the card
     REQUIRE(fx.shell->current().id == "track.menu");
     fx.shell->state().skin = skin;
@@ -624,7 +633,7 @@ TEST_CASE("track menu: a PLUGIN track's NOTE card has the track VELOCITY switch 
     PageFixture fx;
     REQUIRE(fx.shell->open("track.menu"));
     fx.settle();
-    const auto card = gui::ModuleCard::rect(6, true); // the seventh card, after LFO
+    const auto card = gui::ModuleCard::rect(0, true); // before the PLUGIN card
     fx.tap(card.x + card.w / 2, card.y + card.h / 2);
     if (fx.shell->current().id == "track.menu") // the first tap takes the focus
         fx.tap(card.x + card.w / 2, card.y + card.h / 2);
@@ -953,9 +962,9 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
         }
         return seen;
     };
-    const auto card = gui::ModuleCard::rect(0, true);
-    const auto chain = gui::ModuleCard::rect(1, true);
-    const auto note = gui::ModuleCard::rect(6, true);
+    const auto card = gui::ModuleCard::rect(1, true);
+    const auto chain = gui::ModuleCard::rect(2, true);
+    const auto note = gui::ModuleCard::rect(0, true);
     const auto sequence = std::pair{48.0f + 280, 448.0f + 44}; // SEQUENCE beside the MIDI FX tiles
     const auto midiFx1 = std::pair{616.0f + 100, 448.0f + 44};
     const auto midiFx2 = std::pair{824.0f + 100, 448.0f + 44};

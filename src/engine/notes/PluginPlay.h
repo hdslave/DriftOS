@@ -1,4 +1,4 @@
-// What a PLUGIN track's trigger plays: the track's NOTE … NOTE4 with the step's locks, as a MIDI track sends them.
+// What a PLUGIN track's trigger plays: the track's NOTE … NOTE8 with the step's locks, as a MIDI track sends them.
 // MidiStage resolves it (it holds the tracks' NOTE values); the tracks' sinks (engine/sources/SourceBank) and the MIDI
 // FX stage's input (engine/EngineMidiFx.cpp) play it.
 #pragma once
@@ -12,8 +12,10 @@ namespace engine::notes
 {
 struct PluginPlay
 {
-    std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1}; // MIDI keys 0–127, −1 = none
+    std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1, -1, -1, -1, -1}; // MIDI keys 0–127, −1 = none
     int velocity = 100;
+    int strum = 0;
+    bool sampleChord = false;
 };
 
 class PluginPlaySource

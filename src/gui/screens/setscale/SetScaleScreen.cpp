@@ -48,11 +48,18 @@ std::string_view drumKey(int pad) noexcept
     return params::spec(static_cast<params::ParamId>(static_cast<int>(params::ParamId::DrumNote1) + pad)).key;
 }
 
-class SetScaleBody final : public Widget, public RailOwner, public StripOwner
+class SetScaleBody final : public Widget, public RailOwner, public StripOwner, public LeaveGuard
 {
 public:
     SetScaleBody(const BodyArgs& a, bool midi) noexcept : host_(a.host), midi_(midi) {}
+    ~SetScaleBody() override { releasePad(); }
     RectF bounds() const noexcept override { return {224, L::contentTop, 1040, L::contentH}; }
+    bool mayLeave(std::string_view) override
+    {
+        releasePad();
+        areaDrag_ = {};
+        return true;
+    }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
@@ -98,6 +105,8 @@ public:
 
     bool railActivate(int index, const RailItemSpec&, float, float) override
     {
+        if (index == 1 && host_ != nullptr)
+            return host_->open("track.chords");
         if (index != 0 || host_ == nullptr)
             return false;
         host_->open(typeKey()); // the SCALE list popup over the scale parameter (CHROMATIC first, current ✓)
@@ -152,6 +161,15 @@ public:
         return true;
     }
 
+    bool stripReset(int, std::string_view key) override
+    {
+        if (key != kMidiDegreeOffset)
+            return false;
+        const ParamSource::ParamEdit edits[] = {{"midi.scale.area", 0}, {kMidiDegreeOffset, 0}};
+        host_->values().setParams(host_->state().trackScope(), edits);
+        return true;
+    }
+
     bool handle(const hal::ControlEvent& event, UiContext&) override
     {
         using Kind = hal::ControlEvent::Kind;
@@ -168,18 +186,87 @@ public:
             }
             return true;
         }
-        if (! drumStrip_ || ! touch::isTouch(event) || event.value != touch::kDown)
+        if (! touch::isTouch(event))
             return false;
-        if (contains(kMapButton, touch::x(event), touch::y(event)))
+        const float x = touch::x(event), y = touch::y(event);
+        if (event.value == touch::kUp)
+        {
+            const bool handled = areaDrag_.id != 0 || padHeld_;
+            areaDrag_ = {};
+            releasePad();
+            return handled;
+        }
+        if (event.value == touch::kDrag)
+            return dragArea(y);
+        if (event.value != touch::kDown)
+            return false;
+        areaDrag_ = {};
+        releasePad();
+        const int type = scaleType();
+        const bool drums = midi_ && type == sc::kDrumMap;
+        if (drums && contains(kMapButton, x, y))
             return host_->command({"midi.drumMap"});
-        const int pad = PadMap::padAt(touch::x(event), touch::y(event));
+        const auto& state = host_->state();
+        if (! drums && contains(ScaleMap::kPanel, x, y))
+        {
+            areaDrag_ = {ParamSource::nextGesture(), state.trackScope(), state.popupSerial, y,
+                         midi_ ? midiArea() : areaPage(), type};
+            return true;
+        }
+        const int pad = PadMap::padAt(x, y);
         if (pad < 0)
             return false;
-        pad_ = pad;
+        int note;
+        if (drums)
+        {
+            pad_ = pad;
+            note = drumNote(pad);
+        }
+        else
+        {
+            const auto m = currentScale(type);
+            cursor_ = sc::midiFirstPadDegree(m.area, m.degreeOffset) + pad;
+            cursorMoved_ = true;
+            note = midi_ ? sc::midiPadNote(pad, m.mask, m.rootNote, m.area, m.degreeOffset)
+                         : sc::padSemitones(pad, m.mask, m.keyShift, m.area);
+        }
+        if (! midi_ || (note >= 0 && note <= 127))
+        {
+            const int velocity = midi_ ? static_cast<int>(std::lround(trackParam(*host_, "midi.velocity",
+                                                                                state.selectedTrack, 100))) : 100;
+            padHeld_ = host_->command({"note.audition", state.trackScope(), note, velocity > 0 ? velocity : 100});
+        }
         return true;
     }
 
 private:
+    void releasePad()
+    {
+        if (padHeld_)
+            host_->command({"note.audition"});
+        padHeld_ = false;
+    }
+
+    bool dragArea(float y)
+    {
+        const auto& state = host_->state();
+        if (areaDrag_.id == 0 || areaDrag_.scope != state.trackScope() || areaDrag_.popup != state.popupSerial ||
+            areaDrag_.type != scaleType())
+        {
+            areaDrag_ = {};
+            return false;
+        }
+        const float pitch = ScaleMap::kPitch * (midi_ ? 1 : sc::kPads / sc::kMidiAreaStep);
+        const int rows = static_cast<int>(std::lround((areaDrag_.y - y) / pitch));
+        const int area = midi_ ? std::clamp(areaDrag_.area + rows * sc::kMidiAreaStep,
+                                           sc::kMinMidiAreaDegree, sc::kMaxMidiAreaDegree)
+                               : std::clamp(areaDrag_.area + rows, sc::kMinWindow, sc::kMaxWindow);
+        const ParamSource::ParamEdit edit {midi_ ? kMidiDegreeOffset : areaKey(),
+                                           static_cast<float>(midi_ ? area - areaPage() * sc::kPads : area)};
+        host_->values().setParams(areaDrag_.scope, {&edit, 1}, areaDrag_.id);
+        return true;
+    }
+
     int scaleType() const
     {
         return static_cast<int>(std::lround(trackParam(*host_, typeKey(), host_->state().selectedTrack)));
@@ -260,6 +347,15 @@ private:
     mutable int cursorScale_ = -1;
     mutable std::uint16_t cursorScope_ = 0;
     mutable bool cursorMoved_ = false;
+    bool padHeld_ = false;
+    struct AreaDrag
+    {
+        std::uint64_t id = 0;
+        std::uint16_t scope = 0;
+        std::uint32_t popup = 0;
+        float y = 0;
+        int area = 0, type = 0;
+    } areaDrag_;
 };
 
 std::unique_ptr<Widget> makeScaleMap(const ScreenSpec& s, const BodyArgs& a)
@@ -268,9 +364,11 @@ std::unique_ptr<Widget> makeScaleMap(const ScreenSpec& s, const BodyArgs& a)
 }
 
 constexpr RailItemSpec kScaleRail[] = {
-    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "scale.type", .selectorFocusable = false}};
+    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "scale.type", .selectorFocusable = false},
+    {.kind = RailItemSpec::Kind::Button, .label = "CHORDS", .opens = "track.chords"}};
 constexpr RailItemSpec kScaleMidiRail[] = {
-    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "midi.scale.type", .selectorFocusable = false}};
+    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "midi.scale.type", .selectorFocusable = false},
+    {.kind = RailItemSpec::Kind::Button, .label = "CHORDS", .opens = "track.chords"}};
 } // namespace
 
 void registerSetScale(ScreenRegistry& screens, BodyRegistry& bodies)

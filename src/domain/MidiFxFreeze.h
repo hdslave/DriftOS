@@ -19,7 +19,7 @@
 //           that never repeats (VELOCITY / ARP RANDOM, RATCHET PROBABILITY, DRUNK), keep the window as one
 //           possible take (FreezeReport::repeats = false). Cut where no note is near to take a boundary note once.
 //   Fit     notes at the same time (within one OFFSET unit, 1/48 step) with velocities within 2 and lengths within
-//           a quarter step share a step as a chord (up to four; one on AS-1); the same key twice at the same time is
+//           a quarter step share a step as a chord (up to eight, one on AS-1); the same key twice at the same time is
 //           one note, the louder (merged). The chords take steps in their order, as many as fit and then as near to
 //           their notes as possible, each step within its OFFSET range (±47/48 step) of the chord; the range is
 //           measured from the swung grid point, as the playback adds SWING again. Step 1 never takes a negative offset
@@ -29,7 +29,7 @@
 //           its MIDI FX OFF set, so it sounds like the source and the source keeps its MIDI FX. A track with a loop or
 //           RATE of its own (POLYMETER) is back on the pattern's grid there: its frozen steps are 1/16 steps. Per step: the trigger
 //           with the chord's velocity and offset, and the locks NOTE (less the track's TRANSPOSE, which playback adds
-//           again), NOTE2–4 (intervals; OFF where the track's own would add a note), VELOCITY and LENGTH (0.25–64
+//           again), NOTE2–8 (intervals; OFF where the track's own would add a note), VELOCITY and LENGTH (0.25–64
 //           steps: shorter notes play 0.25, counted as short), RETRIGGER CNT 1 and OFF SET where the track's own
 //           would change the step, 1ST or !1ST for notes unique to one take, and ALWAYS and PROBABILITY 100
 //           where the track defaults would gate the result again. A take made with GENERATE active plays

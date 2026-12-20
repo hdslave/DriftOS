@@ -82,11 +82,47 @@ DsoRegistry::~DsoRegistry()
     dsos_.clear(); // DynLib closes (the library stays mapped while another registry holds it)
 }
 
-base::Result<Dso*> DsoRegistry::acquire(const std::string& path)
+void DsoRegistry::lockSegments(Dso& dso)
+{
+    dso.lockPending_ = false;
+    if (! base::os::currentMemoryLocked())
+        return;
+    // The app locked its memory at start (mlockall(MCL_CURRENT)), which a library opened since does not inherit.
+    const auto locked = base::os::lockModuleMemory(dso.entry_);
+    if (locked)
+        APP_LOG_INFO("clap", "%s: locked %zu KiB", dso.path_.c_str(), locked.lockedBytes / 1024);
+    else
+        APP_LOG_WARN("clap", "%s: locked %zu KiB, %zu KiB refused (%s)", dso.path_.c_str(), locked.lockedBytes / 1024,
+                     locked.refusedBytes / 1024, locked.found ? std::strerror(locked.error) : "library not found");
+}
+
+void DsoRegistry::lockDone(Dso& dso)
+{
+    std::lock_guard lock(libraryMutex());
+    dso.lockPending_ = false;
+}
+
+bool DsoRegistry::holds(const std::string& path, bool wait) const
+{
+    std::unique_lock lock(libraryMutex(), std::defer_lock);
+    if (wait)
+        lock.lock();
+    else if (! lock.try_lock())
+        return false;
+    return dsos_.contains(path);
+}
+
+base::Result<Dso*> DsoRegistry::acquire(const std::string& path, LockMode lockMode)
 {
     std::lock_guard lock(libraryMutex());
     if (auto it = dsos_.find(path); it != dsos_.end())
+    {
+        // Opened by the loader, which has not finished locking it: what is left is locked now (mlock of a locked range
+        // only checks it).
+        if (lockMode == LockMode::Now && it->second->lockPending_)
+            lockSegments(*it->second);
         return it->second.get();
+    }
     if (auto it = failed_.find(path); it != failed_.end())
         return it->second;
 
@@ -117,16 +153,10 @@ base::Result<Dso*> DsoRegistry::acquire(const std::string& path)
         releaseEntry(*dso->entry_);
         return fail("The plug-in has no plug-in factory", path);
     }
-    if (base::os::currentMemoryLocked())
-    {
-        // The app locked its memory at start (mlockall(MCL_CURRENT)), which a library opened since does not inherit.
-        const auto locked = base::os::lockModuleMemory(dso->entry_);
-        if (locked)
-            APP_LOG_INFO("clap", "%s: locked %zu KiB", path.c_str(), locked.lockedBytes / 1024);
-        else
-            APP_LOG_WARN("clap", "%s: locked %zu KiB, %zu KiB refused (%s)", path.c_str(), locked.lockedBytes / 1024,
-                         locked.refusedBytes / 1024, locked.found ? std::strerror(locked.error) : "library not found");
-    }
+    if (lockMode == LockMode::Now)
+        lockSegments(*dso);
+    else
+        dso->lockPending_ = base::os::currentMemoryLocked();
     Dso* out = dso.get();
     dsos_.emplace(path, std::move(dso));
     return out;

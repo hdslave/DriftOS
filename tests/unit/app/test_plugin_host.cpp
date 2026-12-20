@@ -1801,4 +1801,71 @@ TEST_CASE("PluginHost: the session store adopts the states a project names, from
     host->frame(16, 0, -1);
     CHECK(session.ids().empty());
 }
+TEST_CASE("PluginHost: paced loading opens a binary in the background; its slots wait, then come up a few a frame",
+          "[plugin][loader]")
+{
+    Rig rig;
+    auto p = withPlugin(rig.bus.project(), 0, kTrack, "test.synth.clap");
+    p = withPlugin(*p, 0, kTrack + 1, "test.synth.clap");
+    p = withPlugin(*p, 0, kTrack + 2, "test.synth.clap");
+    p = withPlugin(*p, 3, kTrack, "test.synth.clap"); // outside the window: mounted as stored state
+    rig.bus.replaceProject(std::move(p));
+    const auto binary = (rig.clapDir / "synth.clap").string();
+    auto options = rig.options();
+    options.pacedLoading = true;
+    options.pace.bytesPerSecond = fs::file_size(binary) * 1000 / 150; // 150 ms
+    options.mountsPerFrame = 2;
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    const auto liveCount = [&] {
+        return host.tracks().live(0, kTrack) + host.tracks().live(0, kTrack + 1) + host.tracks().live(0, kTrack + 2);
+    };
+    std::uint32_t now = 1;
+    host.frame(now, 0, -1);
+    REQUIRE(host.scanner() != nullptr);
+    REQUIRE(host.loader() != nullptr);
+    CHECK(liveCount() == 0); // its binary is being read
+    CHECK_FALSE(host.tracks().mounted(3, kTrack));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (liveCount() == 0 && std::chrono::steady_clock::now() < until)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        host.frame(now += 16, 0, -1);
+    }
+    REQUIRE(host.loader()->state(binary) == plugin::clap::LibraryLoader::State::Ready);
+    const auto load = host.loader()->load(binary);
+    REQUIRE(load.has_value());
+    CHECK(load->plannedMs >= 149);
+    CHECK(load->readMs + 1 >= load->plannedMs);
+    CHECK(liveCount() == 2); // Options::mountsPerFrame of the window's slots on the frame it is ready
+    CHECK(host.tracks().mounted(3, kTrack)); // stored state costs no instance: not counted
+    host.frame(now += 16, 0, -1);
+    CHECK(liveCount() == 3);
+}
+
+TEST_CASE("PluginHost: a queued scene mounts every ready plug-in in its first frame", "[plugin][loader]")
+{
+    Rig rig;
+    constexpr int queued = 1, current = 2;
+    auto p = withPlugin(rig.bus.project(), queued, kTrack, "test.synth.clap");
+    p = withPlugin(*p, queued, kTrack + 1, "test.synth.clap");
+    p = withPlugin(*p, current, kTrack, "test.synth.clap");
+    p = withPlugin(*p, current, kTrack + 1, "test.synth.clap");
+    rig.bus.replaceProject(std::move(p));
+    REQUIRE(rig.libraries.acquire((rig.clapDir / "synth.clap").string()));
+
+    auto options = rig.options();
+    options.pacedLoading = true;
+    options.mountsPerFrame = 1;
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    host.frame(1, current, queued);
+    CHECK(host.tracks().live(queued, kTrack));
+    CHECK(host.tracks().live(queued, kTrack + 1));
+    CHECK(host.tracks().live(current, kTrack));
+    CHECK_FALSE(host.tracks().live(current, kTrack + 1));
+    host.frame(17, current, queued);
+    CHECK(host.tracks().live(current, kTrack + 1));
+}
+
 #endif

@@ -102,6 +102,45 @@ Result<std::vector<std::byte>> readFile(const std::string& path, std::size_t max
     return data;
 }
 
+Result<std::uint64_t> readThrough(const std::string& path, std::size_t chunkBytes,
+                                  const std::function<bool(std::uint64_t done, std::uint64_t total)>& between)
+{
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return ioError("Could not read a file", path);
+    struct stat st {};
+    if (::fstat(fd, &st) != 0)
+    {
+        const auto err = ioError("Could not read a file", path);
+        ::close(fd);
+        return err;
+    }
+    const auto total = static_cast<std::uint64_t>(st.st_size);
+    // Let the caller's chunk size drive read-ahead on this descriptor.
+    (void) ::posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
+    std::vector<std::byte> buf(std::max<std::size_t>(chunkBytes, 4096));
+    std::uint64_t done = 0;
+    for (;;)
+    {
+        const ssize_t r = ::read(fd, buf.data(), buf.size());
+        if (r < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            const auto err = ioError("Could not read a file", path);
+            ::close(fd);
+            return err;
+        }
+        if (r == 0)
+            break;
+        done += static_cast<std::uint64_t>(r);
+        if (between && ! between(done, std::max(total, done)))
+            break;
+    }
+    ::close(fd);
+    return done;
+}
+
 Result<void> syncFile(const std::string& path)
 {
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);

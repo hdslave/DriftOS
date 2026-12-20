@@ -34,7 +34,7 @@ struct RollNote
     int start = 0;               // ticks from the pattern's start
     int length = 120;            // ticks, ≥ 1
     int step = 0;                // the 0-based pattern step it sounds on
-    int slot = 0;                // the chord slot 0–3 (0 = the root)
+    int slot = 0;                // the chord slot 0–7 (0 = the root)
 };
 
 struct PianoRollModel

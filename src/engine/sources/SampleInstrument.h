@@ -21,6 +21,7 @@
 #include "engine/Block.h"
 #include "engine/mod/AmpEnvelopeBank.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/notes/PluginPlay.h"
 #include "engine/voice/PlaybackParams.h"
 #include "engine/voice/SliceMap.h"
 #include "engine/voice/TrackVoice.h"
@@ -60,7 +61,8 @@ public:
     // (SLC-004; the loop runs inside the slice); a slice the grid lacks is silent.
     void setSliceMap(const voice::SliceMap* map) noexcept { sliceMap_ = map; }
     int playingSlice() const noexcept { return voice_.mainActive() ? noteSlice_ : -1; } // −1 = whole region / idle
-    void push(const notes::NoteEvent&) noexcept override;
+    void push(const notes::NoteEvent& e) noexcept override { pushChord(e, nullptr); }
+    void pushChord(const notes::NoteEvent&, const notes::PluginPlay*) noexcept;
     void allNotesOff(int frame) noexcept override;
     // Collect sequenced pad flashes during NoteRouter::process, using the selected SAMPLE track's scale.
     void beginScalePadHits(std::span<const std::int8_t> pads) noexcept;
@@ -123,6 +125,7 @@ private:
         std::int8_t slice; // −1 = the track's region
         bool rejoin = false; // a printed phrase started off its own loop (a locate, a switch): the old one fades
         bool rise = false;   // the raw loop taking over from its stretched head on its downbeat: it fades in
+        std::int32_t noteId = 0;
     };
 
     struct PendingStart

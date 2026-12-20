@@ -34,6 +34,7 @@
 #include "engine/Block.h"
 #include "engine/notes/NoteEvent.h"
 #include "engine/notes/TrackSettings.h"
+#include "engine/notes/Strum.h"
 
 #include <array>
 #include <cstdint>
@@ -56,11 +57,14 @@ namespace engine::notes
 // the engine fills it as it takes the note).
 struct LiveNote
 {
+    static constexpr std::uint8_t kAuditionPort = 255; // internal, outside the MIDI input port range
     std::int8_t pad = -1;
     std::uint8_t track = 0, velocity = 0, key = 60, channel = 0, port = 0;
     std::int32_t recordFrames = 0;
     std::int64_t timeNs = 0;
     bool pressure = false; // velocity holds the pad pressure, including zero
+    std::int8_t auditionScene = -1; // touchscreen audition: reject a press aimed at a different scene
+    std::int8_t auditionSemitones = 0; // sample SCALE pitch, relative to the sample
 };
 
 // The tracks' sinks as the router drives them (engine/sources/SourceBank, test rigs).
@@ -149,7 +153,11 @@ public:
     // this block's queued events and per-track marks follow their tracks (the hit counters stay with the slot).
     void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void trackSilent(int track) noexcept; // the track's sound ended (sample end, choke): its TOGGLE latch clears
-    void process(class TouchArp* arp = nullptr) noexcept; // sort by frame, apply the rules, drive the sinks
+    void cancelAttacks() noexcept { strum_.reset(); preview({}); }
+    void preview(const Preview& p) noexcept { preview_ = p; changedPreview_ = true; }
+    void setAttacks(const AttackSource* source, double rate) noexcept { attacks_ = source; rate_ = rate; }
+    int strumFrames(int scene, const NoteEvent& e) const noexcept;
+    void process(class TouchArp* arp = nullptr, double bpm = 120.0) noexcept; // sort by frame, apply the rules, drive the sinks
     // Before process: drops the pending events `take(e)` claims (the strip's REPEAT quantising pad presses); the
     // others keep their order. Returns how many were taken.
     template <class Take>
@@ -170,6 +178,12 @@ public:
     std::span<const NoteEvent> blockEvents() const noexcept
     {
         return {applied_.data(), static_cast<std::size_t>(numApplied_)};
+    }
+    // MIDI and instruments consume timed attacks. Recording, retrigger, sidechains and the
+    // panel still see a single musical gesture through blockEvents().
+    std::span<const NoteEvent> performanceEvents() const noexcept
+    {
+        return {performance_.data(), performanceCount_};
     }
     std::uint16_t duckMask() const noexcept { return duckMask_; }
     int duckFrame(int track) const noexcept { return duckFrame_[static_cast<std::size_t>(track & (kTracks - 1))]; }
@@ -242,6 +256,20 @@ private:
     bool retryMidiOffs_ = false;
     std::int32_t midiRecordFrames_ = 0; // setMidiRecordFrames
     std::array<std::int32_t, kTracks> latch_ {}; // TOGGLE: the latched note per track
+    void collectPreview(double bpm) noexcept;
+    Preview preview_{};
+    bool changedPreview_ = false;
+    NoteEvent previewOff_{};
+    int previewFrames_ = 0;
+    std::array<float, model::kLockSlotCount> previewValues_{};
+    LockSet previewLocks_{};
+    const AttackSource* attacks_ = nullptr;
+    double rate_ = base::kEngineRate;
+    Strum strum_;
+    // A 5 ms, eight-note sweep at 44.1 kHz has 31.5 frames between attacks.
+    // Three delayed keys can land in a 64-frame block alongside the original events.
+    std::array<NoteEvent, kMaxEvents + 3 * Strum::kGroups> performance_{};
+    std::size_t performanceCount_ = 0;
     std::array<NoteEvent, kMaxEvents> events_, applied_;
     int numEvents_ = 0, numApplied_ = 0;
     std::uint64_t dropped_ = 0;

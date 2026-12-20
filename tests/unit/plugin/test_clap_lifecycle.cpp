@@ -449,3 +449,62 @@ TEST_CASE("clap: a library loaded after the app locked its memory is locked whil
     CHECK(loaded.rssKiB > 0);
     CHECK(loaded.lockedKiB == loaded.rssKiB);
 }
+
+TEST_CASE("clap: a warm-up runs the first blocks on the message thread, marked as the audio thread",
+          "[plugin][clap][threads][warmup]")
+{
+    Rig rig;
+    CHECK_FALSE(rig.inst->warmUp(3)); // not active: nothing runs
+    CHECK(rig.fx->starts.load() == 0);
+    rig.activate();
+    REQUIRE(rig.inst->warmUp(3));
+    CHECK(rig.fx->starts.load() == 1);
+    CHECK(rig.fx->processes.load() == 3);
+    CHECK(rig.fx->stops.load() == 1);
+    CHECK(rig.fx->wrongThread.load() == 0); // start, process and stop asked is_audio_thread and got yes
+    CHECK(rig.fx->lastSteadyTime.load() == -1);
+    CHECK(rig.fx->lastFrames.load() == static_cast<std::uint32_t>(engine::kBlockFrames));
+    CHECK_FALSE(rig.inst->processingNow()); // stopped again: the audio thread starts it on demand
+    CHECK_FALSE(rig.inst->onAudioThread()); // and this thread is no longer its audio thread
+
+    // The audio thread then starts it as before; the message thread is no longer the audio thread.
+    CHECK(rig.block({plugintest::note(NK::On, 0, 60, 100, 1)}));
+    CHECK(rig.fx->starts.load() == 2);
+    CHECK(rig.fx->noteOns.load() == 1);
+    CHECK(rig.fx->lastSteadyTime.load() >= 0);
+    CHECK(rig.fx->wrongThread.load() == 0);
+    CHECK(rig.inst->processingNow());
+    CHECK_FALSE(rig.inst->warmUp(1)); // processing: not again
+    CHECK(rig.fx->starts.load() == 2);
+}
+
+TEST_CASE("clap: a value the plug-in reports in its warm-up reaches the cache", "[plugin][clap][warmup]")
+{
+    Rig rig;
+    rig.activate();
+    rig.fx->selfGain = 0.25; // its next process() sets Gain and reports it
+    REQUIRE(rig.inst->warmUp(1));
+    rig.inst->idle(0);
+    CHECK(rig.inst->value(1) == Catch::Approx(0.25));
+    // The audio thread pushes the next reports (its side of the queue is free again).
+    rig.fx->selfGain = 0.5;
+    rig.block({plugintest::note(NK::On, 0, 60, 100, 1)});
+    rig.inst->idle(16);
+    CHECK(rig.inst->value(1) == Catch::Approx(0.5));
+}
+
+TEST_CASE("clap: a process request a plug-in makes in its warm-up does not wake it", "[plugin][clap][warmup]")
+{
+    Rig rig;
+    rig.activate();
+    rig.fx->localSequence = true; // asks for process() in every block it runs
+    REQUIRE(rig.inst->warmUp(2));
+    CHECK(rig.fx->starts.load() == 1);
+    for (int k = 0; k < 4; ++k)
+        CHECK_FALSE(rig.block()); // no note, no edit, no PLAY: it sleeps, as it did before the warm-up existed
+    CHECK(rig.fx->starts.load() == 1);
+    CHECK_FALSE(rig.inst->processingNow());
+    CHECK(rig.block({plugintest::note(NK::On, 0, 60, 100, 1)})); // a note wakes it
+    CHECK(rig.fx->starts.load() == 2);
+    rig.fx->localSequence = false;
+}

@@ -10,7 +10,10 @@ bool isPeerTab(std::string_view a, std::string_view b) noexcept
 {
     if (a == b)
         return false;
-    if ((a == "mixer.meter" && b == "mixer.image") || (a == "mixer.image" && b == "mixer.meter"))
+    const auto isMeter = [](std::string_view id) {
+        return id == "mixer.meter" || id == "mixer.image" || id == "mixer.tuner" || id == "mixer.spectrum";
+    };
+    if (isMeter(a) && isMeter(b))
         return true;
     constexpr std::string_view kCcTabs[] = {"track.cc1", "track.cc2", "track.cc3", "track.cc4"};
     const auto isCc = [&](std::string_view id) {

@@ -7,7 +7,7 @@
 // PROBABILITY at its top left, on knob 6 while the card has the focus) and under it the AUTOMATION bar.
 // The cards, SEQUENCE and AUTOMATION span x 32…1248, the width of the header's actions. The cards
 // are 168 lpx tall (ModuleCard), 12 lpx above SEQUENCE. The device chain's devices are 118 × 116 lpx, on the cards'
-// thumbnail line. Drag the grip to move a device. Tap anywhere on it to open it or, in BYPASS mode, toggle bypass.
+// thumbnail line. Drag the grip to move a device. Tap to open it. SHIFT + tap or a tap in BYPASS mode toggles bypass.
 // The rotary stops on each of the chain's places in turn (an accent outline and corner, the chain scrolled to show
 // it): on a device the six knobs edit that device, as the rack page binds them (tab "DEVICE n · NAME", its SHIFT page
 // where it has one; bypassed devices too); on the place to add one they stay the chain's. A push opens the device
@@ -278,9 +278,9 @@ constexpr Chain kChains[kModes + 3] = {
       Action {AK::Value, "PROG CHANGE", "as1.progChange", "P01", &kAs1ProgStrip},
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
-    // The instrument feeds the device chain and mixer. LFO and NOTE keep their own cards.
-    {{kPlugin, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNote, kNoCard},
-     0b1001,
+    // NOTE comes first, then the instrument, its device chain and mixer.
+    {{kNote, kPlugin, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNoCard},
+     0b10011,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
       Action {AK::Button, "PRESETS", "plugin.presets", {}, &kPresetsStrip},
@@ -464,6 +464,12 @@ public:
             return ccStrip_.turn(page, column0, detents, fine);
         return PluginKnobs::isKey(boundKey(column0)) && knobs_.stripTurn(column0, detents, fine);
     }
+    bool stripReset(int column0, std::string_view key) override
+    {
+        if (PluginKnobs::isKey(key))
+            return host_->command({"plugin.reset", column0, 0, state().shift ? 1 : 0});
+        return midiFxKnobs_.stripReset(key);
+    }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
@@ -500,7 +506,7 @@ public:
             {
                 // The AUTOMATION bar and the name row (its dialog) open on the first tap.
                 const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kSynthItem && i != kFreezeItem;
-                if (toggleBypass(i))
+                if (toggleBypass(i, state().shift))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
                 {
@@ -572,14 +578,13 @@ private:
     bool compactCards() const noexcept { return ! chain().cards[kCardSlots - 1].id.empty(); }
     bool hasRack() const noexcept { return mode_ == 0 || mode_ == 2 || mode_ == 3 || mode_ == kPluginMode; }
     // The DEVICE CHAIN: its card (kCard0 + rackCard() is its item) and the first of the three places it spans.
-    int rackCard() const noexcept { return mode_ == 3 ? kSynthRackCard : mode_ == kPluginMode ? 1 : 2; }
-    int rackPlace() const noexcept { return mode_ == kPluginMode ? 1 : 2; }
+    int rackCard() const noexcept { return mode_ == 3 ? kSynthRackCard : 2; }
     RectF rackRect() const noexcept
     {
         if (mode_ == 3)
             return synthCardRect(kSynthRackCard);
-        const auto first = ModuleCard::rect(rackPlace(), compactCards());
-        const auto last = ModuleCard::rect(rackPlace() + 2, compactCards());
+        const auto first = ModuleCard::rect(rackCard(), compactCards());
+        const auto last = ModuleCard::rect(rackCard() + 2, compactCards());
         return {first.x, first.y, last.right() - first.x, first.h};
     }
     // Where card `s` is drawn and touched (w 0: nowhere, a place past the row).
@@ -784,9 +789,11 @@ private:
         const auto id = bypassId(i);
         return ! id.empty() && host_->values().spec(id) != nullptr;
     }
-    bool toggleBypass(int i)
+    bool toggleBypass(int i, bool shiftTap = false)
     {
-        if (state().bypassMode && i >= kMidiFx0)
+        if (! state().bypassMode && ! shiftTap)
+            return false;
+        if (i >= kMidiFx0)
         {
             const auto* v = midiFx();
             if (v == nullptr || v->slots[static_cast<std::size_t>(i - kMidiFx0)].type == 0)
@@ -794,7 +801,7 @@ private:
             host_->command({"midiFx.toggleBypass", i - kMidiFx0});
             return true;
         }
-        if (! state().bypassMode || ! bypassable(i))
+        if (! bypassable(i))
             return false;
         const auto id = bypassId(i);
         setTrackParam(*host_, id, state().selectedTrack, bypassedCard(i) ? 0.0f : 1.0f);
@@ -966,7 +973,7 @@ private:
 
     struct RackTouch
     {
-        bool active = false, dragged = false, grip = false;
+        bool active = false, dragged = false, grip = false, shift = false;
         int scene = 0, track = 0, position = -1, target = -1;
         float x = 0, y = 0, scroll = 0;
         std::uint32_t revision = 0;
@@ -1011,7 +1018,7 @@ private:
             const bool hit = x >= layout.left() && x < layout.right() && contains(r, x, y);
             const bool grip = hit && x < r.x + kChipGripWidth && y < r.y + kChipGripHeight &&
                               ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
-            rackTouch_ = {true, false, grip, state().scene, state().selectedTrack,
+            rackTouch_ = {true, false, grip, state().shift, state().scene, state().selectedTrack,
                           hit ? pos : -1, -1, x, y, layout.scroll, revision};
             return true;
         }
@@ -1072,7 +1079,7 @@ private:
         }
         const auto slot = slots[static_cast<std::size_t>(gesture.position)];
         const bool empty = fxIsNone(fxSlotOf(v, slot).effect);
-        if (! empty && state().bypassMode)
+        if (! empty && (gesture.shift || state().bypassMode))
             return host_->command({"fx.toggleBypass", static_cast<int>(slot), state().scene - 1, state().selectedTrack - 1});
         openRack(slot, empty);
         return true;
@@ -1233,7 +1240,9 @@ private:
     {
         if (mode_ != kPluginMode || ! hasFrozenClip())
             return false;
-        if (i == kCard0 || i == kSeqItem || isNoteCard(i) || (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
+        const bool instrument = i >= kCard0 && i < kSeqItem &&
+                                chain().cards[static_cast<std::size_t>(i - kCard0)].strip == &kPluginStrip;
+        if (instrument || i == kSeqItem || isNoteCard(i) || (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
             return true;
         if (i < 0 || i >= kCard0)
             return false;

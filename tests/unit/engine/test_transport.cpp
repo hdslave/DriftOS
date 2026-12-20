@@ -130,6 +130,68 @@ TEST_CASE("transport.pause: Stop(0) keeps the position, Continue resumes on exac
     CHECK(t.state() == State::Paused);
 }
 
+TEST_CASE("transport.stop: HardStop(1), GATE PLAY's release, is the hard stop that leaves XY FX alone; a second "
+          "STOP in the same drain wins",
+          "[transport]")
+{
+    Transport t;
+    t.prepare(44100.0);
+    const auto play = [&t] {
+        t.command({TransportCmd::Play, 0});
+        for (int i = 0; i < 20; ++i)
+            block(t);
+        REQUIRE(t.state() == State::Playing);
+    };
+    play();
+    t.command({TransportCmd::HardStop, 1});
+    auto c = block(t);
+    CHECK(c.hardStopThisBlock);
+    CHECK(t.cueStopThisBlock());
+    CHECK(t.state() == State::Stopped);
+    CHECK(t.ppq() == 0.0); // back to step 1
+    block(t);
+    CHECK_FALSE(t.cueStopThisBlock()); // one block
+
+    t.command({TransportCmd::HardStop, 0}); // the second STOP
+    c = block(t);
+    CHECK(c.hardStopThisBlock);
+    CHECK_FALSE(t.cueStopThisBlock());
+
+    play();
+    t.command({TransportCmd::HardStop, 1});
+    t.command({TransportCmd::Stop, 1}); // stopped now: the second STOP, after the release in the same drain
+    c = block(t);
+    CHECK(c.hardStopThisBlock);
+    CHECK_FALSE(t.cueStopThisBlock());
+
+    play();
+    t.command({TransportCmd::Stop, 1});
+    t.command({TransportCmd::Stop, 1});     // the second STOP...
+    t.command({TransportCmd::HardStop, 1}); // ...before the release
+    c = block(t);
+    CHECK(c.hardStopThisBlock);
+    CHECK_FALSE(t.cueStopThisBlock());
+
+    for (const bool releaseFirst : {true, false}) // the panel's second STOP, HardStop(0), in either order
+    {
+        CAPTURE(releaseFirst);
+        play();
+        t.command({TransportCmd::HardStop, releaseFirst ? 1.0 : 0.0});
+        t.command({TransportCmd::HardStop, releaseFirst ? 0.0 : 1.0});
+        c = block(t);
+        CHECK(c.hardStopThisBlock);
+        CHECK_FALSE(t.cueStopThisBlock());
+    }
+
+    play();
+    t.command({TransportCmd::HardStop, 1}); // two cues' releases in one drain (a backlog): still the cue's
+    t.command({TransportCmd::Play, 0});
+    t.command({TransportCmd::HardStop, 1});
+    c = block(t);
+    CHECK(c.hardStopThisBlock);
+    CHECK(t.cueStopThisBlock());
+}
+
 TEST_CASE("transport.pause: Pause(1) from Playing flags PauseLoops for one block; Pause(0), Stop(0) flag nothing",
           "[transport]")
 {

@@ -1134,7 +1134,7 @@ private:
                     if (! rackKeyEnabled(key, slots, slot()))
                         return true; // a greyed key takes the tap, not the focus
                     rackFocus_ = key;
-                    activateRack(key, slots, x >= r.right() - 44);
+                    activateRack(key, slots, host_->state().shift || x >= r.right() - 44);
                     return true;
                 }
             rackFocus_ = -1;

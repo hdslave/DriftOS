@@ -50,7 +50,7 @@ TEST_CASE("snapshot.master_meter: the keys send their commands", "[snapshot][met
     Rig rig;
     REQUIRE(rig.shell->open("mixer.meter"));
     rig.settle();
-    rig.tap(1075, 610); // RESET
+    rig.tap(1152, 610); // RESET
     CHECK(rig.count("meter.reset") == 1);
     rig.tap(1205, 610); // PAUSE
     CHECK(rig.count("meter.pause") == 1);

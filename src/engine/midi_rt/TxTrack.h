@@ -29,7 +29,9 @@ struct TxControl
 
 struct TxTrack
 {
-    std::array<std::int16_t, base::kMidiNotesPerStep> notes {60, 0, 0, 0}; // NOTE 0–119, NOTE2–4 −127…127 (0 OFF)
+    std::array<std::int16_t, base::kMidiNotesPerStep> notes {60};
+    bool sampleChord = false;
+    int strum = 0; // NOTE 0–119, NOTE2–8 −127…127 (0 OFF)
     std::uint8_t velocity = 100; // 0 = OFF (the pad / step velocity)
     // TRACK SETTING VELOCITY (env.velocitySensitive): OFF plays a PLUGIN track's notes at full velocity, as a SAMPLE
     // track plays at its AMP ENVELOPE VELOCITY. MIDI / AS-1 tracks keep the stock MIDI NOTE VELOCITY above.
@@ -58,7 +60,7 @@ bool applyTxParam(TxTrack& t, params::ParamId id, float value) noexcept;
 // The wire facts of an instrument profile (plan §9.5).
 struct TxProfile
 {
-    int maxNotes = base::kMidiNotesPerStep; // AS-1: 1 (mono: NOTE2–4 never sent)
+    int maxNotes = base::kMidiNotesPerStep; // AS-1: 1 (mono: NOTE2–8 never sent)
     int numPreamble = 0;                     // CC messages before BANK / PROGRAM (AS-1: NRPN 1030 = 1)
     std::array<std::array<std::uint8_t, 2>, 4> preamble {};
 };

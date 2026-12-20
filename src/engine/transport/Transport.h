@@ -20,7 +20,9 @@
 //   Stop(1)     Playing/Paused/PreCount → Stopped, back to step 1, looping voices fade (StopAction::Loops; the engine
 //               skips the fade while FIRST PRESS CUTS LOOPS is off); when already Stopped it is the spec's second STOP
 //               and acts as Stop(2) (SYN-001; the FX-036 rule)
-//   Stop(2)     hard stop: Stopped at 0 and hardStop for one block (voices fade, FX tails are cut)       (= HardStop)
+//   Stop(2)     hard stop: Stopped at 0 and hardStop for one block (voices fade, FX tails are cut) (= HardStop(0))
+//   HardStop(1) GATE PLAY's release: the hard stop, and cueStopThisBlock() tells the engine to leave a held XY effect
+//               on (XyFx::held); a second STOP in the same drain, before or after it, wins
 //   SetTempo    40.0–300.0 BPM on the 0.1 grid (project.tempo); takes effect at the block start, the position is kept
 //   Locate(ppq) jumps to ppq ≥ 0 in any state but PreCount (ignored there)
 //   startAt     (not a command: the MIDI stage under external sync, plan §9.3) Playing from `ppq` on frame `frame` of
@@ -106,6 +108,8 @@ public:
     // Edges of the last advance() (one block each).
     StopAction stopAction() const noexcept { return stopEdge_; }
     bool hardStopThisBlock() const noexcept { return stopEdge_ == StopAction::All; }
+    // The hard stop is only GATE PLAY's release (HardStop(1)): the engine leaves a held XY effect on.
+    bool cueStopThisBlock() const noexcept { return cueStopEdge_ && stopEdge_ == StopAction::All; }
     bool locatedThisBlock() const noexcept { return locatedEdge_; } // the position jumped (Locate, Stop to 0, Play)
     bool preCountThisBlock() const noexcept { return preCountBlock_; } // the block was (entirely) pre-count
     int startFrame() const noexcept { return startFrame_; }          // frame of the start edge (pre-count or startAt)
@@ -132,6 +136,7 @@ private:
     State state_ = State::Stopped;
     bool wasPlaying_ = false;                  // state_ was Playing at the end of the previous block
     StopAction stopPending_ = StopAction::None, stopEdge_ = StopAction::None;
+    bool cueStopPending_ = false, cueStopEdge_ = false; // the pending hard stop is only HardStop(1)s
     bool locatedPending_ = false, locatedEdge_ = false, preCountBlock_ = false;
     int startFrame_ = 0;
     double startTarget_ = 0.0, startPpq_ = 0.0; // where a PreCount / startAt begins playing; the last start's position

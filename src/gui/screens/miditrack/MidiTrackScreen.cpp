@@ -2,10 +2,10 @@
 // MID-040…050; v1 ui/screens/miditrack). Screen ids `track.note`, `track.cc1`, `track.cc2` over the midi.*
 // parameters. The NOTE strip follows the selected track, with no chord columns for an AS-1.
 //   - MIDI NOTE: the PianoKeyboard (two octaves in bands, the overview C0–B9 with the shown window framed, ‹ ›); NOTE
-//     in the track colour, NOTE2–4 at 60 % with their index. Knobs NOTE, VELOCITY, LENGTH, NOTE2, NOTE3, NOTE4 —
-//     NOTE2–4 are semitones from NOTE (`+7`; −127 ~ OFF ~ +127, the manual's MIDI NOTE settings), so a new NOTE
+//     in the track colour, NOTE2–8 at 60 % with their index. Knobs NOTE, VELOCITY, LENGTH, NOTE2, NOTE3, NOTE4 —
+//     NOTE2–8 are semitones from NOTE (`+7`; −127 ~ OFF ~ +127, the manual's MIDI NOTE settings), so a new NOTE
 //     moves the chord. Rotary: the window by octaves; a tap on a key sets NOTE, SHIFT + tap puts the key on the
-//     first free chord note (NOTE2–4). A TORAIZ AS-1 track has no chord (manual p.41): knobs 4–6 blank, no chord
+//     first free chord note (NOTE2–8). A TORAIZ AS-1 track has no chord (manual p.41): knobs 4–6 blank, no chord
 //     keys, SHIFT + tap does nothing.
 //   - MIDI CC1 / CC2: six CcCards (CC1: Pitch Bend, After Touch, CC #7, #1, #2, #10 — numbers 3–6 programmable; CC2:
 //     #71…#76) with ACTIVE toggles; knobs = the six values (an inactive card's column `text-3`, still editable).
@@ -50,7 +50,8 @@ constexpr StripSpec kNoteStrip {"NOTE",
 constexpr StripSpec kAs1NoteStrip {"NOTE", {"midi.note", "midi.velocity", "midi.length", "", "", ""}};
 constexpr StripSpec kPluginNoteStrip {
     "NOTE", {"midi.note", "env.velocitySensitive", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
-constexpr std::array<std::string_view, kChordNotes> kNoteIds = {{"midi.note", "midi.note2", "midi.note3", "midi.note4"}};
+constexpr std::array<std::string_view, kChordNotes> kNoteIds = {{"midi.note", "midi.note2", "midi.note3", "midi.note4",
+    "midi.note5", "midi.note6", "midi.note7", "midi.note8"}};
 
 // The value of a track parameter of the selected track, `fallback` while the ParamSource does not know it.
 float value(ScreenHost& h, std::string_view id, float fallback)
@@ -63,15 +64,23 @@ void setValue(ScreenHost& h, std::string_view id, float v)
 }
 
 // ---- MIDI NOTE ------------------------------------------------------------------------------------------------------
-class MidiNoteBody final : public Widget, public StripOwner
+constexpr RectF kChordButton {16, 596, 320, 36};
+class MidiNoteBody final : public Widget, public StripOwner, public LeaveGuard
 {
 public:
     explicit MidiNoteBody(const BodyArgs& a) : host_(a.host) {}
+    ~MidiNoteBody() override { releaseKey(); }
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
+    bool mayLeave(std::string_view) override
+    {
+        releaseKey();
+        draggingOverview_ = false;
+        return true;
+    }
 
     PianoKeyboardModel model() const
     {
-        PianoKeyboardModel m; // NOTE2–4 are offsets from NOTE (0 = OFF): the keyboard shows their keys
+        PianoKeyboardModel m; // NOTE2–8 are offsets from NOTE (0 = OFF): the keyboard shows their keys
         m.notes[0] = static_cast<int>(std::lround(value(*host_, kNoteIds[0], 60.0f)));
         for (int k = 1; k < kChordNotes && ! as1(); ++k) // an AS-1 track plays no chord: NOTE alone
         {
@@ -80,8 +89,13 @@ public:
             m.notes[static_cast<std::size_t>(k)] = offset != 0 && note >= 0 && note <= 127 ? note : -1;
         }
         const int octave = m.notes[0] / 12; // C0 = 0
-        if (window_ < 0 || octave < window_ || octave > window_ + 1) // the window follows NOTE
-            window_ = std::clamp(octave - 1, 0, 8);
+        const auto scope = host_->state().trackScope();
+        const bool changedTrack = scope != noteScope_;
+        if (window_ < 0 || changedTrack ||
+            (m.notes[0] != lastNote_ && (octave < window_ || octave > window_ + 1)))
+            window_ = std::clamp(octave - 1, 0, PianoKeyboard::kLastWindow);
+        noteScope_ = scope;
+        lastNote_ = m.notes[0];
         m.firstOctave = window_;
         m.focusedNote = m.notes[0];
         m.colour = padInk(*host_, host_->state().selectedTrack);
@@ -99,7 +113,10 @@ public:
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         if (host_ != nullptr)
+        {
             PianoKeyboard::draw(dl, ctx, model());
+            Button::draw(dl, ctx, kChordButton, {"CHORD MODE", ButtonStyle::Primary});
+        }
     }
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
@@ -108,15 +125,48 @@ public:
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             (void) model();
-            window_ = std::clamp(window_ + e.value, 0, 8); // the shown octaves (‹ ›)
+            window_ = std::clamp(window_ + e.value, 0, PianoKeyboard::kLastWindow);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
             return true;
-        if (! touch::isTouch(e) || e.value != touch::kDown)
+        if (! touch::isTouch(e))
             return false;
+        const float x = touch::x(e), y = touch::y(e);
+        if (e.value == touch::kUp)
+        {
+            const bool handled = keyHeld_ || draggingOverview_;
+            releaseKey();
+            draggingOverview_ = false;
+            return handled;
+        }
+        if (e.value == touch::kDrag)
+        {
+            if (! draggingOverview_ || overviewScope_ != host_->state().trackScope())
+                return false;
+            const int travel = static_cast<int>(std::lround((x - overviewX_) / PianoKeyboard::kOverviewOctave));
+            window_ = std::clamp(overviewStart_ + travel, 0, PianoKeyboard::kLastWindow);
+            return true;
+        }
+        if (e.value != touch::kDown)
+            return false;
+        releaseKey();
+        draggingOverview_ = false;
+        if (contains(kChordButton, x, y))
+            return host_->open("track.chords");
         const auto m = model();
-        const int note = PianoKeyboard::noteAt(m, touch::x(e), touch::y(e));
+        if (contains(PianoKeyboard::kOverview, x, y))
+        {
+            const float octaveAt = (x - PianoKeyboard::kOverview.x) / PianoKeyboard::kOverviewOctave;
+            if (octaveAt < static_cast<float>(window_) || octaveAt >= static_cast<float>(window_ + 2))
+                window_ = std::clamp(static_cast<int>(std::lround(octaveAt - 1.0f)), 0, PianoKeyboard::kLastWindow);
+            overviewX_ = x;
+            overviewStart_ = window_;
+            overviewScope_ = noteScope_;
+            draggingOverview_ = true;
+            return true;
+        }
+        const int note = PianoKeyboard::noteAt(m, x, y);
         if (note < 0)
             return false;
         if (! host_->state().shift)
@@ -128,16 +178,30 @@ public:
                     setValue(*host_, kNoteIds[static_cast<std::size_t>(k)], static_cast<float>(note - m.notes[0]));
                     break;
                 }
+        const int velocity = static_cast<int>(std::lround(value(*host_, "midi.velocity", 100.0f)));
+        keyHeld_ = host_->command({"note.audition", host_->state().trackScope(), note, velocity > 0 ? velocity : 100});
         return true;
     }
 
 private:
+    void releaseKey()
+    {
+        if (keyHeld_)
+            host_->command({"note.audition"});
+        keyHeld_ = false;
+    }
+
     bool as1() const
     {
         return trackMode(*host_, host_->state().selectedTrack) == kAs1 && usesAs1(*host_);
     }
     ScreenHost* host_;
-    mutable int window_ = -1;
+    mutable int window_ = -1, lastNote_ = -1;
+    mutable std::uint16_t noteScope_ = 0;
+    std::uint16_t overviewScope_ = 0;
+    bool keyHeld_ = false, draggingOverview_ = false;
+    float overviewX_ = 0;
+    int overviewStart_ = 0;
 };
 
 // ---- MIDI CC1 / CC2 -------------------------------------------------------------------------------------------------

@@ -427,6 +427,48 @@ TEST_CASE("File: synced write, read back, atomic replace, free space, fs type, m
     REQUIRE_FALSE(readFile(scratch("missing").string()).ok());
 }
 
+TEST_CASE("File: readThrough reads a file to its end in pieces, keeping none; the callback paces or stops it")
+{
+    const auto path = scratch("through.bin").string();
+    std::string text(10000, 'x');
+    REQUIRE(writeFileSynced(path, bytesOf(text)).ok());
+    std::vector<std::uint64_t> seen;
+    auto all = readThrough(path, 4096, [&](std::uint64_t done, std::uint64_t total) {
+        CHECK(total == 10000);
+        seen.push_back(done);
+        return true;
+    });
+    REQUIRE(all.ok());
+    CHECK(all.value() == 10000);
+    CHECK(seen == std::vector<std::uint64_t> {4096, 8192, 10000});
+    auto first = readThrough(path, 4096, [](std::uint64_t, std::uint64_t) { return false; }); // stops after one piece
+    REQUIRE(first.ok());
+    CHECK(first.value() == 4096);
+    CHECK_FALSE(readThrough(scratch("missing").string(), 4096, {}).ok());
+}
+
+TEST_CASE("Memory: moduleSegments gives a loaded library's segments in whole pages")
+{
+    auto lib = DynLib::open("libm.so.6");
+    REQUIRE(lib.ok());
+    const void* cosAddress = lib.value().symbol("cos");
+    REQUIRE(cosAddress != nullptr);
+    const auto segments = moduleSegments(cosAddress);
+    REQUIRE_FALSE(segments.empty());
+    bool holdsCos = false;
+    for (const auto& seg : segments)
+    {
+        const auto at = reinterpret_cast<std::uintptr_t>(seg.address);
+        CHECK(at % pageSize() == 0);
+        CHECK(seg.bytes % pageSize() == 0);
+        CHECK(seg.bytes > 0);
+        const auto c = reinterpret_cast<std::uintptr_t>(cosAddress);
+        holdsCos = holdsCos || (c >= at && c < at + seg.bytes);
+    }
+    CHECK(holdsCos);
+    CHECK(moduleSegments(nullptr).empty());
+}
+
 TEST_CASE("InputFile: positional reads beyond two GiB and after moving the handle")
 {
     const auto path = scratch("large-input.wav");

@@ -1,4 +1,4 @@
-// MASTER METER's knobs (screens `mixer.meter`, `mixer.image` and `mixer.scope`): the meter.* preferences the GUI
+// MASTER METER's knobs: the meter.* preferences the GUI
 // declares here (labels, ranges, formats) and the app serves and keeps in the settings file
 // (app/views/frame/MasterMeterViews.cpp):
 //
@@ -16,6 +16,9 @@
 //   meter.field    RANGE       the stereo field's span below its edge at −10 dBFS: 60, 48, 36, 24 dB (default 36)
 //   meter.zoom     ZOOM        the vectorscope's gain: AUTO (follows the peaks), 0, +6, +12, +18, +24 dB
 //   meter.trail    TRAIL       how long the vectorscope's points glow: 0.2 S, 0.5 S, 1 S, 2 S (default 0.5 S)
+// TUNER and SPECTRUM share METER and A4 (400 … 480 Hz, default 440) and CHANNEL (stereo power, left or right).
+// SPAN sets the tuner's reach, LOCK the tolerance in cents. RANGE sets the spectrum's depth below 0 dBFS.
+// CURSOR is local to the session. Zero follows the peak, 1 … 361 inspect the bands from low to high.
 // OSCILLOSCOPE's (its PHASE view shares TRAIL, for the beam):
 //   meter.scope1       INPUT 1  METER's own value (the pages look at the same signal)
 //   meter.scope2       INPUT 2  OFF, or one of the same signals. A session value
@@ -60,6 +63,10 @@ inline float meterValue(ScreenHost* host, std::string_view key) noexcept
 }
 
 // What the enum values mean.
+float meterSpanCents(float index) noexcept;
+float meterLockCents(float index) noexcept;
+float meterBandHz(int column) noexcept; // zero-based log frequency axis
+float meterDepthDb(float index) noexcept;
 float meterTimeSeconds(float index) noexcept; // HISTORY
 float meterRangeDb(float index) noexcept;     // RANGE: the span below 0 dBFS
 float meterHoldSeconds(float index) noexcept; // PEAK HOLD; 0 = HOLD (until RESET)

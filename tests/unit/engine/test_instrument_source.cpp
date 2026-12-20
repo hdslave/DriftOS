@@ -1079,3 +1079,126 @@ TEST_CASE("instrument: UNFREEZE while playing, the print plays to the pattern's 
     CHECK(own->refs.load() == 0u);
     CHECK(print->refs.load() == 0u);
 }
+
+TEST_CASE("NOTE preview delivers eight separately owned keys to a plug-in and ends them on release", "[chord-mode]")
+{
+    struct Probe final : engine::sources::InstrumentSource
+    {
+        std::array<int, base::kMidiNotesPerStep> keys{}, ids{}, frames{};
+        int ons = 0, offs = 0, block = 0;
+        void push(const engine::notes::NoteEvent& e) noexcept override
+        {
+            if (e.kind == engine::notes::NoteKind::On && ons < static_cast<int>(keys.size()))
+            {
+                ids[ons] = e.noteId;
+                keys[ons] = e.semitones + 60;
+                frames[ons++] = block * engine::kBlockFrames + e.frame;
+            }
+            if (e.kind == engine::notes::NoteKind::Off)
+                for (int i = 0; i < ons; ++i)
+                    if (ids[i] == e.noteId && ids[i])
+                    {
+                        ++offs;
+                        ids[i] = 0;
+                    }
+        }
+        void allNotesOff(int) noexcept override {}
+        bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+        bool sounding() const noexcept override { return ons > offs; }
+    };
+    for (const int ticks : {0, 1, -1, 40, -40})
+    {
+        CAPTURE(ticks);
+        Rig rig;
+        rig.plugin(3);
+        auto probe = std::make_unique<Probe>();
+        auto* events = probe.get();
+        REQUIRE(rig.bridge->install(InstallKind::Instrument, 0, 3, std::move(probe)));
+        rig.block();
+        engine::notes::Preview p;
+        p.track = 3;
+        p.pitches = {48,52,55,59,62,65,67,71};
+        p.count = base::kMidiNotesPerStep;
+        p.strum = static_cast<std::int8_t>(ticks);
+        REQUIRE(rig.bridge->post(p));
+        const int last = static_cast<int>(std::lround(rig.e->sampleRate() * std::abs(ticks) * 0.005));
+        for (int b = 0; b <= last / engine::kBlockFrames; ++b)
+        {
+            events->block = b;
+            rig.block();
+        }
+        REQUIRE(events->ons == base::kMidiNotesPerStep);
+        CHECK(events->frames.front() == 0);
+        CHECK(events->frames.back() == last);
+        for (std::size_t i = 0; i < p.pitches.size(); ++i)
+        {
+            CHECK(events->keys[i] == p.pitches[ticks < 0 ? p.pitches.size() - 1 - i : i]);
+            CHECK(std::count(events->ids.begin(), events->ids.end(), events->ids[i]) == 1);
+        }
+        REQUIRE(rig.bridge->post(engine::notes::Preview{}));
+        rig.block();
+        CHECK(events->offs == base::kMidiNotesPerStep);
+    }
+}
+
+TEST_CASE("Choke, early release and scene change cancel pending strum attacks", "[chord-mode]")
+{
+    using namespace engine::notes;
+    for (int action : {0, 1, 2})
+    {
+        Rig rig;
+        rig.plugin(0);
+        auto* inst = new MockInstrument(0.1f);
+        REQUIRE(rig.bridge->installRaw(InstallKind::Instrument, 0, 0, inst, &destroyMock));
+        rig.block();
+        Preview p;
+        p.pitches = {60,64,67};
+        p.count = 3;
+        p.strum = 40;
+        REQUIRE(rig.bridge->post(p));
+        rig.block();
+        REQUIRE(inst->ons == 1);
+        if (action == 0)
+            REQUIRE(rig.bridge->post(Preview{}));
+        else if (action == 1)
+            REQUIRE(rig.e->router().push(NoteEvent{.kind = NoteKind::Choke}));
+        else
+            rig.e->router().setScene(1);
+        for (int i = 0; i < 160; ++i)
+            rig.block();
+        CHECK(inst->ons == 1);
+    }
+}
+
+TEST_CASE("Overlapping five millisecond sweeps leave room for all original releases", "[chord-mode]")
+{
+    using namespace engine::notes;
+    struct Sweeps final : AttackSource
+    {
+        Attack attack(const NoteEvent&, int, model::TrackType, double) const noexcept override
+        {
+            return {{48, 52, 55, 59, 62, 65, 67, 71}, 1, 90, 0};
+        }
+    } sweeps;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    router->setAttacks(&sweeps, 44100.0);
+    router->setTrackParam(0, 0, TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    constexpr int count = Strum::kGroups;
+    for (int i = 1; i <= count; ++i)
+        REQUIRE(router->push(NoteEvent{.velocity = 90, .frame = 1, .noteId = i}));
+    router->process();
+    // The second block has three attacks per group at frames 0, 32 and 63.
+    for (int i = 1; i <= count; ++i)
+        REQUIRE(router->push(NoteEvent{.kind = NoteKind::Off, .noteId = count + i}));
+    router->process();
+    const auto events = router->performanceEvents();
+    REQUIRE(events.size() == 4 * count);
+    for (int i = 0; i < count; ++i)
+    {
+        CHECK(events[i].kind == NoteKind::Off);
+        CHECK(events[i + count].frame == 0);
+        CHECK(events[i + 2 * count].frame == 32);
+        CHECK(events[i + 3 * count].frame == 63);
+    }
+}

@@ -79,18 +79,18 @@ TEST_CASE("snapshot.stereo_image: LEVELS | STEREO and PHASE lead from page to pa
     REQUIRE(rig.shell->open("mixer.meter"));
     rig.settle();
     CHECK(rig.count("meter.keepImage") == 0); // MASTER METER does not measure the image
-    rig.tap(1000, 610); // STEREO
+    rig.tap(906, 610); // STEREO
     CHECK(rig.shell->current().id == "mixer.image");
     CHECK(rig.count("meter.keepImage") > 0);
-    rig.tap(1000, 610); // STEREO again: stays
+    rig.tap(906, 610); // STEREO again: stays
     CHECK(rig.shell->current().id == "mixer.image");
-    rig.tap(1107, 610);
+    rig.tap(1152, 610);
     CHECK(rig.count("meter.reset") == 1);
     rig.tap(1215, 610);
     CHECK(rig.count("meter.pause") == 1);
     rig.tap(300, 450); // the field: nothing
     CHECK(rig.shell->current().id == "mixer.image");
-    rig.tap(890, 610); // LEVELS
+    rig.tap(825, 610); // LEVELS
     CHECK(rig.shell->current().id == "mixer.meter");
     rig.tap(640, 450); // PHASE
     CHECK(rig.shell->current().id == "mixer.image");

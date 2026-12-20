@@ -10,7 +10,8 @@ namespace engine
 {
 // A transport command (applied by the bridge drain at the next block start; engine/transport/Transport.h lists the
 // meanings). value: Play = pre-count bars (0–2), Stop = 0 pause / 1 stop / 2 hard stop, Pause = 1 the PLAY key's
-// (loops fade) / 0 a plain pause, SetTempo = BPM, Locate = PPQ.
+// (loops fade) / 0 a plain pause, HardStop = 1 GATE PLAY's release (a held XY effect stays on) / 0 the second STOP,
+// SetTempo = BPM, Locate = PPQ.
 struct TransportCmd
 {
     enum Kind : std::uint8_t
@@ -38,7 +39,7 @@ struct BlockContext
     double barBpm = 0.0; // the tempo a bar lasts at (Transport::barBpm: a followed clock's without its phase
                          // steer, else the stored tempo; no nudge), what a take of bars is sized at; 0 = bpm
     bool playing = false, startedThisBlock = false, stoppedThisBlock = false;
-    bool hardStopThisBlock = false;          // the second STOP (Transport::hardStopThisBlock: tails are cut)
+    bool hardStopThisBlock = false;    // the second STOP or GATE PLAY's release (Transport)
     bool continuedThisBlock = false; // the start edge is a Continue's (a pause resumed, a MIDI Continue): the song
                                      // position goes on, not Play's new run from step 1
     std::uint64_t blockIndex = 0;            // blocks rendered before this one

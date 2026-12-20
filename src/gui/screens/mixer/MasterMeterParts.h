@@ -1,4 +1,4 @@
-// What MASTER METER's two pages share: the headline tile, the footer (the state, LEVELS | STEREO, RESET, PAUSE), the
+// What MASTER METER's pages share: the headline tile, the footer and its page tabs, the
 // phase column and the small drawing helpers.
 #pragma once
 
@@ -104,8 +104,12 @@ void tile(DrawList& dl, const UiContext& ctx, int index, const Tile& t); // 0 = 
 enum class Page
 {
     Levels,
-    Stereo
+    Stereo,
+    Tuner,
+    Spectrum
 };
+void pageTabs(DrawList& dl, const UiContext& ctx, Page page);
+bool tabTouch(ScreenHost& host, Page page, float x, float y);
 struct Footer
 {
     Page page;

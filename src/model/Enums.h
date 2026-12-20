@@ -3,6 +3,7 @@
 
 #include "base/Limits.h"
 
+#include <array>
 #include <cstdint>
 
 namespace model
@@ -204,9 +205,19 @@ enum class LockSlot : std::uint8_t
     Fx5P1, Fx5P2, Fx5P3, Fx5P4, Fx5P5, Fx5P6,
     Fx6P1, Fx6P2, Fx6P3, Fx6P4, Fx6P5, Fx6P6,
     Condition, // pattern pass, independent of probability
+    Note5, Note6, Note7, Note8, Strum,
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);
+
+inline constexpr std::array<LockSlot, base::kMidiNotesPerStep> kNoteSlots {
+    LockSlot::MidiNote, LockSlot::Note2, LockSlot::Note3, LockSlot::Note4,
+    LockSlot::Note5, LockSlot::Note6, LockSlot::Note7, LockSlot::Note8};
+constexpr bool noteSlot(LockSlot s) noexcept
+{
+    return (s >= LockSlot::MidiNote && s <= LockSlot::Note4) || (s >= LockSlot::Note5 && s <= LockSlot::Strum);
+}
+inline constexpr int kStrumStepMs = 5, kMaxStrum = 200 / kStrumStepMs;
 
 constexpr LockSlot fxLockSlot(int unit, int knob) noexcept
 {

@@ -41,6 +41,7 @@ struct Ev
     std::uint32_t id = 0;  // pairs an Off with its On
     std::uint8_t kind = On, key = 60, vel = 100, src = 0;
     std::uint8_t track = 0;
+    std::int32_t audition = 0; // preserved by effects, including delayed notes
 };
 
 struct Rng

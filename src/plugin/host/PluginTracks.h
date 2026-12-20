@@ -1,12 +1,13 @@
 // The PLUGIN tracks of a project (plan §10.2 "Scenes"): which plug-in each (scene, track) holds, and which of them
 // are live. Only the current scene's and the queued scene's plug-ins are instances (created, state restored,
-// activated, installed into the engine through the bridge); every other slot is stored state. setScenes() moves
-// that window: newly needed slots come up at once, slots that leave it are taken down in steps driven by idle()
-// (save the state; let the outgoing scene's voices fade — the engine keeps rendering them after a switch — for up
-// to kTailWaitMs; detach so the audio thread stops processing; uninstall; release). Message thread.
+// activated, warmed up, installed into the engine through the bridge); every other slot is stored state. setScenes()
+// moves that window: newly needed slots come up at once, slots that leave it are taken down in steps driven by idle()
+// (save the state; let the outgoing scene's voices fade — the engine keeps rendering them after a switch — for up to
+// kTailWaitMs; detach so the audio thread stops processing; uninstall; release). Message thread.
 #pragma once
 
 #include "plugin/adapters/PluginInstrument.h"
+#include "plugin/host/BringUp.h"
 #include "plugin/clap/DsoRegistry.h"
 #include "plugin/clap/Instance.h"
 #include "plugin/host/PluginRef.h"
@@ -18,8 +19,10 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::bridge
@@ -83,6 +86,8 @@ public:
     base::Result<int> saveDirty(const clap::StateStore& store, bool settle = false);
     // The engine's current scene and the queued one (−1 = none).
     void setScenes(int current, int queued);
+    // How slots come up from now on (BringUp: the warm-up).
+    void setBringUp(const BringUp& b) noexcept { bringUp_ = b; }
     // The UI frame: instance pumps, the steps of taking slots down, the bridge's collect; a live slot's instrument the
     // engine dropped from its fades is attached again.
     void idle(std::uint32_t nowMs);
@@ -133,6 +138,7 @@ private:
         adapters::PluginInstrument* node = nullptr;
         std::uint64_t instance = 0;              // which live instance `node` is (stateMark)
         std::unique_ptr<clap::Instance> waiting; // replace(): the instance bringUp() takes instead of creating one
+        bool waitingFresh = false;               // place()'s check instance: it gets the slot's state or preset
         bool unmountWhenDown = false;
         bool failed = false;     // bringUp() gave up (logged): not retried until the slot is mounted again
         std::uint16_t busyTries = 0; // bringUp()s the engine's install queue refused in a row
@@ -158,6 +164,9 @@ private:
     int current_ = 0, queued_ = -1;
     std::array<std::array<Slot, base::kTracks>, base::kScenes> slots_ {};
     std::uint64_t instances_ = 0; // live instances brought up so far
+    BringUp bringUp_;
+    // (binary, plug-in id) created and inited once already: place() outside the window does not create it again.
+    std::set<std::pair<std::string, std::string>> created_;
     std::string lastError_;
 };
 } // namespace plugin::host

@@ -68,7 +68,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     perf_.setSequencer(&sequencer_);
     sources_.prepare(fs, kBlockFrames);
     sources_.setContext(&ctx_);
-    sources_.setPluginPlay(&midi_); // what a PLUGIN track's trigger plays: NOTE … NOTE4, as the MIDI stage holds them
+    sources_.setPluginPlay(&midi_); // what a PLUGIN track's trigger plays: NOTE … NOTE8, as the MIDI stage holds them
     // Even the NONE backend prepares the independent TWO BAND lanes. A print has no samples to stretch.
     if (! dryPrint)
     {
@@ -87,6 +87,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     feedFrames_ = 0;
     mixer_.setTrimInMaster(false); // the output stage trims every logical output (MIX-023)
     router_.attach(&sources_, &mixer_);
+    router_.setAttacks(&midi_, config.sampleRate);
     router_.prepare();
     router_.setSlicePads(&slicePads_);
     // Recording (PAD-005, SEQ-013): live hits reach the sequencer's recorder; its RecordedHit / ErasedStep events go
@@ -949,6 +950,8 @@ void Engine::stepTransport() noexcept
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     transport_.process(ctx_, b);
+    if (ctx_.stoppedThisBlock || ctx_.hardStopThisBlock)
+        router_.cancelAttacks();
     if (ctx_.hardStopThisBlock)
     {
         // Fade the voices already sounding and cancel deferred starts before routing this block's notes.
@@ -961,7 +964,10 @@ void Engine::stepTransport() noexcept
         ribbon_.stopRepeats();
         preview_.stop();
         fx_.silenceAndClear();
-        xyFx_.stop();
+        // GATE PLAY's release leaves a held XY effect on; one let go and still ringing out over RELEASE, or a knob's
+        // moment, is cut with the rest.
+        if (! transport_.transport().cueStopThisBlock() || ! xyFx_.held())
+            xyFx_.stop();
     }
     else if (! ctx_.playing && ! midi_.startPending() &&
              transport_.transport().stopAction() == transport::StopAction::Loops)
@@ -1100,7 +1106,7 @@ std::uint16_t Engine::stepProducers() noexcept
     if (scaleSample != nullptr)
         scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
     beginTouchArp();
-    router_.process(touchArp_.enabled() ? &touchArp_ : nullptr);
+    router_.process(touchArp_.enabled() ? &touchArp_ : nullptr, ctx_.bpm);
     mixer_.flushRelease(); // a switch's LATCH release, when no lock application came after its frame
     ribbon_.observe(router_.blockEvents(), pads);
     ribbon_.advanceUser();

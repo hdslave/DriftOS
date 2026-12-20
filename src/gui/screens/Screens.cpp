@@ -14,6 +14,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerSequence(screens, bodies);
     registerGenerate(screens, bodies);
     registerMotion(screens, bodies);
+    registerChords(screens, bodies);
     registerMidiTrack(screens, bodies);
     registerEffects(screens, bodies);
     registerTrackSetting(screens, bodies);
@@ -36,6 +37,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerMasterMeter(screens, bodies);
     registerStereoImage(screens, bodies);
     registerOscilloscope(screens, bodies);
+    registerMeterAnalysis(screens, bodies);
     registerArranger(screens, bodies);
     registerProject(screens, bodies);
     registerRender(screens, bodies);
