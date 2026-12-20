@@ -399,6 +399,15 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
             h.d += advance;
             return true;
         }
+        if (const auto* view = b.stereoView.load(std::memory_order_acquire))
+        {
+            const float* src[2] = {view, view + dsp::viewStride(b.frames)};
+            kernels::vector::hermiteBlock(src, h.d, h.step, out, kBlockFrames, cycle);
+            if (replay != nullptr)
+                replay->append(h, out);
+            h.d += advance;
+            return true;
+        }
         // Convert each channel's contiguous tap window once. The low word of the cursor is unchanged.
         // At most two source frames per output plus four taps, including the buffer's zero padding.
         constexpr int capacity = 2 * kBlockFrames + 4;

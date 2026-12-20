@@ -120,6 +120,89 @@ APP_ALWAYS_INLINE Weights weightsFor(F32x4 x) noexcept
 }
 
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+// Round an unsigned numerator divided by 2^Shift to nearest even. The largest
+// input here is 3 * (2^24 - 1), so adding half a unit cannot overflow.
+template <int Shift>
+APP_ALWAYS_INLINE uint32x4_t roundUnits(uint32x4_t n) noexcept
+{
+    const auto odd = vandq_u32(vshrq_n_u32(n, Shift), vdupq_n_u32(1));
+    if constexpr (Shift == 1)
+        return vhaddq_u32(n, odd);
+    const auto bias = vdupq_n_u32((1u << (Shift - 1)) - 1);
+    return vshrq_n_u32(vaddq_u32(vaddq_u32(n, bias), odd), Shift);
+}
+
+// A phase with eight zero low bits has at most 24 significant bits. Normalize
+// it directly into binary32. The leading one supplies the last exponent bit.
+APP_ALWAYS_INLINE Weights exactWeights(uint32x4_t phase) noexcept
+{
+    const auto zeros = vclzq_u32(phase);
+    const auto normalized = vshlq_u32(phase, vreinterpretq_s32_u32(zeros));
+    const auto exponent = vshlq_n_u32(vsubq_u32(vdupq_n_u32(125), zeros), 23);
+    const auto bits = vaddq_u32(exponent, vshrq_n_u32(normalized, 8));
+    const F32x4 x {vreinterpretq_f32_u32(vbicq_u32(bits, vceqq_u32(phase, vdupq_n_u32(0))))};
+
+    // Let x = n / 2^24. From 1 down to 0.5 the spacing is 2^-24. Build
+    // 1 - x/2 directly, including ties, without rounding a second time.
+    const auto n = vshrq_n_u32(phase, 8);
+    const auto complement = vsubq_u32(vdupq_n_u32(0x3f800000u), roundUnits<1>(n));
+
+    // The two other offsets use 1.5*x = 3n / 2^25. Below 0.5 this is exact.
+    // Above 0.5 the product rounds in units of 2 or 4 in that numerator.
+    // Rounding to 2 then 4 agrees with rounding straight to 4 for integer
+    // numerators (the two odd neighbours of a tie round away from the tie).
+    const auto triple = vaddq_u32(n, vshlq_n_u32(n, 1));
+    const auto u = roundUnits<2>(triple); // spacing 2^-23
+    const auto v = roundUnits<3>(triple); // spacing 2^-22
+
+    // Use the smaller encoding on either side of each exponent boundary.
+    // 2 - scaled crosses 1.0, and |scaled - 2.5| crosses 2.0.
+    const auto down = vminq_u32(vsubq_u32(vdupq_n_u32(0x40000000u), u),
+                                 vsubq_u32(vdupq_n_u32(0x40800000u), vshlq_n_u32(u, 1)));
+    const auto up = vminq_u32(vsubq_u32(vdupq_n_u32(0xc0200000u), v),
+                               vsubq_u32(vdupq_n_u32(0xc0400000u), u));
+
+    // Keep the same floating-point products and sums as weightsFor.
+    const auto x2 = x * x;
+    const auto half = F32x4::splat(0.5f);
+    const auto wm1 = accumulateTap(F32x4::splat(-0.5f), {vreinterpretq_f32_u32(complement)}, x) * x;
+    const auto w0 = accumulateTap(F32x4::splat(1.0f), {vreinterpretq_f32_u32(up)}, x2);
+    const auto w1 = accumulateTap(half, {vreinterpretq_f32_u32(down)}, x) * x;
+    return {wm1, w0, w1, (base::simd::halfFraction(x) - half) * x2};
+}
+
+// Rebase the first tap so all 64 output positions fit in an unsigned 8.24
+// cursor. The caller checked that no fractional bits would be lost.
+APP_HOT APP_NOINLINE void exactBlock(const float* const* src, Fixed pos, Fixed step, float* const* dst) noexcept
+{
+    const auto first = static_cast<std::ptrdiff_t>(indexOf(pos)) - 1;
+    const auto* left = src[0] + first;
+    const auto* right = src[1] + first;
+    const auto low = static_cast<std::uint32_t>(pos);
+    const auto delta = vdupq_n_u32(static_cast<std::uint32_t>(step));
+    const uint32x4_t lanes {0, 1, 2, 3};
+    auto phase = vmlaq_u32(vdupq_n_u32(low), delta, lanes);
+    const auto stride = vshlq_n_u32(delta, 2);
+    const auto increment = static_cast<std::uint32_t>(step >> 8);
+    auto p = low >> 8;
+    float* d0 = dst[0];
+    float* d1 = dst[1];
+    const auto* end = d0 + 64;
+    while (d0 != end)
+    {
+        const auto p1 = p + increment, p2 = p1 + increment, p3 = p2 + increment;
+        const auto tap = [](std::uint32_t at) { return static_cast<std::ptrdiff_t>(at >> 24); };
+        const std::ptrdiff_t i[4] = {tap(p), tap(p1), tap(p2), tap(p3)};
+        const auto w = exactWeights(phase);
+        phase = vaddq_u32(phase, stride);
+        p = p3 + increment;
+        hermiteGroup(left, i, w.wm1, w.w0, w.w1, w.w2).store(d0);
+        hermiteGroup(right, i, w.wm1, w.w0, w.w1, w.w2).store(d1);
+        d0 += 4;
+        d1 += 4;
+    }
+}
+
 APP_ALWAYS_INLINE Weights cycleWeights(HermiteCycle& cycle, F32x4 x) noexcept
 {
     const auto i = cycle.next;
@@ -195,6 +278,12 @@ void hermiteBlock(const float* const* src, Fixed pos, Fixed step, float* const* 
                   HermiteCycle* cycle) noexcept
 {
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    if (cycle == nullptr && frames == 64 && pos >= 0 && step > 0 && step <= 2 * kOne &&
+        ((pos | step) & 255) == 0 && base::simd::nearestRounding())
+    {
+        exactBlock(src, pos, step, dst);
+        return;
+    }
     if (cycle != nullptr && frames > 0 && frames % 4 == 0)
     {
         const auto increment = static_cast<std::uint32_t>(step);

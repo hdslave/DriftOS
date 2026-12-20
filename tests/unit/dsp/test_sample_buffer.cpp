@@ -345,3 +345,65 @@ TEST_CASE("sample buffer: retain / release count, a release to zero bumps the co
     dsp::retain(nullptr); // ignored
     dsp::release(nullptr);
 }
+
+TEST_CASE("sample buffer: the prepared stereo pair preserves every signed value and both pads",
+          "[dsp][sample][warm]")
+{
+    constexpr int frames = 65536;
+    Ptr b(dsp::allocateSampleBuffer(frames, 2, 44100.0, SampleFormat::Int16));
+    REQUIRE(b);
+    for (int i = 0; i < frames; ++i)
+    {
+        dsp::writableInt16(b.get(), 0)[i] = static_cast<std::int16_t>(i - 32768);
+        dsp::writableInt16(b.get(), 1)[i] = static_cast<std::int16_t>(32767 - i);
+    }
+    const auto bytes = dsp::sampleBufferBytes(b.get());
+    dsp::prepareStereoView(*b);
+    const auto* view = b->stereoView.load();
+    REQUIRE(view != nullptr);
+    dsp::prepareStereoView(*b);
+    CHECK(b->stereoView.load() == view);
+    CHECK(b->floats(0) == nullptr);
+    CHECK(dsp::sampleBufferBytes(b.get()) == bytes);
+    for (int c = 0; c < 2; ++c)
+    {
+        const auto* channel = view + c * dsp::viewStride(frames);
+        int differences = 0;
+        for (int i = -b->pad; i < frames + b->pad; ++i)
+            if (bitsOf(channel[i]) != bitsOf(dsp::toFloat(b->int16s(c)[i])))
+                ++differences;
+        CHECK(differences == 0);
+    }
+}
+
+TEST_CASE("sample buffer: stereo playback preparation stops at the shared limit and recovers after free",
+          "[dsp][sample][warm]")
+{
+    constexpr int frames = 65533;
+    std::vector<Ptr> samples;
+    for (int i = 0; i < 17; ++i)
+    {
+        samples.emplace_back(dsp::allocateSampleBuffer(frames, 2, 44100.0, SampleFormat::Int16));
+        REQUIRE(samples.back());
+        dsp::prepareStereoView(*samples.back());
+    }
+    REQUIRE(samples.front()->stereoView.load() != nullptr);
+    REQUIRE(samples.back()->stereoView.load() == nullptr);
+    CHECK(dsp::sampleAt(*samples.back(), 0, 0) == 0.0f);
+    samples.front().reset();
+    dsp::prepareStereoView(*samples.back());
+    CHECK(samples.back()->stereoView.load() != nullptr);
+
+    samples.clear();
+    for (const auto format : {SampleFormat::Int16, SampleFormat::Float32, SampleFormat::Int24})
+    {
+        Ptr b(dsp::allocateSampleBuffer(1024, format == SampleFormat::Int16 ? 1 : 2, 44100.0, format));
+        REQUIRE(b);
+        dsp::prepareStereoView(*b);
+        CHECK(b->stereoView.load() == nullptr);
+    }
+    Ptr large(dsp::allocateSampleBuffer(65537, 2, 44100.0, SampleFormat::Int16));
+    REQUIRE(large);
+    dsp::prepareStereoView(*large);
+    CHECK(large->stereoView.load() == nullptr);
+}

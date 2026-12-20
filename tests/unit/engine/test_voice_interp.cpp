@@ -464,3 +464,35 @@ TEST_CASE("voice.layers: a shared sample and phase still need the right interpol
             }
         }
 }
+
+TEST_CASE("voice.hermite: exact pitch blocks and their Q32 fallbacks keep the original tap origin",
+          "[voice][interp][simd]")
+{
+    const auto l = noise(512, 312), r = noise(512, 913);
+    const float* src[] {l.data() + 8, r.data() + 8};
+    constexpr int frames = engine::kBlockFrames;
+    float a[2][frames], b[2][frames];
+    float* expected[] {a[0], a[1]};
+    float* actual[] {b[0], b[1]};
+    const auto check = [&](k::Fixed pos, k::Fixed step) {
+        CAPTURE(pos, step);
+        k::scalar::hermite4(src, 2, pos, step, expected, frames);
+        k::vector::hermiteBlock(src, pos, step, actual, frames, nullptr);
+        REQUIRE(std::memcmp(a, b, sizeof a) == 0);
+    };
+    // Exercise the 24-bit grid, both directions of tie-breaking in 1 - x/2,
+    // and positions one tick away. A nonzero source offset exposes a double rebase.
+    const k::Fixed steps[] {256, k::kOne / 2 + 256, k::kOne - 256, k::kOne, 2 * k::kOne,
+                            k::kOne / 2 + 128, k::kOne + 1, 2 * k::kOne + 256, -k::kOne};
+    for (const auto step : steps)
+        for (const auto low : {0u, 1u, 256u, 512u, 768u, 0x7fffff00u, 0x80000100u, 0xffffff00u, 0xffffffffu})
+            check(181 * k::kOne + low, step);
+
+    std::mt19937 random(9841);
+    for (int n = 0; n < 1024; ++n)
+    {
+        const k::Fixed pos = (n % 256) * k::kOne + (random() & 0xffffff00u);
+        const k::Fixed step = static_cast<k::Fixed>((random() & 0xffffff00u) + 256ll);
+        check(pos, step);
+    }
+}

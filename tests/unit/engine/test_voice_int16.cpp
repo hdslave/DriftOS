@@ -558,6 +558,10 @@ TEST_CASE("voice.int16: a one-shot can replay a shifted block only at its exact 
     namespace k = engine::voice::kernels;
     const Pair a(32000, 2, 75u, dsp::SampleFormat::Int16);
     const Pair b(32000, 2, 76u, dsp::SampleFormat::Int16);
+    // Exercise the packed and prepared readers with the same window. A change
+    // of buffer must invalidate the old data even if the cursor still matches.
+    dsp::prepareStereoView(*b.packed);
+    REQUIRE(b.packed->stereoView.load() != nullptr);
     auto window = std::make_unique<engine::voice::HermiteWindow>();
     engine::voice::Head h;
     engine::StereoBlock actual, expected;

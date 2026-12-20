@@ -141,7 +141,13 @@ bool EngineBridge::installSample(int scene, int track, const dsp::SampleBuffer* 
                                  float sampleBpm) noexcept
 {
     if (buffer != nullptr)
+    {
         dsp::retain(buffer);
+#if defined(APP_PLATFORM_imx6)
+        // Prepare once on the posting thread. The audio thread only reads published views.
+        dsp::prepareStereoView(*buffer);
+#endif
+    }
     return postInstall({keepVoice ? InstallKind::LiveSample : InstallKind::Sample, static_cast<std::uint8_t>(scene),
                         static_cast<std::uint8_t>(track), buffer, nullptr, buffer ? sampleBpm : 0.0f});
 }

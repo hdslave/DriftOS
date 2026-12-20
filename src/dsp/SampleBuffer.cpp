@@ -34,6 +34,13 @@ constexpr std::size_t kHeader = (sizeof(Block) + kAlign - 1) / kAlign * kAlign;
 
 std::atomic<std::uint64_t> zeroReleases{0};
 
+// Shared by all engines. Keep this separate from the library's packed sample
+// budget and bound both the total storage and the work of one installation.
+constexpr std::size_t kViewLimit = 8u << 20;
+constexpr int kMaxViewFrames = 65536;
+static_assert(std::atomic<const float*>::is_always_lock_free);
+std::atomic<std::size_t> viewBytes {0};
+
 std::size_t strideFor(std::int64_t frames, SampleFormat format) noexcept
 {
     const std::size_t b = static_cast<std::size_t>(frames) * bytesPerSample(format) + 2 * kAlign;
@@ -127,6 +134,39 @@ bool packInt24(const float* in, Int24* out, std::int64_t count) noexcept
     return differs == 0;
 }
 
+void prepareStereoView(const SampleBuffer& b) noexcept
+{
+    if (! b.managed || b.format != SampleFormat::Int16 || b.channels != 2 || b.frames < 64 ||
+        b.frames > kMaxViewFrames || b.stereoView.load(std::memory_order_relaxed) != nullptr)
+        return;
+    const auto stride = viewStride(b.frames);
+    const auto bytes = 2 * stride * sizeof(float);
+    auto used = viewBytes.load(std::memory_order_relaxed);
+    do
+    {
+        if (used > kViewLimit - bytes)
+            return;
+    } while (! viewBytes.compare_exchange_weak(used, used + bytes, std::memory_order_relaxed));
+
+    auto* view = new (std::nothrow) float[2 * stride]; // rt-ok: message thread installation
+    if (view != nullptr)
+    {
+        for (int c = 0; c < 2; ++c)
+        {
+            float* channel = view + c * stride;
+            std::memset(channel, 0, SampleBuffer::pad * sizeof(float));
+            readFrames(b, c, 0, static_cast<int>(b.frames), channel + SampleBuffer::pad);
+            const auto end = SampleBuffer::pad + static_cast<std::size_t>(b.frames);
+            std::memset(channel + end, 0, (stride - end) * sizeof(float));
+        }
+        const float* empty = nullptr;
+        if (b.stereoView.compare_exchange_strong(empty, view + SampleBuffer::pad, std::memory_order_release))
+            return;
+        delete[] view; // rt-ok: another message thread published first
+    }
+    viewBytes.fetch_sub(bytes, std::memory_order_relaxed);
+}
+
 void retain(const SampleBuffer* b) noexcept
 {
     if (b != nullptr)
@@ -172,6 +212,7 @@ SampleBuffer* allocateSampleBuffer(std::int64_t frames, int channels, double sam
     auto* data = static_cast<unsigned char*>(memory) + kHeader; // 16-aligned
     std::memset(data, 0, block->stride * static_cast<std::size_t>(channels));
     SampleBuffer& b = block->buffer;
+    b.managed = true;
     b.frames = frames;
     b.channels = static_cast<std::uint8_t>(channels);
     b.format = format;
@@ -210,6 +251,11 @@ void freeSampleBuffer(const SampleBuffer* b) noexcept
         return;
     assert(b->refs.load(std::memory_order_acquire) == 0 && "freeing a buffer that is still referenced");
     Block* block = blockOf(b);
+    if (auto* view = b->stereoView.load(std::memory_order_acquire))
+    {
+        delete[] (view - SampleBuffer::pad); // rt-ok: owner after last reference
+        viewBytes.fetch_sub(2 * viewStride(b->frames) * sizeof(float), std::memory_order_relaxed);
+    }
     block->~Block();
     ::operator delete(static_cast<void*>(block), std::align_val_t{kAlign}); // rt-ok: owner's collector thread
 }

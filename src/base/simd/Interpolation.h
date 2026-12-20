@@ -40,6 +40,13 @@ APP_ALWAYS_INLINE F32x4 linearFrames(const float* a, const float* b, const float
 }
 
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+APP_ALWAYS_INLINE bool nearestRounding() noexcept
+{
+    unsigned fpscr;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
+    return (fpscr & (3u << 22)) == 0;
+}
+
 APP_ALWAYS_INLINE bool sameBits(F32x4 a, F32x4 b) noexcept
 {
     const auto diff = vreinterpretq_u64_u32(veorq_u32(vreinterpretq_u32_f32(a.v), vreinterpretq_u32_f32(b.v)));
@@ -88,9 +95,7 @@ public:
         values_ = vmlaq_u32(vdupq_n_u32(start), stride, index);
         delta_ = vshlq_n_u32(stride, 2);
         // ARMv7 NEON always rounds to nearest. Use the original conversion for other VFP rounding modes.
-        unsigned fpscr;
-        __asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
-        nearest_ = (fpscr & (3u << 22)) == 0;
+        nearest_ = nearestRounding();
  #endif
 #else
         (void) start;

@@ -18,6 +18,7 @@
 // Life cycle (one immutable object shared by the library pool, the swap slots and the voices):
 //   worker          allocateSampleBuffer → fill writableChannel / writableInt16 / writableInt24 → contentId → hand
 //                   to the pool
+//   message thread  optionally publish a padded playback view on the unit after filling the packed data
 //   any thread      retain / release (wait-free, RT-safe; the audio thread only decrements)
 //   owner (pool)    freeSampleBuffer once refs == 0 — never on the audio thread. A release that reaches 0 bumps
 //                   zeroReleaseCount(), so the owner's collector knows a sweep is worth it (the audio thread never
@@ -55,10 +56,15 @@ struct SampleBuffer
     std::int64_t frames;
     std::uint8_t channels;                   // 1 or 2 (more are mixed down on load)
     SampleFormat format;                     // how data[] holds the frames
+    bool managed = false;                    // the allocator also owns any prepared playback view
     double sampleRate;                       // = engine rate (resampled on load)
     const void* data[2];                     // planar, 16-byte aligned, data[i][-pad … frames+pad) readable
     std::uint64_t contentId;                 // content hash (pool key)
     mutable std::atomic<std::uint32_t> refs; // 0 → the owner's collector frees it
+
+    // Only buffers owned by the allocator can publish a playback view. It stays
+    // valid until the buffer's owner frees it. All ordinary readers keep using data[].
+    mutable std::atomic<const float*> stereoView {nullptr};
 
     const float* floats(int c) const noexcept
     {
@@ -115,6 +121,14 @@ bool packInt16(const float* in, std::int16_t* out, std::int64_t count) noexcept;
 // The same for packed 24-bit values (toFloat(out[i]) == in[i] bit for bit).
 bool packInt24(const float* in, Int24* out, std::int64_t count) noexcept;
 
+// Message thread, after the packed channels are final. This optional cache has its own
+// 8 MiB ceiling across all engines. Each sample has at most one padded pair of channels.
+// A missing view always falls back to reading the packed channels.
+void prepareStereoView(const SampleBuffer& b) noexcept;
+inline std::size_t viewStride(std::int64_t frames) noexcept
+{
+    return (static_cast<std::size_t>(frames) + 2 * SampleBuffer::pad + 3u) & ~std::size_t {3};
+}
 void retain(const SampleBuffer*) noexcept;  // RT-safe
 void release(const SampleBuffer*) noexcept; // RT-safe; never frees
 
@@ -129,7 +143,8 @@ std::int16_t* writableInt16(SampleBuffer* buffer, int c) noexcept;
 Int24* writableInt24(SampleBuffer* buffer, int c) noexcept;
 // Frees a buffer from allocateSampleBuffer (nullptr is ignored). Precondition: refs == 0, no reader left.
 void freeSampleBuffer(const SampleBuffer* buffer) noexcept;
-// Bytes the allocation holds (the memory meter counts these).
+// Bytes in the pool allocation. The memory meter counts these. Prepared playback
+// views use a separate process-wide allowance, independent of the sample pool.
 std::size_t sampleBufferBytes(const SampleBuffer* buffer) noexcept;
 std::size_t sampleBufferBytesFor(std::int64_t frames, int channels,
                                  SampleFormat format = SampleFormat::Float32) noexcept;
