@@ -21,6 +21,16 @@ constexpr double divisor(int index) noexcept
     const auto r = rate(index);
     return static_cast<double>(r.denominator) / r.numerator;
 }
+// Triplet rates keep their even subdivisions. Other rates delay the second hit of each pair.
+constexpr double swingForRate(int index, double swing) noexcept
+{
+    return rate(index).denominator % 3 == 0 ? 0.0 : swing;
+}
+constexpr double swingDelay(int repeat, double swing) noexcept
+{
+    return (repeat & 1) != 0 ? swing : 0.0;
+}
+
 // Printed roll shapes are saved IDs. Their time is measured from the main hit, as a
 // percentage of one retrigger interval. The original hit always keeps its velocity.
 enum Roll : unsigned char { Straight, Ghost, Lift, Answer, Pickup, Turn };

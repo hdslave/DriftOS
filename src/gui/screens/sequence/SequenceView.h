@@ -35,6 +35,7 @@ struct SequenceView : SequenceControls
 {
     std::array<StepCellView, base::kStepsPerPattern> cells {}; // the selected track's steps (0-based)
     int playStep = 0;                                          // 1–128 while the transport plays this pattern, 0 = none
+    double retriggerSwing = 0.0;
     float playFraction = 0;                                    // position inside the playing step 0–1
     int sliceCount = 0;                                        // playable slices in the selected sample
     // GENERATE: the grid shows the rhythm the track will play. `programmed` is the stored triggers underneath it

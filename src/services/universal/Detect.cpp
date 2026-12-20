@@ -119,7 +119,8 @@ void driftOsTrace(int chunk, const Value& v, Trace& trace)
                                             tag<&model::ProjectSettings::sendIntoMaster>(),
                                             tag<&model::ProjectSettings::stockSwing>(),
                                             tag<&model::ProjectSettings::mode2000>(),
-                                            tag<&model::ProjectSettings::stockPlayback>()});
+                                            tag<&model::ProjectSettings::stockPlayback>(),
+                                            tag<&model::ProjectSettings::retriggerSwing>()});
         trace.driftOs |= anyOf(member(v, tag<&Project::origin>()), {tag<&model::ProjectOrigin::nativeEnvelopeTiming>()});
         if (const auto* ribbon = member(v, tag<&Project::ribbon>()))
         {

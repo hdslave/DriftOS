@@ -135,6 +135,44 @@ TEST_CASE("perf.retrig: every ratchet onset lands on t0 + round(k * speed * step
                 }
 }
 
+TEST_CASE("perf.retrig: swing delays alternate repeats and gates follow the swung hits", "[perf][retrig][swing]")
+{
+    RetriggerScheduler s;
+    const NoteEvent e {.track = 2, .velocity = 100, .kind = NoteKind::On, .frame = 17};
+    CHECK(s.onStep(e, {5, 2}, 400.0, 200, 0.75) == 192);
+    Recorder r;
+    drain(s, r);
+    REQUIRE(r.abs == std::vector<long long> {192, 217, 392, 417});
+    REQUIRE(r.offs.size() == 4);
+    CHECK(r.offs[0].at == 217);
+    CHECK(r.offs[1].at == 392);
+    CHECK(r.offs[2].at == 417);
+    CHECK(r.offs[3].at == 617);
+    for (std::size_t i = 0; i < r.offs.size(); ++i)
+        CHECK(r.offs[i].id == r.events[i].noteId);
+
+    s.reset();
+    r = Recorder {};
+    s.onStep(e, {5, 6}, 16.0, 0, 0.75); // one frame per repeat interval
+    drain(s, r);
+    CHECK(r.abs == std::vector<long long> {18, 19, 20, 21});
+}
+
+TEST_CASE("perf.retrig: triplets and shaped rolls keep their own timing with swing on", "[perf][retrig][swing]")
+{
+    RetriggerScheduler s;
+    NoteEvent e {.track = 2, .velocity = 100, .kind = NoteKind::On};
+    const auto tripletRate = GENERATE(1, 3, 7, 8);
+    CHECK(s.onStep(e, {3, static_cast<std::uint8_t>(tripletRate)}, 1200.0, 0, 0.75) ==
+          static_cast<std::int64_t>(1200.0 * seq::retrigFraction(tripletRate)));
+    s.reset();
+    e.rollShape = base::retrig::Turn;
+    s.onStep(e, {4, 2}, 400.0, 0, 0.75);
+    Recorder r;
+    drain(s, r);
+    CHECK(r.abs == std::vector<long long> {114, 209, 287});
+}
+
 TEST_CASE("perf.retrig: a new step of the track cancels its pending repeats; other tracks keep theirs", "[perf][retrig]")
 {
     RetriggerScheduler s;

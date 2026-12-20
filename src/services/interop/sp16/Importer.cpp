@@ -1220,6 +1220,7 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
     p.origin.format = "sp16-prj";
     p.origin.importer = kImporterVersion;
     mapProjectProps(c, in.props, p);
+    p.settings.retriggerSwing = false; // The stock project format has no retrigger swing switch.
     int versionNo = 3;
     if (! in.props.versionNo)
         c.approx("Project.versionNo", "absent", "3", "read as the current format (the firmware refuses it)", Fw);

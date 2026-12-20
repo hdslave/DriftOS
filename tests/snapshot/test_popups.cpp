@@ -112,9 +112,9 @@ TEST_CASE("snapshot.popup utility.touchStrip.pitchRange: v1's frame pixel for pi
     check(popupDiff("utility.touchStrip.pitchRange"));
 }
 
-TEST_CASE("snapshot.popup bpmQuantize: v1's frame pixel for pixel", "[snapshot][popup]")
+TEST_CASE("snapshot.popup bpmQuantize: the tempo and swing controls match their reference frame", "[snapshot][popup]")
 {
-    check(popupDiff("bpmQuantize"));
+    check(popupDiff("bpmQuantize", [](auto& fx) { fx.values.set("project.retriggerSwing", 0, 1); }));
 }
 
 TEST_CASE("snapshot.popup fx.select: the groups STOCK, NEW and PLUGIN match their reference frame", "[snapshot][popup]")

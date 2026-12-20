@@ -507,7 +507,8 @@ void putPatternPrints(edit::CommandGroup& group, const Project& project, int sce
             // recorded from the same notes plays them, else the pattern keeps the part it plays (a frozen track
             // stays as it is until UNFREEZE, whatever its notes do).
             const auto signature =
-                printSignature(project.scenes[at(scene)], *notes, t, motion[at(t)], project.settings.swing);
+                printSignature(project.scenes[at(scene)], *notes, t, motion[at(t)], project.settings.swing,
+                               project.settings.retriggerSwing);
             const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
                                             [&](const auto& phrase) { return phrase.signature == signature; });
             if (match == clip.phrases.end())
@@ -839,7 +840,7 @@ bool conditional(const Pattern& p, const Track& tr, int step, int t)
 }
 } // namespace
 
-std::string printSignature(const Scene& scene, const Pattern& p, int track, Lanes lanes, int swing)
+std::string printSignature(const Scene& scene, const Pattern& p, int track, Lanes lanes, int swing, bool retriggerSwing)
 {
     using namespace services::store;
     const auto encoded = []<typename T>(const T& value) { return codec::encodeValue(value, codec::defaultOf<T>()); };
@@ -862,6 +863,8 @@ std::string printSignature(const Scene& scene, const Pattern& p, int track, Lane
                                                 : cbor::Value(static_cast<double>(sw) / kPerStepPercent);
     auto inputs = fields(p.length, encoded(column.cells), encoded(column.locks), encoded(lanes), timingOf(p, column),
                          std::move(swingValue));
+    if (retriggerSwing && sw > 0)
+        inputs.emplace_back(true); // The original signature still applies to straight retriggers.
     const auto group = scene.tracks[at(track)].chokeGroup;
     if (group)
     {
@@ -900,15 +903,15 @@ std::string printSignature(const Scene& scene, const Pattern& p, int track, Lane
     return base::Sha256::hex(base::Sha256::of(cbor::encode(cbor::Value(std::move(inputs)))));
 }
 
-std::string printSignature(const Scene& scene, int pattern, int track, int swing, int maxSteps)
+std::string printSignature(const Scene& scene, int pattern, int track, int swing, int maxSteps, bool retriggerSwing)
 {
     const auto& p = scene.patterns[at(pattern)];
     auto lanes = lanesOf(scene.tracks[at(track)], pattern);
     if (p.length <= maxSteps)
-        return printSignature(scene, p, track, std::move(lanes), swing);
+        return printSignature(scene, p, track, std::move(lanes), swing, retriggerSwing);
     auto played = p;
     played.length = model::playedSteps(p.length, maxSteps);
-    return printSignature(scene, played, track, std::move(lanes), swing);
+    return printSignature(scene, played, track, std::move(lanes), swing, retriggerSwing);
 }
 
 std::string_view freezeRefusal(const Scene& scene, int track, int maxSteps)
@@ -1301,8 +1304,10 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
                                       : nullptr;
             for (int pat = 0; pat < base::kPatterns; ++pat)
             {
-                const auto signature = printSignature(*after, pat, t, p.settings.swing);
-                if (playing && signature == printSignature(destination, pat, t, p.settings.swing))
+                const auto signature = printSignature(*after, pat, t, p.settings.swing, base::kStepsPerPattern,
+                                                      p.settings.retriggerSwing);
+                if (playing && signature == printSignature(destination, pat, t, p.settings.swing, base::kStepsPerPattern,
+                                                           p.settings.retriggerSwing))
                 {
                     clip.start[at(pat)] = playing->start[at(pat)];
                     clip.length[at(pat)] = playing->length[at(pat)];

@@ -169,7 +169,7 @@ TEST_CASE("BPM/QUANTIZE: count-in uses the saved setting and responds to touch a
     CHECK(fx.drewText("COUNT IN"));
     CHECK(fx.values.get("transport.preCount", 0) == 1);
 
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         fx.send({Kind::Press, Control::SelectorPush});
     fx.send({Kind::Turn, Control::Selector, 1});
     CHECK(fx.values.get("transport.preCount", 0) == 2);
@@ -177,4 +177,22 @@ TEST_CASE("BPM/QUANTIZE: count-in uses the saved setting and responds to touch a
     CHECK(fx.values.get("transport.preCount", 0) == 2);
     fx.tap(515, 664);
     CHECK(fx.values.get("transport.preCount", 0) == 0);
+}
+
+TEST_CASE("BPM/QUANTIZE: retrigger swing is editable by touch and the selector", "[gui][popup][swing]")
+{
+    BpmFixture fx;
+    constexpr std::string_view key = "project.retriggerSwing";
+    fx.values.set("project.swing", 0, 150);
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    fx.settle();
+    CHECK(fx.drewText("RETRIGGER SWING"));
+    CHECK(fx.values.get(key, 0) == 0);
+    fx.send({Kind::Press, Control::SelectorPush}); // SWING
+    fx.send({Kind::Press, Control::SelectorPush}); // RETRIGGER SWING
+    fx.send({Kind::Turn, Control::Selector, 1});
+    CHECK(fx.values.get(key, 0) == 1);
+    fx.tap(992, 318);
+    CHECK(fx.values.get(key, 0) == 0);
+    CHECK(fx.values.get("project.swing", 0) == 150);
 }

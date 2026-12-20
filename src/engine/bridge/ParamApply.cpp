@@ -360,6 +360,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             e.sampling().setLimiter(on(v));
             return true;
         case ParamId::ProjectSwing: e.sequencer().setSwing(roundi(v)); return true;
+        case ParamId::ProjectRetriggerSwing: e.perf().setRetriggerSwing(on(v)); return true;
         case ParamId::ProjectMasterKey: // MIDI FX: the scale of PITCH / NOTE ECHO with SCALE ON
         {
             const int key = clampTo<int>(v, 0, params::masterKey::kLast);

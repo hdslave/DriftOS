@@ -50,6 +50,7 @@ public:
 
     // ---- audio thread ----
     void setRetrig(int scene, int track, int count, int speedIndex) noexcept;
+    void setRetriggerSwing(bool on) noexcept { retriggerSwing_ = on; }
 
     void process(const BlockContext& ctx, const BlockBuffers::Timing& timing, notes::NoteRouter& router) noexcept;
     void afterRouter(const notes::NoteRouter& router) noexcept;
@@ -89,5 +90,6 @@ private:
     Sequencer* seq_ = nullptr;
     double sampleRate_ = base::kEngineRate;
     int scene_ = 0, emitted_ = 0;
+    bool retriggerSwing_ = false;
 };
 } // namespace engine::seq

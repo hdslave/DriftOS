@@ -193,6 +193,8 @@ POLYMETER gives each track its own loop and rate. CONDITION picks which passes c
 
 *Screenshot.* An earlier SEQUENCE screen with SHIFT held. Knob 2 now shows CONDITION beside PROBABILITY.
 
+**Swing your retriggers.** Open BPM/QUANTIZE and tap RETRIGGER SWING directly below SWING. The project’s SWING amount delays every other repeat at the selected RETRIGGER SPD. Triplet rates stay even, and FUNKY ROLL keeps its own stroke timing. New projects start with the switch on. Older projects open with it off.
+
 ### GENERATE, in depth
 
 **On main** · [Open the eight-track listening lab](generator.html) in your extracted Quest folder. Press PLAY and try the conga against the rim. In KIT, five tracks use generators and three play programmed steps. The browser synthesizes the drums. The sampler has its own engine. The single-track lab in the [web manual](index.html#generate) is still available for detailed cell and clock edits.

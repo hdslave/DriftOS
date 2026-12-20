@@ -6,7 +6,8 @@
 //              f = the speed's step fraction (base::retrig::kRates),
 //              stepSamples = the unswung step length at the step's tempo (15 · rate / BPM), t0 = the step's swung and
 //              offset frame as the sequencer emitted it. Rounded per repeat from t0 (no accumulated drift). The
-//              interval is fixed when the step fires (our choice): a tempo change meanwhile moves only later steps.
+//              tempo and swing are latched when the step fires. With RETRIGGER SWING on, odd repeats are delayed
+//              by the swing fraction of one repeat interval. Triplet rates and explicitly shaped rolls keep their timing.
 //   events     each repeat is a NoteEvent of the step's kind (On: envelope + sample restart; Half: envelope only,
 //              OQ-09 "ratchets follow the step's kind"), source Retrigger, the step's velocity and note offset. The
 //              step's locks are copied into this scheduler (the pattern object may be retired while repeats are still
@@ -102,7 +103,8 @@ public:
     // The sequencer's step event itself (kind, velocity, note offset, frame; its locks are copied). gateFrames > 0:
     // the track is gated (each repeat gets a noteId and an Off). Returns the absolute frame of the first repeat, or −1
     // when nothing was scheduled.
-    std::int64_t onStep(const notes::NoteEvent& step, RetrigSpec spec, double stepSamples, std::int64_t gateFrames) noexcept;
+    std::int64_t onStep(const notes::NoteEvent& step, RetrigSpec spec, double stepSamples, std::int64_t gateFrames,
+                        double swing = 0.0) noexcept;
 
     bool shaped(int track) const noexcept { return pending_[static_cast<std::size_t>(track & kTrackMask)].rollShape != 0; }
     void cancel(int track) noexcept { active_ = static_cast<std::uint16_t>(active_ & ~(1u << (track & kTrackMask))); }
@@ -218,7 +220,7 @@ private:
     struct Pending
     {
         std::int64_t origin = 0, nextAt = 0; // absolute frames: the step, the next repeat
-        double step = 0.0, divisor = 1.0;    // repeat k at origin + round(k · step / divisor)
+        double step = 0.0, divisor = 1.0, swing = 0.0;
         std::uint8_t next = 0, count = 0;    // index of the next repeat (1 …), the step's count
         std::uint8_t velocity = 0, rollShape = 0;
         std::int8_t semitones = 0;
@@ -243,7 +245,8 @@ private:
             const int time = base::retrig::stroke(p.rollShape, k).time;
             return static_cast<std::int64_t>(time * p.step / (100.0 * p.divisor) + 0.5);
         }
-        return static_cast<std::int64_t>(static_cast<double>(k) * p.step / p.divisor + 0.5);
+        const double interval = static_cast<double>(k) + base::retrig::swingDelay(k, p.swing);
+        return static_cast<std::int64_t>(interval * p.step / p.divisor + 0.5);
     }
 
     std::array<Pending, kTracks> pending_;

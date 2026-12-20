@@ -240,7 +240,8 @@ public:
     // ---- state (audio thread; tests after the block) ----
     int playStep() const noexcept { return playStep_; } // 0–127 of the current pattern at p0 (the playhead feed)
     bool armed() const noexcept { return armed_; }
-    float swing() const noexcept { return static_cast<float>(swing_ / kStepPpq); } // 0–0.75 step
+    double swingFraction() const noexcept { return swing_ / kStepPpq; } // 0–0.75 step
+    float swing() const noexcept { return static_cast<float>(swingFraction()); }
     model::QuantizeUnit recordQuantize() const noexcept { return quantize_; }
     int trackProbability(int scene, int track) const noexcept
     {

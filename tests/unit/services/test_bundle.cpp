@@ -76,14 +76,14 @@ void corrupt(const fs::path& file)
     f.put('\xff');
 }
 
-// project.cbor as a build before the unit's SWING wrote it: its settings without ProjectSettings::stockSwing (18).
-void withoutStockSwing(const fs::path& bundle)
+// Simulate an older project.cbor by removing a setting and updating the manifest checksum.
+void withoutProjectSetting(const fs::path& bundle, int tag)
 {
     const auto chunk = bundle / "project.cbor";
     auto project = cbor::decode(base::os::readFile(chunk.string()).value()).value();
     for (auto& [key, settings] : project.map())
         if (key.asInt() == 1 && settings.isMap())
-            std::erase_if(settings.map(), [](const auto& field) { return field.first.asInt() == 18; });
+            std::erase_if(settings.map(), [tag](const auto& field) { return field.first.asInt() == tag; });
     const auto out = cbor::encode(project);
     REQUIRE(base::os::writeFileSynced(chunk.string(), out).ok());
     auto manifest = cbor::decode(base::os::readFile((bundle / "manifest.cbor").string()).value()).value();
@@ -324,7 +324,7 @@ TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read 
         auto p = sampleProject();
         p->settings.swing = stored; // as 0.2.1 wrote it (0 = never written: 0.2.1's default 50)
         REQUIRE(saveBundle(*p, bundle).ok());
-        withoutStockSwing(bundle);
+        withoutProjectSetting(bundle, 18); // stockSwing
         auto bytes = base::os::readFile((bundle / "manifest.cbor").string());
         REQUIRE(bytes.ok());
         auto v = cbor::decode(bytes.value()).value();
@@ -579,7 +579,7 @@ TEST_CASE("bundle: SWING counts the unit's %; an earlier build's converts once",
         p->origin.importer = c.importer;
         REQUIRE(saveBundle(*p, bundle).ok());
         CHECK(savedStockSwing(bundle) == (c.stored != 0));
-        withoutStockSwing(bundle);
+        withoutProjectSetting(bundle, 18); // stockSwing
         auto opened = openBundle(bundle);
         REQUIRE(opened.ok());
         CHECK(opened.value().project->settings.swing == c.opens);
@@ -602,6 +602,24 @@ TEST_CASE("bundle: SWING counts the unit's %; an earlier build's converts once",
     p->settings.swing = 225;
     REQUIRE(saveBundle(*p, own).ok());
     CHECK(openBundle(own).value().project->settings.swing == 225);
+}
+
+TEST_CASE("bundle: retrigger swing round-trips and older projects keep straight repeats", "[services][bundle][swing]")
+{
+    const auto dir = scratch("retrigger-swing");
+    const auto bundle = dir / "Song.sixteen";
+    auto p = model::newProject();
+    REQUIRE(p->settings.retriggerSwing);
+    p->settings.swing = 150;
+    p->settings.masterVolumePerScene = true;
+    REQUIRE(saveBundle(*p, bundle).ok());
+    CHECK(openBundle(bundle).value().project->settings.retriggerSwing);
+    withoutProjectSetting(bundle, 23); // retriggerSwing
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    CHECK(opened.value().project->settings.swing == 150);
+    CHECK(opened.value().project->settings.masterVolumePerScene);
+    CHECK_FALSE(opened.value().project->settings.retriggerSwing);
 }
 
 TEST_CASE("bundle: other files and a newer build's chunks survive saves", "[services][bundle]")
@@ -653,7 +671,7 @@ TEST_CASE("bundle: the JSON dump names fields and shows only what differs", "[se
     const auto json = dumpJson(*p);
     CHECK(json.find("\"tempo\": 97.5") != std::string::npos);
     CHECK(json.find("\"name\": \"Verse\"") != std::string::npos);
-    CHECK(json.find("\"notes\": [48, 7, 0, -12]") != std::string::npos);
+    CHECK(json.find("\"notes\": [48, 7, 0, -12, 0, 0, 0, 0]") != std::string::npos);
     CHECK(json.find("\"masterVolume\"") == std::string::npos); // a default
     CHECK(dumpJson(model::Project {}) == "{}\n");
     CHECK(dumpJson(*model::newProject()).find("\"colour\": 15") != std::string::npos); // track 16's palette colour

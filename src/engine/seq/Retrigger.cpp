@@ -7,7 +7,7 @@
 namespace engine::seq
 {
 std::int64_t RetriggerScheduler::onStep(const notes::NoteEvent& step, RetrigSpec spec, double stepSamples,
-                                        std::int64_t gateFrames) noexcept
+                                        std::int64_t gateFrames, double swing) noexcept
 {
     const int t = step.track & kTrackMask;
     cancel(t); // the next own step cancels the previous step's repeats
@@ -27,6 +27,10 @@ std::int64_t RetriggerScheduler::onStep(const notes::NoteEvent& step, RetrigSpec
     p.count = static_cast<std::uint8_t>(count);
     p.velocity = step.velocity;
     p.rollShape = base::retrig::strokes(step.rollShape) == count ? step.rollShape : 0;
+    p.swing = swing > 0.0 && p.rollShape == 0 ? base::retrig::swingForRate(spec.speedIndex, swing) : 0.0;
+    // Leave at least a frame before the next hit, even at synthetic test tempos.
+    if (p.swing > 0.0 && (1.0 - p.swing) * len < divisor)
+        p.swing = 1.0 - divisor / len;
     p.semitones = step.semitones;
     p.key = step.key;
     p.kind = step.kind;

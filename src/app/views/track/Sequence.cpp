@@ -21,6 +21,7 @@
 #include "gui/screens/sequence/GenerateView.h"
 #include "gui/screens/sequence/SequenceView.h"
 #include "model/GenerateKit.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 #include "model/StepCondition.h"
 #include "model/TrackLoop.h"
@@ -138,6 +139,10 @@ struct SequencePart
         stepSpeeds.reset();
         view.stepOffsets.reset();
         view.generative = false;
+        view.retriggerSwing = p.settings.retriggerSwing
+                                  ? std::clamp(p.settings.swing, 0, model::musictime::kMaxSwing) /
+                                        static_cast<double>(model::musictime::kSwingPerStep)
+                                  : 0.0;
         const auto& cells = pat.cells[static_cast<std::size_t>(t)];
         for (int s = 0; s < base::kStepsPerPattern; ++s)
         {
@@ -174,6 +179,7 @@ struct SequencePart
             else if (l.slot == model::LockSlot::RetriggerSpeed)
             {
                 v.retrigSpeed = static_cast<int>(std::lround(l.value));
+                v.rollShape = l.rollShape;
                 stepSpeeds.set(static_cast<std::size_t>(l.step & (base::kStepsPerPattern - 1)));
             }
             else if (l.slot == model::LockSlot::Slice)
@@ -291,7 +297,10 @@ struct SequencePart
                 {
                     cell.retrigCount = d.burst;
                     if (d.rollSpeed >= 0 && ! stepSpeeds[static_cast<std::size_t>(s)])
+                    {
                         cell.retrigSpeed = d.rollSpeed;
+                        cell.rollShape = d.rollShape;
+                    }
                 }
             }
         }

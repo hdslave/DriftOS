@@ -46,9 +46,9 @@ struct Column
 // project's settings.swing, the unit's %: recorded as % of a step, as earlier builds counted it, so a converted older
 // project keeps its phrases).
 std::string printSignature(const model::Scene&, const model::Pattern&, int track, std::vector<model::MotionLane> lanes,
-                           int swing);
+                           int swing, bool retriggerSwing = false);
 std::string printSignature(const model::Scene&, int pattern, int track, int swing,
-                           int maxSteps = base::kStepsPerPattern);
+                           int maxSteps = base::kStepsPerPattern, bool retriggerSwing = false);
 // Why Freeze cannot record the track as one repeating pass per pattern, or "" when it can: every pass of each pattern
 // must play the same notes on the pattern's grid (CONDITION ALWAYS, PROBABILITY 100, no GENERATE, POLYMETER or
 // track FOLLOW ACTIONS). Choke peers must repeat too. Bypass the instrument's MIDI FX where its notes play.

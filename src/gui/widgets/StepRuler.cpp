@@ -53,10 +53,14 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         const float spacing = StepGrid::kPitch / static_cast<float>(base::retrig::divisor(c.retrigSpeed));
         const int repeats =
             c.kind == StepKind::Param ? 1 : std::clamp(c.retrigCount, 1, kStepsPerBar); // RETRIGGER CNT 1–16
+        const bool shaped = c.rollShape != 0 && base::retrig::strokes(c.rollShape) == repeats;
+        const double swing = base::retrig::swingForRate(c.retrigSpeed, m.retriggerSwing);
         float last = x;
         for (int r = 1; r < repeats; ++r)
         {
-            const float rx = start + spacing * static_cast<float>(r);
+            const double interval = shaped ? base::retrig::stroke(c.rollShape, r).time / 100.0
+                                           : r + base::retrig::swingDelay(r, swing);
+            const float rx = start + spacing * static_cast<float>(interval);
             if (rx >= kX0 + kW)
                 break;
             if (rx <= x)

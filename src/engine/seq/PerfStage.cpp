@@ -134,6 +134,7 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
 
     Sink sink {router, seq_};
     const double stepSamples = stepSamplesAt(ctx.sampleRate > 0.0 ? ctx.sampleRate : sampleRate_, ctx.bpm);
+    const double swing = retriggerSwing_ && seq_ != nullptr ? seq_->swingFraction() : 0.0;
     auto cutScene = [&] {
         for (std::uint32_t m = retrig.pendingMask(); m != 0; m &= m - 1)
             emitted_ += retrig.emitUntil(__builtin_ctz(m), sceneCut, sink);
@@ -172,7 +173,7 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
         {
             emitted_ += retrig.emitUntil(t, e.frame, sink); // the previous step's repeats before this one
             const std::int64_t gate = seq_ != nullptr && e.noteId != notes::kNoNote ? seq_->gateFrames(e) : 0;
-            const std::int64_t first = retrig.onStep(e, specOf(scene_, e), stepSamples, gate);
+            const std::int64_t first = retrig.onStep(e, specOf(scene_, e), stepSamples, gate, swing);
             if (first >= 0 && gate > 0)
                 seq_->clampOff(e.noteId, first); // the step's own note ends at its first repeat at the latest
             armedAt_[static_cast<std::size_t>(t)] = static_cast<std::int8_t>(e.frame);

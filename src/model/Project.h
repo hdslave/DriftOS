@@ -42,6 +42,7 @@ struct ProjectSettings // ProjectData
     // until measured) and that sampler's amp envelope. Stock has no such field: the native sidecar carries it.
     bool mode2000 = false;
     bool stockPlayback = false; // Sound Mode: SP16 sample reader for OFF and RESAMPLE
+    bool retriggerSwing = false; // Older projects keep their straight retrigger spacing.
     Unknown unknown {};
     friend bool operator== (const ProjectSettings&, const ProjectSettings&) = default;
 };

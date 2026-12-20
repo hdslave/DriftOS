@@ -392,3 +392,26 @@ TEST_CASE("Frame area + engine: LIVE QNT sends the switch and the QUANTIZE row's
     CHECK(r.host.engine().liveQuant().enabled());
     CHECK(r.host.engine().liveQuant().grid48() == 24);
 }
+
+TEST_CASE("Frame area + engine: RETRIGGER SWING follows the saved project and live edits", "[retrig][swing]")
+{
+    const bool saved = GENERATE(false, true);
+    const bool edit = GENERATE(false, true);
+    auto p = model::newProject();
+    p->settings.swing = 150;
+    p->settings.retriggerSwing = saved;
+    auto& scene = p->scenes[0];
+    scene.patterns[0].cells[0][0].trig = model::Trig::Full;
+    scene.tracks[0].seq.retriggerCount = 4;
+    Rig r(std::move(p));
+    r.run(2);
+    if (edit)
+        REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectRetriggerSwing,
+                                                              base::Scope::project(), saved ? 0.0 : 1.0)));
+    CHECK(r.settings().retriggerSwing == (saved != edit));
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+    r.run(1);
+    const auto& retrig = r.host.engine().perf().retrig;
+    REQUIRE(retrig.pending(0));
+    CHECK(retrig.nextFrame(0) + engine::kBlockFrames == (saved != edit ? 2067 : 1378));
+}

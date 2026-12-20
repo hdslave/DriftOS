@@ -405,6 +405,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
             extras->settings.swing = project.settings.swing;
         extras->settings.mode2000 = project.settings.mode2000;
         extras->settings.stockPlayback = project.settings.stockPlayback;
+        extras->settings.retriggerSwing = project.settings.retriggerSwing;
         extras->midi.output.programPerPattern = project.midi.output.programPerPattern;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
@@ -575,6 +576,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         project.settings.sendIntoMaster = true;
     project.settings.mode2000 = extras->settings.mode2000; // missing sound settings default to OFF
     project.settings.stockPlayback = extras->settings.stockPlayback;
+    project.settings.retriggerSwing = extras->settings.retriggerSwing;
     project.midi.output.programPerPattern = extras->midi.output.programPerPattern;
     // Sidecars written before the port do not override newly readable Tristan fields.
     if (flag("stripBanks"))

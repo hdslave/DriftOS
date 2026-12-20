@@ -111,7 +111,9 @@ using engine::Engine;
 using params::ParamId;
 
 // A dense synthetic burst across all stock rates, including the 2/3-step interval.
-BENCH(stock_retrigger_rates, 30000)
+namespace
+{
+void retriggerRates(bench::State& state, double swing)
 {
     struct Sink
     {
@@ -128,12 +130,19 @@ BENCH(stock_retrigger_rates, 30000)
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto index = static_cast<std::uint8_t>(t % engine::seq::kRetrigSpeeds);
-            scheduler->onStep(t, 0, 100, {16, index}, 32.0);
+            const engine::notes::NoteEvent step {.track = static_cast<std::uint8_t>(t), .velocity = 100,
+                                                  .kind = engine::notes::NoteKind::On};
+            scheduler->onStep(step, {16, index}, 32.0, 0, swing);
         }
         bench::doNotOptimize(scheduler->emitBlock(sink));
         scheduler->endBlock();
     });
 }
+
+} // namespace
+
+BENCH(stock_retrigger_rates, 30000) { retriggerRates(state, 0.0); }
+BENCH(swung_retrigger_rates, 30000) { retriggerRates(state, 0.75); }
 
 BENCH(stock_sample_onsets, 120000)
 {

@@ -63,6 +63,7 @@ const SampleRef* Project::sample(std::string_view id) const noexcept
 std::unique_ptr<Project> newProject()
 {
     auto p = std::make_unique<Project>();
+    p->settings.retriggerSwing = true;
     for (int s = 0; s < base::kScenes; ++s)
     {
         auto& scene = p->scenes[static_cast<std::size_t>(s)];

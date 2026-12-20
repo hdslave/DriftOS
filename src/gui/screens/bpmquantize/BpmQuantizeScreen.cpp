@@ -5,8 +5,8 @@
 // until it is known; SET takes it over) · NUDGE ◀ RESET ▶ · metronome toggle with its LED; QUANTIZE as one Segmented
 // row of the record quantise list; the hint line.
 //   - The BPM field has the focus on open (UID-626); the rotary edits the focused field (BPM ±1, SHIFT ±0.1; SWING;
-//     QUANTIZE one segment per detent), push cycles BPM, SWING, QUANTIZE, COUNT IN and MASTER KEY; SHIFT + push toggles
-//     the metronome. A tap focuses a field; a tap on its stepper's + / − half step steps it; a tap on a QUANTIZE
+//     QUANTIZE one segment per detent), push cycles BPM, SWING, RETRIGGER SWING, QUANTIZE, COUNT IN and MASTER KEY.
+//     SHIFT + push toggles the metronome. A tap focuses a field; a tap on its stepper's + / − half step steps it; a tap on a QUANTIZE
 //     segment selects it at once (UID-628). LIVE QNT (bottom left) is an LED toggle like the metronome's: live pad
 //     hits play on the QUANTIZE row's grid while the transport runs (command seq.liveQuantize).
 //   - TAP flashes accent-weak for motion.fast per tap; from the second tap the BPM is the average of the last 4
@@ -46,7 +46,8 @@ namespace
 namespace tk = ::gui::tokens;
 using Kind = hal::ControlEvent::Kind;
 
-constexpr RectF kTap {120, 164, 336, 160}, kBpm {472, 164, 336, 160}, kSwing {824, 164, 336, 160},
+constexpr RectF kTap {120, 164, 336, 160}, kBpm {472, 164, 336, 160}, kSwing {824, 164, 336, 124},
+    kRetriggerSwing {824, 296, 336, 44},
     kAudio {120, 372, 336, 96}, kSet {328, 388, 112, 64}, kSlower {472, 372, 184, 96}, kReset {664, 372, 184, 96},
     kFaster {856, 372, 184, 96}, kMetronome {1056, 372, 104, 96}, kQuantize {120, 516, 1040, 88},
     kLiveQuant {120, 638, 212, 52}, kCountIn {462, 638, 466, 52}, kMasterKey {948, 638, 212, 52};
@@ -54,8 +55,9 @@ constexpr std::string_view kQuantizeLabels[] = {"OFF", "1/32", "1/16T", "1/16", 
 constexpr int kQuantizeCount = 6;
 constexpr std::string_view kCountInLabels[] = {"OFF", "1 BAR", "2 BARS"};
 constexpr std::string_view kTempo = "project.tempo", kSwingKey = "project.swing", kMasterKeyParam = "project.masterKey";
-constexpr std::string_view kCountInParam = "transport.preCount";
+constexpr std::string_view kCountInParam = "transport.preCount", kRetriggerSwingParam = "project.retriggerSwing";
 constexpr double kAudioRefreshMs = 250.0;
+enum Field { Bpm, Swing, RetriggerSwing, Quantize, CountIn, MasterKey, FieldCount };
 
 class BpmQuantizePanel final : public Widget
 {
@@ -70,7 +72,7 @@ public:
         const bool external = host_ != nullptr && ! host_->state().syncBadge.empty();
         publish();
         caption(dl, ctx, kBpm.x, 148, kBpm.w, "BPM");
-        caption(dl, ctx, 824, 148, 336, "SWING");
+        caption(dl, ctx, kSwing.x, 148, kSwing.w, "SWING");
         const auto v = view();
         const bool flash = ctx.nowMs - tapAtMs_ < tk::motionFastMs;
         const std::string_view tapLabel = v.audioSync ? "BEAT 1" : "TAP";
@@ -88,7 +90,7 @@ public:
         whole_.format("%ld", tenths / 10);
         fraction_.format(".%ld", tenths % 10);
         BigValueModel b {whole_.view(), fraction_.view(),
-                         ! external,    focus_ == 0,
+                         ! external,    focus_ == Bpm,
                          external,      host_ != nullptr ? host_->state().syncBadge : std::string_view {}};
         const bool animate = p.noir && host_ && ! host_->state().reduceMotion;
         if (! animate || external)
@@ -97,8 +99,18 @@ public:
             swingMotion_.reset();
         BigValueField::draw(dl, ctx, kBpm, b, animate && ! external ? &bpmMotion_ : nullptr);
         swingText_.format("%ld", std::lround(value(kSwingKey, 0.0f)));
-        BigValueModel sw {swingText_.view(), "%", true, focus_ == 1, false, {}, 176}; // % on the number's baseline
+        BigValueModel sw {swingText_.view(), "%", true, focus_ == Swing, false, {}, 176}; // % on the number's baseline
         BigValueField::draw(dl, ctx, kSwing, sw, animate ? &swingMotion_ : nullptr);
+
+        const bool retriggerSwing = value(kRetriggerSwingParam, 0) > 0.0f;
+        draw::controlFace(dl, p, kRetriggerSwing, retriggerSwing ? p.surface3 : p.surface2, tk::radiusS);
+        const CapMid switchY {kRetriggerSwing.y + kRetriggerSwing.h / 2};
+        draw::toggleLamp(dl, p, {kRetriggerSwing.x + 12, kRetriggerSwing.y + 18, 8, 8}, retriggerSwing, p.accent);
+        dl.text(kRetriggerSwing.x + 30, switchY, Align::Left, TextStyleId::Label, p.text1, "RETRIGGER SWING");
+        dl.text(kRetriggerSwing.right() - 12, switchY, Align::Right, TextStyleId::Label,
+                retriggerSwing ? p.accent : p.text2, retriggerSwing ? "ON" : "OFF");
+        if (focus_ == RetriggerSwing)
+            draw::focusRing(dl, p, kRetriggerSwing, tk::radiusS);
 
         caption(dl, ctx, 120, 356, kAudio.w, "AUDIO INPUT BPM");
         caption(dl, ctx, 472, 356, 568, "NUDGE");
@@ -135,7 +147,7 @@ public:
         glyph::line(dl, mx + 12, my - 12, mx + 26, my - 32, 2, p.text1);
 
         caption(dl, ctx, 120, 500, 1040, "QUANTIZE");
-        SegmentedModel q {kQuantizeLabels, quantize(), 0, {}, p.surface1, focus_ == 2};
+        SegmentedModel q {kQuantizeLabels, quantize(), 0, {}, p.surface1, focus_ == Quantize};
         Segmented::draw(dl, ctx, kQuantize, q);
         if (! q.focused)
             dl.stroke(kQuantize, p.border, 1.6f, tk::radiusM);
@@ -147,13 +159,13 @@ public:
         dl.text(kLiveQuant.x + kLiveQuant.w / 2, CapMid{kLiveQuant.y + kLiveQuant.h / 2 + 4}, Align::Centre,
                 TextStyleId::Label, p.text1, "LIVE QNT");
         dl.text(352, CapMid{kCountIn.y + kCountIn.h / 2}, Align::Left, TextStyleId::Label, p.text1, "COUNT IN");
-        const SegmentedModel preCount {kCountInLabels, countIn(), 0, {}, p.surface1, focus_ == 3};
+        const SegmentedModel preCount {kCountInLabels, countIn(), 0, {}, p.surface1, focus_ == CountIn};
         Segmented::draw(dl, ctx, kCountIn, preCount);
         if (! preCount.focused)
             dl.stroke(kCountIn, p.border, 1.6f, tk::radiusM);
         const auto key = params::masterKey::kLabels[static_cast<std::size_t>(masterKey())];
         masterKeyText_.format("KEY  %.*s", static_cast<int>(key.size()), key.data());
-        Button::draw(dl, ctx, kMasterKey, {masterKeyText_.view(), ButtonStyle::Plain, false, focus_ == 4});
+        Button::draw(dl, ctx, kMasterKey, {masterKeyText_.view(), ButtonStyle::Plain, false, focus_ == MasterKey});
     }
     // The AUDIO INPUT BPM reading refreshes four times per second (domain/InputBpm polls as the view is read).
     bool dirty(double nowMs) const override
@@ -178,7 +190,7 @@ public:
             if (state.shift) // SHIFT + push toggles the metronome (its LED toggle is touch-only)
                 toggleMetronome();
             else
-                focus_ = (focus_ + 1) % 5; // BPM → SWING → QUANTIZE → COUNT IN → MASTER KEY
+                focus_ = (focus_ + 1) % FieldCount;
             return true;
         }
         if (e.control == hal::Control::ExtTap && e.kind == Kind::Press && tapEnabled(view(), external))
@@ -222,11 +234,11 @@ public:
         }
         if (contains(kBpm, x, y) || contains(kSwing, x, y))
         {
-            const int field = contains(kBpm, x, y) ? 0 : 1;
-            const BigValueModel m = field == 0 ? BigValueModel {whole_.view(), fraction_.view(), ! external,
-                                                                focus_ == 0, external}
-                                               : BigValueModel {swingText_.view(), "%", true, focus_ == 1, false};
-            if (const int d = BigValueField::stepAt(field == 0 ? kBpm : kSwing, m, x, y); d != 0)
+            const int field = contains(kBpm, x, y) ? Bpm : Swing;
+            const BigValueModel m = field == Bpm ? BigValueModel {whole_.view(), fraction_.view(), ! external,
+                                                                focus_ == Bpm, external}
+                                               : BigValueModel {swingText_.view(), "%", true, focus_ == Swing, false};
+            if (const int d = BigValueField::stepAt(field == Bpm ? kBpm : kSwing, m, x, y); d != 0)
             {
                 focus_ = field;
                 turn(d, external);
@@ -234,6 +246,12 @@ public:
             focus_ = field;
             dragField_ = field;
             dragY_ = y;
+            return true;
+        }
+        if (contains(kRetriggerSwing, x, y))
+        {
+            focus_ = RetriggerSwing;
+            set(kRetriggerSwingParam, value(kRetriggerSwingParam, 0) > 0.0f ? 0.0f : 1.0f);
             return true;
         }
         if (contains(kSet, x, y))
@@ -245,7 +263,7 @@ public:
         }
         if (contains(kMasterKey, x, y))
         {
-            focus_ = 4;
+            focus_ = MasterKey;
             ListRequest request;
             request.title = "MASTER KEY";
             request.current = masterKey();
@@ -262,12 +280,12 @@ public:
             const int seg = std::clamp(static_cast<int>((x - kQuantize.x) / (kQuantize.w / kQuantizeCount)), 0,
                                        kQuantizeCount - 1);
             host_->command({"seq.recordQuantize", seg});
-            focus_ = 2;
+            focus_ = Quantize;
             return true;
         }
         if (contains(kCountIn, x, y))
         {
-            focus_ = 3;
+            focus_ = CountIn;
             const int choice = static_cast<int>((x - kCountIn.x) / (kCountIn.w / 3));
             set(kCountInParam, static_cast<float>(std::clamp(choice, 0, 2)));
             return true;
@@ -335,21 +353,25 @@ private:
     {
         switch (focus_)
         {
-        case 0:
+        case Bpm:
             if (const auto* s = host_->values().spec(kTempo); s != nullptr && ! external) // 1 BPM, SHIFT 0.1 (SYN-002)
             {
                 const float v = s->step(value(kTempo, 120), detents, host_->state().shift);
                 set(kTempo, std::round(v * 10.0f) / 10.0f);
             }
             break;
-        case 1:
+        case Swing:
             if (const auto* s = host_->values().spec(kSwingKey))
                 set(kSwingKey, s->step(value(kSwingKey, 0), detents, false));
             break;
-        case 2:
+        case RetriggerSwing:
+            if (detents != 0)
+                set(kRetriggerSwingParam, detents > 0 ? 1.0f : 0.0f);
+            break;
+        case Quantize:
             host_->command({"seq.recordQuantize", std::clamp(quantize() + detents, 0, kQuantizeCount - 1)});
             break;
-        case 3:
+        case CountIn:
             set(kCountInParam, static_cast<float>(countIn() + detents));
             break;
         default:
@@ -386,7 +408,7 @@ private:
     }
 
     ScreenHost* host_;
-    int focus_ = 0; // the BPM field has the focus on open (UID-626)
+    int focus_ = Bpm; // the BPM field has the focus on open (UID-626)
     int held_ = 0;
     int dragField_ = -1; // the field a running touch drag turns
     float dragY_ = 0;

@@ -782,6 +782,8 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
     if (s.swing > model::musictime::kStockMaxSwing)
         c.approx("Project.swingRate", std::to_string(s.swing) + " %", "100 %",
                  "the unit's SWING reaches 100 % (a third of a step)", Ob);
+    if (s.retriggerSwing && s.swing > 0)
+        c.lost("Project.RETRIGGER SWING", "ON", "OFF", "retrigger swing uses the native sidecar", As);
     pp.bpm = s.tempo;
     pp.patternQuantize = quantizeVar(c, s.patternQuantize, orig.props.patternQuantize, kPatternQuantizeRatios,
                                      kPatternQuantizeRatios[0], "Project.patternQuantizeUnit");

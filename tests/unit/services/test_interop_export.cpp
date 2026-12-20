@@ -209,6 +209,7 @@ TEST_CASE("export: edits survive; unknown properties, nodes and lock slots of th
 TEST_CASE("export: a project made in freesp16 gives a complete observed-schema tree", "[services][interop]")
 {
     auto p = model::newProject();
+    p->settings.retriggerSwing = false; // This fixture exercises the stock file alone.
     auto& sc = p->scenes[2];
     sc.name = "NEW";
     sc.bpm = 133.0;
@@ -587,6 +588,7 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     source->scenes[0].patterns[0].setLock({2, 0, LockSlot::LfoSpeed, 25.5});
     auto stock = exportOf(*source, nullptr);
     CHECK(stock.report.toText().find("long LFO divisions") != std::string::npos);
+    CHECK(stock.report.toText().find("RETRIGGER SWING") != std::string::npos);
     auto extra = makeProjectSidecar(*source, stock.tree);
     REQUIRE(extra);
     REQUIRE_FALSE(extra.value().empty());
@@ -610,6 +612,7 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     REQUIRE(rounded);
     CHECK(rounded->value == 26);
     CHECK(project->settings.swing == 100); // the file holds the unit's most
+    CHECK_FALSE(project->settings.retriggerSwing);
     CHECK(project->scenes[0].tracks[0].name.empty());
     CHECK_FALSE(project->scenes[0].patterns[0].xfadeB[0]);
     CHECK_FALSE(project->midi.output.programPerPattern);
@@ -636,6 +639,7 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(project->scenes[0].tracks[0].lfo.envelopeDepth == 31);
     CHECK(project->settings.masterKey == 9);
     CHECK(project->settings.swing == 150); // past the unit's range: the sidecar's
+    CHECK(project->settings.retriggerSwing);
     CHECK(project->settings.sendIntoMaster);
     CHECK(project->scenes[0].tracks[0].send.postFader);
     CHECK(project->scenes[0].tracks[0].slices.gridStart == 120);
@@ -1415,6 +1419,7 @@ TEST_CASE("export: every envelope time and envelope lock comes back exactly (but
           "[services][interop]")
 {
     auto p = model::newProject();
+    p->settings.retriggerSwing = false; // This fixture exercises the stock file alone.
     // 128 values, one per track over 8 scenes; the locks on steps 1–64 of two patterns of scene 1.
     for (int k = 0; k <= 128; ++k)
     {

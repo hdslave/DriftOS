@@ -778,3 +778,7 @@ APP_PARAM(ProjectMasterVolumePerScene, APP_ON(Project, ProjectSettings, masterVo
     .key = "project.masterVolumePerScene", .label = "MASTER LEVEL PER SCENE", .shortLabel = "SCN LVL",
     .group = "MIXER", .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn,
     .scope = ParamScope::Project)
+
+APP_PARAM(ProjectRetriggerSwing, APP_ON(Project, ProjectSettings, retriggerSwing, settings.retriggerSwing),
+    .key = "project.retriggerSwing", .label = "RETRIGGER SWING", .shortLabel = "RTRG SW", .group = "TRANSPORT",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)

@@ -231,6 +231,7 @@ struct Part : std::enable_shared_from_this<Part>
             t.ampEnv.velocitySensitive != saved.ampEnv.velocitySensitive ||
             t.chokeGroup != saved.chokeGroup || now.bpm != before.bpm ||
             p.settings.tempo != j.project->settings.tempo || p.settings.swing != j.project->settings.swing ||
+            (p.settings.swing > 0 && p.settings.retriggerSwing != j.project->settings.retriggerSwing) ||
             t.seq != saved.seq || t.midi != saved.midi || t.midiScale != saved.midiScale ||
             t.triggerMode != saved.triggerMode || t.midiFx != saved.midiFx)
             return false;
@@ -238,7 +239,8 @@ struct Part : std::enable_shared_from_this<Part>
         // pattern through motion, solos or choke peers. With no edit the captured signatures are still current.
         if (sh.bus().sceneRevisions()[j.scene].scene != j.sceneRevision)
             for (int i = 0; i < base::kPatterns; ++i)
-                if (domain::scenes::printSignature(now, i, j.track, p.settings.swing, j.maxSteps) != j.signatures[i])
+                if (domain::scenes::printSignature(now, i, j.track, p.settings.swing, j.maxSteps,
+                                                   p.settings.retriggerSwing) != j.signatures[i])
                     return false;
         // The instrument as recorded: nothing changed its state since the start saved it (a plug-in may save other
         // bytes every time), else the same state saved again.
@@ -293,7 +295,8 @@ struct Part : std::enable_shared_from_this<Part>
         {
             if (scene.patterns[i].length <= j->maxSteps)
                 continue;
-            auto stored = domain::scenes::printSignature(scene, i, j->track, project.settings.swing);
+            auto stored = domain::scenes::printSignature(scene, i, j->track, project.settings.swing,
+                                                         base::kStepsPerPattern, project.settings.retriggerSwing);
             if (std::none_of(phrases.begin(), phrases.end(), [&](const auto& p) { return p.signature == stored; }))
                 phrases.push_back({std::move(stored), j->clip.start[i], j->clip.length[i]});
         }
@@ -387,7 +390,8 @@ struct Part : std::enable_shared_from_this<Part>
             const int p = j->pattern;
             if (! j->again)
             {
-                auto next = domain::scenes::printSignature(scene, p, j->track, j->project->settings.swing);
+                auto next = domain::scenes::printSignature(scene, p, j->track, j->project->settings.swing,
+                                                           base::kStepsPerPattern, j->project->settings.retriggerSwing);
                 const auto same = std::find(j->signatures.begin(), j->signatures.end(), next);
                 if (same != j->signatures.end())
                 {

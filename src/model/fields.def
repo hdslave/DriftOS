@@ -434,6 +434,7 @@ APP_FIELD(ProjectSettings, mode2000,   19, "project.mode2000")
 APP_FIELD(ProjectSettings, liveQuantize, 20, "project.liveQuantize")
 APP_FIELD(ProjectSettings, stockPlayback, 21, "project.stockPlayback")
 APP_FIELD(ProjectSettings, masterVolumePerScene, 22, "project.masterVolumePerScene")
+APP_FIELD(ProjectSettings, retriggerSwing, 23, "project.retriggerSwing")
 APP_MODEL_END(ProjectSettings)
 
 APP_MODEL_STRUCT(Section)

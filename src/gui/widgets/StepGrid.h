@@ -37,6 +37,7 @@ struct StepCellView
     int retrigSpeed = 2; // index into base::retrig::kRates (default 1/4 step, SEQ-030 M p.40)
     bool locked = false; // any lock on the cell
     int slice = -1;      // displayed slice number (0-based), or -1
+    std::uint8_t rollShape = 0;
 };
 
 struct StepGridModel
@@ -51,6 +52,7 @@ struct StepGridModel
     std::uint16_t outside = 0;   // bit n−1: step n is outside the track's own loop (POLYMETER): drawn dimmed
     std::uint32_t colour = 0;   // track colour
     bool muted = false;
+    double retriggerSwing = 0.0; // fraction of the selected repeat interval
 };
 
 class StepGrid final : public Widget

@@ -1163,6 +1163,7 @@ private:
         const int t = st.selectedTrack;
         m.track = t;
         m.length = v.length;
+        m.retriggerSwing = v.retriggerSwing;
         m.bar = bar() + 1;
         m.colour = padInk(h, t);
         m.muted = st.tracks[static_cast<std::size_t>((t - 1) & (base::kTracks - 1))].muted;
