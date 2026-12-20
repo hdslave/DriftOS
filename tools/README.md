@@ -12,9 +12,19 @@ run everything from the repository root.
 | `sixteen-dump/` | canonical JSON dump of a project (C++, built by `tools/CMakeLists.txt`) |
 | `universal-drift.py` | UNIVERSAL PROJECT LOADING: what changed in freesp16, LiveSP16 and SP-16 APP since the revisions in `src/services/universal/upstreams.tsv` (`--fetch`, `--bump APP`; [guide](../src/services/universal/README.md#when-another-app-changes)) |
 | `quick-tests.py` | the quick check: builds and runs only the tests a change touches (`--list` shows which, `--help` how they are chosen); the full suite stays `ctest --preset <preset>` |
-| [`driftos-setup/`](driftos-setup/README.md) | desktop guided installer; one Mac universal build, Windows and Linux builds, file-level backup/recovery and tests; required in every tagged release |
-| `stick-package.py`, `bundled-plugins.tsv`, `bundled-bootmenu.tsv` | build the app executable, stick ZIP with the pinned VHS boot menu and pinned CLAP releases, and checksums through `scripts/stick-package.sh` |
+| [`driftos-setup/`](driftos-setup/README.md) | desktop guided installer; one Mac universal build, Windows and Linux builds, file-level backup/recovery and tests, required in every new sampler release |
+| `stick-package.py`, `bundled-plugins.tsv`, `bundled-bootmenu.tsv` | package the unit executable, pinned VHS boot menu and CLAP releases and write checksums through `scripts/stick-package.sh` |
 
+## Stick package and documentation
+
+Run `scripts/stick-package.sh --identity` to print the app name and version. After a unit build,
+`scripts/stick-package.sh` creates the stick ZIP, sampler, boot menu archives and checksum file in
+`deliverables/package/`. The [Setup guide](driftos-setup/README.md#install-a-downloaded-build) explains
+which files to select from the `stick-package` CI artifact.
+
+The packager writes `INSTALL.txt`, `BOOTMENU.txt` and `PLUGINS.txt` under `driftos-data/driftos-docs/`.
+Check the generated instructions against the [README](../README.md#run-on-the-sp-16) and
+[Quest](../docs/quest/README.md#chapter-01-start-from-a-stick). The interactive manual lives in the source tree.
 
 The stick packager verifies the ZIP and CLAP SHA-256 pins, validates all paths against the sp16plugins stick rules,
 and installs the release's `PluginDocs/` contents.

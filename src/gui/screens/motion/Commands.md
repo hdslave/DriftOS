@@ -7,7 +7,10 @@
 
 Points are written with `ParamSource::setLock(key, trackScope, step 1–128, value)` (drawing, the strip's lane column, a push on an empty zoomed step); v1's `editMotion` coalesced one stroke into one undo step (the domain's to group). MOTION RECORD writes `track.motionRec`.
 
-Popup ids opened: `motion.addParameter` (grouped list of `MotionView::slots` without a lane, track groups then FX1 / FX2; title ADD PARAMETER).
+Popup ids opened: `motion.addParameter` (grouped list of `MotionView::slots` without a lane, track groups and available insert knobs grouped by device slot; title ADD PARAMETER).
+
+The graph, point counts and cursor use the playing pattern length, including the BAR MODE limit.
+A PLUGIN track exposes note locks alongside its track and mixer parameters. The AS-1 profile omits chord intervals.
 
 The four visible rows combine step locks from `motion` (MotionView.h) with recorded curves from `motion.lanes` (MotionLanesView.h). A rotary push zooms a lockable lane or opens MOTION for a recorded-only lane.
 

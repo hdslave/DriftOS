@@ -4,12 +4,14 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 
 - **Bugs:** open an issue here with the app version, the platform (SP-16 or Linux), and steps to reproduce it.
   For an SP-16 report, attach `bootmenu.log` from the stick. It includes the app's output.
-- **Pull requests:** small, focused changes with tests are easiest to review. Branch and PR CI runs lint, the CLAP SDK
-  check, focused app, plug-in and sync tests, boot smoke tests, a Linux Release build, and the unit build and stick
-  packager. Headless CI also checks project recovery, interchange, audio files and queue counters. The stick job
-  checks the executable and runs selected OS, panel and codec tests under QEMU with a Cortex-A9 CPU. Version tags and
-  manual CI runs also run the full host and ARM test suites. In the sanitizer builds (`linux-gcc`, `headless`), a
-  sanitizer report fails the test that triggers it. For local unit checks, run `scripts/unit-build.sh`
+- **Pull requests:** small, focused changes with tests are easiest to review. Pushes to `main` and `v2/**` branches
+  and pull requests run lint, the CLAP SDK check, focused app, plug-in and sync tests, boot smoke tests, a Linux
+  Release build, and the unit build and stick packager. Headless CI also checks project recovery, interchange,
+  audio files and queue counters. The stick job checks the executable and runs selected OS, panel and codec tests
+  under QEMU with a Cortex-A9 CPU. Version tags and manual runs add the full host and ARM test suites.
+  The desktop Setup matrix runs on pull requests, `main`, version tags and manual runs. In the sanitizer builds
+  (`linux-gcc`, `headless`), a sanitizer report fails the test that triggers it. For local unit checks,
+  run `scripts/unit-build.sh`
   followed by `scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke`.
 - **Audio thread:** new audio-path code adds a benchmark under `tests/bench/` and stays within its time budget. No
   allocation, locks or I/O on the audio thread: the tests and `tools/lint/rt-lint.py` check this.
@@ -32,24 +34,31 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
    asset name and documentation folder in [the bundle manifest](tools/bundled-plugins.tsv).
    Verify the license file too. A separate notices file needs its own digest in the final column.
 3. Update the [release table](README.md#install-clap-plug-ins) and any affected license references.
-   For roster changes, update chapter 05 in [Quest](docs/quest/README.md) and the
-   [web manual](docs/quest/index.html). Keep the release and development lists distinct.
+   For roster changes, check chapters 01 and 05 and the summary table in [Quest](docs/quest/README.md)
+   and the [web manual](docs/quest/index.html). Keep the release and development lists distinct.
 4. Run `python3 tests/unit/app/test_stick_package.py` and package a matching unit executable with
    `scripts/stick-package.sh`. Check `driftos-data/driftos-docs/PLUGINS.txt` inside the stick ZIP
    against the downloaded binaries and notices.
 
 ## Before tagging a release
 
-1. Record the candidate commit SHA. In GitHub Actions, run the **ci** workflow manually on its branch.
-2. Check `gh run view RUN_ID --json headSha,event,conclusion` for that run. Confirm the exact SHA,
+1. Check the version in `CMakeLists.txt` and the intended tag suffix. Run `scripts/stick-package.sh --identity`
+   with that suffix in `SP16_RELEASE_SUFFIX`. Compare the README, both versions of Quest, the Setup guide and
+   the download links with the candidate. Keep development builds and published versions distinct. Leave
+   screenshot captions tied to the revisions that produced them.
+2. Record the candidate commit SHA. In GitHub Actions, run the **ci** workflow manually on its branch.
+3. Check `gh run view RUN_ID --json headSha,event,conclusion` for that run. Confirm the exact SHA,
    a `workflow_dispatch` event and a successful result, including the full host and ARM suites and Setup.
    A branch push runs a smaller set of tests.
-3. Tag the verified commit by SHA. If the candidate changes, run the checks again before tagging.
+4. Extract the run’s **stick-package** artifact and verify its versioned checksum file. Compare the ZIP’s
+   `INSTALL.txt` and `PLUGINS.txt` with the candidate docs and [manifest](tools/bundled-plugins.tsv).
+   The manual run uses the base version. The tag workflow supplies any `-alpha` or `-experimental` suffix.
+5. Tag the verified commit by SHA. If the candidate changes, run the checks again before tagging.
    Wait for the tag workflow to finish release packaging and create the draft.
 
 ## Release requirement: DriftOS Setup
 
-Every new tagged release (including previews) must ship the desktop Setup applications alongside the stick ZIP:
+Every new sampler release (including previews) must ship the desktop Setup applications alongside the stick ZIP:
 
 - `DriftOS-Setup-macOS-universal.zip` (Intel and Apple Silicon in one app)
 - `DriftOS-Setup-Windows-x64.exe`
