@@ -1221,29 +1221,34 @@ TEST_CASE("live take: TRACK CYCLE waits for the selected track and records its s
                                                   base::PatternIndex {0}), std::move(pattern))));
     REQUIRE(rig.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectPatternQuantize,
                                                             base::Scope::project(), 0)));
-    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    constexpr double bpm = 126.0;
+    constexpr std::int64_t framesPerBeat = 21000; // each sequencer step is an integer number of frames
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, bpm));
     REQUIRE(rig.cmd("live.screen", 1));
     REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, cap::kLiveTrackCycle));
     REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, retro ? 1 : 0));
     std::int64_t frame = 0;
     REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
     // Arm in the middle of the cycle, with PATTERN QUANTIZE OFF. The scope is the track tapped.
-    const auto span = std::llround((ownGrid ? 2.5 : 1.25) * kBeatFrames);
+    const auto span = std::llround((ownGrid ? 2.5 : 1.25) * framesPerBeat);
     while (frame < span / 2)
         runMarked(host, frame);
-    const auto origin = frame - std::llround(host.feed().ppq * static_cast<double>(kBeatFrames));
+    const auto origin = frame - std::llround(host.feed().ppq * static_cast<double>(framesPerBeat));
     const auto next = origin + span;
     REQUIRE(rig.router.command({"live.arm", 0, 3, 1}));
     runMarked(host, frame);
+    // Forward REC allocates its ring at arm time. RETRO already had an input history.
+    const auto ringOrigin = frame - rig.view().hub->ring.head();
+    const auto cycleInRing = next - ringOrigin;
     auto& lane = rig.status().lane(3);
     CHECK(static_cast<cap::LiveState>(lane.liveState.load()) == cap::LiveState::Armed);
-    CHECK(std::abs(lane.cycle.at.load() - next) <= 1);
+    CHECK(std::abs(lane.cycle.at.load() - cycleInRing) <= 1);
     CHECK(lane.cycle.length.load() == span);
     while (frame < next + span + 2 * engine::kBlockFrames)
         runMarked(host, frame);
     CHECK(lane.liveLength.load() == span);
     const auto edge = lane.liveStart.load() + (retro ? span : 0);
-    CHECK(std::abs(edge - next) <= 1);
+    CHECK(std::abs(edge - cycleInRing) <= 1);
     REQUIRE(rig.cmd("live.screen", 0));
 }
 

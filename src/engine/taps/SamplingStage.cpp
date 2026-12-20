@@ -330,8 +330,12 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
     const auto rolling = lanes_.front().rollingRetro(ctx, head, validFrom);
     for (auto& l : lanes_)
     {
-        const bool cycle = sequencer != nullptr && (l.trackCycleMode() || l.needsTrackCycleBoundary());
-        if (cycle)
+        const auto state = l.state();
+        const bool needsBoundary = state == LiveState::Armed || state == LiveState::LoopPending ||
+                                   (state == LiveState::Looping && ctx.startedThisBlock);
+        const bool captureOnCycle = needsBoundary && l.needsTrackCycleBoundary();
+        const bool previewCycle = liveMode_ && l.trackCycleMode();
+        if (sequencer != nullptr && (previewCycle || captureOnCycle))
         {
             const auto next = sequencer->captureCycle(ctx, timing, l.track());
             const bool playing = ctx.playing && ! timing.preCount && ctx.ppqEnd > ctx.ppqStart;
@@ -339,9 +343,9 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
             const int edge = playing && next.nextPpq < ctx.ppqEnd - 1e-9
                                  ? std::max<int>(ctx.startFrame, seq::frameAt(next.nextPpq, ctx.ppqStart, ppf)) : -1;
             const double bpm = timing.boundary.has ? timing.boundary.barBpm : 0.0;
-            if (l.trackCycleMode())
+            if (previewCycle)
                 l.publishNext(ctx, next.nextPpq, head, latency, &hub_->status, edge, bpm, {}, next.beats);
-            if (l.needsTrackCycleBoundary())
+            if (captureOnCycle)
             {
                 l.schedule(ctx, edge, head, latency, router, &hub_->status, next.nextPpq, bpm, {}, next.beats);
                 continue;
