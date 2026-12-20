@@ -447,7 +447,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
     }
     if (roll)
     {
-        funkyRoll(d, spec, point.phase, point.span, point.clock, seed_, starts_, parts);
+        funkyRoll(d, spec, point.phase, point.span, point.clock, seed_, starts_, parts, &randomHalf_[t]);
         cell.retrigCount = static_cast<std::uint8_t>(d.burst);
         if (cell.retrigSpeed == 0 && d.rollSpeed >= 0)
         {

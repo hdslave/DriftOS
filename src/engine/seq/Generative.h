@@ -997,13 +997,14 @@ inline bool mayReply(const GenSpec& g, int phase, int span) noexcept
 }
 
 inline int nextAdvance(const GenSpec& spec, int phase, int span, int steps, GenClock clock,
-                       std::uint64_t seed, std::uint64_t starts) noexcept;
+                       std::uint64_t seed, std::uint64_t starts, RandomHalf* half) noexcept;
 
 // Play a pickup into the next count, answer on the "and" of two, and leave
 // the strongest pulses for the kit. The same threshold opens up as the knob
 // rises. A second pass answers the first, with longer runs at the turnaround.
 inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
-                      GenClock clock, std::uint64_t seed, std::uint64_t starts, RollContext parts) noexcept
+                      GenClock clock, std::uint64_t seed, std::uint64_t starts, RollContext parts,
+                      RandomHalf* half = nullptr) noexcept
 {
     namespace rt = base::retrig;
     const int n = cellSteps(spec, span);
@@ -1053,7 +1054,7 @@ inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
     const bool breath = busy && (reply ? count == 0 : count == 2);
     const int threshold = std::clamp(target + push + (parts.here ? 24 : 0) - std::min(2, parts.after) * 4,
                                      breath ? 94 : 4, 100);
-    const int fill = barShape(spec, clock) == 3 && ending ? 25 : 0;
+    const int fill = ending && barShape(spec, clock) == 3 ? 25 : 0;
     const int amount = std::clamp((spec.roll * (150 + spec.balance) + 100) / 200 + fill, 0, 100);
     if (amount < threshold)
         return;
@@ -1071,7 +1072,8 @@ inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
     // Without a resolved row the static cell can miss moving or added hits.
     constexpr int unit = model::musictime::kSwingPerStep;
     const int advance = (parts.after || ! parts.selfIncluded) && timesOffGrid(spec)
-                            ? nextAdvance(spec, point + 1 == span ? 0 : point + 1, span, n, clock.advance(1), seed, starts)
+                            ? nextAdvance(spec, point + 1 == span ? 0 : point + 1, span, n,
+                                          clock.advance(1), seed, starts, half)
                             : 0;
     // Measure the lost space between onsets. If POCKET pulls both notes
     // forward equally, their separation and the roll stay unchanged.
@@ -1280,7 +1282,7 @@ inline GenLanding landAt(const GenSpec& g, int part, int phase, int span, GenClo
 // on a programmed neighbour. FREE SLIDE needs its actual landing, not a blanket
 // half-step reservation. GROOVE has a cheap pulse-specific bound.
 inline int nextAdvance(const GenSpec& spec, int phase, int span, int steps, GenClock clock,
-                       std::uint64_t seed, std::uint64_t starts) noexcept
+                       std::uint64_t seed, std::uint64_t starts, RandomHalf* half) noexcept
 {
     if (spec.pins & stepBit(phase))
         return 0;
@@ -1290,7 +1292,9 @@ inline int nextAdvance(const GenSpec& spec, int phase, int span, int steps, GenC
         advance += (grooveReach(detail::wrap(phase, steps), steps == 12) * spec.woggle + 99) / 100;
     else if (offGridSlide(spec))
     {
-        const auto next = landAt(spec, spec.part, phase, span, clock, seed, starts);
+        // Reuse the same keyed parity as the note. A cold HALF search
+        // would redraw the entire RANDOM prefix for every roll candidate.
+        const auto next = landAt(spec, spec.part, phase, span, clock, seed, starts, half);
         advance += std::max(0, -next.offset * kGenDriftPerOffset);
     }
     return advance;
@@ -1445,8 +1449,8 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     if (rolls)
     {
         d.rollSample = static_cast<std::int16_t>(c.stepped);
-        if (! parts.defer)
-            funkyRoll(d, spec, phase, span, clock, seed, starts, parts);
+        if (! parts.defer && ! (d.bare && parts.action == KitAction::Rest))
+            funkyRoll(d, spec, phase, span, clock, seed, starts, parts, half);
     }
     else if (hit && c.burstRatchet >= 2)
         d.burst = c.burstRatchet;
