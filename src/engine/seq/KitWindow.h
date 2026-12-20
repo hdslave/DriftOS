@@ -61,7 +61,10 @@ struct KitWindow
             const unsigned extras = toms | drums | shakers;
             unsigned pool = extras & movable;
             if (! pool)
-                pool = answer & displaced & (extras | roles[Clap]);
+            {
+                const unsigned claps = taken & ((1u << Snare) | (1u << Clap)) ? 0 : roles[Clap];
+                pool = answer & displaced & (extras | claps);
+            }
             if (! pool)
                 return;
 

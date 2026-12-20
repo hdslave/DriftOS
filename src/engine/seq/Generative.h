@@ -834,13 +834,23 @@ constexpr unsigned stepBit(int phase) noexcept
     return 1u << (static_cast<unsigned>(phase) % 16u);
 }
 
+// A phrase follows the transport even when the lane loops before beat four.
+constexpr int kBeatTicks = 4 * GenClock::kTicks;
+constexpr int kBarTicks = 4 * kBeatTicks;
+
+constexpr int tickInBar(GenClock clock) noexcept
+{
+    const int tick = static_cast<int>(clock.tick % kBarTicks);
+    return tick < 0 ? tick + kBarTicks : tick;
+}
+
 inline int barShape(const GenSpec& g, GenClock clock) noexcept
 {
     if (g.turnaround)
         return 3;
     if (g.groove || ! g.phrase)
         return 0;
-    const auto bar = base::floorDivNear(clock.tick, static_cast<std::int64_t>(16 * GenClock::kTicks));
+    const auto bar = base::floorDivNear(clock.tick, kBarTicks);
     return (g.phrase >> (2 * static_cast<int>(bar & 3))) & 3;
 }
 
@@ -865,13 +875,15 @@ inline int ornamentRank(const GenSpec& g, int phase, int beat) noexcept
     switch (g.role)
     {
     case Kick: return pickup && backbeat ? rank / 3 : 33 + rank;
-    case Snare:
-    case Clap: return (count == 1 && slot == 1) || (count == 2 && pickup) ? rank / 5 : 24 + rank;
+    case Snare: return (count == 1 && slot == 1) || (count == 2 && pickup) ? rank / 5 : 24 + rank;
+    case Clap: return (count == 1 && slot == 2) || (count == 3 && slot == 1) ? rank / 5 : 24 + rank;
     case Closed:
-    case Open:
         if (beat == 3)
             return pickup && backbeat ? rank / 6 : 25 + rank;
         return slot == 1 && ! backbeat ? rank / 4 : 19 + rank;
+    // Let the short hat carry the inner strokes. Open into the backbeat,
+    // leaving the skip after it to the ride on a twelve-pulse cell.
+    case Open: return pickup && ! backbeat ? 8 + rank / 5 : 25 + rank;
     case Shaker: return pickup && ! backbeat ? rank / 4 : 21 + rank;
     case Perc:
     case Tom: return (count == 1 && pickup) || (count == 3 && slot == 1) ? rank / 4 : 18 + rank;
@@ -882,15 +894,16 @@ inline int ornamentRank(const GenSpec& g, int phase, int beat) noexcept
     }
 }
 
-// On the last count share the pickup between the kit voices. A single,
-// unassigned track can play both strokes.
-inline bool fillStroke(const GenSpec& g, int slot, int beat) noexcept
+// Share the last count between the kit voices. A single, unassigned track
+// can play both strokes. Leave beat four itself for the backbeat.
+inline bool fillStroke(const GenSpec& g, GenClock clock) noexcept
 {
     using namespace model::kit;
-    if (slot < 3 * beat)
+    const int tick = tickInBar(clock) - 3 * kBeatTicks;
+    if (tick <= 0)
         return false;
-    const bool first = slot == 3 * beat + 1;
-    const bool last = slot == 4 * beat - 1;
+    const bool first = tick <= clock.stride;
+    const bool last = tick + clock.stride >= kBeatTicks;
     switch (g.role)
     {
     case Kick:
@@ -900,7 +913,7 @@ inline bool fillStroke(const GenSpec& g, int slot, int beat) noexcept
     case Clap:
     case Shaker: return first;
     case Closed:
-    case Open: return slot == 3 * beat + 2;
+    case Open: return ! first && tick <= 2 * clock.stride;
     default: return first || last;
     }
 }
@@ -923,6 +936,9 @@ inline bool mayReply(const GenSpec& g, int phase, int span) noexcept
     return listens(g) ? g.relation <= 2 : kitOption(g, phase, span) != KitOption::None;
 }
 
+inline int nextAdvance(const GenSpec& spec, int phase, int span, int steps, GenClock clock,
+                       std::uint64_t seed, std::uint64_t starts) noexcept;
+
 // Play a pickup into the next count, answer on the "and" of two, and leave
 // the strongest pulses for the kit. The same threshold opens up as the knob
 // rises. A second pass answers the first, with longer runs at the turnaround.
@@ -943,18 +959,20 @@ inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
         parts.after += own(1);
     }
     const int stride = std::clamp(clock.stride, 1, 4 * GenClock::kTicks);
-    const int beat = n == 12 ? 3 : std::max(2, 4 * GenClock::kTicks / stride);
+    const int beat = n == 12 ? 3 : std::max(2, kBeatTicks / stride);
     const int point = detail::wrap(phase, std::max(1, span));
     const int slot = point % beat;
-    const int count = (point / beat) % 4;
+    const auto beatIndex = base::floorDivNear(clock.tick, kBeatTicks);
+    const int count = static_cast<int>(beatIndex & 3);
     const bool last = point + 1 == span || (n > 1 && at + 1 == n);
     const bool pickup = slot + 1 == beat || last;
     const bool middle = slot == beat / 2;
-    const auto beatIndex = base::floorDivNear(clock.tick, static_cast<std::int64_t>(stride * beat));
     const int bar = static_cast<int>((beatIndex >> 2) & 3);
     const bool reply = bar == 1 || bar == 3;
-    const bool answer = (count == 1 || (count == 2 && reply)) && beat >= 3 && ! last;
-    const bool ending = count == 3 || last;
+    // Keep the response on the lane's own offbeat across odd-length loops.
+    const int local = (point / beat) % 4;
+    const bool answer = (local == 1 || (local == 2 && reply)) && beat >= 3 && ! last;
+    const bool ending = count == 3;
     const bool anchor = slot == 0;
     if (anchor && (parts.before || parts.here || parts.after || count == 0))
         return;
@@ -985,14 +1003,16 @@ inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
     int shape = amount < threshold + 18 || parts.here || anchor ? rt::Ghost : rt::Lift;
     if (! parts.here && ! anchor && amount >= std::max(40, threshold + (reply ? 26 : 39)))
         shape = pickup && (ending || ! reply) ? rt::Pickup : rt::Answer;
-    if (pickup && ending && reply && ! parts.here && amount >= std::max(bar == 3 ? 75 : 92, threshold + 36))
+    if (pickup && ending && reply && ! parts.here && tickInBar(clock) + stride >= kBarTicks &&
+        amount >= std::max(bar == 3 ? 75 : 92, threshold + 36))
         shape = rt::Turn;
 
-    // Count the note's own lateness as well as SWING. Reserve room for the
-    // next GROOVE hit to lean forward without drawing its modulation again.
+    // Count both the note's own lateness and the next note leaning forward.
+    // Without a resolved row the static cell can miss moving or added hits.
     constexpr int unit = model::musictime::kSwingPerStep;
-    const int next = point + 1 == span || at + 1 == n ? 0 : at + 1;
-    const int advance = parts.after && grooves(spec) ? (grooveReach(next, n == 12) * spec.woggle + 99) / 100 : 0;
+    const int advance = (parts.after || ! parts.selfIncluded) && timesOffGrid(spec)
+                            ? nextAdvance(spec, point + 1 == span ? 0 : point + 1, span, n, clock.advance(1), seed, starts)
+                            : 0;
     const int late = std::max(0, d.drift + d.offset * kGenDriftPerOffset) + advance;
     const int space = unit - parts.swing - (late * unit + kGenDriftUnits - 1) / kGenDriftUnits;
     if (space <= 0)
@@ -1106,8 +1126,11 @@ inline GenLanding landAt(const GenSpec& g, int part, int phase, int span, GenClo
     // Preserve the downbeat. Answer by rotating only the weak pulses of each count.
     const int beat = cellSteps(g, span) == 12 ? 3 : 4;
     const int slotInBeat = phase % beat;
-    const int source = shape != 1 || ! slotInBeat ? phase : slotInBeat == 1 ? phase + beat - 2 : phase - 1;
-    auto result = rawLanding<PresenceOnly>(g, part, source < span ? source : phase, span, point, seed, starts, half);
+    // Rotate only the available weak pulses of a partial final count. RANDOM
+    // and moving patches must read the matching source clock as well.
+    const int source = shape != 1 || ! slotInBeat ? phase
+                       : slotInBeat == 1 ? std::min(phase + beat - 2, span - 1) : phase - 1;
+    auto result = rawLanding<PresenceOnly>(g, part, source, span, point.advance(source - phase), seed, starts, half);
     const auto bit = stepBit(phase);
     if ((g.pins | g.rests) & bit)
     {
@@ -1115,9 +1138,12 @@ inline GenLanding landAt(const GenSpec& g, int part, int phase, int span, GenClo
         result.hit = (g.pins & bit) != 0;
         return result;
     }
-    const int slot = detail::wrap(phase, 4 * beat);
-    if (shape == 2 && slot >= 2 * beat && slot < 4 * beat - 2)
-        return {};
+    if (shape == 2)
+    {
+        const int tick = tickInBar(clock);
+        if (tick >= 2 * kBeatTicks && tick < kBarTicks - 2 * clock.stride)
+            return {};
+    }
     const int density = std::clamp(g.activity + (g.balance - 50) * 2 / 3 +
                                        (shape == 3   ? 12
                                         : shape == 2 ? -25
@@ -1130,14 +1156,34 @@ inline GenLanding landAt(const GenSpec& g, int part, int phase, int span, GenClo
         const bool foundation = g.role == model::kit::Kick || g.role == model::kit::Snare || g.role == model::kit::Clap;
         result.hit = (foundation && ! slotInBeat ? rank / 4 : rank) < density * 2;
     }
-    else if (! result.hit && slotInBeat && ((density > 55 && ornamentRank(g, phase, beat) < density - 55) ||
-                                            (shape == 3 && fillStroke(g, slot, beat))))
+    else if (! result.hit && ((slotInBeat && density > 55 && ornamentRank(g, phase, beat) < density - 55) ||
+                              (shape == 3 && fillStroke(g, clock))))
     {
         result.hit = true;
         result.chaos.velocity = g.role == model::kit::Snare || g.role == model::kit::Clap ? 48
                               : g.role == model::kit::Kick || (beat == 3 && slotInBeat == 2) ? 78 : 60;
     }
     return result;
+}
+
+// Reserve only early timing. A late pocket on a generated hit is not guaranteed
+// on a programmed neighbour. FREE SLIDE needs its actual landing, not a blanket
+// half-step reservation. GROOVE has a cheap pulse-specific bound.
+inline int nextAdvance(const GenSpec& spec, int phase, int span, int steps, GenClock clock,
+                       std::uint64_t seed, std::uint64_t starts) noexcept
+{
+    if (spec.pins & stepBit(phase))
+        return 0;
+    const int pocket = std::min(0, static_cast<int>(spec.pocketUnits)) * GenClock::kTicks / std::max(1, clock.stride);
+    int advance = std::clamp(-driftAt(spec, clock, seed, starts) - pocket, 0, kGenDriftReach);
+    if (grooves(spec))
+        advance += (grooveReach(detail::wrap(phase, steps), steps == 12) * spec.woggle + 99) / 100;
+    else if (offGridSlide(spec))
+    {
+        const auto next = landAt(spec, spec.part, phase, span, clock, seed, starts);
+        advance += std::max(0, -next.offset * kGenDriftPerOffset);
+    }
+    return advance;
 }
 
 // One three-step window per matching grid. Only the strongest eligible generated voice
