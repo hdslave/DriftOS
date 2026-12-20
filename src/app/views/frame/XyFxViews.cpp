@@ -86,6 +86,10 @@ int formatOnOff(const void*, float v, char* buf, int n) noexcept
 {
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%s", v >= 0.5f ? "ON" : "OFF");
 }
+int formatGravity(const void*, float v, char* buf, int n) noexcept
+{
+    return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%s", gui::screens::gravityLabel(v));
+}
 int formatStrip(const void*, float v, char* buf, int n) noexcept
 {
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%s", v >= 0.5f ? "XY" : "OFF");
@@ -146,7 +150,7 @@ public:
                   column("TRACKS", K::Integer, base::xy::kGroupB, base::xy::kAllTracks, 1, 1, nullptr),
                   column("BYPASS", K::Bool, 0, 1, 1, 1, &formatOnOff),
                   column("MARBLE", K::Bool, 0, 1, 1, 1, &formatOnOff),
-                  column("GRAVITY", K::Bool, 0, 1, 1, 1, &formatOnOff)};
+                  column("GRAVITY", K::Enum, 0, 2, 1, 1, &formatGravity)};
         static_assert(gui::kXyOutputLabels.size() == engine::mix::kOutAssigns);
         for (int i = 0; i < kKeyCount; ++i)
         {
@@ -186,7 +190,12 @@ public:
         if (key == "xy.marble")
         {
             if (v < 0.5f)
-                values_[static_cast<std::size_t>(index("xy.gravity"))] = 0.0f;
+            {
+                // The queue can coalesce an off/on pair into just MARBLE on.
+                const int gravity = index("xy.gravity");
+                values_[static_cast<std::size_t>(gravity)] = 0.0f;
+                post(gravity);
+            }
             // Make the first throw audible at the 10 ms minimum. Only an
             // explicit RELEASE edit changes the saved setting.
             const int release = index("xy.release");
@@ -356,6 +365,7 @@ struct XyPart
         int which = -1;    // XyField::Option's which: the descriptor's option index (+ 8: a pair's second effect)
         int value = 0;
         bool second = false;
+        bool pending = false;
     };
 
     XyPart(AppContext& c, UiRouter& router) : ctx(c), values(c, router)
@@ -519,7 +529,7 @@ struct XyPart
         };
         values.resend = [this] {
             for (int e = 0; e < kXyFxCount; ++e)
-                for (const auto& o : opts[static_cast<std::size_t>(e)])
+                for (auto& o : opts[static_cast<std::size_t>(e)])
                     if (o.which >= 0)
                         post(e, o);
         };
@@ -539,13 +549,27 @@ struct XyPart
             return nullptr;
         return &opts[static_cast<std::size_t>(effect)][static_cast<std::size_t>(i)];
     }
-    void post(int effect, const Opt& o)
+    void post(int effect, Opt& o)
     {
-        if (ctx.engine != nullptr && o.which >= 0)
-            ctx.engine->bridge().control(engine::bridge::ControlId::Xy, static_cast<float>(o.value), false,
-                                         static_cast<int>(XyField::Option),
-                                         effect * engine::fxbank::XyFx::kOptions + o.which);
+        if (ctx.engine == nullptr || o.which < 0)
+            return;
+        o.pending = ! ctx.engine->bridge().control(engine::bridge::ControlId::Xy, static_cast<float>(o.value), false,
+                                                  static_cast<int>(XyField::Option),
+                                                  effect * engine::fxbank::XyFx::kOptions + o.which);
+        pendingOptions |= o.pending;
     }
+    void follow()
+    {
+        values.follow();
+        if (! pendingOptions)
+            return;
+        pendingOptions = false;
+        for (int e = 0; e < kXyFxCount; ++e)
+            for (auto& o : opts[static_cast<std::size_t>(e)])
+                if (o.pending)
+                    post(e, o);
+    }
+    bool pendingOptions = false;
     AppContext& ctx;
     XyValues values;
     std::array<gui::screens::XyFxEffectInfo, kXyFxCount> effects {};
@@ -561,6 +585,6 @@ void registerXyFxViews(UiRouter& r, AppContext& context)
     auto part = std::make_shared<XyPart>(context, r);
     r.addValues("xy.", &part->values);
     r.addView(gui::screens::kXyFxView, [part] { return static_cast<const void*>(&part->view); });
-    r.addFrame([part](double) { part->values.follow(); });
+    r.addFrame([part](double) { part->follow(); });
 }
 } // namespace app::frame

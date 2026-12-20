@@ -29,6 +29,7 @@ struct Rig
             settings.setText("xy.output", "2");
             settings.setText("xy.tracks", "32769");
             settings.setText("xy.bypass", "1");
+            settings.setText("xy.synth.echo", "1");
         }
         context.bus = &bus;
         context.settings = &settings;
@@ -89,14 +90,60 @@ TEST_CASE("XY FX views: bypass and release survive a full bridge and resume the 
     drain();
     REQUIRE(audio.xyFx().rolling());
     fill();
+    view->setOption(12, 2, 1);
+    view->setOption(13, 2, 1);
+    view->setOption(13, 2, 0);
     values.set("xy.x", 0, 0.25f);
     r.router.frame(64); // a stale marble position while the new knob value is waiting
     CHECK(values.get("xy.x", 0) == 0.25f);
     drain();
     r.router.frame(80);
     drain();
+    CHECK(audio.xyFx().option(12, 2) == 1);
+    CHECK(audio.xyFx().option(13, 2) == 0);
     CHECK(audio.xyFx().x() == 0.25f);
     CHECK_FALSE(audio.xyFx().rolling());
+}
+
+TEST_CASE("XY FX views: re-enabling MARBLE through a full bridge resets ZERO gravity", "[app][xyfx][marble]")
+{
+    app::EngineHost host(2, 0, 44100.0);
+    Rig r;
+    r.context.engine = &host;
+    auto& values = r.router.values();
+    auto& audio = host.engine();
+    const auto render = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i)
+            audio.processBlock();
+    };
+    r.router.frame(0);
+    values.set("xy.release", 0, 100);
+    values.set("xy.marble", 0, 1);
+    values.set("xy.gravity", 0, 2);
+    render(1);
+    r.router.frame(16);
+    while (host.bridge().control(engine::bridge::ControlId::SelectedTrack, 0))
+    {
+    }
+    values.set("xy.marble", 0, 0);
+    values.set("xy.marble", 0, 1);
+    CHECK(values.get("xy.gravity", 0) == 0.0f);
+    render(32);
+    r.router.frame(32);
+    render(1);
+
+    const auto* view = static_cast<const gui::screens::XyFxView*>(r.router.view(gui::screens::kXyFxView));
+    REQUIRE(view);
+    values.set("xy.touch", 0, 1);
+    render(16);
+    values.set("xy.touch", 0, 0);
+    view->fling(2, 0);
+    render(1);
+    REQUIRE(audio.xyFx().rolling());
+    CHECK_FALSE(audio.xyFx().engaged());
+    render(100);
+    CHECK_FALSE(audio.xyFx().rolling());
+    CHECK_FALSE(audio.xyFx().running());
 }
 
 TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with its knobs")
@@ -142,7 +189,7 @@ TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with
     CHECK(view->effects[12].label == "NOISE SWEEP"); // XY FX's own transition effects after the pairs
     CHECK(view->effects[12].name == "NOISE SWEEP");
     CHECK(view->effects[12].knobs[0] == "FREQ");
-    CHECK(view->effects[12].optionCount == 2); // TYPE, COLOR
+    CHECK(view->effects[12].optionCount == 3); // TYPE, COLOR, ECHO
     CHECK(view->effects[19].label == "PING-PONG");
     CHECK(view->effects[20].label == "FREQ SHIFTER");
     CHECK(view->effects[21].label == "RESONATOR");
@@ -154,7 +201,25 @@ TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with
     CHECK(view->effects[13].label == "SYNTH SWEEP"); // after NOISE SWEEP
     CHECK(view->effects[13].knobs[0] == "PITCH");
     CHECK(view->effects[13].knobs[1] == "CUTOFF");
-    CHECK(view->effects[13].optionCount == 2); // WAVE, STEP
+    CHECK(view->effects[13].optionCount == 3); // WAVE, STEP, ECHO
+    for (int i : {12, 13})
+    {
+        const auto& echo = view->effects[i].options[2];
+        CHECK(echo.label == "ECHO");
+        REQUIRE(echo.values.size() == 2);
+        CHECK(echo.values[0] == "OFF");
+        CHECK(echo.values[1] == "ON");
+        CHECK(view->option(i, 2) == 0);
+    }
+    view->setOption(12, 2, 1);
+    CHECK(r.settings.text("xy.noiseSweep.echo") == "1");
+    CHECK(view->option(13, 2) == 0);
+    view->setOption(13, 2, 1);
+    CHECK(r.settings.text("xy.synth.echo") == "1");
+    const auto* restored = static_cast<const gui::screens::XyFxView*>(again.router.view(gui::screens::kXyFxView));
+    REQUIRE(restored);
+    CHECK(restored->option(12, 2) == 0);
+    CHECK(restored->option(13, 2) == 1);
     {
         char b[32];
         const int k = view->format(13, 0, 0.5f, b, sizeof b); // PITCH: note 63
@@ -207,6 +272,8 @@ TEST_CASE("XY FX views: MARBLE offers a temporary release at the minimum and res
     CHECK(r.settings.text("xy.release").empty());
     v.set("xy.gravity", 0, 1);
     CHECK(v.get("xy.gravity", 0) == 1.0f);
+    v.set("xy.gravity", 0, 2);
+    CHECK(v.get("xy.gravity", 0) == 2.0f);
     CHECK(r.settings.text("xy.gravity").empty());
     v.set("xy.marble", 0, 0);
     CHECK(v.get("xy.gravity", 0) == 0.0f);

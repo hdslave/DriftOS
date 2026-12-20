@@ -1581,3 +1581,226 @@ TEST_CASE("xyfx: generator cutoff glides and a new touch starts with an empty ro
     }
     CHECK(peak == 0);
 }
+
+TEST_CASE("xyfx: ZERO sustains a free flick without HOLD and exits at the current speed", "[xyfx][marble]")
+{
+    XyDirect d;
+    auto& xy = d.xy;
+    xy.onField(XyField::Marble, 1);
+    xy.onField(XyField::Gravity, 2);
+    xy.onField(XyField::Mix, 40);
+    xy.onField(XyField::Release, 100);
+    xy.onField(XyField::X, 0.25f);
+    xy.onField(XyField::Y, 0.75f);
+    xy.onField(XyField::Touch, 0);
+    xy.onField(XyField::Throw, 2);
+    xy.onField(XyField::Throw, -3, 1);
+    const auto run = [&](int count) {
+        for (int i = 0; i < count; ++i)
+        {
+            engine::StereoBlock block {};
+            base::rt::ScopedRealtimeThread rt;
+            xy.process(block.l, block.r);
+        }
+    };
+    // Eight seconds at 48 kHz. After 16 horizontal and 24 vertical
+    // reflections the point should return to exactly the same heading.
+    run(6000);
+    REQUIRE(xy.rolling());
+    CHECK_FALSE(xy.held());
+    CHECK(xy.engaged());
+    CHECK(xy.wetGain() == Catch::Approx(0.4f));
+    CHECK(xy.x() == Catch::Approx(0.25f).margin(0.001));
+    CHECK(xy.y() == Catch::Approx(0.75f).margin(0.001));
+    xy.onField(XyField::Hold, 1);
+    xy.onField(XyField::Hold, 0);
+    run(75);
+    CHECK(xy.x() == Catch::Approx(0.45f).margin(0.001));
+    CHECK(xy.y() == Catch::Approx(0.45f).margin(0.001));
+    SECTION("the third tap restores normal release")
+    {
+        xy.onField(XyField::Gravity, 0);
+        run(38);
+        CHECK(xy.rolling());
+        CHECK(xy.wetGain() == Catch::Approx(0.2f).margin(0.005));
+        run(40);
+        CHECK_FALSE(xy.running());
+    }
+    SECTION("a stationary touch catches it and does not drop or latch")
+    {
+        xy.onField(XyField::Touch, 1);
+        xy.onField(XyField::Touch, 0);
+        xy.onField(XyField::Throw, 0);
+        xy.onField(XyField::Throw, 0, 1);
+        run(80);
+        CHECK_FALSE(xy.running());
+    }
+    SECTION("STOP wins even if a throw is still coming through the bridge")
+    {
+        xy.stop();
+        xy.onField(XyField::Throw, 2);
+        run(16);
+        CHECK_FALSE(xy.running());
+    }
+    SECTION("bypass cancels the throw and returning does not restart it")
+    {
+        xy.onField(XyField::Tracks, 0);
+        xy.routeOutput(1, 0);
+        run(16);
+        xy.onField(XyField::Tracks, base::xy::kOutput);
+        xy.routeOutput(1, 0);
+        run(16);
+        CHECK_FALSE(xy.running());
+    }
+    CHECK_FALSE(xy.rolling());
+}
+
+TEST_CASE("xyfx: switching a falling marble to ZERO carries the current velocity", "[xyfx][marble]")
+{
+    XyDirect d;
+    auto& xy = d.xy;
+    xy.onField(XyField::Marble, 1);
+    xy.onField(XyField::Gravity, 1);
+    xy.onField(XyField::Release, 500);
+    xy.onField(XyField::Y, 0.8f);
+    d.settled(0);
+    xy.onField(XyField::Touch, 0);
+    xy.onField(XyField::Throw, 1);
+    d.settled(0, 150);
+    const float x = xy.x(), y = xy.y();
+    d.block(0);
+    const float dx = xy.x() - x, dy = xy.y() - y;
+    REQUIRE(dy < 0);
+    xy.onField(XyField::Gravity, 2);
+    d.settled(0, 74);
+    CHECK(xy.x() == Catch::Approx(x + 76 * dx).margin(0.001));
+    CHECK(xy.y() == Catch::Approx(y + 76 * dy).margin(0.001));
+    CHECK(xy.wetGain() == 1.0f);
+    xy.onField(XyField::Marble, 0);
+    CHECK_FALSE(xy.rolling());
+    CHECK_FALSE(xy.engaged());
+}
+
+TEST_CASE("xyfx: ECHO repeats just the generator at half a beat and decays after a tap", "[xyfx][own]")
+{
+    using namespace engine::fxbank;
+    const auto label = GENERATE("NOISE SWEEP", "SYNTH SWEEP");
+    const int effect = xyIndexOf(label);
+    const int delay = GENERATE(12000, 16000); // 120 and 90 BPM at 48 kHz
+    CAPTURE(label, delay);
+    XyDirect d;
+    auto& xy = d.xy;
+    engine::BlockContext context;
+    context.bpm = 30.0 * 48000 / delay;
+    xy.setBlock(&context);
+    xy.onField(XyField::Effect, static_cast<float>(effect));
+    xy.onField(XyField::X, 0.45f);
+    xy.onField(XyField::Y, 0.7f);
+    xy.onField(XyField::Release, 10);
+    const int option = effect * XyFx::kOptions + kSweepEchoOption;
+    REQUIRE(xy.option(effect, kSweepEchoOption) == 0);
+    xy.onField(XyField::Option, 1, option);
+    // Only the first 32 blocks have contact. Their echoes must outlast
+    // the short release and leave the underlying stereo signal alone.
+    float peak[3] {}, quiet = 0;
+    for (int first = 0; first < 9 * delay; first += engine::kBlockFrames)
+    {
+        if (first == 32 * engine::kBlockFrames)
+            xy.onField(XyField::Touch, 0);
+        engine::StereoBlock block {};
+        std::fill_n(block.l, engine::kBlockFrames, 0.08f);
+        std::fill_n(block.r, engine::kBlockFrames, -0.07f);
+        {
+            base::rt::ScopedRealtimeThread rt;
+            xy.process(block.l, block.r);
+        }
+        for (int n = 0; n < engine::kBlockFrames; ++n)
+        {
+            const int frame = first + n;
+            const int repeat = frame / delay, offset = frame % delay;
+            const float change = std::max(std::fabs(block.l[n] - 0.08f), std::fabs(block.r[n] + 0.07f));
+            if (repeat < 3 && offset >= 512 && offset < 2048)
+                peak[repeat] = std::max(peak[repeat], change);
+            if (offset >= 2600)
+                quiet = std::max(quiet, change);
+        }
+    }
+    REQUIRE(peak[0] > 0.03f);
+    CHECK(peak[1] == Catch::Approx(0.35f * peak[0]).margin(1e-6f));
+    CHECK(peak[2] == Catch::Approx(0.35f * peak[1]).margin(1e-6f));
+    CHECK(quiet < 1e-6f);
+    CHECK_FALSE(xy.running());
+}
+
+TEST_CASE("xyfx: generator ECHO can close and reopen live without old repeats", "[xyfx][own]")
+{
+    using namespace engine::fxbank;
+    const auto kind = GENERATE(XyOwn::NoiseSweep, XyOwn::Synth);
+    XyOwnFx a, dry;
+    a.prepare(base::kEngineRate);
+    dry.prepare(base::kEngineRate);
+    a.start(kind);
+    dry.start(kind);
+    XyOwnBlock b {};
+    b.sampleRate = base::kEngineRate;
+    b.knob[0] = 0.4f;
+    b.knob[1] = b.knob[2] = 0.6f;
+    float wet = 0, stale = 0;
+    for (int i = 0; i < 480; ++i)
+    {
+        engine::StereoBlock x {}, y {};
+        b.option[kSweepEchoOption] = i < 280 || i >= 330;
+        a.process(kind, x.l, x.r, b);
+        b.option[kSweepEchoOption] = 0;
+        dry.process(kind, y.l, y.r, b);
+        for (int n = 0; n < engine::kBlockFrames; ++n)
+        {
+            const float diff = std::max(std::fabs(x.l[n] - y.l[n]), std::fabs(x.r[n] - y.r[n]));
+            if (i < 172 || i > 280)
+                stale = std::max(stale, diff);
+            else
+                wet = std::max(wet, diff);
+        }
+    }
+    CHECK(wet > 0.01f);
+    CHECK(stale == 0.0f);
+    a.start(kind);
+    CHECK_FALSE(a.echoRinging());
+}
+
+TEST_CASE("xyfx: a generator tail gives way to a new throw, ECHO off, bypass or STOP", "[xyfx][own][marble]")
+{
+    using namespace engine::fxbank;
+    XyDirect d;
+    auto& xy = d.xy;
+    constexpr int effect = xyIndexOf("SYNTH SWEEP");
+    constexpr int option = effect * XyFx::kOptions + kSweepEchoOption;
+    xy.onField(XyField::Effect, effect);
+    xy.onField(XyField::Option, 1, option);
+    xy.onField(XyField::Marble, 1);
+    xy.onField(XyField::Gravity, 2);
+    REQUIRE(d.settled(0.0f) > 0.01f);
+    xy.onField(XyField::Touch, 0);
+    REQUIRE(d.settled(0.0f) == 0.0f); // waiting for the first repeat
+    REQUIRE(xy.running());
+    SECTION("a whole new flick between blocks starts a fresh generator")
+    {
+        xy.onField(XyField::Touch, 1);
+        xy.onField(XyField::Touch, 0);
+        xy.onField(XyField::Throw, 1);
+        CHECK(d.settled(0.0f) > 0.01f);
+        CHECK(xy.rolling());
+        CHECK(xy.engaged());
+        xy.stop();
+    }
+    SECTION("cancel the remaining repeats") { xy.onField(XyField::Option, 0, option); }
+    SECTION("hard stop") { xy.stop(); }
+    SECTION("bypass")
+    {
+        xy.onField(XyField::Tracks, 0);
+        xy.routeOutput(1, 0);
+    }
+    CHECK(d.settled(0.0f) == 0.0f);
+    CHECK_FALSE(xy.running());
+    CHECK_FALSE(xy.rolling());
+}

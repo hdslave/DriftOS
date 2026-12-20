@@ -83,11 +83,15 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   insert controls the board and flags a missing send/return loop.
 - **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in any rack device, SEND and MASTER with
   factory presets. The shifter and resonator are also available in XY FX.
-- **XY FX → MARBLE** lets you flick the point across the pad. It bounces off the edges and slows as the effect
-  fades over **RELEASE**. Touch again to catch it. The button splits to reveal **GRAVITY**. Turn it on to throw
-  in an arc, or lift a still finger to drop the ball and watch it bounce off the bottom. Turn on **HOLD** before
-  a throw to sustain the bounce, then switch HOLD off to start the fade. Switching MARBLE off resets GRAVITY.
-  Both start off each session.
+- **XY FX → SYNTH SWEEP and NOISE SWEEP** each have an **ECHO** switch. It repeats just the generator every
+  half beat at the tempo of the gesture. Short taps ring out after you lift. Both switches start off and DriftOS
+  remembers them separately.
+- **XY FX → MARBLE** lets you flick the point across the pad. Touch again to catch it. The button splits to
+  reveal **GRAVITY**. Tap it or press the selector to cycle **OFF → ON → ZERO → OFF**. **ON** curves the throw
+  downwards and lets you drop the point from rest. **ZERO** keeps a flick moving and bouncing at constant speed
+  without **HOLD**. Switch back to **OFF** to let the throw slow and fade over **RELEASE**.
+  In OFF and ON, enable HOLD before throwing to sustain the bounce. Switch HOLD off to start the fade.
+  Switching MARBLE off resets GRAVITY. Both start off each session.
   If RELEASE is at its 10 ms minimum, MARBLE temporarily uses 1.50 s. Turn the RELEASE knob to save a different time.
 - **XY FX → TRACKS** lets you tap pads to process a group together. The first tap from **FULL MIX** picks just
   that track. Tap more to add or remove them, then press **DONE** to play the pad. **XFADER A** and **XFADER B**

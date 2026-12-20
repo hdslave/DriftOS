@@ -6,6 +6,8 @@
 // (app/views/frame/XyFxViews.cpp: preferences, the pad's position for the session). Null view: an empty list.
 #pragma once
 
+#include "base/XyGravity.h"
+
 #include <array>
 #include <functional>
 #include <span>
@@ -13,6 +15,12 @@
 
 namespace gui::screens
 {
+constexpr const char* gravityLabel(float value) noexcept
+{
+    const auto mode = base::xy::gravity(value);
+    return mode == base::xy::Gravity::Zero ? "ZERO" : (mode == base::xy::Gravity::On ? "ON" : "OFF");
+}
+
 inline constexpr std::string_view kXyFxView = "xyfx";
 inline constexpr int kXyAxisOff = -2; // xy.xParam / xy.yParam: the axis moves nothing (engine::fxbank::kXyAxisOff)
 

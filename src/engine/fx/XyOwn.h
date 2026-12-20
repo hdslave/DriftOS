@@ -7,6 +7,7 @@
 //                octaves, gliding 40 ms; STEP SEMITONE snaps it to the notes), Y = CUTOFF (from the fundamental to 48
 //                times it: dark and round … bright), LEVEL on a third knob. A generator, as NOISE SWEEP.
 //   Both generators (NOISE SWEEP, SYNTH SWEEP) sound in a little fixed room (a short reverb, ≈ 16 dB under them).
+//   ECHO adds a half-beat stereo repeat of the generator alone, using the idle transition delay line.
 //   BEAT REPEAT  (XyFx: the master's ring) repeats a slice from the nearest beat: X = DIVISION 1/4 … 1/64, Y = DECAY
 //                (each repeat quieter).
 //   GATE         a trance gate on the transport's grid: X = DIVISION 1/4 … 1/64, Y = DEPTH.
@@ -26,6 +27,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::fxbank
@@ -60,11 +62,13 @@ float noiseSweepHz(float v) noexcept;    // FREQ: 100 Hz … 12 kHz exponentiall
 float synthNote(float v) noexcept;       // PITCH: MIDI note 33 (A1) … 93 (A6), fractional
 float synthHz(float note) noexcept;      // a (fractional) MIDI note's frequency, A4 = 440 Hz
 
-// The options (XyField::Option, which 0–1) and the knobs' captions and defaults of an own effect.
+// The options (XyField::Option, which 0–2) and the knobs' captions and defaults of an own effect.
 inline constexpr std::string_view kNoiseTypes[] = {"HPF", "BPF"};
 inline constexpr std::string_view kNoiseColors[] = {"WHITE", "PINK"};
 inline constexpr std::string_view kSynthWaves[] = {"SUPERSAW", "SAW", "SQUARE"};
 inline constexpr std::string_view kSynthSteps[] = {"FREE", "SEMITONE"};
+inline constexpr std::string_view kSweepEcho[] = {"OFF", "ON"};
+inline constexpr int kSweepEchoOption = 2;
 struct XyOwnOption
 {
     std::string_view label;
@@ -77,14 +81,14 @@ struct XyOwnSpec
     std::string_view name;
     std::array<std::string_view, 3> knobs;
     std::array<float, 3> defaults;
-    std::array<XyOwnOption, 2> options {};
+    std::array<XyOwnOption, 3> options {};
     int optionCount = 0;
 };
 inline constexpr XyOwnSpec kXyOwnSpecs[] = {
     {XyOwn::NoiseSweep, "NOISE SWEEP", {"FREQ", "LEVEL", "RESONANCE"}, {0.5f, 0.7f, 0.4f},
-     {{{"TYPE", kNoiseTypes, 0}, {"COLOR", kNoiseColors, 0}}}, 2},
+     {{{"TYPE", kNoiseTypes, 0}, {"COLOR", kNoiseColors, 0}, {"ECHO", kSweepEcho}}}, 3},
     {XyOwn::Synth, "SYNTH SWEEP", {"PITCH", "CUTOFF", "LEVEL"}, {0.4f, 0.6f, 0.7f},
-     {{{"WAVE", kSynthWaves, 0}, {"STEP", kSynthSteps, 0}}}, 2},
+     {{{"WAVE", kSynthWaves, 0}, {"STEP", kSynthSteps, 0}, {"ECHO", kSweepEcho}}}, 3},
     {XyOwn::Repeat, "BEAT REPEAT", {"DIVISION", "DECAY", ""}, {0.5f, 0.0f, 0.0f}},
     {XyOwn::Gate, "GATE", {"DIVISION", "DEPTH", ""}, {0.5f, 1.0f, 0.0f}},
     {XyOwn::TapeStop, "TAPE STOP", {"TIME", "CURVE", ""}, {0.5f, 0.3f, 0.0f}},
@@ -104,7 +108,8 @@ constexpr const XyOwnSpec* ownSpec(XyOwn kind) noexcept
 struct XyOwnBlock
 {
     float knob[3] {};
-    int option[2] {};
+    int option[3] {};
+    float releaseStep = 0.0f; // generator with ECHO: fade its input per frame, leaving the repeats audible
     double sampleRate = 48000.0; // lint-ok: overwritten by XyFx
     double bpm = 120.0;          // lint-ok: the stopped tempo
     bool playing = false;
@@ -124,6 +129,10 @@ public:
     void start(XyOwn kind) noexcept;         // a new play: every state from silence
     void process(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexcept; // 64 frames in place: the wet signal
 
+    bool echoRinging() const noexcept { return echoFrames_ > 0; }
+    // Return the rest of a generator release to the outer fade when ECHO switches off.
+    float takeGeneratorGain() noexcept { return std::exchange(generatorGain_, 1.0f); }
+
     // Inspection (tests).
     float synthHzNow() const noexcept { return synthHz_; }
     float gateGain() const noexcept { return gate_; }
@@ -138,6 +147,7 @@ private:
     void synthBlock(float* l, float* r, const XyOwnBlock& b) noexcept;
     // NOISE SWEEP's and SYNTH SWEEP's room: a block of the generated sound into l / r, plus a little reverb.
     void addWithRoom(float* l, float* r, const float* gl, const float* gr) noexcept;
+    void generatorEcho(float* l, float* r, const float* gl, const float* gr, const XyOwnBlock& b) noexcept;
     void readDelay(float& left, float& right) const noexcept;
     void echoBlock(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexcept;
 
@@ -163,7 +173,10 @@ private:
     };
     std::array<std::array<Line, 4>, 2> combs_ {};
     std::array<std::array<Line, 2>, 2> allpasses_ {};
-    // ECHO OUT / SPIRAL / PING-PONG: one stereo delay line.
+    // ECHO OUT / SPIRAL / PING-PONG and generator ECHO share a stereo line.
+    std::size_t echoLength_ = 0, echoFrames_ = 0;
+    bool echoPrimed_ = false;
+    float generatorGain_ = 1.0f;
     std::vector<float> delayL_, delayR_; // rt-ok: sized in prepare()
     std::size_t write_ = 0;
     double lenNow_ = 0.0;

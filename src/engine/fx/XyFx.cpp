@@ -17,6 +17,7 @@
 
 namespace engine::fxbank
 {
+using base::xy::Gravity;
 namespace
 {
 constexpr int kWrapFrames = 256;
@@ -221,7 +222,8 @@ void XyFx::setDisabled(bool off) noexcept
 
 bool XyFx::engaged() const noexcept
 {
-    return routedTracks_ != 0 && ! hardStopping_ && (touch_ || stripTouch_ || nudgeFrames_ > 0 || (hold_ && latched_));
+    return routedTracks_ != 0 && ! hardStopping_ &&
+           (held() || nudgeFrames_ > 0 || (rolling_ && gravity_ == Gravity::Zero));
 }
 
 void XyFx::stop() noexcept
@@ -370,22 +372,44 @@ void XyFx::onField(XyField field, float value, int b) noexcept
             marble_ = on;
             if (! on)
             {
-                gravity_ = false;
+                gravity_ = Gravity::Off;
                 catchMarble();
             }
             break;
         case XyField::Gravity:
-            gravity_ = marble_ && on;
-            if (gravity_ && rolling_)
-                floorSpeed_ = std::sqrt(dy_ * dy_ + 2 * kGravity * y_);
+        {
+            const auto next = marble_ ? base::xy::gravity(value) : Gravity::Off;
+            if (rolling_ && next != gravity_)
+            {
+                if (next == Gravity::Zero)
+                {
+                    // Keep the actual speed of a throw already slowing through RELEASE.
+                    if (! held() && launchGain_ > 0.0f)
+                    {
+                        const float speed = gain_ / launchGain_;
+                        dx_ *= speed;
+                        dy_ *= speed;
+                    }
+                    if (dx_ == 0.0f && dy_ == 0.0f)
+                        catchMarble(); // a settled drop must not latch the sound
+                    else
+                        wasOn_ = true; // continue this play without restarting a generator or loop
+                }
+                if (gravity_ == Gravity::Zero)
+                    setLaunchGain(gain_); // start the normal fade from the current mix
+                if (next == Gravity::On)
+                    floorSpeed_ = std::sqrt(dy_ * dy_ + 2 * kGravity * y_);
+            }
+            gravity_ = next;
             break;
+        }
         case XyField::Throw:
             if (marble_ && ! hardStopping_ && ! touch_ && ! stripTouch_ && routedOutput_ == output_ &&
                 routedTracks_ != 0 && mix_ > 0.0f && std::isfinite(value))
             {
                 (b == 0 ? dx_ : dy_) = std::clamp(value, -5.0f, 5.0f);
-                rolling_ = dx_ != 0.0f || dy_ != 0.0f || (gravity_ && y_ > 0.0f);
-                if (gravity_)
+                rolling_ = dx_ != 0.0f || dy_ != 0.0f || (gravity_ == Gravity::On && y_ > 0.0f);
+                if (gravity_ == Gravity::On)
                     floorSpeed_ = std::sqrt(dy_ * dy_ + 2 * kGravity * y_);
                 setLaunchGain(gain_);
             }
@@ -658,8 +682,8 @@ void XyFx::setLaunchGain(float gain) noexcept
 void XyFx::roll() noexcept
 {
     // The wet envelope is also the velocity envelope. Turning RELEASE mid-throw
-    // changes the slope of both without restarting either one. HOLD is elastic.
-    const bool held = hold_ && latched_;
+    // changes the slope of both. HOLD and ZERO both preserve speed at the walls.
+    const bool held = (hold_ && latched_) || gravity_ == Gravity::Zero;
     const float oldX = x_, oldY = y_;
     const float dt = held || launchGain_ == 0.0f ? blockSeconds_ : gain_ * releaseSeconds_;
     const float bounce = held ? 1.0f : 0.91f;
@@ -674,7 +698,7 @@ void XyFx::roll() noexcept
         }
     };
     advance(x_, dx_);
-    if (! gravity_)
+    if (gravity_ != Gravity::On)
         advance(y_, dy_);
     else
     {
@@ -738,7 +762,13 @@ void XyFx::process(float* l, float* r) noexcept
         std::memcpy(&ringR_[at], r, sizeof(float) * kBlockFrames);
     }
     nudgeFrames_ = nudgeFrames_ > kBlockFrames ? nudgeFrames_ - kBlockFrames : 0;
-    const float target = on && playable() ? mix_ : 0.0f;
+    // A short tap must still reach the first repeat. Fade the generator at
+    // RELEASE speed inside the echo while leaving its return at the current
+    // mix. Throws keep their shared motion/sound fade. STOP and route changes
+    // always take the normal fast path back to dry.
+    const bool tail = ! on && ! rolling_ && ! hardStopping_ && ! changingTracks_ && running_ &&
+                      own_.echoRinging() && (own() == XyOwn::Synth || own() == XyOwn::NoiseSweep);
+    const float target = on && playable() ? mix_ : (tail ? std::min(gain_, mix_) : 0.0f);
     bool bridge = false;
     if (! running_)
     {
@@ -792,8 +822,9 @@ void XyFx::process(float* l, float* r) noexcept
         for (int k = 0; k < 3; ++k)
             b.knob[k] = ownKnob(k);
         const auto& d = defaults_[static_cast<std::size_t>(effect_)];
-        b.option[0] = d.options[0];
-        b.option[1] = d.options[1];
+        std::copy_n(d.options, std::size(b.option), b.option);
+        if (tail && gain_ > 0.0f)
+            b.releaseStep = releaseStep_ / gain_;
         b.sampleRate = sampleRate_;
         if (block_ != nullptr)
         {
@@ -871,6 +902,8 @@ void XyFx::process(float* l, float* r) noexcept
         }
         outPeak_ = horizontalMax(peak);
     }
+    if (tail && ! own_.echoRinging())
+        gain_ *= own_.takeGeneratorGain();
     if (gain_ <= 0.0f)
         catchMarble();
     else if (startingThrow && gain_ == target)

@@ -7,7 +7,8 @@
 // is a kFadeSeconds crossfade from the dry bus; DRY / WET (Mix) scales the effect's share on top of the effect's own
 // MIX knob. The effects' options (FILTER TYPE / SLOPE, DELAY SYNC) arrive as XyField::Option. Silent and settled,
 // the effect is disabled (no processing, its tails dropped) and the hook only measures the bus.
-// MARBLE carries a pad flick through the wet fade. GRAVITY adds a downward pull and HOLD sustains the bounce.
+// MARBLE carries a pad flick through the wet fade. GRAVITY adds a downward pull, ZERO sustains a straight
+// throw without HOLD until caught or switched off.
 //
 // XY FX's own effects (LOOPER here; NOISE SWEEP, SWEEP, BEAT REPEAT, GATE, TAPE STOP, ECHO OUT, SPIRAL and PING-PONG in
 // XyOwn.h) run without a library processor; BEAT REPEAT and TAPE STOP read the LOOPER's ring.
@@ -30,6 +31,7 @@
 
 #include "base/IntMath.h"
 #include "base/Limits.h"
+#include "base/XyGravity.h"
 #include "base/XyTracks.h"
 #include "engine/BlockContext.h"
 #include "engine/fx/XyOwn.h"
@@ -149,7 +151,7 @@ enum class XyField : std::uint8_t
     Limiter, // 0 / 1: the safety limiter on the wet signal (on by default)
     Tracks,  // base::xy selection, shared by all effects
     Marble,  // 0 / 1: allow pad throws
-    Gravity, // 0 / 1: fall toward Y = 0 while the marble is free
+    Gravity, // base::xy::Gravity: OFF / ON / ZERO
     Throw,   // after a pad lift, signed pad spans per second (b = 0 for X, 1 for Y)
     Count
 };
@@ -264,7 +266,8 @@ private:
     bool changingTracks_ = false;
     int appliedKx_ = -1, appliedKy_ = -1;
     float x_ = 0.5f, y_ = 0.5f, mix_ = 1.0f;
-    bool marble_ = false, gravity_ = false, rolling_ = false;
+    base::xy::Gravity gravity_ = base::xy::Gravity::Off;
+    bool marble_ = false, rolling_ = false;
     float dx_ = 0.0f, dy_ = 0.0f, floorSpeed_ = 0.0f; // pad spans per second
     float blockSeconds_ = 0.0f, launchGain_ = 1.0f, releaseSeconds_ = 0.0f;
     std::uint32_t marbleSteps_ = 0;

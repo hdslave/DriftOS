@@ -5,6 +5,7 @@
 #include "app/GuiHost.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Touch.h"
+#include "gui/screens/xyfx/XyFxView.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -55,28 +56,54 @@ TEST_CASE("a tap on XY FX's effect list that wanders as a finger does on the uni
         path({{1020, 558}});
         CHECK(values.get("xy.limiter", 0) == 1.0f);
     }
+    SECTION("both generators have an independent ECHO row below their existing options")
+    {
+        const auto* v = static_cast<const gui::screens::XyFxView*>(host.router().view(gui::screens::kXyFxView));
+        REQUIRE(v);
+        path({{120, 600}, {120, 264}}); // seven rows up
+        for (int i : {12, 13})
+        {
+            path({{120, 444.0f + 48.0f * (i - 12)}});
+            REQUIRE(effect() == i);
+            CHECK(v->option(i, 2) == 0);
+            path({{1100, 414}});
+            CHECK(v->option(i, 2) == 1);
+            CHECK(v->option(i, 0) == 0);
+            CHECK(v->option(i, 1) == 0);
+            CHECK(v->option(12, 2) == 1);
+        }
+        path({{1008, 414}});
+        CHECK(v->option(13, 2) == 0);
+        CHECK(v->option(12, 2) == 1);
+    }
     SECTION("MARBLE is accessible by touch and the selector without altering the other buttons")
     {
         auto& values = host.router().values();
-        const auto gravityVisible = [&] {
+        const auto shows = [&](std::string_view text) {
             for (const auto& c : dl.commands())
-                if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == "GRAVITY")
+                if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
                     return true;
             return false;
         };
-        CHECK_FALSE(gravityVisible());
+        CHECK_FALSE(shows("GRAVITY"));
         path({{1110, 618}}); // initially the entire row opens MARBLE
         REQUIRE(values.get("xy.marble", 0) == 1);
-        CHECK(gravityVisible());
+        CHECK(shows("GRAVITY"));
         CHECK(values.get("xy.gravity", 0) == 0);
         path({{1110, 618}}); // the same spot now hits GRAVITY
         CHECK(values.get("xy.gravity", 0) == 1);
-        shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
+        path({{1110, 618}});
+        CHECK(values.get("xy.gravity", 0) == 2);
+        CHECK(shows("ZERO"));
+        path({{1110, 618}});
         CHECK(values.get("xy.gravity", 0) == 0);
+        CHECK_FALSE(shows("ZERO"));
         path({{1060, 590}});
         CHECK(values.get("xy.gravity", 0) == 1);
+        shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
+        CHECK(values.get("xy.gravity", 0) == 2);
         path({{952, 618}});
-        CHECK_FALSE(gravityVisible());
+        CHECK_FALSE(shows("GRAVITY"));
         CHECK(values.get("xy.marble", 0) == 0);
         CHECK(values.get("xy.gravity", 0) == 0);
         CHECK(values.get("xy.hold", 0) == 0);
@@ -87,8 +114,11 @@ TEST_CASE("a tap on XY FX's effect list that wanders as a finger does on the uni
         hal::ControlEvent turn {hal::ControlEvent::Kind::Turn, hal::Control::Selector};
         turn.value = 1;
         shell.dispatch(turn, ++now);
-        shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
-        CHECK(values.get("xy.gravity", 0) == 1);
+        for (int expected : {1, 2, 0})
+        {
+            shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
+            CHECK(values.get("xy.gravity", 0) == expected);
+        }
     }
     SECTION("one BYPASS tap resumes even if an empty assignment and bypass were both saved")
     {
@@ -219,13 +249,22 @@ TEST_CASE("XY FX sends pad flicks and gravity drops to the engine and follows th
         // Different panel times even if the GUI drains the events in a single frame.
         host.touch({kind, x, y, 0, ms * 1'000'000LL}, now);
     };
-    enum class Mode { Direct, Marble, Gravity };
-    const auto mode = GENERATE(Mode::Direct, Mode::Marble, Mode::Gravity);
+    enum class Mode { Direct, Marble, Gravity, Zero };
+    const auto mode = GENERATE(Mode::Direct, Mode::Marble, Mode::Gravity, Mode::Zero);
     const bool enabled = mode != Mode::Direct;
     if (enabled)
     {
         sample(K::Down, 637, 367, 100);
         sample(K::Up, 637, 367, 110);
+        if (mode == Mode::Zero)
+        {
+            for (int ms : {120, 150})
+            {
+                sample(K::Down, 675, 375, ms);
+                sample(K::Up, 675, 375, ms + 10);
+            }
+            REQUIRE(values.get("xy.gravity", 0) == 2);
+        }
         if (mode == Mode::Gravity) // drop a stationary touch without inventing sideways motion
         {
             sample(K::Down, 675, 375, 120);
@@ -272,7 +311,7 @@ TEST_CASE("XY FX sends pad flicks and gravity drops to the engine and follows th
             const float after = xy.x();
             frame(32);
             CHECK(xy.x() > after);
-            CHECK_FALSE(xy.engaged()); // the UI didn't send the movement back as knob turns
+            CHECK(xy.engaged() == (mode == Mode::Zero)); // only ZERO sustains itself
         }
         else
             CHECK(xy.x() == x);

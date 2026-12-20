@@ -294,7 +294,7 @@ public:
                     toggle("xy.marble");
                     break;
                 case RowKind::Gravity:
-                    toggle("xy.gravity");
+                    cycleGravity();
                     break;
                 }
                 return true;
@@ -472,7 +472,7 @@ private:
             toggle("xy.marble");
             break;
         case RowKind::Gravity:
-            toggle("xy.gravity");
+            cycleGravity();
             break;
         case RowKind::Option:
             if (asList(row.option))
@@ -628,6 +628,11 @@ private:
     }
     float get(std::string_view key) const { return host_->values().get(key, 0); }
     void set(std::string_view key, float v) { host_->values().set(key, 0, v); }
+    void cycleGravity()
+    {
+        const auto mode = base::xy::gravity(get("xy.gravity"));
+        set("xy.gravity", mode == base::xy::Gravity::Zero ? 0.0f : static_cast<float>(mode) + 1.0f);
+    }
     void toggle(std::string_view key)
     {
         const bool on = get(key) < 0.5f;
@@ -746,7 +751,7 @@ private:
             return;
         if (distance <= kTapSlop || pause >= 95.0)
         {
-            if (get("xy.gravity") >= 0.5f)
+            if (base::xy::gravity(get("xy.gravity")) == base::xy::Gravity::On)
                 v->fling(0, 0); // drop from rest, ignoring lift wobble
             return;
         }
@@ -1051,12 +1056,13 @@ private:
         dl.text(936, CapMid{cy}, Align::Left, TextStyleId::Label, ink, "MARBLE");
         if (marble)
         {
-            const bool gravity = get("xy.gravity") >= 0.5f;
+            const float mode = get("xy.gravity");
+            const bool gravity = base::xy::gravity(mode) != base::xy::Gravity::Off;
             dl.fill(kGravity, gravity ? p.accent : p.surface2, tk::radiusS);
             dl.text(kGravity.x + kGravity.w / 2, CapMid{cy - 9}, Align::Centre, TextStyleId::Caption,
                     gravity ? p.onAccent : p.text2, "GRAVITY");
             dl.text(kGravity.x + kGravity.w / 2, CapMid{cy + 9}, Align::Centre, TextStyleId::Label,
-                    gravity ? p.onAccent : p.text1, gravity ? "ON" : "OFF");
+                    gravity ? p.onAccent : p.text1, gravityLabel(mode));
         }
         else
             dl.text(1132, CapMid{cy}, Align::Right, TextStyleId::Label, ink, "OFF");

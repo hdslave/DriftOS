@@ -2,6 +2,7 @@
 
 #include "base/IntMath.h"
 #include "base/NearMath.h"
+#include "base/simd/F32x4.h"
 #include "engine/Block.h"
 
 #include <algorithm>
@@ -159,6 +160,9 @@ void XyOwnFx::start(XyOwn kind) noexcept
 {
     write_ = 0; // the line is not cleared (megabytes, on the audio thread): reads past elapsed_ are silence
 
+    echoLength_ = echoFrames_ = 0;
+    echoPrimed_ = false;
+    generatorGain_ = 1.0f;
     lenNow_ = 0.0;
     lastTone_ = -1.0f;
     elapsed_ = 0;
@@ -267,7 +271,7 @@ void XyOwnFx::synthBlock(float* l, float* r, const XyOwnBlock& b) noexcept
         gl[n] = gain * sl;
         gr[n] = gain * sr;
     }
-    addWithRoom(l, r, gl, gr);
+    generatorEcho(l, r, gl, gr, b);
 }
 
 void XyOwnFx::addWithRoom(float* l, float* r, const float* gl, const float* gr) noexcept
@@ -340,6 +344,90 @@ void XyOwnFx::addWithRoom(float* l, float* r, const float* gl, const float* gr) 
     elapsed_ += kBlockFrames;
 }
 
+// The source and its room go to the delay, never the bus underneath. During
+// RELEASE fade the source into the line, then run just the return for eight
+// repeats (below -70 dB). A one-block ramp closes a live toggle without a click.
+void XyOwnFx::generatorEcho(float* l, float* r, const float* gl, const float* gr, const XyOwnBlock& b) noexcept
+{
+    const bool enabled = b.option[kSweepEchoOption] != 0;
+    if ((! enabled && ! echoRinging()) || delayL_.empty())
+    {
+        addWithRoom(l, r, gl, gr);
+        return;
+    }
+    const bool opening = echoLength_ == 0;
+    if (opening)
+    {
+        // Latch the tempo on entry. A sync correction cannot pitch-bend a held note.
+        const auto frames = std::clamp(0.5 * beatFrames(b) + 0.5, 1.0, static_cast<double>(delayL_.size()));
+        echoLength_ = static_cast<std::size_t>(frames);
+    }
+    StereoBlock source {};
+    if (gl != nullptr)
+    {
+        addWithRoom(source.l, source.r, gl, gr);
+        echoFrames_ = 8 * echoLength_;
+    }
+    else
+        echoFrames_ -= std::min<std::size_t>(echoFrames_, kBlockFrames);
+
+    // A lap of this short ring is one repeat. Before the first wrap, ignore
+    // old contents. Each contiguous span needs only loads, adds and multiplies.
+    constexpr float feedback = 0.35f; // the same level on the first and subsequent sends
+    float level = generatorGain_;
+    const float step = gl != nullptr ? b.releaseStep : 0.0f;
+    const bool closing = ! enabled || echoFrames_ == 0;
+    const float wetStep = closing ? feedback / kBlockFrames : 0.0f;
+    float mix = feedback;
+    std::size_t first = 0;
+    while (first < kBlockFrames)
+    {
+        const auto count = std::min(kBlockFrames - first, echoLength_ - write_);
+        std::size_t i = 0;
+        if (! opening && ! closing && (gl == nullptr || (level == 1.0f && step == 0.0f)))
+        {
+            using base::simd::F32x4;
+            for (; i + 4 <= count; i += 4)
+            {
+                const auto process = [&](float* out, const float* input, float* line) {
+                    const auto delay = echoPrimed_ ? F32x4::load(line + write_ + i) : F32x4::zero();
+                    const auto sum = F32x4::load(input + first + i) + delay * F32x4::splat(feedback);
+                    sum.store(line + write_ + i);
+                    (F32x4::load(out + first + i) + sum).store(out + first + i);
+                };
+                process(l, source.l, delayL_.data());
+                process(r, source.r, delayR_.data());
+            }
+        }
+        for (; i < count; ++i)
+        {
+            const auto n = first + i, at = write_ + i;
+            const float dl = echoPrimed_ ? delayL_[at] : 0.0f, dr = echoPrimed_ ? delayR_[at] : 0.0f;
+            level = std::max(0.0f, level - step);
+            mix -= wetStep;
+            const float sl = source.l[n] * level, sr = source.r[n] * level;
+            const float send = opening ? static_cast<float>(n) / kBlockFrames : 1.0f;
+            delayL_[at] = sl * send + dl * feedback;
+            delayR_[at] = sr * send + dr * feedback;
+            l[n] += sl + dl * mix;
+            r[n] += sr + dr * mix;
+        }
+        first += count;
+        write_ += count;
+        if (write_ == echoLength_)
+        {
+            write_ = 0;
+            echoPrimed_ = true;
+        }
+    }
+    generatorGain_ = level;
+    if (closing)
+    {
+        write_ = echoLength_ = echoFrames_ = 0;
+        echoPrimed_ = false;
+    }
+}
+
 void XyOwnFx::readDelay(float& left, float& right) const noexcept
 {
     // Both channels share one read head. Sample zero is the silent start of the capture
@@ -362,6 +450,12 @@ void XyOwnFx::readDelay(float& left, float& right) const noexcept
 
 void XyOwnFx::process(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexcept
 {
+    if (generatorGain_ == 0.0f && (kind == XyOwn::NoiseSweep || kind == XyOwn::Synth))
+    {
+        if (echoRinging())
+            generatorEcho(l, r, nullptr, nullptr, b);
+        return;
+    }
     switch (kind)
     {
     case XyOwn::NoiseSweep:
@@ -389,7 +483,7 @@ void XyOwnFx::process(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexc
             gl[n] = gain * sl;
             gr[n] = gain * sr;
         }
-        addWithRoom(l, r, gl, gr);
+        generatorEcho(l, r, gl, gr, b);
         break;
     }
     case XyOwn::Synth: synthBlock(l, r, b); break;

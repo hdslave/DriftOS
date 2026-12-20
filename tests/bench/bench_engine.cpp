@@ -71,6 +71,7 @@
 //   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
 //   engine_xyfx_marble         XY FX FILTER, continuous two-axis throw on HOLD
 //   engine_xyfx_gravity        the same throw with a sustained ballistic bounce
+//   engine_xyfx_zero*          ZERO without HOLD, then each generator with and without half-beat ECHO
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
 //   engine_16_voices_xfader    engine_16_voices with XFADER in the middle and both groups' HP on (a biquad and a
 //                              gain ramp per track)
@@ -1914,15 +1915,19 @@ BENCH(engine_xyfx_reverb, 37000)
     });
 }
 
-static void marbleThrow(bench::State& state, bool gravity)
+static void marbleThrow(bench::State& state, base::xy::Gravity gravity, int effect = 0, bool echo = false)
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
     using F = engine::fxbank::XyField;
     auto& xy = e->xyFx();
+    xy.onField(F::Effect, static_cast<float>(effect));
+    if (echo)
+        xy.onField(F::Option, 1, effect * engine::fxbank::XyFx::kOptions + engine::fxbank::kSweepEchoOption);
     xy.onField(F::Marble, 1);
-    xy.onField(F::Gravity, gravity ? 1.0f : 0.0f);
-    xy.onField(F::Hold, 1);
+    xy.onField(F::Gravity, static_cast<float>(gravity));
+    if (gravity != base::xy::Gravity::Zero)
+        xy.onField(F::Hold, 1);
     xy.onField(F::Touch, 1);
     Io io;
     for (int i = 0; i < 8; ++i)
@@ -1930,14 +1935,34 @@ static void marbleThrow(bench::State& state, bool gravity)
     xy.onField(F::Touch, 0);
     xy.onField(F::Throw, 2.7f);
     xy.onField(F::Throw, -1.8f, 1);
+    if (effect != 0)
+        for (int i = 0; i < 400; ++i) // time both generators after the delay line has wrapped
+            e->process(io.io);
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
     });
 }
 
-BENCH(engine_xyfx_marble, 25000) { marbleThrow(state, false); }
-BENCH(engine_xyfx_gravity, 25000) { marbleThrow(state, true); }
+BENCH(engine_xyfx_marble, 25000) { marbleThrow(state, base::xy::Gravity::Off); }
+BENCH(engine_xyfx_gravity, 25000) { marbleThrow(state, base::xy::Gravity::On); }
+BENCH(engine_xyfx_zero, 25000) { marbleThrow(state, base::xy::Gravity::Zero); }
+BENCH(engine_xyfx_zero_noise, 37000)
+{
+    marbleThrow(state, base::xy::Gravity::Zero, engine::fxbank::xyIndexOf("NOISE SWEEP"));
+}
+BENCH(engine_xyfx_zero_noise_echo, 37000)
+{
+    marbleThrow(state, base::xy::Gravity::Zero, engine::fxbank::xyIndexOf("NOISE SWEEP"), true);
+}
+BENCH(engine_xyfx_zero_synth, 50000)
+{
+    marbleThrow(state, base::xy::Gravity::Zero, engine::fxbank::xyIndexOf("SYNTH SWEEP"));
+}
+BENCH(engine_xyfx_zero_synth_echo, 50000)
+{
+    marbleThrow(state, base::xy::Gravity::Zero, engine::fxbank::xyIndexOf("SYNTH SWEEP"), true);
+}
 
 BENCH(engine_xyfx_limiter, 19500)
 {
