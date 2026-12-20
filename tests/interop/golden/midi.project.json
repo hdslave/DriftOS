@@ -50,7 +50,7 @@
             "triggerOn": 1
           },
           "midi": {
-            "notes": [48, 7, -5, 0],
+            "notes": [48, 7, -5, 0, 0, 0, 0, 0],
             "velocity": 94,
             "length": 2,
             "pitchBend": -2000,
@@ -107,6 +107,7 @@
           },
           "lfo": {
             "depth": 64,
+            "destination": "playback.start",
             "triggerOn": 1
           }
         },
@@ -129,6 +130,7 @@
           },
           "lfo": {
             "depth": 64,
+            "destination": "playback.length",
             "triggerOn": 1
           }
         },

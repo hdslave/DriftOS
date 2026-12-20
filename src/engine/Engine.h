@@ -217,7 +217,8 @@ struct UiFeed
     bool stripTaken = false;
     std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
     std::uint8_t scratchStripLeds = 0;      // the audible SCRATCH touch or HOLD position, after ownership changes
-    mix::MasterMeterFeed meter {};          // MASTER METER (mix::MasterMeter; all zero while it does not run)
+    // The closed meter and unchanged waveform marks can remain in the previous snapshot.
+    alignas(std::uintptr_t) mix::MasterMeterFeed meter {};
     // Keep these last so a period without changed marks can publish just the preceding fields.
     alignas(std::uintptr_t) std::array<voice::ResynthMarks, kTracks> resynth {};
 };
@@ -465,6 +466,7 @@ private:
     mix::PeakCarry<5> otherCarry_ {}; // the XY output, the headphones, the metered FX slot's IN, OUT and telemetry
     std::atomic<std::uint32_t> peaksTaken_ {0};
     int carriedXy_ = 0, carriedSlot_ = -1; // what otherCarry_ holds peaks of
+    bool peaksSettled_ = true; // all accumulated, carried and held mixer peaks are zero
     int feedFrames_ = 0; // frames accumulated into feedAcc_ since the last publish
     std::unique_ptr<base::capture::CaptureRing> inputTap_;
     std::atomic<int> inputTapUsers_ {0};

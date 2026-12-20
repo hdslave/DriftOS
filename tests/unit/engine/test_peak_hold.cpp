@@ -248,3 +248,48 @@ TEST_CASE("peak carry: the engine's bars miss no peak between two UI frames", "[
     e.reset();
     dsp::freeSampleBuffer(buf);
 }
+
+TEST_CASE("idle mixer ages the empty collection window before the first peak", "[peakhold][idle]")
+{
+    engine::mix::PeakCarry<1> c;
+    c.setSampleRate(1000.0);
+    float peaks[1][2] {};
+    for (int i = 0; i < 3; ++i)
+        c.period(peaks, false, 64, true);
+    peaks[0][0] = 0.5f;
+    c.period(peaks, false, 64);
+    REQUIRE(peaks[0][0] == 0.5f);
+    peaks[0][0] = 0.0f;
+    c.period(peaks, false, 64); // 256 frames since the start of the 250-frame window
+    CHECK(peaks[0][0] == 0.0f);
+}
+
+TEST_CASE("idle UI publishes meter controls and the final closed snapshot", "[peakhold][idle]")
+{
+    using Field = engine::mix::MasterMeterField;
+    auto e = std::make_unique<engine::Engine>();
+    e->prepare(engine::EngineConfig {});
+    const auto period = [&] {
+        engine::AudioIO io {};
+        io.frames = engine::kBlockFrames;
+        e->process(io);
+        return e->uiFeed();
+    };
+    auto& meter = e->masterMeter();
+    const auto start = period();
+    for (int i = 0; i < 32; ++i)
+        period();
+    meter.setField(Field::Pause, 1.0f);
+    meter.setField(Field::Reset, 1.0f);
+    const auto changed = period();
+    REQUIRE(changed.meter.paused);
+    REQUIRE(changed.meter.resets == start.meter.resets + 1);
+    CHECK(changed.blocks == start.blocks + 33);
+    CHECK(changed.publishes == start.publishes + 33);
+    meter.setField(Field::Active, 1.0f);
+    REQUIRE(period().meter.active);
+    meter.setField(Field::Active, 0.0f);
+    CHECK_FALSE(period().meter.active);
+    CHECK_FALSE(period().meter.active);
+    CHECK(period().meter.paused);
+}

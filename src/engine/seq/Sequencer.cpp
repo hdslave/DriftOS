@@ -463,7 +463,8 @@ void Sequencer::clearSuppress() noexcept
     suppress_.fill(0);
     suppressNext_.fill(0);
     supBase_ = 0;
-    ownSuppress_.fill(OwnSuppress {});
+    for (auto& waiting : ownSuppress_)
+        waiting.used = 0; // an unused time is never read before its slot is filled again
     ownFirst_ = 0;
 }
 

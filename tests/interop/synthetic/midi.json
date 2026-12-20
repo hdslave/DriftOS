@@ -23,7 +23,8 @@
               "MidiTrackData/MidiOtherData": {"bankselmsb": 0, "banksellsb": 3, "programchange": 5}},
         "4": {"TrackData": {"trackMode": "Thru"}, "LfoData": {"destination": 32}},
         "5": {"LfoData": {"destination": 11}},
-        "6": {"LfoData": {"destination": 1000}}
+        "6": {"LfoData": {"destination": 1000}},
+        "7": {"LfoData": {"destination": 13}}
       },
       "patterns": {
         "1": {"Length": 16, "steps": [

@@ -63,18 +63,20 @@ void TrackSlots::renderTrack(int track, voice::LayerRead* layer) noexcept
 
 int TrackSlots::heaviestFirst(std::uint32_t tracks, const unsigned* weight, std::uint8_t* out) noexcept
 {
+    // Visit low tracks first and only move strictly lighter items. Many sample voices
+    // have the same cost, so they append with one comparison and keep their tie order.
     int n = 0;
-    for (std::uint32_t left = tracks & kAllTracks; left != 0;)
+    for (std::uint32_t left = tracks & kAllTracks; left != 0; left &= left - 1)
     {
-        int heaviest = __builtin_ctz(left); // the lowest track on a tie
-        for (std::uint32_t m = left & (left - 1); m != 0; m &= m - 1)
+        const int t = __builtin_ctz(left);
+        const auto cost = weight[t];
+        int i = n++;
+        while (i > 0 && weight[out[i - 1]] < cost)
         {
-            const int t = __builtin_ctz(m);
-            if (weight[t] > weight[heaviest])
-                heaviest = t;
+            out[i] = out[i - 1];
+            --i;
         }
-        out[n++] = static_cast<std::uint8_t>(heaviest);
-        left &= ~(1u << heaviest);
+        out[i] = static_cast<std::uint8_t>(t);
     }
     return n;
 }
@@ -91,6 +93,12 @@ std::uint32_t TrackSlots::heldPeak(std::uint32_t peak, std::int64_t ns) noexcept
 void TrackSlots::job(void* self, std::uint32_t mask) noexcept
 {
     auto* s = static_cast<TrackSlots*>(self);
+    // A single track has no layer or crossfader partner.
+    if (mask != 0 && (mask & (mask - 1)) == 0)
+    {
+        s->renderTrack(__builtin_ctz(mask));
+        return;
+    }
     if (s->pairTracks_ && s->mixer_ != nullptr && s->hooks_->xfader != nullptr && s->hooks_->xfader->filters())
     {
         s->renderPaired(mask);
@@ -119,7 +127,12 @@ void TrackSlots::job(void* self, std::uint32_t mask) noexcept
 
 void TrackSlots::itemJob(void* self, std::uint32_t items) noexcept
 {
-    const auto* s = static_cast<const TrackSlots*>(self);
+    auto* s = static_cast<TrackSlots*>(self);
+    if (items != 0 && (items & (items - 1)) == 0)
+    {
+        s->renderTrack(s->itemTrack_[static_cast<std::size_t>(__builtin_ctz(items))]);
+        return;
+    }
     std::uint32_t tracks = 0;
     for (std::uint32_t m = items; m != 0; m &= m - 1)
         tracks |= 1u << s->itemTrack_[static_cast<std::size_t>(__builtin_ctz(m))];
@@ -172,27 +185,18 @@ void TrackSlots::renderPaired(std::uint32_t mask) noexcept
 
 void TrackSlots::wakeHelper() noexcept
 {
-    if (split_ == HelperSplit::Adaptive && forkJoin_ != nullptr && previousHelper_ != 0)
+    if (split_ != HelperSplit::Fixed && forkJoin_ != nullptr && previousHelper_ != 0)
         forkJoin_->wake();
 }
 
-bool TrackSlots::hostsPlugin(int track) noexcept
+std::uint32_t TrackSlots::hostedTracks() const noexcept
 {
-    if (sources_ != nullptr && (sources_->instrument(track) != nullptr || sources_->fadingInstruments(track) != 0 ||
-                                sources_->type(track) == notes::TrackType::Plugin))
-        return true;
-    if (fx_ != nullptr)
-        for (int slot = 0; slot < fxbank::kInsertUnits; ++slot)
-            if (fx_->plugin(fxbank::insertSlot(track, slot)) != nullptr)
-                return true;
-    return false;
-}
-
-std::uint32_t TrackSlots::hostedTracks() noexcept
-{
-    std::uint32_t mask = 0;
-    for (int track = 0; track < kTracks; ++track)
-        mask |= hostsPlugin(track) ? 1u << track : 0u;
+    std::uint32_t mask = fx_ != nullptr ? fx_->hostedInserts() : 0;
+    if (sources_ != nullptr)
+        for (int t = 0; t < kTracks; ++t)
+            if (sources_->instrument(t) != nullptr || sources_->fadingInstruments(t) != 0 ||
+                sources_->type(t) == notes::TrackType::Plugin)
+                mask |= 1u << t;
     return mask;
 }
 
@@ -216,7 +220,7 @@ int TrackSlots::pluginKeys(int track, bool& hosted, const void** keys, std::uint
                 keys[n++] = fading->library();
         hosted = n != 0 || sources_->type(track) == notes::TrackType::Plugin;
     }
-    if (fx_ != nullptr)
+    if (fx_ != nullptr && (fx_->hostedInserts() & (1u << track)) != 0)
         for (int slot = 0; slot < fxbank::kInsertUnits; ++slot)
             if (const auto* plugin = fx_->plugin(fxbank::insertSlot(track, slot)); plugin != nullptr)
             {

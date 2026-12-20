@@ -61,7 +61,7 @@ APP_PARAM(TrackSynthInput, APP_ON(Track, Track, synthInput, synthInput),
 // ---- PLAYBACK
 APP_PARAM(PlaybackStart, APP_ON(Track, Playback, start, playback.start),
     .key = "playback.start", .label = "START", .shortLabel = "START", .group = "PLAYBACK", .type = ParamType::Frames,
-    .minValue = 0, .maxValue = 2.0e9, .coarseStep = 441, .fineStep = 1, .flags = kLockable, .midiCc = 21,
+    .minValue = 0, .maxValue = 2.0e9, .coarseStep = 441, .fineStep = 1, .flags = kLockable | kLfoTarget, .midiCc = 21,
     .scope = ParamScope::Track, .lockSlot = model::LockSlot::Start)
 APP_PARAM(PlaybackLoopStart, APP_ON(Track, Playback, loopStart, playback.loopStart),
     .key = "playback.loopStart", .label = "LOOP START", .shortLabel = "LPSTART", .group = "PLAYBACK",
@@ -69,7 +69,7 @@ APP_PARAM(PlaybackLoopStart, APP_ON(Track, Playback, loopStart, playback.loopSta
     .flags = kLockable, .midiCc = 22, .scope = ParamScope::Track, .lockSlot = model::LockSlot::LoopStart)
 APP_PARAM(PlaybackLength, APP_ON(Track, Playback, length, playback.length),
     .key = "playback.length", .label = "LENGTH", .shortLabel = "LENGTH", .group = "PLAYBACK", .type = ParamType::Frames,
-    .minValue = 0, .maxValue = 2.0e9, .coarseStep = 441, .fineStep = 1, .flags = kLockable, .midiCc = 23,
+    .minValue = 0, .maxValue = 2.0e9, .coarseStep = 441, .fineStep = 1, .flags = kLockable | kLfoTarget, .midiCc = 23,
     .scope = ParamScope::Track, .lockSlot = model::LockSlot::Length)
 APP_PARAM(PlaybackPitch, APP_ON(Track, Playback, pitchCents, playback.pitchCents),
     .key = "playback.pitch", .label = "PITCH", .shortLabel = "PITCH", .group = "PLAYBACK",

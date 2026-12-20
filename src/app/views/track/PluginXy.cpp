@@ -1,11 +1,11 @@
 #include "app/views/track/PluginFx.h"
 #include "app/PluginHost.h"
+#include "app/views/track/PluginParam.h"
 #include "app/views/track/TrackShared.h"
 
 #include "domain/FxEdits.h"
 #include "model/Project.h"
 #include "plugin/clap/RemoteControls.h"
-#include "plugin/lv2/Metadata.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,20 +14,6 @@ namespace app::track
 {
 namespace
 {
-bool assignable(const plugin::clap::ParamInfo* p)
-{
-    return p && ! p->hidden() && ! p->readOnly() && std::isfinite(p->minValue) &&
-           std::isfinite(p->maxValue) && p->maxValue > p->minValue;
-}
-
-std::string_view portSymbol(const plugin::lv2::Description& desc, std::uint32_t id)
-{
-    const auto it = std::ranges::lower_bound(desc.ports, id, {}, &plugin::lv2::Port::index);
-    if (it != desc.ports.end() && it->index == id && it->input && it->type == plugin::lv2::PortType::Control)
-        return it->symbol;
-    return {};
-}
-
 // CLAP's ID is persistent. An LV2 control's symbol is persistent even when a new bundle renumbers it.
 // Projects saved before symbols were recorded keep using their numeric assignments.
 std::array<std::uint32_t, 2> currentIds(const plugin::clap::Instance& inst, const model::PluginFx& fx)
@@ -41,10 +27,7 @@ std::array<std::uint32_t, 2> currentIds(const plugin::clap::Instance& inst, cons
         const auto symbol = fx.xySymbol(i);
         if (symbol.empty() || symbol == portSymbol(*desc, ids[i]))
             continue;
-        const auto it = std::ranges::find_if(desc->ports, [symbol](const plugin::lv2::Port& port) {
-            return port.input && port.type == plugin::lv2::PortType::Control && port.symbol == symbol;
-        });
-        ids[i] = it != desc->ports.end() ? it->index : CLAP_INVALID_ID;
+        ids[i] = portId(*desc, symbol);
     }
     return ids;
 }

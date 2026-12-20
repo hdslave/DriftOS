@@ -9,7 +9,7 @@
 //                   (main / send bus in track order). The output does not depend on the partition or the threads.
 //
 // The helper can alternate busy tracks, use a fixed partition for parity checks, or use measured track costs.
-// Fixed and Alternating keep the tracks that host a plug-in (hostsPlugin) and the serial tracks (the analog filter's)
+// Fixed and Alternating keep the tracks that host a plug-in (hostedTracks) and the serial tracks (the analog filter's)
 // on the audio thread.
 //
 // Adaptive (the helper real-time on its own core, below the audio thread) plans each block (planAdaptive):
@@ -138,12 +138,11 @@ private:
     void renderPaired(std::uint32_t mask) noexcept;
     bool renderSource(std::size_t track, voice::LayerRead* layer) noexcept;
     // A hosted instrument (or the tail of one), a PLUGIN track or a hosted insert: such a track renders on the audio
-    // thread in every partition, so a plug-in's process-wide state is never used from two cores at once.
-    bool hostsPlugin(int track) noexcept;
-    // hostsPlugin with the plug-in binaries' keys (library()) into keys; returns how many (≤ kKeysPerTrack).
+    // thread under Fixed and Alternating. Adaptive groups instances by binary below.
+    std::uint32_t hostedTracks() const noexcept;
+    // Hosted tracks with the plug-in binaries' keys (library()) into keys; returns how many (≤ kKeysPerTrack).
     // plugins: an identity of the track's own plug-in instances (instrument and inserts), to see one replaced.
     inline int pluginKeys(int track, bool& hosted, const void** keys, std::uintptr_t& plugins) noexcept;
-    std::uint32_t hostedTracks() noexcept;
     std::uint32_t busyTracks() const noexcept;
     struct Plan
     {

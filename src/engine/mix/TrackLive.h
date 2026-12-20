@@ -30,5 +30,6 @@ struct TrackLive
 };
 static_assert(std::is_trivially_copyable_v<TrackLive>);
 
-void publishTrackLive(const Mixer&, const sources::SourceBank&, TrackLive&) noexcept;
+// A retained snapshot can keep the previous strip levels until the mixer next changes them.
+void publishTrackLive(const Mixer&, const sources::SourceBank&, TrackLive&, bool refreshLevels = true) noexcept;
 } // namespace engine::mix

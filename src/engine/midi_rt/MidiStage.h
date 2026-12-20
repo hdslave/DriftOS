@@ -347,6 +347,7 @@ private:
     };
     static constexpr int kMaxKeyOutputs = 64; // = NoteRouter::kMaxHeldMidi (a key is played only when it can pair)
     std::array<KeyOutput, kMaxKeyOutputs> keyOutput_ {};
+    int numKeyOutputs_ = 0; // occupied slots, including held notes whose output port has gone away
     bool inToNoteTracks_ = true;
     EchoGuard echo_;
     // Held MIDI FX notes (len < 0: a live note's chain output), until their Off: the key and channel they sound on.

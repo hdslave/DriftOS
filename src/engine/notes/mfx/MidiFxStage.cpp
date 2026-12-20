@@ -5,6 +5,7 @@
 #include "engine/mod/Ribbon.h"
 #include "engine/notes/mfx/effects/Shift.h"
 
+#include <bit>
 #include <utility>
 
 namespace engine::notes::mfx
@@ -87,8 +88,11 @@ std::uint16_t MidiFxStage::beginBlock(const StageClock& c, int scene, std::uint1
     ctx_.keyRoot = keyRoot_;
     ctx_.keyMinor = keyMinor_;
     ctx_.nextId = &nextId_;
-    for (auto& ch : chains_)
-        for (auto& sl : ch.slot)
+    // Empty queues have no countdown. PLAY still reseeds every slot and STOP visits
+    // every kernel, including ones holding live notes without a scheduled event.
+    const unsigned visit = started || stopped ? (1u << base::kTracks) - 1u : pending_;
+    for (unsigned left = visit; left != 0; left &= left - 1)
+        for (auto& sl : chains_[ti(std::countr_zero(left))].slot)
         {
             sl.queue.elapse(prevN_, prevSteps_);
             if (started)
@@ -100,14 +104,13 @@ std::uint16_t MidiFxStage::beginBlock(const StageClock& c, int scene, std::uint1
                     sl.kernel->stop(sl.state);
             }
         }
+    if (stopped)
+        pending_ = 0;
     nIn_ = 0;
     nMerged_ = 0;
     if (dirty_ || scene != loadedScene_ || noteTracks != loadedTracks_)
         load(scene, noteTracks);
-    run_ = 0;
-    for (int t = 0; t < base::kTracks; ++t)
-        if (((noteTracks >> t) & 1u) != 0 && (((active_ >> t) & 1u) != 0 || chains_[ti(t)].pending()))
-            run_ = static_cast<std::uint16_t>(run_ | 1u << t);
+    run_ = static_cast<std::uint16_t>(noteTracks & (active_ | pending_));
     return run_;
 }
 
@@ -121,10 +124,9 @@ void MidiFxStage::input(const Ev& e) noexcept
 
 void MidiFxStage::run(const mod::Ribbon* ribbon) noexcept
 {
-    for (int t = 0; t < base::kTracks; ++t)
+    for (unsigned left = run_; left != 0; left &= left - 1)
     {
-        if (! routes(t))
-            continue;
+        const int t = std::countr_zero(left);
         int m = 0;
         for (int i = 0; i < nIn_; ++i)
             if (in_[static_cast<std::size_t>(i)].track == t && m < kBlockMax)
@@ -180,6 +182,8 @@ void MidiFxStage::run(const mod::Ribbon* ribbon) noexcept
             nc = em.count();
             which ^= 1;
         }
+        const auto bit = 1u << t;
+        pending_ = static_cast<std::uint16_t>(chains_[ti(t)].pending() ? pending_ | bit : pending_ & ~bit);
         for (int i = 0; i < nc && nMerged_ < kMergedMax; ++i)
         {
             merged_[static_cast<std::size_t>(nMerged_)] = cur[i];
@@ -199,6 +203,7 @@ void MidiFxStage::endBlock() noexcept
 
 void MidiFxStage::flushTrack(int track) noexcept
 {
+    pending_ = static_cast<std::uint16_t>(pending_ & ~(1u << ti(track)));
     for (auto& sl : chains_[ti(track)].slot)
     {
         sl.queue.clear();
@@ -220,6 +225,7 @@ void MidiFxStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
         std::swap(ca.slot[s].seed, cb.slot[s].seed);
     active_ = exchangeBits(active_, a, b);
     run_ = exchangeBits(run_, a, b);
+    pending_ = exchangeBits(pending_, a, b);
 }
 
 double MidiFxStage::earlySteps(int track) const noexcept

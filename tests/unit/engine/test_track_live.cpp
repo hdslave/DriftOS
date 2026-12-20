@@ -188,3 +188,46 @@ TEST_CASE("track live: the engine's feed carries every track's values", "[engine
     CHECK(feed.trackLive.volume[0] == 100); // the default strip
     CHECK(movedAny(feed.trackLive) == 0);
 }
+
+TEST_CASE("track live: retained marks follow edits, swaps, locks and pitch-only periods", "[engine][track-live]")
+{
+    auto rig = notetest::makeRig();
+    auto& mixer = rig->mixer;
+    engine::mix::TrackLive retained;
+    const auto check = [&](bool changed) {
+        const bool refresh = mixer.takeLevelChanges();
+        CHECK(refresh == changed);
+        engine::mix::publishTrackLive(mixer, rig->sources, retained, refresh);
+        engine::mix::TrackLive reference;
+        engine::mix::publishTrackLive(mixer, rig->sources, reference);
+        CHECK(retained == reference);
+    };
+    check(true);
+    check(false);
+    auto strip = mixer.strip(0, 0);
+    strip.volume = 77;
+    mixer.setStrip(0, 0, strip, 0);
+    check(true);
+    float values[engine::mix::kLockVolume + 1] {65.0f};
+    mixertest::FakeLockSet locks {1u << engine::mix::kLockVolume, values};
+    mixer.applyLocks(0, &locks, 0);
+    check(true);
+    CHECK(retained.movedVolume == 1);
+    strip.volume = 65; // only the stored value moved under the lock
+    mixer.setStrip(0, 0, strip, 0);
+    check(true);
+    CHECK(retained.movedVolume == 0);
+    mixer.applyLocks(0, static_cast<const mixertest::FakeLockSet*>(nullptr), 0);
+    check(true);
+    mixer.setModulation(0, engine::mix::Mixer::StripMod::Volume, 10.0f);
+    check(true);
+    rig->src(0).setPlayback(voicetest::playback(0, engine::voice::kWholeSample, false, 0, false, -350.0f));
+    check(false);
+    CHECK(retained.pitch[0] == -3.5f);
+    mixer.exchangeTracks(0, 0, 15, true);
+    check(true);
+    check(false);
+    mixer.setScene(1, 0);
+    check(true);
+    check(false);
+}

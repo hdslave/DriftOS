@@ -397,20 +397,26 @@ def install_text(ident: dict, pins: list[dict[str, str]]) -> str:
         source_url = f"{build_repo}/tree/{revision}"
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
-When the GitHub release includes DriftOS Setup, use it for guided installation and file-level updates.
-Choose the Mac universal ZIP (Intel or Apple Silicon), Windows x64 EXE, or Linux x64 archive. For a
-stick ZIP from GitHub Actions, choose the manual steps below or use an existing Setup app.
-Connect a FAT32 USB stick, open Setup, choose the stick and release, then Review changes and Install now or
-Update now. Setup verifies the package and backs up overwritten files on the computer and stick. Never format
-a stick containing your library; keep an independent backup. If a copy is interrupted, reconnect the stick and
-choose Recover update before booting the SP-16. Unknown boot menus and conflicting custom files are kept by default.
-For offline setup, choose Use a downloaded ZIP with this stick ZIP and its matching SHA-256 file.
+Use DriftOS Setup for guided installation and file-level updates on a FAT32 USB stick. Choose the Mac universal
+ZIP (Intel or Apple Silicon), Windows x64 EXE or Linux x64 archive from {repo}/releases.
+Back up your library separately. Never format a stick that contains your music.
+
+Select the stick in Setup. Choose the published release, or choose Use a downloaded ZIP and select
+{name}-{version}-stick.zip and {name}-{version}.sha256 from the same release or build. For a GitHub Actions
+build, extract the outer stick-package archive on your computer first. Keep the inner stick ZIP intact.
+The separate driftos-setup.sha256 file checks the installers.
+
+Choose Review changes, then Install now or Update now and confirm. Setup backs up overwritten files on the
+computer and stick. Check any unknown boot menu or conflicting files it kept before starting the SP-16.
+Wait for verification and eject the stick safely. If a copy is interrupted, reconnect the stick and choose
+Recover update before booting the SP-16.
 
 For manual installation on an empty, backed-up FAT32 USB stick, unzip this archive at its root. It installs the boot menu ({BOOT_IMAGE}), the {name}
 executable and the bundled CLAP plug-ins, so a blank stick needs nothing else. Keep both files named as they are.
 Start the SP-16 without the stick, wait for the stock application to reach its home screen, then insert the
 stick and select {display}. The boot menu plays the VHS transition while the sampler starts and handles
-rear POWER shutdown. BOOTMENU.txt beside this file gives its version, source and license.
+rear POWER shutdown. Check UTILITY > INFORMATION > Version No. for {version}. Leave the boot stick in place
+until the SP-16 has powered off. BOOTMENU.txt beside this file gives the menu version, source and license.
 
 Back up your stick before upgrading from hdslaveOS-SP16. Move the old hdslaveos-sp16 executable off the stick
 so the boot menu shows one sampler entry. Leave hdslaveos-sp16-data/ and hdslaveos-sp16.conf in place. The
@@ -422,12 +428,9 @@ menu, see the project README for keeping your existing data and settings. The {d
 the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later. Update both {name} and
 {BOOT_IMAGE} together to keep the SP-16 panel link running through USB unmount.
 
-To update a stick that already holds your library, add the new files to the stick's folders. Do not swap the
-folders. On a Mac, Finder's Replace on a folder deletes that folder on the stick and everything in it. Never
-choose it for {name}-data/, which holds your projects, samples and settings, or for Plugins/. Extract with unzip
-in Terminal instead. It adds and overwrites files and removes none:
-  unzip -o {name}-{version}-stick.zip -d "/Volumes/<stick name>"
-On any platform a manual copy can overwrite files of the same name. Use Setup to review and back up replacements.
+For a manual update, back up the entire stick and extract the ZIP into a temporary folder on your computer.
+Merge files individually. Preserve custom plug-ins, settings and any edited MIDI/presets.tsv. On a Mac,
+Finder's Replace can delete a whole folder and its contents. Keep {name}-data/ and Plugins/ intact.
 
 The app stores its projects, samples, and settings under {name}-data/. For optional boot-menu settings,
 put key=value lines in {name}.conf.
@@ -438,8 +441,8 @@ PLUGINS.txt lists the bundled versions and license paths.
 For audio troubleshooting, see audio-check/core3-ab.md beside this file.
 Plug-in user presets are stored in Presets/Plugins/.
 
-See the build and upgrade instructions at
-{repo}#upgrade-an-hdslaveos-sp16-stick
+Read the Quest manual and setup instructions in docs/quest/README.md and README.md in the matching source.
+For the interactive manual, open docs/quest/index.html from that source folder in a browser.
 
 Find the source code at
 {source_url}

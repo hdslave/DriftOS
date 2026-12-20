@@ -278,6 +278,10 @@ public:
         const float x = touch::x(e), y = touch::y(e);
         for (int i = 0; i < kCards; ++i)
         {
+            if (contains(CcCard::card(i), x, y) &&
+                host_->mapParameter(MidiCcStrip::page(page_).columns[static_cast<std::size_t>(i)],
+                                    host_->state().trackScope()))
+                return true;
             if (contains(CcCard::toggle(i), x, y))
             {
                 knobs_.toggleActive(page_, i);

@@ -82,8 +82,13 @@ public:
     void process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events, ModMatrix& matrix,
                  sources::SourceBank* sources, std::span<const float> pressure) noexcept;
 
+    std::uint16_t aftertouchMappings(int scene) const noexcept
+    {
+        return aftertouchMappings_[static_cast<std::size_t>(scene & (kScenes - 1))];
+    }
+
     // ---- inspection (audio thread / tests) ----
-    const Lfo& lfo(int track) const noexcept { return lfo_[ti(track)]; }
+    const Lfo& lfo(int track) const noexcept { return lfo_[identicalUnrouted_ ? 0 : ti(track)]; }
     const LfoParams& params(int scene, int track) const noexcept
     {
         return params_[static_cast<std::size_t>(scene & (kScenes - 1))][ti(track)];
@@ -107,6 +112,7 @@ private:
     void applyLocks(int track, const notes::LockSet* locks) noexcept;
 
     std::array<std::array<LfoParams, kTracks>, kScenes> params_ {};
+    std::array<std::uint16_t, kScenes> aftertouchMappings_ {}; // useAftertouchMappings bits by scene
     std::array<Lfo, kTracks> lfo_ {};
     std::array<Locks, kTracks> locks_ {};
     std::array<params::ParamId, kTracks> applied_ {}; // the destination the matrix holds for each LFO
@@ -125,6 +131,7 @@ private:
     std::array<float, kTracks> speedSet_ {};          // the speed knob value last converted (the law only on change)
     std::uint16_t dirty_ = 0xFFFF;                     // bit t = reconfigure LFO t at the next process()
     std::uint16_t routed_ = 0;                         // tracks with any configured modulation destination
+    bool identicalUnrouted_ = false; // all oscillator states match, with no continuous routes
     double secondsPerFrame_ = 1.0 / base::kEngineRate;
     int scene_ = -1;
     model::lfo::SyncTable table_ = model::lfo::SyncTable::Steps;
@@ -134,6 +141,7 @@ private:
 // clamped to the ParamSpec range (FX-084 / LFO-003); an Override replaces that base, the Offsets add:
 //   playback.pitch      → the track's TrackVoice::setModCents(voice::ModSource::Lfo, …): the matrix sum in one slot,
 //                         clamped against the pitch the notes play (SampleInstrument::basePitchCents)
+//   playback.start/length → SampleInstrument latches the modulation at each start, within the sample or selected slice
 //   env.velocity/attack/hold/release → AmpEnvelopeBank::setModulation (from its next segment or trigger)
 //   track.volume/pan, send.amount → mix::Mixer::setModulation (index offset, absolute override; MIX-002 ramps)
 // Any other id: not a track destination yet (modulate() returns false; MIDI / plugin destinations come with their

@@ -635,3 +635,31 @@ TEST_CASE("MIDI FX random: the same from every PLAY, per track and slot", "[midi
     CHECK(a == b);
     CHECK(std::any_of(a.begin(), a.end(), [](int k) { return k != 60; }));
 }
+
+TEST_CASE("MIDI FX: queued echoes age off route and follow a live exchange until flushed", "[midifx][idle]")
+{
+    Rig r;
+    r.slot(0, fxp::Type::Echo, {{fxp::echo::Time, 6}});
+    r.on(0, 60, 100, 1);
+    r.block();
+    REQUIRE(r.stage->chain(0).pending());
+    auto image = r.stage->trackSettings(0, 0);
+    image[0].bypass = true;
+    r.stage->setTrack(0, 0, image);
+    r.noteTracks = 0;
+    r.steps(2.5); // the first eighth-note repeat is due, but the track cannot take notes
+    REQUIRE(r.ons().size() == 1);
+    CHECK(r.stage->routed() == 0);
+    r.stage->exchangeTracks(0, 0, 15, true);
+    r.noteTracks = 0x8001;
+    r.block();
+    REQUIRE(r.ons().size() == 2);
+    CHECK(r.ons().back().e.track == 15);
+    CHECK(r.stage->routed() == 0x8000);
+    REQUIRE(r.stage->chain(15).pending());
+    r.stage->flushTrack(15);
+    r.block();
+    CHECK(r.stage->routed() == 0);
+    r.steps(8.0);
+    CHECK(r.ons().size() == 2);
+}

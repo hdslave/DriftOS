@@ -121,9 +121,12 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     s.sendPostFader = t.send.postFader;
     s.stopSteps = t.muteMode == model::MuteMode::Steps;
 
-    const auto lfoDestination = [](std::string_view key) {
+    const auto lfoDestination = [&](std::string_view key) {
         const auto* spec = params::find(key);
-        return spec != nullptr && spec->has(params::kLfoTarget) ? spec->id : mod::kNoDest;
+        if (spec == nullptr || ! spec->has(params::kLfoTarget) ||
+            (params::isSampleRegionLfoTarget(spec->id) && t.type != model::TrackType::Sample))
+            return mod::kNoDest;
+        return spec->id;
     };
     const bool midiOut = t.type == model::TrackType::Midi || t.type == model::TrackType::As1;
     const auto secondDestination = [&](std::string_view key) {
@@ -134,7 +137,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     };
     const auto envelopeOrPressureDestination = [&](std::string_view key) {
         const auto id = secondDestination(key);
-        if (params::isStepLfoTarget(id))
+        if (params::isStepLfoTarget(id) || params::isSampleRegionLfoTarget(id))
             return mod::kNoDest;
         if (id == mod::kNoDest || t.type == model::TrackType::Sample)
             return id;

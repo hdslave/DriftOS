@@ -16,9 +16,16 @@
 - To adjust a generated roll in STEP, touch a target or hold a step and turn knob 2. The first turn starts at the count shown in the grid. When several step keys are held, each starts at its own count. Turn knob 3 for speed. Hold SHIFT and turn knob 2 for condition or knob 3 for probability. Editing these locks leaves the track defaults alone.
 - A RETRIGGER CNT lock has priority over a saved step count, then FUNKY ROLL, then the track count. Set CNT to 1 for a single hit. RETRIGGER SPD uses the step lock, then the generated roll speed, then the track speed. The count includes the initial note. A later note or choke can cut a train short. Unvoiced PARAM steps carry locks without repeats.
 
+### Step copy and paste
+
+Hold SHIFT before tapping the source step key, then tap one or more destination keys while still holding SHIFT.
+The target takes the trigger, timing, velocity, retrigger settings and locks with their end modes. A blank
+source clears those values. Releasing SHIFT ends the copy. Hold the step before SHIFT for the lock controls.
+
 ### ROLL
 
-On MIDI, AS-1 and PLUGIN tracks, tap ROLL in STEP | ROLL | GENERATE to see the stored triggers and NOTE locks.
+On MIDI, External Synth and PLUGIN tracks, tap ROLL in STEP | ROLL | GENERATE to see stored triggers and NOTE locks.
+A step holds up to eight pitches (`base::kMidiNotesPerStep`). The TORAIZ AS-1 profile is monophonic.
 GENERATE paints the STEP grid only. ALL shows the full pattern. On longer patterns, 1 BAR expands the selected
 note's bar or the current edit bar. It uses the same BAR buttons and follow setting as the step keys. A short
 last bar fills the grid. A touch interrupted by a page change writes nothing.
@@ -43,7 +50,7 @@ step, including a second note on an AS-1 track with the AS-1 synth preset.
 - `seq.rollMove` — a = track, b = from step, c = to step: the trigger and its locks move to an empty step. One undo
 step; consecutive moves coalesce. False when the target holds a trigger; the target's own locks give way to the moved
 ones.
-- `seq.rollDelete` — a = track, b = step, c = chord slot 0–3: the slot's note stops sounding (a chord member takes a
+- `seq.rollDelete` — a = track, b = step, c = chord slot 0–7 (0 is the root): the slot's note stops sounding (a chord member takes a
 NOTE lock of 0 = OFF; the root of an otherwise silent step clears the step's trigger and locks). One undo step. False
 for the root of a sounding chord: clear the step instead.
 

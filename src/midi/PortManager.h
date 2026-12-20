@@ -38,12 +38,28 @@
 
 namespace midi
 {
+// One bit per MIDI channel, one word per CC. The revision travels with the event so an
+// in-flight turn can never teach a newly armed target or edit a replacement project.
+struct CcRoute
+{
+    std::array<std::uint16_t, 120> channels {}; // leave channel mode (120–127) to the MIDI stage
+    std::uint16_t revision = 0;
+};
+
+struct MappedCc
+{
+    std::int64_t timeNs = 0;
+    std::uint16_t revision = 0;
+    std::uint8_t channel = 0, number = 0, value = 0;
+};
+
 struct PortOptions
 {
     bool input = true, output = true; // use the port's input / output (if it has one)
     std::int64_t offsetNs = 0;        // UTILITY › MIDI PORTS offset (−50…+50 ms)
     bool runningStatus = false;
     bool tap = false; // a controller port: its input goes to takeTapped() instead of the engine (merge / THRU stay)
+    CcRoute cc {};
 };
 
 // A short message of a tapped input (status first; realtime = 1 byte).
@@ -71,7 +87,9 @@ public:
     static constexpr std::size_t kMergeQueue = 512;
     static constexpr std::size_t kMergePiece = 20; // SysEx bytes per merge message
 
-    PortManager(engine::midi_rt::MidiHub& hub, const base::threads::ThreadMap& map) noexcept;
+    // ccWake is the platform's optional UI wake event. It must outlive all input threads.
+    PortManager(engine::midi_rt::MidiHub& hub, const base::threads::ThreadMap& map,
+                base::os::Event* ccWake = nullptr) noexcept;
     ~PortManager(); // detaches every port
     PortManager(const PortManager&) = delete;
     PortManager& operator= (const PortManager&) = delete;
@@ -89,6 +107,10 @@ public:
     // One consumer thread (the message thread).
     std::size_t takeTapped(int slot, std::span<TapMessage> out) noexcept;
     static constexpr std::size_t kTapQueue = 512;
+    // Selective, ahead of both ordinary MIDI IN and panel profiles. Does not restart a port or affect THRU.
+    void setCcRoute(int slot, const CcRoute& route) noexcept;
+    bool takeCc(int slot, MappedCc& out) noexcept;
+    bool hasInput(int slot) const noexcept;
 
 private:
     struct MergeMsg
@@ -107,6 +129,7 @@ private:
 
     engine::midi_rt::MidiHub& hub_;
     const base::threads::ThreadMap& map_;
+    base::os::Event* const ccWake_;
     std::array<std::unique_ptr<Slot>, kSlots> slots_;
     // merge_[to][from]: input `from`'s messages for output `to` (producer: from's reader, consumer: to's writer).
     std::unique_ptr<std::array<std::array<base::rt::SpscQueue<MergeMsg, kMergeQueue>, kSlots>, kSlots>> merge_;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 namespace engine::mod
@@ -60,6 +61,12 @@ void PressureFollow::update() noexcept
 
 void PressureFollow::process(std::span<const std::uint8_t> pressure) noexcept
 {
+    // A released pad can still have an audible decay. Only skip after the last follower settles.
+    static constexpr std::array<std::uint8_t, kTracks> up {};
+    static constexpr std::array<float, kTracks> silent {};
+    if (pressure.size() >= up.size() && std::memcmp(pressure.data(), up.data(), up.size()) == 0 &&
+        std::memcmp(value_.data(), silent.data(), silent.size() * sizeof(float)) == 0)
+        return;
     for (std::size_t t = 0; t < value_.size(); ++t)
     {
         const std::uint8_t raw = t < pressure.size() ? pressure[t] : std::uint8_t {0};

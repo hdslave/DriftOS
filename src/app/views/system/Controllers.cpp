@@ -115,7 +115,14 @@ public:
         else if (c.id == "controllers.setTrim")
             host->setTrim(p.name, c.b, c.c);
         else if (c.id == "controllers.startLearn")
+        {
+            if (ctx_.host && ctx_.host->midiMap && ctx_.host->midiMap->active())
+            {
+                ctx_.host->showToast("Finish MIDI MAP first");
+                return false;
+            }
             return host->startLearn(p.name);
+        }
         else
             return false;
         if (r.curve != p.response.curve || r.threshold != p.response.threshold ||

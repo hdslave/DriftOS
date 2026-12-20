@@ -106,11 +106,13 @@ int alternate(fxp::Type t, int k) noexcept
     }
 }
 
+} // namespace
+
 // "midiFx.<slot>.<k>" (1-based) → slot and k, 0-based.
-bool parseKey(std::string_view key, int& slot, int& k) noexcept
+bool MidiFxKnobs::parseKey(std::string_view key, int& slot, int& k) noexcept
 {
     constexpr std::string_view prefix = "midiFx.";
-    if (! key.starts_with(prefix) || key.size() < prefix.size() + 3)
+    if (! key.starts_with(prefix) || key.size() < prefix.size() + 3 || key.size() > prefix.size() + 4)
         return false;
     key.remove_prefix(prefix.size());
     slot = key[0] - '1';
@@ -127,7 +129,6 @@ bool parseKey(std::string_view key, int& slot, int& k) noexcept
     --k;
     return k >= 0 && k < kValues;
 }
-} // namespace
 
 const MidiFxSlotsView* MidiFxKnobs::view() const
 {

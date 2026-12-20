@@ -412,3 +412,114 @@ TEST_CASE("voice: retriggering a stationary scratch keeps both outgoing tails si
     CHECK(std::all_of(signal.tailL.begin(), signal.tailL.end(), silent));
     CHECK(std::all_of(signal.tailR.begin(), signal.tailR.end(), silent));
 }
+
+TEST_CASE("voice.int16: stereo Hermite blocks agree with the general reader up to the last tap",
+          "[voice][int16][interp]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(511, 2, 129u, dsp::SampleFormat::Int16);
+    for (const auto* b : {pair.packed.get(), pair.float32.get()})
+        for (const double rate : {0.001, 0.25, 0.819921, 1.00001, 1.5321, 2.0})
+        {
+            CAPTURE(rate, b->format);
+            engine::voice::Head h;
+            engine::voice::beginHead(h, b, {}, k::toFixed(rate), InterpolatorKind::Hermite4);
+            const auto advance = kBlockFrames * h.step;
+            for (auto pos : {k::Fixed {0}, k::toFixed(2.759), h.stopD - advance - 1})
+            {
+                h.d = pos;
+                engine::StereoBlock actual, expected;
+                float* out[2] = {actual.l, actual.r};
+                float* ref[2] = {expected.l, expected.r};
+                engine::voice::readFrames(b, pos, h.step, h.interp, ref, kBlockFrames);
+                REQUIRE(engine::voice::readHermiteBlock(h, out));
+                CHECK(h.d == pos + advance);
+                CHECK(std::memcmp(actual.l, expected.l, sizeof(actual.l)) == 0);
+                CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
+            }
+            engine::StereoBlock untouched {};
+            float* out[2] = {untouched.l, untouched.r};
+            for (bool loop : {false, true})
+            {
+                h.loop = loop;
+                const auto boundary = loop ? h.loopEndD - h.xfade : h.stopD;
+                h.d = boundary - advance;
+                CHECK_FALSE(engine::voice::readHermiteBlock(h, out));
+                CHECK(h.d == boundary - advance);
+                CHECK(untouched.l[0] == 0.0f);
+                CHECK(untouched.r[0] == 0.0f);
+            }
+            engine::voice::endHead(h);
+        }
+}
+
+TEST_CASE("voice.pitch: held OFF steps follow note, modulation and tuning edits", "[voice][pitch][int16]")
+{
+    Pair pair(8192, 2, 751, dsp::SampleFormat::Int16);
+    auto render = [&](bool refresh) {
+        TrackVoice v;
+        v.prepare(kRate, kBlockFrames);
+        v.setSample(pair.packed.get());
+        auto p = playback(0, 8192, false, 0, false, -105.0f);
+        return run(v, 28, [&](int block) {
+            if (block == 0)
+                v.start(p, 47.0f, 0, 1.0f);
+            if (block == 4)
+                v.setModCents(static_cast<int>(engine::voice::ModSource::Transpose), 301.0f);
+            if (block == 8)
+            {
+                p.pitchCents = -431.0f;
+                v.update(p);
+            }
+            if (block == 12)
+                v.setPitchModulation({0.0f, 0.4513f, true});
+            if (block == 16)
+                v.setQuality(InterpolatorKind::Linear);
+            if (block == 20)
+                v.setPitchModulation({});
+            if (block == 24)
+                v.start(p, -321.0f, 17, 1.0f);
+            if (refresh)
+                v.update(p);
+        });
+    };
+    const auto held = render(false);
+    const auto refreshed = render(true);
+    CHECK(sameBits(held.mainL, refreshed.mainL));
+    CHECK(sameBits(held.mainR, refreshed.mainR));
+    CHECK(sameBits(held.tailL, refreshed.tailL));
+    CHECK(sameBits(held.tailR, refreshed.tailR));
+}
+
+TEST_CASE("voice.pitch: held stereo chords keep every harmony head through pitch edits", "[voice][pitch][chord-mode]")
+{
+    Pair pair(8192, 2, 407, dsp::SampleFormat::Int16);
+    TrackVoice chord, reference;
+    auto p = playback(0, 8192, false, 0, false, -373.0f);
+    p.chord.count = 2;
+    p.chord.intervals = {4, 7};
+    for (auto* voice : {&chord, &reference})
+    {
+        voice->prepare(kRate, kBlockFrames);
+        voice->setSample(pair.packed.get());
+        voice->start(p, 0.0f, 0, 1.0f);
+    }
+    for (int block = 0; block < 24; ++block)
+    {
+        if (block == 10)
+            for (auto* voice : {&chord, &reference})
+                voice->setModCents(static_cast<int>(engine::voice::ModSource::Transpose), 228.0f);
+        // Passing a layer forces the general reader. A single-head shortcut would drop the other two voices.
+        engine::voice::LayerRead layer;
+        float l[kBlockFrames] {}, r[kBlockFrames] {}, expectedL[kBlockFrames] {}, expectedR[kBlockFrames] {};
+        float tailL[kBlockFrames] {}, tailR[kBlockFrames] {};
+        {
+            base::rt::ScopedRealtimeThread realtime;
+            chord.render(l, r, tailL, tailR);
+            reference.render(expectedL, expectedR, tailL, tailR, &layer);
+        }
+        CAPTURE(block);
+        REQUIRE(std::memcmp(l, expectedL, sizeof(l)) == 0);
+        REQUIRE(std::memcmp(r, expectedR, sizeof(r)) == 0);
+    }
+}
