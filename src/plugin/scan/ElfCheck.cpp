@@ -322,9 +322,7 @@ base::Result<void> checkCompatible(const ElfInfo& p, const ElfInfo& host, const 
     for (const auto& n : p.needed)
         if (n.rfind("libstdc++", 0) == 0 || n.rfind("libgcc_s", 0) == 0)
             return R::failure("Links the C++ runtime dynamically", n + " (link it statically)");
-    if (format != BinaryFormat::Clap)
-        return {};
-    if (p.exports.size() != 1)
+    if (format == BinaryFormat::Clap && p.exports.size() != 1)
         return R::failure("Exports more than clap_entry", std::to_string(p.exports.size()) + " symbols");
     constexpr std::uint32_t eabiMask = 0xff000000, eabi5 = 0x05000000;
     if (p.machine != kEmArm || p.bits != 32 || ! p.littleEndian || (p.flags & eabiMask) != eabi5)
@@ -333,6 +331,8 @@ base::Result<void> checkCompatible(const ElfInfo& p, const ElfInfo& host, const 
         return R::failure("Built for another float ABI", "the unit needs softfp");
     if (p.armRequiresNewerCpu)
         return R::failure("Built for another processor", "the unit needs ARMv7-A, VFPv3 and NEONv1");
+    if (format != BinaryFormat::Clap)
+        return {};
     constexpr std::string_view allowed[] = {
         "libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "ld-linux.so.3"
     };

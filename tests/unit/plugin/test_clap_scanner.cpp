@@ -56,6 +56,36 @@ const ScannedPlugin* byId(const std::vector<ScannedPlugin>& v, const std::string
 }
 } // namespace
 
+TEST_CASE("elf check: LV2 uses the SP-16 processor and calling convention limits", "[plugin][scan][lv2]")
+{
+    ElfInfo arm;
+    arm.machine = 0x28; // ARM
+    arm.bits = 32;
+    arm.flags = 0x05000200; // EABI5, soft-float procedure calls
+    arm.sharedObject = true;
+    arm.exports = {"lv2_descriptor", "extension"};
+    arm.needed = {"libc.so.6", "libz.so.1"};
+    arm.glibcMajor = 2;
+    arm.glibcMinor = 13;
+    const auto unitHost = arm;
+    const AbiPolicy unit {.unit = true};
+    REQUIRE(checkCompatible(arm, unitHost, unit, BinaryFormat::Lv2));
+
+    SECTION("newer ARM instructions")
+    {
+        arm.armRequiresNewerCpu = true;
+    }
+    SECTION("VFP register arguments without the hard-float flag")
+    {
+        arm.armVfpRegisters = true;
+    }
+    SECTION("older ARM EABI")
+    {
+        arm.flags = 0x04000200;
+    }
+    CHECK_FALSE(checkCompatible(arm, unitHost, unit, BinaryFormat::Lv2));
+}
+
 TEST_CASE("elf check: architecture, clap_entry and the unit's ABI rules", "[plugin][scan]")
 {
     const ElfInfo* host = hostElf();
