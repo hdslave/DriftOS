@@ -488,6 +488,13 @@ TEST_CASE("voice.hermite: exact pitch blocks and their Q32 fallbacks keep the or
         for (const auto low : {0u, 1u, 256u, 512u, 768u, 0x7fffff00u, 0x80000100u, 0xffffff00u, 0xffffffffu})
             check(181 * k::kOne + low, step);
 
+    // Cover every rounding residue in every lane, across the two changes
+    // in exponent and a phase wrap.
+    constexpr auto third = k::kOne / 3 / 4096 * 4096;
+    for (int start = 0; start < 16; ++start)
+        for (int stride = 0; stride < 16; ++stride)
+            check(181 * k::kOne + start * 256, third + stride * 256);
+
     std::mt19937 random(9841);
     for (int n = 0; n < 1024; ++n)
     {

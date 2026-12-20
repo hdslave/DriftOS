@@ -15,6 +15,14 @@
  #error "base/Compiler.h: add this compiler (GCC and Clang are supported)"
 #endif
 
+// In register-heavy loops GCC's first scheduling pass can move loads
+// ahead of their consumers and spill live vectors. Keep the second pass.
+#if defined(__GNUC__) && ! defined(__clang__)
+ #define APP_SCHEDULE_AFTER_RELOAD __attribute__((optimize("no-schedule-insns")))
+#else
+ #define APP_SCHEDULE_AFTER_RELOAD
+#endif
+
 // The size of the cache line used to keep producer and consumer data apart (Cortex-A9: 32 bytes; 64 is safe on every
 // CPU we build for and is what x86-64 and Cortex-A53/A72 use).
 inline constexpr unsigned kCacheLine = 64;

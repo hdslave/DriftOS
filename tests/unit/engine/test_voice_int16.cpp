@@ -648,3 +648,91 @@ TEST_CASE("voice.int16: repeated one-shots keep their own tails, pitch changes a
     CHECK(a.packed->refs.load() == 0);
     CHECK(b.packed->refs.load() == 0);
 }
+
+TEST_CASE("voice.int16: a retrigger at a different offset reuses the exact pre-gain attack",
+          "[voice][int16][interp]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(8192, 2, 291u, dsp::SampleFormat::Int16);
+    auto cache = std::make_unique<engine::voice::HermiteWindow>();
+    engine::voice::Head h;
+    const auto step = k::kOne / 2 + 768;
+    engine::voice::beginHead(h, pair.packed.get(), {}, step, InterpolatorKind::Hermite4);
+    const auto start = h.startD;
+    const auto check = [&](int count) {
+        CAPTURE(h.d, h.step, count);
+        const auto pos = h.d;
+        engine::StereoBlock actual {}, expected {};
+        float* dst[] {actual.l, actual.r};
+        float* ref[] {expected.l, expected.r};
+        engine::voice::readFrames(pair.float32.get(), pos, h.step, h.interp, ref, count);
+        const bool ok = count == kBlockFrames ? engine::voice::readHermiteBlock(h, dst, nullptr, cache.get())
+                                              : engine::voice::readHermiteRange(h, dst, count, *cache);
+        REQUIRE(ok);
+        CHECK(h.d == pos + count * h.step);
+        CHECK(std::memcmp(actual.l, expected.l, sizeof(actual.l)) == 0);
+        CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
+    };
+
+    // Fill with a partial first read, then change the split without changing pitch.
+    check(19);
+    check(kBlockFrames);
+    check(54);
+    REQUIRE(cache->size == 137);
+    h.d = start;
+    check(53);
+    CHECK(cache->next == 53);
+    check(kBlockFrames);
+    check(20);
+    CHECK(cache->next == 137);
+
+    // Read through a prepared pair. One tick away from the cached grid must miss.
+    dsp::prepareStereoView(*pair.packed);
+    REQUIRE(pair.packed->stereoView.load() != nullptr);
+    for (int count = 1; count <= kBlockFrames; ++count)
+    {
+        h.d = start + count * step + 1;
+        check(count);
+        CHECK(cache->next == 137);
+    }
+    h.d = start;
+    h.step += 256;
+    check(41);
+    CHECK(cache->size == 41);
+    CHECK(cache->next == 0);
+
+    engine::StereoBlock output {};
+    float* dst[] {output.l, output.r};
+    h.d = h.stopD - h.step * 17;
+    const auto before = h.d;
+    CHECK_FALSE(engine::voice::readHermiteRange(h, dst, 17, *cache));
+    CHECK(h.d == before);
+    h.d = start;
+    h.loop = true;
+    CHECK_FALSE(engine::voice::readHermiteRange(h, dst, 12, *cache));
+    CHECK(h.d == start);
+    engine::voice::endHead(h);
+}
+
+TEST_CASE("voice.int16: partial stereo reads through a prepared view preserve padded edge taps",
+          "[voice][int16][interp]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(257, 2, 249u, dsp::SampleFormat::Int16);
+    dsp::prepareStereoView(*pair.packed);
+    REQUIRE(pair.packed->stereoView.load() != nullptr);
+    for (const auto step : {k::kOne, -k::kOne, k::kOne + 257, -k::kOne / 2 - 1})
+        for (const int count : {1, 3, 4, 17, 63, 64})
+        {
+            const auto pos = step > 0 ? 0 : 256 * k::kOne;
+            CAPTURE(step, count);
+            engine::StereoBlock actual {}, expected {};
+            float* dst[] {actual.l, actual.r};
+            float* ref[] {expected.l, expected.r};
+            const auto kind = InterpolatorKind::Hermite4;
+            engine::voice::readFrames(pair.float32.get(), pos, step, kind, ref, count);
+            engine::voice::readFrames(pair.packed.get(), pos, step, kind, dst, count);
+            CHECK(std::memcmp(actual.l, expected.l, sizeof(actual.l)) == 0);
+            CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
+        }
+}

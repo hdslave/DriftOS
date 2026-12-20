@@ -120,47 +120,51 @@ APP_ALWAYS_INLINE Weights weightsFor(F32x4 x) noexcept
 }
 
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-// Round an unsigned numerator divided by 2^Shift to nearest even. The largest
-// input here is 3 * (2^24 - 1), so adding half a unit cannot overflow.
-template <int Shift>
-APP_ALWAYS_INLINE uint32x4_t roundUnits(uint32x4_t n) noexcept
+// x = n / 2^24. The encoding of 1 - x/2 is 0x3f800000 - roundEven(n/2).
+// Only n mod 4 == 3 rounds up. Each lane advances by four steps, so its
+// correction stays constant even across phase wraps.
+APP_ALWAYS_INLINE uint32x4_t complementBias(uint32x4_t phase) noexcept
 {
-    const auto odd = vandq_u32(vshrq_n_u32(n, Shift), vdupq_n_u32(1));
-    if constexpr (Shift == 1)
-        return vhaddq_u32(n, odd);
-    const auto bias = vdupq_n_u32((1u << (Shift - 1)) - 1);
-    return vshrq_n_u32(vaddq_u32(vaddq_u32(n, bias), odd), Shift);
+    const auto odd = vandq_u32(vshrq_n_u32(phase, 9), vshrq_n_u32(phase, 8));
+    return vsubq_u32(vdupq_n_u32(0x3f800000u), vandq_u32(odd, vdupq_n_u32(1)));
 }
 
 // A phase with eight zero low bits has at most 24 significant bits. Normalize
 // it directly into binary32. The leading one supplies the last exponent bit.
-APP_ALWAYS_INLINE Weights exactWeights(uint32x4_t phase) noexcept
+APP_ALWAYS_INLINE Weights exactWeights(uint32x4_t phase, uint32x4_t bias) noexcept
 {
     const auto zeros = vclzq_u32(phase);
     const auto normalized = vshlq_u32(phase, vreinterpretq_s32_u32(zeros));
     const auto exponent = vshlq_n_u32(vsubq_u32(vdupq_n_u32(125), zeros), 23);
-    const auto bits = vaddq_u32(exponent, vshrq_n_u32(normalized, 8));
+    const auto bits = vsraq_n_u32(exponent, normalized, 8);
     const F32x4 x {vreinterpretq_f32_u32(vbicq_u32(bits, vceqq_u32(phase, vdupq_n_u32(0))))};
 
-    // Let x = n / 2^24. From 1 down to 0.5 the spacing is 2^-24. Build
-    // 1 - x/2 directly, including ties, without rounding a second time.
+    const auto complement = vsubq_u32(bias, vshrq_n_u32(phase, 9));
+
+    // The offsets from 1.5*x need roundEven(3n/4) and roundEven(3n/8).
+    // VRSHR rounds ties up. Correct just the ties with an even quotient:
+    // 3n mod 8 == 2 or 3n mod 16 == 4, i.e. n mod 16 in {6, 14, 12}.
+    // Subtracting one there never crosses the other shift's threshold.
+    constexpr auto ties = (1u << (31 - 6)) | (1u << (31 - 14)) | (1u << (31 - 12));
     const auto n = vshrq_n_u32(phase, 8);
-    const auto complement = vsubq_u32(vdupq_n_u32(0x3f800000u), roundUnits<1>(n));
+    const auto residue = vreinterpretq_s32_u32(vandq_u32(n, vdupq_n_u32(15)));
+    const auto flags = vreinterpretq_s32_u32(vshlq_u32(vdupq_n_u32(ties), residue));
+    const auto correction = vreinterpretq_u32_s32(vshrq_n_s32(flags, 31));
+    const auto triple = vmlaq_u32(correction, n, vdupq_n_u32(3));
+    const auto u = vrshrq_n_u32(triple, 2);
+    const auto v = vrshrq_n_u32(triple, 3);
 
-    // The two other offsets use 1.5*x = 3n / 2^25. Below 0.5 this is exact.
-    // Above 0.5 the product rounds in units of 2 or 4 in that numerator.
-    // Rounding to 2 then 4 agrees with rounding straight to 4 for integer
-    // numerators (the two odd neighbours of a tie round away from the tie).
-    const auto triple = vaddq_u32(n, vshlq_n_u32(n, 1));
-    const auto u = roundUnits<2>(triple); // spacing 2^-23
-    const auto v = roundUnits<3>(triple); // spacing 2^-22
+    // Materialize the three encodings here. Hoisting them across the stereo
+    // tap loads spills vectors on ARMv7. These VMOVs perform no FP arithmetic.
+    uint32x4_t four, negativeTwoHalf, negativeThree;
+    asm volatile("vmov.f32 %q0, #4.0" : "=w"(four));
+    asm volatile("vmov.f32 %q0, #-2.5" : "=w"(negativeTwoHalf));
+    asm volatile("vmov.f32 %q0, #-3.0" : "=w"(negativeThree));
 
-    // Use the smaller encoding on either side of each exponent boundary.
-    // 2 - scaled crosses 1.0, and |scaled - 2.5| crosses 2.0.
-    const auto down = vminq_u32(vsubq_u32(vdupq_n_u32(0x40000000u), u),
-                                 vsubq_u32(vdupq_n_u32(0x40800000u), vshlq_n_u32(u, 1)));
-    const auto up = vminq_u32(vsubq_u32(vdupq_n_u32(0xc0200000u), v),
-                               vsubq_u32(vdupq_n_u32(0xc0400000u), u));
+    // Pick the smaller encoding at each exponent boundary. For 2 - scaled
+    // this is min(0x40000000 - u, 0x40800000 - 2u), sharing the first u.
+    const auto down = vsubq_u32(vsubq_u32(four, u), vmaxq_u32(vdupq_n_u32(0x00800000u), u));
+    const auto up = vminq_u32(vsubq_u32(negativeTwoHalf, v), vsubq_u32(negativeThree, u));
 
     // Keep the same floating-point products and sums as weightsFor.
     const auto x2 = x * x;
@@ -173,7 +177,8 @@ APP_ALWAYS_INLINE Weights exactWeights(uint32x4_t phase) noexcept
 
 // Rebase the first tap so all 64 output positions fit in an unsigned 8.24
 // cursor. The caller checked that no fractional bits would be lost.
-APP_HOT APP_NOINLINE void exactBlock(const float* const* src, Fixed pos, Fixed step, float* const* dst) noexcept
+APP_HOT APP_NOINLINE APP_SCHEDULE_AFTER_RELOAD
+void exactBlock(const float* const* src, Fixed pos, Fixed step, float* const* dst) noexcept
 {
     const auto first = static_cast<std::ptrdiff_t>(indexOf(pos)) - 1;
     const auto* left = src[0] + first;
@@ -185,6 +190,7 @@ APP_HOT APP_NOINLINE void exactBlock(const float* const* src, Fixed pos, Fixed s
     const auto stride = vshlq_n_u32(delta, 2);
     const auto increment = static_cast<std::uint32_t>(step >> 8);
     auto p = low >> 8;
+    const auto bias = complementBias(phase);
     float* d0 = dst[0];
     float* d1 = dst[1];
     const auto* end = d0 + 64;
@@ -193,7 +199,7 @@ APP_HOT APP_NOINLINE void exactBlock(const float* const* src, Fixed pos, Fixed s
         const auto p1 = p + increment, p2 = p1 + increment, p3 = p2 + increment;
         const auto tap = [](std::uint32_t at) { return static_cast<std::ptrdiff_t>(at >> 24); };
         const std::ptrdiff_t i[4] = {tap(p), tap(p1), tap(p2), tap(p3)};
-        const auto w = exactWeights(phase);
+        const auto w = exactWeights(phase, bias);
         phase = vaddq_u32(phase, stride);
         p = p3 + increment;
         hermiteGroup(left, i, w.wm1, w.w0, w.w1, w.w2).store(d0);

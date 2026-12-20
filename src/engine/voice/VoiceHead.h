@@ -105,9 +105,13 @@ struct HermiteWindow
     alignas(16) float data[2][kFrames];
 
     void invalidate() noexcept { buffer = nullptr; }
-    bool read(const Head& h, float* const out[2]) noexcept;
-    void append(const Head& h, float* const out[2]) noexcept;
+    bool read(const Head& h, float* const out[2], int count = kBlockFrames) noexcept;
+    void append(const Head& h, float* const out[2], int count = kBlockFrames) noexcept;
 };
+
+// Reuse the same pre-gain one-shot data across sub-block starts and fades.
+// Returns false without moving the head if this span needs ordinary rendering.
+bool readHermiteRange(Head& h, float* const out[2], int count, HermiteWindow& replay) noexcept;
 
 // A full stereo Hermite block entirely before the next boundary. False leaves the head and outputs untouched.
 bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle = nullptr,

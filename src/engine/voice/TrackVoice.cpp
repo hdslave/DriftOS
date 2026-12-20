@@ -667,7 +667,8 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
         {
             if (harmony_.count)
                 renderHarmony(d, m, scratchB);
-            else
+            else if (layer != nullptr || main_.buf != sample_ || ! window_ ||
+                     ! readHermiteRange(main_, d, m, *window_))
                 renderHead(main_, d, m, scratchB, layer); // a fade ending inside the range: applyGain zeroes the rest
             if (main_.stock && main_.buf == sample_)
                 stockCarry_ = main_.stockState;

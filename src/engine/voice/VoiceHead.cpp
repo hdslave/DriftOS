@@ -220,6 +220,17 @@ void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind
                            && static_cast<std::uint32_t>(pos) == 0; // a whole frame at rate ±1: the drum case
     if (buf->format != dsp::SampleFormat::Float32)
     {
+        // The prepared pair has the same zero padding as the packed data.
+        // Partial reads at retriggers and fades can use it directly too.
+        if (interp == InterpolatorKind::Hermite4 && buf->format == dsp::SampleFormat::Int16 && ch == 2)
+        {
+            if (const auto* view = buf->stereoView.load(std::memory_order_acquire))
+            {
+                const float* src[2] = {view, view + dsp::viewStride(buf->frames)};
+                interpolate(interp, src, ch, buf->frames, SampleBuffer::pad, pos, step, unpitched, dir, out, m);
+                return;
+            }
+        }
         readConverted(*buf, ch, interp, pos, step, unpitched, dir, out, m);
         return;
     }
@@ -330,25 +341,28 @@ bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, floa
     return true;
 }
 
-bool HermiteWindow::read(const Head& h, float* const out[2]) noexcept
+bool HermiteWindow::read(const Head& h, float* const out[2], int count) noexcept
 {
-    if (step != h.step || start != h.startD || buffer != h.buf)
+    if (step != h.step || start != h.startD || buffer != h.buf || (h.d == h.startD && first != h.d))
     {
         buffer = h.buf;
         start = h.startD;
-        // Wait for a second contiguous block before writing any audio. Continuously
-        // modulated pitches should not copy a stereo block into an unusable window.
-        first = h.d + kBlockFrames * h.step;
+        // Capture an attack even when it lands partway through a block. At
+        // other positions wait for a contiguous read so pitch modulation
+        // does not keep copying audio that cannot be reused.
+        first = h.d == h.startD ? h.d : h.d + count * h.step;
         step = h.step;
         size = next = 0;
         return false;
     }
-    if (size == 0 || h.d < first)
+    if (size < count || h.d < first)
         return false;
     const Fixed offset = h.d - first;
-    if (offset > (size - kBlockFrames) * step)
+    if (offset > (size - count) * step)
         return false;
-    if (next * step != offset)
+    if (offset == 0)
+        next = 0; // retrigger at the attack, even after a partial read
+    else if (next * step != offset)
     {
         // Only a discontinuity needs a division. Even one Q32 tick off this
         // grid requires the ordinary interpolation, never a rounded index.
@@ -358,18 +372,38 @@ bool HermiteWindow::read(const Head& h, float* const out[2]) noexcept
         next = frame;
     }
     for (int c = 0; c < 2; ++c)
-        std::memcpy(out[c], data[c] + next, kBlockFrames * sizeof(float));
-    next += kBlockFrames;
+        std::memcpy(out[c], data[c] + next, static_cast<std::size_t>(count) * sizeof(float));
+    next += count;
     return true;
 }
 
-void HermiteWindow::append(const Head& h, float* const out[2]) noexcept
+void HermiteWindow::append(const Head& h, float* const out[2], int count) noexcept
 {
-    if (size > kFrames - kBlockFrames || h.d < first || h.d - first != size * step)
+    if (size > kFrames - count || h.d < first || h.d - first != size * step)
         return;
     for (int c = 0; c < 2; ++c)
-        std::memcpy(data[c] + size, out[c], kBlockFrames * sizeof(float));
-    size += kBlockFrames;
+        std::memcpy(data[c] + size, out[c], static_cast<std::size_t>(count) * sizeof(float));
+    size += count;
+}
+
+bool readHermiteRange(Head& h, float* const out[2], int count, HermiteWindow& replay) noexcept
+{
+    if (h.loop || h.stock || ! h.active || h.finished || h.dir != 1 || h.interp != InterpolatorKind::Hermite4 ||
+        h.step <= 0 || h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr ||
+        h.buf->format != dsp::SampleFormat::Int16 || h.buf->channels != 2 ||
+        count <= 0 || count > kBlockFrames || std::fegetround() != FE_TONEAREST)
+        return false;
+    const auto advance = count * h.step;
+    if (h.d >= h.stopD || h.stopD - h.d <= advance)
+        return false;
+
+    if (! replay.read(h, out, count))
+    {
+        readFrames(h.buf, h.d, h.step, h.interp, out, count);
+        replay.append(h, out, count);
+    }
+    h.d += advance;
+    return true;
 }
 
 bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle, HermiteWindow* replay) noexcept
