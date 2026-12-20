@@ -48,7 +48,7 @@ ExtAudioHost::ExtAudioHost(hal::AudioSystem& system, EngineHost& engine, Setting
     manager_->setMaster(master);
     engine_.setBridges(&set_);
     // The app always starts on INTERNAL: an interface opened at boot often came up silent (and PLAY did not start).
-    // The user chooses it again in UTILITY › AUDIO DEVICE › AUDIO INTERFACE once the app runs.
+    // The user chooses it again in UTILITY › AUDIO › AUDIO DEVICE once the app runs.
     if (const auto saved = chosen(); ! saved.empty())
     {
         APP_LOG_INFO("audio", "interface: starting on INTERNAL (was %s; choose it again in AUDIO INTERFACE)",
@@ -105,6 +105,8 @@ bool ExtAudioHost::select(int option)
 {
     if (option == 0)
     {
+        ++deviceRevision_;
+        outputScope_ = 0;
         settings_.setText(kInterfacePref, {});
         return true;
     }
@@ -112,6 +114,20 @@ bool ExtAudioHost::select(int option)
     if (option < 0 || option > static_cast<int>(c.size()))
         return false;
     const auto& choice = c[static_cast<std::size_t>(option - 1)];
+    // Scope zero held the old, unused global map. Tie real routes to the device id, never to
+    // the order of discovery or to the last interface that happened to be connected.
+    auto devices = settings_.list("audio.outputDevices");
+    const auto found = std::find(devices.begin(), devices.end(), choice.key);
+    const auto index = static_cast<std::size_t>(found - devices.begin());
+    if (index >= 65535 || choice.key.empty() || choice.key.find_first_of("\t\r\n") != std::string::npos)
+        return false;
+    if (found == devices.end())
+    {
+        devices.push_back(choice.key);
+        settings_.setList("audio.outputDevices", devices);
+    }
+    ++deviceRevision_;
+    outputScope_ = static_cast<std::uint16_t>(index + 1);
     if (choice.connected)
         settings_.setText(kInterfaceNamePref, choice.label);
     settings_.setText(kInterfacePref, choice.key);
@@ -196,20 +212,48 @@ std::uint64_t ExtAudioHost::usbInputsOf(const model::Project& p) noexcept
     return mask;
 }
 
+void ExtAudioHost::syncOutputMap(bool changedDevice)
+{
+    if (wanted_.empty() || outputScope_ == 0 || (! changedDevice && outputRevision_ == settings_.revision()))
+        return;
+    outputRevision_ = settings_.revision();
+    static constexpr std::string_view keys[] = {
+        "audio.out.main", "audio.out.assign34", "audio.out.assign56", "audio.out.assign78", "audio.out.phones"};
+    static_assert(std::size(keys) == static_cast<int>(engine::OutPort::Phones) + 1);
+    decltype(outputPairs_) pairs {};
+    for (std::size_t p = 0; p < pairs.size(); ++p)
+        pairs[p] = static_cast<int>(std::lround(settings_.get(keys[p], outputScope_)));
+    if (! changedDevice && pairs == outputPairs_)
+        return;
+    outputPairs_ = pairs;
+    for (std::size_t p = 0; p < pairs.size(); ++p)
+    {
+        std::vector<audio::OutputDest> dest;
+        if (pairs[p] > 0)
+            dest.push_back({2 * pairs[p] - 1, 2 * pairs[p]});
+        manager_->routing().setOutputs(wanted_, static_cast<engine::OutPort>(p), std::move(dest));
+    }
+    manager_->refreshRoutes();
+}
+
 void ExtAudioHost::frame(double nowMs)
 {
     const auto change = system_.changeCount();
     if (change != lastChange_ || nowMs - listedMs_ >= audio::DeviceManager::kReconcileNs / 1e6)
     {
         listed_ = system_.list();
+        ++deviceRevision_;
         listedMs_ = nowMs;
     }
-    if (const auto key = chosen(); key != wanted_)
+    const auto key = chosen();
+    const bool changedDevice = key != wanted_;
+    if (changedDevice)
     {
         wanted_ = key;
         manager_->setWanted(key.empty() ? std::vector<std::string> {} : std::vector<std::string> {key}, key);
         APP_LOG_INFO("audio", "interface: %s", key.empty() ? "INTERNAL" : key.c_str());
     }
+    syncOutputMap(changedDevice);
     // The THRU tracks', the sampler's SOURCE (extra_) and AUDIO IN SOURCE (the input tap: AUDIO INPUT BPM, AUDIO IN).
     const auto tapSource = static_cast<int>(std::lround(settings_.get("sync.audioSource", 0)));
     usbMask_ = (bus_ != nullptr ? usbInputsOf(bus_->project()) : 0) | extra_ | usbInputsOf(tapSource);
@@ -232,6 +276,7 @@ void ExtAudioHost::frame(double nowMs)
     manager_->poll();
     for (const auto& e : manager_->takeEvents())
     {
+        ++deviceRevision_;
         std::string text;
         switch (e.kind)
         {

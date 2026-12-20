@@ -86,9 +86,11 @@ bridge::BridgeRoute RoutingMatrix::routeFor(const std::string& device, bool curr
         const auto port = static_cast<engine::OutPort>(p);
         for (const auto& d : outputsOf(device, port, deviceOutputs))
         {
-            if (d.chL >= 1 && d.chL <= deviceOutputs)
-                r.setOutput(d.chL - 1, 2 * p, d.gain);
-            if (d.chR >= 1 && d.chR <= deviceOutputs)
+            // A saved pair is silent if either side disappeared. Only an explicit mono map uses chR 0.
+            if (d.chL < 1 || d.chL > deviceOutputs || d.chR < 0 || d.chR > deviceOutputs)
+                continue;
+            r.setOutput(d.chL - 1, 2 * p, d.gain);
+            if (d.chR > 0)
                 r.setOutput(d.chR - 1, 2 * p + 1, d.gain);
         }
     }

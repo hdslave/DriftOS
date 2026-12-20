@@ -277,23 +277,28 @@ constexpr RowSpec kSound[] = {
     {kValue, "Sound Mode", kSoundMode},
     {kValue, "MASTER LEVEL PER SCENE", kMasterLevelPerScene},
 };
+constexpr RowSpec kAudioPages[] = {
+    {kValue, "INPUT LATENCY", "live.inputLatency"},
+    {kValue, "STRETCH ENGINE", "audio.stretchBackend"},
+    {kAction, "AUDIO DEVICE", {}, "utility.audioDevice", "audio.current"},
+};
+constexpr RowSpec kUnitPages[] = {
+    {kAction, "NETWORK AUDIO", {}, "utility.networkAudio"},
+    {kAction, "SP-16 AUDIO", {}, "utility.internalAudio", "=AFTER RELAUNCH"},
+};
 constexpr RowSpec kDevice[] = {
     {kValue, "AUDIO INTERFACE", "settings.audioInterface"},
-    // The chosen interface (plan §8.5), listed while one is chosen.
     {kInfo, "INTERFACE STATE", {}, {}, "audio.usb.state"},
+    {kAction, "OUTPUT CHANNEL MAP", {}, "utility.outputMap", "audio.usb.routing"},
     {kInfo, "LATENCY", {}, {}, "audio.usb.latency"},
     {kInfo, "DRIFT", {}, {}, "audio.usb.drift"},
     {kInfo, "DROPS", {}, {}, "audio.usb.drops"},
-    {kInfo, "USB ROUTING", {}, {}, "audio.usb.routing"},
-    {kValue, "HYBRID", "audio.hybrid"},
-    {kInfo, "DEVICE", {}, {}, "audio.device"},
-    {kInfo, "SAMPLE RATE", {}, {}, "audio.format"},
-    {kValue, "BUFFER SIZE", "audio.bufferSize"},
+    {kInfo, "MASTER DEVICE", {}, {}, "audio.device"},
+    {kInfo, "RATE / BUFFER", {}, {}, "audio.format"},
     {kInfo, "INPUT CHANNELS", {}, {}, "audio.inputs"},
     {kInfo, "FILTER", {}, {}, "audio.filter"},
-    {kValue, "PARITY MODE", "audio.parityMode"},
-    {kValue, "INPUT LATENCY", "live.inputLatency"},
-    {kValue, "STRETCH ENGINE", "audio.stretchBackend"},
+    {kValue, "AFS SEND", "audio.out.afsSend", {}, "needs:desktop"},
+    {kValue, "AFS RETURN", "audio.in.afsReturn", {}, "needs:desktop"},
 };
 constexpr RowSpec kInternalAudio[] = {
     {kValue, "FILTER RETURN HEADROOM", "audio_filter_return_headroom"},
@@ -316,19 +321,16 @@ constexpr RowSpec kDriftNet[] = {
     {kValue, "MAC IP 3", "driftnet.ip3"},
     {kValue, "MAC IP 4", "driftnet.ip4"},
 };
-constexpr SectionSpec kNetworkSection {"NETWORK AUDIO", kDriftNet, true};
-constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}, kNetworkSection, kInternalSection};
-
+constexpr SectionSpec kNetworkAudio[] = {{{}, kDriftNet, true}};
+constexpr SectionSpec kInternalPage[] = {kInternalSection};
+constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}};
 constexpr RowSpec kPorts[] = {
     {kValue, "MAIN", "audio.out.main"},           {kValue, "ASSIGN 3/4", "audio.out.assign34"},
     {kValue, "ASSIGN 5/6", "audio.out.assign56"}, {kValue, "ASSIGN 7/8", "audio.out.assign78"},
-    {kValue, "HEADPHONES", "audio.out.phones"},   {kValue, "AFS SEND", "audio.out.afsSend"},
-    {kValue, "AFS RETURN", "audio.in.afsReturn"},
+    {kValue, "HEADPHONES", "audio.out.phones"},
 };
 constexpr SectionSpec kOutputMap[] = {{{}, kPorts}};
-// AUDIO: project sound mode and the AUDIO DEVICE and OUTPUT CHANNEL MAP rows (both pages stay for a direct open).
-constexpr SectionSpec kAudio[] = {
-    {{}, kSound}, {"DEVICE", kDevice}, {"OUTPUT CHANNEL MAP", kPorts}, kNetworkSection, kInternalSection};
+constexpr SectionSpec kAudio[] = {{{}, kSound}, {{}, kAudioPages}, {{}, kUnitPages, true}};
 
 std::span<const SectionSpec> categorySections(std::string_view page) noexcept
 {
@@ -542,6 +544,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue; // edit a complete destination only while the route is off
             if (startsWith(spec.info, "web.") && (view == nullptr || view->webCode.empty()))
                 continue;
+            if (spec.info == "needs:desktop" && view && view->unitAudio)
+                continue; // the unit has a fixed filter loop
             if (spec.info == "needs:keyboard" && view != nullptr && ! view->keyboard)
                 continue; // KEYBOARD MAP on a platform without a keyboard (the hardware)
             if (spec.info == "needs:backlight" && (view == nullptr || ! view->backlight))
@@ -589,6 +593,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
             case RowSpec::Kind::Value:
                 r.kind = SettingsRow::Kind::Value;
                 r.bind = resolve(spec.binds, values);
+                if (view && s.rows.data() == kPorts)
+                    r.bind.scope = view->outputScope;
                 if (spec.info == "needs:sync.link")
                     r.needs = "sync.link";
                 break;
@@ -716,6 +722,10 @@ std::vector<SettingsRow> buildRows(std::string_view page, ParamSource& values, c
         if (view && view->settableClock)
             addSections(kSetDateTimePage, out, values, view);
     }
+    else if (page == "utility.networkAudio")
+        addSections(kNetworkAudio, out, values, view);
+    else if (page == "utility.internalAudio")
+        addSections(kInternalPage, out, values, view);
     else if (page == "utility.audioDevice")
         addSections(kAudioDevice, out, values, view);
     else if (page == "utility.outputMap")
@@ -732,7 +742,9 @@ std::string_view pageNote(std::string_view page)
     if (page == "utility.channelMapOut")
         return "track \xE2\x86\x92 send channel";
     if (page == "utility.outputMap")
-        return "interface channel pairs";
+        return "Occupied pairs swap";
+    if (page == "utility.audioDevice")
+        return "Starts on INTERNAL";
     return {};
 }
 
@@ -775,15 +787,22 @@ public:
         const auto* v = view();
         // DISK SPACE arrives from a worker; the interface's LATENCY / DRIFT / DROPS change while it runs.
         return v != nullptr &&
-               (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_ ||
+               ((page_ == "utility.audioDevice" && v->interfaces != drawnInterfaces_) ||
+                v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_ ||
                 (waitShown_ && waitWave_.dirty(nowMs)));
     }
     std::string liveText(const UtilityView& v) const
     {
         if (page_ == "utility.dateTime")
             return v.clockStatus;
-        return v.interfaceState + v.interfaceLatency + v.interfaceDrift + v.interfaceDrops + v.interfaceRouting +
-               v.webCode + v.webAddress;
+        if (page_ == "utility.audio" || page_ == "utility.outputMap")
+            return v.interfaceKey + v.interfaceState + std::to_string(v.interfaceOutputs);
+        if (page_ == "utility.networkAudio")
+            return v.driftnetStatus;
+        if (page_ == "utility.audioDevice")
+            return v.interfaceKey + v.interfaceState + v.interfaceLatency + v.interfaceDrift + v.interfaceDrops +
+                   v.interfaceRouting + std::to_string(v.interfaceOutputs);
+        return v.webCode + v.webAddress;
     }
 
     void build(DrawList& dl, const UiContext& ctx) const override
@@ -793,6 +812,8 @@ public:
         const auto* live = view();
         if (const auto* v = live)
         {
+            if (page_ == "utility.audioDevice")
+                drawnInterfaces_ = v->interfaces;
             drawnDisk_ = v->diskBytes;
             drawnLive_ = liveText(*v);
             drawnNoteTracks_ = v->noteTracks;
@@ -955,7 +976,7 @@ private:
     const UtilityView* view() const { return host_ != nullptr ? host_->viewAs<UtilityView>(kUtilityView) : nullptr; }
     ParamSource& values() const { return host_->values(); }
     // The EXPERIMENTAL tag (v2) at the right of the value, in the warning colour, also while the value is edited:
-    // SYNC SOURCE SELECT on AUDIO IN, an external AUDIO INTERFACE, HYBRID on.
+    // SYNC SOURCE SELECT on AUDIO IN or an external AUDIO INTERFACE.
     bool experimental(const SettingsRow& row, float v) const
     {
         if (row.kind != SettingsRow::Kind::Value)
@@ -967,7 +988,7 @@ private:
             return o >= 0 && o < static_cast<int>(syncPorts_.size()) &&
                    syncPorts_[static_cast<std::size_t>(o)] == kSyncAudioIn;
         case Binding::Store::Interface: return o != 0;
-        default: return o != 0 && row.bind.key == "audio.hybrid";
+        default: return false;
         }
     }
     // CHANNEL MAPPING (MIDI IN), the rule follows tristantinus's SP-16 APP (its own design): a track listening on the
@@ -1085,10 +1106,21 @@ private:
         case SettingsRow::Kind::Info:
             return true;
         case SettingsRow::Kind::Action:
+            if (row.opens == "utility.outputMap")
+            {
+                const auto* v = view();
+                return v && v->outputScope && v->interfaceOutputs >= 2;
+            }
             return ! row.opens.empty() || ! row.action.empty();
         case SettingsRow::Kind::Value:
             if (row.bind.store == Binding::Store::Interface)
-                return true;
+                return interfaceCount() > 1;
+            if (page_ == "utility.outputMap")
+            {
+                const auto* v = view();
+                if (! v || ! v->outputScope || row.bind.scope != v->outputScope || v->interfaceOutputs < 2)
+                    return false;
+            }
             if (row.bind.store == Binding::Store::None || row.bind.spec == nullptr)
                 return false;
             if (row.needs == "sync.link")
@@ -1127,7 +1159,13 @@ private:
         case Binding::Store::Interface:
             return static_cast<float>(interfaceIndex());
         case Binding::Store::Param:
-            return values().get(b.key, b.scope);
+        {
+            const float value = values().get(b.key, b.scope);
+            if (page_ == "utility.outputMap")
+                if (const auto* live = view(); live && value > live->interfaceOutputs / 2)
+                    return 0; // saved pair not present on this device
+            return value;
+        }
         case Binding::Store::Pitch:
             return static_cast<float>(pitchOption());
         case Binding::Store::Choice:
@@ -1191,7 +1229,13 @@ private:
     {
         const auto& b = row.bind;
         if (b.store == Binding::Store::Param)
-            return b.spec->step(v, detents, fine);
+        {
+            const float next = b.spec->step(v, detents, fine);
+            if (page_ == "utility.outputMap")
+                if (const auto* live = view(); live && live->interfaceOutputs > 0)
+                    return std::min(next, static_cast<float>(live->interfaceOutputs / 2));
+            return next;
+        }
         if (b.store == Binding::Store::Pitch && v < 0)
             v = 0; // an imported asymmetric range: the first turn lands on ±2 (option 1)
         return static_cast<float>(std::clamp(static_cast<int>(std::lround(v)) + detents, 0, optionCount(row) - 1));
@@ -1212,7 +1256,8 @@ private:
         switch (b.store)
         {
         case Binding::Store::Interface:
-            return put(interfaceLabel(static_cast<int>(std::lround(v))));
+            return put(interfaceCount() == 1 ? "INTERNAL (NO EXTERNAL DEVICE)"
+                                             : interfaceLabel(static_cast<int>(std::lround(v))));
         case Binding::Store::None:
             return put(kDash);
         case Binding::Store::Sync:
@@ -1276,6 +1321,8 @@ private:
             return put(v->webAddress);
         if (source == "driftnet.status")
             return put(v != nullptr ? std::string_view(v->driftnetStatus) : std::string_view());
+        if (source == "audio.current")
+            return put(interfaceLabel(interfaceIndex()));
         if (source == "audio.device")
             return put(v != nullptr ? std::string_view(v->audioDevice) : std::string_view());
         if (source == "audio.format")
@@ -1350,10 +1397,27 @@ private:
             return;
         }
         case Binding::Store::Param:
+        {
+            if (page_ == "utility.outputMap" && v > 0)
+            {
+                // The bridge has one source per channel. Exchange the pairs in one UI turn.
+                const auto previous = currentValue(row);
+                for (const auto& other : rows_)
+                    if (&other != &row && currentValue(other) == v)
+                        values().set(other.bind.key, other.bind.scope, previous);
+            }
             values().set(b.key, b.scope, b.spec->clamp(v));
+            if (b.key == "driftnet.mode" || b.key == "driftnet.transport")
+            {
+                rows_ = buildRows(page_, values(), view());
+                numberRows();
+                scroll();
+                return;
+            }
             if (b.key == "ui.theme") // UID-051: the palette follows at once
                 host_->state().skin = theme::skinFromPreference(b.spec->clamp(v));
             return;
+        }
         case Binding::Store::Choice:
         {
             const auto o = static_cast<std::size_t>(
@@ -1396,16 +1460,31 @@ private:
         }
     }
     // Shown only while turning, written on commit (project values: one undo step; AUDIO INTERFACE: one switch).
-    static bool commitOnly(const SettingsRow& row) noexcept
+    bool commitOnly(const SettingsRow& row) const noexcept
     {
-        return row.bind.store == Binding::Store::Interface || row.bind.store == Binding::Store::Pitch ||
-               projectStored(row.bind.key);
+        return page_ == "utility.outputMap" || row.bind.store == Binding::Store::Interface ||
+               row.bind.store == Binding::Store::Pitch || projectStored(row.bind.key);
     }
 
     // ---- editing ----
+    // Device indexes and channel numbers only have meaning for the layout shown at the start of an edit.
+    bool checkDeviceEdit(const SettingsRow& row)
+    {
+        if (row.bind.store != Binding::Store::Interface && page_ != "utility.outputMap")
+            return true;
+        const auto* v = view();
+        if (v && available(row) && (page_ == "utility.outputMap" ? v->interfaceOutputs == editOutputs_
+                                                               : v->interfaces == editInterfaces_))
+            return true;
+        editing_ = false;
+        host_->showToast("Audio device changed. Select again.");
+        return false;
+    }
     void editTurn(int detents, bool fine)
     {
         const auto& row = rows_[static_cast<std::size_t>(focus_)];
+        if (! checkDeviceEdit(row))
+            return;
         editValue_ = stepValue(row, editValue_, detents, fine);
         host_->restartTextScroll();
         if (! commitOnly(row))
@@ -1415,7 +1494,7 @@ private:
     {
         editing_ = false;
         const auto& row = rows_[static_cast<std::size_t>(focus_)];
-        if (editValue_ != savedValue_ || ! commitOnly(row))
+        if (checkDeviceEdit(row) && (editValue_ != savedValue_ || ! commitOnly(row)))
             write(row, editValue_);
     }
     void editCancel()
@@ -1569,6 +1648,10 @@ private:
         if (optionCount(row) > kInlineMax && row.bind.store == Binding::Store::Pitch && host_->open(kPitchRangePopup))
             return;
         // Inline editing: the value cell becomes the inset box (UID-877).
+        if (row.bind.store == Binding::Store::Interface)
+            editInterfaces_ = view()->interfaces;
+        if (page_ == "utility.outputMap")
+            editOutputs_ = view()->interfaceOutputs;
         savedValue_ = editValue_ = currentValue(row);
         editing_ = true;
         host_->restartTextScroll();
@@ -1623,6 +1706,9 @@ private:
     int settings_ = 0, focus_ = -1, first_ = 0;
     bool editing_ = false;
     float editValue_ = 0, savedValue_ = 0;
+    int editOutputs_ = 0;
+    std::vector<AudioInterfaceChoice> editInterfaces_;
+    mutable std::vector<AudioInterfaceChoice> drawnInterfaces_;
     LoadingWave waitWave_ {52, 24};
     mutable bool waitShown_ = false;
     mutable double drawnDisk_ = -1;
@@ -1685,7 +1771,9 @@ void registerUtility(ScreenRegistry& screens, BodyRegistry& bodies)
     screens.add(utility::page("utility.channelMapOut", "CHANNEL MAPPING (MIDI OUT)", "CHANNEL MAPPING", "utility.midi"));
     screens.add(utility::page("utility.midiPorts", "MIDI PORTS", "MIDI PORTS", "utility.midi"));
     screens.add(utility::page("utility.audioDevice", "AUDIO DEVICE", "AUDIO DEVICE", "utility.audio"));
-    screens.add(utility::page("utility.outputMap", "OUTPUT CHANNEL MAP", "OUTPUT CHANNEL MAP", "utility.audio"));
+    screens.add(utility::page("utility.outputMap", "OUTPUT CHANNEL MAP", "OUTPUT CHANNEL MAP", "utility.audioDevice"));
+    screens.add(utility::page("utility.networkAudio", "NETWORK AUDIO", "NETWORK AUDIO", "utility.audio"));
+    screens.add(utility::page("utility.internalAudio", "SP-16 AUDIO", "SP-16 AUDIO", "utility.audio"));
     screens.add(utility::page("utility.dateTime", "DATE & TIME", "DATE & TIME", "utility.system"));
     screens.add(utility::page("utility.library", "LIBRARY LOCATIONS", "LIBRARY LOCATIONS", "utility.system"));
 }

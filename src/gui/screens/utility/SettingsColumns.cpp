@@ -397,7 +397,7 @@ constexpr Setting kSettings[] = {
     choice("audio.out.assign34", "ASSIGN 3/4", lPairs, 2),
     choice("audio.out.assign56", "ASSIGN 5/6", lPairs, 3),
     choice("audio.out.assign78", "ASSIGN 7/8", lPairs, 4),
-    choice("audio.out.phones", "HEADPHONES", lPairs, 5),
+    choice("audio.out.phones", "HEADPHONES", lPairs, 0),
     // The analog filter loop on a computer (the unit's codecs have their own): OFF until an interface pair is chosen
     // (the return then opens the device's inputs at the next start).
     choice("audio.out.afsSend", "AFS SEND", lPairs, 0),

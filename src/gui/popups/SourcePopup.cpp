@@ -466,7 +466,7 @@ private:
             const float cy = top + L::rowH * kVisibleRows / 2;
             dl.text(x + w / 2, cy - 14, Align::Centre, TextStyleId::Label, p.text2, "NO USB AUDIO INTERFACE CHOSEN");
             dl.text(x + w / 2, cy + 12, Align::Centre, TextStyleId::Caption, p.text3,
-                    "CHOOSE ONE IN UTILITY \xE2\x80\xBA AUDIO DEVICE \xE2\x80\xBA AUDIO INTERFACE");
+                    "CHOOSE IN UTILITY \xE2\x80\xBA AUDIO \xE2\x80\xBA AUDIO DEVICE");
             return;
         }
         const auto& focus = stops_[static_cast<std::size_t>(focus_)];

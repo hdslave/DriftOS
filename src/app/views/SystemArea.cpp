@@ -196,8 +196,10 @@ public:
     {
         utility_.noteTracks = noteTracks(); // each time: cheap, and current as soon as a track's TYPE changes
         const auto now = base::os::monotonicNs();
-        if (now - utilityAt_ < kRefreshNs && utilityAt_ != 0)
+        const auto devices = ctx_.extAudio ? ctx_.extAudio->deviceRevision() : 0;
+        if (now - utilityAt_ < kRefreshNs && utilityAt_ != 0 && devices == deviceRevision_)
             return &utility_;
+        deviceRevision_ = devices;
         utilityAt_ = now;
         auto& v = utility_;
         v.version = APP_VERSION;
@@ -662,6 +664,8 @@ private:
         v.filter.clear();
         v.interfaces.clear();
         v.interfaceKey.clear();
+        v.outputScope = 0;
+        v.interfaceOutputs = 0;
         v.interfaceBusy = false;
         v.interfaceState.clear();
         v.interfaceLatency.clear();
@@ -682,6 +686,7 @@ private:
         for (const auto& c : ext->choices())
             v.interfaces.push_back({c.label, c.key, {}, c.connected});
         v.interfaceKey = ext->chosen();
+        v.outputScope = ext->outputScope();
         if (v.interfaceKey.empty())
             return;
         const auto st = ext->status();
@@ -695,6 +700,7 @@ private:
                           st->state == audio::DeviceState::Retiring;
         if (st->state != audio::DeviceState::Running)
             return;
+        v.interfaceOutputs = st->outputs;
         const auto& b = st->bridge;
         std::snprintf(t, sizeof t, "in %.1f ms \xC2\xB7 out %.1f ms", b.inputLatencyMs, b.outputLatencyMs);
         v.interfaceLatency = t;
@@ -766,6 +772,7 @@ private:
     TemperatureReadout temperature_;
     std::unique_ptr<services::library::Workers> clockWorkers_;
     WallClock clock_;
+    std::uint64_t deviceRevision_ = 0;
     utility::UtilityView utility_;
     gui::popups::InputSourcesView inputs_;
     std::int64_t inputsAt_ = 0;

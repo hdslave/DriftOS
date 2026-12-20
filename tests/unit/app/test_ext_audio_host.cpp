@@ -3,6 +3,8 @@
 // USB input mask from the project's THRU tracks (plan §8.2, §8.5). A fake AudioSystem and clock; no hardware.
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
+#include "app/GuiHost.h"
+#include "gui/screens/utility/SettingsList.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -14,6 +16,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <filesystem>
 #include <vector>
 
 namespace
@@ -197,6 +200,140 @@ TEST_CASE("ExtAudioHost: AUDIO INTERFACE choices, running as a secondary, unplug
     CHECK(r.host->chosen().empty());
     r.step();
     CHECK(r.host->choices().empty());
+}
+
+TEST_CASE("ExtAudioHost: UTILITY output map changes reach a running USB interface from the selector")
+{
+    Rig r;
+    r.step();
+    r.sys.plug();
+    r.step();
+    REQUIRE(r.host->select(1));
+    r.untilRunning();
+    gui::screens::utility::forgetUtilityFocus();
+    app::AppContext context;
+    context.settings = &r.settings;
+    context.extAudio = r.host.get();
+    app::GuiHost gui(r.bus, &r.engine, "", {}, context);
+    auto& shell = gui.shell();
+    shell.state().reduceMotion = true;
+    using Kind = hal::ControlEvent::Kind;
+    using hal::Control;
+    double now = 1000;
+    const auto push = [&] {
+        gui.control({Kind::Press, Control::SelectorPush}, ++now);
+        gui.control({Kind::Release, Control::SelectorPush}, ++now);
+    };
+    REQUIRE(shell.open("utility.audio"));
+    gui.control({Kind::Turn, Control::Selector, 4}, ++now);
+    push();
+    REQUIRE(shell.current().id == "utility.audioDevice");
+    gui.control({Kind::Turn, Control::Selector, 2}, ++now);
+    push();
+    REQUIRE(shell.current().id == "utility.outputMap");
+    push();
+    gui.control({Kind::Turn, Control::Selector, 1}, ++now);
+    r.step();
+    CHECK(r.host->routingText() == "MAIN 1/2 \xC2\xB7 OUT 3-4 3/4");
+    push();
+    r.step();
+    CHECK(r.host->routingText() == "OUT 3-4 1/2 \xC2\xB7 MAIN 3/4");
+    CHECK(r.sys.opens == 1);
+}
+
+TEST_CASE("ExtAudioHost: the selector rejects a reordered device list before the next utility refresh")
+{
+    Rig r;
+    r.sys.plug();
+    r.sys.plug();
+    r.sys.devices.back().id = "usb:second";
+    r.step();
+    gui::screens::utility::forgetUtilityFocus();
+    app::AppContext context;
+    context.settings = &r.settings;
+    context.extAudio = r.host.get();
+    app::GuiHost gui(r.bus, &r.engine, "", {}, context);
+    gui.shell().state().reduceMotion = true;
+    using Kind = hal::ControlEvent::Kind;
+    using hal::Control;
+    double now = 1000;
+    const auto push = [&] {
+        gui.control({Kind::Press, Control::SelectorPush}, ++now);
+        gui.control({Kind::Release, Control::SelectorPush}, ++now);
+    };
+    REQUIRE(gui.shell().open("utility.audioDevice"));
+    push();
+    gui.control({Kind::Turn, Control::Selector, 1}, ++now);
+    std::swap(r.sys.devices[2], r.sys.devices[3]);
+    ++r.sys.changes;
+    r.step();
+    push();
+    CHECK(r.host->chosen().empty());
+    CHECK(r.host->outputScope() == 0);
+    push();
+    gui.control({Kind::Turn, Control::Selector, 2}, ++now);
+    push();
+    CHECK(r.host->chosen() == "usb:AudioFuse|1c75:af02");
+}
+
+TEST_CASE("ExtAudioHost: saved output pairs follow the chosen USB interface and change without a reopen")
+{
+    Rig r;
+    r.step();
+    r.sys.plug();
+    r.step();
+    REQUIRE(r.host->select(1));
+    r.untilRunning();
+    const auto first = r.host->outputScope();
+    REQUIRE(first > 0);
+    REQUIRE(r.sys.opens == 1);
+    r.settings.set("audio.out.main", first, 2);
+    r.settings.set("audio.out.assign34", first, 1);
+    r.step();
+    CHECK(r.host->routingText() == "OUT 3-4 1/2 \xC2\xB7 MAIN 3/4");
+    CHECK(r.sys.opens == 1);
+    r.settings.set("audio.out.assign34", first, 0);
+    r.step();
+    CHECK(r.host->routingText() == "MAIN 3/4");
+    CHECK(r.sys.opens == 1);
+    r.sys.plug();
+    r.sys.devices.back().id = "usb:second";
+    r.step();
+    REQUIRE(r.host->select(2));
+    CHECK(r.host->outputScope() != first);
+    r.step();
+    r.untilRunning();
+    CHECK(r.host->routingText() == "MAIN 1/2 \xC2\xB7 OUT 3-4 3/4");
+    REQUIRE(r.host->select(1));
+    CHECK(r.host->outputScope() == first);
+    r.step();
+    r.untilRunning();
+    CHECK(r.host->routingText() == "MAIN 3/4");
+}
+
+TEST_CASE("ExtAudioHost: INTERNAL at startup, recalling the saved map only after choosing the interface")
+{
+    const auto folder = std::filesystem::path(APP_ARTIFACT_DIR) / "app" / "usb-output-map";
+    std::filesystem::create_directories(folder);
+    const auto file = folder / "settings.txt";
+    std::filesystem::remove(file);
+    for (const bool reopening : {false, true})
+    {
+        Rig r;
+        r.settings = app::SettingsValues(file);
+        r.host.reset();
+        r.host = std::make_unique<app::ExtAudioHost>(r.sys, r.engine, r.settings, &r.bus, audio::MasterInfo {},
+                                                       "alsa:default", [&r] { return r.nowNs; });
+        r.sys.plug();
+        r.step();
+        REQUIRE(r.host->chosen().empty());
+        REQUIRE(r.sys.opens == 0);
+        REQUIRE(r.host->select(1));
+        if (! reopening)
+            r.settings.set("audio.out.assign34", r.host->outputScope(), 0);
+        r.untilRunning();
+        REQUIRE(r.host->routingText() == "MAIN 1/2");
+    }
 }
 
 TEST_CASE("ExtAudioHost: the USB inputs the project's THRU tracks use")

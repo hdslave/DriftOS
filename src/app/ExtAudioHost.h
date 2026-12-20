@@ -1,5 +1,5 @@
 // The external audio interface in the application (plan §8.2–§8.5): audio::DeviceManager runs the chosen interface
-// (UTILITY › AUDIO DEVICE › AUDIO INTERFACE, the preference "audio.interface") as a secondary of the master device,
+// (UTILITY › AUDIO › AUDIO DEVICE › AUDIO INTERFACE, the preference "audio.interface") as a secondary of the master device,
 // and its bridges sit around the engine in EngineHost::process (BridgeSet: beginPeriod / collectInputs / endPeriod).
 //
 //   start      always INTERNAL: the saved choice is cleared when the app starts (an interface opened at boot often came
@@ -16,15 +16,15 @@
 //              system reports a change); the manager's events (connected, running, disconnected, open failed) go to
 //              the notice callback (the GUI's toast).
 //
-// Open (HIL): the AudioFuse / unit tests of the bridge; USB ROUTING editing (the per-interface output map is the
-// default or what RoutingMatrix holds); outputs of ports the master device lacks are not rendered (the engine's
-// topology is fixed at start).
+// Open (HIL): the AudioFuse / unit tests of the bridge. Outputs of ports the master device lacks are not rendered
+// (the engine's topology is fixed at start).
 #pragma once
 
 #include "audio/DeviceManager.h"
 #include "audio/bridge/BridgeSet.h"
 #include "hal/Audio.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -75,8 +75,11 @@ public:
     std::string chosenName() const;
     // Option a of AUDIO INTERFACE: 0 = INTERNAL, then choices() in order. False: no such option.
     bool select(int option);
+    // Invalidate the cached utility view on discovery, selection and connection changes.
+    std::uint64_t deviceRevision() const noexcept { return deviceRevision_; }
+    std::uint16_t outputScope() const noexcept { return outputScope_; }
 
-    // The master device as UTILITY › AUDIO DEVICE shows it.
+    // The master device as UTILITY › AUDIO › AUDIO DEVICE shows it.
     struct Master
     {
         std::string id, name;
@@ -99,6 +102,10 @@ public:
     static std::uint64_t usbInputsOf(int inputCode) noexcept;
 
 private:
+    void syncOutputMap(bool changedDevice);
+    std::uint16_t outputScope_ = 0;
+    std::uint64_t deviceRevision_ = 0, outputRevision_ = 0;
+    std::array<int, 5> outputPairs_ {};
     hal::AudioSystem& system_;
     EngineHost& engine_;
     SettingsValues& settings_;

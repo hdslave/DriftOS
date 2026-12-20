@@ -28,6 +28,7 @@ struct AudioInterfaceChoice
 {
     std::string label, key, path;
     bool connected = true;
+    bool operator==(const AudioInterfaceChoice&) const = default;
 };
 
 struct UtilityView
@@ -62,6 +63,8 @@ struct UtilityView
     std::function<void(std::string_view)> addLocation; // ADD LOCATION's folder (null: not offered)
     // AUDIO DEVICE's rows of the chosen interface (empty = not shown): STATE, LATENCY, DRIFT, DROPS, USB ROUTING
     // (which device channels carry the engine's outputs and which USB inputs the project uses).
+    std::uint16_t outputScope = 0; // saved channel map of the chosen interface
+    int interfaceOutputs = 0;      // available playback channels while running
     bool interfaceBusy = false;
     std::string interfaceState, interfaceLatency, interfaceDrift, interfaceDrops, interfaceRouting;
     // The MIDI / AS-1 tracks of the current scene (bit = track): CHANNEL MAPPING (MIDI IN) warns on a track that

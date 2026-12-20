@@ -22,6 +22,14 @@
 
 namespace
 {
+bool drewText(const snapshot::ShellFixture& fx, std::string_view text)
+{
+    for (const auto& cmd : fx.dl.commands())
+        if (cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd) == text)
+            return true;
+    return false;
+}
+
 void checkPage(std::string_view id, std::string_view golden)
 {
     static const gui::screens::utility::UtilityView view {}; // v1's capture: every provider empty
@@ -38,9 +46,23 @@ void checkPage(std::string_view id, std::string_view golden)
 }
 } // namespace
 
-TEST_CASE("snapshot.utility: AUDIO DEVICE is v1's frame below the breadcrumb", "[snapshot]")
+TEST_CASE("snapshot.utility: AUDIO DEVICE shows the actual period and no idle toggles", "[snapshot]")
 {
-    checkPage("utility.audioDevice", "utility_audioDevice");
+    namespace u = gui::screens::utility;
+    u::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    u::UtilityView view;
+    view.unitAudio = true;
+    view.audioFormat = "44.1 kHz / 64 frames";
+    fx.views[std::string(u::kUtilityView)] = &view;
+    REQUIRE(fx.shell->open("utility.audioDevice"));
+    fx.settle();
+    CHECK(drewText(fx, "INTERNAL (NO EXTERNAL DEVICE)"));
+    CHECK(drewText(fx, view.audioFormat));
+    CHECK_FALSE(drewText(fx, "OUTPUT CHANNEL MAP"));
+    CHECK_FALSE(drewText(fx, "HYBRID"));
+    CHECK_FALSE(drewText(fx, "PARITY MODE"));
+    CHECK_FALSE(drewText(fx, "BUFFER SIZE"));
 }
 TEST_CASE("snapshot.utility: CHANNEL MAPPING (MIDI IN) is v1's frame below the breadcrumb", "[snapshot]")
 {
@@ -53,10 +75,6 @@ TEST_CASE("snapshot.utility: CHANNEL MAPPING (MIDI OUT) is v1's frame below the 
 TEST_CASE("snapshot.utility: MIDI PORTS is v1's frame below the breadcrumb", "[snapshot]")
 {
     checkPage("utility.midiPorts", "utility_midiPorts");
-}
-TEST_CASE("snapshot.utility: OUTPUT CHANNEL MAP is v1's frame below the breadcrumb", "[snapshot]")
-{
-    checkPage("utility.outputMap", "utility_outputMap");
 }
 TEST_CASE("snapshot.utility: LIBRARY LOCATIONS is v1's frame below the breadcrumb", "[snapshot]")
 {
@@ -145,12 +163,13 @@ TEST_CASE("snapshot.utility: only the focused overflowing value scrolls within i
     u::forgetUtilityFocus();
     snapshot::ShellFixture fx;
     u::UtilityView view;
+    view.interfaces = {{"Studio USB", "usb:studio", "", true}};
     view.audioDevice = "Internal (MAIN, OUT 3-8, PHONES, LINE IN, FILTER LOOP)";
     view.audioFormat = std::string(110, 'X') + " END";
     fx.views[std::string(u::kUtilityView)] = &view;
     fx.values.set("ui.scrollNames", 0, 0);
     fx.shell->state().skin = gui::theme::Skin::Classic;
-    REQUIRE(fx.shell->open("utility.audio"));
+    REQUIRE(fx.shell->open("utility.audioDevice"));
     fx.settle();
     const auto find = [&](std::string_view text) -> gui::DrawCmd {
         for (const auto& c : fx.dl.commands())
@@ -203,7 +222,9 @@ TEST_CASE("snapshot.utility: SP-16 audio switches edit machine preferences", "[s
     push(fx);
     CHECK(fx.values.get("project.masterVolumePerScene", 0) == 1);
     turn(fx, -1);
-    shiftTurn(fx, 4); // Sound Mode → DEVICE → OUTPUT CHANNEL MAP → NETWORK AUDIO → SP-16 AUDIO
+    turn(fx, 6);
+    push(fx);
+    REQUIRE(fx.shell->current().id == "utility.internalAudio");
     for (const auto key : {"audio_filter_return_headroom", "audio_aux_headroom", "dsp_threads", "dsp_adaptive"})
     {
         CAPTURE(key);
@@ -290,12 +311,13 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "AFTERTOUCH SETTING", "USER1 SETTING", "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
           "REPEAT VELOCITY", "SCRATCH LAW", "USER2 XY FX", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
-         {"Sound Mode", "MASTER LEVEL PER SCENE", "AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE",
-          "INPUT CHANNELS", "FILTER",
-          "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
-          "HEADPHONES", "AFS SEND", "AFS RETURN", "PROTOCOL", "SEND 16 TRACKS", "DESTINATION",
-          "NETWORK MASTER", "FILTER RETURN HEADROOM",
-          "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER", "AUDIO DIAGNOSTICS"}},
+         {"Sound Mode", "MASTER LEVEL PER SCENE", "INPUT LATENCY", "STRETCH ENGINE", "AUDIO DEVICE", "NETWORK AUDIO",
+          "SP-16 AUDIO"}},
+        {"utility.audioDevice", {"AUDIO INTERFACE", "MASTER DEVICE", "RATE / BUFFER", "INPUT CHANNELS", "FILTER"}},
+        {"utility.networkAudio", {"PROTOCOL", "SEND 16 TRACKS", "DESTINATION", "NETWORK MASTER"}},
+        {"utility.internalAudio",
+         {"FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER",
+          "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE",
@@ -309,16 +331,16 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         INFO(page);
         CHECK(u::rowLabels(page, values, &view) == labels);
     }
-    const auto autoAudio = u::rowLabels("utility.audio", values, &view);
+    const auto autoAudio = u::rowLabels("utility.networkAudio", values, &view);
     values.set("driftnet.mode", 0, 1);
-    const auto manual = u::rowLabels("utility.audio", values, &view);
+    const auto manual = u::rowLabels("utility.networkAudio", values, &view);
     CHECK(std::ranges::find(manual, "STEREO TRACKS") != manual.end());
     CHECK(std::ranges::find(manual, "STEREO BUSES") != manual.end());
     view.audioOverrides["driftnet.mode"] = "auto";
-    CHECK(u::rowLabels("utility.audio", values, &view) == autoAudio);
+    CHECK(u::rowLabels("utility.networkAudio", values, &view) == autoAudio);
     view.audioOverrides.erase("driftnet.mode");
     values.set("driftnet.transport", 0, 1);
-    const auto vban = u::rowLabels("utility.audio", values, &view);
+    const auto vban = u::rowLabels("utility.networkAudio", values, &view);
     CHECK(std::ranges::find(vban, "PROTOCOL") != vban.end());
     CHECK(std::ranges::find(vban, "STEREO TRACKS") == vban.end());
     CHECK(std::ranges::find(vban, "STEREO BUSES") == vban.end());
@@ -439,23 +461,58 @@ TEST_CASE("snapshot.utility: DSP usage and CPU temperature are independent in th
     CHECK(xOf(both, "CPU") < xOf(both, deg));
 }
 
-TEST_CASE("snapshot.utility: a preference edits live, BACK restores it and stays on the page", "[snapshot]")
+TEST_CASE("snapshot.utility: AUDIO hides setup until opened, BACK returns to the child page's entry", "[snapshot]")
 {
-    gui::screens::utility::forgetUtilityFocus();
+    namespace u = gui::screens::utility;
+    u::forgetUtilityFocus();
     snapshot::ShellFixture fx;
-    REQUIRE(fx.shell->open("utility.outputMap"));
+    u::UtilityView view;
+    view.unitAudio = true;
+    view.interfaces = {{"Studio USB", "usb:studio", "", true}};
+    view.interfaceKey = "usb:studio";
+    view.interfaceState = "RUNNING";
+    view.outputScope = 7;
+    view.interfaceOutputs = 4;
+    fx.views[std::string(u::kUtilityView)] = &view;
+    REQUIRE(fx.shell->open("utility.audio"));
     fx.settle();
-    CHECK(fx.values.get("audio.out.main", 0) == 1); // 1/2
-    push(fx);                                       // MAIN: edit
+    CHECK(drewText(fx, "Studio USB"));
+    CHECK_FALSE(drewText(fx, "ASSIGN 3/4"));
+    CHECK_FALSE(drewText(fx, "DSP HELPER"));
+    CHECK_FALSE(drewText(fx, "PROTOCOL"));
+    turn(fx, 4);
+    push(fx);
+    REQUIRE(fx.shell->current().id == "utility.audioDevice");
     turn(fx, 2);
-    CHECK(fx.values.get("audio.out.main", 0) == 3); // 5/6, live
-    back(fx);
-    CHECK(fx.shell->current().id == "utility.outputMap");
-    CHECK(fx.values.get("audio.out.main", 0) == 1);
+    push(fx);
+    REQUIRE(fx.shell->current().id == "utility.outputMap");
+    REQUIRE(drewText(fx, "MAIN"));
+    CHECK_FALSE(drewText(fx, "AFS RETURN"));
     push(fx);
     turn(fx, 1);
-    push(fx); // commit
-    CHECK(fx.values.get("audio.out.main", 0) == 2);
+    back(fx);
+    CHECK(fx.shell->current().id == "utility.outputMap");
+    CHECK(fx.values.get("audio.out.main", 7) == 1);
+    push(fx);
+    turn(fx, 7); // only two pairs on this interface
+    push(fx);
+    CHECK(fx.values.get("audio.out.main", 7) == 2);
+    CHECK(fx.values.get("audio.out.assign34", 7) == 1);
+    CHECK(fx.values.get("audio.out.main", 0) == 1);
+    back(fx);
+    REQUIRE(fx.shell->current().id == "utility.audioDevice");
+    back(fx);
+    REQUIRE(fx.shell->current().id == "utility.audio");
+    turn(fx, 1);
+    push(fx);
+    REQUIRE(fx.shell->current().id == "utility.networkAudio");
+    CHECK(drewText(fx, "FROM MAC"));
+    turn(fx, 1);
+    push(fx);
+    turn(fx, -3); // OFF reveals IP editing without leaving this page
+    push(fx);
+    CHECK(drewText(fx, "MAC IP 1"));
+    CHECK_FALSE(drewText(fx, "FROM MAC"));
 }
 
 TEST_CASE("snapshot.utility: project values are written on commit only", "[snapshot]")
@@ -508,7 +565,7 @@ TEST_CASE("snapshot.utility: PITCH RANGE steps the ribbon's symmetric range", "[
     CHECK(fx.values.get("ribbon.pitchBottom", 0) == -400);
 }
 
-TEST_CASE("snapshot.utility: EXPERIMENTAL tags AUDIO IN sync, an external AUDIO INTERFACE and HYBRID on", "[snapshot]")
+TEST_CASE("snapshot.utility: EXPERIMENTAL tags AUDIO IN sync and an external AUDIO INTERFACE", "[snapshot]")
 {
     namespace u = gui::screens::utility;
     const auto tags = [](snapshot::ShellFixture& fx) {
@@ -525,13 +582,11 @@ TEST_CASE("snapshot.utility: EXPERIMENTAL tags AUDIO IN sync, an external AUDIO 
     view.interfaces = {{"Scarlett 8i6 USB", "usb:Scarlett 8i6 USB|1235:8213", "", true}};
     fx.views[std::string(u::kUtilityView)] = &view;
     REQUIRE(fx.shell->open("utility.audioDevice"));
-    CHECK(tags(fx) == 0); // INTERNAL, HYBRID off
+    CHECK(tags(fx) == 0); // INTERNAL
     view.interfaceKey = view.interfaces[0].key;
     CHECK(tags(fx) == 1);
-    fx.values.set("audio.hybrid", 0, 1);
-    CHECK(tags(fx) == 2);
     view.interfaceKey.clear();
-    CHECK(tags(fx) == 1); // HYBRID alone
+    CHECK(tags(fx) == 0);
 
     REQUIRE(fx.shell->open("utility.sync"));
     CHECK(tags(fx) == 0); // INTERNAL
@@ -634,4 +689,53 @@ TEST_CASE("snapshot.utility: the clock sits to the right of the activity and met
     fx.shell->state().wallClock.set({});
     CHECK(count(statusTexts(fx.settle()), "12:00 AM") == 0);
     CHECK(fx.shell->current().parent == "utility.system");
+}
+
+TEST_CASE("snapshot.utility: pending USB edits cannot follow a changed device list or output layout", "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    u::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    u::UtilityView view;
+    view.unitAudio = true;
+    view.interfaces = {{"Studio", "usb:studio", "", true}, {"Portable", "usb:portable", "", true}};
+    fx.views[std::string(u::kUtilityView)] = &view;
+    SECTION("another interface takes the highlighted slot")
+    {
+        int selected = -1;
+        fx.onCommand = [&](const gui::UiCommand& c) {
+            if (c.id == "audio.selectInterface")
+                selected = c.a;
+            return true;
+        };
+        REQUIRE(fx.shell->open("utility.audioDevice"));
+        push(fx);
+        turn(fx, 1);
+        std::swap(view.interfaces[0], view.interfaces[1]);
+        push(fx);
+        CHECK(selected == -1);
+        push(fx);
+        turn(fx, 2);
+        push(fx);
+        CHECK(selected == 2);
+    }
+    SECTION("a stereo pair disappears before the edit is committed")
+    {
+        view.interfaceKey = "usb:studio";
+        view.interfaceState = "RUNNING";
+        view.outputScope = 7;
+        view.interfaceOutputs = 4;
+        REQUIRE(fx.shell->open("utility.outputMap"));
+        push(fx);
+        turn(fx, 1);
+        SECTION("unplug")
+        {
+            view.interfaceOutputs = 0;
+            view.interfaceState = "NOT CONNECTED";
+        }
+        SECTION("fewer outputs") { view.interfaceOutputs = 2; }
+        push(fx);
+        CHECK(fx.values.get("audio.out.main", 7) == 1);
+        CHECK(fx.values.get("audio.out.assign34", 7) == 2);
+    }
 }

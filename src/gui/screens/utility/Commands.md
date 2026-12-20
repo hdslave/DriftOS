@@ -9,7 +9,12 @@ Values go through the ParamSource by key (gui/screens/utility/SettingsColumns.h)
   transport and layout. OFF exposes MAC IP 1–4 for editing. Manual DriftNet routes offer STEREO TRACKS and
   STEREO BUSES. VBAN / EMBERLINE always sends the full layout. An explicit launch route locks the destination.
 - `system.webDisplay` toggles the Ethernet browser display for this session.
-- `audio.selectInterface` — a = the AUDIO INTERFACE option (0 = INTERNAL, then the view's `interfaces` in order); the app switches the device and stores the preference `audio.interface` (an option not connected falls back to INTERNAL).
+- AUDIO › AUDIO DEVICE shows the running master and its actual rate and buffer. AUDIO INTERFACE chooses a
+  secondary device with `audio.selectInterface` (0 for INTERNAL, then the view's `interfaces` in order).
+  The next launch starts on INTERNAL. Select the interface again to recall its OUTPUT CHANNEL MAP.
+  A confirmed assignment swaps occupied pairs. OFF disconnects that bus from USB. Direct track assignments
+  take priority on their channels. The SP-16's physical outputs and analog filter loop keep their fixed wiring.
+- AUDIO › SP-16 AUDIO groups the internal audio options that take effect after relaunch.
 - `library.selectLocation` — a = the index into the view's `savedLocations` of the location LIBRARY LOCATIONS is about to remove (sent just before the popup `utility.library.remove`); the view reports it as `selectedLocation`.
 - `library.removeLocation` — a = the index into `savedLocations`: removes it from the preference list `library.locations` (sent by REMOVE).
 - `midi.resetChannels` — a = 0 MIDI IN, 1 MIDI OUT: track t's channel = t + 1, one undo step (sent by RESET).

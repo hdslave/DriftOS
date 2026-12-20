@@ -83,3 +83,13 @@ TEST_CASE("routing: USB track routes override only available channels on the sel
     CHECK(matrix.routeFor("usb", true, 0, 0, 3, assignments).outputs[2].engineOutput < 0);
     CHECK(matrix.routeFor("usb", false, 0, 0, 4, assignments).outputs[0].engineOutput == 0);
 }
+
+TEST_CASE("routing: a saved stereo pair needs both outputs, explicit mono still works", "[audio][routing]")
+{
+    RoutingMatrix m;
+    m.setOutputs("usb", OutPort::Main, {{3, 4}});
+    CHECK(m.routeFor("usb", true, 0, 0, 3).outputs[2].engineOutput < 0);
+    CHECK(m.routeFor("usb", true, 0, 0, 4).outputs[2].engineOutput == 0);
+    m.setOutputs("usb", OutPort::Main, {{3, 0}});
+    CHECK(m.routeFor("usb", true, 0, 0, 3).outputs[2].engineOutput == 0);
+}

@@ -39,9 +39,7 @@ void DeviceManager::setWanted(std::vector<std::string> ids, std::string current)
     const bool currentChanged = current != current_;
     current_ = std::move(current);
     if (currentChanged)
-        for (auto& [id, e] : devices_)
-            if (e.bridge != nullptr && e.state == DeviceState::Running)
-                e.bridge->setRoute(routeOf(e));
+        refreshRoutes();
 }
 
 void DeviceManager::setUsbInputMask(std::uint64_t mask)
@@ -49,6 +47,11 @@ void DeviceManager::setUsbInputMask(std::uint64_t mask)
     if (mask == usbMask_)
         return;
     usbMask_ = mask;
+    refreshRoutes();
+}
+
+void DeviceManager::refreshRoutes()
+{
     for (auto& [id, e] : devices_)
         if (e.bridge != nullptr && e.state == DeviceState::Running)
             e.bridge->setRoute(routeOf(e));
@@ -59,9 +62,7 @@ void DeviceManager::setUsbDirectAssignments(std::uint16_t assignments)
     if (assignments == usbDirectAssignments_)
         return;
     usbDirectAssignments_ = assignments;
-    for (auto& [id, entry] : devices_)
-        if (entry.bridge != nullptr && entry.state == DeviceState::Running)
-            entry.bridge->setRoute(routeOf(entry));
+    refreshRoutes();
 }
 
 bool DeviceManager::wanted(const std::string& id) const
