@@ -337,6 +337,29 @@ TEST_CASE("tracks: taken in pairs through the crossfader's high-pass, the output
     CHECK(fj.forks() > 0);
 }
 
+TEST_CASE("forkjoin.tracks: alternating assigns every second eligible track to the helper", "[engine][forkjoin]")
+{
+    for (std::uint32_t busy = 0; busy <= TrackSlots::kAllTracks; ++busy)
+    {
+        std::uint32_t expected = 0;
+        bool helper = false;
+        for (int track = 0; track < base::kTracks; ++track)
+        {
+            const auto bit = 1u << track;
+            if ((busy & bit) == 0)
+                continue;
+            if (helper)
+                expected |= bit;
+            helper = ! helper;
+        }
+        // Exercise both a sparse set of sounding voices and a fully busy set with exclusions.
+        if (TrackSlots::helperPart(busy, TrackSlots::kAllTracks) != expected ||
+            TrackSlots::helperPart(TrackSlots::kAllTracks, busy) != expected)
+            FAIL("wrong helper split for eligible mask " << busy);
+    }
+    CHECK(TrackSlots::helperPart(0b11011111u, 0b11110101u) == 0b01000100u);
+}
+
 TEST_CASE("forkjoin.run: without a helper both parts run on the caller; an empty part does not fork",
           "[engine][forkjoin]")
 {

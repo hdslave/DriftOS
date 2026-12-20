@@ -445,15 +445,16 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
 
 std::uint32_t TrackSlots::helperPart(std::uint32_t busy, std::uint32_t allowed) noexcept
 {
-    std::uint32_t part = 0;
-    bool helperTurn = false; // the caller takes the first busy track: it would otherwise wait for the helper
-    for (std::uint32_t m = busy & allowed; m != 0; m &= m - 1)
-    {
-        if (helperTurn)
-            part |= m & (~m + 1u);
-        helperTurn = ! helperTurn;
-    }
-    return part;
+    // At each eligible bit, the parity of all eligible bits through it is odd for
+    // the caller's tracks and even for the helper's. Count only after exclusions.
+    const auto eligible = busy & allowed;
+    auto odd = eligible;
+    odd ^= odd << 1;
+    odd ^= odd << 2;
+    odd ^= odd << 4;
+    odd ^= odd << 8;
+    odd ^= odd << 16;
+    return eligible & ~odd;
 }
 
 std::uint32_t TrackSlots::busyTracks() const noexcept

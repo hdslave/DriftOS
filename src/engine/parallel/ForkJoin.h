@@ -76,6 +76,7 @@ private:
     static constexpr int kEarlyLoads = 512;
     alignas(64) std::atomic<std::uint32_t> bell_ {0};
     alignas(64) std::atomic<std::uint32_t> state_ {0}; // unclaimed tracks and the helper's in-flight bit
+    std::atomic<std::uint32_t> joining_ {0}; // the caller may be parked on this word
     alignas(64) Job job_ = nullptr;
     void* ctx_ = nullptr;
     // How the helper claims (share()): written before the work is published, read by the helper before its claim. A

@@ -842,7 +842,6 @@ void Engine::publishFeed() noexcept
 
 void Engine::processBlock() noexcept
 {
-    slots_.wakeHelper();
     if (measureDsp_)
     {
         const auto drainStart = base::os::monotonicNs();
@@ -1275,6 +1274,8 @@ void Engine::stepTracks() noexcept
     // Time stretch (step 8a): a queued backend swap, the governor (FX load + last block's MASTER TEMPO voices), the
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.
     const int activeInserts = fx_.fillHooks(hooks_);
+    // Overlap the wake with track setup, after draining edits and scheduling events.
+    slots_.wakeHelper();
     stretch_.beginBlock(voice::stretch::governorInput(fx_, activeInserts));
     const int scene = router_.scene();
     for (const auto& fade : sequencer_.zeroLockFades())

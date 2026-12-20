@@ -40,7 +40,8 @@ void ForkJoin::workerLoop() noexcept
             {
                 // Only the helper can clear kBusy, and the caller cannot publish again until we do.
                 state_.store(0, std::memory_order_release);
-                base::os::wakeOne(state_);
+                if (joining_.exchange(0, std::memory_order_release) != 0)
+                    base::os::wakeOne(joining_);
                 break;
             }
             // Pinned work first, all of it in one call; then the shared bits, lowest first.
@@ -163,11 +164,21 @@ void ForkJoin::join() noexcept
     if ((now = state_.load(std::memory_order_acquire)) != 0)
     {
         ++sleeps_;
-        // Only the helper's last store (0, then wakeOne) ends the wait; a word that changed in between (pinned work
-        // claimed: kBusy) is waited on again.
+        // Arm the wait before rechecking. If the helper already cleared joining_,
+        // the exchange acquires its completion. Otherwise the helper will clear
+        // our word, so even a wake just before the futex wait cannot be missed.
+        // A delayed wake from the previous block only causes another check.
         do
-            base::os::waitWhileEqual(state_, now);
-        while ((now = state_.load(std::memory_order_acquire)) != 0);
+        {
+            joining_.exchange(1, std::memory_order_acquire);
+            if (state_.load(std::memory_order_acquire) == 0)
+            {
+                joining_.store(0, std::memory_order_relaxed);
+                break;
+            }
+            base::os::waitWhileEqual(joining_, 1);
+        }
+        while (state_.load(std::memory_order_acquire) != 0);
     }
     if (timing_)
         waits_.add(base::os::monotonicNs() - started);
