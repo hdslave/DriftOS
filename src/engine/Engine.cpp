@@ -1083,6 +1083,8 @@ std::uint16_t Engine::stepProducers() noexcept
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     liveQuant_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
+    // The fade can finish before routing commits the pending mode later in this block.
+    afsOnMain12_ = outputs_.router().modeForBlock() == mix::AssignMode::EightChannel;
     // Bar-synced recordings compensate the delay of the bus they actually capture. The stock tap in 8CH takes
     // OUT 1-2 through its analog loop and bypasses MASTER FX.
     const bool stockOut12 = afsOnMain12_ && stockPlayback_ && ! sources_.envelopes().mode2000();
@@ -1379,7 +1381,6 @@ void Engine::stepMaster() noexcept
     masterMeter_.tap(mix::MeterTap::PreFilter, b.master.l, b.master.r, kBlockFrames);
     // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
     // the point is OUT 1-2 itself, in step 12 (the filter is wired to those jacks; stock 1.60 filters them in 8CH).
-    afsOnMain12_ = outputs_.router().mode() == mix::AssignMode::EightChannel;
     // Keep one copy for the network tap and any open meter that reads before the in-place analog insert.
     capturedPreFilter_ = ! afsOnMain12_ && trackTap_ && trackTap_->wantsPreFilter();
     if (! afsOnMain12_)

@@ -46,6 +46,19 @@ struct Result
     float before = 0.0f;     // the loudest of the 32 frames before the take's first frame
 };
 
+void enableMasterLookAhead(engine::Engine& eng)
+{
+    auto& bank = eng.fx();
+    const int comp = fx::typeIndexOf(bank.types(fx::SlotKind::Master), "compressor");
+    REQUIRE(comp >= 0);
+    const auto* desc = fx::EffectRegistry::builtin().find("compressor");
+    REQUIRE(desc != nullptr);
+    const int lookAhead = engine::fxbank::optionIndexOf(*desc, "compressor", "lookAhead");
+    REQUIRE(lookAhead >= 0);
+    bank.setType(engine::fxbank::kMasterSlot, comp);
+    bank.setOption(engine::fxbank::kMasterSlot, comp, lookAhead, 1);
+}
+
 Result resampleTake(Start mode, int period, Path path = Path::Plain)
 {
     std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> hit(
@@ -65,17 +78,7 @@ Result resampleTake(Start mode, int period, Path path = Path::Plain)
                               &engine::seq::destroyPattern));
     eng->transport().setTempo(120.0);
     if (path == Path::MasterLookAhead)
-    {
-        auto& bank = eng->fx();
-        const int comp = fx::typeIndexOf(bank.types(fx::SlotKind::Master), "compressor");
-        REQUIRE(comp >= 0);
-        const auto* desc = fx::EffectRegistry::builtin().find("compressor");
-        REQUIRE(desc != nullptr);
-        const int lookAhead = engine::fxbank::optionIndexOf(*desc, "compressor", "lookAhead");
-        REQUIRE(lookAhead >= 0);
-        bank.setType(engine::fxbank::kMasterSlot, comp);
-        bank.setOption(engine::fxbank::kMasterSlot, comp, lookAhead, 1);
-    }
+        enableMasterLookAhead(*eng);
 
     auto* hub = new cap::CaptureHub();
     REQUIRE(hub->ring.allocate(static_cast<std::int64_t>(10 * base::kEngineRate)));
@@ -200,4 +203,58 @@ TEST_CASE("resample take: a delayed master path is compensated: the take begins 
     CAPTURE(r.start, r.onset, r.before);
     CHECK(r.onset == 0);
     CHECK(r.before < 1e-4f);
+}
+
+TEST_CASE("resample take: PLAY uses the output mode that takes effect on its first block", "[engine][taps][resample]")
+{
+    using engine::mix::AssignMode;
+    using engine::mix::RoutingParam;
+    const auto selected = GENERATE(AssignMode::EightChannel, AssignMode::MasterPlus6);
+    const auto initial = selected == AssignMode::EightChannel ? AssignMode::MasterPlus6 : AssignMode::EightChannel;
+    CAPTURE(static_cast<int>(selected));
+
+    auto eng = std::make_unique<engine::Engine>();
+    eng->prepare(engine::EngineConfig {});
+    eng->setStockPlayback(true);
+    enableMasterLookAhead(*eng);
+    auto& outputs = eng->outputs();
+    const auto setMode = [&](AssignMode mode) {
+        REQUIRE(outputs.set(RoutingParam::AssignMode, base::Scope::ofScene(base::SceneIndex {0}),
+                            static_cast<float>(mode)));
+    };
+    const auto step = [&] {
+        engine::AudioIO io;
+        io.frames = engine::kBlockFrames;
+        base::rt::ScopedRealtimeThread rt;
+        eng->process(io);
+    };
+    setMode(initial);
+    for (int i = 0; i < 8; ++i)
+        step();
+    REQUIRE(outputs.router().mode() == initial);
+    const auto masterDelay = eng->fx().masterLatency();
+    REQUIRE(masterDelay > 0);
+
+    std::unique_ptr<cap::CaptureHub, decltype(&cap::releaseCaptureHub)> hub(new cap::CaptureHub(), cap::releaseCaptureHub);
+    REQUIRE(hub->ring.allocate(static_cast<std::int64_t>(2 * base::kEngineRate)));
+    auto& smp = eng->sampling();
+    smp.install(hub.get());
+    smp.setSource(kSourceResample);
+    smp.setThreshold(engine::taps::kThresholdPlay);
+
+    setMode(selected);
+    step();
+    step(); // the 128-frame fade out finishes while the old route is still the one playing
+    REQUIRE(outputs.router().mode() == initial);
+    const auto head = hub->ring.head();
+    smp.rec(true, 0, 1);
+    engine::bridge::EngineBridge bridge(*eng);
+    REQUIRE(bridge.transport(engine::TransportCmd::Play));
+    step();
+
+    REQUIRE(outputs.router().mode() == selected);
+    const auto expected = selected == AssignMode::EightChannel ? 0 : masterDelay;
+    CHECK(hub->status.latency.load() == expected);
+    CHECK(smp.takeStart() == head + expected);
+    smp.install(nullptr);
 }

@@ -148,6 +148,11 @@ public:
 
     // ---- inspection (tests, UI) ----
     AssignMode mode() const noexcept { return mode_; }
+    // The selector commits the pending mode at process() when the old route has faded out.
+    AssignMode modeForBlock() const noexcept
+    {
+        return modeFade_.idle() && modeFade_.target() == 0.0f ? pendingMode_ : mode_;
+    }
     AssignMode pendingMode() const noexcept { return pendingMode_; }
     OutAssign assign(int track) const noexcept { return assign_[static_cast<std::size_t>(track & (kTracks - 1))].current; }
     bool fading() const noexcept { return mode_ != pendingMode_ || ! modeFade_.idle() || trackFades_ != 0; }
