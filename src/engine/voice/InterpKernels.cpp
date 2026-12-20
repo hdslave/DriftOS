@@ -89,15 +89,61 @@ APP_ALWAYS_INLINE F32x4 hermiteGroup(const float* s, const std::ptrdiff_t (&i)[4
     return accumulateTap(accumulateTap(first, t2, w1), t3, w2);
 }
 
-template <int Channels>
+struct Weights
+{
+    F32x4 wm1, w0, w1, w2;
+};
+
+APP_ALWAYS_INLINE Weights weightsFor(F32x4 x) noexcept
+{
+    const F32x4 half = F32x4::splat(0.5f), one = F32x4::splat(1.0f), two = F32x4::splat(2.0f);
+    const F32x4 oneHalf = F32x4::splat(1.5f), twoHalf = F32x4::splat(2.5f);
+    const F32x4 x2 = x * x;
+    const F32x4 halfX = base::simd::halfFraction(x);
+    const F32x4 wm1 = accumulateTap(F32x4::splat(-0.5f), one - halfX, x) * x;
+    const F32x4 scaled = oneHalf * x;
+    const F32x4 w0 = accumulateTap(one, scaled - twoHalf, x2);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    // ARMv7 NEON always rounds to nearest, so the negative product is exactly the negation of scaled.
+    const F32x4 w1 = accumulateTap(half, two - scaled, x) * x;
+#else
+    // Preserve the signed multiply on backends that can round toward positive or negative infinity.
+    const F32x4 w1 = ((x * -1.5f + two) * x + half) * x;
+#endif
+    return {wm1, w0, w1, (halfX - half) * x2};
+}
+
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+APP_ALWAYS_INLINE Weights cycleWeights(HermiteCycle& cycle, F32x4 x) noexcept
+{
+    const auto i = cycle.next;
+    cycle.next += 4;
+    if (cycle.next >= cycle.period)
+        cycle.next -= cycle.period;
+    // The period only predicts where to look. One differing fraction, even
+    // by one bit after rounding, requires recomputing the group.
+    if (base::simd::sameBits(x, F32x4::load(cycle.phase + i)))
+        return {F32x4::load(cycle.wm1 + i), F32x4::load(cycle.w0 + i),
+                F32x4::load(cycle.w1 + i), F32x4::load(cycle.w2 + i)};
+
+    const auto w = weightsFor(x);
+    x.store(cycle.phase + i);
+    w.wm1.store(cycle.wm1 + i);
+    w.w0.store(cycle.w0 + i);
+    w.w1.store(cycle.w1 + i);
+    w.w2.store(cycle.w2 + i);
+    return w;
+}
+#endif
+
+template <int Channels, bool Reuse = false>
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
 // On ARMv7, keeping this loop out of the interpolator dispatch reduces stack traffic.
 APP_HOT APP_NOINLINE
 #endif
-Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* dst, int groups) noexcept
+Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* dst, int groups,
+                  [[maybe_unused]] HermiteCycle* cache = nullptr) noexcept
 {
-    const F32x4 half = F32x4::splat(0.5f), one = F32x4::splat(1.0f), two = F32x4::splat(2.0f);
-    const F32x4 oneHalf = F32x4::splat(1.5f), twoHalf = F32x4::splat(2.5f);
     const float* s0 = src[0];
     const float* s1 = Channels == 2 ? src[1] : nullptr;
     float* d0 = dst[0];
@@ -121,23 +167,16 @@ Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* 
         });
         const std::ptrdiff_t i[4] = {first(p), first(p1), first(p2), first(p3)};
         p = p3 + increment;
-        // Halving a Q32 fraction is exact. Share that product between the two outer weights.
-        const F32x4 x2 = x * x;
-        const F32x4 halfX = half * x;
-        const F32x4 wm1 = accumulateTap(F32x4::splat(-0.5f), one - halfX, x) * x;
-        const F32x4 scaled = oneHalf * x;
-        const F32x4 w0 = accumulateTap(one, scaled - twoHalf, x2);
+        const auto w = [&] {
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-        // ARMv7 NEON always rounds to nearest, so the negative product is exactly the negation of scaled.
-        const F32x4 w1 = accumulateTap(half, two - scaled, x) * x;
-#else
-        // Preserve the signed multiply on backends that can round toward positive or negative infinity.
-        const F32x4 w1 = ((x * -1.5f + two) * x + half) * x;
+            if constexpr (Reuse)
+                return cycleWeights(*cache, x);
 #endif
-        const F32x4 w2 = (halfX - half) * x2;
-        hermiteGroup(s0, i, wm1, w0, w1, w2).store(d0);
+            return weightsFor(x);
+        }();
+        hermiteGroup(s0, i, w.wm1, w.w0, w.w1, w.w2).store(d0);
         if constexpr (Channels == 2)
-            hermiteGroup(s1, i, wm1, w0, w1, w2).store(d1);
+            hermiteGroup(s1, i, w.wm1, w.w0, w.w1, w.w2).store(d1);
         d0 += 4;
         if constexpr (Channels == 2)
             d1 += 4;
@@ -145,6 +184,41 @@ Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* 
     return static_cast<Fixed>(p + kOne); // Restore the playhead for the scalar tail.
 }
 } // namespace
+
+void hermiteBlock(const float* const* src, Fixed pos, Fixed step, float* const* dst, int frames,
+                  HermiteCycle* cycle) noexcept
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    if (cycle != nullptr && frames > 0 && frames % 4 == 0)
+    {
+        const auto increment = static_cast<std::uint32_t>(step);
+        if (cycle->increment != increment)
+        {
+            cycle->increment = increment;
+            cycle->period = cycle->next = 0;
+            // A tempo ratio rounded to Q32 can drift by half a phase unit
+            // per frame. Skip the cache entirely for non-repeating rates.
+            for (unsigned n = 4; n <= HermiteCycle::kMaxPeriod; ++n)
+            {
+                const auto drift = n * increment; // modulo one frame
+                if (drift <= n / 2 || 0u - drift <= n / 2)
+                {
+                    cycle->period = n;
+                    break;
+                }
+            }
+        }
+        if (cycle->period != 0)
+        {
+            hermiteBody<2, true>(src, pos, step, dst, frames / 4, cycle);
+            return;
+        }
+    }
+#else
+    (void) cycle;
+#endif
+    hermite4(src, 2, pos, step, dst, frames);
+}
 
 void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept
 {

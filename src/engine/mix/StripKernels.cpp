@@ -205,12 +205,30 @@ unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
 {
     // Removing the sign orders IEEE-754 magnitudes as unsigned integers. This reduces to
     // vector shifts and maxima, with one test per stereo block and no writes on finite input.
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    // A paired load feeds independent even/odd peak reductions on Cortex-A9.
+    static_assert(base::kBlockFrames % 8 == 0);
+    const auto peak = [](const float* src) {
+        auto even = vdupq_n_u32(0), odd = even;
+        for (int i = 0; i < base::kBlockFrames; i += 8)
+        {
+            const auto pair = vld2q_f32(src + i);
+            even = vmaxq_u32(even, vshlq_n_u32(vreinterpretq_u32_f32(pair.val[0]), 1));
+            odd = vmaxq_u32(odd, vshlq_n_u32(vreinterpretq_u32_f32(pair.val[1]), 1));
+        }
+        const auto bits = vmaxq_u32(even, odd);
+        return vmax_u32(vget_low_u32(bits), vget_high_u32(bits));
+    };
+    const auto lr = vpmax_u32(peak(left), peak(right));
+    const auto largestL = vget_lane_u32(lr, 0), largestR = vget_lane_u32(lr, 1);
+#else
     std::uint32_t largestL = 0, largestR = 0;
     for (int i = 0; i < base::kBlockFrames; ++i)
     {
         largestL = std::max(largestL, std::bit_cast<std::uint32_t>(left[i]) << 1);
         largestR = std::max(largestR, std::bit_cast<std::uint32_t>(right[i]) << 1);
     }
+#endif
     if (std::max(largestL, largestR) < kShiftedInfinity)
     {
         if (peaks != nullptr)

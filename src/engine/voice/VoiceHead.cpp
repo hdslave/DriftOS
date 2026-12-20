@@ -329,7 +329,7 @@ bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, floa
     return true;
 }
 
-bool readHermiteBlock(Head& h, float* const out[2]) noexcept
+bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle) noexcept
 {
     if (! h.active || h.finished || h.stock || h.interp != InterpolatorKind::Hermite4 || h.dir != 1 ||
         h.step <= 0 || h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr || h.buf->channels != 2)
@@ -343,7 +343,7 @@ bool readHermiteBlock(Head& h, float* const out[2]) noexcept
     if (b.format == dsp::SampleFormat::Float32)
     {
         const float* src[2] = {b.floats(0), b.floats(1)};
-        kernels::hermite4(src, 2, h.d, h.step, out, kBlockFrames);
+        kernels::vector::hermiteBlock(src, h.d, h.step, out, kBlockFrames, cycle);
     }
     else if (b.format == dsp::SampleFormat::Int16)
     {
@@ -361,7 +361,7 @@ bool readHermiteBlock(Head& h, float* const out[2]) noexcept
                 window[c][i] = dsp::toFloat(input[i]);
         }
         const float* src[2] = {window[0], window[1]};
-        kernels::hermite4(src, 2, h.d - first * kOne, h.step, out, kBlockFrames);
+        kernels::vector::hermiteBlock(src, h.d - first * kOne, h.step, out, kBlockFrames, cycle);
     }
     else
         return false;

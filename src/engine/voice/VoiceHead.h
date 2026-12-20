@@ -92,7 +92,7 @@ struct LayerRead
 };
 
 // A full stereo Hermite block entirely before the next boundary. False leaves the head and outputs untouched.
-bool readHermiteBlock(Head& h, float* const out[2]) noexcept;
+bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle = nullptr) noexcept;
 
 // Renders n ≤ 64 frames of `h` (pre-gain) into out[0], out[1] (mono buffers are copied to out[1]); frames after the
 // region end are zero. `scratch` (2 × 64 floats) holds the seam's second read. Does not apply the gain.

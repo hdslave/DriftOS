@@ -10,6 +10,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -101,6 +102,39 @@ TEST_CASE("voice.hermite: the vector kernel matches the scalar reference bit for
         }
     }
     CHECK(mismatches == 0);
+}
+
+TEST_CASE("voice.hermite: reusing a tempo ratio never rounds a position to the cycle", "[voice][interp][simd]")
+{
+    // Hold a ratio long enough for the rounded Q32 increment to drift, then
+    // change direction, source, starting fraction and rate without clearing scratch.
+    const auto l = noise(512, 333), r = noise(512, 334);
+    const float* src[2] = {l.data(), r.data()};
+    k::HermiteCycle cycle;
+    constexpr int frames = engine::kBlockFrames;
+    float a[2][frames], b[2][frames];
+    float* expected[2] = {a[0], a[1]};
+    float* actual[2] = {b[0], b[1]};
+    for (const double rate : {25.0 / 29, 0.5, 25.0 / 32, 1.25, 25.0 / 39, -25.0 / 27, 1.0, 0.653789, 63.0 / 64})
+    {
+        const auto step = k::toFixed(rate);
+        std::uint32_t phase = 0;
+        for (int block = 0; block < 160; ++block)
+        {
+            if (block == 75)
+                std::swap(src[0], src[1]);
+            if (block == 92)
+                phase = 1;
+            if (block == 103)
+                phase = 0xffffffffu;
+            const auto pos = 160 * k::kOne + phase;
+            k::scalar::hermite4(src, 2, pos, step, expected, frames);
+            k::vector::hermiteBlock(src, pos, step, actual, frames, &cycle);
+            CAPTURE(rate, block);
+            REQUIRE(std::memcmp(a, b, sizeof a) == 0);
+            phase += frames * static_cast<std::uint32_t>(step);
+        }
+    }
 }
 
 TEST_CASE("voice.hermite: the tap product rounds before cancellation", "[voice][interp][simd]")

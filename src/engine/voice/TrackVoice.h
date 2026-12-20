@@ -206,6 +206,8 @@ private:
         dsp::stretch::ScratchScrubber scrubber;
         ScratchFade scratchFade;
     };
+    // A lookup accelerator, independent of the head state exchanged between tracks.
+    [[no_unique_address]] kernels::HermiteCycle cycle_;
     Head main_;
     // Pitched samples use the same region, amp envelope, track processing and
     // choke as the main head. No extra stretch engines or sample copies.

@@ -39,6 +39,27 @@ APP_ALWAYS_INLINE F32x4 linearFrames(const float* a, const float* b, const float
     return first + x * (second - first);
 }
 
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+APP_ALWAYS_INLINE bool sameBits(F32x4 a, F32x4 b) noexcept
+{
+    const auto diff = vreinterpretq_u64_u32(veorq_u32(vreinterpretq_u32_f32(a.v), vreinterpretq_u32_f32(b.v)));
+    return vget_lane_u64(vorr_u64(vget_low_u64(diff), vget_high_u64(diff)), 0) == 0;
+}
+#endif
+
+// Q32 fractions are either +0 or at least 2^-32. Decreasing the exponent
+// by one is exact for every nonzero input, including a fraction rounded to 1.
+APP_ALWAYS_INLINE F32x4 halfFraction(F32x4 x) noexcept
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    const auto bits = vreinterpretq_u32_f32(x.v);
+    const auto unit = vdupq_n_u32(1u << 23);
+    return {vreinterpretq_f32_u32(vsubq_u32(bits, vminq_u32(bits, unit)))};
+#else
+    return F32x4::splat(0.5f) * x;
+#endif
+}
+
 // Low words of four successive Q32.32 positions. Adding four steps modulo 2^32 advances the
 // fractions exactly, even in reverse. The caller keeps the 64-bit positions for the sample indices.
 class FractionRamp
@@ -47,10 +68,17 @@ public:
     FractionRamp(std::uint32_t start, std::uint32_t step) noexcept
     {
 #if APP_SIMD_NEON
+ #if APP_SIMD_NEON_64
         const std::uint32_t lanes[] {start, start + step, start + 2u * step, start + 3u * step};
         values_ = vld1q_u32(lanes);
         delta_ = vdupq_n_u32(4u * step);
- #if ! APP_SIMD_NEON_64
+ #else
+        // Build the four low words in registers. Integer multiply-add wraps
+        // modulo 2^32 just like the scalar lane initializers above.
+        const uint32x4_t index {0, 1, 2, 3};
+        const auto stride = vdupq_n_u32(step);
+        values_ = vmlaq_u32(vdupq_n_u32(start), stride, index);
+        delta_ = vshlq_n_u32(stride, 2);
         // ARMv7 NEON always rounds to nearest. Use the original conversion for other VFP rounding modes.
         unsigned fpscr;
         __asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));

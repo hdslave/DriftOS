@@ -175,18 +175,27 @@ APP_ALWAYS_INLINE int readS16(const std::int16_t* src, int count, float* dst) no
 {
 #if APP_SIMD_NEON
     // Fixed-point conversion folds the exact scale of 2^-15 into the conversion.
-    if (count >= 8)
-        return readGroupsOfEight(count, [&](int at) {
-            const auto v = vld1q_s16(src + at);
-            vst1q_f32(dst + at, vcvtq_n_f32_s32(vmovl_s16(vget_low_s16(v)), 15));
-            vst1q_f32(dst + at + 4, vcvtq_n_f32_s32(vmovl_s16(vget_high_s16(v)), 15));
-        });
-    if (count >= 4)
+    if (count < 4)
+        return 0;
+    int i = 0;
+    for (; i <= count - 8; i += 8)
     {
-        vst1q_f32(dst, vcvtq_n_f32_s32(vmovl_s16(vld1_s16(src)), 15));
-        return 4;
+        const auto v = vld1q_s16(src + i);
+        vst1q_f32(dst + i, vcvtq_n_f32_s32(vmovl_s16(vget_low_s16(v)), 15));
+        vst1q_f32(dst + i + 4, vcvtq_n_f32_s32(vmovl_s16(vget_high_s16(v)), 15));
     }
-    return 0;
+    // Finish at the exact window boundary. Repeat at most three conversions,
+    // including when a short window only needs two four-sample loads.
+    if (i < count)
+    {
+        const auto four = [&](int at) {
+            vst1q_f32(dst + at, vcvtq_n_f32_s32(vmovl_s16(vld1_s16(src + at)), 15));
+        };
+        if (count - i > 4)
+            four(i);
+        four(count - 4);
+    }
+    return count;
 #else
     int i = 0;
     for (; i <= count - 4; i += 4)

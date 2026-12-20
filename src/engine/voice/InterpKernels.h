@@ -18,6 +18,7 @@
 #pragma once
 
 #include "base/IntMath.h"
+#include "base/simd/F32x4.h"
 
 #include <cstdint>
 
@@ -51,6 +52,27 @@ inline HermiteWeights hermiteWeights(float x) noexcept
             (0.5f * x - 0.5f) * x2};
 }
 
+// Scratch for one continuing stereo head. Cache the weights, never the samples.
+// Identical fractions have identical weights even after a seek or a change of source.
+struct HermiteCycle
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    static constexpr unsigned kMaxPeriod = 64;
+    // The last four-lane group may straddle the period. Its extra lanes remain
+    // independent cache entries, validated by the same fraction check.
+    static constexpr unsigned kSlots = kMaxPeriod + 4;
+    alignas(16) float phase[kSlots], wm1[kSlots] {}, w0[kSlots] {}, w1[kSlots] {}, w2[kSlots] {};
+    std::uint32_t increment = 0;
+    unsigned period = 0, next = 0;
+
+    HermiteCycle() noexcept
+    {
+        for (auto& key : phase)
+            key = -1.0f;
+    }
+#endif
+};
+
 namespace scalar
 {
 void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept;
@@ -60,6 +82,9 @@ void linear(const float* const* src, int channels, Fixed pos, Fixed step, float*
 // base::simd: four frames at a time, bit for bit the scalar reference.
 namespace vector
 {
+// Stereo only. An optional per-voice cache can reuse weights for short tempo cycles.
+void hermiteBlock(const float* const* src, Fixed pos, Fixed step, float* const* dst, int frames,
+                  HermiteCycle* cycle) noexcept;
 void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept;
 void linear(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept;
 } // namespace vector

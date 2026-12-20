@@ -742,7 +742,7 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR, La
             main_.interp == InterpolatorKind::Hermite4 &&
             ! main_.stock && ! main_.fading() && main_.gain == 1.0f && ! scrubber_.active() &&
             scratchFade_.remaining == 0 && ! stretch_.active() && ! resynth_.active() && ! tailsActive() &&
-            readHermiteBlock(main_, dst))
+            readHermiteBlock(main_, dst, playMode_ == StretchMode::Resample ? &cycle_ : nullptr))
         {
             lastMainSample_ = {dstL[kBlockFrames - 1], dstR[kBlockFrames - 1]};
             return;
