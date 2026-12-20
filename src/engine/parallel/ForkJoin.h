@@ -72,9 +72,13 @@ private:
         return first | (rest & (0u - rest));
     }
 
-    // Give the helper the same bounded polling window at join as at wake-up.
-    // A completion during that window avoids parking and waking the audio thread.
+    // Poll only at the final join. On the unit, allow a short last
+    // track to finish before paying for a futex sleep and a second wake-up.
+#if defined(APP_PLATFORM_imx6)
+    static constexpr int kSpinLoads = 2048;
+#else
     static constexpr int kSpinLoads = 512;
+#endif
     static constexpr int kEarlyLoads = 512;
     alignas(64) std::atomic<std::uint32_t> bell_ {0};
     alignas(64) std::atomic<std::uint32_t> state_ {0}; // unclaimed tracks and the helper's in-flight bit
