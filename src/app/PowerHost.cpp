@@ -72,13 +72,18 @@ void PowerHost::woke(double nowMs)
 
 void PowerHost::frame(double nowMs, const engine::UiFeed* feed)
 {
-    if (nowMs - lastRead_ >= kReadEveryMs)
+    // Apply knob changes on the next UI frame without polling USB or the network any faster.
+    if (settings_ && settings_->revision() != settingsRevision_)
     {
-        lastRead_ = nowMs;
+        settingsRevision_ = settings_->revision();
         if (const auto s = readSettings(); s.lcdBrightness != policy_.settings().lcdBrightness ||
                                            s.screenSaver != policy_.settings().screenSaver ||
                                            s.autoStandby != policy_.settings().autoStandby)
             apply(policy_.apply(s, nowMs));
+    }
+    if (nowMs - lastRead_ >= kReadEveryMs)
+    {
+        lastRead_ = nowMs;
         proDjLink_ = sources_.proDjLink && sources_.proDjLink();
         usbDevice_ = sources_.usbDevice && sources_.usbDevice();
         massStorage_ = sources_.massStorage && sources_.massStorage();

@@ -11,6 +11,7 @@
 
 #include "domain/PowerPolicy.h"
 
+#include <cstdint>
 #include <functional>
 
 namespace hal
@@ -57,7 +58,7 @@ public:
     bool dimmed() const noexcept { return policy_.dimmed(); }
     const domain::PowerPolicy& policy() const noexcept { return policy_; }
 
-    static constexpr double kReadEveryMs = 500.0; // settings and the slow sources
+    static constexpr double kReadEveryMs = 500.0; // poll the slow sources
     static constexpr float kLevelLit = 0.004f;    // ≈ −48 dBFS: the level indicator's lowest segment
 
 private:
@@ -73,6 +74,7 @@ private:
     Dim dim_;
     Standby standby_;
     double lastRead_ = -1e18;
+    std::uint64_t settingsRevision_ = 0;
     bool proDjLink_ = false, usbDevice_ = false, massStorage_ = false;
 };
 } // namespace app

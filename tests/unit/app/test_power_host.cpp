@@ -37,6 +37,26 @@ TEST_CASE("power host: the UTILITY settings exist with the manual's defaults")
     CHECK(p.policy().settings().autoStandby);
 }
 
+TEST_CASE("power host: brightness follows each frame without speeding up device polls")
+{
+    app::SettingsValues settings;
+    PowerHost power(nullptr, &settings, 0);
+    int polls = 0;
+    power.setSources({{}, [&] { ++polls; return false; }, {}});
+    power.frame(0, nullptr);
+    REQUIRE(polls == 1);
+    settings.set("system.lcdBrightness", 0, 5.0f);
+    power.frame(16, nullptr);
+    CHECK(power.policy().settings().lcdBrightness == 5);
+    settings.set("system.lcdBrightness", 0, 2.0f);
+    settings.set("system.lcdBrightness", 0, 1.0f);
+    power.frame(32, nullptr);
+    CHECK(power.policy().settings().lcdBrightness == 1);
+    CHECK(polls == 1);
+    power.frame(PowerHost::kReadEveryMs, nullptr);
+    CHECK(polls == 2);
+}
+
 TEST_CASE("power host: the screen saver blanks after 5 minutes and the waking operation is dropped")
 {
     app::SettingsValues s;
