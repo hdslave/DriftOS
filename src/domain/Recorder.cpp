@@ -177,7 +177,7 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     if (e.pitched && (noteOut(track.type) || plugin))
     {
         const bool kept = recordKey(e, s.value(), p.value(), true);
-        if (kept && plugin && e.origin == engine::EngineEvent::kOriginLive) // its release sets the step's LENGTH
+        if (kept && e.origin == engine::EngineEvent::kOriginLive) // its release sets the step's LENGTH
             padHolds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f);
         return true;
     }
@@ -186,8 +186,8 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     cell.velocity = static_cast<std::uint8_t>(std::clamp<int>(e.value, 1, 127)); // lint-ok: the MIDI velocity range
     cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset48, -kMaxOffset, kMaxOffset));
     bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
-    if (plugin && e.origin == engine::EngineEvent::kOriginLive) // its release sets the step's LENGTH (recordLength)
-        padHolds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f);
+    if ((noteOut(track.type) || plugin) && e.origin == engine::EngineEvent::kOriginLive)
+        padHolds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f); // its release sets LENGTH
     if (e.pitched && track.type == model::TrackType::Sample)
     {
         const auto base = params::get(bus_.project(), params::ParamId::PlaybackPitch, base::Scope::ofTrack(s, t));
@@ -291,8 +291,8 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     // step does unlocked. A PLUGIN step plays at its own velocity (the cell's): no lock over it.
     if (! pad && type != model::TrackType::Plugin)
         lock(model::LockSlot::MidiVelocity, loudest);
-    // The step's old LENGTH is not this take's: a key's own comes with its release. A pad keeps the step's LENGTH (on
-    // a PLUGIN track its release sets it, recordLength; a MIDI / AS-1 pad step keeps it as before).
+    // The step's old LENGTH is not this take's: a key's own comes with its release. A pad's comes with its release
+    // too (recordLength); until then the step keeps the LENGTH it had (a fresh hit that is never released keeps it).
     if (fresh && ! pad)
         lock(model::LockSlot::MidiLength, std::nullopt);
     ++recorded_;
@@ -351,8 +351,8 @@ void Recorder::exchangeTracks(int scene, int a, int b, bool engineMoved)
 
 bool Recorder::recordLength(const engine::EngineEvent& e)
 {
-    // Only a step this pass recorded a key on, or a pad on a PLUGIN track (a length after the pass closed, or a pad's
-    // on another track, has nothing left to set: ignored).
+    // Only a step this pass recorded a key or a pad on (a length after the pass closed, or a SAMPLE pad's, has
+    // nothing left to set: ignored).
     const int track = e.track % base::kTracks, step = e.step % base::kStepsPerPattern;
     const StepKey key {e.scene, e.pattern, track, step};
     float* held = nullptr;

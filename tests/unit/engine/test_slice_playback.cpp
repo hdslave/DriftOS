@@ -326,3 +326,110 @@ TEST_CASE("slice.playback: a moved slice 1 start: pad 1 and a slice 1 lock play 
         REQUIRE(out[from + static_cast<std::size_t>(i)] == audio[static_cast<std::size_t>(200 + i)]);
     CHECK(out[from + static_cast<std::size_t>(kSliceFrames - 200)] == 0.0f);
 }
+
+TEST_CASE("slice.playback: a frame-locked slice survives a param step (stock imports, LockOnly/Half)",
+          "[slice][stock-import]")
+{
+    // The 32-bar vocal report: stock 1.60 stores a slice hit as START / LOOP START / LENGTH frame locks
+    // (Importer.cpp), NOT a Slice lock, so noteSlice_ stays −1. A following Param (LockOnly) step with any lock
+    // resolved against the track's default region and overwrote the head's stop with base_.region.end() — before
+    // the playhead. Keep the sounding note's onset frame locks through a step that does not replace them.
+    const auto audio = noise(kFrames, 31);
+    TestBuffer buf(audio);
+    SliceRig s;
+    s.r->router.setPadMode(PadMode::Play);
+    s.r->src(3).setSample(buf.get());
+    engine::voice::PlaybackParams defaults;
+    defaults.region.length = kSliceFrames; // the track's end is before the imported slice
+    s.r->src(3).setPlayback(defaults);
+    float values[model::kLockSlotCount] {};
+    std::uint8_t change[model::kLockSlotCount] {}; // all Revert, as stock imports write them
+    const int startSlot = static_cast<int>(model::LockSlot::Start);
+    const int loopSlot = static_cast<int>(model::LockSlot::LoopStart);
+    const int lenSlot = static_cast<int>(model::LockSlot::Length);
+    const int pitchSlot = static_cast<int>(model::LockSlot::Pitch);
+    values[startSlot] = static_cast<float>(9 * kSliceFrames);
+    values[loopSlot] = static_cast<float>(9 * kSliceFrames);
+    values[lenSlot] = static_cast<float>(kSliceFrames);
+    LockSet frameLocks;
+    frameLocks.values = values;
+    frameLocks.change = change;
+    frameLocks.mask = (std::uint64_t {1} << startSlot) | (std::uint64_t {1} << loopSlot) | (std::uint64_t {1} << lenSlot);
+    auto on = Rig::event(3, NoteKind::On, 0);
+    on.locks = &frameLocks;
+    REQUIRE(s.r->router.push(on));
+    s.r->blocks(3); // a few blocks into the frame-locked slice
+    const auto& out = s.r->history[3];
+    for (int i = 0; i < 3 * kBlockFrames; ++i)
+        REQUIRE(out[static_cast<std::size_t>(i)] == audio[static_cast<std::size_t>(9 * kSliceFrames + i)]);
+
+    // A Param step locking only PITCH: the slice must keep sounding from its own region.
+    values[pitchSlot] = 0.0f; // pitch 0: still bit-exact noise at rate 1
+    LockSet pitchLocks;
+    pitchLocks.values = values;
+    pitchLocks.change = change;
+    pitchLocks.mask = std::uint64_t {1} << pitchSlot;
+    auto param = Rig::event(3, NoteKind::LockOnly, 0);
+    param.locks = &pitchLocks;
+    const std::size_t at = out.size();
+    REQUIRE(s.r->router.push(param));
+    s.r->blocks(3);
+    for (int i = 0; i < 3 * kBlockFrames; ++i)
+        REQUIRE(out[at + static_cast<std::size_t>(i)] ==
+                audio[static_cast<std::size_t>(9 * kSliceFrames + 3 * kBlockFrames + i)]);
+    CHECK(s.r->src(3).voice().mainActive());
+
+    // A Half step locking only PITCH likewise keeps the region (and restarts the envelope).
+    auto half = Rig::event(3, NoteKind::Half, 0);
+    half.locks = &pitchLocks;
+    const std::size_t atHalf = out.size();
+    REQUIRE(s.r->router.push(half));
+    s.r->blocks(2);
+    for (int i = 0; i < 2 * kBlockFrames; ++i)
+        REQUIRE(out[atHalf + static_cast<std::size_t>(i)] ==
+                audio[static_cast<std::size_t>(9 * kSliceFrames + 6 * kBlockFrames + i)]);
+
+    // But a param step that DOES lock LENGTH moves the end: the head stops at the new end.
+    values[lenSlot] = static_cast<float>(kBlockFrames); // ends 64 frames after the slice start: already past
+    LockSet lenLocks;
+    lenLocks.values = values;
+    lenLocks.change = change;
+    lenLocks.mask = std::uint64_t {1} << lenSlot;
+    auto shorten = Rig::event(3, NoteKind::LockOnly, 0);
+    shorten.locks = &lenLocks;
+    const std::size_t atLen = out.size();
+    REQUIRE(s.r->router.push(shorten));
+    s.r->blocks(2);
+    for (int i = 0; i < 2 * kBlockFrames; ++i)
+        CHECK(out[atLen + static_cast<std::size_t>(i)] == 0.0f);
+}
+
+TEST_CASE("slice.playback: a live length edit reaches an unlocked field on a sounding note", "[slice]")
+{
+    const bool lockStart = GENERATE(false, true);
+    const auto audio = noise(kFrames);
+    TestBuffer buf(audio);
+    SliceRig s;
+    s.r->src(3).setSample(buf.get());
+
+    const int start = lockStart ? 2 * kSliceFrames : 0;
+    float values[model::kLockSlotCount] {};
+    values[engine::voice::lockslot::Start] = static_cast<float>(start);
+    LockSet startLock;
+    startLock.values = values;
+    startLock.mask = std::uint64_t {1} << engine::voice::lockslot::Start;
+    auto on = Rig::event(3, NoteKind::On, 0);
+    on.locks = lockStart ? &startLock : nullptr;
+    REQUIRE(s.r->router.push(on));
+    s.r->block();
+    REQUIRE(s.r->src(3).voice().mainActive());
+    CHECK(s.r->history[3].front() == audio[static_cast<std::size_t>(start)]);
+
+    engine::voice::PlaybackParams edit;
+    edit.region.length = 2 * kBlockFrames;
+    s.r->src(3).setPlayback(edit);
+    s.r->block();
+    CHECK(s.r->history[3][kBlockFrames] == audio[static_cast<std::size_t>(start + kBlockFrames)]);
+    s.r->block();
+    CHECK_FALSE(s.r->src(3).voice().mainActive());
+}

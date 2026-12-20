@@ -2263,3 +2263,34 @@ TEST_CASE("live take: INPUT MONITOR starts OFF; with LIVE SAMPLING open the inpu
     REQUIRE(rig.cmd("sampling.screen", 0));
     REQUIRE(rig.cmd("live.screen", 0));
 }
+
+TEST_CASE("live take: discard and project replacement revisit a lower free recording number",
+          "[file-workflows]")
+{
+    const auto lib = scratch("counter");
+    Rig r(lib);
+    REQUIRE(r.cmd("sampling.screen", 1));
+    const auto first = lib / "Recordings" / "REC S01 T02 001.wav";
+    const auto second = lib / "Recordings" / "REC S01 T02 002.wav";
+    r.sampleTake(0, 1);
+    REQUIRE(fs::exists(first));
+    REQUIRE(r.cmd("sampling.keep", 1, 0));
+    r.sampleTake(0, 1);
+    REQUIRE(fs::exists(second));
+    REQUIRE(fs::remove(first)); // a lower number is free while the cache still points at 002
+
+    SECTION("discard rewinds the slot cache")
+    {
+        REQUIRE(r.cmd("sampling.discard", 1, 0));
+        REQUIRE_FALSE(fs::exists(second));
+    }
+    SECTION("a new project resets the cache and preserves kept recordings")
+    {
+        REQUIRE(r.cmd("sampling.keep", 1, 0));
+        static_cast<void>(r.bus().replaceProject(model::newProject()));
+        r.bus().flush();
+        REQUIRE(fs::exists(second));
+    }
+    r.sampleTake(0, 1);
+    CHECK(fs::exists(first));
+}

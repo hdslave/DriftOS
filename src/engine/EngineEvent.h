@@ -28,7 +28,7 @@ struct EngineEvent
         MuteLatch,
         // A recorded MIDI IN key (origin kOriginMidi) or pad (kOriginLive) on a note track was released: step, scene,
         // pattern = where its RecordedHit went, amount = how long it was held, in steps (the recorder sets the step's
-        // LENGTH: a key's, and a pad's on a PLUGIN track).
+        // LENGTH: a key's, and a pad's on a note track).
         RecordedLength
     } kind = Kind::RecordedHit;
     std::uint8_t track = 0, step = 0;
