@@ -31,6 +31,12 @@ constexpr bool isStepLfoTarget(ParamId id) noexcept
     return id == ParamId::SeqProbability || id == ParamId::TrackMute;
 }
 
+// The sample source reads these LFO destinations when a note starts.
+constexpr bool isSampleRegionLfoTarget(ParamId id) noexcept
+{
+    return id == ParamId::PlaybackStart || id == ParamId::PlaybackLength;
+}
+
 constexpr ParamId fxParamId(int unit, int knob) noexcept
 {
     constexpr ParamId first[] = {ParamId::Fx1P1, ParamId::Fx2P1, ParamId::Fx3P1,

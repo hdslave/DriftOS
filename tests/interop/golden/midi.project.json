@@ -107,6 +107,7 @@
           },
           "lfo": {
             "depth": 64,
+            "destination": "playback.start",
             "triggerOn": 1
           }
         },
@@ -129,6 +130,7 @@
           },
           "lfo": {
             "depth": 64,
+            "destination": "playback.length",
             "triggerOn": 1
           }
         },

@@ -1632,6 +1632,33 @@ TEST_CASE("track area: the second LFO only offers playable destinations", "[app]
     CHECK(track.lfo.destination2.empty());
 }
 
+TEST_CASE("track area: START and LENGTH are available in both Sample LFO slots only", "[app][sample-region-lfo]")
+{
+    Area a;
+    auto& track = a.edit().scenes[0].tracks[0];
+    track.type = GENERATE(model::TrackType::Sample, model::TrackType::Thru, model::TrackType::Plugin,
+                          model::TrackType::Midi, model::TrackType::As1);
+    const bool sample = track.type == model::TrackType::Sample;
+    const int start = static_cast<int>(params::ParamId::PlaybackStart);
+    const int length = static_cast<int>(params::ParamId::PlaybackLength);
+    for (auto view : {"lfo.targets", "lfo.targets2", "lfo.envelopeTargets", "lfo.aftertouchTargets"})
+    {
+        const auto* v = a.view<gui::screens::LfoTargetsView>(view);
+        REQUIRE(v != nullptr);
+        const std::string_view id = view;
+        const bool expected = sample && (id == "lfo.targets" || id == "lfo.targets2");
+        for (const auto targetId : {start, length})
+            CHECK(std::count_if(v->targets.begin(), v->targets.end(),
+                                [targetId](const auto& target) { return target.id == targetId; }) == (expected ? 1 : 0));
+    }
+    CHECK(a.cmd("lfo.setDestination", 0, start, 0) == sample);
+    CHECK(a.cmd("lfo.setDestination", 0, length, 1) == sample);
+    CHECK(track.lfo.destination == (sample ? "playback.start" : ""));
+    CHECK(track.lfo.destination2 == (sample ? "playback.length" : ""));
+    CHECK_FALSE(a.cmd("lfo.setDestination", 0, start, 2));
+    CHECK_FALSE(a.cmd("lfo.setDestination", 0, length, 3));
+}
+
 TEST_CASE("track area: step modulation goes to either LFO slot only", "[app][step-lfo]")
 {
     Area a;

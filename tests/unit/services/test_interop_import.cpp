@@ -65,9 +65,13 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(sc.tracks[1].lfo.destination == "midi.pitchBend");
     CHECK(sc.tracks[2].lfo.destination == "midi.cc2.p6");
     CHECK(sc.tracks[3].lfo.destination == "send.amount");
-    CHECK(sc.tracks[4].lfo.destination.empty()); // sample frame position is unavailable as an LFO target
+    CHECK(sc.tracks[4].lfo.destination == "playback.start");
     CHECK(sc.tracks[5].lfo.destination.empty()); // MIDI velocity does not apply to a sample track
-    CHECK(reported(im.report, "LfoData.destination", "playback.start is unavailable"));
+    CHECK(sc.tracks[6].lfo.destination == "playback.length");
+    CHECK(lfoId(sc.tracks[4]) == 11);
+    CHECK(lfoId(sc.tracks[6]) == 13);
+    CHECK_FALSE(reported(im.report, "LfoData.destination", "playback.start is unavailable"));
+    CHECK_FALSE(reported(im.report, "LfoData.destination", "playback.length is unavailable"));
     CHECK(reported(im.report, "LfoData.destination", "midi.velocity is unavailable"));
 
     CHECK(sc.tracks[0].chokeGroup == 1);

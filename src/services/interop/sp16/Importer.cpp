@@ -746,7 +746,8 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
                         "LFO destination kept in the source", Doc);
             else if (const auto* spec = params::find(target->key);
                      ! legacy && (spec == nullptr || ! spec->has(params::kLfoTarget) ||
-                                  target->key.starts_with("midi.") != isMidi(out.type)))
+                                  target->key.starts_with("midi.") != isMidi(out.type) ||
+                                  (params::isSampleRegionLfoTarget(spec->id) && out.type != model::TrackType::Sample)))
                 c.lost(p + "destination", stock, target->key + " is unavailable as an LFO destination on this track", Doc);
             else
             {
@@ -1189,7 +1190,8 @@ std::optional<std::int64_t> lfoId(const model::Track& track)
 {
     const std::string_view key = track.lfo.destination;
     const auto* spec = params::find(key);
-    if (spec == nullptr || ! spec->has(params::kLfoTarget) || key.starts_with("midi.") != isMidi(track.type))
+    if (spec == nullptr || ! spec->has(params::kLfoTarget) || key.starts_with("midi.") != isMidi(track.type) ||
+        (params::isSampleRegionLfoTarget(spec->id) && track.type != model::TrackType::Sample))
         return std::nullopt;
     for (const auto& dest : kLfoDests)
         if (dest.key == key)

@@ -783,6 +783,37 @@ BENCH(engine_16_voices, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
+// All voices retrigger on every block. Include the onset and envelope work in 2000 mode.
+static void sampleRegionRetriggers(bench::State& state, bool modulate)
+{
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(stereoSine());
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    Io io;
+    engine::bridge::EngineBridge b(*e);
+    b.setParam(ParamId::ProjectMode2000, base::Scope::project(), 1.0f);
+    engine::mod::LfoParams lfo;
+    lfo.shape = model::LfoShape::Square;
+    lfo.destination = modulate ? ParamId::PlaybackStart : engine::mod::kNoDest;
+    lfo.depth = 21;
+    lfo.destination2 = modulate ? ParamId::PlaybackLength : engine::mod::kNoDest;
+    lfo.depth2 = -16;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        b.installSample(0, t, sample.get());
+        e->lfos().setParams(0, t, lfo);
+    }
+    e->process(io.io);
+    state.run([&] {
+        postPads(b);
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(engine_16_sample_region_reference, 220000) { sampleRegionRetriggers(state, false); }
+BENCH(engine_16_sample_region_lfo, 220000) { sampleRegionRetriggers(state, true); }
+
 // 2000 MODE: engine_16_voices with every pitched voice reading by linear interpolation instead of Hermite.
 // The budget is engine_16_voices', until the unit measures this one.
 BENCH(engine_16_voices_2000, 111000)

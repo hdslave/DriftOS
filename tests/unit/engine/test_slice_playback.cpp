@@ -11,6 +11,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace notetest;
@@ -110,6 +111,29 @@ TEST_CASE("slice.playback: 16 pads in SLICE mode play the sample's equal sixteen
     for (int t = 0; t < kTracks; ++t)
         if (t != 3)
             CHECK(s.r->src(t).voice().active() == false); // only the selected track
+}
+
+TEST_CASE("slice.playback: LFO START and LENGTH stay inside the triggered slice", "[slice][sample-region-lfo]")
+{
+    constexpr int track = 3;
+    constexpr int slice = 5;
+    const auto audio = noise(kFrames);
+    TestBuffer buf(audio);
+    SliceRig s(track);
+    auto& source = s.r->src(track);
+    source.setSample(buf.get());
+    s.install(track, Grid {}, kFrames);
+
+    const bool grow = GENERATE(false, true);
+    source.setRegionModulation(true, {.offset01 = 0.5f});
+    source.setRegionModulation(false, {.offset01 = grow ? 1.0f : -0.75f});
+    s.hitPad(slice);
+    s.r->blocks(kSliceFrames / kBlockFrames);
+    const auto& out = s.r->history[track];
+    const int start = slice * kSliceFrames + kSliceFrames / 2;
+    const int audibleFrames = grow ? kSliceFrames / 2 : kSliceFrames / 4;
+    CHECK(std::equal(out.begin(), out.begin() + audibleFrames, audio.begin() + start));
+    CHECK(std::all_of(out.begin() + audibleFrames, out.end(), [](float v) { return v == 0.0f; }));
 }
 
 TEST_CASE("slice.playback: without a table the pads play 16 equal slices; a hit selects no other track", "[slice]")

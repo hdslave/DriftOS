@@ -389,6 +389,10 @@ bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noe
         return false;
     switch (dest)
     {
+        case ParamId::PlaybackStart:
+        case ParamId::PlaybackLength:
+            sources_->sample(track).setRegionModulation(dest == ParamId::PlaybackStart, v != nullptr ? *v : ModValue {});
+            return true;
         case ParamId::PlaybackPitch:
             sources_->sample(track).voice().setPitchModulation(v != nullptr ? *v : ModValue {});
             return true;
