@@ -31,6 +31,7 @@ namespace app
 {
 class EngineHost;
 class SurfaceHost;
+class MidiMap;
 
 class GuiHost
 {
@@ -84,6 +85,7 @@ private:
     ModelParamSource values_;
     std::unique_ptr<gui::Shell> shell_;
     std::unique_ptr<SurfaceHost> surface_;
+    std::unique_ptr<MidiMap> midiMap_;
     gui::GlyphAtlas atlas_;
     std::unique_ptr<gui::Renderer> renderer_;
     class Presenter;

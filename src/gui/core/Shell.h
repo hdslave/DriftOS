@@ -157,6 +157,8 @@ private:
     bool jumpKey(hal::Control);
     void contextAction(ContextBar::Item);
     void handleTouch(const hal::ControlEvent&, UiContext&);
+    void drawMidiMap(DrawList&, const UiContext&) const;
+    bool mapColumn(int column);
     void releaseButton(float x, float y);
     void interruptAnimations() noexcept;
     UiContext context(const tokens::Palette&, double nowMs);

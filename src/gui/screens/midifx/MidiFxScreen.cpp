@@ -188,6 +188,19 @@ public:
                     host_->command({"midiFx.select", s});
                 return true;
             }
+        if (host_->midiMap && host_->midiMap->active())
+        {
+            const auto* strip = contextualStrip();
+            for (int i = 0; strip && i < fxp::kValues; ++i)
+                if (contains(valueRect(i), x, y))
+                {
+                    const auto n = static_cast<std::size_t>(i % kKnobs);
+                    const auto key = i < kKnobs ? strip->columns[n] : strip->shiftColumns[n];
+                    const auto* spec = knobs_.stripSpec(key);
+                    if (spec)
+                        return host_->mapParameter(key, host_->state().trackScope(), spec->label);
+                }
+        }
         return contains(bounds(), x, y);
     }
 

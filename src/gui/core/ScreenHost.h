@@ -11,6 +11,7 @@
 #include "base/StepMask.h"
 
 #include "gui/core/ColumnSpec.h"
+#include "gui/core/MidiMap.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/Widget.h"
@@ -183,6 +184,14 @@ public:
     virtual void selectTrack(int track1Based) = 0;
     virtual void bindStrip(const StripSpec*) = 0; // null = the screen's own strip
     virtual void showToast(std::string_view text) = 0;
+    MidiMap* midiMap = nullptr; // owned by the application
+    bool mapParameter(std::string_view key, std::uint16_t scope, std::string_view label = {})
+    {
+        if (! midiMap || ! midiMap->active())
+            return false;
+        midiMap->tap(key, scope, label);
+        return true;
+    }
     virtual void dragColumn(int column0) = 0; // the running touch turns the column (UID-163)
     virtual bool command(const UiCommand&) = 0; // false: no domain to take it (tests, or unknown)
     // Read-only data a screen shows that is not a parameter value (scene lists, arranger rows, file lists, effect

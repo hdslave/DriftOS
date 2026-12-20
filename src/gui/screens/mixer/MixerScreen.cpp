@@ -202,6 +202,23 @@ public:
                 ChannelStrip::drawClassic(dl, ctx, model);
             else
                 ChannelStrip::draw(dl, ctx, model);
+            if (host_ && host_->midiMap && host_->midiMap->active())
+            {
+                const auto m = host_->midiMap->mark(volumeKey(t), host_->state().trackScope(t));
+                if (m.state == MidiMap::Mark::Waiting || m.state == MidiMap::Mark::Linked)
+                {
+                    const auto well = ChannelStrip::mixerLayout(t, classic, true).meter;
+                    const auto colour = m.state == MidiMap::Mark::Waiting ? ctx.palette.accent : ctx.palette.mod;
+                    dl.stroke(well, colour, 2, tk::radiusS);
+                    FixedText<12> cc;
+                    if (m.state == MidiMap::Mark::Waiting)
+                        cc.set("...");
+                    else
+                        cc.format("%d", m.cc);
+                    dl.fill({well.x, well.y, well.w, 28}, ctx.palette.bg);
+                    dl.text(well.x + well.w / 2, CapMid{well.y + 14}, Align::Centre, TextStyleId::Label, colour, cc.view());
+                }
+            }
         }
         const auto send = bus(ctx, "send", "project.sendVolume");
         const auto master = bus(ctx, "master", "project.masterVolume");
@@ -739,9 +756,14 @@ private:
             return false;
         pressedChip_ = 0;
         fader_.end();
+        // The SEND bus lies between the last strip and the MASTER meter.
+        if (host_->midiMap && host_->midiMap->active() && y >= L::contentTop && y < L::contentBottom &&
+            x >= ChannelStrip::mixerLayout(kTracks, wideMixer(), true).strip.right() && x < kMasterMeterHit.x)
+            return host_->mapParameter("project.sendVolume", host_->state().trackScope());
         if (contains(kMasterMeterHit, x, y))
         {
-            host_->open("mixer.meter");
+            if (! host_->mapParameter("project.masterVolume", host_->state().trackScope()))
+                host_->open("mixer.meter");
             return true;
         }
         const bool wide = wideMixer();
@@ -754,6 +776,20 @@ private:
                 continue;
             const bool wasSelected = host_->state().selectedTrack == t;
             host_->selectTrack(t);
+            if (host_->midiMap && host_->midiMap->active())
+            {
+                const bool midi = midiMixed(*host_, t);
+                const char* key = volumeKey(t);
+                if (contains(layout.mute, x, y))
+                    key = host_->state().shift ? "track.solo" : "track.mute";
+                else if (contains(layout.solo, x, y))
+                    key = "track.solo";
+                else if (wide && y < ChannelStrip::kClassicSendY + ChannelStrip::kClassicSendRadius + 4)
+                    key = midi ? "midi.mix.send" : "send.amount";
+                else if (wide && y < layout.meter.y - 32)
+                    key = midi ? "midi.mix.pan" : "track.pan";
+                return host_->mapParameter(key, host_->state().trackScope(t));
+            }
             std::uint8_t mark = 0; // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
             if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan", "send.amount"}, mark);
                 lane >= 0 && contains(ChannelStrip::motionBadge(t, wide, true), x, y))

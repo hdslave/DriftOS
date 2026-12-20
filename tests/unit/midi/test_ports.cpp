@@ -76,6 +76,39 @@ void writeAll(hal::MidiPort& p, const std::vector<std::uint8_t>& bytes)
 }
 } // namespace
 
+TEST_CASE("ports: mapped CCs wake the panel once per read and leave the engine's input separate")
+{
+    MidiHub hub;
+    base::os::Event wake;
+    const auto map = base::threads::desktopThreadMap();
+    midi::PortManager pm(hub, map, &wake);
+    platform::shared::LoopbackMidiSystem sys(1);
+    midi::PortOptions options;
+    options.cc.channels[74] = 1;
+    options.cc.revision = 23;
+    REQUIRE(pm.attach(0, loop(sys, 1), options).ok());
+    writeAll(*pm.port(0), {0xb1, 74, 9, 0xf8});
+    REQUIRE(collect(hub, 0, 2).size() == 2);
+    CHECK(wake.consume() == 0);
+    writeAll(*pm.port(0), {0xb0, 74, 22, 74, 23, 74, 24, 0xf8});
+    REQUIRE(collect(hub, 0, 1).size() == 1);
+    const auto until = base::os::monotonicNs() + 2000 * kMs;
+    std::uint64_t count = 0;
+    while (!(count = wake.consume()) && base::os::monotonicNs() < until)
+        base::os::sleepForNs(100'000);
+    REQUIRE(count >= 1);
+    for (int i = 22; i <= 24; ++i)
+    {
+        midi::MappedCc m;
+        REQUIRE(pm.takeCc(0, m));
+        CHECK(m.value == i);
+        CHECK(m.revision == 23);
+        CHECK(m.channel == 1);
+    }
+    MidiInEvent e;
+    CHECK_FALSE(hub.popIn(0, e));
+}
+
 TEST_CASE("ports: the engine's messages go out at their deadlines, in order, and come back stamped")
 {
     MidiHub hub;

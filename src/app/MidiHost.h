@@ -31,6 +31,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -65,7 +66,8 @@ public:
     // `bus`: the document's (the project's MIDI settings); null = the project's defaults. `network`: the platform's,
     // for ABLETON LINK's routes and USB driver report (null = the system's interfaces).
     MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
-             SettingsValues& settings, const edit::CommandBus* bus, hal::Network* network = nullptr);
+             SettingsValues& settings, const edit::CommandBus* bus, hal::Network* network = nullptr,
+             base::os::Event* ccWake = nullptr);
     ~MidiHost();
     MidiHost(const MidiHost&) = delete;
     MidiHost& operator= (const MidiHost&) = delete;
@@ -91,6 +93,12 @@ public:
     // engine's MIDI IN. Applied with the settings (the ports are re-attached).
     void setTapped(std::uint32_t slots) noexcept { tapped_ = slots; }
     std::uint32_t tapped() const noexcept { return tapped_; }
+
+    // Keyed by persistent port id, "" for any port. Also applied before starting a hot-plugged reader.
+    using CcRoutes = std::map<std::string, midi::CcRoute>;
+    void setCcRoutes(CcRoutes routes);
+    // The controller assignment screen temporarily owns CCs on the port it learns from.
+    void setLearningPort(std::string name);
 
     // What the settings say (exposed for tests).
     struct Config
@@ -122,6 +130,10 @@ private:
     void attachSlot(int slot, bool retry = false);
     void apply(const Config& c);
     void remember();
+    midi::CcRoute ccRoute(const Slot& port) const;
+    void updateCcRoutes();
+    std::string learningPort_;
+    CcRoutes ccRoutes_;
 
     hal::MidiSystem& system_;
     EngineHost& engine_;

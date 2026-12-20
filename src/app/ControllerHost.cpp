@@ -216,6 +216,7 @@ bool ControllerHost::startLearn(const std::string& port)
         return false; // only a connected controller port's input is tapped
     learn_ = Learn::Waiting;
     learnPort_ = port;
+    midi_->setLearningPort(port);
     return true;
 }
 
@@ -223,6 +224,8 @@ void ControllerHost::cancelLearn()
 {
     learn_ = Learn::Idle;
     learnPort_.clear();
+    if (midi_)
+        midi_->setLearningPort({});
 }
 
 std::string ControllerHost::learnedText() const

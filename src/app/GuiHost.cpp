@@ -3,6 +3,7 @@
 
 #include "app/EngineHost.h"
 #include "app/PluginHost.h"
+#include "app/MidiMap.h"
 #include "app/PowerHost.h"
 #include "app/SurfaceHost.h"
 #include "app/UiSync.h"
@@ -217,6 +218,8 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         return surface_->recorder().takenOver(scene, pattern, track, key);
     };
     registerAreas(router_, context_);
+    midiMap_ = std::make_unique<MidiMap>(context_);
+    shell_->midiMap = midiMap_.get();
 }
 
 GuiHost::~GuiHost() = default;
@@ -278,6 +281,7 @@ void GuiHost::control(const hal::ControlEvent& e, double nowMs)
 {
     if (! admit(e, nowMs))
         return;
+    midiMap_->control(e, nowMs);
     surface_->control(e, nowMs); // the physical UI decides what reaches the engine and the shell
 }
 
@@ -295,6 +299,7 @@ void GuiHost::touch(const hal::TouchEvent& t, double nowMs)
     e.source = hal::kSourceVirtual;
     if (! admit(e, nowMs))
         return;
+    midiMap_->control(e, nowMs);
     surface_->control(e, nowMs); // update direct-pad capture as soon as a touch opens or closes an editor
 }
 
@@ -373,6 +378,7 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         }
     const bool input = surface_->frame(nowMs, live ? &feed : nullptr);
     router_.frame(nowMs);
+    midiMap_->frame();
     if (context_.power != nullptr)
         context_.power->frame(nowMs, live ? &feed : nullptr);
     // SCREEN SAVER: one dark frame, then nothing until an operation wakes the screen (redrawn in full).
