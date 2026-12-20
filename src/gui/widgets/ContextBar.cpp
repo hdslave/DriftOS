@@ -19,12 +19,20 @@ namespace L = layout;
 // Draw and hit-test the same keys in every theme.
 struct HeaderLayout
 {
-    RectF project, tempo, scene, position;
+    RectF project, tempo, scene, position, pressure {}, lfo {};
 };
 
 constexpr HeaderLayout headerLayout(const ContextBarModel& model) noexcept
 {
     const auto project = model.alignToPads ? L::padSlotA : L::slotA;
+    if (model.showSources)
+    {
+        const bool menu = model.kind == ContextBarKind::Menu && ! model.preset;
+        const auto rect = [](float x, float w) { return RectF{x, L::ctlY, w, L::ctlH}; };
+        if (menu)
+            return {project, rect(152, 173), rect(330, 145), rect(475, 122), rect(597, 70), rect(673, 70)};
+        return {project, rect(152, 195), rect(354, 169), rect(523, 138), rect(661, 74), rect(741, 74)};
+    }
     if (model.kind != ContextBarKind::Menu || model.preset)
         return {project, L::slotB, L::slotC, L::slotD};
     HeaderLayout slots{project, L::menuTempo, L::menuScene, L::menuPosition};
@@ -172,8 +180,9 @@ void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitTe
     for (int i = 0; i < 2; ++i)
     {
         const float cx = r.x + r.w / 4 + r.w / 2 * static_cast<float>(i);
-        draw::readoutWell(
-            dl, p, {cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH});
+        if (! draw::flatFaces(p))
+            dl.fill({cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH},
+                    p.driftos ? p.surface1 : p.bg, tk::radiusXs);
         const auto caption = i == 0 ? text.capA : text.capB;
         const auto style = p.noir ? TextStyleId::Label : type.caption;
         dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, style, cap, caption,
@@ -327,6 +336,17 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     position_.centred(dl, ctx, readoutCx, CapMid{slots.position.y + rows.valueMid}, positionStyle,
                       m.playing ? p.play : p.text1, m.position, m.animateNumbers && m.playing, noir::Glide::Position);
 
+    if (m.showSources)
+    {
+        const auto key = [&](RectF rect, Item item, int source, std::string_view name) {
+            const bool on = m.activeSource == source;
+            draw::controlFace(dl, p, rect, on ? p.accent : itemFill(p, false, m.pressed == item), tk::radiusM, on);
+            dl.text(rect.x + rect.w / 2, CapMid{rect.y + rect.h / 2}, Align::Centre, TextStyleId::Label,
+                    on ? p.onAccent : p.text1, name);
+        };
+        key(slots.pressure, PressureKey, 1, "AT");
+        key(slots.lfo, LfoKey, 2, "LFO");
+    }
     if (m.kind != ContextBarKind::TrackContext || m.preset)
         track_.reset();
 
@@ -424,6 +444,10 @@ bool ContextBar::dirty(double) const
 ContextBar::Item ContextBar::hit(float x, float y) const noexcept
 {
     const auto slots = headerLayout(model_);
+    if (model_.showSources && in(slots.pressure, x, y))
+        return PressureKey;
+    if (model_.showSources && in(slots.lfo, x, y))
+        return LfoKey;
     if (in(slots.project, x, y))
         return SlotA;
     if (in(slots.tempo, x, y))

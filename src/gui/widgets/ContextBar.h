@@ -20,6 +20,8 @@ struct ContextBarModel
     bool back = false; // slot A shows BACK (PROJECT pages and track screens, UI-343)
     std::string_view bpm = "120.0", quantize = "1/16", scene = "01", pattern = "01", position = "001:01:01";
     bool playing = false;
+    bool showSources = false;
+    int activeSource = 0; // 1 = pad pressure, 2 = track LFO
     bool sceneSelected = false; // SCENE MANAGER open: accent-weak + top bar
     bool sceneDimmed = false;   // SAMPLING/EDIT: SCENE | PATTERN greyed (UI-206)
     int menuSelected = -1;      // 0 TRACKS … 4 UTILITY, -1 none
@@ -59,6 +61,8 @@ public:
         Scene,
         Pattern,
         Position,
+        PressureKey,
+        LfoKey,
         Menu0,
         Menu1,
         Menu2,

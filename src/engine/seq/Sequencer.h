@@ -221,6 +221,8 @@ public:
         std::uint8_t scene, track, frame;
         const notes::LockSet* locks;
     };
+    const base::ClipBlock& clips(int t) const noexcept { return clips_[static_cast<unsigned>(t)]; }
+    unsigned clipUpdates() const noexcept { return clipTracks_ | previousClips_; }
     std::span<const ZeroLockFade> zeroLockFades() const noexcept { return {zeroFades_.data(), numZeroFades_}; }
     void onLiveHit(const notes::NoteEvent&, bool pitched) noexcept override; // record capture → EngineEvent
     void onLiveRelease(const notes::NoteEvent&) noexcept override;           // a recorded key's length
@@ -474,6 +476,8 @@ private:
     double p0_ = 0.0, ppf_ = 0.0, p1_ = 0.0, zeroLockUntil_ = 0.0;
     int zeroFadeFrames_ = 44;
     std::array<ZeroLockFade, notes::NoteRouter::kMaxEvents> zeroFades_ {};
+    std::array<base::ClipBlock, base::kTracks> clips_ {};
+    unsigned clipTracks_ = 0, previousClips_ = 0;
     std::size_t numZeroFades_ = 0;
     std::int64_t blockStart_ = 0, clock_ = 0; // absolute frames of this block / the next one
     Where cur_ {}, prev_ {};

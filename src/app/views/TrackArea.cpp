@@ -19,8 +19,10 @@ void registerTrackArea(UiRouter& router, AppContext& context)
     track::registerEffects(router, *shared);
     track::registerBrowse(router, *shared);
     track::registerMotion(router, *shared);
+    track::registerPluginClips(router, *shared);
     track::registerSlices(router, *shared);
     track::registerLfo(router, *shared);
+    track::registerRouting(router, *shared);
     track::registerTrackMisc(router, *shared);
     track::registerMidiGuides(router, *shared);
     track::registerSynthPresets(router, *shared);

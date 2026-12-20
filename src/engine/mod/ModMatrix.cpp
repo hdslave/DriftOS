@@ -43,9 +43,9 @@ bool ModMatrix::set(int track, params::ParamId dest, ModSource src, ModKind kind
         if (slot == nullptr)
             return false;
     }
-    const auto bit = static_cast<std::uint8_t>(1u << s);
-    const auto overrides = kind == ModKind::Override ? static_cast<std::uint8_t>(slot->overrides | bit)
-                                                     : static_cast<std::uint8_t>(slot->overrides & ~bit);
+    const auto bit = static_cast<std::uint16_t>(1u << s);
+    const auto overrides = kind == ModKind::Override ? static_cast<std::uint16_t>(slot->overrides | bit)
+                                                     : static_cast<std::uint16_t>(slot->overrides & ~bit);
     if ((slot->sources & bit) == 0 || slot->value[s] != value01 || slot->overrides != overrides)
         slot->dirty = true;
     if (src == ModSource::AftertouchMappings && slot->pressureWeight != pressureWeight)
@@ -53,7 +53,7 @@ bool ModMatrix::set(int track, params::ParamId dest, ModSource src, ModKind kind
         slot->pressureWeight = pressureWeight;
         slot->dirty = true;
     }
-    slot->sources = static_cast<std::uint8_t>(slot->sources | bit);
+    slot->sources = static_cast<std::uint16_t>(slot->sources | bit);
     slot->overrides = overrides;
     slot->value[s] = value01;
     return true;
@@ -65,14 +65,14 @@ void ModMatrix::clear(int track, ModSource src) noexcept
     if (! validTrack(track) || s < 0 || s >= kModSources)
         return;
     auto& t = tracks_[static_cast<std::size_t>(track)];
-    const auto bit = static_cast<std::uint8_t>(1u << s);
+    const auto bit = static_cast<std::uint16_t>(1u << s);
     for (int i = 0; i < kModDestsPerTrack; ++i)
     {
         auto& slot = t.slot[static_cast<std::size_t>(i)];
         if (((t.used >> i) & 1u) != 0 && (slot.sources & bit) != 0)
         {
-            slot.sources = static_cast<std::uint8_t>(slot.sources & ~bit);
-            slot.overrides = static_cast<std::uint8_t>(slot.overrides & ~bit);
+            slot.sources = static_cast<std::uint16_t>(slot.sources & ~bit);
+            slot.overrides = static_cast<std::uint16_t>(slot.overrides & ~bit);
             slot.value[s] = 0.0f;
             slot.dirty = true;
         }
@@ -86,8 +86,8 @@ void ModMatrix::clear(int track, params::ParamId dest, ModSource src) noexcept
         return;
     if (Slot* slot = find(track, dest); slot != nullptr && (slot->sources & (1u << s)) != 0)
     {
-        slot->sources = static_cast<std::uint8_t>(slot->sources & ~(1u << s));
-        slot->overrides = static_cast<std::uint8_t>(slot->overrides & ~(1u << s));
+        slot->sources = static_cast<std::uint16_t>(slot->sources & ~(1u << s));
+        slot->overrides = static_cast<std::uint16_t>(slot->overrides & ~(1u << s));
         slot->value[s] = 0.0f;
         slot->dirty = true;
     }

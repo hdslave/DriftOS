@@ -75,7 +75,7 @@ bool holdsSteps(const model::Scene& scene) noexcept
         const auto stepped = [](const auto& track) {
             return std::any_of(track.begin(), track.end(), [](const auto& cell) { return cell != model::StepCell {}; });
         };
-        return ! pattern.locks.empty() || std::any_of(pattern.cells.begin(), pattern.cells.end(), stepped);
+        return ! pattern.pluginClips.empty() || ! pattern.locks.empty() || std::any_of(pattern.cells.begin(), pattern.cells.end(), stepped);
     });
 }
 

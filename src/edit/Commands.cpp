@@ -94,6 +94,56 @@ bool SetStepCell::absorbs(const Command& newer) const
 
 void SetStepCell::collectChanges(ChangeSet& changes) const { changes.add(stepChange(Structure::Cells, at_)); }
 
+void SetPluginClip::apply(model::Project& p)
+{
+    if (! at_.valid() || clip_.track != at_.track.value())
+        return;
+    auto& lanes = patternAt(p, at_).pluginClips;
+    auto it = std::ranges::find_if(lanes, [&](const auto& l) { return l.matches(clip_); });
+    if (it == lanes.end())
+    {
+        if (! clip_.points.empty())
+            lanes.insert(lanes.begin() + static_cast<std::ptrdiff_t>(std::min(row_, lanes.size())), clip_);
+    }
+    else if (clip_.points.empty())
+        lanes.erase(it);
+    else
+        *it = clip_;
+}
+
+std::unique_ptr<Command> SetPluginClip::inverse(const model::Project& p) const
+{
+    if (! at_.valid() || clip_.track != at_.track.value())
+        return nullptr;
+    const auto& lanes = patternAt(p, at_).pluginClips;
+    const auto it = std::ranges::find_if(lanes, [&](const auto& l) { return l.matches(clip_); });
+    auto old = it == lanes.end() ? clip_ : *it;
+    if (it == lanes.end())
+        old.points.clear();
+    return std::make_unique<SetPluginClip>(at_, std::move(old), gesture_, static_cast<std::size_t>(it - lanes.begin()));
+}
+
+bool SetPluginClip::merge(Command& newer, bool withinWindow)
+{
+    if (! withinWindow && (gesture_ & (std::uint64_t{1} << 62)))
+        return false; // the graph's VALUE encoder has no step release or touch lift
+    if (! gesture_ || newer.kind() != kind())
+        return false;
+    const auto& o = static_cast<const SetPluginClip&>(newer);
+    return gesture_ == o.gesture_ && at_ == o.at_ && clip_.matches(o.clip_);
+}
+
+bool SetPluginClip::isNoOp(const model::Project& p) const
+{
+    if (! at_.valid())
+        return true;
+    const auto& lanes = patternAt(p, at_).pluginClips;
+    const auto it = std::ranges::find_if(lanes, [&](const auto& l) { return l.matches(clip_); });
+    return it == lanes.end() ? clip_.points.empty() : *it == clip_;
+}
+
+void SetPluginClip::collectChanges(ChangeSet& changes) const { changes.add(stepChange(Structure::Locks, at_)); }
+
 std::string_view SetStepLock::label() const
 {
     const auto* spec = params::forLock(slot_);

@@ -15,6 +15,8 @@
 //   - MOTION (track.motionLanes, MotionLanesScreen.cpp) shows the recorded lanes with ON / OFF and CLEAR.
 #include "gui/screens/motion/MotionLanesView.h"
 #include "gui/screens/motion/MotionView.h"
+#include "gui/screens/motion/ClipsPanel.h"
+#include "gui/screens/motion/MatrixPanel.h"
 
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
@@ -106,6 +108,48 @@ public:
         if (host_ == nullptr)
             return;
         const auto rows = refresh();
+        if (matrix_.active())
+        {
+            matrix_.build(dl, ctx);
+            return;
+        }
+        if (clips_.active())
+        {
+            Button::draw(dl, ctx, kClipMatrix, {"MATRIX", ButtonStyle::Plain, false, false, false});
+            clips_.build(dl, ctx, playStep_, [&](int i, float y, int first, int width, bool selected) {
+                const auto* rec = recordedOf(i, rows);
+                const auto& l = lane(i);
+                const auto& p = ctx.palette;
+                dl.fill({16, y, 294, 74}, selected ? p.surface2 : p.surface1);
+                dl.text(32, CapMid{y + 25}, Align::Left, TextStyleId::Label, p.text1,
+                        l.spec ? l.spec->label : rec ? rec->name : std::string_view{}, 0, {32, 300});
+                dl.text(32, CapMid{y + 52}, Align::Left, TextStyleId::Caption, p.text2,
+                        rec ? (rec->on ? "RECORDED" : "RECORDED OFF") : "STEP LOCKS");
+                dl.fill({310, y, 770, 74}, p.bg);
+                const float w = 770.0f / static_cast<float>(width);
+                for (int s = first; s < first + width; ++s)
+                {
+                    const float x = 310 + w * static_cast<float>(s - first);
+                    if ((s / kBeatSteps) % 2)
+                        dl.fill({x, y, w - 2, 74}, p.surface2);
+                    float value = 0;
+                    if (l.spec && l.slot >= 0 && lockAt(i, s, value) && l.spec->maxValue > l.spec->minValue)
+                    {
+                        const float height = 5 + 53 * std::clamp((value - l.spec->minValue) /
+                                                        (l.spec->maxValue - l.spec->minValue), 0.f, 1.f);
+                        dl.fill({x + 7, y + 67 - height, w - 16, height}, p.warn);
+                    }
+                    if (s + 1 == playStep_)
+                        dl.fill({x, y, 3, 74}, p.playhead);
+                }
+                const auto start = static_cast<unsigned>(first * kRecordedBuckets);
+                const auto count = static_cast<unsigned>(width * kRecordedBuckets + 1);
+                if (rec && rec->curve.size() >= start + count)
+                    drawRecordedCurve(dl, 310, 770, y + 8, 58, rec->curve.subspan(start, count),
+                                      rec->on ? p.accent : p.text3, 3);
+            });
+            return;
+        }
         const auto& p = ctx.palette;
         auto& h = *host_;
         const auto& st = h.state();
@@ -118,7 +162,12 @@ public:
         dl.text(68, CapMid{180}, Align::Centre, TextStyleId::Label, p.onAccent, header_.view());
         dl.text(136, CapMid{180}, Align::Left, TextStyleId::Title, p.text1, "AUTOMATION");
         info_.format("SCENE %02d \xC2\xB7 PATTERN %02d \xC2\xB7 %d STEPS", st.scene, st.pattern, length_);
-        dl.text(296, CapMid{180}, Align::Left, TextStyleId::Caption, p.text2, info_.view());
+        if (clips_.available())
+            Button::draw(dl, ctx, kClips, {"CLIPS", ButtonStyle::Plain, false, false, false});
+        if (h.viewAs<MatrixView>("mod.matrix"))
+            Button::draw(dl, ctx, kMatrix, {"MATRIX", ButtonStyle::Plain, false, false, false});
+        else if (! clips_.available())
+            dl.text(296, CapMid{180}, Align::Left, TextStyleId::Caption, p.text2, info_.view());
         const bool rec = trackFlag(h, "track.motionRec", t);
         Toggle::draw(dl, ctx, kRecToggle,
                      {rec ? "MOTION RECORD: ON" : "MOTION RECORD: OFF", rec, false, false, focus_ == kRecItem, p.rec},
@@ -135,7 +184,8 @@ public:
         if (laneCount_ == 0)
         {
             draw::plotPanel(dl, p, {16, kLaneY, 1248, kLaneH * kVisibleLanes - 4}, tk::radiusM);
-            dl.text(640, kLaneY + 130, Align::Centre, TextStyleId::Label, p.text2, "NO AUTOMATION ON THIS TRACK");
+            dl.text(640, kLaneY + 130, Align::Centre, TextStyleId::Label, p.text2,
+                    clips_.available() ? "NO MOTION LANES" : "NO AUTOMATION ON THIS TRACK");
             dl.text(640, kLaneY + 162, Align::Centre, TextStyleId::Caption, p.text3,
                     "Enable MOTION RECORD, arm REC and play, then turn a knob \xE2\x80\x94 or ADD PARAMETER and draw");
         }
@@ -171,14 +221,54 @@ public:
         }
     }
 
-    bool dirty(double) const override { return host_ != nullptr && host_->state().playing; }
+    bool dirty(double) const override { return host_ && (host_->state().playing || matrix_.liveList()); }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
         if (host_ == nullptr)
             return false;
         refresh();
+        if (matrix_.active())
+        {
+            const bool handled = matrix_.handle(e, *host_);
+            if (! matrix_.active())
+            {
+                if (matrix_.openClip() >= 0)
+                    clips_.focusClip(matrix_.openClip());
+                else
+                    clips_.show();
+                bound_ = false;
+            }
+            return handled;
+        }
+        if (touch::isTouch(e) && e.value == touch::kDown &&
+            contains(clips_.active() ? kClipMatrix : kMatrix, touch::x(e), touch::y(e)) &&
+            host_->viewAs<MatrixView>("mod.matrix"))
+        {
+            matrix_.show(*host_);
+            zoomSlot_ = -1;
+            bound_ = false;
+            return true;
+        }
         const int zoom = zoomLane();
+        if (clips_.active())
+        {
+            const bool handled = clips_.handle(e);
+            if (! clips_.active())
+            {
+                bound_ = false;
+                if (clips_.nativeIndex() >= 0)
+                    focus_ = clips_.nativeIndex();
+            }
+            return handled;
+        }
+        if (clips_.available() && touch::isTouch(e) && e.value == touch::kDown &&
+            contains(kClips, touch::x(e), touch::y(e)))
+        {
+            clips_.show();
+            zoomSlot_ = -1;
+            return true;
+        }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             if (zoom >= 0)
@@ -250,10 +340,21 @@ public:
     // ---- knob strip: STEP | the selected lane's parameter ----
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        if (matrix_.active())
+            return matrix_.spec(key);
+        if (clips_.active())
+            return clips_.spec(key);
         return key == "motion.step" ? &kStepColumn : nullptr;
     }
     void stripColumn(int column, ParamColumnModel& c) const override
     {
+        if (matrix_.active())
+            return matrix_.column(column, c);
+        if (clips_.active())
+        {
+            clips_.column(column, c);
+            return;
+        }
         if (column == 0)
         {
             stepText_.format("%d / %d", cursor_ + 1, length_);
@@ -274,11 +375,17 @@ public:
     }
     long long stripSteps(int column, const ColumnSpec&, bool) const override
     {
+        if (matrix_.active())
+            return -1;
         return column == 0 ? length_ : -1; // the step cursor
     }
     bool stripTurn(int column, const ColumnSpec& spec, int detents, bool fine) override
     {
         refresh();
+        if (matrix_.active())
+            return matrix_.turn(column, detents);
+        if (clips_.active())
+            return clips_.turn(column, detents);
         if (column == 0)
         {
             cursor_ = std::clamp(cursor_ + detents, 0, length_ - 1);
@@ -297,6 +404,12 @@ public:
     // ---- LeaveGuard: BACK on the zoomed lane returns to the lanes (HOME and the other screens leave) ----
     bool mayLeave(std::string_view target) override
     {
+        if (matrix_.active() && target.empty())
+        {
+            matrix_.close();
+            bound_ = false;
+            return false;
+        }
         if (! target.empty() || zoomSlot_ < 0)
             return true;
         zoomSlot_ = -1;
@@ -462,7 +575,13 @@ private:
                                  ? recordedValue(*lane(sel).spec, *rec)
                                  : base(sel);
         }
-        bindStrip(sel >= 0 && lane(sel).slot >= 0 ? lane(sel).key : std::string_view {});
+        matrix_.refresh(h, h.viewAs<ClipEditor>("plugin.clips") && h.viewAs<ClipEditor>("plugin.clips")->count() > 0);
+        if (! matrix_.active())
+            clips_.refresh(h, length_, laneCount_);
+        if (matrix_.active() || clips_.active())
+            bound_ = false;
+        else
+            bindStrip(sel >= 0 && lane(sel).slot >= 0 ? lane(sel).key : std::string_view {});
         return rows;
     }
 
@@ -954,6 +1073,9 @@ private:
     mutable std::array<Lane, kMaxLanes> lanes_ {};
     mutable std::uint64_t added_ = 0, addedHi_ = 0; // the view's added lanes seen last
     mutable std::string_view boundKey_ {};
+    static constexpr RectF kClips {344, 152, 174, 56}, kMatrix {528, 152, 168, 56}, kClipMatrix {296, 152, 144, 56};
+    mutable MatrixPanel matrix_;
+    mutable ClipsPanel clips_;
     mutable bool bound_ = false;
     mutable std::array<StripSpec, 2> strips_ {};
     mutable int stripIndex_ = 0;

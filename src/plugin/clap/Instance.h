@@ -49,6 +49,7 @@
 //            allows for an inactive plug-in; PR #16's state editor) and its state is the one saved.
 #pragma once
 
+#include "base/PluginClips.h"
 #include "base/Result.h"
 #include "base/rt/SpscQueue.h"
 #include "base/rt/TimingHistogram.h"
@@ -60,6 +61,7 @@
 #include <clap/plugin.h>
 #include <clap/process.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -312,6 +314,9 @@ public:
     // value (motion lanes, step locks: PARAM_VALUE, reported to the value cache like the plug-in's own changes);
     // modulate = an offset in parameter units the plug-in applies on top without storing it (an LFO: PARAM_MOD; only
     // for parameters whose flags have CLAP_PARAM_IS_MODULATABLE, checked by the caller on the message thread).
+    // Called before note delivery. A temporary step value never enters the host's parameter cache.
+    void syncClips(const base::ClipBlock&, int insert) noexcept;
+    double effectiveValue(clap_id id) const noexcept; // message thread, includes active clips and matrix offsets
     bool automate(clap_id id, double value, int frame = 0) noexcept;
     bool modulate(clap_id id, double amount, int frame = 0) noexcept;
     bool sounding() const noexcept { return processing_.load(std::memory_order_relaxed) || held_ > 0; }
@@ -337,14 +342,49 @@ public:
 private:
     friend struct HostCallbacks;
     enum AudioState : std::uint8_t { Idle, Running, DetachRequested, Detached };
+    struct ClipBase
+    {
+        std::atomic<double> value {0};
+        std::atomic<double> effective {0};
+        std::atomic<bool> played {false}, active {false};
+    };
+    struct HeldClip
+    {
+        clap_id id = CLAP_INVALID_ID;
+        int step = -1;
+        double value = 0;
+        bool latch = false;
+    };
+    std::array<HeldClip, base::kPluginLanes> clipHeld_ {};
+    struct Offset { clap_id id = CLAP_INVALID_ID; double delta = 0; };
+    std::array<Offset, base::kMatrixTargets> liveOffsets_ {};
+    unsigned offsetsCount_ = 0;
+    unsigned clipCount_ = 0;
+    std::uint64_t clipRevision_ = 0;
+    bool clipSynced_ = false;
+    bool clipActive(clap_id id) const noexcept;
+    void cacheValue(std::size_t index, double value) noexcept;
+    std::vector<ParamValue> clipBases() const;
     struct ParamSnapshot
     {
         struct Entry
         {
             clap_id id = 0;
             void* cookie = nullptr;
+            std::shared_ptr<ClipBase> base;
+            double low = 0, high = 1;
+            bool stepped = false, writable = false;
+            std::string symbol;
+            std::uint64_t port = 0;
         };
+        std::uint64_t plugin = 0;
         std::vector<Entry> entries; // sorted by id
+        const Entry* find(clap_id id) const noexcept
+        {
+            const auto it = std::lower_bound(entries.begin(), entries.end(), id,
+                [](const Entry& e, clap_id key) noexcept { return e.id < key; });
+            return it != entries.end() && it->id == id ? &*it : nullptr;
+        }
     };
     struct ScopedAudioCall
     {

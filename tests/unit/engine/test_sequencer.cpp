@@ -14,6 +14,30 @@
 using namespace seqtest;
 using engine::EngineEvent;
 
+TEST_CASE("clip edges advance on silent steps without playing dormant locks", "[plugin-clips][seq]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {}); // lint-ok: one bar
+    model::PluginClip lane;
+    lane.pluginId = "test.synth.clap";
+    lane.paramId = 1;
+    lane.put({0, 0.25, false});
+    p.pluginClips.push_back(lane);
+    p.setLock({.step = 0, .track = 0, .slot = model::LockSlot::Volume, .value = 30});
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.run(1);
+    REQUIRE(r.seq.clips(0).count == 1);
+    CHECK(r.seq.clips(0).edges[0].play);
+    CHECK(r.seq.clips(0).edges[0].frame == 0);
+    CHECK(r.seq.clips(0).edges[0].step == 0);
+    r.run(5512 / engine::kBlockFrames);
+    REQUIRE(r.seq.clips(0).count == 1);
+    CHECK(r.seq.clips(0).edges[0].step == 1);
+    CHECK(r.of(NoteKind::On).empty());
+    CHECK(r.of(NoteKind::LockOnly).empty());
+}
+
 TEST_CASE("seq.timing: a 16-step FULL pattern at 120 BPM / 44.1 kHz fires step n on frame ⌊n × 5512.5⌋, once",
           "[seq]")
 {

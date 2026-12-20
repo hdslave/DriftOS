@@ -75,6 +75,7 @@ public:
         return shell_.state().heldPatternStep() > 0 || shell_.state().sequenceStepTouched;
     }
     int stepEntry() const override { return shell_.state().stepEntry; }
+    bool deferStepEntry() const override { return shell_.hasPluginStrip(); }
     bool stepKeyEdited(int key) const override
     {
         return key >= 1 && key <= base::kPads && shell_.state().stepKeyHold(key).edited;

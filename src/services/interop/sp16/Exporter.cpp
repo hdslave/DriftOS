@@ -428,6 +428,8 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         l.destination = 0;
     }
     l.shape = std::string(*spelling(in.lfo.shape, kShapes));
+    if (! in.lfo.links.empty() || in.lfo.mutedRoutes || in.lfo.via >= 0 || in.lfo.via2 >= 0)
+        c.lost(lp + "matrix", "modulation links", "", "matrix, mutes and via use the native project format", As);
     if (! in.lfo.destination2.empty())
         c.lost(lp + "destination2", in.lfo.destination2, "", "second LFO routing uses the native project format", As);
     if (! in.lfo.envelopeDestination.empty())
@@ -966,6 +968,12 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
     };
     port(p.midi.input, out.midiIn, "MIDI › Input");
     port(p.midi.output, out.midiOut, "MIDI › Output");
+    std::size_t clips = 0;
+    for (const auto& scene : p.scenes)
+        for (const auto& pattern : scene.patterns)
+            clips += pattern.pluginClips.size();
+    if (clips)
+        c.lost("Automation", std::to_string(clips) + " plug-in clips", "", "plug-in locks require the native format", As);
     if (! p.midiLearn.empty())
         c.lost("MIDI learn", std::to_string(p.midiLearn.size()) + " controls", "", "MIDI learn mappings have no stock counterpart", As);
     return out;

@@ -83,6 +83,7 @@ private:
         int patternStep = -1;
         int scene = 0, pattern = 0, track = 0;
         bool added = false, lockWritten = false;
+        int deferredEntry = 0;
     };
 
     void select(int scene, int pattern);

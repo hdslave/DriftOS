@@ -134,3 +134,55 @@ BENCH(plugin_lv2_gain, 8000)
         bench::doNotOptimize(left[7]);
     });
 }
+
+BENCH(plugin_step_clips, 18000)
+{
+    Hosted h("sp16_example_synth.clap", "org.freesp16.example-synth");
+    if (! h.inst)
+        return;
+    std::array<base::PluginLane, base::kPluginLanes> lanes {};
+    std::array<base::PluginLane::Point, base::kPluginLanes> points {};
+    unsigned n = 0;
+    for (const auto& p : h.inst->params())
+    {
+        if (n == lanes.size())
+            break;
+        if (p.readOnly() || p.hidden())
+            continue;
+        points[n] = {0, p.defaultValue, true};
+        lanes[n] = {-1, h.inst->info().id, {}, p.id, p.minValue, p.maxValue, p.stepped(),
+                    std::span<const base::PluginLane::Point>(&points[n], 1)};
+        ++n;
+    }
+    base::ClipBlock clips;
+    clips.lanes = std::span<const base::PluginLane>(lanes).first(n);
+    clips.add(0, 0, true);
+    h.timed([&] { state.run([&] {
+        h.inst->syncClips(clips, -1);
+        h.block();
+    }); });
+}
+
+BENCH(plugin_matrix, 18000)
+{
+    Hosted h("sp16_example_synth.clap", "org.freesp16.example-synth");
+    if (! h.inst)
+        return;
+    std::array<base::PluginOffset, base::kMatrixTargets> offsets {};
+    unsigned n = 0;
+    for (const auto& p : h.inst->params())
+    {
+        if (n == offsets.size())
+            break;
+        if (! p.readOnly() && ! p.hidden() && ! p.stepped())
+            offsets[n++] = {{base::routeToken(h.inst->info().id), 0, p.id, -1, p.minValue, p.maxValue}, 0.25f};
+    }
+    base::ClipBlock block;
+    block.offsets = std::span<const base::PluginOffset>(offsets).first(n);
+    h.timed([&] { state.run([&] {
+        for (unsigned i = 0; i < n; ++i)
+            offsets[i].amount = -offsets[i].amount;
+        h.inst->syncClips(block, -1);
+        h.block();
+    }); });
+}

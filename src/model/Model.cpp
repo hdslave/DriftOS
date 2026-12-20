@@ -19,6 +19,9 @@ bool Pattern::hasSequenceAfter(int steps) const noexcept
 {
     if (length > steps || (! locks.empty() && locks.back().step >= steps))
         return true;
+    for (const auto& clip : pluginClips)
+        if (! clip.points.empty() && clip.points.back().step >= steps)
+            return true;
     return std::any_of(cells.begin(), cells.end(), [steps](const TrackSteps& track) {
         return std::any_of(track.begin() + steps, track.end(), [](const StepCell& cell) { return cell != StepCell{}; });
     });

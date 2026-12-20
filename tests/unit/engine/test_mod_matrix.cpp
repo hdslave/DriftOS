@@ -98,6 +98,12 @@ TEST_CASE("mod.matrix: offsets sum, Override replaces the base, the clamp holds 
     CHECK(o.hasOverride);
     CHECK(o.override01 == 0.75f);
     CHECK(o.offset01 == 0.5f);
+    // A ninth source must survive the mask and clear independently of the original LFO and overrides.
+    REQUIRE(m.set(3, pitch, ModSource::Matrix, ModKind::Offset, -0.125f));
+    CHECK(m.value(3, pitch).offset01 == 0.375f);
+    CHECK(m.value(3, pitch).override01 == 0.75f);
+    m.clear(3, ModSource::Matrix);
+    CHECK(m.value(3, pitch).offset01 == 0.5f);
     // Clearing every source releases the destination once and frees the slot.
     m.clear(3, ModSource::Lfo);
     m.clear(3, ModSource::Motion);

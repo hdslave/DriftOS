@@ -11,6 +11,8 @@
 
 #include "domain/ModelSlots.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
+#include <algorithm>
 #include "edit/SetValue.h"
 #include "engine/fx/FxModel.h"
 #include "gui/screens/lfo/LfoView.h"
@@ -248,9 +250,15 @@ void registerLfo(UiRouter& r, Shared& sh)
         const auto key = spec == nullptr ? std::string_view {} : spec->key;
         if (key == dest)
             return false;
-        part->sh.bus().execute(edit::makeSetValue(kRouteNames[slot],
-                                                 domain::lfoDestination(scene, track, route), std::string(key),
-                                                 edit::Coalesce::Yes));
+        auto next = current.lfo;
+        next.*model::kTrackModDestinations[slot] = key;
+        next.mutedRoutes &= ~(1 << slot);
+        if (slot == 0)
+            next.via = -1;
+        if (slot == 1)
+            next.via2 = -1;
+        part->sh.bus().execute(edit::makeSetValue(kRouteNames[slot], domain::modRouting(scene, track),
+                                                 std::move(next), edit::Coalesce::Yes, slot));
         return true;
     });
 }

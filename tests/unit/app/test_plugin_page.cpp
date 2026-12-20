@@ -24,6 +24,9 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/screens/plugin/PluginView.h"
+#include "gui/screens/motion/ClipEditor.h"
+#include "gui/screens/motion/MatrixView.h"
+#include "gui/screens/motion/MotionView.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "plugin/clap/PluginScreen.h"
@@ -120,6 +123,302 @@ struct Page
     bool command(std::string_view id, int a = 0, int b = 0, int c = 0) const { return router->command({id, a, b, c}); }
 };
 } // namespace
+
+TEST_CASE("quick sources: SHIFT reveals full keys, tap pins, tap again exits without learning MIDI",
+          "[plugin-clips][quick-routes]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    using Key = hal::Control;
+    Rig rig;
+    app::SettingsValues settings;
+    settings.attachProject(rig.bus);
+    app::AppContext ctx;
+    ctx.settings = &settings;
+    app::GuiHost gui(*rig.bus, nullptr, APP_SOURCE_DIR "/resources/atlas", {}, ctx);
+    auto& shell = gui.shell();
+    REQUIRE(shell.open("track.ampEnvelope"));
+    platform::shared::MemorySurface screen({800, 480});
+    gui.frame(screen, 1);
+    const auto& header = shell.contextBar().model();
+    const auto& tr = rig.bus->project().scenes[0].tracks[0];
+    const auto attack = tr.ampEnv.attack;
+    CHECK_FALSE(header.showSources);
+    gui.control({Kind::Press, Key::Shift}, 2);
+    gui.frame(screen, 40);
+    REQUIRE(header.showSources);
+    CHECK(header.activeSource == 0);
+    gui.touch({hal::TouchEvent::Kind::Down, 436, 60}, 42);
+    gui.touch({hal::TouchEvent::Kind::Up, 436, 60}, 51);
+    gui.control({Kind::Release, Key::Shift}, 55);
+    gui.frame(screen, 80);
+    REQUIRE(header.activeSource == 1);
+    CHECK(tr.lfo.aftertouchDestination.empty());
+    gui.control({Kind::Turn, Key::Knob2, -8}, 90);
+    CHECK(tr.lfo.aftertouchDestination == "env.attack");
+    CHECK(tr.lfo.aftertouchDepth == -8);
+    CHECK(tr.ampEnv.attack == attack);
+    gui.control({Kind::Turn, Key::Knob3, 2}, 95);
+    CHECK(tr.lfo.aftertouchDestination == "env.attack");
+    gui.touch({hal::TouchEvent::Kind::Down, 485, 60}, 105);
+    gui.touch({hal::TouchEvent::Kind::Up, 485, 60}, 115);
+    gui.frame(screen, 140);
+    REQUIRE(header.activeSource == 2);
+    gui.control({Kind::Turn, Key::Knob2, 4}, 145);
+    CHECK(tr.lfo.destination == "env.attack");
+    CHECK(tr.lfo.depth == 4);
+    gui.touch({hal::TouchEvent::Kind::Down, 485, 60}, 151);
+    gui.touch({hal::TouchEvent::Kind::Up, 485, 60}, 160);
+    gui.frame(screen, 190);
+    CHECK_FALSE(header.showSources);
+    CHECK_FALSE(shell.midiMap->active());
+    CHECK(tr.ampEnv.attack == attack);
+}
+
+TEST_CASE("matrix: SHIFT links the displayed plugin bank, clips coexist and matrix edits preserve the patch",
+          "[matrix][app]")
+{
+    Rig rig;
+    auto plugins = rig.host();
+    makePlugin(*rig.bus, rig.engine, kSynth, "Example Synth");
+    plugins->frame(0, 0, -1);
+    app::SettingsValues settings;
+    settings.attachProject(rig.bus);
+    app::AppContext ctx;
+    ctx.settings = &settings;
+    ctx.plugins = plugins.get();
+    app::GuiHost gui(*rig.bus, nullptr, APP_SOURCE_DIR "/resources/atlas", {}, ctx);
+    auto& shell = gui.shell();
+    REQUIRE(shell.open("track.plugin"));
+    platform::shared::MemorySurface screen({800, 480});
+    using Kind = hal::ControlEvent::Kind;
+    using Key = hal::Control;
+    using Matrix = gui::screens::MatrixView;
+    const auto& scene = rig.bus->project().scenes[0];
+    const auto& lfo = scene.tracks[0].lfo;
+    auto& inst = plugins->tracks().node(0, 0)->instance();
+    double t = 1;
+    auto frame = [&] { gui.frame(screen, t += 50); };
+    auto tap = [&](std::uint16_t x, std::uint16_t y) {
+        gui.touch({hal::TouchEvent::Kind::Down, x, y}, t += 10);
+        gui.touch({hal::TouchEvent::Kind::Up, x, y}, t += 10);
+        frame();
+    };
+    frame();
+    gui.control({Kind::Press, Key::Shift}, t += 10);
+    frame();
+    tap(436, 60);
+    gui.control({Kind::Release, Key::Shift}, t += 10);
+    frame();
+    REQUIRE(lfo.links.empty());
+    gui.control({Kind::Turn, Key::Knob1, 1}, t += 10); // stepped Wave is lock-only
+    CHECK(lfo.links.empty());
+    gui.control({Kind::Turn, Key::Knob2, 21}, t += 10);
+    REQUIRE(lfo.links.size() == 1);
+    CHECK(lfo.links[0].depth == 21);
+    CHECK(lfo.links[0].paramId == sp16example::Cutoff);
+    CHECK(lfo.links[0].source == 0);
+    tap(485, 60);
+    gui.control({Kind::Turn, Key::Knob2, -16}, t += 10);
+    gui.control({Kind::Press, Key::Shift}, t += 10);
+    gui.control({Kind::Turn, Key::Knob1, 12}, t += 10);
+    gui.control({Kind::Release, Key::Shift}, t += 10);
+    REQUIRE(lfo.links.size() == 3);
+    CHECK(lfo.links[1].paramId == sp16example::Cutoff);
+    CHECK(lfo.links[1].depth == -16);
+    CHECK(lfo.links[1].source == 1);
+    CHECK(lfo.links[2].paramId == sp16example::Width);
+    gui.control({Kind::Press, Key::Step5}, t += 10);
+    gui.control({Kind::Turn, Key::Knob2, 8}, t += 10);
+    gui.control({Kind::Release, Key::Step5}, t += 10);
+    CHECK(lfo.links[1].depth == -16);
+    CHECK(inst.value(sp16example::Cutoff) == 4000.0);
+    CHECK(inst.value(sp16example::Width) == 0.5);
+    const auto& pat = scene.patterns[0];
+    REQUIRE(pat.pluginClips.size() == 1);
+    CHECK(pat.cells[0][4].empty());
+    REQUIRE(shell.open("track.motion"));
+    frame();
+    CHECK_FALSE(shell.contextBar().model().showSources);
+    tap(228, 112); // CLIPS > MATRIX
+    auto* view = shell.viewAs<Matrix>("mod.matrix");
+    REQUIRE(view);
+    const auto rows = view->rows();
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].target == rows[1].target);
+    CHECK(rows[0].target != rows[2].target);
+    CHECK(rows[0].locks == 1);
+    CHECK(rows[0].available);
+    tap(370, 185); // LFO to Cutoff
+    gui.control({Kind::Turn, Key::Knob1, -3}, t += 10);
+    CHECK(lfo.links[1].depth == -19);
+    tap(530, 375); // via AT
+    CHECK(lfo.links[1].via == 100);
+    gui.control({Kind::Turn, Key::Knob3, -25}, t += 10);
+    CHECK(lfo.links[1].via == 75);
+    tap(642, 375); // mute
+    CHECK_FALSE(lfo.links[1].enabled);
+    CHECK(lfo.links[0].enabled);
+    tap(293, 111); // LIST keeps selection
+    tap(642, 375);
+    CHECK(lfo.links[1].enabled);
+    tap(226, 111); // grid
+    tap(558, 185); // empty velocity slot, cancel
+    REQUIRE(shell.popupOpen());
+    shell.back();
+    frame();
+    REQUIRE(lfo.links.size() == 3);
+    tap(558, 185);
+    REQUIRE(shell.popupOpen());
+    gui.control({Kind::Turn, Key::Selector, 1}, t += 10);
+    gui.control({Kind::Press, Key::SelectorPush}, t += 10);
+    gui.control({Kind::Release, Key::SelectorPush}, t += 10);
+    frame();
+    REQUIRE(lfo.links.size() == 4);
+    CHECK(lfo.links[3].source == 3);
+    gui.control({Kind::Turn, Key::Knob1, 3}, t += 10);
+    CHECK(lfo.links[3].depth == 23);
+    CHECK(lfo.links[1].depth == -19);
+    REQUIRE(rig.bus->undo());
+    REQUIRE(rig.bus->undo());
+    CHECK(lfo.links.size() == 3);
+    frame();
+    tap(370, 185);
+    tap(740, 375); // DETAILS
+    const auto chooseSecond = [&] {
+        REQUIRE(shell.popupOpen());
+        gui.control({Kind::Turn, Key::Selector, 1}, t += 10);
+        gui.control({Kind::Press, Key::SelectorPush}, t += 10);
+        gui.control({Kind::Release, Key::SelectorPush}, t += 10);
+        frame();
+    };
+    chooseSecond(); // UNLINK leads to a separate named confirmation
+    CHECK(lfo.links.size() == 3);
+    chooseSecond();
+    REQUIRE(lfo.links.size() == 2);
+    CHECK(lfo.links[0].source == 0);
+    CHECK(pat.pluginClips.size() == 1);
+    REQUIRE(rig.bus->undo());
+    CHECK(lfo.links.size() == 3);
+    CHECK(lfo.links[1].via == 75);
+    frame();
+    tap(199, 186); // gold count opens the exact clip
+    gui.control({Kind::Turn, Key::Knob2, 1}, t += 10);
+    CHECK(lfo.links[1].via == 75);
+    CHECK(pat.pluginClips.front().points.size() == 1);
+    CHECK(pat.pluginClips.front().points[0].value == Catch::Approx(5431.0));
+    CHECK_FALSE(shell.midiMap->active());
+    shell.home();
+}
+
+TEST_CASE("plugin clips: held encoders, SHIFT, editing and undo never edit the preset or triggers",
+          "[plugin-clips][app]")
+{
+    Rig rig;
+    auto plugins = rig.host();
+    makePlugin(*rig.bus, rig.engine, kSynth, "Example Synth");
+    plugins->frame(0, 0, -1);
+    app::SettingsValues settings;
+    settings.attachProject(rig.bus);
+    app::AppContext ctx;
+    ctx.settings = &settings;
+    ctx.plugins = plugins.get();
+    app::GuiHost gui(*rig.bus, nullptr, APP_SOURCE_DIR "/resources/atlas", {}, ctx);
+    auto& shell = gui.shell();
+    REQUIRE(shell.open("track.plugin"));
+    platform::shared::MemorySurface screen({800, 480});
+    gui.frame(screen, 1);
+    using Kind = hal::ControlEvent::Kind;
+    using Key = hal::Control;
+    using Editor = gui::screens::ClipEditor;
+    auto& inst = plugins->tracks().node(0, 0)->instance();
+    const auto& pat = rig.bus->project().scenes[0].patterns[0];
+    auto lock = [&](Key step, Key knob, double ms, bool shifted = false) {
+        gui.control({Kind::Press, step}, ms);
+        if (shifted)
+            gui.control({Kind::Press, Key::Shift}, ms + 0.5);
+        gui.control({Kind::Turn, knob, 5}, ms + 1);
+        gui.control({Kind::Turn, knob, 1}, ms + 2);
+        CHECK(shell.state().stepKeyHold(hal::indexOf(step)).edited);
+        gui.control({Kind::Release, step}, ms + 3);
+    };
+    lock(Key::Step7, Key::Knob2, 10);
+    lock(Key::Step12, Key::Knob2, 20);
+    REQUIRE(pat.pluginClips.size() == 1);
+    REQUIRE(pat.pluginClips[0].points.size() == 2);
+    CHECK(pat.pluginClips[0].points[0].step == 6);
+    CHECK(pat.pluginClips[0].points[1].step == 11);
+    CHECK(pat.pluginClips[0].points[0].value == Catch::Approx(4954.0));
+    CHECK(pat.cells[0][6].empty());
+    CHECK(pat.cells[0][11].empty());
+    CHECK(inst.value(sp16example::Cutoff) == 4000.0);
+    REQUIRE(rig.bus->undo());
+    REQUIRE(pat.pluginClips[0].points.size() == 1);
+    REQUIRE(rig.bus->redo());
+    // SHIFT then step is the existing clipboard shortcut. A held step followed by SHIFT reaches the upper bank.
+    lock(Key::Step1, Key::Knob1, 31, true);
+    gui.control({Kind::Release, Key::Shift}, 40);
+    REQUIRE(pat.pluginClips.size() == 2);
+    CHECK(pat.pluginClips[1].paramId == sp16example::Width);
+    CHECK(inst.value(sp16example::Width) == 0.5);
+    CHECK_FALSE(shell.midiMap->active());
+    CHECK(pat.cells[0][0].empty());
+    gui.control({Kind::Press, Key::Step7}, 45);
+    CHECK(pat.cells[0][6].empty());
+    gui.control({Kind::Release, Key::Step7}, 50);
+    REQUIRE_FALSE(pat.cells[0][6].empty());
+    lock(Key::Step7, Key::Knob2, 55);
+    CHECK_FALSE(pat.cells[0][6].empty());
+    gui.control({Kind::Press, Key::Step7}, 65);
+    gui.control({Kind::Release, Key::Step7}, 70);
+    CHECK(pat.cells[0][6].empty());
+    REQUIRE(shell.open("track.motion"));
+    gui.frame(screen, 100);
+    auto* ui = shell.viewAs<Editor>("plugin.clips");
+    REQUIRE(ui);
+    CHECK(ui->count() == 2);
+    CHECK(ui->row(0).available);
+    CHECK(ui->row(0).name == "Cutoff");
+    CHECK(shell.viewAs<gui::screens::MotionView>("motion")->pluginLanes == 2);
+    // Step 7, row 1. A tap only selects, CLEAR STEP acts on that selection.
+    const auto beforeTap = pat.pluginClips;
+    gui.touch({hal::TouchEvent::Kind::Down, 389, 181}, 110);
+    gui.touch({hal::TouchEvent::Kind::Up, 389, 181}, 120);
+    gui.frame(screen, 140);
+    CHECK(pat.pluginClips == beforeTap);
+    gui.touch({hal::TouchEvent::Kind::Down, 588, 375}, 150);
+    gui.touch({hal::TouchEvent::Kind::Up, 588, 375}, 160);
+    REQUIRE(ui->row(0).count == 1);
+    CHECK(ui->row(0).points[6].value < 0);
+    REQUIRE(rig.bus->undo());
+    CHECK(pat.pluginClips == beforeTap);
+    gui.frame(screen, 180);
+    // A tap on the bin opens a confirmation with Cancel selected.
+    gui.touch({hal::TouchEvent::Kind::Down, 763, 181}, 190);
+    gui.touch({hal::TouchEvent::Kind::Up, 763, 181}, 200);
+    gui.frame(screen, 220);
+    REQUIRE(shell.popupOpen());
+    gui.control({Kind::Press, Key::SelectorPush}, 230);
+    gui.control({Kind::Release, Key::SelectorPush}, 240);
+    gui.frame(screen, 260);
+    CHECK_FALSE(shell.popupOpen());
+    CHECK(pat.pluginClips == beforeTap);
+    ui->edit(0, 6, Editor::End);
+    CHECK(ui->row(0).points[6].latch);
+    for (int s = 8; s <= 10; ++s)
+        ui->edit(0, s, Editor::Draw, 700, 33);
+    CHECK(ui->row(0).count == 5);
+    REQUIRE(rig.bus->undo());
+    CHECK(ui->row(0).count == 2);
+    ui->edit(0, 6, Editor::Toggle);
+    CHECK_FALSE(ui->row(0).enabled);
+    ui->edit(0, 6, Editor::Clear);
+    ui->edit(0, 11, Editor::Clear);
+    CHECK(ui->count() == 1);
+    REQUIRE(rig.bus->undo());
+    CHECK(ui->count() == 2);
+    CHECK_FALSE(ui->row(0).enabled);
+    CHECK(ui->row(0).points[11].value > 0);
+}
 
 TEST_CASE("Touch-n-Turn: plug-in targets keep parameter identity across SHIFT pages", "[midi-map]")
 {

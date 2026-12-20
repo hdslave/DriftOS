@@ -73,8 +73,10 @@ void registerPlugins(UiRouter&, Shared&);
 void registerPluginPage(UiRouter&, Shared&); // the PLUGIN page and a PLUGIN track's encoders (PluginPage.cpp)
 void registerBrowse(UiRouter&, Shared&);
 void registerMotion(UiRouter&, Shared&);
+void registerPluginClips(UiRouter&, Shared&);
 void registerSlices(UiRouter&, Shared&);
 void registerLfo(UiRouter&, Shared&);
+void registerRouting(UiRouter&, Shared&);
 void registerTrackMisc(UiRouter&, Shared&); // samples, midi.outChannels
 void registerMidiGuides(UiRouter&, Shared&);
 void registerSynthPresets(UiRouter&, Shared&);

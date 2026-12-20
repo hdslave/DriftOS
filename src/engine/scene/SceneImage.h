@@ -66,6 +66,7 @@ struct TrackImage
     mod::AmpEnvParams env {};
     mix::StripParams strip {};
     mod::LfoParams lfo {};
+    base::RouteBank routes {};
     seq::RetrigSpec retrig {};
     float gateSteps = 0.0f; // the note length of note tracks (steps); 0 = sample tracks (no Off)
     midi_rt::TxTrack midi {}; // what a MIDI / AS-1 track transmits (A.4)

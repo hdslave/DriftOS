@@ -1086,3 +1086,40 @@ TEST_CASE("model codec: four-note projects open cleanly and eight voices retain 
     CHECK(report.warnings.empty());
     CHECK(saved == midi);
 }
+
+TEST_CASE("plugin clips round trip names, missing LV2 symbols, mute and long pattern points", "[plugin-clips]")
+{
+    auto project = std::make_unique<model::Project>();
+    auto& mod = project->scenes[0].tracks[3].lfo;
+    model::ModLink link;
+    link.pluginId = "lv2:urn:missing";
+    link.symbol = "gain";
+    link.insert = 4;
+    link.source = 1;
+    link.depth = -43;
+    link.via = 75;
+    link.enabled = false;
+    mod.links.push_back(link);
+    mod.mutedRoutes = 3;
+    mod.via = 50;
+    model::PluginClip c;
+    c.track = 3;
+    c.insert = 4;
+    c.pluginId = "lv2:urn:missing";
+    c.device = "Missing";
+    c.symbol = "gain";
+    c.name = "Gain";
+    c.enabled = false;
+    c.put({127, 0.7, true});
+    c.put({64, 0.5, false});
+    c.put({64, 0.3, true});
+    project->scenes[0].patterns[0].pluginClips.push_back(c);
+    DecodeReport report;
+    const auto out = roundTrip(*project, report);
+    CHECK(out->scenes[0].tracks[3].lfo == mod);
+    const auto& clips = out->scenes[0].patterns[0].pluginClips;
+    REQUIRE(clips.size() == 1);
+    CHECK(clips.front() == c);
+    CHECK(clips.front().points.size() == 2);
+    CHECK(clips.front().points.front().step == 64);
+}

@@ -42,7 +42,7 @@ public:
     bool expression(std::int32_t expressionId, std::uint32_t time, std::int32_t noteId, std::int16_t port,
                     std::int16_t channel, std::int16_t key, double value) noexcept;
     bool midi(std::uint32_t time, std::uint16_t port, std::uint8_t status, std::uint8_t d1, std::uint8_t d2) noexcept;
-    bool paramValue(std::uint32_t time, clap_id id, double value, void* cookie) noexcept;
+    bool paramValue(std::uint32_t time, clap_id id, double value, void* cookie, bool beforeNotes = false) noexcept;
     bool paramGesture(std::uint16_t type, std::uint32_t time, clap_id id) noexcept;
     bool paramMod(std::uint32_t time, clap_id id, double amount, void* cookie) noexcept;
 
@@ -57,7 +57,7 @@ private:
         clap_event_param_gesture_t gesture;
         clap_event_param_mod_t mod;
     };
-    Item* slot(std::uint32_t time) noexcept; // the place for an event at `time` (later ones moved up), or null
+    Item* slot(std::uint32_t time, bool beforeNotes = false) noexcept; // the place for an event at `time` (later ones moved up), or null
 
     std::array<Item, kCapacity> items_ {};
     std::uint32_t count_ = 0;

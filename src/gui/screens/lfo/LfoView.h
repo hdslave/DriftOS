@@ -4,11 +4,29 @@
 // model keeps the destination as a ParamId (model::Lfo::destination, no catalogue row). Null = NONE.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <span>
 #include <string_view>
 
 namespace gui::screens
 {
+struct QuickRoutes
+{
+    // LFO SET has both 0..127 and -64..63 slots. Show the same signed percentage in both editors.
+    static int percent(int value, int low, int high)
+    {
+        const auto amount = std::clamp(value, low, high);
+        return static_cast<int>(std::lround(100.0 * amount / (amount < 0 ? -low : high)));
+    }
+
+    enum Status { Unsupported, Free, Linked, Full };
+    struct Result { Status status = Unsupported; int amount = 0; bool muted = false; int low = -64, high = 63; };
+    virtual ~QuickRoutes() = default;
+    // Zero detents only inspects. A nonzero turn must never evict another destination.
+    virtual Result route(std::string_view key, bool pressure, int delta) const = 0;
+};
+
 struct LfoTarget
 {
     std::string_view name; // "PITCH", "FX1 CUT OFF"

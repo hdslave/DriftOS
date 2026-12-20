@@ -81,7 +81,9 @@ struct UiState
     base::FxSlot rackSlot = base::FxSlot::Fx1; // stable address of the device open in the chain editor
     int scene = 1, pattern = 1;
     bool playing = false, recArmed = false, dirty = false;
+    int quickSource = 0; // 1 AT, 2 LFO. The matrix uses the same keys as temporary filters.
     bool shift = false; // SHIFT held: fine steps or the strip's SHIFT page (UID-161)
+    std::uint64_t stepGesture = 0;
     int stepHeld = 0;   // 1–16 for the held step shown in the knob strip, 0 = none
     bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
     base::BarSelection bars;
@@ -139,6 +141,7 @@ struct UiState
         {
             if (hold.step == 0)
             {
+                ++stepGesture;
                 hold.step = bars.shown() * base::kStepsPerBar + key;
                 focusStep(hold.step);
             }
@@ -157,6 +160,8 @@ struct UiState
     }
     void setTouchStepHeld(int step) noexcept
     {
+        if (step > 0 && step != touchStep_)
+            ++stepGesture;
         const int released = touchStep_;
         touchStep_ = step;
         if (step > 0)

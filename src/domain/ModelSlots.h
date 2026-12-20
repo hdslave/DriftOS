@@ -123,6 +123,14 @@ inline std::string& trackModDestination(model::Project& p, const edit::Structura
     return slots::trackOf(p, where).lfo.*Member;
 }
 
+inline edit::ExchangeSlot<model::Lfo> modRouting(int scene, int track) noexcept
+{
+    return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> model::Lfo& {
+                return slots::trackOf(p, w).lfo;
+            },
+            slots::trackChange(edit::Structure::LfoTarget, scene, track)};
+}
+
 inline edit::ExchangeSlot<std::string> lfoDestination(int scene, int track, base::TrackModRoute route) noexcept
 {
     constexpr auto access = std::array{&trackModDestination<&model::Lfo::destination>,

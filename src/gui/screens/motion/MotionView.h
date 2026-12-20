@@ -49,6 +49,7 @@ struct MotionView
     // Bit s = lock slot s holds a recorded MOTION RECORD lane (model::Track::motion) in this pattern.
     std::uint64_t recordedSlots = 0, recordedSlotsHi = 0;
     // Recorded lanes in this pattern whose parameter is not already counted in `lanes` / `lanesHi`.
+    int pluginLanes = 0;
     int recordedLanes = 0;
     bool isRecorded(int s) const noexcept { return bit(recordedSlots, recordedSlotsHi, s); }
 };

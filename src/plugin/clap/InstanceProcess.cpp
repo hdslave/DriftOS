@@ -133,6 +133,212 @@ bool Instance::rtParam(clap_id id, RtParamView& out) const noexcept
     return true;
 }
 
+bool Instance::clipActive(clap_id id) const noexcept
+{
+    for (unsigned i = 0; i < offsetsCount_; ++i)
+        if (liveOffsets_[i].id == id)
+            return true;
+    for (unsigned i = 0; i < clipCount_; ++i)
+        if (clipHeld_[i].id == id)
+            return true;
+    return false;
+}
+
+void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
+{
+    clipSynced_ = true;
+    const bool modulation = ! block.offsets.empty() || offsetsCount_;
+    if (! modulation && ! clipCount_ && block.count == 0)
+        return;
+    const bool steady = block.revision && block.revision == clipRevision_ && ! block.reset && ! block.count;
+    if (! modulation && steady)
+        return; // No step edge or edit. No lane scans on steady audio blocks.
+    ScopedAudioCall guard(inAudioCall_);
+    if (audio_.load(std::memory_order_seq_cst) == Detached)
+        return;
+    const auto* snap = snapshotPub_.load(std::memory_order_seq_cst);
+    if (! snap)
+        return;
+    using Lane = base::PluginLane;
+    clipRevision_ = block.revision;
+    const auto point = [](const Lane& lane, int step) noexcept -> const Lane::Point* {
+        const auto i = std::lower_bound(lane.points.begin(), lane.points.end(), step,
+                                      [](const auto& p, int s) noexcept { return p.step < s; });
+        return i != lane.points.end() && i->step == step ? &*i : nullptr;
+    };
+    const auto resolve = [&](const Lane& lane) noexcept -> const ParamSnapshot::Entry* {
+        if (lane.insert != insert || lane.pluginId != info_.id)
+            return nullptr;
+        const auto* e = snap->find(lane.paramId);
+        if (lv2Description_)
+        {
+            if (lane.symbol.empty())
+                return nullptr;
+            e = nullptr;
+            for (const auto& candidate : snap->entries)
+                if (candidate.symbol == lane.symbol)
+                {
+                    e = &candidate;
+                    break;
+                }
+        }
+        else if (! lane.symbol.empty())
+            return nullptr;
+        return e && e->writable && e->low == lane.low && e->high == lane.high && e->stepped == lane.stepped
+                   ? e : nullptr;
+    };
+    using Entry = ParamSnapshot::Entry;
+    const auto send = [&](const Entry& e, std::uint32_t frame, double v) noexcept {
+        if (! events_.paramValue(frame, e.id, v, e.cookie, true))
+            return false;
+        e.base->effective.store(v, std::memory_order_release);
+        return true;
+    };
+    const auto heldValue = [&](const Entry& e, bool& locked) noexcept {
+        for (unsigned k = 0; k < clipCount_; ++k)
+            if (clipHeld_[k].id == e.id)
+            {
+                locked = true;
+                return clipHeld_[k].value;
+            }
+        locked = false;
+        return e.base->value.load(std::memory_order_acquire);
+    };
+    const auto findOffset = [](const auto& items, unsigned count, clap_id id) noexcept -> const Offset* {
+        for (unsigned j = 0; j < count; ++j)
+            if (items[j].id == id)
+                return &items[j];
+        return nullptr;
+    };
+    if (modulation)
+    {
+        std::array<Offset, base::kMatrixTargets> next {};
+        unsigned count = 0;
+        for (const auto& offset : block.offsets)
+        {
+            const auto& target = offset.target;
+            if (target.insert != insert || target.plugin != snap->plugin || ! std::isfinite(offset.amount) ||
+                offset.amount == 0 || count == next.size())
+                continue;
+            const auto* e = snap->find(target.id);
+            if (lv2Description_ && target.symbol)
+            {
+                e = nullptr;
+                for (const auto& candidate : snap->entries)
+                    if (candidate.port == target.symbol)
+                    {
+                        e = &candidate;
+                        break;
+                    }
+            }
+            else if (lv2Description_ || target.symbol)
+                continue;
+            if (e && e->writable && ! e->stepped && e->low == target.low && e->high == target.high)
+                next[count++] = {e->id, static_cast<double>(offset.amount) * (e->high - e->low)};
+        }
+        // Releases have priority. Retain a failed release until the event list has room.
+        unsigned kept = 0;
+        for (unsigned j = 0; j < offsetsCount_; ++j)
+        {
+            const auto id = liveOffsets_[j].id;
+            const auto* e = snap->find(id);
+            if (! e || ! e->writable)
+                continue;
+            if (const auto* q = findOffset(next, count, id))
+                liveOffsets_[kept++] = *q;
+            else
+            {
+                bool locked = false;
+                if (! send(*e, 0, heldValue(*e, locked)))
+                    liveOffsets_[kept++] = {id, 0};
+                else
+                    e->base->active.store(locked, std::memory_order_release);
+            }
+        }
+        offsetsCount_ = kept;
+        for (unsigned j = 0; j < count; ++j)
+        {
+            const auto& q = next[j];
+            const auto* e = snap->find(q.id);
+            const bool active = findOffset(liveOffsets_, offsetsCount_, q.id) != nullptr;
+            if (! e || (! active && offsetsCount_ == liveOffsets_.size()))
+                continue;
+            bool locked = false;
+            const double value = std::clamp(heldValue(*e, locked) + q.delta, e->low, e->high);
+            if ((! active || e->base->effective.load(std::memory_order_acquire) != value) && ! send(*e, 0, value))
+                continue;
+            if (! active)
+            {
+                e->base->played.store(true, std::memory_order_release);
+                e->base->active.store(true, std::memory_order_release);
+                liveOffsets_[offsetsCount_++] = q;
+            }
+        }
+    }
+    const auto writePoint = [&](const Entry& e, std::uint32_t frame, double v) noexcept {
+        if (const auto* m = findOffset(liveOffsets_, offsetsCount_, e.id))
+            v = std::clamp(v + m->delta, e.low, e.high);
+        return send(e, frame, v);
+    };
+    if (steady || (! clipCount_ && ! block.count))
+        return; // Offsets may change every block. The underlying held point stays put until a step or edit.
+    // Reconcile edits and removals before new values. A full list leaves a release pending for the next block.
+    for (int n = -1; n < block.count; ++n)
+    {
+        const auto edge = n < 0 ? base::ClipBlock::Edge {-1, 0, false} : block.edges[static_cast<unsigned>(n)];
+        const auto frame = static_cast<std::uint32_t>(edge.frame);
+        for (unsigned i = 0; i < clipCount_;)
+        {
+            auto& held = clipHeld_[i];
+            const auto* e = snap->find(held.id);
+            const Lane::Point* keep = nullptr;
+            if (e && ! (n < 0 && block.reset) && (n < 0 || held.latch))
+                for (const auto& lane : block.lanes)
+                    if (resolve(lane) == e)
+                    {
+                        keep = point(lane, held.step);
+                        break;
+                    }
+            if (keep && (n < 0 || keep->latch))
+            {
+                if (keep->value != held.value && writePoint(*e, frame, keep->value))
+                    held.value = keep->value;
+                held.latch = keep->latch;
+                ++i;
+                continue;
+            }
+            if (e && e->writable && ! writePoint(*e, frame, e->base->value.load(std::memory_order_acquire)))
+            {
+                clipRevision_ = 0;
+                ++i;
+                continue;
+            }
+            if (e && ! findOffset(liveOffsets_, offsetsCount_, e->id))
+                e->base->active.store(false, std::memory_order_release);
+            held = clipHeld_[--clipCount_];
+        }
+        if (! edge.play)
+            continue;
+        for (const auto& lane : block.lanes)
+        {
+            const auto* p = point(lane, edge.step);
+            const auto* e = p ? resolve(lane) : nullptr;
+            if (! e)
+                continue;
+            unsigned i = 0;
+            while (i < clipCount_ && clipHeld_[i].id != e->id)
+                ++i;
+            if (i == clipHeld_.size() || ! writePoint(*e, frame, p->value))
+                continue;
+            e->base->played.store(true, std::memory_order_release);
+            e->base->active.store(true, std::memory_order_release);
+            clipHeld_[i] = {e->id, p->step, p->value, p->latch};
+            if (i == clipCount_)
+                ++clipCount_;
+        }
+    }
+}
+
 bool Instance::automate(clap_id id, double value, int frame) noexcept
 {
     if (audio_.load(std::memory_order_acquire) == Detached || ! std::isfinite(value))
@@ -434,6 +640,9 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         return false;
     }
     const bool detach = state == DetachRequested;
+    if ((clipCount_ || offsetsCount_) && (! clipSynced_ || detach))
+        syncClips({}, -1); // fading or removed device
+    clipSynced_ = false;
     const bool transportStarted = ctx.startedThisBlock || (ctx.playing && ! transportPlaying_);
     transportPlaying_ = ctx.playing;
     const bool hasInput = role_ == Role::Effect && ports_.inChannels > 0;
@@ -487,6 +696,8 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     while (events_.size() < room && toAudio_.pop(p))
     {
         ++taken;
+        if (p.kind == OutputEvents::Param::Value && clipActive(p.id))
+            continue; // cacheValue already updated the base for the eventual release
         if (p.kind == OutputEvents::Param::Value)
         {
             RtParamView info {};
@@ -565,6 +776,8 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
 
     for (std::uint32_t k = 0; k < out_.paramCount(); ++k)
     {
+        if (clipActive(out_.param(k).id) && out_.param(k).kind == OutputEvents::Param::Value)
+            continue; // do not learn an echo of the temporary value as the preset
         if (! fromAudio_.push(out_.param(k))) // full: the cache catches up on the next rescan
         {
             ++droppedFromAudio_;

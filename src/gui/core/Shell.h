@@ -74,6 +74,7 @@ public:
     Navigator& navigator() noexcept { return nav_; }
     FocusState& focus() noexcept { return focus_; }
     const KnobStrip& strip() const noexcept { return strip_; }
+    bool hasPluginStrip();
     const ContextBar& contextBar() const noexcept { return contextBar_; }
     Widget* body() noexcept { return body_.get(); }
     EngineFeeds& feeds() noexcept { return feeds_; }
@@ -179,6 +180,9 @@ private:
 
     StatusRow statusRow_{};
     ContextBar contextBar_{};
+    std::uint16_t quickScope_ = 0;
+    std::array<FixedText<24>, base::kKnobs> quickLabels_ {};
+    std::array<ColumnSpec, base::kKnobs> quickSpecs_ {};
     KnobStrip strip_{};
     std::vector<RailItem> rail_;
     std::unique_ptr<Widget> body_, meter_;

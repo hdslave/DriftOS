@@ -4,6 +4,8 @@
 #include "gui/core/Timing.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/motion/ClipEditor.h"
+#include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
@@ -218,6 +220,7 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
 // --- navigation ------------------------------------------------------------------------------------------------------
 void Shell::enterScreen(double nowMs)
 {
+    state_.quickSource = 0;
     seenChanges_ = nav_.changes();
     if (! nav_.hasCurrent())
         return;
@@ -297,6 +300,12 @@ bool Shell::open(std::string_view id)
 
 void Shell::back()
 {
+    if (state_.quickSource && ! popupOpen())
+    {
+        state_.quickSource = 0;
+        changedSinceFrame_ = true;
+        return;
+    }
     if (! popupOpen() && leaveGuard_ != nullptr && ! leaveGuard_->mayLeave({}))
         return;
     if (! popupOpen())
@@ -350,6 +359,8 @@ bool Shell::undoRedo(bool undo)
 
 void Shell::selectTrack(int t)
 {
+    if (t != state_.selectedTrack)
+        state_.quickSource = 0;
     if (t < 1 || t > base::kTracks || t == state_.selectedTrack)
         return;
     if (selectionKeeper_ != nullptr && selectionKeeper_->keepsSelection(t))
@@ -425,6 +436,17 @@ void Shell::resolveStrip()
     tab_.set(shiftPage ? strip.shiftTab : strip.tab);
 }
 
+bool Shell::hasPluginStrip()
+{
+    if (! nav_.hasCurrent() || popupOpen())
+        return false;
+    const auto* editor = viewAs<screens::ClipEditor>("plugin.clips");
+    if (! editor)
+        return false;
+    resolveStrip();
+    return std::ranges::any_of(boundKey_, [editor](auto key) { return editor->accepts(key); });
+}
+
 void Shell::turnEncoder(int n0, int detents, double nowMs)
 {
     if (n0 < 0 || n0 >= base::kKnobs || values_ == nullptr)
@@ -439,6 +461,22 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
         spec = screens::amp2000::column(key, spec);
     const auto scope = state_.trackScope();
     const bool fine = state_.shift && (! boundShiftPage_ || ((boundShiftFine_ >> n0) & 1u) != 0);
+    if (state_.quickSource && ! state_.stepHeld && ! popupStrip_ && ! key.starts_with("matrix."))
+    {
+        if (const auto* q = viewAs<screens::QuickRoutes>("mod.quick"))
+            q->route(key, state_.quickSource == 1, detents);
+        changedSinceFrame_ = true;
+        return;
+    }
+    if (state_.stepHeld > 0 && ! popupStrip_)
+        if (const auto* clips = viewAs<screens::ClipEditor>("plugin.clips");
+            clips && clips->held(key, n0, nullptr, detents, fine))
+        {
+            state_.markStepKeysEdited();
+            touchedMs_[n] = strip_.lastTouchMs = nowMs;
+            changedSinceFrame_ = true;
+            return;
+        }
     if (state_.stepHeld > 0 && spec->lockable)
         state_.markStepKeysEdited();
     if (stripOwner_ != nullptr && ! popupStrip_ && stripOwner_->stripTurn(n0, *spec, detents, fine))
@@ -496,6 +534,13 @@ bool Shell::tapLockEnd(int n0)
     updateStripModel(nowMs_);
     const auto n = static_cast<std::size_t>(n0);
     const auto* spec = bound_[n];
+    if (const auto* clips = viewAs<screens::ClipEditor>("plugin.clips");
+        clips && clips->held(boundKey_[n], n0, nullptr, 0, false))
+    {
+        state_.markStepKeysEdited();
+        changedSinceFrame_ = true;
+        return true;
+    }
     if (spec == nullptr || ! spec->lockable)
         return false;
     const auto key = boundKey_[n];
@@ -513,6 +558,8 @@ bool Shell::tapLockEnd(int n0)
 
 void Shell::updateStripModel(double nowMs)
 {
+    if (state_.quickSource && (quickScope_ != state_.trackScope() || (midiMap && midiMap->active())))
+        state_.quickSource = 0;
     resolveStrip();
     auto& m = strip_.model();
     m.stepHeld = state_.stepHeld;
@@ -625,6 +672,34 @@ void Shell::updateStripModel(double nowMs)
             c.motion = static_cast<std::uint8_t>(mark), c.motionLane = lane;
         if (stripOwner_ != nullptr && ! popupStrip_)
             stripOwner_->stripColumn(static_cast<int>(n), c);
+        if (state_.stepHeld && ! popupStrip_ && c.spec)
+            if (const auto* clips = viewAs<screens::ClipEditor>("plugin.clips"))
+                clips->held(key, static_cast<int>(n), &c, 0, c.fine);
+        if (state_.quickSource && ! state_.stepHeld && ! popupStrip_ && ! key.starts_with("matrix.") && c.spec)
+        {
+            using Routes = screens::QuickRoutes;
+            const auto* routes = viewAs<Routes>("mod.quick");
+            const auto r = routes ? routes->route(key, state_.quickSource == 1, 0) : Routes::Result {};
+            auto& label = quickLabels_[n];
+            if (r.status == Routes::Linked)
+                label.format("%s %+d%%", state_.quickSource == 1 ? "AT" : "LFO",
+                             Routes::percent(r.amount, r.low, r.high));
+            else
+                label.set(r.status == Routes::Free ? "LINK" : r.status == Routes::Full ? "FULL" : "-");
+            auto& depth = quickSpecs_[n];
+            depth = {};
+            depth.label = c.spec->label;
+            depth.bipolar = r.low < 0;
+            depth.minValue = static_cast<float>(r.low);
+            depth.maxValue = static_cast<float>(r.high);
+            c.spec = &depth;
+            c.value = static_cast<float>(r.amount);
+            c.valueText = label.view();
+            c.subReadout = r.muted ? "MUTED" : "";
+            c.hasLive = false;
+            c.disabled = c.disabled || r.status == Routes::Unsupported || r.status == Routes::Full;
+            c.motion = 0;
+        }
         // The DECAY MODE indicator has only two positions, even for a saved finite HOLD near 128.
         if (c.spec == &screens::amp2000::kDecayMode)
         {
@@ -770,6 +845,11 @@ void Shell::updateFrameModels(double nowMs)
     // A body that shows a slot with presets puts its PRESET card in slot E (gui/core/Presets.h).
     auto* presets = presetOwner_ != nullptr ? presetOwner_->presetSource() : nullptr;
     cb.preset = presets != nullptr && presets->info(presetInfo_);
+    cb.activeSource = state_.quickSource;
+    cb.showSources = (state_.shift || state_.quickSource) && ! popupOpen() && ! (midiMap && midiMap->active()) &&
+                     (state_.quickSource || ! state_.stepHeld) && cb.kind != ContextBarKind::None &&
+                     (cb.kind != ContextBarKind::Menu || s.id == "home" || s.id == "mixer" || cb.preset) &&
+                     viewAs<screens::QuickRoutes>("mod.quick") != nullptr;
     cb.presetKey = {};
     if (cb.preset)
     {
@@ -1168,6 +1248,19 @@ void Shell::contextAction(ContextBar::Item item)
     const auto current = nav_.current().id;
     switch (item)
     {
+    case ContextBar::PressureKey:
+    case ContextBar::LfoKey:
+    {
+        if (! cb.showSources || (! state_.shift && ! state_.quickSource) || state_.stepHeld || popupOpen())
+            break;
+        const int source = item == ContextBar::PressureKey ? 1 : 2;
+        state_.quickSource = state_.quickSource == source ? 0 : source;
+        quickScope_ = state_.trackScope();
+        dragColumn_ = -1;
+        stripShiftTap_ = false;
+        changedSinceFrame_ = true;
+        break;
+    }
     case ContextBar::SlotA:
         if (cb.back)
             back();
@@ -1373,7 +1466,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
             {
                 if (state_.stepHeld > 0)
                     tapLockEnd(dragColumn_);
-                else if (stripOwner_ != nullptr && ! popupStrip_ && ! state_.shift && ! stripShiftTap_ &&
+                else if (stripOwner_ != nullptr && ! popupStrip_ && ! state_.shift && ! state_.quickSource &&
+                         ! stripShiftTap_ &&
                          strip_.columnAt(x, y) == dragColumn_ && std::abs(y - touchY_) < 8 * touch::kToCanvas)
                 {
                     if (stripTap_.id.empty())
@@ -1401,7 +1495,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     dragColumn_ = -1;
     stripDragged_ = false;
     stripTap_ = {};
-    stripShiftTap_ = state_.shift;
+    stripShiftTap_ = state_.shift && ! state_.quickSource;
     stripTouchScope_ = state_.trackScope();
     if (midiMap && midiMap->active() && y < L::statusH)
     {
@@ -1428,7 +1522,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         dragColumn_ = strip_.columnAt(x, y);
         if (mapColumn(dragColumn_))
             return;
-        if (dragColumn_ >= 0 && stripOwner_ && ! popupStrip_ && ! state_.shift && ! state_.stepHeld)
+        if (dragColumn_ >= 0 && stripOwner_ && ! popupStrip_ && ! state_.shift && ! state_.stepHeld &&
+            ! state_.quickSource)
             stripTap_ = stripOwner_->stripTapCommand(dragColumn_);
         dragY_ = y;
         // An M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks). Every column's badge is tried, not

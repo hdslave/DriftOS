@@ -53,7 +53,7 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources,
 {
     namespace tl = model::trackloop;
     const unsigned gen = genVoice_[static_cast<std::size_t>(w.scene)];
-    for (unsigned tracks = (pd.ownGridMask & (pd.tracksWithSteps | gen)) | sources; tracks != 0; tracks &= tracks - 1)
+    for (unsigned tracks = (pd.ownGridMask & (pd.tracksWithSteps | pd.clipTracks | gen)) | sources; tracks != 0; tracks &= tracks - 1)
     {
         const int t = std::countr_zero(tracks);
         const auto ti = static_cast<std::size_t>(t);
@@ -63,7 +63,7 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources,
             // FOLLOW ACTIONS: the source pattern's steps and loop for this track, the playing pattern's RESET.
             // GENERATE can still sound when that pattern stores no trigger.
             const PatternData* sp = installed(w.scene, src_[ti] - 1);
-            if (sp == nullptr || ((sp->tracksWithSteps & track) == 0 && (gen & track) == 0))
+            if (sp == nullptr || (((sp->tracksWithSteps | sp->clipTracks) & track) == 0 && (gen & track) == 0))
                 continue;
             auto g = sp->grids[ti];
             g.period = tl::resetQuarters(pd.reset, pd.length);
@@ -176,6 +176,14 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
             if (gs != nullptr && ! future)
                 markHeard(*gs, d, t);
+            // Advance STEP even on a rest. Never synthesize a trigger, which would also fire dormant native locks.
+            base::ClipBlock::Edge* clipEdge = nullptr;
+            if (! future && (&pd == installed(cur_.scene, cur_.pattern) || (srcMask_ & track) != 0) && (clipTracks_ & (1u << t)))
+            {
+                const auto clipFrame = std::max(firstFrame_, frameAt(at, p0_, ppf_));
+                if (clipFrame < frameEnd)
+                    clipEdge = clips_[static_cast<unsigned>(t)].add(s, clipFrame, ! stored);
+            }
             const bool play = gs != nullptr ? d.play || d.option : stored;
             const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
             if ((! stored && ! play) || (future && ! zeroVelocity))
@@ -234,6 +242,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.reacts()))) &&
                 ! finishGenerated(w, pd, router, *gs, d, c, t, gridAt, swung != gridAt))
                 continue;
+            if (clipEdge)
+                clipEdge->play = true;
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
             e.velocity = c.velocity;

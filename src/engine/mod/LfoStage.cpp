@@ -76,6 +76,16 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params
     p.aftertouchDestination = aftertouch;
     p.aftertouchDepth = signedDepth(l.aftertouchDepth);
     p.useAftertouchMappings = l.useAftertouchMappings;
+    if (l.mutedRoutes & 1)
+        p.destination = kNoDest;
+    if (l.mutedRoutes & 2)
+        p.destination2 = kNoDest;
+    if (l.mutedRoutes & 4)
+        p.envelopeDestination = kNoDest;
+    if (l.mutedRoutes & 8)
+        p.aftertouchDestination = kNoDest;
+    p.via = static_cast<float>(std::clamp(l.via, 0, 100)) * 0.01f;
+    p.via2 = static_cast<float>(std::clamp(l.via2, 0, 100)) * 0.01f;
     return p;
 }
 
@@ -87,6 +97,8 @@ void LfoStage::prepare(double sampleRate) noexcept
     for (auto& l : lfo_)
         l.prepare(sampleRate);
     locks_ = {};
+    velocity_ = {};
+    pluginMask_ = 0;
     amount_ = {};
     speedSet_.fill(-1.0f);
     applied_.fill(kNoDest); // the engine prepares the matrix (all slots cleared) together with the stage
@@ -120,6 +132,17 @@ void LfoStage::setParams(int scene, int track, const LfoParams& p) noexcept
     mask = static_cast<std::uint16_t>(p.useAftertouchMappings ? mask | bit : mask & ~bit);
     if (sc == scene_)
         dirty_ = static_cast<std::uint16_t>(dirty_ | (1u << t));
+}
+
+void LfoStage::setRoutes(int scene, int track, const base::RouteBank& bank) noexcept
+{
+    const int sc = scene & (kScenes - 1);
+    auto& current = banks_[static_cast<unsigned>(sc)][ti(track)];
+    if ((! bank.count && ! current.count) || current == bank)
+        return;
+    current = bank;
+    if (sc == scene_)
+        dirty_ = static_cast<std::uint16_t>(dirty_ | (1u << ti(track)));
 }
 
 void LfoStage::setSyncTable(model::lfo::SyncTable t) noexcept
@@ -199,7 +222,7 @@ void LfoStage::configure(int track, const LfoParams& p) noexcept
     configureWave(l, speedSet_[ti(track)], locks_[ti(track)], p);
     const bool primary = p.destination < kNoDest && ! params::isStepLfoTarget(p.destination) && l.depth() > 0.0f;
     const bool second = p.destination2 < kNoDest && ! params::isStepLfoTarget(p.destination2) && p.depth2 != 0;
-    const bool routed = (! p.bypass && (primary || second)) ||
+    const bool routed = banks_[static_cast<unsigned>(scene_)][ti(track)].count || (! p.bypass && (primary || second)) ||
                         (p.envelopeDestination < kNoDest && p.envelopeDepth != 0) ||
                         (p.aftertouchDestination < kNoDest && p.aftertouchDepth != 0);
     const auto bit = static_cast<std::uint16_t>(1u << track);
@@ -265,6 +288,7 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         scene_ = scene;
         dirty_ = 0xFFFF; // the scene's own LFO settings; the phases keep running
         envelope_.fill({});
+        velocity_.fill(0);
     }
     const auto& sp = params_[static_cast<std::size_t>(scene)];
     const bool start = ctx.startedThisBlock;
@@ -290,6 +314,8 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
             (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half || e.kind == notes::NoteKind::LockOnly))
             applyLocks(e.track, e.locks);
         const auto& p = sp[t];
+        if ((e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half) && e.velocity)
+            velocity_[t] = static_cast<float>(e.velocity) / 127.0f;
         if (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half)
             envelope_[t] = {p.envelopeAttack == 0 ? 1.0f : 0.0f, attackStep_[p.envelopeAttack],
                             durationBlocks_[p.envelopeAttack], durationBlocks_[p.envelopeHold]};
@@ -319,7 +345,12 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         const auto bit = 1u << t;
         const bool reconfigured = (dirty_ & bit) != 0;
         if (reconfigured)
+        {
             configure(t, p);
+            matrix.clear(t, ModSource::Matrix);
+            pluginMask_ &= ~bit;
+            offsets_[i].count = 0;
+        }
         if (start) // every mode restarts with the transport (FREE "runs from transport start"; renders repeat)
             l.restartAt(hasStepRoute(p) ? edge : ctx.ppqStart);
         if (((restart >> t) & 1u) != 0)
@@ -338,6 +369,10 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
             continue;
         }
 
+        const auto& bank = banks_[static_cast<unsigned>(scene)][i];
+        const float at = i < pressure.size() ? clampF(pressure[i], 0.0f, 1.0f) : 0.0f;
+        const auto via = [at](float weight) noexcept { return 1.0f - weight * (1.0f - at); };
+        const float primary = v * l.depth() * via(p.via);
         const bool active = ! p.bypass && p.destination < kNoDest && ! params::isStepLfoTarget(p.destination) &&
                             l.depth() > 0.0f; // LFO-009
         const params::ParamId dest = active ? p.destination : kNoDest;
@@ -345,19 +380,19 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
             matrix.clear(t, applied_[i], ModSource::Lfo);
         applied_[i] = kNoDest;
         amount_[i] = 0.0f;
-        if (active && matrix.set(t, dest, ModSource::Lfo, ModKind::Offset, v * l.depth())) // FX-084: lfoOut · depth
+        if (active && matrix.set(t, dest, ModSource::Lfo, ModKind::Offset, primary)) // FX-084: lfoOut · depth
         {
             applied_[i] = dest;
-            amount_[i] = v * l.depth();
+            amount_[i] = primary;
         }
         const auto dest2 = p.bypass || p.depth2 == 0 || params::isStepLfoTarget(p.destination2)
                                ? kNoDest : p.destination2;
-        publishRoute(matrix, t, ModSource::LfoSecond, dest2, applied2_[i], v * depthAmount(p.depth2));
+        publishRoute(matrix, t, ModSource::LfoSecond, dest2, applied2_[i], v * depthAmount(p.depth2) * via(p.via2));
 
         auto& shape = envelope_[i];
         const auto envDest = p.envelopeDepth == 0 ? kNoDest : p.envelopeDestination;
         float env = 0.0f;
-        if (envDest < kNoDest)
+        if (envDest < kNoDest || bank.envelope)
         {
             if (p.envelopeDecay > 0)
             {
@@ -382,7 +417,25 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         publishRoute(matrix, t, ModSource::Envelope, env > 0.0f ? envDest : kNoDest,
                      appliedEnvelope_[i], env * depthAmount(p.envelopeDepth));
 
-        const float at = i < pressure.size() ? clampF(pressure[i], 0.0f, 1.0f) : 0.0f;
+        // Accumulate the four sources once per destination. The held clip, if any, supplies its base.
+        if (bank.count)
+        {
+            auto& out = offsets_[i];
+            out.count = 0;
+            for (unsigned n = 0; n < bank.count; ++n)
+            {
+                const auto& entry = bank.entries[n];
+                const auto& depth = entry.depth;
+                const float delta = at * depth[0] + (p.bypass ? 0.0f : v * depth[1] * via(entry.via)) +
+                                    env * depth[2] + velocity_[i] * depth[3];
+                if (entry.target.plugin)
+                    out.items[out.count++] = {entry.target, delta};
+                else
+                    matrix.set(t, static_cast<ParamId>(entry.target.id), ModSource::Matrix, ModKind::Offset, delta);
+            }
+            if (out.count)
+                pluginMask_ |= bit;
+        }
         const auto atDest = ! (at > 0.0f) || p.aftertouchDepth == 0 ? kNoDest : p.aftertouchDestination;
         publishRoute(matrix, t, ModSource::Aftertouch, atDest, appliedAftertouch_[i],
                      at * depthAmount(p.aftertouchDepth));
@@ -480,6 +533,8 @@ void LfoStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     auto& p = params_[static_cast<std::size_t>(scene & (kScenes - 1))];
     auto& mask = aftertouchMappings_[static_cast<std::size_t>(scene & (kScenes - 1))];
     mask = exchangeBits(mask, static_cast<int>(i), static_cast<int>(j));
+    auto& bank = banks_[static_cast<std::size_t>(scene & (kScenes - 1))];
+    std::swap(bank[i], bank[j]);
     std::swap(p[i], p[j]); // the image's setParams then finds them unchanged: no reconfigure
     if (! live)
         return;
@@ -491,6 +546,9 @@ void LfoStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(appliedEnvelope_[i], appliedEnvelope_[j]);
     std::swap(appliedAftertouch_[i], appliedAftertouch_[j]);
     std::swap(envelope_[i], envelope_[j]);
+    std::swap(velocity_[i], velocity_[j]);
+    std::swap(offsets_[i], offsets_[j]);
+    pluginMask_ = exchangeBits(pluginMask_, static_cast<int>(i), static_cast<int>(j));
     std::swap(amount_[i], amount_[j]);
     std::swap(speedSet_[i], speedSet_[j]);
     dirty_ = exchangeBits(dirty_, static_cast<int>(i), static_cast<int>(j));

@@ -11,6 +11,8 @@
 // input, a SEND slot returns silence. Registered as "plugin", every slot kind; the model's EffectType::Plugin.
 #pragma once
 
+#include "base/PluginClips.h"
+
 #include "fx/EffectBase.h"
 #include "fx/effects/Effects.h"
 
@@ -33,6 +35,7 @@ public:
     virtual void drop(const ProcessContext& ctx) noexcept = 0;
     // The code it runs in, as engine::sources::InstrumentSource::library(): one key per loaded plug-in binary; null =
     // not known (every null key counts as one binary). Any thread.
+    virtual void syncClips(const base::ClipBlock&, int) noexcept {}
     virtual const void* library() const noexcept { return nullptr; }
 
 protected:

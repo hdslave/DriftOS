@@ -7,6 +7,7 @@
 #include "model/MusicTime.h"
 #include "model/Pattern.h"
 
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -18,6 +19,13 @@ namespace
 // The owner: PatternData first (what the slot points at), then the storage its LockSets point into.
 struct PatternObject final : PatternData
 {
+    struct Storage
+    {
+        std::string id, symbol; // rt-ok: message-thread builder
+        std::vector<base::PluginLane::Point> points; // rt-ok: message-thread builder storage
+    };
+    std::vector<Storage> owners; // rt-ok: message-thread builder storage
+    std::vector<base::PluginLane> lanes; // rt-ok: message-thread builder storage
     std::vector<notes::LockSet> sets;  // rt-ok: message-thread builder storage
     std::vector<float> values;         // rt-ok: message-thread builder storage
     std::vector<std::uint8_t> change;  // rt-ok: message-thread builder storage
@@ -47,6 +55,45 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
     d.trackMutes = trackMask(in.trackMutes);
     d.trackSolos = trackMask(in.trackSolos);
     d.midiPrograms = in.midiPrograms;
+    if (! in.pluginClips.empty())
+    {
+        static std::atomic<std::uint64_t> revision {0};
+        d.clipRevision = revision.fetch_add(1, std::memory_order_relaxed) + 1;
+        const auto capacity = std::min(in.pluginClips.size(), std::size_t(base::kTracks * base::kPluginLanes));
+        p->owners.reserve(capacity); // rt-ok: message-thread builder
+        p->lanes.reserve(capacity); // rt-ok: message-thread builder
+        for (unsigned t = 0; t < static_cast<unsigned>(base::kTracks); ++t)
+        {
+            const auto first = p->lanes.size();
+            for (const auto& c : in.pluginClips)
+            {
+                if (c.track != static_cast<int>(t) || ! c.enabled || c.pluginId.empty() || c.insert < -1 ||
+                    c.insert >= base::kInsertsPerTrack || ! (c.low < c.high) || c.points.empty() ||
+                    p->lanes.size() - first >= base::kPluginLanes)
+                    continue;
+                auto& storage = p->owners.emplace_back(); // rt-ok: message-thread builder
+                storage.id = c.pluginId;
+                storage.symbol = c.symbol;
+                for (const auto& point : c.points)
+                    if (point.step >= 0 && point.step < d.length && std::isfinite(point.value) &&
+                        point.value >= c.low && point.value <= c.high &&
+                        (storage.points.empty() || storage.points.back().step < point.step))
+                        storage.points.push_back({point.step, point.value, point.latch}); // rt-ok: message-thread builder
+                if (storage.points.empty())
+                {
+                    p->owners.pop_back();
+                    continue;
+                }
+                p->lanes.push_back({c.insert, storage.id, storage.symbol, c.paramId, c.low, c.high, c.stepped, // rt-ok: message-thread builder
+                                    storage.points});
+            }
+            if (p->lanes.size() != first)
+            {
+                d.clips[t] = std::span<const base::PluginLane>(p->lanes).subspan(first);
+                d.clipTracks |= static_cast<std::uint16_t>(1u << t);
+            }
+        }
+    }
 
     // One LockSet per locked (step, track): the model keeps its locks sorted by (step, track, slot).
     std::array<std::array<std::uint16_t, base::kTracks>, base::kStepsPerPattern> index {};

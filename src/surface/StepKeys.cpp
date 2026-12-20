@@ -119,8 +119,11 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
             {
                 const int track = shell_.selectedTrack();
                 press = {step, scene, pattern, track};
-                press.added = perf_.setStepTrigger(scene, pattern, track, step, true,
-                                                   1 + std::clamp(shell_.stepEntry(), 0, 2));
+                const int entry = 1 + std::clamp(shell_.stepEntry(), 0, 2);
+                if (shell_.deferStepEntry())
+                    press.deferredEntry = entry;
+                else
+                    press.added = perf_.setStepTrigger(scene, pattern, track, step, true, entry);
             }
         }
         else if (press.patternStep >= 0)
@@ -129,7 +132,17 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
             press = {};
             if (! target.added && ! target.lockWritten && ! shell_.stepKeyEdited(key) &&
                 target.patternStep < perf_.patternLength(target.scene, target.pattern))
+            {
+                if (target.deferredEntry)
+                {
+                    if (target.scene != scene || target.pattern != pattern || target.track != shell_.selectedTrack() ||
+                        ! shell_.deferStepEntry())
+                        return false;
+                    if (perf_.setStepTrigger(scene, pattern, target.track, target.patternStep, true, target.deferredEntry))
+                        return false;
+                }
                 perf_.setStepTrigger(target.scene, target.pattern, target.track, target.patternStep, false, 1);
+            }
         }
         return false; // the shell sees the step keys too (hold + turn = a lock)
     }

@@ -369,9 +369,22 @@ void Instance::publishSnapshot() noexcept
         }
     }
     auto next = std::make_unique<ParamSnapshot>();
+    next->plugin = base::routeToken(info_.id);
     next->entries.reserve(params_.size());
     for (const auto& p : params_)
-        next->entries.push_back({p.id, p.cookie});
+    {
+        const auto* old = snapshot_ ? snapshot_->find(p.id) : nullptr;
+        auto base = old ? old->base : std::make_shared<ClipBase>();
+        base->value.store(value(p.id), std::memory_order_release);
+        std::string symbol;
+        if (lv2Description_)
+            for (const auto& port : lv2Description_->ports)
+                if (port.index == p.id && port.input && port.type == lv2::PortType::Control)
+                    symbol = port.symbol;
+        next->entries.push_back({p.id, p.cookie, std::move(base), p.minValue, p.maxValue, p.stepped(),
+                                 ! p.readOnly() && ! p.hidden(), std::move(symbol)});
+        next->entries.back().port = base::routeToken(next->entries.back().symbol);
+    }
     std::sort(next->entries.begin(), next->entries.end(),
               [](const ParamSnapshot::Entry& a, const ParamSnapshot::Entry& b) noexcept { return a.id < b.id; });
     // Dekker pattern with rtParam() (seq_cst on snapshotPub_ and inAudioCall_): if pruneRetiredSnapshots()
@@ -387,6 +400,31 @@ void Instance::pruneRetiredSnapshots() noexcept
 {
     if (inAudioCall_.load(std::memory_order_seq_cst) == 0)
         retiredSnapshots_.clear();
+}
+
+double Instance::effectiveValue(clap_id id) const noexcept
+{
+    if (const auto* e = snapshot_ ? snapshot_->find(id) : nullptr;
+        e && e->base->active.load(std::memory_order_acquire))
+        return e->base->effective.load(std::memory_order_acquire);
+    return value(id);
+}
+
+void Instance::cacheValue(std::size_t index, double v) noexcept
+{
+    values_[index] = v;
+    if (const auto* e = snapshot_ ? snapshot_->find(params_[index].id) : nullptr)
+        e->base->value.store(v, std::memory_order_release);
+}
+
+std::vector<ParamValue> Instance::clipBases() const
+{
+    std::vector<ParamValue> out;
+    if (snapshot_)
+        for (const auto& e : snapshot_->entries)
+            if (e.base->played.load(std::memory_order_acquire) && e.writable)
+                out.push_back({e.id, value(e.id)});
+    return out;
 }
 
 void Instance::refreshParams()
@@ -419,6 +457,10 @@ void Instance::refreshParams()
         double v = p.defaultValue;
         if (paramsExt_->get_value != nullptr)
             paramsExt_->get_value(plugin_, p.id, &v);
+        // A rescan while a step is playing reports the temporary plug-in value.
+        if (const auto* old = snapshot_ ? snapshot_->find(p.id) : nullptr;
+            old && old->base->active.load(std::memory_order_acquire))
+            v = old->base->value.load(std::memory_order_acquire);
         paramIndex_[p.id] = params_.size();
         params_.push_back(std::move(p));
         values_.push_back(v);
@@ -567,7 +609,7 @@ void Instance::idle(std::uint32_t nowMs)
             if (const auto& p = output.param(k); p.kind == OutputEvents::Param::Value && std::isfinite(p.value))
                 if (auto it = paramIndex_.find(p.id); it != paramIndex_.end())
                 {
-                    values_[it->second] = p.value;
+                    cacheValue(it->second, p.value);
                     ++paramsSerial_;
                 }
         if (paramsSerial_ != serial)
@@ -630,7 +672,7 @@ void Instance::drainFromAudio()
                     ownEdit = true;
                     recent_.remember(params_[it->second]);
                 }
-                values_[it->second] = p.value;
+                cacheValue(it->second, p.value);
                 any = true;
             }
     if (any)
@@ -693,7 +735,7 @@ void Instance::discardClearedParamEdits()
         }
         if (edit.kind == OutputEvents::Param::Value)
         {
-            values_[found->second] = edit.value;
+            cacheValue(found->second, edit.value);
             undelivered_.push_back({queued_, edit.id, edit.value});
         }
     }
@@ -751,7 +793,7 @@ int Instance::adoptPluginValues(std::span<const double> before)
         if (params_[k].readOnly() || ! activated_ || ! queueParam(OutputEvents::Param::Value, params_[k].id, v))
         {
             // Read-only, or inactive (the plug-in already holds it: nothing to supersede), or the queue is full.
-            values_[k] = v;
+            cacheValue(k, v);
             ++paramsSerial_;
             noteStateChange();
         }
@@ -777,7 +819,7 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
         return false;
     if (kind == OutputEvents::Param::Value)
     {
-        values_[it->second] = v;
+        cacheValue(it->second, v);
         ++paramsSerial_;
         noteStateChange(); // the plug-in's state changes with it
     }
@@ -920,7 +962,14 @@ base::Result<std::vector<std::byte>> Instance::saveState()
     if (stateExt_ == nullptr)
         return saveParamsState(); // from the cache: the queued edits are in it
     std::uint64_t delivered = 0;
-    return saveClapState(delivered);
+    auto live = saveClapState(delivered);
+    const auto bases = clipBases();
+    if (! live || bases.empty())
+        return live;
+    auto result = saveThroughCopy(live.value(), delivered, bases);
+    if (! result)
+        dirty_.store(true, std::memory_order_release);
+    return result;
 }
 
 base::Result<std::vector<std::byte>> Instance::saveSettledState(std::uint32_t waitMs,
@@ -940,9 +989,14 @@ base::Result<std::vector<std::byte>> Instance::saveSettledState(std::uint32_t wa
     }
     std::uint64_t delivered = 0;
     auto live = saveClapState(delivered);
-    if (! live || (delivered == target && finalValues.empty()))
+    auto bases = clipBases();
+    if (! live || (delivered == target && finalValues.empty() && bases.empty()))
         return live;
-    return saveThroughCopy(live.value(), delivered, finalValues);
+    bases.insert(bases.end(), finalValues.begin(), finalValues.end());
+    auto result = saveThroughCopy(live.value(), delivered, bases);
+    if (! result)
+        dirty_.store(true, std::memory_order_release);
+    return result;
 }
 
 base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered,

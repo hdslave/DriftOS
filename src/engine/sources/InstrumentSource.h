@@ -11,6 +11,8 @@
 // no lock, no system call.
 #pragma once
 
+#include "base/PluginClips.h"
+
 #include "engine/BlockContext.h"
 #include "engine/notes/NoteEvent.h"
 
@@ -30,6 +32,7 @@ public:
     // The code this instrument runs in: one key per loaded plug-in binary, the same for every instance of it (the
     // fork-join keeps the tracks of one binary on one thread in a block, engine/mix/TrackSlot). Null = not known: every
     // instrument with a null key is counted as one binary.
+    virtual void syncClips(const base::ClipBlock&, int) noexcept {}
     virtual const void* library() const noexcept { return nullptr; }
 };
 } // namespace engine::sources

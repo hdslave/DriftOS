@@ -132,24 +132,6 @@ bool knownTarget(AppContext& ctx, const Link& l)
     return mfx::target(l.param) || (effectKey(l.param) && ctx.host->values().spec(l.param));
 }
 
-plugin::clap::Instance* instance(AppContext& ctx, int scene, int t, int slot)
-{
-    auto* host = ctx.plugins;
-    if (! host)
-        return nullptr;
-    if (slot >= 0)
-    {
-        if (! host->currentFx(scene, slot, t))
-            return nullptr;
-        return &host->fx().node(scene, domain::fxEngineSlot(slot, t))->instance();
-    }
-    const auto& tr = ctx.bus->project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(t)];
-    if (tr.type != model::TrackType::Plugin || ! host->tracks().live(scene, t))
-        return nullptr;
-    auto& inst = host->tracks().node(scene, t)->instance();
-    return inst.info().id == tr.plugin.id ? &inst : nullptr;
-}
-
 // Resolve a displayed encoder once. A different plug-in page must never redirect a saved mapping.
 Target targetOf(AppContext& ctx, std::string_view key, std::uint16_t scope, IdText& idText)
 {
@@ -180,7 +162,7 @@ Target targetOf(AppContext& ctx, std::string_view key, std::uint16_t scope, IdTe
     else if (gui::screens::PluginKnobs::isKey(key) || gui::screens::homePluginIndex(key) >= 0 ||
              track::PluginFx::parse(key, slot, knob))
     {
-        auto* inst = instance(ctx, scene, t, slot);
+        auto* inst = track::livePlugin(ctx, scene, t, slot);
         if (! inst)
             return {};
         std::uint32_t id = CLAP_INVALID_ID;
@@ -282,7 +264,7 @@ void setPlugin(AppContext& ctx, const Link& l, int scene, int t, Motion motion)
     const int slot = fxSlot(l.param);
     if (l.param != "plugin" && (slot < 0 || ! l.param.ends_with(".plugin")))
         return;
-    auto* inst = instance(ctx, scene, t, slot);
+    auto* inst = track::livePlugin(ctx, scene, t, slot);
     if (! inst || inst->info().id != l.pluginId || l.pluginParam.empty())
         return;
     const auto id = track::parameterId(*inst, l.pluginParam);

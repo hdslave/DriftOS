@@ -221,6 +221,28 @@ TEST_CASE("LV2 forwards Worker responses and StateChanged events to the host's d
     CHECK_FALSE(inst->stateDirty());
 }
 
+TEST_CASE("matrix: insert targets use the LV2 symbol after a port moves", "[matrix]")
+{
+    plugin::clap::DsoRegistry registry;
+    const bool moved = GENERATE(false, true);
+    auto inst = make(registry, kGain, Role::Effect, moved ? LV2_REINDEXED_DIR : LV2_FIXTURE_DIR);
+    REQUIRE(inst->activate(44100.0));
+    const auto* p = inst->param(moved ? 5 : 4);
+    REQUIRE(p);
+    base::PluginOffset offset {{base::routeToken(kGain), base::routeToken("gain"), UINT32_MAX, 2,
+                                p->minValue, p->maxValue}, 0.25f};
+    base::ClipBlock clip;
+    clip.offsets = {&offset, 1};
+    Block block;
+    inst->syncClips(clip, 2);
+    REQUIRE(block.run(*inst));
+    CHECK(block.outL[20] == Catch::Approx(0.375));
+    CHECK(inst->value(p->id) == Catch::Approx(0.5));
+    inst->syncClips({}, 2);
+    REQUIRE(block.run(*inst));
+    CHECK(block.outL[20] == Catch::Approx(0.25));
+}
+
 TEST_CASE("LV2 saves control symbols across port index changes")
 {
     plugin::clap::DsoRegistry registry;

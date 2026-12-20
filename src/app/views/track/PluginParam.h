@@ -7,8 +7,17 @@
 #include <algorithm>
 #include <charconv>
 
+namespace app { struct AppContext; }
+
 namespace app::track
 {
+plugin::clap::Instance* livePlugin(AppContext&, int scene, int track, int slot);
+
+// Resolve the currently displayed bank once for both lock creation and live modulation.
+struct Shared;
+const plugin::clap::ParamInfo* visibleControl(Shared&, plugin::clap::Instance&, int slot, int control,
+                                            std::string_view& group, bool& fine);
+
 inline bool assignable(const plugin::clap::ParamInfo* p)
 {
     return p && p->assignable();

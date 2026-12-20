@@ -189,6 +189,24 @@ struct Send // SendData
     friend bool operator== (const Send&, const Send&) = default;
 };
 
+// Additional matrix links. Native keys retain the four original destination fields when already assigned.
+// A plug-in address never relies on the visible label, control bank or display order.
+struct ModLink
+{
+    std::string key, pluginId, symbol, device, group, name;
+    int insert = -1;
+    std::uint32_t paramId = UINT32_MAX;
+    double low = 0, high = 1;
+    int source = 0, depth = 0, via = -1; // AT, LFO, ENV, VEL. Signed percent. -1 means no via.
+    bool enabled = true;
+    Unknown unknown {};
+    bool sameTarget(const ModLink& o) const noexcept
+    {
+        return key == o.key && insert == o.insert && pluginId == o.pluginId && symbol == o.symbol && paramId == o.paramId;
+    }
+    friend bool operator==(const ModLink&, const ModLink&) = default;
+};
+
 struct Lfo // LfoData
 {
     double speed = 21.0; // the stock default
@@ -201,6 +219,9 @@ struct Lfo // LfoData
     int envelopeDepth = 0, envelopeDecay = 64; // zero decay follows the amp envelope
     bool useAftertouchMappings = false;
     int aftertouchDepth = 0;
+    std::vector<ModLink> links;
+    int mutedRoutes = 0; // one bit per legacy destination
+    int via = -1, via2 = -1;
     LfoShape shape = LfoShape::Sine;
     LfoTriggerMode triggerMode = LfoTriggerMode::Retrigger; // the stock default (TRIGGER)
     LfoTriggerOn triggerOn = LfoTriggerOn::Pad;

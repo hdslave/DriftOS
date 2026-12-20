@@ -49,6 +49,8 @@ public:
     virtual base::BarSelection& barSelection() { return bars_; }
     virtual bool sequenceStepHeld() const { return false; }
     virtual int stepEntry() const { return 0; }
+    // A clip may belong to a rest. Wait for release to distinguish entering a note from writing a clip.
+    virtual bool deferStepEntry() const { return false; }
     // True while the held physical step key `key` (1–16) was used for a touch-screen edit (lock, lock-end).
     virtual bool stepKeyEdited(int /*key*/) const { return false; }
     // A pad hit for the screen's track tiles (HOME's flash).

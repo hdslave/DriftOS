@@ -1790,7 +1790,7 @@ private:
             ctx.measure ? ctx.measure(TextStyleId::Label, "AUTOMATION") : 104.0f; // the caption starts past it
         const auto* mv = host_->viewAs<MotionView>("motion");
         const int length = mv != nullptr ? std::clamp(mv->length, 1, base::kStepsPerPattern) : MotionView {}.length;
-        const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) + mv->recordedLanes : 0;
+        const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) + mv->recordedLanes + mv->pluginLanes : 0;
         const base::StepMask stepMask = mv != nullptr ? (mv->stepsMask | mv->recordedSteps) : base::StepMask{};
         const auto steps = static_cast<int>(stepMask.count());
         if (params == 0)

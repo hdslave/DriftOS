@@ -21,10 +21,12 @@
 //
 // Threads: everything but prepare() runs on the audio thread, inside the engine block, in this order:
 //   sequencer/router (triggers, step locks)  →  sources call set()/clear()  →  applyBlock() once  →  voices
-// Fixed arrays (16 tracks × 8 destination slots × the sources); nothing allocates, locks or does I/O. Dirty flags: a
+// Fixed arrays (tracks × destination slots × sources); nothing allocates, locks or does I/O. Dirty flags: a
 // slot is applied when its value changed, when it was touched (touch(): the destination's base changed — a step
 // lock, a scene switch) or once when its last source was cleared (release); free slots cost nothing.
 #pragma once
+
+#include "base/PluginClips.h"
 
 #include "engine/Block.h"
 #include "engine/mod/ModValue.h"
@@ -32,6 +34,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 
 namespace engine::fxbank
 {
@@ -50,6 +53,7 @@ enum class ModSource : std::uint8_t // ascending Override priority: the live str
     Envelope,
     Aftertouch,
     AftertouchMappings,
+    Matrix,
     Count
 };
 enum class ModKind : std::uint8_t
@@ -58,8 +62,10 @@ enum class ModKind : std::uint8_t
     Override // replaces the base (absolute normalised value 0–1)
 };
 
-constexpr int kModDestsPerTrack = 19; // existing routes plus eight pad-pressure mappings
+constexpr int kModDestsPerTrack = 19 + base::kMatrixTargets; // includes the pad-pressure mappings
 constexpr int kModSources = static_cast<int>(ModSource::Count);
+static_assert(kModDestsPerTrack <= std::numeric_limits<std::uint32_t>::digits);
+static_assert(kModSources <= std::numeric_limits<std::uint16_t>::digits);
 constexpr params::ParamId kNoDest = params::ParamId::Count_;
 
 // playback.pitch is −24…+24 st: a pitch offset in cents as a normalised Offset, and back (the strip's +200 cents =
@@ -131,8 +137,8 @@ private:
         params::ParamId dest = kNoDest;
         float value[kModSources] {};
         float pressureWeight = 1.0f;
-        std::uint8_t sources = 0;   // bit s = source s contributes
-        std::uint8_t overrides = 0; // bit s = source s is an Override
+        std::uint16_t sources = 0;   // bit s = source s contributes
+        std::uint16_t overrides = 0; // bit s = source s is an Override
         bool dirty = false;         // apply in the next applyBlock()
         bool applied = false;       // the destination currently holds a modulation (release it when emptied)
         bool stale = false;

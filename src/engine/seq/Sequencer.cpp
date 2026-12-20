@@ -708,6 +708,10 @@ void Sequencer::joinFrozen(const BlockContext& ctx, const BlockBuffers::Timing& 
 
 void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& timing, notes::NoteRouter& router) noexcept
 {
+    previousClips_ = clipTracks_;
+    clipTracks_ = 0;
+    for (auto mask = previousClips_; mask; mask &= mask - 1)
+        clips_[static_cast<unsigned>(std::countr_zero(mask))] = {};
     pushed_ = 0;
     numZeroFades_ = 0;
     numPrintStarts_ = 0;
@@ -1008,6 +1012,22 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         }
     }
     const unsigned sources = w.scene == srcScene_ && w.pattern == srcPattern_ ? srcMask_ : 0;
+    if (current)
+    {
+        for (auto mask = unsigned(pd->clipTracks) | sources; mask; mask &= mask - 1)
+        {
+            const unsigned t = static_cast<unsigned>(std::countr_zero(mask));
+            const auto* source = (sources & (1u << t)) ? installed(w.scene, src_[t] - 1) : pd;
+            auto& block = clips_[t];
+            if (source && ! source->clips[t].empty())
+            {
+                clipTracks_ |= 1u << t;
+                block.lanes = source->clips[t];
+                block.revision = source->clipRevision;
+                block.reset = ctxReset_;
+            }
+        }
+    }
     const unsigned gen = genVoice_[static_cast<std::size_t>(w.scene)] & ~static_cast<unsigned>(pd->frozenGenerators);
     const unsigned recording =
         genEnabled_[static_cast<std::size_t>(w.scene)] & ~static_cast<unsigned>(pd->frozenGenerators);
@@ -1023,7 +1043,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             return;
         }
     }
-    const unsigned voiced = pd->tracksWithSteps | gen;
+    const unsigned voiced = pd->tracksWithSteps | pd->clipTracks | gen;
     const unsigned ownTracks = pd->ownGridMask & voiced;
     const unsigned mainTracks = voiced & ~(pd->ownGridMask | sources);
     const double scanHi = zeroLockScanEnd(b, kEpsPpq, (pd->zeroVelocityTracks & mainTracks) != 0);
@@ -1083,7 +1103,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     for (int n = nLo; (mainTracks != 0 || pd->frozenTracks != 0) && n < nHi; ++n)
     {
         const int s = wrapStep(n, len);
-        unsigned tracks = (pd->stepTracks[static_cast<std::size_t>(s)] | gen) & mainTracks;
+        unsigned tracks = (pd->stepTracks[static_cast<std::size_t>(s)] | pd->clipTracks | gen) & mainTracks;
         const bool downbeat = s == 0 && pd->frozenTracks != 0;
         if (tracks == 0 && ! downbeat)
             continue;
@@ -1156,6 +1176,14 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
             if (gs != nullptr && ! future)
                 markHeard(*gs, d, t);
+            // Advance STEP even on a rest. Never synthesize a trigger, which would also fire dormant native locks.
+            base::ClipBlock::Edge* clipEdge = nullptr;
+            if (! future && current && (clipTracks_ & (1u << t)))
+            {
+                const auto clipFrame = std::max(firstFrame_, frameAt(at, p0_, ppf_));
+                if (clipFrame < frameEnd)
+                    clipEdge = clips_[static_cast<unsigned>(t)].add(s, clipFrame, ! stored);
+            }
             const bool play = gs != nullptr ? d.play || d.option : stored;
             const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
             if ((! stored && ! play) || (future && ! zeroVelocity))
@@ -1197,6 +1225,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.reacts()))) &&
                 ! finishGenerated(w, *pd, router, *gs, d, c, t, gridAt, grid != gridAt))
                 continue;
+            if (clipEdge)
+                clipEdge->play = true;
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
             e.velocity = c.velocity;

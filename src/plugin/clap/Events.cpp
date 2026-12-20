@@ -31,7 +31,7 @@ InputEvents::InputEvents() noexcept
     };
 }
 
-InputEvents::Item* InputEvents::slot(std::uint32_t time) noexcept
+InputEvents::Item* InputEvents::slot(std::uint32_t time, bool beforeNotes) noexcept
 {
     if (count_ >= kCapacity)
     {
@@ -39,8 +39,13 @@ InputEvents::Item* InputEvents::slot(std::uint32_t time) noexcept
         return nullptr;
     }
     std::uint32_t at = count_;
-    while (at > 0 && items_[at - 1].header.time > time) // stable: after every event at the same time
+    while (at > 0 && items_[at - 1].header.time > time)
         --at;
+    // The modulator needs this block's hits. Insert the resulting temporary values before those notes,
+    // preserving the order of the values themselves (a release followed by another point can share a frame).
+    if (beforeNotes)
+        while (at > 0 && items_[at - 1].header.time == time && items_[at - 1].header.type != CLAP_EVENT_PARAM_VALUE)
+            --at;
     for (std::uint32_t i = count_; i > at; --i)
         items_[i] = items_[i - 1];
     ++count_;
@@ -98,9 +103,9 @@ bool InputEvents::midi(std::uint32_t time, std::uint16_t port, std::uint8_t stat
     return true;
 }
 
-bool InputEvents::paramValue(std::uint32_t time, clap_id id, double value, void* cookie) noexcept
+bool InputEvents::paramValue(std::uint32_t time, clap_id id, double value, void* cookie, bool beforeNotes) noexcept
 {
-    Item* it = slot(time);
+    Item* it = slot(time, beforeNotes);
     if (it == nullptr)
         return false;
     clap_event_param_value_t p {};

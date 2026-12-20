@@ -166,6 +166,15 @@ struct MotionPart
         view.lanes &= visible;
         view.lanesHi &= visibleHi;
         view.stepsMask.reset();
+        view.pluginLanes = 0;
+        for (const auto& c : pat.pluginClips)
+            if (c.track == t)
+            {
+                ++view.pluginLanes;
+                for (const auto& point : c.points)
+                    if (point.step >= 0 && point.step < view.length)
+                        view.stepsMask[point.step] = true;
+            }
         for (const auto& lock : pat.locks)
             if (lock.track == static_cast<unsigned>(t) && lock.step < view.length &&
                 view.lane(static_cast<int>(lock.slot)))

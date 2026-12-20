@@ -34,6 +34,8 @@
 #include "gui/screens/effects/FxPluginView.h"
 #include "gui/screens/effects/PluginXy.h"
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/lfo/LfoView.h"
+#include "gui/screens/motion/MatrixView.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "unit/plugin/PluginTestUtil.h"
@@ -968,6 +970,61 @@ TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; no
     CHECK(fx.node(0, from) == node);
     CHECK(rig.engine.engine().fx().plugin(from) == node);
     rig.engine.sync().removeExchangeHook(hook);
+}
+
+TEST_CASE("matrix: a replaced insert stays visible offline and recovers its links when restored", "[matrix]")
+{
+    FxRig rig;
+    auto options = rig.options();
+    options.lv2Paths = {LV2_FIXTURE_DIR};
+    auto host = std::make_unique<app::PluginHost>(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                                                  [&] { return rig.bundle; }, std::move(options));
+    app::AppContext ctx;
+    ctx.plugins = host.get();
+    app::GuiHost gui(rig.bus, &rig.engine, {}, {}, ctx);
+    auto& router = gui.router();
+    using Quick = gui::screens::QuickRoutes;
+    const auto* quick = gui.shell().viewAs<Quick>("mod.quick");
+    const auto* matrix = gui.shell().viewAs<gui::screens::MatrixView>("mod.matrix");
+    REQUIRE(quick);
+    REQUIRE(matrix);
+    const auto* picker = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect"));
+    REQUIRE(picker);
+    int stereo = -1, lv2 = -1;
+    for (unsigned i = 0; i < picker->plugins.size(); ++i)
+    {
+        if (picker->plugins[i].id == "test.stereo")
+            stereo = static_cast<int>(i);
+        if (picker->plugins[i].id == "lv2:urn:hdslave:test:gain")
+            lv2 = static_cast<int>(i);
+    }
+    REQUIRE(stereo >= 0);
+    REQUIRE(lv2 >= 0);
+    REQUIRE(router.command({"fx.pluginSelect", 0, 0, lv2}));
+    host->frame(16, 0, -1);
+    REQUIRE(host->fx().live(0, 0));
+    const auto& links = rig.bus.project().scenes[0].tracks[0].lfo.links;
+    CHECK(quick->route("fx1.plugin.c1", true, 14).status == Quick::Linked);
+    CHECK(quick->route("fx1.plugin.c1", false, 7).status == Quick::Linked);
+    REQUIRE(links.size() == 2);
+    CHECK(links[0].insert == 0);
+    CHECK(links[0].symbol == "gain");
+    CHECK(links[1].source == 1);
+    REQUIRE(router.command({"fx.pluginSelect", 0, 0, stereo}));
+    CHECK(quick->route("fx1.plugin.c1", false, 9).status == Quick::Unsupported);
+    host->frame(32, 0, -1);
+    REQUIRE(host->fx().live(0, 0));
+    // This Gain is a stepped control on a different device. Neither route can move it.
+    CHECK(quick->route("fx1.plugin.c1", true, 9).status == Quick::Unsupported);
+    CHECK(host->fx().node(0, 0)->instance().value(42) == 25.0);
+    const auto rows = matrix->rows();
+    REQUIRE(rows.size() == 2);
+    CHECK_FALSE(rows[0].available);
+    CHECK_FALSE(rows[1].available);
+    REQUIRE(router.command({"fx.pluginSelect", 0, 0, lv2}));
+    host->frame(48, 0, -1);
+    CHECK(matrix->rows()[0].available);
+    CHECK(quick->route("fx1.plugin.c1", false, 0).amount == 7);
 }
 
 TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes the slot PLUGIN; the panel's keys turn "

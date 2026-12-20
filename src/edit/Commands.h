@@ -95,6 +95,26 @@ private:
 };
 
 // Sets a lock (a value) or clears it (nullopt). The value is the locked parameter's (ParamSpec unit, clamped).
+// One lane per parameter. An empty payload removes it. Keeping the index makes undo restore row order.
+class SetPluginClip final : public Command
+{
+public:
+    SetPluginClip(StepAt at, model::PluginClip clip, std::uint64_t gesture = 0, std::size_t row = SIZE_MAX)
+        : Command(CommandKind::SetPluginClip), at_(at), clip_(std::move(clip)), gesture_(gesture), row_(row) {}
+    std::string_view label() const override { return "PLUGIN CLIP"; }
+    void apply(model::Project&) override;
+    std::unique_ptr<Command> inverse(const model::Project&) const override;
+    bool merge(Command&, bool) override;
+    bool isNoOp(const model::Project&) const override;
+    void collectChanges(ChangeSet&) const override;
+    std::size_t sizeBytes() const override { return sizeof(*this) + heapBytes(clip_); }
+private:
+    StepAt at_;
+    model::PluginClip clip_;
+    std::uint64_t gesture_;
+    std::size_t row_;
+};
+
 class SetStepLock final : public Command
 {
 public:

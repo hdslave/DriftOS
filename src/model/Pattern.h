@@ -10,6 +10,8 @@
 
 #include <array>
 #include <cstdint>
+#include <algorithm>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -41,6 +43,46 @@ struct StepLock
     }
 };
 
+// Hosted parameters have no fixed LockSlot. Points are native units, sorted by zero-based step.
+// insert is the physical rack unit (never its position in the chain), -1 for the instrument.
+struct PluginPoint
+{
+    int step = 0;
+    double value = 0;
+    bool latch = false;
+    friend bool operator==(const PluginPoint&, const PluginPoint&) = default;
+};
+
+struct PluginClip
+{
+    int track = 0, insert = -1;
+    std::string pluginId, symbol; // LV2 ids include the format prefix and use symbol instead of paramId
+    std::uint32_t paramId = UINT32_MAX;
+    std::string device, group, name;
+    double low = 0, high = 1, baseValue = 0;
+    bool stepped = false, enabled = true;
+    std::vector<PluginPoint> points;
+    friend bool operator==(const PluginClip&, const PluginClip&) = default;
+    bool matches(const PluginClip& o) const noexcept
+    {
+        return track == o.track && insert == o.insert && pluginId == o.pluginId &&
+               paramId == o.paramId && symbol == o.symbol;
+    }
+    const PluginPoint* point(int step) const noexcept
+    {
+        const auto i = std::ranges::lower_bound(points, step, {}, &PluginPoint::step);
+        return i != points.end() && i->step == step ? &*i : nullptr;
+    }
+    void put(PluginPoint p)
+    {
+        const auto i = std::ranges::lower_bound(points, p.step, {}, &PluginPoint::step);
+        if (i != points.end() && i->step == p.step)
+            *i = p;
+        else
+            points.insert(i, p);
+    }
+};
+
 using TrackSteps = std::array<StepCell, base::kStepsPerPattern>;
 
 // POLYMETER (ported from tristantinus's SP-16 APP, its own design; model/TrackLoop.h): each track may loop a range of
@@ -69,6 +111,7 @@ struct Pattern
     std::array<bool, base::kTracks> trackMutes {}, trackSolos {};
     std::array<TrackSteps, base::kTracks> cells {}; // cells[track][step] (track-major, as the stock StepData)
     std::vector<StepLock> locks {};                 // sorted by (step, track, slot), no duplicates
+    std::vector<PluginClip> pluginClips {};
     // XFADER (freesp16): the tracks in the crossfader's group B (the others are in A); a pattern never set: 9–16 in B.
     std::array<bool, base::kTracks> xfadeB {false, false, false, false, false, false, false, false,
                                             true,  true,  true,  true,  true,  true,  true,  true};

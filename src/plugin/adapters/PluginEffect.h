@@ -46,6 +46,10 @@ public:
     // queue is full (no reference was taken).
     bool installInto(engine::bridge::EngineBridge& bridge, int scene, int slot);
 
+    void syncClips(const base::ClipBlock& clips, int insert) noexcept override
+    {
+        instance_->syncClips(clips, insert);
+    }
     clap::Instance& instance() noexcept { return *instance_; }
     const clap::Instance& instance() const noexcept { return *instance_; }
 

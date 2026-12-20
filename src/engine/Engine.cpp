@@ -1,3 +1,4 @@
+#include <bit>
 #include "engine/Engine.h"
 #include "engine/taps/TrackTap.h"
 
@@ -171,6 +172,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         router_.setTrackParam(s, t, F::Transpose, tr.transpose);
         mixer_.setStrip(s, t, tr.strip, 0);
         lfos_.setParams(s, t, tr.lfo);
+        lfos_.setRoutes(s, t, tr.routes);
         perf_.setRetrig(s, t, tr.retrig.count, tr.retrig.speedIndex);
         sequencer_.setGateSteps(s, t, tr.gateSteps);
         sequencer_.setTrackOffset(s, t, tr.offset48);
@@ -1227,6 +1229,18 @@ void Engine::stepModulation() noexcept
     auto& b = *b_;
     pressure_.process(router_.padPressure()); // AT ATTACK / AT RELEASE (identity by default)
     lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure_.dest());
+    // The router has collected this block's hits. Insert temporary values ahead of same-frame notes.
+    for (auto mask = sequencer_.clipUpdates() | lfos_.pluginMask(); mask; mask &= mask - 1)
+    {
+        const int t = std::countr_zero(mask);
+        auto clips = sequencer_.clips(t);
+        clips.offsets = lfos_.pluginOffsets(t);
+        if (auto* inst = sources_.instrument(t))
+            inst->syncClips(clips, -1);
+        for (int unit = 0; unit < base::kInsertsPerTrack; ++unit)
+            if (auto* fx = fx_.plugin(fxbank::insertSlot(t, unit)))
+                fx->syncClips(clips, unit);
+    }
     motion_.process(ctx_, b.timing, matrix_);
     ribbon_.publish(matrix_);
     stepStripBends();

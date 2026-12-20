@@ -76,6 +76,56 @@ model::Project makeProject()
 }
 } // namespace
 
+TEST_CASE("matrix: track oscillator and followed pressure combine once, via works, scene changes clear", "[matrix]")
+{
+    auto e = makeEngine();
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[0];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = "org.test.one";
+    auto& l = track.lfo;
+    l.shape = model::LfoShape::Square;
+    model::ModLink target;
+    target.pluginId = track.plugin.id;
+    target.paramId = 27;
+    target.depth = 25;
+    l.links.push_back(target);
+    target.source = 1;
+    target.depth = -50;
+    target.via = 100;
+    l.links.push_back(target);
+    target.paramId = 32;
+    target.depth = 50;
+    target.via = -1;
+    l.links.push_back(target);
+    target.enabled = false;
+    target.paramId = 29;
+    l.links.push_back(target);
+    const auto image = engine::scene::buildSceneImage(*p, 0, e->fx());
+    REQUIRE(image->tracks[0].routes.count == 2);
+    e->installScene(*image);
+    engine::BlockContext ctx {};
+    ctx.bpm = 120;
+    engine::mod::ModMatrix matrix;
+    std::array<float, base::kTracks> pressure {};
+    auto& stage = e->lfos();
+    stage.process(ctx, 0, {}, matrix, nullptr, std::span<const float>(pressure));
+    REQUIRE(stage.pluginOffsets(0).size() == 2);
+    CHECK(stage.pluginOffsets(0)[0].amount == 0.0f);
+    CHECK(stage.pluginOffsets(0)[1].amount != 0.0f);
+    pressure[0] = 1;
+    stage.process(ctx, 0, {}, matrix, nullptr, std::span<const float>(pressure));
+    CHECK(stage.pluginOffsets(0)[0].amount + stage.pluginOffsets(0)[1].amount == Catch::Approx(0.25));
+    l.bypass = true;
+    e->installScene(*engine::scene::buildSceneImage(*p, 0, e->fx()));
+    stage.process(ctx, 0, {}, matrix, nullptr, std::span<const float>(pressure));
+    CHECK(stage.pluginOffsets(0)[0].amount == Catch::Approx(0.25));
+    CHECK(stage.pluginOffsets(0)[1].amount == 0);
+    stage.process(ctx, 1, {}, matrix, nullptr, std::span<const float>(pressure));
+    CHECK(stage.pluginMask() == 0);
+    CHECK(stage.pluginOffsets(0).empty());
+}
+
 TEST_CASE("scene.image: built from the model", "[engine][scene]")
 {
     auto e = makeEngine();

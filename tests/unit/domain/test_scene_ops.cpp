@@ -161,6 +161,30 @@ TEST_CASE("scenes: a pattern's motion lanes move with it")
     CHECK_FALSE(swapPatterns(bus.project(), 0, 5, 0, 6)); // both empty
 }
 
+TEST_CASE("clip-only step ranges wrap, merge with a destination and undo", "[plugin-clips]")
+{
+    auto p = model::newProject();
+    model::PluginClip c;
+    c.pluginId = "example";
+    c.paramId = 4;
+    c.track = 2;
+    c.put({4, 0.5, false});
+    c.put({7, 0.3, true});
+    p->scenes[0].patterns[0].pluginClips.push_back(c);
+    edit::CommandBus bus(std::move(p));
+    Clipboard clip;
+    REQUIRE(clip.copySteps(bus.project(), 0, 0, 2, 4, 4));
+    REQUIRE(run(bus, clip.pasteSteps(bus.project(), 0, 0, 2, 14)));
+    const auto& lanes = pattern(bus, 0, 0).pluginClips;
+    REQUIRE(lanes.size() == 1);
+    REQUIRE(lanes[0].points.size() == 4);
+    CHECK(lanes[0].points[0].step == 1);
+    CHECK(lanes[0].points[0].latch);
+    CHECK(lanes[0].points.back().step == 14);
+    REQUIRE(bus.undo());
+    CHECK(lanes[0] == c);
+}
+
 TEST_CASE("scenes: step ranges wrap at the pattern length (EDT-005)")
 {
     edit::CommandBus bus(sample());

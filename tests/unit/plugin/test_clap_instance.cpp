@@ -10,6 +10,7 @@
 
 #include <clap/ext/params.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -398,6 +399,132 @@ TEST_CASE("clap: host edits as gestures, the plug-in's output events update the 
     const auto* params = static_cast<const clap_plugin_params_t*>(idleOne.value()->extension(CLAP_EXT_PARAMS));
     REQUIRE(params->get_value(idleOne.value()->plugin(), 1, &v));
     CHECK(v == 1.5);
+}
+
+TEST_CASE("matrix: temporary modulation follows held points and base edits without saving the offset", "[matrix]")
+{
+    DsoRegistry reg;
+    AudioThread audio;
+    auto inst = make(reg, plugintest::behaviourFixture(), "test.synth.clap");
+    const auto* gain = inst->param(1);
+    REQUIRE(gain);
+    base::PluginOffset off {{base::routeToken(inst->info().id), 0, 1, -1, gain->minValue, gain->maxValue}, 0.25f};
+    const std::array points {base::PluginLane::Point {2, 0.5, false}};
+    const std::array lanes {base::PluginLane {-1, inst->info().id, {}, 1, gain->minValue, gain->maxValue, false, points}};
+    const double delta = (gain->maxValue - gain->minValue) * 0.25;
+    const auto ctx = context();
+    Block out;
+    auto render = [&](int step, bool active) {
+        base::ClipBlock clip;
+        clip.revision = 1; // stable immutable clip while the input changes between edges
+        if (active)
+            clip.offsets = {&off, 1};
+        clip.lanes = lanes;
+        if (step >= 0)
+            clip.add(step, 0, true);
+        audio.run([&] {
+            if (step == 0)
+                inst->pushNote(plugintest::note(NK::On, 0, 60, 127, 1));
+            inst->syncClips(clip, -1);
+            inst->process(ctx, nullptr, nullptr, out.l.data(), out.r.data());
+        });
+        inst->idle(0);
+        return out.l[0];
+    };
+    REQUIRE(inst->setValue(1, 1.0));
+    CHECK(render(0, true) == Catch::Approx((1 + delta) * 0.5));
+    CHECK(inst->value(1) == 1.0);
+    CHECK(render(2, true) == Catch::Approx((0.5 + delta) * 0.5));
+    off.amount = -0.125f;
+    CHECK(render(-1, true) == Catch::Approx(std::max(0.5 - delta * 0.5, gain->minValue) * 0.5));
+    off.amount = 0.25f;
+    REQUIRE(inst->setValue(1, 0.8));
+    CHECK(render(-1, true) == Catch::Approx((0.5 + delta) * 0.5));
+    auto saved = inst->saveSettledState(0);
+    REQUIRE(saved);
+    auto copy = make(reg, plugintest::behaviourFixture(), "test.synth.clap");
+    REQUIRE(copy->loadState(saved.value()));
+    CHECK(copy->value(1) == Catch::Approx(0.8));
+    CHECK(render(-1, false) == Catch::Approx(0.25));
+    CHECK(render(3, true) == Catch::Approx((0.8 + delta) * 0.5));
+    CHECK(render(-1, false) == Catch::Approx(0.4));
+    off.target.insert = 1;
+    CHECK(render(-1, true) == Catch::Approx(0.4));
+    off.target.insert = -1;
+    ++off.target.plugin;
+    CHECK(render(-1, true) == Catch::Approx(0.4));
+}
+
+TEST_CASE("insert clips: same plug-in on another slot stays dry, removing the lane restores gain", "[plugin-clips]")
+{
+    DsoRegistry reg;
+    AudioThread audio;
+    auto inst = make(reg, plugintest::effectFixture(), "test.stereo", Role::Effect);
+    const auto* gain = inst->param(42);
+    REQUIRE(gain);
+    const std::array points {base::PluginLane::Point {2, 75, true}};
+    const std::array lanes {base::PluginLane {1, inst->info().id, {}, gain->id, gain->minValue, gain->maxValue,
+                                               gain->stepped(), points}};
+    Block in, out;
+    in.l.fill(1);
+    in.r.fill(1);
+    const auto ctx = context();
+    base::ClipBlock clips;
+    clips.lanes = lanes;
+    clips.add(2, 0, true);
+    auto render = [&](int slot) {
+        audio.run([&] {
+            inst->syncClips(clips, slot);
+            inst->process(ctx, in.l.data(), in.r.data(), out.l.data(), out.r.data());
+        });
+        return out.l[0];
+    };
+    CHECK(render(0) == Catch::Approx(0.25));
+    CHECK(render(1) == Catch::Approx(0.75));
+    CHECK(inst->value(42) == 25.0);
+    clips = {};
+    CHECK(render(1) == Catch::Approx(0.25));
+}
+
+TEST_CASE("clip values precede notes and a save keeps the latest unmodulated base", "[plugin-clips][clap]")
+{
+    DsoRegistry reg;
+    AudioThread audio;
+    auto inst = make(reg, plugintest::behaviourFixture(), "test.synth.clap");
+    const auto* gain = inst->param(1);
+    REQUIRE(gain);
+    const std::array points {base::PluginLane::Point {0, 0.5, false}, base::PluginLane::Point {2, 1.5, true}};
+    const std::array lanes {base::PluginLane {-1, inst->info().id, {}, 1, gain->minValue, gain->maxValue, false, points}};
+    const auto ctx = context();
+    Block out;
+    auto block = [&](int step, bool enabled) {
+        base::ClipBlock clips {};
+        if (enabled)
+            clips.lanes = lanes;
+        if (step >= 0)
+            clips.add(step, 0, true);
+        audio.run([&] {
+            inst->syncClips(clips, -1);
+            if (step == 0)
+                inst->pushNote(plugintest::note(NK::On, 0, 60, 127, 1));
+            inst->process(ctx, nullptr, nullptr, out.l.data(), out.r.data());
+        });
+        inst->idle(0);
+        return out.l[0];
+    };
+    REQUIRE(inst->setValue(1, 1.0));
+    CHECK(block(0, true) == Catch::Approx(0.25f));
+    CHECK(inst->value(1) == 1.0);
+    CHECK(block(1, true) == Catch::Approx(0.5f));
+    CHECK(block(2, true) == Catch::Approx(0.75f));
+    REQUIRE(inst->setValue(1, 0.8));
+    CHECK(block(3, true) == Catch::Approx(0.75f));
+    auto saved = inst->saveSettledState(0);
+    REQUIRE(saved);
+    auto copy = make(reg, plugintest::behaviourFixture(), "test.synth.clap");
+    REQUIRE(copy->loadState(saved.value()));
+    CHECK(copy->value(1) == Catch::Approx(0.8));
+    CHECK(block(-1, false) == Catch::Approx(0.4f));
 }
 
 TEST_CASE("clap: state saves and loads as binary", "[plugin][clap][state]")

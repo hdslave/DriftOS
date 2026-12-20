@@ -58,6 +58,7 @@ struct LfoParams // [scene][track]; the catalogue's defaults
     std::int8_t envelopeDepth = 0, aftertouchDepth = 0;
     std::uint8_t envelopeAttack = 0, envelopeHold = 0, envelopeDecay = 64;
     bool useAftertouchMappings = false;
+    float via = 0, via2 = 0;
 
     static LfoParams fromModel(const model::Lfo& l, params::ParamId dest, params::ParamId dest2 = kNoDest,
                                params::ParamId envelope = kNoDest, params::ParamId aftertouch = kNoDest) noexcept;
@@ -71,6 +72,13 @@ public:
 
     // ---- audio thread ----
     void setParams(int scene, int track, const LfoParams& p) noexcept; // takes effect at this block's process()
+    void setRoutes(int scene, int track, const base::RouteBank& bank) noexcept;
+    unsigned pluginMask() const noexcept { return pluginMask_; }
+    std::span<const base::PluginOffset> pluginOffsets(int track) const noexcept
+    {
+        const auto& out = offsets_[ti(track)];
+        return {out.items.data(), out.count};
+    }
     void setSyncTable(model::lfo::SyncTable t) noexcept;              // STEPS (default) or MUSICAL divisions
     // Sequencer decisions precede router triggers and matrix publication. Read only.
     int stepChance(int scene, int track, int chance, double blockPpq, double gridPpq,
@@ -111,6 +119,15 @@ private:
     void configure(int track, const LfoParams& p) noexcept; // shape, speed, sync, depth, phase, seed, one-shot
     void applyLocks(int track, const notes::LockSet* locks) noexcept;
 
+    struct Offsets
+    {
+        std::array<base::PluginOffset, base::kMatrixTargets> items {};
+        unsigned count = 0;
+    };
+    std::array<std::array<base::RouteBank, kTracks>, kScenes> banks_ {};
+    std::array<Offsets, kTracks> offsets_ {};
+    std::array<float, kTracks> velocity_ {};
+    unsigned pluginMask_ = 0;
     std::array<std::array<LfoParams, kTracks>, kScenes> params_ {};
     std::array<std::uint16_t, kScenes> aftertouchMappings_ {}; // useAftertouchMappings bits by scene
     std::array<Lfo, kTracks> lfo_ {};

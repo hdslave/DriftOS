@@ -9,6 +9,7 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "base/PluginClips.h"
 #include "engine/notes/NoteEvent.h"
 #include "model/Enums.h"
 #include "model/FollowRule.h"
@@ -80,6 +81,9 @@ struct PatternData
     // FOLLOW ACTIONS (engine/seq/FollowPlayer.h): the pattern's rule, each track's, and bit t = track t has a trigger.
     model::FollowRule follow {};
     std::array<model::FollowRule, base::kTracks> trackFollow {};
+    std::uint64_t clipRevision = 0;
+    std::uint16_t clipTracks = 0;
+    std::array<std::span<const base::PluginLane>, base::kTracks> clips {};
     std::uint16_t tracksWithSteps = 0;
 
     const notes::LockSet* lockOf(const StepCell& c) const noexcept

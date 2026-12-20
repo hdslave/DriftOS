@@ -147,6 +147,44 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     im.lfo = mod::LfoParams::fromModel(t.lfo, lfoDestination(t.lfo.destination), secondDestination(t.lfo.destination2),
                                      envelopeOrPressureDestination(t.lfo.envelopeDestination),
                                      envelopeOrPressureDestination(t.lfo.aftertouchDestination));
+    for (const auto& link : t.lfo.links)
+    {
+        if (link.source < 0 || link.source > 3 || ! link.enabled)
+            continue;
+        base::RouteTarget target;
+        if (! link.key.empty())
+        {
+            const auto id = link.source == 1 ? secondDestination(link.key) : envelopeOrPressureDestination(link.key);
+            if (id == mod::kNoDest || params::isStepLfoTarget(id))
+                continue;
+            target.id = static_cast<std::uint32_t>(id);
+        }
+        else
+        {
+            if (link.pluginId.empty() || link.insert < -1 || link.insert >= base::kInsertsPerTrack ||
+                (link.insert < 0 && (t.type != model::TrackType::Plugin || t.plugin.id != link.pluginId)) ||
+                ! (link.low < link.high))
+                continue;
+            target = {base::routeToken(link.pluginId), base::routeToken(link.symbol), link.paramId,
+                      link.insert, link.low, link.high};
+            if (! target.plugin)
+                continue;
+        }
+        auto& bank = im.routes;
+        unsigned n = 0;
+        while (n < bank.count && bank.entries[n].target != target)
+            ++n;
+        if (n == bank.entries.size())
+            continue;
+        if (n == bank.count)
+            bank.entries[bank.count++].target = target;
+        auto& entry = bank.entries[n];
+        entry.depth[static_cast<unsigned>(link.source)] = static_cast<float>(std::clamp(link.depth, -100, 100)) * 0.01f;
+        if (link.source == 1)
+            entry.via = static_cast<float>(std::clamp(link.via, 0, 100)) * 0.01f;
+        if (link.source == 2)
+            bank.envelope = true;
+    }
 
     im.retrig.count = clampTo<std::uint8_t>(t.seq.retriggerCount, 1, seq::kMaxRetrigCount);
     im.retrig.speedIndex = clampTo<std::uint8_t>(t.seq.retriggerSpeed, 0, seq::kRetrigSpeeds - 1);
