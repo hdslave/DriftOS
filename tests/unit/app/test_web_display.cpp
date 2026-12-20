@@ -479,6 +479,10 @@ TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-
     const auto page = browser.request("GET /");
     REQUIRE(page.starts_with("HTTP/1.1 200"));
     CHECK(page.find("<canvas") != page.npos);
+    const auto source = page.find("<footer class=\"source\">");
+    REQUIRE(source != page.npos);
+    CHECK(page.rfind("</section>") < source); // Visible before pairing and during a session.
+    CHECK(page.find("@web_display_source_offer@") == page.npos);
     CHECK(page.find(pin) == page.npos);
     CHECK(browser.request("POST /frame").starts_with("HTTP/1.1 403"));
     CHECK(browser.request("POST /input", "X-Drift-Input: click\r\n").starts_with("HTTP/1.1 403"));

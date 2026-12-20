@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 import zipfile
 
@@ -360,12 +361,17 @@ AGPL-3.0-only (LICENSE).
 """
 
 
+LV2_NOTICES = {
+    "licenses/LV2-LICENSE.txt": "third_party/lv2/LICENSE",
+    "licenses/SERD-LICENSE.txt": "third_party/serd/LICENSE",
+}
 NOTICES = {
     "LICENSE": "LICENSE",
     "LICENSING.md": "LICENSING.md",
     "THIRD_PARTY.md": "THIRD_PARTY.md",
     "LICENSE-hdslave-plugins.txt": "LICENSE-hdslave-plugins.txt",
     "licenses/CLAP-LICENSE.txt": "third_party/clap/LICENSE",
+    **LV2_NOTICES,
     "licenses/ZLIB-LICENSE.txt": "third_party/zlib/LICENSE",
     "licenses/DR-LIBS-LICENSE.txt": "third_party/dr_libs/LICENSE",
     "licenses/ABLETON-LINK-LICENSE.txt": "third_party/ableton-link/LICENSE.md",
@@ -382,19 +388,46 @@ NOTICES = {
 }
 
 
+def checked_source_url(source: str) -> str:
+    if not source:
+        return ""
+    try:
+        url = urlsplit(source)
+        valid = (url.scheme in ("http", "https") and url.hostname and url.username is None
+                 and (url.port is None or url.port > 0))
+    except ValueError:
+        valid = False
+    if not valid or re.search(r'[^!-~]|[<>"\\]', source):
+        raise Refused("DRIFTOS_SOURCE_URL or SOURCE-URL.txt must contain an HTTP or HTTPS source URL")
+    return source
+
+
+def source_url(ident: dict) -> str:
+    """Resolve the corresponding source for the browser, installation guide and source archive."""
+    custom = os.environ.get("DRIFTOS_SOURCE_URL", "").strip()
+    if custom:
+        return checked_source_url(custom)
+    github_repo = os.environ.get("GITHUB_REPOSITORY", "hdslave/DriftOS")
+    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", github_repo):
+        build_repo = f"https://github.com/{github_repo}"
+        version = ident["VERSION"]
+        release_tag = f"v{version}"
+        revision = os.environ.get("GITHUB_SHA", "")
+        if os.environ.get("GITHUB_REF") == f"refs/tags/{release_tag}":
+            return f"{build_repo}/releases/download/{release_tag}/{ident['NAME']}-{version}-source.tar.gz"
+        if re.fullmatch(r"[0-9a-f]{40}", revision):
+            return f"{build_repo}/tree/{revision}"
+    release_source = ROOT / "SOURCE-URL.txt"
+    if release_source.is_file():
+        return checked_source_url(release_source.read_text(encoding="utf-8").strip())
+    return ""
+
+
 def install_text(ident: dict, pins: list[dict[str, str]]) -> str:
     name, display, version = ident["NAME"], ident["DISPLAY_NAME"], ident["VERSION"]
     plugins = ", ".join(pin["plugin"] for pin in pins)
     repo = "https://github.com/hdslave/DriftOS"
-    github_repo = os.environ.get("GITHUB_REPOSITORY", "hdslave/DriftOS")
-    build_repo = f"https://github.com/{github_repo}"
-    release_tag = f"v{version}"
-    revision = os.environ.get("GITHUB_SHA", "")
-    source_url = repo
-    if os.environ.get("GITHUB_REF") == f"refs/tags/{release_tag}":
-        source_url = f"{build_repo}/releases/tag/{release_tag}"
-    elif re.fullmatch(r"[0-9a-f]{40}", revision):
-        source_url = f"{build_repo}/tree/{revision}"
+    source = source_url(ident) or repo
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
 Use DriftOS Setup for guided installation and file-level updates on a FAT32 USB stick. Choose the Mac universal
@@ -445,7 +478,7 @@ Read the Quest manual and setup instructions in docs/quest/README.md and README.
 For the interactive manual, open docs/quest/index.html from that source folder in a browser.
 
 Find the source code at
-{source_url}
+{source}
 """
 
 
@@ -474,7 +507,8 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
     stem = f"{name}-{ident['VERSION']}"
     zip_name = f"{stem}-stick.zip"
     checksum_name = f"{stem}.sha256"
-    taken = {item.translate(ASCII_LOWER) for item in (name, zip_name, checksum_name)}
+    notices_name = f"{stem}-lv2-notices.txt"
+    taken = {item.translate(ASCII_LOWER) for item in (name, zip_name, checksum_name, notices_name)}
     for item in bootmenu:
         if item.translate(ASCII_LOWER) in taken:
             raise Refused(f"boot menu: its release file {item} would replace a file of the package")
@@ -493,7 +527,10 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
                 z.writestr(info, body, compresslevel=9)
         for item, body in bootmenu.items():
             (staged / item).write_bytes(body)
-        outputs = (name, zip_name, *bootmenu)
+        # Keep the two ISC notices available alongside the standalone executable.
+        notices = b"\n\n".join(files[f"{docs}/{path}"][0].rstrip(b"\n") for path in LV2_NOTICES)
+        (staged / notices_name).write_bytes(notices + b"\n")
+        outputs = (name, zip_name, *bootmenu, notices_name)
         sums = [f"{hashlib.sha256((staged / item).read_bytes()).hexdigest()}  {item}\n" for item in outputs]
         (staged / checksum_name).write_text("".join(sums), encoding="utf-8")
         for item in (*outputs, checksum_name):
@@ -505,11 +542,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("program", nargs="?", type=pathlib.Path, help="unit build of the app")
     parser.add_argument("--identity", action="store_true", help="print the app's executable name and version")
+    parser.add_argument("--source-url", action="store_true", help="print the corresponding source URL when available")
     args = parser.parse_args()
     try:
         ident = identity()
         if args.identity:
             print(ident["NAME"], ident["VERSION"])
+            return 0
+        if args.source_url:
+            print(source_url(ident))
             return 0
         program = args.program or ROOT / "deliverables" / "unit-armel" / ident["NAME"]
         directory = pathlib.Path(os.environ.get("PACKAGE_DIR") or ROOT / "deliverables" / "package")

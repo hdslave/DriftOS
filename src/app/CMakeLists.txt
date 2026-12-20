@@ -26,10 +26,26 @@ target_compile_definitions(app_app PRIVATE APP_VERSION="${APP_VERSION}")
 add_executable(${PROJECT_NAME} Main.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE app::app app::plugin)
 
+find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+# Use the same source URL in Web Display and the stick package.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tools/stick-package.py")
+if(EXISTS "${PROJECT_SOURCE_DIR}/SOURCE-URL.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/SOURCE-URL.txt")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/stick-package.py" --source-url
+    OUTPUT_VARIABLE web_display_source_url OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+set(web_display_source_offer "The builder did not supply a source link.")
+if(NOT web_display_source_url STREQUAL "")
+    string(REPLACE "&" "&amp;" web_display_source_url "${web_display_source_url}")
+    set(web_display_source_offer
+        "<a href=\"${web_display_source_url}\" target=\"_blank\" rel=\"noopener noreferrer\">Source code for this build</a>")
+endif()
+configure_file(WebDisplayPage.h.in "${CMAKE_BINARY_DIR}/generated/app/WebDisplayPage.h" @ONLY)
+target_include_directories(app_app PRIVATE "${CMAKE_BINARY_DIR}/generated")
+
 # The app-info ELF note (.note.appinfo): the name (APP_DISPLAY_NAME), version and 128 x 128 icon
 # (resources/icons/app-icon.png) the boot menu shows without running the program (github.com/freesp16/bootmenu,
 # docs/apps.md). Format: tools/gen/gen_app_info.py.
-find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 set(APP_INFO_SOURCE ${CMAKE_BINARY_DIR}/generated/app/AppInfoNote.cpp)
 add_custom_command(
     OUTPUT ${APP_INFO_SOURCE}

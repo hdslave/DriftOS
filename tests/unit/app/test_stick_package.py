@@ -26,6 +26,7 @@ DISPLAY = re.search(r'^set\(APP_DISPLAY_NAME "([^"]+)"\)$', CMAKE, re.M)[1]
 APP_ID = re.search(r'^set\(APP_INFO_ID "([^"]+)"\)$', CMAKE, re.M)[1]
 ZIP_NAME = f"{NAME}-{VERSION}-stick.zip"
 SUM_NAME = f"{NAME}-{VERSION}.sha256"
+LV2_NOTICES_NAME = f"{NAME}-{VERSION}-lv2-notices.txt"
 DOCS = f"{NAME}-data/{NAME}-docs"
 BOOT_IMAGE = "autoexec.bin"
 BOOT_ZIP = "test-bootmenu.zip"
@@ -66,6 +67,7 @@ class PackageTest(unittest.TestCase):
         self.env.pop("GITHUB_REPOSITORY", None)
         self.env.pop("GITHUB_REF", None)
         self.env.pop("GITHUB_SHA", None)
+        self.env.pop("DRIFTOS_SOURCE_URL", None)
         self.set_release()
         self.set_bootmenu()
 
@@ -183,13 +185,16 @@ class PackageTest(unittest.TestCase):
         app = app_elf()
         result = self.package(app)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual({p.name for p in self.output.iterdir()}, {NAME, ZIP_NAME, SUM_NAME, BOOT_ZIP, BOOT_SOURCE})
+        self.assertEqual({p.name for p in self.output.iterdir()},
+                         {NAME, ZIP_NAME, SUM_NAME, BOOT_ZIP, BOOT_SOURCE, LV2_NOTICES_NAME})
         expected = {
             "LICENSE": "LICENSE",
             "LICENSING.md": "LICENSING.md",
             "THIRD_PARTY.md": "THIRD_PARTY.md",
             "LICENSE-hdslave-plugins.txt": "LICENSE-hdslave-plugins.txt",
             "licenses/CLAP-LICENSE.txt": "third_party/clap/LICENSE",
+            "licenses/LV2-LICENSE.txt": "third_party/lv2/LICENSE",
+            "licenses/SERD-LICENSE.txt": "third_party/serd/LICENSE",
             "licenses/ZLIB-LICENSE.txt": "third_party/zlib/LICENSE",
             "licenses/DR-LIBS-LICENSE.txt": "third_party/dr_libs/LICENSE",
             "licenses/ABLETON-LINK-LICENSE.txt": "third_party/ableton-link/LICENSE.md",
@@ -241,12 +246,15 @@ class PackageTest(unittest.TestCase):
                 self.assertEqual(z.read(f"{DOCS}/{relative}"), (ROOT / source).read_bytes())
         self.assertEqual((self.output / NAME).read_bytes(), app)
         self.assertEqual((self.output / BOOT_SOURCE).read_bytes(), self.boot_source)
+        notices = (self.output / LV2_NOTICES_NAME).read_bytes()
+        for library in ("lv2", "serd"):
+            self.assertIn((ROOT / "third_party" / library / "LICENSE").read_bytes().rstrip(b"\n"), notices)
         with zipfile.ZipFile(self.output / BOOT_ZIP) as standalone:
             self.assertEqual(standalone.read(BOOT_IMAGE), self.boot_image)
         sums = (self.output / SUM_NAME).read_text().splitlines()
         self.assertEqual(sums, [
             f"{hashlib.sha256((self.output / item).read_bytes()).hexdigest()}  {item}"
-            for item in (NAME, ZIP_NAME, BOOT_ZIP, BOOT_SOURCE)
+            for item in (NAME, ZIP_NAME, BOOT_ZIP, BOOT_SOURCE, LV2_NOTICES_NAME)
         ])
         first = (self.output / ZIP_NAME).read_bytes()
         self.assertEqual(self.package(app).returncode, 0)
@@ -260,7 +268,24 @@ class PackageTest(unittest.TestCase):
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
             install = archive.read(f"{DOCS}/INSTALL.txt").decode()
             self.assertIn(f"Find the source code at\nhttps://github.com/owner/DriftOS/tree/{revision}\n", install)
-            self.assertNotIn("/releases/tag/", install)
+            self.assertNotIn("/releases/download/", install)
+
+    def test_custom_and_archived_source_links(self):
+        ident = packager.identity()
+        archive_url = "https://example.org/source/release.tar.gz"
+        custom = "https://example.org/source/custom.tar.gz?build=7&format=gzip"
+        (self.root / "SOURCE-URL.txt").write_text(archive_url + "\n")
+        with patch.object(packager, "ROOT", self.root), patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(packager.source_url(ident), archive_url)
+            revision = "e" * 40
+            with patch.dict(os.environ, GITHUB_REPOSITORY="owner/DriftOS", GITHUB_SHA=revision):
+                self.assertEqual(packager.source_url(ident), f"https://github.com/owner/DriftOS/tree/{revision}")
+                with patch.dict(os.environ, DRIFTOS_SOURCE_URL=custom):
+                    self.assertEqual(packager.source_url(ident), custom)
+            for invalid in ("https://example.org/source/broken path", "https://example.org:bad/source"):
+                with self.subTest(url=invalid), patch.dict(os.environ, DRIFTOS_SOURCE_URL=invalid):
+                    with self.assertRaisesRegex(packager.Refused, "HTTP or HTTPS source URL"):
+                        packager.source_url(ident)
 
     def test_experimental_package_matches_its_executable_and_release_tag(self):
         self.check_prerelease_package("-experimental")
@@ -282,12 +307,13 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         stem = f"{NAME}-{version}"
         self.assertEqual({p.name for p in self.output.iterdir()},
-                         {NAME, f"{stem}-stick.zip", f"{stem}.sha256", BOOT_ZIP, BOOT_SOURCE})
+                         {NAME, f"{stem}-stick.zip", f"{stem}.sha256", BOOT_ZIP, BOOT_SOURCE,
+                          f"{stem}-lv2-notices.txt"})
         with zipfile.ZipFile(self.output / f"{stem}-stick.zip") as archive:
             self.assertEqual(archive.read(NAME), app)
             install = archive.read(f"{DOCS}/INSTALL.txt").decode()
             self.assertIn(f"{DISPLAY} {version}", install)
-            self.assertIn(f"/releases/tag/v{version}", install)
+            self.assertIn(f"/releases/download/v{version}/{stem}-source.tar.gz", install)
 
     def test_rejects_wrong_executable(self):
         for label, app, message in [

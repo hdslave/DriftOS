@@ -16,7 +16,9 @@ source revision for an older release.
   and context from the [GPL-3.0-or-later boot menu](https://github.com/freesp16/bootmenu/blob/v1.3.0/LICENSE).
   The stick package installs that patched menu as `autoexec.bin`, with the [GPL text](licenses/BOOTMENU-LICENSE.txt)
   and a `BOOTMENU.txt` that links its corresponding source archive. Each release carries that archive.
-- Third-party components keep the licenses listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+- Third-party components keep the licenses listed in [THIRD_PARTY.md](THIRD_PARTY.md). The stick includes
+  both ISC notices for LV2 and Serd, and the standalone executable is shipped alongside
+  `driftos-<version>-lv2-notices.txt`.
 - 2000 MODE's amp envelope (`src/model/Mode2000Envelope.{h,cpp}`, `src/engine/mod/Mode2000AmpEnvelope.{h,cpp}` and
   their test) is ported from
   [VMPC2000XL](https://github.com/izzyreal/mpc/tree/e1cb01f1b61730514da4286c516e71211e5ca313) and stays

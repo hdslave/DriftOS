@@ -107,7 +107,7 @@
             "triggerOn": 1
           },
           "midi": {
-            "notes": [60, 64, 0, 0],
+            "notes": [60, 64, 0, 0, 0, 0, 0, 0],
             "length": 2,
             "pitchBendActive": true,
             "cc1": {
