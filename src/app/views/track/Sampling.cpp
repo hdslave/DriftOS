@@ -1158,6 +1158,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         fs::path dir;
         bool replace = true;
         bool saveRecording = false;
+        std::string editName; // The chosen name stays on the pad even when the WAV needs a collision suffix.
         double bpm = 0;
         std::int64_t selectionStart = 0, selectionEnd = 0;
         chop::Progress progress {};
@@ -1529,18 +1530,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (editing || ! current(*job))
             return false;
         const auto* ref = sh.project().sample(job->playback.sample);
-        std::string stem = ref ? (! ref->name.empty() ? ref->name : fs::path(ref->path).stem().string()) : "SAMPLE";
-        switch (job->render.op)
-        {
-            case Edit::FadeIn: stem += " FADE IN"; break;
-            case Edit::FadeOut: stem += " FADE OUT"; break;
-            case Edit::Silence: stem += " SILENCE"; break;
-            case Edit::Reverse: stem += " REVERSE"; break;
-            case Edit::Trim:
-            case Edit::AutoTrim: stem += " TRIM"; break;
-            case Edit::Paul: stem += " PAULSTRETCH"; break;
-            default: stem += " NORM"; break;
-        }
+        const auto stem = ref ? (! ref->name.empty() ? ref->name : fs::path(ref->path).stem().string()) : "SAMPLE";
         auto request = gui::popups::sampleName("SAVE SAMPLE", stem);
         if (! sh.ctx.host)
             return startEdit(job, request.text);
@@ -1581,6 +1571,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             sh.toast("No sample edit worker available");
             return false;
         }
+        if (job->render.op != Edit::Save && job->render.op != Edit::NormalizeTake)
+            job->editName = name;
         beginProgress(job, job->render.op == Edit::Paul ? "PAUL STRETCH" : "SAVE SAMPLE", name);
         workers.run([job, name = std::move(name)] {
             try
@@ -1645,6 +1637,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     auto& tracks = part->sh.ctx.samples->tracks();
                     domain::SampleLoad load;
                     load.ref = tracks.refFor(job->result.value(), info, &part->sh.project());
+                    if (! job->editName.empty())
+                        load.ref.name = job->editName;
                     load.frames = loaded.value()->frames;
                     if (part->applyEdit(*job, load))
                     {

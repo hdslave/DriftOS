@@ -33,6 +33,7 @@
 #include "gui/popups/MidiChannelsView.h"
 #include "gui/screens/sequence/SequenceView.h"
 #include "gui/widgets/CcCard.h"
+#include "gui/widgets/Dialog.h"
 #include "gui/widgets/ListPopup.h"
 #include "gui/widgets/ModuleCard.h"
 #include "gui/widgets/SettingPopup.h"
@@ -1999,7 +2000,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     samples.edits().drain();
     samples.workers().drain();
     samples.frame();
-    CHECK(fs::exists(lib / "Recordings" / "tone NORM.wav"));
+    CHECK(fs::exists(lib / "Recordings" / "tone.wav"));
     const auto& tr = a.bus.project().scenes[0].tracks[0];
     CHECK(tr.playback.sample != before);
     CHECK(tr.playback.start == 0); // what the pad plays stays PLAYBACK's, as on the stock unit
@@ -2036,6 +2037,60 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK_FALSE(a.cmd("sampling.normalize", 5, 0));         // no sample there
 }
 
+
+TEST_CASE("track area: SAVE SAMPLE keeps the chosen name across edits and numbers only the files",
+          "[app][track][sampling][edit-name]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "sample-edit-name";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeWav(lib / "Samples" / "Break 2.wav", 8000);
+    edit::CommandBus bus;
+    auto& project = const_cast<model::Project&>(bus.project());
+    project.samples.push_back({"source", "$Lib/Samples/Break 2.wav", "Break 2", {}});
+    auto& pb = project.scenes[0].tracks[0].playback;
+    pb.sample = "source";
+    pb.length = 8000;
+    app::SampleHost samples({}, lib, [] { return fs::path {}; });
+    samples.tracks().sync(project, base::SceneIndex {0}, base::TrackIndex {0}, 44100);
+    samples.workers().drain();
+    app::AppContext ctx;
+    ctx.samples = &samples;
+    app::GuiHost host(bus, nullptr, "", {}, ctx);
+    auto& shell = host.shell();
+    shell.state().reduceMotion = true;
+    const auto field = [&] {
+        const auto* dialog = dynamic_cast<const gui::Dialog*>(shell.topPopup());
+        REQUIRE(dialog);
+        return std::string(dialog->field().text());
+    };
+    const auto accept = [&] {
+        REQUIRE(shell.textKey(gui::TextKey::Return));
+        samples.edits().drain();
+        samples.workers().drain();
+        samples.frame();
+    };
+    for (const auto* file : {"Break 2.wav", "Break 2 2.wav", "Break 2 3.wav"})
+    {
+        REQUIRE(host.router().command({"sampling.fadeIn", 0, 0}));
+        CHECK(field() == "Break 2");
+        accept();
+        REQUIRE(project.sample(pb.sample));
+        CHECK(project.sample(pb.sample)->path == std::string("$Lib/Recordings/") + file);
+        CHECK(fs::is_regular_file(lib / "Recordings" / file));
+    }
+    REQUIRE(shell.open("sampling.saveSelection"));
+    CHECK(field() == "RE000000");
+    REQUIRE(shell.textKey(gui::TextKey::Escape));
+    REQUIRE(host.router().command({"sampling.normalize", 0, 0}));
+    CHECK(field() == "Break 2");
+    REQUIRE(shell.typeText("Custom FADE IN"));
+    accept();
+    REQUIRE(host.router().command({"sampling.reverse", 0, 0}));
+    CHECK(field() == "Custom FADE IN"); // never strip words that the user entered
+    REQUIRE(shell.textKey(gui::TextKey::Escape));
+    CHECK_FALSE(fs::exists(lib / "Recordings" / "Custom FADE IN 2.wav"));
+}
 
 TEST_CASE("track area: SAMPLING's EDIT keeps a sample's own format", "[app][track]")
 {
@@ -3036,7 +3091,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     samples.edits().drain();
     samples.workers().drain();
     samples.frame();
-    CHECK(dat("loop FADE OUT.wav") == services::interop::sp16::WavDat {});
+    CHECK(dat("loop.wav") == services::interop::sp16::WavDat {});
 
     // The one set last is held; the other follows the length.
     REQUIRE(a.cmd("sampling.bars", 0, 500)); // half a bar in 1 s
@@ -3064,7 +3119,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     samples.workers().drain();
     samples.frame();
     const auto faded = a.bus.project().scenes[0].tracks[0].playback.sample;
-    CHECK(dat("loop FADE OUT FADE OUT.wav").bpm == Catch::Approx(120.0));
+    CHECK(dat("loop 2.wav").bpm == Catch::Approx(120.0));
     CHECK(sel().start == 66150); // the same stretch, for the next edit
     REQUIRE(a.bus.undo());
     CHECK(a.bus.project().scenes[0].tracks[0].playback.sample != faded);
@@ -3102,8 +3157,8 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
         samples.frame();
     }
     CHECK(a.bus.project().scenes[0].tracks[0].playback.length == 22050);
-    CHECK(dat("cut TRIM.wav").bpm == Catch::Approx(100.0));
-    CHECK(dat("cut TRIM.wav").bar == Catch::Approx(50.0 / 240.0));
+    CHECK(dat("cut 2.wav").bpm == Catch::Approx(100.0));
+    CHECK(dat("cut 2.wav").bar == Catch::Approx(50.0 / 240.0));
 
     // The screen opens on all of the sample, but for BACK from CHOP.
     REQUIRE(a.cmd("sampling.select", 0, 100, 200));

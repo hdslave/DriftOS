@@ -55,7 +55,8 @@ File edits keep writing known tempo to the new file's `.dat` sidecar.
 
 - `sampling.editList`: the EDIT panel (UID-781, popups/SampleEditPanel): BAR and BPM, then the edits above, CHOP, SELECTION
   TO PAD and SAVE SELECTION as keys. One tap runs an edit and closes the panel.
-  File edits propose a name before the job starts.
+  SAVE SAMPLE starts with the current sample name. The pad keeps the chosen name. If the WAV name is taken,
+  the new file gets a number without changing the next suggestion.
   In AUTO TRIM set the threshold, choose SCAN, then confirm the range and name the copy.
   CANCEL stops a render before publication. The original stays available. Rename saved files later in FILES.
 - `sampling.saveSelection`: SAVE SELECTION (UID-780, SMP-009): `Save selection as:` with the next recording name from `sampling.saveName` (queried on open), then
