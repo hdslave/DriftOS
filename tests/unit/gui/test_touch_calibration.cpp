@@ -49,17 +49,20 @@ struct Rig
         shell = std::make_unique<gui::Shell>(std::move(cfg));
     }
     ~Rig() { shell.reset(); }
-    void tap(int x, int y, int rawX, int rawY)
+    void touch(int phase, int x, int y, int rawX, int rawY)
     {
         hal::ControlEvent e {hal::ControlEvent::Kind::Touch, hal::Control::Screen};
-        e.value = gui::touch::kDown;
+        e.value = static_cast<std::int16_t>(phase);
         e.x = static_cast<std::int16_t>(x);
         e.y = static_cast<std::int16_t>(y);
         e.rawX = static_cast<std::int16_t>(rawX);
         e.rawY = static_cast<std::int16_t>(rawY);
         shell->dispatch(e, now += 50);
-        e.value = gui::touch::kUp;
-        shell->dispatch(e, now += 50);
+    }
+    void tap(int x, int y, int rawX, int rawY)
+    {
+        touch(gui::touch::kDown, x, y, rawX, rawY);
+        touch(gui::touch::kUp, x, y, rawX, rawY);
     }
 };
 } // namespace
@@ -98,4 +101,24 @@ TEST_CASE("touch calibration: three touches send the points, then touch.calibrat
     CHECK(r.ids[7] == "touch.calibrate");
     r.tap(400, 240, 500, 500); // leaves the "not calibrated" page: no command
     CHECK(r.ids.size() == 8);
+}
+
+TEST_CASE("touch calibration: a drag leaves the cross in place and a tap uses the stable contact", "[gui][touch]")
+{
+    using namespace gui::touch;
+    Rig r;
+    REQUIRE(r.shell->open("utility.touchCalibration"));
+    r.touch(kDown, 0, 0, 900, 200);
+    r.touch(kDrag, 0, 0, 900, 300);
+    r.touch(kUp, 0, 0, 900, 200); // returning to the cross still counts as a drag
+    r.touch(kDown, 0, 0, 900, 200);
+    r.touch(kUp, 0, 0, 800, 200); // mapped deadband or clipping can suppress the move
+    r.touch(kDown, 0, 0, 900, 200);
+    r.touch(kUp, 0, 0, 910, 206); // release wobbled slightly
+    r.tap(799, 479, 110, 202);
+    REQUIRE(r.ids.empty());
+    r.tap(0, 0, 500, 740);
+    REQUIRE(r.ids.size() == 4);
+    CHECK(r.commands.front().b == 900);
+    CHECK(r.commands.front().c == 200);
 }

@@ -10,6 +10,7 @@
 #include "gui/theme/Draw.h"
 
 #include <cstdio>
+#include <cstdlib>
 
 namespace gui::screens
 {
@@ -21,6 +22,7 @@ namespace tk = ::gui::tokens;
 namespace L = layout;
 
 constexpr float kArm = 28; // half a cross, lpx
+constexpr int kTapTravel = 24; // raw panel units, allowing for small contact shifts
 
 class TouchCalibrationBody final : public Widget
 {
@@ -59,21 +61,25 @@ public:
     {
         if (! touch::isTouch(e))
             return false;
+        const bool raw = e.rawX >= 0 && e.rawY >= 0;
         if (e.value == touch::kDown)
-            tap_ = e.rawX >= 0 && e.rawY >= 0;
-        if (e.value != touch::kUp)
+        {
+            tap_ = raw;
+            downX_ = e.rawX;
+            downY_ = e.rawY;
             return true;
-        const bool panelTap = tap_ && e.rawX >= 0 && e.rawY >= 0;
+        }
+        tap_ = tap_ && raw && std::abs(e.rawX - downX_) <= kTapTravel && std::abs(e.rawY - downY_) <= kTapTravel;
+        if (e.value != touch::kUp || ! tap_)
+            return true;
         tap_ = false;
-        if (! panelTap)
-            return true;
         if (result_ != Result::Pending)
         {
             result_ = Result::Pending; // another round
             step_ = 0;
             return true;
         }
-        touched_[static_cast<std::size_t>(step_)] = {e.rawX, e.rawY};
+        touched_[static_cast<std::size_t>(step_)] = {downX_, downY_};
         if (++step_ < 3)
             return true;
         bool ok = host_ != nullptr;
@@ -95,6 +101,7 @@ private:
     };
     ScreenHost* host_;
     int step_ = 0;
+    int downX_ = 0, downY_ = 0;
     bool tap_ = false;
     std::array<Target, 3> touched_ {};
     Result result_ = Result::Pending;

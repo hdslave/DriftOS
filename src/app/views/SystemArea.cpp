@@ -631,7 +631,9 @@ private:
     bool calibrate()
     {
         auto* touch = ctx_.platform != nullptr ? ctx_.platform->touch() : nullptr;
-        const auto factory = touch != nullptr ? touch->factoryCalibration() : std::nullopt;
+        if (touch == nullptr)
+            return false;
+        const auto factory = touch->factoryCalibration();
         if (! factory)
             return false;
         std::array<touchcal::Point, 3> targets {};
