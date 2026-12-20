@@ -1376,7 +1376,7 @@ Use the individual release links below to add or update a plug-in on an existing
 | Anvil | [0.11.10](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.10) | Percussion synth |
 | Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
 | Echelon | [0.4.10](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.10) | Synth and sequencer |
-| Foundry | [0.7.2-sp16.1](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.1) | 16-voice 808/909/606 drum machine |
+| Foundry | [0.7.2-sp16.3](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.3) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
