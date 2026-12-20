@@ -8,17 +8,21 @@
 
 namespace engine::parallel
 {
+namespace
+{
+// Only the helper can enter kParked. A notification stays pending until consumed,
+// even if it arrives between the last check for work and the helper's wait.
+constexpr std::uint32_t kAwake = 0, kNotified = 1, kParked = 2;
+} // namespace
+
 void ForkJoin::workerLoop() noexcept
 {
     base::rt::ScopedRealtimeThread realtime;
-    auto heard = bell_.load(std::memory_order_acquire);
     worker_.store(true, std::memory_order_release);
     while (! stop_.load(std::memory_order_acquire))
     {
-        const auto bell = bell_.load(std::memory_order_acquire);
-        if (bell != heard)
+        if (bell_.exchange(kAwake, std::memory_order_acquire) == kNotified)
         {
-            heard = bell;
             // A head start overlaps wake-up with engine preparation. Park again if work still isn't ready.
             for (int i = 0; i < kEarlyLoads && state_.load(std::memory_order_relaxed) == 0; ++i)
                 if (stop_.load(std::memory_order_relaxed))
@@ -48,15 +52,19 @@ void ForkJoin::workerLoop() noexcept
             renderedTracks_ += static_cast<unsigned>(std::popcount(take));
             work = state_.load(std::memory_order_acquire);
         }
-        base::os::waitWhileEqual(bell_, bell);
+        // A concurrent wake either defeats the CAS or changes the futex word.
+        auto expected = kAwake;
+        if (bell_.compare_exchange_strong(expected, kParked, std::memory_order_relaxed))
+            base::os::waitWhileEqual(bell_, kParked);
     }
     worker_.store(false, std::memory_order_release);
 }
 
 void ForkJoin::wake() noexcept
 {
-    bell_.fetch_add(1, std::memory_order_release);
-    base::os::wakeOne(bell_);
+    // Coalesce an early wake and the actual handoff without another system call.
+    if (bell_.exchange(kNotified, std::memory_order_release) == kParked)
+        base::os::wakeOne(bell_);
 }
 
 void ForkJoin::stop() noexcept

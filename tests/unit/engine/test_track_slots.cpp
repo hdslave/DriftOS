@@ -411,6 +411,45 @@ TEST_CASE("forkjoin.wake: a wake that finds nothing to render is counted", "[eng
     CHECK(fj.forks() == 0);
 }
 
+TEST_CASE("forkjoin.wake: coalesced early notifications preserve every job across parked and active periods",
+          "[engine][forkjoin]")
+{
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    std::array<std::atomic<unsigned>, 16> visits {};
+    const auto visit = [](void* ctx, std::uint32_t tracks) noexcept {
+        auto& counters = *static_cast<decltype(visits)*>(ctx);
+        for (std::size_t i = 0; i < counters.size(); ++i)
+            if ((tracks & (1u << i)) != 0)
+                counters[i].fetch_add(1, std::memory_order_relaxed);
+    };
+    constexpr unsigned rounds = 4096;
+    bool exactlyOnce = true;
+    for (unsigned i = 0; i < rounds; ++i)
+    {
+        if (i % 64 == 0)
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        if (i % 3 != 0)
+        {
+            fj.wake();
+            fj.wake();
+        }
+        if ((i & 1u) != 0)
+            fj.run(visit, &visits, 0x5555u, 0xaaaau);
+        else
+            fj.share(visit, &visits, 0x3u, 0xcu, 0xfff0u, (i & 2u) ? 2 : 1);
+        for (const auto& count : visits)
+            if (count.load(std::memory_order_relaxed) != i + 1)
+                exactlyOnce = false;
+    }
+    fj.stop();
+    helper.join();
+    CHECK(fj.forks() == rounds);
+    CHECK(exactlyOnce);
+}
+
 TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track", "[engine][forkjoin]")
 {
     struct State
