@@ -1202,9 +1202,11 @@ TEST_CASE("live take: PATTERN QUANTIZE as the menu sets it places the take and t
 
 TEST_CASE("live take: TRACK CYCLE waits for the selected track and records its step length", "[live-cycle]")
 {
-    const bool ownGrid = GENERATE(false, true);
+    const int grid = GENERATE(0, 1, 2); // pattern, track free-run, track reset every pattern
+    const bool ownGrid = grid != 0;
+    const bool resets = grid == 2;
     const bool retro = GENERATE(false, true);
-    CAPTURE(ownGrid, retro);
+    CAPTURE(grid, retro);
     Rig rig(scratch("live-cycle"));
     app::EngineHost host {2, 0, 44100.0};
     rig.ctx.engine = &host;
@@ -1215,7 +1217,9 @@ TEST_CASE("live take: TRACK CYCLE waits for the selected track and records its s
     if (ownGrid)
     {
         pattern->loops.length[3] = 5;
-        pattern->loops.rate[3] = model::TrackRate::Eighth;
+        pattern->loops.rate[3] = resets ? model::TrackRate::Sixteenth : model::TrackRate::Eighth;
+        if (resets)
+            pattern->loops.reset = model::PhaseReset::Pattern;
     }
     REQUIRE(rig.bus().execute(edit::makeExchange("PATTERN LENGTH", edit::patternSlot(base::SceneIndex {0},
                                                   base::PatternIndex {0}), std::move(pattern))));
@@ -1229,12 +1233,13 @@ TEST_CASE("live take: TRACK CYCLE waits for the selected track and records its s
     REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, retro ? 1 : 0));
     std::int64_t frame = 0;
     REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
-    // Arm in the middle of the cycle, with PATTERN QUANTIZE OFF. The scope is the track tapped.
-    const auto span = std::llround((ownGrid ? 2.5 : 1.25) * framesPerBeat);
-    while (frame < span / 2)
+    // Arm mid-cycle with PATTERN QUANTIZE OFF. A final partial cycle cannot hold the full take.
+    const auto span = std::llround((grid == 1 ? 2.5 : 1.25) * framesPerBeat);
+    const auto armAt = resets ? 13 * framesPerBeat / 4 : span / 2;
+    while (frame < armAt)
         runMarked(host, frame);
     const auto origin = frame - std::llround(host.feed().ppq * static_cast<double>(framesPerBeat));
-    const auto next = origin + span;
+    const auto next = origin + (resets ? 4 * framesPerBeat : span);
     REQUIRE(rig.router.command({"live.arm", 0, 3, 1}));
     runMarked(host, frame);
     // Forward REC allocates its ring at arm time. RETRO already had an input history.

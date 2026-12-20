@@ -64,10 +64,12 @@ Sequencer::CaptureCycle Sequencer::captureCycle(const BlockContext& ctx, const B
     const double segment = segments.period > 0.0
                                ? segments.base + std::floor((from - segments.base) / segments.period + kEps) * segments.period
                                : segments.base;
-    const double beats = grid.step * grid.length;
-    double next = segment + std::ceil((from - segment) / beats - kEps) * beats;
-    if (segments.period > 0.0)
-        next = std::min(next, segment + segments.period);
+    const double nominal = grid.step * grid.length;
+    const double beats = segments.period > 0.0 ? std::min(nominal, segments.period) : nominal;
+    double next = segment + std::ceil((from - segment) / nominal - kEps) * nominal;
+    // Skip a final partial cycle when the phase reset would restart the track before the take ends.
+    if (segments.period > 0.0 && next + beats > segment + segments.period + kEps)
+        next = segment + segments.period;
     return {next, beats};
 }
 
