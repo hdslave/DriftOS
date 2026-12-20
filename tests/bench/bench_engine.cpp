@@ -21,6 +21,7 @@
 //   sequencer_generate_euclid  16 EUCLID HALF tracks on the shared grid
 //   sequencer_generate_groove  16 Zularic GHOST tracks, GROOVE and FUNKY ROLL on the two fastest grids
 //   sequencer_generate_kit     two sets of kit roles with ACTIVITY, GROOVE and FUNKY ROLL on the shared grid
+//   sequencer_generate_peers   linked RANDOM HALF parts predicting their neighbours for FUNKY ROLL
 //   sequencer_generate_slide   the same with WOGGLE patched to SLIDE FREE as well: every step looks 8 steps either way
 //                              for the hits that land on it, and is decided before the block places it
 //   sequencer_shift_one        EUCLID with MIDI FX SHIFT on one track
@@ -201,7 +202,7 @@ namespace
 constexpr int N = engine::kBlockFrames;
 
 enum class Conditions { Off, Pattern, Frozen };
-enum class Groove { Off, Ghost, Kit };
+enum class Groove { Off, Ghost, Kit, Peers };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
                     Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false,
@@ -276,7 +277,12 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         g.length = 0; // follow the full eight-bar pattern
         g.rate = 0;
         g.woggle = 80;
-        if (groove != Groove::Off)
+        if (groove == Groove::Peers)
+        {
+            g.roll = 85;
+            g.kitCell = true; // keep RANDOM HALF when assigning the role
+        }
+        else if (groove != Groove::Off)
         {
             g.groove = true;
             g.roll = 85;
@@ -292,10 +298,13 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         for (int t = 0; t < base::kTracks; ++t)
         {
             g.seed = static_cast<std::uint8_t>(t + 1);
-            if (groove == Groove::Kit)
+            if (groove == Groove::Kit || groove == Groove::Peers)
             {
                 using namespace model::kit;
                 g.role = static_cast<Role>(Kick + t % (Count - Kick));
+            }
+            if (groove == Groove::Kit)
+            {
                 g.part = 0;
                 g.activity = 76;
             }
@@ -556,6 +565,11 @@ BENCH(sequencer_generate_groove, 18000)
 BENCH(sequencer_generate_kit, 18000)
 {
     sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 0, false, -1, false, Groove::Kit);
+}
+
+BENCH(sequencer_generate_peers, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellRandom, Conditions::Off, 0, false, -1, false, Groove::Peers);
 }
 
 BENCH(sequencer_generate_slide, 18000)

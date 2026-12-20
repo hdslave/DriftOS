@@ -60,6 +60,68 @@ std::set<long long> homes(const GenSpec& spec, long long from, long long to)
 }
 } // namespace
 
+TEST_CASE("The unit's folded WOGGLE draws preserve the full remainder", "[seq][generative][woggle]")
+{
+    using engine::seq::detail::foldedDraw;
+    for (std::uint64_t h : {0ull, 1ull, 2000ull, 2001ull, 0xffffffffffffffffull})
+        CHECK(foldedDraw(h) % 2001u == h % 2001ull);
+    for (std::uint64_t i = 0; i < 4096; ++i)
+    {
+        const auto h = engine::seq::detail::mix64(i);
+        CHECK(foldedDraw(h) % 2001u == h % 2001ull);
+    }
+}
+
+TEST_CASE("Moving RANDOM HALF peers match cold lookups across wraps, edits and seeks", "[seq][generative][kit]")
+{
+    using namespace engine::seq;
+    auto g = moving(kGenToHits | kGenToRotate | kGenToSlide, 95);
+    g.cell = model::kGenCellRandom;
+    g.part = 3;
+    g.length = 0;
+    g.hits = 29;
+    g.roll = 76;
+    g.role = model::kit::Closed;
+    g.kitCell = true;
+    g.phrase = 1;
+    g.pins = 1u << 4;
+    g.rests = 1u << 7;
+    RandomHalf half;
+    constexpr int span = 47;
+    const auto read = [](int, bool&, bool&) { return true; };
+    for (int stride : {12, 16, 24, 32, 48, 96})
+        for (int mode = 0; mode < 8; ++mode)
+        {
+            g.slide = static_cast<std::uint8_t>(mode & 1);
+            g.input = static_cast<std::uint8_t>((mode >> 1) & 1);
+            g.clock = static_cast<std::uint8_t>(mode >> 2);
+            g.freeSteps = 2.35f;
+            g.slideDepth = static_cast<std::uint8_t>(mode % 3 == 0 ? 100 : 25);
+            for (int i : {-1, 0, 1, 17, 18, 19, 19, 4, 46, 47, 48, 35, 6, 7, 8})
+            {
+                const int phase = phaseOf(i, span);
+                const GenClock clock{i * stride, stride};
+                RollRow row;
+                row.observe(0, g, phase, span, clock, kSeed, kStarts, read, &half);
+                for (int delta = -1; delta <= 1; ++delta)
+                {
+                    const int step = phaseOf(i + delta, span);
+                    const auto cold = landAt(g, g.part, step, span, clock.advance(delta), kSeed, kStarts);
+                    const bool predicted = delta < 0 ? row.before != 0 : delta > 0 ? row.after != 0 : row.here != 0;
+                    CHECK(predicted == cold.hit);
+                }
+                const auto d = decide(g, false, phase, span, clock, kSeed, kStarts, &half);
+                const auto cold = decide(g, false, phase, span, clock, kSeed, kStarts);
+                CHECK(d.hit == cold.hit);
+                CHECK(d.velocity == cold.velocity);
+                CHECK(d.from == cold.from);
+                CHECK(d.offset == cold.offset);
+                CHECK(d.rollShape == cold.rollShape);
+                CHECK(d.rollSpeed == cold.rollSpeed);
+            }
+        }
+}
+
 TEST_CASE("generative patch: WOGGLE moves only the destinations patched", "[seq][generative][woggle]")
 {
     int hitMoves = 0, rotMoves = 0, slides = 0;

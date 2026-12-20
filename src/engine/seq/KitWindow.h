@@ -96,7 +96,8 @@ struct KitWindow
     // integer ticks so triplets coincide exactly and chance uses the same clock.
     template<class Read>
     void observe(int track, const GenSpec& g, const model::trackloop::Grid& grid, bool own, GenClock clock,
-                 long long originTick, std::uint64_t seed, std::uint64_t starts, Read read) noexcept
+                 long long originTick, std::uint64_t seed, std::uint64_t starts, Read read,
+                 RandomHalf* half = nullptr) noexcept
     {
         const unsigned bit = 1u << track;
         const int stride = own ? static_cast<int>(std::lround(grid.step * GenClock::kTicks * 4)) : GenClock::kTicks;
@@ -109,6 +110,7 @@ struct KitWindow
         const bool common = ! own && mainPhase >= 0;
         const bool straight = common || (clock.stride == stride && ! period && offset % stride == 0);
         const int centre = common ? mainPhase : straight ? grid.stepOf(offset / stride) - grid.start : 0;
+        detail::SlideWindow window;
         for (int delta = -1; delta <= 1; ++delta)
         {
             GenClock point{clock.tick + delta * clock.stride, stride};
@@ -135,7 +137,7 @@ struct KitWindow
                 phase = grid.stepOf(tick / stride) - grid.start;
             }
             const bool hit =
-                g.enabled && (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, nullptr).hit
+                g.enabled && (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, half, &window).hit
                                      : cellHit(g, g.hits, n, g.rotate, g.part, phase, point, seed, starts));
             const bool react = g.enabled && g.route != 1 && responds(g, phase);
             const bool direct = react && listens(g);
