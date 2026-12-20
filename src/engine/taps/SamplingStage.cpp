@@ -346,7 +346,8 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
     // The grid, REC LENGTH and ring history are shared by all lanes.
     const auto rolling = lanes_.front().rollingRetro(ctx, head, validFrom);
     const bool playing = ctx.playing && ! timing.preCount && ctx.ppqEnd > ctx.ppqStart;
-    const double ppf = (ctx.ppqEnd - ctx.ppqStart) / (ctx.frames > 0 ? ctx.frames : kBlockFrames);
+    const double ppf = cycleTracks != 0 && playing
+                           ? (ctx.ppqEnd - ctx.ppqStart) / (ctx.frames > 0 ? ctx.frames : kBlockFrames) : 0.0;
     for (auto& l : lanes_)
     {
         const unsigned trackBit = 1u << l.track();
