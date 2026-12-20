@@ -16,7 +16,7 @@ inline constexpr std::string_view kWebDisplayPage = R"HTML(<!doctype html>
 [hidden]{display:none!important}
 body{margin:0;background:#0e1216;color:var(--ink);font:15px/1.5 system-ui,sans-serif;
      display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:16px}
-main{width:min(100%,1050px,calc((100dvh - 152px)*5/3));min-width:min(100%,315px)}
+main{width:min(100%,1050px,calc((100dvh - 184px)*5/3));min-width:min(100%,315px)}
 header,nav,footer,label{display:flex;align-items:center;gap:14px}
 header{height:52px;margin-bottom:10px}
 main:has(form:not([hidden])){max-width:415px}
@@ -42,6 +42,8 @@ canvas{display:block;width:100%;height:auto;background:black;touch-action:none;u
        outline:1px solid var(--edge);box-shadow:0 10px 40px #0005}
 canvas:fullscreen{width:100%;height:100%;object-fit:contain;outline:none}
 footer{justify-content:center;flex-wrap:wrap;margin-top:20px;gap:8px 24px;font-size:13px;color:var(--muted)}
+.source{margin-top:12px;color:var(--muted);text-align:center;font-size:13px}
+.source a{color:var(--accent)}
 b{font-weight:550;color:var(--ink)}footer b{margin-right:5px}
 @media(max-width:680px){body{padding:8px}header,nav{gap:8px}nav button{font-size:12px;padding:7px}form{padding:22px}
 header svg{display:none}footer{font-size:12px}strong{font-size:18px}}
@@ -66,6 +68,7 @@ header svg{display:none}footer{font-size:12px}strong{font-size:18px}}
 <footer><span><b>Click</b>Tap</span><span><b>Drag</b>Slide</span>
 <span><b>Wheel</b>Turn selector</span><span><b>Right-click</b>Press selector</span></footer>
 </section>
+<footer class="source">@web_display_source_offer@</footer>
 </main>
 <script>
 'use strict';

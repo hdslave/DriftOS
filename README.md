@@ -1153,6 +1153,9 @@ comparison.
    needs no internet connection or desktop software.
 3. Use the live screen in the browser window or choose **Full screen**.
 
+**Source code for this build** is available below the pairing form and the connected display.
+It opens the matching release source archive or the exact commit for a development build.
+
 ![Dragging the XY FX pad in the browser with the SP-16 Classic theme](.github/screenshots/classic-web-display.png)
 
 | Mouse action over the screen | Sampler action |

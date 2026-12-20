@@ -52,6 +52,7 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
    A branch push runs a smaller set of tests.
 4. Extract the run’s **stick-package** artifact and verify its versioned checksum file. Compare the ZIP’s
    `INSTALL.txt` and `PLUGINS.txt` with the candidate docs and [manifest](tools/bundled-plugins.tsv).
+   Check both ISC notices in the stick ZIP and the standalone executable’s `driftos-<version>-lv2-notices.txt`.
    The manual run uses the base version. The tag workflow supplies any `-alpha` or `-experimental` suffix.
 5. Tag the verified commit by SHA. If the candidate changes, run the checks again before tagging.
    Wait for the tag workflow to finish release packaging and create the draft.

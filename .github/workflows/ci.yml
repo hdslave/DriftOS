@@ -154,20 +154,40 @@ jobs:
           stage=$(mktemp -d)
           trap 'rm -rf "$stage"' EXIT
           git archive --prefix="$stem/" HEAD | tar -xf - -C "$stage"
+          source_url=$(scripts/stick-package.sh --source-url)
+          test -n "$source_url"
+          printf '%s\n' "$source_url" > "$stage/$stem/SOURCE-URL.txt"
           mkdir -p "$stage/$stem/third_party/deck"
           tar -cf - --exclude=.git -C build/unit-armel/_deps/deck-src . |
             tar -xf - -C "$stage/$stem/third_party/deck"
           tar -czf "deliverables/package/$stem-source.tar.gz" -C "$stage" "$stem"
           cd deliverables/package
           sha256sum "$stem-source.tar.gz" >> "$stem.sha256"
-      - name: Check the package (every file listed and matching, the boot menu in the stick ZIP)
+      - name: Check package checksums, boot menu and source link
         # The packager writes the boot menu's own ZIP and source archive beside the stick ZIP (tools/bundled-bootmenu.tsv).
         working-directory: deliverables/package
         run: |
           read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
           sha256sum --check --strict "$name-$version.sha256"
           test "$(wc -l < "$name-$version.sha256")" -eq "$(find . -type f ! -name "$name-$version.sha256" | wc -l)"
-          python3 -c 'import sys, zipfile; sys.exit("autoexec.bin" not in zipfile.ZipFile(sys.argv[1]).namelist())' "$name-$version-stick.zip"
+          source_url=$("$GITHUB_WORKSPACE/scripts/stick-package.sh" --source-url)
+          test -n "$source_url"
+          python3 - "$name" "$name-$version-stick.zip" "$source_url" <<'PY'
+          from html import escape
+          from pathlib import Path
+          import sys
+          import zipfile
+
+          executable = Path(sys.argv[1]).read_bytes()
+          with zipfile.ZipFile(sys.argv[2]) as stick:
+              if "autoexec.bin" not in stick.namelist():
+                  sys.exit("The stick ZIP is missing autoexec.bin")
+              if stick.read(sys.argv[1]) != executable:
+                  sys.exit("The standalone and stick executables differ")
+          offer = f'<a href="{escape(sys.argv[3], quote=False)}"'.encode()
+          if offer not in executable:
+              sys.exit("Web Display does not link to the matching source")
+          PY
       - uses: actions/upload-artifact@v7
         with:
           name: stick-package
@@ -268,4 +288,4 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "DriftOS ${GITHUB_REF_NAME#v}"
           ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
-          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. Open Setup, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. Includes the SP-16 executable, the USB stick package with the VHS boot menu and bundled CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See driftos-data/driftos-docs/INSTALL.txt for setup and PLUGINS.txt beside it for the exact plug-in versions."
+          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. Open Setup, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. Includes the SP-16 executable with a companion LV2 and Serd notices file, the USB stick package with the VHS boot menu and bundled CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See driftos-data/driftos-docs/INSTALL.txt for setup and PLUGINS.txt beside it for the exact plug-in versions."

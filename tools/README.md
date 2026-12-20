@@ -18,13 +18,19 @@ run everything from the repository root.
 ## Stick package and documentation
 
 Run `scripts/stick-package.sh --identity` to print the app name and version. After a unit build,
-`scripts/stick-package.sh` creates the stick ZIP, sampler, boot menu archives and checksum file in
+`scripts/stick-package.sh` creates the stick ZIP, sampler, LV2 and Serd notices, boot menu archives and checksum file in
 `deliverables/package/`. The [Setup guide](driftos-setup/README.md#install-a-downloaded-build) explains
 which files to select from the `stick-package` CI artifact.
 
 The packager writes `INSTALL.txt`, `BOOTMENU.txt` and `PLUGINS.txt` under `driftos-data/driftos-docs/`.
 Check the generated instructions against the [README](../README.md#run-on-the-sp-16) and
 [Quest](../docs/quest/README.md#chapter-01-start-from-a-stick). The interactive manual lives in the source tree.
+
+The source link in Web Display and `INSTALL.txt` uses the matching release archive for a tagged build
+and the exact commit for a GitHub Actions development build. The release source archive preserves the
+link in `SOURCE-URL.txt`. For a custom build, set `DRIFTOS_SOURCE_URL` to the HTTP or HTTPS location of its
+matching source when configuring CMake or running `scripts/unit-build.sh`. Set the same value when
+packaging. Use `scripts/stick-package.sh --source-url` to check the resolved link.
 
 The stick packager verifies the ZIP and CLAP SHA-256 pins, validates all paths against the sp16plugins stick rules,
 and installs the release's `PluginDocs/` contents.
