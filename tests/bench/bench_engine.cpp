@@ -8,6 +8,8 @@
 //   sampling_input_meter      stereo line input metering before the capture ring is allocated
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
+//   engine_16_voices_cue       all 16 dry taps with stereo line input in PHONES
+//   engine_16_voices_cue_switch  the same voices while changing the cue input every block
 //   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
 //   engine_16_voices_*_mixed*  16 independent sources at different pitches (SP16 OFF or Drift / 2000 RESAMPLE)
 //   engine_16_voices_drift_pitch*  16 independent pitched stereo samples with stretch OFF
@@ -894,7 +896,7 @@ BENCH(engine_16_voices_2000, 111000)
 }
 
 // All sixteen dry taps and IN 1-2. Use the same workload and budget as engine_16_voices.
-BENCH(engine_16_voices_cue, 111000)
+static void benchCue(bench::State& state, bool switchInput)
 {
     const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(stereoSine());
     auto e = std::make_unique<Engine>();
@@ -907,11 +909,21 @@ BENCH(engine_16_voices_cue, 111000)
     std::fill(io.inR.begin(), io.inR.end(), -0.0625f);
     e->setCueSelection({0xffff, base::CueInput::Stereo});
     voices(*e, bridge, sample.get(), 1, io);
+    constexpr base::CueInput inputs[] = {base::CueInput::In1, base::CueInput::In2, base::CueInput::Stereo};
+    std::size_t next = 0;
     state.run([&] {
+        if (switchInput)
+        {
+            e->setCueSelection({0xffff, inputs[next]});
+            next = (next + 1) % std::size(inputs);
+        }
         e->process(io.io);
         bench::doNotOptimize(io.bufs[2 * static_cast<int>(engine::OutPort::Phones)][3]);
     });
 }
+
+BENCH(engine_16_voices_cue, 111000) { benchCue(state, false); }
+BENCH(engine_16_voices_cue_switch, 111000) { benchCue(state, true); }
 
 BENCH(engine_16_voices_stock, 350000)
 {

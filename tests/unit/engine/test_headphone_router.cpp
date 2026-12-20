@@ -7,6 +7,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <limits>
+
 using namespace routingtest;
 using engine::mix::Cue;
 using engine::mix::HeadphoneRouter;
@@ -76,6 +78,70 @@ TEST_CASE("routing.headphones: MASTER, a pair, a mono channel duplicated to both
     h.settle();
     CHECK(h.l[0] == 0.0f);
     CHECK(h.r[0] == 0.0f);
+}
+
+TEST_CASE("routing.headphones: changing input mid-fade keeps a pad at the same level as MASTER", "[routing][cue]")
+{
+    using Input = base::CueInput;
+    HpRig h;
+    engine::StereoBlock silence {};
+    h.mon.lineL = silence.l;
+    h.mon.lineR = silence.r;
+    // MASTER carries just this pad at unity. Adding or removing a silent input must leave it unchanged.
+    h.mon.pads = {&h.master, 1};
+    for (const auto input : {Input::Off, Input::In1, Input::In2, Input::Stereo, Input::Stereo, Input::Off})
+    {
+        h.hp.beginCue({1, input});
+        h.block();
+        for (int i = 0; i < kN; ++i)
+        {
+            REQUIRE(h.l[i] == h.master.l[i]);
+            REQUIRE(h.r[i] == h.master.r[i]);
+        }
+    }
+}
+
+TEST_CASE("routing.headphones: invalid line samples leave the other cue sources audible", "[routing][cue]")
+{
+    using Input = base::CueInput;
+    HpRig h;
+    engine::StereoBlock line {};
+    line.l[0] = std::numeric_limits<float>::quiet_NaN();
+    line.l[1] = std::numeric_limits<float>::infinity();
+    line.r[0] = line.r[1] = 0.25f;
+    h.mon.lineL = line.l;
+    h.mon.lineR = line.r;
+    h.mon.auxL = h.aux.l;
+    h.mon.auxR = h.aux.r;
+    // The click is already on MASTER and stays at unity throughout the switch to live cue.
+    h.aux = h.master;
+    h.hp.beginCue({0, Input::Stereo});
+    h.block();
+    CHECK(h.l[0] == 0.5f);
+    CHECK(h.l[1] == 0.5f);
+    h.settle();
+    CHECK(h.l[0] == 0.5f);
+    CHECK(h.l[1] == 0.5f);
+    CHECK(h.r[0] == -0.25f);
+    h.hp.beginCue({0, Input::In2});
+    h.block();
+    h.block();
+    CHECK(h.l[0] == 0.625f); // half of IN 2 plus the click
+    CHECK(h.r[0] == -0.25f);
+
+    // The sampler monitor can be listening to the same bad channel when a pad is cued.
+    h.mon.inputL = line.l;
+    h.mon.inputR = line.r;
+    h.hp.beginCue({1, Input::Off});
+    h.settle();
+    CHECK(h.l[0] == 0.5f);
+    CHECK(h.r[0] == -0.25f);
+
+    // The invalid sample may also arrive on the outgoing or returning MASTER bus.
+    h.pairs[0].l[0] = line.l[0];
+    h.hp.beginCue({});
+    h.block();
+    CHECK(h.l[0] == 0.5f);
 }
 
 TEST_CASE("routing.headphones: a cue change fades out over 128 samples and in over 128 (MIX-042)", "[routing]")

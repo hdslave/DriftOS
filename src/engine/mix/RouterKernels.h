@@ -4,6 +4,7 @@
 // on association: mono = (l + r) × 0.5 (exact), then × g, then dst + that.
 #pragma once
 
+#include "base/Limits.h"
 #include "dsp/BlockOps.h"
 
 namespace engine::mix::routing
@@ -18,6 +19,31 @@ inline void addMonoGain(float* d, const float* l, const float* r, const float* g
 inline void copyGain(float* d, const float* s, const float* g, int n) noexcept { dsp::copyGain(d, s, g, n); }
 inline void copyScale(float* d, const float* s, float g, int n) noexcept { dsp::scale(d, s, g, n); }
 inline void multiply(float* d, const float* g, int n) noexcept { dsp::multiply(d, g, n); }
+
+// Live cue inputs bypass the strip guard. Mask bad samples while adding them so a bad input cannot
+// erase the click or another source during a crossfade.
+inline void addCueInput(float* l, float* r, const float* left, const float* right, const float* gain) noexcept
+{
+    using base::simd::F32x4;
+    const auto clean = [](F32x4 x) {
+        const auto finite = lessThan(bitsOf(abs(x)), base::simd::I32x4::splat(0x7f800000));
+        return select(finite, x, F32x4::zero());
+    };
+    static_assert(base::kBlockFrames % 4 == 0);
+    for (int i = 0; i < base::kBlockFrames; i += 4)
+    {
+        auto a = clean(F32x4::load(left + i));
+        auto b = clean(F32x4::load(right + i));
+        if (gain != nullptr)
+        {
+            const auto g = F32x4::load(gain + i);
+            a = a * g;
+            b = b * g;
+        }
+        (F32x4::load(l + i) + a).store(l + i);
+        (F32x4::load(r + i) + b).store(r + i);
+    }
+}
 
 // The 128-sample selector fade of MIX-033 / MIX-042: the research Selector's GainSmoother (tools/fx/headphone_mix.py
 // Selector = track_mix.Smoother(128, 1.0), F209/F212), operation for operation. setTarget() starts a linear ramp from

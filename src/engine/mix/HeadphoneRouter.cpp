@@ -174,24 +174,22 @@ std::uint16_t HeadphoneRouter::beginCue(base::CueSelection cue) noexcept
 {
     if (cue != cue_)
     {
-        if (cue.active() != cue_.active() || cue.input != cue_.input)
-        {
-            // Restart all moving source gains together. A third choice midway through a crossfade must
-            // keep their sum at unity, including any source already on its way to zero.
-            const auto fade = [](routing::SelectorFade& gain, bool on) {
+        // Retarget every moving gain from the same frame, even when only one button changed.
+        // Otherwise the pad and the copy of it in MASTER can finish their crossfade at different times.
+        const auto fade = [](routing::SelectorFade& gain, bool on) {
+            if (! gain.idle())
                 gain.reset(gain.current());
-                gain.setTarget(on ? 1.0f : 0.0f);
-            };
-            fade(normalGain_, ! cue.active());
-            for (std::size_t i = 0; i < inputGains_.size(); ++i)
-                fade(inputGains_[i], cue.active() && i == static_cast<std::size_t>(cue.input));
-        }
-        for (unsigned changed = cue.pads ^ cue_.pads; changed != 0; changed &= changed - 1)
-        {
-            const auto t = static_cast<unsigned>(std::countr_zero(changed));
-            padGains_[t].setTarget((cue.pads & (1u << t)) != 0 ? 1.0f : 0.0f);
-        }
+            gain.setTarget(on ? 1.0f : 0.0f);
+        };
+        fade(normalGain_, ! cue.active());
+        for (std::size_t i = 0; i < inputGains_.size(); ++i)
+            fade(inputGains_[i], cue.active() && i == static_cast<std::size_t>(cue.input));
         capture_ |= cue.pads;
+        for (unsigned remaining = capture_; remaining != 0; remaining &= remaining - 1)
+        {
+            const auto t = static_cast<unsigned>(std::countr_zero(remaining));
+            fade(padGains_[t], (cue.pads & (1u << t)) != 0);
+        }
         cue_ = cue;
     }
     return capture_;
@@ -203,6 +201,8 @@ void HeadphoneRouter::mixCue(const MonitorBuses& mon, float* l, float* r) noexce
     const bool switching = ! normalGain_.idle();
     if (switching)
     {
+        // The scene bus can itself carry a failed input monitor. Isolate it before adding live sources.
+        kernels::clearNonFinite(l, r);
         normalGain_.fill(selGain_, kN);
         routing::multiply(l, selGain_, kN);
         routing::multiply(r, selGain_, kN);
@@ -214,7 +214,6 @@ void HeadphoneRouter::mixCue(const MonitorBuses& mon, float* l, float* r) noexce
     // A line selection replaces the sampler monitor in PHONES. Every fade advances even with a missing input.
     const float* const sources[][2] = {{mon.inputL, mon.inputR}, {mon.lineL, mon.lineL},
                                       {mon.lineR, mon.lineR}, {mon.lineL, mon.lineR}};
-    bool line = false;
     for (std::size_t i = 0; i < inputGains_.size(); ++i)
     {
         auto& gain = inputGains_[i];
@@ -223,11 +222,11 @@ void HeadphoneRouter::mixCue(const MonitorBuses& mon, float* l, float* r) noexce
             continue;
         if (ramp)
             gain.fill(selGain_, kN);
-        addPair(l, r, sources[i][0], sources[i][1], ramp ? selGain_ : nullptr);
-        line |= i != 0;
+        const auto* left = sources[i][0];
+        const auto* right = sources[i][1];
+        if (left != nullptr && right != nullptr)
+            routing::addCueInput(l, r, left, right, ramp ? selGain_ : nullptr);
     }
-    if (line)
-        kernels::clearNonFinite(l, r);
 
     for (unsigned remaining = capture_; remaining != 0; remaining &= remaining - 1)
     {
