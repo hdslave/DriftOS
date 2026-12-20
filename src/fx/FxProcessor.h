@@ -103,6 +103,15 @@ public:
     // disabled and settled; the buffer is then left as it was); true otherwise.
     bool process(float* left, float* right, const ProcessContext& ctx) noexcept;
     bool idle() const noexcept { return idle_; }
+    // Optional bank-owned status cells. Bind before rendering or between blocks at a track exchange.
+    // Each processor is the sole writer of its two cells, including when different tracks run in parallel.
+    void bindActivity(bool& running, std::int8_t& currentType) noexcept
+    {
+        runningCell_ = &running;
+        typeCell_ = &currentType;
+        running = ! idle_;
+        currentType = static_cast<std::int8_t>(cur_);
+    }
     // Silent sleep (the units; off by default, so the goldens never see it): an Insert or Send slot whose input stayed
     // below kSleepInput and whose output below kSleepOutput for kSleepBlocks in a steady state (no type change, fade,
     // bypass ramp, kill or RING tail) stops calling its effect once the type's quiet window also elapses. A bypassed
@@ -214,6 +223,22 @@ private:
     std::vector<std::unique_ptr<EffectBase>> effects_;
     std::vector<FxShell> shells_;
     double fs_ = 44100.0;
+    bool* runningCell_ = nullptr;
+    std::int8_t* typeCell_ = nullptr;
+    void setIdle(bool idle) noexcept
+    {
+        if (idle_ == idle)
+            return;
+        idle_ = idle;
+        if (runningCell_ != nullptr)
+            *runningCell_ = ! idle;
+    }
+    void setCurrent(int type) noexcept
+    {
+        cur_ = type;
+        if (typeCell_ != nullptr)
+            *typeCell_ = static_cast<std::int8_t>(type);
+    }
     int cur_ = -1, pend_ = -1;
     bool bypass_ = false, disabled_ = false, idle_ = true, metered_ = false;
     // Wakes a sleeping slot; its effect first moves any LFO on by the frames it slept (EffectBase::advance).

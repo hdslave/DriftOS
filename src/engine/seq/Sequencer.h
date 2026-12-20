@@ -177,6 +177,7 @@ public:
     {
         midiFxOff_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)] = tracks;
     }
+    std::uint32_t earlyShiftTracks() const noexcept { return earlyTracks_; }
     void setEarlyShift(int track, double steps) noexcept
     {
         const double ppq = (steps < -1.0 ? -1.0 : (steps > 0.0 ? 0.0 : steps)) * kStepPpq;

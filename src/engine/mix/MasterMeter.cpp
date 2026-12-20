@@ -75,6 +75,7 @@ void MasterMeter::prepare(double sampleRate) // rt-ok: message thread (allocates
     if (! shortTerms_.allocated())
         shortTerms_.allocate();
     image_.prepare(fs_);
+    feedDirty_ = true;
     active_ = false;
     s_ = {};
     clearProgram();
@@ -83,6 +84,7 @@ void MasterMeter::prepare(double sampleRate) // rt-ok: message thread (allocates
 
 void MasterMeter::setField(MasterMeterField f, float v) noexcept
 {
+    feedDirty_ = true;
     const bool on = v >= 0.5f;
     switch (f)
     {

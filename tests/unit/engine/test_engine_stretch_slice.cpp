@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <numbers>
 #include <thread>
@@ -421,4 +422,90 @@ TEST_CASE("A pitched sample wakes from idle for all eight strummed pitches and r
     CHECK(e->sources().renderIdle());
     CHECK(buf.refs() == resting);
     CHECK(peak(render(*e, 256, 256).l) == 0.0f);
+}
+
+namespace
+{
+void compareStereo(engine::mix::TrackSlots::HelperSplit split, model::StretchMode mode)
+{
+    using Buffer = std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter>;
+    std::array<Buffer, base::kTracks> buffers;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        auto& buf = buffers[static_cast<std::size_t>(t)];
+        buf.reset(dsp::allocateSampleBuffer(783 + t, 2, voicetest::kRate,
+                                            t & 2 ? dsp::SampleFormat::Int16 : dsp::SampleFormat::Float32));
+        REQUIRE(buf);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < buf->frames; ++i)
+            {
+                const auto x = static_cast<std::int16_t>((i * (13 + t + 7 * c)) % 7000 - 3500);
+                if (t & 2)
+                    dsp::writableInt16(buf.get(), c)[i] = x;
+                else
+                    dsp::writableChannel(buf.get(), c)[i] = dsp::toFloat(x);
+            }
+    }
+
+    auto play = [&](bool parallel) {
+        auto e = std::make_unique<Engine>();
+        e->prepare(engine::EngineConfig {});
+        EngineBridge b(*e);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            REQUIRE(b.installSample(0, t, buffers[static_cast<std::size_t>(t)].get(), false, 96.0f + 4.0f * static_cast<float>(t)));
+            REQUIRE(b.setParam(ParamId::PlaybackLoop, trackScope(0, t), 1.0f));
+            REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, t), static_cast<float>(mode)));
+            REQUIRE(b.setParam(ParamId::PlaybackPitch, trackScope(0, t), -13.7f + 0.82f * static_cast<float>(t)));
+        }
+        REQUIRE(b.setParam(ParamId::ProjectTempo, base::Scope::project(), 100.0f));
+        render(*e, engine::kBlockFrames, engine::kBlockFrames);
+        for (int t = 0; t < base::kTracks; ++t)
+            REQUIRE(b.postNote(pad(t, t)));
+        engine::parallel::ForkJoin fj;
+        std::thread helper;
+        if (parallel)
+        {
+            helper = std::thread([&] { fj.workerLoop(); });
+            while (! fj.hasWorker())
+                std::this_thread::yield();
+            e->setForkJoin(&fj, split);
+        }
+        Out out = render(*e, 2048, engine::kBlockFrames);
+        CHECK(b.setParam(ParamId::ProjectTempo, base::Scope::project(), 143.0f));
+        CHECK(b.setParam(ParamId::PlaybackPitch, trackScope(0, 1), 12.0f));
+        CHECK(b.postNote(pad(2, 2)));
+        const auto more = render(*e, 2048, engine::kBlockFrames);
+        if (parallel)
+        {
+            e->setForkJoin(nullptr);
+            fj.stop();
+            helper.join();
+            CHECK(fj.forks() > 0);
+        }
+        out.l.insert(out.l.end(), more.l.begin(), more.l.end());
+        out.r.insert(out.r.end(), more.r.begin(), more.r.end());
+        return out;
+    };
+    const auto serial = play(false);
+    const auto parallel = play(true);
+    CHECK(peak(serial.l) > 0.01f);
+    CHECK(serial.l != serial.r);
+    REQUIRE(serial.l.size() == parallel.l.size());
+    REQUIRE(serial.r.size() == parallel.r.size());
+    CHECK(std::memcmp(serial.l.data(), parallel.l.data(), serial.l.size() * sizeof(float)) == 0);
+    CHECK(std::memcmp(serial.r.data(), parallel.r.data(), serial.r.size() * sizeof(float)) == 0);
+}
+} // namespace
+
+TEST_CASE("engine.stretch: independent stereo voices match serial through pitch and tempo edits",
+          "[engine][stretch][forkjoin]")
+{
+    using Split = engine::mix::TrackSlots::HelperSplit;
+    for (auto split : {Split::Alternating, Split::Adaptive})
+        for (auto mode : {model::StretchMode::Off, model::StretchMode::Resample})
+        {
+            CAPTURE(static_cast<int>(split), static_cast<int>(mode));
+            compareStereo(split, mode);
+        }
 }

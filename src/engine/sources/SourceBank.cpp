@@ -147,7 +147,7 @@ void SourceBank::chaseThaws(bool playing) noexcept
             h.clear();
             withheld_[idx(t)].count = 0; // (the chain's notes end with the transport)
         }
-        if (! carrying(t)) // (one carrying its print: at the top, handOver)
+        if (h.thawing && ! carrying(t)) // (one carrying its print: at the top, handOver)
             chase(t);
     }
 }

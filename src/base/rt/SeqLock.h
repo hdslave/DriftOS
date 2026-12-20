@@ -31,14 +31,34 @@ public:
     template <std::size_t Bytes> void storePrefix(const T& value) noexcept
     {
         static_assert(Bytes <= sizeof(T) && (Bytes == sizeof(T) || Bytes % sizeof(Word) == 0));
-        constexpr auto count = (Bytes + sizeof(Word) - 1) / sizeof(Word);
-        std::array<Word, count> words {};
-        std::memcpy(words.data(), &value, Bytes);
+        constexpr auto whole = Bytes / sizeof(Word);
+        const auto* src = reinterpret_cast<const unsigned char*>(&value);
         const auto s = sequence_.load(std::memory_order_relaxed);
         sequence_.store(s + 1, std::memory_order_relaxed); // odd: write in progress
         std::atomic_thread_fence(std::memory_order_release);
-        for (std::size_t i = 0; i < count; ++i)
-            words_[i].store(words[i], std::memory_order_relaxed);
+        // No payload-sized stack copy. A word at a time keeps even unaligned input valid,
+        // and the explicit group keeps the compiler from spilling an array of temporary words.
+        const auto writeWord = [&](std::size_t i) {
+            Word w;
+            std::memcpy(&w, src + i * sizeof(Word), sizeof(w));
+            words_[i].store(w, std::memory_order_relaxed);
+        };
+        constexpr std::size_t grouped = whole - whole % 4;
+        for (std::size_t i = 0; i < grouped; i += 4)
+        {
+            writeWord(i);
+            writeWord(i + 1);
+            writeWord(i + 2);
+            writeWord(i + 3);
+        }
+        for (std::size_t i = grouped; i < whole; ++i)
+            writeWord(i);
+        if constexpr (Bytes % sizeof(Word) != 0)
+        {
+            Word w {};
+            std::memcpy(&w, src + whole * sizeof(Word), Bytes % sizeof(Word));
+            words_[whole].store(w, std::memory_order_relaxed);
+        }
         sequence_.store(s + 2, std::memory_order_release);
     }
 

@@ -411,6 +411,45 @@ TEST_CASE("forkjoin.wake: a wake that finds nothing to render is counted", "[eng
     CHECK(fj.forks() == 0);
 }
 
+TEST_CASE("forkjoin.wake: coalesced early notifications preserve every job across parked and active periods",
+          "[engine][forkjoin]")
+{
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    std::array<std::atomic<unsigned>, 16> visits {};
+    const auto visit = [](void* ctx, std::uint32_t tracks) noexcept {
+        auto& counters = *static_cast<decltype(visits)*>(ctx);
+        for (std::size_t i = 0; i < counters.size(); ++i)
+            if ((tracks & (1u << i)) != 0)
+                counters[i].fetch_add(1, std::memory_order_relaxed);
+    };
+    constexpr unsigned rounds = 4096;
+    bool exactlyOnce = true;
+    for (unsigned i = 0; i < rounds; ++i)
+    {
+        if (i % 64 == 0)
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        if (i % 3 != 0)
+        {
+            fj.wake();
+            fj.wake();
+        }
+        if ((i & 1u) != 0)
+            fj.run(visit, &visits, 0x5555u, 0xaaaau);
+        else
+            fj.share(visit, &visits, 0x3u, 0xcu, 0xfff0u, (i & 2u) ? 2 : 1);
+        for (const auto& count : visits)
+            if (count.load(std::memory_order_relaxed) != i + 1)
+                exactlyOnce = false;
+    }
+    fj.stop();
+    helper.join();
+    CHECK(fj.forks() == rounds);
+    CHECK(exactlyOnce);
+}
+
 TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track", "[engine][forkjoin]")
 {
     struct State
@@ -953,6 +992,19 @@ TEST_CASE("forkjoin.tracks: an insert plug-in joins its binary's unit", "[engine
         const void* library() const noexcept override { return key_; }
         const void* key_;
     };
+    // A second insert keeps the track pinned after the first slot is cleared.
+    engine::fxbank::FxSlotBank bank;
+    banktest::build(bank);
+    Insert first(&bank), last(&bank);
+    bank.setPlugin(engine::fxbank::insertSlot(2, 0), &first);
+    bank.setPlugin(engine::fxbank::insertSlot(2, engine::fxbank::kInsertUnits - 1), &last);
+    bank.setPlugin(engine::fxbank::insertSlot(2, 0), nullptr);
+    CHECK(bank.hostedInserts() == (1u << 2));
+    bank.exchangeInserts(2, 15);
+    CHECK(bank.hostedInserts() == (1u << 15));
+    bank.clearPlugins();
+    CHECK(bank.hostedInserts() == 0);
+
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
     Side one(buf), two(buf);
     engine::fxbank::FxSlotBank bankOne, bankTwo;
@@ -1098,6 +1150,15 @@ TEST_CASE("tracks: the shared tracks are handed out heaviest first", "[engine][f
     CHECK(order[3] == 9);
     CHECK(order[4] == 11);
     CHECK(TrackSlots::heaviestFirst(0, weight.data(), order.data()) == 0);
+
+    for (const bool equal : {false, true})
+    {
+        for (unsigned i = 0; i < weight.size(); ++i)
+            weight[i] = equal ? 10u : i;
+        REQUIRE(TrackSlots::heaviestFirst(TrackSlots::kAllTracks, weight.data(), order.data()) == engine::kTracks);
+        for (unsigned i = 0; i < order.size(); ++i)
+            CHECK(order[i] == (equal ? i : order.size() - i - 1));
+    }
 }
 
 namespace

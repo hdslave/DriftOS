@@ -29,7 +29,9 @@ FxSlotBank::FxSlotBank()
     {
         auto& o = owned_[static_cast<std::size_t>(i)];
         o = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
-        slots_[static_cast<std::size_t>(i)].store(o.get(), std::memory_order_relaxed);
+        const auto s = static_cast<std::size_t>(i);
+        o->bindActivity(running_[s], current_[s]);
+        slots_[s].store(o.get(), std::memory_order_relaxed);
     }
     constexpr int buses[] {kSendSlot, kMasterSlot};
     for (int i = 0; i < base::kTracks + kBusHooks; ++i)
@@ -63,15 +65,24 @@ void FxSlotBank::Hook::process(float* l, float* r) noexcept
 int FxSlotBank::fillHooks(mix::Hooks& h) noexcept
 {
     int active = 0;
-    for (int t = 0; t < base::kTracks; ++t)
+    static constexpr std::array<bool, kInsertSlots> off {};
+    if (std::memcmp(running_.data(), off.data(), kInsertSlots * sizeof(bool)) == 0)
+        h.insert.fill(nullptr);
+    else
     {
-        // The mixer needs one hook per rack. The stretch governor charges for every active slot.
-        const int before = active;
-        for (int unit = 0; unit < kInsertUnits; ++unit)
-            if (insertProcessesAudio(slot(insertSlot(t, unit))))
-                ++active;
-        const auto i = static_cast<std::size_t>(t);
-        h.insert[i] = active == before ? nullptr : &hooks_[i];
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            // The mixer needs one hook per rack. The stretch governor charges for every active slot.
+            const int before = active;
+            for (int unit = 0; unit < kInsertUnits; ++unit)
+            {
+                const int s = insertSlot(t, unit);
+                if (running_[static_cast<std::size_t>(s)] && insertProcessesAudio(slot(s)))
+                    ++active;
+            }
+            const auto i = static_cast<std::size_t>(t);
+            h.insert[i] = active == before ? nullptr : &hooks_[i];
+        }
     }
     h.sendFx = sendIdle() ? nullptr : &hooks_[base::kTracks];
     h.masterFx = masterIdle() ? nullptr : &hooks_[base::kTracks + 1];
@@ -177,6 +188,18 @@ AnalogFilterControls FxSlotBank::analogFilterControls() const noexcept
             .slot = analogControllerSlot_};
 }
 
+void FxSlotBank::refreshHostedInserts(int track) noexcept
+{
+    const auto bit = 1u << track;
+    hostedInserts_ &= ~bit;
+    for (int u = 0; u < kInsertUnits; ++u)
+        if (plugin(insertSlot(track, u)) != nullptr)
+        {
+            hostedInserts_ |= bit;
+            return;
+        }
+}
+
 void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
 {
     if (! validSlot(s))
@@ -186,6 +209,8 @@ void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
     if (old == node)
         return;
     cell = node;
+    if (s < kInsertSlots)
+        refreshHostedInserts(s / kInsertUnits);
     attachPlugin(s);
     if (old != nullptr)
         old->drop(ctx_); // never run again here
@@ -193,6 +218,7 @@ void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
 
 void FxSlotBank::clearPlugins() noexcept
 {
+    hostedInserts_ = 0;
     for (int s = 0; s < kFxSlots; ++s)
     {
         plugins_[static_cast<std::size_t>(s)] = nullptr;
@@ -553,7 +579,10 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
     {
         const auto sa = static_cast<std::size_t>(insertSlot(a, u)), sb = static_cast<std::size_t>(insertSlot(b, u));
         auto* pa = slots_[sa].load(std::memory_order_relaxed);
-        slots_[sa].store(slots_[sb].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        auto* pb = slots_[sb].load(std::memory_order_relaxed);
+        pb->bindActivity(running_[sa], current_[sa]);
+        pa->bindActivity(running_[sb], current_[sb]);
+        slots_[sa].store(pb, std::memory_order_relaxed);
         slots_[sb].store(pa, std::memory_order_relaxed);
         std::swap(state_[sa], state_[sb]); // the vectors swap their buffers: nothing is allocated
         const bool ga = isGliding(static_cast<int>(sa)), gb = isGliding(static_cast<int>(sb));
@@ -561,6 +590,8 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
         setGliding(static_cast<int>(sb), ga);
         std::swap(plugins_[sa], plugins_[sb]); // a PLUGIN insert's hosted effect stays with its processor's Plugin
     }
+    refreshHostedInserts(a);
+    refreshHostedInserts(b);
     std::swap(insertOrder_[static_cast<std::size_t>(a)], insertOrder_[static_cast<std::size_t>(b)]);
     selectAnalogController();
     if (metered_ >= 0)
@@ -627,12 +658,8 @@ void FxSlotBank::publish(FxMeterFeed& f) noexcept
     for (std::size_t t = 0; t < flashUntil_.size(); ++t)
         if (blockIndex_ < flashUntil_[t])
             f.triggerFlash |= 1u << t;
-    for (int s = 0; s < kFxSlots; ++s)
-    {
-        const auto& p = slot(s);
-        f.current[static_cast<std::size_t>(s)] = static_cast<std::int8_t>(p.current());
-        f.running[static_cast<std::size_t>(s)] = ! p.idle();
-    }
+    f.current = current_;
+    f.running = running_;
     f.dynamicEq = {};
     if (metered_ >= 0)
     {

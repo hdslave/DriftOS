@@ -258,3 +258,26 @@ TEST_CASE("SeqLock: publishing a prefix retains the last complete suffix", "[bas
     lock.store(next);
     CHECK(lock.load() == next);
 }
+
+TEST_CASE("SeqLock: grouped writes preserve a partial last word and an unaligned source", "[base][seqlock]")
+{
+    constexpr auto prefix = 5 * sizeof(std::uintptr_t);
+    using Packet = std::array<unsigned char, prefix + 3>;
+    struct alignas(std::uintptr_t) Bytes
+    {
+        unsigned char pad;
+        Packet data;
+    };
+    Bytes first {}, next {};
+    first.data.fill(0x5a);
+    next.data.fill(0xc3);
+    SeqLock<Packet> lock(first.data);
+    CHECK(lock.load() == first.data);
+    lock.storePrefix<prefix>(next.data);
+    auto expected = next.data;
+    for (std::size_t i = prefix; i < expected.size(); ++i)
+        expected[i] = first.data[i];
+    CHECK(lock.load() == expected);
+    lock.store(next.data);
+    CHECK(lock.load() == next.data);
+}

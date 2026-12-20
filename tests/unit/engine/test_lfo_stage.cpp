@@ -642,3 +642,78 @@ TEST_CASE("step LFO: a new transport run or scene starts with its own depth", "[
     CHECK(stage.lfo(0).depth() == 0.0f);
     CHECK(stage.stepChance(scene, 0, 100, 0, 0, 1.0 / 22050, false) == 100);
 }
+
+TEST_CASE("lfo.stage: identical idle oscillators split at the exact pad and route changes", "[idle][lfo]")
+{
+    for (auto shape : {LfoShape::Sine, LfoShape::Random, LfoShape::SawDown})
+    {
+        auto shared = std::make_unique<engine::mod::LfoStage>();
+        auto separate = std::make_unique<engine::mod::LfoStage>();
+        ModMatrix a, b;
+        shared->prepare(44100.0);
+        separate->prepare(44100.0);
+        LfoParams p;
+        p.shape = shape;
+        p.sync = shape == LfoShape::SawDown;
+        p.speed = 114.0f;
+        for (int t = 0; t < engine::kTracks; ++t)
+        {
+            shared->setParams(0, t, p);
+            auto reference = p;
+            if (t == 1)
+                reference.destination = ParamId::TrackPan; // force individual advancement
+            separate->setParams(0, t, reference);
+        }
+        auto ctx = stopped();
+        ctx.frames = engine::kBlockFrames;
+        auto pad = event(NoteKind::On, NoteSource::Pad, 17);
+        pad.track = 7;
+        for (int block = 0; block < 260; ++block)
+        {
+            ctx.startedThisBlock = block == 96;
+            ctx.playing = block >= 96;
+            ctx.ppqStart = ctx.ppqEnd;
+            if (ctx.playing)
+                ctx.ppqEnd += 2.0 * engine::kBlockFrames / 44100.0;
+            if (block == 190)
+            {
+                p.destination = ParamId::PlaybackPitch;
+                shared->setParams(0, 7, p);
+                separate->setParams(0, 7, p);
+            }
+            const auto hits = std::span<const NoteEvent>(&pad, block == 162 ? 1u : 0u);
+            shared->process(ctx, 0, hits, a);
+            separate->process(ctx, 0, hits, b);
+            for (int t : {0, 7, 15})
+            {
+                const auto& x = shared->lfo(t);
+                const auto& y = separate->lfo(t);
+                REQUIRE(x.phase() == y.phase());
+                REQUIRE(x.value() == y.value());
+                REQUIRE(x.rawValue() == y.rawValue());
+            }
+            REQUIRE(shared->amount(7) == separate->amount(7));
+        }
+    }
+}
+
+TEST_CASE("LFO pad mappings follow scene edits and track swaps before processing", "[lfo][idle][aftertouch]")
+{
+    engine::mod::LfoStage stage;
+    stage.prepare(44100);
+    LfoParams p;
+    REQUIRE(stage.aftertouchMappings(0) == 0);
+    p.useAftertouchMappings = true;
+    stage.setParams(0, 15, p);
+    stage.setParams(1, 2, p);
+    stage.exchangeTracks(1, 2, 6, false);
+    CHECK(stage.aftertouchMappings(1) == (1u << 6));
+    CHECK(stage.aftertouchMappings(0) == (1u << 15));
+    stage.exchangeTracks(0, 15, 0, true);
+    CHECK(stage.aftertouchMappings(0) == 1);
+    stage.prepare(48000);
+    CHECK(stage.aftertouchMappings(0) == 1);
+    p.useAftertouchMappings = false;
+    stage.setParams(0, 0, p);
+    CHECK(stage.aftertouchMappings(0) == 0);
+}

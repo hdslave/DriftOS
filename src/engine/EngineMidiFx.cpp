@@ -142,8 +142,12 @@ void Engine::stepMidiFxBegin() noexcept
     }
     mfxChained_ = chained;
     sources_.setNoteDivert(chained);
-    for (int t = 0; t < kTracks; ++t)
+    // Include lanes leaving SHIFT so their final zero reaches the sequencer before it runs.
+    for (auto left = sequencer_.earlyShiftTracks() | routed; left != 0; left &= left - 1)
+    {
+        const int t = std::countr_zero(left);
         sequencer_.setEarlyShift(t, mfx_.earlySteps(t));
+    }
     if (c.stopped)
     {
         midiFxEndPluginNotes(-1, 0);

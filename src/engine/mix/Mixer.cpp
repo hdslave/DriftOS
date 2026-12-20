@@ -270,6 +270,7 @@ void Mixer::retarget(int track, int frame) noexcept
 {
     const StripParams p = effective(track);
     levels_[static_cast<std::size_t>(track)] = {p.volume, p.send, p.pan};
+    levelsChanged_ = true; // a stored level may have moved under an unchanged lock
     float gl = 1.0f, gr = 1.0f;
     panGains(p.pan, gl, gr);
     auto& r = rt_[static_cast<std::size_t>(track)].ramps;
@@ -370,6 +371,7 @@ void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
         return;
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
     std::swap(params_[static_cast<std::size_t>(scene)][i], params_[static_cast<std::size_t>(scene)][j]);
+    levelsChanged_ = true;
     if (! live)
         return;
     std::swap(locks_[i], locks_[j]);
@@ -524,6 +526,20 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
     {
         auto& blk = b.track[static_cast<std::size_t>(t & (kTracks - 1))];
         h.xfader->process(t, blk.l, blk.r);
+    }
+    // The guard already supplied the final peaks on an open, unmodulated unity strip.
+    // Process the crossfader above even in bypass so its per-track bookkeeping stays current.
+    if (pass.metered)
+    {
+        auto& tr = rt_[static_cast<std::size_t>(t & (kTracks - 1))];
+        const auto& r = tr.ramps;
+        if (r[kernels::Send].current() == 0.0f && r[kernels::Send].target() == 0.0f &&
+            r[kernels::PanL].current() == 1.0f && r[kernels::PanR].current() == 1.0f &&
+            r[kernels::Fader].current() == 1.0f)
+        {
+            tr.result.out = true;
+            return;
+        }
     }
     endStrip(t, b, pass);
 }

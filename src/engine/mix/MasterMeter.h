@@ -127,12 +127,22 @@ public:
     void tap(MeterTap t, const float* l, const float* r, int frames) noexcept;
     void output(const float* l, const float* r, int frames, bool playing) noexcept;
     void publish(MasterMeterFeed& f) const noexcept;
+    // Engine's persistent snapshot. While the meter is closed only a control change can affect it.
+    bool updateFeed(MasterMeterFeed& f) noexcept
+    {
+        if (! active_ && ! feedDirty_)
+            return false;
+        publish(f);
+        feedDirty_ = false;
+        return true;
+    }
 
     // ---- inspection (tests) ----
     const MasterMeterFeed& state() const noexcept { return s_; }
     StereoImage& image() noexcept { return image_; }
 
 private:
+    bool feedDirty_ = true;
     struct Ballistics
     {
         float peak = 0.0f, hold = 0.0f, ms = 0.0f, max = 0.0f;

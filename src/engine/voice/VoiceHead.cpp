@@ -1,6 +1,7 @@
 #include "engine/voice/VoiceHead.h"
 
 #include "base/IntMath.h"
+#include "base/simd/Pcm.h"
 
 #include <algorithm>
 #include <cstring>
@@ -325,6 +326,46 @@ bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, floa
     cursor += n * kOne;
     if (h.loop && cursor == h.loopEndD)
         cursor -= h.loopLen; // the next pull starts in this phrase, even when another follows it in the WAV
+    return true;
+}
+
+bool readHermiteBlock(Head& h, float* const out[2]) noexcept
+{
+    if (! h.active || h.finished || h.stock || h.interp != InterpolatorKind::Hermite4 || h.dir != 1 ||
+        h.step <= 0 || h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr || h.buf->channels != 2)
+        return false;
+    const Fixed limit = h.loop ? h.loopEndD - h.xfade : h.stopD;
+    const Fixed advance = h.step * kBlockFrames;
+    if (h.d >= limit || limit - h.d <= advance)
+        return false; // even a wrap or stop exactly at the block end belongs to renderHead
+
+    const auto& b = *h.buf;
+    if (b.format == dsp::SampleFormat::Float32)
+    {
+        const float* src[2] = {b.floats(0), b.floats(1)};
+        kernels::hermite4(src, 2, h.d, h.step, out, kBlockFrames);
+    }
+    else if (b.format == dsp::SampleFormat::Int16)
+    {
+        // Convert each channel's contiguous tap window once. The low word of the cursor is unchanged.
+        // At most two source frames per output plus four taps, including the buffer's zero padding.
+        constexpr int capacity = 2 * kBlockFrames + 4;
+        alignas(16) float window[2][capacity];
+        const auto first = kernels::indexOf(h.d) - 1;
+        const auto last = kernels::indexOf(h.d + advance - h.step) + 2;
+        const int count = static_cast<int>(last - first + 1);
+        for (int c = 0; c < 2; ++c)
+        {
+            const auto* input = b.int16s(c) + first;
+            for (int i = base::simd::readS16(input, count, window[c]); i < count; ++i)
+                window[c][i] = dsp::toFloat(input[i]);
+        }
+        const float* src[2] = {window[0], window[1]};
+        kernels::hermite4(src, 2, h.d - first * kOne, h.step, out, kBlockFrames);
+    }
+    else
+        return false;
+    h.d += advance;
     return true;
 }
 
