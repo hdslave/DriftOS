@@ -90,6 +90,16 @@ TEST_CASE("a tap on XY FX's effect list that wanders as a finger does on the uni
         shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
         CHECK(values.get("xy.gravity", 0) == 1);
     }
+    SECTION("one BYPASS tap resumes even if an empty assignment and bypass were both saved")
+    {
+        auto& values = host.router().values();
+        values.set("xy.tracks", 0, 0.0f);
+        values.set("xy.bypass", 0, 1.0f);
+        path({{1000, 222}});
+        path({{784, 222}});
+        CHECK(values.get("xy.bypass", 0) == 0.0f);
+        CHECK(values.get("xy.tracks", 0) == -1.0f);
+    }
     SECTION("TRACKS edits the pad grid without touching the effect or changing XFADER")
     {
         const auto tracks = [&] { return host.router().values().get("xy.tracks", 0); };

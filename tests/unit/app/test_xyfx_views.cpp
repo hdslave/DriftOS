@@ -1,5 +1,6 @@
 // XY FX (freesp16) in the Frame area (app/views/frame/XyFxViews.cpp): the xy.* values — the settings kept as
 // preferences, the pad's position for the session — and the view "xyfx" (the effects, their knob captions and texts).
+#include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -35,6 +36,68 @@ struct Rig
     }
 };
 } // namespace
+
+TEST_CASE("XY FX views: bypass and release survive a full bridge and resume the latest assignment", "[app][xyfx]")
+{
+    app::EngineHost host(2, 0, 44100.0);
+    Rig r;
+    r.context.engine = &host;
+    auto& values = r.router.values();
+    auto& audio = host.engine();
+    auto& bridge = host.bridge();
+    const auto fill = [&] {
+        while (bridge.control(engine::bridge::ControlId::SelectedTrack, 0))
+        {
+        }
+    };
+    const auto drain = [&] {
+        for (int i = 0; i < 32; ++i)
+            audio.processBlock();
+    };
+    r.router.frame(0);
+    values.set("xy.touch", 0, 1);
+    drain();
+    REQUIRE(audio.xyFx().held());
+    REQUIRE(audio.xyFx().routedTracks() == -1);
+
+    fill();
+    values.set("xy.bypass", 0, 1);
+    values.set("xy.touch", 0, 0);
+    r.router.frame(16); // still full
+    drain();
+    r.router.frame(32);
+    drain();
+    CHECK_FALSE(audio.xyFx().held());
+    CHECK(audio.xyFx().routedTracks() == 0);
+
+    fill();
+    values.set("xy.tracks", 0, 1);
+    values.set("xy.bypass", 0, 0);
+    values.set("xy.tracks", 0, 5);
+    drain();
+    r.router.frame(48);
+    drain();
+    CHECK(audio.xyFx().routedTracks() == 5);
+
+    values.set("xy.marble", 0, 1);
+    values.set("xy.touch", 0, 1);
+    drain();
+    values.set("xy.touch", 0, 0);
+    const auto* view = static_cast<const gui::screens::XyFxView*>(r.router.view(gui::screens::kXyFxView));
+    REQUIRE(view);
+    view->fling(1, 0);
+    drain();
+    REQUIRE(audio.xyFx().rolling());
+    fill();
+    values.set("xy.x", 0, 0.25f);
+    r.router.frame(64); // a stale marble position while the new knob value is waiting
+    CHECK(values.get("xy.x", 0) == 0.25f);
+    drain();
+    r.router.frame(80);
+    drain();
+    CHECK(audio.xyFx().x() == 0.25f);
+    CHECK_FALSE(audio.xyFx().rolling());
+}
 
 TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with its knobs")
 {

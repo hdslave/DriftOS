@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -214,10 +215,18 @@ public:
         const auto blocks = feed.blocks;
         if (posted_ && blocks >= lastBlocks_)
         {
+            // Coalesce changes while the bridge is full. A lost bypass or finger-up must not
+            // leave the effect running until another gesture or a device restart.
+            // The feed predates any retry. A moving marble must not replace an unsent knob position.
+            const bool positionPending = pending_.test(index("xy.x")) || pending_.test(index("xy.y"));
+            if (pending_.any())
+                for (int i = 0; i < kKeyCount; ++i)
+                    if (pending_.test(static_cast<std::size_t>(i)))
+                        post(i);
             if (feed.xyMarbleSteps != lastMarbleSteps_)
             {
                 lastMarbleSteps_ = feed.xyMarbleSteps;
-                if (get("xy.touch", 0) == 0.0f && get("xy.marble", 0) != 0.0f)
+                if (! positionPending && get("xy.touch", 0) == 0.0f && get("xy.marble", 0) != 0.0f)
                 {
                     // Reflect the audio position without echoing a knob nudge back to the engine.
                     values_[static_cast<std::size_t>(index("xy.x"))] = feed.xyX;
@@ -256,14 +265,20 @@ private:
         if (field == XyField::Release)
             value = get("xy.release", 0);
         if (field == XyField::Tracks)
+        {
+            i = index("xy.tracks"); // bypass and assignment share one pending route
             value = get("xy.bypass", 0) >= 0.5f ? 0.0f : get("xy.tracks", 0);
-        ctx_.engine->bridge().control(engine::bridge::ControlId::Xy, value, false, static_cast<int>(field));
+        }
+        const bool sent =
+            ctx_.engine->bridge().control(engine::bridge::ControlId::Xy, value, false, static_cast<int>(field));
+        pending_.set(static_cast<std::size_t>(i), ! sent);
     }
 
     AppContext& ctx_;
     UiRouter& router_;
     std::array<ColumnSpec, kKeyCount> specs_ {};
     std::array<float, kKeyCount> values_ {};
+    std::bitset<kKeyCount> pending_;
     bool posted_ = false;
     bool previewRelease_ = false;
     std::uint32_t lastMarbleSteps_ = 0;

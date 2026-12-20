@@ -560,7 +560,11 @@ private:
         if (item < kFirstTrack && kChoices[item] == 0)
         {
             if (get("xy.tracks") == 0.0f) // a previously saved empty assignment
+            {
                 set("xy.tracks", static_cast<float>(base::xy::kOutput));
+                if (get("xy.bypass") >= 0.5f)
+                    set("xy.bypass", 0.0f);
+            }
             else
                 toggle("xy.bypass");
             return;
