@@ -867,6 +867,8 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
         }
     }
 
+    if (p.settings.masterVolumePerScene)
+        c.lost("Project.MasterVolumePerScene", "ON", "OFF", "scene master levels use the native sidecar", As);
     if (p.settings.masterKey != 0)
         c.lost("Project.MasterKey", "set", "", "stock has no project-wide key setting", As);
     if (p.settings.sendIntoMaster)

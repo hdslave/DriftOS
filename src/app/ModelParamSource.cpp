@@ -92,6 +92,8 @@ float ModelParamSource::get(std::string_view key, std::uint16_t scope) const
         return domain::mutes::on(bus_.project(), flag, s.scene.value(), *pattern_, s.track.value()) ? 1.0f : 0.0f;
     }
     const auto& project = bus_.project();
+    if (p->id == params::ParamId::ProjectMasterVolume)
+        return static_cast<float>(project.masterVolumeForScene(scope >> 4));
     const auto target = scopeOf(*p, scope);
     const auto v = params::get(project, p->id, target).value_or(p->defaultValue);
     if (p->id == params::ParamId::SeqGenRoll && v == 0.0)
@@ -144,6 +146,14 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
         return;
     }
     const auto& project = bus_.project();
+    if (p->id == params::ParamId::ProjectMasterVolume && project.settings.masterVolumePerScene)
+    {
+        const base::SceneIndex scene {(scope >> 4) & (base::kScenes - 1)};
+        if (v != project.masterVolumeForScene(scene.value()))
+            bus_.execute(std::make_unique<edit::SetParam>(params::ParamId::SceneMasterVolume,
+                                                         base::Scope::ofScene(scene), v));
+        return;
+    }
     // Keep old projects sounding as saved up to the first edit of FUNKY ROLL.
     if (p->id == params::ParamId::SeqGenRoll &&
         params::get(project, params::ParamId::SeqGenBurst, s).value_or(0.0) > 0.0)
@@ -290,16 +300,23 @@ void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit>
     {
         const auto& e = edits[i];
         const auto* p = cached ? specs[i] : params::find(e.key);
-        const auto s = scopeOf(*p, scope);
         const double v = p->clamp(static_cast<double>(e.value));
-        const auto now = params::get(project, p->id, s);
+        auto id = p->id;
+        auto s = scopeOf(*p, scope);
+        auto now = params::get(project, id, s);
+        if (id == params::ParamId::ProjectMasterVolume && project.settings.masterVolumePerScene)
+        {
+            id = params::ParamId::SceneMasterVolume;
+            s = scopeOf(params::spec(id), scope);
+            now = project.masterVolumeForScene(s.scene.value());
+        }
         if (now && *now == v)
             continue;
         if (motionGesture && s.isTrack())
             motionGesture(e.key, s, v);
         if (cmds.empty())
             cmds.reserve(edits.size() - i);
-        cmds.push_back(std::make_unique<edit::SetParam>(p->id, s, v, edit::Coalesce::Yes));
+        cmds.push_back(std::make_unique<edit::SetParam>(id, s, v, edit::Coalesce::Yes));
     }
     if (! cmds.empty())
         bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));

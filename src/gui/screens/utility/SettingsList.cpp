@@ -75,6 +75,7 @@ constexpr int kMaxPorts = 8;   // MIDI ports (DIN + USB on the unit; 8 is v1's)
 constexpr int kUsbPort = 1;    // port 2 = USB (v1 core::midi::kUsbPort)
 constexpr std::string_view kDash = "\xE2\x80\x94";
 constexpr std::string_view kSoundMode = "settings.soundMode";
+constexpr std::string_view kMasterLevelPerScene = "project.masterVolumePerScene";
 
 bool startsWith(std::string_view s, std::string_view p) noexcept
 {
@@ -272,7 +273,10 @@ constexpr RowSpec kAllPorts[] = {
 };
 constexpr SectionSpec kMidiPorts[] = {{"ALL PORTS", kAllPorts}};
 
-constexpr RowSpec kSound[] = {{kValue, "Sound Mode", kSoundMode}};
+constexpr RowSpec kSound[] = {
+    {kValue, "Sound Mode", kSoundMode},
+    {kValue, "MASTER LEVEL PER SCENE", kMasterLevelPerScene},
+};
 constexpr RowSpec kDevice[] = {
     {kValue, "AUDIO INTERFACE", "settings.audioInterface"},
     // The chosen interface (plan §8.5), listed while one is chosen.
@@ -377,7 +381,7 @@ int legalPortMode(int port, int mode) noexcept // v1 core::midi::legalPortMode
 bool projectStored(std::string_view key) noexcept
 {
     return startsWith(key, "midi.in.") || startsWith(key, "midi.out.") || startsWith(key, "project.patternQuantize") ||
-           startsWith(key, "project.padStartsSequence") || key == kSoundMode ||
+           startsWith(key, "project.padStartsSequence") || key == kSoundMode || key == kMasterLevelPerScene ||
            startsWith(key, "ribbon.pitch") || startsWith(key, "ribbon.atRelease");
 }
 

@@ -35,6 +35,7 @@ struct Scene
     std::string name {};
     int colour = -1;              // −1 = none
     std::optional<double> bpm {}; // none = the project tempo
+    int masterVolume = -1;        // -1 = the project's level
     std::array<Track, base::kTracks> tracks;
     std::array<Pattern, base::kPatterns> patterns;
     EffectSlot sendFx {};

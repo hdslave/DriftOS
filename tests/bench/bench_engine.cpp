@@ -469,6 +469,24 @@ BENCH(engine_empty, 15000)
     });
 }
 
+// Alternate scene levels every block so the scene switch always retargets the master gain ramp.
+BENCH(engine_scene_master_level, 40000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->mixer().setSceneMasterVolume(0, 100);
+    e->mixer().setSceneMasterVolume(1, 80);
+    e->mixer().setMasterVolumePerScene(true);
+    Io io;
+    int scene = 1;
+    state.run([&] {
+        e->switcher().request(scene, 0);
+        e->process(io.io);
+        scene ^= 1;
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
 BENCH(sampling_input_meter, 1500)
 {
     base::capture::CaptureHub hub;

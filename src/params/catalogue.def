@@ -770,3 +770,11 @@ APP_PARAM(MidiStrum, APP_ON(Track, MidiTrack, strum, midi.strum),
 APP_PARAM(SampleChord, APP_ON(Track, MidiTrack, sampleChord, midi.sampleChord),
     .key = "midi.sampleChord", .label = "SAMPLE CHORD", .shortLabel = "CHORD", .group = "MIDI NOTE",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+
+APP_PARAM(SceneMasterVolume, APP_ON(Scene, Scene, masterVolume, masterVolume),
+    .key = "scene.masterVolume", .label = "MASTER", .shortLabel = "MASTER", .group = "MIXER",
+    .type = ParamType::Integer, .minValue = -1, .maxValue = 127, .defaultValue = -1, .scope = ParamScope::Scene)
+APP_PARAM(ProjectMasterVolumePerScene, APP_ON(Project, ProjectSettings, masterVolumePerScene, settings.masterVolumePerScene),
+    .key = "project.masterVolumePerScene", .label = "MASTER LEVEL PER SCENE", .shortLabel = "SCN LVL",
+    .group = "MIXER", .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn,
+    .scope = ParamScope::Project)

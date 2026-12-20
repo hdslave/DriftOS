@@ -249,6 +249,7 @@ void copyLockEnds(const model::Pattern& from, model::Pattern& to, bool restore)
 
 void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& parts, bool restore = false)
 {
+    to.masterVolume = from.masterVolume;
     copyEffectExtras(from.sendFx, to.sendFx, true);
     copyEffectExtras(from.masterFx, to.masterFx, true);
     const auto copyDevices = [](const auto& source, auto& destination) {
@@ -396,6 +397,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         extras->ribbon.arp = project.ribbon.arp;
         extras->ribbon.arpRoot = project.ribbon.arpRoot;
         extras->ribbon.arpLinkPads = project.ribbon.arpLinkPads;
+        extras->settings.masterVolumePerScene = project.settings.masterVolumePerScene;
         extras->settings.masterKey = project.settings.masterKey;
         extras->settings.sendIntoMaster = project.settings.sendIntoMaster;
         // SWING past the unit's 100 % (a third of a step): the file holds 100 %, the sidecar this app's value.
@@ -565,6 +567,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
     // holds the unit's values (an imported project's, written back unchanged) or this app's (a project made here), and
     // the unit plays them as its own. A rebased sidecar says Stock.
     layout.transport = StockTransportLayout::Stock;
+    project.settings.masterVolumePerScene = extras->settings.masterVolumePerScene;
     project.settings.masterKey = extras->settings.masterKey;
     if (extras->settings.swing > model::musictime::kStockMaxSwing) // the file's 100 % stood for more here
         project.settings.swing = std::min(extras->settings.swing, model::musictime::kMaxSwing);

@@ -102,6 +102,35 @@ TEST_CASE("mixer: post-fader sends follow the strip and the return can feed mast
     CHECK(rig.b->master.l[0] == 0.0f);
 }
 
+TEST_CASE("mixer: the scene master level ramps from the switch frame", "[mixer][scene-master-level]")
+{
+    mixertest::Rig rig;
+    rig.m().setStrip(0, 0, strip(100), 0);
+    rig.m().setStrip(1, 0, strip(100), 0);
+    rig.m().prepare(base::kEngineRate, kN);
+    rig.m().setSceneMasterVolume(1, 0);
+    rig.m().setMasterVolumePerScene(true);
+    rig.dc(1u);
+
+    constexpr int switchFrame = 9;
+    rig.m().setScene(1, switchFrame);
+    for (int block = 0; block < 3; ++block)
+    {
+        rig.dc(1u);
+        for (int frame = 0; frame < kN; ++frame)
+        {
+            const float progress = static_cast<float>(block * kN + frame - switchFrame) /
+                                   engine::mix::GainRamp::kLength;
+            CHECK(rig.b->master.l[frame] == Catch::Approx(1.0f - std::clamp(progress, 0.0f, 1.0f)).margin(2e-6));
+        }
+    }
+
+    rig.m().setScene(0, 0);
+    for (int block = 0; block < 3; ++block)
+        rig.dc(1u);
+    CHECK(rig.b->master.l[kN - 1] == 1.0f);
+}
+
 TEST_CASE("mixer: reversing the return routing fade continues from the current gain", "[mixer]")
 {
     mixertest::Rig rig;

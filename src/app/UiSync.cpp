@@ -96,7 +96,7 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
         const auto pos = model::musictime::toPosition(feed->patternStep * model::musictime::kQuartersPerStep);
         st.position.format("%03d:%02d:%02d", pos.bar, pos.beat, pos.step);
     }
-    st.masterGain = dsp::GainLaw::gain(p.settings.masterVolume);
+    st.masterGain = dsp::GainLaw::gain(p.masterVolumeForScene(current));
 }
 
 int heardPatternStep(const engine::UiFeed& feed, int length, float* fraction) noexcept
