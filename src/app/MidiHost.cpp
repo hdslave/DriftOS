@@ -53,11 +53,12 @@ bool operator== (const MidiHost::Config& a, const MidiHost::Config& b) noexcept
 }
 
 MidiHost::MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
-                   SettingsValues& settings, const edit::CommandBus* bus, hal::Network* network)
+                   SettingsValues& settings, const edit::CommandBus* bus, hal::Network* network,
+                   base::os::Event* ccWake)
     : system_(system), engine_(engine), settings_(settings), bus_(bus), network_(network)
 {
     auto& hub = engine_.engine().midi().hub();
-    ports_ = std::make_unique<midi::PortManager>(hub, map);
+    ports_ = std::make_unique<midi::PortManager>(hub, map, ccWake);
     pdjl_ = std::make_unique<pdjl::ProDjLinkListener>(hub, map);
     audio_ = std::make_unique<AudioBeatSync>(engine_.engine(), map);
 }
@@ -171,6 +172,44 @@ void MidiHost::rescan()
         remember();
 }
 
+midi::CcRoute MidiHost::ccRoute(const Slot& port) const
+{
+    if (! learningPort_.empty() && port.name == learningPort_)
+        return {};
+    const auto& id = port.id;
+    midi::CcRoute route;
+    if (const auto all = ccRoutes_.find(""); all != ccRoutes_.end())
+        route = all->second;
+    if (const auto it = ccRoutes_.find(id); it != ccRoutes_.end())
+    {
+        route.revision = it->second.revision;
+        for (std::size_t i = 0; i < route.channels.size(); ++i)
+            route.channels[i] |= it->second.channels[i];
+    }
+    return route;
+}
+
+void MidiHost::setCcRoutes(CcRoutes routes)
+{
+    ccRoutes_ = std::move(routes);
+    updateCcRoutes();
+}
+
+void MidiHost::setLearningPort(std::string name)
+{
+    if (learningPort_ == name)
+        return;
+    learningPort_ = std::move(name);
+    updateCcRoutes();
+}
+
+void MidiHost::updateCcRoutes()
+{
+    for (int n = 0; n < kSlots; ++n)
+        if (const auto& s = slots_[static_cast<std::size_t>(n)])
+            ports_->setCcRoute(n, ccRoute(*s));
+}
+
 void MidiHost::attachSlot(int slot, bool retry)
 {
     auto& s = slots_[static_cast<std::size_t>(slot)];
@@ -189,6 +228,7 @@ void MidiHost::attachSlot(int slot, bool retry)
     o.input = intOf(settings_, "midi.portIn", slot) != 0;
     o.offsetNs = static_cast<std::int64_t>(intOf(settings_, "midi.portOffset", slot)) * 1'000'000;
     o.tap = (tapped_ >> slot & 1u) != 0;
+    o.cc = ccRoute(*s);
     if (auto r = ports_->attach(slot, std::move(opened.value()), o); ! r)
     {
         if (! retry)

@@ -436,6 +436,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 
 ### MIDI input and chords
 
+- **[MIDI Touch-n-Turn](docs/quest/README.md#midi-touch-n-turn).** Tap **SHIFT** three times, tap a parameter
+  and move a MIDI knob or fader. Repeat for more controls. Tap a linked parameter to unlink it. Triple-tap
+  **SHIFT** again to apply the map, then save the project to keep it. The top bar switches between absolute CCs
+  and two relative encoder formats. A link remembers the input, channel, CC and track across page changes.
 - **MIDI IN to MIDI and External Synth tracks** from tristantinus's EMBER16. A keyboard on
   a MIDI or External Synth track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
   from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE SETTING › MIDI IN

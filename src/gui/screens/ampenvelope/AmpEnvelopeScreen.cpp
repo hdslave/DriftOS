@@ -258,6 +258,10 @@ public:
             constexpr float pad = EnvelopeEditor::kHandleMargin;
             if (contains({r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad}, x, y))
             {
+                constexpr std::string_view modStages[] = {"lfo.envelopeAttack", "lfo.envelopeHold", "lfo.envelopeDecay"};
+                const auto stage = static_cast<std::size_t>(h);
+                if (host_->mapParameter(m.modulation ? modStages[stage] : kStageIds[stage], host_->state().trackScope()))
+                    return true;
                 active_ = drag_ = h;
                 dragScope_ = host_->state().trackScope();
                 dragModulation_ = m.modulation;

@@ -419,6 +419,12 @@ private:
                             lines[n++] = line;
                     }
             }
+            if (n > 0 && host_->midiMap && host_->midiMap->active())
+            {
+                const auto nearest = std::min_element(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(n),
+                    [x](const auto& a, const auto& b) { return std::abs(x - a.x) < std::abs(x - b.x); });
+                return host_->mapParameter(kCursorIds[nearest->id], host_->state().trackScope());
+            }
             touchTrack_ = host_->state().selectedTrack;
             touch_.down(x, y, nowMs, std::span(lines).first(n), zoom_.zoomed(), false);
             return true;

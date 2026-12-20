@@ -64,6 +64,7 @@ std::unique_ptr<model::Project> sampleProject()
     p->scenes[15].tracks[15].insertFx[1].type = model::EffectType::Reverb;
     p->scenes[15].tracks[15].insertFx[1].params = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6};
     p->midiLearn.push_back({10, 74, "fx1.p1", 3, {}});
+    p->midiLearn.push_back({2, 41, "fx2.plugin", 7, "usb-b", 2, "test.effect", "cutoff"});
     p->samples.push_back({"sha256:00ff", "$Lib/Kicks/k1.wav", "k1", {}});
     return p;
 }

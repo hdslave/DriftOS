@@ -40,6 +40,10 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 using hal::Control;
 
+// MIDI MAP temporarily takes the status row. The menu and screen navigation stay accessible.
+constexpr float kMapModeX = 788, kMapCancelX = 928, kMapDoneX = 1064;
+constexpr std::string_view kMapModes[] = {"ABS", "REL 1", "REL 2"};
+
 constexpr auto kClassicHomeHeader = [] {
     auto p = tk::classic;
     p.surface2 = p.surface1;
@@ -919,7 +923,9 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     const auto headerCtx = state_.skin == theme::Skin::Classic && focus_.screen == "home"
                                ? context(kClassicHomeHeader, nowMs)
                                : ctx;
-    statusRow_.build(dl, headerCtx);
+    const bool mapping = midiMap && midiMap->active() && ! popupOpen();
+    if (! mapping)
+        statusRow_.build(dl, headerCtx);
     contextBar_.build(dl, headerCtx);
     // A popup that covers the knob strip, or whose panel runs into it, hides the strip. Otherwise the strip's
     // captions and values show below the panel's lower edge, cut in half (SELECT FX, PRESETS, BPM/QUANTIZE). A popup
@@ -935,7 +941,9 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                          std::any_of(closing_.begin(), closing_.end(), overlapsStrip);
     strip_.enableNumberMotion(base.noir && ! state_.reduceMotion && ! covered && (! modal || popupStrip_),
                               state_.trackScope());
-    if (! covered)
+    if (mapping)
+        drawMidiMap(dl, ctx);
+    else if (! covered)
         strip_.build(dl, ctx);
     buildPopups(dl, base, ctx, nowMs);
     // The longest visible label sets the cycle. Shorter labels hold at their own end until it restarts.
@@ -1232,6 +1240,81 @@ void Shell::releaseButton(float x, float y)
         activateRail(held.index, held.x, held.y);
 }
 
+void Shell::drawMidiMap(DrawList& dl, const UiContext& ctx) const
+{
+    using Mark = MidiMap::Mark;
+    const auto& p = ctx.palette;
+    const auto chip = [&](float left, float right, std::string_view text, bool bright)
+    {
+        dl.fill({left + 2, 0, right - left - 4, L::statusH}, bright ? p.accent : p.surface3, tk::radiusS);
+        dl.text((left + right) / 2, CapMid{L::statusCentreY}, Align::Centre, TextStyleId::Label,
+                bright ? p.onAccent : p.text1, text);
+    };
+    dl.fill(L::statusRow, p.surface1);
+    chip(0, 156, "MIDI MAP", true);
+    dl.text(176, CapMid{L::statusCentreY}, Align::Left, TextStyleId::Label, p.text1, midiMap->status(), 0,
+            {176, kMapModeX - 12});
+    chip(kMapModeX, kMapCancelX, kMapModes[midiMap->mode()], false);
+    chip(kMapCancelX, kMapDoneX, "CANCEL", false);
+    chip(kMapDoneX, L::canvasW, "SHIFT x3  DONE", true);
+
+    dl.fill(L::knobStrip, p.bg);
+    dl.text(L::pad, CapMid{L::stripY + L::tabH / 2}, Align::Left, TextStyleId::Caption, p.text2, strip_.model().tab);
+    dl.text(L::canvasW - L::pad, CapMid{L::stripY + L::tabH / 2}, Align::Right, TextStyleId::Caption,
+            p.text2, "TAP A LINK TO REMOVE IT");
+    for (int i = 0; i < base::kKnobs; ++i)
+    {
+        const auto n = static_cast<std::size_t>(i);
+        const auto& c = strip_.model().columns[n];
+        if (! c.spec)
+            continue;
+        const auto m = c.disabled || c.readOnly || state_.stepHeld ? Mark{} :
+                       midiMap->mark(boundKey_[n], state_.trackScope());
+        const auto r = L::column(i);
+        const float cx = r.x + r.w / 2;
+        const auto ink = m.state == Mark::Waiting ? p.onAccent : m.state == Mark::Linked ? p.mod :
+                         m.state == Mark::Free ? p.text1 : p.text3;
+        const RectF card{r.x + 4, r.y + 2, r.w - 8, r.h - 8};
+        dl.fill(card, m.state == Mark::Waiting ? p.accent : p.surface1, tk::radiusS);
+        if (m.state == Mark::Linked || m.state == Mark::Free)
+            dl.stroke(card, m.state == Mark::Linked ? p.mod : p.borderStrong, 2, tk::radiusS);
+        const TextClip clip{r.x + 10, r.right() - 10};
+        const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, c.spec->label, r.w - 20);
+        const bool linked = m.state == Mark::Linked;
+        dl.text(cx, CapMid{r.y + (linked ? 18 : 24)}, Align::Centre, style, ink, c.spec->label, 0, clip);
+        FixedText<40> text;
+        if (linked)
+        {
+            const auto mode = kMapModes[m.mode];
+            FixedText<80> line;
+            line.format("%.*s  /  %.*s", static_cast<int>(mode.size()), mode.data(),
+                        static_cast<int>(m.input.size()), m.input.data());
+            const float width = ctx.measure ? ctx.measure(TextStyleId::Caption, line.view()) : r.w - 20;
+            dl.text(cx - std::min(width, r.w - 20) / 2, CapMid{r.y + 70}, Align::Left,
+                    TextStyleId::Caption, p.text2, line.view(), 0, clip);
+            text.format("CH %d  CC %d", m.channel, m.cc);
+        }
+        else
+            text.set(m.state == Mark::Waiting ? "MOVE CC" : m.state == Mark::Free ? "TAP TO MAP" : "-");
+        dl.text(cx, CapMid{r.y + (linked ? 44 : 61)}, Align::Centre, TextStyleId::Label, ink, text.view(), 0, clip);
+    }
+}
+
+bool Shell::mapColumn(int column)
+{
+    if (! midiMap || ! midiMap->active() || popupOpen() || column < 0 || column >= base::kKnobs)
+        return false;
+    updateStripModel(nowMs_);
+    const auto n = static_cast<std::size_t>(column);
+    const auto& c = strip_.model().columns[n];
+    const bool available = c.spec && ! c.disabled && ! c.readOnly && ! state_.stepHeld;
+    midiMap->tap(available ? boundKey_[n] : std::string_view{}, state_.trackScope(),
+                 available ? c.spec->label : std::string_view{});
+    dragColumn_ = -1;
+    swallowingTouch_ = true;
+    return true;
+}
+
 void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
 {
     const float x = touch::x(e), y = touch::y(e);
@@ -1304,6 +1387,17 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     stripTurned_ = false;
     stripShiftTap_ = state_.shift;
     stripTouchScope_ = state_.trackScope();
+    if (midiMap && midiMap->active() && y < L::statusH)
+    {
+        if (x >= kMapDoneX)
+            midiMap->finish();
+        else if (x >= kMapCancelX)
+            midiMap->cancel();
+        else if (x >= kMapModeX)
+            midiMap->cycleMode();
+        swallowingTouch_ = true;
+        return;
+    }
     if (y < L::statusH && cautionCount_ > 0 && x >= L::notifyX0 && x < L::notifyX1)
     {
         showCautions();
@@ -1316,6 +1410,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
             stripOwner_->activateStripTab())
             return;
         dragColumn_ = strip_.columnAt(x, y);
+        if (mapColumn(dragColumn_))
+            return;
         dragY_ = y;
         // An M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks). Every column's badge is tried, not
         // only the touched column's: the readouts stand nearer the strip's ends than the columns' centres, so the
@@ -1347,6 +1443,12 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     for (int i = 0; i < static_cast<int>(rail_.size()); ++i)
         if (railAvailable(i) && contains(railRect(i), x, y))
         {
+            const auto& spec = *rail_[static_cast<std::size_t>(i)].spec();
+            if (! spec.binds.empty() && spec.opens.empty() && mapParameter(spec.binds, state_.trackScope(), spec.label))
+            {
+                swallowingTouch_ = true;
+                return;
+            }
             if (ctx.touchOnRelease)
                 heldButton_ = {HeldButton::Kind::Rail, i, x, y, nav_.changes()};
             else
@@ -1365,6 +1467,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
 void Shell::dragColumn(int column0)
 {
     if (column0 < 0 || column0 >= base::kKnobs || touchOwner_ != TouchOwner::Body)
+        return;
+    if (mapColumn(column0))
         return;
     dragColumn_ = column0; // the rest of this touch turns the column (UID-163)
     dragY_ = touchY_;

@@ -35,6 +35,7 @@ public:
     // The value indices the slot shows now, in column order; returns how many (≤ 12).
     static int columns(params::midifx::Type, const params::midifx::Values&, std::array<int, params::midifx::kValues>&) noexcept;
 
+    static bool parseKey(std::string_view key, int& slot, int& k) noexcept;
     static bool isKey(std::string_view key) noexcept;
     const ColumnSpec* stripSpec(std::string_view key) const;
     // A column holding one of these keys: its value from the view (true), else nothing done (false).

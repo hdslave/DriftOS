@@ -7,7 +7,13 @@
 // audio thread has not taken yet in them; one whose state cannot be written fails and says so.
 #include "app/Document.h"
 #include "app/EngineHost.h"
+#include "app/GuiHost.h"
+#include "app/MidiHost.h"
 #include "app/ModelParamSource.h"
+#include "app/SettingsValues.h"
+#include "base/threads/ThreadMap.h"
+#include "platform/shared/display/MemorySurface.h"
+#include "platform/shared/midi/LoopbackMidi.h"
 #include "app/PluginHost.h"
 #include "app/PowerHost.h"
 #include "app/UiRouter.h"
@@ -114,6 +120,64 @@ struct Page
     bool command(std::string_view id, int a = 0, int b = 0, int c = 0) const { return router->command({id, a, b, c}); }
 };
 } // namespace
+
+TEST_CASE("Touch-n-Turn: plug-in targets keep parameter identity across SHIFT pages", "[midi-map]")
+{
+    Rig rig;
+    auto plugins = rig.host();
+    makePlugin(*rig.bus, rig.engine, kSynth, "Example Synth");
+    plugins->frame(0, 0, -1);
+    app::SettingsValues settings;
+    settings.attachProject(rig.bus);
+    base::threads::ThreadMap threads;
+    platform::shared::LoopbackMidiSystem system(1);
+    app::MidiHost midi(system, rig.engine, threads, settings, rig.bus);
+    midi.frame(0);
+    REQUIRE(midi.ports().hasInput(0));
+    app::AppContext ctx;
+    ctx.settings = &settings;
+    ctx.plugins = plugins.get();
+    ctx.midi = &midi;
+    app::GuiHost gui(*rig.bus, nullptr, APP_SOURCE_DIR "/resources/atlas", {}, ctx);
+    auto& shell = gui.shell();
+    REQUIRE(shell.open("track.plugin"));
+    platform::shared::MemorySurface screen({800, 480});
+    gui.frame(screen, 1);
+    using Kind = hal::ControlEvent::Kind;
+    for (int i = 0; i < 3; ++i)
+    {
+        gui.control({Kind::Press, hal::Control::Shift}, 2 + 100 * i);
+        gui.control({Kind::Release, hal::Control::Shift}, 52 + 100 * i);
+    }
+    auto& map = *shell.midiMap;
+    REQUIRE(map.active());
+    gui.touch({hal::TouchEvent::Kind::Down, 204, 450}, 300);
+    gui.touch({hal::TouchEvent::Kind::Up, 204, 450}, 301);
+    CHECK(map.mark("plugin.k2", 0).state == gui::MidiMap::Mark::Waiting);
+    gui.control({Kind::Press, hal::Control::Shift}, 350);
+    CHECK(map.mark("plugin.k2", 0).state == gui::MidiMap::Mark::Free);
+    gui.control({Kind::Release, hal::Control::Shift}, 400);
+    CHECK(map.mark("plugin.k2", 0).state == gui::MidiMap::Mark::Waiting);
+    auto& inst = plugins->tracks().node(0, 0)->instance();
+    const auto send = [&](std::uint8_t v, int start, auto received) {
+        const std::uint8_t cc[] = {0xb0, 16, v};
+        REQUIRE(midi.ports().port(0)->write(cc) == 3);
+        for (int k = 0; k < 100 && ! received(); ++k)
+        {
+            base::os::sleepForNs(1'000'000);
+            gui.frame(screen, start + k);
+        }
+        REQUIRE(received());
+    };
+    send(0, 420, [&] { return map.mark("plugin.k2", 0).state == gui::MidiMap::Mark::Linked; });
+    CHECK(inst.value(sp16example::Cutoff) == 4000.0);
+    map.finish();
+    REQUIRE(rig.bus->project().midiLearn.size() == 1);
+    CHECK(rig.bus->project().midiLearn.front().pluginId == kSynth);
+    shell.home();
+    shell.selectTrack(2);
+    send(127, 530, [&] { return inst.value(sp16example::Cutoff) == 16000.0; });
+}
 
 TEST_CASE("plugin page: the encoders turn the live plug-in's remote-controls page; SHIFT turns slots 7 and 8",
           "[app][plugin][page]")

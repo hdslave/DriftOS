@@ -160,6 +160,7 @@ struct Page
             slot.name = names[i];
             slot.value = values[i];
             slot.norm = range > 0 ? static_cast<float>(std::clamp((v - p->minValue) / range, 0.0, 1.0)) : 0.0f;
+            slot.id = p->id;
             slot.stepped = p->stepped();
             slot.bipolar = p->minValue < 0 && p->maxValue > 0;
             view.shiftSlots = view.shiftSlots || k >= base::kKnobs;

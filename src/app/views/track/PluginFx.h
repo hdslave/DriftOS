@@ -65,6 +65,8 @@ public:
     // The presets of PLUGIN slot `slot`'s plug-in (FxSlot order; null: no plug-in host).
     gui::PresetSource* presets(int slot);
 
+    static bool parse(std::string_view key, int& slot, int& control) noexcept;
+
     // gui::ParamSource ("<slot>.plugin.c<n>")
     const gui::ColumnSpec* spec(std::string_view key) const override;
     float get(std::string_view key, std::uint16_t scope) const override;
@@ -88,7 +90,6 @@ private:
         std::uint64_t generation = 0;
     };
     Live live(int slot, int scene, int track) const;
-    static bool parse(std::string_view key, int& slot, int& control) noexcept;
     static int formatControl(const void* ctx, float v, char* buf, int size) noexcept; // ctx = a Key
 
     const gui::popups::FxPluginSelectView* fillSelect(bool scan); // scan: start the first scan if none ran yet

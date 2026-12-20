@@ -527,6 +527,22 @@ Once slices are on the steps, one button deals them again.
 
 *Screenshot.* MIDI FX on an External Synth track: ARP, then NOTE ECHO, then VELOCITY. PATTERN OFF and FREEZE TO PATTERN sit on the left.
 
+### MIDI Touch-n-Turn
+
+**Try it · Put two tracks on two faders**
+
+1. Enable the controller's input in **MIDI PORTS**. Leave its role on AUTO if you play notes from the same device. Open **MIXER** and tap **SHIFT** three times quickly.
+2. Tap track 1's meter. When it says **MOVE CC**, move the first fader. Tap track 2's meter and move the second fader. The numbers on the meters are the assigned CCs.
+3. Triple-tap **SHIFT** again or tap **DONE**. Try both faders with another pad selected. Each still controls its own track in the current scene. Save the project to keep the links.
+
+Turn a knob before tapping a parameter to check the incoming port, channel and CC in the top bar. The six boxes along the bottom show which parameters you can map and which input drives each link. The learning turn leaves the sound alone. After **DONE**, the next turn takes control.
+
+Try tapping a mixer pan or send, an envelope handle, a waveform marker or a MIDI FX value. Sample positions scale to the loaded sample. On a plug-in page, use the boxes below the plug-in's own display. A link keeps the plug-in and parameter identity when you change pages.
+
+- **ABS** works with ordinary 7-bit CCs. Before learning an endless encoder, tap **ABS** to choose **REL 1** (+1 sends 1, −1 sends 127) or **REL 2** (+1 sends 65, −1 sends 63). On a Faderfox EC4, these match **CCAb**, **CCr1** and **CCr2** respectively. The setting applies to the next links. Each link keeps its own mode.
+- Tap a waiting parameter to stop listening or a linked one to unlink it. Opening a popup stops the pending assignment and keeps your completed links. Reusing the same input, channel and CC moves its link. **CANCEL** discards this session. After **DONE**, **UNDO** reverses the session in one step.
+- During mapping, DriftOS listens to CCs on every enabled input. Pause other CC automation first. Notes, clock, sustain (CC 64) and channel mode (CC 120–127) keep their normal routing. After **DONE**, mapped CCs take priority over built-in CCs and controller profiles. **LEARN** in **CONTROLLERS** temporarily takes the selected input until you finish that assignment. A DIN link identifies the socket, so it also works with another device sending the same channel and CC there.
+
 ### Chord Mode
 
 On a PLUGIN, MIDI or External Synth track, open **TRACK MENU › NOTE › CHORD MODE**. For this example, choose an instrument that can play five notes at once. On a pitched SAMPLE track, set TIME STRETCH to OFF and open **PLAYBACK › SET SCALE › CHORDS**.
