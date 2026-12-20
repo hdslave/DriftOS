@@ -1,7 +1,7 @@
 # DriftOS Setup
 
-One desktop installer codebase, with three downloads. No Python installation is
-needed by users of the packaged application. The sampler and boot menu are unchanged.
+[Download DriftOS Setup](https://github.com/hdslave/DriftOS/releases) to install or update DriftOS on a FAT32 USB stick.
+The packaged application runs without a separate Python installation.
 
 | Computer | Download | Open |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ to check for releases; the local ZIP option works offline.
 
 ## For new users
 
-1. Insert a FAT32 USB stick. Setup only offers mounted external USB/FAT32 volumes
+1. Back up your library and insert a FAT32 USB stick. Setup only offers mounted external USB/FAT32 volumes
    that it can identify. It never formats a disk.
 2. Open DriftOS Setup, select the correct volume. The latest published release
    is selected automatically; preview builds are labelled.
@@ -23,9 +23,24 @@ to check for releases; the local ZIP option works offline.
 4. Once verification finishes, eject the stick normally. Start the SP-16 without
    the stick, wait for the stock home screen, then insert it and select DriftOS.
 
-If you already downloaded the ZIP and matching .sha256 from the official GitHub
-release, you can use the offline option. A local checksum verifies consistency
-but does not authenticate the origin of files downloaded elsewhere.
+Check **UTILITY › INFORMATION › Version No.** on the sampler after launch. Leave the boot stick inserted
+until shutdown completes.
+
+## Install a downloaded build
+
+Setup’s online list contains published versions. To try [a development build from Actions](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain),
+sign in to GitHub, open a successful run and download **stick-package**. Extract the outer archive on
+your computer. Keep the stick ZIP inside it zipped. For an offline release install, download the
+same pair of files directly from the release.
+
+1. Choose **Use a downloaded ZIP…** in Setup.
+2. Select `driftos-<version>-stick.zip`, then `driftos-<version>.sha256` from that same build.
+   For the 0.0.7 development build these are `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256`.
+   The separate `driftos-setup.sha256` file covers the three desktop installers.
+3. Check the version and destination, then continue from **Review changes** above.
+
+A local checksum verifies consistency. Use files from the official repository and keep each build’s
+files together, since successive development builds can have the same filenames.
 
 ## Existing libraries and recovery
 
@@ -61,7 +76,9 @@ tests. Build on the target platform:
     python tools/driftos-setup/build.py  # Windows or Linux; native Mac if desired
     python tools/driftos-setup/build.py --universal-mac  # macOS; needs universal2 Python
 
-Every tagged release includes all three Setup downloads and `driftos-setup.sha256`; CI blocks the draft if a build or smoke test fails. Main, release and manual CI builds run the native matrix, window workflow tests and packaged GUI smoke test. The Mac download contains both CPU slices and the exact same artifact is launched on a separate Intel runner.
+Every new version tag requires all three Setup downloads and `driftos-setup.sha256`.
+CI blocks the draft if a build or smoke test fails. Pull requests, main, version tags and manual runs
+build the native installers and run window tests and a packaged GUI smoke test. The Mac download contains both CPU slices and the exact same artifact is launched on a separate Intel runner.
 For Linux the build smoke uses xvfb-run. macOS builds are not Developer ID
 notarized; before promoting them as a frictionless public download, configure
 Developer ID signing/notarization. Windows executables also need a publisher

@@ -1,5 +1,10 @@
 # Slot FX live edits: stability and CPU audit
 
+This audit records the [December 11 change](https://github.com/hdslave/DriftOS/commit/766365657dc748cd3983b8fa892db3c34d31197d).
+Its effect list, fingerprints and timings cover that revision. For later changes see the
+[stock effect results](../NOTES.md) and [Dynamic EQ notes](dynamic-eq.md).
+The test counts below are historical.
+
 ## Finding and correction
 
 The encoder's model edit used to be a general `Structure::Effect` change. The
