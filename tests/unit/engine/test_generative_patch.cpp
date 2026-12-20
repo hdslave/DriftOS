@@ -591,6 +591,27 @@ TEST_CASE("FUNKY ROLL trades space and adjusts double timing to the backing", "[
     CHECK(base::retrig::divisor(hit(31).rollSpeed) > 4.0);
 }
 
+TEST_CASE("An early POCKET on both hits keeps the same room for a swung roll", "[generative][roll]")
+{
+    GenSpec g;
+    g.enabled = g.groove = true;
+    g.hits = 16;
+    g.seed = 1;
+    g.roll = 85;
+    engine::seq::RollContext row{.before = 1, .after = 1, .selfIncluded = true, .swing = model::musictime::kMaxSwing};
+    for (int i : {3, 31, 47, 63})
+    {
+        const auto onGrid = decide(g, false, i % 16, 16, at(i), kSeed, kStarts, nullptr, row);
+        auto early = g;
+        early.pocket = -24;
+        early.retimePocket(120.0);
+        const auto moved = decide(early, false, i % 16, 16, at(i), kSeed, kStarts, nullptr, row);
+        CHECK(moved.drift < 0);
+        CHECK(moved.rollShape == onGrid.rollShape);
+        CHECK(moved.rollSpeed == onGrid.rollSpeed);
+    }
+}
+
 TEST_CASE("Swung roll tails clear the next GROOVE hit in both preview and playback", "[generative][roll]")
 {
     GenSpec g;

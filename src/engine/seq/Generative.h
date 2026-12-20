@@ -1013,7 +1013,9 @@ inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
     const int advance = (parts.after || ! parts.selfIncluded) && timesOffGrid(spec)
                             ? nextAdvance(spec, point + 1 == span ? 0 : point + 1, span, n, clock.advance(1), seed, starts)
                             : 0;
-    const int late = std::max(0, d.drift + d.offset * kGenDriftPerOffset) + advance;
+    // Measure the lost space between onsets. If POCKET pulls both notes
+    // forward equally, their separation and the roll stay unchanged.
+    const int late = std::max(0, d.drift + d.offset * kGenDriftPerOffset + advance);
     const int space = unit - parts.swing - (late * unit + kGenDriftUnits - 1) / kGenDriftUnits;
     if (space <= 0)
         return;
