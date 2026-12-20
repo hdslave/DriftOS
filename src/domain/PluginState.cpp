@@ -4,6 +4,7 @@
 #include "domain/ModelSlots.h"
 #include "edit/Command.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "model/Project.h"
 
@@ -161,8 +162,8 @@ bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::stri
 {
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return false;
-    const auto& now =
-        bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].plugin;
+    const auto& target = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    const auto& now = target.plugin;
     if (now.frozen || now.id == id)
         return false;
     model::PluginInstrument next;
@@ -171,8 +172,18 @@ bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::stri
     const edit::ExchangeSlot<model::PluginInstrument> slot{
         [](model::Project& p, const edit::StructuralChange& w) noexcept -> model::PluginInstrument&
         { return slots::trackOf(p, w).plugin; }, slots::trackChange(edit::Structure::Track, scene, track)};
-    bus.execute(edit::makeSetValue("SELECT PLUGIN", slot, std::move(next), edit::Coalesce::No));
-    return true;
+    auto select = edit::makeSetValue("SELECT PLUGIN", slot, std::move(next), edit::Coalesce::No);
+    // Foundry's Pads map starts on MIDI 36. Root 60 rotates the kit by eight pads.
+    // Only initialise an untouched scale on first selection. Reopening a project never comes here.
+    if (id == "com.hdslave.foundry" && now.id.empty() && target.midiScale == model::MidiScale {})
+    {
+        auto group = std::make_unique<edit::CommandGroup>("SELECT PLUGIN");
+        group->add(std::move(select));
+        const auto where = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track});
+        group->add(std::make_unique<edit::SetParam>(params::ParamId::MidiScaleRoot, where, 36, edit::Coalesce::No));
+        return bus.execute(std::move(group));
+    }
+    return bus.execute(std::move(select));
 }
 
 bool setHomePin(edit::CommandBus& bus, int scene, int track, int knob, std::string key)
