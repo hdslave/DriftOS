@@ -168,9 +168,11 @@ void TrackVoice::queue(const Event& e) noexcept
     events_[static_cast<std::size_t>(i)] = e;
 }
 
-int TrackVoice::masterTempoStarts() const noexcept
+int TrackVoice::masterTempoStarts(bool upcomingStart) const noexcept
 {
-    const int resuming = resumeStretch_ && ! stockTempo_ && ! scratchInput_.active && main_.active ? 1 : 0;
+    // Never reserve the incoming note's prime for the loop it is about to replace.
+    const bool resuming = (resumeStretch_ && ! stockTempo_ && ! scratchInput_.active && main_.active) ||
+                          (! upcomingStart && rejoinStretch());
     if (bypass_ || sample_ == nullptr)
         return resuming;
     int n = (deferred_ ? 1 : 0) + resuming;
@@ -729,6 +731,18 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR, La
     }
     if (main_.active)
     {
+        // A loop started with NONE still has a resampling head. Keep that head running
+        // at its current rate until a priming slot is available, then use its audible cursor.
+        if (rejoinStretch())
+        {
+            const auto plan = stretch_.plan(StretchMode::MasterTempo, totalCents(), main_.buf);
+            if (stretch_.begin(plan) == stretch::VoiceStretch::Start::Stretched)
+            {
+                scratchFade_.start(lastMainSample_);
+                main_.step = stepForRate(1.0);
+                playMode_ = StretchMode::MasterTempo;
+            }
+        }
         if (resumeStretch_ && ! scratchInput_.active)
         {
             const auto result = stretch_.begin(stretch_.plan(playMode_, totalCents(), main_.buf, stockTempo_), stockTempo_);

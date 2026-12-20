@@ -77,7 +77,10 @@ VoiceStretch::Start VoiceStretch::begin(const StretchPlan& p, bool stock) noexce
     }
     TimeStretcher* s = stretcher();
     if (s == nullptr || bank_->scratchFrames() == 0 || bank_->holdNew())
+    {
+        generation_ = bank_ ? bank_->generation() : 0;
         return Start::Resample;
+    }
     if (grants_ >= 0 ? grants_ == 0 : ! bank_->tryPrime())
         return Start::Deferred;
     if (grants_ > 0)
@@ -94,6 +97,11 @@ VoiceStretch::Start VoiceStretch::begin(const StretchPlan& p, bool stock) noexce
     return Start::Stretched;
 }
 
+bool VoiceStretch::backendReturned() const noexcept
+{
+    return bank_ && generation_ != bank_->generation() && ! bank_->holdNew() && stretcher() != nullptr;
+}
+
 void VoiceStretch::blockStart(const StretchPlan& p) noexcept
 {
     if (! active_)
@@ -106,6 +114,7 @@ void VoiceStretch::blockStart(const StretchPlan& p) noexcept
     TimeStretcher* s = stretcher();
     if (s == nullptr)
     {
+        generation_ = bank_ ? bank_->generation() : 0;
         active_ = false; // the backend became "none": the caller continues the note without a stretcher
         return;
     }

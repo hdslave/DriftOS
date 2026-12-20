@@ -126,7 +126,7 @@ public:
     }
     // The MASTER TEMPO starts this block's queue (and a start deferred from the last block) will ask to prime, and
     // the engine's grant for them (block start, before the render; see StretcherBank::grantPrimes).
-    int masterTempoStarts() const noexcept;
+    int masterTempoStarts(bool upcomingStart = false) const noexcept;
     void grantPrimes(int n) noexcept { stretch_.setGrants(n); }
     bool hasSampleForStarts() const noexcept { return ! bypass_ && sample_ != nullptr; } // a start can sound
 
@@ -143,7 +143,7 @@ public:
     }
     bool hasPendingEvents() const noexcept { return numEvents_ != 0 || deferred_; }
     // A pending transport/scratch handoff can need priming even without a new note.
-    bool mayNeedPrime() const noexcept { return resumeStretch_ || hasPendingEvents(); }
+    bool mayNeedPrime() const noexcept { return resumeStretch_ || hasPendingEvents() || rejoinStretch(); }
     // A hint for the layer cache. The reader still checks the exact cursor, step and format after events.
     bool mayShareRead(const TrackVoice& other) const noexcept
     {
@@ -182,6 +182,12 @@ private:
     bool usesStockPlayback(StretchMode mode) const noexcept;
     bool usesStockTempo(StretchMode mode) const noexcept;
     void setHeadStep(Fixed step) noexcept;
+    bool rejoinStretch() const noexcept
+    {
+        return playMode_ == StretchMode::Resample && note_.stretch == StretchMode::MasterTempo &&
+               main_.active && main_.loop && ! main_.fading() && ! scratchInput_.active && ! note_.printed &&
+               ! hasPendingEvents() && stretch_.backendReturned();
+    }
     void updateRate() noexcept;                    // block start: the main note's step / stretcher ratios
     float matrixPitchOffset(float base, bool printed) const noexcept;
     float totalCents() const noexcept;

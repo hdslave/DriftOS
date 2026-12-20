@@ -714,7 +714,8 @@ void SampleInstrument::choke(int frame) noexcept
 
 int SampleInstrument::masterTempoStarts() const noexcept
 {
-    int n = voice_.masterTempoStarts();
+    const bool starting = numStarts_ != 0 || (pending_.frame >= 0 && pending_.frame < kBlockFrames);
+    int n = voice_.masterTempoStarts(starting);
     if (! voice_.hasSampleForStarts())
         return n;
     const auto needsPrime = [&](const voice::PlaybackParams& p) {

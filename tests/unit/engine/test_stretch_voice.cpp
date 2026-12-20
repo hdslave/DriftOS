@@ -412,6 +412,93 @@ TEST_CASE("stretch voice: scratch release waits for a MASTER TEMPO prime", "[str
     CHECK(rig.voice.masterTempoStarts() == 0);
 }
 
+TEST_CASE("stretch voice: NONE to WSOLA or PVOC rejoins a playing MASTER TEMPO loop without retriggering",
+          "[stretch][voice][backend-return]")
+{
+    const TestBuffer buf(sine(44100, 220.0));
+    for (const char* backend : {"wsola", "pvoc"})
+    {
+        CAPTURE(backend);
+        Rig rig("none");
+        auto& v = rig.voice;
+        v.setSample(buf.get());
+        const auto audio = run(v, 48, [&](int b) {
+            rig.bank.beginBlock({});
+            v.setTempo(60.0, 120.0f);
+            if (b == 0)
+                v.start(stretchParams(StretchMode::MasterTempo, 0, true), 0, 0, 1);
+            const int wanted = v.mayNeedPrime() ? v.masterTempoStarts() : 0;
+            v.grantPrimes(b == 8 ? 0 : rig.bank.grantPrimes(wanted));
+        }, [&](int b) {
+            if (b == 8 || b == 32)
+                REQUIRE(rig.bank.select(backend));
+            if (b == 24)
+                REQUIRE(rig.bank.select("none"));
+            if (b == 9 || b == 25)
+                CHECK(v.playMode() == StretchMode::Resample);
+            if (b == 10 || b == 33)
+                CHECK(v.stretching());
+            if (b > 0)
+                CHECK(v.position() == b * kBlockFrames / 2);
+        });
+        CHECK(v.stretching());
+        CHECK(v.playMode() == StretchMode::MasterTempo);
+        for (const auto b : {9, 32})
+        {
+            const auto i = static_cast<std::size_t>(b * kBlockFrames);
+            CHECK(std::abs(audio.mainL[i] - audio.mainL[i - 1]) < 0.05f);
+        }
+    }
+}
+
+TEST_CASE("stretch voice: returning from NONE leaves the last prime for a simultaneous retrigger",
+          "[stretch][voice][backend-return]")
+{
+    const TestBuffer buf(sine(44100, 220.0));
+    Rig rig("none");
+    auto& v = rig.voice;
+    v.setSample(buf.get());
+    run(v, 6, [&](int b) {
+        rig.bank.beginBlock({});
+        v.setTempo(120.0, 120.0f);
+        if (b == 0 || b == 5)
+        {
+            if (b == 5)
+                CHECK(v.masterTempoStarts(true) == 0); // the instrument has queued its own start
+            v.start(stretchParams(StretchMode::MasterTempo, 0, true), 0, 0, 1);
+            CHECK(v.masterTempoStarts() == 1);
+        }
+        v.grantPrimes(1);
+    }, [&](int b) {
+        if (b == 5)
+            REQUIRE(rig.bank.select("wsola"));
+    });
+    CHECK(v.stretching());
+    CHECK_FALSE(v.hasPendingEvents());
+    CHECK(v.position() == kBlockFrames);
+}
+
+TEST_CASE("stretch voice: selecting WSOLA leaves an explicit RESAMPLE loop alone", "[stretch][voice][backend-return]")
+{
+    const TestBuffer buf(sine(44100, 220.0));
+    Rig rig("none");
+    auto& v = rig.voice;
+    v.setSample(buf.get());
+    run(v, 12, [&](int b) {
+        rig.bank.beginBlock({});
+        v.setTempo(60.0, 120.0f);
+        if (b == 0)
+            v.start(stretchParams(StretchMode::Resample, 0, true), 0, 0, 1);
+    }, [&](int b) {
+        if (b == 4)
+            REQUIRE(rig.bank.select("wsola"));
+    });
+    CHECK_FALSE(v.stretching());
+    CHECK_FALSE(v.mayNeedPrime());
+    CHECK(v.playMode() == StretchMode::Resample);
+    CHECK(v.position() == 6 * kBlockFrames);
+}
+
 TEST_CASE("stretch voice: a TWO BAND track overrides NONE and keeps its note across preference changes",
           "[stretch][voice][two-band]")
 {

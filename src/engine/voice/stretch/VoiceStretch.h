@@ -82,6 +82,8 @@ public:
     // since begin() resets the new lane (the note continues from the head's position).
     void blockStart(const StretchPlan& p) noexcept;
     bool active() const noexcept { return active_; }
+    // A note using the NONE fallback may rejoin a newly installed time stretcher.
+    bool backendReturned() const noexcept;
     // The engine's grant of primed MASTER TEMPO starts for this block (≥ 0), given before the render; −1 = none given
     // (single-threaded use: begin() asks the bank).
     void setGrants(int n) noexcept { grants_ = n; }
