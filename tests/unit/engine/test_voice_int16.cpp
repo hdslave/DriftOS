@@ -736,3 +736,68 @@ TEST_CASE("voice.int16: partial stereo reads through a prepared view preserve pa
             CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
         }
 }
+
+TEST_CASE("voice.int16: stereo Hermite keeps the loop fade and the wrap at every block offset",
+          "[voice][int16][interp][loop]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(1024, 2, 903u, dsp::SampleFormat::Int16);
+    dsp::prepareStereoView(*pair.packed);
+    REQUIRE(pair.packed->stereoView.load() != nullptr);
+    engine::voice::Head h;
+    for (const auto step : {k::kOne / 2, k::kOne - 256, k::kOne + 1, k::kOne + 1234567, 2 * k::kOne})
+    {
+        engine::voice::Region region;
+        region.loop = true;
+        region.loopStart = 11;
+        region.length = 977; // nonzero taps outside the region expose a premature wrap
+        engine::voice::beginHead(h, pair.packed.get(), region, step, InterpolatorKind::Hermite4);
+        REQUIRE(h.xfadeSilent);
+        for (const auto boundary : {h.loopEndD - h.xfade, h.loopEndD})
+            for (int count = 1; count <= kBlockFrames; ++count)
+                for (const auto low : {k::Fixed {0}, step - 1})
+                {
+                    CAPTURE(step, boundary, count, low);
+                    h.d = boundary - count * step + low;
+                    auto refHead = h;
+                    refHead.buf = pair.float32.get();
+                    engine::StereoBlock actual {}, expected {}, scratch {};
+                    float* dst[] {actual.l, actual.r};
+                    float* ref[] {expected.l, expected.r};
+                    float* tmp[] {scratch.l, scratch.r};
+                    engine::voice::renderHead(refHead, ref, kBlockFrames, tmp);
+                    REQUIRE(engine::voice::readHermiteBlock(h, dst));
+                    CHECK(h.d == refHead.d);
+                    CHECK(std::memcmp(actual.l, expected.l, sizeof(actual.l)) == 0);
+                    CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
+                }
+        engine::voice::endHead(h);
+    }
+}
+
+TEST_CASE("voice.int16: a second seam or audible preroll stays with the general loop reader",
+          "[voice][int16][interp][loop]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(1024, 2, 610u, dsp::SampleFormat::Int16);
+    dsp::prepareStereoView(*pair.packed);
+    REQUIRE(pair.packed->stereoView.load() != nullptr);
+    for (const int length : {80, 200})
+    {
+        engine::voice::Region region;
+        region.loop = true;
+        region.loopStart = length == 80 ? 0 : 64;
+        region.length = length;
+        engine::voice::Head h;
+        engine::voice::beginHead(h, pair.packed.get(), region, 2 * k::kOne, InterpolatorKind::Hermite4);
+        h.d = h.loopEndD - h.step;
+        const auto before = h.d;
+        engine::StereoBlock output {};
+        float* dst[] {output.l, output.r};
+        CHECK_FALSE(engine::voice::readHermiteBlock(h, dst));
+        CHECK(h.d == before);
+        CHECK(output.l[0] == 0.0f);
+        CHECK(output.r[0] == 0.0f);
+        engine::voice::endHead(h);
+    }
+}

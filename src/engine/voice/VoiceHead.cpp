@@ -1,5 +1,6 @@
 #include "engine/voice/VoiceHead.h"
 
+#include "base/Compiler.h"
 #include "base/IntMath.h"
 #include "base/simd/Pcm.h"
 
@@ -208,6 +209,66 @@ Fixed readSeam(const Head& h, float* const out[2], float* const scratch[2], int 
     }
     return next;
 }
+
+// With silent preroll the seam changes only the gain. Split the read at the actual wrap so the
+// taps still come from the original buffer. Leave a second seam or a live crossfade to renderHead.
+APP_COLD APP_NOINLINE bool readFadedLoop(Head& h, float* const out[2]) noexcept
+{
+    const auto advance = kBlockFrames * h.step;
+    const auto zone = h.loopEndD - h.xfade;
+    if (! h.loop || ! h.xfadeSilent || h.xfade != kSeamFrames * kOne || h.d >= h.loopEndD ||
+        h.loopLen - h.xfade < advance || h.buf->format != dsp::SampleFormat::Int16)
+        return false;
+    const auto* view = h.buf->stereoView.load(std::memory_order_acquire);
+    if (view == nullptr)
+        return false;
+    const float* src[2] = {view, view + dsp::viewStride(h.buf->frames)};
+
+    // Find the first frame at or beyond each boundary in Q32.32. Six comparisons instead of
+    // a 64-bit division on the Cortex-A9. Equality at the end still wraps the next cursor.
+    static_assert((kBlockFrames & (kBlockFrames - 1)) == 0);
+    const auto framesBefore = [&](Fixed boundary) noexcept {
+        if (h.d >= boundary)
+            return 0;
+        if (h.d + advance <= boundary)
+            return kBlockFrames;
+        int before = 0;
+        for (int bit = kBlockFrames / 2; bit != 0; bit >>= 1)
+            if (h.d + (before + bit) * h.step < boundary)
+                before += bit;
+        return before + 1;
+    };
+    const int end = framesBefore(h.loopEndD);
+    const int start = framesBefore(zone);
+    // Keep hermiteBlock specialized for full blocks. A wrap inside this block needs two
+    // ordinary Hermite spans, including their original scalar tails.
+    if (end == kBlockFrames)
+        kernels::vector::hermiteBlock(src, h.d, h.step, out, kBlockFrames, nullptr);
+    else
+    {
+        kernels::vector::hermite4(src, 2, h.d, h.step, out, end);
+        float* dst[2] = {out[0] + end, out[1] + end};
+        kernels::vector::hermite4(src, 2, h.d + end * h.step - h.loopLen, h.step, dst, kBlockFrames - end);
+    }
+    if (start < end)
+    {
+        // Match readSeam's first fractional position and per-frame rounding.
+        constexpr double length = static_cast<double>(kSeamFrames * kOne);
+        const float w0 = static_cast<float>(base::toDouble(h.d + start * h.step - zone) / length);
+        const float dw = static_cast<float>(base::toDouble(h.step) / length);
+        for (int i = start; i < end; ++i)
+        {
+            const float fade = 1.0f - (w0 + static_cast<float>(i - start) * dw);
+            out[0][i] *= fade;
+            out[1][i] *= fade;
+        }
+    }
+    h.d += advance;
+    if (h.d >= h.loopEndD)
+        h.d -= h.loopLen;
+    return true;
+}
+
 } // namespace
 
 void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind interp, float* const out[2],
@@ -413,8 +474,10 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
         return false;
     const Fixed limit = h.loop ? h.loopEndD - h.xfade : h.stopD;
     const Fixed advance = h.step * kBlockFrames;
-    if (h.d >= limit || limit - h.d <= advance)
-        return false; // even a wrap or stop exactly at the block end belongs to renderHead
+    // Both forward positions are nonnegative. A head already at or past the boundary
+    // also has at most one block left, without adding advance to a possibly large cursor.
+    if (limit - h.d <= advance)
+        return readFadedLoop(h, out);
 
     const auto& b = *h.buf;
     if (b.format == dsp::SampleFormat::Float32)

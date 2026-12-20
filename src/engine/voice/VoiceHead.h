@@ -113,7 +113,8 @@ struct HermiteWindow
 // Returns false without moving the head if this span needs ordinary rendering.
 bool readHermiteRange(Head& h, float* const out[2], int count, HermiteWindow& replay) noexcept;
 
-// A full stereo Hermite block entirely before the next boundary. False leaves the head and outputs untouched.
+// Read a full stereo Hermite block, including a single fade to silence and wrap on a prepared int16 loop.
+// False leaves the head and outputs untouched.
 bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle = nullptr,
                       HermiteWindow* replay = nullptr) noexcept;
 

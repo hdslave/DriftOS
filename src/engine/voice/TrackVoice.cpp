@@ -758,7 +758,7 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR, La
         if (! resumeStretch_)
             updateRate(); // while waiting for a grant, the raw head keeps playing
         // A continuing, unshared single head can write straight to the main pair. Preserve the pre-envelope
-        // sample for a scratch transition. Events, tails and boundary blocks still go through renderRange.
+        // sample for a scratch transition. Events, tails and unsupported boundaries go through renderRange.
         if (numEvents_ == 0 && harmony_.count == 0 && layer == nullptr &&
             main_.interp == InterpolatorKind::Hermite4 &&
             ! main_.stock && ! main_.fading() && main_.gain == 1.0f && ! scrubber_.active() &&

@@ -72,14 +72,16 @@ private:
         return first | (rest & (0u - rest));
     }
 
-    // Poll only at the final join. On the unit, allow a short last
-    // track to finish before paying for a futex sleep and a second wake-up.
+    // On i.MX6 the helper has its own core. Give it time to see the tracks after an early wake,
+    // and let the caller catch a short final track before sleeping. Both waits still fall back
+    // to the futex. These limits count relaxed loads, not clock cycles.
 #if defined(APP_PLATFORM_imx6)
-    static constexpr int kSpinLoads = 2048;
+    static constexpr int kSpinLoads = 8192;
+    static constexpr int kEarlyLoads = 4096;
 #else
     static constexpr int kSpinLoads = 512;
-#endif
     static constexpr int kEarlyLoads = 512;
+#endif
     alignas(64) std::atomic<std::uint32_t> bell_ {0};
     alignas(64) std::atomic<std::uint32_t> state_ {0}; // unclaimed tracks and the helper's in-flight bit
     std::atomic<std::uint32_t> joining_ {0}; // the caller may be parked on this word
