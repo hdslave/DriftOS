@@ -7,6 +7,7 @@ app_module(dsp
         DelayLine.cpp
         Filters.cpp
         Loudness.cpp
+        MeterAnalysis.cpp
         SignalRelation.cpp
         Oscillator.cpp
         Ramps.cpp

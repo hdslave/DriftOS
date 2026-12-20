@@ -116,7 +116,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **BPM/QUANTIZE › COUNT IN** sits beside LIVE QNT. Choose OFF, 1 BAR or 2 BARS.
 - **MIXER** opens the SEND or MASTER device chain from the corresponding FX row. BACK returns to MIXER.
   Tap the MASTER meter on HOME or MIXER to open MASTER METER. Tap PHASE for STEREO IMAGE, then
-  tap the vectorscope to open OSCILLOSCOPE and compare two inputs.
+  tap the vectorscope to open OSCILLOSCOPE and compare two inputs. The **TUNER** and **SPECTRUM** tabs
+  use the same METER selection. Tune a single note against an adjustable A4 with the needle or strobe,
+  or hold the spectrum and drag across it to read frequency, note and level.
 - **Device Rack** replaces the audio insert cards on TRACK MENU. It spans the former FX1–3 positions, with Mixer and LFO on its right.
   Swipe the chain to see more devices. A touch becomes a swipe or a drag only after it moves 25 pixels, so a tap
   that wanders a little on the SP-16's screen still reaches its device. Drag a device by its grip to reorder it

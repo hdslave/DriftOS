@@ -77,9 +77,12 @@ public:
             if (ctx_.settings == nullptr || params[i].session)
                 continue; // (and a key with another's value has none of its own)
             const auto t = ctx_.settings->text(params[i].key);
+            if (t.empty())
+                continue;
             float v = 0;
-            if (! t.empty() && std::from_chars(t.data(), t.data() + t.size(), v).ec == std::errc {})
-                values_[i] = params[i].column.clamp(v);
+            const auto result = std::from_chars(t.data(), t.data() + t.size(), v);
+            if (result.ec == std::errc {} && result.ptr == t.data() + t.size() && std::isfinite(v))
+                values_[i] = params[i].column.clamp(std::round(v));
         }
     }
     const gui::ColumnSpec* spec(std::string_view key) const override { return gui::screens::meterColumn(key); }
@@ -91,18 +94,28 @@ public:
     void set(std::string_view key, std::uint16_t, float value) override
     {
         const int i = index(key);
-        if (i < 0)
+        if (i < 0 || ! std::isfinite(value))
             return;
         const auto& p = gui::screens::meterParams()[static_cast<std::size_t>(i)];
         const float v = p.column.clamp(std::round(value));
         values_[static_cast<std::size_t>(i)] = v;
-        ++changes_;
+        // Only these controls change the engine meter. In particular, a cursor drag stays in the UI.
+        if (p.key == "meter.output" || p.key == "meter.hold" || p.key == "meter.measure" || p.key == "meter.source")
+            ++changes_;
         if (ctx_.settings != nullptr && ! p.session)
         {
             char buf[24];
             std::snprintf(buf, sizeof buf, "%g", static_cast<double>(v));
             ctx_.settings->setText(p.key, buf);
         }
+    }
+    bool reset(std::string_view key, std::uint16_t scope) override
+    {
+        const auto* p = gui::screens::meterParam(key);
+        if (! p)
+            return false;
+        set(key, scope, p->defaultValue);
+        return true;
     }
     std::uint64_t changes() const noexcept { return changes_; }
 
