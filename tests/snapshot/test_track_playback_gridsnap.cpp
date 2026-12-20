@@ -5,10 +5,12 @@
 
 #include "gui/core/Touch.h"
 #include "gui/screens/playback/SampleView.h"
+#include "gui/screens/setslice/SliceView.h"
 #include "gui/widgets/WaveNav.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -153,6 +155,10 @@ TEST_CASE("snapshot.track_playback_gridsnap: knob turns of START / LOOP START / 
         CHECK(p.loopStart() == 4 * kGrid);
         p.knob(3, -1);
         CHECK(p.loopStart() == 3 * kGrid);
+        p.knob(3, -1);
+        CHECK(p.loopStart() == p.start());
+        p.knob(3, -1);
+        CHECK(p.loopStart() == p.start());
     }
     SECTION("END steps the grid, reaches the sample end and never crosses START")
     {
@@ -200,6 +206,104 @@ TEST_CASE("snapshot.track_playback_gridsnap: a dragged START flag lands on the n
     p.touch(244 + 1024.0f * 10000 / kFrames, 200, gui::touch::kDrag); // about frame 10000 → 9000
     p.touch(244 + 1024.0f * 10000 / kFrames, 200, gui::touch::kUp);
     CHECK(p.start() == 3 * kGrid);
+}
+
+TEST_CASE("snapshot.track_playback_gridsnap: dragging LOOP START and END uses only playable grid points",
+          "[snapshot][playback]")
+{
+    Playback p;
+    const bool custom = GENERATE(false, true);
+    constexpr std::array<std::int64_t, 4> starts {0, 3900, 7800, 14000};
+    gui::screens::SliceView slices;
+    if (custom)
+    {
+        slices.starts = starts;
+        slices.customPoints = true;
+        p.fx.views["slices"] = &slices;
+    }
+    p.fx.values.set("playback.gridSnap", p.scope, 1.0f);
+    p.fx.values.set("playback.loop", p.scope, 1.0f);
+    p.fx.values.set("playback.start", p.scope, 5000.0f);
+    p.fx.values.set("playback.loopStart", p.scope, 14000.0f);
+    p.fx.values.set("playback.length", p.scope, 31000.0f);
+    const auto x = [](float frame) { return 232.0f + 1024.0f * frame / static_cast<float>(kFrames); };
+    const auto drag = [&](float from, float to) {
+        p.touch(x(from), 450, gui::touch::kDown);
+        p.touch(x(to), 450, gui::touch::kDrag);
+        p.touch(x(to), 450, gui::touch::kUp);
+    };
+    const auto first = custom ? starts[2] : 2 * kGrid;
+
+    SECTION("LOOP START stays in the region")
+    {
+        drag(14000, 2000);
+        CHECK(p.loopStart() == first);
+        drag(static_cast<float>(first), 45000);
+        CHECK(p.loopStart() == (custom ? starts.back() : 11 * kGrid));
+    }
+    SECTION("END stays on the first grid point after START")
+    {
+        drag(36000, 2000);
+        CHECK(p.end() == first);
+    }
+    SECTION("A short region with no loop marker on its grid keeps the existing value")
+    {
+        p.fx.values.set("playback.length", p.scope, 500.0f);
+        p.fx.values.set("playback.loopStart", p.scope, 5100.0f);
+        p.knob(3, -1);
+        CHECK(p.loopStart() == 5100);
+        p.knob(3, 1);
+        CHECK(p.loopStart() == 5100);
+    }
+}
+
+TEST_CASE("snapshot.track_playback: after panning, zoom keeps the new centre", "[snapshot][playback][wave-touch]")
+{
+    Playback p;
+    const gui::WaveNav nav {gui::WaveformEditor::kOverview};
+    const auto strip = nav.overview();
+    const auto plus = nav.key(gui::WaveNav::Key::ZoomIn);
+    const auto tap = [&](float x, float y) {
+        p.touch(x, y, gui::touch::kDown);
+        p.touch(x, y, gui::touch::kUp);
+    };
+    const auto zoom = [&] { tap(plus.x + plus.w / 2, plus.y + plus.h / 2); };
+    const auto window = [&]() -> gui::RectF {
+        for (const auto& c : p.fx.settle(1).commands())
+            if (c.op == gui::DrawCmd::Op::Stroke && c.rect.y == strip.y + 2 && c.rect.h == strip.h - 4)
+                return c.rect;
+        return {};
+    };
+    const auto centre = [](gui::RectF r) { return r.x + r.w / 2; };
+    const auto fromFraction = [&](float f) { return strip.x + 24 + (strip.w - 48) * f; };
+
+    p.knob(2, 22); // the START flag takes the zoom anchor, near 20% of the sample
+    zoom();
+    zoom();
+    REQUIRE(centre(window()) == Catch::Approx(fromFraction(22.0f * 441 / static_cast<float>(kFrames))).margin(2.0));
+    const auto before = window();
+    SECTION("Tapping outside the overview window")
+    {
+        tap(fromFraction(0.7f), strip.y + strip.h / 2);
+    }
+    SECTION("Dragging the overview window")
+    {
+        const float y = strip.y + strip.h / 2;
+        p.touch(centre(before), y, gui::touch::kDown);
+        p.touch(fromFraction(0.6f), y, gui::touch::kDrag);
+        p.touch(fromFraction(0.6f), y, gui::touch::kUp);
+    }
+    SECTION("Dragging the waveform")
+    {
+        p.touch(1000, 306, gui::touch::kDown);
+        p.touch(680, 306, gui::touch::kDrag);
+        p.touch(680, 306, gui::touch::kUp);
+    }
+    const auto panned = window();
+    REQUIRE(centre(panned) > centre(before) + 30);
+    zoom();
+    CHECK(window().w == Catch::Approx(panned.w / 2).margin(2.0));
+    CHECK(centre(window()) == Catch::Approx(centre(panned)).margin(2.0));
 }
 
 TEST_CASE("snapshot.track_playback: ZERO SNAP puts markers on zero crossings, SHIFT leaves them free", "[snapshot][playback][zero]")

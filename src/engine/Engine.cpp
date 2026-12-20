@@ -1294,13 +1294,23 @@ void Engine::stepTracks() noexcept
     for (int t = 0; ! idle && t < kTracks; ++t)
     {
         auto& src = sources_.sample(t);
+        const auto& playback = playback_.at(scene, t);
         // SCRATCH leaves a frozen track's print, which follows the transport, as it leaves the PLUGIN track it stands
         // for.
-        const bool scratch = (scratchTargets & (1u << t)) != 0 && ! playback_.at(scene, t).printed;
+        const bool scratch = (scratchTargets & (1u << t)) != 0 && ! playback.printed;
         if (scratch || src.voice().scratchEngaged())
             src.voice().setScratch(scratch, scratchPos, scratchContact, scratchHold, scratchDirect);
-        const float sourceBpm = playback_.at(scene, t).sourceBpm;
-        src.voice().setTempo(ctx_.bpm, src.playbackTempo(sourceBpm > 0.0f ? sourceBpm : stretch_.sampleTempo(scene, t)));
+        const float sourceBpm = src.playbackTempo(playback.sourceBpm > 0.0f ? playback.sourceBpm
+                                                                         : stretch_.sampleTempo(scene, t));
+        // Estimate from the track's loop, which excludes the edit margins of a live take.
+        std::int64_t loopFrames = 0;
+        if (sourceBpm <= 0.0f && playback.region.loop)
+            if (const auto* sample = src.voice().sample())
+            {
+                const auto& region = playback.region;
+                loopFrames = model::playback::loopPeriod({region.start, region.loopStart, region.length}, sample->frames);
+            }
+        src.voice().setTempo(ctx_.bpm, sourceBpm, loopFrames);
         const bool starting = src.hasPendingStarts() || src.voice().mayNeedPrime();
         src.voice().grantPrimes(starting ? stretch_.grantPrimes(src.masterTempoStarts()) : 0);
     }

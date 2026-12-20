@@ -521,6 +521,48 @@ TEST_CASE("bridge.notes: live notes through the MPSC queue", "[engine][bridge]")
     CHECK(e->router().hits(3) != before);
 }
 
+TEST_CASE("bridge.sample: playback estimates BPM from the played loop only without a saved tempo",
+          "[engine][bridge][stretch]")
+{
+    constexpr int rate = 44100;
+    // A bar at 120 BPM, with a beat of margin on either side. The full three seconds would estimate 160 BPM.
+    const std::unique_ptr<dsp::SampleBuffer, decltype(&dsp::freeSampleBuffer)> sample(
+        dsp::allocateSampleBuffer(3 * rate, 1, rate), dsp::freeSampleBuffer);
+    REQUIRE(sample);
+    auto e = makeEngine();
+    EngineBridge b(*e);
+    const auto scope = trackScope(0, 0);
+    const float savedBpm = GENERATE(0.0f, 100.0f);
+    REQUIRE(b.installSample(0, 0, sample.get(), false, savedBpm));
+    REQUIRE(b.setParam(ParamId::ProjectTempo, base::Scope::project(), 120.0f));
+    REQUIRE(b.setParam(ParamId::PlaybackStretch, scope, 1));
+    REQUIRE(b.setParam(ParamId::PlaybackStart, scope, rate / 4));
+    REQUIRE(b.setParam(ParamId::PlaybackLoopStart, scope, rate / 2));
+    REQUIRE(b.setParam(ParamId::PlaybackLength, scope, 9 * rate / 4));
+    REQUIRE(b.setParam(ParamId::PlaybackLoop, scope, 1));
+    REQUIRE(b.postNote({.pad = 0, .track = 0, .velocity = 100}));
+    runBlocks(*e, 2);
+    auto& voice = e->sources().sample(0).voice();
+    REQUIRE(voice.mainActive());
+    CHECK(voice.resampleRate() == Catch::Approx(savedBpm > 0.0f ? 1.2 : 1.0));
+    const auto checkAdvance = [&](double rateRatio) {
+        const auto before = voice.position();
+        runBlocks(*e, 1);
+        CHECK(voice.position() - before == Catch::Approx(engine::kBlockFrames * rateRatio).margin(1.0));
+        CHECK(voice.resampleRate() == Catch::Approx(rateRatio));
+    };
+
+    // The new 1.25-second period estimates 96 BPM, half a bar. Saved tempo still wins.
+    REQUIRE(b.setParam(ParamId::PlaybackLoopStart, scope, 5 * rate / 4));
+    checkAdvance(savedBpm > 0.0f ? 1.2 : 1.25);
+
+    REQUIRE(b.setParam(ParamId::PlaybackSourceBpm, scope, 80));
+    checkAdvance(1.5);
+    REQUIRE(b.setParam(ParamId::PlaybackSourceBpm, scope, 0));
+    REQUIRE(b.setParam(ParamId::PlaybackLoop, scope, 0));
+    checkAdvance(savedBpm > 0.0f ? 1.2 : 0.75);
+}
+
 // PAD TRIG FLASH: the UI feed carries every track's hit counter, so the panel can flash a track's pad for a step or a
 // MIDI note as well as a press.
 TEST_CASE("bridge.notes: the UI feed publishes each track's hit counter", "[engine][bridge][trig-flash]")

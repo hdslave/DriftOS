@@ -12,7 +12,7 @@
 //     moved / added points, SLC-011), PLY-004: a dragged flag to the nearest grid point, a turn of its knob (any
 //     speed, coarse or SHIFT fine) to the next grid point that way; END may reach the sample end.
 //   - The rotary and the − / + keys zoom in time about the chosen flag (filled), which is the one tapped, turned or
-//     dragged last; a tap on it lets go, and the zoom then keeps the middle of the screen, as on the stock unit. SHIFT +
+//     dragged last. Tapping it again or panning releases the flag, so zoom keeps the middle of the view. SHIFT +
 //     rotary zooms vertically (UI-237).
 //   - Touch (gui/widgets/WaveTouch.h): S / L / E are held by their flag or anywhere along their line and follow the
 //     finger with snapping (UI-209), SHIFT = an eighth of its speed; a sideways drag pans the zoomed waveform, a tap
@@ -131,12 +131,11 @@ public:
             setCursor(k, k == 2 ? std::max(to, m.start + 1) : to, m);
             return true;
         }
-        // END stays after START: a turn down past it stops on the first grid point after START.
-        const std::int64_t to = gridStep(from, target, detents > 0, m, k == 2, k == 2 ? m.start : -1);
+        const std::int64_t to = gridStep(from, target, detents > 0, m, k);
         if (to < 0)
             return true; // no grid point that way: the flag stays
         active_ = k;
-        moveCursor(k, to, m);
+        setCursor(k, to, m);
         return true;
     }
 
@@ -307,47 +306,33 @@ private:
     {
         return std::clamp<std::int64_t>(static_cast<std::int64_t>(v), 0, m.frames);
     }
-    // The grid frame nearest to f while GRID SNAP is on (the grid drawn behind the waveform); END may reach the end.
-    static std::int64_t snapFrame(std::int64_t f, const WaveformModel& m, bool end) noexcept
+    // The drawn grid, limited to the points that keep this marker in its playable range (PLY-001).
+    template <typename Fn> static void forGrid(const WaveformModel& m, int cursor, Fn&& fn) noexcept
     {
-        if (! m.gridSnap || m.frames <= 0)
-            return f;
+        const std::int64_t lo = cursor == 2 ? m.start + 1 : cursor == 1 ? m.start : 0;
+        const std::int64_t hi = cursor == 2 ? m.frames : cursor == 1 ? m.end - 1 : m.frames - 1;
+        const auto visit = [&](std::int64_t frame) {
+            if (frame >= lo && frame <= hi)
+                fn(frame);
+        };
         if (m.slicePoints.size() >= 2) // the moved / added points; the last entry is the sample end
         {
-            const std::size_t last = m.slicePoints.size() - (end ? 1 : 2);
-            std::int64_t best = m.slicePoints[end ? 1 : 0];
-            for (std::size_t k = end ? 1 : 0; k <= last; ++k)
-                if (std::llabs(m.slicePoints[k] - f) < std::llabs(best - f))
-                    best = m.slicePoints[k];
-            return best;
-        }
-        const int n = std::max(1, m.gridCount);
-        const auto g = std::clamp<std::int64_t>(std::llround(static_cast<double>(f) * n / static_cast<double>(m.frames)),
-                                                end ? 1 : 0, end ? n : n - 1);
-        return g * m.frames / n;
-    }
-    // The grid points a flag may sit on (the ones snapFrame picks from): START / LOOP START from the first point up to
-    // the last before the sample end, END from the second point up to the sample end.
-    template <typename Fn> static void forGrid(const WaveformModel& m, bool end, Fn&& fn)
-    {
-        if (m.slicePoints.size() >= 2)
-        {
-            for (std::size_t k = end ? 1 : 0, last = m.slicePoints.size() - (end ? 1 : 2); k <= last; ++k)
-                fn(m.slicePoints[k]);
+            for (const auto frame : m.slicePoints)
+                visit(frame);
             return;
         }
         const int n = std::max(1, m.gridCount);
-        for (int g = end ? 1 : 0; g <= (end ? n : n - 1); ++g)
-            fn(static_cast<std::int64_t>(g) * m.frames / n);
+        for (int g = 0; g <= n; ++g)
+            visit(static_cast<std::int64_t>(g) * m.frames / n);
     }
     // The grid point a turn lands on: the first at or past `target` in the turn's direction and strictly beyond
-    // `from` and above `floor` (the last one that way when `target` is past it), −1 when there is none that way.
-    static std::int64_t gridStep(std::int64_t from, std::int64_t target, bool up, const WaveformModel& m, bool end,
-                                 std::int64_t floor) noexcept
+    // `from` (the last one that way when `target` is past it), −1 when there is none that way.
+    static std::int64_t gridStep(std::int64_t from, std::int64_t target, bool up, const WaveformModel& m,
+                                 int cursor) noexcept
     {
         std::int64_t reach = -1, beyond = -1; // the point nearest to target past it; the farthest point beyond from
-        forGrid(m, end, [&](std::int64_t g) {
-            if ((up ? g <= from : g >= from) || g <= floor)
+        forGrid(m, cursor, [&](std::int64_t g) {
+            if (up ? g <= from : g >= from)
                 return;
             if (up ? g >= target : g <= target)
             {
@@ -398,7 +383,11 @@ private:
             if (m.frames <= 0)
                 return contains(WaveformEditor::kEditor, x, y);
             if (overview_.down(nav_.overview(), x, y, zoom_))
+            {
+                if (zoom_.centre != m.zoomCentre)
+                    active_ = -1;
                 return true;
+            }
             if (! contains(WaveformEditor::kEditor, x, y))
                 return false;
             // The flags first: START's stand at the top, LOOP START's and END's at the bottom, so markers on one
@@ -438,7 +427,11 @@ private:
         if (overview_.held())
         {
             if (e.value == touch::kDrag)
+            {
                 overview_.drag(x, zoom_, m.frames, kPlot.w);
+                if (zoom_.centre != m.zoomCentre)
+                    active_ = -1;
+            }
             else
                 overview_.up();
             return true;
@@ -460,7 +453,10 @@ private:
             else
                 moveCursor(out.line, WaveformEditor::frameAt(m, kPlot, out.x), m);
             break;
-        case WaveTouch::Act::Pan: zoom_.pan(out.dx, kPlot.w); break;
+        case WaveTouch::Act::Pan:
+            zoom_.pan(out.dx, kPlot.w);
+            active_ = -1;
+            break;
         case WaveTouch::Act::DoubleTap:
             if (zoom_.zoomed())
                 zoom_ = {1, zoom_.zoomY, 0.5};
@@ -484,7 +480,16 @@ private:
     void moveCursor(int k, std::int64_t frame, const WaveformModel& m)
     {
         if (m.gridSnap)
-            frame = snapFrame(frame, m, k == 2);
+        {
+            std::int64_t nearest = -1;
+            forGrid(m, k, [&](std::int64_t point) {
+                if (nearest < 0 || std::llabs(point - frame) < std::llabs(nearest - frame))
+                    nearest = point;
+            });
+            if (nearest < 0)
+                return; // this region has no legal point for the marker
+            frame = nearest;
+        }
         else if (zeroSnap())
             frame = zeroNear(m.overview, view_.sampleRate, frame);
         setCursor(k, frame, m);

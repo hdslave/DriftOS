@@ -116,13 +116,13 @@ public:
     bool stockProfile() const noexcept { return stockPlayback_ && quality_ != InterpolatorKind::Linear; }
     InterpolatorKind quality() const noexcept { return quality_; }
     // The engine's stretcher bank and this voice's lane (message thread, before the device starts),
-    // and every block the transport tempo and the sample's BPM (0 = unknown, PLY-031 estimate).
+    // and every block the transport tempo and the sample's BPM (0 = estimate from the loop or the full buffer).
     void attachStretch(stretch::StretcherBank* bank, int lane) noexcept { stretch_.attach(bank, lane); }
-    void setTempo(double projectBpm, float sampleBpm) noexcept
+    void setTempo(double projectBpm, float sampleBpm, std::int64_t loopFrames = 0) noexcept
     {
         if (playMode_ == StretchMode::Resample && ! stretch_.sameTempo(projectBpm, sampleBpm))
             checkRate_ = true;
-        stretch_.setTempo(projectBpm, sampleBpm);
+        stretch_.setTempo(projectBpm, sampleBpm, loopFrames);
     }
     // The MASTER TEMPO starts this block's queue (and a start deferred from the last block) will ask to prime, and
     // the engine's grant for them (block start, before the render; see StretcherBank::grantPrimes).

@@ -19,6 +19,7 @@
 #include "gui/popups/MidiChannelsView.h"
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/trackmenu/TrackNameView.h"
+#include "model/PlaybackGrid.h"
 #include "model/Project.h"
 
 #include <algorithm>
@@ -184,7 +185,14 @@ struct MiscPart
                     const auto sceneIndex = base::SceneIndex {sh.scene()};
                     source = static_cast<double>(sh.ctx.samples->sourceBpm(sceneIndex, base::TrackIndex {t}));
                 }
-                const auto tempo = stretch::sampleTempo(source, 0.0, static_cast<double>(b->frames) / b->sampleRate, bpm);
+                auto frames = b->frames;
+                if (source <= 0.0 && playback.loop)
+                {
+                    using namespace model::playback;
+                    const auto length = playback.length > 0 ? playback.length : kWholeSample;
+                    frames = loopPeriod({playback.start, playback.loopStart, length}, frames);
+                }
+                const auto tempo = stretch::sampleTempo(source, 0.0, static_cast<double>(frames) / b->sampleRate, bpm);
                 v.resampleRate = stretch::planFor(playback.stretch, bpm, tempo.bpm, 0).rate;
             }
             names[i].clear();

@@ -3,8 +3,8 @@
 //
 //   attach(bank, lane)        message thread: the engine's StretcherBank and this voice's lane (no bank = no
 //                             stretcher: MASTER TEMPO plays as RESAMPLE)
-//   setTempo(project, sample) audio thread, every block: the transport BPM and the sample's BPM (0 = unknown → the
-//                             PLY-031 estimate from the buffer length at the project tempo, cached per buffer)
+//   setTempo(project, sample, loopFrames) audio thread, every block: the transport BPM and the sample's BPM
+//                             (0 = estimate from the played loop or the full buffer at the project tempo)
 //   plan(mode, cents, buffer) the StretchPlan of the note (StretchMode.h)
 //   begin(plan) / active()    MASTER TEMPO note start: resets the lane and sets its ratios (Start below)
 //   render(head, out, n)      n ≤ 64 output frames: pulls framesNeeded(n) frames from the head (64-frame chunks into
@@ -61,10 +61,11 @@ public:
         attach(bank, lane);
         o.attach(otherBank, otherLane);
     }
-    void setTempo(double projectBpm, float sampleBpm) noexcept
+    void setTempo(double projectBpm, float sampleBpm, std::int64_t loopFrames) noexcept
     {
         projectBpm_ = projectBpm;
         sampleBpm_ = sampleBpm;
+        loopFrames_ = loopFrames;
     }
     bool sameTempo(double projectBpm, float sampleBpm) const noexcept
     {
@@ -113,6 +114,7 @@ private:
         friend bool operator== (const PlanKey&, const PlanKey&) = default;
     };
     base::Memo<PlanKey, StretchPlan> plan_;
+    std::int64_t loopFrames_ = 0, estimatedFrames_ = 0;
     const SampleBuffer* estimatedFor_ = nullptr;
     double estimatedBpm_ = 0.0;
     bool estimatedStock_ = false;

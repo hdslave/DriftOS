@@ -42,6 +42,12 @@ constexpr RegionFrames clampRegion(RegionFrames r, std::int64_t frames) noexcept
     return r;
 }
 
+constexpr std::int64_t loopPeriod(RegionFrames r, std::int64_t frames) noexcept
+{
+    const auto clamped = clampRegion(r, frames);
+    return clamped.end() - clamped.loopStart;
+}
+
 constexpr bool validRegion(const RegionFrames& r, std::int64_t frames) noexcept
 {
     return frames > 0 && r.start >= 0 && r.length >= 1 && r.end() <= frames && r.loopStart >= r.start

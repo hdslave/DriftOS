@@ -37,11 +37,13 @@ double VoiceStretch::sampleBpm(const SampleBuffer* b, bool stock) noexcept
         return static_cast<double>(sampleBpm_);
     if (b == nullptr || b->frames <= 0 || b->sampleRate <= 0.0)
         return 0.0;
-    if (b != estimatedFor_ || stock != estimatedStock_) // cache the estimate across changes in project tempo
+    const auto frames = loopFrames_ > 0 && loopFrames_ <= b->frames ? loopFrames_ : b->frames;
+    if (b != estimatedFor_ || frames != estimatedFrames_ || stock != estimatedStock_)
     {
         estimatedFor_ = b;
+        estimatedFrames_ = frames; // cache across project tempo changes until the played length changes
         estimatedStock_ = stock;
-        const double seconds = static_cast<double>(b->frames) / b->sampleRate;
+        const double seconds = static_cast<double>(frames) / b->sampleRate;
         // SP-16 STOCK chooses the largest power-of-two beat count that stays at or below 180 BPM.
         estimatedBpm_ = stock ? 60.0 * std::exp2(std::floor(std::log2(seconds * 3.0))) / seconds
                               : sampleTempo(0.0, 0.0, seconds, projectBpm_).bpm;
