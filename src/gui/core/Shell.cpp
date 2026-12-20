@@ -1426,6 +1426,11 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         return;
     }
     swallowingTouch_ = false; // a new touch (its lift went to a popup)
+    if (current().captureScreenTouch && body_)
+    {
+        body_->handle(e, ctx);
+        return;
+    }
     if (e.value != touch::kDown && std::abs(x - touchX_) >= 8 * touch::kToCanvas)
     {
         stripShiftTap_ = false;

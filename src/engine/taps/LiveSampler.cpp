@@ -197,7 +197,7 @@ void LiveSampler::setMode(bool on) noexcept
 
 void LiveSampler::setLengthIndex(int index) noexcept
 {
-    lengthIndex_ = index < 0 ? 0 : (index > kLiveManual ? kLiveManual : index);
+    lengthIndex_ = std::clamp(index, 0, base::capture::kLiveTrackCycle);
 }
 
 void LiveSampler::refuseArm(std::uint32_t id) noexcept
@@ -304,7 +304,7 @@ void LiveSampler::unload(int track) noexcept
 RetroBoundary LiveSampler::rollingRetro(const BlockContext& ctx, std::int64_t head, std::int64_t validFrom) noexcept
 {
     const double requested = kLiveBeats[static_cast<std::size_t>(std::min(lengthIndex_, kLiveManual - 1))];
-    const bool rolling = retro_ && requested < kLiveBeats.back();
+    const bool rolling = retro_ && ! trackCycleMode() && requested < kLiveBeats.back();
     const double bar = mt::kQuartersPerBar;
     const double grid = requested < bar ? 1.0 : bar;
     // The previous edge has passed in transport time, even if a compensated input still has to reach it.
@@ -349,7 +349,7 @@ RetroBoundary LiveSampler::rollingRetro(const BlockContext& ctx, std::int64_t he
 
 void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency,
                            notes::NoteRouter* router, CaptureStatus* status, double gridPpq, double forwardBpm,
-                           RetroBoundary rolling) noexcept
+                           RetroBoundary rolling, double cycleBeats) noexcept
 {
     if (sharedTempo_ == nullptr)
         ownTempo_.remember(ctx, head, sampleRate_, maxFrames_);
@@ -418,12 +418,13 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
     {
         // A followed clock's without its steer; a forward take from a switch that sets a tempo, that one.
         bpm_ = rolling.at >= 0 ? rolling.bpm : ! retro_ && forwardBpm > 0.0 ? forwardBpm : barTempoOf(ctx);
-        double beats = takeBeats(bpm_);
+        cycleTake_ = trackCycleMode();
+        double beats = takeBeats(bpm_, cycleBeats);
         manual_ = beats <= 0.0;
         retroTake_ = retro_;
         const std::int64_t at = captureAt + latency;
         const double endPpq = rolling.at >= 0 ? rolling.ppq : gridPpq;
-        take_.length = manual_ ? maxFrames_ : windowFrames(beats, bpm_, endPpq, captureAt);
+        take_.length = manual_ ? maxFrames_ : windowFrames(beats, bpm_, endPpq, captureAt, cycleBeats);
         bars_ = static_cast<float>(beats / model::musictime::kQuartersPerBar);
         beats_ = manual_ ? 0.0f : static_cast<float>(beats);
         take_.start = retro_ ? at - take_.length : at; // RETRO: may begin before the ring's first frame (< 0)
@@ -496,7 +497,8 @@ void TempoHistory::remember(const BlockContext& ctx, std::int64_t head, double s
     nextHead = head + kBlockFrames;
 }
 
-std::int64_t LiveSampler::windowFrames(double& beats, double bpm, double gridPpq, std::int64_t end) const noexcept
+std::int64_t LiveSampler::windowFrames(double& beats, double bpm, double gridPpq, std::int64_t end,
+                                       double cycleBeats) const noexcept
 {
     // Use both grid edges. Subtracting a rounded duration loses the first sample on some fractional
     // beats and loses part of the phrase after a tempo increase. Latency shifts both ends equally.
@@ -505,7 +507,7 @@ std::int64_t LiveSampler::windowFrames(double& beats, double bpm, double gridPpq
         return beatsToFrames(beats, bpm, sampleRate_);
     // An edit to a slower tempo just before REC can make a nominal window exceed the cap
     // even though all requested beats fit. Only halve the measured span when it is too long.
-    double requested = lengthIndex_ < kLiveManual ? kLiveBeats[static_cast<std::size_t>(lengthIndex_)] : kLiveBeats.back();
+    double requested = requestedBeats(cycleBeats);
     for (;;)
     {
         const double wanted = gridPpq - requested;
@@ -536,24 +538,32 @@ std::int64_t LiveSampler::windowFrames(double& beats, double bpm, double gridPpq
     }
 }
 
-double LiveSampler::takeBeats(double bpm) const noexcept
+double LiveSampler::requestedBeats(double cycleBeats) const noexcept
+{
+    if (trackCycleMode())
+        return cycleBeats > 0.0 ? cycleBeats : kLiveBeats[kDefaultLiveLength];
+    return lengthIndex_ < kLiveManual ? kLiveBeats[static_cast<std::size_t>(lengthIndex_)] : kLiveBeats.back();
+}
+
+double LiveSampler::takeBeats(double bpm, double cycleBeats) const noexcept
 {
     if (lengthIndex_ == kLiveManual && ! retro_)
         return 0.0;
-    double beats = lengthIndex_ < kLiveManual ? kLiveBeats[static_cast<std::size_t>(lengthIndex_)] : kLiveBeats.back();
+    double beats = requestedBeats(cycleBeats);
     while (maxFrames_ > 0 && beats > kLiveBeats.front() && beatsToFrames(beats, bpm, sampleRate_) > maxFrames_)
         beats *= 0.5;
     return beats;
 }
 
 void LiveSampler::publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
-                              CaptureStatus* status, int frame, double nextBpm, RetroBoundary rolling) const noexcept
+                              CaptureStatus* status, int frame, double nextBpm, RetroBoundary rolling,
+                              double cycleBeats) const noexcept
 {
     if (status == nullptr)
         return;
     const double bpm = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;                    // this block's rate
     const double barBpm = rolling.at >= 0 ? rolling.bpm : ! retro_ && nextBpm > 0.0 ? nextBpm : barTempoOf(ctx);
-    double beats = takeBeats(barBpm);
+    double beats = takeBeats(barBpm, cycleBeats);
     // Use the scheduled frame verbatim (including a queued switch). Ahead of playback the transport rounds
     // the start up. During playback the preview predicts the sequencer's containing frame instead.
     const double ppf = bpm / (kSecondsPerMinute * sampleRate_);
@@ -563,10 +573,23 @@ void LiveSampler::publishNext(const BlockContext& ctx, double boundaryPpq, std::
     constexpr auto rx = std::memory_order_relaxed;
     const auto at = rolling.at >= 0 ? rolling.at : head + frames;
     const double ppq = rolling.at >= 0 ? rolling.ppq : boundaryPpq;
-    status->liveNextAt.store(at + latency, rx);
-    status->liveNextLength.store(beats > 0.0 ? windowFrames(beats, barBpm, ppq, at) : 0, rx);
-    status->liveNextCompleted.store(rolling.completed, rx);
-    status->liveNextBars.store(static_cast<float>(beats / mt::kQuartersPerBar), rx);
+    const auto length = beats > 0.0 ? windowFrames(beats, barBpm, ppq, at, cycleBeats) : 0;
+    const auto bars = static_cast<float>(beats / mt::kQuartersPerBar);
+    if (trackCycleMode())
+    {
+        auto& next = status->lane(take_.track).cycle;
+        next.at.store(at + latency, rx);
+        next.length.store(length, rx);
+        next.completed.store(rolling.completed, rx);
+        next.bars.store(bars, rx);
+    }
+    else
+    {
+        status->liveNextAt.store(at + latency, rx);
+        status->liveNextLength.store(length, rx);
+        status->liveNextCompleted.store(rolling.completed, rx);
+        status->liveNextBars.store(bars, rx);
+    }
 }
 
 double LiveSampler::nextPassPpq(double from) const noexcept

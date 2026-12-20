@@ -54,10 +54,11 @@ class PanelTouch final : public hal::TouchInput
 public:
     PanelTouch() : calibration_(factoryTouchCalibration()) {}
     bool pop(hal::TouchEvent& out) noexcept override { return queue_.pop(out); }
-    void setCalibration(const hal::TouchCalibration& c) override
+    bool setCalibration(const hal::TouchCalibration& c) override
     {
         calibration_.write() = c;
         calibration_.publish();
+        return true;
     }
 
 private:

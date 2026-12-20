@@ -23,17 +23,6 @@ constexpr double kEpsPpq = 1e-9;
 constexpr int kMaxGridPerSegment = 16; // lint-ok: ≥ (block + early + late window) / step at any tempo up to 999 BPM
 constexpr float kMinGateSteps = 0.25f;
 
-// Some callers start at the block origin without supplying a separate edge. A real count-in
-// may put the target just before the block, by strictly less than one frame.
-double playbackBegin(const BlockContext& ctx) noexcept
-{
-    if (! ctx.startedThisBlock)
-        return ctx.ppqStart;
-    const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
-    const double ppf = (ctx.ppqEnd - ctx.ppqStart) / frames;
-    return ctx.startPpq > ctx.ppqStart - ppf && ctx.startPpq < ctx.ppqEnd ? ctx.startPpq : ctx.ppqStart;
-}
-
 // Asked every block while a pattern plays. Each is the plain expression's value without the library call it was on
 // the unit (a floor, a 64-bit division, a remainder): base/NearMath.h, base/IntMath.h.
 int floorDiv(double x) noexcept { return static_cast<int>(base::floorExact(x)); } // (int) std::floor(x)
@@ -875,6 +864,17 @@ void Sequencer::clearSources() noexcept
     srcMask_ = 0;
     srcScene_ = srcPattern_ = -1;
     cutPending_ = false;
+}
+
+// Some callers start at the block origin without supplying a separate edge. A real count-in
+// may put the target just before the block, by strictly less than one frame.
+double Sequencer::playbackBegin(const BlockContext& ctx) noexcept
+{
+    if (! ctx.startedThisBlock)
+        return ctx.ppqStart;
+    const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
+    const double ppf = (ctx.ppqEnd - ctx.ppqStart) / frames;
+    return ctx.startPpq > ctx.ppqStart - ppf && ctx.startPpq < ctx.ppqEnd ? ctx.startPpq : ctx.ppqStart;
 }
 
 // The switcher's pass start moves forward by whole passes at every wrap (ScenePatternSwitcher.h, boundary contract):

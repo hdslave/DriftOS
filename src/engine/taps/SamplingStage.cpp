@@ -1,5 +1,7 @@
 #include "engine/taps/SamplingStage.h"
 
+#include "engine/seq/Sequencer.h"
+
 #include "dsp/BlockOps.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "engine/taps/Threshold.h"
@@ -300,13 +302,31 @@ void SamplingStage::input(BlockBuffers& b) noexcept
 }
 
 void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing& timing,
-                             const seq::ScenePatternSwitcher& switcher, notes::NoteRouter* router) noexcept
+                             const seq::ScenePatternSwitcher& switcher, notes::NoteRouter* router,
+                             const seq::Sequencer* sequencer) noexcept
 {
     if (hub_ == nullptr || hub_->ring.capacity() == 0)
         return;
+    const bool previewCycle = sequencer != nullptr && liveMode_ && lanes_.front().trackCycleMode();
+    constexpr unsigned allTracks = (1u << kTracks) - 1;
+    unsigned captureOnCycle = 0;
     for (auto& l : lanes_)
+    {
         if (l.capturingOverdub() && (timing.scene != l.scene() || timing.sceneChanged))
             l.setOverdub(false, l.scene(), l.track());
+        if (sequencer == nullptr || ! l.needsTrackCycleBoundary())
+            continue;
+        const auto state = l.state();
+        if (state == LiveState::Armed && l.scene() != timing.scene)
+            l.disarm(); // A pending take belongs to the track in the scene where it was armed.
+        else if (state == LiveState::Armed || state == LiveState::LoopPending ||
+                 (state == LiveState::Looping && ctx.startedThisBlock))
+            captureOnCycle |= 1u << l.track();
+    }
+    const unsigned cycleTracks = previewCycle ? allTracks : captureOnCycle;
+    std::array<seq::Sequencer::CaptureCycle, kTracks> cycles;
+    if (sequencer != nullptr && cycleTracks != 0)
+        sequencer->captureCycles(ctx, timing, cycleTracks, cycles);
     const auto unit = switcher.unit();
     const int steps = switcher.currentLength();
     const auto head = hub_->ring.head();
@@ -325,14 +345,32 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
     const auto validFrom = std::max(hub_->ring.oldest(), hub_->status.sourceStart.load(rx));
     // The grid, REC LENGTH and ring history are shared by all lanes.
     const auto rolling = lanes_.front().rollingRetro(ctx, head, validFrom);
+    const bool playing = ctx.playing && ! timing.preCount && ctx.ppqEnd > ctx.ppqStart;
+    const double ppf = cycleTracks != 0 && playing
+                           ? (ctx.ppqEnd - ctx.ppqStart) / (ctx.frames > 0 ? ctx.frames : kBlockFrames) : 0.0;
     for (auto& l : lanes_)
     {
+        const unsigned trackBit = 1u << l.track();
+        if ((cycleTracks & trackBit) != 0)
+        {
+            const auto& next = cycles[static_cast<std::size_t>(l.track())];
+            const int edge = playing && next.nextPpq < ctx.ppqEnd - 1e-9
+                                 ? std::max<int>(ctx.startFrame, seq::frameAt(next.nextPpq, ctx.ppqStart, ppf)) : -1;
+            if (previewCycle)
+                l.publishNext(ctx, next.nextPpq, head, latency, &hub_->status, edge, here, {}, next.beats);
+            if ((captureOnCycle & trackBit) != 0)
+            {
+                l.schedule(ctx, edge, head, latency, router, &hub_->status, next.nextPpq, here, {}, next.beats);
+                continue;
+            }
+        }
         const bool starts = now && ! l.retro() && l.startsNow();
         startedNow |= starts;
         l.schedule(ctx, starts ? 0 : frame, head, latency, router, &hub_->status, starts ? -1.0 : boundary, here, rolling);
     }
-    lanes_.front().publishNext(ctx, startedNow ? -1.0 : boundary, head, latency, &hub_->status, startedNow ? 0 : frame,
-                          timing.boundary.has ? here : (atQueued ? timing.nextSwitchBarBpm : 0.0), rolling);
+    if (! lanes_.front().trackCycleMode())
+        lanes_.front().publishNext(ctx, startedNow ? -1.0 : boundary, head, latency, &hub_->status, startedNow ? 0 : frame,
+                                  timing.boundary.has ? here : (atQueued ? timing.nextSwitchBarBpm : 0.0), rolling);
     // REC QUANTIZE: the take's boundary in this block (capture() starts it there) and the countdown for the UI.
     gridFrame_ = -1;
     if (state_ == RecState::Standby && takeBeats_ > 0)

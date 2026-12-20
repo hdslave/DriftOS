@@ -56,6 +56,7 @@
 
 namespace engine::seq
 {
+class Sequencer;
 class ScenePatternSwitcher;
 }
 
@@ -117,7 +118,7 @@ public:
     // ---- audio thread: per block ----
     void input(BlockBuffers& b) noexcept;
     void schedule(const BlockContext& ctx, const BlockBuffers::Timing& timing, const seq::ScenePatternSwitcher& switcher,
-                  notes::NoteRouter* router) noexcept;
+                  notes::NoteRouter* router, const seq::Sequencer* sequencer = nullptr) noexcept;
     // startFrame = the transport's start-edge frame (PLAY threshold); tapL/R = the resample tap (null = silent).
     void capture(const BlockContext& ctx, const BlockBuffers& b, const float* tapL, const float* tapR,
                  int startFrame) noexcept;

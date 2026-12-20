@@ -222,6 +222,7 @@ struct ControlEvent
     std::uint8_t source = 0;  // ControlSource below
     std::int64_t timeNs = 0;  // monotonic
     std::int16_t x = 0, y = 0; // Touch on Control::Screen: the logical 800 × 480 point (UI-110)
+    std::int16_t rawX = -1, rawY = -1; // physical touch coordinates for calibration
 };
 
 enum ControlSource : std::uint8_t

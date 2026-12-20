@@ -47,12 +47,25 @@ std::optional<hal::TouchCalibration> recalibrate(const hal::TouchCalibration& cu
         return std::nullopt;
     const auto& m = *fix;
     const float sx = std::hypot(m.a, m.d), sy = std::hypot(m.b, m.e);
-    if (! (sx > 0.5f && sx < 2.0f && sy > 0.5f && sy < 2.0f))
+    if (! (sx > 0.5f && sx < 2.0f && sy > 0.5f && sy < 2.0f &&
+           m.a > 0.0f && m.e > 0.0f && m.a * m.e - m.b * m.d > 0.25f))
         return std::nullopt;
     // Where the screen's centre goes: farther than half the screen is not a drift.
     const float cx = m.a * 400.0f + m.b * 240.0f + m.c - 400.0f, cy = m.d * 400.0f + m.e * 240.0f + m.f - 240.0f;
     if (std::abs(cx) > 400.0f || std::abs(cy) > 240.0f)
         return std::nullopt;
     return compose(m, current);
+}
+std::optional<hal::TouchCalibration> fromRaw(const hal::TouchCalibration& factory,
+                                            const std::array<Point, 3>& raw,
+                                            const std::array<Point, 3>& targets) noexcept
+{
+    std::array<Point, 3> measured {};
+    for (std::size_t i = 0; i < raw.size(); ++i)
+    {
+        const auto& [x, y] = raw[i];
+        measured[i] = {factory.a * x + factory.b * y + factory.c, factory.d * x + factory.e * y + factory.f};
+    }
+    return recalibrate(factory, measured, targets);
 }
 } // namespace app::touchcal

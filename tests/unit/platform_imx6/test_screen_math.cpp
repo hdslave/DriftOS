@@ -81,6 +81,9 @@ TEST_CASE("The saved touch calibration round-trips and refuses damaged or imposs
     CHECK(back->f == Catch::Approx(factory.f));
 
     CHECK_FALSE(parseTouchCalibration(""));
+    CHECK_FALSE(parseTouchCalibration(text + "trailing record"));
+    CHECK_FALSE(parseTouchCalibration("freesp16-touch-calibration 1\n0.8 0 0 0 0.5 0\n")); // reflected
+    CHECK_FALSE(parseTouchCalibration("freesp16-touch-calibration 1\n-8 0 4400 0 0.5 0\n")); // excessive scale
     CHECK_FALSE(parseTouchCalibration("1 0 0 0 1 0\n"));                                  // no header
     CHECK_FALSE(parseTouchCalibration("freesp16-touch-calibration 1\n1 0 0 0 1\n"));     // five numbers
     CHECK_FALSE(parseTouchCalibration("freesp16-touch-calibration 1\n1 0 0 nan 1 0\n")); // not finite

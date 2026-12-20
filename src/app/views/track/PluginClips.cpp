@@ -308,12 +308,14 @@ void Clips::edit(int index, int step, Action action, int amount, unsigned stroke
             const auto generation = sh.bus().generation();
             const int scene = sh.scene(), pattern = sh.pattern();
             m.onResult = [this, generation, scene, pattern, index, c](int button) mutable {
-                if (button == 1 && generation == sh.bus().generation() && scene == sh.scene() &&
-                    pattern == sh.pattern() && get(index) && *get(index) == c)
-                {
-                    c.points.clear();
-                    save(c);
-                }
+                if (button != 1 || generation != sh.bus().generation() || scene != sh.scene() ||
+                    pattern != sh.pattern())
+                    return;
+                const auto* clip = get(index);
+                if (clip == nullptr || *clip != c)
+                    return;
+                c.points.clear();
+                save(c);
             };
         }
         else

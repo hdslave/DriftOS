@@ -297,6 +297,19 @@ TEST_CASE("imx6 touch: the factory map matches v1's, setCalibration's affine map
     REQUIRE(d.decode(f.b.data(), 3, e));
     CHECK(e.x == 310);
     CHECK(e.y == 200);
+    CHECK(e.rawX == 300);
+    CHECK(e.rawY == 200);
+
+    f.touch(301, 201); // below the logical Move deadband
+    f.finish();
+    CHECK_FALSE(d.decode(f.b.data(), 4, e));
+    f.touch(0, 0); // the controller's release samples have no position
+    f.finish();
+    CHECK_FALSE(d.decode(f.b.data(), 5, e));
+    REQUIRE(d.decode(f.b.data(), 6, e));
+    CHECK(e.kind == hal::TouchEvent::Kind::Up);
+    CHECK(e.rawX == 301);
+    CHECK(e.rawY == 201);
 }
 
 TEST_CASE("imx6 strip: contact, moves and release from the 4-byte CDC frames")

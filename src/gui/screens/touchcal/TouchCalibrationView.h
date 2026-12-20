@@ -1,6 +1,4 @@
-// TOUCH PANEL CALIBRATION's targets (stock UTILITY row, v1 dropped it): three crosses in the body, in the logical
-// 800 × 480 touch space. The screen sends what was touched for each (touch.calibrationPoint), then
-// touch.calibrate; the app composes the correction with the current calibration (app/TouchCalibrate.h).
+// Calibration crosses in logical 800 × 480 coordinates. The app maps raw panel taps to these targets.
 #pragma once
 
 #include <array>

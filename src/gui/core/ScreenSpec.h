@@ -69,6 +69,8 @@ struct ScreenSpec
     std::string_view featureFlag {};
     // HOME, TRACK SETTING and MIXER align their first key and breadcrumb with the pad grid.
     bool alignToPads = false;
+    // The calibration body takes the entire panel, since the current map may land a tap in the frame.
+    bool captureScreenTouch = false;
 };
 
 class ScreenRegistry

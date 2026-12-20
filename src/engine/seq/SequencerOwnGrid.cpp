@@ -46,7 +46,61 @@ Segments segmentsOf(const model::trackloop::Grid& g, model::PhaseReset reset, do
         return {passStart, g.period};
     return {runOrigin, g.period};
 }
+Sequencer::CaptureCycle gridCycle(const model::trackloop::Grid& grid, const Segments& segments, double from) noexcept
+{
+    const double segment = segments.period > 0.0
+                               ? segments.base + std::floor((from - segments.base) / segments.period + kEps) * segments.period
+                               : segments.base;
+    const double nominal = grid.step * grid.length;
+    const double beats = segments.period > 0.0 ? std::min(nominal, segments.period) : nominal;
+    double next = segment + std::ceil((from - segment) / nominal - kEps) * nominal;
+    // Skip a final partial cycle when the phase reset would restart the track before the take ends.
+    if (segments.period > 0.0 && next + beats > segment + segments.period + kEps)
+        next = segment + segments.period;
+    return {next, beats};
+}
+
 } // namespace
+
+void Sequencer::captureCycles(const BlockContext& ctx, const BlockBuffers::Timing& timing, unsigned tracks,
+                              std::array<CaptureCycle, kTracks>& cycles) const noexcept
+{
+    const auto w = follow(ctx, timing);
+    const auto* pattern = installed(w.scene, w.pattern);
+    const double from = std::max(playbackBegin(ctx), timing.boundary.has ? timing.boundary.ppq : w.start);
+    const double pass = (pattern && pattern->length > 0 ? pattern->length : kDefaultLength) * kStepPpq;
+    const auto patternCycle = [&](double ppq) {
+        return CaptureCycle {w.start + std::ceil((ppq - w.start) / pass - kEps) * pass, pass};
+    };
+    const auto straight = patternCycle(from);
+    const bool follows = ctx.playing && pattern != nullptr && w.scene == srcScene_ && w.pattern == srcPattern_;
+    const bool takesOver = follows && cutPending_ && cutAt_ < ctx.ppqEnd && (! fenced_ || cutAt_ < fence_);
+    for (; tracks != 0; tracks &= tracks - 1)
+    {
+        const auto t = static_cast<std::size_t>(std::countr_zero(tracks));
+        const auto current = follows ? src_[t] : 0;
+        const auto next = takesOver ? srcNext_[t] : current;
+        const auto cycle = [&](int source, double origin, double at) {
+            if (source != 0 && pattern != nullptr)
+                if (const auto* selected = installed(w.scene, source - 1))
+                {
+                    auto grid = selected->grids[t];
+                    grid.period = model::trackloop::resetQuarters(pattern->reset, pattern->length);
+                    return gridCycle(grid, segmentsOf(grid, pattern->reset, w.start, origin), std::max(at, origin));
+                }
+            if (ownGrid(pattern, static_cast<int>(t)))
+            {
+                const auto& grid = pattern->grids[t];
+                return gridCycle(grid, segmentsOf(grid, pattern->reset, w.start, w.origin), at);
+            }
+            return at == from ? straight : patternCycle(at);
+        };
+        auto result = cycle(current, follows ? srcOrigin_[t] : w.origin, from);
+        if (next != current && result.nextPpq >= cutAt_ - kEps)
+            result = cycle(next, cutAt_, std::max(from, cutAt_));
+        cycles[t] = result;
+    }
+}
 
 void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources, double a, double b, bool current,
                         notes::NoteRouter& router, int frameEnd) noexcept

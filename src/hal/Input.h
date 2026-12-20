@@ -28,6 +28,7 @@ struct TouchEvent
     int x = 0, y = 0;     // logical screen coordinates (800 × 480 space)
     int finger = 0;
     std::int64_t timeNs = 0;
+    int rawX = -1, rawY = -1; // panel coordinates, when supplied by a physical touch controller
 };
 
 struct TouchCalibration
@@ -41,9 +42,9 @@ class TouchInput
 public:
     virtual ~TouchInput() = default;
     virtual bool pop(TouchEvent& out) noexcept = 0; // [ui]
-    virtual void setCalibration(const TouchCalibration&) {}
-    // The raw → logical map in use (TOUCH PANEL CALIBRATION corrects it); none = this touch input has none. [ui]
-    virtual std::optional<TouchCalibration> calibration() const { return std::nullopt; }
+    virtual bool setCalibration(const TouchCalibration&) { return false; } // validate and save before applying [ui]
+    // The panel's starting map for solving raw calibration taps, independent of the currently saved map. [ui]
+    virtual std::optional<TouchCalibration> factoryCalibration() const { return std::nullopt; }
 };
 
 // Pad hits for the engine, called from an input reader thread. [reader thread, real-time safe]

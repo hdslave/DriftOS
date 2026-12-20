@@ -348,8 +348,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         case gui::screens::kSmpThreshold: return control(ControlId::SamplingThreshold, static_cast<float>(v));
         case gui::screens::kSmpLength: return control(ControlId::SamplingLength, static_cast<float>(v));
         case gui::screens::kSmpQuantize: return control(ControlId::SamplingQuantize, static_cast<float>(v));
-        case gui::screens::kLiveLength: // live.length is the LiveSampler's index (1/4 beat … 32 beats, MANUAL)
-            return control(ControlId::LiveLength, static_cast<float>(std::clamp(v, 0, engine::taps::kLiveManual)));
+        case gui::screens::kLiveLength:
+            return control(ControlId::LiveLength, static_cast<float>(std::clamp(v, 0, base::capture::kLiveTrackCycle)));
         case gui::screens::kLiveLoopAfterRec: return control(ControlId::LiveLoopAfterRec, 0, v != 0);
         case gui::screens::kLiveNudge: // the screen's track's
             return control(ControlId::LiveNudge, static_cast<float>(v), false, screenTrack());

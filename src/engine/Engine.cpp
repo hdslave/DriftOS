@@ -1090,7 +1090,7 @@ std::uint16_t Engine::stepProducers() noexcept
     const int filterDelay = ! afsOnMain12_ || stockOut12 ? afs_.masterLatencyFrames() : 0;
     sampling_.setResampleLatency(masterDelay + filterDelay);
     liveQuant_.takePresses(ctx_, router_);  // LIVE QNT: the remaining live pad presses wait for their grid line
-    sampling_.schedule(ctx_, b.timing, switcher_, &router_);
+    sampling_.schedule(ctx_, b.timing, switcher_, &router_, &sequencer_);
     if (ctx_.playing)
         for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
         {

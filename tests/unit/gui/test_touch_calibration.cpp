@@ -49,15 +49,20 @@ struct Rig
         shell = std::make_unique<gui::Shell>(std::move(cfg));
     }
     ~Rig() { shell.reset(); }
-    void tap(int x, int y)
+    void touch(int phase, int x, int y, int rawX, int rawY)
     {
         hal::ControlEvent e {hal::ControlEvent::Kind::Touch, hal::Control::Screen};
-        e.value = gui::touch::kDown;
+        e.value = static_cast<std::int16_t>(phase);
         e.x = static_cast<std::int16_t>(x);
         e.y = static_cast<std::int16_t>(y);
+        e.rawX = static_cast<std::int16_t>(rawX);
+        e.rawY = static_cast<std::int16_t>(rawY);
         shell->dispatch(e, now += 50);
-        e.value = gui::touch::kUp;
-        shell->dispatch(e, now += 50);
+    }
+    void tap(int x, int y, int rawX, int rawY)
+    {
+        touch(gui::touch::kDown, x, y, rawX, rawY);
+        touch(gui::touch::kUp, x, y, rawX, rawY);
     }
 };
 } // namespace
@@ -67,28 +72,53 @@ TEST_CASE("touch calibration: three touches send the points, then touch.calibrat
     using gui::screens::touchcal::kTargets;
     Rig r;
     REQUIRE(r.shell->open("utility.touchCalibration"));
-    r.tap(kTargets[0].x + 3, kTargets[0].y - 2);
-    r.tap(kTargets[1].x - 4, kTargets[1].y + 1);
+    r.tap(400, 240, -1, -1); // desktop / mirror pointer cannot recalibrate the physical panel
+    r.tap(0, 0, 900, 200); // the current mapping can land the same target in the header
+    r.tap(799, 479, 110, 202); // or the encoder strip
     CHECK(r.ids.empty()); // nothing before the third
-    r.tap(kTargets[2].x, kTargets[2].y + 5);
+    r.tap(0, 0, 500, 740);
+    CHECK(r.shell->current().id == "utility.touchCalibration");
     REQUIRE(r.ids.size() == 4);
     for (int i = 0; i < 3; ++i)
     {
         CHECK(r.ids[static_cast<std::size_t>(i)] == "touch.calibrationPoint");
         CHECK(r.commands[static_cast<std::size_t>(i)].a == i);
     }
-    CHECK(r.commands[0].b == kTargets[0].x + 3);
-    CHECK(r.commands[0].c == kTargets[0].y - 2);
-    CHECK(r.commands[2].c == kTargets[2].y + 5);
+    CHECK(r.commands[0].b == 900);
+    CHECK(r.commands[0].c == 200);
+    CHECK(r.commands[1].b == 110);
+    CHECK(r.commands[1].c == 202);
+    CHECK(r.commands[2].b == 500);
+    CHECK(r.commands[2].c == 740);
     CHECK(r.ids[3] == "touch.calibrate");
 
     // Refused: the next touch starts another round, three more send again.
     r.accept = false;
-    r.tap(400, 240); // leaves the "saved" page
+    r.tap(400, 240, 500, 500); // leaves the "saved" page
     for (const auto& t : kTargets)
-        r.tap(t.x, t.y);
+        r.tap(t.x, t.y, t.x, t.y);
     REQUIRE(r.ids.size() == 8);
     CHECK(r.ids[7] == "touch.calibrate");
-    r.tap(400, 240); // leaves the "not calibrated" page: no command
+    r.tap(400, 240, 500, 500); // leaves the "not calibrated" page: no command
     CHECK(r.ids.size() == 8);
+}
+
+TEST_CASE("touch calibration: a drag leaves the cross in place and a tap uses the stable contact", "[gui][touch]")
+{
+    using namespace gui::touch;
+    Rig r;
+    REQUIRE(r.shell->open("utility.touchCalibration"));
+    r.touch(kDown, 0, 0, 900, 200);
+    r.touch(kDrag, 0, 0, 900, 300);
+    r.touch(kUp, 0, 0, 900, 200); // returning to the cross still counts as a drag
+    r.touch(kDown, 0, 0, 900, 200);
+    r.touch(kUp, 0, 0, 800, 200); // mapped deadband or clipping can suppress the move
+    r.touch(kDown, 0, 0, 900, 200);
+    r.touch(kUp, 0, 0, 910, 206); // release wobbled slightly
+    r.tap(799, 479, 110, 202);
+    REQUIRE(r.ids.empty());
+    r.tap(0, 0, 500, 740);
+    REQUIRE(r.ids.size() == 4);
+    CHECK(r.commands.front().b == 900);
+    CHECK(r.commands.front().c == 200);
 }

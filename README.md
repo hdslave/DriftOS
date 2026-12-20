@@ -560,7 +560,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   SAVE and UNLOAD act on the chosen track. Push the selector, or tap the framed
   track, for one mono waveform or separate L and R waveforms on stereo takes, plus NORMALIZE, OVERDUB and SAVE ALL
   LIVE TAKES. Takes are named as the stock unit names them (`bpm120_4beat_0.wav`). REC LENGTH runs 1/4 BEAT …
-  32 BEATS and MANUAL. INPUT MONITOR (knob 6; SHIFT + knob 6 for MONITOR LEVEL) starts OFF.
+  32 BEATS and MANUAL. Choose **TRACK CYCLE** to record one cycle of the selected track's sequencer length and rate.
+  Start playback and tap an empty Sample pad to arm it for the next start of that track's cycle. This setting uses
+  the track's grid even if PATTERN QUANTIZE is set to another boundary. With RETRO on, the take ends at that
+  boundary and captures one cycle of preceding audio. INPUT MONITOR (knob 6; SHIFT + knob 6 for MONITOR LEVEL) starts OFF.
 - **LIVE SAMPLING overdub** is in the waveform view after a take is looping. Select an input source, then arm OVERDUB.
   At the recorded tempo the pass starts at the next loop wrap. A stretched loop cannot overdub. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
 - **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON to capture what just played. With REC LENGTH below 32 BEATS,
@@ -1383,7 +1386,7 @@ Use the individual release links below to add or update a plug-in on an existing
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
 | Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
-| Slink | [0.9.30](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.30) | Acid bass synth and step sequencer |
+| Slink | [0.9.31](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.31) | Acid bass synth and step sequencer |
 
 The stick ZIP puts each plug-in's documentation and licenses in its own folder under `PluginDocs/`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.

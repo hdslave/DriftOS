@@ -47,5 +47,6 @@ private:
     hal::TouchCalibration calibration_ = factoryTouchCalibration();
     bool down_ = false;
     int candidate_ = 0, outside_ = 0, lastRawX_ = 0, lastRawY_ = 0, x_ = 0, y_ = 0;
+    int contactX_ = -1, contactY_ = -1; // the last steady sample of this contact
 };
 } // namespace platform::imx6::io

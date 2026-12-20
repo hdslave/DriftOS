@@ -47,8 +47,7 @@ std::unique_ptr<io::CdcStrip> makeStrip(const hal::PlatformSettings& s, const ba
 } // namespace
 
 UnitTouch::UnitTouch(DeckPanel* panel, Imx6Display& display, std::string configDir)
-    : panel_(panel), display_(display), file_(std::move(configDir) + "/" + io::kTouchCalibrationFile),
-      current_(io::factoryTouchCalibration())
+    : panel_(panel), display_(display), file_(std::move(configDir) + "/" + io::kTouchCalibrationFile)
 {
     auto bytes = base::os::readFile(file_, 4096);
     if (! bytes)
@@ -60,7 +59,6 @@ UnitTouch::UnitTouch(DeckPanel* panel, Imx6Display& display, std::string configD
     if (const auto c = io::parseTouchCalibration(text); c && panel_ != nullptr)
     {
         panel_->setCalibration(*c);
-        current_ = *c;
         note_ = "touch: calibration from " + file_;
     }
     else
@@ -74,26 +72,38 @@ bool UnitTouch::pop(hal::TouchEvent& out) noexcept
     if (! display_.nextPointer(out))
         return false;
     out.finger = 0;
+    out.rawX = out.rawY = -1; // window pointer has no readings from the panel's ADC
     out.timeNs = base::os::monotonicNs();
     return true;
 }
 
-void UnitTouch::setCalibration(const hal::TouchCalibration& c)
+std::optional<hal::TouchCalibration> UnitTouch::factoryCalibration() const
 {
-    if (panel_ == nullptr)
-        return;
-    panel_->setCalibration(c);
-    current_ = c;
+    return panel_ != nullptr ? std::optional(io::factoryTouchCalibration()) : std::nullopt;
+}
+
+bool UnitTouch::setCalibration(const hal::TouchCalibration& c)
+{
+    if (panel_ == nullptr || ! io::validTouchCalibration(c))
+        return false;
     // Written aside, synced, then renamed over the old file: a power cut leaves the old calibration or the new one.
     const auto text = io::formatTouchCalibration(c);
     const std::string temp = file_ + ".new";
     auto r = base::os::writeFileSynced(temp, std::as_bytes(std::span(text.data(), text.size())));
     if (r)
         r = base::os::replaceFile(temp, file_);
-    if (r)
-        r = base::os::syncDirectory(file_.substr(0, file_.rfind('/')));
     if (! r)
+    {
         APP_LOG_WARN("touch", "calibration not saved: %s (%s)", r.error().message.c_str(), r.error().detail.c_str());
+        return false;
+    }
+    // The rename already installed the file. Keep the running mapping and the file in agreement.
+    panel_->setCalibration(c);
+    r = base::os::syncDirectory(file_.substr(0, file_.rfind('/')));
+    if (! r)
+        APP_LOG_WARN("touch", "calibration directory sync failed: %s (%s)", r.error().message.c_str(),
+                     r.error().detail.c_str());
+    return true;
 }
 
 Imx6Platform::Imx6Platform(const hal::PlatformSettings& settings, deck::platform::imx6::io::Unit unit)
