@@ -45,6 +45,9 @@ TrackVoice::~TrackVoice()
 
 void TrackVoice::prepare(double sampleRate, int maxBlock)
 {
+    if (! window_)
+        window_ = std::make_unique<HermiteWindow>(); // rt-ok: prepare, before audio starts
+    window_->invalidate();
     (void) maxBlock; // the engine block is fixed at 64 frames
     engineRate_ = sampleRate > 0.0 ? sampleRate : 44100.0;
     fadeFrames_ = msToFrames(kFadeMs, engineRate_);
@@ -74,6 +77,8 @@ void TrackVoice::setSample(const SampleBuffer* buffer, bool keepVoice) noexcept
 {
     if (buffer == sample_)
         return;
+    if (window_)
+        window_->invalidate();
     if (! keepVoice)
         fadeHead(main_, stockProfile() && ! note_.printed ? msToFrames(1.0f, engineRate_) : fadeFrames_);
     stockCarry_.resetFilters();
@@ -94,6 +99,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(stockCarry_, o.stockCarry_);
     swap(sample_, o.sample_);
     swap(main_, o.main_);
+    swap(window_, o.window_);
     swap(harmony_, o.harmony_);
     swap(tail_, o.tail_);
     swap(cut_, o.cut_);
@@ -756,7 +762,8 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR, La
             main_.interp == InterpolatorKind::Hermite4 &&
             ! main_.stock && ! main_.fading() && main_.gain == 1.0f && ! scrubber_.active() &&
             scratchFade_.remaining == 0 && ! stretch_.active() && ! resynth_.active() && ! tailsActive() &&
-            readHermiteBlock(main_, dst, playMode_ == StretchMode::Resample ? &cycle_ : nullptr))
+            readHermiteBlock(main_, dst, playMode_ == StretchMode::Resample ? &cycle_ : nullptr,
+                             main_.buf == sample_ ? window_.get() : nullptr))
         {
             lastMainSample_ = {dstL[kBlockFrames - 1], dstR[kBlockFrames - 1]};
             return;

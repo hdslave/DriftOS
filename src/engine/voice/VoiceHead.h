@@ -93,8 +93,25 @@ struct LayerRead
     StereoBlock raw;
 };
 
+// A retrigger may land at a different frame within its block. Keep a contiguous run
+// of raw, pre-envelope samples so a new read can start at any exact frame in the run.
+// The owning voice invalidates it before dropping its reference to the sample.
+struct HermiteWindow
+{
+    static constexpr int kFrames = 8192; // 64 KiB of audio per track, allocated during prepare
+    const SampleBuffer* buffer = nullptr;
+    Fixed start = 0, first = 0, step = 0;
+    int size = 0, next = 0;
+    alignas(16) float data[2][kFrames];
+
+    void invalidate() noexcept { buffer = nullptr; }
+    bool read(const Head& h, float* const out[2]) noexcept;
+    void append(const Head& h, float* const out[2]) noexcept;
+};
+
 // A full stereo Hermite block entirely before the next boundary. False leaves the head and outputs untouched.
-bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle = nullptr) noexcept;
+bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle = nullptr,
+                      HermiteWindow* replay = nullptr) noexcept;
 
 // Renders n ≤ 64 frames of `h` (pre-gain) into out[0], out[1] (mono buffers are copied to out[1]); frames after the
 // region end are zero. `scratch` (2 × 64 floats) holds the seam's second read. Does not apply the gain.

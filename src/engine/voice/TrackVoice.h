@@ -41,6 +41,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 
 namespace engine::voice
 {
@@ -229,6 +230,7 @@ private:
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
     bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget
 
+    std::unique_ptr<HermiteWindow> window_;
     Head main_;
     // Pitched samples use the same region, amp envelope, track processing and
     // choke as the main head. No extra stretch engines or sample copies.

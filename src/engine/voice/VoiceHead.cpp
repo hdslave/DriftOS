@@ -4,6 +4,7 @@
 #include "base/simd/Pcm.h"
 
 #include <algorithm>
+#include <cfenv>
 #include <cstring>
 
 namespace engine::voice
@@ -329,7 +330,49 @@ bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, floa
     return true;
 }
 
-bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle) noexcept
+bool HermiteWindow::read(const Head& h, float* const out[2]) noexcept
+{
+    if (step != h.step || start != h.startD || buffer != h.buf)
+    {
+        buffer = h.buf;
+        start = h.startD;
+        // Wait for a second contiguous block before writing any audio. Continuously
+        // modulated pitches should not copy a stereo block into an unusable window.
+        first = h.d + kBlockFrames * h.step;
+        step = h.step;
+        size = next = 0;
+        return false;
+    }
+    if (size == 0 || h.d < first)
+        return false;
+    const Fixed offset = h.d - first;
+    if (offset > (size - kBlockFrames) * step)
+        return false;
+    if (next * step != offset)
+    {
+        // Only a discontinuity needs a division. Even one Q32 tick off this
+        // grid requires the ordinary interpolation, never a rounded index.
+        const auto frame = static_cast<int>(offset / step);
+        if (frame * step != offset)
+            return false;
+        next = frame;
+    }
+    for (int c = 0; c < 2; ++c)
+        std::memcpy(out[c], data[c] + next, kBlockFrames * sizeof(float));
+    next += kBlockFrames;
+    return true;
+}
+
+void HermiteWindow::append(const Head& h, float* const out[2]) noexcept
+{
+    if (size > kFrames - kBlockFrames || h.d < first || h.d - first != size * step)
+        return;
+    for (int c = 0; c < 2; ++c)
+        std::memcpy(data[c] + size, out[c], kBlockFrames * sizeof(float));
+    size += kBlockFrames;
+}
+
+bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle, HermiteWindow* replay) noexcept
 {
     if (! h.active || h.finished || h.stock || h.interp != InterpolatorKind::Hermite4 || h.dir != 1 ||
         h.step <= 0 || h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr || h.buf->channels != 2)
@@ -347,6 +390,15 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
     }
     else if (b.format == dsp::SampleFormat::Int16)
     {
+        // Only one-shot packed reads under the usual rounding mode populate the window.
+        // Their taps are exact multiples of 2^-15 and no intermediate can be subnormal.
+        if (replay != nullptr && (h.loop || std::fegetround() != FE_TONEAREST))
+            replay = nullptr;
+        if (replay != nullptr && replay->read(h, out))
+        {
+            h.d += advance;
+            return true;
+        }
         // Convert each channel's contiguous tap window once. The low word of the cursor is unchanged.
         // At most two source frames per output plus four taps, including the buffer's zero padding.
         constexpr int capacity = 2 * kBlockFrames + 4;
@@ -362,6 +414,8 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
         }
         const float* src[2] = {window[0], window[1]};
         kernels::vector::hermiteBlock(src, h.d - first * kOne, h.step, out, kBlockFrames, cycle);
+        if (replay != nullptr)
+            replay->append(h, out);
     }
     else
         return false;

@@ -551,3 +551,96 @@ TEST_CASE("voice.pitch: held stereo chords keep every harmony head through pitch
         REQUIRE(std::memcmp(r, expectedR, sizeof(r)) == 0);
     }
 }
+
+TEST_CASE("voice.int16: a one-shot can replay a shifted block only at its exact Q32 position",
+          "[voice][int16][interp]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair a(32000, 2, 75u, dsp::SampleFormat::Int16);
+    const Pair b(32000, 2, 76u, dsp::SampleFormat::Int16);
+    auto window = std::make_unique<engine::voice::HermiteWindow>();
+    engine::voice::Head h;
+    engine::StereoBlock actual, expected;
+    float* out[2] = {actual.l, actual.r};
+    float* ref[2] = {expected.l, expected.r};
+    const auto check = [&](k::Fixed pos) {
+        h.d = pos;
+        engine::voice::readFrames(h.buf, pos, h.step, h.interp, ref, kBlockFrames);
+        REQUIRE(engine::voice::readHermiteBlock(h, out, nullptr, window.get()));
+        CHECK(h.d == pos + kBlockFrames * h.step);
+        CHECK(std::memcmp(actual.l, expected.l, sizeof(actual.l)) == 0);
+        CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
+    };
+    for (const auto* sample : {a.packed.get(), b.packed.get()})
+    {
+        const auto step = k::toFixed(1.1739);
+        engine::voice::beginHead(h, sample, {}, step, InterpolatorKind::Hermite4);
+        const auto first = k::toFixed(153.375);
+        check(first - kBlockFrames * step);
+        REQUIRE(window->size == 0);
+        for (int i = 0; i < window->kFrames; i += kBlockFrames)
+            check(first + i * step);
+        REQUIRE(window->size == window->kFrames);
+        check(first + 19 * step);
+        REQUIRE(window->next == 19 + kBlockFrames);
+        check(h.d);
+        CHECK(window->next == 19 + 2 * kBlockFrames);
+        const auto aligned = first + 73 * step;
+        h.d = aligned - 1;
+        CHECK_FALSE(window->read(h, out));
+        check(aligned - 1);
+        check(aligned + 1);
+        check(first - step);
+        check(first + (window->kFrames - kBlockFrames) * step);
+        check(first + (window->kFrames - kBlockFrames + 1) * step);
+        for (int i = 0; i < 8; ++i)
+        {
+            ++h.step;
+            check(first + i * kBlockFrames * h.step);
+            CHECK(window->size == 0);
+        }
+        h.step = step;
+        check(first - kBlockFrames * step);
+        check(first);
+        CHECK(window->size == kBlockFrames);
+        engine::voice::endHead(h);
+    }
+}
+
+TEST_CASE("voice.int16: repeated one-shots keep their own tails, pitch changes and sample after exchange",
+          "[voice][int16][interp][exchange]")
+{
+    const Pair a(26000, 2, 191u, dsp::SampleFormat::Int16);
+    const Pair b(26000, 2, 251u, dsp::SampleFormat::Int16);
+    const auto render = [&](bool packed) {
+        TrackVoice voice, other;
+        for (auto* v : {&voice, &other})
+            v->prepare(kRate, kBlockFrames);
+        const auto* first = packed ? a.packed.get() : a.float32.get();
+        const auto* second = packed ? b.packed.get() : b.float32.get();
+        voice.setSample(first);
+        other.setSample(second);
+        const auto p = playback(13, 24000, false, 0, false, -417.0f);
+        auto play = [&](int block) {
+            if (block == 0 || block == 100 || block == 164 || block == 210 || block == 272)
+                voice.start(p, 0.0f, block % kBlockFrames, 0.75f);
+            if (block == 147)
+                voice.setSample(second, true); // the old note still reads the first sample
+            if (block == 196)
+                voice.exchange(other);
+            if (block == 245)
+                voice.exchange(other);
+            if (block == 296)
+                voice.setModCents(static_cast<int>(engine::voice::ModSource::Transpose), 175.0f);
+        };
+        return run(voice, 360, play);
+    };
+    const auto packed = render(true);
+    const auto reference = render(false);
+    CHECK(sameBits(packed.mainL, reference.mainL));
+    CHECK(sameBits(packed.mainR, reference.mainR));
+    CHECK(sameBits(packed.tailL, reference.tailL));
+    CHECK(sameBits(packed.tailR, reference.tailR));
+    CHECK(a.packed->refs.load() == 0);
+    CHECK(b.packed->refs.load() == 0);
+}
