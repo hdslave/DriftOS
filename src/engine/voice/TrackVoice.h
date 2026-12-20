@@ -18,7 +18,7 @@
 // fade-out) and starts no new notes; the parameters are kept.
 //
 // Pitch (PLY-020/022): cents = note pitch (params, with locks) + start()'s modCents (pad scale / MIDI note) + the
-// setModCents sources; rate = 2^(cents/1200) · bufferRate/engineRate, one exp2f per active note per block.
+// setModCents sources; rate = 2^(cents/1200) · bufferRate/engineRate, recalculated when the pitch changes.
 //
 // TIME STRETCH (PLY-030…034; engine/voice/stretch/VoiceStretch.h), fixed per note: OFF as
 // above; RESAMPLE plays at projectBpm / sampleBpm (PITCH ignored, PLY-032); MASTER TEMPO reads the head at unity into
@@ -81,7 +81,11 @@ public:
     // start (loopsOnly: only a looping one). True when it faded or dropped a note.
     bool stopPlayback(bool loopsOnly) noexcept;
     void setModCents(int source, float cents) noexcept;   // ModSource index
-    void setPitchModulation(const mod::ModValue& modulation) noexcept { pitchModulation_ = modulation; }
+    void setPitchModulation(const mod::ModValue& modulation) noexcept
+    {
+        pitchModulation_ = modulation;
+        checkPitch_ = true;
+    }
     // The mod matrix's value for GRAIN knob `knob` (0–5: JITTER … SPREAD), applied where the note reads it.
     void setGrainModulation(int knob, const mod::ModValue& modulation) noexcept
     {
@@ -221,6 +225,7 @@ private:
     bool stockTempo_ = false;                 // the MASTER TEMPO backend latched for this note
     void updateScratch() noexcept;
     StretchMode playMode_ = StretchMode::Off;  // the main note's effective mode
+    bool checkPitch_ = true;                 // OFF: note, modulation or tuning rules changed
     bool checkRate_ = true;
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
     bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget

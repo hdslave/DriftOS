@@ -319,12 +319,10 @@ TEST_CASE("engine feed: waveform marks appear, clear at voice end and stay clear
     CHECK(idle.resynth[0].count == 0);
 }
 
-TEST_CASE("engine.stretch: independent stereo voices match serial through pitch and tempo edits",
-          "[engine][stretch][forkjoin]")
+namespace
 {
-    using Split = engine::mix::TrackSlots::HelperSplit;
-    const auto split = GENERATE(Split::Alternating, Split::Adaptive);
-    const auto mode = GENERATE(model::StretchMode::Off, model::StretchMode::Resample);
+void compareStereo(engine::mix::TrackSlots::HelperSplit split, model::StretchMode mode)
+{
     using Buffer = std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter>;
     std::array<Buffer, base::kTracks> buffers;
     for (int t = 0; t < base::kTracks; ++t)
@@ -392,4 +390,17 @@ TEST_CASE("engine.stretch: independent stereo voices match serial through pitch 
     REQUIRE(serial.r.size() == parallel.r.size());
     CHECK(std::memcmp(serial.l.data(), parallel.l.data(), serial.l.size() * sizeof(float)) == 0);
     CHECK(std::memcmp(serial.r.data(), parallel.r.data(), serial.r.size() * sizeof(float)) == 0);
+}
+} // namespace
+
+TEST_CASE("engine.stretch: independent stereo voices match serial through pitch and tempo edits",
+          "[engine][stretch][forkjoin]")
+{
+    using Split = engine::mix::TrackSlots::HelperSplit;
+    for (auto split : {Split::Alternating, Split::Adaptive})
+        for (auto mode : {model::StretchMode::Off, model::StretchMode::Resample})
+        {
+            CAPTURE(static_cast<int>(split), static_cast<int>(mode));
+            compareStereo(split, mode);
+        }
 }

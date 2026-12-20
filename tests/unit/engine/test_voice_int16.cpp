@@ -452,3 +452,41 @@ TEST_CASE("voice.int16: stereo Hermite blocks agree with the general reader up t
             engine::voice::endHead(h);
         }
 }
+
+TEST_CASE("voice.pitch: held OFF steps follow note, modulation and tuning edits", "[voice][pitch][int16]")
+{
+    Pair pair(8192, 2, 751, dsp::SampleFormat::Int16);
+    auto render = [&](bool refresh) {
+        TrackVoice v;
+        v.prepare(kRate, kBlockFrames);
+        v.setSample(pair.packed.get());
+        auto p = playback(0, 8192, false, 0, false, -105.0f);
+        return run(v, 28, [&](int block) {
+            if (block == 0)
+                v.start(p, 47.0f, 0, 1.0f);
+            if (block == 4)
+                v.setModCents(static_cast<int>(engine::voice::ModSource::Transpose), 301.0f);
+            if (block == 8)
+            {
+                p.pitchCents = -431.0f;
+                v.update(p);
+            }
+            if (block == 12)
+                v.setPitchModulation({0.0f, 0.4513f, true});
+            if (block == 16)
+                v.setQuality(InterpolatorKind::Linear);
+            if (block == 20)
+                v.setPitchModulation({});
+            if (block == 24)
+                v.start(p, -321.0f, 17, 1.0f);
+            if (refresh)
+                v.update(p);
+        });
+    };
+    const auto held = render(false);
+    const auto refreshed = render(true);
+    CHECK(sameBits(held.mainL, refreshed.mainL));
+    CHECK(sameBits(held.mainR, refreshed.mainR));
+    CHECK(sameBits(held.tailL, refreshed.tailL));
+    CHECK(sameBits(held.tailR, refreshed.tailR));
+}

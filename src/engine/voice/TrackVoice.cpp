@@ -54,6 +54,7 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     ended_ = false;
     mod_.fill(0.0f);
     pitchModulation_ = {};
+    checkPitch_ = true;
     stretch_.prepare();
     resynth_.prepare(engineRate_);
     scrubber_.prepare(engineRate_);
@@ -110,6 +111,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(stockTempo_, o.stockTempo_);
     swap(playMode_, o.playMode_);
     swap(appliedRate_, o.appliedRate_);
+    swap(checkPitch_, o.checkPitch_);
     swap(checkRate_, o.checkRate_);
     swap(deferred_, o.deferred_);
     swap(deferredEvent_, o.deferredEvent_);
@@ -174,7 +176,10 @@ int TrackVoice::masterTempoStarts() const noexcept
 void TrackVoice::setModCents(int source, float cents) noexcept
 {
     if (source >= 0 && source < static_cast<int>(ModSource::Count))
+    {
         mod_[static_cast<std::size_t>(source)] = cents;
+        checkPitch_ = true;
+    }
 }
 
 void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noexcept
@@ -188,6 +193,7 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
     const bool switchLoop = main_.active && main_.loop && ! main_.fading() && ! params.printed &&
                             params.stretch != note_.stretch && (params.sourceBpm > 0 || note_.sourceBpm > 0);
     note_ = params;
+    checkPitch_ = true;
     if (switchLoop)
     {
         scratchFade_.start(lastMainSample_);
@@ -230,7 +236,11 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
     }
 }
 
-void TrackVoice::setQuality(InterpolatorKind kind) noexcept { quality_ = kind; }
+void TrackVoice::setQuality(InterpolatorKind kind) noexcept
+{
+    quality_ = kind;
+    checkPitch_ = true; // a matrix override uses the new tuning grid
+}
 
 float TrackVoice::modCents(int source) const noexcept
 {
@@ -273,7 +283,7 @@ Fixed TrackVoice::stepFor(float cents) const noexcept
 {
     const SampleBuffer* b = main_.active ? main_.buf : sample_;
     const double ratio = b != nullptr && b->sampleRate > 0.0 ? b->sampleRate / engineRate_ : 1.0;
-    const double rate = static_cast<double>(std::exp2(cents * (1.0f / 1200.0f))) * ratio; // once per note per block
+    const double rate = static_cast<double>(std::exp2(cents * (1.0f / 1200.0f))) * ratio;
     const Fixed s = kernels::toFixed(rate);
     return s < 1 ? 1 : s;
 }
@@ -305,6 +315,13 @@ void TrackVoice::setHeadStep(Fixed step) noexcept
 
 void TrackVoice::updateRate() noexcept
 {
+    // OFF retains its step between edits. Other modes may need to service a backend each block.
+    if (playMode_ == StretchMode::Off)
+    {
+        if (! checkPitch_)
+            return;
+        checkPitch_ = false;
+    }
     // RESAMPLE derives its step entirely from the tempo pair.
     const float c = playMode_ == StretchMode::Resample ? 0.0f : totalCents();
     switch (playMode_)
@@ -422,6 +439,7 @@ void TrackVoice::apply(const Event& e) noexcept
     if (bypass_ || e.params.bypass || sample_ == nullptr)
         return;
     appliedCents_ = totalCents();
+    checkPitch_ = false;
     playMode_ = note_.stretch;
     stockTempo_ = ! note_.printed && usesStockTempo(playMode_);
     const bool stock = ! note_.printed && usesStockPlayback(playMode_);
@@ -656,6 +674,8 @@ float TrackVoice::playPosition() const noexcept
 {
     if (! main_.active || main_.buf == nullptr || main_.buf->frames <= 0)
         return -1.0f;
-    return static_cast<float>(base::toDouble(position()) / base::toDouble(main_.buf->frames));
+    // The cursor's whole frames are the signed upper word of a Q32.32 value.
+    const auto frame = static_cast<std::int32_t>(position());
+    return static_cast<float>(static_cast<double>(frame) / base::toDouble(main_.buf->frames));
 }
 } // namespace engine::voice
