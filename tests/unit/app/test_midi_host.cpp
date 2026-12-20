@@ -563,6 +563,16 @@ TEST_CASE("Touch-n-Turn: panel, touchscreen and real MIDI readers", "[midi-map]"
         draw();
         CHECK(map.mark("track.volume", 0).input == "USB MIDI");
     }
+    SECTION("a tap on HEADPHONES learns the level without opening CUE")
+    {
+        REQUIRE(shell.open("mixer"));
+        shift();
+        draw();
+        gui.touch({hal::TouchEvent::Kind::Down, 468, 444}, ++r.now);
+        gui.touch({hal::TouchEvent::Kind::Up, 468, 444}, ++r.now);
+        CHECK(map.mark("project.headphoneVolume", 0).state == Mark::Waiting);
+        CHECK(shell.current().id == "mixer");
+    }
     SECTION("the mixer send meter and master meter select distinct targets")
     {
         REQUIRE(shell.open("mixer"));

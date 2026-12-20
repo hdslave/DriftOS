@@ -17,6 +17,9 @@ struct BlockBuffers
 {
     std::array<StereoBlock, kTracks> track {}; // step 9: one block per track (post-fader after the mixer)
     std::uint32_t activeTracks = 0;            // bit t = track t produced audio this block
+    // Each strip writes its own dry tap before the mixer changes it. Read only captured, active tracks after join.
+    std::array<StereoBlock, kTracks> cueTap {};
+    std::uint16_t cueCapture = 0; // selected pads and any still fading out
     StereoBlock mainBus {}, sendBus {}, aux {}, master {};
     bool sendActive = false, auxActive = false;
     // What only the headphones play, at unity whatever their cue: the BROWSE preview with PREVIEW MONITOR = HEADPHONES

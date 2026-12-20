@@ -722,3 +722,121 @@ TEST_CASE("snapshot.mixer: OUTPUT SETTING's HP meter is the headphones', its mar
     CHECK(caps[1] == Catch::Approx(gui::meterY(0.0f, gui::Meter::kBusTop, gui::Meter::kBusBottom)).margin(0.01));
     CHECK(caps[0] == Catch::Approx(gui::meterY(-6.0206f, gui::Meter::kBusTop, gui::Meter::kBusBottom)).margin(0.01));
 }
+
+TEST_CASE("snapshot.mixer: HEADPHONES opens CUE on a tap and still drags and resets", "[snapshot][cue]")
+{
+    snapshot::ShellFixture fx(false);
+    const Toucher touch {fx};
+    fx.shell->selectTrack(GENERATE(1, 10)); // audio and MIDI mixer strips
+    REQUIRE(fx.shell->open("mixer"));
+    fx.settle();
+    const auto volume = [&] { return fx.values.get("project.headphoneVolume", 0); };
+    const auto initial = volume();
+    touch(748, 732, gui::touch::kDown);
+    touch(748, 700, gui::touch::kDrag);
+    touch(748, 700, gui::touch::kUp);
+    CHECK(volume() > initial);
+    CHECK(fx.shell->current().id == "mixer");
+    fx.shell->state().shift = true;
+    touch(748, 710, gui::touch::kDown);
+    touch(748, 710, gui::touch::kUp);
+    CHECK(volume() == initial);
+    CHECK(fx.shell->current().id == "mixer");
+    fx.shell->state().shift = false;
+    fx.settle();
+    touch(748, 710, gui::touch::kDown);
+    touch(580, 710, gui::touch::kDrag);
+    touch(748, 710, gui::touch::kDrag);
+    touch(748, 710, gui::touch::kUp);
+    CHECK(fx.shell->current().id == "mixer");
+    touch(748, 710, gui::touch::kDown);
+    touch(748, 710, gui::touch::kUp);
+    REQUIRE(fx.shell->current().id == "mixer.cue");
+    CHECK(volume() == initial);
+    fx.settle();
+    fx.shell->back();
+    CHECK(fx.shell->current().id == "mixer");
+}
+
+TEST_CASE("snapshot.mixer: CUE selects pads in panel order and meters only PHONES", "[snapshot][cue]")
+{
+    snapshot::ShellFixture fx(false);
+    gui::screens::MixerView view;
+    fx.views["mixer"] = &view;
+    fx.onCommand = [&](const gui::UiCommand& cmd) {
+        REQUIRE(cmd.id == "mixer.setCue");
+        view.cue = {static_cast<std::uint16_t>(cmd.a), static_cast<base::CueInput>(cmd.b)};
+        return true;
+    };
+    const Toucher touch {fx};
+    const auto tap = [&](float x, float y) {
+        touch(x, y, gui::touch::kDown);
+        touch(x, y, gui::touch::kUp);
+        fx.settle();
+    };
+    const auto has = [&](std::string_view text) {
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == text)
+                return true;
+        return false;
+    };
+    const bool release = GENERATE(false, true);
+    fx.values.set("ui.touchRelease", 0, release ? 1.0f : 0.0f);
+    gui::MeterSnapshot m;
+    m.masterPeak = {0.1f, 0.1f};
+    m.phones = true;
+    m.phonesPeak = {0.5f, 0.25f};
+    fx.shell->feeds().supply(m, {});
+    REQUIRE(fx.shell->open("mixer.cue"));
+    fx.settle();
+    CHECK(has("HP CUE"));
+    CHECK(has("-6.0"));
+    CHECK(has("-12.0"));
+    CHECK_FALSE(has("-20.0"));
+    const int selected = fx.shell->state().selectedTrack;
+    if (release)
+    {
+        touch(110, 505, gui::touch::kDown);
+        touch(325, 505, gui::touch::kDrag);
+        touch(325, 505, gui::touch::kUp);
+        CHECK(view.cue.pads == 0);
+    }
+    tap(350, 592); // IN 1 alone
+    CHECK(view.cue.pads == 0);
+    CHECK(view.cue.input == base::CueInput::In1);
+    CHECK_FALSE(has("HP CUE"));
+    tap(620, 592);
+    CHECK(view.cue.input == base::CueInput::In2);
+    tap(620, 592);
+    CHECK_FALSE(view.cue.active());
+    CHECK(has("HP CUE"));
+    tap(110, 505); // pad 1 at bottom left
+    tap(325, 505); // pad 2
+    tap(890, 190); // pad 16 at top right
+    CHECK(view.cue.pads == 0x8003);
+    tap(890, 190);
+    tap(340, 300); // pad 10 is MIDI only
+    CHECK(view.cue.pads == 3);
+    CHECK(fx.shell->state().selectedTrack == selected);
+    CHECK(has("2 PADS / PRE-FADER"));
+    tap(860, 592);
+    CHECK(view.cue.input == base::CueInput::Stereo);
+    CHECK(has("2 PADS + IN 1-2"));
+    if (fx.shell->state().skin == gui::theme::Skin::Classic)
+        snapshot::writePpm(snapshot::render(fx.dl, 800, 480), std::string(APP_ARTIFACT_DIR) + "/classic-cue.ppm");
+    fx.shell->back();
+    fx.settle();
+    REQUIRE(fx.shell->open("mixer.cue"));
+    fx.settle();
+    CHECK(has("2 PADS + IN 1-2"));
+    tap(110, 505);
+    CHECK(has("1 PAD + IN 1-2"));
+    tap(1140, 592);
+    CHECK_FALSE(view.cue.active());
+    CHECK(has("HP CUE"));
+    m.phones = false;
+    fx.shell->feeds().supply(m, {});
+    fx.settle();
+    CHECK(has("NO PHONES OUTPUT"));
+    CHECK_FALSE(has("-20.0"));
+}

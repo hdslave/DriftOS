@@ -2,7 +2,9 @@
 
 #include "dsp/GainLaw.h"
 #include "engine/mix/RouterKernels.h"
+#include "engine/mix/StripKernels.h"
 
+#include <bit>
 #include <cstring>
 
 namespace engine::mix
@@ -23,6 +25,28 @@ int sourceOf(Cue c) noexcept
 {
     const int i = static_cast<int>(c);
     return i <= static_cast<int>(Cue::Out12) ? 0 : (i <= static_cast<int>(Cue::Out78) ? i - 1 : 4 + i - 5);
+}
+
+void addPair(float* l, float* r, const float* left, const float* right, const float* gain) noexcept
+{
+    if (left == nullptr || right == nullptr)
+        return;
+    if (gain != nullptr)
+    {
+        routing::addGain(l, left, gain, kN);
+        routing::addGain(r, right, gain, kN);
+    }
+    else
+    {
+        routing::add(l, left, kN);
+        routing::add(r, right, kN);
+    }
+}
+
+void addMonitors(float* l, float* r, const MonitorBuses& mon, const float* gain) noexcept
+{
+    addPair(l, r, mon.auxL, mon.auxR, gain);
+    addPair(l, r, mon.inputL, mon.inputR, gain);
 }
 } // namespace
 
@@ -105,6 +129,10 @@ HeadphoneRouter::HeadphoneRouter() noexcept
     (void) dsp::GainLaw::gain(0); // the lazy table, here (message thread)
     level_.reset(levelGain(100));
     gate_.reset(true);
+    for (auto& gain : inputGains_)
+        gain.reset(0.0f);
+    for (auto& gain : padGains_)
+        gain.reset(0.0f);
 }
 
 void HeadphoneRouter::prepare(double) noexcept
@@ -114,6 +142,12 @@ void HeadphoneRouter::prepare(double) noexcept
     sel_.reset(1.0f);
     gate_.reset(active_ == Cue::Master);
     level_.reset(level_.target());
+    normalGain_.reset(cue_.active() ? 0.0f : 1.0f);
+    capture_ = cue_.pads;
+    for (auto& gain : inputGains_)
+        gain.reset(gain.target());
+    for (auto& gain : padGains_)
+        gain.reset(gain.target());
 }
 
 void HeadphoneRouter::setCue(int cueIndex) noexcept
@@ -134,6 +168,80 @@ void HeadphoneRouter::setLevel(float index) noexcept
 {
     const int i = static_cast<int>(index < 0.0f ? index - 0.5f : index + 0.5f);
     level_.setTarget(levelGain(i), 0);
+}
+
+std::uint16_t HeadphoneRouter::beginCue(base::CueSelection cue) noexcept
+{
+    if (cue != cue_)
+    {
+        if (cue.active() != cue_.active() || cue.input != cue_.input)
+        {
+            // Restart all moving source gains together. A third choice midway through a crossfade must
+            // keep their sum at unity, including any source already on its way to zero.
+            const auto fade = [](routing::SelectorFade& gain, bool on) {
+                gain.reset(gain.current());
+                gain.setTarget(on ? 1.0f : 0.0f);
+            };
+            fade(normalGain_, ! cue.active());
+            for (std::size_t i = 0; i < inputGains_.size(); ++i)
+                fade(inputGains_[i], cue.active() && i == static_cast<std::size_t>(cue.input));
+        }
+        for (unsigned changed = cue.pads ^ cue_.pads; changed != 0; changed &= changed - 1)
+        {
+            const auto t = static_cast<unsigned>(std::countr_zero(changed));
+            padGains_[t].setTarget((cue.pads & (1u << t)) != 0 ? 1.0f : 0.0f);
+        }
+        capture_ |= cue.pads;
+        cue_ = cue;
+    }
+    return capture_;
+}
+
+void HeadphoneRouter::mixCue(const MonitorBuses& mon, float* l, float* r) noexcept
+{
+    // The normal selector already carries the click and preview. Add only their complementary gain.
+    const bool switching = ! normalGain_.idle();
+    if (switching)
+    {
+        normalGain_.fill(selGain_, kN);
+        routing::multiply(l, selGain_, kN);
+        routing::multiply(r, selGain_, kN);
+        for (float& g : selGain_)
+            g = 1.0f - g;
+    }
+    addPair(l, r, mon.auxL, mon.auxR, switching ? selGain_ : nullptr);
+
+    // A line selection replaces the sampler monitor in PHONES. Every fade advances even with a missing input.
+    const float* const sources[][2] = {{mon.inputL, mon.inputR}, {mon.lineL, mon.lineL},
+                                      {mon.lineR, mon.lineR}, {mon.lineL, mon.lineR}};
+    bool line = false;
+    for (std::size_t i = 0; i < inputGains_.size(); ++i)
+    {
+        auto& gain = inputGains_[i];
+        const bool ramp = ! gain.idle();
+        if (! ramp && gain.target() == 0.0f)
+            continue;
+        if (ramp)
+            gain.fill(selGain_, kN);
+        addPair(l, r, sources[i][0], sources[i][1], ramp ? selGain_ : nullptr);
+        line |= i != 0;
+    }
+    if (line)
+        kernels::clearNonFinite(l, r);
+
+    for (unsigned remaining = capture_; remaining != 0; remaining &= remaining - 1)
+    {
+        const auto t = static_cast<unsigned>(std::countr_zero(remaining));
+        auto& gain = padGains_[t];
+        const bool ramp = ! gain.idle();
+        const bool valid = (mon.pads.valid & (1u << t)) != 0;
+        if (ramp)
+            gain.fill(valid ? selGain_ : nullptr, kN);
+        if (valid)
+            addPair(l, r, mon.pads.track[t].l, mon.pads.track[t].r, ramp ? selGain_ : nullptr);
+        if (gain.idle() && gain.target() == 0.0f)
+            capture_ = static_cast<std::uint16_t>(capture_ & ~(1u << t));
+    }
 }
 
 void HeadphoneRouter::retarget(Cue c) noexcept
@@ -172,10 +280,12 @@ void HeadphoneRouter::process(const OutputBuffers& out, const float* const*, con
     }
     else
         sl = sr = out.channel(curSrc_ - kRouterPairs);
+    // Keep advancing scene changes under CUE, but skip copying and gating discarded audio.
+    const bool cueOnly = cue_.active() && normalGain_.idle();
     const bool ramp = ! sel_.idle();
     if (ramp)
-        sel_.fill(sl != nullptr && sr != nullptr ? selGain_ : nullptr, kN);
-    if (sl == nullptr || sr == nullptr || (! ramp && sel_.current() == 0.0f))
+        sel_.fill(! cueOnly && sl != nullptr && sr != nullptr ? selGain_ : nullptr, kN);
+    if (cueOnly || sl == nullptr || sr == nullptr || (! ramp && sel_.current() == 0.0f))
     {
         std::memset(l, 0, sizeof(float) * kN);
         std::memset(r, 0, sizeof(float) * kN);
@@ -194,32 +304,14 @@ void HeadphoneRouter::process(const OutputBuffers& out, const float* const*, con
     // 2. the monitor buses at unity, behind the 44-sample gates (closed while the cue is MASTER).
     gate_.set((quirk_ ? pending_ : active_) == Cue::Master);
     const auto kind = gate_.fill(gateGain_, kN);
-    if (kind != Gate::Kind::Closed)
-    {
-        const float* pairs[2][2] = {{mon.auxL, mon.auxR}, {mon.inputL, mon.inputR}};
-        for (const auto& p : pairs)
-        {
-            if (p[0] == nullptr || p[1] == nullptr)
-                continue;
-            if (kind == Gate::Kind::Buffer)
-            {
-                routing::addGain(l, p[0], gateGain_, kN);
-                routing::addGain(r, p[1], gateGain_, kN);
-            }
-            else
-            {
-                routing::add(l, p[0], kN);
-                routing::add(r, p[1], kN);
-            }
-        }
-    }
+    if (! cueOnly && kind != Gate::Kind::Closed)
+        addMonitors(l, r, mon, kind == Gate::Kind::Buffer ? gateGain_ : nullptr);
+
+    if (cueOnly || ! normalGain_.idle())
+        mixCue(mon, l, r);
 
     // 2b. what only the headphones play (the preview with PREVIEW MONITOR = HEADPHONES), whatever the cue.
-    if (mon.phonesL != nullptr && mon.phonesR != nullptr)
-    {
-        routing::add(l, mon.phonesL, kN);
-        routing::add(r, mon.phonesR, kN);
-    }
+    addPair(l, r, mon.phonesL, mon.phonesR, nullptr);
 
     // 3. the HEADPHONES level (100-sample ramp).
     if (level_.idle())

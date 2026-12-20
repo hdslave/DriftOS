@@ -80,6 +80,8 @@ public:
         (void)column0, (void)spec, (void)detents, (void)fine;
         return false;
     }
+    // A tap on a bound column, after excluding drags, SHIFT resets and step locks.
+    virtual void stripTap(std::string_view key) { (void)key; }
     virtual bool stripReset(int column0, std::string_view key)
     {
         (void)column0, (void)key;

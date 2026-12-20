@@ -132,6 +132,7 @@ Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `driftos-data/
 
 - **Touch that answers at once.** TOUCH BUTTON RESPONSE is ON TOUCH by default for header, side and dialog buttons. ON RELEASE waits until you lift your finger on the same button. Lists, tiles and drags still respond on touch.
 - **Mute and solo from the Mixer.** Tap a track number to mute it. Hold it, or tap it with SHIFT, to solo it. To change a level, touch the fader once to select the track, then drag the selected fader. MIXER and OUTPUT SETTING both work this way.
+- **Cue pads and inputs in headphones.** Tap HEADPHONES in MIXER. Tap pads to hear their playing audio before inserts, mute and faders. Tap IN 1 or IN 2 for mono in both ears, or IN 1-2 for stereo. The input plays alone or with the pads and replaces the sampler monitor in headphones. MAIN stays unchanged. Knob 4 sets the headphone level and the stereo meter shows the result. BACK keeps the selection. Tap a selection again to remove it, or CLEAR CUE to restore the HP CUE source in OUTPUT SETTING.
 - **Icons that move.** ANIMATED FX ICONS makes a track's effect icons on TRACK MENU move with the effect while it plays.
 - **Names that scroll.** SCROLL NAMES scrolls a sample or plug-in name that is too long for its place.
 - **Clock display.** In UTILITY › SYSTEM › DATE & TIME, set CLOCK DISPLAY to 12-HOUR or 24-HOUR. It starts OFF. Check CLOCK STATUS. On the SP-16, choose a UTC OFFSET and set the time manually or enable NETWORK TIME. SYNC NOW works even when NETWORK TIME is off.

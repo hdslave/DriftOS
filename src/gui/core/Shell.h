@@ -259,7 +259,7 @@ private:
     } touchOwner_ = TouchOwner::None;
     int dragColumn_ = -1, touchDrags_ = 0;
     float dragY_ = 0, touchX_ = 0, touchY_ = 0;
-    bool stripTurned_ = false; // the running strip touch turned its column (else its lift is a tap)
+    bool stripDragged_ = false; // a turn or horizontal swipe cancels the tap
     bool stripShiftTap_ = false; // SHIFT was already held when the column touch started
     std::uint16_t stripTouchScope_ = 0;
     // A popup changed the screen on a touch's down (CREATE NEW goes HOME): until the next frame draws that screen, a

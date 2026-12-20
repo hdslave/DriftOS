@@ -227,6 +227,9 @@ void OutputRouterStage::process(BlockBuffers& b, const Mixer& m, BusInsert* xy, 
     buses_.auxR = b.auxActive ? b.aux.r : nullptr;
     buses_.phonesL = b.phonesAuxActive ? b.phonesAux.l : nullptr;
     buses_.phonesR = b.phonesAuxActive ? b.phonesAux.r : nullptr;
+    buses_.lineL = b.inputs[model::input::kInLineL];
+    buses_.lineR = b.inputs[model::input::kInLineR];
+    buses_.pads = {b.cueTap.data(), b.activeTracks & b.cueCapture};
     phones_.process(outputs_, master, buses_, phones_l_, phones_r_);
 }
 

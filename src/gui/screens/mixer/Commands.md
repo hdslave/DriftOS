@@ -1,5 +1,8 @@
 # MIXER commands (UiCommand ids the domain implements)
 
+- `mixer.setCue` sets the temporary headphone mix. The 16-bit mask in `a` selects pads before inserts, mute and fader,
+  with bit 0 for pad 1. Input `b` selects OFF (0), IN 1 (1), IN 2 (2) or stereo IN 1-2 (3). A selected input replaces
+  the sampler monitor in PHONES. Two zeros restore the scene's HP CUE. BACK keeps the mix. Project load clears it.
 - `mixer.busPage` — a = the bus MIXER opens DEVICE CHAIN (`mixer.busFx`) on: 0 SEND, 1 MASTER (v1 `fx::busPage()`); the
   "mixer" view's `busPage` reports it. The chain itself opens on `UiState::rackSlot`, which the opener sets.
 - `meter.keepAlive` — MASTER METER (`mixer.meter`) is open; the engine measures while these keep coming (the page sends

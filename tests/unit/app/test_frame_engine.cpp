@@ -9,16 +9,19 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "dsp/GainLaw.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/arranger/ArrangerView.h"
+#include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -26,7 +29,7 @@ namespace
 {
 struct Rig
 {
-    app::EngineHost host {2, 0, 44100.0};
+    app::EngineHost host;
     edit::CommandBus bus;
     app::AppContext context;
     app::UiRouter router;
@@ -37,7 +40,9 @@ struct Rig
     std::array<const float*, engine::Engine::kInputs> in {};
     double now = 0;
 
-    explicit Rig(std::unique_ptr<model::Project> p = nullptr)
+    explicit Rig(std::unique_ptr<model::Project> p = nullptr, bool phones = false)
+        : host(phones ? 10 : 2, phones ? 2 : 0, 44100.0,
+               phones ? app::EngineHost::ChannelMap::UnitCodecs : app::EngineHost::ChannelMap::Desktop)
     {
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& pr) { host.sync().apply(c, pr); });
         if (p)
@@ -414,4 +419,72 @@ TEST_CASE("Frame area + engine: RETRIGGER SWING follows the saved project and li
     const auto& retrig = r.host.engine().perf().retrig;
     REQUIRE(retrig.pending(0));
     CHECK(retrig.nextFrame(0) + engine::kBlockFrames == (saved != edit ? 2067 : 1378));
+}
+
+TEST_CASE("Frame area + engine: CUE sends a playing pad only to PHONES with its fader down", "[cue][routing]")
+{
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> tone(dsp::allocateSampleBuffer(44100, 2, 44100.0));
+    REQUIRE(tone);
+    std::fill_n(dsp::writableChannel(tone.get(), 0), 44100, 0.25f);
+    std::fill_n(dsp::writableChannel(tone.get(), 1), 44100, 0.125f);
+    Rig r(nullptr, true);
+    r.run(16);
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {15});
+    REQUIRE(r.host.bridge().installSample(0, 15, tone.get()));
+    r.host.bridge().setParam(params::ParamId::TrackVolume, scope, 0.0f);
+    r.run(8);
+    constexpr int phones = 2 * static_cast<int>(engine::OutPort::Phones);
+    REQUIRE(r.cmd("mixer.setCue", 0x8000));
+    r.run(8);
+    REQUIRE(r.bufs[phones].back() == 0.0f); // selecting does not play the sample
+    REQUIRE(r.host.bridge().postNote({.pad = 15, .track = 15, .velocity = 127}));
+    r.run(12);
+    const auto* view = static_cast<const gui::screens::MixerView*>(r.router.view("mixer"));
+    REQUIRE(view != nullptr);
+    CHECK(view->cue.pads == 0x8000);
+    CHECK_FALSE(r.bus.dirty());
+    CHECK(r.bufs[0].back() == 0.0f);
+    CHECK(r.bufs[1].back() == 0.0f);
+    CHECK(r.bufs[phones].back() > r.bufs[phones + 1].back());
+    CHECK(r.bufs[phones + 1].back() > 0.0f);
+    CHECK(r.host.feed().phonesPeak[0] >= r.bufs[phones].back());
+    CHECK(r.host.feed().phonesPeak[1] >= r.bufs[phones + 1].back());
+    CHECK_FALSE(r.cmd("mixer.setCue", -1));
+    CHECK_FALSE(r.cmd("mixer.setCue", 65536));
+    REQUIRE(r.cmd("mixer.setCue", 0));
+    r.run(4);
+    CHECK(r.bufs[phones].back() == 0.0f);
+    REQUIRE(r.cmd("mixer.setCue", 1, static_cast<int>(base::CueInput::Stereo)));
+    r.bus.replaceProject(model::newProject());
+    r.frame();
+    CHECK(! r.host.engine().cueSelection().active());
+}
+
+TEST_CASE("Frame area + engine: CUE monitors the physical inputs with no playing pads", "[cue][routing]")
+{
+    Rig r(nullptr, true);
+    engine::StereoBlock line {};
+    std::fill_n(line.l, engine::kBlockFrames, 0.25f);
+    std::fill_n(line.r, engine::kBlockFrames, -0.125f);
+    r.in[0] = line.l;
+    r.in[1] = line.r;
+    r.run(16);
+    constexpr int phones = 2 * static_cast<int>(engine::OutPort::Phones);
+    const auto listen = [&](base::CueInput input, float l, float right) {
+        REQUIRE(r.cmd("mixer.setCue", 0, static_cast<int>(input)));
+        r.run(4);
+        CHECK(r.bufs[phones].back() == l);
+        CHECK(r.bufs[phones + 1].back() == right);
+        CHECK(r.bufs[0].back() == 0.0f);
+        CHECK(r.bufs[1].back() == 0.0f);
+        CHECK_FALSE(r.bus.dirty());
+    };
+    // Default headphone level is half gain.
+    listen(base::CueInput::In1, 0.125f, 0.125f);
+    listen(base::CueInput::In2, -0.0625f, -0.0625f);
+    listen(base::CueInput::Stereo, 0.125f, -0.0625f);
+    CHECK_FALSE(r.cmd("mixer.setCue", 0, -1));
+    CHECK_FALSE(r.cmd("mixer.setCue", 0, 4));
+    CHECK(r.host.engine().cueSelection().input == base::CueInput::Stereo);
+    listen(base::CueInput::Off, 0.0f, 0.0f);
 }

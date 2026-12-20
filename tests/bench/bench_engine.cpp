@@ -893,6 +893,26 @@ BENCH(engine_16_voices_2000, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
+// All sixteen dry taps and IN 1-2. Use the same workload and budget as engine_16_voices.
+BENCH(engine_16_voices_cue, 111000)
+{
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(stereoSine());
+    auto e = std::make_unique<Engine>();
+    engine::EngineConfig config;
+    config.topology.outputs |= engine::bit(engine::OutPort::Phones);
+    e->prepare(config);
+    engine::bridge::EngineBridge bridge(*e);
+    Io io;
+    std::fill(io.inL.begin(), io.inL.end(), 0.125f);
+    std::fill(io.inR.begin(), io.inR.end(), -0.0625f);
+    e->setCueSelection({0xffff, base::CueInput::Stereo});
+    voices(*e, bridge, sample.get(), 1, io);
+    state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[2 * static_cast<int>(engine::OutPort::Phones)][3]);
+    });
+}
+
 BENCH(engine_16_voices_stock, 350000)
 {
     auto e = std::make_unique<Engine>();

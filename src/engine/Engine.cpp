@@ -1326,6 +1326,7 @@ void Engine::stepTracks() noexcept
     hooks_.xyFx = master ? &xyFx_ : nullptr;
     mixer_.setXyTracks(master && xyFx_.routedTracks() > 0 ? static_cast<std::uint16_t>(xyFx_.routedTracks()) : 0);
     slots_.setKeepAlive(afs_.keepAliveMask());
+    b.cueCapture = outputs_.hasPhones() ? outputs_.headphones().beginCue(cueSelection()) : 0;
     slots_.process(b, hooks_, idle && activeInserts == 0);
 }
 

@@ -17,6 +17,8 @@
 //              source that is fading out lets the fade-out finish and leaves the selector at gain 0 until the next
 //              change — reproduced only with setReferenceQuirk(true) (FX-052 reference profile); the app fades back in
 //              from the gain reached instead.
+//   live cue   MIXER temporarily replaces the scene source with pre-strip pads and/or physical IN 1, IN 2 or
+//              stereo IN 1-2. Keep advancing the scene selector so clearing CUE restores the current assignment.
 //   phones-only the preview with PREVIEW MONITOR = HEADPHONES (MonitorBuses::phonesL / phonesR) is added at unity, with
 //              no gate: the master never carries it.
 //   monitors   preview + metronome (the aux bus) and the input monitor are added at unity (MIX-041), each behind a
@@ -29,6 +31,7 @@
 // work in OutputRouterKernels.h. Budget ≤ 400 A9 cycles per block, nothing while the Phones port is absent.
 #pragma once
 
+#include "base/CueSelection.h"
 #include "engine/Topology.h"
 #include "engine/mix/OutputRouter.h"
 #include "engine/mix/RouterKernels.h"
@@ -53,6 +56,9 @@ struct MonitorBuses
     // whatever the cue, MASTER included, since the master does not carry it.
     const float* phonesL = nullptr;
     const float* phonesR = nullptr;
+    const float* lineL = nullptr; // physical IN 1 and IN 2, independent of the sampler source
+    const float* lineR = nullptr;
+    TrackOutputs pads {}; // the selected tracks before their strips, including muted tracks with a live source
 };
 
 // The cue the headphones play for `requested` in `mode` (MIX-040 lists; our correction of an invalid cue).
@@ -76,6 +82,8 @@ public:
     void setCue(int cueIndex) noexcept;     // core::model::HeadphoneCue index 0–12
     void setMode(AssignMode) noexcept;      // corrects an invalid cue (and restores it)
     void setLevel(float index0to127) noexcept;
+    // Before the strips: return the taps required for this block, including pads still fading out.
+    std::uint16_t beginCue(base::CueSelection cue) noexcept;
     void setReferenceQuirk(bool on) noexcept { quirk_ = on; }
 
     // One block into l / r (64 frames, overwritten). out = the router's pairs (pre-trim; MASTER plays its OUT 1-2, the
@@ -113,6 +121,14 @@ public:
 
 private:
     void retarget(Cue c) noexcept;
+    void mixCue(const MonitorBuses&, float* l, float* r) noexcept;
+
+    base::CueSelection cue_;
+    std::uint16_t capture_ = 0;
+    // Index zero is the ordinary input monitor in pad-only mode, then IN 1, IN 2 and IN 1-2.
+    std::array<routing::SelectorFade, 4> inputGains_ {};
+    routing::SelectorFade normalGain_;
+    std::array<routing::SelectorFade, kTracks> padGains_ {};
 
     Cue requested_ = Cue::Master, active_ = Cue::Master, pending_ = Cue::Master;
     AssignMode mode_ = AssignMode::MasterPlus6;

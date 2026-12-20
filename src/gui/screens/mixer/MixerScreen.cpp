@@ -16,6 +16,7 @@
 // bus (ChainScreens.h).
 // Peak readouts (freesp16): above every strip's meter and under the SEND / MASTER captions, the recent peak in dB —
 // held 2 s, then falling 20 dB/s (in the engine, over every period: engine::UiFeed::peakHold).
+// Tap HEADPHONES for CUE. Dragging still changes the level, and SHIFT-tap still resets it.
 // A touch on the MASTER meter (its caption, readout and bars: kMasterMeterHit) opens MASTER METER (`mixer.meter`).
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
@@ -51,6 +52,13 @@ namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 constexpr int kTracks = base::kTracks;
+// Keep HEADPHONES in the otherwise empty fourth column when a MIDI strip is selected.
+constexpr auto kMidiStrip = [] {
+    auto strip = kMidiMixStrip;
+    strip.columns[3] = "project.headphoneVolume";
+    strip.shiftColumns[3] = strip.columns[3];
+    return strip;
+}();
 
 // The FX SETTING card over rail slots 2–3 and its MODE / TYPE zones.
 constexpr float kRailW = L::railNarrowW;
@@ -238,13 +246,24 @@ public:
     {
         if (host_ == nullptr)
             return nullptr;
-        return midiMixed(*host_, host_->state().selectedTrack) ? &kMidiMixStrip : nullptr;
+        return midiMixed(*host_, host_->state().selectedTrack) ? &kMidiStrip : nullptr;
     }
 
     void stripColumn(int column, ParamColumnModel& c) const override
     {
         if (contextualStrip() != nullptr)
             midiMixReadout(*host_, column, c, mixLabels_);
+        if (column == 3 && host_ != nullptr)
+        {
+            const auto* mixer = host_->viewAs<MixerView>("mixer");
+            c.subReadout = mixer != nullptr && mixer->cue.active() ? "CUE ON" : "CUE";
+        }
+    }
+
+    void stripTap(std::string_view key) override
+    {
+        if (host_ != nullptr && key == "project.headphoneVolume")
+            host_->open("mixer.cue");
     }
 
     std::string_view stripTab() const override

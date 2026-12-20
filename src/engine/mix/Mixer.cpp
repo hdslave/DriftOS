@@ -599,6 +599,17 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
 
     if (! active || mk == MuteRamp::Kind::Closed)
     {
+        if (active && (b.cueCapture & (1u << ti)) != 0)
+        {
+            auto& tap = b.cueTap[ti];
+            if ((hardCut_ & (1u << ti)) != 0)
+                tap.clear();
+            else
+            {
+                tap = blk;
+                kernels::clearNonFinite(tap.l, tap.r);
+            }
+        }
         // Silent or fully muted: nothing reaches the buses, the ramps advance exactly as if they had run.
         if (busy)
         {
@@ -608,16 +619,18 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
         }
         return false;
     }
-    if (h.insert[ti] != nullptr)
-    {
-        guardTrack(t, blk.l, blk.r); // protect recursive inserts and the pre-FX analog send from a bad source
-        h.insert[ti]->process(blk.l, blk.r);
-    }
-    // The guard already visits every sample. Reuse its peaks only if the crossfader
-    // leaves this block untouched and endStrip finds the strip at unity.
+    // Capture the dry block after the existing finite check, before inserts, crossfader, mute and fader.
+    const bool insert = h.insert[ti] != nullptr;
     pass.metered = ! sumSquares_ && ! busy && mk == MuteRamp::Kind::Open &&
                    (h.xfader == nullptr || h.xfader->bypassed(ti));
-    guardTrack(t, blk.l, blk.r, pass.metered ? &res.meter : nullptr);
+    guardTrack(t, blk.l, blk.r, ! insert && pass.metered ? &res.meter : nullptr);
+    if ((b.cueCapture & (1u << ti)) != 0)
+        b.cueTap[ti] = blk;
+    if (insert)
+    {
+        h.insert[ti]->process(blk.l, blk.r);
+        guardTrack(t, blk.l, blk.r, pass.metered ? &res.meter : nullptr);
+    }
     return true;
 }
 

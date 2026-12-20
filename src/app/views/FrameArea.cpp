@@ -265,7 +265,11 @@ struct FrameState
     void opened_(const edit::ChangeSet& changes)
     {
         if (changes.touches(edit::Structure::Project))
+        {
+            if (ctx.engine != nullptr)
+                ctx.engine->engine().setCueSelection({});
             selectSaved();
+        }
     }
 
     sc::Clipboard& clipboard()
@@ -490,6 +494,7 @@ struct FrameState
         chain(scene.sendFx, scene.sendFxExtra, mixer.sendFx, mixer.sendDevices);
         chain(scene.masterFx, scene.masterFxExtra, mixer.masterFx, mixer.masterDevices);
         mixer.busPage = busPage;
+        mixer.cue = ctx.engine != nullptr ? ctx.engine->engine().cueSelection() : base::CueSelection{};
         return &mixer;
     }
 
@@ -666,6 +671,13 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
 void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s)
 {
     r.addView("mixer", [s] { return static_cast<const void*>(s->mixerView()); });
+    r.addCommand("mixer.setCue", [s](const UiCommand& c) {
+        if (s->ctx.engine == nullptr || c.a < 0 || c.a > std::numeric_limits<std::uint16_t>::max() ||
+            c.b < 0 || c.b > static_cast<int>(base::CueInput::Stereo))
+            return false;
+        s->ctx.engine->engine().setCueSelection({static_cast<std::uint16_t>(c.a), static_cast<base::CueInput>(c.b)});
+        return true;
+    });
     r.addCommand("mixer.busPage", [s](const UiCommand& c) {
         s->busPage = c.a != 0 ? 1 : 0;
         return true;

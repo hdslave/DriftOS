@@ -1334,7 +1334,11 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     }
     swallowingTouch_ = false; // a new touch (its lift went to a popup)
     if (e.value != touch::kDown && std::abs(x - touchX_) >= 8 * touch::kToCanvas)
+    {
         stripShiftTap_ = false;
+        if (touchOwner_ == TouchOwner::Strip && state_.stepHeld == 0)
+            stripDragged_ = true; // crossing a column and returning is still a drag
+    }
     if (e.value == touch::kDrag)
     {
         ++touchDrags_;
@@ -1347,7 +1351,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
                 updateStripModel(nowMs_);
                 turnEncoder(dragColumn_, detents, nowMs_);
                 dragY_ -= static_cast<float>(detents) * 8 * touch::kToCanvas;
-                stripTurned_ = true;
+                stripDragged_ = true;
             }
             return;
         }
@@ -1361,12 +1365,18 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         if (touchDrags_ > 0)
             log("INPUT touch up %.0f,%.0f (%s, %d drags%s)", static_cast<double>(x), static_cast<double>(y),
                 owners[static_cast<int>(touchOwner_)], touchDrags_, dragColumn_ >= 0 ? ", column" : "");
-        if (dragColumn_ >= 0 && ! stripTurned_)
+        if (dragColumn_ >= 0 && ! stripDragged_)
         {
             if (stripShiftTap_ && state_.shift && state_.stepHeld == 0)
                 resetColumn(dragColumn_);
             else if (touchOwner_ == TouchOwner::Strip)
-                tapLockEnd(dragColumn_);
+            {
+                if (state_.stepHeld > 0)
+                    tapLockEnd(dragColumn_);
+                else if (stripOwner_ != nullptr && ! popupStrip_ && ! state_.shift && ! stripShiftTap_ &&
+                         strip_.columnAt(x, y) == dragColumn_ && std::abs(y - touchY_) < 8 * touch::kToCanvas)
+                    stripOwner_->stripTap(boundKey_[static_cast<std::size_t>(dragColumn_)]);
+            }
         }
         touchDrags_ = 0;
         dragColumn_ = -1;
@@ -1384,7 +1394,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     touchY_ = y;
     touchDrags_ = 0;
     dragColumn_ = -1;
-    stripTurned_ = false;
+    stripDragged_ = false;
     stripShiftTap_ = state_.shift;
     stripTouchScope_ = state_.trackScope();
     if (midiMap && midiMap->active() && y < L::statusH)

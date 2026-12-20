@@ -8,6 +8,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <limits>
 #include <utility>
 
 using namespace routingtest;
@@ -321,4 +322,196 @@ TEST_CASE("routing.chain: a direct output takes a track off every other output w
     CHECK(directChannel(2) == nullptr);
     CHECK(c.port(OutPort::Out34, 0)[0] == 0.5f);
     CHECK(c.stage->directTracks() == 0u);
+}
+
+TEST_CASE("routing.chain: pad cues fade independently and restore the scene bus", "[cue][routing]")
+{
+    ChainRig c;
+    assign(c, 2, 2); // track 3 on OUT 3-4 and MAIN
+    c.stage->set(RoutingParam::HeadphoneCue, sceneScope(0), 2.0f);
+    c.stage->setHeadphoneVolume(127);
+    engine::mix::StripParams strip;
+    strip.mute = true;
+    c.mixer->setStrip(0, 0, strip, 0);
+    strip.mute = false;
+    strip.volume = 0;
+    c.mixer->setStrip(0, 15, strip, 0);
+    c.mixer->prepare(44100.0, kN);
+    // Let the initial OUT ASSIGN and HP CUE fades settle before checking the pad selection.
+    const auto source = [](int t, int) { return t == 0 ? 0.25f : t == 15 ? 0.125f : 0.0625f; };
+    for (int i = 0; i < 6; ++i)
+        c.block(0x8007u, source);
+    const auto run = [&](std::uint16_t pads, int blocks, std::uint32_t active = 0x8007u) {
+        for (int i = 0; i < blocks; ++i)
+        {
+            c.b->cueCapture = c.stage->headphones().beginCue({pads});
+            c.block(active, source);
+            CHECK(c.peak(OutPort::Main) == 0.125f);
+            CHECK(c.peak(OutPort::Out34) == 0.0625f);
+            REQUIRE(c.stage->resampleTap(0) != nullptr);
+            CHECK(c.stage->resampleTap(0)[0] == 0.125f);
+        }
+        REQUIRE(c.port(OutPort::Phones, 0) != nullptr);
+        return c.port(OutPort::Phones, 0)[0];
+    };
+    CHECK(run(0, 1) == 0.0625f);
+    CHECK(run(1, 1) == 0.0625f);
+    CHECK(run(1, 1) == 0.15625f);
+    CHECK(run(1, 1) == 0.25f);
+    CHECK(run(0x8001, 3) == 0.375f);
+    CHECK(run(0x8000, 3) == 0.125f);
+    CHECK(run(0x8000, 1, 0x7u) == 0.0f); // idle tap never repeats the last playing block
+    CHECK(run(0, 3) == 0.0625f);
+    CHECK(c.b->cueCapture == 0);
+    CHECK(c.stage->headphones().requested() == engine::mix::Cue::Out34);
+}
+
+TEST_CASE("routing.chain: pad cue keeps the monitors once and follows the headphone level", "[cue][routing]")
+{
+    ChainRig c;
+    c.stage->setHeadphoneVolume(127);
+    c.b->phonesAuxActive = true;
+    for (int i = 0; i < kN; ++i)
+    {
+        c.b->phonesAux.l[i] = 0.125f;
+        c.b->phonesAux.r[i] = 0.0625f;
+    }
+    c.stage->set(RoutingParam::Monitor, base::Scope::project(), 1.0f);
+    c.stage->set(RoutingParam::MonitorLevel, base::Scope::project(), 100.0f);
+    c.b->inputL = c.b->phonesAux.l;
+    c.b->inputR = c.b->phonesAux.r;
+    const auto block = [&](std::uint16_t mask) {
+        c.b->cueCapture = c.stage->headphones().beginCue({mask});
+        c.dc(1, 0.25f);
+    };
+    for (int i = 0; i < 6; ++i)
+        block(0);
+    for (auto mask : {1, 1, 0, 1, 1, 1})
+    {
+        block(static_cast<std::uint16_t>(mask));
+        for (int i = 0; i < kN; ++i)
+        {
+            CHECK(c.port(OutPort::Phones, 0)[i] == 0.5f);
+            CHECK(c.port(OutPort::Phones, 1)[i] == 0.375f);
+        }
+    }
+    c.stage->setHeadphoneVolume(0);
+    for (int i = 0; i < 3; ++i)
+        block(1);
+    CHECK(c.peak(OutPort::Phones) == 0.0f);
+    CHECK(c.peak(OutPort::Main) == 0.375f);
+    c.stage->setHeadphoneVolume(127);
+    c.stage->router().setMuteAll(true);
+    for (int i = 0; i < 3; ++i)
+        block(1);
+    CHECK(c.peak(OutPort::Phones) == 0.0f);
+    CHECK(c.peak(OutPort::Main) == 0.0f);
+    c.stage->router().setMuteAll(false);
+    for (int i = 0; i < 3; ++i)
+        block(1);
+    CHECK(c.peak(OutPort::Phones) == 0.5f);
+}
+
+TEST_CASE("routing.chain: line cue is independent of sampler source, monitor and main", "[cue][routing]")
+{
+    using Input = base::CueInput;
+    ChainRig c;
+    engine::StereoBlock line {}, sampler {};
+    for (int i = 0; i < kN; ++i)
+    {
+        line.l[i] = 0.25f;
+        line.r[i] = -0.125f;
+        sampler.l[i] = sampler.r[i] = 0.0625f;
+    }
+    c.b->inputs[model::input::kInLineL] = line.l;
+    c.b->inputs[model::input::kInLineR] = line.r;
+    c.b->inputL = sampler.l;
+    c.b->inputR = sampler.r;
+    c.stage->setHeadphoneVolume(127);
+    c.stage->set(RoutingParam::Monitor, base::Scope::project(), 1.0f);
+    const auto render = [&](base::CueSelection cue, int blocks) {
+        for (int i = 0; i < blocks; ++i)
+        {
+            c.b->cueCapture = c.stage->headphones().beginCue(cue);
+            c.dc(3, 0.125f);
+        }
+        REQUIRE(c.port(OutPort::Phones, 0) != nullptr);
+        REQUIRE(c.port(OutPort::Phones, 1) != nullptr);
+        CHECK(c.peak(OutPort::Main) == 0.3125f);
+        REQUIRE(c.stage->resampleTap(0) != nullptr);
+        CHECK(c.stage->resampleTap(0)[0] == 0.3125f);
+    };
+    const auto check = [&](float left, float right) {
+        CHECK(c.port(OutPort::Phones, 0)[0] == left);
+        CHECK(c.port(OutPort::Phones, 1)[0] == right);
+    };
+    render({}, 6);
+    check(0.3125f, 0.3125f);
+    render({0, Input::In1}, 3);
+    check(0.25f, 0.25f);
+    render({0, Input::In2}, 1);
+    check(0.25f, 0.25f);
+    render({0, Input::In2}, 1);
+    check(0.0625f, 0.0625f);
+    render({0, Input::In2}, 1);
+    check(-0.125f, -0.125f);
+    render({1, Input::Stereo}, 3);
+    check(0.375f, 0.0f);
+    render({1, Input::Off}, 3);
+    check(0.1875f, 0.1875f);
+    c.b->inputs[model::input::kInLineL] = nullptr;
+    render({1, Input::In1}, 3);
+    check(0.125f, 0.125f);
+    render({}, 3);
+    check(0.3125f, 0.3125f);
+}
+
+TEST_CASE("routing.chain: switching live inputs mid-fade never doubles or dips the same monitored signal", "[cue][routing]")
+{
+    using Input = base::CueInput;
+    ChainRig c;
+    engine::StereoBlock in {};
+    for (int i = 0; i < kN; ++i)
+        in.l[i] = in.r[i] = 0.25f;
+    c.b->inputL = c.b->inputs[model::input::kInLineL] = in.l;
+    c.b->inputR = c.b->inputs[model::input::kInLineR] = in.r;
+    c.stage->setHeadphoneVolume(127);
+    c.stage->set(RoutingParam::Monitor, base::Scope::project(), 1.0f);
+    for (int i = 0; i < 6; ++i)
+        c.dc(0);
+    for (auto input : {Input::In1, Input::In2, Input::Stereo, Input::Off, Input::In2, Input::Off, Input::Off})
+    {
+        c.b->cueCapture = c.stage->headphones().beginCue({0, input});
+        c.dc(0);
+        for (int side = 0; side < 2; ++side)
+        {
+            const auto* phones = c.port(OutPort::Phones, side);
+            REQUIRE(phones != nullptr);
+            for (int i = 0; i < kN; ++i)
+                CHECK(phones[i] == 0.25f);
+        }
+    }
+}
+
+TEST_CASE("routing.chain: a dry cue respects chokes and rejects invalid input samples", "[cue][routing]")
+{
+    ChainRig c;
+    Doubler insert;
+    c.hooks.insert[0] = &insert;
+    c.stage->setHeadphoneVolume(127);
+    engine::StereoBlock in {};
+    in.l[0] = std::numeric_limits<float>::quiet_NaN();
+    c.b->inputs[model::input::kInLineL] = in.l;
+    const auto run = [&] {
+        c.b->cueCapture = c.stage->headphones().beginCue({1, base::CueInput::In1});
+        c.dc(1, 0.125f);
+    };
+    for (int i = 0; i < 6; ++i)
+        run();
+    REQUIRE(c.port(OutPort::Phones, 0) != nullptr);
+    CHECK(c.port(OutPort::Phones, 0)[0] == 0.125f);
+    CHECK(c.peak(OutPort::Main) == 0.25f);
+    c.mixer->hardMute(0);
+    run();
+    CHECK(c.peak(OutPort::Phones) == 0.0f);
 }

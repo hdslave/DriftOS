@@ -28,6 +28,7 @@
 // on the audio thread; the fork-join helper (optional) runs ForkJoin::workerLoop() on its own thread.
 #pragma once
 
+#include "base/CueSelection.h"
 #include "base/rt/CaptureHub.h"
 #include "base/rt/SeqLock.h"
 #include "base/rt/SpscQueue.h"
@@ -430,6 +431,10 @@ public:
     static constexpr int kMaxHeardLag = 44100;
     int heardOffset(std::int64_t timeNs) const noexcept;
 
+    // Session monitor selection, independent of project routing. The mixer takes one snapshot before fork/join.
+    void setCueSelection(base::CueSelection cue) noexcept { cue_.store(cue, std::memory_order_relaxed); }
+    base::CueSelection cueSelection() const noexcept { return cue_.load(std::memory_order_relaxed); }
+
     // ---- the UI feed (any thread) ----
     // Independent of display refresh; the board's CV writer samples the latest block.
     int analogFxHighpass() const noexcept { return analogFxHighpass_.load(std::memory_order_relaxed); }
@@ -464,6 +469,8 @@ private:
     mix::PeakHold peakHold_ {};
     mix::PeakCarry<mix::kMeters> peakCarry_ {};
     mix::PeakCarry<5> otherCarry_ {}; // the XY output, the headphones, the metered FX slot's IN, OUT and telemetry
+    static_assert(std::atomic<base::CueSelection>::is_always_lock_free);
+    std::atomic<base::CueSelection> cue_ {};
     std::atomic<std::uint32_t> peaksTaken_ {0};
     int carriedXy_ = 0, carriedSlot_ = -1; // what otherCarry_ holds peaks of
     bool peaksSettled_ = true; // all accumulated, carried and held mixer peaks are zero
