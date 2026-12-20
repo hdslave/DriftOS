@@ -344,8 +344,8 @@ void Mixer::setGlobal(GlobalParam p, float value, int frame) noexcept
     switch (p)
     {
         case GlobalParam::MasterVolume:
-            globals_[i] = clampi(v, 0, 127);
-            masterRamp_.setTarget(faderGain(globals_[i]), frame);
+            projectMasterVolume_ = clampi(v, 0, 127);
+            retargetMaster(frame);
             break;
         case GlobalParam::SendReturnVolume:
             globals_[i] = clampi(v, 0, 127);
@@ -363,6 +363,31 @@ void Mixer::setGlobal(GlobalParam p, float value, int frame) noexcept
             trimRamp_.setTarget(outputTrimGain(globals_[i]), frame);
             break;
     }
+}
+
+void Mixer::retargetMaster(int frame) noexcept
+{
+    const int volume = masterVolumePerScene_
+                           ? sceneMasterVolume_[static_cast<std::size_t>(scene_)].value_or(projectMasterVolume_)
+                           : projectMasterVolume_;
+    globals_[static_cast<std::size_t>(GlobalParam::MasterVolume)] = volume;
+    masterRamp_.setTarget(faderGain(volume), frame);
+}
+
+void Mixer::setSceneMasterVolume(int scene, int value) noexcept
+{
+    if (scene < 0 || scene >= kScenes)
+        return;
+    sceneMasterVolume_[static_cast<std::size_t>(scene)] =
+        value < 0 ? std::nullopt : std::optional {clampi(value, 0, 127)};
+    if (masterVolumePerScene_ && scene == scene_)
+        retargetMaster(0);
+}
+
+void Mixer::setMasterVolumePerScene(bool enabled) noexcept
+{
+    masterVolumePerScene_ = enabled;
+    retargetMaster(0);
 }
 
 void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
@@ -414,6 +439,8 @@ void Mixer::setScene(int scene, int frame) noexcept
     if (scene < 0 || scene >= kScenes || scene == scene_)
         return;
     scene_ = scene;
+    if (masterVolumePerScene_)
+        retargetMaster(frame);
     for (int t = 0; t < kTracks; ++t)
         retarget(t, frame);
     updateGates(frame);

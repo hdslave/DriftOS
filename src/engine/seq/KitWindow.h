@@ -19,6 +19,7 @@ struct KitWindow
     {
         unsigned fixed = 0, fixedRoles = 0, movable = 0;
         unsigned cover = 0, answer = 0, pickup = 0, sounding = 0, quiet = 0;
+        unsigned listeners = 0, directHits = 0, programmed = 0;
         std::array<unsigned, model::kit::Count> roles{};
 
         void settle(unsigned displaced, unsigned steady) noexcept
@@ -61,7 +62,10 @@ struct KitWindow
             const unsigned extras = toms | drums | shakers;
             unsigned pool = extras & movable;
             if (! pool)
-                pool = answer & displaced & (extras | roles[Clap]);
+            {
+                const unsigned claps = taken & ((1u << Snare) | (1u << Clap)) ? 0 : roles[Clap];
+                pool = answer & displaced & (extras | claps);
+            }
             if (! pool)
                 return;
 
@@ -84,8 +88,6 @@ struct KitWindow
 
     Beat previous{}, now{}, next{};
     unsigned rollers = 0;
-    unsigned listeners = 0, directHits = 0;
-    unsigned programmed = 0, lastProgrammed = 0;
     int mainPhase = -1; // the common grid already knows the step, no division per lane
 
     // Inspect only points actually aligned with this subdivision. Pattern steps
@@ -93,7 +95,8 @@ struct KitWindow
     // integer ticks so triplets coincide exactly and chance uses the same clock.
     template<class Read>
     void observe(int track, const GenSpec& g, const model::trackloop::Grid& grid, bool own, GenClock clock,
-                 long long originTick, std::uint64_t seed, std::uint64_t starts, Read read) noexcept
+                 long long originTick, std::uint64_t seed, std::uint64_t starts, Read read,
+                 RandomHalf* half = nullptr) noexcept
     {
         const unsigned bit = 1u << track;
         const int stride = own ? static_cast<int>(std::lround(grid.step * GenClock::kTicks * 4)) : GenClock::kTicks;
@@ -106,6 +109,7 @@ struct KitWindow
         const bool common = ! own && mainPhase >= 0;
         const bool straight = common || (clock.stride == stride && ! period && offset % stride == 0);
         const int centre = common ? mainPhase : straight ? grid.stepOf(offset / stride) - grid.start : 0;
+        detail::SlideWindow window;
         for (int delta = -1; delta <= 1; ++delta)
         {
             GenClock point{clock.tick + delta * clock.stride, stride};
@@ -132,7 +136,7 @@ struct KitWindow
                 phase = grid.stepOf(tick / stride) - grid.start;
             }
             const bool hit =
-                g.enabled && (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, nullptr).hit
+                g.enabled && (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, half, &window).hit
                                      : cellHit(g, g.hits, n, g.rotate, g.part, phase, point, seed, starts));
             const bool react = g.enabled && g.route != 1 && responds(g, phase);
             const bool direct = react && listens(g);
@@ -147,23 +151,15 @@ struct KitWindow
             const bool stored = step.stored && (! g.enabled || hit || g.route == 2);
             const bool generated = hit && g.route != 1 && ! step.stored;
             if (stored && ! g.enabled)
-            {
-                if (delta == 0)
-                    programmed |= bit;
-                if (delta == -1)
-                    lastProgrammed |= bit;
-            }
+                beat.programmed |= bit;
             if (delta == 0 && generated && ! step.manual && g.roll && g.maxCount >= 2 && ! (g.pins & stepBit(phase)) &&
                 (n == 1 || phase % n))
                 rollers |= bit;
             if (direct && ! stored && ! step.param && ! step.manual)
             {
-                if (! delta)
-                {
-                    listeners |= bit;
-                    if (generated)
-                        directHits |= bit;
-                }
+                beat.listeners |= bit;
+                if (generated)
+                    beat.directHits |= bit;
             }
             else if (stored || (generated && (! react || step.param || step.manual)))
             {
@@ -201,27 +197,32 @@ struct KitWindow
         const auto pickups = now.pickup & next.movable & ~next.sounding;
         if (pickups && ! now.fixed && !(now.sounding & ~now.roles[model::kit::Closed]))
             now.sounding |= pickups & (0u - pickups);
-        // Named relationships read programmed notes only. Evaluate all followers against
-        // the same immutable source masks so track order cannot create a feedback loop.
-        const unsigned occupied = now.sounding;
-        for (unsigned remaining = listeners; remaining; remaining &= remaining - 1)
+        // Include the neighbouring followers when fitting a roll. Only programmed
+        // hits can lead a response. Never let one follower trigger or block another.
+        const auto resolve = [&](Beat& beat, unsigned preceding)
         {
-            const auto i = static_cast<std::size_t>(std::countr_zero(remaining));
-            const auto& g = tracks[i];
-            const auto bit = 1u << i;
-            const unsigned source = (1u << (g.listen - 1)) & ~bit;
-            const bool lead = (programmed & source) != 0;
-            const bool reply = g.relation == 2 && (lastProgrammed & source) && ! occupied;
-            const bool play = lead ? g.relation == 1 : (directHits & bit) || reply;
-            if (play)
-                now.sounding |= bit;
-        }
+            const unsigned occupied = beat.sounding;
+            for (unsigned remaining = beat.listeners; remaining; remaining &= remaining - 1)
+            {
+                const auto i = static_cast<std::size_t>(std::countr_zero(remaining));
+                const auto& g = tracks[i];
+                const auto bit = 1u << i;
+                const unsigned source = (1u << (g.listen - 1)) & ~bit;
+                const bool lead = (beat.programmed & source) != 0;
+                const bool reply = g.relation == 2 && (preceding & source) && ! occupied;
+                if (lead ? g.relation == 1 : (beat.directHits & bit) || reply)
+                    beat.sounding |= bit;
+            }
+        };
+        resolve(previous, 0);
+        resolve(now, previous.programmed);
+        resolve(next, now.programmed);
         RollRow result;
         result.before = std::popcount(previous.sounding);
         result.here = now.sounding;
         result.after = std::popcount(next.sounding);
-        result.rest = (now.movable | directHits) & ~now.sounding;
-        result.fill = now.sounding & (now.cover | now.answer | now.pickup | (listeners & ~directHits));
+        result.rest = (now.movable | now.directHits) & ~now.sounding;
+        result.fill = now.sounding & (now.cover | now.answer | now.pickup | (now.listeners & ~now.directHits));
         result.soften = now.quiet;
         for (unsigned bits = rollers & now.sounding; bits; bits &= bits - 1)
         {

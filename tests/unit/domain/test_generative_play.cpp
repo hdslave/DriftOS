@@ -658,6 +658,33 @@ TEST_CASE("GROOVE prints one cycle at the live FREE tempo with no second timing 
     CHECK(p.cells[0][0].empty());
 }
 
+TEST_CASE("WRITE STEPS keeps a linked snare's soft answers and backbeat", "[domain][generative][groove]")
+{
+    edit::CommandBus bus;
+    auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+    auto& pat = scene.patterns[0];
+    pat.length = 16;
+    auto& g = scene.tracks[0].seq.gen;
+    g.enabled = g.groove = true;
+    g.kitRole = model::kit::Snare;
+    g.seed = 3;
+    g.activity = 75;
+    g.woggle = 74;
+    const auto notes = heard(pat, engine::seq::specFrom(g), 3.99);
+    REQUIRE(notes.size() == 4);
+    REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 4);
+    const auto printed = heard(pat, {}, 3.99);
+    REQUIRE(printed.size() == notes.size());
+    for (std::size_t i = 0; i < notes.size(); ++i)
+    {
+        const auto velocity = std::get<1>(notes[i]);
+        CHECK((i == 0 || i == 3 ? velocity > 100 : velocity < 55));
+        CHECK(std::get<1>(printed[i]) == velocity);
+        // Live timing rounds to the nearest 1/48 sixteenth when printed.
+        CHECK(std::abs(std::get<0>(printed[i]) - std::get<0>(notes[i])) <= frameOf(0.25 / 96) + 1);
+    }
+}
+
 TEST_CASE("FUNKY ROLL prints the sounding counts and rates and respects manual overrides", "[domain][generative]")
 {
     using model::LockSlot;

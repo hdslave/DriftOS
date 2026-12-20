@@ -138,8 +138,8 @@ void EngineSync::sendAllParams(const model::Project& project, int printScene, do
 {
     for (const auto& spec : params::catalogue())
     {
-        if (spec.has(params::kLockOnly))
-            continue;
+        if (spec.has(params::kLockOnly) || spec.id == params::ParamId::SceneMasterVolume)
+            continue; // the pattern or scene image carries it
         switch (spec.scope)
         {
         case params::ParamScope::Project:

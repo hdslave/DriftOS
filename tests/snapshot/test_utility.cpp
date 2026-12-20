@@ -195,6 +195,14 @@ TEST_CASE("snapshot.utility: SP-16 audio switches edit machine preferences", "[s
     fx.views[std::string(u::kUtilityView)] = &view;
     REQUIRE(fx.shell->open("utility.audio"));
     fx.settle();
+    turn(fx, 1); // MASTER LEVEL PER SCENE
+    REQUIRE(fx.values.get("project.masterVolumePerScene", 0) == 0);
+    push(fx);
+    turn(fx, 1);
+    CHECK(fx.values.get("project.masterVolumePerScene", 0) == 0);
+    push(fx);
+    CHECK(fx.values.get("project.masterVolumePerScene", 0) == 1);
+    turn(fx, -1);
     shiftTurn(fx, 4); // Sound Mode → DEVICE → OUTPUT CHANNEL MAP → NETWORK AUDIO → SP-16 AUDIO
     for (const auto key : {"audio_filter_return_headroom", "audio_aux_headroom", "dsp_threads", "dsp_adaptive"})
     {
@@ -282,7 +290,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "AFTERTOUCH SETTING", "USER1 SETTING", "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
           "REPEAT VELOCITY", "SCRATCH LAW", "USER2 XY FX", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
-         {"Sound Mode", "AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
+         {"Sound Mode", "MASTER LEVEL PER SCENE", "AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE",
+          "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
           "HEADPHONES", "AFS SEND", "AFS RETURN", "PROTOCOL", "SEND 16 TRACKS", "DESTINATION",
           "NETWORK MASTER", "FILTER RETURN HEADROOM",

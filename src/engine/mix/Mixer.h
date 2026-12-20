@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace engine::mix
 {
@@ -123,13 +124,15 @@ public:
     void setStrip(int scene, int track, const StripParams&, int frame) noexcept; // ramps start at `frame`
     void setGlobal(GlobalParam p, float value) noexcept { setGlobal(p, value, 0); }
     void setGlobal(GlobalParam, float value, int frame) noexcept;
+    void setSceneMasterVolume(int scene, int value) noexcept; // negative inherits the project level
+    void setMasterVolumePerScene(bool enabled) noexcept;
     void setStockPlayback(bool on) noexcept { stockPlayback_ = on; }
     void setPatternMuteSolo(std::uint16_t mute, std::uint16_t solo) noexcept { setPatternMuteSolo(mute, solo, 0); }
     void setPatternMuteSolo(std::uint16_t mute, std::uint16_t solo, int frame) noexcept; // SCN-012
     // Track exchange (Engine::exchangeTracks): the scene's strip parameters of tracks a and b, and, when `live`, their
     // ramps, locks, modulation and mute state and their bits in every mask, so both strips go on as they were.
     void exchangeTracks(int scene, int a, int b, bool live) noexcept;
-    void setScene(int scene, int frame) noexcept; // the strips follow the scene's parameters
+    void setScene(int scene, int frame) noexcept; // recall the scene's strips and master level
     // Volume, pan, send and mute lock slots of a trigger (LockSet = engine::trigger::LockSet): a locked
     // slot overrides the strip's value from `frame`; an unlocked slot reverts to it unless the previous lock said Hold
     // (or Glide: held, not ramped). null = no locks (pads).
@@ -285,6 +288,7 @@ private:
     int releaseAt_ = -1; // releaseHoldsAt's frame, until it runs (−1 none)
     void applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, const float* values, int frame) noexcept;
     void retarget(int track, int frame) noexcept;
+    void retargetMaster(int frame) noexcept;
     void updateGates(int frame) noexcept;
     StripParams effective(int track) const noexcept;
     bool finishLanes(int track, const float* acc) noexcept; // true = every lane of the track is idle afterwards
@@ -324,6 +328,9 @@ private:
 
     // Buses.
     std::array<int, 7> globals_ {100, 100, 100, 0, 0, 1023, 0};
+    int projectMasterVolume_ = 100;
+    bool masterVolumePerScene_ = false;
+    std::array<std::optional<int>, kScenes> sceneMasterVolume_ {};
     std::uint16_t stepAllowed_ = 0xffffu; // pattern and solo gates before strip and step mutes
     std::uint16_t stepMuted_ = 0; // STOP STEPS tracks that mute / solo would silence: their steps are skipped
     GainRamp returnRamp_, masterRamp_, trimRamp_, returnRoute_;

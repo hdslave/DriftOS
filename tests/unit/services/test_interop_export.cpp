@@ -2182,6 +2182,29 @@ TEST_CASE("export: a step lock outside the scene is omitted and reported", "[ser
     CHECK(locks.front().track == 15);
 }
 
+TEST_CASE("stock export keeps the project master level and the sidecar keeps scene levels", "[scene-master-level]")
+{
+    auto source = model::newProject();
+    source->settings.masterVolume = 82;
+    source->settings.masterVolumePerScene = true;
+    source->scenes[2].masterVolume = 0;
+    source->scenes[5].masterVolume = 55;
+    const auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("MasterVolumePerScene") != std::string::npos);
+
+    auto imported = importOf(stock.tree);
+    CHECK(imported->settings.masterVolume == 82);
+    CHECK_FALSE(imported->settings.masterVolumePerScene);
+    const auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *imported));
+    CHECK(imported->settings.masterVolume == 82);
+    CHECK(imported->settings.masterVolumePerScene);
+    CHECK(imported->scenes[2].masterVolume == 0);
+    CHECK(imported->scenes[5].masterVolume == 55);
+    CHECK(imported->scenes[6].masterVolume == -1);
+}
+
 TEST_CASE("stock export reports TRANCE GATE and the sidecar restores its pattern", "[services][interop][trancegate]")
 {
     auto source = model::newProject();

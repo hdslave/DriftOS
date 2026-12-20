@@ -335,7 +335,17 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             return true;
         }
 
+        case ParamId::SceneMasterVolume:
+        {
+            const Where s = sceneOf(scope);
+            if (! s.ok)
+                return false;
+            e.mixer().setSceneMasterVolume(s.scene, roundi(v));
+            return true;
+        }
+
         // ---- project
+        case ParamId::ProjectMasterVolumePerScene: e.mixer().setMasterVolumePerScene(on(v)); return true;
         case ParamId::ProjectMasterVolume: e.mixer().setGlobal(mix::GlobalParam::MasterVolume, v); return true;
         case ParamId::ProjectSendVolume: e.mixer().setGlobal(mix::GlobalParam::SendReturnVolume, v); return true;
         case ParamId::ProjectSendIntoMaster: e.mixer().setGlobal(mix::GlobalParam::SendIntoMaster, v); return true;

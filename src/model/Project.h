@@ -19,6 +19,7 @@ namespace model
 struct ProjectSettings // ProjectData
 {
     int masterVolume = 100, headphoneVolume = 100, sendTrackVolume = 100, monitorVolume = 100; // MONITOR LEVEL 100 (M p.33)
+    bool masterVolumePerScene = false;
     AfsSettings afs {};
     bool softLimiter = false;
     bool playArrangement = false;
@@ -170,6 +171,11 @@ struct Project
     friend bool operator== (const Project&, const Project&) = default;
 
     const SampleRef* sample(std::string_view id) const noexcept;
+    int masterVolumeForScene(int scene) const noexcept
+    {
+        const int volume = scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))].masterVolume;
+        return settings.masterVolumePerScene && volume >= 0 ? volume : settings.masterVolume;
+    }
     bool stockEnvelopeTiming(int scene) const noexcept
     {
         return scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))].stockEnvelopeTiming.value_or(

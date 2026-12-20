@@ -2,11 +2,13 @@
 // playing (the SCENE MANAGER shows the pending switch, the model's selection follows the engine), an opened project's
 // saved selection reaches the engine, the ARRANGER shows the row the song plays, nudge / metronome reach the engine.
 #include "app/EngineHost.h"
+#include "app/ModelParamSource.h"
 #include "app/UiRouter.h"
 #include "app/UiSync.h"
 #include "app/views/Areas.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "dsp/GainLaw.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/core/UiState.h"
@@ -168,11 +170,91 @@ TEST_CASE("Frame area + engine: scene / pattern switches and the selection")
     CHECK(r.cmd("transport.metronome", 1));
 }
 
+TEST_CASE("MASTER LEVEL PER SCENE follows the playing scene and keeps the project level", "[scene-master-level]")
+{
+    auto project = model::newProject();
+    project->settings.masterVolume = 82;
+    project->settings.masterVolumePerScene = true;
+    project->settings.currentScene = 2;
+    project->scenes[2].masterVolume = 0;
+    project->scenes[2].patterns[0].length = 1;
+    Rig r(std::move(project));
+    app::ModelParamSource values(r.bus);
+    gui::UiState ui;
+    constexpr std::string_view master = "project.masterVolume";
+    constexpr std::string_view perScene = "project.masterVolumePerScene";
+    const auto checkMaster = [&](int scene, int level) {
+        const auto feed = r.host.feed();
+        REQUIRE(feed.scene == scene);
+        app::fillUiState(ui, r.bus.project(), &feed);
+        CHECK(values.get(master, ui.trackScope()) == level);
+        CHECK(ui.masterGain == dsp::GainLaw::gain(level));
+        CHECK(r.host.engine().mixer().global(engine::mix::GlobalParam::MasterVolume) == level);
+    };
+
+    r.run(8);
+    checkMaster(2, 0);
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+    r.run(8);
+    REQUIRE(r.cmd("scene.queue", 5, 0));
+    r.run(4);
+    checkMaster(2, 0);
+    for (int i = 0; i < 64 && r.host.feed().scene == 2; ++i)
+        r.run(8);
+    checkMaster(5, 82);
+
+    values.set(master, ui.trackScope(), 55);
+    r.run(8);
+    checkMaster(5, 55);
+    CHECK(r.bus.project().scenes[5].masterVolume == 55);
+    CHECK(r.settings().masterVolume == 82);
+    REQUIRE(r.bus.undo());
+    r.run(8);
+    checkMaster(5, 82);
+    REQUIRE(r.bus.redo());
+    r.run(8);
+    checkMaster(5, 55);
+
+    const gui::ParamSource::ParamEdit levels[] = {{master, 65}, {"project.headphoneVolume", 75}};
+    values.setParams(ui.trackScope(), levels);
+    r.run(8);
+    checkMaster(5, 65);
+    CHECK(r.settings().headphoneVolume == 75);
+    REQUIRE(r.bus.undo());
+    r.run(8);
+    checkMaster(5, 55);
+    CHECK(r.settings().headphoneVolume == 100);
+
+    values.set(perScene, 0, 0);
+    r.run(8);
+    checkMaster(5, 82);
+    values.set(master, ui.trackScope(), 92);
+    r.run(8);
+    checkMaster(5, 92);
+    values.set(perScene, 0, 1);
+    r.run(8);
+    checkMaster(5, 55);
+    CHECK(r.settings().masterVolume == 92);
+
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Stop, 1.0));
+    r.run(8);
+    r.bus.replaceProject(model::newProject());
+    r.run(8);
+    checkMaster(0, 100);
+    CHECK(values.get(perScene, 0) == 0);
+    values.set(perScene, 0, 1);
+    REQUIRE(r.cmd("scene.queue", 5, 0));
+    r.run(8);
+    checkMaster(5, 100);
+}
+
 TEST_CASE("Frame area + engine: the saved selection and the arrangement")
 {
     auto p = model::newProject();
     p->settings.currentScene = 7;
     p->settings.currentPattern = 4;
+    p->settings.masterVolumePerScene = true;
+    p->scenes[1].masterVolume = 60;
     p->arrangement.sections.push_back({2, 0, 1, {}, {}});
     p->arrangement.sections.push_back({1, 3, 2, {}, {}});
     Rig r(std::move(p)); // opened before the area registers (resume)
@@ -192,6 +274,7 @@ TEST_CASE("Frame area + engine: the saved selection and the arrangement")
     CHECK(a->remaining == 2);
     CHECK(r.settings().currentScene == 1); // the song's switch reached the model
     CHECK(r.settings().currentPattern == 3);
+    CHECK(r.host.engine().mixer().global(engine::mix::GlobalParam::MasterVolume) == 60);
 }
 
 TEST_CASE("Frame area + engine: the song owns tempo and pattern changes while it plays", "[arranger]")

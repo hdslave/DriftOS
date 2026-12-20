@@ -2,6 +2,7 @@
 // or the stepped value), and SLIDE moving every hit from its own step, by whole steps (GRID) or 1/48 step (FREE).
 #include "base/RetriggerRates.h"
 #include "engine/seq/Generative.h"
+#include "engine/seq/KitWindow.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -58,6 +59,68 @@ std::set<long long> homes(const GenSpec& spec, long long from, long long to)
     return out;
 }
 } // namespace
+
+TEST_CASE("The unit's folded WOGGLE draws preserve the full remainder", "[seq][generative][woggle]")
+{
+    using engine::seq::detail::foldedDraw;
+    for (std::uint64_t h : {0ull, 1ull, 2000ull, 2001ull, 0xffffffffffffffffull})
+        CHECK(foldedDraw(h) % 2001u == h % 2001ull);
+    for (std::uint64_t i = 0; i < 4096; ++i)
+    {
+        const auto h = engine::seq::detail::mix64(i);
+        CHECK(foldedDraw(h) % 2001u == h % 2001ull);
+    }
+}
+
+TEST_CASE("Moving RANDOM HALF peers match cold lookups across wraps, edits and seeks", "[seq][generative][kit]")
+{
+    using namespace engine::seq;
+    auto g = moving(kGenToHits | kGenToRotate | kGenToSlide, 95);
+    g.cell = model::kGenCellRandom;
+    g.part = 3;
+    g.length = 0;
+    g.hits = 29;
+    g.roll = 76;
+    g.role = model::kit::Closed;
+    g.kitCell = true;
+    g.phrase = 1;
+    g.pins = 1u << 4;
+    g.rests = 1u << 7;
+    RandomHalf half;
+    constexpr int span = 47;
+    const auto read = [](int, bool&, bool&) { return true; };
+    for (int stride : {12, 16, 24, 32, 48, 96})
+        for (int mode = 0; mode < 8; ++mode)
+        {
+            g.slide = static_cast<std::uint8_t>(mode & 1);
+            g.input = static_cast<std::uint8_t>((mode >> 1) & 1);
+            g.clock = static_cast<std::uint8_t>(mode >> 2);
+            g.freeSteps = 2.35f;
+            g.slideDepth = static_cast<std::uint8_t>(mode % 3 == 0 ? 100 : 25);
+            for (int i : {-1, 0, 1, 17, 18, 19, 19, 4, 46, 47, 48, 35, 6, 7, 8})
+            {
+                const int phase = phaseOf(i, span);
+                const GenClock clock{i * stride, stride};
+                RollRow row;
+                row.observe(0, g, phase, span, clock, kSeed, kStarts, read, &half);
+                for (int delta = -1; delta <= 1; ++delta)
+                {
+                    const int step = phaseOf(i + delta, span);
+                    const auto cold = landAt(g, g.part, step, span, clock.advance(delta), kSeed, kStarts);
+                    const bool predicted = delta < 0 ? row.before != 0 : delta > 0 ? row.after != 0 : row.here != 0;
+                    CHECK(predicted == cold.hit);
+                }
+                const auto d = decide(g, false, phase, span, clock, kSeed, kStarts, &half);
+                const auto cold = decide(g, false, phase, span, clock, kSeed, kStarts);
+                CHECK(d.hit == cold.hit);
+                CHECK(d.velocity == cold.velocity);
+                CHECK(d.from == cold.from);
+                CHECK(d.offset == cold.offset);
+                CHECK(d.rollShape == cold.rollShape);
+                CHECK(d.rollSpeed == cold.rollSpeed);
+            }
+        }
+}
 
 TEST_CASE("generative patch: WOGGLE moves only the destinations patched", "[seq][generative][woggle]")
 {
@@ -365,6 +428,340 @@ TEST_CASE("GROOVE preserves each part and fades in its accents and timing", "[se
     }
     CHECK(early > 0);
     CHECK(late > 0);
+}
+
+TEST_CASE("ACTIVITY fits the drum part and GROOVE keeps its ghost notes quiet", "[generative][kit][groove]")
+{
+    using namespace model::kit;
+    std::array<GenSpec, 3> kit{};
+    kit[0].role = Kick;
+    kit[1].role = Snare;
+    kit[2].role = Closed;
+    for (auto& g : kit)
+    {
+        g.enabled = g.groove = true;
+        g.woggle = 85;
+    }
+    engine::seq::arrangeKit(kit);
+    for (int seed = 1; seed <= 16; ++seed)
+    {
+        for (auto& g : kit)
+        {
+            g.seed = static_cast<std::uint8_t>(seed);
+            unsigned previous = 0;
+            for (const int activity : {0, 15, 35, 50, 65, 75, 85, 100})
+            {
+                g.activity = static_cast<std::uint8_t>(activity);
+                unsigned mask = 0;
+                for (int i = 0; i < 16; ++i)
+                {
+                    const auto d = decide(g, false, i, 16, at(i), kSeed, kStarts);
+                    if (d.play)
+                        mask |= 1u << i;
+                    CHECK(d.play == landAt<true>(g, 0, i, 16, at(i), kSeed, kStarts).hit);
+                }
+                CHECK((previous & mask) == previous);
+                if (activity == 0)
+                    CHECK(mask == 0);
+                if (activity == 50)
+                    CHECK(mask == g.kitHits);
+                if (activity >= 15 && g.role == Snare)
+                    CHECK((mask & g.kitHits) == g.kitHits);
+                previous = mask;
+            }
+            g.activity = 75;
+        }
+        const auto hit = [&](int lane, int i) { return decide(kit[lane], false, i, 16, at(i), kSeed, kStarts); };
+        for (int i : {4, 12})
+        {
+            CHECK(hit(1, i).drift > hit(2, i).drift);
+            CHECK(hit(1, i).velocity > 100);
+        }
+        for (int i : {5, 11})
+        {
+            CHECK_FALSE(hit(0, i).play);
+            REQUIRE(hit(1, i).bare);
+            CHECK(hit(1, i).velocity < 55);
+        }
+        CHECK(hit(0, 6).drift < 0);
+        CHECK(hit(2, 0).drift == 0);
+    }
+}
+
+TEST_CASE("A twelve-pulse hat skips after two and four without filling the other beats", "[generative][groove]")
+{
+    GenSpec g;
+    g.enabled = g.groove = g.kitCell = true;
+    g.role = model::kit::Closed;
+    g.length = 12;
+    g.hits = 4;
+    g.activity = 76;
+    for (int seed = 1; seed <= 16; ++seed)
+    {
+        g.seed = static_cast<std::uint8_t>(seed);
+        for (int i = 0; i < 12; ++i)
+        {
+            const GenClock clock{i * 32, 32};
+            g.woggle = 0;
+            const auto dry = decide(g, false, i, 12, clock, kSeed, kStarts);
+            g.woggle = 100;
+            const auto wet = decide(g, false, i, 12, clock, kSeed, kStarts);
+            const bool skip = i == 5 || i == 11;
+            CHECK(dry.play == (i % 3 == 0 || skip));
+            CHECK(wet.play == dry.play);
+            CHECK(dry.drift == 0);
+            CHECK(std::abs(wet.drift) <= engine::seq::kGenGrooveReach);
+            if (skip)
+            {
+                CHECK(wet.velocity < 90);
+                CHECK(wet.velocity > 70);
+            }
+        }
+    }
+}
+
+TEST_CASE("The open hat and clap leave room for the closed hat and snare", "[generative][kit]")
+{
+    using namespace model::kit;
+    GenSpec g;
+    g.enabled = true;
+    g.hits = 0;
+    g.activity = 75;
+    for (int seed = 1; seed <= 16; ++seed)
+    {
+        g.seed = static_cast<std::uint8_t>(seed);
+        g.role = Open;
+        for (int i : {1, 9})
+            CHECK_FALSE(decide(g, false, i, 16, at(i), kSeed, kStarts).play);
+        g.role = Clap;
+        for (int i : {5, 6, 11, 13})
+            CHECK(decide(g, false, i, 16, at(i), kSeed, kStarts).play == (i == 6 || i == 13));
+    }
+    // A displaced clap waits for a clear subdivision, even on a steady line.
+    for (auto role : {Clap, Snare, Closed})
+    {
+        engine::seq::KitWindow::Beat beat{};
+        beat.fixed = 1;
+        beat.fixedRoles = 1u << role;
+        beat.roles[Clap] = beat.answer = 2;
+        beat.settle(2, 1);
+        CHECK(beat.sounding == (role == Closed ? 3u : 1u));
+    }
+}
+
+TEST_CASE("ANSWER rotates each weak pulse once including a partial count", "[generative][perform]")
+{
+    for (auto cell : {model::kGenCellEuclid, model::kGenCellRandom})
+        for (int length : {7, 10, 11, 12, 15, 16})
+        {
+            GenSpec g;
+            g.enabled = true;
+            g.cell = static_cast<std::uint8_t>(cell);
+            g.length = static_cast<std::uint8_t>(length);
+            const int beat = length == 12 ? 3 : 4;
+            for (int rotate = 0; rotate < length; ++rotate)
+            {
+                g.rotate = static_cast<std::uint8_t>(rotate);
+                g.hits = cell == model::kGenCellRandom ? 6 : 1;
+                auto answer = g;
+                answer.phrase = 1;
+                for (int i = 0; i < length; ++i)
+                {
+                    const int to = i % beat == 0 ? i : i + 1 == length || (i + 1) % beat == 0 ? i - i % beat + 1 : i + 1;
+                    const auto body = decide(g, false, i, length, at(i), kSeed, kStarts);
+                    CHECK(decide(answer, false, to, length, at(to), kSeed, kStarts).hit == body.hit);
+                }
+            }
+        }
+}
+
+TEST_CASE("Short loops follow the transport for fills, breaks and four-stroke turns", "[generative][perform]")
+{
+    GenSpec g;
+    g.enabled = true;
+    g.length = 4;
+    g.hits = 0;
+    g.activity = 38;
+    g.phrase = 3;
+    for (int i = 0; i < 16; ++i)
+        CHECK(decide(g, false, i % 4, 4, at(i), kSeed, kStarts).play == (i == 13 || i == 15));
+    g.hits = 4;
+    g.activity = 75;
+    g.phrase = 2;
+    for (int i = 0; i < 16; ++i)
+        CHECK(decide(g, false, i % 4, 4, at(i), kSeed, kStarts).play == (i < 8 || i >= 14));
+    g.activity = 50;
+    g.phrase = 0;
+    g.roll = 100;
+    g.seed = 1;
+    for (int i = 0; i < 64; ++i)
+        CHECK((decide(g, false, i % 4, 4, at(i), kSeed, kStarts).ratchet == 4) == (i == 31 || i == 63));
+}
+
+TEST_CASE("FILL splits the last count across voices in threes and fours", "[generative][perform]")
+{
+    using namespace model::kit;
+    GenSpec g;
+    g.enabled = true;
+    g.hits = 0;
+    g.activity = 38; // FILL adds 12. Isolate the written ending from ACTIVITY.
+    g.phrase = 3;
+    for (int steps : {12, 16})
+    {
+        g.length = static_cast<std::uint8_t>(steps);
+        const int first = steps - steps / 4 + 1;
+        for (const auto role : {Off, Kick, Snare, Closed})
+        {
+            g.role = role;
+            for (int i = 0; i < steps; ++i)
+            {
+                const int stride = steps == 12 ? 32 : 24;
+                const GenClock clock{i * stride, stride};
+                const bool expected = role == Kick ? i == steps - 1
+                                    : role == Snare ? i == first
+                                    : role == Closed ? i == first + 1
+                                                     : i == first || i == steps - 1;
+                CHECK(decide(g, false, i, steps, clock, kSeed, kStarts).play == expected);
+                CHECK_FALSE(decide(g, false, i, steps, clock.advance(steps), kSeed, kStarts).play);
+            }
+        }
+    }
+}
+
+TEST_CASE("FUNKY ROLL trades space and adjusts double timing to the backing", "[generative][roll]")
+{
+    GenSpec g;
+    g.enabled = true;
+    g.hits = 16;
+    g.seed = 1;
+    g.roll = 85;
+    g.maxCount = 2;
+    engine::seq::RollContext parts{.before = 1, .after = 1, .selfIncluded = true};
+    const auto hit = [&](int i) { return decide(g, false, i % 16, 16, at(i), kSeed, kStarts, nullptr, parts); };
+    CHECK(hit(3).ratchet == 2);
+    CHECK(hit(11).ratchet == 0);
+    CHECK(hit(19).ratchet == 0);
+    REQUIRE(hit(31).ratchet == 2);
+    const auto skip = base::retrig::rate(hit(31).rollSpeed);
+    CHECK(skip.numerator * 3 == skip.denominator * 2);
+    parts.here = 1;
+    REQUIRE(hit(31).ratchet == 2);
+    CHECK(base::retrig::divisor(hit(31).rollSpeed) >= 3.0);
+    parts.here = 0;
+    parts.swing = model::musictime::kMaxSwing;
+    REQUIRE(hit(31).ratchet == 2);
+    CHECK(base::retrig::divisor(hit(31).rollSpeed) > 4.0);
+}
+
+TEST_CASE("LISTEN includes adjacent hits in the roll window without chaining replies", "[generative][kit][roll]")
+{
+    using namespace engine::seq;
+    constexpr int length = 16;
+    const auto grid = model::trackloop::gridOf(length, 0, length, model::TrackRate::Sixteenth, model::PhaseReset::Free);
+    std::array<GenSpec, base::kTracks> tracks{};
+    auto& follower = tracks[0];
+    follower.enabled = follower.groove = true;
+    follower.listen = 2;
+    follower.hits = length;
+    follower.rate = 1;
+    follower.roll = follower.woggle = follower.drift = 100;
+    const auto observe = [&](int i, int source) {
+        KitWindow window;
+        window.mainPhase = i % length;
+        for (int t : {0, 1})
+            window.observe(t, tracks[t], grid, false, at(i), 0, kSeed, kStarts,
+                           [&](int step, GenClock, KitStep& info) {
+                               info.stored = t == 1 && step == source;
+                               return t == 0 || info.stored;
+                           });
+        return window.finish(tracks);
+    };
+    for (int mode : {1, 2, 3})
+    {
+        follower.relation = static_cast<std::uint8_t>(mode);
+        const int sounding = mode == 1 ? 2 : 1;
+        CHECK(observe(3, 2).before == sounding);
+        CHECK(observe(3, 4).after == sounding);
+        for (int i = 1; i < 64; i += 2)
+        {
+            const auto row = observe(i, -1);
+            CHECK(row.before == 1);
+            CHECK(row.after == 1);
+            const auto d = decide(follower, false, i % length, length, at(i), kSeed, kStarts, nullptr,
+                                  row.forTrack(0, model::musictime::kMaxSwing));
+            if (! d.ratchet)
+                continue;
+            const auto next = decide(follower, false, (i + 1) % length, length, at(i + 1), kSeed, kStarts);
+            const auto stroke = base::retrig::stroke(d.rollShape, d.ratchet - 1);
+            const double tail = stroke.time / (100.0 * base::retrig::divisor(d.rollSpeed));
+            CHECK(tail + static_cast<double>(d.drift - next.drift) / kGenDriftUnits < 0.25);
+        }
+    }
+    follower.hits = 0;
+    follower.relation = 2;
+    CHECK(observe(3, 3).after == 1); // programmed hit invites a reply
+    CHECK(observe(3, 2).after == 0); // a generated reply cannot invite another
+}
+
+TEST_CASE("An early POCKET on both hits keeps the same room for a swung roll", "[generative][roll]")
+{
+    GenSpec g;
+    g.enabled = g.groove = true;
+    g.hits = 16;
+    g.seed = 1;
+    g.roll = 85;
+    engine::seq::RollContext row{.before = 1, .after = 1, .selfIncluded = true, .swing = model::musictime::kMaxSwing};
+    for (int i : {3, 31, 47, 63})
+    {
+        const auto onGrid = decide(g, false, i % 16, 16, at(i), kSeed, kStarts, nullptr, row);
+        auto early = g;
+        early.pocket = -24;
+        early.retimePocket(120.0);
+        const auto moved = decide(early, false, i % 16, 16, at(i), kSeed, kStarts, nullptr, row);
+        CHECK(moved.drift < 0);
+        CHECK(moved.rollShape == onGrid.rollShape);
+        CHECK(moved.rollSpeed == onGrid.rollSpeed);
+    }
+}
+
+TEST_CASE("Swung roll tails clear the next GROOVE hit in both preview and playback", "[generative][roll]")
+{
+    GenSpec g;
+    g.enabled = g.groove = true;
+    g.hits = 16;
+    g.woggle = 100;
+    g.rate = 2;
+    g.roll = 85;
+    engine::seq::RollContext parts{.swing = model::musictime::kMaxSwing};
+    for (const int drift : {0, 100})
+    {
+        int rolls = 0;
+        g.drift = static_cast<std::uint8_t>(drift);
+        for (const auto role : {model::kit::Off, model::kit::Snare, model::kit::Closed})
+            for (int seed = 1; seed <= 16; ++seed)
+                for (int i = 1; i < 64; i += 2)
+                {
+                    g.role = role;
+                    g.seed = static_cast<std::uint8_t>(seed);
+                    parts.defer = false;
+                    const auto d = decide(g, false, i % 16, 16, at(i), kSeed, kStarts, nullptr, parts);
+                    parts.defer = true;
+                    auto live = decide(g, false, i % 16, 16, at(i), kSeed, kStarts, nullptr, parts);
+                    engine::seq::funkyRoll(live, g, i % 16, 16, at(i), kSeed, kStarts, parts);
+                    CHECK(live.burst == d.ratchet);
+                    CHECK(live.rollSpeed == d.rollSpeed);
+                    CHECK(live.rollShape == d.rollShape);
+                    if (! d.ratchet)
+                        continue;
+                    ++rolls;
+                    const auto next = decide(g, false, (i + 1) % 16, 16, at(i + 1), kSeed, kStarts);
+                    const auto stroke = base::retrig::stroke(d.rollShape, d.ratchet - 1);
+                    const double tail = stroke.time / (100.0 * base::retrig::divisor(d.rollSpeed));
+                    const double swing = static_cast<double>(parts.swing) / model::musictime::kSwingPerStep;
+                    CHECK(swing + tail + static_cast<double>(d.drift - next.drift) / engine::seq::kGenDriftUnits < 1.0);
+                }
+        CHECK(rolls > 0);
+    }
 }
 
 TEST_CASE("FUNKY ROLL adds repeatable pickups without redrawing hits", "[engine][generative]")

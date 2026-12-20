@@ -417,10 +417,10 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
                 {
                     auto source = lane;
                     source.period = model::trackloop::resetQuarters(playing->reset, playing->length);
-                    window.observe(other, peer, source, true, point.clock, base, seed_, starts_, read);
+                    window.observe(other, peer, source, true, point.clock, base, seed_, starts_, read, &randomHalf_[i]);
                 }
                 else
-                    window.observe(other, peer, lane, own, point.clock, base, seed_, starts_, read);
+                    window.observe(other, peer, lane, own, point.clock, base, seed_, starts_, read, &randomHalf_[i]);
             }
             else if (lane.length == grid.length && lane.step == grid.step)
                 cache.row.observe(other, peer, point.phase, point.span, point.clock, seed_, starts_,
@@ -430,7 +430,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
                         stored = info.stored;
                         manual = info.manual;
                         return plays;
-                    });
+                    }, &randomHalf_[i]);
         }
         if (linked)
             cache.row = window.finish(playingGenerators(w.scene));
@@ -447,7 +447,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
     }
     if (roll)
     {
-        funkyRoll(d, spec, point.phase, point.span, point.clock, seed_, starts_, parts);
+        funkyRoll(d, spec, point.phase, point.span, point.clock, seed_, starts_, parts, &randomHalf_[t]);
         cell.retrigCount = static_cast<std::uint8_t>(d.burst);
         if (cell.retrigSpeed == 0 && d.rollSpeed >= 0)
         {

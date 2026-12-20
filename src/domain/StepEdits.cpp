@@ -257,7 +257,7 @@ engine::seq::RollContext GenerateContext::rolls(const engine::seq::GenPosition& 
         if (liveKit)
             window.observe(lane, peer, other, own, clock,
                            ! own || loops.reset == model::PhaseReset::Pattern ? pass : origin,
-                           pos.seed, pos.starts, read);
+                           pos.seed, pos.starts, read, &half_[i]);
         else if (other.length == main.length && other.step == main.step)
             row.observe(lane, peer, phase, main.length, clock, pos.seed, pos.starts,
                 [&](int delta, bool& stored, bool& manual) {
@@ -266,7 +266,7 @@ engine::seq::RollContext GenerateContext::rolls(const engine::seq::GenPosition& 
                     stored = info.stored;
                     manual = info.manual;
                     return plays;
-                });
+                }, &half_[i]);
     }
     if (liveKit)
         row = window.finish(tracks);

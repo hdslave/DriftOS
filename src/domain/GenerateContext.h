@@ -21,5 +21,10 @@ struct GenerateContext
     unsigned solo = 0, candidates = 0;
     int linked = 0;
     bool responding = false;
+
+private:
+    // One preview or WRITE STEPS pass can revisit the same RANDOM HALF
+    // neighbours on every step. Only the deterministic draw parity is cached.
+    mutable std::array<engine::seq::RandomHalf, base::kTracks> half_{};
 };
 } // namespace domain

@@ -196,6 +196,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         sequencer_.setMidiFxOff(s, p, im.patternMidiFxOff[static_cast<std::size_t>(p)]);
     }
     switcher_.setSceneBpm(s, im.bpm);
+    mixer_.setSceneMasterVolume(s, im.masterVolume);
     follow_.setSceneRule(s, im.follow);
     outputs_.set(mix::RoutingParam::AssignMode, sceneScope, static_cast<float>(im.assignMode));
     outputs_.set(mix::RoutingParam::HeadphoneCue, sceneScope, im.headphoneCue);

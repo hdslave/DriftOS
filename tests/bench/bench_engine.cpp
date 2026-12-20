@@ -22,6 +22,8 @@
 //   sequencer_generate_main    16 RANDOM HALF tracks on the shared grid
 //   sequencer_generate_euclid  16 EUCLID HALF tracks on the shared grid
 //   sequencer_generate_groove  16 Zularic GHOST tracks, GROOVE and FUNKY ROLL on the two fastest grids
+//   sequencer_generate_kit     two sets of kit roles with ACTIVITY, GROOVE and FUNKY ROLL on the shared grid
+//   sequencer_generate_peers   linked RANDOM HALF parts predicting their neighbours for FUNKY ROLL
 //   sequencer_generate_slide   the same with WOGGLE patched to SLIDE FREE as well: every step looks 8 steps either way
 //                              for the hits that land on it, and is decided before the block places it
 //   sequencer_shift_one        EUCLID with MIDI FX SHIFT on one track
@@ -203,10 +205,11 @@ namespace
 constexpr int N = engine::kBlockFrames;
 
 enum class Conditions { Off, Pattern, Frozen };
+enum class Groove { Off, Ghost, Kit, Peers };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
                     Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false,
-                    int slide = -1, bool stockMidiGates = false, bool groove = false)
+                    int slide = -1, bool stockMidiGates = false, Groove groove = Groove::Off)
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -277,7 +280,12 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         g.length = 0; // follow the full eight-bar pattern
         g.rate = 0;
         g.woggle = 80;
-        if (groove)
+        if (groove == Groove::Peers)
+        {
+            g.roll = 85;
+            g.kitCell = true; // keep RANDOM HALF when assigning the role
+        }
+        else if (groove != Groove::Off)
         {
             g.groove = true;
             g.roll = 85;
@@ -293,6 +301,16 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         for (int t = 0; t < base::kTracks; ++t)
         {
             g.seed = static_cast<std::uint8_t>(t + 1);
+            if (groove == Groove::Kit || groove == Groove::Peers)
+            {
+                using namespace model::kit;
+                g.role = static_cast<Role>(Kick + t % (Count - Kick));
+            }
+            if (groove == Groove::Kit)
+            {
+                g.part = 0;
+                g.activity = 76;
+            }
             sequencer->setGenerative(0, t, g);
         }
     }
@@ -451,6 +469,24 @@ BENCH(engine_empty, 15000)
     });
 }
 
+// Alternate scene levels every block so the scene switch always retargets the master gain ramp.
+BENCH(engine_scene_master_level, 40000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->mixer().setSceneMasterVolume(0, 100);
+    e->mixer().setSceneMasterVolume(1, 80);
+    e->mixer().setMasterVolumePerScene(true);
+    Io io;
+    int scene = 1;
+    state.run([&] {
+        e->switcher().request(scene, 0);
+        e->process(io.io);
+        scene ^= 1;
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
 BENCH(sampling_input_meter, 1500)
 {
     base::capture::CaptureHub hub;
@@ -544,7 +580,17 @@ BENCH(sequencer_generate_euclid, 18000)
 
 BENCH(sequencer_generate_groove, 18000)
 {
-    sequencerBench(state, true, false, 1, Conditions::Off, 0, false, -1, false, true);
+    sequencerBench(state, true, false, 1, Conditions::Off, 0, false, -1, false, Groove::Ghost);
+}
+
+BENCH(sequencer_generate_kit, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 0, false, -1, false, Groove::Kit);
+}
+
+BENCH(sequencer_generate_peers, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellRandom, Conditions::Off, 0, false, -1, false, Groove::Peers);
 }
 
 BENCH(sequencer_generate_slide, 18000)
