@@ -1,6 +1,7 @@
 #include "engine/Engine.h"
 #include "engine/taps/TrackTap.h"
 
+#include "base/Compiler.h"
 #include "base/os/Time.h"
 #include "base/simd/F32x4.h"
 
@@ -659,6 +660,22 @@ void Engine::accumulateFeed() noexcept
     feedFrames_ += kBlockFrames;
 }
 
+namespace
+{
+// Keep the source and destination as separate pointers. When inlined on ARMv7 the
+// compiler recomputes the offset between the two Engine members on every atomic store.
+APP_NOINLINE void storeUiFeed(base::rt::SeqLock<UiFeed>& feed, const UiFeed& value, bool marksChanged,
+                              bool meterChanged) noexcept
+{
+    if (marksChanged)
+        feed.store(value);
+    else if (meterChanged)
+        feed.storePrefix<offsetof(UiFeed, resynth)>(value);
+    else
+        feed.storePrefix<offsetof(UiFeed, meter)>(value);
+}
+} // namespace
+
 void Engine::publishFeed() noexcept
 {
     bool marksChanged = false;
@@ -804,12 +821,7 @@ void Engine::publishFeed() noexcept
         for (int k = 0; k < mix::kMeters; ++k)
             for (int c = 0; c < 2; ++c)
                 feedAcc_.peakHold[k][c] = peakHold_.value(k, c);
-    if (marksChanged)
-        feed_.store(feedAcc_);
-    else if (meterChanged)
-        feed_.storePrefix<offsetof(UiFeed, resynth)>(feedAcc_);
-    else
-        feed_.storePrefix<offsetof(UiFeed, meter)>(feedAcc_);
+    storeUiFeed(feed_, feedAcc_, marksChanged, meterChanged);
     feedAcc_.clip = 0;
     feedAcc_.xyPeak = {};
     feedAcc_.phonesPeak = {};
