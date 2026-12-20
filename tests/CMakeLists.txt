@@ -72,7 +72,7 @@ set_tests_properties("app: app-info note" PROPERTIES LABELS "unit:app" PASS_REGU
 add_test(NAME "app: app-info icon" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info icon" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info icon: sha256 37d7b2deb8a5783af3846475d53290bd75fe6689b137df6dac04c0b4e6c08027")
+                     "app-info icon: sha256 04147ce52bd990413ead44038d79f7c7b01ebeba91fe3232927ccc74bffd2e5b")
 
 # UNIVERSAL PROJECT LOADING's table of the other apps' revisions (src/services/universal/upstreams.tsv): its format and
 # rules files only; what changed upstream is tools/universal-drift.py's job, run by hand (it needs the network).
