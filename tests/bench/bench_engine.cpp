@@ -10,6 +10,8 @@
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
 //   engine_16_voices_*_mixed*  16 independent sources at different pitches (SP16 OFF or Drift / 2000 RESAMPLE)
+//   engine_16_voices_drift_pitch*  16 independent pitched stereo samples with stretch OFF
+//   *_forkjoin / *_adaptive    the same Drift playback cases with alternating or adaptive track dispatch
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
@@ -99,6 +101,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -809,20 +812,48 @@ BENCH(engine_16_voices_stock, 350000)
 // Use the same 16-voice budgets as the layered cases above.
 enum class PlaybackMode { Drift, DriftPitch, Stock, Mpc };
 
-static void mixedVoices(bench::State& state, PlaybackMode mode, bool packed, bool parallel = false)
+using HelperSplit = engine::mix::TrackSlots::HelperSplit;
+
+// Start and join the device helper outside the timed section. An empty split keeps the one-thread reference.
+class PlaybackHelper
+{
+public:
+    PlaybackHelper(Engine& engine, std::optional<HelperSplit> split) : engine_(engine)
+    {
+        if (split)
+        {
+            worker_ = std::thread([this] { fork_.workerLoop(); });
+            while (! fork_.hasWorker())
+                std::this_thread::yield();
+            engine_.setForkJoin(&fork_, *split);
+        }
+    }
+
+    ~PlaybackHelper()
+    {
+        if (worker_.joinable())
+        {
+            engine_.setForkJoin(nullptr);
+            fork_.stop();
+            worker_.join();
+        }
+    }
+
+private:
+    Engine& engine_;
+    engine::parallel::ForkJoin fork_;
+    std::thread worker_;
+};
+
+static void mixedVoices(bench::State& state, PlaybackMode mode, bool packed,
+                        std::optional<HelperSplit> split = std::nullopt)
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
     std::array<dsp::SampleBuffer*, base::kTracks> samples {};
     Io io;
-    engine::parallel::ForkJoin fj;
-    std::thread helper;
-    if (parallel)
     {
-        helper = std::thread([&] { fj.workerLoop(); });
-        e->setForkJoin(&fj, engine::mix::TrackSlots::HelperSplit::Alternating);
-    }
-    {
+        PlaybackHelper helper(*e, split);
         engine::bridge::EngineBridge b(*e);
         const bool stock = mode == PlaybackMode::Stock;
         if (stock || mode == PlaybackMode::Mpc)
@@ -849,12 +880,6 @@ static void mixedVoices(bench::State& state, PlaybackMode mode, bool packed, boo
             bench::doNotOptimize(io.bufs[0][3]);
         });
     }
-    if (parallel)
-    {
-        e->setForkJoin(nullptr);
-        fj.stop();
-        helper.join();
-    }
     e.reset();
     for (auto* sample : samples)
         dsp::freeSampleBuffer(sample);
@@ -870,6 +895,26 @@ BENCH(engine_16_voices_drift_mixed_int16, 111000)
     mixedVoices(state, PlaybackMode::Drift, true);
 }
 
+BENCH(engine_16_voices_drift_mixed_forkjoin, 111000)
+{
+    mixedVoices(state, PlaybackMode::Drift, false, HelperSplit::Alternating);
+}
+
+BENCH(engine_16_voices_drift_mixed_adaptive, 111000)
+{
+    mixedVoices(state, PlaybackMode::Drift, false, HelperSplit::Adaptive);
+}
+
+BENCH(engine_16_voices_drift_mixed_int16_forkjoin, 111000)
+{
+    mixedVoices(state, PlaybackMode::Drift, true, HelperSplit::Alternating);
+}
+
+BENCH(engine_16_voices_drift_mixed_int16_adaptive, 111000)
+{
+    mixedVoices(state, PlaybackMode::Drift, true, HelperSplit::Adaptive);
+}
+
 // OFF uses the pitch knob directly. Measure the same source set on one thread and with the device helper.
 BENCH(engine_16_voices_drift_pitch_int16, 111000)
 {
@@ -878,7 +923,12 @@ BENCH(engine_16_voices_drift_pitch_int16, 111000)
 
 BENCH(engine_16_voices_drift_pitch_forkjoin, 111000)
 {
-    mixedVoices(state, PlaybackMode::DriftPitch, true, true);
+    mixedVoices(state, PlaybackMode::DriftPitch, true, HelperSplit::Alternating);
+}
+
+BENCH(engine_16_voices_drift_pitch_adaptive, 111000)
+{
+    mixedVoices(state, PlaybackMode::DriftPitch, true, HelperSplit::Adaptive);
 }
 
 BENCH(engine_16_voices_2000_mixed, 111000)
@@ -954,13 +1004,14 @@ BENCH(engine_16_voices_tap_buses, 123000)
 
 // A pattern playing 16 tracks of 16-bit samples: the sequencer's steps, the notes they start and the pitched reads
 // out of integer samples. The budget is engine_16_voices', until the unit measures this one.
-BENCH(engine_16_pattern_int16, 111000)
+static void patternVoices(bench::State& state, std::optional<HelperSplit> split = std::nullopt)
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
     auto* buf = stereoSine16();
     Io io;
     {
+        PlaybackHelper helper(*e, split);
         engine::bridge::EngineBridge b(*e);
         model::Pattern p;
         p.length = base::kStepsPerPattern;
@@ -988,6 +1039,21 @@ BENCH(engine_16_pattern_int16, 111000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_pattern_int16, 111000)
+{
+    patternVoices(state);
+}
+
+BENCH(engine_16_pattern_int16_forkjoin, 111000)
+{
+    patternVoices(state, HelperSplit::Alternating);
+}
+
+BENCH(engine_16_pattern_int16_adaptive, 111000)
+{
+    patternVoices(state, HelperSplit::Adaptive);
 }
 
 BENCH(engine_16_scratch, 175000)

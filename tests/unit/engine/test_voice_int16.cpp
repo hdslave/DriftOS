@@ -412,3 +412,43 @@ TEST_CASE("voice: retriggering a stationary scratch keeps both outgoing tails si
     CHECK(std::all_of(signal.tailL.begin(), signal.tailL.end(), silent));
     CHECK(std::all_of(signal.tailR.begin(), signal.tailR.end(), silent));
 }
+
+TEST_CASE("voice.int16: stereo Hermite blocks agree with the general reader up to the last tap",
+          "[voice][int16][interp]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(511, 2, 129u, dsp::SampleFormat::Int16);
+    for (const auto* b : {pair.packed.get(), pair.float32.get()})
+        for (const double rate : {0.001, 0.25, 0.819921, 1.00001, 1.5321, 2.0})
+        {
+            CAPTURE(rate, b->format);
+            engine::voice::Head h;
+            engine::voice::beginHead(h, b, {}, k::toFixed(rate), InterpolatorKind::Hermite4);
+            const auto advance = kBlockFrames * h.step;
+            for (auto pos : {k::Fixed {0}, k::toFixed(2.759), h.stopD - advance - 1})
+            {
+                h.d = pos;
+                engine::StereoBlock actual, expected;
+                float* out[2] = {actual.l, actual.r};
+                float* ref[2] = {expected.l, expected.r};
+                engine::voice::readFrames(b, pos, h.step, h.interp, ref, kBlockFrames);
+                REQUIRE(engine::voice::readHermiteBlock(h, out));
+                CHECK(h.d == pos + advance);
+                CHECK(std::memcmp(actual.l, expected.l, sizeof(actual.l)) == 0);
+                CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
+            }
+            engine::StereoBlock untouched {};
+            float* out[2] = {untouched.l, untouched.r};
+            for (bool loop : {false, true})
+            {
+                h.loop = loop;
+                const auto boundary = loop ? h.loopEndD - h.xfade : h.stopD;
+                h.d = boundary - advance;
+                CHECK_FALSE(engine::voice::readHermiteBlock(h, out));
+                CHECK(h.d == boundary - advance);
+                CHECK(untouched.l[0] == 0.0f);
+                CHECK(untouched.r[0] == 0.0f);
+            }
+            engine::voice::endHead(h);
+        }
+}

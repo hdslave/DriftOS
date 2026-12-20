@@ -110,6 +110,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(stockTempo_, o.stockTempo_);
     swap(playMode_, o.playMode_);
     swap(appliedRate_, o.appliedRate_);
+    swap(checkRate_, o.checkRate_);
     swap(deferred_, o.deferred_);
     swap(deferredEvent_, o.deferredEvent_);
     // scratchA_ / scratchB_: per-render scratch, nothing carries over
@@ -324,9 +325,15 @@ void TrackVoice::updateRate() noexcept
                 break;
             playMode_ = StretchMode::Resample; // the backend became "none": the note continues resampled
             appliedRate_ = 0.0;
+            checkRate_ = true;
             [[fallthrough]];
         case StretchMode::Resample:
         {
+            // New notes and live mode switches set their own step. A held head with a known
+            // source tempo keeps that step until the tempo pair changes.
+            if (! checkRate_)
+                break;
+            checkRate_ = false;
             const double rate = stretch_.plan(StretchMode::Resample, 0.0f, main_.buf, main_.stock).rate;
             if (rate != appliedRate_)
             {
@@ -614,6 +621,16 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR, La
         }
         if (! resumeStretch_)
             updateRate(); // while waiting for a grant, the raw head keeps playing
+        // A continuing, unshared note can write straight to the main pair. Preserve the pre-envelope
+        // sample for a scratch transition. Events, tails and boundary blocks still go through renderRange.
+        if (numEvents_ == 0 && layer == nullptr && main_.interp == InterpolatorKind::Hermite4 &&
+            ! main_.stock && ! main_.fading() && main_.gain == 1.0f && ! scrubber_.active() &&
+            scratchFade_.remaining == 0 && ! stretch_.active() && ! resynth_.active() && ! tailsActive() &&
+            readHermiteBlock(main_, dst))
+        {
+            lastMainSample_ = {dstL[kBlockFrames - 1], dstR[kBlockFrames - 1]};
+            return;
+        }
     }
     int from = 0;
     for (int i = 0; i < numEvents_; ++i)

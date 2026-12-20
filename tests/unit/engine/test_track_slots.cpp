@@ -953,6 +953,19 @@ TEST_CASE("forkjoin.tracks: an insert plug-in joins its binary's unit", "[engine
         const void* library() const noexcept override { return key_; }
         const void* key_;
     };
+    // A second insert keeps the track pinned after the first slot is cleared.
+    engine::fxbank::FxSlotBank bank;
+    banktest::build(bank);
+    Insert first(&bank), last(&bank);
+    bank.setPlugin(engine::fxbank::insertSlot(2, 0), &first);
+    bank.setPlugin(engine::fxbank::insertSlot(2, engine::fxbank::kInsertUnits - 1), &last);
+    bank.setPlugin(engine::fxbank::insertSlot(2, 0), nullptr);
+    CHECK(bank.hostedInserts() == (1u << 2));
+    bank.exchangeInserts(2, 15);
+    CHECK(bank.hostedInserts() == (1u << 15));
+    bank.clearPlugins();
+    CHECK(bank.hostedInserts() == 0);
+
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
     Side one(buf), two(buf);
     engine::fxbank::FxSlotBank bankOne, bankTwo;
@@ -1098,6 +1111,15 @@ TEST_CASE("tracks: the shared tracks are handed out heaviest first", "[engine][f
     CHECK(order[3] == 9);
     CHECK(order[4] == 11);
     CHECK(TrackSlots::heaviestFirst(0, weight.data(), order.data()) == 0);
+
+    for (const bool equal : {false, true})
+    {
+        for (unsigned i = 0; i < weight.size(); ++i)
+            weight[i] = equal ? 10u : i;
+        REQUIRE(TrackSlots::heaviestFirst(TrackSlots::kAllTracks, weight.data(), order.data()) == engine::kTracks);
+        for (unsigned i = 0; i < order.size(); ++i)
+            CHECK(order[i] == (equal ? i : order.size() - i - 1));
+    }
 }
 
 namespace

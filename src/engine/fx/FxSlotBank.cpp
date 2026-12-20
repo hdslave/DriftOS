@@ -188,6 +188,18 @@ AnalogFilterControls FxSlotBank::analogFilterControls() const noexcept
             .slot = analogControllerSlot_};
 }
 
+void FxSlotBank::refreshHostedInserts(int track) noexcept
+{
+    const auto bit = 1u << track;
+    hostedInserts_ &= ~bit;
+    for (int u = 0; u < kInsertUnits; ++u)
+        if (plugin(insertSlot(track, u)) != nullptr)
+        {
+            hostedInserts_ |= bit;
+            return;
+        }
+}
+
 void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
 {
     if (! validSlot(s))
@@ -197,6 +209,8 @@ void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
     if (old == node)
         return;
     cell = node;
+    if (s < kInsertSlots)
+        refreshHostedInserts(s / kInsertUnits);
     attachPlugin(s);
     if (old != nullptr)
         old->drop(ctx_); // never run again here
@@ -204,6 +218,7 @@ void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
 
 void FxSlotBank::clearPlugins() noexcept
 {
+    hostedInserts_ = 0;
     for (int s = 0; s < kFxSlots; ++s)
     {
         plugins_[static_cast<std::size_t>(s)] = nullptr;
@@ -575,6 +590,8 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
         setGliding(static_cast<int>(sb), ga);
         std::swap(plugins_[sa], plugins_[sb]); // a PLUGIN insert's hosted effect stays with its processor's Plugin
     }
+    refreshHostedInserts(a);
+    refreshHostedInserts(b);
     std::swap(insertOrder_[static_cast<std::size_t>(a)], insertOrder_[static_cast<std::size_t>(b)]);
     selectAnalogController();
     if (metered_ >= 0)

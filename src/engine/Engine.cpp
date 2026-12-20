@@ -761,7 +761,7 @@ void Engine::publishFeed() noexcept
     meter.filterPoint = point;
     meter.filterTrack = track;
     fx_.publishInserts(router_.padState().selected, feedAcc_.fxInserts);
-    mix::publishTrackLive(mixer_, sources_, feedAcc_.trackLive);
+    mix::publishTrackLive(mixer_, sources_, feedAcc_.trackLive, mixer_.takeLevelChanges());
     feedAcc_.midiActivity = midi_.out().activity();
     feedAcc_.scalePads = midi_.scalePadHits();
     for (int t = 0; t < kTracks; ++t)

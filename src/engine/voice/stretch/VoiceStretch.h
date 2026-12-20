@@ -66,6 +66,10 @@ public:
         projectBpm_ = projectBpm;
         sampleBpm_ = sampleBpm;
     }
+    bool sameTempo(double projectBpm, float sampleBpm) const noexcept
+    {
+        return sampleBpm > 0.0f && sampleBpm == sampleBpm_ && projectBpm == projectBpm_;
+    }
     double projectBpm() const noexcept { return projectBpm_; }
     double sampleBpm(const SampleBuffer* b, bool stock = false) noexcept; // known or estimated (0 without a buffer)
     StretchPlan plan(StretchMode mode, float cents, const SampleBuffer* b, bool stock = false) noexcept;

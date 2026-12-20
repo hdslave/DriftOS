@@ -116,6 +116,8 @@ public:
     // Audio thread: the hosted effect slot `s` runs while it holds PLUGIN (null = none: inserts and MASTER pass, SEND
     // returns silence). The one it replaces lets go of the audio thread in this call (HostedEffect::drop).
     void setPlugin(int s, ::fx::HostedEffect* node) noexcept;
+    // Include bypassed and disabled plug-ins. They still belong on the caller's thread.
+    std::uint32_t hostedInserts() const noexcept { return hostedInserts_; }
     ::fx::HostedEffect* plugin(int s) const noexcept
     {
         return validSlot(s) ? plugins_[static_cast<std::size_t>(s)] : nullptr;
@@ -304,6 +306,8 @@ private:
     ::fx::ProcessContext ctx_{44100.0, 120.0, false, 0u, {}, 0};
     std::array<SlotParams, kFxSlots> state_{};
     std::array<::fx::HostedEffect*, kFxSlots> plugins_{};
+    std::uint32_t hostedInserts_ = 0;
+    void refreshHostedInserts(int track) noexcept;
     std::array<std::int8_t, 3> pluginType_{-1, -1, -1}; // PLUGIN's type index per slot kind (Insert, Send, Master)
     std::vector<const ::fx::EffectDescriptor*> insertTypes_, sendTypes_, masterTypes_;
     std::vector<std::uint8_t> insertGlide_;     // per insert type: the knobs whose lock ends glide (build())

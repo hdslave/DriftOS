@@ -109,7 +109,12 @@ public:
     // The engine's stretcher bank and this voice's lane (message thread, before the device starts),
     // and every block the transport tempo and the sample's BPM (0 = unknown, PLY-031 estimate).
     void attachStretch(stretch::StretcherBank* bank, int lane) noexcept { stretch_.attach(bank, lane); }
-    void setTempo(double projectBpm, float sampleBpm) noexcept { stretch_.setTempo(projectBpm, sampleBpm); }
+    void setTempo(double projectBpm, float sampleBpm) noexcept
+    {
+        if (playMode_ == StretchMode::Resample && ! stretch_.sameTempo(projectBpm, sampleBpm))
+            checkRate_ = true;
+        stretch_.setTempo(projectBpm, sampleBpm);
+    }
     // The MASTER TEMPO starts this block's queue (and a start deferred from the last block) will ask to prime, and
     // the engine's grant for them (block start, before the render; see StretcherBank::grantPrimes).
     int masterTempoStarts() const noexcept;
@@ -216,6 +221,7 @@ private:
     bool stockTempo_ = false;                 // the MASTER TEMPO backend latched for this note
     void updateScratch() noexcept;
     StretchMode playMode_ = StretchMode::Off;  // the main note's effective mode
+    bool checkRate_ = true;
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
     bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget
     Event deferredEvent_ {};

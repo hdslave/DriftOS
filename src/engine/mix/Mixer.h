@@ -240,6 +240,13 @@ public:
         std::int8_t pan;
     };
     Levels levels(int track) const noexcept { return levels_[static_cast<std::size_t>(track)]; }
+    // One consumer, the engine's retained TrackLive snapshot. Pitch is independent of the mixer.
+    bool takeLevelChanges() noexcept
+    {
+        const bool changed = levelsChanged_;
+        levelsChanged_ = false;
+        return changed;
+    }
     // What the strip plays now: the stored value, the step's lock over it, then the modulation (tests, UI).
     StripParams applied(int track) const noexcept { return effective(track); }
     int scene() const noexcept { return scene_; } // the scene whose stored strips play (setScene)
@@ -303,6 +310,7 @@ private:
     std::array<std::array<StripParams, kTracks>, kScenes> params_ {};
     std::array<LockState, kTracks> locks_ {};
     std::array<Levels, kTracks> levels_ {};
+    bool levelsChanged_ = true;
     std::array<std::array<float, 3>, kTracks> mod_ {}; // StripMod offsets (index units)
     std::array<std::array<float, 3>, kTracks> override_ {}; // StripMod overrides (index units), when overridden_
     std::array<std::array<float, 3>, kTracks> overrideWeight_ {};
