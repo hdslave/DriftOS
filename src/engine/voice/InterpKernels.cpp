@@ -65,6 +65,18 @@ namespace
 {
 using base::simd::F32x4;
 
+// Only the ARMv7-A target without FMA uses this instruction. Its VMLA rounds the
+// product before the addition (ARM ARM A8.8.338). The same intrinsic on AArch64
+// can fuse the two roundings, which would change both weights and output samples.
+APP_ALWAYS_INLINE F32x4 accumulateTap(F32x4 sum, F32x4 value, F32x4 weight) noexcept
+{
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    return {vmlaq_f32(sum.v, value.v, weight.v)};
+#else
+    return sum + value * weight;
+#endif
+}
+
 // One channel's 4 output frames: rows a…d are the taps of frames 0…3; transposed, row m holds tap m of every frame.
 // Summed in the scalar reference's order: ((t0·wm1 + t1·w0) + t2·w1) + t3·w2.
 APP_ALWAYS_INLINE F32x4 hermiteGroup(const float* s, const std::ptrdiff_t (&i)[4], F32x4 wm1, F32x4 w0, F32x4 w1,
@@ -73,7 +85,8 @@ APP_ALWAYS_INLINE F32x4 hermiteGroup(const float* s, const std::ptrdiff_t (&i)[4
     F32x4 t0 = F32x4::load(s + i[0]), t1 = F32x4::load(s + i[1]);
     F32x4 t2 = F32x4::load(s + i[2]), t3 = F32x4::load(s + i[3]);
     base::simd::transposeFrames(t0, t1, t2, t3);
-    return t0 * wm1 + t1 * w0 + t2 * w1 + t3 * w2;
+    const auto first = accumulateTap(t0 * wm1, t1, w0);
+    return accumulateTap(accumulateTap(first, t2, w1), t3, w2);
 }
 
 template <int Channels>
@@ -99,7 +112,8 @@ Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* 
     Phase p = static_cast<Phase>(pos) - kOne;
     // Walk the two destinations directly. Keeping the group index out of the tap gather
     // frees an ARMv7 register for the Q32 cursor without moving addresses through NEON.
-    while (groups-- > 0)
+    const float* const end = d0 + groups * 4;
+    while (d0 != end)
     {
         const Phase p1 = p + increment, p2 = p1 + increment, p3 = p2 + increment;
         const F32x4 x = fractions.next([&] {
@@ -110,12 +124,12 @@ Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* 
         // Halving a Q32 fraction is exact. Share that product between the two outer weights.
         const F32x4 x2 = x * x;
         const F32x4 halfX = half * x;
-        const F32x4 wm1 = ((one - halfX) * x - half) * x;
+        const F32x4 wm1 = accumulateTap(F32x4::splat(-0.5f), one - halfX, x) * x;
         const F32x4 scaled = oneHalf * x;
-        const F32x4 w0 = (scaled - twoHalf) * x2 + one;
+        const F32x4 w0 = accumulateTap(one, scaled - twoHalf, x2);
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
         // ARMv7 NEON always rounds to nearest, so the negative product is exactly the negation of scaled.
-        const F32x4 w1 = ((two - scaled) * x + half) * x;
+        const F32x4 w1 = accumulateTap(half, two - scaled, x) * x;
 #else
         // Preserve the signed multiply on backends that can round toward positive or negative infinity.
         const F32x4 w1 = ((x * -1.5f + two) * x + half) * x;
@@ -135,7 +149,7 @@ Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* 
 void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept
 {
     const int groups = frames / 4;
-    if (groups == 0)
+    if (groups <= 0)
         return scalar::hermite4(src, channels, pos, step, dst, frames);
     const Fixed p = channels == 2 ? hermiteBody<2>(src, pos, step, dst, groups)
                                   : hermiteBody<1>(src, pos, step, dst, groups);

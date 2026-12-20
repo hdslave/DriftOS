@@ -103,6 +103,21 @@ TEST_CASE("voice.hermite: the vector kernel matches the scalar reference bit for
     CHECK(mismatches == 0);
 }
 
+TEST_CASE("voice.hermite: the tap product rounds before cancellation", "[voice][interp][simd]")
+{
+    // At half phase the first weights are -1/16 and 9/16. Rounding the second
+    // product to float cancels the first exactly. A fused add leaves 2^-31.
+    const float left[] {0x1.200002p-1f, 0x1.000002p-4f, 0.0f, 0.0f};
+    const float right[] {-left[0], -left[1], 0.0f, 0.0f};
+    const float* src[] {left, right};
+    float l[4], r[4];
+    float* dst[] {l, r};
+    k::vector::hermite4(src, 2, k::kOne + k::kOne / 2, 0, dst, 4);
+    for (const auto* channel : dst)
+        for (int frame = 0; frame < 4; ++frame)
+            CHECK(std::bit_cast<std::uint32_t>(channel[frame]) == 0u);
+}
+
 TEST_CASE("voice.hermite: tap transpose preserves frame order and all sample bits", "[voice][interp][simd]")
 {
     using base::simd::F32x4;
