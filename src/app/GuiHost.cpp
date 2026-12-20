@@ -295,6 +295,8 @@ void GuiHost::touch(const hal::TouchEvent& t, double nowMs)
                                                       : gui::touch::kUp;
     e.x = static_cast<std::int16_t>(t.x);
     e.y = static_cast<std::int16_t>(t.y);
+    e.rawX = static_cast<std::int16_t>(t.rawX);
+    e.rawY = static_cast<std::int16_t>(t.rawY);
     e.timeNs = t.timeNs;
     e.source = hal::kSourceVirtual;
     if (! admit(e, nowMs))

@@ -71,3 +71,20 @@ TEST_CASE("Touch calibration: degenerate or implausible touches are refused", "[
     CHECK_FALSE(app::touchcal::recalibrate(current, {{{10, 10}, {178, 10}, {94, 74}}}, kTargets));
     CHECK(app::touchcal::recalibrate(current, kTargets, kTargets)); // exact touches: the same map
 }
+
+TEST_CASE("Touch calibration: raw taps recover the map without the old screen projection", "[app][touch]")
+{
+    const hal::TouchCalibration factory {-0.84f, 0, 825, 0, 0.52f, -16};
+    const std::array<Point, 3> raw {{{900, 220}, {100, 220}, {500, 740}}};
+    const auto next = app::touchcal::fromRaw(factory, raw, kTargets);
+    REQUIRE(next);
+    for (std::size_t i = 0; i < raw.size(); ++i)
+    {
+        CHECK(apply(*next, raw[i]).x == Catch::Approx(kTargets[i].x).margin(0.002));
+        CHECK(apply(*next, raw[i]).y == Catch::Approx(kTargets[i].y).margin(0.002));
+    }
+
+    auto swapped = raw;
+    std::swap(swapped[0], swapped[1]);
+    CHECK_FALSE(app::touchcal::fromRaw(factory, swapped, kTargets));
+}

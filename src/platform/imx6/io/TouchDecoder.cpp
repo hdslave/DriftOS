@@ -72,7 +72,7 @@ bool TouchDecoder::decode(const std::uint8_t* f, std::int64_t t, hal::TouchEvent
     lastRawX_ = rx;
     lastRawY_ = ry;
     auto emit = [&](hal::TouchEvent::Kind k) {
-        out = {k, x_, y_, 0, t};
+        out = {k, x_, y_, 0, t, contactX_, contactY_};
         return true;
     };
     if (! down_)
@@ -81,6 +81,8 @@ bool TouchDecoder::decode(const std::uint8_t* f, std::int64_t t, hal::TouchEvent
         if (candidate_ < r.stableFrames)
             return false;
         touchToScreen(calibration_, rx, ry, x_, y_);
+        contactX_ = rx;
+        contactY_ = ry;
         down_ = true;
         outside_ = 0;
         return emit(hal::TouchEvent::Kind::Down);
@@ -96,6 +98,8 @@ bool TouchDecoder::decode(const std::uint8_t* f, std::int64_t t, hal::TouchEvent
     outside_ = 0;
     if (! steady)
         return false; // wait for the next sample to confirm a jump
+    contactX_ = rx;
+    contactY_ = ry;
     int x = 0, y = 0;
     touchToScreen(calibration_, rx, ry, x, y);
     if (std::abs(x - x_) < r.deadbandPx && std::abs(y - y_) < r.deadbandPx)

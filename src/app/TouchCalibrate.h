@@ -26,4 +26,8 @@ hal::TouchCalibration compose(const hal::TouchCalibration& after, const hal::Tou
 std::optional<hal::TouchCalibration> recalibrate(const hal::TouchCalibration& current,
                                                  const std::array<Point, 3>& touched,
                                                  const std::array<Point, 3>& targets) noexcept;
+// Solve panel taps against the factory map, without ever clipping them to the screen edges.
+std::optional<hal::TouchCalibration> fromRaw(const hal::TouchCalibration& factory,
+                                            const std::array<Point, 3>& raw,
+                                            const std::array<Point, 3>& targets) noexcept;
 } // namespace app::touchcal

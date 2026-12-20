@@ -15,6 +15,7 @@ namespace platform::imx6::io
 {
 inline constexpr const char* kTouchCalibrationFile = "touch-calibration";
 
+bool validTouchCalibration(const hal::TouchCalibration& c) noexcept;
 std::string formatTouchCalibration(const hal::TouchCalibration& c);
 // Nothing for a foreign or damaged text, or a map that cannot be a screen's (not finite, folded flat, or sending the
 // raw contact rectangle's centre off the screen).

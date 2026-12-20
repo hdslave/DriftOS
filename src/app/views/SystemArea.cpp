@@ -627,23 +627,24 @@ private:
     std::uint32_t quickHold_ = 0;
     std::vector<std::string> quickSeen_;
 
-    // TOUCH PANEL CALIBRATION: the correction of the three points, on top of the calibration in use.
+    // Solve from raw panel taps so an existing bad map neither clips nor distorts the measurements.
     bool calibrate()
     {
         auto* touch = ctx_.platform != nullptr ? ctx_.platform->touch() : nullptr;
-        const auto current = touch != nullptr ? touch->calibration() : std::nullopt;
-        if (! current)
+        const auto factory = touch != nullptr ? touch->factoryCalibration() : std::nullopt;
+        if (! factory)
             return false;
         std::array<touchcal::Point, 3> targets {};
         for (std::size_t i = 0; i < targets.size(); ++i)
             targets[i] = {static_cast<float>(calibration::kTargets[i].x), static_cast<float>(calibration::kTargets[i].y)};
-        const auto next = touchcal::recalibrate(*current, touched_, targets);
+        const auto next = touchcal::fromRaw(*factory, touched_, targets);
         if (! next)
         {
             APP_LOG_INFO("touch", "calibration refused: the touches are too far from the crosses");
             return false;
         }
-        touch->setCalibration(*next);
+        if (! touch->setCalibration(*next))
+            return false;
         APP_LOG_INFO("touch", "calibration: x = %.4f·x + %.4f·y + %.2f, y = %.4f·x + %.4f·y + %.2f",
                      static_cast<double>(next->a), static_cast<double>(next->b), static_cast<double>(next->c),
                      static_cast<double>(next->d), static_cast<double>(next->e), static_cast<double>(next->f));
