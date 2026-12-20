@@ -1244,7 +1244,9 @@ TEST_CASE("live take: TRACK CYCLE waits for the selected track and records its s
     runMarked(host, frame);
     // Forward REC allocates its ring at arm time. RETRO already had an input history.
     const auto ringOrigin = frame - rig.view().hub->ring.head();
-    const auto cycleInRing = next - ringOrigin;
+    const auto latency = rig.status().latency.load(); // LINE IN reaches the capture ring one block late.
+    REQUIRE(latency == engine::kBlockFrames);
+    const auto cycleInRing = next - ringOrigin + latency;
     auto& lane = rig.status().lane(3);
     CHECK(static_cast<cap::LiveState>(lane.liveState.load()) == cap::LiveState::Armed);
     CHECK(std::abs(lane.cycle.at.load() - cycleInRing) <= 1);
