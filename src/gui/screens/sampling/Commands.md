@@ -21,7 +21,7 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | `sampling.paulStretch` | track | scene | | Stretch the selection into a new named WAV at 1–16× duration. RENDER shows the length and size before saving. The track loads the whole copy with its loop, slice points and region locks scaled in one undo step. Playback stretch switches off. The known source tempo scales down so the bar count stays the same. |
 | `sampling.trim` | track | scene | | Copy the selection to `Recordings/`, then assign it with rebased slice points and region locks as one undo step. |
 | `sampling.saveSelection.<name>` | track | scene | 1 = SAVE & REPLACE | SAVE SELECTION: the selection written to `Samples/Saved/<project>/<name>.wav` in the library (the name rides on the id: UiCommand carries no text); SAVE & REPLACE also loads it onto the track |
-| `sampling.saveRecording.<name>` | track | scene | 1 = SAVE & REPLACE | The SAVE rail opens SAVE RECORDING for a temporary take. The take’s own name keeps the file already in `Recordings/`. A new name writes a copy there, and SAVE & REPLACE assigns that copy in one undo step, preserving playback and slices. |
+| `sampling.saveRecording.<name>` | track | scene | 1 = SAVE & REPLACE | The SAVE CHANGES button opens SAVE RECORDING for a temporary take. The take’s own name keeps the file already in `Recordings/`. A new name writes a copy there, and SAVE & REPLACE assigns that copy in one undo step, preserving playback and slices. |
 | `sampling.set` | setting (`SamplingSetting`) | value | | a session value changed (SOURCE, REC THRESHOLD, REC LENGTH, REC QUANTIZE, live TRACK, REC LENGTH, LOOP AFTER REC, NUDGE, RETRO, INPUT MONITOR). These have no catalogue row; the session keeps them and mirrors them in `SamplingView::settings`. INPUT MONITOR (`live.monitor`, OFF first as on the stock unit) switches the input monitor while LIVE SAMPLING is open |
 | `live.screen` | 1 open / 0 closed | | | LIVE SAMPLING opened or closed: `live.mode` (the live sampler listens) follows it, and the input monitor is on while it is open and INPUT MONITOR is ON. While it is open the monitor (the engine's SOURCE) is the screen's track's input (`live.source`); once closed it is SAMPLING/EDIT's again |
 | `live.source` | track | input code | | a track's input for its live takes (`model/InputCodes.h`: 0 LINE IN, 1 LINE IN L, 2 LINE IN R, 3 RESAMPLE, 4 … USB pairs and channels). A session value per track (not saved), LINE IN first. A mono input's take is one channel (`FinishedTake::channels` 1, `side` its ring channel). Refused while the track's take is armed, records or overdubs |
@@ -62,8 +62,8 @@ File edits keep writing known tempo to the new file's `.dat` sidecar.
   CANCEL · SAVE & REPLACE (primary) · SAVE.
 - `sampling.discard`: `Unsaved recording`, `Discard the recording?`, CANCEL / DISCARD / SAVE… (UID-784). The screen's
   LeaveGuard opens it when the selected track plays an unsaved take. SAVE… runs `sampling.keep` for the full
-  recording. SAVE SELECTION remains available separately in EDIT. After SAVE or DISCARD, the next BACK or HOME
+  recording. EDIT › SAVE SELECTION exports only the selection. On a saved sample, SAVE CHANGES opens SAVE SELECTION directly. After SAVE or DISCARD, the next BACK or HOME
   leaves the screen.
 
-- `sampling.saveRecording`: SAVE on a temporary take proposes the take's own name. SAVE & REPLACE loads a named copy onto the
+- `sampling.saveRecording`: SAVE CHANGES on a temporary take proposes the take's own name. SAVE & REPLACE loads a named copy onto the
   track, and SAVE writes the copy while leaving the track on its original file.
