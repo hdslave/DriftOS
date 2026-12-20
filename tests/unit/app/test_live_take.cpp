@@ -1259,6 +1259,84 @@ TEST_CASE("live take: TRACK CYCLE waits for the selected track and records its s
     REQUIRE(rig.cmd("live.screen", 0));
 }
 
+TEST_CASE("live take: TRACK CYCLE cancels an armed take when its scene is left", "[live-cycle]")
+{
+    Rig rig(scratch("cycle-scene"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    rig.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(rig.bus().project());
+    REQUIRE(rig.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectPatternQuantize,
+                                                            base::Scope::project(), 0)));
+    REQUIRE(rig.cmd("live.screen", 1));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, cap::kLiveTrackCycle));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    std::int64_t frame = 0;
+    while (frame < kBeatFrames)
+        runMarked(host, frame);
+
+    auto& lane = rig.status().lane(3);
+    REQUIRE(rig.cmd("live.arm", 0, 3));
+    runMarked(host, frame);
+    REQUIRE(static_cast<cap::LiveState>(lane.liveState.load()) == cap::LiveState::Armed);
+    const auto ack = lane.liveArmAck.load();
+    REQUIRE(ack != 0);
+    namespace br = engine::bridge;
+    REQUIRE(host.bridge().post(br::SwitchMsg {br::SwitchOp::Request, 1, 0, true, 0.0f}));
+    while (frame < kBarFrames + 2 * kBeatFrames)
+        runMarked(host, frame);
+    CHECK(host.engine().switcher().state().scene == 1);
+    CHECK(static_cast<cap::LiveState>(lane.liveState.load()) == cap::LiveState::Idle);
+    CHECK(lane.liveArmAck.load() == ack);
+    CHECK(lane.liveSeq.load() == 0);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: TRACK CYCLE uses the Follow Action source grid at the takeover and later", "[live-cycle]")
+{
+    const bool after = GENERATE(false, true);
+    CAPTURE(after);
+    Rig rig(scratch("cycle-follow"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    rig.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(rig.bus().project());
+    const auto replace = [&](int index, auto update) {
+        auto pattern = std::make_unique<model::Pattern>(
+            rig.bus().project().scenes[0].patterns[static_cast<std::size_t>(index)]);
+        update(*pattern);
+        REQUIRE(rig.bus().execute(edit::makeExchange("TRACK FOLLOW", edit::patternSlot(base::SceneIndex {0},
+                                                            base::PatternIndex {index}), std::move(pattern))));
+    };
+    replace(0, [](model::Pattern& p) { p.trackFollow[3] = {model::FollowAction::Goto, 1, 100, 1}; });
+    replace(1, [](model::Pattern& p) {
+        p.loops.length[3] = 5;
+        p.loops.rate[3] = model::TrackRate::Eighth;
+    });
+    constexpr double bpm = 126.0;
+    constexpr std::int64_t beat = 21000, pass = 4 * beat, span = 5 * beat / 2;
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, bpm));
+    REQUIRE(rig.cmd("live.screen", 1));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, cap::kLiveTrackCycle));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    std::int64_t frame = 0;
+    while (frame < (after ? pass + beat : beat))
+        runMarked(host, frame);
+    const auto origin = frame - std::llround(host.feed().ppq * static_cast<double>(beat));
+    const auto edge = origin + pass + (after ? span : 0);
+    REQUIRE(rig.router.command({"live.arm", 0, 3, 1}));
+    runMarked(host, frame);
+    const auto ringOrigin = frame - rig.view().hub->ring.head();
+    const auto latency = rig.status().latency.load();
+    while (frame < edge + 2 * engine::kBlockFrames)
+        runMarked(host, frame);
+    auto& lane = rig.status().lane(3);
+    CHECK(static_cast<cap::LiveState>(lane.liveState.load()) == cap::LiveState::Recording);
+    CHECK(lane.liveLength.load() == span);
+    CHECK(std::abs(lane.liveStart.load() - (edge - ringOrigin + latency)) <= 1);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
 TEST_CASE("live take: armed in the pre-count, the take starts on playback's first frame, where the ring view drew it "
           "all along, with PATTERN QUANTIZE OFF too, also where PPQ 0 falls between two frames")
 {

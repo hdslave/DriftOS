@@ -272,7 +272,8 @@ public:
         double beats = 0.0;
     };
     // Unswung start of the next cycle and the track's nominal length for LIVE SAMPLING.
-    CaptureCycle captureCycle(const BlockContext& ctx, const BlockBuffers::Timing& timing, int track) const noexcept;
+    void captureCycles(const BlockContext& ctx, const BlockBuffers::Timing& timing, unsigned tracks,
+                       std::array<CaptureCycle, kTracks>& cycles) const noexcept;
     double phaseOrigin() const noexcept { return cur_.origin; }       // POLYMETER: where the current run began (PPQ)
     long long patternPass() const noexcept { return cur_.pass; }
     double runStart() const noexcept { return cur_.runStart; }        // where the current run began to play (PPQ)
@@ -309,6 +310,7 @@ private:
         bool dry = false; // NoteEvent::dry
     };
 
+    static double playbackBegin(const BlockContext& ctx) noexcept;
     Where follow(const BlockContext& ctx, const BlockBuffers::Timing& timing) const noexcept;
     void emit(const Where& w, double a, double b, bool current, notes::NoteRouter& router, int frameEnd) noexcept;
     // The step the hit was recorded on, −1 = none.
