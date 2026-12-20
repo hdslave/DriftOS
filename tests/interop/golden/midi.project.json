@@ -50,7 +50,7 @@
             "triggerOn": 1
           },
           "midi": {
-            "notes": [48, 7, -5, 0],
+            "notes": [48, 7, -5, 0, 0, 0, 0, 0],
             "velocity": 94,
             "length": 2,
             "pitchBend": -2000,
