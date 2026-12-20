@@ -1566,7 +1566,10 @@ TEST_CASE("track area: LFO destinations follow the catalogue and the inserts' ef
     };
     const int pitch = static_cast<int>(params::ParamId::PlaybackPitch);
     const int fx1 = static_cast<int>(params::ParamId::Fx1P1);
-    CHECK(indexOf(pitch) == 1); // PLAYBACK first
+    // PLAYBACK comes first, with targets in catalogue order.
+    CHECK(indexOf(static_cast<int>(params::ParamId::PlaybackStart)) == 1);
+    CHECK(indexOf(static_cast<int>(params::ParamId::PlaybackLength)) == 2);
+    CHECK(indexOf(pitch) == 3);
     CHECK(indexOf(fx1) < 0);    // no effect in FX1
     CHECK(indexOf(static_cast<int>(params::ParamId::MidiVelocity)) < 0);
 
