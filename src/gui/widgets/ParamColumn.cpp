@@ -76,7 +76,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
 
     const bool fineFlag = c.fine && ! c.disabled;
     const float fineWidth = fineFlag && ctx.measure ? ctx.measure(TextStyleId::Caption, "FINE") + 6 : 0;
-    const float captionInset = std::max(24.0f, 8 + fineWidth + (c.locked ? 24.0f : 0.0f));
+    const bool showLock = c.locked || c.pinned;
+    const float captionInset = std::max(24.0f, 8 + fineWidth + (showLock ? 24.0f : 0.0f));
     const float captionRoom = 2 * (halfRoom - captionInset);
     // The caption as large as its room allows, a size at a time before it is shortened (every theme).
     auto captionStyle = c.mappedName
@@ -100,7 +101,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
                             captionStyle, labelInk, label);
     else
         dl.text(cx, CapMid{captionY}, Align::Centre, captionStyle, labelInk, label, spacing);
-    if (c.locked)
+    if (showLock)
         glyph::draw(dl, glyph::Kind::Lock, cx + labelWidth / 2 + 6, captionY - 6, 12, p.mod);
     if (fineFlag)
         dl.text(cx + halfRoom - 8, CapMid{captionY}, Align::Right, TextStyleId::Caption, p.accent, "FINE");

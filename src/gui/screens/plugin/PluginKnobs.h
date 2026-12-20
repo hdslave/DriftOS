@@ -19,6 +19,17 @@
 namespace gui::screens
 {
 struct PluginPageView;
+struct PluginParamView;
+
+struct PluginKnob
+{
+    ColumnSpec spec{};
+    FixedText<32> name{};
+    FixedText<64> value{};
+    std::uint32_t id = UINT32_MAX;
+
+    void fill(ScreenHost& host, const PluginParamView* param, ParamColumnModel& column);
+};
 
 class PluginKnobs
 {
@@ -36,9 +47,7 @@ public:
 private:
     const PluginPageView* view() const;
     ScreenHost* host_;
-    mutable std::array<ColumnSpec, base::kKnobs> specs_ {};
-    mutable std::array<FixedText<32>, base::kKnobs> names_ {};
-    mutable std::array<FixedText<64>, base::kKnobs> values_ {};
+    mutable std::array<PluginKnob, base::kKnobs> knobs_ {};
     mutable std::array<StripSpec, 2> strips_ {};
     mutable std::array<FixedText<48>, 2> tabs_ {};
     mutable int current_ = -1;

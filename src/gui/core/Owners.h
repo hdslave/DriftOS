@@ -5,6 +5,7 @@
 
 #include "gui/core/ColumnSpec.h"
 #include "gui/core/Presets.h"
+#include "gui/core/ScreenHost.h"
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/Widget.h"
 #include "gui/widgets/ParamColumn.h"
@@ -82,6 +83,8 @@ public:
     }
     // A tap on a bound column, after excluding drags, SHIFT resets and step locks.
     virtual void stripTap(std::string_view key) { (void)key; }
+    // Capture a dynamic column's displayed target at touch-down, to be checked again on release.
+    virtual UiCommand stripTapCommand(int) const { return {}; }
     virtual bool stripReset(int column0, std::string_view key)
     {
         (void)column0, (void)key;

@@ -175,6 +175,24 @@ bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::stri
     return true;
 }
 
+bool setHomePin(edit::CommandBus& bus, int scene, int track, int knob, std::string key)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks || knob < 0 || knob > 1)
+        return false;
+    const auto& t = bus.project().scenes[scene].tracks[track];
+    if (t.type != model::TrackType::Plugin || t.plugin.id.empty() || t.isFrozen())
+        return false;
+    auto pins = t.plugin.homePins;
+    if (pins[knob] == key || (! key.empty() && pins[1 - knob] == key))
+        return false;
+    pins[knob] = std::move(key);
+    using Pins = decltype(pins);
+    const edit::ExchangeSlot<Pins> slot{
+        [](model::Project& p, const edit::StructuralChange& w) noexcept -> Pins&
+        { return slots::trackOf(p, w).plugin.homePins; }, slots::trackChange(edit::Structure::PluginHome, scene, track)};
+    return bus.execute(edit::makeSetValue("PLUGIN HOME KNOB", slot, std::move(pins), edit::Coalesce::No));
+}
+
 bool setTrackPreset(edit::CommandBus& bus, int scene, int track, const std::string& stateId,
                     const std::string& presetRef, std::string_view label, const model::PresetMark* mark)
 {

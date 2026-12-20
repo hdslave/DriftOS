@@ -488,6 +488,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             if (s >= 0 && c.pattern.valid())
                 masks[static_cast<std::size_t>(s)] |= 1ull << c.pattern.value();
             break;
+        case Structure::PluginHome:
         case Structure::PluginXy:
         case Structure::Name:
         case Structure::Ribbon:

@@ -267,6 +267,7 @@ APP_FIELD(PluginInstrument, bypass, 4, "plugin.bypass")
 APP_FIELD(PluginInstrument, preset, 5, "")
 APP_FIELD(PluginInstrument, mark,   6, "")
 APP_FIELD(PluginInstrument, frozen, 7, "")
+APP_FIELD(PluginInstrument, homePins, 8, "")
 APP_MODEL_END(PluginInstrument)
 
 APP_MODEL_STRUCT(MotionPoint)

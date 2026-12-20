@@ -2,7 +2,8 @@
 // template content+meter, context bar menu, the TrackTile grid and the MASTER meter (a touch on it opens MASTER METER),
 // knob strip VOLUME, PAN, PITCH, TIME STRETCH, LOOP, TRIGGER MODE of the selected sample track. THRU has no playback
 // columns. MIDI and AS-1 show note, velocity and length, with the chord intervals available on MIDI tracks. A PLUGIN
-// track shows VOLUME, PAN and TRANSPOSE, then VELOCITY (the track's ON/OFF switch). The last two knobs stay empty.
+// track shows VOLUME, PAN and TRANSPOSE, then VELOCITY (the track's ON/OFF switch). Knobs 5 and 6 follow recent
+// plug-in edits. Tap either parameter to keep it there, then tap it again to follow edits.
 #include "gui/screens/home/TrackGrid.h"
 
 #include "gui/core/Feeds.h"
@@ -11,6 +12,7 @@
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/miditrack/SynthPresetView.h"
+#include "gui/screens/plugin/PluginView.h"
 #include "gui/screens/touchstrip/TouchStripView.h"
 #include "gui/widgets/Button.h"
 
@@ -37,7 +39,7 @@ constexpr StripSpec kHomeMidiStrip {
 constexpr StripSpec kHomeAs1Strip {"TRACK {track}", {"midi.note", "midi.velocity", "midi.length", "", "", ""}};
 constexpr StripSpec kHomePluginStrip {
     "TRACK {track}",
-    {"track.volume", "track.pan", "seq.transpose", "env.velocitySensitive", "", ""}};
+    {"track.volume", "track.pan", "seq.transpose", "env.velocitySensitive", kHomePluginKeys[0], kHomePluginKeys[1]}};
 
 constexpr std::string_view kNumbers[] = {"#01", "#02", "#03", "#04", "#05", "#06", "#07", "#08",
                                          "#09", "#10", "#11", "#12", "#13", "#14", "#15", "#16"};
@@ -113,8 +115,56 @@ const StripSpec* TrackGrid::contextualStrip() const
     }
 }
 
+const PluginPageView* TrackGrid::pluginPage() const
+{
+    return contextualStrip() == &kHomePluginStrip ? host_->viewAs<PluginPageView>("plugin.page") : nullptr;
+}
+
+const ColumnSpec* TrackGrid::stripSpec(std::string_view key) const
+{
+    const int i = homePluginIndex(key);
+    return i >= 0 ? &pluginKnobs_[i].spec : nullptr;
+}
+
+void TrackGrid::stripColumn(int column, ParamColumnModel& model) const
+{
+    const int i = column - kFirstHomePluginKnob;
+    if (i < 0 || column >= base::kKnobs || model.spec != &pluginKnobs_[i].spec)
+        return;
+    const auto* page = pluginPage();
+    const auto* param = page && page->status == PluginPageView::Status::Live ? &page->home[i] : nullptr;
+    pluginKnobs_[i].fill(*host_, param, model);
+    pluginKnobScope_ = host_->state().trackScope();
+}
+
+bool TrackGrid::stripTurn(int column, const ColumnSpec& spec, int detents, bool fine)
+{
+    const int i = column - kFirstHomePluginKnob;
+    if (i < 0 || column >= base::kKnobs || &spec != &pluginKnobs_[i].spec)
+        return false;
+    host_->command({"plugin.home.turn", i, detents, fine ? 1 : 0});
+    return true;
+}
+
+UiCommand TrackGrid::stripTapCommand(int column) const
+{
+    const int i = column - kFirstHomePluginKnob;
+    if (i < 0 || column >= base::kKnobs || contextualStrip() != &kHomePluginStrip ||
+        pluginKnobScope_ != host_->state().trackScope() || pluginKnobs_[i].id == UINT32_MAX)
+        return {};
+    return {"plugin.home.pin", i, static_cast<int>(pluginKnobs_[i].id)};
+}
+
+bool TrackGrid::stripReset(int, std::string_view key)
+{
+    const int i = homePluginIndex(key);
+    return i >= 0 && host_->command({"plugin.home.reset", i});
+}
+
 void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
 {
+    const auto* page = pluginPage();
+    drawnPluginChanges_ = page ? page->changes : 0;
     readTrigFlash(ctx.nowMs);
     for (int t = 1; t <= kTracks; ++t)
     {
@@ -133,6 +183,9 @@ bool TrackGrid::dirty(double nowMs) const
         return false;
     const auto& state = host_->state();
     const auto& feeds = host_->feeds();
+    const auto* page = pluginPage();
+    if ((page ? page->changes : 0) != drawnPluginChanges_)
+        return true;
     readTrigFlash(nowMs);
     const bool flashes = trigFlash_; // OFF: a trigger redraws nothing (the level bar still does)
     for (int t = 1; t <= kTracks; ++t)

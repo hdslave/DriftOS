@@ -22,7 +22,6 @@
 #include "plugin/clap/RemoteControls.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <span>
 
@@ -178,7 +177,8 @@ Target targetOf(AppContext& ctx, std::string_view key, std::uint16_t scope, IdTe
         link.midiFx = {slot, type, knob};
         slot = -1; // the MIDI FX slot is part of the target key
     }
-    else if (gui::screens::PluginKnobs::isKey(key) || track::PluginFx::parse(key, slot, knob))
+    else if (gui::screens::PluginKnobs::isKey(key) || gui::screens::homePluginIndex(key) >= 0 ||
+             track::PluginFx::parse(key, slot, knob))
     {
         auto* inst = instance(ctx, scene, t, slot);
         if (! inst)
@@ -189,8 +189,11 @@ Target targetOf(AppContext& ctx, std::string_view key, std::uint16_t scope, IdTe
             const auto* page = ctx.host->viewAs<gui::screens::PluginPageView>("plugin.page");
             if (! page)
                 return {};
-            const int index = gui::screens::pluginSlot(*page, key.back() - '1', ctx.state()->shift);
-            id = page->slots[static_cast<std::size_t>(index)].id;
+            const int home = gui::screens::homePluginIndex(key);
+            if (home >= 0)
+                id = page->home[home].id;
+            else
+                id = page->slots[gui::screens::pluginSlot(*page, key.back() - '1', ctx.state()->shift)].id;
             link.param = "plugin";
         }
         else
@@ -282,16 +285,7 @@ void setPlugin(AppContext& ctx, const Link& l, int scene, int t, Motion motion)
     auto* inst = instance(ctx, scene, t, slot);
     if (! inst || inst->info().id != l.pluginId || l.pluginParam.empty())
         return;
-    std::uint32_t id = CLAP_INVALID_ID;
-    if (const auto* desc = inst->lv2Description())
-        id = track::portId(*desc, l.pluginParam);
-    else
-    {
-        const auto* end = l.pluginParam.data() + l.pluginParam.size();
-        const auto r = std::from_chars(l.pluginParam.data(), end, id);
-        if (r.ec != std::errc{} || r.ptr != end)
-            return;
-    }
+    const auto id = track::parameterId(*inst, l.pluginParam);
     const auto* p = inst->param(id);
     if (track::assignable(p))
         inst->setValue(id, motion.scaled(inst->value(id), p->minValue, p->maxValue,

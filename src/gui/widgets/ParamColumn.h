@@ -41,6 +41,7 @@ struct ParamColumnModel
     std::uint8_t motion = 0;       // MOTION RECORD's M badge (MotionMark: 0 none, 1 ON, 2 OFF, 3 recording, 4 taken over)
     int motionLane = -1;           // the badge's lane (UiCommand motion.open's b)
     bool mappedName = false;       // named MIDI assignment, shown at full caption size
+    bool pinned = false;           // keep this parameter on its HOME encoder
 };
 
 class ParamColumn final : public Widget

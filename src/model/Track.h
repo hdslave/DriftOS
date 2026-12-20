@@ -322,6 +322,7 @@ struct PluginInstrument // PLUGIN tracks (plan §10.2)
     PresetMark mark {}; // the preset the state came from, for the screens (any origin, user presets too)
     Unknown unknown {};
     std::optional<FrozenLoop> frozen{};
+    std::array<std::string, 2> homePins{}; // HOME knobs 5 and 6: CLAP id or LV2 symbol, empty follows recent edits
     friend bool operator== (const PluginInstrument&, const PluginInstrument&) = default;
 };
 

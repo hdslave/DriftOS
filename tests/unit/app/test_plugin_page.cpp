@@ -239,6 +239,103 @@ TEST_CASE("plugin page: the encoders turn the live plug-in's remote-controls pag
     CHECK_FALSE(page.command("plugin.turn", 1, 1, 0));
 }
 
+TEST_CASE("plugin page: HOME follows distinct edits and pins each knob independently", "[app][plugin][page][home]")
+{
+    Rig rig;
+    auto host = rig.host();
+    makePlugin(*rig.bus, rig.engine, kSynth, "Example Synth");
+    host->frame(0, 0, -1);
+    auto& inst = host->tracks().node(0, 0)->instance();
+    app::AppContext ctx;
+    ctx.plugins = host.get();
+    app::GuiHost gui(*rig.bus, nullptr, APP_SOURCE_DIR "/resources/atlas", {}, ctx);
+    auto& shell = gui.shell();
+    platform::shared::MemorySurface screen({800, 480});
+    double now = 10;
+    const auto draw = [&] { gui.frame(screen, now += 32); };
+    using Kind = hal::ControlEvent::Kind;
+    using Touch = hal::TouchEvent::Kind;
+    const auto tap = [&](int x) {
+        gui.touch({Touch::Down, x, 432}, ++now);
+        gui.touch({Touch::Up, x, 432}, ++now);
+        draw();
+    };
+    const auto& columns = shell.strip().model().columns;
+    draw();
+    CHECK(columns[4].spec == nullptr);
+    CHECK(columns[5].spec == nullptr);
+    REQUIRE(shell.open("track.plugin"));
+    draw();
+    REQUIRE(shell.command({"plugin.turn", 1, 5}));
+    REQUIRE(shell.command({"plugin.turn", 1, 1}));
+    shell.home();
+    draw();
+    REQUIRE(columns[4].spec);
+    CHECK(columns[4].spec->label == "Cutoff");
+    CHECK(columns[4].valueText == "4954 Hz");
+    CHECK(columns[5].spec == nullptr);
+    REQUIRE(shell.command({"plugin.turn", 0, 1, 1})); // SHIFT slot 7
+    draw();
+    REQUIRE(columns[5].spec);
+    CHECK(columns[5].spec->label == "Width");
+    gui.control({Kind::Turn, hal::Control::Knob5, 1}, ++now);
+    CHECK(inst.value(sp16example::Cutoff) == Catch::Approx(5113.0));
+    gui.touch({Touch::Down, 741, 432}, ++now); // Width is still displayed
+    REQUIRE(shell.command({"plugin.turn", 2, 2})); // Width was least recently adjusted
+    draw();
+    gui.touch({Touch::Up, 741, 432}, ++now);
+    CHECK(rig.slot().homePins[1].empty());
+    CHECK(columns[4].spec->label == "Cutoff");
+    CHECK(columns[5].spec->label == "Attack");
+    tap(605);
+    CHECK(columns[4].pinned);
+    CHECK_FALSE(columns[4].locked);
+    CHECK_FALSE(columns[5].pinned);
+    REQUIRE(shell.command({"plugin.turn", 3, 2}));
+    draw();
+    CHECK(columns[4].spec->label == "Cutoff");
+    CHECK(columns[5].spec->label == "Release");
+    gui.touch({Touch::Down, 741, 450}, ++now);
+    gui.touch({Touch::Move, 741, 434}, ++now);
+    gui.touch({Touch::Up, 741, 434}, ++now);
+    CHECK(inst.value(sp16example::Release) == Catch::Approx(200 + 4 * 39.99));
+    CHECK(rig.slot().homePins[1].empty());
+    gui.touch({Touch::Down, 741, 432}, ++now);
+    gui.touch({Touch::Move, 605, 432}, ++now);
+    gui.touch({Touch::Up, 741, 432}, ++now);
+    CHECK(rig.slot().homePins[1].empty());
+    tap(741);
+    CHECK(columns[5].pinned);
+    REQUIRE(shell.command({"plugin.turn", 0, 1}));
+    draw();
+    CHECK(columns[4].spec->label == "Cutoff");
+    CHECK(columns[5].spec->label == "Release");
+    gui.control({Kind::Press, hal::Control::Shift}, ++now);
+    gui.control({Kind::Turn, hal::Control::Knob5, 1}, ++now);
+    CHECK(inst.value(sp16example::Cutoff) == Catch::Approx(5128.9));
+    tap(605); // SHIFT tap resets the value and keeps the pin
+    gui.control({Kind::Release, hal::Control::Shift}, ++now);
+    CHECK(inst.value(sp16example::Cutoff) == 4000.0);
+    CHECK(columns[4].pinned);
+    shell.selectTrack(2);
+    draw();
+    CHECK_FALSE(columns[4].pinned);
+    shell.selectTrack(1);
+    draw();
+    CHECK(columns[4].pinned);
+    tap(605);
+    CHECK_FALSE(columns[4].pinned);
+    CHECK(columns[5].pinned);
+    REQUIRE(shell.command({"plugin.turn", 2, 1}));
+    draw();
+    CHECK(columns[4].spec->label == "Attack");
+    CHECK(columns[5].spec->label == "Release");
+    REQUIRE(rig.bus->undo());
+    draw();
+    CHECK(columns[4].pinned);
+    CHECK(columns[4].spec->label == "Cutoff");
+}
+
 TEST_CASE("plugin page: the host's pages of six for a plug-in without remote controls; a missing plug-in says so",
           "[app][plugin][page]")
 {
@@ -405,6 +502,9 @@ TEST_CASE("plugin page: an org.sixteen.screen/1 plug-in's knob bank names the en
     REQUIRE(v->screenOpen);
     CHECK(v->screen.width == 780);
     CHECK(v->screen.height == 285);
+    REQUIRE(page.command("plugin.touch", 0, 587, 83));
+    REQUIRE(page.view()->home[0].name == "Cutoff");
+    CHECK(page.view()->home[1].name.empty()); // the read-only meter also changed
     // A turn of the plug-in's own selector steps its tab: the encoders follow at once, without waiting for a frame.
     REQUIRE(page.command("plugin.selector", 1));
     v = page.view();
@@ -414,6 +514,11 @@ TEST_CASE("plugin page: an org.sixteen.screen/1 plug-in's knob bank names the en
     REQUIRE(page.command("plugin.turn", 0, 10, 0));
     CHECK(host->tracks().node(0, 0)->instance().value(16) == Catch::Approx(0.1 + 0.1));
     CHECK_FALSE(page.command("plugin.turn", 1, 1, 0)); // an empty knob
+    REQUIRE(page.view()->home[1].name == "Delay");
+    REQUIRE(page.command("plugin.home.turn", 0, 1));
+    CHECK(page.view()->home[0].name == "Cutoff");
+    CHECK(page.view()->home[0].norm == Catch::Approx(587.0 / 779 + 0.01));
+    CHECK(page.view()->pageName == "FX");
 }
 
 TEST_CASE("plugin page: BYPASS is an undoable track value that reaches the live instrument and survives a save",
@@ -572,12 +677,16 @@ TEST_CASE("plugin page: a user SAVE right after a knob turn, with no audio block
     REQUIRE(doc.save().ok()); // a bundle
     rig.blocks();
     REQUIRE(page.command("plugin.turn", 2, 25, 0)); // Attack, queued for the audio thread
+    REQUIRE(page.command("plugin.home.pin", 0, sp16example::Attack));
     const double turned = host->tracks().node(0, 0)->instance().value(sp16example::Attack);
     REQUIRE(turned != 5.0);
     REQUIRE(doc.save().ok()); // SAVE in the same frame: nothing rendered the turn yet
     auto opened = services::store::openBundle(doc.bundle());
     REQUIRE(opened);
-    const auto id = opened.value().project->scenes[0].tracks[0].plugin.state;
+    const auto& saved = opened.value().project->scenes[0].tracks[0].plugin;
+    CHECK(saved.homePins[0] == std::to_string(sp16example::Attack));
+    CHECK(saved.homePins[1].empty());
+    const auto id = saved.state;
     auto st = plugin::clap::StateStore((doc.bundle() / "plugins").string()).get(id);
     REQUIRE(st);
     auto check = plugin::clap::Instance::create(rig.libraries, (rig.clapDir / "example.clap").string(), kSynth,
@@ -653,6 +762,7 @@ TEST_CASE("plugin page: OPEN mounts the project's own state, also where the one 
     makePlugin(*rig.bus, rig.engine, kTestSynth, "Synth (CLAP notes)");
     host->frame(0, 0, -1);
     REQUIRE(host->tracks().node(0, 0)->instance().setValue(1, 0.5));
+    REQUIRE(domain::plugins::setHomePin(*rig.bus, 0, 0, 1, "1"));
     rig.blocks();
     REQUIRE(doc.save().ok()); // Song: gain 0.5
     const auto song = doc.bundle();
@@ -670,6 +780,11 @@ TEST_CASE("plugin page: OPEN mounts the project's own state, also where the one 
     REQUIRE(host->tracks().live(0, 0));
     CHECK(host->tracks().node(0, 0)->instance().value(1) == 0.5); // Song's own state, not the copy's live turn
     CHECK(host->save() == 0);                                     // nothing of the copy written into Song
+    Page page(*rig.bus, *host);
+    const auto* view = page.view();
+    CHECK(view->home[0].name.empty()); // no transient history from the previous project
+    CHECK(view->home[1].name == "Gain");
+    CHECK(view->home[1].pinned);
     host->detach(doc);
 }
 #endif

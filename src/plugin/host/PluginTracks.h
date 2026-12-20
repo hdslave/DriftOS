@@ -132,6 +132,7 @@ private:
         Phase phase = Phase::Empty;
         std::string path, pluginId;
         std::vector<std::byte> state;
+        clap::RecentParams recent; // retained while the scene is outside the live window
         std::string stateFile, presetRef; // the project's reference (PluginRef)
         bool bypass = false;
         bool stateUnsaved = false;        // `state` is newer than stateFile

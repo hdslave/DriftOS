@@ -120,6 +120,8 @@ TEST_CASE("plugin tracks: only the current and queued scenes are live; switches 
         rig.block();
         CHECK(rig.block() == Catch::Approx(0.5f));
 
+        REQUIRE(tracks.node(0, kTrack)->instance().setValue(1, 0.8));
+        CHECK(tracks.node(1, kTrack)->instance().recentParams().ids[0] == CLAP_INVALID_ID);
         // Switch to scene 1; scene 0 leaves the window and rings out (the note was released by the switch).
         rig.switchTo(1);
         tracks.setScenes(1, 5);
@@ -174,9 +176,10 @@ TEST_CASE("plugin tracks: only the current and queued scenes are live; switches 
         CHECK(rig.e->instrument(5, kTrack) == nullptr);
         CHECK(rig.block() == 0.0f);
 
-        // Scene 0 again: its saved state is restored into a new instance.
+        // Scene 0 again: its saved state and recent edits are restored into a new instance.
         tracks.setScenes(0, -1);
-        CHECK(tracks.live(0, kTrack));
+        REQUIRE(tracks.live(0, kTrack));
+        CHECK(tracks.node(0, kTrack)->instance().recentParams().ids[0] == 1);
         rig.switchTo(0);
 
         // Leaving and coming back before the voices rang out keeps the same instance.
@@ -427,6 +430,7 @@ TEST_CASE("plugin tracks: a value the plug-in derived keeps a state mark current
         fx.derivedSeed = 3.0; // a value it chose
         settled();
         REQUIRE(inst.value(kSeed) == 3.0);
+        CHECK(inst.recentParams().ids[0] == CLAP_INVALID_ID);
         CHECK(tracks.stateCurrent(0, kTrack, *mark));
         bend(); // and a live controller message since: that value may be one it moved by it
         settled();

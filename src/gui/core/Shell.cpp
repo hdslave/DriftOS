@@ -1375,7 +1375,12 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
                     tapLockEnd(dragColumn_);
                 else if (stripOwner_ != nullptr && ! popupStrip_ && ! state_.shift && ! stripShiftTap_ &&
                          strip_.columnAt(x, y) == dragColumn_ && std::abs(y - touchY_) < 8 * touch::kToCanvas)
-                    stripOwner_->stripTap(boundKey_[static_cast<std::size_t>(dragColumn_)]);
+                {
+                    if (stripTap_.id.empty())
+                        stripOwner_->stripTap(boundKey_[static_cast<std::size_t>(dragColumn_)]);
+                    else if (stripTouchScope_ == state_.trackScope())
+                        command(stripTap_);
+                }
             }
         }
         touchDrags_ = 0;
@@ -1395,6 +1400,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     touchDrags_ = 0;
     dragColumn_ = -1;
     stripDragged_ = false;
+    stripTap_ = {};
     stripShiftTap_ = state_.shift;
     stripTouchScope_ = state_.trackScope();
     if (midiMap && midiMap->active() && y < L::statusH)
@@ -1422,6 +1428,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         dragColumn_ = strip_.columnAt(x, y);
         if (mapColumn(dragColumn_))
             return;
+        if (dragColumn_ >= 0 && stripOwner_ && ! popupStrip_ && ! state_.shift && ! state_.stepHeld)
+            stripTap_ = stripOwner_->stripTapCommand(dragColumn_);
         dragY_ = y;
         // An M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks). Every column's badge is tried, not
         // only the touched column's: the readouts stand nearer the strip's ends than the columns' centres, so the

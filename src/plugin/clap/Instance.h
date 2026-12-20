@@ -115,6 +115,15 @@ struct ParamInfo
     bool stepped() const noexcept;
     bool readOnly() const noexcept;
     bool hidden() const noexcept;
+    bool assignable() const noexcept;
+};
+
+// Last two distinct user edits. Keep each in its slot until a newer edit displaces the older one.
+struct RecentParams
+{
+    std::array<clap_id, 2> ids{CLAP_INVALID_ID, CLAP_INVALID_ID};
+    std::size_t newest = 1;
+    void remember(const ParamInfo& param) noexcept;
 };
 
 // The audio ports as the host uses them: the main input / output (1 or 2 channels) carry the track's audio; every
@@ -173,6 +182,8 @@ public:
     bool restartPending() const noexcept { return restartRequested_.load(std::memory_order_acquire) || restarting_; }
     std::uint32_t restarts() const noexcept { return restarts_; }
 
+    const RecentParams& recentParams() const noexcept { return recent_; }
+    void restoreRecentParams(const RecentParams& recent) noexcept { recent_ = recent; }
     const std::vector<ParamInfo>& params() const noexcept { return params_; }
     const ParamInfo* param(clap_id id) const noexcept;
     double value(clap_id id) const noexcept; // the cache (host edits and the plug-in's output events)
@@ -423,6 +434,7 @@ private:
     mutable std::atomic<int> inAudioCall_ {0};
     std::vector<clap_id> clearedParamIds_;
     std::uint32_t paramsSerial_ = 0;
+    RecentParams recent_;
 
     struct Timer
     {

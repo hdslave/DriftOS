@@ -105,6 +105,7 @@ base::Result<void> PluginTracks::place(int scene, int track, const std::string& 
     }
     s.path = path;
     s.pluginId = pluginId;
+    s.recent = {};
     s.state.assign(state.begin(), state.end());
     s.stateFile.clear();
     s.presetRef = presetRef;
@@ -177,12 +178,15 @@ base::Result<void> PluginTracks::replace(int scene, int track, std::unique_ptr<c
         return R::failure("The plug-in changed", fresh->info().id);
     const std::string path = at(scene, track).path, pluginId = at(scene, track).pluginId;
     const bool bypass = at(scene, track).bypass;
+    const auto& previous = at(scene, track);
+    const auto recent = previous.phase == Phase::Live ? previous.node->instance().recentParams() : previous.recent;
     unmount(scene, track); // the live one comes down (its own state goes with it: this one replaces it)
     Slot& s = at(scene, track);
     if (s.phase == Phase::Detaching)
         s.unmountWhenDown = false; // the new instance waits for it (stepDown brings it up)
     s.path = path;
     s.pluginId = pluginId;
+    s.recent = recent;
     s.state = std::move(state);
     s.stateFile = stateFile;
     s.presetRef = presetRef;
@@ -374,6 +378,7 @@ void PluginTracks::bringUp(int scene, int track)
         return;
     }
     inst.clearDirty();
+    inst.restoreRecentParams(s.recent);
     inst.warmUp(bringUp_.warmUpBlocks); // before the engine has it: its first blocks' work off the audio thread
     auto* node = new adapters::PluginInstrument(std::move(made.value()));
     node->setBypass(s.bypass);
@@ -404,6 +409,8 @@ void PluginTracks::beginDown(int scene, int track, bool ringOut)
     // The state now, while the instance is whole (a plug-in may stop answering once detached), with the edits still
     // queued for it (a detach of a sleeping plug-in does not deliver them). An unmount drops the slot: no state kept.
     auto& inst = s.node->instance();
+    if (! s.unmountWhenDown)
+        s.recent = inst.recentParams();
     if (! s.unmountWhenDown && (inst.stateDirty() || inst.snapshotStateOnDemand() || s.state.empty()))
         if (auto st = inst.saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
         {

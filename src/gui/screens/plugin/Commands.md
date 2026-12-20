@@ -7,6 +7,8 @@ on the selected track's plug-in in the current scene; the app ignores them (retu
   (the canvas closes).
 - `plugin.turn` — a = encoder 0–5, b = detents, c = 1 while SHIFT is held: turns the parameter on the encoders' page
   (SHIFT: slots 7–8 on encoders 1–2 when the page has them, else a fine turn); one edit gesture until a pause.
+- `plugin.home.turn`, `plugin.home.reset` and `plugin.home.pin` use a = 0 or 1 for HOME knobs 5 and 6.
+  A turn uses b for detents and c for fine control. A tap toggles the pin if b still matches the displayed parameter ID.
 - `plugin.page` — a = pages to step (±): the encoders' page (clamped).
 - `plugin.touch` — a = phase (0 down, 1 move, 2 up), b, c = canvas pixel: a touch on the canvas.
 - `plugin.selector` — a = detents: the rotary, to the canvas.

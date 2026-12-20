@@ -230,8 +230,13 @@ bool RemoteControls::turn(int knob, bool shift, int detents, std::uint32_t nowMs
     syncExtensions();
     syncScreenBank(); // the knob turns the parameter the plug-in's /1 bank names now (PR #16)
     followSuggestion(); // a screen tap and a turn can arrive before the next frame
-    const ParamInfo* p = paramFor(knob, shift);
-    if (p == nullptr || p->readOnly() || detents == 0 || ! flushPad())
+    return turnParam(knob, idFor(knob, shift), detents, nowMs, fine);
+}
+
+bool RemoteControls::turnParam(int knob, clap_id id, int detents, std::uint32_t nowMs, bool fine)
+{
+    const auto* p = inst_.param(id);
+    if (knob < 0 || knob >= base::kKnobs || p == nullptr || p->readOnly() || detents == 0 || ! flushPad())
         return false;
     auto& g = gestures_[static_cast<std::size_t>(knob)];
     bool startedGesture = false;
@@ -239,6 +244,10 @@ bool RemoteControls::turn(int knob, bool shift, int detents, std::uint32_t nowMs
     {
         if (! endGesture(g))
             return false;
+        // Moving between HOME and the editor can put the same parameter on another encoder.
+        for (auto& prior : gestures_)
+            if (prior.id == id && ! endGesture(prior))
+                return false;
         // The finger owns the END until it lifts, including encoder edits to the same control.
         if (std::ranges::find(pad_.open, p->id) == pad_.open.end())
         {
@@ -274,6 +283,12 @@ bool RemoteControls::reset(int knob, bool shift, bool fallBackToNormal)
     const auto* p = paramFor(knob, shift);
     if (p == nullptr && shift && fallBackToNormal)
         p = paramFor(knob, false);
+    return p != nullptr && resetParam(p->id);
+}
+
+bool RemoteControls::resetParam(clap_id id)
+{
+    const auto* p = inst_.param(id);
     if (p == nullptr || p->readOnly() || ! flushPad())
         return false;
     for (auto& g : gestures_)

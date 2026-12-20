@@ -1,18 +1,17 @@
-// Stable parameter identity shared by MIDI maps and plug-in XY pads.
+// Stable parameter identity shared by MIDI maps, HOME encoders and plug-in XY pads.
 #pragma once
 
 #include "plugin/clap/Instance.h"
 #include "plugin/lv2/Metadata.h"
 
 #include <algorithm>
-#include <cmath>
+#include <charconv>
 
 namespace app::track
 {
 inline bool assignable(const plugin::clap::ParamInfo* p)
 {
-    return p && ! p->hidden() && ! p->readOnly() && std::isfinite(p->minValue) &&
-           std::isfinite(p->maxValue) && p->maxValue > p->minValue;
+    return p && p->assignable();
 }
 
 inline std::string_view portSymbol(const plugin::lv2::Description& desc, std::uint32_t id)
@@ -29,5 +28,18 @@ inline std::uint32_t portId(const plugin::lv2::Description& desc, std::string_vi
         return port.input && port.type == plugin::lv2::PortType::Control && port.symbol == symbol;
     });
     return it != desc.ports.end() ? it->index : CLAP_INVALID_ID;
+}
+
+// MIDI mappings and HOME pins store CLAP ids as decimal strings and LV2 ports by symbol.
+inline clap_id parameterId(const plugin::clap::Instance& inst, std::string_view key)
+{
+    if (key.empty())
+        return CLAP_INVALID_ID;
+    if (const auto* desc = inst.lv2Description())
+        return portId(*desc, key);
+    clap_id id = CLAP_INVALID_ID;
+    const auto* end = key.data() + key.size();
+    const auto r = std::from_chars(key.data(), end, id);
+    return r.ec == std::errc{} && r.ptr == end ? id : CLAP_INVALID_ID;
 }
 } // namespace app::track

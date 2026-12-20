@@ -262,6 +262,7 @@ private:
     bool stripDragged_ = false; // a turn or horizontal swipe cancels the tap
     bool stripShiftTap_ = false; // SHIFT was already held when the column touch started
     std::uint16_t stripTouchScope_ = 0;
+    UiCommand stripTap_{};
     // A popup changed the screen on a touch's down (CREATE NEW goes HOME): until the next frame draws that screen, a
     // new touch (a second tap queued while CREATE NEW saved, a bounce of the same tap) was aimed at the popup and is
     // ignored, down, drags and lift.

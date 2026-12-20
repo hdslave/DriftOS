@@ -33,6 +33,8 @@ bool recordPluginState(edit::CommandBus& bus, int scene, int track, const std::s
 // SELECT PLUGIN: the track's plug-in in that scene (id "" = none), starting from the plug-in's defaults; one undo step.
 // False when (scene, track) is out of range or already holds `id`.
 bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::string& id, const std::string& name);
+// Pin a HOME encoder to a plug-in parameter, or pass an empty key to follow recent edits again.
+bool setHomePin(edit::CommandBus& bus, int scene, int track, int knob, std::string key);
 // PRESETS (app/PluginPresets): the track's plug-in got a preset, a user preset or INIT — the state it has now and
 // the bundled preset it came from (Track::plugin.preset; "" = none), one undo step. Undo brings back the state the
 // project named before: the host records the live state with recordPluginState just before. False when (scene,

@@ -6,6 +6,7 @@
 
 #include "gui/core/Owners.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/screens/plugin/PluginKnobs.h"
 #include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/TrackTile.h"
 
@@ -23,10 +24,19 @@ public:
     bool dirty(double nowMs) const override;
     const StripSpec* contextualStrip() const override;
     std::string_view stripTab() const override;
+    const ColumnSpec* stripSpec(std::string_view key) const override;
+    void stripColumn(int column, ParamColumnModel& model) const override;
+    bool stripTurn(int column, const ColumnSpec& spec, int detents, bool fine) override;
+    UiCommand stripTapCommand(int column) const override;
+    bool stripReset(int column, std::string_view key) override;
     // The tile model of track t at nowMs (also used by the tests).
     TrackTileModel model(int track, const UiContext&) const noexcept;
 
 private:
+    const PluginPageView* pluginPage() const;
+    mutable std::array<PluginKnob, 2> pluginKnobs_{};
+    mutable std::uint16_t pluginKnobScope_ = 0;
+    mutable std::uint64_t drawnPluginChanges_ = 0;
     void swapSelection(int picked);
     void readTrigFlash(double nowMs) const; // TRACK TRIG FLASH (UTILITY › DISPLAY) into trigFlash_
     int sourceScene_ = -1;

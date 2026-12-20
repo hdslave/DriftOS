@@ -49,6 +49,10 @@ std::string str(const char* s) { return s != nullptr ? s : ""; }
 bool ParamInfo::stepped() const noexcept { return (flags & CLAP_PARAM_IS_STEPPED) != 0; }
 bool ParamInfo::readOnly() const noexcept { return (flags & CLAP_PARAM_IS_READONLY) != 0; }
 bool ParamInfo::hidden() const noexcept { return (flags & CLAP_PARAM_IS_HIDDEN) != 0; }
+bool ParamInfo::assignable() const noexcept
+{
+    return ! hidden() && ! readOnly() && std::isfinite(minValue) && std::isfinite(maxValue) && maxValue > minValue;
+}
 
 base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, const std::string& path,
                                                          const std::string& pluginId, Role role, const HostInfo& host)
@@ -621,7 +625,11 @@ void Instance::drainFromAudio()
             {
                 const bool changed = ! params_[it->second].readOnly() && values_[it->second] != p.value;
                 own = own || changed;
-                ownEdit = ownEdit || (changed && ! p.derived);
+                if (changed && ! p.derived)
+                {
+                    ownEdit = true;
+                    recent_.remember(params_[it->second]);
+                }
                 values_[it->second] = p.value;
                 any = true;
             }
@@ -739,6 +747,7 @@ int Instance::adoptPluginValues(std::span<const double> before)
         if (! paramsExt_->get_value(plugin_, params_[k].id, &v) || v == before[k] || ! std::isfinite(v))
             continue;
         ++taken;
+        recent_.remember(params_[k]);
         if (params_[k].readOnly() || ! activated_ || ! queueParam(OutputEvents::Param::Value, params_[k].id, v))
         {
             // Read-only, or inactive (the plug-in already holds it: nothing to supersede), or the queue is full.
@@ -815,7 +824,23 @@ bool Instance::beginEdit(clap_id id) noexcept
     return true;
 }
 
-bool Instance::edit(clap_id id, double v) noexcept { return queueParam(OutputEvents::Param::Value, id, v); }
+void RecentParams::remember(const ParamInfo& p) noexcept
+{
+    if (p.id == ids[newest] || ! p.assignable())
+        return;
+    newest = 1 - newest;
+    ids[newest] = p.id;
+}
+
+bool Instance::edit(clap_id id, double v) noexcept
+{
+    const auto before = value(id);
+    if (! queueParam(OutputEvents::Param::Value, id, v))
+        return false;
+    if (value(id) != before)
+        recent_.remember(*param(id));
+    return true;
+}
 
 bool Instance::setValue(clap_id id, double value) noexcept
 {

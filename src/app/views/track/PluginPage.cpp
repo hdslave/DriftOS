@@ -12,8 +12,10 @@
 // selected track's plug-in in the current scene; a list binds what follows (a load, a save) to the plug-in it listed.
 #include "app/PluginHost.h"
 #include "app/PluginPresets.h"
+#include "app/views/track/PluginParam.h"
 #include "app/views/track/TrackShared.h"
 
+#include "domain/PluginState.h"
 #include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/plugin/PluginView.h"
 #include "model/Project.h"
@@ -53,7 +55,8 @@ struct Page
     bool textsValid = false;
     std::uint64_t serial = 0, changes = 1;
     std::vector<gui::ImageRect> dirty;
-    std::array<std::string, kSlots> names, values;
+    std::array<std::string, kSlots + 2> names, values;
+    std::array<std::string, 2> pinsSeen;
     std::string name, vendor, pageName;
     PluginPageView view;
 
@@ -62,7 +65,11 @@ struct Page
         auto* host = sh.ctx.plugins;
         if (host == nullptr)
             return nullptr;
-        return host->tracks().live(sh.scene(), sh.track()) ? host->tracks().node(sh.scene(), sh.track()) : nullptr;
+        const auto& t = sh.project().scenes[sh.scene()].tracks[sh.track()];
+        if (t.type != model::TrackType::Plugin || t.isFrozen() || ! host->tracks().live(sh.scene(), sh.track()))
+            return nullptr;
+        auto* live = host->tracks().node(sh.scene(), sh.track());
+        return live && live->instance().info().id == t.plugin.id ? live : nullptr;
     }
 
     void drop()
@@ -123,8 +130,57 @@ struct Page
         ++serial;
     }
 
+    gui::screens::PluginParamView parameter(clap_id id, std::size_t i)
+    {
+        const auto& inst = node->instance();
+        const auto* p = id != CLAP_INVALID_ID ? inst.param(id) : nullptr;
+        if (p == nullptr || p->hidden())
+            return {};
+        const double v = inst.value(id), range = p->maxValue - p->minValue;
+        names[i] = p->name.empty() ? std::string("?") : p->name;
+        values[i] = inst.valueText(id, v);
+        gui::screens::PluginParamView slot;
+        slot.name = names[i];
+        slot.value = values[i];
+        slot.norm = range > 0 ? static_cast<float>(std::clamp((v - p->minValue) / range, 0.0, 1.0)) : 0.0f;
+        slot.id = id;
+        slot.stepped = p->stepped();
+        slot.bipolar = p->minValue < 0 && p->maxValue > 0;
+        return slot;
+    }
+
+    void homeParameters()
+    {
+        const auto& inst = node->instance();
+        const auto& recent = inst.recentParams();
+        auto ids = recent.ids;
+        std::array<bool, 2> pinned{};
+        for (std::size_t i = 0; i < ids.size(); ++i)
+        {
+            const auto id = parameterId(inst, pinsSeen[i]);
+            if (assignable(inst.param(id)) && ! (i == 1 && pinned[0] && id == ids[0]))
+            {
+                ids[i] = id;
+                pinned[i] = true;
+            }
+        }
+        // A single free encoder follows the latest edit other than the pinned parameter.
+        if (pinned[0] != pinned[1])
+        {
+            const std::size_t fixed = pinned[0] ? 0 : 1;
+            const auto latest = recent.ids[recent.newest];
+            ids[1 - fixed] = latest != ids[fixed] ? latest : recent.ids[1 - recent.newest];
+        }
+        for (std::size_t i = 0; i < ids.size(); ++i)
+        {
+            auto& slot = view.home[i];
+            slot = assignable(inst.param(ids[i])) ? parameter(ids[i], kSlots + i) : gui::screens::PluginParamView{};
+            slot.pinned = pinned[i];
+        }
+    }
+
     // The slots' names and value texts, again when a value, the page or its parameters changed.
-    void texts()
+    void texts(const std::array<std::string, 2>& pins)
     {
         auto& inst = node->instance();
         const auto* page = controls->page();
@@ -133,38 +189,24 @@ struct Page
         if (page != nullptr)
             ids = page->params;
         if (textsValid && inst.paramsChanged() == paramsSeen && controls->pageIndex() == pageSeen &&
-            controls->pageCount() == pagesSeen && ids == idsSeen)
+            controls->pageCount() == pagesSeen && ids == idsSeen && pins == pinsSeen)
             return;
         textsValid = true;
         paramsSeen = inst.paramsChanged();
         pageSeen = controls->pageIndex();
         pagesSeen = controls->pageCount();
         idsSeen = ids;
+        pinsSeen = pins;
         pageName = page != nullptr ? page->name : std::string {};
         view.shiftSlots = false;
         for (int k = 0; k < kSlots; ++k)
         {
             const auto i = static_cast<std::size_t>(k);
-            auto& slot = view.slots[i];
-            slot = {};
-            const auto* p = ids[i] != CLAP_INVALID_ID ? inst.param(ids[i]) : nullptr;
-            if (p == nullptr || p->hidden())
-            {
-                names[i].clear();
-                values[i].clear();
-                continue;
-            }
-            const double v = inst.value(p->id), range = p->maxValue - p->minValue;
-            names[i] = p->name.empty() ? std::string("?") : p->name;
-            values[i] = inst.valueText(p->id, v);
-            slot.name = names[i];
-            slot.value = values[i];
-            slot.norm = range > 0 ? static_cast<float>(std::clamp((v - p->minValue) / range, 0.0, 1.0)) : 0.0f;
-            slot.id = p->id;
-            slot.stepped = p->stepped();
-            slot.bipolar = p->minValue < 0 && p->maxValue > 0;
-            view.shiftSlots = view.shiftSlots || k >= base::kKnobs;
+            view.slots[i] = parameter(ids[i], i);
+            if (k >= base::kKnobs && ! view.slots[i].name.empty())
+                view.shiftSlots = true;
         }
+        homeParameters();
         ++changes;
     }
 
@@ -203,7 +245,7 @@ struct Page
                 vendor = info.vendor;
                 ++changes;
             }
-            texts();
+            texts(track.plugin.homePins);
             view.page = controls->pageIndex();
             view.pages = controls->pageCount();
             view.pageName = pageName;
@@ -222,6 +264,7 @@ struct Page
             view.page = view.pages = 0;
             view.pageName = {};
             view.slots = {};
+            view.home = {};
             view.shiftSlots = view.hasScreen = view.screenOpen = false;
         }
         view.name = name;
@@ -231,6 +274,32 @@ struct Page
             view.screen = {screen->pixels(), screen->width(), screen->height(), screen->stride(), serial, dirty};
         view.changes = changes;
         return &view;
+    }
+
+    bool homeCommand(const gui::UiCommand& c)
+    {
+        if (c.a < 0 || c.a >= static_cast<int>(view.home.size()))
+            return false;
+        const auto& inst = node->instance();
+        texts(sh.project().scenes[sh.scene()].tracks[sh.track()].plugin.homePins);
+        const auto& slot = view.home[c.a];
+        if (slot.id == CLAP_INVALID_ID)
+            return false;
+        if (c.id == "plugin.home.turn")
+            return controls->turnParam(gui::screens::kFirstHomePluginKnob + c.a, slot.id, c.b, nowMs, c.c != 0);
+        if (c.id == "plugin.home.reset")
+            return controls->resetParam(slot.id);
+        if (c.id != "plugin.home.pin" || slot.id != static_cast<clap_id>(c.b))
+            return false;
+        std::string key;
+        if (! slot.pinned)
+        {
+            const auto* desc = inst.lv2Description();
+            key = desc ? std::string(portSymbol(*desc, slot.id)) : std::to_string(slot.id);
+            if (key.empty())
+                return false;
+        }
+        return domain::plugins::setHomePin(sh.bus(), sh.scene(), sh.track(), c.a, std::move(key));
     }
 
     bool command(const gui::UiCommand& c)
@@ -250,6 +319,8 @@ struct Page
         }
         if (node == nullptr)
             return false; // nothing runs on the selected track
+        if (c.id.starts_with("plugin.home."))
+            return homeCommand(c);
         if (c.id == "plugin.reset")
             return controls->reset(c.a, c.c != 0, true);
         if (c.id == "plugin.turn")
@@ -314,7 +385,8 @@ void registerPluginPage(UiRouter& r, Shared& sh)
     r.addView("plugin.page", [part] { return static_cast<const void*>(part->fill()); });
     r.addFrame([part](double nowMs) { part->frame(nowMs); });
     for (const char* id :
-         {"plugin.screen", "plugin.turn", "plugin.reset", "plugin.page", "plugin.touch", "plugin.selector", "plugin.push"})
+         {"plugin.screen", "plugin.turn", "plugin.reset", "plugin.page", "plugin.touch", "plugin.selector", "plugin.push",
+          "plugin.home.turn", "plugin.home.pin", "plugin.home.reset"})
         r.addCommand(id, [part](const gui::UiCommand& c) { return part->command(c); });
 }
 } // namespace app::track

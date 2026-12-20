@@ -45,6 +45,7 @@ enum class Structure : std::uint8_t
     MidiLearn,    // learnt controls
     Masks,        // a pattern's track mute / solo masks only (MUTE / SOLO MEMORY): set without installing the scene
     PatternMidiProgram, // bank / program overrides: install only the pattern
+    PluginHome,   // the two HOME knob assignments, stored without reinstalling the audio scene
 };
 
 struct StructuralChange

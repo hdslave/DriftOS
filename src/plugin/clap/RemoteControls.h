@@ -68,6 +68,9 @@ public:
     // 1/kFineFactor of that when fine). False when the encoder has no parameter or the edit was refused.
     bool turn(int knob, bool shift, int detents, std::uint32_t nowMs, bool fine = false);
     bool reset(int knob, bool shift, bool fallBackToNormal = false);
+    // HOME edits a parameter by identity even after the plug-in changes pages.
+    bool turnParam(int knob, clap_id id, int detents, std::uint32_t nowMs, bool fine);
+    bool resetParam(clap_id id);
     void endGestures();
     // The device XY surface edits both axes as one contact, independent of the encoder page.
     void movePad(const std::array<clap_id, 2>& ids, const std::array<double, 2>& values);

@@ -23,6 +23,7 @@ struct PluginParamView
     float norm = 0;         // 0–1 in the parameter's range
     bool stepped = false, bipolar = false;
     std::uint32_t id = UINT32_MAX; // stable CLAP parameter id of this slot
+    bool pinned = false; // HOME keeps this parameter on the same encoder
 };
 
 struct PluginPageView
@@ -40,6 +41,7 @@ struct PluginPageView
     int page = 0, pages = 0; // the encoders' page and how many there are
     std::string_view pageName;
     std::array<PluginParamView, kSlots> slots {};
+    std::array<PluginParamView, 2> home {}; // HOME encoders 5 and 6, independent of the current page
     bool shiftSlots = false; // slots 7–8 hold parameters on this page (SHIFT + encoders 1–2 turn them)
     // org.sixteen.screen/2: the plug-in draws its own page. While the page is shown the canvas is open and `screen`
     // holds its pixels (canvas pixels, at most 780 × 285: 1:1 on the unit's 800 × 480 panel).
@@ -47,6 +49,16 @@ struct PluginPageView
     Image screen {};
     std::uint64_t changes = 0; // bumps whenever anything above changed (the screens' dirty())
 };
+
+inline constexpr int kFirstHomePluginKnob = base::kKnobs - 2;
+inline constexpr std::array<std::string_view, 2> kHomePluginKeys{"plugin.home5", "plugin.home6"};
+
+inline int homePluginIndex(std::string_view key) noexcept
+{
+    if (key == kHomePluginKeys[0])
+        return 0;
+    return key == kHomePluginKeys[1] ? 1 : -1;
+}
 
 // The slot encoder `knob` (0-based) shows and turns: 6 + knob with SHIFT when that slot holds a parameter.
 inline int pluginSlot(const PluginPageView& v, int knob, bool shift) noexcept
