@@ -1373,7 +1373,7 @@ Use the individual release links below to add or update a plug-in on an existing
 
 | Plug-in | SP-16 release | Type |
 |---|---|---|
-| Anvil | [0.11.9](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.9) | Percussion synth |
+| Anvil | [0.11.10](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.10) | Percussion synth |
 | Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
 | Echelon | [0.4.10](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.10) | Synth and sequencer |
 | Foundry | [0.7.2-sp16.1](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.1) | 16-voice 808/909/606 drum machine |
