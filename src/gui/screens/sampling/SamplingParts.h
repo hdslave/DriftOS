@@ -233,7 +233,8 @@ inline int formatTrack(const void*, float v, char* buf, int n) noexcept
 inline int formatLiveLength(const void*, float v, char* buf, int n) noexcept
 {
     static constexpr std::string_view kLabels[] = {"1/4 BEAT", "1/2 BEAT", "1 BEAT",   "2 BEATS", "4 BEATS",
-                                                   "8 BEATS",  "16 BEATS", "32 BEATS", "MANUAL"};
+                                                   "8 BEATS",  "16 BEATS", "32 BEATS", "MANUAL", "TRACK CYCLE"};
+    static_assert(std::size(kLabels) == base::capture::kLiveTrackCycle + 1);
     return formatLabel(kLabels, v, buf, n);
 }
 inline int formatOffOn(const void*, float v, char* buf, int n) noexcept
@@ -270,7 +271,7 @@ inline const std::array<ColumnSpec, kSamplingSettings>& settingColumns()
         makeColumn("REC LENGTH", K::Enum, 0, 8, &formatRecLength),
         makeColumn("REC QUANTIZE", K::Enum, 0, 5, &formatQuantize),
         makeColumn("TRACK", K::Integer, 0, base::kTracks - 1, &formatTrack),
-        makeColumn("REC LENGTH", K::Enum, 0, 8, &formatLiveLength),
+        makeColumn("REC LENGTH", K::Enum, 0, base::capture::kLiveTrackCycle, &formatLiveLength),
         makeColumn("LOOP AFTER REC", K::Bool, 0, 1, &formatOffOn),
         makeColumn("NUDGE", K::Integer, -200000, 200000, &formatFrames, 64, true),
         makeColumn("RETRO", K::Bool, 0, 1, &formatOffOn),

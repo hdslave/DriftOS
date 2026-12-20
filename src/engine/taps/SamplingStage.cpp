@@ -1,5 +1,7 @@
 #include "engine/taps/SamplingStage.h"
 
+#include "engine/seq/Sequencer.h"
+
 #include "dsp/BlockOps.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "engine/taps/Threshold.h"
@@ -300,7 +302,8 @@ void SamplingStage::input(BlockBuffers& b) noexcept
 }
 
 void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing& timing,
-                             const seq::ScenePatternSwitcher& switcher, notes::NoteRouter* router) noexcept
+                             const seq::ScenePatternSwitcher& switcher, notes::NoteRouter* router,
+                             const seq::Sequencer* sequencer) noexcept
 {
     if (hub_ == nullptr || hub_->ring.capacity() == 0)
         return;
@@ -327,12 +330,30 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
     const auto rolling = lanes_.front().rollingRetro(ctx, head, validFrom);
     for (auto& l : lanes_)
     {
+        const bool cycle = sequencer != nullptr && (l.trackCycleMode() || l.needsTrackCycleBoundary());
+        if (cycle)
+        {
+            const auto next = sequencer->captureCycle(ctx, timing, l.track());
+            const bool playing = ctx.playing && ! timing.preCount && ctx.ppqEnd > ctx.ppqStart;
+            const double ppf = (ctx.ppqEnd - ctx.ppqStart) / (ctx.frames > 0 ? ctx.frames : kBlockFrames);
+            const int edge = playing && next.nextPpq < ctx.ppqEnd - 1e-9
+                                 ? std::max<int>(ctx.startFrame, seq::frameAt(next.nextPpq, ctx.ppqStart, ppf)) : -1;
+            const double bpm = timing.boundary.has ? timing.boundary.barBpm : 0.0;
+            if (l.trackCycleMode())
+                l.publishNext(ctx, next.nextPpq, head, latency, &hub_->status, edge, bpm, {}, next.beats);
+            if (l.needsTrackCycleBoundary())
+            {
+                l.schedule(ctx, edge, head, latency, router, &hub_->status, next.nextPpq, bpm, {}, next.beats);
+                continue;
+            }
+        }
         const bool starts = now && ! l.retro() && l.startsNow();
         startedNow |= starts;
         l.schedule(ctx, starts ? 0 : frame, head, latency, router, &hub_->status, starts ? -1.0 : boundary, here, rolling);
     }
-    lanes_.front().publishNext(ctx, startedNow ? -1.0 : boundary, head, latency, &hub_->status, startedNow ? 0 : frame,
-                          timing.boundary.has ? here : (atQueued ? timing.nextSwitchBarBpm : 0.0), rolling);
+    if (! lanes_.front().trackCycleMode())
+        lanes_.front().publishNext(ctx, startedNow ? -1.0 : boundary, head, latency, &hub_->status, startedNow ? 0 : frame,
+                                  timing.boundary.has ? here : (atQueued ? timing.nextSwitchBarBpm : 0.0), rolling);
     // REC QUANTIZE: the take's boundary in this block (capture() starts it there) and the countdown for the UI.
     gridFrame_ = -1;
     if (state_ == RecState::Standby && takeBeats_ > 0)

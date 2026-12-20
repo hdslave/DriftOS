@@ -152,8 +152,13 @@ public:
     // ---- audio thread (the bridge's typed setters) ----
     void setMode(bool on) noexcept; // SMP-020; off disarms an armed track (a running take completes)
     bool mode() const noexcept { return mode_; }
-    void setLengthIndex(int index) noexcept; // 0 … kLiveManual
+    void setLengthIndex(int index) noexcept; // fixed lengths, MANUAL, TRACK CYCLE
     int lengthIndex() const noexcept { return lengthIndex_; }
+    bool trackCycleMode() const noexcept { return lengthIndex_ == base::capture::kLiveTrackCycle; }
+    bool needsTrackCycleBoundary() const noexcept
+    {
+        return state_ == LiveState::LoopPending || state_ == LiveState::Looping ? cycleTake_ : trackCycleMode();
+    }
     void setLoopAfterRec(bool on) noexcept { loopAfterRec_ = on; }
     void setRetro(bool on) noexcept { retro_ = on; }
     bool retro() const noexcept { return retro_; }
@@ -196,12 +201,13 @@ public:
     // BlockBuffers::Timing::Boundary::barBpm); 0 = ctx.barTempo(). RETRO's window is history: ctx's.
     void schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency, notes::NoteRouter* router,
                   CaptureStatus* status, double gridPpq = -1.0, double forwardBpm = 0.0,
-                  RetroBoundary rolling = {}) noexcept;
+                  RetroBoundary rolling = {}, double cycleBeats = 0.0) noexcept;
     // Every block, after schedule(): the next take's window for the view (CaptureStatus liveNextAt / liveNextLength /
     // liveNextBars). frame = scheduled frame this block, or -1 to predict from boundaryPpq.
     // nextBpm: the bars' tempo from that boundary on (> 0 when a switch there sets one); 0 = ctx.barTempo().
     void publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency, CaptureStatus* status,
-                     int frame = -1, double nextBpm = 0.0, RetroBoundary rolling = {}) const noexcept;
+                     int frame = -1, double nextBpm = 0.0, RetroBoundary rolling = {},
+                     double cycleBeats = 0.0) const noexcept;
     // ---- after the ring write ----
     void afterWrite(std::int64_t head, CaptureStatus* status) noexcept;
 
@@ -216,14 +222,16 @@ public:
 private:
     void publish(CaptureStatus* s) const noexcept;
     // The REC LENGTH in beats at `bpm`, halved while it would pass kMaxLiveSeconds; 0 = MANUAL (not RETRO).
-    double takeBeats(double bpm) const noexcept;
+    double takeBeats(double bpm, double cycleBeats) const noexcept;
+    double requestedBeats(double cycleBeats) const noexcept;
     bool startLoop(const BlockContext& ctx, int frame, std::int64_t head, notes::NoteRouter* router) noexcept;
     void rejoin(const BlockContext& ctx, std::int64_t head, notes::NoteRouter* router) noexcept;
     bool pushLoop(int frame, std::int64_t skip, bool stretch, notes::NoteRouter* router) noexcept;
     double nextPassPpq(double from) const noexcept;
     int nextPassFrame(const BlockContext& ctx) const noexcept;
     const TempoHistory& tempo() const noexcept { return sharedTempo_ != nullptr ? *sharedTempo_ : ownTempo_; }
-    std::int64_t windowFrames(double& beats, double bpm, double gridPpq, std::int64_t end) const noexcept;
+    std::int64_t windowFrames(double& beats, double bpm, double gridPpq, std::int64_t end,
+                              double cycleBeats) const noexcept;
     // A mono take input's channels / side as the FinishedTake and the OVERDUB record them.
     static int channelsOf(int code) noexcept;
 
@@ -234,6 +242,7 @@ private:
     double sampleRate_ = 44100.0;
     bool mode_ = false, loopAfterRec_ = false, retro_ = false;
     int lengthIndex_ = kDefaultLiveLength;
+    bool cycleTake_ = false;
     LiveState state_ = LiveState::Idle;
     LiveTake take_ {};
     RetroBoundary lastRetroBeat_{}, lastRetroBar_{};

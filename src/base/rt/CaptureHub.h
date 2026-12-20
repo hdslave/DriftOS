@@ -158,10 +158,20 @@ struct FinishedTake
 };
 inline constexpr int kFinishedSlots = 16; // every track's take can finish between two of the reader's frames
 
+inline constexpr int kLiveTrackCycle = 9; // REC LENGTH enum, appended after MANUAL
+
+struct LiveWindow
+{
+    std::atomic<std::int64_t> at {-1}, length {0};
+    std::atomic<bool> completed {false};
+    std::atomic<float> bars {0.0f};
+};
+
 // One track's live take (engine/taps/LiveSampler, one per track). The state, window and loop of the take recording or
 // last recorded on the track, and its OVERDUB.
 struct LiveLaneStatus
 {
+    LiveWindow cycle; // next TRACK CYCLE window, which can differ across tracks
     std::atomic<std::uint32_t> liveSeq {0};          // the take's liveSeq (CaptureStatus::lastLiveSeq when it started)
     std::atomic<std::int32_t> liveState {0};         // LiveState
     std::atomic<std::uint32_t> liveArmAck {0};       // the id of the last LIVE ARM of this track the engine processed,

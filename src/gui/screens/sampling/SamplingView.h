@@ -33,7 +33,7 @@ enum SamplingSetting : int
     kSmpLength,       // sampling.length     0 OFF, 1 … 8 BAR
     kSmpQuantize,     // sampling.quantize   0 OFF, 1 / 2 / 4 / 8 / 16 BEATS
     kLiveTrack,       // live.track          0–15
-    kLiveLength,      // live.length         0 … 7 = 1/4, 1/2, 1, 2, 4, 8, 16, 32 beats, 8 MANUAL (the engine's index)
+    kLiveLength,      // live.length         0 … 7 fixed beats, 8 MANUAL, 9 TRACK CYCLE
     kLiveLoopAfterRec, // live.loopAfterRec  0 / 1
     kLiveNudge,       // live.nudge          frames
     kLiveRetro,       // live.retro          0 OFF, 1 ON: REC keeps the window of buffered audio shown on screen

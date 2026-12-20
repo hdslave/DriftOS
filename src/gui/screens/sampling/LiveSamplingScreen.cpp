@@ -254,10 +254,20 @@ public:
             f.sourceStart = s.sourceStart.load(std::memory_order_acquire);
             f.takeStart = l.liveStart.load(std::memory_order_relaxed);
             f.takeLength = l.liveLength.load(std::memory_order_relaxed);
-            f.nextAt = s.liveNextAt.load(std::memory_order_relaxed);
-            f.nextCompleted = s.liveNextCompleted.load(std::memory_order_relaxed);
-            f.nextLength = s.liveNextLength.load(std::memory_order_relaxed);
-            f.nextBars = s.liveNextBars.load(std::memory_order_relaxed);
+            if (settings_.get(kLiveLength) == base::capture::kLiveTrackCycle)
+            {
+                f.nextAt = l.cycle.at.load(std::memory_order_relaxed);
+                f.nextCompleted = l.cycle.completed.load(std::memory_order_relaxed);
+                f.nextLength = l.cycle.length.load(std::memory_order_relaxed);
+                f.nextBars = l.cycle.bars.load(std::memory_order_relaxed);
+            }
+            else
+            {
+                f.nextAt = s.liveNextAt.load(std::memory_order_relaxed);
+                f.nextCompleted = s.liveNextCompleted.load(std::memory_order_relaxed);
+                f.nextLength = s.liveNextLength.load(std::memory_order_relaxed);
+                f.nextBars = s.liveNextBars.load(std::memory_order_relaxed);
+            }
             f.takeBars = l.liveBars.load(std::memory_order_relaxed);
         }
         f.retro = settings_.get(kLiveRetro) != 0;
@@ -518,9 +528,13 @@ private:
 
     // --- TRACKS ------------------------------------------------------------------------------------------------------
     // The REC LENGTH a tile's bar shows in beats (0: none — under a beat, or MANUAL).
-    float barBeats() const
+    float barBeats(int track) const
     {
         const int i = static_cast<int>(std::lround(settings_.get(kLiveLength)));
+        if (i == base::capture::kLiveTrackCycle)
+            if (const auto* capture = hub())
+                return capture->status.lane(track).cycle.bars.load(std::memory_order_relaxed) *
+                       4.0f;
         static constexpr float kBeats[] = {0, 0, 1, 2, 4, 8, 16, 32, 0}; // kLiveBeats under a beat, MANUAL: no bar
         return kBeats[std::clamp(i, 0, static_cast<int>(std::size(kBeats)) - 1)];
     }
@@ -591,7 +605,7 @@ private:
             const bool armed = busy && ls == LiveState::Armed;
             const auto ink =
                 armed ? (blink ? p.rec : theme::withOpacity(p.rec, 0.25f)) : theme::withOpacity(p.rec, 0.6f);
-            if (const float beats = barBeats(); beats >= 1.0f)
+            if (const float beats = barBeats(t); beats >= 1.0f)
                 drawBar(dl, ctx, bar, beats, 0, ink);
             else
                 dl.text(r.x + 12, CapMid {textY}, Align::Left, TextStyleId::Title, ink, "RECORDABLE");

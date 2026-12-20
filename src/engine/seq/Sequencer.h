@@ -266,6 +266,13 @@ public:
     int pendingOffs() const noexcept { return numOffs_; }
     std::uint64_t offsForced() const noexcept { return offsForced_; } // Offs sent early because the heap was full
     std::int64_t clock() const noexcept { return clock_; }           // absolute frame of the next block
+    struct CaptureCycle
+    {
+        double nextPpq = 0.0;
+        double beats = 0.0;
+    };
+    // Unswung start of the next cycle and the track's nominal length for LIVE SAMPLING.
+    CaptureCycle captureCycle(const BlockContext& ctx, const BlockBuffers::Timing& timing, int track) const noexcept;
     double phaseOrigin() const noexcept { return cur_.origin; }       // POLYMETER: where the current run began (PPQ)
     long long patternPass() const noexcept { return cur_.pass; }
     double runStart() const noexcept { return cur_.runStart; }        // where the current run began to play (PPQ)

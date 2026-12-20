@@ -48,6 +48,29 @@ Segments segmentsOf(const model::trackloop::Grid& g, model::PhaseReset reset, do
 }
 } // namespace
 
+Sequencer::CaptureCycle Sequencer::captureCycle(const BlockContext& ctx, const BlockBuffers::Timing& timing,
+                                                int track) const noexcept
+{
+    const auto w = follow(ctx, timing);
+    const auto* pattern = installed(w.scene, w.pattern);
+    const double from = std::max((ctx.startedThisBlock ? ctx.startPpq : ctx.ppqStart), timing.boundary.has ? timing.boundary.ppq : w.start);
+    if (! ownGrid(pattern, track))
+    {
+        const double beats = (pattern && pattern->length > 0 ? pattern->length : kDefaultLength) * kStepPpq;
+        return {w.start + std::ceil((from - w.start) / beats - kEps) * beats, beats};
+    }
+    const auto& grid = pattern->grids[static_cast<std::size_t>(track)];
+    const auto segments = segmentsOf(grid, pattern->reset, w.start, w.origin);
+    const double segment = segments.period > 0.0
+                               ? segments.base + std::floor((from - segments.base) / segments.period + kEps) * segments.period
+                               : segments.base;
+    const double beats = grid.step * grid.length;
+    double next = segment + std::ceil((from - segment) / beats - kEps) * beats;
+    if (segments.period > 0.0)
+        next = std::min(next, segment + segments.period);
+    return {next, beats};
+}
+
 void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources, double a, double b, bool current,
                         notes::NoteRouter& router, int frameEnd) noexcept
 {

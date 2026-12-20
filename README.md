@@ -560,7 +560,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   SAVE and UNLOAD act on the chosen track. Push the selector, or tap the framed
   track, for one mono waveform or separate L and R waveforms on stereo takes, plus NORMALIZE, OVERDUB and SAVE ALL
   LIVE TAKES. Takes are named as the stock unit names them (`bpm120_4beat_0.wav`). REC LENGTH runs 1/4 BEAT …
-  32 BEATS and MANUAL. INPUT MONITOR (knob 6; SHIFT + knob 6 for MONITOR LEVEL) starts OFF.
+  32 BEATS and MANUAL. Choose **TRACK CYCLE** to record one cycle of the selected track's sequencer length and rate.
+  Start playback and tap an empty Sample pad to arm it for the next start of that track's cycle. This setting uses
+  the track's grid even if PATTERN QUANTIZE is set to another boundary. With RETRO on, the take ends at that
+  boundary and captures one cycle of preceding audio. INPUT MONITOR (knob 6; SHIFT + knob 6 for MONITOR LEVEL) starts OFF.
 - **LIVE SAMPLING overdub** is in the waveform view after a take is looping. Select an input source, then arm OVERDUB.
   At the recorded tempo the pass starts at the next loop wrap. A stretched loop cannot overdub. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
 - **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON to capture what just played. With REC LENGTH below 32 BEATS,

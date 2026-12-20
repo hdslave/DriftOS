@@ -1200,6 +1200,53 @@ TEST_CASE("live take: PATTERN QUANTIZE as the menu sets it places the take and t
     REQUIRE(rig.cmd("live.screen", 0));
 }
 
+TEST_CASE("live take: TRACK CYCLE waits for the selected track and records its step length", "[live-cycle]")
+{
+    const bool ownGrid = GENERATE(false, true);
+    const bool retro = GENERATE(false, true);
+    CAPTURE(ownGrid, retro);
+    Rig rig(scratch("live-cycle"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    rig.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(rig.bus().project());
+    auto pattern = std::make_unique<model::Pattern>(rig.bus().project().scenes[0].patterns[0]);
+    pattern->length = ownGrid ? 16 : 5;
+    if (ownGrid)
+    {
+        pattern->loops.length[3] = 5;
+        pattern->loops.rate[3] = model::TrackRate::Eighth;
+    }
+    REQUIRE(rig.bus().execute(edit::makeExchange("PATTERN LENGTH", edit::patternSlot(base::SceneIndex {0},
+                                                  base::PatternIndex {0}), std::move(pattern))));
+    REQUIRE(rig.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectPatternQuantize,
+                                                            base::Scope::project(), 0)));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, cap::kLiveTrackCycle));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, retro ? 1 : 0));
+    std::int64_t frame = 0;
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    // Arm in the middle of the cycle, with PATTERN QUANTIZE OFF. The scope is the track tapped.
+    const auto span = std::llround((ownGrid ? 2.5 : 1.25) * kBeatFrames);
+    while (frame < span / 2)
+        runMarked(host, frame);
+    const auto origin = frame - std::llround(host.feed().ppq * static_cast<double>(kBeatFrames));
+    const auto next = origin + span;
+    REQUIRE(rig.router.command({"live.arm", 0, 3, 1}));
+    runMarked(host, frame);
+    auto& lane = rig.status().lane(3);
+    CHECK(static_cast<cap::LiveState>(lane.liveState.load()) == cap::LiveState::Armed);
+    CHECK(std::abs(lane.cycle.at.load() - next) <= 1);
+    CHECK(lane.cycle.length.load() == span);
+    while (frame < next + span + 2 * engine::kBlockFrames)
+        runMarked(host, frame);
+    CHECK(lane.liveLength.load() == span);
+    const auto edge = lane.liveStart.load() + (retro ? span : 0);
+    CHECK(std::abs(edge - next) <= 1);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
 TEST_CASE("live take: armed in the pre-count, the take starts on playback's first frame, where the ring view drew it "
           "all along, with PATTERN QUANTIZE OFF too, also where PPQ 0 falls between two frames")
 {
