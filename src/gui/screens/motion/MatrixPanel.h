@@ -8,6 +8,7 @@
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ParamColumn.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,10 +19,16 @@ namespace gui::screens
 class MatrixPanel
 {
     static constexpr int kRows = 5;
-    static constexpr float left = 370, col = 149, top = 268, height = 57;
-    static constexpr RectF kBack{16, 152, 137, 56}, kMatrix{161, 152, 137, 56}, kGrid{313, 152, 100, 56},
-        kList{421, 152, 100, 56}, kSources{537, 152, 178, 56}, kTargets{723, 152, 184, 56}, kUndo{918, 152, 100, 56},
-        kPrev{1027, 152, 62, 56}, kNext{1202, 152, 62, 56}, kMute{960, 568, 138, 64}, kDetails{1108, 568, 156, 64};
+    // Whole pixels on the 800 x 480 screen, including the one-pixel gutters between cells.
+    static constexpr float gap = touch::kToCanvas, col = 93 * gap, left = 1264 - kMatrixNames.size() * col,
+                           top = 168 * gap, height = 36 * gap;
+    static constexpr float kInset = 32, kDestination = 200, kLockWidth = 72, kGridLock = left - kLockWidth,
+                           kListLock = 480;
+    static constexpr float kDepth = 640, kControl = 816, kLive = 1000, kState = 1176;
+    static constexpr RectF kBack{16, 152, 136, 56}, kMatrix{160, 152, 136, 56}, kGrid{312, 152, 104, 56},
+        kList{424, 152, 104, 56}, kSources{544, 152, 176, 56}, kTargets{728, 152, 176, 56}, kUndo{920, 152, 96, 56},
+        kPrev{1024, 152, 64, 56}, kNext{1200, 152, 64, 56}, kScale{768, 568, 160, 64}, kMute{936, 568, 160, 64},
+        kDetails{1104, 568, 160, 64};
     bool active_ = false, list_ = false, clips_ = false;
     int scope_ = -1, source_ = -1, peek_ = -1, selected_ = -1, page_ = 0, openClip_ = -1;
     const MatrixView* view_ = nullptr;
@@ -90,12 +97,12 @@ class MatrixPanel
 public:
     MatrixPanel()
     {
-        specs_[0].label = "DEPTH";
+        specs_[0].label = "MOD DEPTH";
         specs_[0].kind = ColumnSpec::Kind::Integer;
         specs_[0].bipolar = true;
-        specs_[1].label = "MOD SRC";
+        specs_[1].label = "DEPTH CTRL";
         specs_[1].kind = ColumnSpec::Kind::Bool;
-        specs_[2].label = "MOD AMT";
+        specs_[2].label = "AT AMT";
         specs_[2].kind = ColumnSpec::Kind::Integer;
         specs_[2].maxValue = 100;
     }
@@ -212,13 +219,15 @@ public:
                                   width)
                        : TextStyleId::Label;
         };
-        const auto caption = [&](float x, float y, std::string_view s, auto colour, float width)
-        { dl.text(x, CapMid{y}, Align::Left, TextStyleId::Label, colour, s, 0, {x, x + width}); };
+        const auto name = [&](float x, float y, std::string_view text, auto ink, float width, TextStyleId style)
+        { TrackTile::drawName(dl, ctx, x, y + capMidAboveCentre(style), width, style, ink, text); };
+        const auto heading = [&](float x, std::string_view text, Align align = Align::Centre)
+        { dl.text(x, CapMid{243}, align, TextStyleId::Label, p.text2, text); };
         const auto colour = [&](int s) { return s == 0 ? p.accent : s == 1 ? p.mod : p.text1; };
         const auto* selected = selected_ >= 0 ? &row(selected_) : nullptr;
         button(kBack, clips_ ? "CLIPS" : "MOTION");
         dl.fill(kMatrix, p.accent, 4);
-        dl.text(229, CapMid{180}, Align::Centre, TextStyleId::Label, p.onAccent, "MATRIX");
+        dl.text(228, CapMid{180}, Align::Centre, controlLabelStyle(ctx, "MATRIX", kMatrix.w), p.onAccent, "MATRIX");
         button(kGrid, "GRID", ! list_);
         button(kList, "LIST", list_);
         button(kSources, filter() < 0 ? "ALL SOURCES" : kMatrixNames[static_cast<unsigned>(filter())], filter() >= 0);
@@ -232,29 +241,29 @@ public:
         }
         else
             label.format("%d LINK%s", static_cast<int>(visible_.size()), visible_.size() == 1 ? "" : "S");
-        dl.text(1145, CapMid{180}, Align::Centre, TextStyleId::Label, p.text2, label.view());
-        dl.fill({16, 217, 1248, 337}, p.surface1, 4);
+        dl.text(1144, CapMid{180}, Align::Centre, TextStyleId::Label, p.text2, label.view());
+        dl.fill({16, 216, 1248, top + kRows * height - 216}, p.surface1, 4);
         if (! list_)
         {
-            caption(36, 242, "DESTINATION", p.text2, 305);
+            heading(kInset, "DESTINATION", Align::Left);
             for (unsigned s = 0; s < kMatrixNames.size(); ++s)
             {
                 const float x = left + col * static_cast<float>(s);
                 const bool axis = selected && selected->source == static_cast<int>(s);
                 if (axis || filter() == static_cast<int>(s))
-                    dl.fill({x + 17, 261, col - 34, 4}, colour(static_cast<int>(s)));
-                dl.text(x + col / 2, CapMid{242}, Align::Centre, TextStyleId::Label,
+                    dl.fill({x + 16, top - 5 * gap, col - 32, 2 * gap}, colour(static_cast<int>(s)));
+                dl.text(x + col / 2, CapMid{243}, Align::Centre, TextStyleId::Label,
                         axis ? colour(static_cast<int>(s)) : p.text2, kMatrixNames[s]);
             }
         }
         else
         {
-            caption(36, 242, "SOURCE", p.text2, 128);
-            caption(184, 242, "DESTINATION", p.text2, 321);
-            caption(571, 242, "DEPTH / ID", p.text2, 160);
-            caption(747, 242, "MOD SRC / MODE", p.text2, 155);
-            caption(928, 242, "NOW", p.text2, 138);
-            caption(1110, 242, "STATE", p.text2, 135);
+            heading(kInset, "SOURCE", Align::Left);
+            heading(kDestination, "DESTINATION", Align::Left);
+            heading(kDepth, "MOD DEPTH");
+            heading(kControl, "DEPTH CTRL");
+            heading(kLive, "LIVE VALUE");
+            heading(kState, "STATE");
         }
         if (items().empty())
         {
@@ -274,42 +283,57 @@ public:
             const auto& r = row(i);
             const float y = top + static_cast<float>(line) * height;
             const bool active = selected && (list_ ? i == selected_ : r.target == selected->target);
-            dl.fill({16, y, 1248, height - 2}, active ? p.surface3 : p.surface2);
+            const float mid = y + (height - gap) / 2;
+            dl.fill({16, y, 1248, height - gap}, active ? p.surface3 : p.surface2);
             if (active)
-                dl.fill({16, y, 5, height - 2}, colour(selected->source));
-            const float x = list_ ? 184 : 36;
-            caption(x, y + 28, r.name, active ? p.text1 : p.text2, 165);
-            dl.text(x + 173, CapMid{y + 28}, Align::Left, TextStyleId::Caption, p.text2, r.device, 0,
-                    {x + 173, x + 273});
+                dl.fill({16, y, 3 * gap, height - gap}, colour(selected->source));
+            const float x = list_ ? kDestination : kInset;
+            const float lockArea = list_ ? kListLock : kGridLock;
+            const float device = lockArea - 120;
+            const float end = lockArea + (r.locks ? 0 : kLockWidth) - 8;
+            const bool stack = ctx.measure && (ctx.measure(TextStyleId::BodyStrong, r.name) > device - x - 12 ||
+                                               ctx.measure(TextStyleId::Caption, r.device) > end - device);
+            name(x, stack ? mid - 11 : mid, r.name, p.text1, stack ? end - x : device - x - 12,
+                 TextStyleId::BodyStrong);
+            name(stack ? x : device, stack ? mid + 12 : mid, r.device, p.text2, end - (stack ? x : device),
+                 TextStyleId::Caption);
             if (r.locks)
             {
-                const float lock = list_ ? 477 : 312;
-                dl.stroke({lock, y + 17, 13, 11}, p.warn, 2, 5);
-                dl.fill({lock - 3, y + 23, 19, 14}, p.warn, 2);
+                const float lock = lockArea + 12;
+                dl.stroke({lock, mid - 11, 13, 11}, p.warn, 2, 5);
+                dl.fill({lock - 3, mid - 5, 19, 14}, p.warn, 2);
                 label.format("%d", r.locks);
-                caption(lock + 23, y + 28, label.view(), p.warn, 44);
+                dl.text(lock + 23, CapMid{mid}, Align::Left, TextStyleId::Label, p.warn, label.view());
             }
             if (list_)
             {
-                const auto readout = [&](float leftX, std::string_view text, auto ink, float width)
+                const auto source = kMatrixNames[static_cast<unsigned>(r.source)];
+                if (r.readOnly)
                 {
-                    dl.text(leftX, CapMid{y + 28}, Align::Left, valueStyle(text, width), ink, text, 0,
-                            {leftX, leftX + width});
-                };
-                caption(36, y + 28, kMatrixNames[static_cast<unsigned>(r.source)], colour(r.source), 130);
-                readout(571, r.label, p.text1, 158);
-                if (r.via >= 0)
-                    label.format("AT %d%%", r.via);
+                    // Controller numbers and strip banks describe the source, not a modulation depth.
+                    label.format("%s  %s", source, r.label.c_str());
+                    name(kInset, mid - 11, label.view(), colour(r.source), 152, TextStyleId::Label);
+                    name(kInset, mid + 11, r.detail, p.text2, 152, TextStyleId::Caption);
+                }
                 else
-                    label.set(r.detail);
-                readout(747, label.view(), r.via >= 0 ? p.text1 : p.text2, 164);
-                readout(928, r.now, p.text1, 163);
-                caption(1110, y + 28,
+                {
+                    dl.text(kInset, CapMid{mid}, Align::Left, TextStyleId::BodyStrong, colour(r.source), source);
+                    dl.text(kDepth, CapMid{mid}, Align::Centre, valueStyle(r.label, 152), p.text1, r.label);
+                }
+                if (r.via >= 0)
+                {
+                    label.format("AT %d%%", r.via);
+                    dl.text(kControl, CapMid{mid}, Align::Centre, valueStyle(label.view(), 160), p.text1, label.view());
+                }
+                char live[96];
+                const auto value =
+                    TrackTile::middleTruncate(r.now, 160, TextStyleId::Body, ctx.measure, live, sizeof live);
+                dl.text(kLive, CapMid{mid}, Align::Centre, TextStyleId::Body, p.text1, value);
+                dl.text(kState, CapMid{mid}, Align::Centre, TextStyleId::Label, r.muted ? p.warn : p.text2,
                         ! r.available ? "OFFLINE"
                         : r.muted     ? "MUTED"
                         : r.bypassed  ? "BYPASS"
-                                      : "ON",
-                        r.muted ? p.warn : p.text2, 130);
+                                      : "ON");
                 continue;
             }
             for (int s = 0; s < static_cast<int>(kMatrixNames.size()); ++s)
@@ -317,7 +341,7 @@ public:
                 int count = 0;
                 const int j = cell(i, s, count);
                 const float x0 = left + col * static_cast<float>(s);
-                const RectF box{x0 + 1, y, col - 3, height - 2};
+                const RectF box{x0 + gap, y, col - gap, height - gap};
                 const bool chosen = j >= 0 && j == selected_;
                 dl.fill(box, chosen ? p.surface3 : p.bg, 2);
                 if (j < 0)
@@ -335,10 +359,10 @@ public:
                                   : link.bypassed  ? "BYPASS"
                                   : link.via >= 0  ? "AT"
                                                    : "";
-                dl.text(x0 + col / 2, CapMid{y + (*sub ? 18.f : 28.f)}, Align::Centre,
+                dl.text(x0 + col / 2, CapMid{mid - (*sub ? 9.f : 0.f)}, Align::Centre,
                         valueStyle(label.view(), box.w - 12), ink, label.view());
                 if (*sub)
-                    dl.text(x0 + col / 2, CapMid{y + 42}, Align::Centre, TextStyleId::Caption, p.text2, sub);
+                    dl.text(x0 + col / 2, CapMid{mid + 15}, Align::Centre, TextStyleId::Caption, p.text2, sub);
             }
         }
         if (! selected)
@@ -346,9 +370,9 @@ public:
         const auto& r = *selected;
         label.format("%s  /  %s", r.source < 0 ? "CLIP" : kMatrixNames[static_cast<unsigned>(r.source)],
                      r.path.c_str());
-        caption(28, 600, label.view(), p.text1, 696);
+        name(kInset, 600, label.view(), p.text1, kScale.x - kInset - 16, TextStyleId::Body);
         if (r.canScale)
-            button({747, 568, 198, 64}, r.via < 0 ? "OFF" : "AT", r.via >= 0);
+            button(kScale, r.via < 0 ? "OFF" : "AT", r.via >= 0);
         button(kMute, r.muted ? "UNMUTE" : "MUTE", r.muted, r.readOnly || r.source < 0);
         button(kDetails, "DETAILS");
     }
@@ -393,7 +417,7 @@ public:
             else if (selected_ >= 0)
                 target_ = row(selected_).target;
         }
-        else if (contains(kSources, x, y) || (! list_ && x >= left && x < 1264 && y >= 217 && y < top))
+        else if (contains(kSources, x, y) || (! list_ && x >= left && x < 1264 && y >= 216 && y < top))
         {
             const int s = contains(kSources, x, y) ? (filter() + 2) % (static_cast<int>(kMatrixNames.size()) + 1) - 1
                                                    : static_cast<int>((x - left) / col);
@@ -412,7 +436,8 @@ public:
                 return true;
             const int i = items()[static_cast<unsigned>(n)];
             const auto& r = row(i);
-            if (r.clip >= 0 && x >= (list_ ? 464.f : 297.f) && x < (list_ ? 553.f : left))
+            const float lockArea = list_ ? kListLock : kGridLock;
+            if (r.clip >= 0 && x >= lockArea && x < lockArea + kLockWidth)
             {
                 openClip_ = r.clip;
                 active_ = false;
@@ -461,7 +486,7 @@ public:
                 view_->edit(selectedId_, MatrixView::Mute);
             else if (contains(kDetails, x, y))
                 view_->edit(selectedId_, MatrixView::Details);
-            else if (contains({747, 568, 198, 64}, x, y) && row(selected_).canScale)
+            else if (contains(kScale, x, y) && row(selected_).canScale)
                 view_->edit(selectedId_, MatrixView::Via);
         }
         return true;
