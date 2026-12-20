@@ -734,6 +734,7 @@ TEST_CASE("snapshot.utility: pending USB edits cannot follow a changed device li
             view.interfaceState = "NOT CONNECTED";
         }
         SECTION("fewer outputs") { view.interfaceOutputs = 2; }
+        SECTION("no device view") { fx.views.erase(std::string(u::kUtilityView)); }
         push(fx);
         CHECK(fx.values.get("audio.out.main", 7) == 1);
         CHECK(fx.values.get("audio.out.assign34", 7) == 2);

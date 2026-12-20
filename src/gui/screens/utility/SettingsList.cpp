@@ -1648,10 +1648,16 @@ private:
         if (optionCount(row) > kInlineMax && row.bind.store == Binding::Store::Pitch && host_->open(kPitchRangePopup))
             return;
         // Inline editing: the value cell becomes the inset box (UID-877).
-        if (row.bind.store == Binding::Store::Interface)
-            editInterfaces_ = view()->interfaces;
-        if (page_ == "utility.outputMap")
-            editOutputs_ = view()->interfaceOutputs;
+        if (row.bind.store == Binding::Store::Interface || page_ == "utility.outputMap")
+        {
+            const auto* live = view();
+            if (! live)
+                return;
+            if (row.bind.store == Binding::Store::Interface)
+                editInterfaces_ = live->interfaces;
+            else
+                editOutputs_ = live->interfaceOutputs;
+        }
         savedValue_ = editValue_ = currentValue(row);
         editing_ = true;
         host_->restartTextScroll();
