@@ -264,7 +264,8 @@ def plugin_rows():
     names = {"Anvil":"Percussion synth", "Cortex Filter":"Stereo filter effect", "Echelon":"Synth and sequencer",
              "Fonic":"Monophonic drum synth", "Foundry":"808, 909 and 606 drum machine",
              "Kerf":"Monophonic subtractive synth",
-             "Machine":"Multi-engine synthesizer and kit", "MoonBass":"Kick synth", "Mystik":"Hand percussion",
+             "Machine":"Multi-engine synthesizer and kit", "Mist":"Eight-voice Super Saw", "MoonBass":"Kick synth",
+             "Mystik":"Hand percussion",
              "Nexus":"Macro oscillator synth", "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
              "Zilla":"Vocal harmony and vocoder"}
     roster = (ROOT/"tools/bundled-plugins.tsv").read_text().splitlines()

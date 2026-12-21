@@ -907,7 +907,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-These thirteen plug-ins come with the 0.0.7 USB package. Check **driftos-data/driftos-docs/PLUGINS.txt** on your stick for installed versions. Find manuals and notices in **PluginDocs/**.
+These fourteen plug-ins come with the updated 0.0.7 USB package. Check **driftos-data/driftos-docs/PLUGINS.txt** on your stick for installed versions. Find manuals and notices in **PluginDocs/**.
 
 @bundle
 

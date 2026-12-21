@@ -45,7 +45,7 @@ generated signals run through those models; nothing firmware-derived is loaded (
 
 ## Bundled SP-16 plug-ins
 
-Anvil, Cortex Filter, Echelon, Foundry, Machine, MoonBass, Mystik, Nexus, Reverie and Slink use the
+Anvil, Cortex Filter, Echelon, Foundry, Machine, Mist, MoonBass, Mystik, Nexus, Reverie and Slink use the
 [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 Kerf's code uses the MIT license and its Inter font uses the SIL Open Font License 1.1.
 The stick ZIP keeps Kerf's [original notices](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt)

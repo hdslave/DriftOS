@@ -49,7 +49,7 @@ Older builds can drop unfamiliar settings when saving.
 | Perform a rhythm | [GENERATE](docs/quest/README.md#generate-in-depth) adds linked kit parts, Funky Rolls and live timing controls. Try the [listening lab](docs/quest/generator.html) in the extracted source folder. |
 | Record and slice a loop | [Live sampling](#live-sampling) can capture the two sides of one input on separate tracks. [SAMPLING/EDIT and CHOP](#sample-editing-and-files) add touch editing, tempo correction and offline PAUL STRETCH. |
 | Save and undo edits | [Project shortcuts](#projects-and-shortcuts) cover saving to USB, copying a scene and undoing or redoing up to four edits. |
-| Free up an instrument slot | The [stick bundle](#install-clap-plug-ins) grows from six plug-ins to thirteen. [FREEZE](#freeze-a-plug-in-track) renders patterns to audio and unloads the instrument until you unfreeze the track. |
+| Free up an instrument slot | The [stick bundle](#install-clap-plug-ins) grows from six plug-ins to fourteen. [FREEZE](#freeze-a-plug-in-track) renders patterns to audio and unloads the instrument until you unfreeze the track. |
 | Shape and check the mix | Try [DYNAMIC EQ](docs/dynamic-eq.md), TRANCE GATE and XY FX throws. Open [MASTER METER](#meters-and-device-racks) to tune a note, inspect the spectrum or compare waveforms. |
 | Play and connect | Try [Touch Arp](#touch-strip-and-pads), choose a [Sound Mode](#sample-playback), switch to [NOIR](#themes) or send stereo tracks to a Mac over [DriftNet or VBAN](#driftnet-network-audio-to-a-mac). |
 
@@ -1388,7 +1388,7 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-Stick packages built from this revision install twelve instruments and one effect in `Plugins/`.
+The updated 0.0.7 stick installs thirteen instruments and one dedicated effect in `Plugins/`.
 The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its ARM binary.
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
 Use the individual release links below to add or update a plug-in on an existing stick.
@@ -1402,6 +1402,7 @@ Use the individual release links below to add or update a plug-in on an existing
 | Foundry | [0.7.2-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.4) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
+| Mist | [0.6.5](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.6.5) | Eight-voice Super Saw synth |
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
@@ -1411,7 +1412,7 @@ Use the individual release links below to add or update a plug-in on an existing
 
 The stick ZIP puts each plug-in's documentation and licenses in its own folder under `PluginDocs/`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
-Fonic and Zilla include their own notices. The remaining ten use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+Fonic and Zilla include their own notices. The remaining eleven use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 `driftos-data/driftos-docs/PLUGINS.txt` lists the bundled versions and license paths.
 To add a compatible SP-16 plug-in, install its ARM build in `Plugins/` at the root of the stick. On Linux,
 install the CLAP build for your desktop architecture.
