@@ -19,7 +19,7 @@
 
 #include <algorithm>
 #include <fstream>
-#include <iterator>
+#include <sstream>
 
 namespace ch = domain::chords;
 using gui::screens::ChordAction;
@@ -118,8 +118,10 @@ TEST_CASE("The bundled Reverie bank opens every set with its sixteen pad voicing
 {
     std::ifstream file(APP_SOURCE_DIR "/resources/chords/Reverie.tsv", std::ios::binary);
     REQUIRE(file);
-    const std::string text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    const auto banks = ch::library({}, text);
+    std::ostringstream text;
+    text << file.rdbuf();
+    REQUIRE(text);
+    const auto banks = ch::library({}, text.str());
     const auto original = ch::library({}).size();
     constexpr int originalSets = 46, factorySets = 208, moodSets = 18;
     REQUIRE(banks.size() == original + originalSets + factorySets + moodSets);

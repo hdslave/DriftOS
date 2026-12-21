@@ -194,7 +194,7 @@ inline void rows(std::FILE* f, const gui::GlyphAtlas& atlas, std::string_view sc
             static_cast<double>(glyphs.y1 - home.y1));
         if (seen != nullptr && ! seen->insert(line).second)
             continue;
-        std::fprintf(f, "%s\t%.*s\n", line, static_cast<int>(note.size()), note.data());
+        std::fprintf(f, "%s\t%.*s\n", line, static_cast<int>(note.size()), note.empty() ? "" : note.data());
     }
 }
 
@@ -271,7 +271,7 @@ inline int pairs(std::FILE* f, const gui::GlyphAtlas& atlas, std::string_view sc
                           static_cast<int>(cmds[texts[i].at].style), static_cast<int>(cmds[texts[j].at].style));
             if (seen != nullptr && ! seen->insert(line).second)
                 continue;
-            std::fprintf(f, "%s\t%.*s\n", line, static_cast<int>(note.size()), note.data());
+            std::fprintf(f, "%s\t%.*s\n", line, static_cast<int>(note.size()), note.empty() ? "" : note.data());
         }
     return overlapping;
 }

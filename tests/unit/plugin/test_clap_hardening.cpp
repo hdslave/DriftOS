@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 
@@ -63,8 +64,13 @@ TEST_CASE("CLAP Events clamp velocities, reject non-finite values, and count out
     on.semitones = 0;
     on.velocity = 255;
     REQUIRE(plugin::clap::pushNote(in, NoteDialect::Clap, 0, on, 64));
-    const auto* ne = reinterpret_cast<const clap_event_note_t*>(in.at(1));
-    CHECK(ne->velocity == Catch::Approx(1.0));
+    const auto* noteHeader = in.at(1);
+    REQUIRE(noteHeader != nullptr);
+    REQUIRE(noteHeader->type == CLAP_EVENT_NOTE_ON);
+    clap_event_note_t note {};
+    REQUIRE(noteHeader->size == sizeof note);
+    std::memcpy(&note, noteHeader, sizeof note);
+    CHECK(note.velocity == Catch::Approx(1.0));
 
     // Non-finite Bend, Pressure, and Cc are rejected before std::lround.
     for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
