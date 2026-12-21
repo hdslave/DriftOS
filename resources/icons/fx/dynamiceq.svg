@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>dynamiceq</title>
+  <path d="M 2 12 C 8 12 8 20 12 20 C 16 20 16 12 22 12"/>
+  <path d="M 2 12 H 22" opacity="0.45"/>
+  <path d="M 12 3 V 13 M 8.5 9.5 L 12 13 L 15.5 9.5"/>
+</svg>

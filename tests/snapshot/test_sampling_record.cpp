@@ -2,8 +2,8 @@
 // SAMPLING is the stock unit's: pads record (an empty SAMPLE track's pad arms it, at once while stopped; the armed
 // track's pad disarms it; a pad of a track with a sample only picks it), the tracks view's tiles (red frames and the
 // REC LENGTH's bar on recordable tracks, RECORDABLE, RECORDING, unsaved names in red), the waveform view, SAVE and
-// UNLOAD of the screen's track at once, REC LENGTH 1/4 BEAT … 32 BEATS and MANUAL (4 BEATS first), LOOP AFTER REC ON
-// first and INPUT MONITOR OFF first.
+// UNLOAD of the screen's track at once, REC LENGTH 1/4 BEAT … 32 BEATS, MANUAL and TRACK CYCLE (4 BEATS first),
+// LOOP AFTER REC ON first and INPUT MONITOR OFF first.
 #include "snapshot/Fixture.h"
 
 #include "base/rt/CaptureHub.h"
@@ -288,8 +288,7 @@ TEST_CASE("sampling live: the NUDGE encoder sends one coalescible setting change
     CHECK(sampling.settings[gui::screens::kLiveNudge] == 64.0f);
 }
 
-TEST_CASE("sampling live: REC LENGTH runs the stock unit's 1/4 BEAT … 32 BEATS and MANUAL, from 4 BEATS, and LOOP "
-          "AFTER REC starts ON",
+TEST_CASE("sampling live: REC LENGTH reaches MANUAL and TRACK CYCLE, starts at 4 BEATS, and LOOP AFTER REC starts ON",
           "[snapshot][sampling][live]")
 {
     LiveFixture fx;
@@ -310,7 +309,7 @@ TEST_CASE("sampling live: REC LENGTH runs the stock unit's 1/4 BEAT … 32 BEATS
         CHECK(fx.drew(down[i]));
     }
     const char* up[] = {"1/2 BEAT", "1 BEAT", "2 BEATS", "4 BEATS", "8 BEATS", "16 BEATS", "32 BEATS", "MANUAL",
-                        "MANUAL"};
+                        "TRACK CYCLE", "TRACK CYCLE"};
     for (const char* label : up)
     {
         fx.input(hal::Control::Knob2, hal::ControlEvent::Kind::Turn, 1);
@@ -319,7 +318,8 @@ TEST_CASE("sampling live: REC LENGTH runs the stock unit's 1/4 BEAT … 32 BEATS
     }
     const auto sent = fx.take();
     REQUIRE_FALSE(sent.empty());
-    CHECK(sent.back() == "sampling.set 5 8 0"); // MANUAL: the engine's kLiveManual
+    CHECK(std::find(sent.begin(), sent.end(), "sampling.set 5 8 0") != sent.end()); // MANUAL
+    CHECK(sent.back() == "sampling.set 5 9 0"); // TRACK CYCLE
 }
 
 TEST_CASE("sampling live: the tracks view is the stock unit's: an empty SAMPLE track is framed red with the REC "
