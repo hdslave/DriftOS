@@ -20,9 +20,10 @@ public:
         : PluginInstrument(std::move(instance)), capture_(capture)
     {
     }
-    bool render(const engine::BlockContext& ctx, float* l, float* r) noexcept override
+    bool renderWithInput(const engine::BlockContext& ctx, engine::sources::LineInput input, float* l,
+                         float* r) noexcept override
     {
-        const bool rendered = PluginInstrument::render(ctx, l, r);
+        const bool rendered = PluginInstrument::renderWithInput(ctx, input, l, r);
         // A sleeping instrument can return false without failing.
         if (instance().startRefused() || instance().processErrors() != 0)
             capture_.failed = true;
