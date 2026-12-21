@@ -124,9 +124,9 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
                      setting ? r.y + 14 : snapToPixel(r.y) + 9 * kPanelPixel,
                      setting ? 36 : 18 * kPanelPixel, setting ? 28 : 17 * kPanelPixel};
     dl.fill(chip, strip, 1);
-    draw::classicTrackNumber(dl, chip, p.onAccent, number, setting);
     if (setting)
     {
+        draw::classicTrackNumber(dl, chip, p.onAccent, number);
         float x = chip.right() + 2;
         auto segment = [&](std::string_view label, float width, std::uint32_t fill)
         {
@@ -141,7 +141,8 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
         segment(m.colourBadge, 50, strip);
         return;
     }
-    float x = chip.right() + 4 * kPanelPixel;
+    dl.text(chip.x + chip.w / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, TextStyleId::BodyStrong, p.onAccent, number);
+    float x = chip.right() + kPanelPixel;
     auto homeLabel = [&](std::string_view label, std::uint32_t fill)
     {
         constexpr float width = 44 * kPanelPixel;

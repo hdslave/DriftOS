@@ -182,7 +182,12 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     if (p.noir)
         noir::trackNumber(dl, cx, chip.y + chip.h / 2, number, numberInk, m.mute);
     else
-        draw::classicTrackNumber(dl, chip, numberInk, number);
+    {
+        auto numberChip = chip;
+        if (p.classic && ! p.driftos && m.variant == ChannelStripModel::Variant::Mixer)
+            numberChip.x -= 0.4f; // bias the pen by a quarter pixel before glyphs snap to the display
+        draw::classicTrackNumber(dl, numberChip, numberInk, number);
+    }
     live::channelStrip(dl, ctx, m, true);
     if (m.motion != 0)
         MotionBadge::draw(dl, ctx, motionBadge(m.track, true, m.showHold), static_cast<MotionMark>(m.motion));

@@ -45,12 +45,10 @@ inline float classicTrackNumberInkShift(std::string_view number, float trackingP
     return std::round((inkLeft + inkRight - width) / 2 / kPanelPixel) * kPanelPixel;
 }
 
-// Track IDs on Classic use nine-pixel figures at panel scale. HOME leaves pairs at their natural spacing. The ID is
-// centred on its ink, so "10" sits in the middle of its chip like "11" and "8".
-inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std::string_view number,
-                               bool compactPair = true)
+// Classic track IDs in the mixer and Track Setting use compact tabular figures centred on their ink.
+inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std::string_view number)
 {
-    const float tracking = compactPair ? -2.4f : 0.0f;
+    constexpr float tracking = -2.4f;
     dl.text(chip.x + chip.w / 2 - classicTrackNumberInkShift(number, tracking), CapMid{chip.y + chip.h / 2},
             Align::Centre, TextStyleId::ValueS, ink, number, tracking);
 }
