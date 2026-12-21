@@ -1,3 +1,4 @@
+#include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/SurfaceHost.h"
@@ -6,10 +7,13 @@
 #include "domain/Chords.h"
 #include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
+#include "gui/core/Layout.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/miditrack/ChordView.h"
+#include "gui/widgets/ListPopup.h"
 #include "model/Project.h"
+#include "unit/services/LibraryTestAudio.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -136,6 +140,97 @@ TEST_CASE("The bundled Reverie bank opens every set with its sixteen pad voicing
         for (const auto& pad : banks[i].pads)
             REQUIRE(ch::build(pad, {}).shape.keys == pad.keys);
     }
+}
+
+TEST_CASE("Chord set browser groups Reverie pads and scrolls by touch", "[app][chord-mode]")
+{
+    libtest::TempDir library("reverie-chord-browser");
+    std::filesystem::create_directories(library / "Chords");
+    {
+        std::ifstream source(APP_SOURCE_DIR "/resources/chords/Reverie.tsv", std::ios::binary);
+        REQUIRE(source);
+        std::ofstream bank(library / "Chords/MIDI.tsv", std::ios::binary);
+        bank << source.rdbuf();
+        REQUIRE(bank);
+    }
+    app::Document document({.dataDir = library.dir(), .resume = false, .autosave = false});
+    document.start(0);
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost host(document.bus(), nullptr, "", {}, context);
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList draw;
+    const auto frame = [&]
+    {
+        draw.clear();
+        host.router().frame(now);
+        shell.frame(draw, now);
+        now += 300;
+    };
+    const auto drew = [&](std::string_view label)
+    {
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd)
+        { return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label; });
+    };
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    const auto touch = [&](std::int16_t phase, float x, float y)
+    {
+        const auto px = static_cast<std::int16_t>(x / gui::touch::kToCanvas);
+        const auto py = static_cast<std::int16_t>(y / gui::touch::kToCanvas);
+        host.control({Touch, Screen, phase, 0, 0, px, py}, now++);
+    };
+
+    REQUIRE(shell.open("track.chords"));
+    frame();
+    REQUIRE(host.router().command({"chords.edit", static_cast<int>(ChordAction::Mode), 2}));
+    REQUIRE(host.router().command({"chords.edit", static_cast<int>(ChordAction::Bank)}));
+    frame();
+    auto* list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
+    REQUIRE(list);
+    CHECK(list->rowCount() == 293); // 12 DriftOS sets, 272 Reverie sets, 9 section headers
+    CHECK(drew("DriftOS"));
+    host.control({Press, Shift}, now++);
+    host.control({Turn, Selector, 6}, now++);
+    frame();
+    CHECK(list->focusedItem() == 12);
+    CHECK(drew("Reverie Original"));
+    host.control({Turn, Selector, 1}, now++);
+    frame();
+    CHECK(list->focusedItem() == 58);
+    CHECK(drew("Reverie Factory"));
+    host.control({Turn, Selector, 1}, now++);
+    frame();
+    CHECK(list->focusedItem() == 266);
+    CHECK(drew("Reverie Mood"));
+    host.control({Release, Shift}, now++);
+
+    const auto b = list->bounds();
+    const float x = b.x + b.w / 2, y = b.bottom() - 4 * gui::layout::rowH;
+    const int before = list->firstVisibleRow();
+    touch(gui::touch::kDown, x, y);
+    touch(gui::touch::kDrag, x, y + 2 * gui::layout::rowH);
+    touch(gui::touch::kUp, x, y + 2 * gui::layout::rowH);
+    REQUIRE(shell.topPopup() == list);
+    CHECK(list->firstVisibleRow() == before - 2);
+
+    touch(gui::touch::kDown, b.right() - 10, y);
+    touch(gui::touch::kDrag, b.right() - 10, b.bottom() + 4);
+    touch(gui::touch::kUp, b.right() - 10, b.bottom() + 4);
+    REQUIRE(shell.topPopup() == list);
+    CHECK(list->firstVisibleRow() == list->rowCount() - 7);
+
+    host.control({Turn, Selector, 12}, now++);
+    CHECK(list->focusedItem() == 283);
+    touch(gui::touch::kDown, x, b.bottom() - 16);
+    REQUIRE(shell.topPopup() == list);
+    touch(gui::touch::kUp, x, b.bottom() - 16);
+    CHECK(shell.topPopup() == nullptr);
+    frame();
+    const auto* view = shell.viewAs<ChordView>("chords");
+    REQUIRE(view);
+    CHECK(view->bank == "Set   Forward");
 }
 
 TEST_CASE("NOTE auditions, writes, advances, recalls and undoes on the selected instrument", "[chord-mode]")

@@ -335,6 +335,7 @@ struct Editor
         list.title = "CHORD SET";
         list.current = draft().bank;
         list.grouped = true;
+        list.touchScroll = true;
         list.items.reserve(banks.size());
         for (const auto& bank : banks)
             list.items.push_back({.label = bank.title, .group = bank.category});

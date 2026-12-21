@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 
 namespace gui
@@ -300,6 +301,78 @@ bool ListPopup::searchTouch(float x, float y, UiContext& ctx)
     return true;
 }
 
+void ListPopup::tapRow(float x, float y)
+{
+    const auto b = bounds();
+    if (rowCount() > visibleRows() && x >= b.right() - L::rowH / 2)
+    {
+        const bool pageUp = y < b.y + (rowsTop() + b.h) / 2;
+        moveFocus(pageUp ? -visibleRows() : visibleRows(), false);
+        return;
+    }
+    const int r = rowAt(x, y);
+    if (! focusable(r))
+        return;
+    if (r == focus_)
+        choose();
+    else
+    {
+        const int before = focus_;
+        focus_ = r;
+        notifyFocus(before);
+    }
+}
+
+void ListPopup::scrollRows(int first)
+{
+    first_ = std::clamp(first, 0, std::max(0, rowCount() - visibleRows()));
+    const int end = std::min(first_ + visibleRows(), rowCount());
+    if (focus_ >= first_ && focus_ < end)
+        return;
+
+    // Keep the selector on screen so turning it after a swipe continues from the visible rows.
+    const int before = focus_;
+    const int direction = focus_ >= end ? -1 : 1;
+    focus_ = -1;
+    for (int r = direction < 0 ? end - 1 : first_; r >= first_ && r < end; r += direction)
+        if (focusable(r))
+        {
+            focus_ = r;
+            break;
+        }
+    notifyFocus(before);
+}
+
+bool ListPopup::scrollTouch(const hal::ControlEvent& e)
+{
+    auto& gesture = *scrollTouch_;
+    const float x = touch::x(e), y = touch::y(e);
+    const float delta = y - gesture.y;
+    constexpr float slop = 12.0f;
+    gesture.dragged |= std::abs(delta) >= slop || std::abs(x - gesture.x) >= slop;
+    const auto b = bounds();
+    if (gesture.dragged)
+    {
+        if (gesture.scrollbar)
+        {
+            const float position = (y - b.y - rowsTop()) / (b.h - rowsTop());
+            const float clamped = std::clamp(position, 0.0f, 1.0f);
+            const auto range = static_cast<float>(std::max(0, rowCount() - visibleRows()));
+            scrollRows(static_cast<int>(std::lround(clamped * range)));
+        }
+        else
+            scrollRows(gesture.first - static_cast<int>(std::lround(delta / L::rowH)));
+    }
+    if (e.value == touch::kUp)
+    {
+        const bool tap = ! gesture.dragged && rowAt(x, y) >= 0;
+        scrollTouch_.reset();
+        if (tap)
+            tapRow(x, y);
+    }
+    return true;
+}
+
 bool ListPopup::handle(const hal::ControlEvent& e, UiContext& ctx)
 {
     const bool shift = state != nullptr && state->shift;
@@ -318,8 +391,11 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext& ctx)
         back();
         return true;
     }
-    if (touch::isTouch(e) && e.value == touch::kDown)
+    if (touch::isTouch(e))
     {
+        if (e.value != touch::kDown)
+            return scrollTouch_ && scrollTouch(e);
+        scrollTouch_.reset();
         const float x = touch::x(e), y = touch::y(e);
         if (search_ && searchTouch(x, y, ctx))
             return true;
@@ -335,25 +411,10 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext& ctx)
                 cancel();
             return true;
         }
-        if (rowCount() > visibleRows() && x >= b.right() - L::rowH / 2)
-        {
-            // Tap the upper or lower half of the scrollbar to page through an overflowing list.
-            const bool pageUp = y < b.y + (rowsTop() + b.h) / 2;
-            moveFocus(pageUp ? -visibleRows() : visibleRows(), false);
-            return true;
-        }
-        const int r = rowAt(x, y);
-        if (focusable(r))
-        {
-            if (r == focus_)
-                choose();
-            else
-            {
-                const int before = focus_;
-                focus_ = r;
-                notifyFocus(before);
-            }
-        }
+        if (req_.touchScroll && rowAt(x, y) >= 0)
+            scrollTouch_ = ScrollTouch{x, y, first_, rowCount() > visibleRows() && x >= b.right() - L::rowH / 2};
+        else
+            tapRow(x, y);
         return true;
     }
     if (e.control == hal::Control::Shift)

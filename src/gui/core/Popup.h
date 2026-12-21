@@ -111,6 +111,7 @@ struct ListRequest
     std::function<void()> onBack {}; // open the parent after BACK; HOME and outside dismissal only cancel
     // Optional live search. The provider returns indices into items in display order.
     std::function<void(std::string_view, std::vector<int>&)> search {};
+    bool touchScroll = false;
 };
 
 struct SettingRow

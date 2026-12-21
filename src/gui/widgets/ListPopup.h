@@ -10,6 +10,7 @@
 
 #include "gui/core/Popup.h"
 
+#include <optional>
 #include <vector>
 
 namespace gui
@@ -57,6 +58,18 @@ private:
     void buildBrowseRows();
     void updateSearch();
     bool searchTouch(float x, float y, UiContext& ctx);
+    void tapRow(float x, float y);
+    bool scrollTouch(const hal::ControlEvent&);
+    void scrollRows(int first);
+
+    struct ScrollTouch
+    {
+        float x, y;
+        int first;
+        bool scrollbar;
+        bool dragged = false;
+    };
+    std::optional<ScrollTouch> scrollTouch_;
 
     struct Search;
     ListRequest req_;
