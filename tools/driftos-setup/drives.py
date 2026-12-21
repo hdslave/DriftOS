@@ -20,8 +20,10 @@ class Drive:
 
 
 def command(args):
+    # Setup is a windowed app. Each Windows drive check otherwise opens a PowerShell console.
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     return subprocess.check_output(args, timeout=15, encoding=None,
-                                   stderr=subprocess.DEVNULL)
+                                   stderr=subprocess.DEVNULL, creationflags=flags)
 
 
 def mac_drives():

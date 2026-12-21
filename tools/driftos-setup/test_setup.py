@@ -1,6 +1,8 @@
 import hashlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -8,6 +10,7 @@ from collections import namedtuple
 from pathlib import Path
 import zipfile
 
+import drives
 from setup_core import CHORD_BANK, Package, Refused, MIDI, META, plan, install, recover, target, sha, receipt, exclusive
 
 
@@ -23,6 +26,25 @@ def package(version="0.0.6-alpha", **changes):
             z.writestr(k, v)
     name = f"driftos-{version}-stick.zip"
     return Package.read(buf.getvalue(), f"{sha(buf.getvalue())}  {name}\n".encode(), name)
+
+
+class DriveDiscoveryTests(unittest.TestCase):
+    def test_windows_drive_query_starts_powershell_without_a_console(self):
+        no_window = 0x08000000  # CREATE_NO_WINDOW is only exposed by subprocess on Windows.
+        volumes = [{"letter": "E", "id": "usb-1", "label": "DriftOS"}]
+        with (patch.object(drives.sys, "platform", "win32"),
+              patch.object(subprocess, "CREATE_NO_WINDOW", no_window, create=True),
+              patch.object(subprocess, "check_output", return_value=json.dumps(volumes).encode()) as output):
+            self.assertEqual(list(drives.windows_drives()), [drives.Drive(Path("E:\\"), "usb-1", "DriftOS")])
+        self.assertEqual(output.call_args.args[0][:3], ["powershell.exe", "-NoProfile", "-NonInteractive"])
+        self.assertEqual(output.call_args.kwargs["creationflags"], no_window)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows process creation")
+    def test_windows_command_has_no_console_window(self):
+        # Exercise the real launcher on Windows CI without querying or writing a drive.
+        out = drives.command([sys.executable, "-c",
+                              "import ctypes; print(ctypes.windll.kernel32.GetConsoleWindow() == 0)"])
+        self.assertEqual(out.strip(), b"True")
 
 
 class InstallerTests(unittest.TestCase):
