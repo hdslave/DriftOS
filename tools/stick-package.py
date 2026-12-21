@@ -465,8 +465,9 @@ For a manual update, back up the entire stick and extract the ZIP into a tempora
 Merge files individually. Preserve custom plug-ins, settings and any edited MIDI/presets.tsv. On a Mac,
 Finder's Replace can delete a whole folder and its contents. Keep {name}-data/ and Plugins/ intact.
 
-The app stores its projects, samples, and settings under {name}-data/. For optional boot-menu settings,
-put key=value lines in {name}.conf.
+The app saves new projects in Projects/ and new samples in Samples/ at the root of the boot stick.
+OPEN and BROWSE still find the earlier library under {name}-data/, which also holds the app settings.
+For optional boot-menu settings, put key=value lines in {name}.conf.
 
 The package installs {plugins} in Plugins/.
 Their documentation and licenses are in {PLUGIN_DOCS}/ at the root of the stick.
