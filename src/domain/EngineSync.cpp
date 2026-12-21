@@ -389,8 +389,14 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             installProject(project); // covers everything else in the set
             return;
         }
+    bool changesType = false;
     for (const auto& c : changes.params())
+    {
         sendParam(project, c);
+        changesType |= c.id == params::ParamId::TrackType;
+    }
+    if (! changesType && changes.structural().empty() && changes.exchanges().empty())
+        return; // ordinary knob turns are complete after the addressed parameter messages
     // Exchanges first: each moves its two tracks in the engine and the hosts in one bundle that carries the scene's
     // image, patterns and motion sets, so the scene's own installs below are covered. One that cannot be posted falls
     // back to installing the scene and loading both tracks' samples again.
@@ -551,9 +557,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
         }
     }
     for (int s = 0; s < base::kScenes; ++s) // standalone mute / solo edits
-        for (int p = 0; p < base::kPatterns; ++p)
-            if ((masks[static_cast<std::size_t>(s)] >> p & 1u) != 0)
-                sendMasks(project, s, p);
+        for (auto left = masks[static_cast<std::size_t>(s)]; left; left &= left - 1)
+            sendMasks(project, s, std::countr_zero(left));
     for (int s = 0; s < base::kScenes; ++s)
     {
         const bool covered = (exchanged & (1u << s)) != 0 && reload[static_cast<std::size_t>(s)] == 0;
@@ -570,7 +575,12 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                             installFxSlot(project, s, slot);
                 const auto& change = controls[si];
                 const auto& scene = project.scenes[si];
-                const auto sent = [this](bool ok) { ++(ok ? stats_.controls : stats_.failed); };
+                const auto sent = [this](bool ok) {
+                    if (ok)
+                        ++stats_.controls;
+                    else
+                        ++stats_.failed;
+                };
                 if (change.analogFilter)
                 {
                     const auto cfg = engine::scene::afsConfigOf(scene.afs ? *scene.afs : project.settings.afs);
@@ -596,9 +606,14 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                         sent(bridge_.post(engine::bridge::PluginKeyMsg {s, t, engine::scene::pluginKeyOf(track)}));
                 }
             }
-            for (int p = 0; p < base::kPatterns; ++p)
-                if (patterns[static_cast<std::size_t>(s)] & (1ull << p))
-                    installPattern(project, s, p, -1, (patternSettings[static_cast<std::size_t>(s)] & (1ull << p)) != 0);
+            const auto index = static_cast<std::size_t>(s);
+            for (auto left = patterns[index]; left; left &= left - 1)
+            {
+                const int p = std::countr_zero(left);
+                if (p >= base::kPatterns)
+                    break; // a whole scene sets every bit
+                installPattern(project, s, p, -1, (patternSettings[index] & (1ull << p)) != 0);
+            }
             if (const auto mask = motions[static_cast<std::size_t>(s)]; mask != 0)
                 installMotion(project, s, mask);
         }
@@ -619,13 +634,13 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
         }
         if (! sampleHook_)
             continue;
-        sampleTracks[static_cast<std::size_t>(s)] |= reload[static_cast<std::size_t>(s)];
-        for (int t = 0; t < base::kTracks; ++t)
-            if ((samplesAll & (1u << s)) || (sampleTracks[static_cast<std::size_t>(s)] & (1u << t)))
-            {
-                sampleHook_(project, s, t);
-                ++stats_.samples;
-            }
+        const auto si = static_cast<std::size_t>(s);
+        unsigned samples = (samplesAll & (1u << s)) ? (1u << base::kTracks) - 1u : (sampleTracks[si] | reload[si]);
+        for (; samples; samples &= samples - 1)
+        {
+            sampleHook_(project, s, std::countr_zero(samples));
+            ++stats_.samples;
+        }
     }
     if (arrangement)
         installArrangement(project);

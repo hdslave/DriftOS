@@ -386,6 +386,7 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     next.length = 12;
     next.trackMutes[1] = true;
     next.trackSolos[3] = true;
+    next.xfadeB.fill(false); // fresh patterns put tracks 9–16 in group B
     next.xfadeB[5] = true;
     next.midiFxOff[4] = true;
     REQUIRE(r.bus.execute(edit::makeSetValue("PATTERN", domain::patternValue(0, 0), std::move(next))));
@@ -402,6 +403,7 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     CHECK(r.engine->switcher().patternLength(0, 0) == length);
     CHECK(r.engine->switcher().patternMute(0, 0) == 0);
     CHECK(r.engine->switcher().patternSolo(0, 0) == 0);
+    CHECK(r.engine->sequencer().installed(0, 0)->xfadeB == 0xff00);
     CHECK(r.engine->mixer().strip(0, 12).volume == 39);
     CHECK(r.sync.stats().scenes == before.scenes);
     CHECK(r.sync.stats().patterns == before.patterns + 2);
