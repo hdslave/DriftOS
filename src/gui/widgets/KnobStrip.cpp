@@ -21,27 +21,31 @@ KnobStrip::KnobStrip() noexcept = default;
 
 RectF KnobStrip::bounds() const noexcept
 {
-    return L::knobStrip;
+    constexpr float tabLift = 8.0f; // five native display pixels
+    const float lift = model_.borderBelowTab ? tabLift : 0;
+    return {0, L::stripY - lift, L::canvasW, L::stripH + lift};
 }
 
 void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
+    const float tabY = bounds().y;
     if (p.driftos) // one continuous wash behind all six readouts
         theme::drawKnobWash(dl, L::knobStrip);
     else
         dl.fill(L::knobStrip, p.noir || (p.classic && ! p.outlined) ? p.bg : p.surface1);
     if (! p.noir)
-        draw::hline(dl, 0, L::canvasW, L::stripY, p.border);
+        draw::hline(dl, 0, L::canvasW, model_.borderBelowTab ? tabY + L::tabH : tabY,
+                    model_.borderBelowTab ? p.surface2 : p.border);
 
     const bool step = model_.stepHeld > 0;
     const bool plain = p.driftos || p.noir;
     if (! plain) // StripTab: trapezoid, top edge 0–224, bottom 0–248 (slanted right edge), drawn as 2 lpx bands
     {
         const auto fill = step ? p.mod : p.surface2;
-        dl.fill({0, L::stripY, L::tabTopW, L::tabH}, fill);
+        dl.fill({0, tabY, L::tabTopW, L::tabH}, fill);
         for (int k = 0; k < static_cast<int>(L::tabH) / 2; ++k)
-            dl.fill({L::tabTopW, L::stripY + 2.0f * static_cast<float>(k), 2.0f * static_cast<float>(k) + 1.0f, 2},
+            dl.fill({L::tabTopW, tabY + 2.0f * static_cast<float>(k), 2.0f * static_cast<float>(k) + 1.0f, 2},
                     fill);
     }
     char tab[16]; // lint-ok: a text buffer ("STEP 16")
@@ -55,7 +59,7 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
     constexpr float room = L::tabTopW - 2 * tk::space[4];
     const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, room);
     const float x0 = p.noir ? L::padSlotA.x : tk::space[4];
-    const float mid = L::stripY + (p.noir ? 6.4f : L::tabH / 2);
+    const float mid = tabY + (p.noir ? 6.4f : L::tabH / 2);
     const float tracking = noir::tracking(ctx, style, label, room);
     dl.text(x0, CapMid{mid}, Align::Left, style, plain ? (step ? p.mod : p.text2) : (step ? p.onAccent : p.text1),
             label, tracking);

@@ -33,6 +33,7 @@ public:
     TrackTileModel model(int track, const UiContext&) const noexcept;
 
 private:
+    RectF tileBounds(int track, const UiContext&) const noexcept;
     const PluginPageView* pluginPage() const;
     mutable std::array<PluginKnob, 2> pluginKnobs_{};
     mutable std::uint16_t pluginKnobScope_ = 0;

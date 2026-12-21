@@ -471,14 +471,14 @@ TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at 
     CHECK(hasFill(dl, L::statusRow, gui::tokens::classic.surface1));
 }
 
-TEST_CASE("snapshot.theme: TRACK SETTING draws all pads at the HOME bounds", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: HOME and TRACK SETTING use their pad bounds in each theme", "[snapshot][theme]")
 {
     for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
     {
         CAPTURE(static_cast<int>(skin));
         snapshot::ShellFixture fx;
         fx.shell->state().skin = skin;
-        const auto checkPads = [&]
+        const auto checkPads = [&](bool classicHome)
         {
             const auto& dl = fx.settle();
             const auto& p = gui::theme::palette(skin);
@@ -488,12 +488,12 @@ TEST_CASE("snapshot.theme: TRACK SETTING draws all pads at the HOME bounds", "[s
                 const auto& summary = fx.shell->state().tracks[static_cast<std::size_t>(track - 1)];
                 const auto fill = p.driftos && ! summary.hasContent ? gui::theme::withOpacity(p.surface1, 0.76f)
                                                                   : p.surface2;
-                CHECK(hasFill(dl, L::trackTile(track), fill));
+                CHECK(hasFill(dl, L::trackTile(track, classicHome), fill));
             }
         };
-        checkPads();
+        checkPads(skin == Skin::Classic);
         REQUIRE(fx.shell->open("trackSetting"));
-        checkPads();
+        checkPads(false);
     }
 }
 
@@ -525,6 +525,54 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws TRACK SETTING with saturated trac
     CHECK(pixel(187, 370) == ring);
     CHECK(pixel(186, 392) != ring);
     CHECK(pixel(170, 392) == ring);
+}
+
+TEST_CASE("snapshot.theme: Classic HOME joins the track tab to the knob strip's top edge", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    const auto& dl = fx.settle();
+    constexpr gui::RectF tab{0, L::stripY - 5 * gui::touch::kToCanvas, L::tabTopW, L::tabH};
+    constexpr gui::RectF originalBorder{0, L::stripY - 0.5f, L::canvasW, 1};
+    CHECK(hasFill(dl, tab, gui::tokens::classic.surface2));
+    CHECK(hasFill(dl, {0, tab.bottom() - 0.5f, L::canvasW, 1}, gui::tokens::classic.surface2));
+    CHECK_FALSE(hasFill(dl, originalBorder, gui::tokens::classic.border));
+    const auto* track = textCmd(dl, "TRACK 1");
+    REQUIRE(track != nullptr);
+    CHECK(track->rect.y == tab.y + tab.h / 2 + gui::capMidAboveCentre(gui::baseTextStyle(track->style)));
+
+    fx.shell->state().skin = Skin::Dark;
+    CHECK(hasFill(fx.settle(), originalBorder, gui::tokens::dark.border));
+}
+
+TEST_CASE("snapshot.theme: Classic HOME uses muted captions for the three playback switches", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    const auto& dl = fx.settle();
+    constexpr auto p = gui::tokens::classic;
+    constexpr std::pair<std::string_view, std::uint32_t> captions[] = {
+        {"VOLUME", p.mod}, {"PAN", p.mod}, {"PITCH", p.mod},
+        {"TIME STRETCH", p.text3}, {"LOOP", p.text3}, {"TRIGGER MODE", p.text3}};
+    for (const auto& [label, ink] : captions)
+    {
+        CAPTURE(label);
+        const auto* cmd = textCmd(dl, label);
+        REQUIRE(cmd != nullptr);
+        CHECK(cmd->argb == ink);
+    }
+}
+
+TEST_CASE("snapshot.theme: Classic HOME caps both ends of both master meter lanes", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    const auto& dl = fx.settle();
+    for (const auto x : {1214.0f, 1230.0f})
+    {
+        CHECK(hasFill(dl, {x, 221, 8, 1.6f}, gui::tokens::classic.playhead));
+        CHECK(hasFill(dl, {x, L::contentBottom - 2 - 1.6f, 8, 1.6f}, gui::tokens::classic.playhead));
+    }
 }
 
 TEST_CASE("snapshot.theme: Classic stretch labels keep side padding on HOME", "[snapshot][theme]")
@@ -597,45 +645,52 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
     for (int t = 1; t <= 16; ++t)
     {
         CAPTURE(t);
-        const int x = 18 + 176 * ((t - 1) % 4), y = 96 + 76 * (3 - (t - 1) / 4);
+        const int col = (t - 1) % 4, row = 3 - (t - 1) / 4;
+        const int x = 17 + 176 * col + col / 2, y = 95 + 76 * row + row / 2;
+        const int halfX = col % 2, halfY = row % 2;
+        const int right = x + 171, bottom = y + 71; // first whole pixel beyond the pad
+        const int badgeX = x + halfX, badgeY = y + halfY;
         const auto& track = tracks[t - 1];
         const bool sample = track.typeBadge == "SMPL";
-        checkLetters(x + 8, y + 9, 18, std::to_string(t));
-        checkLetters(x + 30, y + 9, 44, track.typeBadge);
+        checkLetters(badgeX + 8, badgeY + 9, 18, std::to_string(t));
+        checkLetters(badgeX + 30, badgeY + 9, 44, track.typeBadge);
         if (sample)
-            checkLetters(x + 75, y + 9, 44, track.stretchBadge);
-        // Scan below the rounded corners and above the letters. A shifted edge changes the run by one pixel.
+            checkLetters(badgeX + 75, badgeY + 9, 44, track.stretchBadge);
+        // Scan below the rounded corners and above the letters. Only the playback chip fills to the pad's right inset.
         for (int dx = 4; dx < 166; ++dx)
         {
             const bool badge = (dx >= 8 && dx < 26) || (dx >= 30 && dx < 74) ||
-                               (sample && ((dx >= 75 && dx < 119) || (dx >= 120 && dx < 162)));
-            REQUIRE((pixel(x + dx, y + 10) != face) == badge);
+                               (sample && ((dx >= 75 && dx < 119) || (dx >= 120 && dx < 163 - halfX)));
+            REQUIRE((pixel(badgeX + dx, badgeY + 10) != face) == badge);
         }
-        CHECK(pixel(x + 10, y + 8) == face);
-        CHECK(pixel(x + 10, y + 9) != face);
-        CHECK(pixel(x + 10, y + 25) != face);
-        CHECK(pixel(x + 10, y + 26) == face);
+        CHECK(pixel(badgeX + 10, badgeY + 8) == face);
+        CHECK(pixel(badgeX + 10, badgeY + 9) != face);
+        CHECK(pixel(badgeX + 10, badgeY + 25) != face);
+        CHECK(pixel(badgeX + 10, badgeY + 26) == face);
         if (t == 1) // The active meter keeps two clear rows above the selected pad's bottom outline.
         {
             const auto green = gui::Meter::trackLevelColour(gui::theme::palette(Skin::Classic), track.levelDb);
-            CHECK(pixel(x + 10, y + 63) == (green & 0xffffffu));
-            CHECK(pixel(x + 10, y + 64) == (green & 0xffffffu));
-            CHECK(pixel(x + 10, y + 65) == face);
-            CHECK(pixel(x + 10, y + 66) == face);
+            CHECK(pixel(x + 10, bottom - 7) == (green & 0xffffffu));
+            CHECK(pixel(x + 10, bottom - 6) == (green & 0xffffffu));
+            CHECK(pixel(x + 10, bottom - 5) == face);
+            CHECK(pixel(x + 10, bottom - 4) == face);
         }
         for (int gap = 0; gap < 6; ++gap)
         {
-            if ((t - 1) % 4 != 3)
-                CHECK(pixel(x + 170 + gap, y + 30) == background);
-            if (t > 4)
-                CHECK(pixel(x + 80, y + 70 + gap) == background);
+            if (col < 3 && gap < 5 + halfX)
+                CHECK(pixel(right + gap, y + 30) == background);
+            if (row < 3 && gap < 5 + halfY)
+                CHECK(pixel(x + 80, bottom + gap) == background);
         }
         const int other = t == 1 ? 2 : 1;
         fx.shell->selectTrack(other);
-        tap(x + 170, y + 32);
-        tap(x + 85, y + 70);
+        tap(right, y + 32);
+        tap(x + 85, bottom);
         CHECK(fx.shell->state().selectedTrack == other);
-        tap(x + 169, y + 69);
+        tap(right - 1, y + 32);
+        CHECK(fx.shell->state().selectedTrack == t);
+        fx.shell->selectTrack(other);
+        tap(x + 85, y + halfY);
         CHECK(fx.shell->state().selectedTrack == t);
     }
 }
@@ -809,7 +864,7 @@ TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MID
     const auto* renamed = textCmd(fx.settle(), longName);
     REQUIRE(renamed != nullptr);
     REQUIRE(renamed->textClip.active());
-    CHECK(renamed->textClip.right - renamed->textClip.left <= L::trackTile(10).w - 24);
+    CHECK(renamed->textClip.right - renamed->textClip.left <= L::trackTile(10, true).w - 24);
 }
 
 TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with its square faces", "[snapshot][theme]")

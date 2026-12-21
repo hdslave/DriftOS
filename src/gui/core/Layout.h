@@ -140,15 +140,18 @@ constexpr RectF column(int n0) noexcept
     return {columnX(n0), columnTop, columnW, columnH};
 }
 
-// HOME and TRACK SETTING pads in hardware order: 6 panel pixels between cards and 11 to the header and footer.
-constexpr RectF trackTile(int track1Based) noexcept
+// HOME and TRACK SETTING pads in hardware order, separated by six panel pixels.
+constexpr RectF trackTile(int track1Based, bool classicHome = false) noexcept
 {
     const int col = (track1Based - 1) % 4, row = 3 - (track1Based - 1) / 4;
     constexpr float px = touch::kToCanvas;
-    const int x = 18 + 176 * col, y = 96 + 76 * row;
+    // Classic Home adds two native pixels across the entire grid on each axis, centred with equal gutters.
+    const float growth = classicHome ? 0.5f : 0.0f;
+    const float x = 18 + 176 * col + (col - 2) * growth;
+    const float y = 96 + 76 * row + (row - 2) * growth;
     // Convert both edges like an incoming touch, including the first pixel of the gutter.
     const float left = x * px, top = y * px;
-    return {left, top, (x + 170) * px - left, (y + 70) * px - top};
+    return {left, top, (x + 170 + growth) * px - left, (y + 70 + growth) * px - top};
 }
 
 // Popups (03-layout-grid.md "Popups and modals", popups-and-feedback.md "Catalogue").

@@ -53,6 +53,13 @@ RectF TrackGrid::bounds() const noexcept
     return {16, L::contentTop, 1144, L::contentH};
 }
 
+RectF TrackGrid::tileBounds(int track, const UiContext& ctx) const noexcept
+{
+    const auto& p = ctx.palette;
+    const bool classicHome = variant_ == TrackTileModel::Variant::Home && p.classic && ! p.driftos;
+    return L::trackTile(track, classicHome);
+}
+
 TrackTileModel TrackGrid::model(int t, const UiContext& ctx) const noexcept
 {
     TrackTileModel m;
@@ -168,7 +175,7 @@ void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
     readTrigFlash(ctx.nowMs);
     for (int t = 1; t <= kTracks; ++t)
     {
-        const auto bounds = L::trackTile(t);
+        const auto bounds = tileBounds(t, ctx);
         const auto tile = model(t, ctx);
         TrackTile::draw(dl, ctx, bounds, tile);
         if (tile.loading >= 0)
@@ -260,7 +267,7 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
         for (int t = 1; t <= kTracks; ++t)
-            if (const auto pad = L::trackTile(t); contains(pad, touch::x(e), touch::y(e)))
+            if (const auto pad = tileBounds(t, ctx); contains(pad, touch::x(e), touch::y(e)))
             {
                 const auto& summary = state.tracks[static_cast<std::size_t>(t - 1)];
                 if (home && summary.motion != 0 && summary.loading < 0 &&

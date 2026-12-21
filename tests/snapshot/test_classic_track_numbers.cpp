@@ -28,7 +28,7 @@ TEST_CASE("snapshot.classic track numbers: HOME centres 1 to 16 in their chips",
     for (int t = 1; t <= 16; ++t)
     {
         CAPTURE(t);
-        const auto tile = gui::layout::trackTile(t);
+        const auto tile = gui::layout::trackTile(t, true);
         // The chip of TrackTile's Classic header: 18 × 17 panel pixels, 8 in and 9 down from the tile's corner.
         const int x0 = static_cast<int>(std::lround((tile.x + 8 * panelPixel) * scale));
         const int y0 = static_cast<int>(std::lround((tile.y + 9 * panelPixel) * scale));

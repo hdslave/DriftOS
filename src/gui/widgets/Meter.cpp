@@ -91,7 +91,7 @@ void Meter::drawMidiActivity(DrawList& dl, const UiContext& ctx, RectF r, MidiMe
 }
 
 void Meter::drawBars(DrawList& dl, const UiContext& ctx, float x, float top, float bottom, float pitch,
-                     const MeterModel& m)
+                     const MeterModel& m, bool endMarks)
 {
     const auto& p = ctx.palette;
     const float op = m.dim ? 0.4f : 1.0f;
@@ -116,6 +116,12 @@ void Meter::drawBars(DrawList& dl, const UiContext& ctx, float x, float top, flo
                 dl.fill({bx, std::max(y, yHigh), 8, yMid - std::max(y, yHigh)}, theme::withOpacity(mid, op));
             if (y < yHigh)
                 dl.fill({bx, y, 8, yHigh - y}, theme::withOpacity(high, op));
+        }
+        if (endMarks)
+        {
+            constexpr float markH = 1.6f; // one native display pixel
+            dl.fill({bx, top, 8, markH}, p.playhead);
+            dl.fill({bx, bottom - markH, 8, markH}, p.playhead);
         }
         if (m.peakDb[ch] > -50.0f)
             dl.fill({bx, meterY(m.peakDb[ch], top, bottom, m.topDb) - 1, 8, 2}, theme::withOpacity(p.text1, op));
@@ -408,7 +414,9 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
         }
         for (int db = -5; db > -50; db -= 10)
             dl.fill({x + 31, meterY(static_cast<float>(db), top, bottom, m.topDb), 3, 1.6f}, ctx.palette.borderStrong);
-        drawBars(dl, ctx, x + 38, top, bottom, 16, m);
+        const auto& p = ctx.palette;
+        const bool endMarks = p.classic && ! p.driftos && ctx.focus.screen == "home" && binds_ == "master";
+        drawBars(dl, ctx, x + 38, top, bottom, 16, m, endMarks);
         return;
     }
     drawColumn(dl, ctx, column_.x, m, kColMid, column_.bottom() - 2);

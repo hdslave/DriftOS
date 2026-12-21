@@ -90,7 +90,8 @@ public:
     static void drawColumn(DrawList&, const UiContext&, float x, const MeterModel&, float centre = kColCentre, float bottom = kBusBottom);
     // Two bars of width 8 at x and x + pitch over [top, bottom] (+ peak lines, clip caps); the fader marker right of
     // the last bar.
-    static void drawBars(DrawList&, const UiContext&, float x, float top, float bottom, float pitch, const MeterModel&);
+    static void drawBars(DrawList&, const UiContext&, float x, float top, float bottom, float pitch, const MeterModel&,
+                         bool endMarks = false);
     // The compact bus pair right of the MIXER / OUTPUT SETTING strips (template rail+content+meters2, its meter and
     // meter2 columns): two 48-wide columns at kBusX and kBusX + kBusPitch, captions at y 160 (156 / 174 when too wide
     // for one line) and the bars centred under them over y 184–600 with the fader marker across the bars — bars only,
