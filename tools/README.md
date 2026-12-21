@@ -39,7 +39,9 @@ that the stick ZIP moves into the shared `PluginDocs/` at the stick root. It acc
 readme and third-party notices and its `licenses/` tree there. Leave the column empty for releases whose
 support files need to stay beside their plug-in. The verified download cache is in `build/plugins/`.
 Set `PLUGINS_FROM` to a folder containing the named release ZIPs, or set `OFFLINE=1` to build from local ZIPs and
-the cache.
+the cache. Set `MIDI_CHORD_SETS` to include an optional [DriftOS chord bank](../docs/chords.md)
+as `Chords/MIDI.tsv`. Setup can install and update that file. Personal sets in `Chords/User.tsv`
+stay with the library.
 
 The packager also installs the pinned VHS boot menu as `autoexec.bin` at the root of the stick ZIP
 (`bundled-bootmenu.tsv`, [how it is pinned](launch-transition/README.md#install-the-prebuilt-boot-menu)). It checks the

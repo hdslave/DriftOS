@@ -8,7 +8,7 @@ from collections import namedtuple
 from pathlib import Path
 import zipfile
 
-from setup_core import Package, Refused, MIDI, META, plan, install, recover, target, sha, receipt, exclusive
+from setup_core import CHORD_BANK, Package, Refused, MIDI, META, plan, install, recover, target, sha, receipt, exclusive
 
 
 def package(version="0.0.6-alpha", **changes):
@@ -61,6 +61,20 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.get("Plugins/third-party.clap"), b"custom plugin")
         self.assertEqual(self.get("Presets/Plugins/my-preset"), b"custom preset")
         self.assertEqual(self.get(MIDI), b"custom MIDI")
+
+    def test_install_and_update_the_packaged_chord_bank_without_replacing_user_sets(self):
+        user = "driftos-data/driftos/Chords/User.tsv"
+        self.put(user, b"my chords")
+        first = package(**{CHORD_BANK: b"first MIDI bank"})
+        install(self.root, first, plan(self.root, first), self.backup)
+        self.assertEqual(self.get(CHORD_BANK), b"first MIDI bank")
+
+        second = package("0.0.7-alpha", **{CHORD_BANK: b"next MIDI bank"})
+        install(self.root, second, plan(self.root, second), self.backup)
+        self.assertEqual(self.get(CHORD_BANK), b"next MIDI bank")
+        self.assertEqual(self.get(user), b"my chords")
+        with self.assertRaisesRegex(Refused, "Unexpected package entry"):
+            package(**{user: b"replacement"})
 
     def test_legacy_conflicts_are_preserved(self):
         self.put("autoexec.bin", b"custom menu")

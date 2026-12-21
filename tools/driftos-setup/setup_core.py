@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 
 META = ".driftos-setup"
 MIDI = "driftos-data/driftos/MIDI/presets.tsv"
+CHORD_BANK = "driftos-data/driftos/Chords/MIDI.tsv"
 REPO = "hdslave/DriftOS"
 MAX_BYTES = 200 * 1024 * 1024
 VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\Z")
@@ -45,7 +46,7 @@ def safe_parts(name: str) -> tuple[str, ...]:
 
 def allowed(name: str) -> bool:
     p = safe_parts(name)
-    return (name in ("driftos", "autoexec.bin", MIDI)
+    return (name in ("driftos", "autoexec.bin", MIDI, CHORD_BANK)
             or len(p) >= 3 and p[:2] == ("driftos-data", "driftos-docs")
             or len(p) >= 2 and p[0] == "Plugins" and not any(x.startswith(".") for x in p[1:])
             or len(p) >= 3 and p[0] == "PluginDocs" and p[1].endswith("-docs"))

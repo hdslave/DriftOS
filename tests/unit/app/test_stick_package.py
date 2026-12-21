@@ -68,6 +68,7 @@ class PackageTest(unittest.TestCase):
         self.env.pop("GITHUB_REF", None)
         self.env.pop("GITHUB_SHA", None)
         self.env.pop("DRIFTOS_SOURCE_URL", None)
+        self.env.pop("MIDI_CHORD_SETS", None)
         self.set_release()
         self.set_bootmenu()
 
@@ -259,6 +260,23 @@ class PackageTest(unittest.TestCase):
         first = (self.output / ZIP_NAME).read_bytes()
         self.assertEqual(self.package(app).returncode, 0)
         self.assertEqual((self.output / ZIP_NAME).read_bytes(), first)
+
+    def test_includes_every_supplied_chord_set_in_a_separate_bank(self):
+        bank = self.root / "MIDI.tsv"
+        pads = "\tC|0|48,52,55" * 8
+        data = "DriftOS Chords 1\n" + "".join(f"Set {i}\tExample{pads}\n" for i in range(1, 295))
+        bank.write_text(data, encoding="utf-8")
+        self.env["MIDI_CHORD_SETS"] = str(bank)
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as z:
+            chord_root = f"{NAME}-data/{NAME}/Chords/"
+            self.assertEqual(z.read(chord_root + "MIDI.tsv").decode("utf-8"), data)
+            self.assertNotIn(chord_root + "User.tsv", z.namelist())
+        bank.write_bytes(b"DriftOS Chords 1\n\xff")
+        result = self.package(app_elf())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MIDI_CHORD_SETS must be a UTF-8", result.stderr)
 
     def test_ci_package_links_to_its_source_commit(self):
         revision = "0123456789abcdef" * 2 + "01234567"
