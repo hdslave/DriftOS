@@ -459,6 +459,10 @@ Use LIVE SAMPLING to record two instruments connected to the left and right side
 
 ### Chop
 
+**Play a loop right away.** Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. A normal reload of the same sound keeps your edits. Choose **LOAD TO SLICES** to reset the grid.
+
+BROWSE enables MASTER TEMPO for tempo-tagged loops and recognises full-file loop markers and the words LOOP, LOOPS or BPM in the file or folder name. For an untagged loop, **LOAD TO SLICES** also enables sync. DriftOS estimates the tempo from the length when no tempo data is available. Check BAR and BPM in SAMPLING if it guesses the wrong beat count. An existing stretch mode stays selected.
+
 **From a file.** Open <kbd>CHOP</kbd> from FILES or BROWSE and choose how to cut. <kbd>CHOP IN PLACE ON TRACK</kbd> loads the original file and adds its slices to the chosen SAMPLE track. For processed slices, use <kbd>EXPORT TO SAMPLES</kbd>. Set <kbd>AFTER EXPORT</kbd> to <kbd>LOAD TO TRACK</kbd> to join the exports into one sliced sample on the chosen track, or <kbd>MAKE KIT</kbd> to assign the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.
 
 <img src="img/chop.svg" alt="A waveform is cut into sixteen coloured slices. Sixteen pads below carry the same colours and flash in order as each slice plays." width="100%">
@@ -506,7 +510,7 @@ Once slices are on the steps, one button deals them again.
 
 - **Four ways to CHOP.** Equal parts, a BPM grid, transients, or slices you place by hand.
 - **Edit each slice.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.
-- **AUTO SLICE.** Detects transients in the track's sample. CHOP asks you to confirm the slice count before replacing the grid.
+- **AUTO SLICE.** Detects attacks in either channel and skips leading silence. Quiet gaps and the silent tail stay with the preceding hit. If the entire selection is below −60 dBFS, your grid stays in place. CHOP asks you to confirm the slice count before replacing the grid.
 - **RANDOMIZE SLICES.** Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.
 - **RETRO sampling.** With RETRO ON in LIVE SAMPLING, REC grabs the latest completed window shown on screen. Short windows advance each beat, and 1-, 2- and 4-bar windows advance each bar. An 8-bar window ends at the next PATTERN QUANTIZE boundary. Audio is recoverable once the live sampler is buffering that source.
 - **OVERDUB.** At the take’s original tempo, arm OVERDUB on the looping take. The next pass starts at the loop boundary. UNDO LAYER steps back through up to eight versions.

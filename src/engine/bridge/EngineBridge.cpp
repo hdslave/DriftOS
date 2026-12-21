@@ -303,7 +303,9 @@ void EngineBridge::drain(Engine& e) noexcept
         retired_.retire(old, &destroyEffect, block_.load(std::memory_order_relaxed));
     }
 
-    // Live notes first (latency): the router takes what fits its live share; the rest waits for the next block.
+    // Resolve live hits against the mode, selected track and slice table posted for this block.
+    // A deferred install must never hold up the independent live queue.
+    drainMessages(e);
     if (hasPendingNote_)
     {
         pendingNote_.recordFrames = e.heardOffset(pendingNote_.timeNs);
@@ -327,7 +329,10 @@ void EngineBridge::drain(Engine& e) noexcept
             }
         }
     }
+}
 
+void EngineBridge::drainMessages(Engine& e) noexcept
+{
     int budget = kMaxPerBlock;
     if (hasPending_)
     {

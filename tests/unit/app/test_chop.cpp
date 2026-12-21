@@ -507,6 +507,51 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
 }
 
 
+TEST_CASE("CHOP and track AUTO SLICE assign only audible windows to pads", "[chop][auto-slice]")
+{
+    Recording recording;
+    const bool silent = GENERATE(false, true);
+    std::vector<float> audio(2 * 8000, 0.0001f);
+    if (! silent)
+    {
+        audio[2 * 1234 + 1] = 0.8f; // right-only, after a silent lead
+        audio[2 * 4201] = -0.9f;    // a single-frame attack and a long silent tail
+    }
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), 8000, 2, platform::shared::WavSampleFormat::Float32));
+    REQUIRE(wav.write(audio));
+    REQUIRE(wav.close());
+    services::library::DecodeReport report;
+    auto decoded = services::library::Decoder::decode(recording.input, 8000, report);
+    REQUIRE(decoded);
+    const auto& sample = *decoded->buffer;
+    const auto cuts = app::chop::transientStarts(sample, 0, 50, 16);
+    app::chop::Options options;
+    options.mode = app::chop::Mode::Transient;
+    options.zeroSnap = true;
+    app::chop::Progress progress;
+    auto plan = app::chop::planSlices(recording.input, options, progress);
+    if (silent)
+    {
+        CHECK(cuts.empty());
+        CHECK_FALSE(plan);
+        return;
+    }
+    CHECK(cuts == std::vector<std::int64_t> {1234, 4201});
+    CHECK(app::chop::transientStarts(sample, 0, 50, 1) == std::vector<std::int64_t> {1234});
+    CHECK(app::chop::transientStarts(sample, 2000, 50, 8) == std::vector<std::int64_t> {4201});
+    CHECK(app::chop::transientStarts(sample, 4202, 50, 8).empty());
+    REQUIRE(plan);
+    REQUIRE(plan->slices.size() == 2);
+    CHECK(plan->slices[0].start == 1234);
+    CHECK(plan->slices[1].start == 4201);
+    options.endFrame = 1235; // last partial window still has an attack
+    auto one = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(one);
+    REQUIRE(one->slices.size() == 1);
+    CHECK(one->slices[0].start == 1234);
+}
+
 TEST_CASE("CHOP exports transient cuts with zero snap and normalization on the library worker", "[chop]")
 {
     Recording recording;

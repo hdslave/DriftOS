@@ -35,6 +35,8 @@ constexpr int kChunk = 4096;
 constexpr double kMaxTrackSeconds = 64.0;
 constexpr double kSamplePeak = 0.9885530946569389; // -0.1 dBFS
 
+constexpr float kSilence = 0.001f; // -60 dBFS, also used by TRIM SILENCE
+
 class TransientDetector
 {
 public:
@@ -47,21 +49,31 @@ public:
 
     void frame(Frame at, float magnitude)
     {
+        if (magnitude > kSilence && onset_ < 0)
+            onset_ = at;
         peak_ = std::max(peak_, magnitude);
-        if (at + 1 != end_)
-            return;
-        const auto cut = end_ - window_;
-        if (peak_ > (0.13f - sensitivity_ * 0.125f) &&
-            peak_ > envelope_ * (2.8f - sensitivity_ * 1.65f) &&
-            cut - cuts_.back() >= spacing_ && cuts_.size() < limit_)
-            cuts_.push_back(cut);
+        if (at + 1 == end_)
+        {
+            finishWindow();
+            end_ += window_;
+        }
+    }
+
+    // Also flush a short last window. A cut always includes audio from its own window.
+    void finishWindow()
+    {
+        if (onset_ >= 0 && cuts_.size() < limit_ &&
+            (cuts_.empty() || (onset_ - cuts_.back() >= spacing_ &&
+                               peak_ > (0.13f - sensitivity_ * 0.125f) &&
+                               peak_ > envelope_ * (2.8f - sensitivity_ * 1.65f))))
+            cuts_.push_back(onset_);
         envelope_ = std::max(peak_, envelope_ * 0.9f);
         peak_ = 0;
-        end_ += window_;
+        onset_ = -1;
     }
 
 private:
-    Frame window_, spacing_, end_;
+    Frame window_, spacing_, end_, onset_ = -1;
     float sensitivity_, peak_ = 0, envelope_ = 0;
     std::size_t limit_;
     std::vector<Frame>& cuts_;
@@ -152,14 +164,16 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
         return Result::failure("Invalid first cut");
     if (info.frames < 1)
         return Result::failure("The file holds no audio");
-    // The part to cut: [start, last). AUTO SLICE in an edited plan keeps its first start and its end.
+    // The part to cut: [start, last). AUTO SLICE searches only inside the selected range.
     const Frame last = opts.endFrame > 0 ? std::min(opts.endFrame, info.frames) : info.frames;
     const auto start = fromFrame ? std::min(opts.firstFrame, last - 1)
                                  : std::min(last - 1, static_cast<Frame>(std::llround(
                                                           std::clamp(opts.firstSeconds, 0.0, info.seconds()) *
                                                           info.sampleRate)));
     const auto remaining = last - start;
-    std::vector<Frame> cuts {start};
+    std::vector<Frame> cuts;
+    if (opts.mode != Mode::Transient)
+        cuts.push_back(start);
     if (opts.mode == Mode::Equal)
     {
         const auto parts = std::min<Frame>(remaining, std::clamp(opts.parts, 1, static_cast<int>(kMaxSlices)));
@@ -213,13 +227,16 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
             });
         if (! scanned)
             return scanned.error();
+        detector.finishWindow();
+        if (cuts.empty())
+            return Result::failure("No audio above -60 dB in selection");
     }
     cuts.push_back(last);
     return cuts;
 }
 
 base::Result<void> snapCuts(lib::ByteSource& source, const lib::AudioFileInfo& info, std::vector<Frame>& cuts,
-                            Progress& progress)
+                            Progress& progress, bool transient)
 {
     Reader reader(source, info);
     if (auto opened = reader.open(); ! opened)
@@ -231,7 +248,8 @@ base::Result<void> snapCuts(lib::ByteSource& source, const lib::AudioFileInfo& i
     {
         const Frame cut = cuts[i];
         const Frame lo = std::max(cut - window, previous + (cut - previous) / 2 + 1);
-        const Frame hi = std::min(cut + window, cut + (cuts[i + 1] - cut) / 2 - 1);
+        // A forward snap could put a short attack entirely on the preceding pad.
+        const Frame hi = transient ? cut : std::min(cut + window, cut + (cuts[i + 1] - cut) / 2 - 1);
         previous = cut;
         if (lo >= hi)
             continue;
@@ -395,7 +413,7 @@ base::Result<Region> trimmedRegion(Reader& reader, const lib::AudioFileInfo& inf
         {
             const float l = left[j], r = info.channels == 2 ? right[j] : l;
             const float level = edit.mono ? std::abs(0.5f * (l + r)) : std::max(std::abs(l), std::abs(r));
-            if (level > 0.001f) // -60 dBFS, after channel conversion
+            if (level > kSilence)
             {
                 first = std::min(first, at + j);
                 last = at + j + 1;
@@ -473,11 +491,12 @@ std::vector<std::int64_t> transientStarts(const dsp::SampleBuffer& sample, std::
 {
     if (first < 0 || first >= sample.frames || sample.channels < 1 || maxSlices == 0)
         return {};
-    std::vector<Frame> cuts {first};
+    std::vector<Frame> cuts;
     TransientDetector detector(sample.sampleRate, first, sensitivity, maxSlices, cuts);
     const int right = sample.channels > 1 ? 1 : 0;
     for (auto i = first; i < sample.frames && cuts.size() < maxSlices; ++i)
         detector.frame(i, std::max(std::fabs(dsp::sampleAt(sample, 0, i)), std::fabs(dsp::sampleAt(sample, right, i))));
+    detector.finishWindow();
     return cuts;
 }
 
@@ -583,7 +602,8 @@ base::Result<SlicePlan> planSlices(const fs::path& input, const Options& opts, P
     if (! cuts)
         return cuts.error();
     if (opts.zeroSnap)
-        if (auto snapped = snapCuts(*source.value(), info.value(), cuts.value(), progress); ! snapped)
+        if (auto snapped = snapCuts(*source.value(), info.value(), cuts.value(), progress, opts.mode == Mode::Transient);
+            ! snapped)
             return snapped.error();
     plan.frames = info->frames;
     plan.rate = info->sampleRate;

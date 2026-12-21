@@ -198,6 +198,7 @@ private:
     std::atomic<std::uint32_t> mostInOneBlock_ {0};
     std::atomic<std::uint64_t> mostAtBlock_ {0};
     std::atomic<std::uint64_t> blocksAtLimit_ {0};
+    void drainMessages(Engine& e) noexcept;
     void countTaken(int taken) noexcept;
 };
 } // namespace engine::bridge

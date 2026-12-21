@@ -4,6 +4,10 @@
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/SampleHost.h"
+#include "app/UiRouter.h"
+#include "app/views/Areas.h"
+#include "gui/screens/browse/BrowseView.h"
+#include "gui/screens/setslice/SliceView.h"
 #include "app/views/track/SampleRender.h"
 
 #include "base/threads/ThreadMap.h"
@@ -101,6 +105,72 @@ struct Rig
     edit::CommandBus bus;
 };
 } // namespace
+
+TEST_CASE("app: BROWSE installs a playable loop grid and keeps cuts only for the same sample", "[slice-load]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "browse-slice-pads";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeTone(lib / "Samples" / "hit.wav", 4410);
+    writeTone(lib / "Samples" / "Drum_LOOP.wav", 88200);
+    writeTone(lib / "Samples" / "phrase.wav", 110250);
+    Rig rig(lib);
+    rig.engine.sync().installProject(rig.bus.project());
+    rig.run(16);
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.engine = &rig.engine;
+    ctx.samples = &rig.samples;
+    app::UiRouter router;
+    app::registerTrackArea(router, ctx);
+    auto row = [&](std::string_view name) {
+        const auto* view = static_cast<const gui::screens::BrowseView*>(router.view("browse"));
+        for (std::size_t i = 0; i < view->rows.size(); ++i)
+            if (view->rows[i].name == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    auto load = [&](std::string_view file, int mode = 0) {
+        REQUIRE(router.command({"browse.load", 0, row(file), mode}));
+        REQUIRE(rig.waitLoaded());
+        rig.run(4);
+    };
+    REQUIRE(router.command({"browse.open", 0}));
+    REQUIRE(router.command({"browse.toggle", 0}));
+    REQUIRE(router.command({"browse.toggle", row("Samples")}));
+    const auto& track = rig.bus.project().scenes[0].tracks[0];
+    load("hit.wav");
+    CHECK(track.playback.stretch == model::StretchMode::Off);
+    REQUIRE(router.command({"slice.setCount", 0, 4}));
+    REQUIRE(router.command({"slice.move", 0, 1, 800}));
+    const auto custom = track.slices;
+    load("hit.wav");
+    CHECK(track.slices == custom);
+
+    load("Drum_LOOP.wav");
+    CHECK(track.playback.stretch == model::StretchMode::MasterTempo);
+    const auto* slices = static_cast<const gui::screens::SliceView*>(router.view("slices"));
+    REQUIRE(slices->starts.size() == base::kPads);
+    auto& bridge = rig.engine.bridge();
+    REQUIRE(bridge.control(engine::bridge::ControlId::PadMode, static_cast<float>(engine::notes::PadMode::Slice)));
+    for (int pad = 0; pad < base::kPads; ++pad)
+    {
+        CAPTURE(pad);
+        CHECK(slices->starts[static_cast<std::size_t>(pad)] == pad * 88200 / base::kPads);
+        REQUIRE(bridge.postNote({.pad = static_cast<std::int8_t>(pad), .velocity = 127}));
+        CHECK(rig.run(8) > 0.01f);
+        CHECK(rig.engine.engine().sources().sample(0).playingSlice() == pad);
+        REQUIRE(bridge.postNote({.pad = static_cast<std::int8_t>(pad)}));
+        rig.run(28);
+    }
+    REQUIRE(rig.bus.undo());
+    CHECK(track.slices == custom);
+    REQUIRE(rig.waitLoaded());
+    load("phrase.wav", 1);
+    CHECK(track.playback.stretch == model::StretchMode::MasterTempo);
+    CHECK(track.slices == model::SliceSettings {});
+    CHECK(rig.engine.sync().stats().failed == 0);
+}
 
 TEST_CASE("app: a project's sample loads, reaches the engine and sounds on a pad")
 {

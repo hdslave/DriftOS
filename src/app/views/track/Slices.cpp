@@ -293,9 +293,8 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
                 const int window = domain::slice::windowFrames(*sample.get(), base::zero::kNearMs);
                 for (std::size_t i = 1; i < rests->size(); ++i)
                 {
-                    const auto next = i + 1 < rests->size() ? (*rests)[i + 1] : sample->frames;
                     const auto at = domain::slice::nearestZeroCrossing(*sample.get(), (*rests)[i], window);
-                    if (at > (*rests)[i - 1] && at < next)
+                    if (at > (*rests)[i - 1] && at < (*rests)[i]) // never snap past a short attack
                         (*rests)[i] = at;
                 }
             },
@@ -306,15 +305,16 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
                 part->detecting = false;
                 if (! part->isTarget(scene, track, generation, sample.get(), before))
                     return;
-                if (rests->size() < 2)
+                if (rests->empty())
                 {
-                    part->sh.toast("No additional transients found");
+                    part->sh.toast("No audio above -60 dB in selection");
                     return;
                 }
                 const auto count = domain::slice::changedSliceLocks(part->sh.project(), scene, track, *rests, sample->frames, reach);
                 gui::MessageRequest request;
                 request.title = "AUTO SLICE";
-                request.lines.push_back("Replace the current grid with " + std::to_string(rests->size()) + " slices?");
+                request.lines.push_back("Replace the current grid with " + std::to_string(rests->size()) +
+                                        (rests->size() == 1 ? " slice?" : " slices?"));
                 if (count > 0)
                     request.lines.push_back(std::to_string(count) + " slice step locks will follow the new boundaries.");
                 request.buttons = {{"CANCEL"}, {"APPLY", gui::ButtonStyle::Primary}};

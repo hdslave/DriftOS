@@ -1,7 +1,7 @@
 // The sample a track plays (BROWSE load / unload, LIB-012/013; v1 core/commands loadSample / unloadSample): one undo
 // step each. A load adds the file's SampleRef to the project's pool when its id is new and points the track's
 // playback at it with the whole file as the region (start 0, length = the file's frames; the file's own loop when it
-// has one); LOAD TO SLICES also resets the slice grid to the default 16 slices. Unload clears the track's sample id
+// has one). BROWSE resets the grid for a new sample or an explicit LOAD TO SLICES. Unload clears the track's sample id
 // (the pool keeps the entry: undo and other tracks still name it).
 //
 // The engine follows through domain::EngineSync (Structure::Sample → the app's sample hook). Message thread only.
@@ -27,7 +27,7 @@ struct SampleLoad
     model::SampleRef ref;                  // id = content hash, path = alias, name = file stem
     std::int64_t frames = 0;               // engine-rate frames of the decoded file
     std::optional<std::int64_t> loopStart; // the file's loop (engine-rate frames), if any
-    bool resetSlices = false;              // LOAD TO SLICES
+    bool resetSlices = false;              // new material or an explicit grid reset
     bool keepRegion = false;               // an edit of the same sample (NORMALIZE, FADE): START / LOOP START /
                                            // LENGTH stay (clamped to the new length)
     std::optional<model::playback::RegionFrames> region {}; // audible selection inside a padded file

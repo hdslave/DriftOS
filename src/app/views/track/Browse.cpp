@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -59,6 +60,42 @@ constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
 constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
 constexpr std::string_view kMonitorLabels[] = {"MASTER + HEADPHONES", "HEADPHONES"};
+
+// Ordinary hits should stay at their original speed. For untagged loops use the same whole-file
+// tempo estimate as SAMPLING, including when the player explicitly chooses LOAD TO SLICES.
+bool syncOnLoad(const lib::LoadInfo& file, std::int64_t frames, bool toSlices)
+{
+    if (frames <= 0)
+        return false;
+    if (file.sidecarBpm >= 20.0 && file.sidecarBpm <= 300.0)
+        return true;
+    if (file.sidecarBars > 0 && std::isfinite(file.sidecarBars))
+    {
+        const double bpm = 240.0 * file.sidecarBars * base::kEngineRate / static_cast<double>(frames);
+        if (bpm >= 20.0 && bpm <= 300.0)
+            return true;
+    }
+    if (frames < base::kEngineRate / 5) // shorter than a beat even at 300 BPM
+        return false;
+    if (toSlices || (file.loopStart == 0 && file.loopEnd == frames))
+        return true;
+    const auto namedLoop = [](std::string name) {
+        for (auto& c : name)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (std::size_t i = 0; i < name.size();)
+        {
+            const auto start = i;
+            while (i < name.size() && name[i] >= 'a' && name[i] <= 'z')
+                ++i;
+            const auto word = std::string_view(name).substr(start, i - start);
+            if (word == "loop" || word == "loops" || word == "bpm")
+                return true;
+            ++i;
+        }
+        return false;
+    };
+    return namedLoop(file.file.stem().string()) || namedLoop(file.file.parent_path().filename().string());
+}
 
 template <std::size_t N> int formatLabel(const std::string_view (&labels)[N], float v, char* buf, int n) noexcept
 {
@@ -697,14 +734,13 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                             load.ref = part->host()->tracks().refFor(loaded.file, loaded, &part->sh.project());
                             load.frames = r.value() ? r.value()->frames : 0;
                             load.loopStart = loaded.loopStart;
-                            load.resetSlices = slices;
-                            // Default a tagged loop to pitch-preserving sync on a fresh pad. A project or a
-                            // replacement on a configured pad keeps the musician's chosen stretch mode.
                             const auto& current = part->sh.project().scenes[static_cast<std::size_t>(s.value())]
                                                       .tracks[static_cast<std::size_t>(t.value())].playback;
-                            if (current.sample.empty() && current.stretch == model::StretchMode::Off &&
-                                loaded.sidecarBars > 0 && std::isfinite(loaded.sidecarBars) &&
-                                loaded.sidecarBpm >= 20 && loaded.sidecarBpm <= 300)
+                            // Cuts belong to the audio. A normal reload of the same content keeps manual edits.
+                            const bool changed = current.sample != load.ref.id;
+                            load.resetSlices = changed || slices;
+                            if ((changed || slices) && current.stretch == model::StretchMode::Off &&
+                                syncOnLoad(loaded, load.frames, slices))
                                 load.stretch = model::StretchMode::MasterTempo;
                             domain::assignSample(part->sh.bus(), s.value(), t.value(), load);
                         });
