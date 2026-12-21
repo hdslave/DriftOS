@@ -41,7 +41,11 @@ Choose **CHORD PADS**, tap the set name and search by name, category or chord. P
 
 On a plug-in track, hold a pad or a key on the screen to sustain the audition. A new chord replaces the previous one. Releasing the previous pad leaves the new chord playing. A quick touchscreen tap plays a timed preview. The **Length** control sets the length written to the step.
 
-DriftOS includes 12 sets without a user file.
+DriftOS has 12 built-in sets. The stick package adds all 272 pad sets from
+[Reverie 0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29)
+in three categories, **Reverie Original** (46), **Reverie Factory** (208) and **Reverie Mood** (18).
+Each matches Reverie’s 16-pad layout. The two progression banks use the default Neo Soul voicing
+in C at octave 0, including the lifted pads 9–16. Mood uses transpose 0.
 
 | Set | Pad layout |
 |---|---|
@@ -56,7 +60,7 @@ DriftOS Chords 1
 Example	Studio	C|0|48,52,55	Dm|2|50,53,57	Em|4|52,55,59	F|5|53,57,60	G|7|55,59,62	Am|9|57,60,64	Bdim|11|59,62,65	C|0|60,64,67
 ```
 
-The set browser scrolls with the selector or the on-screen scrollbar. Hold **SHIFT** and turn the selector to jump between categories. Search by set name, category or chord. Extra MIDI banks can go in `Chords/MIDI.tsv` alongside `User.tsv`, using the same format. Each file accepts up to 512 sets and 1 MiB. Malformed rows are skipped. Identical rows in both files are shown once. The project stores the resulting pitches and timing. It can play the steps without the bank. Use native projects for all eight notes and strum. Stock interchange only has four note fields.
+The set browser scrolls with the selector or the on-screen scrollbar. Hold **SHIFT** and turn the selector to jump between categories. Search by set name, category or chord. The bundled Reverie bank lives at `Chords/MIDI.tsv` alongside `User.tsv` and uses the same format. Each file accepts up to 512 sets and 1 MiB. Malformed rows are skipped. Identical rows in both files are shown once. The project stores the resulting pitches and timing. It can play the steps without the bank. Use native projects for all eight notes and strum. Stock interchange only has four note fields.
 
 ## Instrument limits
 

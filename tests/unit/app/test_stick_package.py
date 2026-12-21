@@ -213,6 +213,8 @@ class PackageTest(unittest.TestCase):
         with zipfile.ZipFile(self.output / ZIP_NAME) as z:
             presets = f"{NAME}-data/{NAME}/MIDI/presets.tsv"
             self.assertEqual(z.read(presets), (ROOT / "resources/midi-guide/presets.tsv").read_bytes())
+            chord_bank = f"{NAME}-data/{NAME}/Chords/MIDI.tsv"
+            self.assertEqual(z.read(chord_bank), (ROOT / "resources/chords/Reverie.tsv").read_bytes())
             checks = f"{DOCS}/audio-check"
             profiles = ["A-one-core.conf", "B-core-3-helper.conf", "C-main-64x3.conf", "D-main-128x3.conf",
                         "E-filter-return.conf"]
@@ -221,7 +223,7 @@ class PackageTest(unittest.TestCase):
             comparison[f"{checks}/bench_sp16_codec.py"] = ROOT / "tests/bench/bench_sp16_codec.py"
             for path, source in comparison.items():
                 self.assertEqual(z.read(path), source.read_bytes())
-            names = [NAME, BOOT_IMAGE, presets, *comparison, f"{DOCS}/INSTALL.txt", f"{DOCS}/PLUGINS.txt", f"{DOCS}/BOOTMENU.txt",
+            names = [NAME, BOOT_IMAGE, presets, chord_bank, *comparison, f"{DOCS}/INSTALL.txt", f"{DOCS}/PLUGINS.txt", f"{DOCS}/BOOTMENU.txt",
                      *(f"{DOCS}/{p}" for p in expected)]
             self.assertCountEqual(z.namelist(),
                                   [*names, "Plugins/Test.clap", "Plugins/Test-docs/README.md", self.license_path])

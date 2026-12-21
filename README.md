@@ -476,7 +476,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **[Chord Mode](docs/chords.md)** previews and writes up to eight pitches on plug-in, MIDI, External Synth and pitched
   sample tracks. Choose **TRACK MENU › NOTE › CHORD MODE**. For samples set TIME STRETCH to OFF and
   open **PLAYBACK › SET SCALE › CHORDS**. Strum up or down over 5–200 ms in 5 ms increments.
-  Choose from 12 built-in sets or load your own. Hold a chord pad to sustain a plug-in preview.
+  Choose from the built-in sets, Reverie’s bundled pad sets, or your own. Hold a chord pad to sustain a plug-in preview.
   Save a native project to keep all eight notes and their timing.
 - **Notes on PLUGIN tracks.** Set NOTE, LENGTH and the first three intervals (NOTE2–4) on the **NOTE** card in
   TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. NOTE defaults to 60 and sets the

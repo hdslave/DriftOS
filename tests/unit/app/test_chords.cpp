@@ -14,6 +14,8 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 
 namespace ch = domain::chords;
 using gui::screens::ChordAction;
@@ -105,6 +107,34 @@ TEST_CASE("Built-in chord pads cover scales and progressions without a user file
             CHECK(pad.keys.front() >= 36);
             CHECK(pad.keys.back() <= 84);
         }
+    }
+}
+
+TEST_CASE("The bundled Reverie bank opens every set with its sixteen pad voicings", "[chord-mode]")
+{
+    std::ifstream file(APP_SOURCE_DIR "/resources/chords/Reverie.tsv", std::ios::binary);
+    REQUIRE(file);
+    const std::string text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    const auto banks = ch::library({}, text);
+    const auto original = ch::library({}).size();
+    constexpr int originalSets = 46, factorySets = 208, moodSets = 18;
+    REQUIRE(banks.size() == original + originalSets + factorySets + moodSets);
+    CHECK(banks.front().title == "First light");
+    CHECK(banks[original].category == "Reverie Original");
+    CHECK(banks[original + originalSets].title == "Ringed Orbit");
+    CHECK(banks[original + originalSets].category == "Reverie Factory");
+    const auto& dawn = banks[original + originalSets + factorySets];
+    REQUIRE(dawn.title == "Dawn");
+    REQUIRE(dawn.pads.size() == base::kPads);
+    CHECK(dawn.pads[0].keys == ch::Keys{57, 60, 64});
+    CHECK(dawn.pads[8].keys == ch::Keys{53, 56, 60});
+    CHECK(banks.back().title == "Forward");
+    for (std::size_t i = original; i < banks.size(); ++i)
+    {
+        CAPTURE(banks[i].title);
+        REQUIRE(banks[i].pads.size() == base::kPads);
+        for (const auto& pad : banks[i].pads)
+            REQUIRE(ch::build(pad, {}).shape.keys == pad.keys);
     }
 }
 
