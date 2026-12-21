@@ -1032,14 +1032,22 @@ TEST_CASE("matrix: quick-link turns update only the playing instrument's modulat
     REQUIRE(shell.open("track.plugin"));
     gui::DrawList draw;
     double now = 1000;
-    const auto show = [&](int source) {
-        shell.state().reduceMotion = true;
-        shell.state().quickSource = source;
-        shell.state().shift = true;
+    shell.state().reduceMotion = true;
+    const auto frame = [&] {
         draw.clear();
         gui.router().frame(now);
         shell.frame(draw, now);
         now += 25;
+    };
+    frame(); // Entering a screen clears the previous quick control.
+    gui.control({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Shift, .source = hal::kSourcePanel},
+                now++);
+    const auto show = [&](int source) {
+        frame();
+        const int x = source == 2 ? 485 : 436; // LFO and AT in the track's context bar
+        gui.touch({hal::TouchEvent::Kind::Down, x, 60}, now++);
+        gui.touch({hal::TouchEvent::Kind::Up, x, 60}, now++);
+        frame();
         REQUIRE(shell.state().quickSource == source);
         REQUIRE(shell.strip().model().columns[0].spec);
     };
