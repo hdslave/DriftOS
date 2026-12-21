@@ -845,7 +845,7 @@ void Shell::updateFrameModels(double nowMs)
     const auto& tr = state_.selected();
     cb.track = state_.selectedTrack;
     cb.trackColour = values_ != nullptr ? screens::padColour(*this, state_.selectedTrack) : state_.selectedTrack;
-    cb.trackName = tr.name;
+    cb.trackName = tr.typeBadge == "PLUG" && ! tr.pluginName.empty() ? tr.pluginName : tr.name;
     cb.typeBadge = tr.typeBadge;
     // TRACK MENU (UI-225): the type's full name; the badges stay short.
     cb.trackType = tr.typeBadge == "SMPL"   ? std::string_view("SAMPLE")

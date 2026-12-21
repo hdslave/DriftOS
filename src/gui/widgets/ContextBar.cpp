@@ -407,7 +407,8 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
             right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.stretchBadge, p.text2, false) - 6;
         if (! m.typeBadge.empty() && (! p.noir || m.typeBadge != "SMPL"))
             right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.typeBadge, p.text2, false) - 6;
-        const auto name = m.trackName.empty() ? std::string_view("No sample") : m.trackName;
+        const std::string_view emptyName = m.typeBadge == "PLUG" ? "No plug-in" : "No sample";
+        const auto name = m.trackName.empty() ? emptyName : m.trackName;
         TrackTile::drawName(dl, ctx, nameX, mid, right - 8 - nameX, TextStyleId::Title,
                             m.trackName.empty() ? p.text3 : p.text1, name);
         break;

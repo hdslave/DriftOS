@@ -231,6 +231,31 @@ struct PageFixture
 };
 } // namespace
 
+TEST_CASE("plugin page: NOTE and CHORD MODE show the assigned instrument", "[snapshot][plugin]")
+{
+    PageFixture fx;
+    auto& track = fx.shell->state().tracks[0];
+    track.typeBadge = "PLUG";
+    track.name = {};
+    track.pluginName = "Zilla";
+
+    REQUIRE(fx.shell->open("track.note"));
+    fx.settle();
+    CHECK(fx.drew("Zilla"));
+    CHECK_FALSE(fx.drew("No sample"));
+
+    track.name = "Lead";
+    REQUIRE(fx.shell->open("track.chords"));
+    fx.settle();
+    CHECK(fx.drew("Zilla"));
+    CHECK_FALSE(fx.drew("Lead"));
+
+    track.name = {};
+    track.pluginName = {};
+    fx.settle();
+    CHECK(fx.drew("No plug-in"));
+}
+
 TEST_CASE("plugin page: the host's parameter page; the encoders turn the plug-in's page", "[snapshot][plugin]")
 {
     PageFixture fx;
