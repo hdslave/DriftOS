@@ -212,7 +212,7 @@ TEST_CASE("track popups: SCALE writes its parameter, the leave question sends DI
     CHECK(fx.sent[0] == "sampling.discard 0 0 0");
 }
 
-TEST_CASE("track popups: the leave question's SAVE… asks for the recording's name, the take's own proposed",
+TEST_CASE("track popups: SAVE… delegates naming to the app and SAVE RECORDING proposes the take's name",
           "[popups][sampling]")
 {
     PopupFixture fx;
@@ -226,7 +226,14 @@ TEST_CASE("track popups: the leave question's SAVE… asks for the recording's n
     fx.selector(hal::ControlEvent::Kind::Turn, 1); // CANCEL → DISCARD (a turn moves one button)
     fx.selector(hal::ControlEvent::Kind::Turn, 1); // → SAVE…
     fx.selector(hal::ControlEvent::Kind::Press);
-    CHECK(fx.sent.empty()); // nothing saved yet: a name first
+    // The app handles sampling.keep and opens the naming prompt. This fixture only records commands.
+    REQUIRE(fx.sent.size() == 1);
+    CHECK(fx.sent.front() == "sampling.keep " + std::to_string(t) + " 0 0");
+    fx.sent.clear();
+
+    // SAVE CHANGES on the edit panel opens the recording dialog directly.
+    REQUIRE(fx.shell->open("sampling.saveRecording"));
+    fx.settle();
     auto* dialog = dynamic_cast<gui::Dialog*>(fx.shell->topPopup());
     REQUIRE(dialog != nullptr);
     CHECK(dialog->field().text() == "REC S01 T01 001");
