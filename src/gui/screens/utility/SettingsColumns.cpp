@@ -312,10 +312,8 @@ constexpr Setting kSettings[] = {
     // its slice's colour (PER SLICE, the default and what older settings files get) or all in the track's colour
     // (TRACK COLOR). The slices' saved colours stay in the project either way (surface::LampModel; app/SurfaceHost).
     choice("lamps.slicePadColour", "SLICE PAD COLOR", lSlicePadColour, 0),
-    // PAD TRIG FLASH (own, requested: "pad led flash when triggered like on stock"): ON, a track's pad flashes on every
-    // trigger, the sequencer's steps and MIDI notes too, as a press does; OFF (the default, and what older settings files
-    // get), only a press flashes it. PLAY, TRACK and MUTE modes, where a pad is a track (surface::LampModel).
-    choice("lamps.trigFlash", "PAD TRIG FLASH", lOffOn, 0, Kind::Bool),
+    // Flash on steps and MIDI notes as well as presses in PLAY, TRACK and MUTE (surface::LampModel).
+    choice("lamps.trigFlash", "PAD TRIG FLASH", lOffOn, 1, Kind::Bool),
     // ---- the display and power (manual p.43–44; app/PowerHost, domain/PowerPolicy)
     integer("system.lcdBrightness", "LCD BRIGHTNESS", 1, 5, 3),
     choice("system.screenSaver", "SCREEN SAVER", lOffOn, 1, Kind::Bool),

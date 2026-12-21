@@ -618,8 +618,11 @@ private:
         else
         {
             const auto ink = unsavedTake(t) ? p.rec : (s.missing || mode != 0 ? p.text3 : p.text1);
-            TrackTile::drawName(dl, ctx, r.x + 12, r.y + 50 + capMidAboveCentre(TextStyleId::Title), r.w - 24,
-                                TextStyleId::Title, ink, s.name);
+            const float y = r.y + 50 + capMidAboveCentre(TextStyleId::Title);
+            if (selected || ! ctx.scrollNames)
+                TrackTile::drawName(dl, ctx, r.x + 12, y, r.w - 24, TextStyleId::Title, ink, s.name);
+            else
+                dl.text(r.x + 12, y, Align::Left, TextStyleId::Title, ink, s.name, 0, {r.x + 12, r.right() - 12});
         }
         if (selected)
             dl.stroke(r, p.text1, 2, tk::radiusS);

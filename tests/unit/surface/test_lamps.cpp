@@ -453,7 +453,7 @@ TEST_CASE("PAD TRIG FLASH: a moved hit counter starts a flash; the baseline and 
     CHECK(t.trigMs(2, 3050.0) == 3050.0);
 }
 
-// PAD TRIG FLASH OFF (the default): an engine trigger leaves the pads as they were, only a press flashes. ON: the track's
+// PAD TRIG FLASH OFF: an engine trigger leaves the pads as they were, only a press flashes. ON: the track's
 // pad flashes as for a press in PLAY, TRACK and MUTE modes; a muted or empty track's pad still never flashes, and SLICE
 // and SCALE pads (one track's slices or notes, not tracks) keep their own lights and colours.
 TEST_CASE("lamp frame: PAD TRIG FLASH flashes a triggered track's pad", "[trig-flash]")
@@ -474,7 +474,7 @@ TEST_CASE("lamp frame: PAD TRIG FLASH flashes a triggered track's pad", "[trig-f
         r.router.lamps(f, feed, 100.0);
         return f;
     };
-    CHECK_FALSE(r.router.options().trigFlash);
+    CHECK(r.router.options().trigFlash);
     auto f = lamps(false);
     CHECK(f[Control::Pad1].mode == LampMode::On);
     CHECK(f[Control::Pad3].mode == LampMode::Dim);

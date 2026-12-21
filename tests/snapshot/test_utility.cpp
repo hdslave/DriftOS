@@ -291,7 +291,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     namespace u = gui::screens::utility;
     snapshot::TableSource values;
     u::UtilityView view; // a unit with a keyboard: every platform row offered
-    view.backlight = view.standby = view.touchCalibration = view.temperature = view.unitAudio = true;
+    view.backlight = view.standby = view.temperature = view.unitAudio = true;
     using List = std::vector<std::string>;
     const std::pair<std::string_view, List> pages[] = {
         {"utility.playback",
@@ -320,8 +320,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
-          "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE",
-          "TOUCH PANEL CALIBRATION"}},
+          "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "KEYBOARD MAP"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
@@ -635,7 +634,7 @@ TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by 
     namespace u = gui::screens::utility;
     snapshot::TableSource values;
     u::UtilityView view;
-    view.backlight = view.standby = view.touchCalibration = view.temperature = true;
+    view.backlight = view.standby = view.temperature = true;
     view.files = true;
     CHECK(u::rowLabels("utility.system", values, &view) ==
           std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "FILES",

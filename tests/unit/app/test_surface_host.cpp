@@ -473,26 +473,24 @@ TEST_CASE("surface in the app: UTILITY's SLICE PAD COLOR reaches the surface", "
     CHECK_FALSE(r.gui.surface().router().options().sliceTrackColour);
 }
 
-// PAD TRIG FLASH (UTILITY › PADS & STRIP): OFF by default, as before the setting existed; ON reaches the surface on the
-// next settings read and changes no project data.
+// PAD TRIG FLASH follows the saved preference without editing the project.
 TEST_CASE("surface in the app: UTILITY's PAD TRIG FLASH reaches the surface", "[trig-flash]")
 {
     Rig r;
     auto& values = r.gui.shell().values();
     REQUIRE(values.spec("lamps.trigFlash") != nullptr);
-    CHECK(values.get("lamps.trigFlash", 0) == 0); // OFF
-    r.frame();
-    CHECK_FALSE(r.gui.surface().router().options().trigFlash);
-    r.bus.checkpoint();
-    values.set("lamps.trigFlash", 0, 1); // ON
-    r.now += 1000;                       // the settings are read every 250 ms
+    CHECK(values.get("lamps.trigFlash", 0) == 1);
     r.frame();
     CHECK(r.gui.surface().router().options().trigFlash);
-    CHECK_FALSE(r.bus.dirty());
-    values.set("lamps.trigFlash", 0, 0);
-    r.now += 1000;
-    r.frame();
-    CHECK_FALSE(r.gui.surface().router().options().trigFlash);
+    r.bus.checkpoint();
+    for (bool on : {false, true})
+    {
+        values.set("lamps.trigFlash", 0, on ? 1.0f : 0.0f);
+        r.now += 1000; // the settings are read every 250 ms
+        r.frame();
+        CHECK(r.gui.surface().router().options().trigFlash == on);
+        CHECK_FALSE(r.bus.dirty());
+    }
 }
 
 TEST_CASE("surface in the app: MOTION STEP LEDS only switches the dim white step markers", "[motion]")

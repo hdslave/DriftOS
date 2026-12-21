@@ -1000,9 +1000,11 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     }
 
     // Chrome stays fixed during navigation. NOIR animates only the figures inside its readouts.
-    const auto headerCtx = state_.skin == theme::Skin::Classic && focus_.screen == "home"
-                               ? context(kClassicHomeHeader, nowMs)
-                               : ctx;
+    auto headerCtx = state_.skin == theme::Skin::Classic && focus_.screen == "home"
+                         ? context(kClassicHomeHeader, nowMs)
+                         : ctx;
+    if (focus_.screen == "sampling.live")
+        headerCtx.scrollNames = false; // the header follows the project track, the tiles have their own selection
     const bool mapping = midiMap && midiMap->active() && ! popupOpen();
     if (! mapping)
         statusRow_.build(dl, headerCtx);

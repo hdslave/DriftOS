@@ -673,7 +673,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   just sounded, its FX cards in TRACK MENU move with their effect at the rate and depth set on the effect's page.
   Modulation effects sweep, TREMOLO swells, delays and reverbs echo, and dynamics move with the level. Bypassed
   effects stay still; choose OFF for still icons.
-- **PAD TRIG FLASH** (UTILITY › PADS & STRIP, OFF by default): ON flashes a track's pad white each time the track
+- **PAD TRIG FLASH** (UTILITY › PADS & STRIP, ON by default): ON flashes a track's pad white each time the track
   plays, from a step, a MIDI note or a retrigger as well as a pad press, in PLAY, TRACK and MUTE modes. It is the same
   flash as a press. Muted and empty tracks, and SLICE and SCALE pads, keep their own lamps. The setting is kept on
   the machine.
@@ -681,6 +681,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   when a track plays or its pad is pressed. The level bars still move.
 - **SCROLL NAMES** (UTILITY › DISPLAY, ON by default, in every theme): a name too long for its place, such as a
   track's sample or plug-in name, scrolls after a short hold. The PLUGIN card keeps its caption in place.
+  In LIVE SAMPLING, only the selected track's sample name scrolls.
   Long encoder values, including plug-in filter names, scroll within their own column. OFF shortens long names
   in the middle instead.
 - **TOUCH BUTTON RESPONSE** (UTILITY › DISPLAY, from tristantinus's EMBER16): ON TOUCH, the default, makes the

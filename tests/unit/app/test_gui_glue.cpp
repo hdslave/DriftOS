@@ -52,7 +52,7 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
         s.set("lamps.motionSteps", 0, 1);
         CHECK(s.get("sequence.follow", 0) == 0); // AUTO on older settings files
         CHECK(s.get("lamps.slicePadColour", 0) == 0); // SLICE PAD COLOR: PER SLICE on older settings files
-        CHECK(s.get("lamps.trigFlash", 0) == 0);      // PAD TRIG FLASH: OFF on older settings files
+        CHECK(s.get("lamps.trigFlash", 0) == 1);      // PAD TRIG FLASH: ON unless explicitly saved
         CHECK(s.get("ui.trackTrigFlash", 0) == 1);    // TRACK TRIG FLASH: ON on older settings files
         s.set("sequence.follow", 0, 2); // ON
     }
@@ -78,14 +78,17 @@ TEST_CASE("GuiHost: THEME starts as saved, SP-16 CLASSIC when nothing is saved")
     {
         app::GuiHost fresh {bus, nullptr, ""}; // no settings file: the defaults
         CHECK(fresh.shell().state().skin == gui::theme::Skin::Classic);
+        CHECK(fresh.shell().values().get("lamps.trigFlash", 0) == 1);
     }
     const auto file = scratch("theme") / "settings.txt";
     {
         app::SettingsValues s(file);
+        s.set("lamps.trigFlash", 0, 0);
         s.set("ui.theme", 0, 2.0f); // DRIFTOS, the previous default, explicitly saved
     }
     app::GuiHost saved {bus, nullptr, "", file};
     CHECK(saved.shell().state().skin == gui::theme::Skin::DriftOS);
+    CHECK(saved.shell().values().get("lamps.trigFlash", 0) == 0);
 }
 
 TEST_CASE("GuiHost: quiet meters stop redrawing and wake on new audio", "[meter-redraw]")

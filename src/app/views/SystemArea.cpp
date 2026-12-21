@@ -216,7 +216,6 @@ public:
         v.keyboard = ctx_.platform == nullptr || ctx_.platform->caps().keyboard;
         v.backlight = ctx_.platform != nullptr && ctx_.platform->caps().backlight;
         v.standby = ctx_.platform != nullptr && ctx_.platform->caps().standby;
-        v.touchCalibration = ctx_.platform != nullptr && ctx_.platform->caps().touchCalibration;
         v.temperature = temperature_.available();
         v.settableClock = clock_.canSet();
         if (ctx_.host && ctx_.host->current().id == "utility.dateTime")

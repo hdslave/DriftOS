@@ -59,7 +59,7 @@ struct SurfaceOptions
     base::SequenceFollow sequenceFollow = base::SequenceFollow::Auto;
     bool motionStepLeds = false; // MOTION STEP LEDS: dim white for motion on steps without a note
     bool sliceTrackColour = false; // SLICE PAD COLOR TRACK COLOR: SLICE mode's pads in the track colour, not per slice
-    bool trigFlash = false; // PAD TRIG FLASH ON: a track's pad flashes on every trigger (steps, MIDI), not only a press
+    bool trigFlash = true; // PAD TRIG FLASH ON: a track's pad flashes on every trigger (steps, MIDI), not only a press
     bool accelerate = true; // knob acceleration on the hardware panel's encoders
     int stripApplyTo = 0;   // STRIP ACTS ON (model::ribbon::ApplyTo: HELD PADS, SELECTED TRACK, ALL TRACKS)
     int stripRepeatZones = 0; // REPEAT ZONES (model::ribbon::RepeatZones), for the panel lamps

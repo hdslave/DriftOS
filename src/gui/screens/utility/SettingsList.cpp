@@ -231,7 +231,6 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "TRACK TRIG FLASH", "ui.trackTrigFlash"}, // own: OFF keeps the track tiles still on a trigger
     {kValue, "SCROLL NAMES", "ui.scrollNames"},
     {kValue, "TOUCH BUTTON RESPONSE", "ui.touchRelease"},
-    {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};
 
@@ -554,8 +553,6 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue; // SCREEN SAVER: the unit's (a desktop has its own)
             if (spec.info == "needs:standby" && (view == nullptr || ! view->standby))
                 continue; // AUTO STANDBY: only where the platform has a standby (the unit)
-            if (spec.info == "needs:touchCalibration" && (view == nullptr || ! view->touchCalibration))
-                continue; // TOUCH PANEL CALIBRATION: the unit's touch panel (a desktop pointer needs none)
             if (spec.info == "needs:temperature" && (view == nullptr || ! view->temperature))
                 continue; // CPU TEMP: only where the platform's sensor answered
             if (spec.info == "needs:bootmenu" && (view == nullptr || ! view->bootmenu))
