@@ -2,9 +2,8 @@
 // that does not leave the screen. Two tones of one frequency make the figure their phase is read from: a line rising to
 // the right in phase, a ring at 90°, a line falling to the right when they are opposite, ellipses between.
 //
-// The beam runs through the samples on the cubic curve between them, as bright a millimetre whether it is fast or slow,
-// and glows for TRAIL (GlowPicture). Under it a square, its two axes, and the circle that a ring of both traces at
-// AUTO's height covers. setup() allocates when the surface's scale changes; the rest does not.
+// PHASE draws a cubic curve over axes and a reference circle. XY joins stereo samples directly on a bare panel.
+// Both fade over TRAIL. Only setup() allocates, on a change of size.
 #pragma once
 
 #include "gui/screens/mixer/GlowPicture.h"
@@ -18,11 +17,13 @@ class ScopeRing
 {
 public:
     static constexpr float kSide = 416;     // canvas lpx
+    static constexpr float kArtSide = 480;  // full panel height in XY
     static constexpr float kReach = 0.85f;  // AUTO: the peaks, of the way to the edge; the circle
     struct Inks
     {
         std::uint32_t face = 0, grid = 0, beam = 0;
         bool light = false; // a light panel
+        bool xy = false;
         bool operator== (const Inks&) const = default;
     };
     struct Peaks
@@ -32,10 +33,10 @@ public:
 
     void setup(const Inks& inks, float scale); // `scale`: surface pixels per lpx
     // The samples since the last call: the furthest either goes from zero (none: 0, and draw() has nothing to draw).
-    Peaks take(const ScopeView& v) noexcept;
+    Peaks take(const ScopeView& v, float trailSeconds = 2.0f) noexcept;
     // The beam through them at a gain an axis (linear, 1 = full scale at the edge), `seconds` after the last picture.
     void draw(const ScopeView& v, Peaks gain, float seconds, float trailSeconds) noexcept;
-    void clear() noexcept { glow_.clear(); }
+    void clear() noexcept { glow_.clear(); next_ = 0; count_ = 0; }
     bool fresh() const noexcept { return count_ > 0; }
 
     const Image& image() const noexcept { return glow_.image(); }
@@ -44,6 +45,9 @@ public:
 private:
     static constexpr int kMostSamples = 4096; // after a stall: the newest
     static constexpr int kMostDots = 3500;    // a picture: of a fast signal its newest turns
+
+    void drawPhase(const ScopeView&, Peaks gain, float trailSeconds) noexcept;
+    void drawXY(const ScopeView&, Peaks gain) noexcept;
 
     Inks inks_ {};
     float scale_ = 0.0f;

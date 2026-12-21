@@ -46,20 +46,16 @@ public:
     // Light at (x, y) in pixels from the top left, shared by the four it lies between; outside: nothing.
     void add(float x, float y, float light) noexcept
     {
-        const auto end = static_cast<float>(side_ - 1);
-        if (! (x >= 0.0f && y >= 0.0f && x < end && y < end))
-            return;
-        const int ix = static_cast<int>(x), iy = static_cast<int>(y);
-        const float fx = x - static_cast<float>(ix), fy = y - static_cast<float>(iy);
-        auto* g = glow_.data() + index(ix, iy);
-        lay(g[0], light * ((1 - fx) * (1 - fy)));
-        lay(g[1], light * (fx * (1 - fy)));
-        lay(g[side_], light * ((1 - fx) * fy));
-        lay(g[side_ + 1], light * (fx * fy));
-        const int left = ix / kTile, right = (ix + 1) / kTile, top = iy / kTile * tiles_,
-                  bottom = (iy + 1) / kTile * tiles_;
-        lit_[static_cast<std::size_t>(top + left)] = lit_[static_cast<std::size_t>(top + right)] = 1;
-        lit_[static_cast<std::size_t>(bottom + left)] = lit_[static_cast<std::size_t>(bottom + right)] = 1;
+        plot(x, y, [light](std::uint16_t& g, float coverage) {
+            g = static_cast<std::uint16_t>(std::min(static_cast<int>(g) + static_cast<int>(light * coverage), 65535));
+        });
+    }
+    // Overlapping XY strokes keep their brightest coverage, so repeated passes do not widen the trace.
+    void stroke(float x, float y) noexcept
+    {
+        plot(x, y, [](std::uint16_t& g, float coverage) {
+            g = std::max(g, static_cast<std::uint16_t>(20000.0f * coverage));
+        });
     }
     void render() noexcept;
 
@@ -67,12 +63,25 @@ public:
     bool glowing() const noexcept { return glowing_; }
 
 private:
+    template <class Lay> void plot(float x, float y, Lay lay) noexcept
+    {
+        const auto end = static_cast<float>(side_ - 1);
+        if (! (x >= 0.0f && y >= 0.0f && x < end && y < end))
+            return;
+        const int ix = static_cast<int>(x), iy = static_cast<int>(y);
+        const float fx = x - static_cast<float>(ix), fy = y - static_cast<float>(iy);
+        auto* g = glow_.data() + index(ix, iy);
+        lay(g[0], (1 - fx) * (1 - fy));
+        lay(g[1], fx * (1 - fy));
+        lay(g[side_], (1 - fx) * fy);
+        lay(g[side_ + 1], fx * fy);
+        const int left = ix / kTile, right = (ix + 1) / kTile, top = iy / kTile * tiles_,
+                  bottom = (iy + 1) / kTile * tiles_;
+        lit_[static_cast<std::size_t>(top + left)] = lit_[static_cast<std::size_t>(top + right)] = 1;
+        lit_[static_cast<std::size_t>(bottom + left)] = lit_[static_cast<std::size_t>(bottom + right)] = 1;
+    }
     static constexpr int kTile = 8;
     std::size_t index(int x, int y) const noexcept { return static_cast<std::size_t>(y * side_ + x); }
-    static void lay(std::uint16_t& g, float light) noexcept
-    {
-        g = static_cast<std::uint16_t>(std::min(static_cast<int>(g) + static_cast<int>(light), 65535));
-    }
 
     int side_ = 0, tiles_ = 0; // tiles_: a row's
     bool light_ = false, glowing_ = false;

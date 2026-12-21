@@ -1,6 +1,6 @@
 // OSCILLOSCOPE (screen `mixer.scope`, opened by a touch on STEREO IMAGE's vectorscope; its back arrow goes back there).
 // Template Full, context bar menu. Knob strip OSCILLOSCOPE: INPUT 1 (METER's own choice), INPUT 2, VIEW, TIME, GAIN,
-// TRIGGER, with CHANNEL on its SHIFT page; in PHASE, where a time and a trigger mean nothing, TRAIL and CHANNEL stand
+// TRIGGER, with CHANNEL on its SHIFT page; in PHASE and XY, where a time and a trigger mean nothing, TRAIL and CHANNEL stand
 // in their places (MasterMeterParams.h). Reads view "meter.scope" (ScopeView.h); while it is open it sends
 // `meter.keepScope`. A touch on the picture holds it, another lets it run: `meter.holdScope`.
 //
@@ -14,6 +14,7 @@
 //            a ring at 90°, the line the other way when opposite. Beside it the correlation of all of it and of four
 //            bands, and three readings: PHASE, the angle at the strongest frequency they share; OFFSET, how much later
 //            the second is; SUM, what the two add up to
+//   XY       a clean square with a common scale and no overlays on the trace
 // Both lanes have one GAIN, so that their heights compare. The first trace has its track's colour or the accent, the
 // second its track's, or the text's where that is too near the first's.
 #include "gui/core/Owners.h"
@@ -63,7 +64,7 @@ struct Settings
 {
     ScopeMode mode = ScopeMode::Wave;
     double seconds = 0.02;
-    float gainDb = kZoomAuto, trailSeconds = 0.5f;
+    float gainDb = kZoomAuto, trailSeconds = 0.08f;
     int trigger = 0;
     float signature = 0; // changes when any knob does
 };
@@ -71,8 +72,8 @@ Settings settingsOf(ScreenHost* host) noexcept
 {
     const float v = meterValue(host, "meter.scopeView"), t = meterValue(host, "meter.scopeTime"),
                 g = meterValue(host, "meter.scopeGain"), r = meterValue(host, "meter.scopeTrigger"),
-                l = meterValue(host, "meter.trail");
-    return {scopeMode(v), scopeSeconds(t), scopeGainDb(g), meterTrailSeconds(l), scopeTrigger(r),
+                l = meterValue(host, "meter.scopeTrail");
+    return {scopeMode(v), scopeSeconds(t), scopeGainDb(g), scopeTrailSeconds(l), scopeTrigger(r),
             v + 10 * t + 100 * g + 1000 * r + 10000 * l};
 }
 
@@ -84,7 +85,7 @@ constexpr StripSpec kScopeStrip {
     .shiftTab = "SCOPE \xC2\xB7 SHIFT"};
 constexpr StripSpec kPhaseStrip {
     .tab = "OSCILLOSCOPE",
-    .columns = {"meter.scope1", "meter.scope2", "meter.scopeView", "meter.trail", "meter.scopeGain",
+    .columns = {"meter.scope1", "meter.scope2", "meter.scopeView", "meter.scopeTrail", "meter.scopeGain",
                 "meter.scopeChannel"}};
 
 class OscilloscopePage final : public Widget, public StripOwner
@@ -116,7 +117,7 @@ public:
         }
         draw::plotPanel(dl, ctx.palette, kPanel, tokens::radiusM);
         const auto seconds = static_cast<float>(elapsed * 0.001);
-        if (s.mode == ScopeMode::Phase)
+        if (s.mode == ScopeMode::Phase || s.mode == ScopeMode::XY)
             phase(dl, ctx, now, s, seconds, snap);
         else
             wave(dl, ctx, now, s, seconds, snap);
@@ -131,7 +132,8 @@ public:
 
     const StripSpec* contextualStrip() const override
     {
-        return scopeMode(meterValue(host_, "meter.scopeView")) == ScopeMode::Phase ? &kPhaseStrip : nullptr;
+        const auto mode = scopeMode(meterValue(host_, "meter.scopeView"));
+        return mode == ScopeMode::Phase || mode == ScopeMode::XY ? &kPhaseStrip : nullptr;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -363,18 +365,35 @@ private:
         const float px = pixelOf(ctx);
         const auto opaque = [](std::uint32_t c) { return c | 0xFF000000u; };
         const auto face = opaque(draw::plotPanelInk(p));
-        ring_.setup({face, theme::mix(face, opaque(p.text3), p.outlined ? 0.75f : 0.60f), opaque(p.accent), p.outlined},
+        const bool xy = s.mode == ScopeMode::XY;
+        ring_.setup({face, theme::mix(face, opaque(p.text3), p.outlined ? 0.75f : 0.60f), opaque(p.accent), p.outlined, xy},
                     1.0f / px);
-        setPhaseRamp(ramp_, p);
         if (snap)
             ring_.clear();
-        // AUTO brings each trace to the circle, however loud it is: the angle shows, not the difference in level.
-        const auto peaks = ring_.take(v);
-        glideGain(gains_[0], s, peaks.x, ScopeRing::kReach, seconds, snap);
-        glideGain(gains_[1], s, peaks.y, ScopeRing::kReach, seconds, snap);
+        // PHASE normalises each input for comparing angles. XY preserves their amplitude ratio.
+        const auto peaks = ring_.take(v, s.trailSeconds);
+        if (xy)
+        {
+            glideGain(gains_[0], s, std::max(peaks.x, peaks.y), 0.95f, seconds, snap);
+            gains_[1] = gains_[0];
+        }
+        else
+        {
+            glideGain(gains_[0], s, peaks.x, ScopeRing::kReach, seconds, snap);
+            glideGain(gains_[1], s, peaks.y, ScopeRing::kReach, seconds, snap);
+        }
         if (ring_.fresh() || ! v.held) // held, the light stays as it is
             ring_.draw(v, {gains_[0].linear(), gains_[1].linear()}, seconds, s.trailSeconds);
         moving_ = moving_ || (ring_.glowing() && ! v.held);
+        if (xy)
+        {
+            constexpr float side = ScopeRing::kArtSide;
+            dl.image({kPanel.x + (kPanel.w - side) / 2, kPanel.y, side, side}, ring_.image(), opacityOf(p));
+            if (v.held)
+                dl.text(kRing.x, CapMid {kTimeRow}, Align::Left, TextStyleId::Label, p.warn, "HOLD");
+            return;
+        }
+        setPhaseRamp(ramp_, p);
         dl.image(kRing, ring_.image(), opacityOf(p));
         // Across and up, named at the axes' ends.
         axisName(dl, ctx, v, 0, kRing.right(), kTimeRow, Align::Right);

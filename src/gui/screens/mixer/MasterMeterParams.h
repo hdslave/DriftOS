@@ -19,12 +19,13 @@
 // TUNER and SPECTRUM share METER and A4 (400 … 480 Hz, default 440) and CHANNEL (stereo power, left or right).
 // SPAN sets the tuner's reach, LOCK the tolerance in cents. RANGE sets the spectrum's depth below 0 dBFS.
 // CURSOR is local to the session. Zero follows the peak, 1 … 361 inspect the bands from low to high.
-// OSCILLOSCOPE's (its PHASE view shares TRAIL, for the beam):
+// OSCILLOSCOPE's controls, with their own trail independent of STEREO IMAGE:
 //   meter.scope1       INPUT 1  METER's own value (the pages look at the same signal)
 //   meter.scope2       INPUT 2  OFF, or one of the same signals. A session value
-//   meter.scopeView    VIEW     WAVE (a lane each), OVERLAY (one over the other), PHASE (how the two relate)
+//   meter.scopeView    VIEW     WAVE (a lane each), OVERLAY (one over the other), PHASE (compare), XY (art)
 //   meter.scopeTime    TIME     the width of the screen: 5 MS … 1 S (default 20 MS); from 200 MS on it rolls
 //   meter.scopeGain    GAIN     AUTO (follows the peaks), 0, +6, … +36 dB
+//   meter.scopeTrail   TRAIL    PHASE and XY beam lifetime, 20 ms to 2 s (default 80 ms)
 //   meter.scopeTrigger TRIGGER  the trace whose rise through zero the picture stands on: INPUT 1, INPUT 2, or FREE
 //   meter.scopeChannel CHANNEL  with both inputs set, what of each is shown: L + R, LEFT, RIGHT
 #pragma once
@@ -87,11 +88,13 @@ enum class ScopeMode
 {
     Wave,
     Overlay,
-    Phase
+    Phase,
+    XY
 };
 bool scopePaired(float index) noexcept;           // INPUT 2 is not OFF
 MeterOutput scopeSecond(float index) noexcept;    // what it picks then
 ScopeMode scopeMode(float index) noexcept;        // VIEW
+float scopeTrailSeconds(float index) noexcept;    // TRAIL, for the oscilloscope
 double scopeSeconds(float index) noexcept;        // TIME
 float scopeGainDb(float index) noexcept;          // GAIN; kZoomAuto = AUTO
 int scopeTrigger(float index) noexcept;           // TRIGGER: the trace, −1 = FREE

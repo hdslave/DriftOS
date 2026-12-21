@@ -153,6 +153,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   On TUNER and SPECTRUM use knob 1. Choose MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
   Tune a single note against an adjustable A4 with the needle or strobe. Drag across the spectrum to read
   frequency, note and level. **HOLD** freezes both analysis pages so you can switch between them.
+  For oscilloscope art, turn **VIEW** to **XY**. Leave **INPUT 2** off to plot left across and right up.
+  **PHASE** and **XY** share an 80 ms trail. Turn **TRAIL** down to 40 or 20 ms for a sharper moving trace.
   [Meter controls and examples](docs/quest/README.md#check-pitch-and-frequency)
 - **Device Rack** replaces the audio insert cards on TRACK MENU. It spans the former FX1–3 positions, with Mixer and LFO on its right.
   Swipe the chain to see more devices. A touch becomes a swipe or a drag only after it moves 25 pixels, so a tap

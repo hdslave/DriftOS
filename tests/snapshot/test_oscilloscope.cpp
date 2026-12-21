@@ -560,6 +560,75 @@ TEST_CASE("snapshot.oscilloscope.ring: the first is across, the second up; silen
     CHECK_FALSE(across.ring.glowing());
 }
 
+TEST_CASE("snapshot.oscilloscope: XY keeps the two channels in proportion with no grid or readings", "[snapshot][scope]")
+{
+    ScopeRig rig;
+    rig.scale = 0.625f;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.values.set("meter.scopeView", 0, 3);
+    rig.signal.a = sine(120, 0.8, 0);
+    rig.signal.b = sine(120, 0.4, 90);
+    rig.play(0.25);
+    CHECK(rig.drewText("TRAIL"));
+    CHECK(rig.drewText("80 MS"));
+    CHECK_FALSE(rig.drewText("OFFSET"));
+    bool found = false;
+    for (const auto& cmd : rig.dl.commands())
+    {
+        if (cmd.op != gui::DrawCmd::Op::Image || ! cmd.image || cmd.image->width != 300)
+            continue;
+        const auto& im = *cmd.image;
+        REQUIRE(im.height == im.width);
+        const auto face = im.pixels[0];
+        int w = 0, h = 0;
+        for (int y = 0; y < im.height; ++y)
+            for (int x = 0; x < im.width; ++x)
+                if (im.pixels[y * im.stride + x] != face)
+                {
+                    w = std::max(w, std::abs(x - 150));
+                    h = std::max(h, std::abs(y - 150));
+                }
+        CHECK(w > 125);
+        CHECK(std::abs(w - 2 * h) <= 4);
+        CHECK(im.pixels[150 * im.stride + 150] == face);
+        found = true;
+    }
+    REQUIRE(found);
+    rig.tap(600, 400);
+    CHECK(rig.count("meter.holdScope") == 1);
+}
+
+TEST_CASE("snapshot.oscilloscope: sharp strokes do not thicken and clear within TRAIL", "[snapshot][scope]")
+{
+    for (bool xy : {false, true})
+    {
+        Signal s;
+        s.a = sine(120, 0.8, 0);
+        s.b = [](double) { return 0.25f; };
+        ScopeRing ring;
+        ring.setup({0xFF000000u, 0xFF000000u, 0xFF0000FFu, false, xy}, 0.625f);
+        for (int i = 0; i < 10; ++i)
+        {
+            s.play(735);
+            ring.take(s.view, 0.08f);
+            ring.draw(s.view, {1, 1}, 1.0f / 60, 0.08f);
+        }
+        REQUIRE(ring.glowing());
+        const auto& im = ring.image();
+        int rows = 0;
+        for (int y = 0; y < im.height; ++y)
+            if (im.pixels[y * im.stride + im.width / 2] & 255u)
+                ++rows;
+        CHECK(rows >= 1);
+        CHECK(rows <= 2);
+        ring.draw(s.view, {1, 1}, 0.081f, 0.08f);
+        CHECK_FALSE(ring.glowing());
+        ring.clear();
+        ring.take(s.view, 0.02f);
+        CHECK(ring.fresh()); // changing views on HOLD can draw the held samples again
+    }
+}
+
 TEST_CASE("snapshot.oscilloscope.glow: light shows on every pixel it falls on, and only there", "[snapshot][scope]")
 {
     gui::screens::GlowPicture p;
@@ -637,7 +706,7 @@ TEST_CASE("snapshot.oscilloscope: the page in every skin, in every view, and emp
         {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"},
         {Skin::Noir, "noir"}};
     for (const auto& [skin, name] : skins)
-        for (const int mode : {0, 1, 2})
+        for (const int mode : {0, 1, 2, 3})
         {
             CAPTURE(name, mode);
             ScopeRig rig;
@@ -679,6 +748,11 @@ TEST_CASE("snapshot.oscilloscope: the page in every skin, in every view, and emp
                 s.b = [=](double n) { return 0.2f * (sine(55.0, 1.0, 75.0)(n) + sine(110.0, 0.12, 0.0)(n)); };
                 s.view.phaseDegrees = 75.0f;
                 s.view.offsetMs = 1000.0f * 75.0f / (360.0f * 55.0f);
+            }
+            if (mode == 3)
+            {
+                s.a = sine(180.0, 0.75, 0);
+                s.b = sine(240.0, 0.5, 45);
             }
             for (int f = 0; f < 90; ++f)
             {

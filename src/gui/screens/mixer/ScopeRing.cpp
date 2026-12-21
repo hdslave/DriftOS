@@ -28,8 +28,11 @@ void ScopeRing::setup(const Inks& inks, float scale)
     scale = std::clamp(scale, 0.25f, 1.0f);
     if (scale == scale_ && inks == inks_)
         return;
-    if (scale != scale_)
-        glow_.resize(static_cast<int>(std::lround(kSide * scale)), true);
+    if (scale != scale_ || inks.xy != inks_.xy)
+    {
+        glow_.resize(static_cast<int>(std::lround((inks.xy ? kArtSide : kSide) * scale)), true);
+        next_ = 0;
+    }
     scale_ = scale;
     inks_ = inks;
     const int side = glow_.side();
@@ -37,6 +40,11 @@ void ScopeRing::setup(const Inks& inks, float scale)
     for (int y = 0; y < side; ++y)
         for (int x = 0; x < side; ++x)
         {
+            if (inks.xy)
+            {
+                glow_.ground(x, y) = inks_.face | 0xFF000000u;
+                continue;
+            }
             const float dx = static_cast<float>(x) + 0.5f - c, dy = static_cast<float>(y) + 0.5f - c;
             const float out = std::max(std::abs(dx), std::abs(dy));
             const float axis = std::min(std::abs(dx), std::abs(dy)), circle = std::sqrt(dx * dx + dy * dy) - radius;
@@ -46,12 +54,15 @@ void ScopeRing::setup(const Inks& inks, float scale)
     glow_.settle(inks_.light, inks_.face | 0xFF000000u, inks_.beam | 0xFF000000u);
 }
 
-ScopeRing::Peaks ScopeRing::take(const ScopeView& v) noexcept
+ScopeRing::Peaks ScopeRing::take(const ScopeView& v, float trailSeconds) noexcept
 {
     count_ = 0;
     if (v.capacity <= 0 || v.traces[0].samples == nullptr || v.traces[1].samples == nullptr)
         return {};
-    const auto most = static_cast<std::uint64_t>(std::min(kMostSamples, v.capacity / 2));
+    // A stall or a held view change must not repaint a long backlog on a short trail.
+    const int limit = std::min(kMostSamples, v.capacity / 2);
+    const double frames = v.rate * static_cast<double>(trailSeconds) + 2.0;
+    const auto most = static_cast<std::uint64_t>(std::clamp(frames, 0.0, static_cast<double>(limit)));
     if (next_ > v.total) // another view
         next_ = 0;
     next_ = std::max({next_, v.first + 1, v.total > most ? v.total - most : 0}); // the curve needs one before it
@@ -67,7 +78,22 @@ void ScopeRing::draw(const ScopeView& v, Peaks gain, float seconds, float trailS
 {
     if (glow_.side() == 0)
         return;
-    glow_.fade(seconds, trailSeconds);
+    // TRAIL is the visible lifetime. The brightest pixel is below one display level after ln(256) decay times.
+    glow_.fade(seconds * 5.545177f, trailSeconds);
+    if (count_ > 0)
+    {
+        if (inks_.xy)
+            drawXY(v, gain);
+        else
+            drawPhase(v, gain, trailSeconds);
+        next_ += static_cast<std::uint64_t>(count_);
+        count_ = 0;
+    }
+    glow_.render();
+}
+
+void ScopeRing::drawPhase(const ScopeView& v, Peaks gain, float trailSeconds) noexcept
+{
     const float c = 0.5f * static_cast<float>(glow_.side());
     const auto mask = static_cast<std::uint32_t>(v.capacity) - 1u;
     const float light = 6500.0f * std::pow(std::clamp(0.5f / trailSeconds, 0.1f, 4.0f), 0.6f);
@@ -88,9 +114,9 @@ void ScopeRing::draw(const ScopeView& v, Peaks gain, float seconds, float trailS
             r[t] = 0.5f * (3 * (a[t] - b[t]) + after - before);
         }
         const float dx = b[0] - a[0], dy = b[1] - a[1], way = std::sqrt(dx * dx + dy * dy);
-        if (way < 0.01f) // it rests: no light, or silence would burn a spot
+        if (way < 0.01f || ! std::isfinite(way)) // it rests: no light, or silence would burn a spot
             continue;
-        const int steps = std::clamp(static_cast<int>(way / kDot) + 1, 1, kMostSteps);
+        const int steps = static_cast<int>(std::min(way / kDot + 1, static_cast<float>(kMostSteps)));
         const float each = light * std::min(way / (kDot * static_cast<float>(steps)), 1.0f),
                     step = 1.0f / static_cast<float>(steps);
         for (int s = 0; s < steps; ++s)
@@ -101,8 +127,39 @@ void ScopeRing::draw(const ScopeView& v, Peaks gain, float seconds, float trailS
         }
         dots += steps;
     }
-    next_ += static_cast<std::uint64_t>(count_);
-    count_ = 0;
-    glow_.render();
+}
+
+void ScopeRing::drawXY(const ScopeView& v, Peaks gain) noexcept
+{
+    // Sample pairs are coordinates. A cubic fit overshoots sharp corners and can draw loops at a reversal.
+    // Reserve a point per pair even on a dense frame. Spend the extra points on the newest lines first.
+    constexpr int kDots = 16384;
+    static_assert(kDots >= kMostSamples);
+    int budget = kDots;
+    const float c = 0.5f * static_cast<float>(glow_.side() - 1);
+    const auto mask = static_cast<std::uint32_t>(v.capacity) - 1u;
+    const float radius = c - 0.5f; // leave the bilinear footprint inside the panel at full scale
+    const auto point = [&](int i) {
+        const auto n = (static_cast<std::uint32_t>(next_) + static_cast<std::uint32_t>(i)) & mask;
+        return Peaks {c + radius * gain.x * v.traces[0].samples[n], c - radius * gain.y * v.traces[1].samples[n]};
+    };
+    auto to = point(count_);
+    for (int i = count_ - 1; i >= 0; --i)
+    {
+        const auto from = point(i);
+        const float dx = to.x - from.x, dy = to.y - from.y;
+        to = from;
+        const float distance = std::max(std::abs(dx), std::abs(dy));
+        if (distance < 0.001f || ! std::isfinite(distance))
+            continue;
+        const int steps = std::min(budget - i, 1 + static_cast<int>(std::min(1.5f * distance, 63.0f)));
+        const float step = 1.0f / static_cast<float>(steps);
+        for (int j = 0; j < steps; ++j)
+        {
+            const float t = static_cast<float>(j) * step;
+            glow_.stroke(from.x + dx * t, from.y + dy * t);
+        }
+        budget -= steps;
+    }
 }
 } // namespace gui::screens
