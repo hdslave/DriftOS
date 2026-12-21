@@ -1,4 +1,6 @@
 #include "domain/Recorder.h"
+#include "domain/NoteSteps.h"
+#include "domain/PluginState.h"
 #include "domain/SceneOps.h"
 
 #include "edit/CommandBus.h"
@@ -151,6 +153,9 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     begin();
     if (e.kind == Kind::ErasedStep)
     {
+        const StepKey key {s.value(), p.value(), t.value(), step};
+        chords_.erase(key);
+        padHolds_.erase(key);
         model::StepCell cell = bus_.project().scenes[static_cast<std::size_t>(s.value())]
                                    .patterns[static_cast<std::size_t>(p.value())]
                                    .cells[static_cast<std::size_t>(t.value())][static_cast<std::size_t>(step)];
@@ -225,6 +230,17 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
 
     auto [it, fresh] = chords_.try_emplace(StepKey {scene, pattern, t.value(), step});
     Chord& c = it->second;
+    const auto& pat = sc.patterns[static_cast<std::size_t>(pattern)];
+    const auto& stored = pat.cells[static_cast<std::size_t>(t.value())][static_cast<std::size_t>(step)];
+    if (fresh && plugins::isFoundry(track))
+    {
+        // A later drum take adds to the step's sounding hits. Use the pitches as stored, before track transpose.
+        std::array<StepNote, base::kMidiNotesPerStep> notes {};
+        c.count = stepNotes(pat, track.midi, type, t.value(), step, notes);
+        for (int i = 0; i < c.count; ++i)
+            c.keys[i] = notes[i].pitch, c.velocities[i] = std::clamp<int>(stored.velocity, 1, 127);
+    }
+    const bool startsStep = fresh && c.count == 0;
     const auto first = c.keys.begin(), last = c.keys.begin() + c.count;
     if (const auto same = std::find(first, last, key); same != last)
     {
@@ -260,11 +276,10 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     const int loudest = *std::max_element(c.velocities.begin(), c.velocities.begin() + c.count);
 
     model::StepCell cell;
-    if (fresh)
+    if (startsStep)
         cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset48, -kMaxOffset, kMaxOffset)); // the first key's
     else
-        cell = sc.patterns[static_cast<std::size_t>(pattern)]
-                   .cells[static_cast<std::size_t>(t.value())][static_cast<std::size_t>(step)];
+        cell = stored;
     cell.trig = model::Trig::Full;
     cell.velocity = static_cast<std::uint8_t>(loudest);
     bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
@@ -293,7 +308,7 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
         lock(model::LockSlot::MidiVelocity, loudest);
     // The step's old LENGTH is not this take's: a key's own comes with its release. A pad's comes with its release
     // too (recordLength); until then the step keeps the LENGTH it had (a fresh hit that is never released keeps it).
-    if (fresh && ! pad)
+    if (startsStep && ! pad)
         lock(model::LockSlot::MidiLength, std::nullopt);
     ++recorded_;
     return true;

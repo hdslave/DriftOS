@@ -21,6 +21,14 @@ struct Project;
 
 namespace domain::plugins
 {
+inline constexpr std::string_view kFoundryId = "com.hdslave.foundry";
+inline constexpr int kFoundryPadRoot = 36;
+
+inline bool isFoundry(const model::Track& track) noexcept
+{
+    return track.type == model::TrackType::Plugin && track.plugin.id == kFoundryId;
+}
+
 // Removing a playable print requires the host to wake the original instrument, including during undo/redo.
 std::unique_ptr<edit::Command> setFrozenLoop(int scene, int track, std::optional<model::FrozenLoop> clip);
 std::unique_ptr<edit::Command> detachMissingLoop(const model::Project&, int scene, int track);

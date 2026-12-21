@@ -1414,6 +1414,41 @@ TEST_CASE("SCALE pads on a PLUGIN track: the pads of one step are its chord, the
     CHECK(lockValue(bus, 6, 0, LockSlot::MidiLength) == 2.25); // the longest hold, in quarter steps
 }
 
+TEST_CASE("Foundry drum overdubs keep the hits of previous recording passes", "[foundry][midi-in-tracks][scale-pads]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    constexpr int track = 2;
+    auto& foundry = project->scenes[0].tracks[track];
+    foundry.type = model::TrackType::Plugin;
+    foundry.plugin.id = "com.hdslave.foundry";
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+
+    REQUIRE(rec.onEvent(scalePad(track, 4, 105, 36 - 60, 3), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(track, 4, 90, 37 - 60), 0, 0));
+    rec.update(true, false);
+    REQUIRE(rec.onEvent(key(track, 4, 80, 43 - 60), 0, 0));
+    CHECK(lockValue(bus, track, 4, LockSlot::MidiNote) == 36.0);
+    CHECK(lockValue(bus, track, 4, LockSlot::Note2) == 1.0);
+    CHECK(lockValue(bus, track, 4, LockSlot::Note3) == 7.0);
+    CHECK(cell(bus, 0, 0, track, 4).offset == 3);
+    CHECK(cell(bus, 0, 0, track, 4).velocity == 105);
+    rec.update(true, false);
+
+    REQUIRE(bus.undo());
+    CHECK(lockValue(bus, track, 4, LockSlot::Note2) == 1.0);
+    CHECK(lockValue(bus, track, 4, LockSlot::Note3) == 0.0);
+
+    REQUIRE(rec.onEvent(key(track, 4, 80, 43 - 60), 0, 0));
+    auto erase = hit(track, 4, 0);
+    erase.kind = engine::EngineEvent::Kind::ErasedStep;
+    REQUIRE(rec.onEvent(erase, 0, 0));
+    REQUIRE(rec.onEvent(key(track, 4, 80, 42 - 60), 0, 0));
+    CHECK(lockValue(bus, track, 4, LockSlot::MidiNote) == 42.0);
+    CHECK(lockValue(bus, track, 4, LockSlot::Note2) == 0.0);
+}
+
 TEST_CASE("end to end: a chord on three SCALE pads records all three on MIDI and PLUGIN tracks",
           "[midi-in-tracks][scale-pads]")
 {

@@ -29,6 +29,8 @@ struct SequenceControls
     std::array<std::int8_t, base::kStepsPerPattern> offsets {};
     std::array<std::uint8_t, base::kStepsPerPattern> counts {};
     bool hasBursts = false;
+    bool noteTrack = false; // MIDI / AS-1 / PLUGIN: the SEQUENCE screen offers the piano roll
+    int drumPadRoot = -1;  // when set, open the roll and fit at least these sixteen drum pitches
 };
 
 struct SequenceView : SequenceControls
@@ -46,7 +48,6 @@ struct SequenceView : SequenceControls
     int genHits = 4, genLength = 16, genPart = 0, genRoute = 0, genWoggle = 0, genBurst = 0;
     base::StepMask programmed {};
     base::StepMask stepOffsets{}; // QUANTIZE clears step offsets, never the track default
-    bool noteTrack = false;       // MIDI / AS-1 / PLUGIN: the SEQUENCE screen offers the piano roll
     std::span<const gui::RollNote> notes {}; // the track's sounding notes when noteTrack (derived from its steps)
 };
 } // namespace gui::screens
