@@ -42,7 +42,9 @@ TEST_CASE("domain: SELECT PLUGIN aligns Foundry pads on a fresh track in one und
     REQUIRE(select());
     engine::notes::TrackSettings keys;
     keys.type = model::TrackType::Plugin;
-    keys.midiRoot = static_cast<std::uint8_t>(t.midiScale.rootNote);
+    REQUIRE(t.midiScale.type == model::scales::kDrumMap);
+    keys.midiScaleType = static_cast<std::uint8_t>(t.midiScale.type);
+    keys.drumNotes = t.midiScale.drumNotes;
     for (int pad = 0; pad < base::kPads; ++pad)
         CHECK(engine::notes::midiScalePadNote(keys, pad) == 36 + pad);
     CHECK(bus.project().scenes[0].tracks[6].midiScale == model::MidiScale {});
@@ -52,6 +54,7 @@ TEST_CASE("domain: SELECT PLUGIN aligns Foundry pads on a fresh track in one und
     REQUIRE(bus.redo());
     CHECK(t.plugin.id == "com.hdslave.foundry");
     CHECK(t.midiScale.rootNote == 36);
+    CHECK(t.midiScale.type == model::scales::kDrumMap);
     REQUIRE(bus.undo());
 
     const auto where = base::Scope::ofTrack(base::SceneIndex {1}, base::TrackIndex {6});

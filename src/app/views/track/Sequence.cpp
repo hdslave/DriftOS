@@ -7,6 +7,7 @@
 #include "app/EngineHost.h"
 #include "domain/GenerateContext.h"
 #include "domain/NoteSteps.h"
+#include "domain/PluginState.h"
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
 #include "domain/StepLfo.h"
@@ -99,6 +100,8 @@ struct SequencePart
                           std::size_t ti) const
     {
         v.projectGeneration = sh.bus().generation();
+        v.noteTrack = engine::notes::isNoteTrack(track.type);
+        v.drumPadRoot = domain::plugins::isFoundry(track) ? domain::plugins::kFoundryPadRoot : -1;
         v.length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
         v.maxBars = sh.maxSteps() / base::kStepsPerBar;
         const auto loop = model::trackloop::effectiveLoop(v.length, pat.loops.start[ti], pat.loops.length[ti]);
@@ -204,7 +207,6 @@ struct SequencePart
     void fillRollNotes(const model::Pattern& pat, const model::Track& track, int t)
     {
         noteBuf.clear();
-        view.noteTrack = engine::notes::isNoteTrack(track.type);
         if (! view.noteTrack)
         {
             view.notes = {};

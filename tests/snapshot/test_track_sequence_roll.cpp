@@ -28,9 +28,10 @@ struct RollFixture
                                       {67, 80, 120, 120, 1, 1},
                                       {72, 100, 240, 240, 2, 0}};
     snapshot::ShellFixture fx {false};
-    RollFixture()
+    explicit RollFixture(int drumPadRoot = -1)
     {
         seq.noteTrack = true;
+        seq.drumPadRoot = drumPadRoot;
         seq.length = 16;
         seq.notes = notes;
         fx.views["sequence"] = &seq;
@@ -123,6 +124,19 @@ TEST_CASE("snapshot.track_sequence.roll: other tracks keep the STEP switcher", "
         if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == "ROLL")
             roll = true;
     CHECK(! roll);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: Foundry opens on the drum pitches with STEP available", "[snapshot][roll][foundry]")
+{
+    RollFixture f(36);
+    f.notes.clear();
+    f.seq.notes = {};
+    CHECK(f.textPresent("C3")); // MIDI 36, the bottom drum pad, is visible on the empty roll
+    CHECK(f.textPresent("C4")); // MIDI 48 fits as well
+    f.tap(983, 478); // STEP in the roll switcher
+    CHECK_FALSE(f.textPresent("C3"));
+    f.toRoll();
+    CHECK(f.textPresent("C3"));
 }
 
 TEST_CASE("snapshot.track_sequence.roll: a tap selects the tapped note, again deselects it", "[snapshot][roll]")

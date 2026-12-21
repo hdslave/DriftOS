@@ -173,14 +173,19 @@ bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::stri
         [](model::Project& p, const edit::StructuralChange& w) noexcept -> model::PluginInstrument&
         { return slots::trackOf(p, w).plugin; }, slots::trackChange(edit::Structure::PluginState, scene, track)};
     auto select = edit::makeSetValue("SELECT PLUGIN", slot, std::move(next), edit::Coalesce::No);
-    // Foundry's Pads map starts on MIDI 36. Root 60 rotates the kit by eight pads.
-    // Only initialise an untouched scale on first selection. Reopening a project never comes here.
-    if (id == "com.hdslave.foundry" && now.id.empty() && target.midiScale == model::MidiScale {})
+    // Give each SCALE pad one drum regardless of the track's chord or strum.
+    // Initialise an untouched scale on first selection.
+    if (id == kFoundryId && now.id.empty() && target.midiScale == model::MidiScale {})
     {
+        model::MidiScale scale;
+        scale.type = model::scales::kDrumMap;
+        scale.rootNote = kFoundryPadRoot;
+        scale.drumMapName = "Foundry";
+        for (std::size_t pad = 0; pad < scale.drumNotes.size(); ++pad)
+            scale.drumNotes[pad] = static_cast<std::uint8_t>(kFoundryPadRoot + pad);
         auto group = std::make_unique<edit::CommandGroup>("SELECT PLUGIN");
         group->add(std::move(select));
-        const auto where = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track});
-        group->add(std::make_unique<edit::SetParam>(params::ParamId::MidiScaleRoot, where, 36, edit::Coalesce::No));
+        group->add(edit::makeSetValue("DRUM MAP", midiScaleValue(scene, track), std::move(scale), edit::Coalesce::No));
         return bus.execute(std::move(group));
     }
     return bus.execute(std::move(select));

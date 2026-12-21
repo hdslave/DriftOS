@@ -249,8 +249,8 @@ public:
         syncSelection(v);
         syncHold(ctx.nowMs);
         drawnPlaying_ = host_ != nullptr && host_->state().playing;
-        shownNoteTrack_ = v.noteTrack;
         const bool roll = rollShown(v);
+        showingRoll_ = roll;
         const auto& m = model(ctx.nowMs, v);
         if (roll)
         {
@@ -529,9 +529,12 @@ private:
     }
 
     // --- ROLL ---
-    bool rollShown(const SequenceView& v) const noexcept { return rollMode_ && v.noteTrack; }
+    bool rollShown(const SequenceControls& v) const noexcept
+    {
+        return v.noteTrack && (v.drumPadRoot >= 0 ? drumRollMode_ : rollMode_);
+    }
     // The strip and the keys read no views (a frame reads one grid, an encoder turn none): the last frame's flag.
-    bool rollArmed() const noexcept { return rollMode_ && shownNoteTrack_; }
+    bool rollArmed() const noexcept { return showingRoll_; }
 
     static float lowestTop(const PianoRollModel& m) noexcept // C0 as the bottom row
     {
@@ -560,7 +563,8 @@ private:
                              : -1.0f;
         // Fit the entire phrase so a bar change never shifts the keys. Leave two rows of space either side
         // and at least 16 rows even at MIDI 0 or 127.
-        int lo = 127, hi = 0;
+        int lo = v.drumPadRoot >= 0 ? v.drumPadRoot : 127;
+        int hi = v.drumPadRoot >= 0 ? v.drumPadRoot + base::kPads - 1 : 0;
         for (const auto& n : v.notes)
         {
             lo = std::min(lo, static_cast<int>(n.note));
@@ -572,7 +576,7 @@ private:
         if (! rollUserView_)
         {
             m.rowH = m.fitRowH;
-            m.topNote = v.notes.empty() ? PianoRollModel::kDefaultTop : static_cast<float>((hi + lo + rows) / 2);
+            m.topNote = lo <= hi ? static_cast<float>((hi + lo + rows) / 2) : PianoRollModel::kDefaultTop;
         }
         m.topNote = std::clamp(m.topNote, lowestTop(m), 127.0f);
         m.selected = selectedIndex(v);
@@ -1102,6 +1106,11 @@ private:
         project_ = v.projectGeneration;
         if (scopeChanged) // a new track / pattern / project: the selection and the pitch view start over
         {
+            if (rollTrack_ != st.trackScope())
+            {
+                rollTrack_ = st.trackScope();
+                drumRollMode_ = true;
+            }
             targets_.reset();
             selValid_ = false;
             rollUserView_ = false;
@@ -1109,7 +1118,7 @@ private:
             rollDown_ = false;
             lastTapMs_ = -10000;
         }
-        else if (! rollMode_) // an edit: the grid's targets follow the cells; the roll's selection survives them
+        else if (! rollShown(v)) // an edit: the grid's targets follow the cells; the roll's selection survives them
             targets_.reset();
         pressedStepKeys_ = 0;
         if (heldByTouch_)
@@ -1473,10 +1482,11 @@ private:
                 lastTapMs_ = -10000;
                 if (seg == 2)
                     host_->open("track.generate");
-                else if (rollMode_ != (seg == 1))
+                else if (roll != (seg == 1))
                 {
                     clearRollSelection(); // STEP's multi-selection and ROLL's single note have different targets
-                    rollMode_ = seg == 1;
+                    auto& mode = tv.drumPadRoot >= 0 ? drumRollMode_ : rollMode_;
+                    showingRoll_ = mode = seg == 1;
                 }
                 return true;
             }
@@ -1565,8 +1575,10 @@ private:
     mutable std::uint64_t project_ = 0;
     mutable bool drawnPlaying_ = false;
     mutable base::StepMask targets_; // bit s = pattern step s (0-based) is a target
-    bool rollMode_ = false;          // ROLL: the piano roll replaces the grid (note tracks only)
-    mutable bool shownNoteTrack_ = false; // the last frame's view().noteTrack (the strip reads no views)
+    bool rollMode_ = false;
+    mutable bool drumRollMode_ = true; // a drum track starts on ROLL, with its own STEP/ROLL choice
+    mutable std::uint16_t rollTrack_ = 0;
+    mutable bool showingRoll_ = false; // the strip uses the most recently drawn view
     mutable PianoRollModel roll_ {};
     mutable bool rollUserView_ = false; // the pitch view is the user's (pan / zoom), not the fit
     mutable bool revealPitch_ = false; // bring the next step-key selection or NOTE edit into view once
