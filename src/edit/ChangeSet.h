@@ -45,11 +45,12 @@ enum class Structure : std::uint8_t
     MidiLearn,    // learnt controls
     Masks,        // a pattern's track mute / solo masks only (MUTE / SOLO MEMORY): set without installing the scene
     PatternMidiProgram, // bank / program overrides: install only the pattern
+    SamplePoolAppend, // new library entries used only by the accompanying track assignments
     Slices,       // only the selected track's slice map
     MidiFx,       // MIDI effect chain on one track
     InsertOrder,  // one track's insert processing order
     AnalogFilter, // routing of the analog slot for this scene
-    PluginState,  // instrument state or preset identity, same instrument
+    PluginState,  // instrument, state or preset identity
     PluginHome,   // the two HOME knob assignments, stored without reinstalling the audio scene
 };
 

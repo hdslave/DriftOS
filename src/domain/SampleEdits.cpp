@@ -18,6 +18,21 @@ const model::Track& trackOf(const model::Project& p, int scene, int track) noexc
     return p.scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))]
         .tracks[static_cast<std::size_t>(track & (base::kTracks - 1))];
 }
+// A new pool entry normally changes only the tracks in this command. If an existing track already
+// refers to a missing id, adding it (or undoing the repair) must also refresh those other users.
+auto appendedPool(const model::Project& project, std::span<const model::SampleRef> added)
+{
+    auto slot = samplePoolValue();
+    for (const auto& scene : project.scenes)
+        for (const auto& track : scene.tracks)
+            if (! track.playback.sample.empty() && std::any_of(added.begin(), added.end(), [&](const auto& ref) {
+                    return ref.id == track.playback.sample;
+                }))
+                return slot;
+    slot.where.kind = edit::Structure::SamplePoolAppend;
+    return slot;
+}
+
 model::Playback loadedPlayback(const model::Track& now, const SampleLoad& load)
 {
     model::Playback next = now.playback;
@@ -76,7 +91,7 @@ bool assignTrackSamples(edit::CommandBus& bus, int scene, std::span<const TrackS
     {
         auto pool = project.samples;
         pool.insert(pool.end(), added.begin(), added.end());
-        group->add(edit::makeSetValue(label, samplePoolValue(), std::move(pool), edit::Coalesce::No));
+        group->add(edit::makeSetValue(label, appendedPool(project, added), std::move(pool), edit::Coalesce::No));
     }
     for (const auto& item : loads)
     {
@@ -124,7 +139,7 @@ static bool assignRegion(edit::CommandBus& bus, int scene, int track, const Samp
     {
         auto pool = p.samples;
         pool.push_back(load.ref);
-        group->add(edit::makeSetValue(label, samplePoolValue(), std::move(pool), edit::Coalesce::No));
+        group->add(edit::makeSetValue(label, appendedPool(p, {&load.ref, 1}), std::move(pool), edit::Coalesce::No));
     }
     auto playback = now.playback;
     playback.sample = load.ref.id;

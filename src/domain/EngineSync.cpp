@@ -545,6 +545,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             if (s >= 0 && c.pattern.valid())
                 masks[static_cast<std::size_t>(s)] |= 1ull << c.pattern.value();
             break;
+        case Structure::SamplePoolAppend: // the individual assignments identify every affected track
         case Structure::PluginHome:
         case Structure::PluginXy:
         case Structure::Name:
@@ -592,7 +593,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                     const int t = std::countr_zero(left);
                     const auto& track = scene.tracks[static_cast<std::size_t>(t)];
                     const auto bit = 1u << t;
-                    if (change.modulation & bit)
+                    // A newly selected instrument can make stored links active or unavailable.
+                    if ((change.modulation & bit) || ((change.plugin & bit) && ! track.lfo.links.empty()))
                         installModulation(project, s, t);
                     if (change.midi & bit)
                         sent(bridge_.install(InstallKind::MidiControls, s, t,

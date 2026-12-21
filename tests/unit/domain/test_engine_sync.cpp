@@ -369,13 +369,14 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     auto order = base::kDefaultInsertOrder;
     std::swap(order[0], order[1]);
     REQUIRE(r.bus.execute(edit::makeSetValue("ORDER", domain::insertOrderValue(0, 3), order)));
+    REQUIRE(domain::plugins::setTrackPlugin(r.bus, 0, 4, "test.second", "Second"));
     REQUIRE(domain::plugins::recordPluginState(r.bus, 0, 4, "new-state"));
     auto filter = domain::frame::afsOf(project, 0);
     filter.enabled = ! filter.enabled;
     REQUIRE(r.bus.execute(domain::frame::setAfs(project, 0, filter)));
     r.settle();
     CHECK(r.engine->router().settings(0, 3).drumNotes[0] == 77);
-    CHECK(r.sync.stats().controls == before.controls + 9);
+    CHECK(r.sync.stats().controls == before.controls + 10);
     CHECK(r.sampleCalls.empty());
 
     REQUIRE(domain::slice::setCount(r.bus, 0, 2, 8, 44100));
@@ -422,15 +423,40 @@ TEST_CASE("domain.sync: a sample assignment sends the track's region, LOOP and T
     l.loop = true;
     l.stretch = model::StretchMode::MasterTempo;
     const auto before = r.sync.stats().params;
+    r.sampleCalls.clear();
     REQUIRE(domain::assignSample(r.bus, 0, 3, l));
+    REQUIRE(r.sampleCalls.size() == 1);
+    CHECK(r.sampleCalls.back() == std::make_pair(0, 3));
     CHECK(r.sync.stats().params == before + 6); // START, LOOP START, LENGTH, LOOP, SOURCE BPM, TIME STRETCH
     const auto& p = r.bus.project().scenes[0].tracks[3].playback;
     CHECK(p.loop);
     CHECK(p.stretch == model::StretchMode::MasterTempo);
     REQUIRE(r.bus.undo());
     CHECK(r.sync.stats().params == before + 12);
+    REQUIRE(r.sampleCalls.size() == 2);
+    CHECK(r.sampleCalls.back() == std::make_pair(0, 3));
     CHECK_FALSE(r.bus.project().scenes[0].tracks[3].playback.loop);
     CHECK(r.bus.project().scenes[0].tracks[3].playback.stretch == model::StretchMode::Off);
+}
+
+TEST_CASE("domain.sync: restoring an unresolved sample also updates other users on undo", "[domain][local-controls]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[2].tracks[12].playback.sample = "missing";
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    domain::SampleLoad sample;
+    sample.ref = {"missing", "$Lib/Recovered.wav", "Recovered", {}};
+    sample.frames = 44100;
+    const auto other = std::make_pair(2, 12);
+    r.sampleCalls.clear();
+    REQUIRE(domain::assignSample(r.bus, 0, 3, sample));
+    CHECK(std::count(r.sampleCalls.begin(), r.sampleCalls.end(), other) == 1);
+    r.settle();
+    r.sampleCalls.clear();
+    REQUIRE(r.bus.undo());
+    CHECK(std::count(r.sampleCalls.begin(), r.sampleCalls.end(), other) == 1);
 }
 
 TEST_CASE("domain.sync: a step edit rebuilds only its pattern", "[domain]")

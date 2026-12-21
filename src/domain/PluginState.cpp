@@ -171,7 +171,7 @@ bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::stri
     next.name = id.empty() ? std::string{} : name;
     const edit::ExchangeSlot<model::PluginInstrument> slot{
         [](model::Project& p, const edit::StructuralChange& w) noexcept -> model::PluginInstrument&
-        { return slots::trackOf(p, w).plugin; }, slots::trackChange(edit::Structure::Track, scene, track)};
+        { return slots::trackOf(p, w).plugin; }, slots::trackChange(edit::Structure::PluginState, scene, track)};
     auto select = edit::makeSetValue("SELECT PLUGIN", slot, std::move(next), edit::Coalesce::No);
     // Foundry's Pads map starts on MIDI 36. Root 60 rotates the kit by eight pads.
     // Only initialise an untouched scale on first selection. Reopening a project never comes here.
