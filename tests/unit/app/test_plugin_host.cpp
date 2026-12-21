@@ -972,6 +972,61 @@ TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; no
     rig.engine.sync().removeExchangeHook(hook);
 }
 
+TEST_CASE("matrix: quick-link turns update only the playing instrument's modulation", "[matrix][quick-link]")
+{
+    Rig rig;
+    rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, 0, "test.synth.clap"));
+    auto& sync = rig.engine.sync();
+    rig.bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { sync.apply(c, p); });
+    sync.installScene(rig.bus.project(), 0);
+    auto host = rig.host();
+    app::AppContext ctx;
+    ctx.plugins = host.get();
+    app::GuiHost gui(rig.bus, &rig.engine, {}, {}, ctx);
+    host->frame(16, 0, -1);
+    auto& engine = rig.engine.engine();
+    engine.processBlock();
+    REQUIRE(host->tracks().live(0, 0));
+    const auto* node = host->tracks().node(0, 0);
+    using Quick = gui::screens::QuickRoutes;
+    const auto* quick = gui.shell().viewAs<Quick>("mod.quick");
+    REQUIRE(quick);
+    REQUIRE(rig.engine.bridge().postNote({.pad = 0, .velocity = 110}));
+    engine.processBlock();
+
+    const auto before = sync.stats();
+    for (int n = 1; n <= 40; ++n)
+    {
+        const auto result = quick->route("plugin.k1", false, 1);
+        REQUIRE(result.status == Quick::Linked);
+        CHECK(result.amount == n);
+        rig.bus.flush();
+        engine.processBlock();
+        const auto offsets = engine.lfos().pluginOffsets(0);
+        REQUIRE(offsets.size() == 1);
+        CHECK(offsets.front().target.id == 1); // Gain
+        CHECK(engine.lfos().pluginOffsets(1).empty());
+        rig.engine.collect();
+    }
+    CHECK(sync.stats().modulations == before.modulations + 40);
+    CHECK(host->tracks().node(0, 0) == node);
+    // Creating the link is a separate edit from the coalesced amount gesture.
+    REQUIRE(rig.bus.undo());
+    rig.bus.flush();
+    engine.processBlock();
+    CHECK(quick->route("plugin.k1", false, 0).amount == 1);
+    REQUIRE(rig.bus.undo());
+    rig.bus.flush();
+    engine.processBlock();
+    CHECK(engine.lfos().pluginOffsets(0).empty());
+    REQUIRE(rig.bus.redo());
+    rig.bus.flush();
+    engine.processBlock();
+    CHECK(engine.lfos().pluginOffsets(0).size() == 1);
+    CHECK(sync.stats().scenes == before.scenes);
+    CHECK(sync.stats().failed == before.failed);
+}
+
 TEST_CASE("matrix: a replaced insert stays visible offline and recovers its links when restored", "[matrix]")
 {
     FxRig rig;

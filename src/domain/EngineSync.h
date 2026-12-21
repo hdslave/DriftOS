@@ -6,7 +6,8 @@
 //                                      arrangement, no pattern chain, every project / scene / track parameter, the
 //                                      samples (hook)
 //   Addressed Effect                  → one FX slot snapshot, preserving unrelated live state
-//   Scene / Track / other Effect / LfoTarget → that scene's SceneImage (+ FX instance prefetch, D7)
+//   Addressed LfoTarget              → one track's LFO parameters and matrix routes
+//   Scene / Track / other Effect     → that scene's SceneImage (+ FX instance prefetch, D7)
 //   Pattern / Cells / Locks          → that pattern's PatternData (+ the SceneImage for a Pattern change: length, masks)
 //   PatternMidiProgram               → that pattern's PatternData
 //   Motion                           → the scene's motion sets
@@ -99,12 +100,13 @@ public:
     struct Stats
     {
         std::uint64_t params = 0, scenes = 0, patterns = 0, motions = 0, arrangements = 0, samples = 0, exchanges = 0;
-        std::uint64_t fxSlots = 0;
+        std::uint64_t fxSlots = 0, modulations = 0;
         std::uint64_t failed = 0; // a bridge queue was full: the state is repaired by the next installProject
     };
     const Stats& stats() const noexcept { return stats_; }
 
 private:
+    void installModulation(const model::Project& project, int scene, int track);
     void sendAllParams(const model::Project& project, int printScene = -1, double bpm = 0);
     void sendMidiProgramScope(const model::Project& project);
 

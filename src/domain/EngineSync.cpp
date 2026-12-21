@@ -177,6 +177,16 @@ void EngineSync::installScene(const model::Project& project, int scene)
         ++stats_.failed;
 }
 
+void EngineSync::installModulation(const model::Project& project, int scene, int track)
+{
+    const auto& t = project.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    auto mod = std::make_unique<engine::scene::TrackModulation>(engine::scene::modulationOf(t));
+    if (bridge_.install(InstallKind::Modulation, scene, track, std::move(mod)))
+        ++stats_.modulations;
+    else
+        ++stats_.failed;
+}
+
 void EngineSync::installFxSlot(const model::Project& project, int scene, int slot)
 {
     int address = 0, track = 0;
@@ -398,7 +408,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
     // Structural changes: each scene image / pattern once per set, however many changes name it.
     std::uint16_t scenes = 0, samplesAll = 0;
     std::array<std::uint64_t, base::kScenes> patterns {}, motions {}, masks {};
-    std::array<std::uint16_t, base::kScenes> sampleTracks {}, roleTracks {};
+    std::array<std::uint16_t, base::kScenes> sampleTracks {}, roleTracks {}, modulationTracks {};
     std::array<std::bitset<engine::fxbank::kFxSlots>, base::kScenes> fxSlots {};
     static_assert(base::kPatterns <= 8 * sizeof(std::uint64_t) && base::kTracks <= 8 * sizeof(std::uint16_t) &&
                   base::kScenes <= 8 * sizeof(std::uint16_t));
@@ -449,8 +459,13 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                 scenes |= sceneBit; // unaddressed structural edits (MIDI FX, device order, etc.)
             break;
         case Structure::MidiControls:
-        case Structure::LfoTarget:
             scenes |= sceneBit;
+            break;
+        case Structure::LfoTarget:
+            if (s >= 0 && c.scope.track.valid())
+                modulationTracks[static_cast<std::size_t>(s)] |= static_cast<std::uint16_t>(1u << c.scope.track.value());
+            else
+                scenes |= sceneBit;
             break;
         case Structure::Pattern:
             scenes |= sceneBit; // length and masks live in the image
@@ -510,10 +525,16 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
         {
             if ((scenes & (1u << s)) || reload[static_cast<std::size_t>(s)] != 0)
                 installScene(project, s);
-            else if (fxSlots[static_cast<std::size_t>(s)].any())
-                for (int slot = 0; slot < engine::fxbank::kFxSlots; ++slot)
-                    if (fxSlots[static_cast<std::size_t>(s)].test(static_cast<std::size_t>(slot)))
-                        installFxSlot(project, s, slot);
+            else
+            {
+                const auto si = static_cast<std::size_t>(s);
+                if (fxSlots[si].any())
+                    for (int slot = 0; slot < engine::fxbank::kFxSlots; ++slot)
+                        if (fxSlots[si].test(static_cast<std::size_t>(slot)))
+                            installFxSlot(project, s, slot);
+                for (unsigned tracks = modulationTracks[si]; tracks; tracks &= tracks - 1)
+                    installModulation(project, s, std::countr_zero(tracks));
+            }
             for (int p = 0; p < base::kPatterns; ++p)
                 if (patterns[static_cast<std::size_t>(s)] & (1ull << p))
                     installPattern(project, s, p);

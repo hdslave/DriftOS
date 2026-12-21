@@ -50,6 +50,76 @@ std::uint64_t pluginKeyOf(const model::PluginInstrument& p) noexcept
 }
 } // namespace
 
+TrackModulation modulationOf(const model::Track& t) noexcept
+{
+    TrackModulation im;
+    const auto lfoDestination = [&](std::string_view key) {
+        const auto* spec = params::find(key);
+        if (spec == nullptr || ! spec->has(params::kLfoTarget) ||
+            (params::isSampleRegionLfoTarget(spec->id) && t.type != model::TrackType::Sample))
+            return mod::kNoDest;
+        return spec->id;
+    };
+    const bool midiOut = t.type == model::TrackType::Midi || t.type == model::TrackType::As1;
+    const auto secondDestination = [&](std::string_view key) {
+        const auto id = lfoDestination(key);
+        if (params::isStepLfoTarget(id))
+            return id;
+        return midiOut || key.starts_with("midi.") ? mod::kNoDest : id;
+    };
+    const auto envelopeOrPressureDestination = [&](std::string_view key) {
+        const auto id = secondDestination(key);
+        if (params::isStepLfoTarget(id) || params::isSampleRegionLfoTarget(id))
+            return mod::kNoDest;
+        if (id == mod::kNoDest || t.type == model::TrackType::Sample)
+            return id;
+        const auto group = params::spec(id).group;
+        return group == "MIXER" || group == "FX" ? id : mod::kNoDest;
+    };
+    im.lfo = mod::LfoParams::fromModel(t.lfo, lfoDestination(t.lfo.destination), secondDestination(t.lfo.destination2),
+                                     envelopeOrPressureDestination(t.lfo.envelopeDestination),
+                                     envelopeOrPressureDestination(t.lfo.aftertouchDestination));
+    for (const auto& link : t.lfo.links)
+    {
+        if (link.source < 0 || link.source > 3 || ! link.enabled)
+            continue;
+        base::RouteTarget target;
+        if (! link.key.empty())
+        {
+            const auto id = link.source == 1 ? secondDestination(link.key) : envelopeOrPressureDestination(link.key);
+            if (id == mod::kNoDest || params::isStepLfoTarget(id))
+                continue;
+            target.id = static_cast<std::uint32_t>(id);
+        }
+        else
+        {
+            if (link.pluginId.empty() || link.insert < -1 || link.insert >= base::kInsertsPerTrack ||
+                (link.insert < 0 && (t.type != model::TrackType::Plugin || t.plugin.id != link.pluginId)) ||
+                ! (link.low < link.high))
+                continue;
+            target = {base::routeToken(link.pluginId), base::routeToken(link.symbol), link.paramId,
+                      link.insert, link.low, link.high};
+            if (! target.plugin)
+                continue;
+        }
+        auto& bank = im.routes;
+        unsigned n = 0;
+        while (n < bank.count && bank.entries[n].target != target)
+            ++n;
+        if (n == bank.entries.size())
+            continue;
+        if (n == bank.count)
+            bank.entries[bank.count++].target = target;
+        auto& entry = bank.entries[n];
+        entry.depth[static_cast<unsigned>(link.source)] = static_cast<float>(std::clamp(link.depth, -100, 100)) * 0.01f;
+        if (link.source == 1)
+            entry.via = static_cast<float>(std::clamp(link.via, 0, 100)) * 0.01f;
+        if (link.source == 2)
+            bank.envelope = true;
+    }
+    return im;
+}
+
 TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double bpm) noexcept
 {
     TrackImage im;
@@ -121,70 +191,9 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     s.sendPostFader = t.send.postFader;
     s.stopSteps = t.muteMode == model::MuteMode::Steps;
 
-    const auto lfoDestination = [&](std::string_view key) {
-        const auto* spec = params::find(key);
-        if (spec == nullptr || ! spec->has(params::kLfoTarget) ||
-            (params::isSampleRegionLfoTarget(spec->id) && t.type != model::TrackType::Sample))
-            return mod::kNoDest;
-        return spec->id;
-    };
-    const bool midiOut = t.type == model::TrackType::Midi || t.type == model::TrackType::As1;
-    const auto secondDestination = [&](std::string_view key) {
-        const auto id = lfoDestination(key);
-        if (params::isStepLfoTarget(id))
-            return id;
-        return midiOut || key.starts_with("midi.") ? mod::kNoDest : id;
-    };
-    const auto envelopeOrPressureDestination = [&](std::string_view key) {
-        const auto id = secondDestination(key);
-        if (params::isStepLfoTarget(id) || params::isSampleRegionLfoTarget(id))
-            return mod::kNoDest;
-        if (id == mod::kNoDest || t.type == model::TrackType::Sample)
-            return id;
-        const auto group = params::spec(id).group;
-        return group == "MIXER" || group == "FX" ? id : mod::kNoDest;
-    };
-    im.lfo = mod::LfoParams::fromModel(t.lfo, lfoDestination(t.lfo.destination), secondDestination(t.lfo.destination2),
-                                     envelopeOrPressureDestination(t.lfo.envelopeDestination),
-                                     envelopeOrPressureDestination(t.lfo.aftertouchDestination));
-    for (const auto& link : t.lfo.links)
-    {
-        if (link.source < 0 || link.source > 3 || ! link.enabled)
-            continue;
-        base::RouteTarget target;
-        if (! link.key.empty())
-        {
-            const auto id = link.source == 1 ? secondDestination(link.key) : envelopeOrPressureDestination(link.key);
-            if (id == mod::kNoDest || params::isStepLfoTarget(id))
-                continue;
-            target.id = static_cast<std::uint32_t>(id);
-        }
-        else
-        {
-            if (link.pluginId.empty() || link.insert < -1 || link.insert >= base::kInsertsPerTrack ||
-                (link.insert < 0 && (t.type != model::TrackType::Plugin || t.plugin.id != link.pluginId)) ||
-                ! (link.low < link.high))
-                continue;
-            target = {base::routeToken(link.pluginId), base::routeToken(link.symbol), link.paramId,
-                      link.insert, link.low, link.high};
-            if (! target.plugin)
-                continue;
-        }
-        auto& bank = im.routes;
-        unsigned n = 0;
-        while (n < bank.count && bank.entries[n].target != target)
-            ++n;
-        if (n == bank.entries.size())
-            continue;
-        if (n == bank.count)
-            bank.entries[bank.count++].target = target;
-        auto& entry = bank.entries[n];
-        entry.depth[static_cast<unsigned>(link.source)] = static_cast<float>(std::clamp(link.depth, -100, 100)) * 0.01f;
-        if (link.source == 1)
-            entry.via = static_cast<float>(std::clamp(link.via, 0, 100)) * 0.01f;
-        if (link.source == 2)
-            bank.envelope = true;
-    }
+    const auto modulation = modulationOf(t);
+    im.lfo = modulation.lfo;
+    im.routes = modulation.routes;
 
     im.retrig.count = clampTo<std::uint8_t>(t.seq.retriggerCount, 1, seq::kMaxRetrigCount);
     im.retrig.speedIndex = clampTo<std::uint8_t>(t.seq.retriggerSpeed, 0, seq::kRetrigSpeeds - 1);

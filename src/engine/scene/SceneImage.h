@@ -48,6 +48,14 @@ class FxSlotBank;
 
 namespace engine::scene
 {
+// Quick links and matrix edits replace one track's modulation atomically, without activating its scene.
+struct TrackModulation
+{
+    mod::LfoParams lfo {};
+    base::RouteBank routes {};
+};
+TrackModulation modulationOf(const model::Track& track) noexcept;
+
 struct TrackImage
 {
     model::TrackType type = model::TrackType::Sample;

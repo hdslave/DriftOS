@@ -458,6 +458,17 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed)); // copied: done with it
             return true;
         }
+        case InstallKind::Modulation:
+            if (! retired_.canRetire())
+                return false;
+            if (m.object && validScene(s) && i >= 0 && i < kTracks)
+            {
+                const auto& mod = *static_cast<const scene::TrackModulation*>(m.object);
+                e.lfos().setParams(s, i, mod.lfo);
+                e.lfos().setRoutes(s, i, mod.routes);
+            }
+            retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed));
+            return true;
         case InstallKind::RibbonBank:
             if (! retired_.canRetire())
                 return false;
