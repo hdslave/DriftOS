@@ -52,7 +52,7 @@ public:
         bool autosave = true;
         double autosaveIdleMs = services::store::Autosave::kIdleIntervalMs;
         const base::threads::ThreadMap* threads = nullptr;
-        std::filesystem::path bootUsbRoot;
+        std::filesystem::path bootUsbRoot {};
     };
 
     explicit Document(Config config);
