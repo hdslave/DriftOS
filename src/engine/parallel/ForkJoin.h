@@ -76,8 +76,8 @@ private:
     // and let the caller catch a short final track before sleeping. Both waits still fall back
     // to the futex. These limits count relaxed loads, not clock cycles.
 #if defined(APP_PLATFORM_imx6)
-    static constexpr int kSpinLoads = 8192;
-    static constexpr int kEarlyLoads = 4096;
+    static constexpr int kSpinLoads = 4096;
+    static constexpr int kEarlyLoads = 1024;
 #else
     static constexpr int kSpinLoads = 512;
     static constexpr int kEarlyLoads = 512;
