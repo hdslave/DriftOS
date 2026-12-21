@@ -18,12 +18,24 @@
 
 namespace engine::sources
 {
+// Borrowed for one render call, starting at its first frame. Null channels are silent.
+struct LineInput
+{
+    const float* left = nullptr;
+    const float* right = nullptr;
+};
+
 class InstrumentSource : public notes::NoteSink
 {
 public:
     // One block (ctx.frames frames) into l/r (overwritten). The notes pushed since the last render are this block's,
     // in frame order. false = silent block (l/r untouched).
     virtual bool render(const BlockContext& ctx, float* l, float* r) noexcept = 0;
+    // Only the current instrument gets the live pair. Older instruments ignore it.
+    virtual bool renderWithInput(const BlockContext& ctx, LineInput, float* l, float* r) noexcept
+    {
+        return render(ctx, l, r);
+    }
     // Still producing sound (held notes or a tail): the engine keeps rendering a fading instrument while true.
     virtual bool sounding() const noexcept = 0;
     // The engine renders this instrument no more although it may still sound (a fade-out pushed out by newer ones):

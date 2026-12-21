@@ -42,6 +42,12 @@ void PluginInstrument::push(const engine::notes::NoteEvent& e) noexcept
 
 bool PluginInstrument::render(const engine::BlockContext& ctx, float* l, float* r) noexcept
 {
+    return renderWithInput(ctx, {}, l, r);
+}
+
+bool PluginInstrument::renderWithInput(const engine::BlockContext& ctx, engine::sources::LineInput input, float* l,
+                                       float* r) noexcept
+{
     if (! bypass_.load(std::memory_order_acquire))
     {
         choked_ = false;
@@ -55,7 +61,7 @@ bool PluginInstrument::render(const engine::BlockContext& ctx, float* l, float* 
             choke.kind = engine::notes::NoteKind::Choke;
             instance_->pushNote(choke);
         }
-        return instance_->process(ctx, nullptr, nullptr, l, r);
+        return instance_->process(ctx, input.left, input.right, l, r);
     }
     if (! choked_)
     {

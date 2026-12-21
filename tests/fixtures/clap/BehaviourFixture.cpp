@@ -22,6 +22,7 @@
 #include "FixtureIntrospect.h"
 
 #include <clap/clap.h>
+#include <sixteen/audio-input.h>
 
 #include <algorithm>
 #include <cmath>
@@ -38,7 +39,8 @@ namespace
 FixtureIntrospect gInfo;
 
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr};
-enum Kind { ClapNotes, MidiNotes, BothNotes, NoNotes, Sequencer, Kinds };
+enum Kind { ClapNotes, MidiNotes, BothNotes, NoNotes, Sequencer, LiveClap, LiveMidi, LiveNoNotes, Kinds };
+const char* const kLive[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
 const clap_plugin_descriptor_t kDesc[Kinds] = {
     {.clap_version = CLAP_VERSION, .id = "test.synth.clap", .name = "Synth (CLAP notes)", .vendor = "test",
      .features = kFeatures},
@@ -50,6 +52,9 @@ const clap_plugin_descriptor_t kDesc[Kinds] = {
      .features = kFeatures},
     {.clap_version = CLAP_VERSION, .id = "test.synth.sequencer", .name = "Synth (own sequencer)", .vendor = "test",
      .features = kFeatures},
+    {.clap_version = CLAP_VERSION, .id = "test.live.clap", .name = "Live stereo", .features = kLive},
+    {.clap_version = CLAP_VERSION, .id = "test.live.midi", .name = "Live mono", .features = kFeatures},
+    {.clap_version = CLAP_VERSION, .id = "test.live.nonotes", .name = "Live without note input", .features = kFeatures},
 };
 
 constexpr clap_id kGain = 1, kRestart = 2, kVelocity = 5, kSeed = 6;
@@ -60,6 +65,7 @@ struct Synth
     const clap_host_thread_check_t* threads = nullptr;
     const clap_host_timer_support_t* timers = nullptr;
     Kind kind = ClapNotes;
+    std::uint32_t source = SIXTEEN_INPUT_NONE;
     double gain = 1.0, restart = 0.0, velocityOut = 0.0;
     bool held = false;
     int release = 0;      // frames of release left
@@ -313,26 +319,33 @@ bool stateLoad(const clap_plugin_t* p, const clap_istream_t* is)
 const clap_plugin_state_t kState {stateSave, stateLoad};
 
 // ---- ports, note ports, latency, tail, timers ----
-std::uint32_t audioCount(const clap_plugin_t*, bool input) { return input ? 0 : 1; }
-bool audioGet(const clap_plugin_t*, std::uint32_t i, bool input, clap_audio_port_info_t* info)
+std::uint32_t audioCount(const clap_plugin_t* p, bool input)
 {
-    if (input || i != 0)
+    return input ? (self(p).kind >= LiveClap ? 2 : 0) : 1;
+}
+bool audioGet(const clap_plugin_t* p, std::uint32_t i, bool input, clap_audio_port_info_t* info)
+{
+    if (i >= audioCount(p, input))
         return false;
     *info = {};
-    info->id = 0;
-    std::strcpy(info->name, "out");
-    info->flags = CLAP_AUDIO_PORT_IS_MAIN;
-    info->channel_count = gInfo.outputChannels.load();
+    info->id = i;
+    std::strcpy(info->name, input ? (i ? "aux" : "input") : "out");
+    info->flags = i ? 0 : CLAP_AUDIO_PORT_IS_MAIN;
+    info->channel_count = input ? (self(p).kind == LiveMidi ? 1 : 2) : gInfo.outputChannels.load();
     info->port_type = info->channel_count == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
     info->in_place_pair = CLAP_INVALID_ID;
     return true;
 }
 const clap_plugin_audio_ports_t kAudio {audioCount, audioGet};
 
-std::uint32_t noteCount(const clap_plugin_t* p, bool input) { return input && self(p).kind != NoNotes ? 1 : 0; }
+std::uint32_t noteCount(const clap_plugin_t* p, bool input)
+{
+    const auto kind = self(p).kind;
+    return input && kind != NoNotes && kind != LiveNoNotes ? 1 : 0;
+}
 bool noteGet(const clap_plugin_t* p, std::uint32_t i, bool input, clap_note_port_info_t* info)
 {
-    if (! input || i != 0 || self(p).kind == NoNotes)
+    if (i != 0 || noteCount(p, input) == 0)
         return false;
     *info = {};
     std::strcpy(info->name, "notes");
@@ -340,6 +353,7 @@ bool noteGet(const clap_plugin_t* p, std::uint32_t i, bool input, clap_note_port
     {
         case ClapNotes:
         case Sequencer: info->supported_dialects = info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP; break;
+        case LiveMidi:
         case MidiNotes: info->supported_dialects = info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI; break;
         default:
             info->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
@@ -377,8 +391,18 @@ std::map<std::string, std::string> readPreset(const char* path)
 bool presetLoad(const clap_plugin_t* p, std::uint32_t kind, const char* location, const char*);
 const clap_plugin_preset_load_t kPresetLoad {presetLoad};
 
-const void* getExtension(const clap_plugin_t*, const char* id)
+const void* getExtension(const clap_plugin_t* p, const char* id)
 {
+    if (self(p).kind >= LiveClap && std::strcmp(id, SIXTEEN_EXT_AUDIO_INPUT) == 0)
+    {
+        static const sixteen_plugin_audio_input_t input {
+            sizeof(sixteen_plugin_audio_input_t), SIXTEEN_AUDIO_INPUT_VERSION,
+            [](const clap_plugin_t* pl, std::uint32_t source) {
+                expectMain(self(pl));
+                self(pl).source = source;
+            }};
+        return &input;
+    }
     if (std::strcmp(id, CLAP_EXT_PRESET_LOAD) == 0)
         return &kPresetLoad;
     if (std::strcmp(id, CLAP_EXT_PARAMS) == 0)
@@ -542,6 +566,19 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
                 end.key = s.key;
                 pr->out_events->try_push(pr->out_events, &end.header);
             }
+        }
+        if (s.kind >= LiveClap)
+        {
+            // A played note gates the live signal. In an effect the chain plays continuously.
+            const auto& in = pr->audio_inputs[0];
+            const auto& aux = pr->audio_inputs[1];
+            if (aux.constant_mask != (1u << aux.channel_count) - 1 || aux.data32[0][i] != 0.0f)
+                return CLAP_PROCESS_ERROR;
+            const float gate = s.source == SIXTEEN_INPUT_TRACK ? 1.0f : s.source == SIXTEEN_INPUT_EXTERNAL ? v : 0.0f;
+            l[i] = gate * in.data32[0][i];
+            if (r != nullptr)
+                r[i] = gate * in.data32[in.channel_count - 1][i];
+            continue;
         }
         const float g = static_cast<float>(s.gain);
         l[i] = 0.5f * v * g;

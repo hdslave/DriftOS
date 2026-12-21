@@ -32,12 +32,14 @@ struct EngineRig
         e->prepare(engine::EngineConfig {});
         bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
     }
-    float block()
+    float block(const float* const* input = nullptr)
     {
         std::array<float*, engine::Engine::kOutputs> out {};
         out[0] = l.data();
         out[1] = r.data();
         engine::AudioIO io;
+        io.in = input;
+        io.numIn = input ? 2 : 0;
         io.out = out.data();
         io.numOut = engine::Engine::kOutputs;
         io.frames = engine::kBlockFrames;
@@ -324,4 +326,37 @@ TEST_CASE("plugin track: an idle HALF plays a note with or without MIDI FX",
     while (! inst.detach())
         rig.block();
     node->release();
+}
+
+TEST_CASE("plugin track: LINE IN and live notes reach an opted-in instrument together", "[plugin][engine]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    auto made = Instance::create(reg, plugintest::behaviourFixture(), "test.live.clap", Role::Instrument);
+    REQUIRE(made);
+    REQUIRE(made.value()->activate(44100.0));
+    auto* node = new PluginInstrument(std::move(made.value()));
+    auto& fx = plugintest::introspect(node->instance());
+    fx.reset();
+    fx.statusMode = 1;
+    rig.e->router().setTrackParam(0, 2, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    REQUIRE(node->installInto(*rig.bridge, 0, 2));
+    node->release(); // owned by the bridge
+    std::array<float, engine::kBlockFrames> line {};
+    line.fill(0.18f);
+    const float* inputs[] = {line.data(), nullptr};
+    for (int i = 0; i < 8; ++i)
+        CHECK(rig.block(inputs) == 0.0f);
+    CHECK(fx.processes > 0); // audio alone woke it
+    rig.note(2, 127);
+    for (int i = 0; i < 6; ++i)
+        rig.block(inputs);
+    CHECK(rig.block(inputs) > 0.05f);
+    CHECK(fx.noteOns == 1);
+    CHECK(fx.lastKey == 64);
+    rig.note(2, 0);
+    for (int i = 0; i < 10; ++i)
+        rig.block(inputs);
+    CHECK(rig.block(inputs) == 0.0f);
+    CHECK(fx.wrongThread == 0);
 }

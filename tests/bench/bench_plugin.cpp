@@ -6,6 +6,7 @@
 //   plugin_transport_rest    a silent CONTINUE instrument that still follows transport during playback
 //   plugin_requested_rest    a silent instrument that requests processing under its local transport
 //   plugin_host_one_voice    the host's own cost: the behaviour fixture (a trivial voice) with one held note
+//   plugin_live_input        stereo input while an instrument holds a note
 //   plugin_example_8_voices  the SDK example synth with all 8 voices sounding
 #include "bench/harness/Bench.h"
 
@@ -105,6 +106,22 @@ BENCH(plugin_host_one_voice, 6000)
     h.timed([&] {
         h.notes(1);
         state.run([&] { h.block(); });
+    });
+}
+
+BENCH(plugin_live_input, 8000)
+{
+    Hosted h("clap_behaviour_fixture.clap", "test.live.clap");
+    if (! h.inst)
+        return;
+    std::array<float, engine::kBlockFrames> in;
+    in.fill(0.25f);
+    h.timed([&] {
+        h.notes(1);
+        state.run([&] {
+            h.inst->process(h.ctx, in.data(), in.data(), h.l.data(), h.r.data());
+            bench::doNotOptimize(h.l[7]);
+        });
     });
 }
 

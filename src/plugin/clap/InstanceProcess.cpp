@@ -645,7 +645,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     clipSynced_ = false;
     const bool transportStarted = ctx.startedThisBlock || (ctx.playing && ! transportPlaying_);
     transportPlaying_ = ctx.playing;
-    const bool hasInput = role_ == Role::Effect && ports_.inChannels > 0;
+    const bool hasInput = ports_.inChannels > 0;
     const bool inputActive = hasInput && (! silent(inL, frames) || ! silent(inR, frames));
     const bool flush = flushRequested_.exchange(false, std::memory_order_acq_rel);
     if (! processing_.load(std::memory_order_relaxed))
@@ -725,7 +725,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
                           ? call(offline_, [this] { return tailExt_->get(plugin_); })
                           : 0;
 
-    // Port buffers: the main input gets the track's audio (mono: the L+R average), every other input silence.
+    // Port buffers: the main input gets the track or live pair (mono: the L+R average), every other input silence.
     for (std::size_t k = 0; k < inBufs_.size(); ++k)
     {
         auto& b = inBufs_[k];

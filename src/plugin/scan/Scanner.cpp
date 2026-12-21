@@ -28,7 +28,8 @@ namespace fs = std::filesystem;
 
 std::string cacheHeader(const AbiPolicy& abi)
 {
-    return std::string(kCacheMagic) + "\t2\t" + std::to_string(abi.unit) + "\t" +
+    // Version 3 classifies live-input instruments separately from effects.
+    return std::string(kCacheMagic) + "\t3\t" + std::to_string(abi.unit) + "\t" +
            std::to_string(abi.maxGlibcMajor) + "." + std::to_string(abi.maxGlibcMinor);
 }
 

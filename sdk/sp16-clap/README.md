@@ -6,6 +6,7 @@ what a plug-in needs beyond the CLAP headers (`third_party/clap/include`):
 | File | What |
 |---|---|
 | `include/sixteen/screen.h` | `org.sixteen.screen/2`: the plug-in's own picture on the track's body screen |
+| `include/sixteen/audio-input.h` | Optional `org.sixteen.audio-input/1` for instruments using live audio and notes |
 | `include/sixteen/screen-v1.h` | `org.sixteen.screen/1`, PR #16's version, frozen: for plug-ins built for it (new plug-ins use `/2`) |
 | `CMakeLists.txt` | `sp16_clap_plugin(<target> <sources>)`: a `.clap` module with the flags below, and the example |
 | `clap-entry.map` | version script: `clap_entry` is the only exported symbol |
@@ -36,6 +37,12 @@ What the host does with a plug-in:
   `start_processing` fails the plug-in stays silent and gets no notes until it is activated again; its parameter
   edits still arrive, by `params.flush` on the audio thread. `clap_entry`'s `init` runs once per library however
   many hosts and instances use it, `deinit` after the last.
+- **Live input.** An instrument opts in by returning a valid `sixteen_plugin_audio_input_t` for
+  `SIXTEEN_EXT_AUDIO_INPUT` and declaring a mono or stereo main input. Before activation the host calls
+  `set_source` with `SIXTEEN_INPUT_EXTERNAL` for LINE IN L/R or `SIXTEEN_INPUT_TRACK` for an effect.
+  Read the main input and note events from the same process block. A mono port gets the stereo average.
+  Missing capture, additional ports and ordinary instruments get silence. A live signal wakes the instrument.
+  Store channel preferences in the plug-in and keep the instance route out of saved state.
 - **BYPASS.** A bypassed instrument is not heard and gets no notes; the first block under BYPASS chokes what it
   holds, so nothing is left sounding when BYPASS ends. Leaving the audio thread (a restart, an unmount) chokes held
   notes the same way.

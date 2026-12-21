@@ -22,6 +22,7 @@
 #include <clap/ext/tail.h>
 #include <clap/ext/timer-support.h>
 #include <clap/plugin-features.h>
+#include <sixteen/audio-input.h>
 
 #include <algorithm>
 #include <cmath>
@@ -117,9 +118,9 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
     inst->queryExtensions();
     if (role == Role::Effect && ! info.effect)
         return base::Result<std::unique_ptr<Instance>>::failure("Not an audio effect", info.id);
+    inst->queryNotePorts();
     if (auto ports = inst->queryPorts(); ! ports)
         return ports.error();
-    inst->queryNotePorts();
     if (role == Role::Instrument && inst->dialect_ == NoteDialect::None && info.instrument && inst->notePortsExt_ != nullptr)
         APP_LOG_INFO(kTag, "%s has no note input: it plays without notes", info.id.c_str());
     inst->refreshParams();
@@ -262,6 +263,11 @@ base::Result<void> Instance::queryPorts()
 {
     checkMain("audio_ports");
     PortLayout p;
+    // A valid extension can be told to disconnect, including after a restart
+    // that removes a port. A legacy audio port fallback never opts into live input.
+    const auto* inputExt = static_cast<const sixteen_plugin_audio_input_t*>(extension(SIXTEEN_EXT_AUDIO_INPUT));
+    const bool optedIn = inputExt && inputExt->struct_size >= sizeof(*inputExt) &&
+                         inputExt->version == SIXTEEN_AUDIO_INPUT_VERSION && inputExt->set_source;
     if (portsExt_ == nullptr)
     {
         // No port metadata: a stereo output, and (as PR #16 did for old instruments) a silent stereo input.
@@ -269,6 +275,8 @@ base::Result<void> Instance::queryPorts()
         p.outputs = {2};
         p.mainIn = role_ == Role::Effect ? 0 : -1;
         p.inChannels = role_ == Role::Effect ? 2 : 0;
+        if (optedIn)
+            inputExt->set_source(plugin_, SIXTEEN_INPUT_NONE);
         ports_ = p;
         return {};
     }
@@ -295,13 +303,24 @@ base::Result<void> Instance::queryPorts()
         return i >= 0 ? l[static_cast<std::size_t>(i)] : 0u;
     };
     p.outChannels = chans(p.outputs, p.mainOut);
-    p.inChannels = role_ == Role::Effect ? chans(p.inputs, p.mainIn) : 0;
-    if (role_ == Role::Instrument)
-        p.mainIn = -1; // an instrument's inputs are silent
+    p.inChannels = chans(p.inputs, p.mainIn);
+    const bool liveInput = optedIn && notePortsExt_ && dialect_ != NoteDialect::None &&
+                           p.inChannels >= 1 && p.inChannels <= 2;
+    if (role_ == Role::Instrument && ! liveInput)
+    {
+        p.mainIn = -1;
+        p.inChannels = 0;
+    }
     if (p.outChannels < 1 || p.outChannels > 2)
         return base::Result<void>::failure("The plug-in needs a mono or stereo main output", info_.id);
     if (role_ == Role::Effect && (p.inChannels < 1 || p.inChannels > 2))
         return base::Result<void>::failure("The effect needs a mono or stereo main input", info_.id);
+    if (optedIn)
+    {
+        const auto route = role_ == Role::Effect ? SIXTEEN_INPUT_TRACK
+                                                : liveInput ? SIXTEEN_INPUT_EXTERNAL : SIXTEEN_INPUT_NONE;
+        inputExt->set_source(plugin_, route);
+    }
     ports_ = p;
     return {};
 }

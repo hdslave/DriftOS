@@ -14,7 +14,7 @@
 //            CONTINUE and TAIL also wait out processing latency and the reported tail.
 //            CONTINUE_IF_NOT_QUIET sleeps after one quiet block with no note held; TAIL after the tail extension's
 //            frames of quiet; SLEEP at once. Notes, edits, state loads, transport starts, request_process and
-//            non-silent effect input wake it on the audio thread. A plug-in whose start_processing fails is not asked again
+//            non-silent routed input wake it on the audio thread. A plug-in whose start_processing fails is not asked again
 //            until it is activated again: silent, given no notes, its edits and requested flushes delivered by
 //            params.flush on the audio thread (active, not processing); idle() logs it once.
 //
@@ -128,7 +128,7 @@ struct RecentParams
     void remember(const ParamInfo& param) noexcept;
 };
 
-// The audio ports as the host uses them: the main input / output (1 or 2 channels) carry the track's audio; every
+// The audio ports as the host uses them: the main input / output (1 or 2 channels) carry track or live audio. Every
 // other port gets silent input or a discarded output buffer.
 struct PortLayout
 {

@@ -174,6 +174,17 @@ TEST_CASE("probe: every plug-in of a binary with its ports and roles", "[plugin]
     CHECK(synth->notes);
     CHECK(synth->outChannels == 2);
     CHECK(byId(r.value(), "test.synth.midi") != nullptr);
+    const auto* dual = byId(r.value(), "test.live.clap");
+    const auto* live = byId(r.value(), "test.live.midi");
+    REQUIRE(dual != nullptr);
+    REQUIRE(live != nullptr);
+    CHECK(dual->info.instrument);
+    CHECK(dual->info.effect);
+    CHECK(live->info.instrument);
+    CHECK_FALSE(live->info.effect);
+    const auto* disconnected = byId(r.value(), "test.live.nonotes");
+    REQUIRE(disconnected != nullptr);
+    CHECK_FALSE(disconnected->usable());
 
     auto e = probeBinary(plugintest::effectFixture());
     REQUIRE(e);

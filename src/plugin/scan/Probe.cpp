@@ -7,6 +7,7 @@
 #include <clap/ext/audio-ports.h>
 #include <clap/ext/note-ports.h>
 #include <clap/factory/plugin-factory.h>
+#include <sixteen/audio-input.h>
 
 #include <cstdlib>
 
@@ -155,7 +156,7 @@ base::Result<std::vector<ScannedPlugin>> probeBinary(const std::string& path)
         }
         const auto& i = *inst.value();
         sp.info = i.info();
-        // The instrument role ignores inputs: the effect's main input is the first mono / stereo one.
+        // Inspect the declared ports even when the instrument role has no live input route.
         const bool hasPorts = i.extension(CLAP_EXT_AUDIO_PORTS) != nullptr;
         for (std::uint32_t c : i.ports().inputs)
             if (sp.inChannels == 0 && c >= 1 && c <= 2)
@@ -167,7 +168,9 @@ base::Result<std::vector<ScannedPlugin>> probeBinary(const std::string& path)
         const bool hasNotePorts = i.extension(CLAP_EXT_NOTE_PORTS) != nullptr;
         sp.notes = hasNotePorts ? i.noteDialect() != clap::NoteDialect::None : i.info().instrument;
         sp.info.instrument = sp.outChannels > 0 && sp.notes;
-        sp.info.effect = sp.inChannels > 0 && sp.outChannels > 0;
+        // A live-input instrument can have a main input without offering an effect.
+        const bool declaresLiveInput = i.extension(SIXTEEN_EXT_AUDIO_INPUT) != nullptr;
+        sp.info.effect = sp.inChannels > 0 && sp.outChannels > 0 && (i.info().effect || ! declaresLiveInput);
         if (! sp.info.instrument && ! sp.info.effect)
             sp.problem = "Neither an instrument nor an audio effect";
         out.push_back(std::move(sp));

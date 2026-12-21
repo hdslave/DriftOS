@@ -686,3 +686,54 @@ TEST_CASE("clap: the controller messages from MIDI IN a plug-in gets are counted
     clapOnly.block({message(NK::Cc, NoteSource::Midi)}, out);
     CHECK(clapOnly.inst->liveControls() == 0); // a CC has no CLAP counterpart: not delivered
 }
+
+TEST_CASE("clap: live main input with CLAP or MIDI notes, auxiliary silence and effect routing", "[plugin][clap]")
+{
+    DsoRegistry reg;
+    AudioThread audio;
+    std::array<float, engine::kBlockFrames> left {}, right {};
+    left.fill(0.5f);
+    right.fill(0.25f);
+    auto disconnected = make(reg, plugintest::behaviourFixture(), "test.live.nonotes");
+    REQUIRE(disconnected->noteDialect() == NoteDialect::None);
+    REQUIRE(disconnected->ports().inChannels == 0);
+    auto& disconnectedFixture = plugintest::introspect(*disconnected);
+    disconnectedFixture.reset();
+    Block silentOutput;
+    audio.run([&] {
+        silentOutput.wrote = disconnected->process(context(), left.data(), right.data(),
+                                                  silentOutput.l.data(), silentOutput.r.data());
+    });
+    CHECK_FALSE(silentOutput.wrote);
+    CHECK(disconnectedFixture.processes == 0);
+    for (const bool mono : {false, true})
+    {
+        CAPTURE(mono);
+        const char* id = mono ? "test.live.midi" : "test.live.clap";
+        auto inst = make(reg, plugintest::behaviourFixture(), id);
+        auto& fx = plugintest::introspect(*inst);
+        fx.reset();
+        REQUIRE(inst->ports().inChannels == (mono ? 1 : 2));
+        REQUIRE(inst->noteDialect() == (mono ? NoteDialect::Midi : NoteDialect::Clap));
+        Block out;
+        auto ctx = context();
+        ctx.frames = 15;
+        audio.run([&] {
+            inst->pushNote(plugintest::note(NK::On, 7, 60, 127, 1));
+            out.wrote = inst->process(ctx, left.data(), right.data(), out.l.data(), out.r.data());
+        });
+        REQUIRE(out.wrote);
+        CHECK(out.l[6] == 0.0f);
+        CHECK(out.l[7] == (mono ? 0.375f : 0.5f));
+        CHECK(out.r[7] == (mono ? 0.375f : 0.25f));
+        if (mono)
+            continue;
+        auto effect = make(reg, plugintest::behaviourFixture(), id, Role::Effect);
+        audio.run([&] {
+            out.wrote = effect->process(ctx, left.data(), nullptr, out.l.data(), out.r.data());
+        });
+        REQUIRE(out.wrote);
+        CHECK(out.l[0] == 0.5f);
+        CHECK(out.r[0] == 0.0f);
+    }
+}

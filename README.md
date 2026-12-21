@@ -454,6 +454,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   velocity plays, unless it comes within about 50 ms of the last press (longer at a large audio buffer) or MIDI FX held
   that press back past its release. CHANNEL MAPPING (MIDI IN) shows "TRACK n SENDS HERE" when a track listens where a
   MIDI track sends.
+- **Live audio on PLUGIN tracks.** Instruments that support the optional `org.sixteen.audio-input/1`
+  extension receive LINE IN L/R alongside pad, sequencer and MIDI notes. Choose the input channel in the
+  instrument. A separate THRU track can double the dry signal. As a chain effect the same plug-in receives
+  the track audio. Other instruments keep silent inputs.
 - **MIDI IN to PLUGIN tracks.** A keyboard on a PLUGIN track's MIDI IN channel plays its instrument: keys 0–127,
   pitch bend, sustain and the other CCs, channel and poly pressure, and program changes, with the
   transport stopped or playing. Enable the keyboard's input in **MIDI PORTS** and give it the **INSTRUMENT** role

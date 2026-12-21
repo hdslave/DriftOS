@@ -1,6 +1,7 @@
 #include "engine/sources/SourceBank.h"
 
 #include "engine/ExchangeBits.h"
+#include "model/InputCodes.h"
 
 #include <algorithm>
 #include <bit>
@@ -718,13 +719,14 @@ bool SourceBank::sounding(int track) const noexcept
 namespace
 {
 // Renders `inst` and writes (wrote = false) or adds its block into l/r. True = something was written.
-bool renderInstrument(InstrumentSource& inst, const BlockContext& ctx, float* l, float* r, bool wrote) noexcept
+bool renderInstrument(InstrumentSource& inst, const BlockContext& ctx, float* l, float* r, bool wrote,
+                      LineInput input = {}) noexcept
 {
     if (! wrote)
-        return inst.render(ctx, l, r);
+        return inst.renderWithInput(ctx, input, l, r);
     alignas(16) float il[kBlockFrames];
     alignas(16) float ir[kBlockFrames];
-    if (! inst.render(ctx, il, ir))
+    if (! inst.renderWithInput(ctx, input, il, ir))
         return false;
     for (int i = 0; i < kBlockFrames; ++i)
     {
@@ -738,7 +740,7 @@ bool renderInstrument(InstrumentSource& inst, const BlockContext& ctx, float* l,
 // The block of the handover: up to the top as if stopped, from it playing, the transport starting on its first frame
 // (its PPQ the top's), with the notes held back for it.
 bool SourceBank::renderHandover(int track, InstrumentSource& inst, const BlockContext& ctx, float* l, float* r,
-                                bool wrote) noexcept
+                                bool wrote, LineInput input) noexcept
 {
     const auto t = idx(track);
     const int f = split_[t];
@@ -764,7 +766,11 @@ bool SourceBank::renderHandover(int track, InstrumentSource& inst, const BlockCo
     from.startedThisBlock = true;
     alignas(16) float fl[kBlockFrames];
     alignas(16) float fr[kBlockFrames];
-    const bool sounds = inst.render(from, fl, fr);
+    if (input.left)
+        input.left += f;
+    if (input.right)
+        input.right += f;
+    const bool sounds = inst.renderWithInput(from, input, fl, fr);
     if (! any && ! sounds)
         return false;
     for (int i = f; i < kBlockFrames; ++i)
@@ -792,10 +798,19 @@ bool SourceBank::render(int track, const float* const* in, int numIn, float* l, 
     if (auto* inst = instruments_[t];
         inst != nullptr && (types_[t] == notes::TrackType::Plugin || inst->sounding()))
     {
+        // Never keep an outgoing scene, a replaced track or a frozen tail alive with fresh input.
+        LineInput input;
+        if (types_[t] == notes::TrackType::Plugin && in && (! carrying(track) || split_[t] >= 0))
+        {
+            if (numIn > model::input::kInLineL)
+                input.left = in[model::input::kInLineL];
+            if (numIn > model::input::kInLineR)
+                input.right = in[model::input::kInLineR];
+        }
         if (split_[t] >= 0)
-            wrote = renderHandover(track, *inst, ctx, l, r, wrote) || wrote; // (finishHandovers chased its notes)
+            wrote = renderHandover(track, *inst, ctx, l, r, wrote, input) || wrote;
         else
-            wrote = renderInstrument(*inst, carrying(track) ? stoppedAt(ctx) : ctx, l, r, wrote) || wrote;
+            wrote = renderInstrument(*inst, carrying(track) ? stoppedAt(ctx) : ctx, l, r, wrote, input) || wrote;
     }
     for (auto& f : fading_[t])
     {

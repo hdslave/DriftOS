@@ -126,7 +126,7 @@ private:
     void chase(int track) noexcept; // the notes held for UNFREEZE onto the track's plug-in, at the handover's frame
     void handOverNow(int track) noexcept; // the top's first note, or finishHandovers: the held notes first
     bool renderHandover(int track, InstrumentSource& inst, const BlockContext& ctx, float* l, float* r,
-                        bool wrote) noexcept;
+                        bool wrote, LineInput input) noexcept;
     void endCarry(int track) noexcept; // at once (cancelCarry)
     void withhold(int track, std::int32_t id) noexcept;
     bool withheld(int track, std::int32_t id) noexcept; // and forgets it
