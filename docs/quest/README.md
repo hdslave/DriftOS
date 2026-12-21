@@ -358,13 +358,14 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 
 **Plug-ins on the stick**
 
-The **0.0.7 development stick** includes all eleven below. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check `driftos-data/driftos-docs/PLUGINS.txt` on your stick for exact versions and license paths. The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
+The **0.0.7 development stick** includes all thirteen below. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check `driftos-data/driftos-docs/PLUGINS.txt` on your stick for exact versions and license paths. The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
 
 | Plug-in | What it is |
 | --- | --- |
 | **Anvil** | Percussion synth |
 | **Cortex Filter** | Stereo filter effect |
 | **Echelon** | Synth and sequencer |
+| **Fonic** | Monophonic drum synth |
 | **Foundry** | 16-voice 808/909/606 drum machine |
 | **Kerf** | Monophonic subtractive synth |
 | **Machine** | 18-engine synthesizer and drum kit |
@@ -373,6 +374,7 @@ The **0.0.7 development stick** includes all eleven below. **0.0.6-alpha** inclu
 | **Nexus** | Macro oscillator synth |
 | **Reverie** | Pad and chord synth |
 | **Slink** | Acid bass synth and step sequencer |
+| **Zilla** | Vocal synth |
 
 - **Knobs just work.** A plug-in's parameters land on the six encoders. Some plug-ins also draw their own touch panel.
 - **Presets travel.** SAVE PRESET stores the sound under USER for that plug-in, ready in every project on the stick.

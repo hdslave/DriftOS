@@ -1387,7 +1387,7 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-Stick packages built from this revision install ten instruments and one effect in `Plugins/`.
+Stick packages built from this revision install twelve instruments and one effect in `Plugins/`.
 The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its ARM binary.
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
 Use the individual release links below to add or update a plug-in on an existing stick.
@@ -1397,6 +1397,7 @@ Use the individual release links below to add or update a plug-in on an existing
 | Anvil | [0.11.10](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.10) | Percussion synth |
 | Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
 | Echelon | [0.4.10](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.10) | Synth and sequencer |
+| Fonic | [0.1.15](https://github.com/hdslave/Fonic/releases/tag/v0.1.15) | Monophonic drum synth |
 | Foundry | [0.7.2-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.4) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
@@ -1405,10 +1406,11 @@ Use the individual release links below to add or update a plug-in on an existing
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
 | Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
 | Slink | [0.9.31](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.31) | Acid bass synth and step sequencer |
+| Zilla | [0.4.5](https://github.com/hdslave/hdslave-Syllable/releases/tag/v0.4.5) | Vocal synth |
 
 The stick ZIP puts each plug-in's documentation and licenses in its own folder under `PluginDocs/`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
-The other ten use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+Fonic and Zilla include their own notices. The remaining ten use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 `driftos-data/driftos-docs/PLUGINS.txt` lists the bundled versions and license paths.
 To add a compatible SP-16 plug-in, install its ARM build in `Plugins/` at the root of the stick. On Linux,
 install the CLAP build for your desktop architecture.

@@ -79,6 +79,11 @@ TEST_CASE("User banks accept complete named sets and reject malformed rows", "[c
     for (int i = 0; i < 256; ++i)
         text += row;
     CHECK(ch::library(text).size() == first + 512);
+    const std::string midi = "DriftOS Chords 1\n" + row;
+    const auto combined = ch::library(text, midi);
+    REQUIRE(combined.size() == first + 2);
+    CHECK(combined[first].pads.size() == 8);
+    CHECK(combined[first + 1].pads.size() == 16);
 }
 
 TEST_CASE("Built-in chord pads cover scales and progressions without a user file", "[chord-mode]")

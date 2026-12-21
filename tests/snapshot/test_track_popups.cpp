@@ -494,7 +494,10 @@ TEST_CASE("track popups: SAVE SELECTION proposes a name and sends it on the comm
 TEST_CASE("track popups: SELECT PLUGIN lists NONE and the scanned instruments, then sends plugin.select", "[popups]")
 {
     PopupFixture fx;
-    const std::vector<gui::popups::PluginChoice> plugins {{"org.a.bass", "Bass", "A"}, {"org.b.pad", "Pad", ""}};
+    const std::vector<gui::popups::PluginChoice> plugins {
+        {"org.a.bass", "hdslave Bass", "hdslave"},
+        {"org.b.pad", "Pad", ""},
+        {"io.github.minitonic.minitonic", "Minitonic", "Minitonic"}};
     gui::popups::PluginSelectView view;
     view.plugins = plugins;
     view.current = 1;
@@ -504,7 +507,14 @@ TEST_CASE("track popups: SELECT PLUGIN lists NONE and the scanned instruments, t
     REQUIRE(fx.sent == std::vector<std::string>{"plugin.scan 0 0 0"});
     fx.settle();
     REQUIRE(fx.list() != nullptr);
-    CHECK(fx.list()->focusedItem() == 2); // NONE, Bass · A, Pad
+    CHECK(fx.list()->focusedItem() == 2); // NONE, Bass, Pad, Fonic
+    const auto displays = [&](std::string_view label) {
+        return std::any_of(fx.dl.commands().begin(), fx.dl.commands().end(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd) == label;
+        });
+    };
+    CHECK(displays("Bass * hdslave"));
+    CHECK(displays("Fonic * hdslave x nicokaniak"));
     fx.selector(hal::ControlEvent::Kind::Turn, -1);
     fx.selector(hal::ControlEvent::Kind::Press);
     REQUIRE(fx.sent.size() == 2);
