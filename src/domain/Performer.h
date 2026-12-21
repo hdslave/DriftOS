@@ -135,6 +135,9 @@ public:
     int selected() const noexcept { return selected_; }
 
     // ---- transport ----
+    // OPEN holds one PLAY until the replacement has reached the engine. STOP clears the request.
+    void beginProjectOpen() noexcept;
+    void endProjectOpen(bool ready);
     void play();
     void stop();
     // GATE PLAY (the DJS-1000's STOP/GATE, played like a CDJ's CUE): the surface calls gateStart for a PLAY press while
@@ -285,6 +288,7 @@ private:
     StepCopyStatus stepCopyStatus_ {};
     TransportState state_ = TransportState::Stopped;
     bool recArmed_ = false, stopCutsAll_ = false;
+    bool opening_ = false, playOnOpen_ = false;
     bool gating_ = false; // a GATE PLAY is held (gateStart until gateEnd, play, stop or a start elsewhere)
     int preCount_ = 0, nudge_ = 0, stepTrig_ = 1;
     std::uint64_t feedBlocks_ = 0, postedAt_ = 0;

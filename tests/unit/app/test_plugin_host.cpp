@@ -1882,6 +1882,7 @@ TEST_CASE("PluginHost: paced loading opens a binary in the background; its slots
     REQUIRE(host.scanner() != nullptr);
     REQUIRE(host.loader() != nullptr);
     CHECK(liveCount() == 0); // its binary is being read
+    CHECK_FALSE(host.projectReady());
     CHECK_FALSE(host.tracks().mounted(3, kTrack));
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (liveCount() == 0 && std::chrono::steady_clock::now() < until)
@@ -1894,10 +1895,12 @@ TEST_CASE("PluginHost: paced loading opens a binary in the background; its slots
     REQUIRE(load.has_value());
     CHECK(load->plannedMs >= 149);
     CHECK(load->readMs + 1 >= load->plannedMs);
+    CHECK_FALSE(host.projectReady());
     CHECK(liveCount() == 2); // Options::mountsPerFrame of the window's slots on the frame it is ready
     CHECK(host.tracks().mounted(3, kTrack)); // stored state costs no instance: not counted
     host.frame(now += 16, 0, -1);
     CHECK(liveCount() == 3);
+    CHECK(host.projectReady());
 }
 
 TEST_CASE("PluginHost: a queued scene mounts every ready plug-in in its first frame", "[plugin][loader]")

@@ -133,6 +133,8 @@ public:
     // Writes the changed states now into the session store (autosave; `settle`: with the edits still queued for the
     // audio thread, as at shut-down); the number written.
     int save(bool settle = false);
+    // True once the current project has been reconciled and every requested slot has mounted or failed.
+    bool projectReady() const noexcept;
     // A user SAVE / SAVE AS / CREATE NEW into `bundle` (app::Document's before-save hook): the changed states are
     // written now and their ids recorded in the project, so the chunks the save writes name them. A state that could
     // not be written fails it (the save must not write a project naming a state that is not there); the ones written
@@ -272,6 +274,7 @@ private:
     std::unique_ptr<plugin::scan::Scanner> scanned_; // a finished background scan (under scanMutex_)
     std::atomic<bool> scanDone_{false};
     std::uint32_t savedMs_ = 0;
+    bool waitingForMount_ = false;
     bool adopted_ = false; // the session store has adopted the project
     int currentScene_ = -1, queuedScene_ = -1; // the engine's, as of the last frame()
     std::string lastError_;

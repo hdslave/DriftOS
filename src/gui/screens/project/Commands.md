@@ -12,6 +12,8 @@ OPEN, DELETE and IMPORT SCENE request a background listing. A late result is ign
 Tap NAME, TIME, SIZE, SCENES or LOCATION to sort, tap again to reverse it, or drag to scroll. TIME starts with the newest save.
 SCENES counts named scenes, loaded tracks and populated patterns once per scene. A dash means the count is unavailable.
 The selection follows the path across sorts and refreshes. OPEN exposes the selector shortcut's actions on the touchscreen.
+OPEN is cancellable while reading the file. After the document changes, PREPARING AUDIO waits for workers,
+plug-in mounts and the engine queue. PLAY requests one start when ready. STOP cancels that request.
 First SAVE and SAVE AS both offer SAVE TO USB for a native copy under `driftos-projects/`.
 SAVE AS PACKAGE offers SAVE TO USB for a `.tpkg` at the root of the selected stick. Both accept the boot stick.
 After changing sticks, tap REFRESH. A row from an earlier scan cannot open, rename, duplicate or delete

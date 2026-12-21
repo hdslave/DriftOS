@@ -122,6 +122,8 @@ public:
     std::uint64_t deferred() const noexcept { return deferred_.load(std::memory_order_relaxed); }  // kept for later
     std::uint64_t ignored() const noexcept { return ignored_.load(std::memory_order_relaxed); }    // no engine effect
     std::uint64_t engineBlock() const noexcept { return block_.load(std::memory_order_acquire); }
+    // Last block that consumed the entire control/install queue, including any deferred message.
+    std::uint64_t drainedBlock() const noexcept { return drainedBlock_.load(std::memory_order_acquire); }
     // The most messages applied in one block (one kept for the next block is not counted), the engine block (its
     // blocks() then) of the last block that applied that many, and the blocks that applied kMaxPerBlock, the limit
     // (more may have waited). They start in the block after the first block that finds the queue empty (budget
@@ -192,7 +194,7 @@ private:
     std::array<FxSent, fxbank::kInsertSlots> spareSent_ {};
     bool sendSpare(int slot, int type);
 
-    std::atomic<std::uint64_t> block_ {0};
+    std::atomic<std::uint64_t> block_ {0}, drainedBlock_ {0};
     std::atomic<std::uint64_t> dropped_ {0}, applied_ {0}, deferred_ {0}, ignored_ {0};
     std::atomic<std::int64_t> countedFrom_ {-1}; // the audio thread writes these four
     std::atomic<std::uint32_t> mostInOneBlock_ {0};

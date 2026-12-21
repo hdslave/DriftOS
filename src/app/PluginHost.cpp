@@ -313,8 +313,28 @@ bool PluginHost::readyToMount(const plugin::host::PluginRef& ref, int scene)
     return true;
 }
 
+bool PluginHost::projectReady() const noexcept
+{
+    if (project_ != bus_.generation() || ! adopted_ || waitingForMount_ || tracks_.busy() || fx_.busy())
+        return false;
+    // A stored slot can be retrying its install after a full engine queue.
+    for (int scene : {currentScene_, queuedScene_})
+    {
+        if (scene < 0)
+            continue;
+        for (int t = 0; t < base::kTracks; ++t)
+            if (tracks_.mounted(scene, t) && ! tracks_.live(scene, t) && ! tracks_.failed(scene, t))
+                return false;
+        for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
+            if (fx_.mounted(scene, e) && ! fx_.live(scene, e) && ! fx_.failed(scene, e))
+                return false;
+    }
+    return true;
+}
+
 void PluginHost::reconcile()
 {
+    waitingForMount_ = false;
     mountsLeft_ =
         opt_.mountsPerFrame > 0 ? opt_.mountsPerFrame : base::kScenes * (base::kTracks + engine::fxbank::kFxSlots);
     const auto& project = bus_.project();
@@ -362,14 +382,20 @@ void PluginHost::reconcile()
             if (scanner_ == nullptr)
                 requestScan(); // in the background: the slot waits for it
             if (scanner_ == nullptr)
+            {
+                waitingForMount_ = true;
                 continue;
+            }
             plugin::host::PluginRef ref;
             ref.pluginId = track.plugin.id;
             ref.stateFile = track.plugin.state;
             ref.presetRef = track.plugin.preset;
             ref.bypass = track.plugin.bypass;
             if (! readyToMount(ref, s))
+            {
+                waitingForMount_ = true;
                 continue; // paced loading: a later frame
+            }
             const auto* held = heldFor(track.plugin.state, store);
             auto r = tracks_.mount(s, t, ref, *scanner_, store, held);
             m = {track.plugin.id, track.plugin.state, ! r, scanGeneration_, track.plugin.bypass, track.plugin.preset};
@@ -435,14 +461,20 @@ void PluginHost::reconcileFx(const plugin::clap::StateStore& store)
             if (scanner_ == nullptr)
                 requestScan(); // in the background: the slot waits for it
             if (scanner_ == nullptr)
+            {
+                waitingForMount_ = true;
                 continue;
+            }
             plugin::host::PluginRef ref;
             ref.pluginId = fx.plugin.id;
             ref.pathHint = fx.plugin.path;
             ref.stateFile = fx.plugin.state;
             ref.presetRef = fx.plugin.preset;
             if (! readyToMount(ref, s))
+            {
+                waitingForMount_ = true;
                 continue; // paced loading: a later frame
+            }
             auto r = fx_.mount(s, e, ref, *scanner_, store, heldFor(fx.plugin.state, store));
             // An FX slot's BYPASS is the slot's own (the engine's), not the mount's.
             m = {fx.plugin.id, fx.plugin.state, ! r, scanGeneration_, false, fx.plugin.preset};

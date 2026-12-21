@@ -3,11 +3,13 @@
 // pad hit on the engine host's device callback must sound; clearing the model's sample silences the next hit.
 #include "app/Document.h"
 #include "app/EngineHost.h"
+#include "app/GuiHost.h"
 #include "app/SampleHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 #include "gui/screens/browse/BrowseView.h"
 #include "gui/screens/setslice/SliceView.h"
+#include "gui/screens/project/ProjectSource.h"
 #include "app/views/track/SampleRender.h"
 
 #include "base/threads/ThreadMap.h"
@@ -229,6 +231,106 @@ TEST_CASE("app: pad playback and the library queue remain usable during a Paul S
     CHECK(saved);
     CHECK(rig.engine.sync().stats().failed == 0);
     CHECK(rig.samples.tracks().current(base::SceneIndex(0), base::TrackIndex(0)) == sample);
+}
+
+TEST_CASE("app: OPEN holds PLAY until workers and the audio queue finish", "[project-ready]")
+{
+    enum class Action { Play, Stop, Cancel, Stalled };
+    const auto action = GENERATE(Action::Play, Action::Stop, Action::Cancel, Action::Stalled);
+    CAPTURE(static_cast<int>(action));
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "project-ready";
+    fs::remove_all(dir);
+    app::Document::Config cfg;
+    cfg.dataDir = dir;
+    cfg.autosave = false;
+    app::Document doc(cfg);
+    doc.start(0);
+    const auto bundle = doc.projectsDir() / "One.sixteen";
+    auto p = model::newProject();
+    p->samples.push_back({"tone", "$Bundle/Tones/tone.wav", "tone", {}});
+    p->scenes[0].tracks[0].playback.sample = "tone";
+    p->scenes[0].patterns[0].cells[0][0].trig = model::Trig::Full;
+    REQUIRE(services::store::saveBundle(*p, bundle));
+    fs::create_directories(bundle / "samples/Tones");
+    writeTone(bundle / "samples/Tones/tone.wav", 44100);
+
+    Rig rig(dir, [&doc] { return doc.bundle(); });
+    doc.bus().setApplyHook([&rig](const edit::ChangeSet& change, const model::Project& project) {
+        rig.engine.sync().apply(change, project);
+    });
+    rig.engine.sync().installProject(doc.bus().project());
+    rig.run(16);
+    app::AppContext ctx;
+    ctx.document = &doc;
+    ctx.samples = &rig.samples;
+    app::GuiHost gui(doc.bus(), &rig.engine, "", {}, ctx);
+    auto& source = *static_cast<const gui::screens::ProjectView*>(gui.router().view("project"))->source;
+    const auto rows = source.list(gui::screens::ProjectSort::Name);
+    REQUIRE(rows.size() == 1);
+    bool finished = false;
+    std::string warning;
+    float progress = -1;
+    source.open(rows.front(), [&](float f) { progress = f; },
+                [&](bool ok, std::string why, std::vector<std::string> missing) {
+                    CHECK(ok);
+                    CHECK(missing.empty());
+                    CHECK_FALSE(finished);
+                    finished = true;
+                    warning = std::move(why);
+                });
+    const auto press = [&](hal::Control key) {
+        gui.control({.kind = hal::ControlEvent::Kind::Press, .control = key, .source = hal::kSourcePanel}, 100.0);
+        gui.control({.kind = hal::ControlEvent::Kind::Release, .control = key, .source = hal::kSourcePanel}, 110.0);
+    };
+    press(hal::Control::Play);
+    if (action == Action::Cancel)
+        source.cancel();
+    rig.samples.workers().drain();
+    CHECK_FALSE(finished);
+    if (action == Action::Cancel)
+    {
+        CHECK(doc.bundle().empty());
+        CHECK_FALSE(doc.fileEditInProgress());
+        rig.run(8);
+        CHECK_FALSE(rig.engine.feed().playing);
+        return;
+    }
+    CHECK(doc.fileEditInProgress());
+    CHECK(progress == 0.5f);
+    REQUIRE(rig.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0}));
+    gui.router().frame(120);
+    CHECK_FALSE(finished); // decoded, but no block has consumed the new project
+    if (action == Action::Stalled)
+    {
+        gui.router().frame(31000);
+        CHECK(finished);
+        CHECK_FALSE(warning.empty());
+        CHECK_FALSE(doc.fileEditInProgress());
+        rig.run(16);
+        CHECK_FALSE(rig.engine.feed().playing);
+        return;
+    }
+    press(hal::Control::Play); // two presses still request one start
+    if (action == Action::Stop)
+        press(hal::Control::Stop);
+    rig.run(12);
+    CHECK_FALSE(rig.engine.feed().playing);
+    rig.samples.workers().run([] {}, [] {}); // a table build still has a completion to deliver
+    gui.router().frame(150);
+    CHECK_FALSE(finished);
+    rig.samples.workers().drain();
+    gui.router().frame(166);
+    CHECK_FALSE(finished);
+    rig.run(8);
+    gui.router().frame(190);
+    REQUIRE(finished);
+    CHECK(progress == 1.0f);
+    CHECK(warning.empty());
+    CHECK_FALSE(doc.fileEditInProgress());
+    const float peak = rig.run(12);
+    CHECK(rig.engine.feed().playing == (action == Action::Play));
+    CHECK((peak > 0.01f) == (action == Action::Play));
+    doc.bus().setApplyHook({});
 }
 
 TEST_CASE("app: a saved copy plays its bundled sample after OPEN or resume", "[app][bundle-samples]")

@@ -30,6 +30,7 @@ public:
 
     void set(float fraction, std::string_view detail = {});
     void setIndeterminate() noexcept { indeterminate_ = changed_ = true; }
+    void disableCancel() noexcept { req_.cancellable = false; changed_ = true; }
     void done() noexcept { closed = true; }
     float fraction() const noexcept { return fraction_; }
 

@@ -865,7 +865,14 @@ private:
                     if (loading != nullptr)
                         loading->setIndeterminate();
                     projectSource(&shell).open(
-                        entry, {},
+                        entry, [loading, cancelled](float fraction) {
+                            if (! *cancelled && loading && fraction > 0 && fraction < 1)
+                            {
+                                // The document is installed. Only the read phase can still be cancelled.
+                                loading->disableCancel();
+                                loading->set(fraction, "Preparing audio...");
+                            }
+                        },
                         [&shell, loading, cancelled](bool ok, std::string why, std::vector<std::string> missing)
                         {
                             if (*cancelled)

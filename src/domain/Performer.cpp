@@ -263,8 +263,31 @@ void Performer::transportCmd(int kind, double value) noexcept
         bridge_->transport(static_cast<TransportCmd::Kind>(kind), value);
 }
 
+void Performer::beginProjectOpen() noexcept
+{
+    opening_ = true;
+    playOnOpen_ = false;
+}
+
+void Performer::endProjectOpen(bool ready)
+{
+    opening_ = false;
+    const bool requested = playOnOpen_;
+    playOnOpen_ = false;
+    if (ready && requested && state_ != TransportState::Playing)
+    {
+        state_ = TransportState::Stopped;
+        play();
+    }
+}
+
 void Performer::play()
 {
+    if (opening_)
+    {
+        playOnOpen_ = true;
+        return;
+    }
     gating_ = false;
     switch (state_)
     {
@@ -292,6 +315,8 @@ void Performer::play()
 
 bool Performer::gateStart()
 {
+    if (opening_)
+        return true; // a momentary cue must not start later, after the key has been released
     if (state_ != TransportState::Stopped)
         return false;
     transportCmd(TransportCmd::Play, 0.0); // a cue plays at once: no count-in
@@ -315,6 +340,7 @@ void Performer::gateEnd()
 
 void Performer::stop()
 {
+    playOnOpen_ = false;
     gating_ = false;
     // STOP returns to step 1 and cuts loops (the engine's FIRST PRESS CUTS LOOPS); pressed again while stopped it cuts
     // the remaining voices and FX tails. FIRST PRESS CUTS ALL makes every press that hard stop.

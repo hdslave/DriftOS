@@ -356,6 +356,8 @@ void EngineBridge::drainMessages(Engine& e) noexcept
         }
         --budget;
     }
+    if (budget > 0 && ! hasPending_)
+        drainedBlock_.store(e.blocks(), std::memory_order_release);
     if (counting_)
         countTaken(kMaxPerBlock - budget);
     else if (budget > 0 && ! hasPending_)

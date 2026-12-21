@@ -12,12 +12,15 @@
 // Without a document (tests, a tool) the "project" view is not registered and the screens show their unavailable
 // state.
 #include "app/Document.h"
+#include "app/EngineHost.h"
+#include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
 #include "app/UiRouter.h"
 #include "app/views/frame/FrameParts.h"
 #include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
+#include "domain/Performer.h"
 #include "domain/Projects.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -237,7 +240,42 @@ public:
         done(r.ok(), r ? std::string() : r.error().message);
     }
 
-    void cancel() override { openCancelled_ = true; }
+    void cancel() override
+    {
+        if (preparing_)
+            return; // the new document has already replaced the old one
+        openCancelled_ = true;
+        if (context_.performer)
+            context_.performer->endProjectOpen(false);
+    }
+
+    // The sample workers also build WAVE tables. Poll after their completions and plug-in reconciles,
+    // then wait for a later audio block to consume all the installs. Never join a worker on this path.
+    void frame(double nowMs)
+    {
+        if (! preparing_)
+            return;
+        auto& job = *preparing_;
+        if (! job.started)
+            job.started = nowMs;
+        auto& bridge = context_.engine->bridge();
+        const bool replaced = doc_.bus().generation() != job.generation;
+        constexpr double kAudioSetupTimeoutMs = 30000.0;
+        const bool timedOut = nowMs - *job.started >= kAudioSetupTimeoutMs;
+        if (! replaced && ! timedOut)
+        {
+            if (! samples_->workers().idle() || (context_.plugins && ! context_.plugins->projectReady()))
+            {
+                job.afterBlock.reset();
+                return;
+            }
+            if (! job.afterBlock)
+                job.afterBlock = bridge.engineBlock();
+            if (bridge.drainedBlock() <= *job.afterBlock || bridge.engineBlock() < *job.afterBlock + 2)
+                return;
+        }
+        finishOpen(replaced, timedOut || job.dropped != bridge.dropped());
+    }
 
     void open(const ProjectEntry& entry, std::function<void(float)> progress,
               std::function<void(bool, std::string, std::vector<std::string>)> done) override
@@ -272,28 +310,46 @@ public:
         // still change the current project while the worker is reading.
         auto finish = [entry, generation = doc_.bus().generation(), state = doc_.bus().history().state(),
                        progress = std::move(progress), done = std::move(done)](
-                          DocumentProjects& self, base::Result<LoadedProject> loaded) {
+                          DocumentProjects& self, base::Result<LoadedProject> loaded) mutable {
             ++self.revision_;
-            if (progress)
-                progress(1.0f);
+            const auto fail = [&](std::string why) {
+                if (self.samples_)
+                    self.doc_.setFileEditInProgress(false);
+                if (self.context_.performer)
+                    self.context_.performer->endProjectOpen(false);
+                done(false, std::move(why), {});
+            };
             if (! loaded)
-                return done(false, loaded.error().message, {});
-            if (auto why = self.blocked(); ! why.empty())
-                return done(false, why, {});
+                return fail(loaded.error().message);
+            if (self.context_.projectChangeBlocked)
+                if (auto why = self.context_.projectChangeBlocked(); ! why.empty())
+                    return fail(std::move(why));
             if (auto why = self.unavailable(entry, false); ! why.empty())
-                return done(false, std::move(why), {});
+                return fail(std::move(why));
             const auto& bus = self.doc_.bus();
             if (bus.generation() != generation || bus.history().state() != state)
-                return done(false, "The current project changed while loading. Open the project again.", {});
+                return fail("The current project changed while loading. Open the project again.");
+            auto* engine = self.context_.engine;
+            const auto dropped = engine ? engine->bridge().dropped() : 0;
+            if (engine && engine->feed().playing)
+                engine->bridge().transport(engine::TransportCmd::HardStop);
             if (auto r = self.doc_.applyOpen(std::move(loaded->prepared)); ! r)
-                return done(false, r.error().message, {});
-            done(true, self.doc_.recoveryWarning(), std::move(loaded->missing));
+                return fail(r.error().message);
+
+            self.preparing_.emplace(Preparing {bus.generation(), dropped, {}, {}, std::move(progress),
+                                                std::move(done), std::move(loaded->missing)});
+            if (! self.samples_ || ! engine || engine->bridge().engineBlock() == 0)
+                return self.finishOpen(false, false); // offline, no running audio callback
+            if (self.preparing_->progress)
+                self.preparing_->progress(0.5f);
         };
         if (samples_ == nullptr)
             return finish(*this, load());
 
         doc_.setFileEditInProgress(true);
         openCancelled_ = false;
+        if (context_.performer)
+            context_.performer->beginProjectOpen();
         auto loaded = std::make_shared<std::optional<base::Result<LoadedProject>>>();
         samples_->workers().run([load = std::move(load), loaded]() mutable {
             try
@@ -304,13 +360,14 @@ public:
             {
                 loaded->emplace(base::Result<LoadedProject>::failure("Could not open the project. Check storage."));
             }
-        }, [weak = weak_from_this(), loaded, finish = std::move(finish)] {
+        }, [weak = weak_from_this(), loaded, finish = std::move(finish)]() mutable {
             if (auto self = weak.lock())
             {
-                self->doc_.setFileEditInProgress(false);
                 // An import can still be finishing a write. Keep the edit lock until the worker returns,
                 // but never install its project or navigate away after the user cancelled.
-                if (! self->openCancelled_)
+                if (self->openCancelled_)
+                    self->doc_.setFileEditInProgress(false);
+                else
                     finish(*self, std::move(loaded->value()));
             }
         });
@@ -1015,6 +1072,39 @@ private:
     Document& doc_;
     SampleHost* samples_;
     AppContext& context_;
+    struct Preparing
+    {
+        std::uint64_t generation, dropped;
+        std::optional<double> started;
+        std::optional<std::uint64_t> afterBlock;
+        std::function<void(float)> progress;
+        std::function<void(bool, std::string, std::vector<std::string>)> done;
+        std::vector<std::string> missing;
+    };
+
+    void finishOpen(bool replaced, bool incomplete)
+    {
+        auto job = std::move(*preparing_);
+        preparing_.reset();
+        if (samples_)
+            doc_.setFileEditInProgress(false);
+        if (job.progress)
+            job.progress(1.0f);
+        std::string warning = doc_.recoveryWarning();
+        if (incomplete)
+        {
+            if (! warning.empty())
+                warning += " ";
+            warning += "Audio setup incomplete. Check the project before playing.";
+        }
+        if (context_.performer)
+            context_.performer->endProjectOpen(! replaced && warning.empty() && job.missing.empty());
+        if (replaced)
+            return job.done(false, "Another project was opened during audio setup.", {});
+        job.done(true, std::move(warning), std::move(job.missing));
+    }
+
+    std::optional<Preparing> preparing_;
     bool openCancelled_ = false;
     std::uint32_t revision_ = 1;
     std::vector<UsbProjects> usbChoices_;
@@ -1035,6 +1125,7 @@ void registerProjectViews(UiRouter& router, AppContext& context)
     auto state = std::make_shared<ProjectState>();
     state->source = std::make_shared<DocumentProjects>(*context.document, context.samples, context);
     state->view.source = state->source.get();
+    router.addFrame([state](double nowMs) { state->source->frame(nowMs); });
     router.addView("project", [state] { return static_cast<const void*>(&state->view); });
 }
 } // namespace app::frame
