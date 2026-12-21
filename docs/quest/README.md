@@ -14,7 +14,7 @@ The **TORAIZ SP-16** ships with Pioneer DJ's stock software. **DriftOS** is an o
 
 > On this page, *stock* means Pioneer DJ firmware 1.60 (October 2019). Pictures marked *illustration* are drawings of an idea. Pictures marked *screenshot* show DriftOS itself, most of them in its SP-16 CLASSIC theme.
 
-Quest follows the **0.0.7 development build** on [main](https://github.com/hdslave/DriftOS/tree/main). Check UTILITY › INFORMATION › Version No. on the sampler. If you installed **0.0.6-alpha** from Releases, use the [manual for that release](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
+Quest covers the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). Check UTILITY › INFORMATION › Version No. on the sampler. If you installed **0.0.6-alpha** from Releases, use the [manual for that release](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
 
 For the animated web manual, extract the [repository ZIP](https://github.com/hdslave/DriftOS/archive/refs/heads/main.zip) and open [`docs/quest/index.html`](index.html) from the extracted folder. Use its switch to compare the stock and DriftOS numbers.
 
@@ -54,7 +54,7 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 
 **Try it · Prepare the stick**
 
-**Trying 0.0.7 before release?** Sign in to GitHub and download **stick-package** from a [successful main build](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain). Extract that archive on your computer. In step 3 choose **Use a downloaded ZIP…** and select **both** `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256` from the same build. Setup’s online list shows published releases.
+**Installing offline?** Download `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256` from the [same release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). In step 3 choose **Use a downloaded ZIP…** and select both files.
 
 1. Download **DriftOS Setup** from the [DriftOS release page](https://github.com/hdslave/DriftOS/releases). Choose the download for your computer.
 
@@ -65,7 +65,7 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
    | Linux (x64, compatible desktop) | `DriftOS-Setup-Linux-x64.tar.gz` |
 
 2. Insert a FAT32 USB stick in the computer. Back up its contents first if it holds music or other important files. Setup never formats a drive.
-3. Open Setup (extract the Mac ZIP or Linux archive first). Select your USB stick. Setup selects the latest published release. For a development build, choose the downloaded ZIP and checksum as described above. Choose **Review changes**, read the preview, then **Install now** or **Update now** and confirm. Existing projects, samples and settings are kept; overwritten release files are backed up on both your computer and the stick. No Python or terminal is required.
+3. Open Setup (extract the Mac ZIP or Linux archive first). Select your USB stick. Setup selects the latest published release. For an offline install, select the downloaded ZIP and checksum. Choose **Review changes**, read the preview, then **Install now** or **Update now** and confirm. Existing projects, samples and settings are kept; overwritten release files are backed up on both your computer and the stick. No Python or terminal is required.
 4. Wait for verification to finish, then safely eject the stick. If Setup reports that an unknown boot menu or conflicting files were kept, check compatibility before booting. If a copy was interrupted, reconnect the stick and choose **Recover update** before using it on the SP-16.
 5. Switch the SP-16 on *without* the stick and wait for the stock home screen.
 6. Insert the stick. When the boot menu appears, turn <kbd>SELECT</kbd> to DriftOS and press it. The first start creates your library folders on the stick. Check the version in UTILITY › INFORMATION.
@@ -105,7 +105,7 @@ Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `Samples/` and
 - **Apps side by side.** Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one stick.
 - **Coming from hdslaveOS-SP16.** Back up the stick before updating. The bundled boot menu can reuse your old library and settings; Setup keeps an unrecognized boot menu unless you explicitly choose to replace it. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
 - **Updates.** If your release includes Setup, open it with the stick connected and review the changes. Setup skips files that already match and keeps conflicting custom files by default.
-- **Plug-ins on the stick.** The development stick includes thirteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. Put additional ARM builds in `Plugins/` as `.clap` files or whole `.lv2` bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
+- **Plug-ins on the stick.** The 0.0.7 stick includes thirteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. Put additional ARM builds in `Plugins/` as `.clap` files or whole `.lv2` bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
 - **Stock work comes along.** FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.
 - **No auto standby with the stick in.** The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.
 - **Keep a spare.** Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.
@@ -357,7 +357,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 
 **Plug-ins on the stick**
 
-The **0.0.7 development stick** includes all thirteen below. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check `driftos-data/driftos-docs/PLUGINS.txt` on your stick for exact versions and license paths. The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
+The **0.0.7 stick** includes all thirteen below. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check `driftos-data/driftos-docs/PLUGINS.txt` on your stick for exact versions and license paths. The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
 
 | Plug-in | What it is |
 | --- | --- |
@@ -808,7 +808,7 @@ The ten chapters and selected smaller changes in one table.
 
 ## Get DriftOS
 
-Get the 0.0.6-alpha installer or stick ZIP from Releases. For the 0.0.7 development build, follow the GitHub Actions steps in Chapter 01.
+Get the installer or stick ZIP from the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7).
 
 [Get DriftOS](https://github.com/hdslave/DriftOS/releases) ·
 [Stick setup](../../README.md#run-on-the-sp-16) ·

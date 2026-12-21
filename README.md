@@ -1,9 +1,9 @@
 # DriftOS
 
-> **0.0.7 in development** · This README and the [Quest manual](docs/quest/README.md) follow `main`.
+> **[DriftOS 0.0.7](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7)** is available for the SP-16.
 > Check **UTILITY › INFORMATION › Version No.** on your sampler.
-> For the published [0.0.6-alpha release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.6-alpha),
-> use its [version of the manual](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
+> For [0.0.6-alpha](https://github.com/hdslave/DriftOS/releases/tag/v0.0.6-alpha),
+> see the [Quest guide for that version](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
 
 DriftOS, formerly hdslaveOS-SP16, is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16
 and Linux. The application and its artwork are AGPL-3.0-only. On the SP-16 it runs from a USB stick through
@@ -16,7 +16,7 @@ LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 [USB stick setup](#run-on-the-sp-16) · [New in 0.0.7](#new-in-007) ·
 [Plug-in downloads](#install-clap-plug-ins) · [Build](#build) ·
 [Issues](https://github.com/hdslave/DriftOS/issues) · [Contributing](CONTRIBUTING.md) ·
-[LiveSP16 core tracking](UPSTREAM.md) · [Quest manual: DriftOS vs stock](docs/quest/README.md)
+[LiveSP16 core tracking](UPSTREAM.md) · [DriftOS Quest](docs/quest/README.md) · [User Manual (PDF)](docs/manual/DriftOS%20User%20Manual.pdf)
 
 The i.MX6 build also has an experimental DJS-1000 profile. The boot menu selects it automatically. It uses
 stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
@@ -941,8 +941,8 @@ Its backups cover replaced files only. Use an existing FAT32 stick. Setup never 
 
 | Which build? | What to download |
 | --- | --- |
-| [Published 0.0.6-alpha](https://github.com/hdslave/DriftOS/releases/tag/v0.0.6-alpha) | Get [DriftOS Setup](tools/driftos-setup/README.md) for Mac, Windows or Linux. Open Setup and select the release and stick. |
-| [0.0.7 development builds](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) | Sign in to GitHub, choose a successful `main` run and download **stick-package**. Extract the outer archive on your computer. In Setup choose **Use a downloaded ZIP…**, then select `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256` from that same run. |
+| [Published 0.0.7](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7) | Get the matching [DriftOS Setup](tools/driftos-setup/README.md) for Mac, Windows or Linux. Open Setup and select the release and stick. |
+| [Development builds](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) | Sign in to GitHub, choose a successful `main` run and download **stick-package**. Extract the outer archive on your computer. In Setup choose **Use a downloaded ZIP…**, then select `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256` from that same run. |
 
 For an offline install of a published version, use the matching pair of files from that release.
 `driftos-setup.sha256` checks the installers. The versioned checksum checks the stick ZIP.

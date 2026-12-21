@@ -690,7 +690,7 @@ footer p + p{margin-top:8px}
     <li><span class="n">3</span><div><b>It is independent, and unfinished.</b><span>DriftOS is a work in progress, maintained independently of Pioneer DJ and AlphaTheta.</span></div></li>
   </ul>
   <p class="note">On this page, <em>stock</em> means Pioneer DJ firmware 1.60 (October 2019). Pictures marked <em>illustration</em> are drawings of an idea. Pictures marked <em>screenshot</em> show DriftOS itself, most of them in its SP-16 CLASSIC theme.</p>
-  <p class="note">Quest follows the <b>0.0.7 development build</b> on <a href="https://github.com/hdslave/DriftOS/tree/main">main</a>. Check UTILITY › INFORMATION › Version No. on the sampler. If you installed <b>0.0.6-alpha</b> from Releases, use the <a href="https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md">manual for that release</a>.</p>
+  <p class="note">Quest covers the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.7">DriftOS 0.0.7 release</a>. Check UTILITY › INFORMATION › Version No. on the sampler. If you installed <b>0.0.6-alpha</b> from Releases, use the <a href="https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md">manual for that release</a>.</p>
   <p class="note">Start with the <a href="#edit-notes-in-the-piano-roll">piano roll</a>, <a href="#check-pitch-and-frequency">meters</a>, <a href="#freeze-an-instrument">FREEZE</a>, <a href="#paced-clap-loading">CLAP loading</a>, <a href="#save-a-take-or-a-selection">sample editing</a>, <a href="#chord-mode">Chord Mode</a>, <a href="#play-the-touch-strip">Touch Arp</a> or <a href="#send-audio-to-a-mac">network audio</a>.</p>
 </section>
 
@@ -777,7 +777,7 @@ footer p + p{margin-top:8px}
   </div>
   <div class="try">
     <span class="lab">Try it · Prepare the stick</span>
-    <p><b>Trying 0.0.7 before release?</b> Sign in to GitHub and download <b>stick-package</b> from a <a href="https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain">successful main build</a>. Extract that archive on your computer. In step 3 choose <b>Use a downloaded ZIP…</b> and select <b>both</b> <code>driftos-0.0.7-stick.zip</code> and <code>driftos-0.0.7.sha256</code> from the same build. Setup’s online list shows published releases.</p>
+    <p><b>Installing offline?</b> Download <code>driftos-0.0.7-stick.zip</code> and <code>driftos-0.0.7.sha256</code> from the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.7">same release</a>. In step 3 choose <b>Use a downloaded ZIP…</b> and select both files.</p>
     <ol>
       <li>Download <b>DriftOS Setup</b> from the <a href="https://github.com/hdslave/DriftOS/releases">DriftOS release page</a>. Choose the download for your computer.<ul>
         <li><b>Mac (Intel or Apple Silicon):</b> <code>DriftOS-Setup-macOS-universal.zip</code></li>
@@ -785,7 +785,7 @@ footer p + p{margin-top:8px}
         <li><b>Linux (x64, compatible desktop):</b> <code>DriftOS-Setup-Linux-x64.tar.gz</code></li>
       </ul></li>
       <li>Insert a FAT32 USB stick in the computer. Back up important files first. Setup never formats a drive.</li>
-      <li>Open Setup (extract the Mac ZIP or Linux archive first). Select your USB stick. Setup selects the latest published release. For a development build, choose the downloaded ZIP and checksum as described above. Choose <b>Review changes</b>, then <b>Install now</b> or <b>Update now</b> and confirm. Projects, samples and settings are kept; overwritten release files are backed up on the computer and stick. No Python or terminal is required.</li>
+      <li>Open Setup (extract the Mac ZIP or Linux archive first). Select your USB stick. Setup selects the latest published release. For an offline install, select the downloaded ZIP and checksum. Choose <b>Review changes</b>, then <b>Install now</b> or <b>Update now</b> and confirm. Projects, samples and settings are kept; overwritten release files are backed up on the computer and stick. No Python or terminal is required.</li>
       <li>Wait for verification, then safely eject the stick. If Setup keeps an unknown boot menu or conflicting files, check compatibility before booting. If an update was interrupted, reconnect the stick and choose <b>Recover update</b> before using it.</li>
       <li>Switch the SP-16 on <em>without</em> the stick and wait for the stock home screen.</li>
       <li>Insert the stick. When the boot menu appears, turn <kbd>SELECT</kbd> to DriftOS and press it. The first start creates your library folders on the stick. Check the version in UTILITY › INFORMATION.</li>
@@ -823,7 +823,7 @@ footer p + p{margin-top:8px}
       <li><b>Apps side by side.</b> <small>Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one stick.</small></li>
       <li><b>Coming from hdslaveOS-SP16.</b> <small>Back up the stick before updating. The bundled boot menu can reuse your old library and settings; Setup keeps unrecognized boot menus by default. See the <a href="https://github.com/hdslave/DriftOS#upgrade-an-hdslaveos-sp16-stick">upgrade guide</a>.</small></li>
       <li><b>Updates.</b> <small>If your release includes Setup, open it with the stick connected and review the changes. Setup skips files that already match and keeps conflicting custom files by default.</small></li>
-      <li><b>Plug-ins on the stick.</b> <small>The development stick includes thirteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. Put additional ARM builds in <code>Plugins/</code> as <code>.clap</code> files or whole <code>.lv2</code> bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.</small></li>
+      <li><b>Plug-ins on the stick.</b> <small>The 0.0.7 stick includes thirteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. Put additional ARM builds in <code>Plugins/</code> as <code>.clap</code> files or whole <code>.lv2</code> bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.</small></li>
       <li><b>Stock work comes along.</b> <small>FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.</small></li>
       <li><b>No auto standby with the stick in.</b> <small>The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.</small></li>
       <li><b>Keep a spare.</b> <small>Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.</small></li>
@@ -1199,7 +1199,7 @@ footer p + p{margin-top:8px}
   </figure>
   <div class="also">
     <h3>Plug-ins on the stick</h3>
-    <p>The <b>0.0.7 development stick</b> includes all thirteen below. <b>0.0.6-alpha</b> includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check <code>driftos-data/driftos-docs/PLUGINS.txt</code> on your stick for exact versions and license paths. The <a href="https://github.com/hdslave/DriftOS#install-clap-plug-ins">release table</a> links to individual downloads.</p>
+    <p>The <b>0.0.7 stick</b> includes all thirteen below. <b>0.0.6-alpha</b> includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check <code>driftos-data/driftos-docs/PLUGINS.txt</code> on your stick for exact versions and license paths. The <a href="https://github.com/hdslave/DriftOS#install-clap-plug-ins">release table</a> links to individual downloads.</p>
     <table class="plug">
       <thead><tr><th scope="col">Plug-in</th><th scope="col">What it is</th></tr></thead>
       <tbody>
@@ -1727,9 +1727,9 @@ footer p + p{margin-top:8px}
 <!-- ───────────────────────────── FINISH ───────────────────────────── -->
 <section class="finish glass" id="finish" aria-labelledby="finish-h">
   <h2 id="finish-h"><span class="cr">Get DriftOS</span></h2>
-  <p class="big">Get the 0.0.6-alpha installer or stick ZIP from Releases. For the 0.0.7 development build, follow the GitHub Actions steps in Chapter 01.</p>
+  <p class="big">Get the installer or stick ZIP from the DriftOS 0.0.7 release.</p>
   <div class="cta">
-    <a class="btn main" href="https://github.com/hdslave/DriftOS/releases">Get DriftOS</a>
+    <a class="btn main" href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.7">Get DriftOS</a>
     <a class="btn" href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">Stick setup</a>
     <a class="btn" href="https://github.com/hdslave/DriftOS#readme">Full README</a>
     <a class="btn" href="https://github.com/hdslave/DriftOS/issues">Report a bug</a>
