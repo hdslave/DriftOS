@@ -112,7 +112,8 @@ void noirHeader(DrawList& dl, RectF b, const TrackSummary& s, const tk::Palette&
 }
 
 // The SP-16 Classic pad header: joined strips of the stock display (number, type, stretch, loop) in the track's
-// saturated colour, a muted pad's at half strength; the level as short strips along the bottom edge.
+// saturated colour, a muted pad's at half strength; the level as short strips along the bottom edge. TRACK SETTING
+// shares HOME's number chip and numerals; its following strips hold the pad settings.
 void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileModel& m, const TrackSummary& s,
                    std::uint32_t colour, std::string_view number)
 {
@@ -120,13 +121,12 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     const auto strip = s.muted ? theme::withOpacity(colour, 0.50f) : colour;
     const bool setting = m.variant == TrackTileModel::Variant::Setting;
     const auto snapToPixel = [](float position) { return std::round(position / kPanelPixel) * kPanelPixel; };
-    const RectF chip{setting ? r.x + 12 : snapToPixel(r.x) + kHomeInset,
-                     setting ? r.y + 14 : snapToPixel(r.y) + 9 * kPanelPixel,
-                     setting ? 36 : 18 * kPanelPixel, setting ? 28 : 17 * kPanelPixel};
+    const RectF chip{snapToPixel(r.x) + kHomeInset, snapToPixel(r.y) + 9 * kPanelPixel, 18 * kPanelPixel,
+                     17 * kPanelPixel};
     dl.fill(chip, strip, 1);
+    dl.text(chip.x + chip.w / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, TextStyleId::BodyStrong, p.onAccent, number);
     if (setting)
     {
-        draw::classicTrackNumber(dl, chip, p.onAccent, number);
         float x = chip.right() + 2;
         auto segment = [&](std::string_view label, float width, std::uint32_t fill)
         {
@@ -138,10 +138,9 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
         };
         segment(m.velBadge, 67, p.text2);
         segment(m.chokeBadge, 81, p.text2);
-        segment(m.colourBadge, 50, strip);
+        segment(m.colourBadge, 57, strip); // 7 canvas wider restores the right end of the strip after the number chip
         return;
     }
-    dl.text(chip.x + chip.w / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, TextStyleId::BodyStrong, p.onAccent, number);
     float x = chip.right() + kPanelPixel;
     auto homeLabel = [&](std::string_view label, std::uint32_t fill)
     {

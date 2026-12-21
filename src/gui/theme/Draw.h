@@ -45,7 +45,7 @@ inline float classicTrackNumberInkShift(std::string_view number, float trackingP
     return std::round((inkLeft + inkRight - width) / 2 / kPanelPixel) * kPanelPixel;
 }
 
-// Classic track IDs in the mixer and Track Setting use compact tabular figures centred on their ink.
+// Classic track IDs in the channel strips (Mixer and Cue) use compact tabular figures centred on their ink.
 inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std::string_view number)
 {
     constexpr float tracking = -2.4f;

@@ -1,5 +1,5 @@
-// SP-16 CLASSIC HOME and MIXER: check the visible numeral ink in each number chip at the unit's 800 × 480.
-// An odd number of free rows or columns cannot split evenly, so opposite margins may differ by one pixel.
+// SP-16 CLASSIC HOME, TRACK SETTING and MIXER: check the visible numeral ink in each number chip at the unit's
+// 800 × 480. An odd number of free rows or columns cannot split evenly, so opposite margins may differ by one pixel.
 #include "snapshot/Fixture.h"
 #include "snapshot/Snapshot.h"
 
@@ -53,6 +53,25 @@ TEST_CASE("snapshot.classic track numbers: HOME centres 1 to 16 in their chips",
     {
         CAPTURE(t);
         const auto tile = gui::layout::trackTile(t, true);
+        // The chip of TrackTile's Classic header: 18 × 17 panel pixels, 8 in and 9 down from the tile's corner.
+        const int x0 = static_cast<int>(std::lround((tile.x + 8 * panelPixel) * scale));
+        const int y0 = static_cast<int>(std::lround((tile.y + 9 * panelPixel) * scale));
+        CHECK(checkInk(img, x0, y0, 18, 17) <= 8);
+    }
+}
+
+TEST_CASE("snapshot.classic track numbers: TRACK SETTING uses HOME's chips and numerals for 1 to 16",
+          "[snapshot][classic]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = gui::theme::Skin::Classic;
+    REQUIRE(fx.shell->open("trackSetting"));
+    const auto img = snapshot::render(fx.settle(), 800, 480);
+    constexpr float scale = 800.0f / 1280.0f, panelPixel = 1.6f;
+    for (int t = 1; t <= 16; ++t)
+    {
+        CAPTURE(t);
+        const auto tile = gui::layout::trackTile(t);
         // The chip of TrackTile's Classic header: 18 × 17 panel pixels, 8 in and 9 down from the tile's corner.
         const int x0 = static_cast<int>(std::lround((tile.x + 8 * panelPixel) * scale));
         const int y0 = static_cast<int>(std::lround((tile.y + 9 * panelPixel) * scale));

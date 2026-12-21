@@ -514,8 +514,8 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws TRACK SETTING with saturated trac
                       { return d.op == DrawCmd::Op::Fill && same(d.rect, {29, 58, 113, 78}) && d.radius == 2; }));
     CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
                       { return d.op == DrawCmd::Op::Fill && same(d.rect, pad) && d.radius == 2; }));
-    // Track 1's number strip in the saturated red; track 2's colour strip in its orange.
-    CHECK(hasFill(dl, {pad.x + 12, pad.y + 14, 36, 28}, 0xFFF04942u));
+    // Track 1's number strip in the saturated red, the stock 18 × 17 chip; track 2's colour strip in its orange.
+    CHECK(hasFill(dl, {pad.x + 8 * 1.6f, pad.y + 9 * 1.6f, 18 * 1.6f, 17 * 1.6f}, 0xFFF04942u));
     CHECK(hasFillColour(dl, 0xFFF26630u));
     // The selected pad carries a two-pixel frame, with the lower right cut at an angle.
     const auto img = snapshot::render(dl, 800, 480);
