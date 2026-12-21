@@ -3,6 +3,9 @@
 [Download DriftOS Setup](https://github.com/hdslave/DriftOS/releases) to install or update DriftOS on a FAT32 USB stick.
 The packaged application runs without a separate Python installation.
 
+When upgrading to 0.0.7 or later, download Setup from the release you plan to install.
+Setup from 0.0.6-alpha rejects stick packages that include the bundled MIDI chord bank.
+
 | Computer | Download | Open |
 | --- | --- | --- |
 | Mac (Apple Silicon or Intel) | `DriftOS-Setup-macOS-universal.zip` | Double-click ZIP, then DriftOS Setup.app |
@@ -29,9 +32,9 @@ until shutdown completes.
 ## Install a downloaded build
 
 Setup’s online list contains published versions. To try [a development build from Actions](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain),
-sign in to GitHub, open a successful run and download **stick-package**. Extract the outer archive on
-your computer. Keep the stick ZIP inside it zipped. For an offline release install, download the
-same pair of files directly from the release.
+sign in to GitHub, open a successful run and download **stick-package** and the Setup artifact for
+your computer from that run. Extract the outer archive on your computer. Keep the stick ZIP inside
+it zipped. For an offline release install, download the same pair of files directly from the release.
 
 1. Choose **Use a downloaded ZIP…** in Setup.
 2. Select `driftos-<version>-stick.zip`, then `driftos-<version>.sha256` from that same build.
