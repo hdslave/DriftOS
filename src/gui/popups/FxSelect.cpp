@@ -303,7 +303,7 @@ std::unique_ptr<PopupWidget> makeSelectFx(const PopupSpec&, ScreenHost& h)
     return std::make_unique<GridPopup>(grouped ? groupGrid(h, pick) : effectGrid(h, pick, -1));
 }
 
-// SELECT EFFECT PLUGIN (v1 PluginScreen's effect picker): NONE, then the effect plug-ins ("name * vendor"); a row while
+// SELECT EFFECT PLUGIN (v1 PluginScreen's effect picker): NONE, then the effect plug-ins ("name · vendor"); a row while
 // the scan runs (the list is built again when it has finished: ScanList) or finds none. The labels live as long as the
 // list (its onChoose owns them). Opened from SELECT FX's PLUGIN, BACK returns to SELECT FX (onBack).
 ListRequest selectFxPluginList(ScreenHost& h, FxSlot slot, int scope, const std::function<void()>& onBack)

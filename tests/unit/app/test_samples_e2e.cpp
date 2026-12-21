@@ -59,8 +59,9 @@ void writeTone(const fs::path& file, int frames)
 
 struct Rig
 {
-    explicit Rig(const fs::path& lib, std::function<fs::path()> bundle = [] { return fs::path {}; })
-        : samples(base::threads::ThreadMap {}, lib, std::move(bundle)), engine(2, 0, 44100)
+    explicit Rig(const fs::path& lib, std::function<fs::path()> bundle = [] { return fs::path {}; },
+                 const fs::path& bootUsb = {})
+        : samples(base::threads::ThreadMap {}, lib, std::move(bundle), bootUsb), engine(2, 0, 44100)
     {
         samples.attach(engine);
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
@@ -107,6 +108,43 @@ struct Rig
     edit::CommandBus bus;
 };
 } // namespace
+
+TEST_CASE("app: the USB Samples folder is writable and legacy library links still play", "[usb-folders]")
+{
+    const auto stick = fs::path(APP_ARTIFACT_DIR) / "app" / "root-samples";
+    fs::remove_all(stick);
+    const auto library = stick / "app-data";
+    Rig rig(library, [] { return fs::path {}; }, stick);
+    const auto usbFile = stick / "Samples" / "USB Tone.wav";
+    const auto legacyFile = library / "Samples" / "Library Tone.wav";
+    REQUIRE(fs::is_directory(usbFile.parent_path()));
+    writeTone(usbFile, 44100);
+    writeTone(legacyFile, 44100);
+    REQUIRE(rig.samples.setVolumes({{"$Ext:STICK", stick, "USB", true, true}}, nullptr));
+    CHECK(rig.samples.samplesDirectory() == stick / "Samples");
+    CHECK(rig.samples.recordingsDirectory() == stick / "Samples" / "Recordings");
+    CHECK_FALSE(rig.samples.library().isReadOnly(usbFile));
+    CHECK(rig.samples.library().isReadOnly(stick / "other.wav"));
+    const auto& roots = rig.samples.tracks().roots();
+    namespace lib = services::library;
+    CHECK(lib::modelPathOf(legacyFile, roots) == "$Lib/Samples/Library Tone.wav");
+    const auto newPath = lib::modelPathOf(usbFile, roots);
+    CHECK(newPath == "$Ext:DriftOSBootSamples/USB Tone.wav");
+    CHECK(lib::resolveSamplePath(newPath, roots) == usbFile);
+    CHECK(lib::resolveSamplePath("$Lib/Samples/Library Tone.wav", roots) == legacyFile);
+    for (const auto& reference : {lib::modelPathOf(legacyFile, roots), newPath})
+    {
+        auto song = model::newProject();
+        song->samples.push_back({"tone", reference, "Tone", {}});
+        song->scenes[0].tracks[0].playback.sample = "tone";
+        rig.bus.replaceProject(std::move(song));
+        REQUIRE(rig.waitLoaded());
+        CHECK(rig.samples.tracks().path(base::SceneIndex(0), base::TrackIndex(0)) == reference);
+        REQUIRE(rig.engine.bridge().postNote({.pad = 0, .velocity = 100}));
+        CHECK(rig.run(10) > 0.01f);
+        REQUIRE(rig.engine.bridge().postNote({.pad = 0}));
+    }
+}
 
 TEST_CASE("app: BROWSE installs a playable loop grid and keeps cuts only for the same sample", "[slice-load]")
 {

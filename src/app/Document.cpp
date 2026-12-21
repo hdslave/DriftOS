@@ -163,7 +163,9 @@ void Document::target(fs::path bundle, std::optional<UsbVolume> volume, std::str
 std::optional<Document::UsbVolume> Document::externalVolume(const fs::path& bundle, bool available) const
 {
     const auto folder = bundle.parent_path();
-    if (bundle.empty() || folder.lexically_normal() == projectsDir().lexically_normal())
+    const auto normalized = folder.lexically_normal();
+    if (bundle.empty() || normalized == projectsDir().lexically_normal() ||
+        normalized == previousProjectsDir().lexically_normal())
         return std::nullopt;
     UsbVolume volume {folder, std::nullopt};
     if (available)
@@ -223,6 +225,8 @@ std::vector<std::string> Document::start(double nowMs)
     std::error_code ec;
     fs::create_directories(projectsDir(), ec);
     store::AtomicWriter::recoverLeftovers(projectsDir()); // a save the last session did not finish
+    if (previousProjectsDir() != projectsDir())
+        store::AtomicWriter::recoverLeftovers(previousProjectsDir());
     const auto d = resume_.atStartup(config_.resume);
     if (! d.message.empty())
         log.push_back(d.message);
@@ -342,17 +346,20 @@ void Document::newProject()
 base::Result<void> Document::open(const fs::path& bundle)
 {
     waitForSave();
-    auto prepared = readProject(bundle, projectsDir());
+    auto prepared = readProject(bundle, projectsDir(), previousProjectsDir());
     return prepared ? applyOpen(std::move(prepared).value()) : prepared.error();
 }
 
-base::Result<Document::PreparedOpen> Document::readProject(const fs::path& bundle, const fs::path& projectsDir)
+base::Result<Document::PreparedOpen> Document::readProject(const fs::path& bundle, const fs::path& projectsDir,
+                                                           const fs::path& previousProjectsDir)
 {
     std::optional<UsbVolume> volume;
     std::optional<base::os::OpenDirectory> directory;
     auto path = bundle;
     const auto folder = bundle.parent_path();
-    if (! bundle.empty() && folder.lexically_normal() != projectsDir.lexically_normal())
+    const auto normalized = folder.lexically_normal();
+    if (! bundle.empty() && normalized != projectsDir.lexically_normal() &&
+        normalized != previousProjectsDir.lexically_normal())
     {
         auto parent = base::os::OpenDirectory::open(folder.string());
         if (! parent)

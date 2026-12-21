@@ -252,7 +252,7 @@ private:
         if (c_.samples != nullptr && ! c_.samples->tracks().roots().library.empty())
             return c_.samples->tracks().roots().library / "RenderedAudio";
         if (c_.document != nullptr)
-            return c_.document->projectsDir().parent_path() / "RenderedAudio";
+            return c_.document->dataDir() / "RenderedAudio";
         return {};
     }
     std::string projectName() const { return c_.document != nullptr ? c_.document->name() : std::string("Untitled"); }

@@ -27,7 +27,7 @@ inline std::string pluginLabel(std::string_view id, std::string_view name, std::
     std::string label(pluginName(id, name));
     const auto credit = pluginCredit(id, vendor);
     if (! credit.empty())
-        label.append(credit == "hdslave" || id == kFonicPlugin ? " * " : " \xC2\xB7 ").append(credit);
+        label.append(" \xC2\xB7 ").append(credit);
     return label;
 }
 } // namespace gui

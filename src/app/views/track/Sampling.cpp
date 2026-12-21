@@ -567,8 +567,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     {
         if (sh.ctx.samples == nullptr)
             return {};
-        const auto& lib = sh.ctx.samples->tracks().roots().library;
-        return lib.empty() ? fs::path {} : lib / "Recordings";
+        return sh.ctx.samples->recordingsDirectory();
     }
 
     // A live take's file, named as the stock unit's LIVE SAMPLING names its takes: bpm<tempo>_<length>_<n>.wav, the
@@ -1096,11 +1095,13 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     // Explicit SAVE CHANGES goes alongside stock saves. Temporary recordings and edit history stay separate.
     fs::path savedSelections() const
     {
-        const auto base = recordings();
-        if (base.empty() || sh.ctx.document == nullptr)
-            return base;
+        if (sh.ctx.samples == nullptr || sh.ctx.document == nullptr)
+            return recordings();
+        const auto base = sh.ctx.samples->samplesDirectory();
+        if (base.empty())
+            return {};
         const auto project = safeName(sh.ctx.document->name());
-        return base.parent_path() / "Samples" / "Saved" / (project.empty() ? "Untitled" : project);
+        return base / "Saved" / (project.empty() ? "Untitled" : project);
     }
 
     std::string proposedName;

@@ -59,7 +59,7 @@ fs::path scratch(const std::string& name)
 struct Rig
 {
     explicit Rig(const fs::path& lib, edit::CommandBus* external = nullptr, app::Document* doc = nullptr)
-        : samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; })
+        : samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }, doc ? doc->bootUsbRoot() : fs::path {})
     {
         ctx.bus = external != nullptr ? external : &own;
         ctx.samples = &samples;
@@ -2225,6 +2225,31 @@ TEST_CASE("live take: SAMPLING/EDIT and LIVE SAMPLING get LINE IN's level for th
         CHECK(rig.view().hub->ring.capacity() == 0);
         REQUIRE(rig.cmd(screen, 0));
     }
+}
+
+TEST_CASE("live take: recordings and named sample copies go in Samples on the boot stick", "[usb-folders]")
+{
+    const auto stick = scratch("boot-usb-recording");
+    const auto lib = stick / "app-data";
+    app::Document::Config cfg;
+    cfg.dataDir = lib;
+    cfg.bootUsbRoot = stick;
+    cfg.resume = false;
+    cfg.autosave = false;
+    app::Document doc(cfg);
+    (void) doc.start(0);
+    Rig r(lib, &doc.bus(), &doc);
+    r.sampleTake(0, 1);
+    const auto recording = stick / "Samples" / "Recordings" / "REC S01 T02 001.wav";
+    REQUIRE(fs::is_regular_file(recording));
+    REQUIRE(r.cmd("sampling.saveRecording.USB COPY", 1, 0, 1));
+    r.samples.edits().drain();
+    r.settle();
+    CHECK(fs::is_regular_file(recording.parent_path() / "USB COPY.wav"));
+    const auto* ref = r.bus().project().sample(r.track(0, 1).playback.sample);
+    REQUIRE(ref != nullptr);
+    CHECK(ref->path == "$Ext:DriftOSBootSamples/Recordings/USB COPY.wav");
+    CHECK(fs::is_empty(lib / "Recordings"));
 }
 
 TEST_CASE("live take: SAVE RECORDING under the take's own name keeps its file; another name writes and loads a copy")

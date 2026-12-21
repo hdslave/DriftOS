@@ -103,7 +103,7 @@ public:
     {
         if (ctx_.host == nullptr || ctx_.document == nullptr || ctx_.bus == nullptr)
             return false;
-        const auto root = ctx_.document->projectsDir().parent_path();
+        const auto root = ctx_.document->dataDir();
         emptyOldTrash();
         std::vector<Entry> entries {{"LIBRARY", [this, root] { folder(root, root, false); }}};
         if (ctx_.platform != nullptr)
@@ -209,7 +209,7 @@ private:
 
     bool canChange(const fs::path& root, const fs::path& path, const fs::path& source = {}) const
     {
-        const auto data = ctx_.document->projectsDir().parent_path();
+        const auto data = ctx_.document->dataDir();
         bool available = root == data;
         auto kind = libfiles::DriveKind::Library;
         if (ctx_.platform != nullptr)
@@ -265,7 +265,7 @@ private:
             if (! root.empty() && std::find(roots.begin(), roots.end(), root) == roots.end() && trashable(root))
                 roots.push_back(root);
         };
-        add(ctx_.document->projectsDir().parent_path());
+        add(ctx_.document->dataDir());
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
                 if (! volume.readOnly)
@@ -301,7 +301,7 @@ private:
 
     fs::path writableRoot(const fs::path& file) const
     {
-        const auto data = ctx_.document->projectsDir().parent_path();
+        const auto data = ctx_.document->dataDir();
         if (canChange(data, file))
             return data;
         if (ctx_.platform != nullptr)
@@ -1126,10 +1126,10 @@ private:
 
     void renderChop(const fs::path& file, chop::Options options, const Load& batch)
     {
-        const auto root = ctx_.document->projectsDir().parent_path();
-        job<chop::Output>("EXPORT CHOPS", [directory = root / "Samples", file, options](chop::Progress& progress) {
+        const auto directory = ctx_.samples ? ctx_.samples->samplesDirectory() : ctx_.document->dataDir() / "Samples";
+        job<chop::Output>("EXPORT CHOPS", [directory, file, options](chop::Progress& progress) {
             return chop::exportSlices(file, directory, options, progress);
-        }, [this, root, batch](auto& result) {
+        }, [this, root = directory.parent_path(), batch](auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
             if (! batch || ! batch->stay)
@@ -1381,7 +1381,13 @@ private:
     {
         libfiles::Catalog c;
         c.projects = ctx_.document->projectsDir();
-        c.roots.library = c.projects.parent_path();
+        c.roots.library = ctx_.document->dataDir();
+        const auto previous = ctx_.document->previousProjectsDir();
+        if (previous != c.projects)
+        {
+            c.nativeRoots.push_back(previous);
+            c.stockRoots.push_back(previous);
+        }
         c.roots.bundle = ctx_.document->bundle();
         if (ctx_.samples != nullptr)
             c.roots.externals = ctx_.samples->library().roots().externals;
@@ -1398,7 +1404,8 @@ private:
                     if (fs::is_directory(candidate, ec))
                         c.nativeRoots.push_back(candidate);
                 if (volume.removable)
-                    for (const auto folder : {domain::projects::kUsbProjectsFolder, domain::projects::kLegacyUsbProjectsFolder})
+                    for (const auto folder : {domain::projects::kPreviousUsbProjectsFolder,
+                                              domain::projects::kLegacyUsbProjectsFolder})
                         if (const auto candidate = root / folder; fs::is_directory(candidate, ec))
                             c.nativeRoots.push_back(candidate);
                 c.stockRoots.push_back(root);

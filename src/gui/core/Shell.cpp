@@ -1481,8 +1481,19 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
                 owners[static_cast<int>(touchOwner_)], touchDrags_, dragColumn_ >= 0 ? ", column" : "");
         if (dragColumn_ >= 0 && ! stripDragged_)
         {
-            if (stripShiftTap_ && state_.shift && state_.stepHeld == 0)
-                resetColumn(dragColumn_);
+            if (stripShiftTap_ && state_.shift && state_.stepHeld == 0 && stripTouchQuickSource_ == state_.quickSource)
+            {
+                if (! state_.quickSource)
+                    resetColumn(dragColumn_);
+                else if (! popupStrip_ && state_.trackScope() == stripTouchScope_ &&
+                         std::abs(y - touchY_) < 8 * touch::kToCanvas)
+                {
+                    const auto key = boundKey_[static_cast<std::size_t>(dragColumn_)];
+                    if (! key.starts_with("matrix."))
+                        if (const auto* routes = viewAs<screens::QuickRoutes>("mod.quick"))
+                            routes->unlink(key, state_.quickSource == 1);
+                }
+            }
             else if (touchOwner_ == TouchOwner::Strip)
             {
                 if (state_.stepHeld > 0)
@@ -1516,7 +1527,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     dragColumn_ = -1;
     stripDragged_ = false;
     stripTap_ = {};
-    stripShiftTap_ = state_.shift && ! state_.quickSource;
+    stripShiftTap_ = state_.shift;
+    stripTouchQuickSource_ = state_.quickSource;
     stripTouchScope_ = state_.trackScope();
     if (midiMap && midiMap->active() && y < L::statusH)
     {
@@ -1554,7 +1566,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         for (std::size_t n = 0; n < columns.size(); ++n)
         {
             const auto& c = columns[n];
-            if (c.motion != 0 && c.motionLane >= 0 &&
+            if (! (state_.quickSource && state_.shift) && c.motion != 0 && c.motionLane >= 0 &&
                 contains(ParamColumn::motionBadge(static_cast<int>(n), ctx.palette), x, y))
             {
                 dragColumn_ = -1;

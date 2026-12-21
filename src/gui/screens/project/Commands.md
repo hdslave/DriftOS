@@ -14,7 +14,9 @@ SCENES counts named scenes, loaded tracks and populated patterns once per scene.
 The selection follows the path across sorts and refreshes. OPEN exposes the selector shortcut's actions on the touchscreen.
 OPEN is cancellable while reading the file. After the document changes, PREPARING AUDIO waits for workers,
 plug-in mounts and the engine queue. PLAY requests one start when ready. STOP cancels that request.
-First SAVE and SAVE AS both offer SAVE TO USB for a native copy under `driftos-projects/`.
+First SAVE and SAVE AS both offer SAVE TO USB for a native copy under `Projects/` at the stick root.
+When booted from USB, normal SAVE AS and CREATE NEW use the boot stick's `Projects/` folder. OPEN still lists
+the earlier library and USB project folders.
 SAVE AS PACKAGE offers SAVE TO USB for a `.tpkg` at the root of the selected stick. Both accept the boot stick.
 After changing sticks, tap REFRESH. A row from an earlier scan cannot open, rename, duplicate or delete
 a native project on a replacement stick.

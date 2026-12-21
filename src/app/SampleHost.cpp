@@ -16,8 +16,8 @@ namespace app
 namespace lib = services::library;
 
 SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
-                       std::function<std::filesystem::path()> bundle)
-    : library_(std::move(library)), bundle_(std::move(bundle)), threadMap_(threads),
+                       std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot)
+    : library_(std::move(library)), bootUsbRoot_(std::move(bootUsbRoot)), bundle_(std::move(bundle)), threadMap_(threads),
       sliceSettings_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesSent_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesValid_(static_cast<std::size_t>(base::kScenes * base::kTracks), false)
@@ -30,16 +30,38 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     worker.stackBytes = std::max(worker.stackBytes, projectStackBytes);
     workers_ = std::make_unique<lib::Workers>(libraryThreads);
     pool_ = std::make_unique<lib::SamplePool>(*workers_);
-    lib::SampleRoots roots;
-    roots.library = library_;
-    tracks_ = std::make_unique<lib::TrackSamples>(*pool_, roots);
-    pool_->onReplaced = [t = tracks_.get()](const dsp::SampleBuffer* o, const dsp::SampleBuffer* n)
-    { t->replace(o, n); };
     browser_ = std::make_unique<lib::SampleLibrary>(*workers_);
     if (! library_.empty())
         if (auto r = browser_->setRoot(library_); ! r)
             APP_LOG_WARN("samples", "library %s: %s", library_.string().c_str(), r.error().message.c_str());
+    if (! bootUsbRoot_.empty())
+    {
+        const auto folder = samplesDirectory();
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        if (ec)
+            APP_LOG_WARN("samples", "USB Samples %s: %s", folder.string().c_str(), ec.message().c_str());
+        // Keep $Lib on the old data directory so its existing references still resolve.
+        browser_->addLocation({"$Ext:DriftOSBootSamples", folder, "USB SAMPLES", false, false});
+    }
+    auto roots = browser_->roots();
+    roots.library = library_;
+    tracks_ = std::make_unique<lib::TrackSamples>(*pool_, std::move(roots));
+    pool_->onReplaced = [t = tracks_.get()](const dsp::SampleBuffer* o, const dsp::SampleBuffer* n)
+    { t->replace(o, n); };
     preview_ = std::make_unique<lib::PreviewService>(*pool_, *workers_, base::kEngineRate);
+}
+
+std::filesystem::path SampleHost::samplesDirectory() const
+{
+    const auto& root = bootUsbRoot_.empty() ? library_ : bootUsbRoot_;
+    return root.empty() ? std::filesystem::path{} : root / "Samples";
+}
+
+std::filesystem::path SampleHost::recordingsDirectory() const
+{
+    const auto root = bootUsbRoot_.empty() ? library_ : samplesDirectory();
+    return root.empty() ? root : root / "Recordings";
 }
 
 SampleHost::~SampleHost()
@@ -173,6 +195,7 @@ bool SampleHost::setVolumes(std::vector<lib::Location> volumes, const model::Pro
     if (! browser_->setRemovable(std::move(volumes)))
         return false;
     auto roots = browser_->roots();
+    roots.library = library_;
     roots.bundle = tracks_->roots().bundle;
     tracks_->setRoots(std::move(roots));
     std::string names;

@@ -130,8 +130,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   SCENES counts scenes with a name, a loaded track or a populated pattern. A dash means the count is unavailable.
   Drag to scroll. Tap a project to select it, then tap it again to open it or use
   **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
-- **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `driftos-projects/` on
-  the chosen stick, including the DriftOS boot stick. OPEN lists it with the stick’s label.
+- **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `Projects/` at the root of the
+  chosen stick. When booted from USB, new projects go there by default and new samples go to `Samples/`. OPEN
+  still lists projects in the old library and in earlier USB export folders.
   **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` at the root of the stick.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
@@ -1036,7 +1037,7 @@ args=--data_dir=/root/data/hdslaveos-sp16
 If your previous configuration uses a custom `data_dir`, put that path in the `args` line.
 
 For later updates, reopen DriftOS Setup. It downloads the full stick ZIP and replaces only selected, changed files. Advanced manual app-only updates can replace `driftos` on the stick after backup. Native **SAVE TO USB** copies go to
-`driftos-projects/` on the destination drive. **OPEN** also lists exports in `hdslaveos-sp16-projects/`.
+`Projects/` on the destination drive. **OPEN** also lists earlier exports in `driftos-projects/` and `hdslaveos-sp16-projects/`.
 
 If you still use a pre-rename build, follow the upgrade steps above with a
 [current sampler release](https://github.com/hdslave/DriftOS/releases).

@@ -87,7 +87,7 @@ std::vector<GuideRoot> guideRoots(const AppContext& ctx)
 {
     std::vector<GuideRoot> roots;
     if (ctx.document != nullptr)
-        roots.push_back({ctx.document->projectsDir().parent_path() / "MIDI" / "Guides", "Library"});
+        roots.push_back({ctx.document->dataDir() / "MIDI" / "Guides", "Library"});
     if (ctx.platform != nullptr)
         for (const auto& volume : ctx.platform->storage().volumes())
             if (volume.removable && ! volume.mountPoint.empty())

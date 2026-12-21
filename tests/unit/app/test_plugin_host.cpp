@@ -1025,6 +1025,45 @@ TEST_CASE("matrix: quick-link turns update only the playing instrument's modulat
     CHECK(engine.lfos().pluginOffsets(0).size() == 1);
     CHECK(sync.stats().scenes == before.scenes);
     CHECK(sync.stats().failed == before.failed);
+
+    // The same parameter can have both sources. A shortcut removes the source selected on screen.
+    CHECK(quick->route("plugin.k1", true, 5).status == Quick::Linked);
+    auto& shell = gui.shell();
+    REQUIRE(shell.open("track.plugin"));
+    gui::DrawList draw;
+    double now = 1000;
+    const auto show = [&](int source) {
+        shell.state().reduceMotion = true;
+        shell.state().quickSource = source;
+        shell.state().shift = true;
+        draw.clear();
+        gui.router().frame(now);
+        shell.frame(draw, now);
+        now += 25;
+        REQUIRE(shell.state().quickSource == source);
+        REQUIRE(shell.strip().model().columns[0].spec);
+    };
+    const auto tap = [&] {
+        gui.touch({hal::TouchEvent::Kind::Down, 50, 450}, now++);
+        gui.touch({hal::TouchEvent::Kind::Up, 50, 450}, now++);
+        rig.bus.flush();
+        engine.processBlock();
+    };
+    show(2);
+    tap();
+    CHECK(quick->route("plugin.k1", false, 0).status == Quick::Free);
+    CHECK(quick->route("plugin.k1", true, 0).amount == 5);
+    show(1);
+    tap();
+    CHECK(quick->route("plugin.k1", true, 0).status == Quick::Free);
+    CHECK(engine.lfos().pluginOffsets(0).empty());
+    const auto unlinked = sync.stats();
+    tap(); // the empty slot should remain clear without posting another update
+    CHECK(sync.stats().modulations == unlinked.modulations);
+    REQUIRE(rig.bus.undo());
+    CHECK(quick->route("plugin.k1", true, 0).amount == 5);
+    CHECK(quick->route("plugin.k1", false, 0).status == Quick::Free);
+    CHECK(sync.stats().scenes == before.scenes);
 }
 
 TEST_CASE("matrix: a replaced insert stays visible offline and recovers its links when restored", "[matrix]")

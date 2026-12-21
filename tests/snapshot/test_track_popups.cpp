@@ -513,8 +513,8 @@ TEST_CASE("track popups: SELECT PLUGIN lists NONE and the scanned instruments, t
             return cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd) == label;
         });
     };
-    CHECK(displays("Bass * hdslave"));
-    CHECK(displays("Fonic * hdslave x nicokaniak"));
+    CHECK(displays("Bass \xC2\xB7 hdslave"));
+    CHECK(displays("Fonic \xC2\xB7 hdslave x nicokaniak"));
     fx.selector(hal::ControlEvent::Kind::Turn, -1);
     fx.selector(hal::ControlEvent::Kind::Press);
     REQUIRE(fx.sent.size() == 2);

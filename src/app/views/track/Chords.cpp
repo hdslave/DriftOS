@@ -83,7 +83,7 @@ struct Editor
     {
         if (sh.ctx.document)
         {
-            const auto folder = sh.ctx.document->projectsDir().parent_path() / "Chords";
+            const auto folder = sh.ctx.document->dataDir() / "Chords";
             banks = ch::library(readBank(folder / "User.tsv"), readBank(folder / "MIDI.tsv"));
         }
         else

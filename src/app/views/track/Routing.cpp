@@ -169,6 +169,16 @@ struct Routing final : QuickRoutes, MatrixView
 
     Result route(std::string_view key, bool pressure, int delta) const override
     {
+        return editRoute(key, pressure, delta, false);
+    }
+
+    void unlink(std::string_view key, bool pressure) const override
+    {
+        editRoute(key, pressure, 0, true);
+    }
+
+    Result editRoute(std::string_view key, bool pressure, int delta, bool removeLink) const
+    {
         if (! sh.ctx.host || ! sh.ctx.state())
             return {};
         const auto& l = lfo();
@@ -233,13 +243,30 @@ struct Routing final : QuickRoutes, MatrixView
             for (unsigned n = 0; n < l.links.size(); ++n)
                 if (l.links[n].source == a.source && l.links[n].sameTarget(a))
                 {
-                    if (! spec && (a.low != l.links[n].low || a.high != l.links[n].high))
+                    if (! removeLink && ! spec && (a.low != l.links[n].low || a.high != l.links[n].high))
                         return {};
                     b.extra = static_cast<int>(n);
                     a = l.links[n];
                     break;
                 }
         const bool linked = b.slot >= 0 || b.extra >= 0;
+        if (removeLink)
+        {
+            if (! linked)
+                return {Free};
+            auto next = l;
+            for (unsigned n = 0; n < model::kTrackModDestinations.size(); ++n)
+                if (! a.key.empty() && legacySource[n] == a.source && next.*model::kTrackModDestinations[n] == a.key)
+                {
+                    (next.*model::kTrackModDestinations[n]).clear();
+                    next.mutedRoutes &= ~(1 << n);
+                    if (n < 2)
+                        (n == 0 ? next.via : next.via2) = -1;
+                }
+            std::erase_if(next.links, [&](const auto& link) { return link.source == a.source && link.sameTarget(a); });
+            save(std::move(next), "UNLINK");
+            return {Free};
+        }
         if (! linked && spec)
         {
             if (pressure && l.aftertouchDestination.empty())

@@ -306,14 +306,25 @@ SampleRoots SampleLibrary::roots() const
 
 bool SampleLibrary::isReadOnly(const fs::path& f) const
 {
-    for (const auto& l : locations_)
-        if (l.readOnly && ! l.root.empty())
+    const Location* owner = nullptr;
+    std::size_t ownerDepth = 0;
+    const auto file = f.lexically_normal();
+    for (const auto& location : locations_)
+    {
+        if (location.root.empty())
+            continue;
+        const auto root = location.root.lexically_normal();
+        const auto rel = file.lexically_relative(root);
+        if (rel.empty() || *rel.begin() == "..")
+            continue;
+        const auto depth = static_cast<std::size_t>(std::distance(root.begin(), root.end()));
+        if (! owner || depth > ownerDepth || (depth == ownerDepth && location.readOnly))
         {
-            const auto rel = f.lexically_normal().lexically_relative(l.root.lexically_normal());
-            if (! rel.empty() && *rel.begin() != "..")
-                return true;
+            owner = &location;
+            ownerDepth = depth;
         }
-    return false;
+    }
+    return owner && owner->readOnly;
 }
 
 std::optional<std::size_t> SampleLibrary::countChildren(const fs::path& folder, bool libraryRoot)

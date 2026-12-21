@@ -18,5 +18,8 @@ keep their usual behavior. These destinations are exclusive to the LFO.
 On PLAY or a scene change, earlier LFO locks cannot mute the first step of the new run.
 Synced and free-rate step routes follow the exact MIDI Start or count-in edge.
 
+On a parameter page, hold SHIFT and tap the linked parameter while the LFO or AT quick controls are selected
+to remove that source's link. The parameter's value and other modulation sources stay in place. UNDO restores the link.
+
 SETTING also opens ENV DEST and AT DEST on audio tracks. Their pickers send c = 2 and c = 3, respectively.
 MIDI and AS-1 tracks use the AT MODE setting for live pad pressure.

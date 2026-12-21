@@ -25,6 +25,7 @@ struct QuickRoutes
     virtual ~QuickRoutes() = default;
     // Zero detents only inspects. A nonzero turn must never evict another destination.
     virtual Result route(std::string_view key, bool pressure, int delta) const = 0;
+    virtual void unlink(std::string_view key, bool pressure) const = 0;
 };
 
 struct LfoTarget

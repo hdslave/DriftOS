@@ -799,11 +799,10 @@ footer p + p{margin-top:8px}
 ├── autoexec.bin            the boot menu, with the VHS launch
 ├── driftos                 the DriftOS app
 ├── driftos.conf            optional launch settings, one key=value per line
+├── Projects/               saved projects
+├── Samples/                sample library and Recordings/
 ├── driftos-data/
 │   ├── driftos/            your library
-│   │   ├── Projects/       saved projects
-│   │   ├── Samples/        your samples, in any folders you like
-│   │   ├── Recordings/     what you sample
 │   │   ├── RenderedAudio/  what RENDER AUDIO writes
 │   │   ├── Chords/User.tsv optional chord sets for CHORD PADS
 │   │   ├── MIDI/Guides/    your own midi.guide files, one folder per maker
@@ -813,7 +812,7 @@ footer p + p{margin-top:8px}
 ├── Plugins/                CLAP plug-ins and LV2 bundles
 ├── PluginDocs/             the bundled plug-ins' manuals and licences
 └── Presets/Plugins/        your plug-in presets</pre>
-    <p>Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into <code>driftos-data/driftos/Samples/</code> and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a <code>PIONEER DJ SAMPLER/Samples</code> folder, DriftOS shows that folder. If not, it looks for <code>TORAIZ/Samples</code>, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to <code>driftos-projects/</code> on the stick you choose.</p>
+    <p>Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into <code>Samples/</code> and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a <code>PIONEER DJ SAMPLER/Samples</code> folder, DriftOS shows that folder. If not, it looks for <code>TORAIZ/Samples</code>, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to <code>Projects/</code> at the root of the stick you choose.</p>
   </div>
   <div class="also">
     <h3>Also new</h3>
@@ -1445,7 +1444,7 @@ footer p + p{margin-top:8px}
       <li><b>Instrument limits.</b> <small>Sample notes share an envelope and must stay within two octaves of C5 after tuning. The AS-1 profile offers Root, Bass or Arp under MORE. THRU and frozen tracks cannot take chord edits.</small></li>
     </ul>
   </div>
-  <p class="sub-lead">For your own sets, create a <code>Chords</code> folder beside <code>Projects</code> in your library. Save <code>User.tsv</code> there before launch. The <a href="https://github.com/hdslave/DriftOS/blob/main/docs/chords.md#chord-pads-and-user-sets">Chord Mode guide</a> includes a sample file and the full control list.</p>
+  <p class="sub-lead">For your own sets, use <code>driftos-data/driftos/Chords/</code>. Save <code>User.tsv</code> there before launch. The <a href="https://github.com/hdslave/DriftOS/blob/main/docs/chords.md#chord-pads-and-user-sets">Chord Mode guide</a> includes a sample file and the full control list.</p>
   <div class="also">
     <h3>Also new</h3>
     <ul>
@@ -1502,6 +1501,7 @@ footer p + p{margin-top:8px}
   <div class="also">
     <h3>Also new</h3>
     <ul>
+      <li><b>Remove a modulation link.</b> <small>With the LFO or AT quick controls selected, hold SHIFT and tap a linked parameter to remove that source from the parameter. UNDO restores the link.</small></li>
       <li><b>LFO rhythm.</b> <small>Both LFO destinations offer STEP PROB and STEP MUTE under SEQUENCE. Fill every step, then try STEP MUTE with FREE mode, SQUARE, SYNC, SPEED 2 steps and DEPTH 127. With phase at zero, even steps play and odd steps rest. A negative DEPTH 2 flips the rhythm. STEP PROB moves the chance around the step lock or track default. On GENERATE, PRE LFO shows the rhythm before live step modulation.</small></li>
       <li><b>Recorded motion.</b> <small>VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs record as lanes, and so do touch-strip moves. On MIDI and External Synth tracks, the PITCH BEND, AFTER TOUCH and CC1–CC4 rows record while ACTIVE. An M badge marks anything that has a lane.</small></li>
       <li><b>Modulation envelope.</b> <small>On a sample track, add a filter, open AMP ENVELOPE and select the filter's CUT OFF with ENV DEST or knob 6. Hold <kbd>SHIFT</kbd> to see the second envelope. Use knobs 1, 2 and 5 or drag A, H and D to shape its attack, hold and decay. Turn knob 6 right for positive depth or left for negative depth. At zero the filter stays put. Set ENV DECAY to AMP to follow the volume envelope.</small></li>

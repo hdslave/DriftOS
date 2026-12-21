@@ -80,11 +80,10 @@ USB stick/
 ├── autoexec.bin            the boot menu, with the VHS launch
 ├── driftos                 the DriftOS app
 ├── driftos.conf            optional launch settings, one key=value per line
+├── Projects/               saved projects
+├── Samples/                sample library and Recordings/
 ├── driftos-data/
 │   ├── driftos/            your library
-│   │   ├── Projects/       saved projects
-│   │   ├── Samples/        your samples, in any folders you like
-│   │   ├── Recordings/     what you sample
 │   │   ├── RenderedAudio/  what RENDER AUDIO writes
 │   │   ├── Chords/User.tsv optional chord sets for CHORD PADS
 │   │   ├── MIDI/Guides/    your own midi.guide files, one folder per maker
@@ -96,7 +95,7 @@ USB stick/
 └── Presets/Plugins/        your plug-in presets
 ```
 
-Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `driftos-data/driftos/Samples/` and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a `PIONEER DJ SAMPLER/Samples` folder, DriftOS shows that folder. If not, it looks for `TORAIZ/Samples`, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to `driftos-projects/` on the stick you choose.
+Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `Samples/` and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a `PIONEER DJ SAMPLER/Samples` folder, DriftOS shows that folder. If not, it looks for `TORAIZ/Samples`, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to `Projects/` at the root of the stick you choose.
 
 **Also new**
 
@@ -615,6 +614,8 @@ For your own sets, create a `Chords` folder beside `Projects` in your library. S
 <img src="img/shot-lfo.webp" alt="The DriftOS LFO screen with SHIFT held. A sine wave runs across a graph from 0 to past 3 seconds. The six knobs read SPEED 2.0 Hz, DEPTH 63, PHASE OFFSET 0°, DESTINATION 2 VELO, DEPTH 2 24 and SHAPE SINE. Buttons on the left read DESTINATION 2 VELO, SHAPE SINE, SETTING and SYNC." width="100%">
 
 *Screenshot.* LFO with SHIFT held. Knobs 4 and 5 are DESTINATION 2 and DEPTH 2.
+
+With the LFO or AT quick controls selected, hold **SHIFT** and tap a linked parameter to remove that source from the parameter. UNDO restores the link.
 
 ### Play the touch strip
 

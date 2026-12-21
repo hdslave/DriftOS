@@ -231,7 +231,7 @@ std::unique_ptr<PopupWidget> makeProgChange(const PopupSpec&, ScreenHost& h)
 }
 } // namespace
 
-// ---- PLUGIN track (PR #16's plugin.select): NONE, then the scanned instruments ("name * vendor"); a row while the scan
+// ---- PLUGIN track (PR #16's plugin.select): NONE, then the scanned instruments ("name · vendor"); a row while the scan
 // runs (the list is built again when it has finished: ScanList) or finds nothing. The labels are owned by the
 // request's onChoose (it lives as long as the list).
 ListRequest selectPluginList(ScreenHost& h)

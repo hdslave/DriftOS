@@ -52,6 +52,7 @@ public:
         bool autosave = true;
         double autosaveIdleMs = services::store::Autosave::kIdleIntervalMs;
         const base::threads::ThreadMap* threads = nullptr;
+        std::filesystem::path bootUsbRoot;
     };
 
     explicit Document(Config config);
@@ -89,7 +90,8 @@ public:
         std::string manifest;
     };
     static base::Result<PreparedOpen> readProject(const std::filesystem::path& bundle,
-                                                 const std::filesystem::path& projectsDir);
+                                                 const std::filesystem::path& projectsDir,
+                                                 const std::filesystem::path& previousProjectsDir = {});
     base::Result<void> applyOpen(PreparedOpen prepared);
     void newProject();
     // Writes every chunk to `bundle` and makes it the document's file (SAVE AS; SAVE of a never-saved project).
@@ -133,7 +135,13 @@ public:
     int replacedByLastSave() const noexcept { return replacedByLastSave_; }
     std::string describe() const;
 
-    std::filesystem::path projectsDir() const { return config_.dataDir / "Projects"; }
+    const std::filesystem::path& dataDir() const noexcept { return config_.dataDir; }
+    const std::filesystem::path& bootUsbRoot() const noexcept { return config_.bootUsbRoot; }
+    std::filesystem::path previousProjectsDir() const { return config_.dataDir / "Projects"; }
+    std::filesystem::path projectsDir() const
+    {
+        return config_.bootUsbRoot.empty() ? previousProjectsDir() : config_.bootUsbRoot / "Projects";
+    }
     std::filesystem::path systemDir() const { return config_.dataDir / "System"; }
 
 private:

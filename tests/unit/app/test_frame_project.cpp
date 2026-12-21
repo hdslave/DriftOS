@@ -782,7 +782,7 @@ TEST_CASE("Frame area: a stale USB row cannot open or change the replacement sti
 {
     const auto root = scratch("usb-row");
     const auto stick = root / "sda1";
-    const auto bundle = stick / "driftos-projects" / "Set.sixteen";
+    const auto bundle = stick / "Projects" / "Set.sixteen";
     fs::create_directories(bundle.parent_path());
     REQUIRE(services::store::saveBundle(*model::newProject(), bundle));
     UsbRig rig("usb-list", {stick});
@@ -825,9 +825,9 @@ TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists w
     rig.src->chooseUsbTarget(1);
     std::string error;
     REQUIRE(rig.save("Live Set", error));
-    const auto bundle = sticks[1] / "driftos-projects" / "Live Set.sixteen";
+    const auto bundle = sticks[1] / "Projects" / "Live Set.sixteen";
     CHECK(fs::is_regular_file(bundle / "manifest.cbor"));
-    CHECK_FALSE(fs::exists(sticks[0] / "driftos-projects"));
+    CHECK_FALSE(fs::exists(sticks[0] / "Projects"));
     CHECK(rig.doc->bundle() == bundle); // the open file: SAVE writes there from now on
     CHECK_FALSE(rig.src->wouldReplace(gui::screens::SaveTarget::SaveTo, "Live Set")); // the open bundle
     CHECK_FALSE(rig.src->wouldReplace(gui::screens::SaveTarget::SaveAs, "Live Set")); // no internal copy
@@ -862,7 +862,7 @@ TEST_CASE("Frame area: SAVE TO USB supports the boot stick and refuses unavailab
         UsbRig rig("save-to-usb-ro", sticks, true);
         CHECK_FALSE(rig.save("Live Set", error));
         CHECK(error == "The USB stick is read-only");
-        CHECK_FALSE(fs::exists(sticks[0] / "driftos-projects"));
+        CHECK_FALSE(fs::exists(sticks[0] / "Projects"));
         fs::remove_all(sticks[0]);
     }
     SECTION("the boot stick can hold a standalone copy beside the app data")
@@ -873,7 +873,7 @@ TEST_CASE("Frame area: SAVE TO USB supports the boot stick and refuses unavailab
         CHECK(rig.src->usbTargets(why) == std::vector<std::string>{"STICK 1"});
         REQUIRE(rig.doc->create(rig.doc->projectsDir() / "Internal.sixteen"));
         REQUIRE(rig.save("Live Set", error));
-        CHECK(rig.doc->bundle() == dir / "driftos-projects" / "Live Set.sixteen");
+        CHECK(rig.doc->bundle() == dir / "Projects" / "Live Set.sixteen");
         CHECK(fs::is_regular_file(rig.doc->bundle() / "manifest.cbor"));
         CHECK(fs::is_regular_file(rig.doc->projectsDir() / "Internal.sixteen" / "manifest.cbor"));
     }
@@ -1044,7 +1044,7 @@ TEST_CASE("Frame area: plain SAVE refuses a vanished USB project volume", "[usb-
     UsbRig rig("usb-disconnected", {mount});
     std::string error;
     REQUIRE(rig.save("Live Set", error));
-    const auto projectPath = fs::path("driftos-projects") / "Live Set.sixteen";
+    const auto projectPath = fs::path("Projects") / "Live Set.sixteen";
     REQUIRE(fs::is_regular_file(devices.front() / projectPath / "manifest.cbor"));
     fs::remove(mount);
     fs::create_directory(mount);
@@ -1111,9 +1111,17 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     exporting.doc->waitForSave();
     app::Document::Config dc;
     dc.dataDir = devices.front() / "app-data";
+    dc.bootUsbRoot = devices.front();
     dc.autosave = false;
     app::Document booted(dc);
     (void)booted.start(0);
+    REQUIRE(booted.projectsDir() == devices.front() / "Projects");
+    const auto legacy = booted.previousProjectsDir() / "Library Set.sixteen";
+    fs::create_directories(legacy.parent_path());
+    REQUIRE(services::store::saveBundle(*model::newProject(), legacy));
+    const auto previousExport = devices.front() / "driftos-projects" / "Previous USB Set.sixteen";
+    fs::create_directories(previousExport.parent_path());
+    REQUIRE(services::store::saveBundle(*model::newProject(), previousExport));
     app::AppContext context;
     context.bus = &booted.bus();
     context.document = &booted;
@@ -1126,12 +1134,23 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     const auto rows = source.list(gui::screens::ProjectSort::Name);
     const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == exported; });
     REQUIRE(row != rows.end());
-    CHECK(row->location == "STICK 1");
+    CHECK(std::count_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == exported; }) == 1);
+    CHECK(std::any_of(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == previousExport; }));
+    CHECK(std::any_of(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == legacy; }));
     bool opened = false;
     source.open(*row, {}, [&](bool ok, std::string, std::vector<std::string>) { opened = ok; });
     REQUIRE(opened);
     CHECK(booted.bundle() == exported);
     REQUIRE(booted.save());
+    REQUIRE(booted.open(legacy));
+    REQUIRE(booted.save());
+    CHECK(booted.bundle() == legacy);
+    CHECK(fs::is_regular_file(legacy / "manifest.cbor"));
+    bool saved = false;
+    source.save(gui::screens::SaveTarget::SaveAs, "New Root Set", {}, [&](bool ok, std::string) { saved = ok; });
+    booted.waitForSave();
+    CHECK(saved);
+    CHECK(fs::is_regular_file(devices.front() / "Projects/New Root Set.sixteen/manifest.cbor"));
     for (const auto& device : devices)
         fs::remove_all(device);
 }

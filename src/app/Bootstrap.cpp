@@ -178,6 +178,10 @@ int run(hal::PlatformSettings settings)
     SettingsValues utility(settingsFile);
 
     const bool unit = platform.id() == "imx6";
+    const auto bootStick = base::os::environment("BOOTMENU_STICK").value_or("");
+    const auto mount = std::filesystem::path(bootStick).lexically_normal();
+    const auto bootUsbRoot = unit && mount.is_absolute() && mount != mount.root_path()
+                                 ? mount : std::filesystem::path {};
     std::map<std::string, std::string, std::less<>> audioOverrides;
     if (unit)
     {
@@ -277,7 +281,7 @@ int run(hal::PlatformSettings settings)
     std::unique_ptr<Document> document;
     SampleHost samples(map, std::filesystem::path(paths.data), // $Lib = the data root (Samples/, Recordings/, …)
                        [&document]
-                       { return document ? document->bundle() : std::filesystem::path {}; });
+                       { return document ? document->bundle() : std::filesystem::path {}; }, bootUsbRoot);
     // The CLAP libraries (app/PluginHost) outlive the engine: its queues may still hold plug-ins to release.
     plugin::clap::DsoRegistry clapLibraries;
     std::unique_ptr<EngineHost> engine;
@@ -355,6 +359,7 @@ int run(hal::PlatformSettings settings)
     {
         Document::Config dc;
         dc.dataDir = paths.data;
+        dc.bootUsbRoot = bootUsbRoot;
         dc.resume = get(settings, "resume", "1") != "0";
         dc.autosave = get(settings, "autosave", "1") != "0";
         dc.autosaveIdleMs = getNumber(settings, "autosave_interval", 60.0) * 1000.0;
@@ -546,7 +551,6 @@ int run(hal::PlatformSettings settings)
     // The standby (the POWER key, AUTO STANDBY): saved and checked, then the boot menu switches the unit off.
     StandbyHandoff standby(base::os::environment(StandbyHandoff::kVariable).value_or(""),
                            djs1000 ? "" : base::os::environment(StandbyHandoff::kKeepTimerVariable).value_or(""));
-    const auto bootStick = base::os::environment("BOOTMENU_STICK").value_or("");
     // SCREEN SAVER / AUTO STANDBY / LCD BRIGHTNESS (declared before the GUI, which calls it).
     PowerHost power(&platform, &utility, static_cast<double>(base::os::monotonicNs()) / 1e6);
     power.setStandbyHook([&standby] { standby.request(); });

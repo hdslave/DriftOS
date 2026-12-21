@@ -34,8 +34,10 @@ class SampleHost
 {
 public:
     SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
-               std::function<std::filesystem::path()> bundle);
+               std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot = {});
     ~SampleHost();
+    std::filesystem::path samplesDirectory() const;
+    std::filesystem::path recordingsDirectory() const;
     SampleHost(const SampleHost&) = delete;
     SampleHost& operator= (const SampleHost&) = delete;
 
@@ -71,6 +73,7 @@ private:
     void exchange(int scene, int a, int b); // EngineSync's exchange hook: the two tracks' slots and slice tables move
 
     std::filesystem::path library_;
+    std::filesystem::path bootUsbRoot_;
     std::function<std::filesystem::path()> bundle_;
     base::threads::ThreadMap threadMap_;
     std::unique_ptr<services::library::Workers> workers_, edits_;
