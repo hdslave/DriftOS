@@ -28,6 +28,8 @@
 //   meter.scopeTrail   TRAIL    PHASE and XY beam lifetime, 20 ms to 2 s (default 80 ms)
 //   meter.scopeTrigger TRIGGER  the trace whose rise through zero the picture stands on: INPUT 1, INPUT 2, or FREE
 //   meter.scopeChannel CHANNEL  with both inputs set, what of each is shown: L + R, LEFT, RIGHT
+//   meter.scopeFlipX   FLIP X   mirror the XY picture horizontally (default off)
+//   meter.scopeFlipY   FLIP Y   mirror the XY picture vertically (default off)
 #pragma once
 
 #include "gui/core/ColumnSpec.h"

@@ -65,6 +65,21 @@ void GlowPicture::clear() noexcept
     image_.serial = nextPictureSerial();
 }
 
+void GlowPicture::mirror(bool x, bool y) noexcept
+{
+    if (! x && ! y)
+        return;
+    // Reversing the whole square flips both axes. Reversing each row flips only X.
+    if (y)
+        std::reverse(glow_.begin(), glow_.end());
+    if (x != y)
+        for (int row = 0; row < side_; ++row)
+            std::reverse(glow_.data() + index(0, row), glow_.data() + index(side_, row));
+    // A partial edge tile can land across two tiles. Rebuild the mask once when the orientation changes.
+    std::fill(lit_.begin(), lit_.end(), 1);
+    render();
+}
+
 void GlowPicture::fade(float seconds, float trailSeconds) noexcept
 {
     const auto keep = static_cast<std::uint32_t>(

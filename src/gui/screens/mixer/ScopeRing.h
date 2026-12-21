@@ -37,6 +37,7 @@ public:
     // The beam through them at a gain an axis (linear, 1 = full scale at the edge), `seconds` after the last picture.
     void draw(const ScopeView& v, Peaks gain, float seconds, float trailSeconds) noexcept;
     void clear() noexcept { glow_.clear(); next_ = 0; count_ = 0; }
+    void mirror(bool x, bool y) noexcept { glow_.mirror(x, y); }
     bool fresh() const noexcept { return count_ > 0; }
 
     const Image& image() const noexcept { return glow_.image(); }

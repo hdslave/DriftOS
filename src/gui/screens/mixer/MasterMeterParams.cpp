@@ -108,6 +108,10 @@ int formatTrigger(const void*, float v, char* buf, int n) noexcept
 {
     return formatLabel(kScopeTriggers, v, buf, n);
 }
+int formatFlip(const void*, float v, char* buf, int n) noexcept
+{
+    return std::snprintf(buf, sz(n), "%s", v >= 0.5f ? "ON" : "OFF");
+}
 int formatChannel(const void*, float v, char* buf, int n) noexcept
 {
     return formatLabel(kScopeChannels, v, buf, n);
@@ -225,6 +229,8 @@ const MeterParam kParams[] = {
     {"meter.scopeTrail", enumColumn("TRAIL", std::size(kScopeTrails), &formatScopeTrail), 2},
     {"meter.scopeTrigger", enumColumn("TRIGGER", std::size(kScopeTriggers), &formatTrigger), 0},
     {"meter.scopeChannel", enumColumn("CHANNEL", std::size(kScopeChannels), &formatChannel), 0},
+    {"meter.scopeFlipX", {.label = "FLIP X", .kind = Kind::Bool, .format = &formatFlip}, 0},
+    {"meter.scopeFlipY", {.label = "FLIP Y", .kind = Kind::Bool, .format = &formatFlip}, 0},
 };
 
 template <std::size_t N> float pick(const float (&table)[N], float index) noexcept

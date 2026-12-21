@@ -598,6 +598,86 @@ TEST_CASE("snapshot.oscilloscope: XY keeps the two channels in proportion with n
     CHECK(rig.count("meter.holdScope") == 1);
 }
 
+TEST_CASE("snapshot.oscilloscope: XY flips the live beam and the held trail on each axis", "[snapshot][scope]")
+{
+    using hal::Control;
+    using Kind = hal::ControlEvent::Kind;
+    ScopeRig rig;
+    rig.scale = 0.625f;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.values.set("meter.scopeView", 0, 3);
+    rig.values.set("meter.scopeGain", 0, 1); // 0 dB
+    // A moving stroke entirely above and to the right of centre.
+    rig.signal.a = [](double n) { return static_cast<float>(0.5 + 0.2 * std::sin(0.01 * n)); };
+    rig.signal.b = [](double n) { return static_cast<float>(0.3 + 0.1 * std::cos(0.03 * n)); };
+    rig.play(0.25);
+    CHECK(rig.drewText("FLIP X"));
+    CHECK(rig.drewText("FLIP Y"));
+    const auto pixels = [&](bool flipX, bool flipY) {
+        std::vector<std::uint32_t> out;
+        for (const auto& cmd : rig.dl.commands())
+        {
+            if (cmd.op != gui::DrawCmd::Op::Image || ! cmd.image || cmd.image->width != 300)
+                continue;
+            const auto& im = *cmd.image;
+            for (int y = 0; y < im.height; ++y)
+                for (int x = 0; x < im.width; ++x)
+                {
+                    const int i = flipX ? im.width - 1 - x : x, j = flipY ? im.height - 1 - y : y;
+                    out.push_back(im.pixels[j * im.stride + i]);
+                }
+        }
+        REQUIRE(out.size() == 300 * 300);
+        return out;
+    };
+    const auto upright = [](const auto& image) {
+        bool lit = false;
+        for (int y = 0; y < 300; ++y)
+            for (int x = 0; x < 300; ++x)
+                if (image[static_cast<std::size_t>(y * 300 + x)] != image.front())
+                {
+                    if (x < 150 || y >= 150)
+                        return false;
+                    lit = true;
+                }
+        return lit;
+    };
+    const auto original = pixels(false, false);
+    REQUIRE(upright(original));
+    rig.signal.view.held = true;
+    ++rig.signal.view.serial;
+    rig.tap(1176, 582);
+    CHECK(rig.values.get("meter.scopeFlipY", 0) == 1);
+    CHECK(rig.drewText("HOLD"));
+    CHECK((pixels(false, true) == original));
+    rig.tap(1016, 582);
+    CHECK((pixels(true, true) == original));
+    CHECK(rig.count("meter.holdScope") == 0);
+
+    rig.shell->dispatch({Kind::Press, Control::Shift, 1}, ++rig.now);
+    rig.settle();
+    rig.shell->dispatch({Kind::Turn, Control::Knob2, -1}, ++rig.now);
+    rig.settle();
+    CHECK((pixels(true, false) == original));
+    rig.shell->dispatch({Kind::Turn, Control::Knob1, -1}, ++rig.now);
+    rig.shell->dispatch({Kind::Release, Control::Shift, 0}, ++rig.now);
+    rig.settle();
+    CHECK((pixels(false, false) == original));
+
+    rig.signal.view.held = false;
+    rig.signal.view.first = rig.signal.view.total;
+    rig.tap(1176, 582);
+    rig.play(0.25);
+    CHECK(upright(pixels(false, true)));
+    rig.tap(1016, 582);
+    rig.play(0.25);
+    CHECK(upright(pixels(true, true)));
+    rig.values.set("meter.scopeView", 0, 2);
+    rig.play(0.25);
+    CHECK_FALSE(rig.drewText("FLIP X"));
+    CHECK_FALSE(rig.drewText("FLIP Y"));
+}
+
 TEST_CASE("snapshot.oscilloscope: sharp strokes do not thicken and clear within TRAIL", "[snapshot][scope]")
 {
     for (bool xy : {false, true})

@@ -1,7 +1,7 @@
 // OSCILLOSCOPE (screen `mixer.scope`, opened by a touch on STEREO IMAGE's vectorscope; its back arrow goes back there).
 // Template Full, context bar menu. Knob strip OSCILLOSCOPE: INPUT 1 (METER's own choice), INPUT 2, VIEW, TIME, GAIN,
 // TRIGGER, with CHANNEL on its SHIFT page; in PHASE and XY, where a time and a trigger mean nothing, TRAIL and CHANNEL stand
-// in their places (MasterMeterParams.h). Reads view "meter.scope" (ScopeView.h); while it is open it sends
+// in their places. XY adds FLIP X and FLIP Y on SHIFT. Reads "meter.scope" (ScopeView.h); while open it sends
 // `meter.keepScope`. A touch on the picture holds it, another lets it run: `meter.holdScope`.
 //
 // Body (canvas lpx; content y 152–632), one panel with the picture over all of it and the readings lightly at its edges:
@@ -30,6 +30,7 @@
 #include "gui/screens/mixer/ScopeView.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Theme.h"
+#include "gui/widgets/Button.h"
 
 #include <algorithm>
 #include <array>
@@ -56,6 +57,7 @@ constexpr int kDivisions = 10;
 constexpr float kAutoReach = 0.85f, kLeastGainDb = -12.0f, kMostGainDb = 36.0f; // AUTO turns down louder ones too
 // PHASE
 constexpr RectF kRing {40, 168, ScopeRing::kSide, ScopeRing::kSide};
+constexpr RectF kFlipX {944, 552, 144, 60}, kFlipY {1104, 552, 144, 60};
 constexpr float kBandX = 608, kBandStep = 88, kBandW = 32, kBandTop = 248, kBandBottom = 520;
 constexpr float kReadX = 1240; // the readings' right edge
 constexpr double kReadoutMs = 200.0;
@@ -66,15 +68,18 @@ struct Settings
     double seconds = 0.02;
     float gainDb = kZoomAuto, trailSeconds = 0.08f;
     int trigger = 0;
-    float signature = 0; // changes when any knob does
+    bool flipX = false, flipY = false;
+    bool operator==(const Settings&) const = default;
 };
 Settings settingsOf(ScreenHost* host) noexcept
 {
     const float v = meterValue(host, "meter.scopeView"), t = meterValue(host, "meter.scopeTime"),
                 g = meterValue(host, "meter.scopeGain"), r = meterValue(host, "meter.scopeTrigger"),
                 l = meterValue(host, "meter.scopeTrail");
-    return {scopeMode(v), scopeSeconds(t), scopeGainDb(g), scopeTrailSeconds(l), scopeTrigger(r),
-            v + 10 * t + 100 * g + 1000 * r + 10000 * l};
+    const auto mode = scopeMode(v);
+    return {mode, scopeSeconds(t), scopeGainDb(g), scopeTrailSeconds(l), scopeTrigger(r),
+            mode == ScopeMode::XY && meterValue(host, "meter.scopeFlipX") >= 0.5f,
+            mode == ScopeMode::XY && meterValue(host, "meter.scopeFlipY") >= 0.5f};
 }
 
 constexpr StripSpec kScopeStrip {
@@ -87,6 +92,10 @@ constexpr StripSpec kPhaseStrip {
     .tab = "OSCILLOSCOPE",
     .columns = {"meter.scope1", "meter.scope2", "meter.scopeView", "meter.scopeTrail", "meter.scopeGain",
                 "meter.scopeChannel"}};
+constexpr StripSpec kXYStrip {.tab = kPhaseStrip.tab,
+                              .columns = kPhaseStrip.columns,
+                              .shiftColumns = {"meter.scopeFlipX", "meter.scopeFlipY"},
+                              .shiftTab = "XY"};
 
 class OscilloscopePage final : public Widget, public StripOwner
 {
@@ -102,13 +111,12 @@ public:
         const View& now = v != nullptr ? *v : kEmpty;
         const auto s = settingsOf(host_);
         const double elapsed = std::clamp(ctx.nowMs - steppedMs_, 0.0, MasterMeterMotion::kStallMs);
-        const bool snap =
-            ctx.nowMs - steppedMs_ > MasterMeterMotion::kStallMs || now.first != take_ || s.mode != drawnMode_;
-        drawnMode_ = s.mode;
+        const bool frozenArt = s.mode == ScopeMode::XY && now.held;
+        const bool snap = now.first != take_ || s.mode != drawnSettings_.mode ||
+                          (! frozenArt && ctx.nowMs - steppedMs_ > MasterMeterMotion::kStallMs);
         steppedMs_ = ctx.nowMs;
         take_ = now.first;
         drawnSerial_ = now.serial;
-        drawnSettings_ = s.signature;
         moving_ = false;
         if (snap || ctx.nowMs - readMs_ >= kReadoutMs || now.held != read_.held || now.live != read_.live)
         {
@@ -121,19 +129,22 @@ public:
             phase(dl, ctx, now, s, seconds, snap);
         else
             wave(dl, ctx, now, s, seconds, snap);
+        drawnSettings_ = s;
     }
 
     bool dirty(double nowMs) const override
     {
         keepAlive(nowMs);
         const View* v = view();
-        return (v != nullptr && v->serial != drawnSerial_) || moving_ || settingsOf(host_).signature != drawnSettings_;
+        return (v != nullptr && v->serial != drawnSerial_) || moving_ || settingsOf(host_) != drawnSettings_;
     }
 
     const StripSpec* contextualStrip() const override
     {
         const auto mode = scopeMode(meterValue(host_, "meter.scopeView"));
-        return mode == ScopeMode::Phase || mode == ScopeMode::XY ? &kPhaseStrip : nullptr;
+        if (mode == ScopeMode::XY)
+            return &kXYStrip;
+        return mode == ScopeMode::Phase ? &kPhaseStrip : nullptr;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -141,6 +152,16 @@ public:
         if (host_ == nullptr || ! touch::isTouch(e) || e.value != touch::kDown ||
             ! contains(kPanel, touch::x(e), touch::y(e)))
             return false;
+        if (scopeMode(meterValue(host_, "meter.scopeView")) == ScopeMode::XY)
+        {
+            const float x = touch::x(e), y = touch::y(e);
+            if (contains(kFlipX, x, y) || contains(kFlipY, x, y))
+            {
+                const auto key = contains(kFlipX, x, y) ? "meter.scopeFlipX" : "meter.scopeFlipY";
+                host_->values().set(key, 0, meterValue(host_, key) >= 0.5f ? 0.0f : 1.0f);
+                return true;
+            }
+        }
         host_->command({"meter.holdScope"});
         return true;
     }
@@ -370,11 +391,14 @@ private:
                     1.0f / px);
         if (snap)
             ring_.clear();
+        else if (xy)
+            ring_.mirror(s.flipX != drawnSettings_.flipX, s.flipY != drawnSettings_.flipY);
         // PHASE normalises each input for comparing angles. XY preserves their amplitude ratio.
         const auto peaks = ring_.take(v, s.trailSeconds);
         if (xy)
         {
-            glideGain(gains_[0], s, std::max(peaks.x, peaks.y), 0.95f, seconds, snap);
+            if (ring_.fresh() || ! v.held)
+                glideGain(gains_[0], s, std::max(peaks.x, peaks.y), 0.95f, seconds, snap);
             gains_[1] = gains_[0];
         }
         else
@@ -383,12 +407,17 @@ private:
             glideGain(gains_[1], s, peaks.y, ScopeRing::kReach, seconds, snap);
         }
         if (ring_.fresh() || ! v.held) // held, the light stays as it is
-            ring_.draw(v, {gains_[0].linear(), gains_[1].linear()}, seconds, s.trailSeconds);
+        {
+            const float x = gains_[0].linear(), y = gains_[1].linear();
+            ring_.draw(v, {s.flipX ? -x : x, s.flipY ? -y : y}, seconds, s.trailSeconds);
+        }
         moving_ = moving_ || (ring_.glowing() && ! v.held);
         if (xy)
         {
             constexpr float side = ScopeRing::kArtSide;
             dl.image({kPanel.x + (kPanel.w - side) / 2, kPanel.y, side, side}, ring_.image(), opacityOf(p));
+            Button::draw(dl, ctx, kFlipX, {"FLIP X", s.flipX ? ButtonStyle::Primary : ButtonStyle::Plain});
+            Button::draw(dl, ctx, kFlipY, {"FLIP Y", s.flipY ? ButtonStyle::Primary : ButtonStyle::Plain});
             if (v.held)
                 dl.text(kRing.x, CapMid {kTimeRow}, Align::Left, TextStyleId::Label, p.warn, "HOLD");
             return;
@@ -504,7 +533,7 @@ private:
     ScreenHost* host_ = nullptr;
     RectF bounds_ {};
     mutable std::uint64_t drawnSerial_ = ~0ull, take_ = ~0ull;
-    mutable float drawnSettings_ = -1;
+    mutable Settings drawnSettings_ {};
     mutable double keptAliveMs_ = -1e18, steppedMs_ = -1e18, readMs_ = -1e18;
     mutable ScopeTrace trace_;
     mutable ScopeRing ring_;
@@ -512,7 +541,6 @@ private:
     mutable std::array<Glide, StereoImageView::kSignals> bands_ {};
     mutable std::array<Gain, View::kTraces> gains_ {}; // WAVE, OVERLAY: the first is both's
     mutable View read_ {}; // refreshed every kReadoutMs
-    mutable ScopeMode drawnMode_ = ScopeMode::Wave;
     mutable bool moving_ = false;
 };
 

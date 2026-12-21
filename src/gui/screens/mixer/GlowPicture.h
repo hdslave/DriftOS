@@ -41,6 +41,7 @@ public:
     // With a uniform beam, supply the panel and beam colours here instead of setting ink() per pixel.
     void settle(bool light, std::uint32_t face = 0, std::uint32_t beam = 0);
     void clear() noexcept;
+    void mirror(bool x, bool y) noexcept; // reflect the existing light, keeping its age and intensity
 
     void fade(float seconds, float trailSeconds) noexcept;
     // Light at (x, y) in pixels from the top left, shared by the four it lies between; outside: nothing.
