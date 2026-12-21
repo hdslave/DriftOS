@@ -42,6 +42,7 @@ struct ParamColumnModel
     int motionLane = -1;           // the badge's lane (UiCommand motion.open's b)
     bool mappedName = false;       // named MIDI assignment, shown at full caption size
     bool pinned = false;           // keep this parameter on its HOME encoder
+    bool mutedCaption = false;     // use the muted label ink regardless of whether the parameter can be locked
 };
 
 class ParamColumn final : public Widget

@@ -119,7 +119,9 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     const auto& p = ctx.palette;
     const auto strip = s.muted ? theme::withOpacity(colour, 0.50f) : colour;
     const bool setting = m.variant == TrackTileModel::Variant::Setting;
-    const RectF chip{r.x + (setting ? 12 : kHomeInset), r.y + (setting ? 14 : 9 * kPanelPixel),
+    const auto snapToPixel = [](float position) { return std::round(position / kPanelPixel) * kPanelPixel; };
+    const RectF chip{setting ? r.x + 12 : snapToPixel(r.x) + kHomeInset,
+                     setting ? r.y + 14 : snapToPixel(r.y) + 9 * kPanelPixel,
                      setting ? 36 : 18 * kPanelPixel, setting ? 28 : 17 * kPanelPixel};
     dl.fill(chip, strip, 1);
     draw::classicTrackNumber(dl, chip, p.onAccent, number, setting);

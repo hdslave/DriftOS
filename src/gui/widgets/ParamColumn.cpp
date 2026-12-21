@@ -95,7 +95,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const float labelWidth = scrollCaption ? captionRoom : spacedTextWidth(ctx.measure, captionStyle, label, spacing);
     const float captionY = L::columnCaptionY + (p.noir ? 1.6f : 0.0f);
     const auto captionInk = s.lockable ? p.mod : (c.compactReadout ? p.text2 : p.text1);
-    const auto labelInk = c.disabled || (c.inactive && ! c.mappedName) ? p.text3 : captionInk;
+    const auto labelInk = c.mutedCaption || c.disabled || (c.inactive && ! c.mappedName) ? p.text3 : captionInk;
     if (scrollCaption)
         TrackTile::drawName(dl, ctx, cx - captionRoom / 2, captionY + capMidAboveCentre(captionStyle), captionRoom,
                             captionStyle, labelInk, label);

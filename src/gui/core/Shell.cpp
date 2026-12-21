@@ -586,6 +586,7 @@ void Shell::updateStripModel(double nowMs)
         m.tab = t;
     const auto scope = state_.trackScope();
     const bool homeReadout = state_.skin == theme::Skin::Classic && focus_.screen == "home" && ! popupStrip_;
+    m.borderBelowTab = homeReadout;
     const bool mode2000 = values_ != nullptr && screens::amp2000::on(*this, state_.selectedTrack);
     bool live = false;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
@@ -598,6 +599,8 @@ void Shell::updateStripModel(double nowMs)
         const auto key = boundKey_[n];
         c.spec = mode2000 ? screens::amp2000::column(key, spec) : spec;
         c.compactReadout = homeReadout;
+        c.mutedCaption = homeReadout &&
+                         (key == "playback.stretch" || key == "playback.loop" || key == "track.triggerMode");
         c.value = values_->get(key, scope);
         if (state_.stepHeld > 0)
         {
