@@ -1,6 +1,6 @@
 // PLUGIN (track.plugin; freesp16 PR #16's OPEN UI page, plan §10.2; v1 ui/screens/plugin/PluginScreen.cpp): the
 // selected track's CLAP instrument in the current scene. Template full, context bar trackContext (BACK + track box),
-// parent TRACK MENU (its OPEN UI); view plugin.page (PluginView.h), commands in Commands.md.
+// parent TRACK MENU (its PLUGIN card); view plugin.page (PluginView.h), commands in Commands.md.
 //   - With org.sixteen.screen/2: the plug-in's canvas fills the body, 1:1 on the unit's panel (780 × 285 px at
 //     {16, 152} lpx); a touch that starts inside it, the rotary and its push go to the plug-in. The page opens the
 //     canvas while it is shown (plugin.screen); the app renders it when the plug-in asks and hands over the rectangles

@@ -11,7 +11,9 @@
 #include "app/views/Areas.h"
 #include "base/Log.h"
 #include "base/rt/RealtimeContract.h"
+#include "domain/Chords.h"
 #include "domain/EngineSync.h"
+#include "domain/Recorder.h"
 #include "domain/SceneOps.h"
 #include "engine/Engine.h"
 
@@ -1093,12 +1095,8 @@ TEST_CASE("AUTOMATION: the knob and a new point start at the recorded value unde
     CHECK(volume.locked);
 }
 
-TEST_CASE("AUTOMATION: PLUGIN tracks show note and mixer locks, with orphaned FX locks excluded",
-          "[app][motion-lanes]")
+TEST_CASE("AUTOMATION: PLUGIN steps leave only mixer locks in the lane and step counts", "[app][motion-lanes]")
 {
-    // The Discord report: TRACK MENU said "2 PARAMS · 4 STEPS" (midi.note + midi.length on four steps — what
-    // recording pads on a PLUGIN track writes) while AUTOMATION and MOTION both showed nothing: MotionPart's slot
-    // list skipped every midi.* slot off MIDI/AS-1 tracks, so the editor found no lane for them.
     edit::CommandBus bus;
     app::GuiHost host {bus, nullptr, ""};
     auto& shell = host.shell();
@@ -1116,12 +1114,12 @@ TEST_CASE("AUTOMATION: PLUGIN tracks show note and mixer locks, with orphaned FX
 
     const auto* mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
     REQUIRE(mv != nullptr);
-    CHECK(mv->lane(static_cast<int>(model::LockSlot::MidiNote)));
-    CHECK(mv->lane(static_cast<int>(model::LockSlot::MidiLength)));
+    CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::MidiNote)));
+    CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::MidiLength)));
     CHECK(mv->lane(static_cast<int>(model::LockSlot::Volume)));
     CHECK(mv->lane(static_cast<int>(model::LockSlot::Pan)));
     CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::Fx1P1)));
-    CHECK(mv->stepsMask.count() == 6);
+    CHECK(mv->stepsMask.count() == 2);
 
     double now = 1000;
     const auto textsOf = [&] {
@@ -1142,25 +1140,25 @@ TEST_CASE("AUTOMATION: PLUGIN tracks show note and mixer locks, with orphaned FX
 
     REQUIRE(shell.open("track.menu"));
     const auto menuTexts = textsOf();
-    CHECK(hasText(menuTexts, "4 PARAMS · 6 STEPS"));
+    CHECK(hasText(menuTexts, "2 PARAMS · 2 STEPS"));
     CHECK_FALSE(hasText(menuTexts, "NO AUTOMATION"));
 
     REQUIRE(shell.open("track.motion"));
     const auto motionTexts = textsOf();
     CHECK_FALSE(hasText(motionTexts, "NO AUTOMATION ON THIS TRACK"));
-    CHECK(hasText(motionTexts, "NOTE"));
-    CHECK(hasText(motionTexts, "LENGTH"));
+    CHECK_FALSE(hasText(motionTexts, "NOTE"));
+    CHECK_FALSE(hasText(motionTexts, "LENGTH"));
     CHECK(hasText(motionTexts, "VOLUME"));
     CHECK(hasText(motionTexts, "PAN"));
 
     scene.patterns[0].setLock({0, 0, model::LockSlot::Note8, 12.0});
     mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
     REQUIRE(mv != nullptr);
-    CHECK(mv->lane(static_cast<int>(model::LockSlot::Note8)));
+    CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::Note8)));
     scene.tracks[0].type = model::TrackType::As1;
     mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
     REQUIRE(mv != nullptr);
-    CHECK(mv->lane(static_cast<int>(model::LockSlot::MidiNote)));
+    CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::MidiNote)));
     CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::Note8)));
 }
 
@@ -1191,4 +1189,61 @@ TEST_CASE("AUTOMATION: overview step counts follow the active pattern length", "
     REQUIRE(mv != nullptr);
     CHECK(mv->stepsMask[later]);
     CHECK(mv->recordedSteps[later]);
+}
+
+TEST_CASE("Recorded notes and written chords survive clearing automation", "[app][motion-lanes][chord-mode]")
+{
+    using Slot = model::LockSlot;
+    Area a;
+    auto& scene = doc(a.bus).scenes[0];
+    auto& track = scene.tracks[0];
+    track.type = model::TrackType::Midi;
+    track.motionRec = true;
+    auto& pattern = scene.patterns[0];
+    domain::Recorder recorder(a.bus);
+    engine::EngineEvent event;
+    event.kind = engine::EngineEvent::Kind::RecordedHit;
+    event.origin = engine::EngineEvent::kOriginMidi;
+    event.pitched = true;
+    event.track = event.scene = event.pattern = event.step = 0;
+    event.value = 93;
+    REQUIRE(recorder.onEvent(event, 0, 0));
+    event.semitones = 7;
+    REQUIRE(recorder.onEvent(event, 0, 0));
+    event.kind = engine::EngineEvent::Kind::RecordedLength;
+    event.amount = 2.5f;
+    REQUIRE(recorder.onEvent(event, 0, 0));
+    recorder.update(false, false);
+    REQUIRE(pattern.lock(0, 0, Slot::Note2));
+    REQUIRE(pattern.lock(0, 0, Slot::MidiVelocity));
+    REQUIRE(pattern.lock(0, 0, Slot::MidiLength));
+    REQUIRE(domain::chords::write(a.bus, {}, 3, {48, 52, 55, 59, 62, 65, 67, 71}, -12, 91, 3));
+    const auto notes = pattern;
+    const auto motion = [&] { return static_cast<const gui::screens::MotionView*>(a.router.view("motion")); };
+    const auto* view = motion();
+    REQUIRE(view);
+    CHECK(view->lanes == 0);
+    CHECK(view->lanesHi == 0);
+    CHECK(view->stepsMask.none());
+    CHECK(view->recordedLanes == 0);
+    for (const auto& lock : notes.locks)
+    {
+        const int slot = static_cast<int>(lock.slot);
+        CHECK(std::none_of(view->slots.begin(), view->slots.end(), [slot](auto s) { return s.slot == slot; }));
+        CHECK_FALSE(a.cmd("motion.addLane", 0, slot));
+        CHECK_FALSE(a.cmd("motion.clearStep", 0, slot, lock.step));
+        CHECK_FALSE(a.cmd("motion.clear", 0, slot));
+    }
+    for (auto key : {"midi.note", "midi.note8", "midi.length", "midi.velocity", "midi.strum"})
+        CHECK_FALSE(domain::scenes::recordMotionPoint(a.bus.project(), 0, 0, 0, key, 2, 1));
+    REQUIRE(a.bus.execute(domain::scenes::recordMotionPoint(a.bus.project(), 0, 0, 0, "midi.pitchBend", 2, 100)));
+    pattern.setLock({3, 0, Slot::Aftertouch, 80});
+    CHECK(motion()->lane(static_cast<int>(Slot::Aftertouch)));
+    CHECK(motion()->recordedLanes == 1);
+    REQUIRE(a.cmd("motion.confirmClearAll", 0, 2));
+    CHECK(pattern == notes);
+    CHECK(track.motion.empty());
+    REQUIRE(a.bus.undo());
+    CHECK(pattern.lock(3, 0, Slot::Aftertouch));
+    CHECK(track.motion.size() == 1);
 }

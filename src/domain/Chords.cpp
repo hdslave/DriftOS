@@ -117,6 +117,61 @@ std::string_view take(std::string_view& s, char delimiter)
     return prefix;
 }
 
+// Two matching rows of triads and sevenths, each ending on the octave.
+Bank scaleBank(const char* title, int tonic, std::array<int, 7> scale, int firstVoices = 3)
+{
+    const auto note = [&](int degree) { return tonic + scale[degree % 7] + 12 * (degree / 7); };
+    Bank bank{title, "DriftOS - Scales", {}};
+    for (int voices = firstVoices; voices <= 4; ++voices)
+        for (int i = 0; i < 8; ++i)
+        {
+            Shape pad;
+            pad.root = pc(note(i));
+            for (int j = 0; j < voices; ++j)
+                pad.keys.push_back(note(i + 2 * j));
+            bank.pads.push_back(std::move(pad));
+        }
+    return bank;
+}
+
+std::vector<Bank> factoryBanks()
+{
+    auto first = scaleBank("First light", 48, {0, 2, 4, 5, 7, 9, 11}, 4);
+    first.category = "DriftOS";
+    std::vector<Bank> banks;
+    banks.push_back(std::move(first));
+    banks.push_back(scaleBank("G major", 43, {0, 2, 4, 5, 7, 9, 11}));
+    banks.push_back(scaleBank("A minor", 45, {0, 2, 3, 5, 7, 8, 10}));
+    banks.push_back(scaleBank("C Dorian", 48, {0, 2, 3, 5, 7, 9, 10}));
+    banks.push_back(scaleBank("F# Phrygian", 42, {0, 1, 3, 5, 7, 8, 10}));
+    banks.push_back(scaleBank("D Lydian", 50, {0, 2, 4, 6, 7, 9, 11}));
+    banks.push_back(scaleBank("C Mixolydian", 48, {0, 2, 4, 5, 7, 9, 10}));
+    banks.push_back(scaleBank("E Locrian", 52, {0, 1, 3, 5, 6, 8, 10}));
+
+    // Progressions use the lower eight pads, leaving the upper rows for kept voicings.
+    banks.push_back({"Velvet", "DriftOS - Soul",
+                     {{{48, 55, 59, 62, 64}, 0, {}}, {{47, 54, 57, 62, 66}, 11, {}},
+                      {{40, 52, 56, 59, 62}, 4, {}}, {{45, 52, 55, 59, 60}, 9, {}},
+                      {{41, 48, 52, 55, 57}, 5, {}}, {{40, 47, 50, 54, 55}, 4, {}},
+                      {{38, 45, 48, 52, 53}, 2, {}}, {{43, 50, 53, 59, 64}, 7, {}}}});
+    banks.push_back({"Afterglow", "DriftOS - House",
+                     {{{41, 48, 51, 56, 60}, 5, {}}, {{44, 51, 55, 60, 63}, 8, {}},
+                      {{46, 53, 56, 60, 61}, 10, {}}, {{48, 55, 58, 62, 63}, 0, {}},
+                      {{49, 56, 60, 63, 65}, 1, {}}, {{51, 58, 61, 65, 67}, 3, {}},
+                      {{43, 49, 53, 58}, 7, {}}, {{48, 55, 58, 64}, 0, {}}}});
+    banks.push_back({"Suspended", "DriftOS - Ambient",
+                     {{{50, 57, 64, 69}, 2, {}}, {{48, 55, 62, 67}, 0, {}},
+                      {{43, 50, 57, 62}, 7, {}}, {{45, 52, 59, 64}, 9, {}},
+                      {{50, 57, 62, 67}, 2, {}}, {{48, 55, 60, 65}, 0, {}},
+                      {{43, 50, 55, 60}, 7, {}}, {{45, 52, 57, 62}, 9, {}}}});
+    banks.push_back({"Turnaround", "DriftOS - Blues",
+                     {{{48, 52, 55, 58}, 0, {}}, {{41, 48, 51, 57}, 5, {}},
+                      {{48, 52, 55, 58, 62}, 0, {}}, {{42, 48, 51, 57}, 6, {}},
+                      {{43, 48, 52, 58}, 0, {}}, {{45, 49, 52, 55}, 9, {}},
+                      {{38, 45, 48, 54, 64}, 2, {}}, {{43, 50, 53, 59, 69}, 7, {}}}});
+    return banks;
+}
+
 bool allowed(const model::Track& track, const Keys& keys, int strum)
 {
     if (! valid(keys, strum) || track.isFrozen() || track.type == model::TrackType::Thru ||
@@ -289,17 +344,16 @@ Result build(Shape played, Controls c)
 
 std::vector<Bank> library(std::string_view text)
 {
-    Bank demo{"First light", "DriftOS", {}};
-    for (const int k : {48, 50, 52, 53, 55, 57, 59, 60})
-    {
-        const bool minor = k == 50 || k == 52 || k == 57 || k == 59;
-        demo.pads.push_back(
-            {{k, k + (minor ? 3 : 4), k + (k == 59 ? 6 : 7), k + (minor || k == 55 ? 10 : 11)}, pc(k), {}});
-    }
-    std::vector<Bank> out{std::move(demo)};
-    if (take(text, '\n') != "DriftOS Chords 1")
+    auto out = factoryBanks();
+    const auto limit = out.size() + 512;
+    if (text.starts_with("\xEF\xBB\xBF"))
+        text.remove_prefix(3);
+    auto header = take(text, '\n');
+    if (header.ends_with('\r'))
+        header.remove_suffix(1);
+    if (header != "DriftOS Chords 1")
         return out;
-    while (! text.empty() && out.size() <= 512)
+    while (! text.empty() && out.size() < limit)
     {
         auto line = take(text, '\n');
         if (line.ends_with('\r'))

@@ -577,13 +577,13 @@ TEST_CASE("track menu: a PLUGIN track's PLUGIN card shows an instrument and NOTE
         fx.settle();
         const auto& cmds = fx.dl.commands();
         const auto& p = gui::theme::palette(fx.shell->state().skin);
-        // The first card (PLUGIN) and the seventh (NOTE): their thumbnails, 8 lpx inside, from 42 lpx under the top
+        // The first card (NOTE) and the second (PLUGIN): their thumbnails, 8 lpx inside, from 42 lpx under the top
         // to 10 lpx above the foot.
         const auto well = [](int slot) {
             const auto r = gui::ModuleCard::rect(slot, true);
             return gui::RectF {r.x + 8, r.y + 42, r.w - 16, r.h - 52};
         };
-        const auto plugin = well(0), note = well(6);
+        const auto note = well(0), plugin = well(1);
         // A keyboard's seven white keys (as tall as the thumbnail less 28): on NOTE, not on PLUGIN.
         const auto keys = [&](gui::RectF t) {
             return std::count_if(cmds.begin(), cmds.end(), [&](const auto& c) {

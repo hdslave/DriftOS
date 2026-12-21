@@ -1,4 +1,5 @@
 #include "app/ModelParamSource.h"
+#include "domain/NoteSteps.h"
 
 #include "app/MidiPresetDefaults.h"
 
@@ -482,6 +483,8 @@ std::string_view ModelParamSource::motionKey(std::string_view key, std::uint16_t
     const auto* p = params::find(key);
     if (p == nullptr)
         return fallback_ != nullptr ? fallback_->motionKey(key, scope) : std::string_view {};
+    if (p->lockSlot && domain::stepNoteLock(*p->lockSlot))
+        return {};
     return scopeOf(*p, scope).isTrack() ? p->key : std::string_view {};
 }
 

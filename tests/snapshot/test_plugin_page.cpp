@@ -2,7 +2,7 @@
 // demo plugin.page view: the host's parameter page (name, vendor, ‹ PG n/m ›, PRESETS, SELECT PLUGIN, BYPASS, six
 // cards), the plug-in's canvas as a DrawList image (also through the screen slide) with touches, the rotary and its
 // push sent to the plug-in, SHIFT + push's PLUGIN menu, the empty state; the six encoders as the plug-in's parameters
-// (SHIFT: slots 7–8) sending plugin.turn; OPEN UI and the PLUGIN card opening the page; BYPASS through the page, the
+// (SHIFT: slots 7–8) sending plugin.turn; the PLUGIN card opening the page; BYPASS through the page, the
 // menu and the TRACK MENU's BYPASS mode (the parameter plugin.bypass); PRESETS (gui/screens/plugin/PluginPresets.cpp)
 // from the page, the menu and the TRACK MENU over a demo plugin.presets source: the list, a load, SAVE PLUGIN PRESET
 // and REPLACE PRESET. A frozen track's TRACK MENU: what its print holds drawn disabled, passed by the focus, refused.
@@ -468,13 +468,14 @@ TEST_CASE("plugin page: opened on a track without a plug-in, the pads select as 
     CHECK(fx.shell->state().selectedTrack == 3);
 }
 
-TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the card binds its encoders; BYPASS mode",
+TEST_CASE("track menu: SET SCALE opens the pad map and the PLUGIN card opens the instrument",
           "[snapshot][plugin][trackmenu]")
 {
     PageFixture fx;
     REQUIRE(fx.shell->open("track.menu"));
     fx.settle();
-    CHECK(fx.drew("OPEN UI"));
+    CHECK_FALSE(fx.drew("OPEN UI"));
+    CHECK(fx.drew("SET SCALE"));
     CHECK(fx.drew("SELECT PLUGIN"));
     // The seven-place row starts with NOTE and then PLUGIN. A title that shows whole inside
     // its card is one still, centred title. A longer one keeps its caption in place and the plug-in's name scrolls
@@ -570,9 +571,9 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     fx.send(hal::Control::Back, Kind::Press);
     REQUIRE(fx.shell->current().id == "track.menu");
 
-    // OPEN UI (the fourth header action).
+    // The fourth header action edits this instrument's pad map.
     fx.tap(1088 + 80, 168 + 36);
-    CHECK(fx.shell->current().id == "track.plugin");
+    CHECK(fx.shell->current().id == "track.setScaleMidi");
     fx.send(hal::Control::Back, Kind::Press);
     REQUIRE(fx.shell->current().id == "track.menu");
 
@@ -587,13 +588,15 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     fx.tap(card.x + card.w / 2, card.y + card.h / 2);
     CHECK(fx.shell->current().id == "track.menu"); // a bypassed module's page does not open (the manual, p.36)
 
-    // Without a plug-in, OPEN UI and the card open the list.
+    // An empty PLUGIN card opens the list.
     fx.value("plugin.bypass");
     fx.values.set("plugin.bypass", fx.shell->state().trackScope(), 0);
     fx.select.current = -1;
     fx.select.currentName = {};
     fx.settle();
-    fx.tap(1088 + 80, 168 + 36);
+    fx.tap(card.x + card.w / 2, card.y + card.h / 2);
+    if (fx.list() == nullptr)
+        fx.tap(card.x + card.w / 2, card.y + card.h / 2);
     CHECK(fx.shell->current().id == "track.menu");
     CHECK(fx.list() != nullptr);
 }
@@ -980,7 +983,7 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
 
     clip.state = State::Frozen;
     fx.settle();
-    for (const auto* text : {"PRESETS", "SELECT PLUGIN", "OPEN UI", "NOTE", "SEQUENCE", "MIDI FX1", "MIDI FX3", "FROZEN : "})
+    for (const auto* text : {"PRESETS", "SELECT PLUGIN", "SET SCALE", "NOTE", "SEQUENCE", "MIDI FX1", "MIDI FX3", "FROZEN : "})
     {
         INFO(text);
         CHECK(ink(text) == palette.text3);
@@ -995,7 +998,7 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
     CHECK(fx.shell->strip().model().tab == "TRACK MENU");
     {
         const auto seen = tabs();
-        for (const auto* tab : {"PRESETS", "SELECT PLUGIN", "Main", "NOTE", "SEQUENCE"})
+        for (const auto* tab : {"PRESETS", "SELECT PLUGIN", "SET SCALE", "Main", "NOTE", "SEQUENCE"})
         {
             INFO(tab);
             CHECK_FALSE(seen.contains(tab));
@@ -1016,7 +1019,7 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
     fx.tap(card.x + card.w / 2, card.y + card.h / 2);
     CHECK(fx.shell->current().id == "track.menu");
     CHECK(fx.shell->strip().model().tab != "Main");
-    fx.tap(1088 + 80, 168 + 36); // OPEN UI
+    fx.tap(1088 + 80, 168 + 36); // SET SCALE
     CHECK(fx.shell->current().id == "track.menu");
     tapNow(note.x + note.w / 2, note.y + note.h / 2);
     CHECK(fx.shell->current().id == "track.menu");

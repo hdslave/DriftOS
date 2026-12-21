@@ -1214,6 +1214,33 @@ TEST_CASE("surface in the app: HOME shows note controls for MIDI and AS-1")
     CHECK(label(0) == "VOLUME");
 }
 
+TEST_CASE("SET SCALE on the plug-in menu lowers its pad pitches and keeps the other tracks unchanged", "[scale-selector]")
+{
+    Rig r;
+    auto p = model::newProject();
+    for (int t : {0, 1})
+        p->scenes[0].tracks[t].type = model::TrackType::Plugin;
+    r.bus.replaceProject(std::move(p));
+    auto& shell = r.gui.shell();
+    gui::DrawList dl;
+    REQUIRE(shell.open("track.menu"));
+    shell.frame(dl, r.now);
+    r.touch(1168, 204);
+    REQUIRE(r.screen() == "track.setScaleMidi");
+    shell.frame(dl, r.now);
+    const auto& tracks = r.bus.project().scenes[0].tracks;
+    REQUIRE(tracks[0].midiScale.rootNote == 60);
+    r.ev(Kind::Turn, Control::Knob3, -12);
+    shell.frame(dl, r.now);
+    CHECK(tracks[0].midiScale.rootNote == 48);
+    CHECK(tracks[1].midiScale.rootNote == 60);
+    r.ev(Kind::Turn, Control::Knob1, -1);
+    shell.frame(dl, r.now);
+    CHECK(tracks[0].midiScale.degreeOffset == -4);
+    CHECK(tracks[1].midiScale.degreeOffset == 0);
+    CHECK(tracks[0].midi.notes[0] == 60);
+}
+
 TEST_CASE("surface in the app: MIDI SCALE AREA moves by four degrees and keeps the old page")
 {
     Rig r;

@@ -64,6 +64,16 @@ public:
     std::unique_ptr<DjsSection> djs;
     void forward(const hal::ControlEvent& e, double nowMs) override
     {
+        // With Chord Lock, leave the current screen and its encoders alone. The surface
+        // still owns pad modifiers, and popups keep first use of their pads.
+        if (hal::isPad(e.control) && shell_.current().id != "track.chords" && lockedPads())
+        {
+            using Kind = hal::ControlEvent::Kind;
+            if (e.kind == Kind::Press || e.kind == Kind::Release)
+                shell_.command({"chords.pad", hal::indexOf(e.control) - 1, e.source,
+                                e.kind == Kind::Release ? 0 : e.value > 0 ? e.value : 100});
+            return;
+        }
         if (! djs || ! djs->control(e))
             shell_.dispatch(e, nowMs);
     }
@@ -104,6 +114,11 @@ public:
         return true;
     }
     bool blocksNavigation() const override { return shell_.blocksNavigation(); }
+    bool lockedPads() const
+    {
+        return ! shell_.topPopup() && shell_.state().padMuteView == gui::UiState::PadMuteView::None &&
+               shell_.view("chords.locked") != nullptr;
+    }
     std::uint32_t captures() const override
     {
         const auto id = shell_.current().id;
@@ -111,7 +126,9 @@ public:
         for (const auto& c : kCaptures)
             if (c.screen == id)
                 mask = c.mask;
-        if (id == "track.chords" && ! shell_.topPopup() &&
+        if (lockedPads())
+            mask = (mask & ~(surface::kSharePads | surface::kShareTrackPads)) | surface::kCapturePads;
+        else if (id == "track.chords" && ! shell_.topPopup() &&
             shell_.state().padMuteView == gui::UiState::PadMuteView::None)
             if (const auto* v = shell_.viewAs<gui::screens::ChordView>("chords"); v && v->mode == 2 && ! v->more)
                 mask |= surface::kCapturePads;
@@ -309,6 +326,8 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
 
 SurfaceHost::~SurfaceHost()
 {
+    if (engine_)
+        engine_->triggers().setSilent(false);
     if (engine_ != nullptr && exchangeHook_ != 0)
         engine_->sync().removeExchangeHook(exchangeHook_);
     if (engine_ != nullptr && unpostedHook_ != 0)
@@ -319,6 +338,8 @@ void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
     nowMs_ = std::max(nowMs_, nowMs);
     router_.handle(e, nowMs);
+    if (engine_)
+        engine_->triggers().setSilent(perf_.padsSilent());
     changed_ = true;
 }
 
@@ -432,6 +453,8 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
     router_.frame(nowMs);
+    if (engine_)
+        engine_->triggers().setSilent(perf_.padsSilent());
     // The status row: REC armed, the pads' MUTE / SOLO badge.
     auto& st = shell_.state();
     st.recArmed = perf_.recArmed();

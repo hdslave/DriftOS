@@ -37,6 +37,9 @@ struct Preview
     std::int8_t strum = 0;
     model::TrackType type = model::TrackType::Plugin;
     float length = 1.0f;
+    // A touch lift lets a short tap finish its timed audition. An empty preview stops immediately.
+    enum class Gate : std::uint8_t { Timed, Hold, Lift };
+    Gate gate = Gate::Timed;
 };
 
 struct Attack

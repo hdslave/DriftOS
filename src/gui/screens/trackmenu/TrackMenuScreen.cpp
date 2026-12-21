@@ -18,8 +18,8 @@
 //     it; BACK from a module page returns with the focus on that module (UI-009).
 //   - Opened: focus on BROWSE (SAMPLE, UI-222), SAMPLING/EDIT (THRU), SELECT CH (MIDI / AS-1), SELECT PLUGIN (PLUGIN,
 //     freesp16 PR #16: the PLUGIN card names the track's CLAP instrument, view plugin.select; SELECT PLUGIN opens the
-//     list, OPEN UI and the card the PLUGIN page — the list while the track holds no plug-in; the card and OPEN UI
-//     bind the encoders to the plug-in's parameters, gui/screens/plugin/PluginKnobs.h; PRESETS, left of SELECT
+//     list. The card opens the PLUGIN page or the list for an empty slot. It binds the encoders to
+//     the plug-in's parameters, gui/screens/plugin/PluginKnobs.h. PRESETS, left of SELECT
 //     PLUGIN, opens the plug-in's presets, gui/screens/plugin/PluginPresets.h).
 //   - THRU's SOURCE names the side (INT / USB tag), the device (LINE IN or the USB interface's name) and the channel;
 //     knob 1 steps it, a tap or push opens THRU SOURCE (gui/popups/SourcePopup.cpp: device, then channel).
@@ -61,6 +61,7 @@
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/ampenvelope/AmpStrip.h"
+#include "gui/screens/miditrack/ChordView.h"
 #include "gui/screens/miditrack/MidiCcStrip.h"
 #include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/screens/mixer/MidiMix.h"
@@ -136,7 +137,14 @@ constexpr StripSpec kPlaybackStrip {"PLAYBACK",
 // stock firmware place trig chance (its 6th encoder); a held step locks that step's chance instead.
 constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
     kSeqStrip {"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
-    kNoteStrip {"NOTE", {}}, kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
+    kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
+constexpr StripSpec kNoteStrip {"NOTE", {"chords.lock", "chords.set", "chords.transpose", "chords.invert",
+                                         "chords.voices", "chords.strum"}};
+constexpr std::array<ColumnSpec, base::kKnobs> kChordColumns {{
+    {"Chord Lock", ColumnSpec::Kind::Bool}, {"Chord Set", ColumnSpec::Kind::Enum},
+    {"Transpose", ColumnSpec::Kind::Integer, -24, 24}, {"Invert", ColumnSpec::Kind::Integer, -7, 7},
+    {"Voices", ColumnSpec::Kind::Integer, 0, 8}, {"Strum", ColumnSpec::Kind::Integer, -40, 40},
+}};
 constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}}, kEditStrip {"SAMPLING/EDIT", {}},
     kSelectChStrip {"SELECT CH", {}}, kAs1BankStrip {"BANK SELECT", {}}, kAs1ProgStrip {"PROG CHANGE", {}},
     // The MIDI track's BANK SELECT / PROG CHANGE values (midi.*)
@@ -285,7 +293,7 @@ constexpr Chain kChains[kModes + 3] = {
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
       Action {AK::Button, "PRESETS", "plugin.presets", {}, &kPresetsStrip},
       Action {AK::Button, "SELECT PLUGIN", "plugin.select", {}, &kSelectPluginStrip},
-      Action {AK::Button, "OPEN UI", "track.plugin", {}, &kPluginStrip}},
+      Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      2},
     // External Synth, another synth preset: the MIDI track's header
     {kSynthCards,
@@ -434,15 +442,30 @@ public:
                (v != nullptr && v->changes != pluginChanges_); // the plug-in's values on the strip
     }
 
-    // --- StripOwner: the plug-in's encoders while the PLUGIN card or OPEN UI holds the focus ------------------------
+    // --- StripOwner: the focused card's encoders ---------------------------------------------------------------
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        if (boundStrip_ == &kNoteStrip)
+            for (std::size_t i = 0; i < kChordColumns.size(); ++i)
+                if (key == kNoteStrip.columns[i])
+                    return &kChordColumns[i];
         if (key == amp::kDestination)
             return &amp::kDestColumn;
         return MidiFxKnobs::isKey(key) ? midiFxKnobs_.stripSpec(key) : knobs_.stripSpec(key);
     }
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
+        if (boundStrip_ == &kNoteStrip && host_ != nullptr)
+        {
+            if (const auto* v = host_->viewAs<ChordView>("chords"))
+            {
+                c.stepped = true;
+                c.valueText = v->menuValues[column0];
+            }
+            else
+                c.disabled = true;
+            return;
+        }
         if (boundStrip_ == &amp::kStrip && host_ != nullptr)
             return amp::column(*host_, column0, c);
         if (midiFxKnobs_.stripColumn(c))
@@ -456,6 +479,8 @@ public:
     }
     bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
     {
+        if (boundStrip_ == &kNoteStrip && host_ != nullptr)
+            return host_->command({"chords.edit", static_cast<int>(ChordAction::MenuTurn), column0, detents});
         if (boundStrip_ == &amp::kStrip && host_ != nullptr)
             return amp::turn(*host_, spec, detents);
         if (midiFxKnobs_.stripTurn(spec, detents, fine))
@@ -463,6 +488,12 @@ public:
         if (const int page = focusedCcPage(); page > 0)
             return ccStrip_.turn(page, column0, detents, fine);
         return PluginKnobs::isKey(boundKey(column0)) && knobs_.stripTurn(column0, detents, fine);
+    }
+    UiCommand stripTapCommand(int column0) const override
+    {
+        if (boundStrip_ == &kNoteStrip && (column0 == 0 || column0 == 1))
+            return {"chords.edit", static_cast<int>(column0 == 0 ? ChordAction::MenuTurn : ChordAction::Bank)};
+        return {};
     }
     bool stripReset(int column0, std::string_view key) override
     {
@@ -854,8 +885,6 @@ private:
             const auto& a = c.actions[static_cast<std::size_t>(i)];
             if (a.kind == AK::Toggle && ! a.binds.empty())
                 setTrackParam(*host_, a.binds, t, trackFlag(*host_, a.binds, t) ? 0.0f : 1.0f);
-            else if (a.opens == "track.plugin" && ! holdsPlugin())
-                host_->open("plugin.select"); // OPEN UI without a plug-in: the list
             else if (! a.opens.empty())
                 host_->open(a.opens);
             return;
@@ -866,7 +895,10 @@ private:
                      : i == kMotionItem ? std::string_view("track.motion")
                                         : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
         if (opens == "track.plugin" && ! holdsPlugin())
-            opens = "plugin.select"; // nothing to show yet: the list
+        {
+            host_->open("plugin.select"); // the picker stays on this screen, with no return focus to save
+            return;
+        }
         if (opens == "track.rack") // the place under the rotary, as a tap on it: open the device, or add one
         {
             const auto* v = rackView();
@@ -1234,7 +1266,7 @@ private:
     }
 
     // A frozen track's print holds its instrument and its notes until UNFREEZE: the PLUGIN card, PRESETS, SELECT
-    // PLUGIN, OPEN UI, NOTE, SEQUENCE and the MIDI FX tiles are drawn disabled, the focus passes them and a tap says why.
+    // PLUGIN, SET SCALE, NOTE, SEQUENCE and the MIDI FX tiles are drawn disabled, the focus passes them and a tap says why.
     // FX, MIXER, LFO, MOTION, MOTION RECORD, MUTE MODE and the name stay live: they act on the print.
     bool frozenHeld(int i) const
     {
@@ -1247,7 +1279,7 @@ private:
         if (i < 0 || i >= kCard0)
             return false;
         const auto* strip = chain().actions[static_cast<std::size_t>(i)].strip;
-        return strip == &kPluginStrip || strip == &kSelectPluginStrip || strip == &kPresetsStrip;
+        return strip == &kScaleStrip || strip == &kSelectPluginStrip || strip == &kPresetsStrip;
     }
     void settleFocus() const
     {

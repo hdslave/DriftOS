@@ -11,6 +11,7 @@
 #include "base/FxSlot.h"
 
 #include "domain/FxEdits.h"
+#include "domain/NoteSteps.h"
 #include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
@@ -37,6 +38,11 @@ namespace app::track
 {
 namespace
 {
+bool noteData(int slot) noexcept
+{
+    return slot >= 0 && slot < model::kLockSlotCount && domain::stepNoteLock(static_cast<model::LockSlot>(slot));
+}
+
 bool midiType(model::TrackType t) noexcept
 {
     return t == model::TrackType::Midi || t == model::TrackType::As1;
@@ -114,6 +120,8 @@ struct MotionPart
             if (lane.pattern != sh.pattern() || lane.points.empty())
                 continue;
             const int slot = lockSlotOfParam(lane.param);
+            if (noteData(slot))
+                continue;
             if (slot >= 0 && slot < gui::screens::MotionView::kSlotBits)
                 setSlotBit(view.recordedSlots, view.recordedSlotsHi, slot);
             else
@@ -124,7 +132,7 @@ struct MotionPart
                         view.recordedSteps[static_cast<int>(point.position)] = true;
         }
         const bool midi = midiType(track.type);
-        const bool notes = midi || track.type == model::TrackType::Plugin;
+        const bool midiControls = midi || track.type == model::TrackType::Plugin;
         const bool grain = track.playback.stretch == model::StretchMode::Grain;
         const bool wave = track.playback.stretch == model::StretchMode::Wave;
         for (int s = 0; s < model::kLockSlotCount; ++s)
@@ -148,10 +156,7 @@ struct MotionPart
             if (spec == nullptr)
                 continue;
             const bool midiKey = spec->key.substr(0, 5) == "midi.";
-            const bool chordNote = s != static_cast<int>(model::LockSlot::MidiNote) &&
-                                   model::noteSlot(static_cast<model::LockSlot>(s));
-            // Plug-in tracks have note locks alongside their existing track and mixer locks.
-            if ((midiKey ? ! notes : midi) || (chordNote && track.usesAs1()))
+            if (noteData(s) || (midiKey ? ! midiControls : midi))
                 continue;
             if (spec->group == "GRAIN" && ! grain && ! view.lane(s) && ! view.isRecorded(s)) // GRAIN knobs: on GRAIN tracks (or recorded)
                 continue;
@@ -289,7 +294,8 @@ struct MotionPart
         for (std::size_t i = 0; i < lanes.size(); ++i)
         {
             const auto& lane = lanes[i];
-            if (lane.pattern != patternIx)
+            const int slot = lockSlotOfParam(lane.param);
+            if (lane.pattern != patternIx || noteData(slot))
                 continue;
             laneName(lane.param, laneNames[i]);
             gui::screens::MotionLaneRow row;
@@ -299,7 +305,7 @@ struct MotionPart
             row.on = lane.enabled;
             row.recording = sh.ctx.motionMoving && sh.ctx.motionMoving(sceneIx, patternIx, t, lane.param);
             row.points = static_cast<int>(lane.points.size());
-            row.lockSlot = lockSlotOfParam(lane.param);
+            row.lockSlot = slot;
             // The playback's own line (engine::mod::buildMotion's normalising and order, motionValueAt between points).
             if (const auto* spec = params::find(lane.param); spec != nullptr && ! lane.points.empty())
             {
@@ -448,11 +454,13 @@ void registerMotion(UiRouter& r, Shared& sh)
         return domain::clearLocks(part->sh.bus(), part->at(c.a), c.b, c.c) > 0;
     });
     r.addCommand("motion.clear", [part](const gui::UiCommand& c) {
+        if (noteData(c.b))
+            return false;
         part->clearParameter(c.a, c.b, c.c);
         return true;
     });
     r.addCommand("motion.addLane", [part](const gui::UiCommand& c) {
-        if (c.b < 0 || c.b >= model::kLockSlotCount)
+        if (c.b < 0 || c.b >= model::kLockSlotCount || noteData(c.b))
             return false;
         part->fill(); // the lane list of the current selection
         part->setAdded(c.b, true);

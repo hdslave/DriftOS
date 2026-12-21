@@ -12,3 +12,7 @@ The `track.chords` screen reads `chords` (ChordView). The `chords.edit` command 
 a key, step, pad or column index in b and detents or pad velocity in c. Keys are absolute MIDI notes. Steps are
 zero-based within the pattern. The track area owns drafts, the clipboard and user banks. Write and Default go
 through the command bus. Previews travel through the engine bridge without recording or editing the document.
+Pad uses a positive velocity for a physical press and zero for touch. Release identifies the pad in b or uses
+−1 for touch. The hardware command `chords.pad` carries the pad index, source and velocity (zero on release).
+The surface reads `chords.locked` to capture pads on other screens. MenuTurn adjusts the NOTE card's six
+controls, with zero detents on the first column toggling Chord Lock. AutoBuild toggles automatic page selection for filled steps in this session.

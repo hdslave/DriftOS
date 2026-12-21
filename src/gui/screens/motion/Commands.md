@@ -2,7 +2,7 @@
 
 - `motion.clearStep` — a = track 0–15, b = lock slot, c = step 0–127: removes that step's point (CLEAR STEP; a push on the zoomed lane's point).
 - `motion.clear` — a = track, b = lock slot (or −1 for recorded-only), c = recorded lane index: removes the lane's step locks, its ADD PARAMETER entry, and any matching recorded motion lane in this pattern (CLEAR PARAMETER; v1 `clearMotion` with one slot). The screen toasts "MOTION CLEARED".
-- `motion.confirmClearAll` — a = track, b = the lane count: asks the destructive message "CLEAR ALL MOTION" / "Clear the motion of N parameter(s) on track T, this pattern?" (CANCEL default / CLEAR) and, on CLEAR, clears every slot, the added lanes, and every recorded motion lane of the track in this pattern. Changing the project, scene or pattern cancels the pending clear.
+- `motion.confirmClearAll` — a = track, b = the lane count: asks the destructive message "CLEAR ALL MOTION" / "Clear the motion of N parameter(s) on track T, this pattern?" (CANCEL default / CLEAR) and, on CLEAR, clears automation slots, the added lanes, and every recorded motion lane of the track in this pattern. Changing the project, scene or pattern cancels the pending clear.
 - `motion.addLane` — sent by the `motion.addParameter` popup (owned by the popups lane), a = track, b = lock slot: the domain sets the slot's bit in `MotionView::added` until a point is drawn; the screen selects the new lane.
 
 Points are written with `ParamSource::setLock(key, trackScope, step 1–128, value)` (drawing, the strip's lane column, a push on an empty zoomed step); v1's `editMotion` coalesced one stroke into one undo step (the domain's to group). MOTION RECORD writes `track.motionRec`.
@@ -10,7 +10,7 @@ Points are written with `ParamSource::setLock(key, trackScope, step 1–128, val
 Popup ids opened: `motion.addParameter` (grouped list of `MotionView::slots` without a lane, track groups and available insert knobs grouped by device slot; title ADD PARAMETER).
 
 The graph, point counts and cursor use the playing pattern length, including the BAR MODE limit.
-A PLUGIN track exposes note locks alongside its track and mixer parameters. The AS-1 profile omits chord intervals.
+Pitches, velocity, length and strum belong to sequencer steps. Lane selection, counts and automation clears skip those fields.
 
 The four visible rows combine step locks from `motion` (MotionView.h) with recorded curves from `motion.lanes` (MotionLanesView.h). A rotary push zooms a lockable lane or opens MOTION for a recorded-only lane.
 

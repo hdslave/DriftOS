@@ -58,8 +58,10 @@ template <class Add> void buttons(const ChordView& v, Add add)
         add(Hit{{854, 364, 410, 58}, Action::Numbers, 0, v.numbers ? "SHOW NAMES" : "SHOW MIDI"});
         add(Hit{{16, 430, 412, 60}, Action::Clear, 0, "CLEAR STEP", false, ! v.occupied()});
         add(Hit{{436, 430, 410, 60}, Action::Reset, 0, "RESET KNOBS"});
+        add(Hit{{854, 430, v.mono ? 252.0f : 410.0f, 60}, Action::AutoBuild, 0,
+                v.autoBuild ? "AUTO BUILD ON" : "AUTO BUILD OFF", v.autoBuild});
         if (v.mono)
-            add(Hit{{854, 430, 410, 60}, Action::Mono, 0, v.policy, true});
+            add(Hit{{1114, 430, 150, 60}, Action::Mono, 0, v.policy, true});
     }
     else if (v.mode == 2)
     {
@@ -207,8 +209,16 @@ public:
             return false;
         if (hal::isStep(event.control) && event.kind == hal::ControlEvent::Kind::Press)
             return act(Action::Step, v->bar * base::kStepsPerBar + hal::indexOf(event.control) - 1);
-        if (v->mode == 2 && ! v->more && hal::isPad(event.control) && event.kind == hal::ControlEvent::Kind::Press)
-            return act(Action::Pad, hal::indexOf(event.control) - 1, event.value);
+        if ((v->padLock || (v->mode == 2 && ! v->more)) && hal::isPad(event.control))
+        {
+            const int pad = hal::indexOf(event.control) - 1;
+            if (event.kind == hal::ControlEvent::Kind::Press || event.kind == hal::ControlEvent::Kind::Release)
+                return host_->command({"chords.pad", pad, event.source,
+                                       event.kind == hal::ControlEvent::Kind::Release ? 0
+                                       : event.value > 0 ? event.value : 100});
+        }
+        if (touch::isTouch(event) && event.value == touch::kUp)
+            return act(Action::Release, -1);
         if (event.control == hal::Control::Selector && event.kind == hal::ControlEvent::Kind::Turn)
             return act(Action::Step, std::clamp(v->step + event.value, 0, v->length - 1));
         if (! touch::isTouch(event) || event.value != touch::kDown)

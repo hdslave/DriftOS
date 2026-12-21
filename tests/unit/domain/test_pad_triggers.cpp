@@ -58,7 +58,16 @@ TEST_CASE("the fast path plays a pad through the pad curve and releases it")
     CHECK(ev[0].velocity == 64);
     CHECK(triggers.hits() == 1);
 
+    // A screen has claimed the pads, but the engine has not yet processed its pad state.
+    triggers.setSilent(true);
     triggers.padRelease(base::PadIndex::fromNumber(3), 0);
+    triggers.padHit(base::PadIndex::fromNumber(1), 120, 0);
+    ev = block(*eng);
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].kind == engine::notes::NoteKind::Off);
+    CHECK(ev[0].track == 2);
+    CHECK(triggers.hits() == 1);
+    triggers.setSilent(false);
     triggers.padHit(base::PadIndex {}, 100, 0); // not a pad: ignored
     block(*eng);
     CHECK(triggers.dropped() == 0);

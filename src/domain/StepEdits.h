@@ -89,7 +89,7 @@ bool addStepNote(edit::CommandBus&, TrackPattern, int step, int pitch, model::Tr
 bool removeStepNote(edit::CommandBus&, TrackPattern, int step, int slot);
 
 // MOTION (motion/Commands.md): one step's lock of a slot, a slot's every lock, or every lock of the track (no slot)
-// in the pattern. The number of locks removed (0: no command).
+// in the pattern. These operations and lockedSlots skip sequencer note data. Returns the number removed.
 int clearLocks(edit::CommandBus&, TrackPattern, int slot, int step = -1);
 int clearAllLocks(edit::CommandBus&, TrackPattern);
 // Bit s = lock slot s holds a lock of the track on a step < length (as BAR MODE plays it); steps: bit n = step n holds

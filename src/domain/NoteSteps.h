@@ -17,6 +17,12 @@ struct Track;
 
 namespace domain
 {
+// These locks describe the notes of a sequencer step. Automation must leave them intact.
+constexpr bool stepNoteLock(model::LockSlot slot) noexcept
+{
+    return model::noteSlot(slot) || slot == model::LockSlot::MidiVelocity || slot == model::LockSlot::MidiLength;
+}
+
 // One sounding key of a step: its MIDI pitch and chord slot (0 = the root).
 struct StepNote
 {

@@ -1,4 +1,6 @@
+#include "app/EngineHost.h"
 #include "app/GuiHost.h"
+#include "app/SurfaceHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 #include "domain/Chords.h"
@@ -63,13 +65,42 @@ TEST_CASE("User banks accept complete named sets and reject malformed rows", "[c
             text += "\tDm/F|2|69,65,74";
         text += "\n";
     }
+    const auto first = ch::library("").size();
     const auto sets = ch::library(text);
-    REQUIRE(sets.size() == 3);
-    CHECK(sets[1].pads.size() == 8);
-    CHECK(sets[2].pads.size() == base::kPads);
-    CHECK(sets[1].pads.front().keys == ch::Keys{65, 69, 74});
-    CHECK(ch::symbol(sets[1].pads.front()) == "Dm/F");
-    CHECK(ch::library("invalid").size() == 1);
+    REQUIRE(sets.size() == first + 2);
+    CHECK(sets[first].pads.size() == 8);
+    CHECK(sets[first + 1].pads.size() == base::kPads);
+    CHECK(sets[first].pads.front().keys == ch::Keys{65, 69, 74});
+    CHECK(ch::symbol(sets[first].pads.front()) == "Dm/F");
+    CHECK(ch::library("invalid").size() == first);
+    text.replace(0, text.find('\n'), "\xEF\xBB\xBF" "DriftOS Chords 1\r");
+    CHECK(ch::library(text).size() == first + 2);
+    const auto row = text.substr(text.find('\n') + 1);
+    for (int i = 0; i < 256; ++i)
+        text += row;
+    CHECK(ch::library(text).size() == first + 512);
+}
+
+TEST_CASE("Built-in chord pads cover scales and progressions without a user file", "[chord-mode]")
+{
+    const auto banks = ch::library("");
+    REQUIRE(banks.size() == 12);
+    CHECK(banks.front().title == "First light");
+    CHECK(banks.front().pads.size() == 8);
+    CHECK(banks.front().pads.front().keys == ch::Keys{48, 52, 55, 59});
+    CHECK(banks.front().pads.back().keys == ch::Keys{60, 64, 67, 71});
+    for (const auto& bank : banks)
+    {
+        CAPTURE(bank.title);
+        CHECK((bank.pads.size() == 8 || bank.pads.size() == base::kPads));
+        for (const auto& pad : bank.pads)
+        {
+            REQUIRE(ch::build(pad, {}).shape.keys == pad.keys);
+            CHECK(ch::symbol(pad) != "Custom");
+            CHECK(pad.keys.front() >= 36);
+            CHECK(pad.keys.back() <= 84);
+        }
+    }
 }
 
 TEST_CASE("NOTE auditions, writes, advances, recalls and undoes on the selected instrument", "[chord-mode]")
@@ -250,4 +281,279 @@ TEST_CASE("NOTE and SET SCALE expose the same editor, step keys and encoder stri
     frame();
     CHECK(v->mode == 2);
     CHECK(v->selectedPad == 0);
+}
+
+TEST_CASE("Step selection recalls the notes without leaving Chord Pads unless Auto Build is on", "[chord-mode]")
+{
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    edit::CommandBus bus(std::move(project));
+    REQUIRE(ch::write(bus, {}, 1, {57, 60, 64}, -3, 87, 1.5));
+    REQUIRE(ch::write(bus, {}, 2, {62}, 0, 96, 1));
+    const auto saved = bus.project().scenes[0].patterns[0];
+    app::GuiHost host(bus, nullptr, {});
+    auto& shell = host.shell();
+    REQUIRE(shell.open("track.chords"));
+    double now = 1000;
+    gui::DrawList draw;
+    const auto frame = [&] {
+        draw.clear();
+        shell.frame(draw, now += 100);
+    };
+    const auto tap = [&](int x, int y) {
+        for (auto kind : {hal::TouchEvent::Kind::Down, hal::TouchEvent::Kind::Up})
+            host.touch({kind, x * 5 / 8, y * 5 / 8}, ++now);
+        frame();
+    };
+    frame();
+    tap(590, 174);
+    const auto* v = shell.viewAs<ChordView>("chords");
+    REQUIRE(v);
+    REQUIRE_FALSE(v->autoBuild);
+    using enum hal::ControlEvent::Kind;
+    host.control({Turn, hal::Control::Selector, 1}, ++now);
+    frame();
+    CHECK(v->step == 1);
+    CHECK(v->mode == 2);
+    CHECK(v->sourceNotes == "A4 C5 E5");
+    tap(350, 176);
+    CHECK(v->mode == 1);
+    CHECK(v->resultNotes == "A4 C5 E5");
+    CHECK(v->values[5] == "-15 ms");
+    tap(590, 174);
+    tap(208, 530);
+    CHECK(v->mode == 2);
+    CHECK(v->sourceNotes == "D5");
+    tap(800, 175);
+    tap(960, 450);
+    REQUIRE(v->autoBuild);
+    tap(800, 175);
+    host.control({Press, hal::step(2)}, ++now);
+    host.control({Release, hal::step(2)}, ++now);
+    frame();
+    CHECK(v->mode == 1);
+    CHECK(v->resultNotes == "A4 C5 E5");
+    tap(208, 530);
+    CHECK(v->mode == 0);
+    CHECK(bus.project().scenes[0].patterns[0] == saved);
+}
+
+TEST_CASE("Plug-in chord auditions follow the latest held control and stop on leaving", "[chord-mode]")
+{
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    edit::CommandBus bus(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    engine.sync().installProject(bus.project());
+    app::GuiHost host(bus, &engine, {});
+    auto& shell = host.shell();
+    REQUIRE(shell.open("track.chords"));
+    double now = 1000;
+    gui::DrawList draw;
+    shell.frame(draw, now);
+    REQUIRE(host.router().command({"chords.edit", static_cast<int>(ChordAction::Mode), 2}));
+    using enum hal::ControlEvent::Kind;
+    using TouchKind = hal::TouchEvent::Kind;
+    int ons = 0, offs = 0;
+    const auto run = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i)
+        {
+            engine.engine().process({.frames = engine::kBlockFrames});
+            for (const auto& event : engine.engine().router().performanceEvents())
+                if (event.source == engine::notes::NoteSource::Preview)
+                {
+                    ons += event.kind == engine::notes::NoteKind::On;
+                    offs += event.kind == engine::notes::NoteKind::Off;
+                }
+        }
+    };
+    run(4);
+    host.control({Press, hal::pad(1), 99}, ++now);
+    run(210);
+    REQUIRE(ons == 1);
+    CHECK(offs == 0);
+    host.control({Press, hal::pad(2), 99}, ++now);
+    run(1);
+    CHECK(ons == 2);
+    CHECK(offs == 1);
+    host.control({Release, hal::pad(1)}, ++now);
+    run(1);
+    CHECK(offs == 1);
+    host.control({Release, hal::pad(2)}, ++now);
+    run(1);
+    CHECK(offs == 2);
+
+    host.touch({TouchKind::Down, 72, 290}, ++now);
+    run(210);
+    CHECK(ons == 3);
+    CHECK(offs == 2);
+    host.touch({TouchKind::Up, 72, 290}, ++now);
+    run(1);
+    CHECK(offs == 3);
+    // A quick touchscreen tap in a single audio block still gets a timed preview.
+    host.touch({TouchKind::Down, 72, 290}, ++now);
+    host.touch({TouchKind::Up, 72, 290}, ++now);
+    run(1);
+    CHECK(ons == 4);
+    CHECK(offs == 3);
+    run(210);
+    CHECK(offs == 4);
+    host.control({Press, hal::pad(1), 99}, ++now);
+    run(1);
+    CHECK(ons == 5);
+    shell.back();
+    host.router().frame(++now);
+    run(1);
+    CHECK(offs == 5);
+}
+
+TEST_CASE("NOTE focus locks the active bank to the selected track across plug-in pages", "[app][chord-mode]")
+{
+    auto project = model::newProject();
+    for (int i : {0, 1})
+        project->scenes[0].tracks[i].type = model::TrackType::Plugin;
+    edit::CommandBus bus(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    engine.sync().installProject(bus.project());
+    app::GuiHost host(bus, &engine, {});
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList draw;
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    const auto frame = [&] {
+        draw.clear();
+        host.router().frame(now);
+        shell.frame(draw, now);
+        now += 125;
+    };
+    const auto& cols = shell.strip().model().columns;
+    const auto focus = [&] {
+        REQUIRE(shell.open("track.menu"));
+        frame();
+        host.control({Turn, Selector, -24}, now++);
+        frame();
+        for (int i = 0; i < 15 && (! cols[0].spec || cols[0].spec->label != "Chord Lock"); ++i)
+        {
+            host.control({Turn, Selector, 1}, now++);
+            frame();
+        }
+        REQUIRE(cols[0].spec);
+        REQUIRE(cols[0].spec->label == "Chord Lock");
+    };
+    int ons = 0, offs = 0;
+    const auto process = [&] {
+        engine.engine().process({.frames = engine::kBlockFrames});
+        for (const auto& e : engine.engine().router().performanceEvents())
+        {
+            CHECK(e.source != engine::notes::NoteSource::Pad);
+            if (e.source == engine::notes::NoteSource::Preview)
+            {
+                CHECK(e.track == 0);
+                ons += e.kind == engine::notes::NoteKind::On;
+                offs += e.kind == engine::notes::NoteKind::Off;
+            }
+        }
+    };
+    // Apply the project installation before the first performance gesture.
+    for (int i = 0; i < 4; ++i)
+        process();
+    focus();
+    host.surface().router().setDirectPads(true);
+    for (const auto& col : cols)
+        REQUIRE(col.spec);
+    REQUIRE(cols[0].valueText == "OFF");
+    CHECK(cols[1].valueText == "First light");
+    host.control({Turn, Knob1, 1}, now++);
+    host.control({Turn, Knob2, 1}, now++);
+    host.control({Turn, Knob3, 2}, now++);
+    frame();
+    REQUIRE(cols[0].valueText == "ON");
+    REQUIRE(cols[1].valueText == "G major");
+    CHECK(cols[2].valueText == "+2 st");
+    REQUIRE(shell.view("chords.locked"));
+    // Panel events reach the live queue before the next block applies its pad mode messages.
+    REQUIRE(host.surface().router().performer().padsSilent());
+    engine.triggers().padHit(base::PadIndex::fromNumber(2), 97, 0);
+    CHECK(engine.triggers().hits() == 0);
+    host.control({Press, hal::pad(2), 97}, now++);
+    process();
+    REQUIRE(ons == 1);
+    REQUIRE(shell.open("track.plugin"));
+    frame();
+    process();
+    CHECK(offs == 0);
+    host.control({Release, hal::pad(2), 0, hal::kSourceMidi}, now++);
+    process();
+    CHECK(offs == 0); // a different controller cannot cut off the held panel pad
+    engine.triggers().padRelease(base::PadIndex::fromNumber(2), 0);
+    host.control({Release, hal::pad(2)}, now++);
+    process();
+    REQUIRE(offs == 1);
+    host.control({Press, hal::pad(3), 93}, now++);
+    frame();
+    process();
+    const auto* v = shell.viewAs<ChordView>("chords");
+    REQUIRE(v);
+    CHECK(v->selectedPad == 2);
+    CHECK(v->output[49]); // B minor transposed up two semitones
+    CHECK(shell.current().id == "track.plugin");
+    CHECK(shell.state().selectedTrack == 1);
+    CHECK(ons == 2);
+    shell.selectTrack(2);
+    frame();
+    process();
+    CHECK(offs == 2);
+    CHECK_FALSE(shell.view("chords.locked"));
+    host.control({Release, hal::pad(3)}, now++);
+    shell.selectTrack(1);
+    focus();
+    REQUIRE(cols[0].valueText == "ON");
+    host.control({Press, hal::pad(4), 101}, now++);
+    process();
+    CHECK(ons == 3);
+    host.control({Turn, Knob1, -1}, now++);
+    frame();
+    process();
+    CHECK(offs == 3);
+    CHECK_FALSE(shell.view("chords.locked"));
+    host.control({Release, hal::pad(4)}, now++);
+    CHECK(shell.state().selectedTrack == 1);
+}
+
+TEST_CASE("ROLL edits the eighth pitch of a step chord independently", "[app][chord-mode][roll]")
+{
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    edit::CommandBus bus(std::move(project));
+    REQUIRE(ch::write(bus, {}, 1, {48, 52, 55, 59, 62, 65, 69, 72}, 0, 90, 1));
+    app::GuiHost host(bus, nullptr, {});
+    auto& shell = host.shell();
+    REQUIRE(shell.open("track.sequence"));
+    double now = 1000;
+    gui::DrawList draw;
+    const auto frame = [&] {
+        draw.clear();
+        shell.frame(draw, now);
+        now += 300;
+    };
+    frame();
+    host.touch({hal::TouchEvent::Kind::Down, 680, 207}, now++);
+    host.touch({hal::TouchEvent::Kind::Up, 680, 207}, now++);
+    frame();
+    using enum hal::ControlEvent::Kind;
+    for (int i = 0; i < base::kMidiNotesPerStep; ++i)
+    {
+        host.control({Press, hal::step(2)}, now++);
+        host.control({Release, hal::step(2)}, now++);
+        frame();
+    }
+    REQUIRE(shell.strip().model().columns[5].valueText == "C6");
+    host.control({Turn, hal::Control::Knob6, 1}, now++);
+    frame();
+    const auto& pattern = bus.project().scenes[0].patterns[0];
+    REQUIRE(pattern.lock(1, 0, model::kNoteSlots[7]));
+    CHECK(pattern.lock(1, 0, model::kNoteSlots[7])->value == 36);
+    CHECK(pattern.lock(1, 0, model::kNoteSlots[6])->value == 21);
+    CHECK(pattern.lock(1, 0, model::kNoteSlots[0])->value == 48);
 }

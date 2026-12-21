@@ -596,7 +596,8 @@ int NoteRouter::strumFrames(int scene, const NoteEvent& e) const noexcept
 // full producer queue. Only the current block borrows the preview lock storage.
 void NoteRouter::collectPreview(double bpm) noexcept
 {
-    if (previewFrames_ > 0 && (changedPreview_ || previewFrames_ <= kBlockFrames))
+    const bool due = preview_.gate == Preview::Gate::Timed && previewFrames_ <= kBlockFrames;
+    if (previewFrames_ > 0 && (changedPreview_ || due))
     {
         previewOff_.frame = static_cast<std::uint8_t>(changedPreview_ ? 0 : previewFrames_ - 1);
         if (! push(previewOff_))
@@ -641,7 +642,7 @@ void NoteRouter::collectPreview(double bpm) noexcept
                          + attackDelay(p.strum, 1, p.count > 1 ? 2 : 1, rate_);
     }
     if (previewFrames_ > 0)
-        previewFrames_ -= kBlockFrames;
+        previewFrames_ = std::max(1, previewFrames_ - kBlockFrames); // held past the timer: release at frame zero
 }
 
 void NoteRouter::process(TouchArp* arp, double bpm) noexcept

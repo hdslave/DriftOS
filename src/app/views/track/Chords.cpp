@@ -31,7 +31,7 @@ struct Draft
     ch::Controls knobs;
     int mode = 0, step = 0, octave = 4, bank = 0, selected = -1, advance = 1;
     int velocity = 100, quarters = 4, mono = 0;
-    bool overlay = false, more = false, transposeKeys = false, numbers = false;
+    bool padLock = false, overlay = false, more = false, transposeKeys = false, numbers = false;
     model::TrackType type = model::TrackType::Thru;
 };
 
@@ -97,6 +97,10 @@ struct Editor
     int replaceKeep = -1, undoStep = -1;
     std::uint64_t undoRevision = 0;
     bool pendingKeep = false, needsUpdate = true, auditioning = false;
+    // Only the control that started the current preview may end it.
+    static constexpr int timed = -2, touch = -1;
+    int held = timed, heldSource = 0;
+    bool stopPending = false;
     std::vector<int> undoSteps;
     std::uint64_t revision = 0;
     ch::Result result;
@@ -147,13 +151,14 @@ struct Editor
         const auto kind = pattern().cells[at.track][step].trig;
         return kind == model::Trig::Full || kind == model::Trig::Half;
     }
-    void load(ch::Shape shape, int ticks)
+    void load(ch::Shape shape, int ticks, bool selectMode = true)
     {
         auto& d = draft();
         d.played = std::move(shape);
         d.knobs = {};
         d.knobs.strum = std::clamp(ticks, -model::kMaxStrum, model::kMaxStrum);
-        d.mode = d.played.keys.size() > 1 ? 1 : 0;
+        if (selectMode)
+            d.mode = d.played.keys.size() > 1 ? 1 : 0;
         d.selected = -1;
         d.transposeKeys = false;
         if (! d.played.keys.empty())
@@ -162,7 +167,7 @@ struct Editor
     void recall(int step)
     {
         auto& d = draft();
-        load(read(step), locked(step, Slot::Strum, track().midi.strum));
+        load(read(step), locked(step, Slot::Strum, track().midi.strum), step < 0 || view.autoBuild);
         if (mono() && d.played.keys.size() > 1 && d.knobs.strum)
             d.mono = 2;
         d.velocity = track().midi.velocity > 0 ? std::clamp(track().midi.velocity, 1, 127) : 100;
@@ -177,11 +182,37 @@ struct Editor
             d.quarters = std::clamp(domain::stepNoteLengthTicks(pattern(), track().midi, at.track, step) / 30, 1, 256);
         }
     }
+    // The surface asks on every input and frame, including when the editor has never opened.
+    const bool* padLock() const
+    {
+        const int scene = sh.scene(), trackIndex = sh.track();
+        const auto& d = drafts[scene][trackIndex];
+        if (! d.padLock || sh.bus().generation() != generation)
+            return nullptr;
+        const auto& t = sh.project().scenes[scene].tracks[trackIndex];
+        return t.type == d.type && ! t.isFrozen() ? &d.padLock : nullptr;
+    }
     void stop()
     {
-        if (auditioning && sh.ctx.engine)
-            sh.ctx.engine->bridge().post(engine::notes::Preview{});
-        auditioning = false;
+        held = timed;
+        stopPending = auditioning && sh.ctx.engine && ! sh.ctx.engine->bridge().post(engine::notes::Preview{});
+        auditioning = stopPending; // retry a full bridge on the next UI frame
+    }
+    void release(int owner)
+    {
+        if (held == timed || held != owner)
+            return;
+        if (owner == touch && sh.ctx.engine)
+        {
+            engine::notes::Preview lift;
+            lift.gate = engine::notes::Preview::Gate::Lift;
+            if (sh.ctx.engine->bridge().post(lift))
+            {
+                held = timed;
+                return;
+            }
+        }
+        stop();
     }
     void sync()
     {
@@ -246,7 +277,7 @@ struct Editor
         }
         return {};
     }
-    void hear(bool original)
+    void hear(bool original, int owner = timed, int source = 0)
     {
         if (! original && ! result.error.empty())
             return;
@@ -264,11 +295,27 @@ struct Editor
         p.velocity = static_cast<std::uint8_t>(draft().velocity);
         p.length = static_cast<float>(draft().quarters) * 0.25f;
         p.strum = static_cast<std::int8_t>(original && ! mono() ? 0 : strum());
+        if (owner != timed && p.type == model::TrackType::Plugin)
+            p.gate = engine::notes::Preview::Gate::Hold;
         std::copy(keys.begin(), keys.end(), p.pitches.begin());
         if (! sh.ctx.engine->bridge().post(p))
             sh.toast("Preview busy");
         else
+        {
+            held = p.gate == engine::notes::Preview::Gate::Hold ? owner : timed;
+            heldSource = source;
+            stopPending = false;
             auditioning = true;
+        }
+    }
+    void selectBank(int index)
+    {
+        stop();
+        draft().bank = index;
+        draft().selected = -1;
+        draft().overlay = false;
+        pendingKeep = false;
+        needsUpdate = true;
     }
     void browse()
     {
@@ -296,19 +343,16 @@ struct Editor
         {
             if (! same() || i < 0 || i >= static_cast<int>(banks.size()))
                 return;
-            draft().bank = i;
-            draft().selected = -1;
-            draft().overlay = false;
-            needsUpdate = true;
+            selectBank(i);
         };
         sh.ctx.host->showList(std::move(list));
     }
-    void turn(int column, int by)
+    void turn(int column, int by, bool voicing)
     {
         auto& d = draft();
         auto& k = d.knobs;
         const auto adjust = [by](int& v, int lo, int hi) { v = std::clamp(v + by, lo, hi); };
-        if (d.mode && ! d.more)
+        if (voicing)
         {
             switch (column)
             {
@@ -401,16 +445,16 @@ struct Editor
             v.steps[i] = step < v.length && occupied(step) ? ch::symbol(read(step)) : "";
         }
         v.write = (v.occupied() ? "Replace " : "Write ") + ch::symbol(out) + "   /   Step " + number(d.step + 1);
+        v.padLock = d.padLock;
+        const int ticks = strum();
+        v.menuValues = {d.padLock ? "ON" : "OFF", banks[d.bank].title, signedText(k.transpose) + " st",
+                        signedText(k.invert), k.voices ? std::to_string(k.voices) : "Auto",
+                        ticks ? signedText(ticks * model::kStrumStepMs) + " ms" : "Off"};
         if (d.mode && ! d.more)
         {
             v.labels = {"Transpose", "Extend", "Invert", "Spread", "Voices", "Strum"};
-            const int ticks = strum();
-            v.values = {signedText(k.transpose) + " st",
-                        ch::extensions[k.extend],
-                        signedText(k.invert),
-                        ch::spreads[k.spread],
-                        k.voices ? std::to_string(k.voices) : "Auto",
-                        ticks ? signedText(ticks * model::kStrumStepMs) + " ms" : "Off"};
+            v.values = {v.menuValues[2], ch::extensions[k.extend], v.menuValues[3], ch::spreads[k.spread],
+                        v.menuValues[4], v.menuValues[5]};
         }
         else
         {
@@ -437,8 +481,24 @@ struct Editor
         return &view;
     }
 
-    bool act(Action a, int n, int by)
+    bool padEvent(int index, int source, int velocity)
     {
+        if (velocity == 0)
+        {
+            if (heldSource == source)
+                release(index);
+            return true;
+        }
+        sync();
+        return act(Action::Pad, index, velocity, source);
+    }
+    bool act(Action a, int n, int by, int source = 0)
+    {
+        if (a == Action::Release)
+        {
+            release(n);
+            return true;
+        }
         if (a == Action::Close)
         {
             stop();
@@ -456,10 +516,20 @@ struct Editor
             sh.toast("Pattern changed - review step");
             return true;
         }
-        fill();
+        // A locked panel pad can play while another screen owns the display. Defer building the
+        // 16 pad labels and step previews until a screen actually asks for the editor view.
+        const bool offscreenPad = a == Action::Pad && by > 0 && sh.ctx.host &&
+                                  sh.ctx.host->current().id != "track.chords";
+        if (offscreenPad)
+            pendingKeep = false;
+        else
+            fill();
         auto& d = draft();
         auto& keys = d.played.keys;
         bool audition = false;
+        int owner = timed;
+        if (held != timed && (a == Action::Mode || a == Action::More || a == Action::Bank))
+            stop();
         if (a != Action::Pad && a != Action::Keep)
             pendingKeep = false;
         switch (a)
@@ -500,6 +570,7 @@ struct Editor
                 d.selected = -1;
             }
             audition = true;
+            owner = touch;
             break;
         case Action::Pad:
             if (n < 0 || n >= base::kPads)
@@ -531,6 +602,7 @@ struct Editor
                 }
                 d.played = pad(n);
                 d.selected = n;
+                owner = by > 0 ? n : touch;
                 d.octave = std::clamp(keys.front() / 12, 0, 9);
                 audition = true;
             }
@@ -539,19 +611,40 @@ struct Editor
             d.octave = std::clamp(d.octave + n, 0, 9);
             break;
         case Action::Played:
-            hear(true);
+            hear(true, touch);
             return true;
         case Action::Result:
-            hear(false);
+            hear(false, touch);
             return true;
         case Action::Reset:
             d.knobs = {};
             d.transposeKeys = false;
             break;
-        case Action::Turn:
-            turn(n, std::clamp(by, -128, 128));
-            audition = d.mode && ! d.more;
+        case Action::MenuTurn:
+            if (n == 0)
+            {
+                d.padLock = by == 0 ? ! d.padLock : by > 0;
+                if (! d.padLock)
+                    stop();
+            }
+            else if (n == 1)
+                selectBank(std::clamp(d.bank + by, 0, static_cast<int>(banks.size()) - 1));
+            else if (n >= 2 && n < base::kKnobs)
+            {
+                constexpr std::array knobs{0, 2, 4, 5};
+                turn(knobs[n - 2], std::clamp(by, -128, 128), true);
+                audition = held >= 0;
+                owner = held;
+            }
             break;
+        case Action::Turn:
+            turn(n, std::clamp(by, -128, 128), d.mode && ! d.more);
+            audition = d.mode && ! d.more;
+            owner = held;
+            break;
+        case Action::Bar:
+            n = std::clamp(view.bar + n, 0, (length() - 1) / base::kStepsPerBar) * base::kStepsPerBar;
+            [[fallthrough]];
         case Action::Step:
             if (n < 0 || n >= length())
                 return false;
@@ -561,9 +654,6 @@ struct Editor
                 recall(n);
                 audition = true;
             }
-            break;
-        case Action::Bar:
-            d.step = std::clamp(view.bar + n, 0, (length() - 1) / base::kStepsPerBar) * base::kStepsPerBar;
             break;
         case Action::Write:
         case Action::Default:
@@ -616,6 +706,9 @@ struct Editor
             break;
         case Action::More:
             d.more = ! d.more;
+            break;
+        case Action::AutoBuild:
+            view.autoBuild = ! view.autoBuild;
             break;
         case Action::Bank:
             browse();
@@ -675,12 +768,19 @@ struct Editor
                 sh.ctx.engine->bridge().transport(view.activeStep >= 0 ? engine::TransportCmd::Stop
                                                                        : engine::TransportCmd::Play);
             break;
+        case Action::Release:
         case Action::Close:
             break;
         }
-        refresh();
+        if (offscreenPad)
+        {
+            result = ch::build(d.played, d.knobs);
+            needsUpdate = true;
+        }
+        else
+            refresh();
         if (audition)
-            hear(false);
+            hear(false, owner, a == Action::Pad ? source : heldSource);
         return true;
     }
 };
@@ -692,10 +792,16 @@ void registerChords(UiRouter& router, Shared& sh)
     router.addFrame(
         [part](double)
         {
-            if (part->auditioning && part->sh.ctx.host &&
-                (part->sh.ctx.host->current().id != "track.chords" || ! part->same()))
+            auto* host = part->sh.ctx.host;
+            if (! part->auditioning || ! host)
+                return;
+            const bool left = host->current().id != "track.chords" && (part->held == Editor::touch || ! part->padLock());
+            if (part->stopPending || left || ! part->same() || host->popupOpen() ||
+                host->state().padMuteView != gui::UiState::PadMuteView::None)
                 part->stop();
         });
+    router.addView("chords.locked", [part] { return part->padLock(); });
+    router.addCommand("chords.pad", [part](const gui::UiCommand& c) { return part->padEvent(c.a, c.b, c.c); });
     router.addView("chords", [part] { return part->fill(); });
     router.addCommand("chords.edit",
                       [part](const gui::UiCommand& c) { return part->act(static_cast<Action>(c.a), c.b, c.c); });

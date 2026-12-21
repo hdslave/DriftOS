@@ -107,7 +107,9 @@ constexpr double kRollDoubleTapMs = 400; // ROLL: two taps on one note remove it
 // between down and up, so a smaller slop turns taps into pans; a tap acts where it went down (rollUp).
 constexpr float kRollDragSlop = 40;
 constexpr std::uint16_t kBarMask = 0xFFFFu; // lint-ok: one bar's step bits
-constexpr std::string_view kNoteLockKeys[] = {"midi.note", "midi.note2", "midi.note3", "midi.note4"};
+constexpr std::string_view kNoteLockKeys[] = {"midi.note", "midi.note2", "midi.note3", "midi.note4",
+                                              "midi.note5", "midi.note6", "midi.note7", "midi.note8"};
+static_assert(std::size(kNoteLockKeys) == base::kMidiNotesPerStep);
 
 // ROLL columns (screen-owned: SHIFT AREA's place is the selected note's gate, TRANSPOSE's its pitch).
 int formatRollLength(const void*, float v, char* buf, int n) noexcept

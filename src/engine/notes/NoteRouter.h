@@ -154,7 +154,16 @@ public:
     void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void trackSilent(int track) noexcept; // the track's sound ended (sample end, choke): its TOGGLE latch clears
     void cancelAttacks() noexcept { strum_.reset(); preview({}); }
-    void preview(const Preview& p) noexcept { preview_ = p; changedPreview_ = true; }
+    void preview(const Preview& p) noexcept
+    {
+        if (p.gate == Preview::Gate::Lift)
+        {
+            preview_.gate = Preview::Gate::Timed; // also works when down and up arrive in the same block
+            return;
+        }
+        preview_ = p;
+        changedPreview_ = true;
+    }
     void setAttacks(const AttackSource* source, double rate) noexcept { attacks_ = source; rate_ = rate; }
     int strumFrames(int scene, const NoteEvent& e) const noexcept;
     void process(class TouchArp* arp = nullptr, double bpm = 120.0) noexcept; // sort by frame, apply the rules, drive the sinks

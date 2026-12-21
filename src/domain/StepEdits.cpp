@@ -453,7 +453,7 @@ int clearLocks(edit::CommandBus& bus, TrackPattern at, int slot, int step)
     model::Pattern next = now;
     const auto t = static_cast<unsigned>(at.track & (base::kTracks - 1));
     const auto n = std::erase_if(next.locks, [&](const model::StepLock& l) {
-        return l.track == t && static_cast<int>(l.slot) == slot && (step < 0 || l.step == step);
+        return l.track == t && ! stepNoteLock(l.slot) && static_cast<int>(l.slot) == slot && (step < 0 || l.step == step);
     });
     if (n == 0)
         return 0;
@@ -466,7 +466,9 @@ int clearAllLocks(edit::CommandBus& bus, TrackPattern at)
     const auto& now = patternOf(bus.project(), at);
     model::Pattern next = now;
     const auto t = static_cast<unsigned>(at.track & (base::kTracks - 1));
-    const auto n = std::erase_if(next.locks, [&](const model::StepLock& l) { return l.track == t; });
+    const auto n = std::erase_if(next.locks, [&](const model::StepLock& l) {
+        return l.track == t && ! stepNoteLock(l.slot);
+    });
     if (n == 0)
         return 0;
     commit(bus, at, std::move(next), "CLEAR MOTION", edit::Coalesce::No);
@@ -483,7 +485,7 @@ std::uint64_t lockedSlots(const model::Pattern& p, int track, base::StepMask* st
     base::StepMask at;
     const int length = model::playedSteps(p.length, maxSteps);
     for (const auto& l : p.locks)
-        if (l.track == t && l.step < length)
+        if (l.track == t && l.step < length && ! stepNoteLock(l.slot))
         {
             const int s = static_cast<int>(l.slot);
             if (s < kWord)

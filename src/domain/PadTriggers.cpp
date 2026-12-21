@@ -45,7 +45,7 @@ PadFeel PadTriggers::feel() const noexcept
 
 void PadTriggers::padHit(base::PadIndex pad, int velocity, std::int64_t timeNs) noexcept
 {
-    if (! pad.valid())
+    if (! pad.valid() || silent_.load(std::memory_order_relaxed))
         return;
     const int v = padVelocity(velocity, feel());
     if (v <= 0)

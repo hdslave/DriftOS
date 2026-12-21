@@ -4,7 +4,7 @@
 // PadMap (4 × 4 pads in pad order).
 //   Sample tracks  `track.playback.setScale` (HOME › TRACK MENU › PLAYBACK › SET SCALE): scale.type, pads labelled with
 //                  their semitone offsets; strip AREA (knob 1), TIME STRETCH (2), KEY SHIFT (3) (manual p.25–28).
-//   MIDI / AS-1    `track.setScaleMidi` (HOME › TRACK MENU › SET SCALE): midi.scale.type, pads labelled with their note
+//   Note tracks    `track.setScaleMidi` (HOME › TRACK MENU › SET SCALE): midi.scale.type, pads labelled with their note
 //                  names from ROOT (scales::midiPadNote); strip AREA (knob 1), ROOT NOTE (knob 3, the manual's 1.4).
 // The scale tables are the engine's (model/Scales.h through params/Display.h). The SCALE list is a popup of the popup
 // stack: popup ids "scale.type" / "midi.scale.type" (setscale/Commands.md).

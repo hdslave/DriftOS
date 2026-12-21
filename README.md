@@ -298,6 +298,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **TRACK MENU › AUTOMATION** shows four lanes at a time. Turn the rotary to scroll, tap a name to select a lane,
   or draw step locks directly on its graph. Push the rotary to zoom a lockable lane and press BACK to return.
   Open MOTION to switch individual recordings on or off without losing their curves.
+  Step pitches, velocity, length and strum stay in the sequencer when you clear automation.
 - **Piano roll**. On a MIDI, External Synth or PLUGIN track, open **TRACK MENU › SEQUENCE › ROLL**.
   Tap an empty cell to add a pitch. Tap a note to select it, or press a step key repeatedly to cycle through
   the chord. Knob 4 moves the step to an empty position, knob 5 changes its length and knob 6 changes
@@ -470,6 +471,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **[Chord Mode](docs/chords.md)** previews and writes up to eight pitches on plug-in, MIDI, External Synth and pitched
   sample tracks. Choose **TRACK MENU › NOTE › CHORD MODE**. For samples set TIME STRETCH to OFF and
   open **PLAYBACK › SET SCALE › CHORDS**. Strum up or down over 5–200 ms in 5 ms increments.
+  Choose from 12 built-in sets or load your own. Hold a chord pad to sustain a plug-in preview.
   Save a native project to keep all eight notes and their timing.
 - **Notes on PLUGIN tracks.** Set NOTE, LENGTH and the first three intervals (NOTE2–4) on the **NOTE** card in
   TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. NOTE defaults to 60 and sets the
@@ -1426,8 +1428,10 @@ switch becomes available when its load completes. Set `plugin_warmup_blocks=4` t
 on the UI thread before the audio thread first uses a CLAP instance. Warm-up can advance the plug-in's
 internal state before the first note. Paced loading and warm-up both default to 0. LV2 skips the paced reads and warm-up.
 
-Choose **PLUGIN** as the track type for an instrument, then use **SELECT PLUGIN** and **OPEN UI** in TRACK
-MENU. For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
+Choose **PLUGIN** as the track type, use **TRACK MENU › SELECT PLUGIN**, then open the **PLUGIN** card
+to edit the instrument. **SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
+**Chord Lock** on to play the selected chord set while editing the instrument.
+For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
 
 ### Install LV2 plug-ins
 
@@ -1481,7 +1485,7 @@ Freeze follows the current BAR MODE. In 4 BARS it records up to 64 steps and kee
 project. To include those steps in the recording, unfreeze the track, select 8 BARS and freeze it again.
 
 A frozen track stays as it is until UNFREEZE. Edits to its notes or to SWING do not change what it plays, and the
-controls the recording replaces are greyed out: the PLUGIN card, PRESETS, SELECT PLUGIN, OPEN UI, NOTE, SEQUENCE and
+controls the recording replaces are greyed out: the PLUGIN card, PRESETS, SELECT PLUGIN, SET SCALE, NOTE, SEQUENCE and
 the MIDI FX tiles. DEVICE CHAIN, MIXER, LFO, AUTOMATION and MUTE MODE still work on the recording. MIDI IN and the
 touch strip's SCRATCH leave it alone until UNFREEZE. The strip's PITCH does not bend the recording either: it plays at
 the pitch it was recorded at, and FROZEN TRACK: PITCH NOT APPLIED shows when the strip acts on it. Copying or swapping patterns in a scene, or copying the track,

@@ -27,6 +27,9 @@ class PadTriggers final : public hal::TriggerSink
 public:
     explicit PadTriggers(engine::bridge::EngineBridge& bridge) noexcept : bridge_(bridge) {}
 
+    // Live hits drain before control messages. Honour a newly captured pad even in that first block.
+    // Always forward releases so a note that predates capture can still end.
+    void setSilent(bool silent) noexcept { silent_.store(silent, std::memory_order_relaxed); }
     void setFeel(const PadFeel& feel) noexcept;
     PadFeel feel() const noexcept;
 
@@ -38,6 +41,7 @@ public:
 
 private:
     engine::bridge::EngineBridge& bridge_;
+    std::atomic<bool> silent_ {false};
     std::atomic<std::uint32_t> feel_ {static_cast<std::uint32_t>(VelocityCurve::Linear) | 100u << 8};
     std::atomic<std::uint64_t> hits_ {0}, dropped_ {0};
 };

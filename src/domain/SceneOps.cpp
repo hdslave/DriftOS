@@ -2,6 +2,7 @@
 
 #include "base/Sha256.h"
 #include "domain/ModelSlots.h"
+#include "domain/NoteSteps.h"
 #include "model/MusicTime.h"
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
@@ -1670,7 +1671,7 @@ std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, in
     if (! t.motionRec)
         return {};
     const auto* spec = params::find(key);
-    if (spec == nullptr)
+    if (spec == nullptr || (spec->lockSlot && stepNoteLock(*spec->lockSlot)))
         return {};
     const double length = std::clamp(s.patterns[at(pattern)].length, 1, base::kStepsPerPattern);
     const double position = std::floor(std::clamp(step, 0.0, length - 1.0 / kMotionSubsteps) * kMotionSubsteps) /
@@ -1791,7 +1792,10 @@ std::unique_ptr<edit::Command> clearMotionLanes(const Project& p, int scene, int
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return {};
     auto lanes = p.scenes[at(scene)].tracks[at(track)].motion;
-    const auto kept = std::remove_if(lanes.begin(), lanes.end(), [&](const auto& l) { return l.pattern == pattern; });
+    const auto kept = std::remove_if(lanes.begin(), lanes.end(), [&](const auto& l) {
+        const auto* spec = params::find(l.param);
+        return l.pattern == pattern && ! (spec && spec->lockSlot && stepNoteLock(*spec->lockSlot));
+    });
     if (kept == lanes.end())
         return {};
     lanes.erase(kept, lanes.end());

@@ -347,7 +347,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 **Try it**
 
 1. Set a track's type to <kbd>PLUGIN</kbd>.
-2. In TRACK MENU, use <kbd>SELECT PLUGIN</kbd>, then <kbd>OPEN UI</kbd>.
+2. In TRACK MENU, use <kbd>SELECT PLUGIN</kbd>, then open the <kbd>PLUGIN</kbd> card. Use <kbd>SET SCALE</kbd> to adjust the pad range. Lower ROOT NOTE by 12 for one octave down.
 3. For an effect, choose ADD PLUG-IN in the rack editor, or the <kbd>PLUGIN</kbd> group in SELECT FX.
 
 <img src="img/shot-track-type.webp" alt="The TRACK TYPE list open over TRACK MENU. It offers SAMPLE, THRU, MIDI, EXTERNAL SYNTH and PLUGIN. SAMPLE is ticked." width="100%">
@@ -568,8 +568,9 @@ On a PLUGIN, MIDI or External Synth track, open **TRACK MENU › NOTE › CHORD 
 [Hear Am and Am9 in the web manual](index.html#strum-demo). Move the Strum slider to compare both directions and see when each note starts.
 
 - **Shape the chord.** Turn **Invert** to move notes by octaves and **Spread** to open up the voicing. **Voices** keeps the source on Auto or sets 2–8 notes. Strum runs low to high for positive values and high to low for negative values. Choose Off or 5–200 ms from first note to last, in 5 ms steps.
-- **Play the pads.** Open **CHORD PADS** and try the built-in First light set. Tap **KEEP** and a slot from 9 to 16 to keep the voicing and strum for this session. Write it to a step and save the project to keep it after shutdown.
-- **Use the chord again.** Under **MORE**, use **COPY NOTES** and **PASTE NOTES** to transfer a voicing between tracks. **SET TRACK DEFAULT** applies it to triggers without their own notes. Written chords keep their own pitches.
+- **Play while editing the instrument.** Focus **NOTE** on TRACK MENU and switch **Chord Lock** on with knob 1. Choose a set with knob 2 and transpose it with knob 3. Open the **PLUGIN** card to edit the sound. Turn the lock off to use regular SCALE pads.
+- **Play the pads.** Open **CHORD PADS** and tap the set name to browse 12 built-in sets and your own. On a plug-in track, hold a pad to sustain the chord. Tap **KEEP** and a slot from 9 to 16 to keep the voicing and strum for this session. Write it to a step and save the project to keep it after shutdown.
+- **Use the chord again.** Under **MORE**, use **COPY NOTES** and **PASTE NOTES** to transfer a voicing between tracks. **SET TRACK DEFAULT** applies it to triggers without their own notes. Selecting a step loads its notes without changing pages. Tap **BUILD CHORD** to edit them, or enable **MORE › AUTO BUILD** for automatic switching. Pitches, length, velocity and strum stay with the step when you clear automation.
 - **Instrument limits.** Sample notes share an envelope and must stay within two octaves of C5 after tuning. The AS-1 profile offers Root, Bass or Arp under MORE. THRU and frozen tracks cannot take chord edits.
 
 For your own sets, create a `Chords` folder beside `Projects` in your library. Save `User.tsv` there before launch. The [Chord Mode guide](../chords.md#chord-pads-and-user-sets) includes a sample file and the full control list.
