@@ -176,6 +176,16 @@ struct OpenOptions
 };
 base::Result<OpenedProject> openBundle(const std::filesystem::path& bundle, const OpenOptions& options = {});
 
+// Read just the manifest for the project browser. Unrecognised or incomplete bundles have no reliable count.
+struct SceneSignature
+{
+    std::uint64_t size;
+    std::uint32_t crc;
+    friend bool operator==(const SceneSignature&, const SceneSignature&) = default;
+};
+using SceneSignatures = std::array<SceneSignature, base::kScenes>;
+std::optional<SceneSignatures> sceneSignatures(const std::filesystem::path& bundle);
+
 // Fingerprint of the saved manifest, or an empty string when the manifest cannot be read.
 std::string bundleManifestId(const std::filesystem::path& bundle);
 

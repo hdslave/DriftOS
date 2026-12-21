@@ -157,6 +157,25 @@ std::uint32_t crc32c(std::span<const std::byte> bytes) noexcept
     return crc ^ 0xFFFFFFFFu;
 }
 
+std::optional<SceneSignatures> sceneSignatures(const fs::path& bundle)
+{
+    std::error_code ec;
+    if (! fs::is_regular_file(fs::symlink_status(bundle / kManifest, ec)))
+        return std::nullopt;
+    const auto m = readManifest(bundle);
+    if (! m || m.value().schema != kBundleSchema)
+        return std::nullopt;
+    SceneSignatures signatures {};
+    for (int s = 0; s < base::kScenes; ++s)
+    {
+        const auto* entry = m.value().find(sceneChunkName(s));
+        if (! entry || entry->schema > kSceneSchema)
+            return std::nullopt;
+        signatures[static_cast<std::size_t>(s)] = {entry->size, entry->crc};
+    }
+    return signatures;
+}
+
 std::string sceneChunkName(int scene)
 {
     char name[24];
@@ -315,8 +334,7 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                 return pattern.hasSequenceAfter(kFourBarSteps);
             });
             // An older stock import's scene with steps says it holds the unit's reading, so a lock an older build adds
-            // to it later (they keep the field through their saves) is not converted. An empty scene stays its
-            // default size (the project list counts scenes by size) and has nothing to convert.
+            // to it later (they keep the field through their saves) is not converted.
             const bool marked = importedBeforeStockMixerLocks(project) && holdsSteps(scene);
             // A scene with an OFF SET says it counts 1/48 step, so the next open does not convert it again. A scene
             // without one keeps its size and has nothing to convert.

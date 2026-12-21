@@ -24,7 +24,7 @@ struct ProjectEntry
     std::string name;
     std::optional<std::uintmax_t> bytes;
     std::int64_t sequence = 0;   // file metadata used only to estimate order
-    int scenes = 0;               // scenes with content
+    std::optional<int> scenes;    // populated scenes, unknown when no native count is available
     bool external = false;        // on a removable volume (USB badge, PRJ-060)
     std::string location;         // badge text for external entries ("USB" or the volume name)
     std::string path;             // where it is (the source's key: two locations may hold the same name)

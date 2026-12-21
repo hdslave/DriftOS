@@ -25,7 +25,8 @@ namespace domain::scenes
 model::Scene defaultScene(int scene);
 model::Track defaultTrack(int track);
 bool hasContent(const model::Pattern&) noexcept;            // any trigger
-bool hasContent(const model::Project&, int scene) noexcept; // any pattern with content, a sample or a name
+bool hasContent(const model::Scene&) noexcept;              // a name, a loaded track or a populated pattern
+bool hasContent(const model::Project&, int scene) noexcept;
 
 // The track's column of a pattern: its cells, locks and per-pattern track settings.
 struct Column

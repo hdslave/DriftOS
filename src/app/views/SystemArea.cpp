@@ -18,6 +18,7 @@
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/MidiHost.h"
+#include "app/SampleVolumes.h"
 #include "app/SettingsValues.h"
 #include "app/StripLive.h"
 #include "app/TemperatureReadout.h"
@@ -734,7 +735,7 @@ private:
             v.libraryLocations.push_back({"LIBRARY ROOT", root, false});
         for (const auto& vol : volumes_)
             if (vol.removable && ! vol.mountPoint.empty())
-                v.libraryLocations.push_back({vol.label, vol.mountPoint, false});
+                v.libraryLocations.push_back({volumeDisplayLabel(vol), vol.mountPoint, false});
         v.savedLocations = ctx_.settings != nullptr ? ctx_.settings->list(kLocationsPref) : std::vector<std::string> {};
         for (const auto& path : v.savedLocations)
         {

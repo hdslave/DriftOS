@@ -823,9 +823,11 @@ bool hasContent(const Pattern& p) noexcept
 
 bool hasContent(const Project& p, int scene) noexcept
 {
-    if (! sceneOk(scene))
-        return false;
-    const auto& s = p.scenes[at(scene)];
+    return sceneOk(scene) && hasContent(p.scenes[at(scene)]);
+}
+
+bool hasContent(const Scene& s) noexcept
+{
     if (! s.name.empty())
         return true;
     for (const auto& t : s.tracks)

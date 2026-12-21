@@ -1,8 +1,7 @@
 // The projects folder (PRJ-001…061; v1 services/store/ProjectStore's file side): the bundles <name>.sixteen in
 // <data>/Projects, their names (PRJ-004), listing with the modification time and the scenes with content, rename,
 // duplicate ("<name> COPY", "<name> COPY 2", …) and delete (into the trash folder, never unlinked). The open
-// document itself (open / save / save as) is app::Document. Blocking file I/O: message thread on request (a list of a
-// few dozen bundles stats a few hundred small files) or a worker.
+// document itself (open / save / save as) is app::Document. Blocking file I/O. The project browser scans on a worker.
 #pragma once
 
 #include "base/Names.h"
@@ -47,13 +46,13 @@ struct Info
     std::string name;
     std::filesystem::path path;
     std::int64_t modifiedSeconds = 0; // since the epoch (the bundle's manifest, else the folder)
-    int scenesWithContent = 0;        // from the scene chunks' sizes: a scene saved at its defaults is tiny
+    std::optional<int> scenesWithContent; // unknown for unsupported or unreadable bundles
     std::optional<V1Bundle> v1;       // a freesp16 v1 bundle (OPEN re-imports its stock source)
 };
 // The bundles in `folder`, newest first. Entries that are not folders ending in .sixteen are skipped.
 std::vector<Info> list(const std::filesystem::path& folder);
 std::optional<Info> find(const std::filesystem::path& folder, std::string_view name);
-int scenesWithContent(const std::filesystem::path& bundle);
+std::optional<int> scenesWithContent(const std::filesystem::path& bundle);
 
 // Renames the bundle (same folder). Refused for an invalid name or one that exists. Returns the new path.
 base::Result<std::filesystem::path> rename(const std::filesystem::path& bundle, std::string_view newName);

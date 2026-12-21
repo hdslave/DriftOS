@@ -10,7 +10,7 @@
 //     (CANCEL · SAVE · SAVE TO USB), CREATE NEW (warns first when dirty, UID-856), SAVE AS PACKAGE, RENAME.
 //   - SAVE of a saved project asks OVERWRITE?, then a blocking Progress and a Toast; the list stays (UID-857). SAVE AS
 //     onto an existing name asks REPLACE (destructive).
-//   - OPEN PROJECT / DELETE PROJECT: a table NAME · SIZE · SCENES · LOCATION (USB badge for external projects, the
+//   - OPEN PROJECT / DELETE PROJECT: a table NAME · TIME · SIZE · SCENES · LOCATION (USB badge for external projects, the
 //     open project in accent with `✓ open`; tap a column heading to sort or reverse, UID-853); push asks first (OPEN:
 //     "Open …?" + unsaved warning; DELETE: destructive, the open project disabled); SHIFT + push opens the project
 //     actions list OPEN · RENAME… · DUPLICATE · DELETE… (UID-861; SHOW IN FINDER is host-only, not listed here).
@@ -494,7 +494,19 @@ public:
     static constexpr int kVisible = 8;
     static constexpr RectF kActions {1080, 152, 184, 48};
     static constexpr RectF kCancelScan {528, 482, 224, 64};
-    static constexpr RectF kTimeOrder {704, 152, 184, 48};
+    struct Heading
+    {
+        ProjectSort key;
+        float left, width;
+        std::string_view label, first, reversed;
+    };
+    static constexpr std::array kHeadings {
+        Heading {ProjectSort::Name, 16, 536, "NAME", "NAME ⌃", "NAME ⌄"},
+        Heading {ProjectSort::Sequence, 552, 148, "TIME", "TIME ⌄", "TIME ⌃"},
+        Heading {ProjectSort::Size, 700, 240, "SIZE", "SIZE ⌃", "SIZE ⌄"},
+        Heading {ProjectSort::Scenes, 940, 160, "SCENES", "SCENES ⌄", "SCENES ⌃"},
+        Heading {ProjectSort::Location, 1100, 164, "LOCATION", "LOCATION ⌃", "LOCATION ⌄"},
+    };
     static constexpr RectF kRefresh {896, 152, 176, 48};
     // `importing`: IMPORT SCENE's chooser of scene files (.scn) instead of the projects.
     ProjectTable(const BodyArgs& a, bool deleting, bool importing = false)
@@ -557,9 +569,7 @@ public:
         else
         {
             panelTitle(dl, ctx, title, {});
-            dl.text(kTimeOrder.x - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, summary_.view());
-            Button::draw(dl, ctx, kTimeOrder, {.label = "TIME", .disabled = rows_.empty(),
-                                               .pressed = order == ProjectSort::Sequence});
+            dl.text(kRefresh.x - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, summary_.view());
             Button::draw(dl, ctx, kRefresh, {.label = "REFRESH"});
             if (! importing_ && ! deleting_)
                 Button::draw(dl, ctx, kActions, {.label = "ACTIONS", .style = ButtonStyle::Primary,
@@ -567,22 +577,14 @@ public:
         }
         dl.fill({16, 200, 1248, 48}, p.surface3);
         const auto caption = p.driftos ? TextStyleId::BodyStrong : TextStyleId::Caption;
-        const auto header = [&](float x, ProjectSort key, std::string_view plain, std::string_view asc,
-                                std::string_view desc) {
-            dl.text(x, CapMid{224}, Align::Left, caption, order == key ? p.text1 : p.text2,
-                    order == key ? (reverse ? desc : asc) : plain);
-        };
-        header(56, ProjectSort::Name, "NAME", "NAME ⌃", "NAME ⌄");
-        header(716, ProjectSort::Size, "SIZE", "SIZE ⌃", "SIZE ⌄");
-        header(956, ProjectSort::Scenes, "SCENES", "SCENES ⌄", "SCENES ⌃");
-        header(1116, ProjectSort::Location, "LOCATION", "LOCATION ⌃", "LOCATION ⌄");
-        if (! rows_.empty() && order != ProjectSort::Sequence)
+        for (const auto& h : kHeadings)
         {
-            const float left = order == ProjectSort::Name ? 16 : order == ProjectSort::Size ? 700
-                               : order == ProjectSort::Scenes ? 940 : 1100;
-            const float right = order == ProjectSort::Name ? 700 : order == ProjectSort::Size ? 940
-                                : order == ProjectSort::Scenes ? 1100 : 1264;
-            dl.fill({left, 244, right - left, 4}, p.accent);
+            const bool active = ! rows_.empty() && order == h.key;
+            const float inset = h.key == ProjectSort::Name ? 40 : 16;
+            dl.text(h.left + inset, CapMid{224}, Align::Left, caption, active ? p.text1 : p.text2,
+                    active ? (reverse ? h.reversed : h.first) : h.label);
+            if (active)
+                dl.fill({h.left, 244, h.width, 4}, p.accent);
         }
         if (rows_.empty())
         {
@@ -637,8 +639,10 @@ public:
                     size.format("%ju B", *r.bytes);
                 dl.text(716, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, size.view());
             }
-            scenes_.format("%d", r.scenes);
-            dl.text(956, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, scenes_.view());
+            if (r.scenes)
+                scenes_.format("%d", *r.scenes);
+            dl.text(956, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2,
+                    r.scenes ? scenes_.view() : "—");
             if (r.external || r.v1)
             {
                 const std::string_view badge =
@@ -708,16 +712,15 @@ public:
                 actions(focus_);
                 return true;
             }
-            if (! rows_.empty() && (contains(kTimeOrder, x, y) || contains({16, 200, 1248, 48}, x, y)))
+            for (const auto& h : kHeadings)
             {
-                const auto key = contains(kTimeOrder, x, y) ? ProjectSort::Sequence
-                                 : x < 700 ? ProjectSort::Name : x < 940 ? ProjectSort::Size
-                                 : x < 1100 ? ProjectSort::Scenes : ProjectSort::Location;
+                if (rows_.empty() || ! contains({h.left, 200, h.width, 48}, x, y))
+                    continue;
                 const auto previous = selectedPath();
                 auto& m = memory();
-                m.reverse = key != ProjectSort::Sequence && m.sort == key && ! m.reverse;
-                m.sort = key;
-                sortProjects(rows_, key, m.reverse);
+                m.reverse = m.sort == h.key && ! m.reverse;
+                m.sort = h.key;
+                sortProjects(rows_, m.sort, m.reverse);
                 restoreFocus(previous);
                 return true;
             }

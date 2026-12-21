@@ -15,6 +15,7 @@
 
 #include <filesystem>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace app
@@ -22,6 +23,9 @@ namespace app
 inline constexpr const char* kStockFolder = "PIONEER DJ SAMPLER";
 inline constexpr const char* kStockFolderOld = "TORAIZ";
 inline constexpr const char* kInternalAlias = "$Ext:INTERNAL";
+
+// A friendly name for the screen only. Stored aliases and mount identities use the original label.
+std::string volumeDisplayLabel(const hal::Volume&);
 
 // FILES offers the whole USB stick and only the sampler folder on internal storage.
 std::filesystem::path filesDriveRoot(const hal::Volume&);

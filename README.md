@@ -125,8 +125,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 
 ### Projects and shortcuts
 
-- **PROJECT › OPEN** scans storage in the background. Tap NAME, SIZE, SCENES or LOCATION to sort.
+- **PROJECT › OPEN** scans storage in the background. Tap NAME, TIME, SIZE, SCENES or LOCATION to sort.
   Tap the same heading again to reverse the order. TIME lists the most recently changed projects first.
+  SCENES counts scenes with a name, a loaded track or a populated pattern. A dash means the count is unavailable.
   Drag to scroll. Tap a project to select it, then tap it again to open it or use
   **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
 - **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `driftos-projects/` on

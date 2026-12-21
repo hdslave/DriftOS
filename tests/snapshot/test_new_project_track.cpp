@@ -232,6 +232,25 @@ TEST_CASE("new project: HOME's tiles still select on consecutive taps", "[snapsh
     CHECK(fx.shell->state().selectedTrack == 9);
 }
 
+TEST_CASE("Project table keeps unavailable scene counts last and reverses time", "[file-workflows]")
+{
+    std::vector<scr::ProjectEntry> rows {
+        {"Empty", {}, 10, 0, false, {}, "/empty"},
+        {"Package", {}, 30, std::nullopt, true, "USB", "/package"},
+        {"Set", {}, 20, 4, true, "USB", "/set"},
+    };
+    scr::sortProjects(rows, scr::ProjectSort::Scenes);
+    CHECK(rows.front().name == "Set");
+    CHECK(rows.back().name == "Package");
+    scr::sortProjects(rows, scr::ProjectSort::Scenes, true);
+    CHECK(rows.front().name == "Empty");
+    CHECK(rows.back().name == "Package");
+    scr::sortProjects(rows, scr::ProjectSort::Sequence);
+    CHECK(rows.front().name == "Package");
+    scr::sortProjects(rows, scr::ProjectSort::Sequence, true);
+    CHECK(rows.front().name == "Empty");
+}
+
 TEST_CASE("Project table sorts in place, scrolls without opening and keeps the selected path", "[file-workflows]")
 {
     snapshot::ShellFixture fx;
@@ -258,7 +277,7 @@ TEST_CASE("Project table sorts in place, scrolls without opening and keeps the s
     };
     REQUIRE(shows("Set 12"));
     CHECK(shows("600 B"));
-    CHECK(shows("TIME"));
+    CHECK(shows("TIME ⌄"));
     CHECK_FALSE(shows("MODIFIED"));
     CHECK_FALSE(shows("Set 1"));
     touch(fx, 380, 270, gui::touch::kDown);
@@ -285,7 +304,14 @@ TEST_CASE("Project table sorts in place, scrolls without opening and keeps the s
     CHECK_FALSE(shows("Set 2"));
     tap(980, 224);
     tap(1150, 224);
-    tap(765, 175); // restore file order
+    CHECK(shows("LOCATION ⌃"));
+    tap(615, 224); // TIME, newest first
+    CHECK(shows("TIME ⌄"));
+    CHECK(shows("Set 12"));
+    tap(615, 224);
+    CHECK(shows("TIME ⌃"));
+    CHECK(shows("Set 12")); // selection follows the path
+    tap(615, 224); // restore file order
     CHECK(source.scans == 1);
     tap(950, 178);
     CHECK(source.scans == 2);

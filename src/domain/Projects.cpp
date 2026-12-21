@@ -13,7 +13,7 @@
 #include "base/os/File.h"
 
 #include <algorithm>
-#include <array>
+#include <memory>
 #include <chrono>
 #include <system_error>
 
@@ -29,17 +29,19 @@ std::int64_t seconds(fs::file_time_type t)
     return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
 }
 
-// The encoded size of each scene at its defaults (what an untouched scene's chunk holds).
-const std::array<std::size_t, base::kScenes>& defaultSceneBytes()
+// Skip untouched slots without opening 16 files per project. Size alone cannot tell a mix edit from a song.
+const services::store::SceneSignatures& emptyScenes()
 {
-    static const auto sizes = [] {
-        std::array<std::size_t, base::kScenes> out {};
+    static const auto signatures = [] {
+        services::store::SceneSignatures out {};
         for (int s = 0; s < base::kScenes; ++s)
-            out[static_cast<std::size_t>(s)] =
-                services::store::cbor::encode(services::store::toCbor(scenes::defaultScene(s))).size();
+        {
+            const auto bytes = services::store::cbor::encode(services::store::toCbor(scenes::defaultScene(s)));
+            out[static_cast<std::size_t>(s)] = {bytes.size(), services::store::crc32c(bytes)};
+        }
         return out;
     }();
-    return sizes;
+    return signatures;
 }
 
 char lower(char c) noexcept { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
@@ -209,15 +211,36 @@ fs::path bundleFor(const fs::path& folder, std::string_view name)
     return folder / (std::string(name) + std::string(kExtension));
 }
 
-int scenesWithContent(const fs::path& bundle)
+std::optional<int> scenesWithContent(const fs::path& bundle)
 {
-    const auto& defaults = defaultSceneBytes();
+    namespace store = services::store;
+    const auto signatures = store::sceneSignatures(bundle);
+    if (! signatures)
+        return std::nullopt;
+    const auto& defaults = emptyScenes();
     int n = 0;
     for (int s = 0; s < base::kScenes; ++s)
     {
+        const auto i = static_cast<std::size_t>(s);
+        const auto& entry = (*signatures)[i];
+        if (entry == defaults[i])
+            continue;
+        const auto path = bundle / store::sceneChunkName(s);
         std::error_code ec;
-        const auto size = fs::file_size(bundle / services::store::sceneChunkName(s), ec);
-        if (! ec && size > defaults[static_cast<std::size_t>(s)])
+        if (! fs::is_regular_file(fs::symlink_status(path, ec)))
+            return std::nullopt;
+        auto bytes = base::os::readFile(path.string(), 64u << 20);
+        if (! bytes || bytes.value().size() != entry.size || store::crc32c(bytes.value()) != entry.crc)
+            return std::nullopt;
+        auto value = store::cbor::decode(bytes.value());
+        if (! value)
+            return std::nullopt;
+        auto scene = std::make_unique<model::Scene>();
+        store::DecodeReport report;
+        store::fromCbor(value.value(), *scene, report);
+        if (report.damaged || report.unknownValues)
+            return std::nullopt;
+        if (scenes::hasContent(*scene))
             ++n;
     }
     return n;

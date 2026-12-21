@@ -93,7 +93,7 @@ void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool revers
     };
     std::sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) {
         if (sort == ProjectSort::Sequence && a.sequence != b.sequence)
-            return a.sequence > b.sequence;
+            return reverse ? a.sequence < b.sequence : a.sequence > b.sequence;
         if (sort == ProjectSort::Size && a.bytes != b.bytes)
         {
             if (! a.bytes || ! b.bytes)
@@ -101,7 +101,11 @@ void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool revers
             return reverse ? a.bytes > b.bytes : a.bytes < b.bytes;
         }
         if (sort == ProjectSort::Scenes && a.scenes != b.scenes)
+        {
+            if (! a.scenes || ! b.scenes)
+                return a.scenes.has_value();
             return reverse ? a.scenes < b.scenes : a.scenes > b.scenes;
+        }
         if (sort == ProjectSort::Location)
             if (const int order = base::compareNatural(location(a), location(b)))
                 return reverse ? order > 0 : order < 0;

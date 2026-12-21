@@ -61,6 +61,25 @@ fs::path internalRoot(const fs::path& mount)
 }
 } // namespace
 
+std::string volumeDisplayLabel(const hal::Volume& volume)
+{
+    const auto& label = volume.label;
+    if (! volume.removable)
+        return label.empty() ? "INTERNAL" : label;
+    if (label.empty())
+        return "USB";
+    // Linux uses the mount directory as the label. Keep named sticks intact and additional drives distinct.
+    if (! label.starts_with("sd") || label.size() < 4 || label[2] < 'a' || label[2] > 'z' ||
+        label.find_first_not_of("0123456789", 3) != std::string::npos)
+        return label;
+    if (label == "sda1")
+        return "USB";
+    auto name = "USB " + std::to_string(label[2] - 'a' + 1);
+    if (label.substr(3) != "1")
+        name += "." + label.substr(3);
+    return name;
+}
+
 fs::path filesDriveRoot(const hal::Volume& volume)
 {
     const fs::path mount(volume.mountPoint);
@@ -108,7 +127,7 @@ std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes,
             const auto found = removableRoot(v.mountPoint);
             l.alias = std::string(lib::kExtPrefix) + lib::safeFileName(label);
             l.root = found.root;
-            l.name = found.sampler ? "Samples" : label;
+            l.name = found.sampler ? "Samples" : volumeDisplayLabel(v);
             sampler = found.sampler;
         }
         if (within(l.root, dataDir))
@@ -122,11 +141,11 @@ std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes,
         if (sampler)
         {
             samplers.push_back(out.size());
-            labels.push_back(label);
+            labels.push_back(volumeDisplayLabel(v));
         }
         out.push_back(std::move(l));
     }
-    if (samplers.size() > 1) // "Samples (sda1)", "Samples (sdb1)"
+    if (samplers.size() > 1) // "Samples (USB)", "Samples (USB 2)"
         for (std::size_t i = 0; i < samplers.size(); ++i)
             out[samplers[i]].name = "Samples (" + labels[i] + ")";
     return out;

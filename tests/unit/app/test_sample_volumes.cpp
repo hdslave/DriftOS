@@ -63,12 +63,16 @@ TEST_CASE("sample volumes: the internal disk's and sticks' stock Samples folders
     vols.push_back(volume("media:sdc1", "MYSTICK", bare, true));
     l = app::sampleLocations(vols, data);
     REQUIRE(l.size() == 4);
-    CHECK(l[1].name == "Samples (sda1)");
+    CHECK(l[1].name == "Samples (USB)");
     CHECK(l[2].root == old / "TORAIZ" / "Samples");
-    CHECK(l[2].name == "Samples (sdb1)");
+    CHECK(l[2].name == "Samples (USB 2)");
     CHECK(l[3].alias == "$Ext:MYSTICK");
     CHECK(l[3].root == bare);
     CHECK(l[3].name == "MYSTICK");
+    vols.back().label = "sda2";
+    CHECK(app::volumeDisplayLabel(vols.back()) == "USB 1.2");
+    vols.back().label = "sda1 music";
+    CHECK(app::volumeDisplayLabel(vols.back()) == "sda1 music");
 }
 
 TEST_CASE("sample volumes: no stock folder, the data folder on a stick, one label twice", "[app][library]")

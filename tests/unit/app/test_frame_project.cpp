@@ -77,7 +77,7 @@ private:
             {
                 hal::Volume v;
                 v.id = "sd" + std::string(1, static_cast<char>('a' + i)) + "1";
-                v.label = "STICK " + std::to_string(i + 1);
+                v.label = sticks_[i].filename() == v.id ? v.id : "STICK " + std::to_string(i + 1);
                 v.mountPoint = sticks_[i].string();
                 v.fileSystem = "vfat";
                 v.removable = true;
@@ -781,7 +781,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB desti
 TEST_CASE("Frame area: a stale USB row cannot open or change the replacement stick", "[file-workflows]")
 {
     const auto root = scratch("usb-row");
-    const auto stick = root / "usb";
+    const auto stick = root / "sda1";
     const auto bundle = stick / "driftos-projects" / "Set.sixteen";
     fs::create_directories(bundle.parent_path());
     REQUIRE(services::store::saveBundle(*model::newProject(), bundle));
@@ -789,6 +789,9 @@ TEST_CASE("Frame area: a stale USB row cannot open or change the replacement sti
     const auto listed = rig.src->list(gui::screens::ProjectSort::Name);
     const auto row = std::find_if(listed.begin(), listed.end(), [](const auto& e) { return e.name == "Set"; });
     REQUIRE(row != listed.end());
+    CHECK(row->location == "USB");
+    CHECK(row->scenes == 0);
+    CHECK(row->path == bundle.string());
     fs::rename(stick, root / "previous");
     fs::create_directories(bundle.parent_path());
     REQUIRE(services::store::saveBundle(*model::newProject(), bundle));

@@ -1,5 +1,5 @@
 // domain::projects: PRJ-004 names on UTF-8, the projects folder listing (newest first, scenes with content from the
-// chunk sizes), rename / duplicate / delete into the trash, and the modification time texts.
+// saved slots), rename / duplicate / delete into the trash, and the modification time texts.
 #include "domain/Projects.h"
 
 #include "model/Project.h"
@@ -91,6 +91,31 @@ TEST_CASE("projects: list, rename, duplicate, delete")
     CHECK_FALSE(fs::exists(copy2.value()));
     CHECK_FALSE(fs::is_empty(dir / "trash"));
     CHECK(list(projects).size() == 3);
+}
+
+TEST_CASE("projects: count the content of saved scenes independently of chunk size", "[file-workflows]")
+{
+    const auto dir = scratch("content");
+    const auto bundle = bundleFor(dir, "Song");
+    auto project = model::newProject();
+    project->scenes[0].bpm = 128.0; // settings alone are not a populated slot
+    project->scenes[1].tracks[7].name = "unused track";
+    project->scenes[2].tracks[4].type = model::TrackType::Plugin;
+    project->scenes[3].tracks[9].playback.sample = "kick";
+    project->scenes[3].name = "one scene";
+    project->scenes[4] = {};
+    project->scenes[4].name = "A"; // shorter than a default chunk with palette colours
+    project->scenes[15].patterns[15].cells[15].back().trig = model::Trig::Half;
+    REQUIRE(services::store::saveBundle(*project, bundle));
+    CHECK(scenesWithContent(bundle) == 4);
+    project->scenes[2].tracks[4].type = model::TrackType::Sample;
+    services::store::SaveOptions options;
+    options.dirty = services::store::Dirty::none();
+    options.dirty.scenes.set(2);
+    REQUIRE(services::store::saveBundle(*project, bundle, options));
+    CHECK(scenesWithContent(bundle) == 3);
+    fs::remove(bundle / services::store::sceneChunkName(4));
+    CHECK_FALSE(scenesWithContent(bundle).has_value());
 }
 
 TEST_CASE("projects: OPEN reads the manifest's save timestamp", "[wall-clock]")

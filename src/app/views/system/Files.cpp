@@ -113,7 +113,7 @@ public:
                 if (path.empty())
                     continue;
                 const auto label = volume.removable
-                    ? "ALL FILES (WHOLE USB STICK) " + (volume.label.empty() ? path.filename().string() : volume.label)
+                    ? "ALL FILES (WHOLE USB STICK) " + volumeDisplayLabel(volume)
                     : "ALL FILES (" + path.filename().string() + ")";
                 entries.push_back({label, [this, path, ro = volume.readOnly] { folder(path, path, ro); }});
             }

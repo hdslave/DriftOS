@@ -13,6 +13,7 @@
 // state.
 #include "app/Document.h"
 #include "app/SampleHost.h"
+#include "app/SampleVolumes.h"
 #include "app/UiRouter.h"
 #include "app/views/frame/FrameParts.h"
 #include "domain/LibraryFiles.h"
@@ -498,7 +499,7 @@ public:
                         entry.volumeId = {id.device, id.inode, id.mount};
                         entry.sceneMount = volume.mountPoint;
                     }
-                    entry.location = volume.label.empty() ? (volume.removable ? "USB" : "INTERNAL") : volume.label;
+                    entry.location = volumeDisplayLabel(volume);
                     out.push_back(std::move(entry));
                 }
             }
@@ -708,7 +709,7 @@ private:
                 e.path = f.path.string();
                 e.foreign = true;
                 e.external = v.removable;
-                e.location = v.label.empty() ? std::string(v.removable ? "USB" : "INTERNAL") : v.label;
+                e.location = volumeDisplayLabel(v);
                 out.push_back(std::move(e));
             }
         }
@@ -740,7 +741,7 @@ private:
                 continue;
             seen.push_back(identity.device);
             out.push_back(
-                {fs::path(v.mountPoint) / pj::kUsbProjectsFolder, v.label.empty() ? "USB" : v.label, identity, v.readOnly});
+                {fs::path(v.mountPoint) / pj::kUsbProjectsFolder, volumeDisplayLabel(v), identity, v.readOnly});
         }
         return out;
     }
