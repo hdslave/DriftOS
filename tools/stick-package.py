@@ -500,6 +500,11 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
         files[f"{checks}/core3-ab/{profile.name}"] = (profile.read_bytes(), 0o644)
 
     files[f"{name}-data/{name}/MIDI/presets.tsv"] = ((ROOT / "resources/midi-guide/presets.tsv").read_bytes(), 0o644)
+    if bank := os.environ.get("MIDI_CHORD_SETS"):
+        data = pathlib.Path(bank).read_bytes()
+        if len(data) > 1024 * 1024 or data.decode("utf-8-sig", errors="replace").splitlines()[:1] != ["DriftOS Chords 1"]:
+            raise Refused("MIDI_CHORD_SETS must be a DriftOS Chords 1 bank of at most 1 MiB")
+        files[f"{name}-data/{name}/Chords/MIDI.tsv"] = (data, 0o644)
     files[f"{docs}/PLUGINS.txt"] = (add_plugins(files, pins).encode(), 0o644)
     bootmenu = add_bootmenu(files, docs, ident)
 

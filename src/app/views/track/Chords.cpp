@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 
@@ -63,25 +64,30 @@ std::string lower(std::string_view s)
     return result;
 }
 
+std::string readBank(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const auto length = file.tellg();
+    if (length <= 0 || length > 1024 * 1024)
+        return {};
+    std::string data(static_cast<std::size_t>(length), '\0');
+    file.seekg(0);
+    if (! file.read(data.data(), length))
+        return {};
+    return data;
+}
+
 struct Editor
 {
     explicit Editor(Shared& state) : sh(state)
     {
-        std::string data;
         if (sh.ctx.document)
         {
-            const auto path = sh.ctx.document->projectsDir().parent_path() / "Chords" / "User.tsv";
-            std::ifstream file(path, std::ios::binary | std::ios::ate);
-            const auto length = file.tellg();
-            if (length > 0 && length <= 1024 * 1024)
-            {
-                data.resize(static_cast<std::size_t>(length));
-                file.seekg(0);
-                if (! file.read(data.data(), length))
-                    data.clear();
-            }
+            const auto folder = sh.ctx.document->projectsDir().parent_path() / "Chords";
+            banks = ch::library(readBank(folder / "User.tsv"), readBank(folder / "MIDI.tsv"));
         }
-        banks = ch::library(data);
+        else
+            banks = ch::library({});
     }
 
     Shared& sh;
@@ -324,8 +330,10 @@ struct Editor
         gui::ListRequest list{};
         list.title = "CHORD SET";
         list.current = draft().bank;
+        list.grouped = true;
+        list.items.reserve(banks.size());
         for (const auto& bank : banks)
-            list.items.push_back({.label = bank.title, .detail = bank.category});
+            list.items.push_back({.label = bank.title, .group = bank.category});
         list.search = [this](std::string_view text, std::vector<int>& hits)
         {
             const auto q = lower(text);

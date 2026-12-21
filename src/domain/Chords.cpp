@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <set>
 
 namespace domain::chords
 {
@@ -342,9 +343,10 @@ Result build(Shape played, Controls c)
     return {std::move(played), {}};
 }
 
-std::vector<Bank> library(std::string_view text)
+namespace
 {
-    auto out = factoryBanks();
+void appendBanks(std::vector<Bank>& out, std::string_view text, std::set<std::string_view>& midiRows, bool midi)
+{
     const auto limit = out.size() + 512;
     if (text.starts_with("\xEF\xBB\xBF"))
         text.remove_prefix(3);
@@ -352,14 +354,15 @@ std::vector<Bank> library(std::string_view text)
     if (header.ends_with('\r'))
         header.remove_suffix(1);
     if (header != "DriftOS Chords 1")
-        return out;
+        return;
     while (! text.empty() && out.size() < limit)
     {
         auto line = take(text, '\n');
         if (line.ends_with('\r'))
             line.remove_suffix(1);
-        if (line.size() > 2048)
+        if (line.size() > 2048 || (! midi && midiRows.contains(line)))
             continue;
+        const auto row = line;
         Bank bank{std::string(take(line, '\t')), std::string(take(line, '\t')), {}};
         if (bank.title.empty() || bank.title.size() > 96 || bank.category.size() > 96)
             continue;
@@ -389,8 +392,21 @@ std::vector<Bank> library(std::string_view text)
             bank.pads.push_back(std::move(shape));
         }
         if (ok && (bank.pads.size() == 8 || bank.pads.size() == base::kPads))
+        {
             out.push_back(std::move(bank));
+            if (midi)
+                midiRows.insert(row);
+        }
     }
+}
+} // namespace
+
+std::vector<Bank> library(std::string_view user, std::string_view midi)
+{
+    auto out = factoryBanks();
+    std::set<std::string_view> midiRows;
+    appendBanks(out, midi, midiRows, true);
+    appendBanks(out, user, midiRows, false);
     return out;
 }
 

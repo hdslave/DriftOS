@@ -40,7 +40,7 @@ std::string pitch(int key);
 int rootOf(const Shape&);
 std::string symbol(const Shape&);
 Result build(Shape played, Controls);
-std::vector<Bank> library(std::string_view text);
+std::vector<Bank> library(std::string_view user, std::string_view midi = {});
 bool write(edit::CommandBus&, TrackPattern, int step, const Keys&, int strum, int velocity, double length);
 bool assign(edit::CommandBus&, TrackPattern, const Keys&, int strum);
 } // namespace domain::chords

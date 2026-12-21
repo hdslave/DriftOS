@@ -16,6 +16,7 @@
 #include "app/views/track/TrackShared.h"
 
 #include "domain/PluginState.h"
+#include "gui/core/PluginLabel.h"
 #include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/plugin/PluginView.h"
 #include "model/Project.h"
@@ -239,10 +240,12 @@ struct Page
         if (node != nullptr)
         {
             const auto& info = node->instance().info();
-            if (name != info.name || vendor != info.vendor)
+            const auto shownName = gui::pluginName(info.id, info.name);
+            const auto shownVendor = gui::pluginCredit(info.id, info.vendor);
+            if (name != shownName || vendor != shownVendor)
             {
-                name = info.name.empty() ? info.id : info.name;
-                vendor = info.vendor;
+                name = shownName;
+                vendor = shownVendor;
                 ++changes;
             }
             texts(track.plugin.homePins);
@@ -254,8 +257,8 @@ struct Page
         }
         else
         {
-            const auto shownName = track.plugin.name.empty() ? track.plugin.id : track.plugin.name;
-            if (name != shownName)
+            const auto shownName = gui::pluginName(track.plugin.id, track.plugin.name);
+            if (name != shownName || ! vendor.empty())
             {
                 name = shownName;
                 vendor.clear();

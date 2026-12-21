@@ -6,6 +6,7 @@
 #include "app/views/track/TrackShared.h"
 
 #include "domain/PluginState.h"
+#include "gui/core/PluginLabel.h"
 #include "gui/popups/PluginSelectView.h"
 #include "model/Project.h"
 
@@ -84,10 +85,8 @@ struct Part
         for (std::size_t i = 0; i < owned.size(); ++i)
             if (owned[i].id == plugin.id)
                 view.current = static_cast<int>(i);
-        view.currentName = plugin.id.empty()    ? std::string_view {}
-                           : view.current >= 0  ? std::string_view(owned[static_cast<std::size_t>(view.current)].name)
-                           : plugin.name.empty() ? std::string_view(plugin.id)
-                                                 : std::string_view(plugin.name);
+        const std::string_view name = view.current >= 0 ? owned[static_cast<std::size_t>(view.current)].name : plugin.name;
+        view.currentName = gui::pluginName(plugin.id, name);
         return &view;
     }
 

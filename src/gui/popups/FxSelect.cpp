@@ -11,6 +11,7 @@
 //
 // By id (open("fx.select"), a rail item or TRACK MENU's FX card): the slot shown — FX2 on its page, the bus page last
 // shown under MASTER/SEND FX, else FX1 of the selected track.
+#include "gui/core/PluginLabel.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -302,7 +303,7 @@ std::unique_ptr<PopupWidget> makeSelectFx(const PopupSpec&, ScreenHost& h)
     return std::make_unique<GridPopup>(grouped ? groupGrid(h, pick) : effectGrid(h, pick, -1));
 }
 
-// SELECT EFFECT PLUGIN (v1 PluginScreen's effect picker): NONE, then the effect plug-ins ("name · vendor"); a row while
+// SELECT EFFECT PLUGIN (v1 PluginScreen's effect picker): NONE, then the effect plug-ins ("name * vendor"); a row while
 // the scan runs (the list is built again when it has finished: ScanList) or finds none. The labels live as long as the
 // list (its onChoose owns them). Opened from SELECT FX's PLUGIN, BACK returns to SELECT FX (onBack).
 ListRequest selectFxPluginList(ScreenHost& h, FxSlot slot, int scope, const std::function<void()>& onBack)
@@ -314,10 +315,7 @@ ListRequest selectFxPluginList(ScreenHost& h, FxSlot slot, int scope, const std:
     for (std::size_t i = 0; i < n; ++i)
     {
         const auto& p = view->plugins[i];
-        std::string text(p.name);
-        if (! p.vendor.empty())
-            text.append(" \xC2\xB7 ").append(p.vendor);
-        labels->push_back(std::move(text));
+        labels->push_back(pluginLabel(p.id, p.name, p.vendor));
     }
     ListRequest req;
     req.title = "SELECT EFFECT PLUGIN";

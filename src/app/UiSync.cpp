@@ -2,6 +2,7 @@
 
 #include "domain/MuteMemory.h"
 #include "dsp/GainLaw.h"
+#include "gui/core/PluginLabel.h"
 #include "gui/core/Feeds.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
@@ -54,8 +55,7 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
             if (s.pluginName.empty() && scanner != nullptr)
                 if (const auto* found = scanner->plugin(x.plugin.id))
                     s.pluginName = found->info.name;
-            if (s.pluginName.empty())
-                s.pluginName = x.plugin.id;
+            s.pluginName = gui::pluginName(x.plugin.id, s.pluginName);
         }
         s.ownName = x.name; // TRACK NAME (freesp16): shown instead of the sample's
         s.motion = 0; // MOTION RECORD's M badge: ON when a lane of the current pattern plays, OFF when all are off

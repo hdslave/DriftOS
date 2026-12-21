@@ -6,6 +6,7 @@
 
 #include "base/os/Time.h"
 #include "domain/FxEdits.h"
+#include "gui/core/PluginLabel.h"
 #include "gui/screens/effects/ChainScreens.h"
 #include "hal/Platform.h"
 #include "model/Project.h"
@@ -420,8 +421,7 @@ const gui::screens::FxPluginView* PluginFx::fillView()
             continue;
         const auto l = live(s, scene, track);
         auto& name = names_[static_cast<std::size_t>(s)];
-        name =
-            l.instance != nullptr ? l.instance->info().name : (fx.plugin.name.empty() ? fx.plugin.id : fx.plugin.name);
+        name = gui::pluginName(fx.plugin.id, l.instance != nullptr ? l.instance->info().name : fx.plugin.name);
         ids_[static_cast<std::size_t>(s)] = fx.plugin.id; // the view's own copy: an undo can replace the project
         v.id = ids_[static_cast<std::size_t>(s)];
         v.format = pluginFormat(v.id);

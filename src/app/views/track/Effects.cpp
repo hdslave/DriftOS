@@ -23,6 +23,7 @@
 #include "fx/EffectRegistry.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Plugin.h"
+#include "gui/core/PluginLabel.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/ChainScreens.h"
@@ -174,8 +175,8 @@ struct EffectsPart
             return;
         if (fx::isPluginEffect(*d))
         {
-            if (! s.plugin.name.empty())
-                v.name = s.plugin.name;
+            if (! s.plugin.id.empty())
+                v.name = gui::pluginName(s.plugin.id, s.plugin.name);
             v.shiftFine = plugins.columns(slot, v.pluginMixKey, v.columns, v.shiftColumns);
             return;
         }

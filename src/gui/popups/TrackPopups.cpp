@@ -7,6 +7,7 @@
 // v2 differs from v1 on purpose: BANK MSB / LSB / PROG are 0–127 with default 0 and always sent (plan Appendix A.4, as
 // the firmware); v1 had −1 = OFF shown "---". The MIDI rows therefore list "000" … "127" and an AS-1 track starts on
 // U1 / P01.
+#include "gui/core/PluginLabel.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -230,7 +231,7 @@ std::unique_ptr<PopupWidget> makeProgChange(const PopupSpec&, ScreenHost& h)
 }
 } // namespace
 
-// ---- PLUGIN track (PR #16's plugin.select): NONE, then the scanned instruments ("name · vendor"); a row while the scan
+// ---- PLUGIN track (PR #16's plugin.select): NONE, then the scanned instruments ("name * vendor"); a row while the scan
 // runs (the list is built again when it has finished: ScanList) or finds nothing. The labels are owned by the
 // request's onChoose (it lives as long as the list).
 ListRequest selectPluginList(ScreenHost& h)
@@ -242,10 +243,7 @@ ListRequest selectPluginList(ScreenHost& h)
     for (std::size_t i = 0; i < n; ++i)
     {
         const auto& p = view->plugins[i];
-        std::string text(p.name);
-        if (! p.vendor.empty())
-            text.append(" \xC2\xB7 ").append(p.vendor);
-        labels->push_back(std::move(text));
+        labels->push_back(pluginLabel(p.id, p.name, p.vendor));
     }
     ListRequest req;
     req.title = "SELECT PLUGIN";
