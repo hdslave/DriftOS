@@ -88,6 +88,7 @@ struct TimeAnchor
     double nsPerFrame = 1.0e9 / 44100.0;
     std::int64_t leadNs = 0;
     bool valid = false;
+    std::array<std::uint8_t, 7> reserved {}; // SeqLock copies every byte in the snapshot.
 
     double nsOf(double f) const noexcept { return static_cast<double>(ns) + (f - static_cast<double>(frame)) * nsPerFrame; }
     std::int64_t deadlineNs(const MidiOutEvent& e) const noexcept
