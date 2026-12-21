@@ -20,8 +20,10 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 - **README:** the opening image stays `.github/screenshots/home-themes.gif`, one Home frame for every theme in
   `kTheme`. `tools/lint/check-readme-themes.py` checks this.
 - **Commit messages:** an imperative subject of at most 72 characters; the body says why.
-- **No firmware:** never commit firmware, keys, update files, disk images, recordings of the instrument or anything
-  derived from disassembly. Test data is generated. One exception, the owner's: 2000 MODE's amp envelope
+- **No firmware:** never commit firmware, keys, update files, disk images, recordings of the instrument, or
+  code recovered through disassembly. MIDI chord banks may contain note numbers, chord labels, and pad
+  assignments. The [license of contributions](#license-of-contributions) also applies to these banks.
+  Test data is generated. One exception, the owner's: 2000 MODE's amp envelope
   (`src/model/Mode2000Envelope.*`, `src/engine/mod/Mode2000AmpEnvelope.*` and
   `tests/unit/engine/test_mode2000_envelope.cpp`) is ported from VMPC2000XL, which models
   the MPC2000XL firmware's envelope timing ([docs/2000-mode.md](docs/2000-mode.md), [THIRD_PARTY.md](THIRD_PARTY.md)).
