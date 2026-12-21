@@ -28,7 +28,7 @@ def package(version="0.0.6-alpha", **changes):
     return Package.read(buf.getvalue(), f"{sha(buf.getvalue())}  {name}\n".encode(), name)
 
 
-class DriveDiscoveryTests(unittest.TestCase):
+class WindowsDriveDiscoveryTests(unittest.TestCase):
     def test_windows_drive_query_starts_powershell_without_a_console(self):
         no_window = 0x08000000  # CREATE_NO_WINDOW is only exposed by subprocess on Windows.
         volumes = [{"letter": "E", "id": "usb-1", "label": "DriftOS"}]
