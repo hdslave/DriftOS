@@ -653,14 +653,14 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
         const auto& track = tracks[t - 1];
         const bool sample = track.typeBadge == "SMPL";
         checkLetters(badgeX + 8, badgeY + 9, 18, std::to_string(t));
-        checkLetters(badgeX + 30, badgeY + 9, 44, track.typeBadge);
+        checkLetters(badgeX + 27, badgeY + 9, 44, track.typeBadge);
         if (sample)
-            checkLetters(badgeX + 75, badgeY + 9, 44, track.stretchBadge);
+            checkLetters(badgeX + 72, badgeY + 9, 44, track.stretchBadge);
         // Scan below the rounded corners and above the letters. Only the playback chip fills to the pad's right inset.
         for (int dx = 4; dx < 166; ++dx)
         {
-            const bool badge = (dx >= 8 && dx < 26) || (dx >= 30 && dx < 74) ||
-                               (sample && ((dx >= 75 && dx < 119) || (dx >= 120 && dx < 163 - halfX)));
+            const bool badge = (dx >= 8 && dx < 26) || (dx >= 27 && dx < 71) ||
+                               (sample && ((dx >= 72 && dx < 116) || (dx >= 117 && dx < 163 - halfX)));
             REQUIRE((pixel(badgeX + dx, badgeY + 10) != face) == badge);
         }
         CHECK(pixel(badgeX + 10, badgeY + 8) == face);
