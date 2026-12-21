@@ -69,6 +69,8 @@ int quantizeOffsets(edit::CommandBus&, TrackPattern, base::StepMask steps);
 int sequencedSlice(const model::Pattern&, const model::StepLock&, int sliceCount) noexcept;
 // Replace only existing slice numbers. All replacements in a bar share one undo step.
 int randomizeSlices(edit::CommandBus&, TrackPattern, base::StepMask steps, int sliceCount);
+// Replace one cell and its locks as a single edit, including any locks on a previously unlit step.
+bool replaceStepTrigger(edit::CommandBus&, TrackPattern, int step, model::Trig);
 // STEP entry (v1 StepController): true when a trigger was set, false when one was cleared.
 bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
 

@@ -501,24 +501,41 @@ std::uint64_t lockedSlots(const model::Pattern& p, int track, base::StepMask* st
     return slots;
 }
 
-bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig entry)
+bool replaceStepTrigger(edit::CommandBus& bus, TrackPattern at, int step, model::Trig trig)
 {
     if (step < 0 || step >= base::kStepsPerPattern)
         return false;
     const auto& now = patternOf(bus.project(), at);
-    model::Pattern next = now;
+    const auto t = static_cast<std::uint8_t>(at.track & (base::kTracks - 1));
+    const edit::StepAt where {base::SceneIndex {at.scene & (base::kScenes - 1)},
+                              base::PatternIndex {at.pattern & (base::kPatterns - 1)}, base::TrackIndex {t}, step};
+    model::StepCell cell;
+    cell.trig = trig;
+    auto change = std::make_unique<edit::SetStepCell>(where, cell, edit::Coalesce::No);
+    // Older patterns can have timing and locks left on an unlit step. Clear only this cell's locks,
+    // on both erase and fresh entry. The usual unlocked tap needs just one small command.
+    const model::StepLock first {static_cast<std::uint8_t>(step), t};
+    auto it = std::lower_bound(now.locks.begin(), now.locks.end(), first, model::StepLock::before);
+    const auto here = [&] { return it != now.locks.end() && it->step == step && it->track == t; };
+    if (! here())
+        return bus.execute(std::move(change));
+    auto group = std::make_unique<edit::CommandGroup>("STEP");
+    group->add(std::move(change));
+    for (; here(); ++it)
+        group->add(std::make_unique<edit::SetStepLock>(where, it->slot, std::nullopt, edit::Coalesce::No));
+    return bus.execute(std::move(group));
+}
+
+bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig entry)
+{
+    if (step < 0 || step >= base::kStepsPerPattern)
+        return false;
     const auto t = static_cast<std::size_t>(at.track & (base::kTracks - 1));
-    auto& c = next.cells[t][static_cast<std::size_t>(step)];
-    const bool set = c.empty();
-    if (set)
-    {
-        c = model::StepCell {};
-        c.trig = entry == model::Trig::Off ? model::Trig::Full : entry;
-    }
-    else
-        clearSteps(next, at.track, base::stepBit(step));
-    commit(bus, at, std::move(next), "STEP", edit::Coalesce::No);
-    return set;
+    const auto& cell = patternOf(bus.project(), at).cells[t][static_cast<std::size_t>(step)];
+    if (entry == model::Trig::Off)
+        entry = model::Trig::Full;
+    const auto trig = cell.empty() ? entry : model::Trig::Off;
+    return replaceStepTrigger(bus, at, step, trig) && trig != model::Trig::Off;
 }
 
 // ---- ROLL

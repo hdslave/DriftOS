@@ -102,6 +102,7 @@ public:
     bool undoRedo(bool undo);
     void selectTrack(int track1Based) override;
     void bindStrip(const StripSpec*) override;
+    void setStepCopy(int source, int destination) noexcept;
     void showToast(std::string_view text) override;
     Toast* showToast(ToastRequest) override;
     void restartTextScroll() override { restartTrackText_ = true; }
@@ -223,6 +224,7 @@ private:
     FixedText<48> tab_{}, tabShown_{};
     FixedText<8> sceneText_{}, patternText_{};
     FixedText<40> muteModeText_{};
+    int copySource_ = 0, copyDestination_ = 0;
     std::function<DspLoad()> dspLoad_;
     bool dspShown_ = false; // the readout was on at the last frame (a new window starts when it turns on)
     double dspSampledMs_ = -1e18;

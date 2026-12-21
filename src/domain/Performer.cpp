@@ -671,10 +671,18 @@ bool Performer::setStepTrigger(int scene, int pattern, int track, int step, bool
     const bool set = cell.trig == model::Trig::Full || cell.trig == model::Trig::Half;
     if (on == set || (on && cell.trig == static_cast<model::Trig>(entry)))
         return false;
-    cell.trig = on ? static_cast<model::Trig>(entry) : model::Trig::Off;
-    edit::StepAt at {sceneOf(scene), patternOf(pattern), trackOf(track), step};
-    bus_.execute(std::make_unique<edit::SetStepCell>(at, cell, edit::Coalesce::No));
-    return true;
+    if (cell.trig != model::Trig::Param)
+        return replaceStepTrigger(bus_, {scene, pattern, track}, step,
+                                  on ? static_cast<model::Trig>(entry) : model::Trig::Off);
+    // Promoting a programmed PARAM step to a note keeps the locks already on it.
+    cell.trig = static_cast<model::Trig>(entry);
+    const edit::StepAt at {sceneOf(scene), patternOf(pattern), trackOf(track), step};
+    return bus_.execute(std::make_unique<edit::SetStepCell>(at, cell, edit::Coalesce::No));
+}
+
+Performer::StepCopyStatus Performer::stepCopyStatus() const noexcept
+{
+    return stepCopy_ && stepCopyGeneration_ == bus_.generation() ? stepCopyStatus_ : StepCopyStatus {};
 }
 
 void Performer::copyOrPasteStep(int scene, int pattern, int track, int step)
@@ -686,11 +694,14 @@ void Performer::copyOrPasteStep(int scene, int pattern, int track, int step)
     {
         stepCopy_ = std::make_unique<scenes::Clipboard>();
         stepCopyGeneration_ = bus_.generation();
+        stepCopyStatus_ = {step + 1, 0};
         if (! stepCopy_->copySteps(bus_.project(), scene, pattern, track, step, 1))
             stepCopy_.reset();
         return;
     }
-    bus_.execute(stepCopy_->pasteSteps(bus_.project(), scene, pattern, track, step, maxPatternSteps()));
+    auto paste = stepCopy_->pasteSteps(bus_.project(), scene, pattern, track, step, maxPatternSteps());
+    if (! paste || bus_.execute(std::move(paste))) // already identical needs no undo entry
+        stepCopyStatus_.destination = step + 1;
 }
 
 bool Performer::undo()

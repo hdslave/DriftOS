@@ -95,6 +95,8 @@ TEST_CASE("lock ends in the app: a held step's tap on a locked column cycles STE
     CHECK(values.lockEnds("send.amount") == kStepLatch);
     CHECK(values.lockEnds("playback.pitch") == 0u); // a lock that acts at its note: STEP only
     CHECK(values.lockEndOf(volume, 0, 3) == -1);
+    r.ev(Kind::Press, Control::Step3); // the lock belongs to an existing trigger
+    r.ev(Kind::Release, Control::Step3, 0);
     values.setLock(volume, 0, 3, 50);
     CHECK(values.lockEndOf(volume, 0, 3) == gui::ParamSource::kLockStep);
 

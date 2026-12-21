@@ -482,6 +482,8 @@ TEST_CASE("fx eq touch: step locks (single, multi, partial CHANNEL EQ, FX3, lock
         Bench b;
         REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::ParametricEq2));
         domain::setFxKnob(b.bus, 0, 0, 0, 0, 0.50); // track base B1 freq = 0.50
+        b.host.control({Press, Step5}, ++b.now);
+        b.host.control({Release, Step5}, ++b.now);
         b.host.router().values().setLock("fx1.eq2.b1freq", 0, 5, 0.25f); // focused step 5 locked at 0.25
         b.host.control({Press, Step3}, ++b.now);
         b.host.control({Press, Step5}, ++b.now);
@@ -537,6 +539,8 @@ TEST_CASE("fx eq touch: step locks (single, multi, partial CHANNEL EQ, FX3, lock
         Bench b;
         REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::ChannelEq));
         const auto& ch = domain::fxSlotOf(b.bus.project(), static_cast<int>(base::FxSlot::Fx1), 0, 0);
+        b.host.control({Press, Step3}, ++b.now);
+        b.host.control({Release, Step3}, ++b.now);
         // Lock OUTPUT GAIN on step 3 to +12 dB (0.9) via the real ParamSource.
         b.host.router().values().setLock("fx1.channeleq.output", 0, 3, 0.9f);
 

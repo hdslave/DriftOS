@@ -96,6 +96,35 @@ TEST_CASE("domain: CLEAR TRIGGERS and QUANTIZE on masked steps, one undo step ea
     CHECK(bus.project().scenes[1].patterns[2] == before);
 }
 
+TEST_CASE("domain: STEP entry clears hidden locks and timing only at the target, with exact undo", "[domain][step-fresh]")
+{
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    p.cells[5][20] = {model::Trig::Off, 3, -35, 4};
+    p.setLock({20, 5, model::LockSlot::Volume, 12.0});
+    p.setLock({20, 5, model::LockSlot::Pitch, -12.0});
+    p.setLock({20, 5, model::LockSlot::Velocity, 0.0});
+    p.setLock({20, 6, model::LockSlot::Pitch, 7.0});
+    p.setLock({21, 5, model::LockSlot::Pitch, 3.0});
+    const auto before = p;
+    REQUIRE(domain::toggleStep(bus, kAt, 20, model::Trig::Full));
+    CHECK(p.cells[5][20] == full());
+    CHECK(p.locks.size() == 2);
+    CHECK(p.lock(20, 6, model::LockSlot::Pitch));
+    CHECK(p.lock(21, 5, model::LockSlot::Pitch));
+    REQUIRE(bus.undo());
+    CHECK(p == before);
+    REQUIRE(bus.redo());
+    CHECK(p.locks.size() == 2);
+    p.setLock({20, 5, model::LockSlot::Pitch, 8.0});
+    const auto programmed = p;
+    CHECK_FALSE(domain::toggleStep(bus, kAt, 20, model::Trig::Full));
+    CHECK(p.cells[5][20].empty());
+    CHECK_FALSE(p.lock(20, 5, model::LockSlot::Pitch));
+    REQUIRE(bus.undo());
+    CHECK(p == programmed);
+}
+
 TEST_CASE("domain: STEP entry sets a trigger of the entry type and clears a set one", "[domain]")
 {
     edit::CommandBus bus;

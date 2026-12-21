@@ -73,7 +73,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     // Capitals stand centred on cy (CapMid); the chevrons and the ▶ ● signs are drawn about their own middle.
     const float cy = layout::statusCentreY;
     std::array<int, kMaxSegments> idx{};
-    const int n = layout(model_.breadcrumb, ctx.measure, idx);
+    const int n = model_.copySource ? 0 : layout(model_.breadcrumb, ctx.measure, idx);
     dl.fill(layout::statusRow, p.noir ? p.surface2 : p.surface1);
     const float margin = model_.alignToPads ? layout::padSlotA.x : layout::breadcrumbX;
     float x = margin;
@@ -81,6 +81,20 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     {
         dl.fill({x - 12, cy - 9, 4, 18}, p.accent, 2);
         dl.fill({0, layout::statusH - 1.6f, layout::canvasW, 1.6f}, p.border);
+    }
+    // Use the breadcrumb area while SHIFT owns the clipboard. Keep the transport and meters visible.
+    if (model_.copySource)
+    {
+        FixedText<24> source, destination;
+        source.format("COPY STEP %02d", model_.copySource);
+        if (model_.copyDestination)
+            destination.format("PASTE STEP %02d", model_.copyDestination);
+        else
+            destination.set("TAP STEP TO PASTE");
+        const float w = (ctx.measure ? ctx.measure(kCrumb, source.view()) : 160.0f) + 24;
+        dl.fill({x, cy - 15, w, 30}, p.accent, tk::radiusXs);
+        dl.text(x + w / 2, CapMid{cy}, Align::Centre, kCrumb, p.onAccent, source.view());
+        dl.text(x + w + 16, CapMid{cy}, Align::Left, kCrumb, p.text1, destination.view());
     }
     for (int i = 0; i < n; ++i)
     {

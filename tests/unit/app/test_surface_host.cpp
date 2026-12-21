@@ -629,6 +629,61 @@ TEST_CASE("surface in the app: SEQUENCE takes the step keys; HOME's step keys en
     CHECK(r.bus.project().scenes[0].patterns[0].cells[0][2].trig == model::Trig::Full);
 }
 
+TEST_CASE("surface in the app: only SHIFT copies a pitch lock to other steps", "[step-copy][step-fresh]")
+{
+    Rig r;
+    r.frame();
+    auto& shell = r.gui.shell();
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    auto top = [&](std::string_view text) {
+        r.frame();
+        gui::DrawList dl;
+        shell.frame(dl, r.now += 17);
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && c.rect.y < gui::layout::statusH && dl.textOf(c) == text)
+                return true;
+        return false;
+    };
+    r.ev(Kind::Press, Control::Step1);
+    r.ev(Kind::Turn, Control::Knob3, 12);
+    r.ev(Kind::Release, Control::Step1, 0);
+    REQUIRE(pat.lock(0, 0, model::LockSlot::Pitch));
+    CHECK(pat.lock(0, 0, model::LockSlot::Pitch)->value == 12);
+    r.ev(Kind::Press, Control::Step2);
+    r.frame();
+    gui::DrawList dl;
+    shell.frame(dl, r.now += 17);
+    const auto& pitch = shell.strip().model().columns[2];
+    CHECK_FALSE(pitch.locked);
+    CHECK(pitch.value == 0);
+    r.ev(Kind::Release, Control::Step2, 0);
+    CHECK(pat.cells[0][1].trig == model::Trig::Full);
+    CHECK(pat.locks.size() == 1);
+
+    r.ev(Kind::Press, Control::Shift);
+    r.tap(Control::Step1);
+    CHECK(top("COPY STEP 01"));
+    CHECK(top("TAP STEP TO PASTE"));
+    r.tap(Control::Step3);
+    CHECK(top("PASTE STEP 03"));
+    r.tap(Control::Step4);
+    CHECK(top("PASTE STEP 04"));
+    r.ev(Kind::Release, Control::Shift, 0);
+    CHECK_FALSE(top("COPY STEP 01"));
+    CHECK_FALSE(top("PASTE STEP 04"));
+    for (int step : {2, 3})
+    {
+        REQUIRE(pat.lock(step, 0, model::LockSlot::Pitch));
+        CHECK(pat.lock(step, 0, model::LockSlot::Pitch)->value == 12);
+    }
+    r.tap(Control::Step3);
+    CHECK(pat.cells[0][2].empty());
+    CHECK_FALSE(pat.lock(2, 0, model::LockSlot::Pitch));
+    r.tap(Control::Step3);
+    CHECK(pat.cells[0][2].trig == model::Trig::Full);
+    CHECK_FALSE(pat.lock(2, 0, model::LockSlot::Pitch));
+}
+
 TEST_CASE("surface in the app: SHIFT + step on SEQUENCE leaves targets and the Scene Manager copy alone", "[step-copy]")
 {
     Rig r;
@@ -1013,6 +1068,7 @@ TEST_CASE("surface in the app: an encoder locks every held step at its original 
     REQUIRE(r.gui.surface().router().performer().setPatternLength(0, 0, 32));
     auto& values = shell.values();
     constexpr std::string_view pitch = "playback.pitch";
+    r.tap(Control::Step3); // start with a programmed and locked step
     values.setLock(pitch, 0, 3, -4);
     float value = 0;
 
@@ -1439,15 +1495,16 @@ TEST_CASE("surface in the app: a held step edits the bar shown on the panel")
     r.tap(Control::Step1);
     surface::LampFrame lamps;
     r.gui.surface().router().lamps(lamps, {}, r.now);
-    CHECK(lamps[Control::Step1].mode == surface::LampMode::Off); // the lock remains after removing the note
-    REQUIRE(result.lock(16, 0, model::LockSlot::Volume) != nullptr);
+    CHECK(lamps[Control::Step1].mode == surface::LampMode::Off);
+    CHECK_FALSE(result.lock(16, 0, model::LockSlot::Volume));
+    CHECK(result.cells[0][16].empty());
     r.gui.shell().values().set("lamps.motionSteps", 0, 1);
     r.frame();
     r.gui.surface().router().lamps(lamps, {}, r.now);
-    CHECK(lamps[Control::Step1].mode == surface::LampMode::Dim);
-    CHECK(lamps[Control::Step1].rgb == surface::lampcolour::white);
+    CHECK(lamps[Control::Step1].mode == surface::LampMode::Off);
     r.tap(Control::Step1);
-    CHECK(result.cells[0][16] == model::StepCell {model::Trig::Full, 80, -2, 3});
+    CHECK(result.cells[0][16] == model::StepCell {model::Trig::Full});
+    CHECK_FALSE(result.lock(16, 0, model::LockSlot::Volume));
 }
 
 TEST_CASE("surface in the app: two TRACK SETTING taps move track data and steps")
@@ -1569,6 +1626,66 @@ TEST_CASE("surface in the app: SHIFT + selector starts or queues the focused arr
     CHECK(engine.feed().scene == 1);
     CHECK(engine.feed().pattern == 2);
     CHECK(engine.feed().bpm == 125.0f);
+}
+
+TEST_CASE("surface in the app: four adjacent SAMPLE steps each play a fresh attack", "[step-fresh]")
+{
+    const bool oldLocks = GENERATE(false, true);
+    CAPTURE(oldLocks);
+    constexpr int frames = 12000; // longer than two steps, with a short attack followed by a quiet tail
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+    REQUIRE(sample);
+    auto* data = dsp::writableChannel(sample.get(), 0);
+    for (int i = 0; i < frames; ++i)
+        data[i] = (i < 500 ? 0.7f : 0.01f) * std::sin(static_cast<float>(i) * 0.1f);
+
+    auto project = model::newProject();
+    project->settings.tempo = 120.0;
+    if (oldLocks)
+    {
+        auto& pat = project->scenes[0].patterns[0];
+        pat.setLock({1, 0, model::LockSlot::Velocity, 0.0});
+        pat.setLock({2, 0, model::LockSlot::Velocity, 0.0});
+        pat.setLock({3, 0, model::LockSlot::Pitch, -12.0});
+    }
+    edit::CommandBus bus(std::move(project));
+    app::EngineHost host(2, 0, 44100.0);
+    app::GuiHost gui(bus, &host, {});
+    bus.setApplyHook([&](const edit::ChangeSet& changes, const model::Project& p) { host.sync().apply(changes, p); });
+    host.sync().installProject(bus.project());
+    REQUIRE(host.bridge().installSample(0, 0, sample.get()));
+    std::array<float, engine::kBlockFrames> left {}, right {};
+    float* out[] = {left.data(), right.data()};
+    const auto block = [&] {
+        host.process({.inputs = {}, .outputs = out, .frames = engine::kBlockFrames});
+        host.collect();
+    };
+    for (int i = 0; i < 16; ++i)
+        block();
+
+    double now = 1000.0;
+    for (const auto key : {Control::Step1, Control::Step2, Control::Step3, Control::Step4})
+    {
+        gui.control({.kind = Kind::Press, .control = key, .value = 100, .source = hal::kSourcePanel}, now += 10);
+        gui.control({.kind = Kind::Release, .control = key, .source = hal::kSourcePanel}, now += 10);
+    }
+    bus.flush();
+    CHECK(bus.project().scenes[0].patterns[0].locks.empty());
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play));
+    std::array<float, 4> peaks {};
+    for (int first = 0; first < 22050; first += engine::kBlockFrames)
+    {
+        block();
+        for (std::size_t n = 0; n < peaks.size(); ++n)
+        {
+            const int start = static_cast<int>(n) * 22050 / 4;
+            if (first >= start && first < start + 400)
+                for (float v : left)
+                    peaks[n] = std::max(peaks[n], std::abs(v));
+        }
+    }
+    for (float peak : peaks)
+        CHECK(peak > 0.1f);
 }
 
 TEST_CASE("surface in the app: TRACK pads sound and repeat independently while the strip is held", "[track-repeat]")

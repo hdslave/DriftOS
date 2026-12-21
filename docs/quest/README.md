@@ -164,7 +164,9 @@ Use <kbd>BAR 1–4</kbd> to select bars 1 to 4 for editing, or <kbd>SHIFT</kbd> 
 
 ### Copy and paste a step
 
-Hold <kbd>SHIFT</kbd> and tap the step key you want to copy. Keep holding <kbd>SHIFT</kbd> and tap one or more destination keys. Each paste replaces the trigger, velocity, timing, retriggers and parameter locks, including their end modes. Copy a step with no trigger or locks to clear the destination. Release <kbd>SHIFT</kbd> to finish.
+A fresh step uses the track settings. Tapping a trigger off clears its timing, velocity, retriggers and step locks. UNDO restores them together.
+
+Hold <kbd>SHIFT</kbd> and tap the step key you want to copy. The top bar shows the source step and the last destination. Keep holding <kbd>SHIFT</kbd> and tap one or more destination keys. Each paste replaces the trigger, velocity, timing, retriggers and parameter locks, including their end modes. Copy a step with no trigger or locks to clear the destination. Release <kbd>SHIFT</kbd> to finish.
 
 For example, copy a snare on step 5 to steps 9 and 13. You can change the bar or selected track between taps. The shortcut works on HOME and SEQUENCE. Exit PATTERN, SCENE or either length mode first. To edit a lock instead of copying, hold the step first and then press SHIFT.
 

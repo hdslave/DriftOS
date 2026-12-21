@@ -457,6 +457,8 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         engine_->triggers().setSilent(perf_.padsSilent());
     // The status row: REC armed, the pads' MUTE / SOLO badge.
     auto& st = shell_.state();
+    const auto copy = perf_.stepCopyStatus();
+    shell_.setStepCopy(copy.source, copy.destination);
     st.recArmed = perf_.recArmed();
     st.stripMode = perf_.stripMode();
     st.stripHold = perf_.stripHold();

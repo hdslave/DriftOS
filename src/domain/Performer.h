@@ -239,6 +239,11 @@ public:
     bool setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry);
     // The first step pressed under SHIFT is the source for every subsequent press until SHIFT is released.
     void copyOrPasteStep(int scene, int pattern, int track, int step);
+    struct StepCopyStatus
+    {
+        int source = 0, destination = 0; // pattern steps, 1-based. Zero means none.
+    };
+    StepCopyStatus stepCopyStatus() const noexcept;
     void setStepTrig(int trig) noexcept { stepTrig_ = trig; } // the TRIGGER TYPE step entry writes (1 FULL, 2 HALF)
     bool undo();
     bool redo();
@@ -277,6 +282,7 @@ private:
     bool shift_ = false;
     std::unique_ptr<scenes::Clipboard> stepCopy_; // independent of the Scene Manager clipboard
     std::uint64_t stepCopyGeneration_ = 0;
+    StepCopyStatus stepCopyStatus_ {};
     TransportState state_ = TransportState::Stopped;
     bool recArmed_ = false, stopCutsAll_ = false;
     bool gating_ = false; // a GATE PLAY is held (gateStart until gateEnd, play, stop or a start elsewhere)

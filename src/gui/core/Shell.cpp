@@ -378,6 +378,15 @@ void Shell::bindStrip(const StripSpec* strip)
     resolveStrip();
 }
 
+void Shell::setStepCopy(int source, int destination) noexcept
+{
+    if (source == copySource_ && destination == copyDestination_)
+        return;
+    copySource_ = source;
+    copyDestination_ = destination;
+    changedSinceFrame_ = true;
+}
+
 void Shell::showToast(std::string_view text)
 {
     ToastRequest r;
@@ -798,7 +807,9 @@ void Shell::updateFrameModels(double nowMs)
                     state_.wallClock.view(),
                     state_.cpuTemp.view(),
                     s.alignToPads,
-                    {drawnStrip_.owners.data(), static_cast<std::size_t>(drawnStrip_.count)}});
+                    {drawnStrip_.owners.data(), static_cast<std::size_t>(drawnStrip_.count)},
+                    copySource_,
+                    copyDestination_});
     drawnPadMuteView_ = state_.padMuteView;
     drawnWallClock_.set(state_.wallClock.view());
     drawnCpuTemp_.set(state_.cpuTemp.view());

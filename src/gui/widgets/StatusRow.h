@@ -31,6 +31,7 @@ struct StatusRowModel
     std::string_view cpuTemp{};  // CPU TEMP ON: "47°C" (or "N/A"); empty = hidden
     bool alignToPads = false;  // align the breadcrumb with the pad grid
     std::span<const std::string_view> stripOwners{}; // the active owner, then those waiting
+    int copySource = 0, copyDestination = 0; // while SHIFT holds the step clipboard
 };
 
 class StatusRow final : public Widget
