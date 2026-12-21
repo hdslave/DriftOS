@@ -184,6 +184,11 @@ public:
             out.push_back(std::move(stock));
         for (auto& other : otherApps(volumes, folder)) // freesp16's and LiveSP16's projects (UNIVERSAL PROJECT LOADING)
             out.push_back(std::move(other));
+        // The boot stick's Projects folder can also be discovered by the stock package scan.
+        listed.clear();
+        std::erase_if(out, [&](const ProjectEntry& entry) {
+            return ! listed.insert(fs::path(entry.path).lexically_normal()).second;
+        });
         for (auto& entry : out)
             entry.bytes = projectSize(entry.path);
         gui::screens::sortProjects(out, sort);

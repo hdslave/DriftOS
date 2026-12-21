@@ -83,8 +83,12 @@ struct Editor
     {
         if (sh.ctx.document)
         {
-            const auto folder = sh.ctx.document->dataDir() / "Chords";
-            banks = ch::library(readBank(folder / "User.tsv"), readBank(folder / "MIDI.tsv"));
+            const auto& document = *sh.ctx.document;
+            const auto folder = document.dataDir() / "Chords";
+            auto midi = readBank(folder / "MIDI.tsv");
+            if (midi.empty() && ! document.bootUsbRoot().empty())
+                midi = readBank(document.bootUsbRoot() / "driftos-data/driftos/Chords/MIDI.tsv");
+            banks = ch::library(readBank(folder / "User.tsv"), midi);
         }
         else
             banks = ch::library({});

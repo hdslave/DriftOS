@@ -90,7 +90,7 @@ public:
     // The roots for sample resolution ($Lib and every $Ext:<name>; the bundle is the open project's, set by the
     // caller).
     SampleRoots roots() const;
-    // `f` is (inside) a read-only location's root.
+    // A nested sample folder uses its own access rules, even when the surrounding volume can be browsed.
     bool isReadOnly(const std::filesystem::path& f) const;
 
     // Listing / search on a worker; `done` runs on the message thread.
