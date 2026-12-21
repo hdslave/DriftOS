@@ -336,6 +336,10 @@ public:
     // ---- the scene mirror (audio thread; the bridge calls these) ----
     // Copies the image into the per-scene tables; the current scene's single-scene stages follow at once.
     void installScene(const scene::SceneImage& image) noexcept;
+    void setMidiControls(int scene, int track, const scene::TrackImage& image) noexcept;
+    void setInsertOrder(int scene, int track, const base::InsertOrder& order) noexcept;
+    void setPluginKey(int scene, int track, std::uint64_t key) noexcept;
+    void setAnalogFilter(int scene, const afs::AfsConfig& config) noexcept;
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
     void activateScene(int s) noexcept;

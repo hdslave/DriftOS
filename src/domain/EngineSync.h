@@ -8,7 +8,9 @@
 //   Addressed Effect                  → one FX slot snapshot, preserving unrelated live state
 //   Addressed LfoTarget              → one track's LFO parameters and matrix routes
 //   Scene / Track / other Effect     → that scene's SceneImage (+ FX instance prefetch, D7)
-//   Pattern / Cells / Locks          → that pattern's PatternData (+ the SceneImage for a Pattern change: length, masks)
+//   MIDI controls, MIDI FX, insert order and plug-in state → the addressed track only
+//   AnalogFilter / Slices            → routing config for the scene / slice map via the sample hook
+//   Pattern / Cells / Locks          → that pattern's PatternData (whole edits also update length and masks)
 //   PatternMidiProgram               → that pattern's PatternData
 //   Motion                           → the scene's motion sets
 //   Arrangement                      → the ArrangementPlan
@@ -87,7 +89,8 @@ public:
 
     void installScene(const model::Project& project, int scene);
     void installFxSlot(const model::Project& project, int scene, int slot);
-    void installPattern(const model::Project& project, int scene, int pattern, int printTrack = -1);
+    void installPattern(const model::Project& project, int scene, int pattern, int printTrack = -1,
+                        bool updateSettings = false);
     void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
     void installArrangement(const model::Project& project);
     // The bundle of an exchange (the project as it is after it). False = not posted (counted as failed).
@@ -100,7 +103,7 @@ public:
     struct Stats
     {
         std::uint64_t params = 0, scenes = 0, patterns = 0, motions = 0, arrangements = 0, samples = 0, exchanges = 0;
-        std::uint64_t fxSlots = 0, modulations = 0;
+        std::uint64_t fxSlots = 0, modulations = 0, controls = 0;
         std::uint64_t failed = 0; // a bridge queue was full: the state is repaired by the next installProject
     };
     const Stats& stats() const noexcept { return stats_; }

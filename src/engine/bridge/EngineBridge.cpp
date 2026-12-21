@@ -424,6 +424,21 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                 applyControl(e, c);
                 return true;
             },
+            [&](const InsertOrderMsg& p) noexcept {
+                if (validScene(p.scene) && p.track >= 0 && p.track < kTracks)
+                    e.setInsertOrder(p.scene, p.track, p.order);
+                return true;
+            },
+            [&](const PluginKeyMsg& p) noexcept {
+                if (validScene(p.scene) && p.track >= 0 && p.track < kTracks)
+                    e.setPluginKey(p.scene, p.track, p.key);
+                return true;
+            },
+            [&](const AnalogFilterMsg& p) noexcept {
+                if (validScene(p.scene))
+                    e.setAnalogFilter(p.scene, {p.active, p.track, p.postFx});
+                return true;
+            },
             [&](const MuteArmMsg& a) noexcept {
                 e.switcher().setMuteArm(a.changed, a.mute, a.unmute, a.toPattern);
                 return true;
@@ -458,6 +473,19 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed)); // copied: done with it
             return true;
         }
+        case InstallKind::MidiControls:
+        case InstallKind::MidiFx:
+            if (! retired_.canRetire())
+                return false;
+            if (m.object && validScene(s) && i >= 0 && i < kTracks)
+            {
+                if (m.kind == InstallKind::MidiControls)
+                    e.setMidiControls(s, i, *static_cast<const scene::TrackImage*>(m.object));
+                else
+                    e.midiFx().setTrack(s, i, *static_cast<const notes::mfx::TrackImage*>(m.object));
+            }
+            retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed));
+            return true;
         case InstallKind::Modulation:
             if (! retired_.canRetire())
                 return false;
@@ -486,6 +514,7 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             return true;
         }
         case InstallKind::Pattern:
+        case InstallKind::PatternEdit:
         case InstallKind::Motion:
         {
             if (! validScene(s) || i < 0 || i >= base::kPatterns)
@@ -493,13 +522,21 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
                 retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed));
                 return true;
             }
-            const bool pattern = m.kind == InstallKind::Pattern;
+            const bool pattern = m.kind != InstallKind::Motion;
             auto& slot = (pattern ? patterns_ : motion_)[static_cast<std::size_t>(s)][static_cast<std::size_t>(i)];
             if (! swapHeld(slot, m))
                 return false;
             if (pattern)
             {
-                e.sequencer().install(s, i, static_cast<const seq::PatternData*>(m.object));
+                const auto* data = static_cast<const seq::PatternData*>(m.object);
+                if (m.kind == InstallKind::PatternEdit && data)
+                {
+                    e.switcher().setPatternLength(s, i, data->length);
+                    e.switcher().setPatternMuteSolo(s, i, data->trackMutes, data->trackSolos);
+                    e.xfader().setGroups(s, i, data->xfadeB);
+                    e.sequencer().setMidiFxOff(s, i, data->midiFxOff);
+                }
+                e.sequencer().install(s, i, data);
                 if (s == e.currentScene() && i == e.switcher().state().pattern)
                     e.selectFrozenRegions();
             }

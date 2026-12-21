@@ -101,7 +101,7 @@ public:
     void collectChanges(edit::ChangeSet& c) const override
     {
         c.add(edit::StructuralChange{
-            edit::Structure::Track, base::Scope::ofTrack(base::SceneIndex{scene_}, base::TrackIndex{track_}), {}});
+            edit::Structure::PluginState, base::Scope::ofTrack(base::SceneIndex{scene_}, base::TrackIndex{track_}), {}});
     }
     std::size_t sizeBytes() const override { return sizeof(*this) + id_.capacity(); }
 
@@ -221,7 +221,7 @@ bool setTrackPreset(edit::CommandBus& bus, int scene, int track, const std::stri
         next.mark = *mark;
     const edit::ExchangeSlot<model::PluginInstrument> slot{
         [](model::Project& p, const edit::StructuralChange& w) noexcept -> model::PluginInstrument&
-        { return slots::trackOf(p, w).plugin; }, slots::trackChange(edit::Structure::Track, scene, track)};
+        { return slots::trackOf(p, w).plugin; }, slots::trackChange(edit::Structure::PluginState, scene, track)};
     bus.execute(edit::makeSetValue(label, slot, std::move(next), edit::Coalesce::No));
     return true;
 }

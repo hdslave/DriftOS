@@ -54,6 +54,8 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
     d.prints = prints;
     d.trackMutes = trackMask(in.trackMutes);
     d.trackSolos = trackMask(in.trackSolos);
+    d.xfadeB = trackMask(in.xfadeB);
+    d.midiFxOff = trackMask(in.midiFxOff);
     d.midiPrograms = in.midiPrograms;
     if (! in.pluginClips.empty())
     {

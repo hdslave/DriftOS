@@ -2,6 +2,11 @@
 // parameter; an edit through the CommandBus reaches the engine as a parameter message or a rebuilt image; undo takes
 // the same path back.
 #include "domain/EngineSync.h"
+#include "domain/FrameOps.h"
+#include "domain/MidiFxEdits.h"
+#include "domain/ModelSlots.h"
+#include "domain/SliceEdits.h"
+#include "edit/SetValue.h"
 #include "domain/SampleEdits.h"
 #include "domain/FxEdits.h"
 
@@ -327,6 +332,82 @@ TEST_CASE("domain.sync: an edit and its undo reach the engine as parameter messa
     CHECK(r.engine->mixer().strip(0, 7).volume == 100);
 }
 
+TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips untouched", "[domain][local-controls]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[0].tracks[3].type = model::TrackType::Midi;
+    p->scenes[0].tracks[4].type = model::TrackType::Plugin;
+    p->scenes[0].tracks[4].plugin.id = "test.synth";
+    p->scenes[0].afs.emplace();
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    const auto& project = r.bus.project();
+    const auto before = r.sync.stats();
+    r.sampleCalls.clear();
+    // A live value belongs to the engine. Any reactivation of this scene would restore the model's level.
+    auto live = r.engine->mixer().strip(0, 12);
+    live.volume = 39;
+    r.engine->mixer().setStrip(0, 12, live, 0);
+
+    namespace mfx = domain::midifx;
+    namespace fxp = params::midifx;
+    REQUIRE(r.bus.execute(mfx::setType(project, 0, 3, 1, static_cast<int>(fxp::Type::Echo))));
+    for (int n : {9, 7, 12})
+    {
+        REQUIRE(r.bus.execute(mfx::setValue(project, 0, 3, 1, fxp::echo::Repeats, n)));
+        r.settle();
+        CHECK(r.engine->midiFx().trackSettings(0, 3)[1].values[fxp::echo::Repeats] == n);
+        CHECK(r.engine->midiFx().trackSettings(0, 12)[1].type == 0);
+    }
+    auto scale = project.scenes[0].tracks[3].midiScale;
+    scale.drumNotes[0] = 77;
+    REQUIRE(r.bus.execute(edit::makeSetValue("DRUM MAP", domain::midiScaleValue(0, 3), scale)));
+    auto midi = project.scenes[0].tracks[3].midi;
+    midi.notes[0] = 49;
+    REQUIRE(r.bus.execute(edit::makeSetValue("SYNTH", domain::midiControlsValue(0, 3), midi)));
+    auto order = base::kDefaultInsertOrder;
+    std::swap(order[0], order[1]);
+    REQUIRE(r.bus.execute(edit::makeSetValue("ORDER", domain::insertOrderValue(0, 3), order)));
+    REQUIRE(domain::plugins::recordPluginState(r.bus, 0, 4, "new-state"));
+    auto filter = domain::frame::afsOf(project, 0);
+    filter.enabled = ! filter.enabled;
+    REQUIRE(r.bus.execute(domain::frame::setAfs(project, 0, filter)));
+    r.settle();
+    CHECK(r.engine->router().settings(0, 3).drumNotes[0] == 77);
+    CHECK(r.sync.stats().controls == before.controls + 9);
+    CHECK(r.sampleCalls.empty());
+
+    REQUIRE(domain::slice::setCount(r.bus, 0, 2, 8, 44100));
+    REQUIRE(r.sampleCalls.size() == 1);
+    CHECK(r.sampleCalls.front() == std::make_pair(0, 2));
+    auto next = project.scenes[0].patterns[0];
+    const auto length = next.length;
+    next.length = 12;
+    next.trackMutes[1] = true;
+    next.trackSolos[3] = true;
+    next.xfadeB[5] = true;
+    next.midiFxOff[4] = true;
+    REQUIRE(r.bus.execute(edit::makeSetValue("PATTERN", domain::patternValue(0, 0), std::move(next))));
+    r.settle();
+    CHECK(r.engine->switcher().patternLength(0, 0) == 12);
+    CHECK(r.engine->switcher().patternMute(0, 0) == 2);
+    CHECK(r.engine->switcher().patternSolo(0, 0) == 8);
+    const auto* data = r.engine->sequencer().installed(0, 0);
+    REQUIRE(data);
+    CHECK(data->xfadeB == 32);
+    CHECK(data->midiFxOff == 16);
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(r.engine->switcher().patternLength(0, 0) == length);
+    CHECK(r.engine->switcher().patternMute(0, 0) == 0);
+    CHECK(r.engine->switcher().patternSolo(0, 0) == 0);
+    CHECK(r.engine->mixer().strip(0, 12).volume == 39);
+    CHECK(r.sync.stats().scenes == before.scenes);
+    CHECK(r.sync.stats().patterns == before.patterns + 2);
+    CHECK(r.sync.stats().failed == 0);
+}
+
 TEST_CASE("domain.sync: a sample assignment sends the track's region, LOOP and TIME STRETCH (a live take lands looped "
           "and stretched), and so does putting the old sample back", "[domain]")
 {
@@ -340,12 +421,12 @@ TEST_CASE("domain.sync: a sample assignment sends the track's region, LOOP and T
     l.stretch = model::StretchMode::MasterTempo;
     const auto before = r.sync.stats().params;
     REQUIRE(domain::assignSample(r.bus, 0, 3, l));
-    CHECK(r.sync.stats().params == before + 5); // START, LOOP START, LENGTH, LOOP, TIME STRETCH
+    CHECK(r.sync.stats().params == before + 6); // START, LOOP START, LENGTH, LOOP, SOURCE BPM, TIME STRETCH
     const auto& p = r.bus.project().scenes[0].tracks[3].playback;
     CHECK(p.loop);
     CHECK(p.stretch == model::StretchMode::MasterTempo);
     REQUIRE(r.bus.undo());
-    CHECK(r.sync.stats().params == before + 10);
+    CHECK(r.sync.stats().params == before + 12);
     CHECK_FALSE(r.bus.project().scenes[0].tracks[3].playback.loop);
     CHECK(r.bus.project().scenes[0].tracks[3].playback.stretch == model::StretchMode::Off);
 }

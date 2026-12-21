@@ -1,7 +1,7 @@
 // MIDI FX edits (ported from tristantinus's SP-16 APP, its own design): a MIDI, AS-1 or PLUGIN track's three MIDI FX
 // slots (model::Track::midiFx, params/MidiFx.h) and a pattern's MIDI FX OFF per track (model::Pattern::midiFxOff).
-// Every edit is one undo step: an edit::SetValue of the whole slot, reported as Structure::Effect (the engine rebuilds
-// the scene's image, and with it the track's chain), or of the pattern's MIDI FX OFF row, reported as
+// Every edit is one undo step: an edit::SetValue of the whole slot, reported as Structure::MidiFx
+// (only this track's chain), or of the pattern's MIDI FX OFF row, reported as
 // Structure::Pattern. Knob turns of one slot coalesce within the bus's window.
 //
 //   setType      the slot takes another effect with that effect's defaults (NONE = 0 empties it); its BYPASS goes off

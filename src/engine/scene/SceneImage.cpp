@@ -30,12 +30,13 @@ constexpr int kEnvAttackMax = 127, kEnvTimeMax = 128; // hold / release 128 = IN
 constexpr int kKnobMax = 127;
 } // namespace
 
-namespace
-{
 // FNV-1a over the strings PluginHost mounts a PLUGIN track's plug-in from (reconcile: the preset is the sound only
 // without a state), each ended by a zero byte.
-std::uint64_t pluginKeyOf(const model::PluginInstrument& p) noexcept
+std::uint64_t pluginKeyOf(const model::Track& track) noexcept
 {
+    if (track.type != model::TrackType::Plugin)
+        return 0;
+    const auto& p = track.plugin;
     std::uint64_t h = 14695981039346656037ull;
     const auto add = [&](std::string_view s)
     {
@@ -48,7 +49,6 @@ std::uint64_t pluginKeyOf(const model::PluginInstrument& p) noexcept
     add(p.state.empty() ? std::string_view {p.preset} : std::string_view {});
     return h;
 }
-} // namespace
 
 TrackModulation modulationOf(const model::Track& t) noexcept
 {
@@ -120,12 +120,29 @@ TrackModulation modulationOf(const model::Track& t) noexcept
     return im;
 }
 
+notes::mfx::TrackImage midiFxOf(const model::Track& t) noexcept
+{
+    notes::mfx::TrackImage out {};
+    for (int k = 0; k < model::kMidiFxSlots; ++k)
+    {
+        const auto& src = t.midiFx[static_cast<std::size_t>(k)];
+        auto& dst = out[static_cast<std::size_t>(k)];
+        const auto type = params::midifx::def(src.type) != nullptr ? static_cast<params::midifx::Type>(src.type)
+                                                                   : params::midifx::Type::None;
+        dst.type = static_cast<std::uint8_t>(type);
+        dst.bypass = src.bypass;
+        for (int v = 0; v < model::kMidiFxValues; ++v)
+            dst.values[static_cast<std::size_t>(v)] =
+                params::midifx::clampValue(type, v, src.values[static_cast<std::size_t>(v)]);
+    }
+    return out;
+}
+
 TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double bpm) noexcept
 {
     TrackImage im;
     im.type = t.type;
-    if (t.type == model::TrackType::Plugin)
-        im.pluginKey = pluginKeyOf(t.plugin);
+    im.pluginKey = pluginKeyOf(t);
     im.triggerMode = t.triggerMode;
     im.chokeGroup = clampTo<std::uint8_t>(t.chokeGroup, 0, notes::kChokeGroups);
     im.input = clampTo<std::uint8_t>(t.inputSource, 0, model::input::kCodeMax);
@@ -201,18 +218,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     im.midi = midi_rt::txTrackOf(t.midi);
     im.midi.velocitySensitive = t.ampEnv.velocitySensitive; // TRACK SETTING VELOCITY of a PLUGIN track
     im.offset48 = clampTo<std::int16_t>(t.seq.offset, -model::musictime::kMaxOffset, model::musictime::kMaxOffset);
-    for (int k = 0; k < model::kMidiFxSlots; ++k)
-    {
-        const auto& src = t.midiFx[static_cast<std::size_t>(k)];
-        auto& dst = im.midiFx[static_cast<std::size_t>(k)];
-        const auto type = params::midifx::def(src.type) != nullptr ? static_cast<params::midifx::Type>(src.type)
-                                                                   : params::midifx::Type::None;
-        dst.type = static_cast<std::uint8_t>(type);
-        dst.bypass = src.bypass;
-        for (int v = 0; v < model::kMidiFxValues; ++v)
-            dst.values[static_cast<std::size_t>(v)] =
-                params::midifx::clampValue(type, v, src.values[static_cast<std::size_t>(v)]);
-    }
+    im.midiFx = midiFxOf(t);
     im.condition = static_cast<std::uint8_t>(model::condition::checked(t.seq.condition));
     im.probability = clampTo<std::uint8_t>(t.seq.probability, 0, 100); // lint-ok: a percentage
     // FREE RATE's period is worked out at the project's tempo (bpm); the sequencer re-times it as the tempo moves.

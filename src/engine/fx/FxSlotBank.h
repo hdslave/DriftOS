@@ -170,6 +170,10 @@ public:
         for (int unit = 0; unit < kInsertUnits; ++unit)
             slot(insertSlot(track, unit)).skipSilentBlock();
     }
+    void setInsertOrder(int track, const base::InsertOrder& order) noexcept
+    {
+        insertOrder_[static_cast<std::size_t>(track)] = order;
+    }
     void processInsert(int track, float* l, float* r) noexcept
     {
         for (const int unit : insertOrder_[static_cast<std::size_t>(track)])

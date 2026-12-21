@@ -1,7 +1,7 @@
 // SET SLICE (setslice/Commands.md, spec 02-features/slicing.md SLC-001…006, SLC-010/011; v1 core/commands/slice
 // SlicePoints + SliceCommands, services/analysis/SliceDetect): the slice points of a Sample track as pure integer
 // functions over model::SliceSettings and the sample's frame count, and the edits over the CommandBus (one undo step
-// each; edit::SetValue<SliceSettings> on the track, a Structure::Track change that reaches the engine's slice map).
+// each; edit::SetValue<SliceSettings> on the track, a Structure::Slices change that reaches the engine's slice map).
 //
 // The grid is `gridCount` equal slices from gridStart to the sample end. Earlier projects start at frame 0.
 // Manually edited points are stored in SliceSettings::grids as flat

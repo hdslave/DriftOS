@@ -95,7 +95,7 @@ private:
     Ctx ctx_ {};
     int keyRoot_ = -1;
     bool keyMinor_ = false;
-    bool dirty_ = true;
+    std::uint16_t dirty_ = 0; // edits of the loaded scene only, scene switches reload the whole bank
     int loadedScene_ = -1;
     std::uint16_t loadedTracks_ = 0, active_ = 0, run_ = 0;
     std::uint16_t pending_ = 0; // tracks with queued events, even after an effect is removed or its track changes type

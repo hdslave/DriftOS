@@ -97,7 +97,7 @@ public:
     {
         return std::make_unique<SetXfadeGroup>(scene_, pattern_, track_, ! b_);
     }
-    void collectChanges(edit::ChangeSet& c) const override // the pattern's masks live in the scene image
+    void collectChanges(edit::ChangeSet& c) const override
     {
         c.add(edit::StructuralChange {edit::Structure::Pattern, base::Scope::ofScene(sceneIx(scene_)),
                                       base::PatternIndex {pattern_}});
@@ -172,7 +172,7 @@ public:
     }
     void collectChanges(edit::ChangeSet& c) const override
     {
-        c.add(edit::StructuralChange {edit::Structure::Effect, base::Scope::ofScene(sceneIx(scene_)), {}});
+        c.add(edit::StructuralChange {edit::Structure::AnalogFilter, base::Scope::ofScene(sceneIx(scene_)), {}});
     }
     std::size_t sizeBytes() const override { return sizeof(*this); }
 

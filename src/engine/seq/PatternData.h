@@ -66,6 +66,7 @@ struct PatternData
     std::uint16_t frozenTracks = 0;    // printed loops that can join playback partway through a pass
     PrintRegions prints{};
     std::uint16_t trackMutes = 0, trackSolos = 0; // per-pattern (SCN-011/012), bit t = track t
+    std::uint16_t xfadeB = 0, midiFxOff = 0; // routing masks installed with a whole-pattern edit
     std::array<std::uint16_t, base::kStepsPerPattern> stepTracks {}; // bit t = track t has a trigger at this step
     std::uint16_t stepOffsetTracks = 0; // track mask of playable triggers with a nonzero per-step offset
     std::uint16_t zeroVelocityTracks = 0; // tracks with a FULL step explicitly locked to AMP ENVELOPE velocity 0

@@ -114,7 +114,7 @@ inline edit::ExchangeSlot<base::InsertOrder> insertOrderValue(int scene, int tra
     return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> base::InsertOrder& {
                 return slots::trackOf(p, w).insertOrder;
             },
-            slots::trackChange(edit::Structure::Effect, scene, track)};
+            slots::trackChange(edit::Structure::InsertOrder, scene, track)};
 }
 
 template <auto Member>
@@ -153,7 +153,7 @@ inline edit::ExchangeSlot<model::SliceSettings> sliceValue(int scene, int track)
     return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> model::SliceSettings& {
                 return slots::trackOf(p, w).slices;
             },
-            slots::trackChange(edit::Structure::Track, scene, track)};
+            slots::trackChange(edit::Structure::Slices, scene, track)};
 }
 
 inline edit::ExchangeSlot<model::MidiScale> midiScaleValue(int scene, int track) noexcept
@@ -161,7 +161,7 @@ inline edit::ExchangeSlot<model::MidiScale> midiScaleValue(int scene, int track)
     return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> model::MidiScale& {
                 return slots::trackOf(p, w).midiScale;
             },
-            slots::trackChange(edit::Structure::Track, scene, track)};
+            slots::trackChange(edit::Structure::MidiControls, scene, track)};
 }
 
 // A track's playback block (the sample it plays and the region): a Sample change reloads the slot.

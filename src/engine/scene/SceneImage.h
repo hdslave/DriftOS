@@ -55,6 +55,8 @@ struct TrackModulation
     base::RouteBank routes {};
 };
 TrackModulation modulationOf(const model::Track& track) noexcept;
+notes::mfx::TrackImage midiFxOf(const model::Track& track) noexcept;
+std::uint64_t pluginKeyOf(const model::Track& track) noexcept;
 
 struct TrackImage
 {

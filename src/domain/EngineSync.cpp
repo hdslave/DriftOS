@@ -201,10 +201,11 @@ void EngineSync::installFxSlot(const model::Project& project, int scene, int slo
         ++stats_.failed;
 }
 
-void EngineSync::installPattern(const model::Project& project, int scene, int pattern, int printTrack)
+void EngineSync::installPattern(const model::Project& project, int scene, int pattern, int printTrack, bool updateSettings)
 {
     const auto* data = playbackPattern(project.scenes[static_cast<std::size_t>(scene)], pattern, maxSteps_, printTrack);
-    if (bridge_.installRaw(InstallKind::Pattern, scene, pattern, data, &engine::seq::destroyPattern))
+    const auto kind = updateSettings ? InstallKind::PatternEdit : InstallKind::Pattern;
+    if (bridge_.installRaw(kind, scene, pattern, data, &engine::seq::destroyPattern))
         ++stats_.patterns;
     else
         ++stats_.failed; // installRaw freed it
@@ -407,8 +408,14 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
     }
     // Structural changes: each scene image / pattern once per set, however many changes name it.
     std::uint16_t scenes = 0, samplesAll = 0;
-    std::array<std::uint64_t, base::kScenes> patterns {}, motions {}, masks {};
-    std::array<std::uint16_t, base::kScenes> sampleTracks {}, roleTracks {}, modulationTracks {};
+    std::array<std::uint64_t, base::kScenes> patterns {}, patternSettings {}, motions {}, masks {};
+    std::array<std::uint16_t, base::kScenes> sampleTracks {}, roleTracks {};
+    struct Controls
+    {
+        std::uint16_t modulation = 0, midi = 0, midiFx = 0, order = 0, plugin = 0;
+        bool analogFilter = false;
+    };
+    std::array<Controls, base::kScenes> controls {};
     std::array<std::bitset<engine::fxbank::kFxSlots>, base::kScenes> fxSlots {};
     static_assert(base::kPatterns <= 8 * sizeof(std::uint64_t) && base::kTracks <= 8 * sizeof(std::uint16_t) &&
                   base::kScenes <= 8 * sizeof(std::uint16_t));
@@ -456,19 +463,48 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                 fxSlots[static_cast<std::size_t>(s)].set(static_cast<std::size_t>(slot));
             }
             else
-                scenes |= sceneBit; // unaddressed structural edits (MIDI FX, device order, etc.)
+                scenes |= sceneBit; // unaddressed bulk effect edits
+            break;
+        case Structure::Slices:
+            if (s >= 0 && c.scope.track.valid())
+                sampleTracks[static_cast<std::size_t>(s)] |= static_cast<std::uint16_t>(1u << c.scope.track.value());
+            break;
+        case Structure::AnalogFilter:
+            if (s >= 0)
+                controls[static_cast<std::size_t>(s)].analogFilter = true;
+            else
+                for (std::size_t i = 0; i < controls.size(); ++i)
+                    if (! project.scenes[i].afs)
+                        controls[i].analogFilter = true;
             break;
         case Structure::MidiControls:
-            scenes |= sceneBit;
-            break;
+        case Structure::MidiFx:
+        case Structure::InsertOrder:
+        case Structure::PluginState:
         case Structure::LfoTarget:
             if (s >= 0 && c.scope.track.valid())
-                modulationTracks[static_cast<std::size_t>(s)] |= static_cast<std::uint16_t>(1u << c.scope.track.value());
+            {
+                auto& change = controls[static_cast<std::size_t>(s)];
+                const auto bit = static_cast<std::uint16_t>(1u << c.scope.track.value());
+                if (c.kind == Structure::MidiControls)
+                    change.midi |= bit;
+                else if (c.kind == Structure::MidiFx)
+                    change.midiFx |= bit;
+                else if (c.kind == Structure::InsertOrder)
+                    change.order |= bit;
+                else if (c.kind == Structure::PluginState)
+                    change.plugin |= bit;
+                else
+                    change.modulation |= bit;
+            }
             else
                 scenes |= sceneBit;
             break;
         case Structure::Pattern:
-            scenes |= sceneBit; // length and masks live in the image
+            if (s >= 0 && c.pattern.valid())
+                patternSettings[static_cast<std::size_t>(s)] |= 1ull << c.pattern.value();
+            else
+                scenes |= sceneBit;
             [[fallthrough]];
         case Structure::Cells:
         case Structure::Locks:
@@ -514,8 +550,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             break;
         }
     }
-    for (int s = 0; s < base::kScenes; ++s) // a pattern's mute / solo masks alone: no scene install (a Pattern change
-        for (int p = 0; p < base::kPatterns; ++p) // of the same scene installs them with the image too)
+    for (int s = 0; s < base::kScenes; ++s) // standalone mute / solo edits
+        for (int p = 0; p < base::kPatterns; ++p)
             if ((masks[static_cast<std::size_t>(s)] >> p & 1u) != 0)
                 sendMasks(project, s, p);
     for (int s = 0; s < base::kScenes; ++s)
@@ -532,12 +568,37 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                     for (int slot = 0; slot < engine::fxbank::kFxSlots; ++slot)
                         if (fxSlots[si].test(static_cast<std::size_t>(slot)))
                             installFxSlot(project, s, slot);
-                for (unsigned tracks = modulationTracks[si]; tracks; tracks &= tracks - 1)
-                    installModulation(project, s, std::countr_zero(tracks));
+                const auto& change = controls[si];
+                const auto& scene = project.scenes[si];
+                const auto sent = [this](bool ok) { ++(ok ? stats_.controls : stats_.failed); };
+                if (change.analogFilter)
+                {
+                    const auto cfg = engine::scene::afsConfigOf(scene.afs ? *scene.afs : project.settings.afs);
+                    sent(bridge_.post(engine::bridge::AnalogFilterMsg {s, cfg.active, cfg.track, cfg.postFx}));
+                }
+                const unsigned changed = change.modulation | change.midi | change.midiFx | change.order | change.plugin;
+                for (unsigned left = changed; left; left &= left - 1)
+                {
+                    const int t = std::countr_zero(left);
+                    const auto& track = scene.tracks[static_cast<std::size_t>(t)];
+                    const auto bit = 1u << t;
+                    if (change.modulation & bit)
+                        installModulation(project, s, t);
+                    if (change.midi & bit)
+                        sent(bridge_.install(InstallKind::MidiControls, s, t,
+                            std::make_unique<engine::scene::TrackImage>(engine::scene::trackImageOf(track))));
+                    if (change.midiFx & bit)
+                        sent(bridge_.install(InstallKind::MidiFx, s, t,
+                            std::make_unique<engine::notes::mfx::TrackImage>(engine::scene::midiFxOf(track))));
+                    if (change.order & bit)
+                        sent(bridge_.post(engine::bridge::InsertOrderMsg {s, t, track.insertOrder}));
+                    if (change.plugin & bit)
+                        sent(bridge_.post(engine::bridge::PluginKeyMsg {s, t, engine::scene::pluginKeyOf(track)}));
+                }
             }
             for (int p = 0; p < base::kPatterns; ++p)
                 if (patterns[static_cast<std::size_t>(s)] & (1ull << p))
-                    installPattern(project, s, p);
+                    installPattern(project, s, p, -1, (patternSettings[static_cast<std::size_t>(s)] & (1ull << p)) != 0);
             if (const auto mask = motions[static_cast<std::size_t>(s)]; mask != 0)
                 installMotion(project, s, mask);
         }

@@ -14,6 +14,7 @@
 // Trivially copyable, ≤ 32 bytes; no allocation anywhere.
 #pragma once
 
+#include "base/FxSlot.h"
 #include "base/Types.h"
 #include "engine/BlockContext.h"
 #include "engine/notes/Strum.h"
@@ -175,6 +176,9 @@ enum class InstallKind : std::uint8_t
 {
     Scene,         // scene::SceneImage (copied into the mirror, then retired)
     Pattern,       // seq::PatternData of (scene, index = pattern)
+    PatternEdit,   // Pattern plus its length, mute, solo and routing masks in the same block
+    MidiControls,  // scene::TrackImage, only its note, scale and MIDI control fields
+    MidiFx,        // notes::mfx::TrackImage for one track
     Motion,        // mod::MotionSet of (scene, index = pattern)
     Sample,        // voice::SampleBuffer of (scene, index = track): a retained reference the engine adopts
     SliceMap,      // voice::SliceMap (model::slice::SliceTable) of (scene, index = track)
@@ -212,6 +216,25 @@ struct MuteArmMsg
     bool toPattern = false; // MUTE / SOLO MEMORY = PATTERN: they land in the playing pattern's mutes (MuteLayers.h)
 };
 
-using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg, MuteArmMsg, notes::Preview>;
+struct InsertOrderMsg
+{
+    int scene, track;
+    base::InsertOrder order;
+};
+struct PluginKeyMsg
+{
+    int scene, track;
+    std::uint64_t key;
+};
+struct AnalogFilterMsg
+{
+    int scene;
+    bool active;
+    std::int8_t track;
+    bool postFx;
+};
+
+using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg,
+                               MuteArmMsg, notes::Preview, InsertOrderMsg, PluginKeyMsg, AnalogFilterMsg>;
 static_assert(std::is_trivially_copyable_v<EngineMsg>);
 } // namespace engine::bridge

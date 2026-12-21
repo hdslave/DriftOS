@@ -29,7 +29,8 @@ MidiFxStage::MidiFxStage() noexcept
 void MidiFxStage::setTrack(int scene, int track, const TrackImage& im) noexcept
 {
     settings_[static_cast<std::size_t>(scene & (base::kScenes - 1))][ti(track)] = im;
-    dirty_ = true;
+    if (scene == loadedScene_)
+        dirty_ = static_cast<std::uint16_t>(dirty_ | (1u << ti(track)));
 }
 
 const TrackImage& MidiFxStage::trackSettings(int scene, int track) const noexcept
@@ -45,13 +46,16 @@ void MidiFxStage::setKey(int root, bool minor) noexcept
 
 void MidiFxStage::load(int scene, std::uint16_t noteTracks) noexcept
 {
+    const unsigned changed = scene != loadedScene_ ? (1u << base::kTracks) - 1u
+                                                   : dirty_ | static_cast<unsigned>(loadedTracks_ ^ noteTracks);
     loadedScene_ = scene;
     loadedTracks_ = noteTracks;
-    dirty_ = false;
-    active_ = 0;
+    dirty_ = 0;
+    active_ = static_cast<std::uint16_t>(active_ & ~changed);
     const auto& sc = settings_[static_cast<std::size_t>(scene & (base::kScenes - 1))];
-    for (int t = 0; t < base::kTracks; ++t)
+    for (unsigned left = changed; left; left &= left - 1)
     {
+        const int t = std::countr_zero(left);
         auto& ch = chains_[ti(t)];
         const bool takesNotes = ((noteTracks >> t) & 1u) != 0;
         for (int s = 0; s < kSlots; ++s)
@@ -215,7 +219,8 @@ void MidiFxStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
 {
     auto& sc = settings_[static_cast<std::size_t>(scene & (base::kScenes - 1))];
     std::swap(sc[ti(a)], sc[ti(b)]);
-    dirty_ = true;
+    if (scene == loadedScene_)
+        dirty_ = static_cast<std::uint16_t>(dirty_ | (1u << ti(a)) | (1u << ti(b)));
     if (! live)
         return;
     auto& ca = chains_[ti(a)];

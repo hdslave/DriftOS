@@ -145,6 +145,42 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
 
 // ---- the scene mirror ----
 
+void Engine::setMidiControls(int s, int t, const scene::TrackImage& tr) noexcept
+{
+    using F = notes::TrackField;
+    router_.setTrackParam(s, t, F::MidiScaleType, tr.midiScaleType);
+    router_.setTrackParam(s, t, F::MidiScaleRoot, tr.midiScaleRoot);
+    router_.setTrackParam(s, t, F::MidiScaleArea, tr.midiScaleArea);
+    router_.setTrackParam(s, t, F::MidiScaleDegreeOffset, tr.midiScaleDegreeOffset);
+    router_.setTrackParam(s, t, F::MidiNote1, tr.midiNote);
+    for (int pad = 0; pad < base::kPads; ++pad)
+        router_.setDrumNote(s, t, pad, tr.drumNotes[static_cast<std::size_t>(pad)]);
+    sequencer_.setGateSteps(s, t, tr.gateSteps);
+    midi_.setTrack(s, t, tr.midi);
+}
+
+void Engine::setInsertOrder(int s, int t, const base::InsertOrder& order) noexcept
+{
+    auto& stored = fxScenes_[static_cast<std::size_t>(s)].insertOrder[static_cast<std::size_t>(t)];
+    stored = base::validInsertOrder(order);
+    if (s == currentScene())
+        fx_.setInsertOrder(t, stored);
+}
+
+void Engine::setPluginKey(int s, int t, std::uint64_t key) noexcept
+{
+    pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = key;
+    if (s == currentScene())
+        sources_.freezeState(s, t, playback_.at(s, t).printed, sources_.type(t) == notes::TrackType::Plugin, key);
+}
+
+void Engine::setAnalogFilter(int s, const afs::AfsConfig& config) noexcept
+{
+    afsScenes_[static_cast<std::size_t>(s)] = config;
+    if (s == currentScene())
+        afs_.setConfig(config);
+}
+
 void Engine::installScene(const scene::SceneImage& im) noexcept
 {
     const int s = im.scene & (kScenes - 1);
@@ -162,19 +198,12 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         router_.setTrackParam(s, t, F::ScaleType, tr.scaleType);
         router_.setTrackParam(s, t, F::KeyShift, tr.keyShift);
         router_.setTrackParam(s, t, F::ScaleArea, tr.scaleArea);
-        router_.setTrackParam(s, t, F::MidiScaleType, tr.midiScaleType);
-        router_.setTrackParam(s, t, F::MidiScaleRoot, tr.midiScaleRoot);
-        router_.setTrackParam(s, t, F::MidiScaleArea, tr.midiScaleArea);
-        router_.setTrackParam(s, t, F::MidiScaleDegreeOffset, tr.midiScaleDegreeOffset);
-        router_.setTrackParam(s, t, F::MidiNote1, tr.midiNote);
-        for (int pad = 0; pad < base::kPads; ++pad)
-            router_.setDrumNote(s, t, pad, tr.drumNotes[static_cast<std::size_t>(pad)]);
+        setMidiControls(s, t, tr);
         router_.setTrackParam(s, t, F::Transpose, tr.transpose);
         mixer_.setStrip(s, t, tr.strip, 0);
         lfos_.setParams(s, t, tr.lfo);
         lfos_.setRoutes(s, t, tr.routes);
         perf_.setRetrig(s, t, tr.retrig.count, tr.retrig.speedIndex);
-        sequencer_.setGateSteps(s, t, tr.gateSteps);
         sequencer_.setTrackOffset(s, t, tr.offset48);
         sequencer_.setTrackCondition(s, t, tr.condition);
         sequencer_.setTrackProbability(s, t, tr.probability);
@@ -184,7 +213,6 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         outputs_.set(mix::RoutingParam::DirectAssign, ts, tr.directOut);
         outputs_.set(mix::RoutingParam::ThruBypass, ts, tr.thruBypass ? 1.0f : 0.0f);
         playback_.at(s, t) = tr.playback;
-        midi_.setTrack(s, t, tr.midi);
         mfx_.setTrack(s, t, tr.midiFx);
         env_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = tr.env;
         pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = tr.pluginKey;

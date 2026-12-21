@@ -32,7 +32,7 @@ edit::ExchangeSlot<model::MidiFxSlot> slotValue(int scene, int track, int slot) 
 {
     constexpr std::array access {&slotAt<0>, &slotAt<1>, &slotAt<2>};
     static_assert(access.size() == model::kMidiFxSlots);
-    return {access[static_cast<std::size_t>(slot)], slots::trackChange(edit::Structure::Effect, scene, track)};
+    return {access[static_cast<std::size_t>(slot)], slots::trackChange(edit::Structure::MidiFx, scene, track)};
 }
 
 edit::ExchangeSlot<OffRow> patternOffValue(int scene, int pattern) noexcept
