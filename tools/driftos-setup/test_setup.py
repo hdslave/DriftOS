@@ -95,6 +95,9 @@ class InstallerTests(unittest.TestCase):
         install(self.root, second, plan(self.root, second), self.backup)
         self.assertEqual(self.get(CHORD_BANK), b"next MIDI bank")
         self.assertEqual(self.get(user), b"my chords")
+        without_bank = package("0.0.7")
+        install(self.root, without_bank, plan(self.root, without_bank), self.backup)
+        self.assertEqual(self.get(CHORD_BANK), b"next MIDI bank")
         with self.assertRaisesRegex(Refused, "Unexpected package entry"):
             package(**{user: b"replacement"})
 
