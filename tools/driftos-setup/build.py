@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parent
 DEST = ROOT.parent.parent / "deliverables" / "setup"
 
 
-def run(args):
-    subprocess.run([str(x) for x in args], check=True)
+def run(args, *, timeout=None):
+    subprocess.run([str(x) for x in args], check=True, timeout=timeout)
 
 
 if __name__ == "__main__":
@@ -59,7 +59,7 @@ if __name__ == "__main__":
                  DEST / f"DriftOS-Setup-macOS-{arch}.zip"])
         elif win:
             exe = dist / (name + ".exe")
-            run([exe, "--smoke-test"])
+            run([exe, "--smoke-test"], timeout=45)
             shutil.copy2(exe, DEST / f"DriftOS-Setup-Windows-{arch}.exe")
         else:
             elf = dist / name

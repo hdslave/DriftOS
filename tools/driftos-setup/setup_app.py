@@ -531,6 +531,8 @@ if __name__ == "__main__":
         window.withdraw()
         App(window, smoke=True)
         window.update_idletasks()
+        if sys.platform == "win32":
+            drives.list_drives()
         window.destroy()
     else:
         App(window).w.mainloop()
