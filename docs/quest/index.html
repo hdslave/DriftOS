@@ -900,7 +900,8 @@ footer p + p{margin-top:8px}
     </ol>
   </div>
   <h3 class="sub">Copy and paste a step</h3>
-  <p class="sub-lead">Hold <kbd>SHIFT</kbd> and tap the step key you want to copy. Keep holding <kbd>SHIFT</kbd> and tap one or more destination keys. Each paste replaces the trigger, velocity, timing, retriggers and parameter locks, including their end modes. Copy a step with no trigger or locks to clear the destination. Release <kbd>SHIFT</kbd> to finish.</p>
+  <p class="sub-lead">A fresh step uses the track settings. Tapping a trigger off clears its timing, velocity, retriggers and step locks. UNDO restores them together.</p>
+  <p>Hold <kbd>SHIFT</kbd> and tap the step key you want to copy. The top bar shows the source step and the last destination. Keep holding <kbd>SHIFT</kbd> and tap one or more destination keys. Each paste replaces the trigger, velocity, timing, retriggers and parameter locks, including their end modes. Copy a step with no trigger or locks to clear the destination. Release <kbd>SHIFT</kbd> to finish.</p>
   <p>For example, copy a snare on step 5 to steps 9 and 13. You can change the bar or selected track between taps. The shortcut works on HOME and SEQUENCE. Exit PATTERN, SCENE or either length mode first. To edit a lock instead of copying, hold the step first and then press SHIFT.</p>
   <h3 class="sub" id="edit-notes-in-the-piano-roll">Edit notes in the piano roll</h3>
   <p class="sub-lead">On a MIDI, External Synth or PLUGIN track, open TRACK MENU › SEQUENCE and tap <kbd>ROLL</kbd>. Tap an empty cell to add a note. Tap a note to see its pitch, bar, step, velocity and length. A step holds up to eight pitches. The AS-1 preset allows one. Press the step key repeatedly to cycle through the notes.</p>
@@ -1310,6 +1311,8 @@ footer p + p{margin-top:8px}
     <p><b>Renaming later.</b> Connect the sticks containing projects that use the sound. In <b>BROWSE › SAMPLE ACTIONS › RENAME FILE</b>, review the links before tapping <b>APPLY</b>. DriftOS renames the tempo file too. Updating the open project clears its undo history. A stock project or recovery copy that uses the sample blocks the rename.</p>
   </div>
   <h3 class="sub" id="chop">Chop</h3>
+  <p class="sub-lead"><b>Play a loop right away.</b> Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. A normal reload of the same sound keeps your edits. Choose <b>LOAD TO SLICES</b> to reset the grid.</p>
+  <p>BROWSE enables MASTER TEMPO for tempo-tagged loops and recognises full-file loop markers and the words LOOP, LOOPS or BPM in the file or folder name. For an untagged loop, <b>LOAD TO SLICES</b> also enables sync. DriftOS estimates the tempo from the length when no tempo data is available. Check BAR and BPM in SAMPLING if it guesses the wrong beat count. An existing stretch mode stays selected.</p>
   <p class="sub-lead"><b>From a file.</b> Open <kbd>CHOP</kbd> from FILES or BROWSE and choose how to cut. <kbd>CHOP IN PLACE ON TRACK</kbd> loads the original file and adds its slices to the chosen SAMPLE track. For processed slices, use <kbd>EXPORT TO SAMPLES</kbd>. Set <kbd>AFTER EXPORT</kbd> to <kbd>LOAD TO TRACK</kbd> to join the exports into one sliced sample on the chosen track, or <kbd>MAKE KIT</kbd> to assign the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.</p>
   <figure class="shot" style="margin-top:16px">
     <img src="img/chop.svg" width="960" height="540" loading="lazy" alt="A waveform is cut into sixteen coloured slices. Sixteen pads below carry the same colours and flash in order as each slice plays.">
@@ -1356,7 +1359,7 @@ footer p + p{margin-top:8px}
     <ul>
       <li><b>Four ways to CHOP.</b> <small>Equal parts, a BPM grid, transients, or slices you place by hand.</small></li>
       <li><b>Edit each slice.</b> <small>In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.</small></li>
-      <li><b>AUTO SLICE.</b> <small>Detects transients in the track's sample. CHOP asks you to confirm the slice count before replacing the grid.</small></li>
+      <li><b>AUTO SLICE.</b> <small>Detects attacks in either channel and skips leading silence. Quiet gaps and the silent tail stay with the preceding hit. If the entire selection is below −60 dBFS, your grid stays in place. CHOP asks you to confirm the slice count before replacing the grid.</small></li>
       <li><b>RANDOMIZE SLICES.</b> <small>Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.</small></li>
       <li><b>RETRO sampling.</b> <small>With RETRO ON in LIVE SAMPLING, REC grabs the latest completed window shown on screen. Short windows advance each beat, and 1-, 2- and 4-bar windows advance each bar. An 8-bar window ends at the next PATTERN QUANTIZE boundary. Audio is recoverable once the live sampler is buffering that source.</small></li>
       <li><b>OVERDUB.</b> <small>At the take’s original tempo, arm OVERDUB on the looping take. The next pass starts at the loop boundary. UNDO LAYER steps back through up to eight versions.</small></li>
@@ -1625,6 +1628,7 @@ footer p + p{margin-top:8px}
         <li><b>Copy a scene.</b> <small>Choose PROJECT › COPY CURRENT SCENE TO. Pick the destination and confirm which scene to replace. Undo restores it in one step. The clipboard stays available.</small></li>
         <li><b>Undo and redo.</b> <small>Hold SHIFT and tap BACK to undo, or tap HOME to redo. You can step through four edits. Close any popup first. A two-second SHIFT + BACK hold returns to the boot menu when available.</small></li>
         <li><b>Find a project.</b> <small>In PROJECT › OPEN, tap NAME, TIME, SIZE, SCENES or LOCATION to sort. Tap the same heading to reverse it. TIME puts the newest first. Tap REFRESH after changing sticks. A moving waveform shows loading progress.</small></li>
+        <li><b>Start playback after opening.</b> <small>During OPEN, pressing PLAY once queues the start. DriftOS waits for samples, plug-ins and the audio engine to finish setup. Press STOP to clear a queued start. CANCEL is available until the old project is replaced. If OPEN reports missing samples or a recovery warning, review it before starting playback manually.</small></li>
         <li><b>Sort your samples.</b> <small>In BROWSE and FILES, use SORT for A to Z, Z to A, smallest first, largest first or TIME (newest first). Folders stay at the top.</small></li>
         <li><b>Swap two tracks.</b> <small>TRACK SETTING swaps two tracks in a scene, with their pattern columns and plug-ins, in one undo step.</small></li>
         <li><b>Six or eight REPEAT rates.</b> <small>UTILITY › PADS &amp; STRIP › TOUCH STRIP › REPEAT ZONES offers four rates, six with triplets or eight from 1/2 to 1/64. REPEAT VELOCITY defaults to PRESSURE. Choose FIXED to repeat the first hit’s velocity.</small></li>
