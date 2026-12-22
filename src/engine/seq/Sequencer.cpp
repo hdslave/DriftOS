@@ -1373,6 +1373,16 @@ void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, dou
         }
 }
 
+HeldRecNote Sequencer::recNote() const noexcept
+{
+    if (! armed_ || ! playing_)
+        return {};
+    for (const auto& k : heldKeys_)
+        if (k.noteId != notes::kNoNote && ! k.waitsForStart)
+            return {k.track, k.step, k.scene, k.pattern, k.onPpq};
+    return {};
+}
+
 void Sequencer::onLiveRelease(const notes::NoteEvent& e) noexcept
 {
     if (e.noteId == notes::kNoNote)

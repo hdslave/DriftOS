@@ -213,3 +213,64 @@ TEST_CASE("domain: MOTION lanes past slot 63 (the GRAIN knobs) go to the second 
     CHECK(domain::clearLocks(bus, kAt, spread) == 1);
     CHECK(bus.project().scenes[1].patterns[2].lock(4, 5, model::LockSlot::GrainSpread) == nullptr);
 }
+
+TEST_CASE("domain: quantizeNoteStarts snaps micro timing inside each step to the grid and swing", "[domain]")
+{
+    edit::CommandBus bus;
+    pat(bus).length = 32;
+    auto& c = pat(bus).cells[5];
+    for (int s = 0; s < 6; ++s)
+        c[s] = full(); // steps 0–5 (step 5 stays empty below)
+    c[0].offset = 5;  // 12.5 ticks: 1/32 grid → 0
+    c[1].offset = 18; // 45 ticks: 1/32 grid → 60 ticks = +24 (1/48 steps)
+    c[2].offset = 1;
+    pat(bus).setLock({2, 5, model::LockSlot::Offset, 30.0, {}}); // 75 ticks: 1/32 grid → +24, lock dropped
+    c[3].offset = -10; // −25 ticks: 1/32 grid → 0
+    c[4].offset = 15;  // 37.5 ticks: 1/32 grid → 60 ticks = +24
+    c[5] = {};         // an empty step is not a note: untouched
+    c[5].offset = 17;
+    base::StepMask mask;
+    for (int s = 0; s < 6; ++s)
+        mask.set(static_cast<std::size_t>(s));
+    CHECK(domain::snapNoteOffsets(pat(bus), 5, mask, 60, 0) == 5);
+    CHECK(c[0].offset == 0);
+    CHECK(c[1].offset == 24);
+    CHECK(c[2].offset == 24);
+    CHECK(pat(bus).lock(2, 5, model::LockSlot::Offset) == nullptr);
+    CHECK(c[3].offset == 0);
+    CHECK(c[4].offset == 24);
+    CHECK(c[5].offset == 17);
+    CHECK(domain::snapNoteOffsets(pat(bus), 5, mask, 60, 0) == 0); // already on the grid
+
+    // 1/16T: 40-tick lines, inside the step's ±47/48 range (0, ±16, ±32)
+    edit::CommandBus triplet;
+    pat(triplet).cells[5][4] = full();
+    pat(triplet).cells[5][4].offset = 15; // 37.5 ticks → +40 ticks = +16
+    CHECK(domain::snapNoteOffsets(pat(triplet), 5, domain::barSteps(0, 0b10000), 40, 0) == 1);
+    CHECK(pat(triplet).cells[5][4].offset == 16);
+
+    // Swing moves every odd grid line (±swing % × grid / 2 ticks): 1/16 grid, +50 % → +30 ticks = +12.
+    edit::CommandBus swung;
+    for (int s = 0; s < 4; ++s)
+        pat(swung).cells[5][s] = full();
+    CHECK(domain::snapNoteOffsets(pat(swung), 5, domain::barSteps(0, 0b1111), 120, 50) == 2);
+    CHECK(pat(swung).cells[5][0].offset == 0);  // step 0: an even grid line
+    CHECK(pat(swung).cells[5][1].offset == 12); // step 1: late
+    CHECK(pat(swung).cells[5][2].offset == 0);
+    CHECK(pat(swung).cells[5][3].offset == 12);
+
+    // The command is one undo step labelled QUANTIZE, and a no-op when nothing moves.
+    edit::CommandBus edit;
+    pat(edit).cells[5][1] = full();
+    pat(edit).cells[5][1].offset = 18;
+    const auto before = pat(edit);
+    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 60, 0) == 1);
+    CHECK(pat(edit).cells[5][1].offset == 24);
+    CHECK(edit.undoLabel() == "QUANTIZE");
+    REQUIRE(edit.undo());
+    CHECK(pat(edit) == before);
+    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 60, 0) == 1);
+    REQUIRE(edit.undo());
+    pat(edit).cells[5][1].offset = 24; // already on the 1/32 grid
+    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 60, 0) == 0);
+}

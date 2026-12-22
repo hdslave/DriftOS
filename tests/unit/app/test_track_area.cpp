@@ -178,6 +178,28 @@ TEST_CASE("track area: SEQUENCE view and commands edit the current pattern", "[a
     CHECK(a.cmd("seq.triggerType", 1));
 }
 
+TEST_CASE("track area: seq.quantizeNotes snaps the roll's notes and seq.confirmClear b=-1 clears every bar",
+          "[app][track]")
+{
+    Area a;
+    auto& pat = a.edit().scenes[0].patterns[0];
+    pat.length = 32;
+    pat.cells[0][1].trig = model::Trig::Full;
+    pat.cells[0][1].offset = 18; // 45 ticks: 1/32 grid → 60 ticks = +24
+    pat.cells[0][17].trig = model::Trig::Full;
+    // b = grid ticks | ((swing + 50) << 8), c = (bar << 16) | mask.
+    CHECK(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10));
+    CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].offset == 24);
+    CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].offset == 0);
+    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10)); // already on the grid: no undo step
+    CHECK(a.cmd("seq.confirmClear", 0, -1, 0)); // SHIFT + CLEAR: every bar of the track's pattern
+    CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].empty());
+    CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].empty());
+    CHECK_FALSE(a.cmd("seq.confirmClear", 0, -1, 0)); // nothing left to clear
+    REQUIRE(a.bus.undo()); // the all-bars clear was one undo step
+    CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].trig == model::Trig::Full);
+}
+
 TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app][track][midi-guide]")
 {
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "synth-presets";

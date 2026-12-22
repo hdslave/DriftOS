@@ -48,6 +48,11 @@ struct PianoRollModel
     // The pitch view (the body owns it across frames): the pitch at the grid's top edge and a row's height. The
     // defaults are the view of a roll with nothing to fit (no notes yet).
     static constexpr float kDefaultTop = 71.0f, kDefaultRowH = 14.0f;
+    // The recorded note held now (the roll's growing line): its step and how long it has been held, in ticks.
+    // While it is held the step's notes draw this length instead of their stored gate.
+    static constexpr int kRecMinTicks = 30; // the shortest gate, 0.25 step (MidiLength's minimum)
+    int recStep = -1;
+    int recLength = 0;
     float topNote = kDefaultTop; // the pitch of the grid's top edge
     float rowH = kDefaultRowH;   // a row's height in lpx
     float fitRowH = 8.0f;        // the fitted height (the host computes it from the notes' range)
@@ -93,6 +98,8 @@ struct PianoRollModel
     }
     // The note of the view under a point (the tap's selection; the topmost of overlapping bars), −1 = none.
     int pick(float x, float y) const noexcept;
+    // The note's drawn length: its stored gate, or the growing hold on the step being recorded now.
+    int displayLength(const RollNote& n) const noexcept;
     // The notes sharing the picked note's pitch row (chords).
     void rowOf(int index, int* first, int* count) const noexcept;
 };

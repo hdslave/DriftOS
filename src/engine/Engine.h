@@ -169,6 +169,11 @@ struct UiFeed
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
     std::int8_t pendingScene = -1, pendingPattern = -1; // the switch the switcher has queued (−1 none)
     std::uint8_t patternStep = 0;           // the rendered step within the active pattern (0-based)
+    // The recorded note held right now (the roll grows its rectangle while a pad or key is held, REC armed):
+    // recTrack 0–15 and recStep 0-based, −1 = none; recHeldSteps = how long it has been held, in steps.
+    std::int8_t recTrack = -1;
+    std::int16_t recStep = -1;
+    float recHeldSteps = 0.0f;
     std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007)
     std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included
     bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)

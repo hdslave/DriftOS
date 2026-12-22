@@ -284,7 +284,7 @@ A hit can sit on step 13 in the score and still arrive slightly before beat four
 
 ### Repair a loose performance
 
-On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
+On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. On a note track's ROLL, QUANTIZE opens a dialog instead: choose the grid (1/16, 1/32 or 1/16T) and SWING, then tap APPLY. Hold SHIFT and tap CLEAR to clear every bar of the track's pattern. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
 
 > For a roll that grows into the last beat, give the earlier hat two strokes and the next four faster strokes. Listen for the next kick. Too many repeats can obscure its attack.
 
@@ -375,7 +375,9 @@ Use ROLL on a MIDI, External Synth or PLUGIN track. Time runs across the page an
 3. Use knob 4 to move the step to an empty position. Knob 5 adjusts its gate, the time before release. Timing, length and velocity are shared by the step. Tap VEL to open AUTOMATION.
 4. For a close view, choose **1 BAR** and the BAR keys. Drag vertically to pan. ZOOM + and - centre on the selection. FIT restores the pitch range. ALL restores the full pattern.
 
-**DONE** deselects. Double-tap a chord member or a single note to remove it. To clear the entire chord including the root, select the step and use CLEAR TRIGGERS.
+**DONE** deselects. Double-tap a chord member or a single note to remove it. To clear the entire chord including the root, select the step and use CLEAR TRIGGERS. Hold **SHIFT** and tap CLEAR to clear every bar of the track's pattern.
+
+While **REC** records a pad or MIDI key on a note track, its note's bar grows in the roll until you let go; the held length becomes the step's LENGTH. On a note track **QUANTIZE** opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap **APPLY**. It snaps the selected step, the targets or the shown bar; CANCEL or BACK leaves the notes alone.
 
 ## Copy in Scene Manager {manage}
 

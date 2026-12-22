@@ -65,6 +65,12 @@ bool shiftSteps(edit::CommandBus&, TrackPattern, int bar, int detents, int maxSt
 // The number of steps cleared / quantized.
 int clearTriggers(edit::CommandBus&, TrackPattern, base::StepMask steps);
 int quantizeOffsets(edit::CommandBus&, TrackPattern, base::StepMask steps);
+// ROLL QUANTIZE (the note track's dialog): each triggered step's micro timing (its OFF SET lock, else the cell's
+// offset) snaps to the nearest line of `gridTicks` inside the step's range (120 = the 1/16 step, 60 = 1/32, 40 =
+// 1/16T; every grid divides a step). swingPercent −50…+50 moves every odd grid line (k × gridTicks, k odd) later (+)
+// or earlier (−) by swing% × gridTicks / 2, as the unit's swing does. A moved step's OFF SET lock is dropped and the
+// new offset lives in its cell. Returns the steps moved (0 = nothing changed: no undo step).
+int quantizeNoteStarts(edit::CommandBus&, TrackPattern, base::StepMask steps, int gridTicks, int swingPercent);
 // Slice index selected by a valid slice lock on a playing FULL step, or -1.
 int sequencedSlice(const model::Pattern&, const model::StepLock&, int sliceCount) noexcept;
 // Replace only existing slice numbers. All replacements in a bar share one undo step.
@@ -118,4 +124,5 @@ int writeGenerative(edit::CommandBus&, TrackPattern, const engine::seq::GenPosit
 void rotateTrack(model::Pattern&, int track, StepRange, int detents) noexcept;
 int clearSteps(model::Pattern&, int track, base::StepMask steps);
 int zeroOffsets(model::Pattern&, int track, base::StepMask steps);
+int snapNoteOffsets(model::Pattern&, int track, base::StepMask steps, int gridTicks, int swingPercent);
 } // namespace domain

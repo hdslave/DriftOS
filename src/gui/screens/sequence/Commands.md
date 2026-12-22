@@ -2,8 +2,9 @@
 
 - `seq.triggerType` — a = 0 FULL / 1 HALF / 2 PARAM: the type step entry writes (SEQ-011; v1 parameter `seq.triggerType`, no catalogue row yet; the screen also writes the value when the ParamSource knows the key).
 - `seq.shift` — a = track 0–15, b = bar 0–7 (SHIFT AREA BAR) or −1 (ALL = the pattern), c = detents (±): rotates the track's triggers one step per detent, locks travel with the cells; consecutive detents one undo step (SEQ-036, v1 `core::perf::shiftSteps`).
-- `seq.confirmClear` — a = track, b = bar 0–7, c = step mask of the bar (bit n = step n + 1; the targets, else all 16): asks the destructive message "CLEAR TRIGGERS" / "Clear N trigger(s) on track T, bar B?" with CANCEL (default) / CLEAR and, on CLEAR, clears those steps' triggers (undoable). Only sent when the steps hold at least one trigger (else the screen toasts "No triggers to clear").
+- `seq.confirmClear` — a = track, b = bar 0–7, c = step mask of the bar (bit n = step n + 1; the targets, else all 16), or b = −1 for every step of the pattern (all bars, SHIFT + CLEAR): asks the destructive message "CLEAR TRIGGERS" / "Clear N trigger(s) on track T, bar B?" (or "…, all bars?") with CANCEL (default) / CLEAR and, on CLEAR, clears those steps' triggers (undoable). Only sent when the steps hold at least one trigger (else the screen toasts "No triggers to clear").
 - `seq.quantize` — a = track, b = bar, c = step mask as above: zeroes the steps' OFF SET (strength 100 %, v1 `quantizeOffsets`), undoable, no question. The screen toasts "Quantized N trigger(s)".
+- `seq.quantizeNotes` — the ROLL's QUANTIZE dialog (note tracks): a = track, b = grid ticks | ((swing + 50) << 8), c = (bar << 16) | mask. Snaps each triggered step's micro timing inside its step to the grid (120 = 1/16, 60 = 1/32, 40 = 1/16T) and shifts odd grid lines by swing −50…+50 %; drops a moved step's OFF SET lock. Returns false when nothing moved (no undo step). The dialog toasts "Quantized notes" or "Nothing to quantize".
 - `seq.randomizeSlices` — a = track, b = bar, c = step mask as above. On a sample track this appears when the shown bar contains a FULL trigger with a playable slice lock. It picks a different playable slice for each masked slice lock on a FULL trigger, in one undo step. The trigger cells and all other locks stay as set.
 
 - `seq.loop` — a = track, b = the loop's first step 0–127, c = its steps 1–128 (POLYMETER, ported from tristantinus's SP-16 APP): the track plays steps [b, b + c) of the pattern and wraps on them; a loop that is the whole pattern is stored as "the pattern's LENGTH". Turns of one pattern coalesce into one undo step.
@@ -42,6 +43,11 @@ Columns 1–3, CLEAR and QUANTIZE target the selected step, even across bars. SH
 (fine adjusts micro timing by 1/48 step). Without a selection, SHIFT rotates the whole pattern. LENGTH adjusts
 the selected step's gate or the track default. NOTE changes pitch by octaves or, in fine mode, semitones.
 Chord members store an offset from the root, so changing the root transposes the chord.
+
+While REC records a pad or MIDI key on a note track, its note's bar grows to the playhead until the pad or
+key is released. CLEAR with SHIFT held clears every bar of the pattern (`seq.confirmClear` b = −1).
+QUANTIZE opens the QUANTIZE dialog: GRID 1/16 · 1/32 · 1/16T, SWING −50…+50 % (odd grid lines early or late)
+and APPLY / CANCEL; APPLY sends `seq.quantizeNotes` for the selected step, the targets or the shown bar.
 
 - `seq.rollAdd` — a = track, b = step 0–127, c = pitch 0–127. An empty or PARAM step gets a trigger of the entry
 type (FULL for PARAM entry) and a NOTE lock. A sounding step takes a chord member when a slot is free.

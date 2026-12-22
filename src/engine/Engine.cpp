@@ -765,6 +765,17 @@ void Engine::publishFeed() noexcept
     feedAcc_.scene = b_->timing.scene;
     feedAcc_.pattern = b_->timing.pattern;
     feedAcc_.patternStep = feedAcc_.ppq > 0.0 ? static_cast<std::uint8_t>(switcher_.stepAt(feedAcc_.ppq)) : 0;
+    feedAcc_.recTrack = -1;
+    feedAcc_.recStep = -1;
+    feedAcc_.recHeldSteps = 0.0f;
+    if (const auto held = sequencer_.recNote();
+        held.track >= 0 && held.scene == feedAcc_.scene && held.pattern == feedAcc_.pattern)
+    {
+        feedAcc_.recTrack = static_cast<std::int8_t>(held.track);
+        feedAcc_.recStep = static_cast<std::int16_t>(held.step);
+        feedAcc_.recHeldSteps = static_cast<float>(
+            std::max(0.0, (feedAcc_.heardPpq - held.onPpq) / seq::Sequencer::kStepPpq));
+    }
     feedAcc_.xfadePos = xfader_.position();
     feedAcc_.xfadeAuto = xfader_.autoRunning();
     feedAcc_.xfadeEngaged = xfader_.engaged();

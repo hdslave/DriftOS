@@ -1,7 +1,7 @@
 // SEQUENCE (sequence/Commands.md): view "sequence" (the selected track's cells of the current pattern, the playing
 // step, and on note tracks the piano roll's notes) and the commands seq.triggerType, seq.shift, seq.confirmClear,
-// seq.quantize, seq.randomizeSlices, the roll's seq.rollAdd, seq.rollMove, seq.rollDelete, and POLYMETER's seq.loop,
-// seq.rate, seq.reset over domain/StepEdits.
+// seq.quantize, seq.quantizeNotes, seq.randomizeSlices, the roll's seq.rollAdd, seq.rollMove, seq.rollDelete, and
+// POLYMETER's seq.loop, seq.rate, seq.reset over domain/StepEdits.
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
@@ -194,6 +194,20 @@ struct SequencePart
         }
         view.sliceCount = std::max(0, slices);
         view.playStep = sh.playStep(view.length, &view.playFraction);
+        view.recTrack = -1;
+        view.recStep = -1;
+        view.recHeldSteps = 0.0f;
+        if (sh.ctx.engine != nullptr)
+        {
+            const auto feed = sh.ctx.engine->feed();
+            if (feed.playing && feed.recTrack == t && feed.scene == static_cast<std::uint8_t>(sh.scene()) &&
+                feed.pattern == static_cast<std::uint8_t>(sh.pattern()))
+            {
+                view.recTrack = feed.recTrack;
+                view.recStep = feed.recStep;
+                view.recHeldSteps = feed.recHeldSteps;
+            }
+        }
         fillPlayhead(pat, t);
         if (! pat.generatorFrozen(static_cast<std::size_t>(t)))
             paintGenerative(seq);
@@ -725,14 +739,24 @@ struct SequencePart
         return true;
     }
 
+    base::StepMask playedSteps(const model::Pattern& pat) const
+    {
+        base::StepMask steps;
+        const int n = std::clamp(sh.playedSteps(pat.length), 0, base::kStepsPerPattern);
+        for (int s = 0; s < n; ++s)
+            steps.set(static_cast<std::size_t>(s));
+        return steps;
+    }
+
     bool confirmClear(const gui::UiCommand& c)
     {
         const auto where = at(c.a);
-        const int bar = std::clamp(c.b, 0, base::kBarsPerPattern - 1);
         const std::uint32_t mask = c.c != 0 ? static_cast<std::uint32_t>(c.c) : 0xFFFFu;
-        const auto steps = domain::barSteps(bar, mask);
         const auto& pat = sh.project().scenes[static_cast<std::size_t>(where.scene)]
                               .patterns[static_cast<std::size_t>(where.pattern)];
+        const bool allBars = c.b < 0; // SHIFT + CLEAR: every bar of the track's pattern
+        const int bar = std::clamp(c.b, 0, base::kBarsPerPattern - 1);
+        const auto steps = allBars ? playedSteps(pat) : domain::barSteps(bar, mask);
         const int n = domain::countTriggers(pat, where.track, steps);
         if (n == 0)
             return false;
@@ -746,8 +770,12 @@ struct SequencePart
         m.icon = gui::glyph::Kind::Caution;
         m.title = "CLEAR TRIGGERS";
         char line[96];
-        std::snprintf(line, sizeof line, "Clear %d trigger%s on track %d, bar %d?", n, n == 1 ? "" : "s",
-                      where.track + 1, bar + 1);
+        if (allBars)
+            std::snprintf(line, sizeof line, "Clear %d trigger%s on track %d, all bars?", n, n == 1 ? "" : "s",
+                          where.track + 1);
+        else
+            std::snprintf(line, sizeof line, "Clear %d trigger%s on track %d, bar %d?", n, n == 1 ? "" : "s",
+                          where.track + 1, bar + 1);
         m.lines.emplace_back(line);
         m.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"CLEAR", gui::ButtonStyle::Destructive}};
         m.defaultButton = 0; // CANCEL is the default of a destructive question
@@ -875,6 +903,16 @@ void registerSequence(UiRouter& r, Shared& sh)
         const std::uint32_t mask = c.c != 0 ? static_cast<std::uint32_t>(c.c) : 0xFFFFu;
         domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, base::kBarsPerPattern - 1), mask));
         return true;
+    });
+    // The ROLL's QUANTIZE dialog: a = track, b = grid ticks | ((swing + 50) << 8), c = (bar << 16) | mask.
+    r.addCommand("seq.quantizeNotes", [part](const gui::UiCommand& c) {
+        const int track = c.a & (base::kTracks - 1);
+        const int gridTicks = c.b & 0xFF;
+        const int swing = ((c.b >> 8) & 0xFF) - 50;
+        const int bar = (c.c >> 16) & (base::kBarsPerPattern - 1);
+        const std::uint32_t mask = static_cast<std::uint32_t>(c.c) & 0xFFFFu;
+        return domain::quantizeNoteStarts(part->sh.bus(), part->at(track), domain::barSteps(bar, mask), gridTicks,
+                                          swing) > 0;
     });
     r.addCommand("seq.rollAdd", [part](const gui::UiCommand& c) {
         const int entry = part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;

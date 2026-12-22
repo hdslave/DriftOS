@@ -339,7 +339,7 @@ TEST_CASE("snapshot.track_sequence.roll: CLEAR and QUANTIZE act on the selected 
     REQUIRE(f.ringStrokes() == 1);
     gui::UiCommand edit {};
     f.fx.onCommand = [&](const auto& c) {
-        if (c.id == "seq.confirmClear" || c.id == "seq.quantize")
+        if (c.id == "seq.confirmClear" || c.id == "seq.quantize" || c.id == "seq.quantizeNotes")
             edit = c;
         return true;
     };
@@ -347,10 +347,67 @@ TEST_CASE("snapshot.track_sequence.roll: CLEAR and QUANTIZE act on the selected 
     CHECK(edit.id == "seq.confirmClear");
     CHECK(edit.b == 1);
     CHECK(edit.c == 2);
-    f.tap(1204, 580);
-    CHECK(edit.id == "seq.quantize");
-    CHECK(edit.b == 1);
-    CHECK(edit.c == 2);
+    f.tap(1204, 580); // QUANTIZE in ROLL opens the dialog
+    CHECK(f.textPresent("APPLY"));
+    CHECK(f.textPresent("SWING"));
+    CHECK(edit.id == "seq.confirmClear"); // nothing sent yet
+    f.tap(640, 342); // grid 1/32
+    f.tap(880, 450); // SWING +
+    f.tap(840, 514); // APPLY
+    CHECK(edit.id == "seq.quantizeNotes");
+    CHECK(edit.a == 0);
+    CHECK(edit.b == (60 | ((5 + 50) << 8))); // grid 60 ticks, swing +5 %
+    CHECK(edit.c == ((1 << 16) | 2));       // bar 2, the selected step 17's bar bit
+    CHECK_FALSE(f.textPresent("APPLY"));    // APPLY closed the dialog
+}
+
+TEST_CASE("snapshot.track_sequence.roll: SHIFT + CLEAR clears every bar of the pattern", "[snapshot][roll]")
+{
+    RollFixture f;
+    f.secondBar();
+    f.fx.shell->state().shift = true;
+    gui::UiCommand clear {};
+    f.fx.onCommand = [&](const auto& c) {
+        if (c.id == "seq.confirmClear")
+            clear = c;
+        return true;
+    };
+    f.tap(1068, 580);
+    CHECK(clear.id == "seq.confirmClear");
+    CHECK(clear.a == 0);
+    CHECK(clear.b == -1); // every bar
+    CHECK(clear.c == 0);
+    f.fx.shell->state().shift = false;
+}
+
+TEST_CASE("snapshot.track_sequence.roll: a recorded held note's bar grows in the roll", "[snapshot][roll]")
+{
+    RollFixture f;
+    f.toRoll();
+    f.seq.recTrack = 0;
+    f.seq.recStep = 0;
+    f.seq.recHeldSteps = 0.75f;
+    f.tap(tickX(60), noteY(60)); // select the note on the recorded step
+    REQUIRE(f.ringStrokes() == 1);
+    CHECK(f.textPresent("LEN 0.75", true)); // its drawn length grows with the hold, not the stored 1.00
+}
+
+TEST_CASE("piano roll: displayLength uses the held length on the recorded step only", "[roll]")
+{
+    std::vector<gui::RollNote> notes {{60, 100, 0, 120, 0, 0}, {64, 100, 120, 120, 1, 0}};
+    gui::PianoRollModel m;
+    m.notes = notes;
+    CHECK(m.displayLength(notes[0]) == 120);
+    m.recStep = 0;
+    m.recLength = 40;
+    CHECK(m.displayLength(notes[0]) == 40);
+    CHECK(m.displayLength(notes[1]) == 120);
+    m.recLength = 10;
+    CHECK(m.displayLength(notes[0]) == gui::PianoRollModel::kRecMinTicks);
+    m.recStep = 1;
+    m.recLength = 360;
+    CHECK(m.displayLength(notes[1]) == 360); // a note on the recorded step draws the held hold
+    CHECK(m.displayLength(notes[0]) == 120);
 }
 
 TEST_CASE("snapshot.track_sequence.roll: bar follow during touch cannot add to another page", "[snapshot][roll]")

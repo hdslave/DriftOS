@@ -100,6 +100,13 @@ struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitone
     std::int8_t slice = -1; // the slice a SLICE-mode pad played (EngineEvent::slice), −1 = none
 };
 
+// The recorded key or pad still held now (recNote()): the roll grows its rectangle while it is held.
+struct HeldRecNote
+{
+    int track = -1, step = -1, scene = -1, pattern = -1;
+    double onPpq = 0.0;
+};
+
 class Sequencer final : public notes::LiveHitSink
 {
 public:
@@ -241,6 +248,8 @@ public:
 
     // ---- state (audio thread; tests after the block) ----
     int playStep() const noexcept { return playStep_; } // 0–127 of the current pattern at p0 (the playhead feed)
+    // The recorded key or pad held right now (the first in the hold table), or track −1.
+    HeldRecNote recNote() const noexcept;
     bool armed() const noexcept { return armed_; }
     double swingFraction() const noexcept { return swing_ / kStepPpq; } // 0–0.75 step
     float swing() const noexcept { return static_cast<float>(swingFraction()); }

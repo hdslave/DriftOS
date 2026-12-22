@@ -424,6 +424,59 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     CHECK(r.events.events.empty());
 }
 
+TEST_CASE("seq.record: recNote reports the held recorded key on a note track until its release", "[seq][record]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {})); // lint-ok: steps
+    r.seq.setGateSteps(0, 2, 1.0f);         // track 2 is a note track (a sample track has no gate)
+    r.seq.setRecordArmed(true);
+    CHECK(r.seq.recNote().track == -1); // nothing held yet
+    r.clock.play();
+    r.runUntilPpq(0.1);
+    NoteEvent pad {};
+    pad.kind = NoteKind::On;
+    pad.source = NoteSource::Pad;
+    pad.track = 2;
+    pad.velocity = 90;
+    pad.key = 64;
+    pad.noteId = 11;
+    r.seq.onLiveHit(pad, false);
+    auto held = r.seq.recNote();
+    CHECK(held.track == 2);
+    CHECK(held.step == 0);
+    CHECK(held.scene == 0);
+    CHECK(held.pattern == 0);
+    CHECK(held.onPpq == Catch::Approx(0.1).margin(0.02));
+    r.runUntilPpq(0.5);
+    CHECK(r.seq.recNote().track == 2); // still held across blocks
+    pad.kind = NoteKind::Off;
+    pad.velocity = 0;
+    r.seq.onLiveRelease(pad);
+    CHECK(r.seq.recNote().track == -1); // the release ends the growing note and records its length
+    CHECK(r.events.of(EngineEvent::Kind::RecordedLength).size() == 1);
+
+    // A sample track (no gate) never holds a recorded key for the roll; REC off and STOP clear a held one too.
+    NoteEvent sample = pad;
+    sample.kind = NoteKind::On;
+    sample.velocity = 90;
+    sample.track = 0;
+    sample.noteId = 12;
+    r.seq.onLiveHit(sample, false);
+    CHECK(r.seq.recNote().track == -1);
+    sample.track = 2;
+    sample.noteId = 13;
+    r.seq.onLiveHit(sample, false);
+    REQUIRE(r.seq.recNote().track == 2);
+    r.seq.setRecordArmed(false);
+    CHECK(r.seq.recNote().track == -1);
+    r.seq.setRecordArmed(true);
+    r.seq.onLiveHit(sample, false);
+    REQUIRE(r.seq.recNote().track == 2);
+    r.clock.stop();
+    r.run(1);
+    CHECK(r.seq.recNote().track == -1); // STOP ends the take's held keys
+}
+
 TEST_CASE("seq.record: a SLICE-mode pad hit records the slice it played; other hits record none", "[seq][record]")
 {
     Rig r;

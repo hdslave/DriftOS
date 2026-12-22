@@ -14,8 +14,10 @@
 //     track values, which apply to every unlocked step.
 //   - SHIFT (column 4, relative) rotates the track's triggers inside SHIFT AREA (BAR = the shown bar, ALL = the
 //     pattern) one step per detent (SEQ-036): command `seq.shift`.
-//   - CLEAR TRIGGERS asks first (the domain's destructive message, command `seq.confirmClear`); QUANTIZE zeroes the
-//     targets' offsets (all steps of the bar when none) without asking, with a toast (UID-758).
+//   - CLEAR TRIGGERS asks first (the domain's destructive message, command `seq.confirmClear`); with SHIFT held it
+//     clears every bar of the track's pattern (all its steps, b = −1). QUANTIZE zeroes the targets' offsets (all
+//     steps of the bar when none) without asking, with a toast (UID-758); in ROLL it opens the QUANTIZE dialog
+//     (grid · swing · APPLY: command `seq.quantizeNotes`).
 //   - POLYMETER (ported from tristantinus's SP-16 APP): SHIFT held shows RESET · RATE · LENGTH on columns 4–6, the
 //     pattern's RESET and the selected track's RATE and loop length (commands `seq.reset`, `seq.rate`, `seq.loop`);
 //     the steps outside the track's loop are dimmed and the playhead walks the track's own loop.
@@ -29,9 +31,12 @@
 //     note; the step keys select the notes of their bar's steps. SHIFT moves the selected note a step per detent
 //     (fine: its micro timing; no selection: the whole pattern, as in STEP mode), LENGTH its gate, NOTE its pitch;
 //     columns 1–3 act on the selected note's step. A tap on the velocity lane opens AUTOMATION. Touch holds the step only
-//     in STEP mode. The roll shows the stored triggers; GENERATE paints the grid only.
+//     in STEP mode. A recorded note's bar grows to the playhead while its pad or key is held, then takes the held
+//     length on release. QUANTIZE opens the dialog (grid and swing), applying to the selected note's step, the
+//     targets, else the shown bar. The roll shows the stored triggers; GENERATE paints the grid only.
 // The pattern's cells and the playing step come from the "sequence" view (SequenceView.h); commands in Commands.md.
 // seq.shift and seq.triggerType have no catalogue row (v1 kept them as parameters): screen-local columns / state.
+#include "gui/screens/sequence/QuantizePopup.h"
 #include "gui/screens/sequence/SequenceView.h"
 
 #include "gui/core/Layout.h"
@@ -561,6 +566,13 @@ private:
         m.playFraction = st.playing && v.playStep > 0
                              ? (static_cast<float>(v.playStep - 1 - m.firstStep) + v.playFraction) / m.lengthSteps
                              : -1.0f;
+        m.recStep = -1;
+        m.recLength = 0;
+        if (v.recStep >= 0 && v.recTrack == t - 1)
+        {
+            m.recStep = v.recStep;
+            m.recLength = static_cast<int>(std::lround(v.recHeldSteps * 120.0f));
+        }
         // Fit the entire phrase so a bar change never shifts the keys. Leave two rows of space either side
         // and at least 16 rows even at MIDI 0 or 127.
         int lo = v.drumPadRoot >= 0 ? v.drumPadRoot : 127;
@@ -938,7 +950,7 @@ private:
         dl.text(col2, CapMid {473}, Align::Left, TextStyleId::BodyStrong, p.text1, label);
         std::snprintf(label, sizeof label, "VEL %d", n.velocity);
         dl.text(col1, CapMid {495}, Align::Left, TextStyleId::Body, p.text2, label);
-        std::snprintf(label, sizeof label, "LEN %.2f", n.length / 120.0);
+        std::snprintf(label, sizeof label, "LEN %.2f", m.displayLength(n) / 120.0);
         dl.text(col2, CapMid {495}, Align::Left, TextStyleId::Body, p.text2, label);
         Button::draw(dl, ctx, kRollDone, {"DONE"});
     }
@@ -1402,6 +1414,24 @@ private:
     void askClear()
     {
         const auto& v = view();
+        const int track = host_->state().selectedTrack - 1;
+        if (host_->state().shift) // SHIFT + CLEAR: every bar of the track's pattern
+        {
+            int triggers = 0;
+            for (int s = 0; s < std::min(v.length, base::kStepsPerPattern); ++s)
+            {
+                const bool on = v.generative ? v.programmed[static_cast<std::size_t>(s)]
+                                             : v.cells[static_cast<std::size_t>(s)].kind != StepKind::Empty;
+                triggers += on ? 1 : 0;
+            }
+            if (triggers == 0)
+            {
+                host_->showToast("No triggers to clear");
+                return;
+            }
+            host_->command({"seq.confirmClear", track, -1, 0});
+            return;
+        }
         const auto mask = editSteps();
         const int page = editBar();
         int triggers = 0;
@@ -1417,11 +1447,16 @@ private:
             return;
         }
         // The domain asks "Clear N triggers on track T, bar B?" (CANCEL / CLEAR) and clears on CLEAR.
-        host_->command({"seq.confirmClear", host_->state().selectedTrack - 1, page, mask});
+        host_->command({"seq.confirmClear", track, page, mask});
     }
 
     void quantize()
     {
+        if (rollArmed() && view().noteTrack) // the roll: the QUANTIZE dialog (grid + swing + APPLY)
+        {
+            openQuantizePopup(*host_, host_->state().selectedTrack - 1, editBar(), editSteps());
+            return;
+        }
         const auto& v = view();
         const auto mask = editSteps();
         const int page = editBar();

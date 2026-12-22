@@ -50,6 +50,13 @@ std::string_view PianoRoll::noteName(int note) noexcept
     return names[static_cast<std::size_t>(std::clamp(note, 0, 127))].data();
 }
 
+int PianoRollModel::displayLength(const RollNote& n) const noexcept
+{
+    if (recStep >= 0 && n.step == recStep && recLength > 0)
+        return std::max(kRecMinTicks, recLength);
+    return n.length;
+}
+
 int PianoRollModel::pick(float x, float y) const noexcept
 {
     const auto g = gridRect();
@@ -64,7 +71,7 @@ int PianoRollModel::pick(float x, float y) const noexcept
         if (n.note != pitch)
             continue;
         const float x0 = xOfTick(n.start);
-        const float x1 = xOfTick(n.start + n.length);
+        const float x1 = xOfTick(n.start + displayLength(n));
         if (x1 <= g.x || x0 >= g.right())
             continue;
         const float distance = std::max({0.0f, x0 - x, x - x1});
@@ -160,8 +167,9 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
     for (std::size_t i = 0; i < m.notes.size(); ++i)
     {
         const auto& n = m.notes[i];
+        const int length = m.displayLength(n);
         const float x0 = std::max(m.xOfTick(n.start), g.x);
-        const float x1 = std::min(m.xOfTick(n.start + n.length), g.x + g.w);
+        const float x1 = std::min(m.xOfTick(n.start + length), g.x + g.w);
         if (x1 - x0 < 0.5f)
             continue;
         const float y = m.noteY(static_cast<float>(n.note));
