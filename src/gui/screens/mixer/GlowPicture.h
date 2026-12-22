@@ -38,8 +38,9 @@ public:
     // The parts that stay, to fill after resize() or when the colours change; then settle().
     std::uint32_t& ground(int x, int y) noexcept { return ground_[index(x, y)]; }
     std::uint32_t& ink(int x, int y) noexcept { return ink_[index(x, y)]; }
-    // With a uniform beam, supply the panel and beam colours here instead of setting ink() per pixel.
-    void settle(bool light, std::uint32_t face = 0, std::uint32_t beam = 0);
+    // With a uniform beam, supply the panel and beam colours here instead of setting ink() per pixel. `plain`:
+    // every pixel's ground is the face (XY), so render() needs no ground check.
+    void settle(bool light, std::uint32_t face = 0, std::uint32_t beam = 0, bool plain = false);
     void clear() noexcept;
     void mirror(bool x, bool y) noexcept; // reflect the existing light, keeping its age and intensity
 
@@ -58,6 +59,10 @@ public:
             g = std::max(g, static_cast<std::uint16_t>(20000.0f * coverage));
         });
     }
+    // A whole segment with the same one-pixel tent: the coverage is 1 - distance to the segment, so a
+    // diagonal is as bright as a level line and no gap falls between sampled points. Joins share the
+    // endpoint's column, so a continuous run of these needs no round caps.
+    void strokeLine(float x0, float y0, float x1, float y1) noexcept;
     void render() noexcept;
 
     const Image& image() const noexcept { return image_; }
@@ -85,7 +90,7 @@ private:
     std::size_t index(int x, int y) const noexcept { return static_cast<std::size_t>(y * side_ + x); }
 
     int side_ = 0, tiles_ = 0; // tiles_: a row's
-    bool light_ = false, glowing_ = false;
+    bool light_ = false, glowing_ = false, plain_ = false;
     std::uint32_t face_ = 0, beam_ = 0;
     std::array<std::uint32_t, 256> palette_ {};
     std::vector<std::uint32_t> ground_, ink_, pixels_;

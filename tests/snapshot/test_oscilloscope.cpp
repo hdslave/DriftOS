@@ -678,6 +678,100 @@ TEST_CASE("snapshot.oscilloscope: XY flips the live beam and the held trail on e
     CHECK_FALSE(rig.drewText("FLIP Y"));
 }
 
+TEST_CASE("snapshot.oscilloscope.ring: XY follows a 5 kHz ring round its radius, not chords across it",
+          "[snapshot][scope]")
+{
+    for (const float scale : {0.625f, 1.0f})
+    {
+        CAPTURE(scale);
+        Signal s;
+        s.a = sine(5000.0, 0.8, 0.0);
+        s.b = sine(5000.0, 0.8, 90.0);
+        ScopeRing ring;
+        ring.setup({0xFF000000u, 0xFF000000u, 0xFF0000FFu, false, true}, scale);
+        for (int f = 0; f < 10; ++f)
+        {
+            s.play(735);
+            ring.take(s.view, 0.08f);
+            ring.draw(s.view, {1.0f, 1.0f}, 1.0f / 60, 0.08f);
+        }
+        REQUIRE(ring.glowing());
+        const auto& im = ring.image();
+        const double c = 0.5 * static_cast<double>(im.width - 1);
+        const double target = 0.8 * (c - 0.5); // 0.8 at full scale inside the tent margin
+        const auto face = im.pixels[0];
+        int litPixels = 0, outside = 0, dark = 0;
+        bool sectors[36] = {};
+        double sum = 0.0;
+        for (int y = 0; y < im.height; ++y)
+            for (int x = 0; x < im.width; ++x)
+                if ((im.pixels[y * im.stride + x] & 0xFFFFFFu) != (face & 0xFFFFFFu))
+                {
+                    const double dx = x - c, dy = y - c, r = std::sqrt(dx * dx + dy * dy);
+                    ++litPixels;
+                    sum += r;
+                    if (std::abs(r - target) > 3.0) // straight chords would dip to 0.94 of the radius
+                        ++outside;
+                    double a = std::atan2(-dy, dx) / kPi2;
+                    a -= std::floor(a);
+                    sectors[std::min(35, static_cast<int>(a * 36.0))] = true;
+                }
+        for (const bool hit : sectors)
+            dark += hit ? 0 : 1;
+        CHECK(litPixels > 800);
+        CHECK(outside == 0);
+        CHECK(dark == 0);
+        CHECK(static_cast<double>(sum / std::max(1, litPixels)) == Catch::Approx(target).margin(1.0));
+    }
+}
+
+TEST_CASE("snapshot.oscilloscope.ring: XY keeps a square's corners sharp and its edges straight", "[snapshot][scope]")
+{
+    constexpr int period = 400;
+    Signal s;
+    s.a = [](double n) {
+        const int k = static_cast<int>(n) % period;
+        return static_cast<float>(k < 200 ? 0.8 : -0.8);
+    };
+    s.b = [](double n) {
+        const int k = static_cast<int>(n) % period;
+        return static_cast<float>(k < 100 || k >= 300 ? 0.8 : -0.8);
+    };
+    ScopeRing ring;
+    ring.setup({0xFF000000u, 0xFF000000u, 0xFF0000FFu, false, true}, 0.625f);
+    for (int f = 0; f < 10; ++f)
+    {
+        s.play(735);
+        ring.take(s.view, 0.08f);
+        ring.draw(s.view, {1.0f, 1.0f}, 1.0f / 60, 0.08f);
+    }
+    REQUIRE(ring.glowing());
+    const auto& im = ring.image();
+    const float c = 0.5f * static_cast<float>(im.width - 1);
+    const float target = 0.8f * (c - 0.5f);
+    const auto face = im.pixels[0];
+    int outside = 0;
+    bool edges[4] = {};
+    for (int y = 0; y < im.height; ++y)
+        for (int x = 0; x < im.width; ++x)
+            if ((im.pixels[y * im.stride + x] & 0xFFFFFFu) != (face & 0xFFFFFFu))
+            {
+                const float dx = std::abs(static_cast<float>(x) - c), dy = std::abs(static_cast<float>(y) - c);
+                if (dx > target + 3.0f || dy > target + 3.0f)
+                    ++outside;
+                edges[0] = edges[0] || (std::abs(static_cast<float>(x) - (c + target)) <= 2.0f && dy < target - 4.0f);
+                edges[1] = edges[1] || (std::abs(static_cast<float>(x) - (c - target)) <= 2.0f && dy < target - 4.0f);
+                edges[2] = edges[2] || (std::abs(static_cast<float>(y) - (c + target)) <= 2.0f && dx < target - 4.0f);
+                edges[3] = edges[3] || (std::abs(static_cast<float>(y) - (c - target)) <= 2.0f && dx < target - 4.0f);
+            }
+    CHECK(outside == 0);
+    CHECK(edges[0]);
+    CHECK(edges[1]);
+    CHECK(edges[2]);
+    CHECK(edges[3]);
+    CHECK(im.pixels[static_cast<int>(c) * im.stride + static_cast<int>(c)] == face);
+}
+
 TEST_CASE("snapshot.oscilloscope: 1 FRAME clears the last frame before the next is drawn", "[snapshot][scope]")
 {
     const auto imageOf = [](const ScopeRig& r) -> const gui::Image* {
@@ -741,6 +835,55 @@ TEST_CASE("snapshot.oscilloscope: 1 FRAME clears the last frame before the next 
     CHECK_FALSE(run(60.0, 120.0, 0));
     CHECK_FALSE(run(120.0, 60.0, 0));
     CHECK(run(60.0, 60.0, 3)); // 80 ms keeps the previous frame
+}
+
+TEST_CASE("snapshot.oscilloscope.glow: a plain ground renders the same as per-pixel ground", "[snapshot][scope]")
+{
+    gui::screens::GlowPicture plain, checked;
+    plain.resize(40, true);
+    checked.resize(40, true);
+    constexpr std::uint32_t face = 0xFF102030u, beam = 0xFF51CFE3u;
+    for (int y = 0; y < 40; ++y)
+        for (int x = 0; x < 40; ++x)
+            plain.ground(x, y) = checked.ground(x, y) = face;
+    plain.settle(false, face, beam, true);
+    checked.settle(false, face, beam, false);
+    for (auto* p : {&plain, &checked})
+    {
+        p->strokeLine(4.5f, 6.5f, 35.5f, 28.5f);
+        p->strokeLine(12.25f, 30.75f, 20.25f, 8.25f);
+        p->render();
+    }
+    REQUIRE(plain.glowing());
+    for (int i = 0; i < 40 * 40; ++i)
+        CHECK(plain.image().pixels[i] == checked.image().pixels[i]);
+}
+
+TEST_CASE("snapshot.oscilloscope.glow: strokeLine covers a diagonal's columns and clips to the panel",
+          "[snapshot][scope]")
+{
+    gui::screens::GlowPicture p;
+    p.resize(64, true);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            p.ground(x, y) = 0xFF000000u;
+    p.settle(false, 0xFF000000u, 0xFF0000FFu, true);
+    p.strokeLine(4.5f, 6.5f, 60.5f, 40.5f);
+    p.render();
+    int gaps = 0;
+    for (int x = 5; x <= 60; ++x)
+    {
+        int most = 0;
+        for (int y = 0; y < 64; ++y)
+            most = std::max(most, static_cast<int>(p.image().pixels[y * p.image().stride + x] & 255u));
+        gaps += most < 150 ? 1 : 0;
+    }
+    CHECK(gaps == 0);
+    p.clear();
+    p.strokeLine(-80.0f, -20.0f, 140.0f, 90.0f); // clipped, stays inside the panel
+    p.strokeLine(std::numeric_limits<float>::quiet_NaN(), 0.0f, 10.0f, 10.0f);
+    p.render();
+    CHECK(p.glowing());
 }
 
 TEST_CASE("snapshot.oscilloscope.glow: a one-frame trail clears saturated light at 120 Hz", "[snapshot][scope]")

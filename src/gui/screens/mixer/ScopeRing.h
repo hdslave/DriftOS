@@ -2,8 +2,8 @@
 // that does not leave the screen. Two tones of one frequency make the figure their phase is read from: a line rising to
 // the right in phase, a ring at 90°, a line falling to the right when they are opposite, ellipses between.
 //
-// PHASE draws a cubic curve over axes and a reference circle. XY joins stereo samples directly on a bare panel.
-// Both fade over TRAIL. Only setup() allocates, on a change of size.
+// PHASE draws a cubic curve over axes and a reference circle. XY draws a smooth cubic through the stereo samples on a
+// bare panel, straight at corners. Both fade over TRAIL. Only setup() allocates, on a change of size.
 #pragma once
 
 #include "gui/screens/mixer/GlowPicture.h"

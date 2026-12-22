@@ -52,7 +52,7 @@ void ScopeRing::setup(const Inks& inks, float scale)
             const float grid = std::max({0.55f * cover(out - (c - 0.5f)), 0.45f * cover(axis), 0.45f * cover(circle)});
             glow_.ground(x, y) = blendedPixel(inks_.face | 0xFF000000u, inks_.grid, part(grid));
         }
-    glow_.settle(inks_.light, inks_.face | 0xFF000000u, inks_.beam | 0xFF000000u);
+    glow_.settle(inks_.light, inks_.face | 0xFF000000u, inks_.beam | 0xFF000000u, inks_.xy);
 }
 
 ScopeRing::Peaks ScopeRing::take(const ScopeView& v, float trailSeconds) noexcept
@@ -134,35 +134,166 @@ void ScopeRing::drawPhase(const ScopeView& v, Peaks gain, float trailSeconds) no
 
 void ScopeRing::drawXY(const ScopeView& v, Peaks gain) noexcept
 {
-    // Sample pairs are coordinates. A cubic fit overshoots sharp corners and can draw loops at a reversal.
-    // Reserve a point per pair even on a dense frame. Spend the extra points on the newest lines first.
-    constexpr int kDots = 16384;
+    // Sample pairs are coordinates. A smooth sample can be joined by a cubic through its neighbours; a sharp
+    // corner or reversal stays straight, so the curve never overshoots or loops. A pixel-column budget keeps
+    // dense frames bounded: the newest lines get the detail first and pairs older than the budget are left out.
+    constexpr int kDots = 12288;
     static_assert(kDots >= kMostSamples);
+    constexpr float kFlat = 0.20f; // pixels a flattening chord may bend from the cubic
+    constexpr float kTiny = 2.0f; // a chord this short is already this close to its curve; draw it directly
     int budget = kDots;
     const float c = 0.5f * static_cast<float>(glow_.side() - 1);
+    const float radius = c - 0.5f; // leave the tent footprint inside the panel at full scale
+    const float sx = radius * gain.x, sy = radius * gain.y;
     const auto mask = static_cast<std::uint32_t>(v.capacity) - 1u;
-    const float radius = c - 0.5f; // leave the bilinear footprint inside the panel at full scale
+    const float* const xs = v.traces[0].samples;
+    const float* const ys = v.traces[1].samples;
     const auto point = [&](int i) {
         const auto n = (static_cast<std::uint32_t>(next_) + static_cast<std::uint32_t>(i)) & mask;
-        return Peaks {c + radius * gain.x * v.traces[0].samples[n], c - radius * gain.y * v.traces[1].samples[n]};
+        return Peaks {c + sx * xs[n], c - sy * ys[n]};
     };
-    auto to = point(count_);
+    // A turn of more than 60 degrees, a zero-length step or a very uneven pair of steps is a corner, not a curve.
+    // On a smooth turn the chord's central difference is short of the true tangent by theta / sin(theta); the
+    // polynomial below (asin(sin) / sin) restores it, so a full-tilt circle does not pull inside its radius.
+    struct Turn
+    {
+        bool smooth = false;
+        float scale = 1.0f;
+    };
+    const auto turns = [](float ax, float ay, float bx, float by) noexcept -> Turn {
+        const float la = ax * ax + ay * ay, lb = bx * bx + by * by, dot = ax * bx + ay * by;
+        const float cross = ax * by - ay * bx;
+        if (! (la > 1e-4f && lb > 1e-4f && dot > 0.0f && dot * dot > 0.25f * la * lb && la > 0.05f * lb &&
+               lb > 0.05f * la))
+            return {};
+        // Below a turn of about 12 degrees the correction is under 0.3%: leave the tangent unscaled.
+        const float cross2 = cross * cross;
+        if (cross2 <= 0.04f * la * lb)
+            return {true, 1.0f};
+        const float x2 = cross2 / (la * lb);
+        return {true, 1.0f + x2 * (1.0f / 6.0f + x2 * (3.0f / 40.0f + x2 * 5.0f / 112.0f))};
+    };
+    const auto lineCost = [](const Peaks& a, const Peaks& b) {
+        return 3 + static_cast<int>(std::max(std::abs(b.x - a.x), std::abs(b.y - a.y)));
+    };
+    const auto drawLine = [&](const Peaks& a, const Peaks& b) {
+        glow_.strokeLine(a.x, a.y, b.x, b.y);
+    };
+    if (count_ <= 0)
+        return;
+    Peaks pip2 = point(count_ + 1), pip1 = point(count_), pi = point(count_ - 1), pim1 = point(count_ - 2);
+    Turn nextTurn;
+    {
+        const float vx0 = pip1.x - pi.x, vy0 = pip1.y - pi.y;
+        const float vx1 = pip2.x - pip1.x, vy1 = pip2.y - pip1.y;
+        nextTurn = turns(vx0, vy0, vx1, vy1);
+    }
+    bool smoothValid = true;
     for (int i = count_ - 1; i >= 0; --i)
     {
-        const auto from = point(i);
-        const float dx = to.x - from.x, dy = to.y - from.y;
-        to = from;
+        if (budget < 3)
+            break; // even a one-pixel straight line costs three
+        const float dx = pip1.x - pi.x, dy = pip1.y - pi.y;
         const float distance = std::max(std::abs(dx), std::abs(dy));
-        if (distance < 0.001f || ! std::isfinite(distance))
-            continue;
-        const int steps = std::min(budget - i, 1 + static_cast<int>(std::min(1.5f * distance, 63.0f)));
-        const float step = 1.0f / static_cast<float>(steps);
-        for (int j = 0; j < steps; ++j)
+        const int allowed = budget;
+        if (distance >= 0.001f && distance < 1e6f && std::isfinite(distance) && allowed > 0)
         {
-            const float t = static_cast<float>(j) * step;
-            glow_.stroke(from.x + dx * t, from.y + dy * t);
+            const int straightCost = lineCost(pi, pip1);
+            if (straightCost > allowed)
+            {
+                // The newest lines have the budget; do not spend a wider dot on what is left over.
+                smoothValid = false;
+            }
+            else if (distance <= kTiny)
+            {
+                // The curve's own sagitta across a step this short is under a third of a pixel.
+                drawLine(pi, pip1);
+                budget -= straightCost;
+                smoothValid = false;
+            }
+            else
+            {
+                const float vx2 = pip2.x - pip1.x, vy2 = pip2.y - pip1.y;
+                if (! smoothValid)
+                {
+                    // A segment skipped on the budget left the turn at pip1 uncomputed.
+                    nextTurn = turns(dx, dy, vx2, vy2);
+                    smoothValid = true;
+                }
+                const float vx0 = pi.x - pim1.x, vy0 = pi.y - pim1.y;
+                const Turn curTurn = turns(vx0, vy0, dx, dy);
+                const bool smoothSegment = curTurn.smooth && nextTurn.smooth;
+                bool needsCurve = false, drawn = false;
+                if (smoothSegment)
+                {
+                    const float m0x = 0.5f * (vx0 + dx) * curTurn.scale;
+                    const float m0y = 0.5f * (vy0 + dy) * curTurn.scale;
+                    const float m1x = 0.5f * (dx + vx2) * nextTurn.scale;
+                    const float m1y = 0.5f * (dy + vy2) * nextTurn.scale;
+                    // Distance of a cubic from its chord, bounded from the tangents at both ends.
+                    const float chord = std::sqrt(dx * dx + dy * dy);
+                    const float bend =
+                        (std::abs(dx * m0y - dy * m0x) + std::abs(dx * m1y - dy * m1x)) / (8.0f * chord);
+                    if (bend > kFlat)
+                    {
+                        needsCurve = true;
+                        int n = 1;
+                        while (n < 8 && bend > kFlat * static_cast<float>(n * n))
+                            ++n;
+                        // A curve's lines cost at least this much; skip building one the budget cannot hold.
+                        if (2 * n + straightCost - 3 <= allowed)
+                        {
+                            const float qx = 3.0f * dx - 2.0f * m0x - m1x;
+                            const float qy = 3.0f * dy - 2.0f * m0y - m1y;
+                            const float rx = -2.0f * dx + m0x + m1x, ry = -2.0f * dy + m0y + m1y;
+                            const auto cubic = [&](float t) {
+                                return Peaks {pi.x + t * (m0x + t * (qx + t * rx)),
+                                              pi.y + t * (m0y + t * (qy + t * ry))};
+                            };
+                            Peaks pts[9];
+                            pts[0] = pi;
+                            for (int s = 1; s < n; ++s)
+                                pts[s] = cubic(static_cast<float>(s) / static_cast<float>(n));
+                            pts[n] = pip1;
+                            int cost = 0;
+                            for (int s = 0; s < n; ++s)
+                                cost += lineCost(pts[s], pts[s + 1]);
+                            if (cost <= allowed)
+                            {
+                                for (int s = 0; s < n; ++s)
+                                    drawLine(pts[s], pts[s + 1]);
+                                budget -= cost;
+                                drawn = true;
+                            }
+                        }
+                    }
+                }
+                if (! drawn)
+                {
+                    if (! needsCurve)
+                    {
+                        drawLine(pi, pip1);
+                        budget -= straightCost;
+                    }
+                    else
+                    {
+                        // Do not replace a curve that did not fit the budget with a chord across it.
+                    }
+                }
+                nextTurn = curTurn;
+            }
         }
-        budget -= steps;
+        else
+        {
+            smoothValid = false;
+        }
+        if (i > 0)
+        {
+            pip2 = pip1;
+            pip1 = pi;
+            pi = pim1;
+            pim1 = point(i - 2);
+        }
     }
 }
 } // namespace gui::screens
