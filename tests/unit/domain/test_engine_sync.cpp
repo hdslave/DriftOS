@@ -207,6 +207,53 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     CHECK(r.engine->sequencer().installed(3, 2) != nullptr);
 }
 
+TEST_CASE("domain.sync: a track switched from SAMPLE to PLUGIN plays its steps with a gate, and their LENGTH ends them",
+          "[domain]")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& sc = p->scenes[0];
+    sc.patterns[0].length = 16;
+    // Track 2 starts as the default SAMPLE track (no gate). Its step carries a recorded short hold.
+    sc.patterns[0].cells[2][0].trig = model::Trig::Full;
+    sc.patterns[0].cells[2][0].velocity = 100;
+    sc.patterns[0].setLock({.step = 0, .track = 2, .slot = model::LockSlot::MidiLength, .value = 0.25});
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    REQUIRE(r.engine->router().settings(0, 2).type == model::TrackType::Sample);
+    CHECK(r.engine->sequencer().gateSteps(0, 2) == 0.0f);
+    // SELECT PLUGIN on the track: one TRACK TYPE parameter edit, as the NOTE card's TYPE row sends it.
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackType, trackScope(0, 2),
+                                                           static_cast<double>(model::TrackType::Plugin),
+                                                           edit::Coalesce::No)));
+    r.settle(8);
+    REQUIRE(r.engine->router().settings(0, 2).type == model::TrackType::Plugin);
+    CHECK(r.engine->sequencer().gateSteps(0, 2) == Catch::Approx(1.0)); // the track's LENGTH, as a scene image sets it
+    Played played(*r.engine);
+    r.engine->setInstrument(0, 2, &played);
+    r.engine->transport().setTempo(120.0);
+    r.engine->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    r.settle(static_cast<int>(std::ceil(0.5 * base::kEngineRate / engine::kBlockFrames))); // past the step's gate
+    REQUIRE_FALSE(played.notes.empty());
+    CHECK(played.allEnded());
+    REQUIRE(played.notes.size() == 2);
+    CHECK(played.notes[0].e.kind == engine::notes::NoteKind::On);
+    CHECK(played.notes[0].e.noteId != engine::notes::kNoNote); // the gate gave the trigger its Off
+    CHECK(played.notes[1].e.kind == engine::notes::NoteKind::Off);
+    CHECK(played.notes[1].at - played.notes[0].at == 1378); // the step's LENGTH: 0.25 steps at 120 BPM
+    // SAMPLE again: the gate goes, as the scene image would have it; a MIDI track from SAMPLE gets one too.
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackType, trackScope(0, 2),
+                                                           static_cast<double>(model::TrackType::Sample),
+                                                           edit::Coalesce::No)));
+    r.settle(4);
+    CHECK(r.engine->sequencer().gateSteps(0, 2) == 0.0f);
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackType, trackScope(0, 2),
+                                                           static_cast<double>(model::TrackType::Midi),
+                                                           edit::Coalesce::No)));
+    r.settle(4);
+    CHECK(r.engine->sequencer().gateSteps(0, 2) == Catch::Approx(1.0));
+}
+
 TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain][pluginfreeze]")
 {
     Rig r;

@@ -214,7 +214,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
 
     im.retrig.count = clampTo<std::uint8_t>(t.seq.retriggerCount, 1, seq::kMaxRetrigCount);
     im.retrig.speedIndex = clampTo<std::uint8_t>(t.seq.retriggerSpeed, 0, seq::kRetrigSpeeds - 1);
-    im.gateSteps = notes::isNoteTrack(t.type) ? static_cast<float>(t.midi.length) : 0.0f;
+    im.gateSteps = notes::gateStepsOf(t.type, t.midi.length);
     im.midi = midi_rt::txTrackOf(t.midi);
     im.midi.velocitySensitive = t.ampEnv.velocitySensitive; // TRACK SETTING VELOCITY of a PLUGIN track
     im.offset48 = clampTo<std::int16_t>(t.seq.offset, -model::musictime::kMaxOffset, model::musictime::kMaxOffset);

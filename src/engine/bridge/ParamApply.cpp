@@ -107,6 +107,13 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             return false;
         e.router().setTrackParam(t.scene, t.track, f, v);
         e.midi().setTrackParam(t.scene, t.track, id, v); // NOTE 1 is also what the MIDI stage sends
+        if (id == ParamId::TrackType)
+            // A track's gate belongs to its type, as the scene image sets it. A live type change must set it too:
+            // a track switched from SAMPLE to PLUGIN would otherwise keep gate 0, and every step it plays would go
+            // without its Off and never end (its LENGTH locks are read only over a positive track gate).
+            e.sequencer().setGateSteps(t.scene, t.track,
+                                       notes::gateStepsOf(e.router().settings(t.scene, t.track).type,
+                                                          e.midi().track(t.scene, t.track).length));
         return true;
     }
     // ---- sample playback (the engine's per-scene table)
@@ -296,7 +303,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             if (! t.ok)
                 return false;
             e.sequencer().setGateSteps(t.scene, t.track,
-                                       notes::isNoteTrack(e.router().settings(t.scene, t.track).type) ? v : 0.0f);
+                                       notes::gateStepsOf(e.router().settings(t.scene, t.track).type, v));
             e.midi().setTrackParam(t.scene, t.track, id, v);
             return true;
 

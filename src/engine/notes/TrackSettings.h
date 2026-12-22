@@ -41,6 +41,14 @@ constexpr bool isNoteTrack(TrackType t) noexcept
     return t == TrackType::Midi || t == TrackType::As1 || t == TrackType::Plugin;
 }
 
+// The sequencer's gate for a track (the steps a step sounds before its Off): a note track's LENGTH, which each
+// step's LENGTH lock overrides; none (0) for a SAMPLE or External Synth track. The scene image and a live TRACK TYPE
+// change (ParamApply) both set it from this one rule.
+constexpr float gateStepsOf(TrackType t, double length) noexcept
+{
+    return isNoteTrack(t) ? static_cast<float>(length) : 0.0f;
+}
+
 struct TrackSettings // per [scene][track]
 {
     TrackType type = TrackType::Sample;
