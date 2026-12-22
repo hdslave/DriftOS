@@ -107,6 +107,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **[DYNAMIC EQ](docs/dynamic-eq.md)** has four stereo-linked bands in any track, SEND or MASTER rack.
   Tap a band, drag its handle for frequency and gain, then turn RANGE to cut or lift it above or below a threshold.
   The graph shows the input spectrum and the changing EQ response. Five presets include De-ess and Tame Kick.
+- **MULTI MODE FILTER**'s response diagram is touch-driven. Drag its cut-off line handle left or right for **CUT OFF**
+  and up or down for **RESONANCE**; hold pattern steps while dragging to lock both to those steps. A readout shows
+  the two values while dragging.
 - **REVERSE REVERB** is available in any rack device, SEND and MASTER. Its reflections grow louder up to the set TIME,
   80 to 1200 ms after the sound, and then stop, like a reverb played backwards. Its knobs are TIME, SHAPE, TONE,
   WIDTH and MIX RATIO.

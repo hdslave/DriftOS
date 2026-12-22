@@ -2,11 +2,14 @@
 // response, 2 lpx with a 12 % fill. 256 points, evaluated only when the model changes (≤ 0.3 ms on the A9).
 //   eqCurve (2 BAND EQ; CHANNEL EQ draws up to 5 bands): 0 dB line, the combined response of the model's bands,
 //     numbered handles ① ② … (Ø 24) at each band's frequency / gain.
-//   filterCurve (FILTER, AUTO WAH): TYPE / SLOPE / RESONANCE / GAIN / MIX response, a 1 lpx text-2 cut-off line.
+//   filterCurve (FILTER, AUTO WAH): TYPE / SLOPE / RESONANCE / GAIN / MIX response, a 1 lpx text-2 cut-off line;
+//     MULTI MODE FILTER's line carries the touch handle (a circle at the curve, FilterTouch.h); AUTO WAH's is
+//     read only.
 // The responses are the effects' own (EffectLaws.h).
 #include "base/DynamicEq.h"
 #include "gui/screens/effects/visuals/EffectLaws.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
+#include "gui/screens/effects/visuals/FilterTouch.h"
 #include "gui/screens/effects/visuals/VisualDraw.h"
 
 #include <array>
@@ -327,9 +330,8 @@ public:
     std::string_view kind() const noexcept override { return "filterCurve"; }
     // 0 dB, with room for +24 dB over it at 2.5 lpx a dB; a higher peak (GAIN and RESONANCE reach +35 dB) draws the
     // whole curve finer, so that its top is never cut.
-    float zeroY() const noexcept { return zone_.y + 64; }
-    static constexpr float kPerDb = 2.5f;
-    float floorY() const noexcept { return zone_.bottom() - 8; }
+    float zeroY() const noexcept { return filterZeroY(zone_); }
+    float floorY() const noexcept { return filterFloorY(zone_); }
 
     bool setModel(const VisualModel& m) override
     {
@@ -342,20 +344,27 @@ public:
             return false;
         built_ = true;
         const FilterLaw law(model_);
-        const int peak = pointAt(std::max(model_.cutoffHz, 20.0f));
+        const float cutoff = std::max(model_.cutoffHz, 20.0f);
+        const int peak = filterPointAt(cutoff);
         float highest = 0;
-        for (int i = 0; i < kPoints; ++i)
+        for (int i = 0; i < kFilterPoints; ++i)
         {
-            const float f = i == peak ? std::max(model_.cutoffHz, 20.0f) : frequencyAt(i);
-            const float db = law.db(i == peak ? warped(f) : warpedPoints()[static_cast<std::size_t>(i)]);
+            const float f = i == peak ? cutoff : filterFrequencyAt(i);
             xs_[static_cast<std::size_t>(i)] = logX(f, x0(), x1());
+            const float db = law.db(i == peak ? warped(f) : warpedPoints()[static_cast<std::size_t>(i)]);
             ys_[static_cast<std::size_t>(i)] = db;
             highest = std::max(highest, db);
         }
-        const float perDb = std::min(kPerDb, (zeroY() - zone_.y - 4) / std::max(highest, 1.0f));
+        perDb_ = std::min(kFilterPerDb, (zeroY() - zone_.y - 4) / std::max(highest, 1.0f));
         for (auto& y : ys_)
-            y = std::clamp(zeroY() - y * perDb, zone_.y + 4, floorY());
-        curve_.build(xs_.data(), ys_.data(), kPoints, 2, floorY());
+            y = std::clamp(zeroY() - y * perDb_, zone_.y + 4, floorY());
+        curve_.build(xs_.data(), ys_.data(), kFilterPoints, 2, floorY());
+        if (model_.filterType < 3)
+        {
+            const float hz = std::clamp(model_.cutoffHz, 20.0f, 20000.0f);
+            handleX_ = logX(hz, x0(), x1());
+            handleY_ = std::clamp(zeroY() - law.db(warped(hz)) * perDb_, zone_.y + 4, floorY());
+        }
         return true;
     }
     void build(DrawList& dl, const UiContext& ctx) const override
@@ -365,12 +374,43 @@ public:
         freqGrid(dl, p, x0(), x1(), zone_.y, zone_.bottom());
         curve_.emit(dl, ink(model_, p), ink(model_, p, 0.12f));
         if (model_.filterType < 3)
-            vline(dl, logX(model_.cutoffHz, x0(), x1()), zone_.y + 8, zone_.bottom() - 8,
-                  theme::withOpacity(p.text2, model_.opacity));
+        {
+            const float hx = handleX_, hy = handleY_;
+            vline(dl, hx, zone_.y + 8, zone_.bottom() - 8, theme::withOpacity(p.text2, model_.opacity));
+            if (! model_.wah)
+            {
+                const bool hot = model_.filterDrag;
+                const float r = hot ? kFilterHotRadius : kFilterHandleRadius;
+                dl.fill({hx - r, hy - r, 2 * r, 2 * r},
+                        theme::withOpacity(hot ? p.surface3 : p.surface2, (hot ? 0.96f : 0.88f) * model_.opacity), r);
+                dl.stroke({hx - r, hy - r, 2 * r, 2 * r}, ink(model_, p, hot ? 1.0f : 0.80f), hot ? 3 : 2, r);
+                dl.fill({hx - 3, hy - 3, 6, 6}, theme::withOpacity(p.text1, model_.opacity), 3);
+                if (hot && model_.dragReadout[0] != '\0')
+                {
+                    const void* nul = std::memchr(model_.dragReadout.data(), '\0', model_.dragReadout.size());
+                    const std::size_t len =
+                        nul != nullptr ? static_cast<std::size_t>(static_cast<const char*>(nul) -
+                                                                 model_.dragReadout.data())
+                                       : model_.dragReadout.size();
+                    const std::string_view text(model_.dragReadout.data(), len);
+                    const float tw = ctx.measure ? ctx.measure(TextStyleId::Caption, text)
+                                                 : static_cast<float>(text.size()) * 8.5f;
+                    const float pw = std::clamp(tw + 20.0f, 96.0f, 260.0f), ph = 24.0f;
+                    const float rx = hx < (x0() + x1()) * 0.5f ? x1() - pw - 6.0f : x0() + 6.0f;
+                    const float ry = zone_.y + 6.0f;
+                    dl.fill({rx, ry, pw, ph}, theme::withOpacity(p.surface1, 0.92f * model_.opacity), 6.0f);
+                    dl.stroke({rx, ry, pw, ph}, theme::withOpacity(p.borderStrong, model_.opacity), 1.0f, 6.0f);
+                    dl.text(rx + pw * 0.5f, CapMid{ry + ph * 0.5f}, Align::Centre, TextStyleId::Caption,
+                            theme::withOpacity(p.text1, model_.opacity), text);
+                }
+            }
+        }
     }
 
 private:
     bool built_ = false;
+    float perDb_ = kFilterPerDb;
+    float handleX_ = 0, handleY_ = 0;
 };
 } // namespace
 

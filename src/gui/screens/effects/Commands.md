@@ -26,6 +26,9 @@ BACK returns to the same device. The plug icon opens the picker and × removes t
 - `fx.plugin.selector` — a = 0 turn by b detents / 1 push, c = scope: the selector on the open screen.
 
 Option values and knob values are parameters (`FxSlotView::options[i].key`, `columns[n]`) written through the ParamSource.
+MULTI MODE FILTER's response diagram (filterCurve) is touch-driven without a command: dragging its cut-off line handle
+writes CUT OFF (`columns[0]`) from the horizontal position and RESONANCE (`columns[2]`) from the vertical travel
+(`FilterTouch.h`); held pattern steps write both as step locks on inserts, and a bus slot swallows the touch.
 
 Popup ids opened:
 - The PRESET card opens the shared browser through the slot's `fx.presets` source. On plug-in FX pages, the PRESETS button opens the same browser. The browser lists user presets, factory presets where available, and INIT. The card steps through the list with its arrows. Loading a preset is one undo step.

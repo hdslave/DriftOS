@@ -51,6 +51,7 @@ struct VisualModel
     std::array<float, base::deq::kBins> spectrum{};
     float outputGainDb = 0;            // CHANNEL EQ OUTPUT GAIN offset in dB (shifts curve & handles vertically)
     int dragBand = -1;                 // active dragged EQ band (0..bandCount-1), -1 = none
+    bool filterDrag = false;           // MULTI MODE FILTER's cut-off handle is being dragged
     std::array<char, 32> dragReadout{}; // opposite-corner live readout pill while dragging
 
     // filterCurve: type 0 LPF, 1 HPF, 2 BPF, 3 OFF (FX-069 UI values); slope 12 or 24 dB/Oct

@@ -27,7 +27,9 @@
 //   - the visual zone (UID-834/835): the slot's visual kind (lfoCurve, eqCurve, filterCurve, delayTaps, decayCurve,
 //     meters, duckEnvelope, pitchSplice; effects/visuals/) drawn from the knob values through the kind's adapter;
 //     its live parts (IN/OUT/GR, the duck dot and SOURCE flash, the LIMIT LED) read view "fx.live" of the slot the
-//     panel asks the engine to meter (command `fx.meter` on every rebind).
+//     panel asks the engine to meter (command `fx.meter` on every rebind). MULTI MODE FILTER's filterCurve diagram
+//     is touch-driven (FilterTouch.h): drag its cut-off line for CUT OFF (x) and RESONANCE (y), with the held
+//     steps as locks and a readout pill while dragging, as the EQ handles are.
 // Rotary focus order: SELECT FX → BYPASS → option cells left to right; push activates.
 //
 // The device chain fits the selected plug-in's screen alongside its controls. The corner arrows expand it to
@@ -39,6 +41,7 @@
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/effects/PluginXy.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
+#include "gui/screens/effects/visuals/FilterTouch.h"
 #include "gui/screens/effects/visuals/GateGrid.h"
 #include "gui/screens/effects/visuals/VisualModel.h"
 #include "gui/screens/plugin/PluginCanvas.h"
@@ -388,7 +391,7 @@ public:
             return editorInput(e);
         if (hal::isStep(e.control) && (e.kind == Kind::Press || e.kind == Kind::Release))
         {
-            endEqDrag();
+            endTouchDrag();
             gateDrag_ = {};
             return false;
         }
@@ -396,7 +399,7 @@ public:
         {
             gateDrag_ = {};
             if (qDrag_.gesture)
-                endEqDrag();
+                endTouchDrag();
         }
         if (rack_ && touch::isTouch(e) && sendFaderTouch(e))
             return true;
@@ -465,15 +468,18 @@ public:
                 endHold(e.timeNs);
                 return true;
             }
-            const bool handled = eqDrag_.active() || qDrag_.gesture != 0;
-            endEqDrag();
+            const bool handled = eqDrag_.active() || filterDrag_.active() || qDrag_.gesture != 0;
+            endTouchDrag();
             return handled;
         }
         if (e.value == touch::kDrag)
-            return heldOption_ >= 0 || (qDrag_.gesture ? moveQ(x) : eqDrag_.active() && eqDragMove(x, y));
+            return heldOption_ >= 0 ||
+                   (qDrag_.gesture ? moveQ(x)
+                                   : eqDrag_.active() ? eqDragMove(x, y)
+                                                      : filterDrag_.active() && filterDragMove(x, y));
         if (e.value != touch::kDown)
             return false;
-        endEqDrag();
+        endTouchDrag();
         const bool bus = ! fxIsInsert(slot_);
         if (! rack_ && contains(hitArea(kSelectFx), x, y))
             return activate(0), true;
@@ -579,6 +585,8 @@ public:
         }
         if (eqGrab(x, y, ctx))
             return true;
+        if (filterGrab(x, y, ctx))
+            return true;
         return false;
     }
 
@@ -634,9 +642,9 @@ public:
         return true;
     }
 
-    // Observe hardware encoder turns so an edit to the grabbed EQ band's freq/gain or CHANNEL EQ OUTPUT GAIN cancels
-    // the active drag cleanly instead of snapping back on the next touch jitter, while non-conflicting knobs (Q) stay
-    // usable two-handed. Always returns false so Shell applies the turn normally.
+    // Observe hardware encoder turns so an edit to a grabbed EQ band's freq/gain or CHANNEL EQ OUTPUT GAIN, or to
+    // MULTI MODE FILTER's CUT OFF/RESONANCE, cancels the active drag cleanly instead of snapping back on the next
+    // touch jitter, while non-conflicting knobs stay usable two-handed. Always returns false so Shell applies the turn.
     bool stripTurn(int column0, const ColumnSpec&, int detents, bool) override
     {
         if (host_ == nullptr || detents == 0 || column0 < 0 || column0 >= kKnobs)
@@ -644,20 +652,30 @@ public:
         if (gateDrag_.gesture != 0 && shiftPage() && column0 < base::trance::kGroups)
             gateDrag_ = {};
         if (qDrag_.gesture && column0 == (shiftPage() ? 3 : 2))
-            endEqDrag();
-        if (! eqDrag_.active())
+            endTouchDrag();
+        if (! eqDrag_.active() && ! filterDrag_.active())
             return false;
         refresh();
         const auto& sv = slot();
         const auto& st = host_->state();
-        if (! eqDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(), st.popupSerial))
-        {
-            endEqDrag();
-            return false;
-        }
         const auto& keys = shiftPage() ? sv.shiftColumns : sv.columns;
-        if (eqDrag_.conflictsWithKey(keys[static_cast<std::size_t>(column0)]))
-            endEqDrag();
+        if (eqDrag_.active())
+        {
+            if (! eqDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
+                                  st.popupSerial))
+                endTouchDrag();
+            else if (eqDrag_.conflictsWithKey(keys[static_cast<std::size_t>(column0)]))
+                endTouchDrag();
+        }
+        if (filterDrag_.active())
+        {
+            if (sv.effect != "filter" ||
+                ! filterDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
+                                      st.popupSerial))
+                endTouchDrag();
+            else if (filterDrag_.conflictsWithKey(keys[static_cast<std::size_t>(column0)]))
+                endTouchDrag();
+        }
         return false;
     }
 
@@ -858,7 +876,7 @@ private:
 
     void rebind(const Key& k) const
     {
-        endEqDrag();
+        endTouchDrag();
         gateDrag_ = {};
         const auto& s = slot();
         bound_ = true;
@@ -1634,7 +1652,7 @@ private:
         if (st.stepHeld || host_->popupOpen() || st.popupSerial != qDrag_.popup || st.pattern != qDrag_.pattern ||
             ! fxActive(slot_, mode()) || sv.effect != "dynamiceq" || sv.eqBand != qDrag_.band)
         {
-            endEqDrag();
+            endTouchDrag();
             return false;
         }
         const float dx = x - qDrag_.x;
@@ -1739,7 +1757,17 @@ private:
                 ! eqDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
                                   st.popupSerial) ||
                 eqDrag_.hasGain != hg)
-                endEqDrag();
+                endTouchDrag();
+        }
+        if (filterDrag_.active())
+        {
+            if (host_->popupOpen() || ! fxActive(slot_, mode()) || sv.effect != "filter" || opts[0] < 0 ||
+                opts[0] >= 3 ||
+                ! filterDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
+                                      st.popupSerial) ||
+                columnKey(0).empty() || columnSpec(0) == nullptr || columnKey(2).empty() ||
+                columnSpec(2) == nullptr)
+                endTouchDrag();
         }
         const auto* live = host_->viewAs<FxLiveView>("fx.live");
         if (sv.effect == "dynamiceq")
@@ -1747,8 +1775,9 @@ private:
             eqPollMs_ = ctx.nowMs;
             eqMetered_ = live && live->valid;
         }
-        fxvis::VisualModel m = buildVisualModel(ctx.nowMs, ctx.palette, eqDrag_.active(), live);
-        if (eqDrag_.active())
+        const bool dragging = eqDrag_.active() || filterDrag_.active();
+        fxvis::VisualModel m = buildVisualModel(ctx.nowMs, ctx.palette, dragging, live);
+        if (dragging)
             fillDragReadout(m);
         paintedFlash_ = m.sourceFlash;
         if (m.dynamicBand >= 0 && fxActive(slot_, mode()))
@@ -1768,9 +1797,7 @@ private:
             if (const auto* s = columns_[n])
             {
                 const auto key = sv.columns[n];
-                const bool draggingKey = suppressLive &&
-                                         (key == eqDrag_.freqKey.view() ||
-                                          (eqDrag_.hasGain && key == eqDrag_.gainKey.view()));
+                const bool draggingKey = suppressLive && draggingParam(key);
                 float v = value(key);
                 if (float live = 0;
                     ! lockedValue(*s, key, v) && ! draggingKey && liveValue(key, live))
@@ -1894,19 +1921,28 @@ private:
                 limit(r.bottom() - 30, "MAX", s->maxValue);
             }
             knobGlyph(dl, p, dial, s->normalised(v), s->bipolar, arc);
-            const bool draggingKey = eqDrag_.active() &&
-                                     (key == eqDrag_.freqKey.view() ||
-                                      (eqDrag_.hasGain && key == eqDrag_.gainKey.view()));
+            const bool draggingKey = draggingParam(key);
             if (float live = 0; ! locked && ! draggingKey && liveValue(key, live))
                 liveDot(dl, p, dial, s->normalised(v), s->normalised(live));
         }
     }
 
     // --- input ---
-    void endEqDrag() const noexcept
+    void endTouchDrag() const noexcept
     {
         eqDrag_.end();
+        filterDrag_.end();
         qDrag_ = {};
+    }
+
+    bool draggingParam(std::string_view key) const noexcept
+    {
+        if (key.empty())
+            return false;
+        if (eqDrag_.active() &&
+            (key == eqDrag_.freqKey.view() || (eqDrag_.hasGain && key == eqDrag_.gainKey.view())))
+            return true;
+        return filterDrag_.active() && (key == filterDrag_.cutoffKey.view() || key == filterDrag_.qKey.view());
     }
 
     std::string_view columnKey(int idx) const noexcept
@@ -1952,9 +1988,23 @@ private:
     void fillDragReadout(fxvis::VisualModel& m) const
     {
         m.dragBand = -1;
+        m.filterDrag = false;
         m.dragReadout[0] = '\0';
         if (! eqDrag_.active() || eqDrag_.band >= m.bandCount)
+        {
+            if (! filterDrag_.active())
+                return;
+            const auto* cSpec = columnSpec(0);
+            const auto* qSpec = columnSpec(2);
+            if (cSpec == nullptr || qSpec == nullptr)
+                return;
+            char cb[24]{}, qb[24]{};
+            cSpec->formatValue(shownParam(cSpec, filterDrag_.cutoffKey.view()), cb, static_cast<int>(sizeof cb));
+            qSpec->formatValue(shownParam(qSpec, filterDrag_.qKey.view()), qb, static_cast<int>(sizeof qb));
+            m.filterDrag = true;
+            std::snprintf(m.dragReadout.data(), m.dragReadout.size(), "CUT %.10s  RES %.6s", cb, qb);
             return;
+        }
         m.dragBand = eqDrag_.band;
         const auto cols = fxvis::eqBandColumns(eqDrag_.effect, eqDrag_.band);
         const auto* fSpec = columnSpec(cols.freq);
@@ -2072,7 +2122,7 @@ private:
         if (host_->popupOpen() || isPlugin() || fxIsNone(sv.effect) || ! fxActive(slot_, mode()) ||
             ! eqDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(), st.popupSerial))
         {
-            endEqDrag();
+            endTouchDrag();
             return false;
         }
         const auto opts = currentOptions();
@@ -2081,7 +2131,7 @@ private:
                         columnSpec(cols.gain) != nullptr;
         if (eqDrag_.hasGain != hg)
         {
-            endEqDrag();
+            endTouchDrag();
             return false;
         }
         const auto* fSpec = columnSpec(cols.freq);
@@ -2089,7 +2139,7 @@ private:
         const auto* oSpec = columnSpec(cols.output);
         if (fSpec == nullptr)
         {
-            endEqDrag();
+            endTouchDrag();
             return false;
         }
         const auto fKey = eqDrag_.freqKey.view();
@@ -2142,6 +2192,105 @@ private:
             edits[count++] = {gKey, ng};
         if (count > 0)
             host_->values().setParams(st.trackScope(), {edits.data(), count}, eqDrag_.gesture);
+        return true;
+    }
+
+    // MULTI MODE FILTER: the cut-off line is the handle. X sets CUT OFF on the log axis, Y moves RESONANCE by the
+    // curve's dB scale; with a step held both become locks (insert slots only; a bus swallows the touch).
+    bool filterGrab(float x, float y, const UiContext& ctx)
+    {
+        const auto& sv = slot();
+        if (isPlugin() || sv.effect != "filter" || ! fxActive(slot_, mode()) || ! visual_ ||
+            visual_->kind() != "filterCurve")
+            return false;
+        const auto hitModel = buildVisualModel(ctx.nowMs, ctx.palette, false, host_->viewAs<FxLiveView>("fx.live"));
+        if (hitModel.filterType >= 3 || ! fxvis::filterHitLine(zone(), hitModel, x, y))
+            return false;
+        const auto cutoffKey = columnKey(0);
+        const auto qKey = columnKey(2);
+        const auto* cutoffSpec = columnSpec(0);
+        const auto* qSpec = columnSpec(2);
+        if (cutoffKey.empty() || qKey.empty() || cutoffSpec == nullptr || qSpec == nullptr)
+            return false;
+        const auto& st = host_->state();
+        if (st.stepHeld > 0 && ! cutoffSpec->lockable && ! qSpec->lockable)
+            return true; // un-lockable (bus): swallow touch without altering the track base
+        filterDrag_.start(zone(), hitModel, slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
+                          st.popupSerial, cutoffKey, qKey, shownParam(cutoffSpec, cutoffKey),
+                          shownParam(qSpec, qKey), x, y);
+        return filterDrag_.active();
+    }
+
+    bool filterDragMove(float x, float y)
+    {
+        const auto& sv = slot();
+        const auto& st = host_->state();
+        if (host_->popupOpen() || isPlugin() || sv.effect != "filter" || ! fxActive(slot_, mode()) ||
+            ! filterDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
+                                  st.popupSerial))
+        {
+            endTouchDrag();
+            return false;
+        }
+        const auto opts = currentOptions();
+        if (opts[0] < 0 || opts[0] >= 3)
+        {
+            endTouchDrag();
+            return false;
+        }
+        const auto* cutoffSpec = columnSpec(0);
+        const auto* qSpec = columnSpec(2);
+        if (cutoffSpec == nullptr || qSpec == nullptr)
+        {
+            endTouchDrag();
+            return false;
+        }
+        const auto cutoffKey = filterDrag_.cutoffKey.view();
+        const auto qKey = filterDrag_.qKey.view();
+        const float curC = shownParam(cutoffSpec, cutoffKey);
+        const float curQ = shownParam(qSpec, qKey);
+        float nc = curC, nq = curQ;
+        filterDrag_.valuesAt(zone(), x, y, curC, curQ, nc, nq);
+        if (st.stepHeld > 0)
+        {
+            const auto steps = st.heldPatternSteps();
+            const bool cLock = cutoffSpec->lockable;
+            const bool qLock = qSpec->lockable;
+            if ((! cLock && ! qLock) || steps.none())
+                return true;
+            const bool cChanged = cLock && nc != curC;
+            const bool qChanged = qLock && nq != curQ;
+            if (! cChanged && ! qChanged)
+                return true;
+            const auto scope = st.trackScope();
+            auto& vals = host_->values();
+            std::array<ParamSource::LockEdit, base::kStepsPerPattern * 2> edits{};
+            std::size_t count = 0;
+            for (int s = 0; s < base::kStepsPerPattern; ++s)
+            {
+                if (! steps[s])
+                    continue;
+                const int step = s + 1;
+                if (cChanged)
+                    edits[count++] = {cutoffKey, step, nc};
+                if (qChanged)
+                    edits[count++] = {qKey, step, nq};
+            }
+            if (count > 0)
+            {
+                vals.setLocks(scope, {edits.data(), count}, filterDrag_.gesture);
+                host_->state().markStepKeysEdited();
+            }
+            return true;
+        }
+        std::array<ParamSource::ParamEdit, 2> edits {};
+        std::size_t count = 0;
+        if (nc != curC)
+            edits[count++] = {cutoffKey, nc};
+        if (nq != curQ)
+            edits[count++] = {qKey, nq};
+        if (count > 0)
+            host_->values().setParams(st.trackScope(), {edits.data(), count}, filterDrag_.gesture);
         return true;
     }
 
@@ -2270,7 +2419,7 @@ private:
     }
     void runTarget(Target target, float x = -1)
     {
-        endEqDrag();
+        endTouchDrag();
         switch (target)
         {
         case Target::Mix:
@@ -2384,6 +2533,7 @@ private:
     mutable std::uint32_t paintedLive_ = 0; // the live serial the knobs were painted at
     mutable bool editorTouch_ = false;
     mutable fxvis::EqDrag eqDrag_{};
+    mutable fxvis::FilterDrag filterDrag_{};
     struct QDrag
     {
         std::uint64_t gesture = 0;
