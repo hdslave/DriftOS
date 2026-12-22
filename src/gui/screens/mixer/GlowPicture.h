@@ -63,10 +63,17 @@ public:
         put(g[1], lx * (1.0f - fy));
         put(g[side_], l0 * fy);
         put(g[side_ + 1], lx * fy);
-        const int left = ix / kTile, right = (ix + 1) / kTile, top = iy / kTile * tiles_,
-                  bottom = (iy + 1) / kTile * tiles_;
-        lit_[static_cast<std::size_t>(top + left)] = lit_[static_cast<std::size_t>(top + right)] = 1;
-        lit_[static_cast<std::size_t>(bottom + left)] = lit_[static_cast<std::size_t>(bottom + right)] = 1;
+        const int top = iy / kTile, bottom = (iy + 1) / kTile, left = ix / kTile, right = (ix + 1) / kTile;
+        if (top == bottom && left == right)
+            lit_[static_cast<std::size_t>(top * tiles_ + left)] = 1;
+        else
+        {
+            const int topRow = top * tiles_, bottomRow = bottom * tiles_;
+            lit_[static_cast<std::size_t>(topRow + left)] = 1;
+            lit_[static_cast<std::size_t>(topRow + right)] = 1;
+            lit_[static_cast<std::size_t>(bottomRow + left)] = 1;
+            lit_[static_cast<std::size_t>(bottomRow + right)] = 1;
+        }
     }
     // Overlapping XY strokes keep their brightest coverage, so repeated passes do not widen the trace.
     void stroke(float x, float y) noexcept

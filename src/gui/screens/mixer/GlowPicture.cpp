@@ -143,7 +143,8 @@ void GlowPicture::strokeLine(float x0, float y0, float x1, float y1) noexcept
     }
     const float da = a1 - a0, db = b1 - b0;
     const float len = std::sqrt(da * da + db * db);
-    const float across = da / len, slope = db / da, reachFloat = len / da;
+    const float invLen = 1.0f / len, invDa = 1.0f / da;
+    const float across = da * invLen, slope = db * invDa, reachFloat = len * invDa;
     int from = static_cast<int>(a0);
     if (from < a0)
         ++from;
@@ -165,12 +166,58 @@ void GlowPicture::strokeLine(float x0, float y0, float x1, float y1) noexcept
     const bool interior = from >= 1 && to <= side_ - 2 && std::min(b0, b1) >= 2.0f &&
                           std::max(b0, b1) <= static_cast<float>(side_ - 3);
     const auto scan = [&]<bool Swap, bool Interior>() {
-        for (int ia = from; ia <= to; ++ia, bc += step)
-        {
-            const int ib0 = bc >> 16;
-            const int f = bc & 0xFFFF;
+        const auto emit = [&](int ia, int value) {
+            const int ib0 = value >> 16;
+            const int f = value & 0xFFFF;
             const int p = (f * scale) >> 16;
             const int v0 = 20000 - p, v1 = keep + p;
+            if constexpr (Interior)
+            {
+                const auto store = [&](std::uint16_t* cell, std::size_t tile, int v) {
+                    if (v > static_cast<int>(*cell))
+                    {
+                        *cell = static_cast<std::uint16_t>(v);
+                        lit_[tile] = 1;
+                    }
+                };
+                if constexpr (Swap)
+                {
+                    auto* row = glow_.data() + static_cast<std::size_t>(ia) * static_cast<std::size_t>(side_);
+                    const std::size_t tileRow = static_cast<std::size_t>((ia / kTile) * tiles_);
+                    store(&row[ib0], tileRow + static_cast<std::size_t>(ib0 / kTile), v0);
+                    store(&row[ib0 + 1], tileRow + static_cast<std::size_t>((ib0 + 1) / kTile), v1);
+                    if (reach > 65536)
+                    {
+                        if (f + 65536 < reach)
+                            store(&row[ib0 - 1], tileRow + static_cast<std::size_t>((ib0 - 1) / kTile),
+                                  20000 - ((f + 65536) * scale >> 16));
+                        else if (131072 - f < reach)
+                            store(&row[ib0 + 2], tileRow + static_cast<std::size_t>((ib0 + 2) / kTile),
+                                  20000 - ((131072 - f) * scale >> 16));
+                    }
+                }
+                else
+                {
+                    const int tx = ia / kTile;
+                    const auto idx = static_cast<std::size_t>(ib0) * static_cast<std::size_t>(side_) +
+                                     static_cast<std::size_t>(ia);
+                    store(&glow_[idx], static_cast<std::size_t>((ib0 / kTile) * tiles_ + tx), v0);
+                    store(&glow_[idx + static_cast<std::size_t>(side_)],
+                          static_cast<std::size_t>(((ib0 + 1) / kTile) * tiles_ + tx), v1);
+                    if (reach > 65536)
+                    {
+                        if (f + 65536 < reach)
+                            store(&glow_[idx - static_cast<std::size_t>(side_)],
+                                  static_cast<std::size_t>(((ib0 - 1) / kTile) * tiles_ + tx),
+                                  20000 - ((f + 65536) * scale >> 16));
+                        else if (131072 - f < reach)
+                            store(&glow_[idx + 2 * static_cast<std::size_t>(side_)],
+                                  static_cast<std::size_t>(((ib0 + 2) / kTile) * tiles_ + tx),
+                                  20000 - ((131072 - f) * scale >> 16));
+                    }
+                }
+                return;
+            }
             const auto write = [&](int ib, int v) {
                 int ix, iy;
                 if constexpr (Swap)
@@ -183,12 +230,9 @@ void GlowPicture::strokeLine(float x0, float y0, float x1, float y1) noexcept
                     ix = ia;
                     iy = ib;
                 }
-                if constexpr (! Interior)
-                {
-                    if (static_cast<unsigned>(ix) >= static_cast<unsigned>(side_) ||
-                        static_cast<unsigned>(iy) >= static_cast<unsigned>(side_))
-                        return;
-                }
+                if (static_cast<unsigned>(ix) >= static_cast<unsigned>(side_) ||
+                    static_cast<unsigned>(iy) >= static_cast<unsigned>(side_))
+                    return;
                 auto& g = glow_[static_cast<std::size_t>(iy) * static_cast<std::size_t>(side_) +
                                 static_cast<std::size_t>(ix)];
                 if (v > static_cast<int>(g))
@@ -206,7 +250,9 @@ void GlowPicture::strokeLine(float x0, float y0, float x1, float y1) noexcept
                 else if (131072 - f < reach)
                     write(ib0 + 2, 20000 - ((131072 - f) * scale >> 16));
             }
-        }
+        };
+        for (int ia = from; ia <= to; ++ia, bc += step)
+            emit(ia, bc);
     };
     if (swap)
     {

@@ -759,6 +759,41 @@ TEST_CASE("snapshot.oscilloscope.ring: XY follows a 5 kHz ring round its radius,
     }
 }
 
+TEST_CASE("snapshot.oscilloscope.ring: XY keeps a 110 Hz ring round when tiny steps merge", "[snapshot][scope]")
+{
+    Signal s;
+    s.a = sine(110.0, 0.8, 0.0);
+    s.b = sine(110.0, 0.8, 90.0);
+    ScopeRing ring;
+    ring.setup({0xFF000000u, 0xFF000000u, 0xFF0000FFu, false, true}, 0.625f);
+    for (int f = 0; f < 10; ++f)
+    {
+        s.play(735);
+        ring.take(s.view, 0.08f);
+        ring.draw(s.view, {1.0f, 1.0f}, 1.0f / 60, 0.08f);
+    }
+    REQUIRE(ring.glowing());
+    const auto& im = ring.image();
+    const double c = 0.5 * static_cast<double>(im.width - 1);
+    const double target = 0.8 * (c - 0.5);
+    const auto face = im.pixels[0];
+    int litPixels = 0, outside = 0;
+    double sum = 0.0;
+    for (int y = 0; y < im.height; ++y)
+        for (int x = 0; x < im.width; ++x)
+            if ((im.pixels[y * im.stride + x] & 0xFFFFFFu) != (face & 0xFFFFFFu))
+            {
+                const double dx = x - c, dy = y - c, r = std::sqrt(dx * dx + dy * dy);
+                ++litPixels;
+                sum += r;
+                if (std::abs(r - target) > 2.5)
+                    ++outside;
+            }
+    CHECK(litPixels > 1000);
+    CHECK(outside == 0);
+    CHECK(static_cast<double>(sum / std::max(1, litPixels)) == Catch::Approx(target).margin(0.5));
+}
+
 TEST_CASE("snapshot.oscilloscope.ring: XY keeps a square's corners sharp and its edges straight", "[snapshot][scope]")
 {
     constexpr int period = 400;
