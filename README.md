@@ -91,6 +91,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   downwards and lets you drop the point from rest. **ZERO** keeps a flick moving and bouncing at constant speed
   without **HOLD**. Switch back to **OFF** to let the throw slow and fade over **RELEASE**.
   In OFF and ON, enable HOLD before throwing to sustain the bounce. Switch HOLD off to start the fade.
+  With HOLD on, switching the effect keeps the point rolling; without HOLD the switch catches it and releases.
   Switching MARBLE off resets GRAVITY. Both start off each session.
   If RELEASE is at its 10 ms minimum, MARBLE temporarily uses 1.50 s. Turn the RELEASE knob to save a different time.
 - **XY FX → TRACKS** lets you tap pads to process a group together. The first tap from **FULL MIX** picks just

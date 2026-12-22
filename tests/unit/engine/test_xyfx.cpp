@@ -1681,6 +1681,104 @@ TEST_CASE("xyfx: switching a falling marble to ZERO carries the current velocity
     CHECK_FALSE(xy.engaged());
 }
 
+TEST_CASE("xyfx: HOLD keeps a rolling marble rolling when the effect changes", "[xyfx][marble]")
+{
+    using engine::fxbank::xyIndexOf;
+    const auto start = [](XyDirect& d, int gravity) {
+        auto& xy = d.xy;
+        xy.onField(XyField::Marble, 1);
+        xy.onField(XyField::Release, 1000);
+        xy.onField(XyField::Hold, 1);
+        xy.onField(XyField::Gravity, static_cast<float>(gravity));
+        xy.onField(XyField::X, 0.25f);
+        xy.onField(XyField::Y, 0.75f);
+        xy.onField(XyField::Touch, 0);
+        xy.onField(XyField::Throw, 1.0f);
+        d.settled(0.0f, 24);
+        REQUIRE(xy.rolling());
+        REQUIRE(xy.held());
+    };
+    SECTION("a library effect switch keeps its speed and wet level")
+    {
+        XyDirect d;
+        start(d, 0);
+        auto& xy = d.xy;
+        const float x = xy.x();
+        d.block(0.0f);
+        const float step = xy.x() - x;
+        REQUIRE(step > 0.0f);
+        xy.onField(XyField::Effect, 1); // FILTER -> DELAY
+        CHECK(xy.rolling());
+        CHECK(xy.effect() == 1);
+        d.block(0.0f);
+        CHECK(xy.x() == Catch::Approx(x + 2 * step).margin(0.0002f));
+        CHECK(xy.wetGain() == 1.0f);
+        CHECK(xy.running());
+    }
+    SECTION("a switch to an own effect keeps rolling through its start")
+    {
+        XyDirect d;
+        start(d, 0);
+        auto& xy = d.xy;
+        const float x = xy.x();
+        d.block(0.0f);
+        const float step = xy.x() - x;
+        xy.onField(XyField::Effect, static_cast<float>(xyIndexOf("TAPE STOP")));
+        CHECK(xy.rolling());
+        const float before = xy.x();
+        d.block(0.0f);
+        CHECK(xy.x() == Catch::Approx(before + step).margin(0.0002f));
+        CHECK(xy.engaged());
+        CHECK(xy.running());
+        CHECK(xy.wetGain() > 0.0f);
+    }
+    SECTION("ZERO keeps rolling across a switch while HOLD is on")
+    {
+        XyDirect d;
+        start(d, 2);
+        auto& xy = d.xy;
+        const float x = xy.x();
+        d.block(0.0f);
+        const float step = xy.x() - x;
+        xy.onField(XyField::Effect, 1);
+        CHECK(xy.rolling());
+        const float before = xy.x();
+        d.block(0.0f);
+        CHECK(xy.x() == Catch::Approx(before + step).margin(0.0002f));
+    }
+}
+
+TEST_CASE("xyfx: without HOLD an effect change catches the rolling marble and releases it", "[xyfx][marble]")
+{
+    XyDirect d;
+    auto& xy = d.xy;
+    xy.onField(XyField::Marble, 1);
+    xy.onField(XyField::Release, 100);
+    const int gravity = GENERATE(0, 2);
+    CAPTURE(gravity);
+    xy.onField(XyField::Gravity, static_cast<float>(gravity));
+    xy.onField(XyField::X, 0.25f);
+    xy.onField(XyField::Y, 0.75f);
+    xy.onField(XyField::Touch, 0);
+    xy.onField(XyField::Throw, 1.0f);
+    d.settled(0.0f, 12);
+    REQUIRE(xy.rolling());
+    REQUIRE_FALSE(xy.held());
+    const float x = xy.x();
+    d.block(0.0f);
+    REQUIRE(xy.x() > x);
+    xy.onField(XyField::Effect, 1);
+    CHECK_FALSE(xy.rolling());
+    CHECK_FALSE(xy.engaged());
+    const float caught = xy.x();
+    d.block(0.0f);
+    CHECK(xy.x() == caught);
+    for (int i = 0; i < 128; ++i)
+        d.block(0.0f);
+    CHECK_FALSE(xy.running());
+    CHECK(xy.wetGain() == 0.0f);
+}
+
 TEST_CASE("xyfx: ECHO repeats just the generator at half a beat and decays after a tap", "[xyfx][own]")
 {
     using namespace engine::fxbank;

@@ -280,7 +280,10 @@ void XyFx::setContact(bool& contact, bool on) noexcept
 
 void XyFx::select(int effect) noexcept
 {
-    catchMarble();
+    // HOLD keeps a rolling marble in motion across the effect change; without
+    // HOLD an effect change catches it and starts the release as before.
+    if (! hold_)
+        catchMarble();
     const int next = std::clamp(effect, 0, kXyFxCount - 1);
     const auto& a = kXyFxEffects[effect_];
     const auto& b = kXyFxEffects[next];

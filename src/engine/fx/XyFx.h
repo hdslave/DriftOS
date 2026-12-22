@@ -8,7 +8,8 @@
 // MIX knob. The effects' options (FILTER TYPE / SLOPE, DELAY SYNC) arrive as XyField::Option. Silent and settled,
 // the effect is disabled (no processing, its tails dropped) and the hook only measures the bus.
 // MARBLE carries a pad flick through the wet fade. GRAVITY adds a downward pull, ZERO sustains a straight
-// throw without HOLD until caught or switched off.
+// throw without HOLD until caught or switched off. With HOLD on, changing the effect keeps a rolling marble
+// in motion; without HOLD the change catches it and releases.
 //
 // XY FX's own effects (LOOPER here; NOISE SWEEP, SWEEP, BEAT REPEAT, GATE, TAPE STOP, ECHO OUT, SPIRAL and PING-PONG in
 // XyOwn.h) run without a library processor; BEAT REPEAT and TAPE STOP read the LOOPER's ring.
