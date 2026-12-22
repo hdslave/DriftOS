@@ -68,6 +68,12 @@ struct EffectOptionDef // an enum/bool option row entry (type1/type2/sync/lookAh
     std::string_view key, label, shortLabel;
     std::span<const std::string_view> enumLabels{}; // empty = Bool
     float defInsert = 0.0f, defSend = 0.0f, defMaster = 0.0f;
+    // A Bool option whose control also acts while held: a tap toggles its stored value, a press-and-hold sets the
+    // option live on the effect instance (Engine's live-option path) and restores the stored value on release.
+    bool momentary = false;
+    // False: a performance control, left out of fxPresetPayload and not applied from a preset; a preset load resets
+    // it to its default (applyFxDefaults).
+    bool inPreset = true;
 };
 
 struct EffectParamSet // what registerEffect recorded for one effect

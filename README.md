@@ -832,7 +832,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 
 - **Delays**: in DIGITAL, turning TIME crossfades to the new time instead of fading the echo out and back in; a new
   MODE option offers TAPE, where the read head glides to the new time, so the echo bends in pitch, and each repeat
-  gets darker.
+  gets darker. **KILL INPUT** cuts the sound going into DELAY so the repeats already in it ring out (raise
+  FEEDBACK to sustain them): tap it to latch the cut and tap again to let new sound in, or press and hold it to cut the
+  input only while held. The latch is saved with the slot; loading a preset starts with it off.
 - **Track swap**: TRACK SETTING swaps two tracks of a scene, with their patterns' columns, as one undo step and
   without a break in what plays; PLUGIN instruments and inserts move with their tracks.
 - **Pads and keys**: every track's pad lights, empty or not, and a muted one is off (MUTE LED BRIGHTNESS in

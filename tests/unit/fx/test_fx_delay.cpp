@@ -212,6 +212,103 @@ TEST_CASE("fx.delay: kClearState returns to the constructor state (FX-036)", "[f
     CHECK(std::memcmp(x.r.data(), y.r.data(), x.r.size() * sizeof(float)) == 0);
 }
 
+TEST_CASE("fx.delay: KILL INPUT cuts new input while the repeats ring on (type2, ours)", "[fx][delay]")
+{
+    const double fs = 44100.0;
+    const float v = 49.0f / 99.0f; // 500 ms = 22050 samples
+    const int D = 22050;
+    SECTION("settled KILL INPUT keeps an impulse out of the ring")
+    {
+        auto e = make<InsertDelay>(fs, {{0, v}, {1, 1.0f}, {2, 1.0f}});
+        e->setOption(InsertDelay::kOptKill, 1);
+        e->reset();
+        CHECK(e->killInput());
+        const std::size_t n = 64 * 400; // 25600 > D
+        const auto o = run(*e, impulse(n, 100), impulse(n, 100));
+        CHECK(firstNonZero(o.l) < 0);
+        CHECK(firstNonZero(o.r) < 0);
+    }
+    SECTION("KILL INPUT off again feeds the ring")
+    {
+        auto e = make<InsertDelay>(fs, {{0, v}, {1, 1.0f}, {2, 1.0f}});
+        e->setOption(InsertDelay::kOptKill, 1);
+        e->reset();
+        e->setOption(InsertDelay::kOptKill, 0);
+        e->reset();
+        CHECK_FALSE(e->killInput());
+        const std::size_t n = 64 * 400;
+        const auto o = run(*e, impulse(n, 100), impulse(n, 100));
+        CHECK(firstNonZero(o.l) == 100 + D);
+    }
+    SECTION("turned on mid-tail: the repeats ring on, later input stays out")
+    {
+        auto e = make<InsertDelay>(fs, {{0, v}, {1, 1.0f}, {2, 1.0f}});
+        const std::size_t n = 64 * 1200; // 76800 frames; D = 22050
+        std::vector<float> inL(n, 0.0f), inR(n, 0.0f);
+        inL[100] = inR[100] = 0.5f;     // repeats at 22150, 44200, 66250
+        inL[50000] = inR[50000] = 0.5f; // would repeat at 72050, after the cut (block 500 = sample 32000)
+        Out o;
+        o.l.resize(n);
+        o.r.resize(n);
+        alignas(16) float l[N], r[N];
+        const auto ctx = fxtest::context(fs, 120.0);
+        for (std::size_t b = 0, block = 0; b + N <= n; b += N, ++block)
+        {
+            if (block == 500)
+                e->setOption(InsertDelay::kOptKill, 1); // the 3.3 ms ramp settles by 32147, well before 50000
+            std::memcpy(l, inL.data() + b, sizeof l);
+            std::memcpy(r, inR.data() + b, sizeof r);
+            e->process(l, r, ctx);
+            std::memcpy(o.l.data() + b, l, sizeof l);
+            std::memcpy(o.r.data() + b, r, sizeof r);
+        }
+        auto peak = [&](std::size_t from, std::size_t len)
+        {
+            float m = 0.0f;
+            for (std::size_t i = from; i < from + len; ++i)
+                m = std::max(m, std::fabs(o.l[i]));
+            return m;
+        };
+        CHECK(peak(44200, 8) > 1e-2f);  // the first impulse's repeats ring on
+        CHECK(peak(66250, 8) > 1e-2f);
+        CHECK(peak(72030, 40) < 1e-3f); // the second impulse never entered the ring
+    }
+}
+
+TEST_CASE("fx.delay: KILL INPUT leaves the shell's dry path alone (the track keeps sounding)", "[fx][delay]")
+{
+    const auto* d = EffectRegistry::builtin().find("delay");
+    REQUIRE(d != nullptr);
+    auto e = d->create();
+    e->prepare(44100.0, N);
+    alignas(16) float cl[N], cr[N];
+    FxShell shell;
+    shell.prepare(*e, d->shell, 44100.0, SlotKind::Insert, cl, cr);
+    shell.setParam(0, 49.0f / 99.0f); // 500 ms
+    shell.setParam(1, 1.0f);          // feedback 1: the tail would ring if fed
+    shell.setParam(2, 1.0f);
+    shell.setParam(5, 0.0f);          // MIX 0: all dry
+    shell.setOption(InsertDelay::kOptKill, 1);
+    shell.activate(false);
+    const ProcessContext ctx = fxtest::context();
+    alignas(16) float l[N], r[N];
+    for (int b = 0; b < 10; ++b)
+    {
+        for (int i = 0; i < N; ++i)
+        {
+            l[i] = 0.25f;
+            r[i] = -0.5f;
+        }
+        shell.process(l, r, ctx);
+        if (b >= 4) // past the activation fade (147 samples)
+            for (int i = 0; i < N; ++i)
+            {
+                CHECK(std::fabs(l[i] - 0.25f) < 1e-6f);
+                CHECK(std::fabs(r[i] + 0.5f) < 1e-6f);
+            }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------- Send Delay
 
 TEST_CASE("fx.delayBus: spread 0 straight, 1 ping-pong (FX-721)", "[fx][delayBus]")
@@ -295,14 +392,78 @@ TEST_CASE("fx.delayBus: Sixteen fixes vs the Reference profile (FX-780/781/782)"
     }
 }
 
+TEST_CASE("fx.delayBus: KILL INPUT cuts new input while the repeats ring on (type2, ours)", "[fx][delayBus]")
+{
+    const double fs = 44100.0;
+    const float v = 490.0f / 3990.0f; // 500 ms = 22050 samples
+    const int D = 22050;
+    SECTION("settled KILL INPUT keeps an impulse out of the lines")
+    {
+        auto e = make<SendDelay>(fs, {{0, v}, {1, 1.0f}, {2, 1.0f}});
+        e->setOption(SendDelay::kOptKill, 1);
+        e->reset();
+        CHECK(e->killInput());
+        const std::size_t n = 64 * 400;
+        const auto o = run(*e, impulse(n, 100), std::vector<float>(n, 0.0f));
+        CHECK(firstNonZero(o.l) < 0);
+        CHECK(firstNonZero(o.r) < 0);
+    }
+    SECTION("KILL INPUT off again feeds the lines")
+    {
+        auto e = make<SendDelay>(fs, {{0, v}, {1, 1.0f}, {2, 1.0f}});
+        e->setOption(SendDelay::kOptKill, 1);
+        e->reset();
+        e->setOption(SendDelay::kOptKill, 0);
+        e->reset();
+        CHECK_FALSE(e->killInput());
+        const std::size_t n = 64 * 400;
+        const auto o = run(*e, impulse(n, 100), std::vector<float>(n, 0.0f));
+        CHECK(firstNonZero(o.l) == 100 + D);
+    }
+    SECTION("turned on mid-tail: the repeats ring on, later input stays out")
+    {
+        auto e = make<SendDelay>(fs, {{0, v}, {1, 1.0f}, {2, 1.0f}});
+        const std::size_t n = 64 * 1200;
+        std::vector<float> in(n, 0.0f);
+        in[100] = 0.5f;     // repeats at 22150, 44200, 66250
+        in[50000] = 0.5f;   // would repeat at 72050, after the cut
+        std::vector<float> out(n, 0.0f), right(n, 0.0f);
+        alignas(16) float l[N], r[N];
+        const auto ctx = fxtest::context(fs, 120.0);
+        for (std::size_t b = 0, block = 0; b + N <= n; b += N, ++block)
+        {
+            if (block == 500)
+                e->setOption(SendDelay::kOptKill, 1);
+            std::memcpy(l, in.data() + b, sizeof l);
+            std::memset(r, 0, sizeof r);
+            e->process(l, r, ctx);
+            std::memcpy(out.data() + b, l, sizeof l);
+            std::memcpy(right.data() + b, r, sizeof r);
+        }
+        auto peak = [&](std::size_t from, std::size_t len)
+        {
+            float m = 0.0f;
+            for (std::size_t i = from; i < from + len; ++i)
+                m = std::max(m, std::fabs(out[i]));
+            return m;
+        };
+        CHECK(peak(44200, 8) > 1e-2f);
+        CHECK(peak(66250, 8) > 1e-2f);
+        CHECK(peak(72030, 40) < 1e-3f);
+        CHECK(firstNonZero(right) < 0);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------- catalogue
 
 TEST_CASE("fx.delay / fx.delayBus: ParamSpecs, defaults and texts (FX-067/092/093/094)", "[fx][delay][delayBus]")
 {
     const auto& reg = fxtest::rows();
     for (auto id : {"fx1.delay.time", "fx2.delay.feedback", "fx1.delay.hiCut", "fx1.delay.mix", "fx1.delay.sync",
-                    "fx1.delay.time.div", "send.delayBus.time", "master.delayBus.spread", "send.delayBus.loCut",
-                    "send.delayBus.sync", "master.delayBus.time.div", "send.reverb.preDelay", "master.reverb.damping"})
+                    "fx1.delay.type1", "fx1.delay.type2", "fx1.delay.time.div", "send.delayBus.time",
+                    "master.delayBus.spread", "send.delayBus.loCut", "send.delayBus.sync", "send.delayBus.type1",
+                    "send.delayBus.type2", "master.delayBus.time.div", "send.reverb.preDelay",
+                    "master.reverb.damping"})
     {
         INFO(id);
         CHECK(reg.find(id) != nullptr);
@@ -310,6 +471,9 @@ TEST_CASE("fx.delay / fx.delayBus: ParamSpecs, defaults and texts (FX-067/092/09
     CHECK(reg.find("fx1.delay.loCut") == nullptr); // F075: never read, no knob
     CHECK(reg.at("fx1.delay.time").lockable);
     CHECK(! reg.at("send.delayBus.time").lockable);
+    CHECK(reg.at("fx1.delay.type2").type == fxtest::RowType::Bool); // KILL INPUT: a momentary Bool, default 0
+    CHECK(reg.at("fx1.delay.type2").defaultValue == 0.0f);
+    CHECK(reg.at("send.delayBus.type2").type == fxtest::RowType::Bool);
     CHECK(reg.at("fx1.delay.time").defaultValue == 49.0f / 99.0f);
     CHECK(reg.at("fx1.delay.feedback").defaultValue == 0.7f);
     CHECK(reg.at("fx1.delay.mix").defaultValue == 0.0f);

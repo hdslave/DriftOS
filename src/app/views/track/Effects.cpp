@@ -1,6 +1,6 @@
 // FX1 / FX2 and the bus FX panel (effects/Commands.md, popups/Commands.md): view "fx.slots" (the selected track's
 // inserts and the scene's SEND / MASTER), view "fx.select" (the SELECT FX lists), the commands fx.toggleBypass,
-// fx.setMode, fx.select over domain/FxEdits, and a parameter layer for the effects' knob and option keys
+// fx.setMode, fx.optionLive, fx.select over domain/FxEdits, and a parameter layer for the effects' knob and option keys
 // ("fx1.delay.time", "fx1.delay.time.div" while SYNC is on, "send.reverb.type1" …; fx::registerEffect's ids in v1):
 // values from the model's slot when it holds that effect, written through domain/FxEdits; insert knobs lock through
 // the FX lock slots (Fx1P1 … Fx2P6) of the current pattern. The panel's visual: command fx.meter picks the slot the
@@ -237,6 +237,7 @@ struct EffectsPart
             if (spec == nullptr)
                 continue;
             o.cell = i;
+            o.momentary = keys.optionMomentary(slot, d->options[static_cast<std::size_t>(i)]);
             o.control = spec->kind == gui::ColumnSpec::Kind::Bool ? FxOptionView::Control::Toggle
                         : spec->maxValue <= 3                     ? FxOptionView::Control::Segmented
                                                                   : FxOptionView::Control::Selector;
@@ -309,6 +310,33 @@ struct EffectsPart
         slots.mode =
             static_cast<gui::screens::FxMode>(sh.project().scenes[static_cast<std::size_t>(scene)].routing.fxMode);
         return &slots;
+    }
+
+    // fx.optionLive: a=slot, b=scene|track<<4, c=option index<<1 | on. A momentary option of the slot's effect (the
+    // panel's press-and-hold) reaches the active engine instance now without touching the model (a tap's latch edit is
+    // the caller's parameter set). The slot must still hold an effect whose descriptor marks that option momentary.
+    bool liveOption(const gui::UiCommand& c)
+    {
+        if (! base::validFxSlot(c.a) || sh.ctx.engine == nullptr || c.c < 0 || c.b < 0)
+            return false;
+        const int scene = c.b >> 4 & (base::kScenes - 1), track = c.b & (base::kTracks - 1);
+        const int option = c.c >> 1;
+        const bool on = (c.c & 1) != 0;
+        if (option >= engine::fxbank::kSlotOptions)
+            return false;
+        const int slot = c.a;
+        const auto& s = domain::fxSlotOf(sh.project(), slot, scene, track);
+        const auto* d = descriptorOf(s.type);
+        if (d == nullptr || static_cast<std::size_t>(option) >= d->options.size() ||
+            ! keys.optionMomentary(slot, d->options[static_cast<std::size_t>(option)]))
+            return false;
+        const int engineSlot = domain::fxEngineSlot(slot, track);
+        const auto kind = engine::fxbank::FxSlotBank::kindOf(engineSlot);
+        const int type = fx::typeIndexOf(sh.ctx.engine->engine().fx().types(kind), d->id);
+        if (type < 0)
+            return false;
+        return sh.ctx.engine->bridge().control(engine::bridge::ControlId::FxOptionLive,
+                                               static_cast<float>(engineSlot), on, scene | option << 4, type);
     }
 
     // fx.meter: a = FxSlot, b = scene, c = track (0-based). The engine meters one slot; the panel asks on every rebind.
@@ -467,6 +495,7 @@ void registerEffects(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("fx.meter", [part](const gui::UiCommand& c) { return part->meter(c); });
+    r.addCommand("fx.optionLive", [part](const gui::UiCommand& c) { return part->liveOption(c); });
     r.addCommand("fx.select", [part](const gui::UiCommand& c) { return part->choose(c); });
     r.addCommand("fx.placeDevice", [part](const gui::UiCommand& c) {
         if (! base::validFxSlot(c.a) || ! base::validFxSlot(c.b))

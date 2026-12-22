@@ -520,4 +520,11 @@ std::string_view FxKeys::optionKey(int slot, std::string_view option) const
     const auto it = entries_.find(std::string(base::effectSlotPrefix(static_cast<base::FxSlot>(slot))) + "." + std::string(option.substr(3)));
     return it == entries_.end() ? std::string_view {} : std::string_view(it->first);
 }
+
+bool FxKeys::optionMomentary(int slot, std::string_view option) const
+{
+    const auto key = optionKey(slot, option);
+    const auto* e = key.empty() ? nullptr : find(key);
+    return e != nullptr && e->opt != nullptr && e->opt->momentary;
+}
 } // namespace app::track

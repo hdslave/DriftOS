@@ -348,9 +348,11 @@ TEST_CASE("fx.model: old CHANNEL EQ defaults and SHIFT values reach the processo
     CHECK_FALSE(equal(in, out));
 }
 
-TEST_CASE("fx.model: the delays' MODE is the model's type1, their option 1, in every slot kind", "[fx][bank]")
+TEST_CASE("fx.model: the delays' MODE is type1 and KILL INPUT is type2, options 1 and 2, in every slot kind",
+          "[fx][bank]")
 {
     static_assert(InsertDelay::kOptMode == 1 && SendDelay::kOptMode == 1);
+    static_assert(InsertDelay::kOptKill == 2 && SendDelay::kOptKill == 2);
     FxSlotBank bank;
     banktest::build(bank);
     struct Case
@@ -368,17 +370,21 @@ TEST_CASE("fx.model: the delays' MODE is the model's type1, their option 1, in e
         REQUIRE(d != nullptr);
         CHECK(optionIndexOf(*d, c.id, "sync") == InsertDelay::kOptSync);
         CHECK(optionIndexOf(*d, c.id, "type1") == InsertDelay::kOptMode);
+        CHECK(optionIndexOf(*d, c.id, "type2") == InsertDelay::kOptKill);
         const auto types = bank.types(c.kind);
         model::EffectSlot s;
         s.type = c.type;
         const auto digital = settingsOf(s, c.kind, types);
         CHECK(digital.type == typeIndexOf(types, c.id));
-        CHECK(digital.optionMask == 3u); // SYNC and MODE are both sent, DIGITAL included
+        CHECK(digital.optionMask == 7u); // SYNC, MODE and KILL INPUT are all sent, their off values included
         CHECK(digital.options[InsertDelay::kOptMode] == 0);
+        CHECK(digital.options[InsertDelay::kOptKill] == 0);
         s.type1 = 1;
+        s.type2 = 1;
         s.sync = true;
         const auto tape = settingsOf(s, c.kind, types);
         CHECK(tape.options[InsertDelay::kOptMode] == 1);
+        CHECK(tape.options[InsertDelay::kOptKill] == 1);
         CHECK(tape.options[InsertDelay::kOptSync] == 1);
     }
 }

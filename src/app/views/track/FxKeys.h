@@ -64,6 +64,8 @@ public:
     // is on); "" when there is none. Views into this layer's table (stable).
     std::string_view knobKey(int slot, const fx::EffectDescriptor&, std::string_view param, bool sync) const;
     std::string_view optionKey(int slot, std::string_view option) const;
+    // Whether option `option` of `slot`'s key table is a momentary control (EffectOptionDef::momentary).
+    bool optionMomentary(int slot, std::string_view option) const;
     float defaultOf(std::string_view key) const;
     // The knob key of internal index k (FX-060) of `effect` in slot `slot` (its .div form while SYNC); "" = none.
     std::string_view keyOfKnob(int slot, std::string_view effect, int k, bool sync) const;

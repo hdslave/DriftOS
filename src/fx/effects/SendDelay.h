@@ -15,7 +15,9 @@
 //
 // Knobs k: 0 time (free ms = rint(10 + 3990v); SYNC i = rint(7v) of 1/8 … 8 beats, clamped to 10…4000 ms), 1 feedback
 // g = v (unquantised; the shell clamps v to [0, 1], FX-783), 2 hi cut, 3 lo cut, 4 spread, 5 mix (the shell's).
-// Option 0 = SYNC ("fx.delayBus.sync"); option 1 = MODE ("fx.delayBus.type1", the model's type1): DIGITAL 0, TAPE 1.
+// Option 0 = SYNC ("fx.delayBus.sync"); option 1 = MODE ("fx.delayBus.type1", the model's type1): DIGITAL 0, TAPE 1;
+// option 2 = KILL INPUT ("fx.delayBus.type2", the model's type2; ours, as the Insert Delay's): no new input enters
+// the lines while it is on and the repeats already in them keep circulating (a 3.3 ms input-gain ramp on the write).
 // TIME changes and MODE as the Insert Delay's (InsertDelay.h: the 16 ms crossfade, the tape's moving head and colour),
 // on both lines with their one shared D; the colour comes after the lo cut.
 //
@@ -47,13 +49,14 @@ public:
     enum Option : int
     {
         kOptSync = 0, // options[0] "fx.delayBus.sync"
-        kOptMode = 1  // options[1] "fx.delayBus.type1": DIGITAL 0, TAPE 1
+        kOptMode = 1, // options[1] "fx.delayBus.type1": DIGITAL 0, TAPE 1
+        kOptKill = 2  // options[2] "fx.delayBus.type2": KILL INPUT (ours): 0 lines hear input, 1 only the tail rings
     };
 
     void prepare(double sampleRate, int maxBlock) override;
     void reset() noexcept override; // FX-761 (+ FX-780/781/782 per profile)
     void setParam(int index, float value01) noexcept override;
-    void setOption(int which, int value) noexcept override; // kOptSync, kClearState
+    void setOption(int which, int value) noexcept override; // kOptSync, kOptMode, kOptKill, kClearState
     void setQuirkProfile(std::uint32_t mask) noexcept override { quirks_ = mask; }
     void process(float* left, float* right, const ProcessContext&) noexcept override;
 
@@ -64,6 +67,7 @@ public:
     float delayMs() const noexcept { return mod_.ms(); }
     double hiCutHz() const noexcept { return hiCut_.cutoff(); }
     double loCutHz() const noexcept { return loCut_.cutoff(); }
+    bool killInput() const noexcept { return kill_; } // the stored/live KILL INPUT setting
     std::size_t bytes() const noexcept { return bytes_; }
 
     static float freeMs(float v) noexcept;
@@ -88,6 +92,8 @@ private:
     bool pendingParams_ = true, pendingTone_ = true;
     dsp::delay::Module<2> mod_;
     dsp::SmoothFloat fb_, direct_, cross_;
+    dsp::SmoothFloat inputGain_; // 1 = input feeds the lines, 0 = KILL INPUT
+    bool kill_ = false;
     dsp::delay::SteppedIir1 hiCut_, loCut_;
     std::uint32_t quirks_ = 0;
     bool warmUp_ = false;

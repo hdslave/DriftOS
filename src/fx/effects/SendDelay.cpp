@@ -62,6 +62,7 @@ void SendDelay::prepare(double sampleRate, int)
     bytes_ = mod_.prepare(sampleRate, kMaxMs);
     const int n = rampSamples(sampleRate);
     fb_.prepareSamples(sampleRate, n);
+    inputGain_.prepareSamples(sampleRate, n);
     direct_.prepareSamples(sampleRate, n);
     cross_.prepareSamples(sampleRate, n);
     hiCut_.prepare(SteppedIir1::Kind::LowPass, sampleRate, 1000, 2000.0, 20000.0);
@@ -85,6 +86,8 @@ void SendDelay::init() noexcept // the constructor 0x1054ac
     pendingTone_ = pendingParams_ = true;
     mod_.init(true); // retain the mono lines' 50 ms constructor rounding
     fb_.snap(0.0f);
+    kill_ = false;
+    inputGain_.snap(1.0f);
     direct_.snap(1.0f);
     cross_.snap(0.0f);
     hiCut_.init();
@@ -111,6 +114,11 @@ void SendDelay::setOption(int which, int value) noexcept
     }
     else if (which == kOptMode)
         colour_.set(value == 1);
+    else if (which == kOptKill)
+    {
+        kill_ = value != 0;
+        inputGain_.setTarget(kill_ ? 0.0f : 1.0f);
+    }
     else if (which == kClearState && value != 0)
         init();
 }
@@ -181,6 +189,7 @@ void SendDelay::reset() noexcept // slot 27 0x1049fc → 0x104a04: slot 8, then 
     fb_.snap(fb_.target());
     direct_.snap(direct_.target());
     cross_.snap(cross_.target());
+    inputGain_.snap(kill_ ? 0.0f : 1.0f);
     if (! stale) // Sixteen (FX-781): no pre-reset audio, the filter states go with the rings (FX-761 keeps them)
     {
         hiCut_.zeroState();
@@ -241,6 +250,7 @@ template <bool Vec> void SendDelay::run(float* left, float* right, float bpm) no
         hiCut_.process<Vec>(a, b, c);
         loCut_.process<Vec>(a, b, c);
         colour_.process(a, b, c);
+        inputGain_.apply(left + pos, right + pos, c); // KILL INPUT: the lines hear no new input
         mod_.finish<Vec>(fb_, left + pos, right + pos, a, b, c);
         pos += c;
     }
@@ -266,7 +276,7 @@ void SendDelay::process(float* left, float* right, const ProcessContext& ctx) no
 
 namespace
 {
-constexpr std::string_view kSendDelayOptions[] = {"fx.delayBus.sync", "fx.delayBus.type1"};
+constexpr std::string_view kSendDelayOptions[] = {"fx.delayBus.sync", "fx.delayBus.type1", "fx.delayBus.type2"};
 } // namespace
 
 // Registration: Send and Master (FX-040, index 0 of both lists), gate mode 1 (FX-725), no wet

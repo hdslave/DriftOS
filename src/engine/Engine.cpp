@@ -421,6 +421,16 @@ void Engine::setFxOption(int s, int slot, int type, int which, int v) noexcept
         fx_.setOption(slot, type, which, v);
 }
 
+void Engine::setFxOptionLive(int s, int slot, int type, int which, int v) noexcept
+{
+    if (! validFxSlot(slot) || type < 0 || which < 0 || which >= fxbank::kSlotOptions)
+        return;
+    s &= kScenes - 1;
+    if (s != currentScene())
+        return;
+    fx_.setOption(slot, type, which, v);
+}
+
 void Engine::setFxMode(int s, int mode) noexcept
 {
     s &= kScenes - 1;

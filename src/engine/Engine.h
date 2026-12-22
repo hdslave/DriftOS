@@ -412,6 +412,9 @@ public:
     void setFxBypass(int s, int slot, bool on) noexcept;
     void setFxKnob(int s, int slot, int type, int k, float v01) noexcept;
     void setFxOption(int s, int slot, int type, int which, int v) noexcept;
+    // The effect's live option of the current scene only (a momentary control, e.g. KILL INPUT): the shell 0…7 state
+    // reaches the active instance now; the scene's stored snapshot (fxScenes_) is not changed by it.
+    void setFxOptionLive(int s, int slot, int type, int which, int v) noexcept;
     void setFxMode(int s, int mode) noexcept;
     // project.ribbon.pitchBottom / Top (cents): the ribbon takes both at once.
     void setRibbonPitch(bool top, int cents) noexcept

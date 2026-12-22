@@ -93,6 +93,7 @@ enum class ControlId : std::uint8_t
     AfsPing,          // measure the analog filter loop's latency
     FxQuirkProfile,   // value = mask
     FxMeteredSlot,    // value = slot (−1 none)
+    FxOptionLive,     // momentary option: a = scene | option << 4, b = type, value = slot, flag = on (current scene only)
     FxRestartLfos,    // flag
     RibbonMode,       // value = mod::RibbonMode
     RibbonHold,       // flag

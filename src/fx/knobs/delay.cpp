@@ -3,7 +3,8 @@
 // the engine side is engine/fx/effects/InsertDelay.cpp (descriptor "delay", knobs fx.delay.<key> in page order =
 // internal index k). Page order Time, Feedback, Hi cut, —, —, Mix; k3/k4 (LowCut, Spread) have no ParamSpec (F075).
 // Time is the InsertDelay family: free grid [10, 1001) ms, SYNC grid [0, 6) divisions (the `.div` form, UID-830);
-// option row: SYNC (Bool, the model's `sync` field). Labels (ours) follow the snapshot fixtures / effects.md (H019).
+// option row: SYNC (Bool, the model's `sync` field), MODE (DIGITAL/TAPE), KILL INPUT (Bool, the model's `type2`: a
+// momentary control, tap to latch; ours). Labels (ours) follow the snapshot fixtures / effects.md (H019).
 #include "fx/Knobs.h"
 
 #include <cmath>
@@ -68,6 +69,7 @@ constexpr std::string_view kModes[] = {"DIGITAL", "TAPE"};
 constexpr EffectOptionDef kOptions[] = {
     {.key = "sync", .label = "SYNC", .shortLabel = "SYNC"},
     {.key = "type1", .label = "MODE", .shortLabel = "MODE", .enumLabels = kModes},
+    {.key = "type2", .label = "KILL INPUT", .shortLabel = "KILL", .momentary = true, .inPreset = false},
 };
 
 } // namespace

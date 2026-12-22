@@ -1108,6 +1108,37 @@ TEST_CASE("track area: the delays' MODE is DIGITAL or TAPE, an option of the del
     CHECK(sc.tracks[0].insertFx[0].type1 == 1);
 }
 
+TEST_CASE("track area: the delays' KILL INPUT is a momentary Bool option in cell 2 (model type2)", "[app][track]")
+{
+    Area a;
+    REQUIRE(domain::selectFxType(a.bus, 0, 0, 0, model::EffectType::InsertDelay));
+    REQUIRE(domain::selectFxType(a.bus, 2, 0, 0, model::EffectType::SendDelay));
+    REQUIRE(domain::selectFxType(a.bus, 3, 0, 0, model::EffectType::SendDelay));
+    const auto* fxv = a.view<gui::screens::FxSlotsView>("fx.slots");
+    REQUIRE(fxv != nullptr);
+    auto& values = a.router.values();
+    const auto& sc = a.bus.project().scenes[0];
+    const model::EffectSlot* slots[] = {&sc.tracks[0].insertFx[0], &sc.sendFx, &sc.masterFx};
+    constexpr std::string_view keys[] = {"fx1.delay.type2", "send.delayBus.type2", "master.delayBus.type2"};
+    constexpr std::size_t views[] = {0, 2, 3}; // FX1, SEND, MASTER
+    for (std::size_t i = 0; i < std::size(keys); ++i)
+    {
+        INFO(keys[i]);
+        const auto& o = fxv->slots[views[i]].options[2];
+        CHECK(o.key == keys[i]);
+        CHECK(o.cell == 2);
+        CHECK(o.control == gui::screens::FxOptionView::Control::Toggle);
+        CHECK(o.momentary);
+        const auto* spec = values.spec(keys[i]);
+        REQUIRE(spec != nullptr);
+        CHECK(spec->label == "KILL INPUT");
+        CHECK(spec->kind == gui::ColumnSpec::Kind::Bool);
+        CHECK(values.get(keys[i], 0) == 0.0f); // a new delay takes input
+        values.set(keys[i], 0, 1.0f);
+        CHECK(slots[i]->type2 == 1);
+    }
+}
+
 TEST_CASE("track area: stock loops with identical audio keep their own tempo through save and reopen",
           "[app][source-bpm][stock-project]")
 {

@@ -3,7 +3,8 @@
 // (not lockable, FX-094); the engine side is engine/fx/effects/SendDelay.cpp (descriptor "delayBus", knobs in page
 // order Time, Feedback, Hi cut, Lo cut, Spread, Mix = internal index k). Time is the SendDelay family: free grid
 // [10, 4001) ms, SYNC grid [0, 8) divisions; the k1–k5 grids [0, 101) are the spec's own choice. Defaults: the
-// reference's slot-52 values (H085, FX-092), Mix Send 1.0 / Master 0.5 (FX-093). Option row: SYNC.
+// reference's slot-52 values (H085, FX-092), Mix Send 1.0 / Master 0.5 (FX-093). Option row: SYNC, MODE
+// (DIGITAL/TAPE), KILL INPUT (type2, a momentary control; ours).
 #include "fx/Knobs.h"
 
 #include <cmath>
@@ -93,6 +94,7 @@ constexpr std::string_view kModes[] = {"DIGITAL", "TAPE"};
 constexpr EffectOptionDef kOptions[] = {
     {.key = "sync", .label = "SYNC", .shortLabel = "SYNC"},
     {.key = "type1", .label = "MODE", .shortLabel = "MODE", .enumLabels = kModes},
+    {.key = "type2", .label = "KILL INPUT", .shortLabel = "KILL", .momentary = true, .inPreset = false},
 };
 
 } // namespace

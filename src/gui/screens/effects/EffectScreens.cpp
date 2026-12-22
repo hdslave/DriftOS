@@ -19,6 +19,9 @@
 //   - knob n = the view's columns[n−1]; "" = empty column and glyph; the strip is rebound to them (tab FX1 / FX2 /
 //     SEND FX / MASTER FX);
 //   - options: Toggle, Segmented (caption on a hairline) or OptionSelector (the parameter's custom picker or enum list);
+//     a momentary Toggle (FxOptionView::momentary, e.g. DELAY's KILL INPUT) works as both: a tap toggles its stored
+//     value, a press-and-hold sets the option live on the engine instance (command `fx.optionLive`) and restores the
+//     stored value on release;
 //   - SELECT FX: popup `fx.select` (the grid of the slot shown); BYPASS: command `fx.toggleBypass`; the bus banner's
 //     USE …: command `fx.setMode`. effects/Commands.md.
 //   - the visual zone (UID-834/835): the slot's visual kind (lfoCurve, eqCurve, filterCurve, delayTaps, decayCurve,
@@ -82,6 +85,7 @@ constexpr int kKnobs = base::kKnobs;
 constexpr int kMaxSegments = 8; // a Segmented option shows at most this many items
 
 constexpr RectF kPanel {16, 152, 1248, 456};
+constexpr std::int64_t kMomentaryHoldNs = 400'000'000; // a momentary option press this long holds; a shorter tap latches
 constexpr RectF kRackPanel = layout::bodyRects(BodyTemplate::Full).content;
 constexpr float kRackLeft = kRackPanel.x + 12, kRackRight = kRackPanel.x + kRackPanel.w - 12;
 constexpr float kDeviceW = 194, kDevicePitch = kDeviceW + 12;
@@ -266,6 +270,7 @@ public:
             return;
         const ViewHold hold{*this};
         refresh();
+        paintedHeld_ = heldOption_;
         liveShown_ = false; // the knobs and the picture ask again
         const auto& p = ctx.palette;
         if (editing())
@@ -309,6 +314,8 @@ public:
     {
         if (host_ == nullptr)
             return false;
+        if (heldOption_ != paintedHeld_) // a momentary option is being pressed or was released
+            return true;
         if (visual_ && visual_->dirty(nowMs)) // animating: the LFO scroll, live meters, the splice clock
             return true;
         // Poll at the analyser rate, but don't rebuild the whole panel for identical frames.
@@ -423,8 +430,23 @@ public:
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
+            const int oi = focusedOption();
+            if (oi >= 0 && slot().options[static_cast<std::size_t>(oi)].momentary)
+            {
+                startHold(oi, e.timeNs);
+                return true;
+            }
             activate(focus_ < 0 ? 0 : focus_);
             return true;
+        }
+        if (e.control == hal::Control::SelectorPush && e.kind == Kind::Release)
+        {
+            if (heldOption_ >= 0)
+            {
+                endHold(e.timeNs);
+                return true;
+            }
+            return false;
         }
         if (! touch::isTouch(e))
             return false;
@@ -438,12 +460,17 @@ public:
         }
         if (e.value == touch::kUp)
         {
+            if (heldOption_ >= 0)
+            {
+                endHold(e.timeNs);
+                return true;
+            }
             const bool handled = eqDrag_.active() || qDrag_.gesture != 0;
             endEqDrag();
             return handled;
         }
         if (e.value == touch::kDrag)
-            return qDrag_.gesture ? moveQ(x) : eqDrag_.active() && eqDragMove(x, y);
+            return heldOption_ >= 0 || (qDrag_.gesture ? moveQ(x) : eqDrag_.active() && eqDragMove(x, y));
         if (e.value != touch::kDown)
             return false;
         endEqDrag();
@@ -522,6 +549,12 @@ public:
                 const auto key = slot().options[static_cast<std::size_t>(oi)].key;
                 if (! key.empty() && host_->mapParameter(key, host_->state().trackScope()))
                     return true;
+                if (slot().options[static_cast<std::size_t>(oi)].momentary)
+                {
+                    focus_ = index;
+                    startHold(oi, e.timeNs);
+                    return true;
+                }
                 return activate(index, x), true;
             }
             ++index;
@@ -746,6 +779,64 @@ private:
     }
     float value(std::string_view key) const { return host_->values().get(key, host_->state().trackScope()); }
     void setValue(std::string_view key, float v) { host_->values().set(key, host_->state().trackScope(), v); }
+
+    // The momentary option under the rotary focus (a momentary Toggle Cell), -1 when the focus is not one.
+    int focusedOption() const
+    {
+        if (focusTarget() != Target::OptionCell)
+            return -1;
+        int index = headerCount();
+        for (int c = 0; c < kKnobs; ++c)
+        {
+            const int oi = cellOption_[static_cast<std::size_t>(c)];
+            if (oi < 0)
+                continue;
+            if (index == focus_)
+                return oi;
+            ++index;
+        }
+        return -1;
+    }
+    // A momentary option's press: the option goes on at the engine instance at once (not stored); a tap's stored
+    // latch, read on release, decides what the release does.
+    void startHold(int oi, std::int64_t timeNs)
+    {
+        if (heldOption_ >= 0 || oi < 0 || oi >= kKnobs)
+            return;
+        const auto& o = slot().options[static_cast<std::size_t>(oi)];
+        if (! o.momentary || o.key.empty())
+            return;
+        heldOption_ = oi;
+        heldKey_ = o.key;
+        heldSlot_ = static_cast<int>(slot_);
+        heldScope_ = host_->state().trackScope();
+        heldSinceNs_ = timeNs;
+        host_->command({"fx.optionLive", heldSlot_, static_cast<int>(heldScope_), (oi << 1) | 1});
+    }
+    void endHold(std::int64_t timeNs)
+    {
+        if (heldOption_ < 0)
+            return;
+        const int oi = heldOption_;
+        const auto key = heldKey_;
+        const int slot = heldSlot_;
+        const auto scope = heldScope_;
+        const bool held = timeNs - heldSinceNs_ >= kMomentaryHoldNs;
+        heldOption_ = -1;
+        heldKey_ = {};
+        heldSlot_ = -1;
+        heldScope_ = 0;
+        auto& values = host_->values();
+        const float latch = values.get(key, scope);
+        if (held) // momentary: restore the stored latch
+        {
+            host_->command({"fx.optionLive", slot, static_cast<int>(scope), (oi << 1) | (latch >= 0.5f ? 1 : 0)});
+            return;
+        }
+        const float next = latch >= 0.5f ? 0.0f : 1.0f; // tap: toggle the stored latch
+        values.set(key, scope, next);
+        host_->command({"fx.optionLive", slot, static_cast<int>(scope), (oi << 1) | (next >= 0.5f ? 1 : 0)});
+    }
     bool lockedValue(const ColumnSpec& s, std::string_view key, float& v) const
     {
         const auto& st = host_->state();
@@ -1467,7 +1558,9 @@ private:
             {
                 ToggleModel m;
                 m.label = spec.label;
-                m.on = v >= 0.5f;
+                // A held momentary control reads on while the finger is down, whatever its stored value.
+                m.on = v >= 0.5f || oi == heldOption_;
+                m.pressed = oi == heldOption_;
                 m.focused = focused;
                 Toggle::draw(dl, ctx, r, m);
                 break;
@@ -2260,6 +2353,13 @@ private:
     std::uint32_t sendDragPopup_ = 0;
     mutable float paintedSend_ = 0;
     mutable int focus_ = -1; // the rack keeps it on a stop it shows (refresh)
+    // A momentary option button held down (touch or selector push); the cell paints on while `heldOption_ == oi`.
+    mutable int heldOption_ = -1;
+    mutable int paintedHeld_ = -1;
+    mutable std::string_view heldKey_{};
+    mutable int heldSlot_ = -1;
+    mutable std::uint16_t heldScope_ = 0;
+    mutable std::int64_t heldSinceNs_ = 0;
     mutable Key key_{};
     mutable bool bound_ = false;
     mutable std::array<const ColumnSpec*, kKnobs> columns_ {}, shiftColumns_ {};

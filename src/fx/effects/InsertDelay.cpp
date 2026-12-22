@@ -61,6 +61,7 @@ void InsertDelay::prepare(double sampleRate, int)
     colour_.prepare(sampleRate);
     bytes_ = mod_.prepare(sampleRate, 1000.0f);
     fb_.prepareSamples(sampleRate, rampSamples(sampleRate));
+    inputGain_.prepareSamples(sampleRate, rampSamples(sampleRate));
     hiCut_.prepare(SteppedIir1::Kind::LowPass, sampleRate, 1000, 2000.0, 20000.0);
     init();
 }
@@ -79,6 +80,8 @@ void InsertDelay::init() noexcept // the constructor 0x103488
     pendingTone_ = pendingParams_ = true;
     mod_.init();
     fb_.snap(0.0f);
+    kill_ = false;
+    inputGain_.snap(1.0f);
     hiCut_.init();
 }
 
@@ -102,6 +105,11 @@ void InsertDelay::setOption(int which, int value) noexcept
     }
     else if (which == kOptMode)
         colour_.set(value == 1);
+    else if (which == kOptKill)
+    {
+        kill_ = value != 0;
+        inputGain_.setTarget(kill_ ? 0.0f : 1.0f);
+    }
     else if (which == kClearState && value != 0)
         init();
 }
@@ -157,6 +165,7 @@ void InsertDelay::reset() noexcept // slot 27 0x102d04: slot 32, then 0x103d20 (
         hiCut_.zeroState();
     warmUp_ = (quirks_ & kDelayQuirkWarmUp) != 0;
     fb_.snap(fb_.target());
+    inputGain_.snap(kill_ ? 0.0f : 1.0f);
 }
 
 template <bool Vec> void InsertDelay::run(float* left, float* right, float bpm) noexcept // slot 25 0x102cc0
@@ -177,6 +186,7 @@ template <bool Vec> void InsertDelay::run(float* left, float* right, float bpm) 
         mod_.read<Vec>(y, c, warmUp_, colour_.tape());
         hiCut_.process<Vec>(yL_ + pos, yR_ + pos, c);
         colour_.process(yL_ + pos, yR_ + pos, c);
+        inputGain_.apply(left + pos, right + pos, c); // KILL INPUT: the ring write hears no new input
         mod_.finish<Vec>(fb_, left + pos, right + pos, yL_ + pos, yR_ + pos, c);
         pos += c;
     }
@@ -202,7 +212,7 @@ void InsertDelay::process(float* left, float* right, const ProcessContext& ctx) 
 
 namespace
 {
-constexpr std::string_view kInsertDelayOptions[] = {"fx.delay.sync", "fx.delay.type1"};
+constexpr std::string_view kInsertDelayOptions[] = {"fx.delay.sync", "fx.delay.type1", "fx.delay.type2"};
 } // namespace
 
 // Registration: Insert only (FX-040), gate mode 1 (FX-625), no wet high-pass, the piecewise

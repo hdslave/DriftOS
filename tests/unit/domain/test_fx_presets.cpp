@@ -94,6 +94,31 @@ TEST_CASE("domain: an FX preset is one undo step, marked modified until the slot
     CHECK(why == "The preset is damaged");
 }
 
+TEST_CASE("domain: delay KILL INPUT is saved per slot but is not part of a preset", "[domain][presets][delay]")
+{
+    edit::CommandBus bus;
+    REQUIRE(domain::selectFxType(bus, 0, 0, 2, EffectType::InsertDelay));
+    REQUIRE(domain::selectFxType(bus, 2, 0, 2, EffectType::SendDelay));
+    const auto& fx1 = bus.project().scenes[0].tracks[2].insertFx[0];
+    const auto& send = bus.project().scenes[0].sendFx;
+    const auto insertPayload = domain::fxPresetPayload(fx1, 0);
+    const auto sendPayload = domain::fxPresetPayload(send, 2);
+    REQUIRE(domain::setFxOption(bus, 0, 0, 2, "type2", 1));
+    REQUIRE(domain::setFxOption(bus, 2, 0, 2, "type2", 1));
+    CHECK(fx1.type2 == 1);
+    CHECK(send.type2 == 1);
+    CHECK(domain::fxPresetPayload(fx1, 0) == insertPayload); // the performance control stays out of the payload
+    CHECK(domain::fxPresetPayload(send, 2) == sendPayload);
+    // Loading a factory preset applies its defaults: the kill latch starts off.
+    const auto dub = domain::fxFactoryPresets("delay")[1];
+    REQUIRE(dub.name == "Dub Echo");
+    REQUIRE(domain::loadFxPreset(bus, 0, 0, 2, dub.payload, "Dub Echo", PresetOrigin::Factory));
+    CHECK(fx1.type2 == 0);
+    CHECK(domain::fxPresetPayload(fx1, 0) ==
+          "fx-v1;effect=delay;sync=0;type1=1;time=375;feedback=62;hiCut=35;mix=35");
+    CHECK_FALSE(domain::fxPresetModified(fx1, 0));
+}
+
 TEST_CASE("domain: a preset keeps its steps across slot kinds; SEND stays wet; DUCKER keeps its SOURCE",
           "[domain][presets]")
 {

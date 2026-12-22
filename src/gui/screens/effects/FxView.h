@@ -81,6 +81,7 @@ struct FxOptionView
     std::string_view key{}; // the parameter
     Control control = Control::None;
     int cell = -1; // 0–5, the option cell it sits in
+    bool momentary = false; // a Bool option whose button also holds: tap toggles its stored value, hold sets it live
 };
 
 struct FxSlotView

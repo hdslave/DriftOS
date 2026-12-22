@@ -14,7 +14,10 @@
 // Knobs k: 0 time (free: ms = rint(10 + 990v); SYNC: i = rint(5v) of 1/8 … 2 beats, ms = beats·60000/BPM clamped to
 // 10…1000), 1 feedback g = rint(100v)/100, 2 hi cut step = trunc(999v) + 1, 3/4 stored and never read (F075), 5 mix
 // (the shell's). Option 0 = SYNC (descriptor options[0] "fx.delay.sync", FX-623); option 1 = MODE (options[1]
-// "fx.delay.type1", the model's type1): DIGITAL 0, TAPE 1.
+// "fx.delay.type1", the model's type1): DIGITAL 0, TAPE 1; option 2 = KILL INPUT (options[2] "fx.delay.type2", the
+// model's type2; ours): no new input enters the ring while it is on, and the repeats already in the ring keep
+// circulating through the feedback, hi-cut and tape colour (a 3.3 ms input-gain ramp on the write, so on/off does
+// not click; KILL INPUT is also a momentary control in the effect panel). Out of the preset payload: a slot keeps it.
 //
 // TIME changes and MODE (hdslaveOS; dsp::delay::MovingTap and TapeColour): DIGITAL crossfades the old tap into the new
 // one with a 16 ms cubic fade in Sixteen (later changes queue), so the echo stays audible while TIME turns. TAPE glides one
@@ -63,13 +66,14 @@ public:
     enum Option : int
     {
         kOptSync = 0, // options[0] "fx.delay.sync"
-        kOptMode = 1  // options[1] "fx.delay.type1": DIGITAL 0, TAPE 1
+        kOptMode = 1, // options[1] "fx.delay.type1": DIGITAL 0, TAPE 1
+        kOptKill = 2  // options[2] "fx.delay.type2": KILL INPUT (ours): 0 input feeds the ring, 1 only the tail rings
     };
 
     void prepare(double sampleRate, int maxBlock) override;
     void reset() noexcept override; // FX-660 (+ FX-680/681/682 per profile)
     void setParam(int index, float value01) noexcept override;
-    void setOption(int which, int value) noexcept override; // kOptSync, kClearState
+    void setOption(int which, int value) noexcept override; // kOptSync, kOptMode, kOptKill, kClearState
     void setQuirkProfile(std::uint32_t mask) noexcept override { quirks_ = mask; }
     void process(float* left, float* right, const ProcessContext&) noexcept override;
 
@@ -81,6 +85,7 @@ public:
     int delaySamples() const noexcept { return mod_.delaySamples(); }
     float delayMs() const noexcept { return mod_.ms(); }
     float feedbackTarget() const noexcept { return fb_.target(); }
+    bool killInput() const noexcept { return kill_; } // the stored/live KILL INPUT setting
     double hiCutHz() const noexcept { return hiCut_.cutoff(); }
     int hiCutStep() const noexcept { return hiCut_.step(); }
     std::size_t bytes() const noexcept { return bytes_; }
@@ -106,6 +111,8 @@ private:
     bool pendingParams_ = true, pendingTone_ = true;
     dsp::delay::Module<2> mod_;
     dsp::SmoothFloat fb_;
+    dsp::SmoothFloat inputGain_; // 1 = input feeds the ring, 0 = KILL INPUT
+    bool kill_ = false;
     dsp::delay::SteppedIir1 hiCut_;
     std::uint32_t quirks_ = 0;
     bool warmUp_ = false; // kDelayQuirkWarmUp as of the last reset

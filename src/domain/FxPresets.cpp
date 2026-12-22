@@ -173,10 +173,11 @@ constexpr Family kFamilies[] = {
     {"dynamiceq", kDynamicEq},
 };
 
-// The options the model keeps (FxEdits fxOptionValue's keys).
-bool modelOption(std::string_view key) noexcept
+// The options the model keeps (FxEdits fxOptionValue's keys) that a preset carries (a performance control such as
+// KILL INPUT has EffectOptionDef::inPreset false: out of the payload, and a preset load resets it to its default).
+bool presetOption(const fx::EffectOptionDef& o) noexcept
 {
-    return key == "type1" || key == "type2" || key == "sync" || key == "lookAhead";
+    return o.inPreset && (o.key == "type1" || o.key == "type2" || o.key == "sync" || o.key == "lookAhead");
 }
 
 const fx::EffectParamSet* setOf(const model::EffectSlot& s, int slot) noexcept
@@ -270,7 +271,7 @@ std::string fxPresetPayload(const model::EffectSlot& s, int slot)
     out += ";effect=";
     out += fxPresetFamily(s.type);
     for (const auto& o : set->options)
-        if (modelOption(o.key))
+        if (presetOption(o))
             out += ";" + std::string(o.key) + "=" + std::to_string(fxOptionValue(s, o.key));
     for (const auto& d : set->params)
         if (d.k >= 0 && d.k < base::kEffectKnobs)
@@ -315,7 +316,7 @@ base::Result<model::EffectSlot> withFxPreset(const model::EffectSlot& now, std::
     // Options first: SYNC picks the grid the time and rate knobs are read on.
     for (const auto& p : values)
         for (const auto& o : set->options)
-            if (o.key == p.key && modelOption(o.key))
+            if (o.key == p.key && presetOption(o))
             {
                 const auto v = intOf(p.value);
                 if (! v)
