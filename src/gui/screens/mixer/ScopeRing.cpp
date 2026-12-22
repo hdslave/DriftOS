@@ -215,7 +215,7 @@ void ScopeRing::drawXY(const ScopeView& v, Peaks gain) noexcept
     static_assert(kDots >= kMostSamples);
     constexpr float kFlat = 0.10f; // pixels a flattening chord may bend from the cubic
     constexpr float kTiny = 2.0f; // a chord this short is already this close to its curve; draw it directly
-    constexpr float kRunTol = 0.10f; // a run of tiny steps may merge while every point stays this close to its chord
+    constexpr float kRunTol = 0.05f; // a run of tiny steps may merge while every point stays this close to its chord
     int budget = kDots;
     const float c = 0.5f * static_cast<float>(glow_.side() - 1);
     const float radius = c - 0.5f; // leave the tent footprint inside the panel at full scale
@@ -339,15 +339,17 @@ void ScopeRing::drawXY(const ScopeView& v, Peaks gain) noexcept
                         const float m0y = 0.5f * (vy0 + dy) * curTurn.scale;
                         const float m1x = 0.5f * (dx + vx2) * nextTurn.scale;
                         const float m1y = 0.5f * (dy + vy2) * nextTurn.scale;
-                        // Distance of a cubic from its chord, bounded from the tangents at both ends.
-                        const float chord = std::sqrt(dx * dx + dy * dy);
-                        const float bend =
-                            (std::abs(dx * m0y - dy * m0x) + std::abs(dx * m1y - dy * m1x)) / (8.0f * chord);
-                        if (bend > kFlat)
+                        // Distance of a cubic from its chord, bounded from the tangents at both ends; compare its
+                        // square so the per-curve test needs no square root.
+                        const float crossSum =
+                            std::abs(dx * m0y - dy * m0x) + std::abs(dx * m1y - dy * m1x);
+                        const float cross2 = crossSum * crossSum;
+                        const float threshold = 64.0f * kFlat * kFlat * (dx * dx + dy * dy);
+                        if (cross2 > threshold)
                         {
                             needsCurve = true;
                             int n = 1;
-                            while (n < 8 && bend > kFlat * static_cast<float>(n * n))
+                            while (n < 8 && cross2 > threshold * static_cast<float>(n * n * n * n))
                                 ++n;
                             // A curve's lines cost at least this much; skip building one the budget cannot hold.
                             if (2 * n + straightCost - 3 <= allowed)

@@ -166,93 +166,142 @@ void GlowPicture::strokeLine(float x0, float y0, float x1, float y1) noexcept
     const bool interior = from >= 1 && to <= side_ - 2 && std::min(b0, b1) >= 2.0f &&
                           std::max(b0, b1) <= static_cast<float>(side_ - 3);
     const auto scan = [&]<bool Swap, bool Interior>() {
-        const auto emit = [&](int ia, int value) {
-            const int ib0 = value >> 16;
-            const int f = value & 0xFFFF;
-            const int p = (f * scale) >> 16;
-            const int v0 = 20000 - p, v1 = keep + p;
-            if constexpr (Interior)
+        const int stride = side_;
+        const int tileCols = tiles_;
+        auto* const glow = glow_.data();
+        auto* const lit = lit_.data();
+        const int scaleK = scale, keepK = keep, reachK = reach, addStep = step, toCol = to;
+        int value = bc;
+        if constexpr (Interior)
+        {
+            if constexpr (Swap)
             {
-                const auto store = [&](std::uint16_t* cell, std::size_t tile, int v) {
-                    if (v > static_cast<int>(*cell))
+                auto* row = glow + static_cast<std::size_t>(from) * static_cast<std::size_t>(stride);
+                for (int ia = from; ia <= toCol; ++ia, value += addStep, row += stride)
+                {
+                    const int ib0 = value >> 16;
+                    const int f = value & 0xFFFF;
+                    const int p = (f * scaleK) >> 16;
+                    const int v0 = 20000 - p, v1 = keepK + p;
+                    const auto tileRow = static_cast<std::size_t>((ia / kTile) * tileCols);
+                    if (v0 > row[ib0])
                     {
-                        *cell = static_cast<std::uint16_t>(v);
-                        lit_[tile] = 1;
+                        row[ib0] = static_cast<std::uint16_t>(v0);
+                        lit[tileRow + static_cast<std::size_t>(ib0 / kTile)] = 1;
+                    }
+                    if (v1 > row[ib0 + 1])
+                    {
+                        row[ib0 + 1] = static_cast<std::uint16_t>(v1);
+                        lit[tileRow + static_cast<std::size_t>((ib0 + 1) / kTile)] = 1;
+                    }
+                    if (reachK > 65536)
+                    {
+                        if (f + 65536 < reachK)
+                        {
+                            const int v = 20000 - ((f + 65536) * scaleK >> 16);
+                            if (v > row[ib0 - 1])
+                            {
+                                row[ib0 - 1] = static_cast<std::uint16_t>(v);
+                                lit[tileRow + static_cast<std::size_t>((ib0 - 1) / kTile)] = 1;
+                            }
+                        }
+                        else if (131072 - f < reachK)
+                        {
+                            const int v = 20000 - ((131072 - f) * scaleK >> 16);
+                            if (v > row[ib0 + 2])
+                            {
+                                row[ib0 + 2] = static_cast<std::uint16_t>(v);
+                                lit[tileRow + static_cast<std::size_t>((ib0 + 2) / kTile)] = 1;
+                            }
+                        }
+                    }
+                }
+            }
+            else
+            {
+                int lastIb0 = value >> 16;
+                int rowBase = lastIb0 * stride;
+                for (int ia = from; ia <= toCol; ++ia, value += addStep)
+                {
+                    const int ib0 = value >> 16;
+                    const int f = value & 0xFFFF;
+                    const int p = (f * scaleK) >> 16;
+                    const int v0 = 20000 - p, v1 = keepK + p;
+                    if (ib0 != lastIb0)
+                    {
+                        rowBase += (ib0 - lastIb0) * stride;
+                        lastIb0 = ib0;
+                    }
+                    const int tx = ia / kTile;
+                    const auto idx = static_cast<std::size_t>(rowBase + ia);
+                    if (v0 > glow[idx])
+                    {
+                        glow[idx] = static_cast<std::uint16_t>(v0);
+                        lit[static_cast<std::size_t>((ib0 / kTile) * tileCols + tx)] = 1;
+                    }
+                    if (v1 > glow[idx + static_cast<std::size_t>(stride)])
+                    {
+                        glow[idx + static_cast<std::size_t>(stride)] = static_cast<std::uint16_t>(v1);
+                        lit[static_cast<std::size_t>(((ib0 + 1) / kTile) * tileCols + tx)] = 1;
+                    }
+                    if (reachK > 65536)
+                    {
+                        if (f + 65536 < reachK)
+                        {
+                            const int v = 20000 - ((f + 65536) * scaleK >> 16);
+                            const auto at = idx - static_cast<std::size_t>(stride);
+                            if (v > glow[at])
+                            {
+                                glow[at] = static_cast<std::uint16_t>(v);
+                                lit[static_cast<std::size_t>(((ib0 - 1) / kTile) * tileCols + tx)] = 1;
+                            }
+                        }
+                        else if (131072 - f < reachK)
+                        {
+                            const int v = 20000 - ((131072 - f) * scaleK >> 16);
+                            const auto at = idx + 2 * static_cast<std::size_t>(stride);
+                            if (v > glow[at])
+                            {
+                                glow[at] = static_cast<std::uint16_t>(v);
+                                lit[static_cast<std::size_t>(((ib0 + 2) / kTile) * tileCols + tx)] = 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        else
+        {
+            for (int ia = from; ia <= toCol; ++ia, value += addStep)
+            {
+                const int ib0 = value >> 16;
+                const int f = value & 0xFFFF;
+                const int p = (f * scaleK) >> 16;
+                const int v0 = 20000 - p, v1 = keepK + p;
+                const auto write = [&](int ib, int v) {
+                    const int ix = Swap ? ib : ia, iy = Swap ? ia : ib;
+                    if (static_cast<unsigned>(ix) >= static_cast<unsigned>(stride) ||
+                        static_cast<unsigned>(iy) >= static_cast<unsigned>(stride))
+                        return;
+                    auto& cell = glow[static_cast<std::size_t>(iy) * static_cast<std::size_t>(stride) +
+                                      static_cast<std::size_t>(ix)];
+                    if (v > cell)
+                    {
+                        cell = static_cast<std::uint16_t>(v);
+                        lit[static_cast<std::size_t>((iy / kTile) * tileCols + ix / kTile)] = 1;
                     }
                 };
-                if constexpr (Swap)
+                write(ib0, v0);
+                write(ib0 + 1, v1);
+                if (reachK > 65536)
                 {
-                    auto* row = glow_.data() + static_cast<std::size_t>(ia) * static_cast<std::size_t>(side_);
-                    const std::size_t tileRow = static_cast<std::size_t>((ia / kTile) * tiles_);
-                    store(&row[ib0], tileRow + static_cast<std::size_t>(ib0 / kTile), v0);
-                    store(&row[ib0 + 1], tileRow + static_cast<std::size_t>((ib0 + 1) / kTile), v1);
-                    if (reach > 65536)
-                    {
-                        if (f + 65536 < reach)
-                            store(&row[ib0 - 1], tileRow + static_cast<std::size_t>((ib0 - 1) / kTile),
-                                  20000 - ((f + 65536) * scale >> 16));
-                        else if (131072 - f < reach)
-                            store(&row[ib0 + 2], tileRow + static_cast<std::size_t>((ib0 + 2) / kTile),
-                                  20000 - ((131072 - f) * scale >> 16));
-                    }
+                    if (f + 65536 < reachK)
+                        write(ib0 - 1, 20000 - ((f + 65536) * scaleK >> 16));
+                    else if (131072 - f < reachK)
+                        write(ib0 + 2, 20000 - ((131072 - f) * scaleK >> 16));
                 }
-                else
-                {
-                    const int tx = ia / kTile;
-                    const auto idx = static_cast<std::size_t>(ib0) * static_cast<std::size_t>(side_) +
-                                     static_cast<std::size_t>(ia);
-                    store(&glow_[idx], static_cast<std::size_t>((ib0 / kTile) * tiles_ + tx), v0);
-                    store(&glow_[idx + static_cast<std::size_t>(side_)],
-                          static_cast<std::size_t>(((ib0 + 1) / kTile) * tiles_ + tx), v1);
-                    if (reach > 65536)
-                    {
-                        if (f + 65536 < reach)
-                            store(&glow_[idx - static_cast<std::size_t>(side_)],
-                                  static_cast<std::size_t>(((ib0 - 1) / kTile) * tiles_ + tx),
-                                  20000 - ((f + 65536) * scale >> 16));
-                        else if (131072 - f < reach)
-                            store(&glow_[idx + 2 * static_cast<std::size_t>(side_)],
-                                  static_cast<std::size_t>(((ib0 + 2) / kTile) * tiles_ + tx),
-                                  20000 - ((131072 - f) * scale >> 16));
-                    }
-                }
-                return;
             }
-            const auto write = [&](int ib, int v) {
-                int ix, iy;
-                if constexpr (Swap)
-                {
-                    ix = ib;
-                    iy = ia;
-                }
-                else
-                {
-                    ix = ia;
-                    iy = ib;
-                }
-                if (static_cast<unsigned>(ix) >= static_cast<unsigned>(side_) ||
-                    static_cast<unsigned>(iy) >= static_cast<unsigned>(side_))
-                    return;
-                auto& g = glow_[static_cast<std::size_t>(iy) * static_cast<std::size_t>(side_) +
-                                static_cast<std::size_t>(ix)];
-                if (v > static_cast<int>(g))
-                {
-                    g = static_cast<std::uint16_t>(v);
-                    lit_[static_cast<std::size_t>((iy / kTile) * tiles_ + ix / kTile)] = 1;
-                }
-            };
-            write(ib0, v0);
-            write(ib0 + 1, v1);
-            if (reach > 65536)
-            {
-                if (f + 65536 < reach)
-                    write(ib0 - 1, 20000 - ((f + 65536) * scale >> 16));
-                else if (131072 - f < reach)
-                    write(ib0 + 2, 20000 - ((131072 - f) * scale >> 16));
-            }
-        };
-        for (int ia = from; ia <= to; ++ia, bc += step)
-            emit(ia, bc);
+        }
     };
     if (swap)
     {
