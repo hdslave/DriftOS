@@ -63,7 +63,7 @@ public:
     gui::FrameCapture* beginCapture(std::uint64_t frame);
     void finishCapture(std::uint64_t frame);
     void capture(const GuiHost& gui);
-    // UI thread. A paired browser is asking for frames (its lease has not run out).
+    // UI thread. A connected browser is asking for frames (its lease has not run out).
     bool watching() const;
     void observeAudio(float load, std::uint64_t xruns, std::uint32_t dropped);
 

@@ -1245,13 +1245,12 @@ Enable Link on the other machine and choose it as SYNC SOURCE. Look for peers or
 
 ### Use Web Display
 
-1. Open **UTILITY > DISPLAY** and turn on **WEB DISPLAY**. Enter the displayed **BROWSER ADDRESS** in your browser, including port 8080.
-2. Enter the eight-digit code. One browser at a time can control the screen. The hardware panel has priority.
-3. Click to tap and drag to move a finger. Scroll to turn the selector and right-click to press it. Disconnect or turn the service off at the sampler.
+1. Open **UTILITY > DISPLAY** and turn on **WEB DISPLAY**. Enter the displayed **BROWSER ADDRESS** in your browser, including port 8080. The page connects straight away. One browser at a time can control the screen. The hardware panel has priority.
+2. Click to tap and drag to move a finger. Scroll to turn the selector and right-click to press it. Disconnect or turn the service off at the sampler.
 
-Below the pairing form and the connected screen, **Source code for this build** opens the exact development revision or the source archive for a release.
+Below the connected screen, **Source code for this build** opens the exact development revision or the source archive for a release.
 
-> Web Display starts off at launch. Heavy audio processing can temporarily slow the display. If WAITING FOR ETHERNET appears, check the cable and IPv4 address. The code and screen use plain HTTP. Keep the service on the trusted local network.
+> Web Display starts off at launch. Heavy audio processing can temporarily slow the display. If WAITING FOR ETHERNET appears, check the cable and IPv4 address. The screen and controls use plain HTTP. Anyone on the trusted local network can connect while Web Display is on; keep the service on the trusted local network.
 
 ## Record with DriftNet on Mac {network}
 

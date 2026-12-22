@@ -7,7 +7,6 @@
 #include "base/os/Event.h"
 #include "base/os/HttpServer.h"
 #include "base/os/Time.h"
-#include "base/os/WiredLease.h"
 #include "base/rt/SpscQueue.h"
 #include "base/threads/Spawn.h"
 #include "gui/core/Touch.h"
@@ -112,7 +111,7 @@ std::optional<Event> parseInput(std::string_view input, std::int64_t now)
 
 void web::CaptureCadence::observe(std::int64_t now, float load, std::uint64_t xruns, std::uint32_t dropped) noexcept
 {
-    // Use the plug-in redraw threshold. Counts sampled before pairing or a long pause are just a baseline.
+    // Use the plug-in redraw threshold. Counts sampled before a viewer connects or a long pause are just a baseline.
     constexpr float highLoad = 0.8f;
     const bool recent = lastSample_ >= 0 && now - lastSample_ < kLease;
     const bool lost = recent && (xruns > xruns_ || dropped > dropped_);
@@ -170,9 +169,8 @@ struct WebDisplay::Session
     base::os::Event wake; // a finished capture ends the worker's wait at once
     std::mutex mutex; // status string only
     std::string url = "WAITING FOR ETHERNET";
-    std::string pin;
     std::int64_t holdNs = kSecond;
-    std::atomic<std::int64_t> watchedUntil{0}; // the paired viewer's lease, for the UI thread (WebDisplay::watching)
+    std::atomic<std::int64_t> watchedUntil{0}; // the active viewer's lease, for the UI thread (WebDisplay::watching)
     base::rt::SpscQueue<Event, 64> incoming;
 
     // The worker requests one frame. The UI hands the capture over only when complete, in the renderer's own layout,
@@ -198,7 +196,7 @@ struct WebDisplay::Session
     std::string compressed, owner;
     std::size_t compressedSize = 0;
     z_stream encoder{};
-    std::int64_t ownerUntil = 0, retryAt = 0;
+    std::int64_t ownerUntil = 0;
     struct
     {
         std::uint64_t frames = 0, whole = 0, tiles = 0, bytes = 0, unchanged = 0;
@@ -207,7 +205,7 @@ struct WebDisplay::Session
 
     bool compress(std::int64_t start)
     {
-        // Allocate the compressor only for a paired viewer. Reset its dictionary
+        // Allocate the compressor only for an active viewer. Reset its dictionary
         // between HTTP replies so every frame decodes independently.
         if (! encoder.state)
         {
@@ -285,15 +283,9 @@ struct WebDisplay::Session
         const auto now = monotonicNs();
         const auto client = request.header("X-Drift-Client");
         // Custom headers, no cookies or CORS. One active tab, with a short lease on disconnect.
-        if (client.empty() || client.size() > 48 || request.header("X-Drift-Code").empty())
+        // Older pages still send X-Drift-Code; it is ignored now that pairing is automatic.
+        if (client.empty() || client.size() > 48)
             return reply("403 Forbidden");
-        if (now < retryAt && (client != owner || now >= ownerUntil))
-            return reply("429 Too Many Requests");
-        if (request.header("X-Drift-Code") != pin)
-        {
-            retryAt = now + kSecond;
-            return reply("403 Forbidden");
-        }
         if (client != owner && now < ownerUntil)
             return reply("409 Conflict");
         if (request.path == "/input")
@@ -417,7 +409,7 @@ std::string WebDisplay::code() const
         return "OFF";
     if (stopPending_ || ! session_)
         return "STARTING";
-    return session_->worker.joinable() ? "ON     CODE " + session_->pin : "START FAILED";
+    return session_->worker.joinable() ? "ON" : "START FAILED";
 }
 
 std::string WebDisplay::address() const
@@ -461,10 +453,6 @@ void WebDisplay::pump(GuiHost& gui)
     {
         session_ = std::make_unique<Session>();
         session_->holdNs = holdNs_;
-        std::uint64_t random = 0;
-        if (! base::os::randomCookie(random))
-            return;
-        session_->pin = std::to_string(10'000'000 + random % 90'000'000);
         auto worker = base::threads::spawn(
             map_, base::threads::Role::Worker,
             [s = session_.get(), nic = interface_, port = port_] { s->run(nic, port); }, "web-display");

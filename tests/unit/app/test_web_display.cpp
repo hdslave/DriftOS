@@ -397,7 +397,7 @@ TEST_CASE("Web display capture yields to audio load and new drop reports, then r
 {
     app::web::CaptureCadence cadence;
     constexpr std::int64_t ms = 1'000'000;
-    cadence.observe(0, 0.79f, 4, 29); // history from before pairing
+    cadence.observe(0, 0.79f, 4, 29); // history from before a viewer connects
     REQUIRE(cadence.acquire(0));
     CHECK_FALSE(cadence.acquire(5 * ms));
     CHECK(cadence.acquire(17 * ms));
@@ -427,7 +427,7 @@ TEST_CASE("Web display capture yields to audio load and new drop reports, then r
     CHECK(cadence.acquire(5034 * ms));
 }
 
-TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-display]")
+TEST_CASE("Web display connects before sending pixels or operating the GUI", "[web-display]")
 {
     using namespace base::os;
     app::WebDisplay web({}, "", 0, 200'000'000); // frame requests wait 0.2 s for a frame here, 1 s on the unit
@@ -455,8 +455,7 @@ TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-
     host.control({Kind::Press, hal::Control::SelectorPush, 127}, ++ms);
     host.control({Kind::Release, hal::Control::SelectorPush}, ++ms);
     web.pump(host);
-    REQUIRE(web.code().starts_with("ON"));
-    const auto pin = web.code().substr(web.code().size() - 8);
+    REQUIRE(web.code() == "ON");
     const auto until = monotonicNs() + 3'000'000'000;
     while (! web.address().starts_with("http://") && monotonicNs() < until)
         sleepForNs(5'000'000);
@@ -479,18 +478,22 @@ TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-
     const auto page = browser.request("GET /");
     REQUIRE(page.starts_with("HTTP/1.1 200"));
     CHECK(page.find("<canvas") != page.npos);
+    CHECK(page.find("<form") == page.npos);
+    CHECK(page.find("8-digit") == page.npos);
+    // Older DriftNet builds check these markers before opening the page.
+    CHECK(page.find("X-Drift-Code") != page.npos);
+    CHECK(page.find("X-Drift-Client") != page.npos);
     const auto source = page.find("<footer class=\"source\">");
     REQUIRE(source != page.npos);
-    CHECK(page.rfind("</section>") < source); // Visible before pairing and during a session.
+    CHECK(page.rfind("</section>") < source); // Visible during a session, with the source footer below it.
     CHECK(page.find("@web_display_source_offer@") == page.npos);
-    CHECK(page.find(pin) == page.npos);
     CHECK(browser.request("POST /frame").starts_with("HTTP/1.1 403"));
     CHECK(browser.request("POST /input", "X-Drift-Input: click\r\n").starts_with("HTTP/1.1 403"));
-    const std::string auth = "x-drift-code: " + pin + "\r\nX-Drift-Client: browser\r\n";
+    const std::string auth = "X-Drift-Client: browser\r\n";
     REQUIRE(browser.request("POST /frame", auth).starts_with("HTTP/1.1 204"));
-    CHECK(browser.request("POST /frame", "X-Drift-Code: " + pin + "\r\nX-Drift-Client: second\r\n")
-              .starts_with("HTTP/1.1 409"));
-    // The paired browser watches: the screen and the viewer run at 30 frames a second.
+    CHECK(browser.request("POST /frame", auth + "X-Drift-Code: 12345678\r\n").starts_with("HTTP/1.1 204"));
+    CHECK(browser.request("POST /frame", "X-Drift-Client: second\r\n").starts_with("HTTP/1.1 409"));
+    // The connected browser watches: the screen and the viewer run at 30 frames a second.
     CHECK(web.watching());
     CHECK(drawnOfEight(17) == 4);
     // A loop running late (each tick 30 ms after the last, as after a heavy frame) is not slowed further: every tick
@@ -631,7 +634,7 @@ TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-
             REQUIRE(frame.starts_with("HTTP/1.1 200"));
             return frame;
         };
-        have = header(request(), "X-Drift-Frame"); // the GUI's own frame, captured when the browser paired
+        have = header(request(), "X-Drift-Frame"); // the GUI's own frame, captured when the browser connected
         // A renderer's refill of the session's buffer: only the bands listed are written and marked, the rest of the
         // buffer holding the frame already (an empty list: nothing drawn since the last fill).
         std::uint64_t frameNumber = 1'000;
@@ -773,16 +776,17 @@ TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-
         CHECK(web.code() == "STARTING");
         CHECK(web.address().empty());
         web.pump(host);
-        CHECK(web.code().starts_with("ON"));
+        CHECK(web.code() == "ON");
         CHECK(host.router().values().get("xy.touch", 0) == 0);
         CHECK(host.router().values().get("xy.hold", 0) == 0);
         char byte;
         CHECK(::recv(browser.fd, &byte, 1, 0) == 0);
         return;
     }
-    const std::string wrong = "X-Drift-Client: other\r\nX-Drift-Code: 00000000\r\n";
-    CHECK(browser.request("POST /frame", wrong).starts_with("HTTP/1.1 403"));
-    CHECK(browser.request("POST /frame", wrong).starts_with("HTTP/1.1 429"));
+    CHECK(browser.request("POST /frame").starts_with("HTTP/1.1 403"));
+    const std::string other = "X-Drift-Client: other\r\n";
+    CHECK(browser.request("POST /frame", other).starts_with("HTTP/1.1 409"));
+    CHECK(browser.request("POST /frame", other).starts_with("HTTP/1.1 409"));
 
     REQUIRE(host.router().command({"system.webDisplay"}));
     web.pump(host);

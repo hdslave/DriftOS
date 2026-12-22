@@ -1167,11 +1167,11 @@ comparison.
 1. Connect the sampler and computer to the same trusted IPv4 network. On the sampler,
    open **UTILITY › DISPLAY**, select **WEB DISPLAY** and press the selector to turn it on.
 2. Open the **BROWSER ADDRESS** shown below it, including `http://` and port `8080`.
-   Enter the eight-digit code displayed on the sampler. The page comes from DriftOS and
+   The page connects to the sampler straight away. The page comes from DriftOS and
    needs no internet connection or desktop software.
 3. Use the live screen in the browser window or choose **Full screen**.
 
-**Source code for this build** is available below the pairing form and the connected display.
+**Source code for this build** is available below the display.
 It opens the matching release source archive or the exact commit for a development build.
 
 ![Dragging the XY FX pad in the browser with the SP-16 Classic theme](.github/screenshots/classic-web-display.png)
@@ -1185,9 +1185,10 @@ It opens the matching release source archive or the exact commit for a developme
 
 One browser tab controls the screen at a time. The physical touch panel takes priority.
 **Disconnect** closes the viewer. To stop serving the page, turn **WEB DISPLAY** off
-on the sampler. It starts off each launch and generates a new code each time it starts.
-The code, display and input travel over plain HTTP. Use a trusted LAN and keep the port
-off the internet.
+on the sampler. It starts off each launch. Older DriftNet builds open the page too.
+The display and input travel over plain HTTP.
+Use a trusted LAN and keep the port off the internet. Anyone on that network can open
+the address while WEB DISPLAY is on.
 
 The browser shows the same 800 × 480 screen, including the screen saver. The first
 action on a sleeping display wakes it. While a browser shows the screen, the sampler's

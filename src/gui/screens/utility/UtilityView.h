@@ -45,7 +45,7 @@ struct UtilityView
     int controllers = -1;               // connected controllers (−1 = unknown, "—")
     bool unitAudio = false;
     std::string driftnetStatus;
-    std::string webCode, webAddress; // empty code when no display service is available
+    std::string webCode, webAddress; // web display status and address; status is empty without a display service
     std::map<std::string, std::string, std::less<>> audioOverrides; // explicit launch values shown by the SP-16 menu
     bool keyboard = true;               // a computer keyboard drives this platform: the KEYBOARD MAP row is offered
     bool backlight = false;             // the platform drives the display's backlight: LCD BRIGHTNESS is offered
