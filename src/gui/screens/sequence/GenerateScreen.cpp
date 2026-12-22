@@ -600,9 +600,9 @@ private:
         }
     }
 
-    // The rhythm indicator, centred between ROUTE and WRITE STEPS. The loop is the green play token lit inside a
-    // matching badge; the die steps through the theme's signal colours (frozen to one shade under Reduce Motion).
-    // While GENERATE is off the icon dims, as the old PREVIEW line did.
+    // The rhythm indicator, centred between ROUTE and WRITE STEPS. It wears the top bar's key face and a slim
+    // status lamp: the loop is the green play token while the hits repeat, the die steps through the theme's signal
+    // colours while they can change (frozen to one shade under Reduce Motion). While GENERATE is off both dim.
     void buildRhythmBadge(DrawList& dl, const UiContext& ctx, const GenerateView& v, bool changing) const
     {
         const auto& p = ctx.palette;
@@ -614,13 +614,11 @@ private:
         const float opacity = v.enabled ? 1.0f : 0.42f;
         const float cx = kRhythmBadge.x + kRhythmBadge.w * 0.5f;
         const float cy = kRhythmBadge.y + kRhythmBadge.h * 0.5f;
-        dl.fill(kRhythmBadge, p.surface2, tk::radiusM);
-        dl.fill({kRhythmBadge.x + 3, kRhythmBadge.y + 3, kRhythmBadge.w - 6, kRhythmBadge.h - 6},
-                theme::withOpacity(ink, 0.14f * opacity), tk::radiusS);
-        dl.stroke(kRhythmBadge, theme::withOpacity(ink, 0.85f * opacity), 1.5f, tk::radiusM);
+        draw::controlFace(dl, p, kRhythmBadge, v.enabled ? theme::mix(p.surface1, ink, 0.12f) : p.surface1,
+                          tk::radiusS, false);
         constexpr float kIcon = 32.0f;
-        glyph::draw(dl, changing ? glyph::Kind::Dice : glyph::Kind::Sync, cx - kIcon * 0.5f, cy - kIcon * 0.5f, kIcon,
-                    theme::withOpacity(ink, opacity));
+        glyph::draw(dl, changing ? glyph::Kind::Dice : glyph::Kind::Sync, cx - kIcon * 0.5f, cy - kIcon * 0.5f,
+                    kIcon, theme::withOpacity(ink, opacity));
     }
 
     void buildTopBar(DrawList& dl, const UiContext& ctx, const GenerateView& v, std::uint32_t trackInk) const
