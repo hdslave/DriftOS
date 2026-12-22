@@ -2,6 +2,7 @@
 // changed under the same row index: a TEXT search, a SORT change or ASSIGNED SAMPLE can put another file where the
 // previewed one was. The screen used to compare row indices only, so that file stayed silent.
 #include "gui/screens/browse/BrowseView.h"
+#include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "snapshot/Fixture.h"
 
@@ -29,6 +30,7 @@ struct BrowseRig
     std::vector<gui::screens::BrowseRowInfo> info;
     int loads = 0, order = -1;
     std::vector<int> previews; // the rows of every "browse.preview" sent
+    std::vector<int> toggles;  // the rows of every "browse.toggle" sent
 
     BrowseRig()
     {
@@ -47,6 +49,8 @@ struct BrowseRig
                 order = c.b;
             if (c.id == "browse.preview")
                 previews.push_back(c.a);
+            if (c.id == "browse.toggle")
+                toggles.push_back(c.a);
             return true;
         };
         cfg.views = [this](std::string_view n) -> const void* { return n == "browse" ? &view : nullptr; };
@@ -133,4 +137,45 @@ TEST_CASE("Browse touch scrolling cannot load the focused sample, and SORT offer
     REQUIRE(r.shell->textKey(gui::TextKey::End));
     REQUIRE(r.shell->textKey(gui::TextKey::Return));
     CHECK(r.order == 4);
+}
+
+TEST_CASE("browse: the context bar's BACK leaves to the TRACK MENU while the BACK key goes up a folder", "[browse][nav]")
+{
+    BrowseRig r;
+    r.list({"kick.wav", "snare.wav"}, 1);
+    REQUIRE(r.shell->open("track.menu"));
+    REQUIRE(r.shell->open("track.browse"));
+    r.settle();
+
+    // The BACK key closes the open folder under the focus and stays on BROWSE.
+    r.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++r.now);
+    r.settle();
+    CHECK(r.shell->current().id == "track.browse");
+    REQUIRE(r.toggles.size() == 1);
+    CHECK(r.toggles.back() == 0); // the Drums folder row
+
+    // The context bar's BACK button (slot A, top left) leaves for the TRACK MENU without closing the folder.
+    const auto at = [&](std::int16_t phase, std::int16_t x, std::int16_t y) {
+        r.shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0, x, y}, ++r.now);
+    };
+    const auto slotA = gui::layout::slotA;
+    const auto ax = static_cast<std::int16_t>((slotA.x + slotA.w / 2) / gui::touch::kToCanvas);
+    const auto ay = static_cast<std::int16_t>((slotA.y + slotA.h / 2) / gui::touch::kToCanvas);
+    at(gui::touch::kDown, ax, ay);
+    at(gui::touch::kUp, ax, ay);
+    r.settle();
+    CHECK(r.shell->current().id == "track.menu");
+    CHECK(r.toggles.size() == 1);
+
+    // At the roots the BACK key leaves as well (no folder left to close).
+    r.rows = {{0, gui::TreeRowModel::Kind::ClosedFolder, "Drums"}};
+    r.info.assign(1, gui::screens::BrowseRowInfo {});
+    r.view.rows = r.rows;
+    r.view.info = r.info;
+    REQUIRE(r.shell->open("track.browse"));
+    r.settle();
+    r.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++r.now);
+    r.settle();
+    CHECK(r.shell->current().id == "track.menu");
+    CHECK(r.toggles.size() == 1);
 }

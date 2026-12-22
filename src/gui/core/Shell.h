@@ -97,6 +97,7 @@ public:
     // ScreenHost
     bool open(std::string_view id) override;
     void back() override;
+    void backFromButton(); // the context bar's BACK (slot A): leaves even where BACK steps inside the screen
     void closeCurrent();
     void home() override;
     bool undoRedo(bool undo);
@@ -141,6 +142,7 @@ private:
     void buildPopups(DrawList&, const tokens::Palette&, UiContext&, double nowMs);
 
     APP_PRINTF_FORMAT(2, 3) void log(const char* fmt, ...) const;
+    void leaveScreen(bool fromButton); // BACK (false) or the context bar's BACK button (true)
     void enterScreen(double nowMs);
     void resolveStrip();
     void updateFrameModels(double nowMs);

@@ -3,7 +3,9 @@
 // (virtualised, 9 rows); push on a folder expands / collapses, push on a file loads it onto the selected track (inline
 // progress, never blocking, UID-686); SHIFT + turn jumps folder to folder (LIB-017); PREVIEW on plays the focused file
 // (UI-313); the assigned file is accent with ✓; USB marks removable files; UNLOAD acts at once with a toast, undoable
-// (UID-683). FILTER TYPE = TEXT opens the search dialog.
+// (UID-683). FILTER TYPE = TEXT opens the search dialog. The BACK key goes up a folder (closes the focused row's
+// folder, or the open folder under the focus; a search goes back to FOLDER) and leaves the screen only from the
+// closed roots; the context bar's BACK button leaves to the TRACK MENU at once.
 // The compact rail is the shell's; every item runs this screen's action (RailOwner: FILTER TYPE list, PREVIEW,
 // SETTING popup, ASSIGNED SAMPLE, UNLOAD) and its state (value, on, disabled).
 // v1 drove the library itself (m1::BrowseSource, async lists); here the domain's library adapter keeps the tree in the
@@ -287,7 +289,9 @@ public:
         return true;
     }
 
+    // --- LeaveGuard: the BACK key goes up a folder before it leaves; the context bar's BACK button leaves at once ---
     bool mayLeave(std::string_view target) override { return ! target.empty() || host_ == nullptr || ! goUp(); }
+    bool mayLeaveFromBackButton(std::string_view) override { return true; }
 
 private:
     bool goUp()

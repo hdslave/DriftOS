@@ -119,6 +119,14 @@ public:
     virtual ~LeaveGuard() = default;
     // Asked before the screen is left for `target` (empty = BACK): false = stay (the guard shows its own question).
     virtual bool mayLeave(std::string_view target) = 0;
+    // Asked before the context bar's BACK button (slot A, on screen) leaves the screen for `target` (never empty).
+    // A guard whose BACK acts inside its screen first (BROWSE's folder up) overrides this so the button leaves at
+    // once; the default is the BACK key's answer.
+    virtual bool mayLeaveFromBackButton(std::string_view target)
+    {
+        (void)target;
+        return mayLeave({});
+    }
     // Called before project undo/redo so uncommitted inline edits or key captures do not linger on screen.
     virtual void cancelInlineEdit() {}
 };

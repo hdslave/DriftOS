@@ -300,14 +300,38 @@ bool Shell::open(std::string_view id)
 
 void Shell::back()
 {
+    leaveScreen(false);
+}
+
+void Shell::backFromButton()
+{
+    leaveScreen(true);
+}
+
+// BACK and the context bar's BACK button: the same walk back, except that the button asks
+// LeaveGuard::mayLeaveFromBackButton with the screen it goes to, so a guard whose BACK acts inside its screen first
+// (BROWSE's folder up) lets the button leave at once while the BACK key keeps its step.
+void Shell::leaveScreen(bool fromButton)
+{
     if (state_.quickSource && ! popupOpen())
     {
         state_.quickSource = 0;
         changedSinceFrame_ = true;
         return;
     }
-    if (! popupOpen() && leaveGuard_ != nullptr && ! leaveGuard_->mayLeave({}))
-        return;
+    if (! popupOpen() && leaveGuard_ != nullptr)
+    {
+        bool allowed;
+        if (fromButton)
+        {
+            const auto* t = nav_.backTarget();
+            allowed = leaveGuard_->mayLeaveFromBackButton(t != nullptr ? t->id : Navigator::kRoot);
+        }
+        else
+            allowed = leaveGuard_->mayLeave({});
+        if (! allowed)
+            return;
+    }
     if (! popupOpen())
         nav_.rememberFocus(focus_.focused);
     nav_.back();
@@ -1279,7 +1303,7 @@ void Shell::contextAction(ContextBar::Item item)
     }
     case ContextBar::SlotA:
         if (cb.back)
-            back();
+            backFromButton();
         else
             open(kProject);
         break;
