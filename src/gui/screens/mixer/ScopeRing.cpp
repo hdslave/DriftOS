@@ -22,6 +22,28 @@ float cover(float d) noexcept
 {
     return std::clamp(1.0f - std::abs(d), 0.0f, 1.0f);
 }
+// A turn of more than 60 degrees, a zero-length step or a very uneven pair of steps is a corner, not a curve.
+// On a smooth turn the chord's central difference is short of the true tangent by theta / sin(theta); the
+// polynomial below (asin(sin) / sin) restores it, so a full-tilt circle does not pull inside its radius.
+struct Turn
+{
+    bool smooth = false;
+    float scale = 1.0f;
+};
+Turn turnOf(float ax, float ay, float bx, float by) noexcept
+{
+    const float la = ax * ax + ay * ay, lb = bx * bx + by * by, dot = ax * bx + ay * by;
+    const float cross = ax * by - ay * bx;
+    if (! (la > 1e-4f && lb > 1e-4f && dot > 0.0f && dot * dot > 0.25f * la * lb && la > 0.05f * lb &&
+           lb > 0.05f * la))
+        return {};
+    // Below a turn of about 12 degrees the correction is under 0.3%: leave the tangent unscaled.
+    const float cross2 = cross * cross;
+    if (cross2 <= 0.04f * la * lb)
+        return {true, 1.0f};
+    const float x2 = cross2 / (la * lb);
+    return {true, 1.0f + x2 * (1.0f / 6.0f + x2 * (3.0f / 40.0f + x2 * 5.0f / 112.0f))};
+}
 } // namespace
 
 void ScopeRing::setup(const Inks& inks, float scale)
@@ -101,24 +123,59 @@ void ScopeRing::drawPhase(const ScopeView& v, Peaks gain, float trailSeconds) no
     const auto mask = static_cast<std::uint32_t>(v.capacity) - 1u;
     const float light = 6500.0f * std::pow(std::clamp(0.5f / trailSeconds, 0.1f, 4.0f), 0.6f);
     int dots = 0;
+    Turn nextTurn;
+    bool smoothValid = false;
     for (int i = count_ - 1; i >= 0 && dots < kMostDots; --i) // the newest first, as far as the dots go
     {
         const auto n = static_cast<std::uint32_t>(next_) + static_cast<std::uint32_t>(i);
-        float a[2], b[2], p[2], q[2], r[2]; // the samples at either end, and the cubic from a to b
+        float a[2], b[2], before[2], after[2], p[2], q[2], r[2]; // the samples at either end, and the cubic from a to b
         for (int t = 0; t < 2; ++t)
         {
             const float* x = v.traces[static_cast<std::size_t>(t)].samples;
             const float k = (t == 0 ? gain.x : -gain.y) * c; // up is less
-            const float before = x[(n - 1) & mask] * k, after = x[(n + 2) & mask] * k;
+            before[t] = x[(n - 1) & mask] * k;
+            after[t] = x[(n + 2) & mask] * k;
             a[t] = x[n & mask] * k;
             b[t] = x[(n + 1) & mask] * k;
-            p[t] = 0.5f * (b[t] - before);
-            q[t] = 0.5f * (2 * before - 5 * a[t] + 4 * b[t] - after);
-            r[t] = 0.5f * (3 * (a[t] - b[t]) + after - before);
         }
         const float dx = b[0] - a[0], dy = b[1] - a[1], way = std::sqrt(dx * dx + dy * dy);
         if (way < 0.01f || ! std::isfinite(way)) // it rests: no light, or silence would burn a spot
+        {
+            smoothValid = false;
             continue;
+        }
+        if (way < 3.0f)
+        {
+            // A short step's curvature error is already well under a pixel; skip the turn work.
+            smoothValid = false;
+            for (int t = 0; t < 2; ++t)
+            {
+                p[t] = 0.5f * (b[t] - before[t]);
+                q[t] = 0.5f * (2 * before[t] - 5 * a[t] + 4 * b[t] - after[t]);
+                r[t] = 0.5f * (3 * (a[t] - b[t]) + after[t] - before[t]);
+            }
+        }
+        else
+        {
+            if (! smoothValid)
+            {
+                nextTurn = turnOf(dx, dy, after[0] - b[0], after[1] - b[1]);
+                smoothValid = true;
+            }
+            const Turn curTurn = turnOf(a[0] - before[0], a[1] - before[1], dx, dy);
+            const bool smoothSegment = curTurn.smooth && nextTurn.smooth;
+            const float s0 = smoothSegment ? curTurn.scale : 1.0f;
+            const float s1 = smoothSegment ? nextTurn.scale : 1.0f;
+            nextTurn = curTurn;
+            for (int t = 0; t < 2; ++t)
+            {
+                const float m0 = 0.5f * (b[t] - before[t]) * s0;
+                const float m1 = 0.5f * (after[t] - a[t]) * s1;
+                p[t] = m0;
+                q[t] = 3.0f * (b[t] - a[t]) - 2.0f * m0 - m1;
+                r[t] = 2.0f * (a[t] - b[t]) + m0 + m1;
+            }
+        }
         const int steps = static_cast<int>(std::min(way / kDot + 1, static_cast<float>(kMostSteps)));
         const float each = light * std::min(way / (kDot * static_cast<float>(steps)), 1.0f),
                     step = 1.0f / static_cast<float>(steps);
@@ -139,7 +196,7 @@ void ScopeRing::drawXY(const ScopeView& v, Peaks gain) noexcept
     // dense frames bounded: the newest lines get the detail first and pairs older than the budget are left out.
     constexpr int kDots = 12288;
     static_assert(kDots >= kMostSamples);
-    constexpr float kFlat = 0.20f; // pixels a flattening chord may bend from the cubic
+    constexpr float kFlat = 0.10f; // pixels a flattening chord may bend from the cubic
     constexpr float kTiny = 2.0f; // a chord this short is already this close to its curve; draw it directly
     int budget = kDots;
     const float c = 0.5f * static_cast<float>(glow_.side() - 1);
@@ -151,27 +208,6 @@ void ScopeRing::drawXY(const ScopeView& v, Peaks gain) noexcept
     const auto point = [&](int i) {
         const auto n = (static_cast<std::uint32_t>(next_) + static_cast<std::uint32_t>(i)) & mask;
         return Peaks {c + sx * xs[n], c - sy * ys[n]};
-    };
-    // A turn of more than 60 degrees, a zero-length step or a very uneven pair of steps is a corner, not a curve.
-    // On a smooth turn the chord's central difference is short of the true tangent by theta / sin(theta); the
-    // polynomial below (asin(sin) / sin) restores it, so a full-tilt circle does not pull inside its radius.
-    struct Turn
-    {
-        bool smooth = false;
-        float scale = 1.0f;
-    };
-    const auto turns = [](float ax, float ay, float bx, float by) noexcept -> Turn {
-        const float la = ax * ax + ay * ay, lb = bx * bx + by * by, dot = ax * bx + ay * by;
-        const float cross = ax * by - ay * bx;
-        if (! (la > 1e-4f && lb > 1e-4f && dot > 0.0f && dot * dot > 0.25f * la * lb && la > 0.05f * lb &&
-               lb > 0.05f * la))
-            return {};
-        // Below a turn of about 12 degrees the correction is under 0.3%: leave the tangent unscaled.
-        const float cross2 = cross * cross;
-        if (cross2 <= 0.04f * la * lb)
-            return {true, 1.0f};
-        const float x2 = cross2 / (la * lb);
-        return {true, 1.0f + x2 * (1.0f / 6.0f + x2 * (3.0f / 40.0f + x2 * 5.0f / 112.0f))};
     };
     const auto lineCost = [](const Peaks& a, const Peaks& b) {
         return 3 + static_cast<int>(std::max(std::abs(b.x - a.x), std::abs(b.y - a.y)));
@@ -186,7 +222,7 @@ void ScopeRing::drawXY(const ScopeView& v, Peaks gain) noexcept
     {
         const float vx0 = pip1.x - pi.x, vy0 = pip1.y - pi.y;
         const float vx1 = pip2.x - pip1.x, vy1 = pip2.y - pip1.y;
-        nextTurn = turns(vx0, vy0, vx1, vy1);
+        nextTurn = turnOf(vx0, vy0, vx1, vy1);
     }
     bool smoothValid = true;
     for (int i = count_ - 1; i >= 0; --i)
@@ -217,11 +253,11 @@ void ScopeRing::drawXY(const ScopeView& v, Peaks gain) noexcept
                 if (! smoothValid)
                 {
                     // A segment skipped on the budget left the turn at pip1 uncomputed.
-                    nextTurn = turns(dx, dy, vx2, vy2);
+                    nextTurn = turnOf(dx, dy, vx2, vy2);
                     smoothValid = true;
                 }
                 const float vx0 = pi.x - pim1.x, vy0 = pi.y - pim1.y;
-                const Turn curTurn = turns(vx0, vy0, dx, dy);
+                const Turn curTurn = turnOf(vx0, vy0, dx, dy);
                 const bool smoothSegment = curTurn.smooth && nextTurn.smooth;
                 bool needsCurve = false, drawn = false;
                 if (smoothSegment)

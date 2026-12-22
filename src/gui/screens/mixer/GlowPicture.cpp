@@ -143,7 +143,7 @@ void GlowPicture::strokeLine(float x0, float y0, float x1, float y1) noexcept
     }
     const float da = a1 - a0, db = b1 - b0;
     const float len = std::sqrt(da * da + db * db);
-    const float across = da / len, slope = db / da, reach = len / da;
+    const float across = da / len, slope = db / da, reachFloat = len / da;
     int from = static_cast<int>(a0);
     if (from < a0)
         ++from;
@@ -155,23 +155,22 @@ void GlowPicture::strokeLine(float x0, float y0, float x1, float y1) noexcept
         stroke(0.5f * (x0 + x1), 0.5f * (y0 + y1));
         return;
     }
-    float bc = b0 + slope * (static_cast<float>(from) - a0);
-    int ib0 = static_cast<int>(bc);
-    if (ib0 > bc)
-        --ib0;
-    const float scale = 20000.0f * across, keep = 20000.0f - scale;
+    // 16.16 fixed point across the columns: the minor coordinate steps by a fixed slope and the fraction gives
+    // the coverage without a float conversion per pixel.
+    const float bcFloat = b0 + slope * (static_cast<float>(from) - a0);
+    int bc = static_cast<int>(bcFloat * 65536.0f + (bcFloat >= 0.0f ? 0.5f : -0.5f));
+    const int step = static_cast<int>(slope * 65536.0f + (slope >= 0.0f ? 0.5f : -0.5f));
+    const int reach = static_cast<int>(reachFloat * 65536.0f + 0.5f);
+    const int scale = static_cast<int>(20000.0f * across + 0.5f), keep = 20000 - scale;
     const bool interior = from >= 1 && to <= side_ - 2 && std::min(b0, b1) >= 2.0f &&
                           std::max(b0, b1) <= static_cast<float>(side_ - 3);
     const auto scan = [&]<bool Swap, bool Interior>() {
-        for (int ia = from; ia <= to; ++ia, bc += slope)
+        for (int ia = from; ia <= to; ++ia, bc += step)
         {
-            if (bc < static_cast<float>(ib0))
-                --ib0;
-            else if (bc >= static_cast<float>(ib0 + 1))
-                ++ib0;
-            const float f = bc - static_cast<float>(ib0);
-            const float p = f * scale;
-            const int v0 = 20000 - static_cast<int>(p), v1 = static_cast<int>(keep + p);
+            const int ib0 = bc >> 16;
+            const int f = bc & 0xFFFF;
+            const int p = (f * scale) >> 16;
+            const int v0 = 20000 - p, v1 = keep + p;
             const auto write = [&](int ib, int v) {
                 int ix, iy;
                 if constexpr (Swap)
@@ -200,12 +199,12 @@ void GlowPicture::strokeLine(float x0, float y0, float x1, float y1) noexcept
             };
             write(ib0, v0);
             write(ib0 + 1, v1);
-            if (reach > 1.0f)
+            if (reach > 65536)
             {
-                if (f + 1.0f < reach)
-                    write(ib0 - 1, 20000 - static_cast<int>(p + scale));
-                else if (2.0f - f < reach)
-                    write(ib0 + 2, 20000 - static_cast<int>(2.0f * scale - p));
+                if (f + 65536 < reach)
+                    write(ib0 - 1, 20000 - ((f + 65536) * scale >> 16));
+                else if (131072 - f < reach)
+                    write(ib0 + 2, 20000 - ((131072 - f) * scale >> 16));
             }
         }
     };

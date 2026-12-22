@@ -48,9 +48,25 @@ public:
     // Light at (x, y) in pixels from the top left, shared by the four it lies between; outside: nothing.
     void add(float x, float y, float light) noexcept
     {
-        plot(x, y, [light](std::uint16_t& g, float coverage) {
-            g = static_cast<std::uint16_t>(std::min(static_cast<int>(g) + static_cast<int>(light * coverage), 65535));
-        });
+        const auto end = static_cast<float>(side_ - 1);
+        if (! (x >= 0.0f && y >= 0.0f && x < end && y < end))
+            return;
+        const int ix = static_cast<int>(x), iy = static_cast<int>(y);
+        const float fx = x - static_cast<float>(ix), fy = y - static_cast<float>(iy);
+        const float lx = light * fx, l0 = light - lx;
+        auto* g = glow_.data() + index(ix, iy);
+        const auto put = [](std::uint16_t& cell, float v) {
+            const int sum = static_cast<int>(cell) + static_cast<int>(v);
+            cell = static_cast<std::uint16_t>(sum > 65535 ? 65535 : sum);
+        };
+        put(g[0], l0 * (1.0f - fy));
+        put(g[1], lx * (1.0f - fy));
+        put(g[side_], l0 * fy);
+        put(g[side_ + 1], lx * fy);
+        const int left = ix / kTile, right = (ix + 1) / kTile, top = iy / kTile * tiles_,
+                  bottom = (iy + 1) / kTile * tiles_;
+        lit_[static_cast<std::size_t>(top + left)] = lit_[static_cast<std::size_t>(top + right)] = 1;
+        lit_[static_cast<std::size_t>(bottom + left)] = lit_[static_cast<std::size_t>(bottom + right)] = 1;
     }
     // Overlapping XY strokes keep their brightest coverage, so repeated passes do not widen the trace.
     void stroke(float x, float y) noexcept

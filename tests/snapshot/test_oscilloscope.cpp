@@ -678,6 +678,40 @@ TEST_CASE("snapshot.oscilloscope: XY flips the live beam and the held trail on e
     CHECK_FALSE(rig.drewText("FLIP Y"));
 }
 
+TEST_CASE("snapshot.oscilloscope.ring: a 5 kHz PHASE ring keeps its radius", "[snapshot][scope]")
+{
+    Signal s;
+    s.a = sine(5000.0, 0.8, 0.0);
+    s.b = sine(5000.0, 0.8, 90.0);
+    ScopeRing ring;
+    ring.setup({0xFF000000u, 0xFF000000u, 0xFF0000FFu, false, false}, 1.0f);
+    for (int f = 0; f < 20; ++f)
+    {
+        s.play(735);
+        ring.take(s.view, 0.5f);
+        ring.draw(s.view, {1.0f, 1.0f}, 1.0f / 60, 0.5f);
+    }
+    REQUIRE(ring.glowing());
+    const auto& im = ring.image();
+    const double c = 0.5 * static_cast<double>(im.width);
+    const double target = 0.8 * c;
+    int lit = 0, outside = 0;
+    double sum = 0.0;
+    for (int y = 0; y < im.height; ++y)
+        for (int x = 0; x < im.width; ++x)
+            if ((im.pixels[y * im.stride + x] & 255u) > 40u)
+            {
+                const double dx = x + 0.5 - c, dy = y + 0.5 - c, r = std::sqrt(dx * dx + dy * dy);
+                ++lit;
+                sum += r;
+                if (std::abs(r - target) > 3.0)
+                    ++outside;
+            }
+    CHECK(lit > 1800);
+    CHECK(outside == 0);
+    CHECK(static_cast<double>(sum / std::max(1, lit)) == Catch::Approx(target).margin(0.25));
+}
+
 TEST_CASE("snapshot.oscilloscope.ring: XY follows a 5 kHz ring round its radius, not chords across it",
           "[snapshot][scope]")
 {
