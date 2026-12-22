@@ -1217,12 +1217,14 @@ the page is local to the computer unless you select an interface with `network_i
 
 ### DriftNet network audio to a Mac
 
-Connect the SP-16 and Mac by Ethernet and leave **UTILITY › AUDIO › NETWORK
-AUDIO › SEND 16 TRACKS** on **AUTO**. In DriftNet on the Mac, choose
-**DriftNet** or **VBAN / Emberline** under **SP-16 Input**, then select the
-sampler. The sampler shows **PROTOCOL › FROM MAC** and follows the Mac's
-channel layout for that connection. To switch, stop routing on the Mac, choose the protocol and
-select the same sampler again.
+Connect the SP-16 and Mac by one Ethernet cable or on the same wired network.
+Leave **UTILITY › AUDIO › NETWORK AUDIO › SEND 16 TRACKS** on **AUTO**.
+In DriftNet on the Mac, leave **DriftNet** selected under **SP-16 Input**
+(choose **VBAN / Emberline** to use VBAN). DriftNet selects the only
+compatible SP-16 and starts the stream automatically. The sampler shows
+**PROTOCOL › FROM MAC** and follows the Mac's channel layout for that
+connection. To switch, stop routing on the Mac and choose the protocol;
+DriftNet connects the sampler again.
 
 **VBAN / EMBERLINE** sends 40 channels as six named streams on UDP 6980.
 It follows the [Emberline TRACKS layout](https://github.com/spember16/ember16/blob/efce729ab3488308ddd0e9a2957e758a3898fb2a/juce/app/Vban.h)
@@ -1246,10 +1248,15 @@ Use a trusted network. Any local Mac can request a connection and audio is unenc
 
 ![The DriftNet app on a Mac, previewing an SP-16 over Ethernet, with level meters for all 16 network tracks.](.github/screenshots/driftnet-mac.webp)
 
-1. Install [DriftNet for Mac 0.6.0 or newer](https://github.com/hdslave/DriftNet/releases/latest)
+1. Install [DriftNet for Mac 0.6.4 or newer](https://github.com/hdslave/DriftNet/releases/latest)
    to use either protocol. It includes the **DriftNet SP-16** CoreAudio device.
-2. Connect both endpoints to the same wired IPv4 subnet. Open DriftNet, allow
-   local network access and choose the SP-16 under **Auto**.
+2. Connect the SP-16 and Mac with one Ethernet cable, or to the same wired
+   IPv4 network. Open DriftNet and allow local network access. Under **Auto**,
+   DriftNet finds the SP-16 and starts the stream itself; no addresses or
+   router setup are needed. If several SP-16s appear, choose yours. On a
+   direct cable with no router, leave the Mac's Ethernet port on **Using
+   DHCP**: macOS assigns a 169.254.x.x address and DriftNet answers the
+   SP-16's DHCP request with a temporary address.
 3. Choose **DriftNet SP-16** as the DAW input at 48 kHz. Add a stereo DAW track
    for each pair: SP-16 track 1 on channels 1–2, track 2 on 3–4, up to track 16
    on 31–32. Keep the DAW output on the monitoring interface.
@@ -1306,7 +1313,9 @@ status. Only the Mac can confirm reception. See the [recording guide](https://gi
 Auto uses the system address on `eth0`. With no usable address after five
 seconds, a unit with BusyBox `udhcpc` can request a temporary DHCP address
 on `eth0:driftnet`. This leaves the link-local address, default route and DNS
-alone. Exiting Auto removes that lease address. Without a DHCP client or
+alone. Exiting Auto removes that lease address. On a direct cable with no
+router, DriftNet for Mac 0.6.1 or newer answers this request automatically
+while the Mac port has a link-local address. Without a DHCP client or
 server the two devices need addresses on the same subnet.
 
 If your network blocks broadcast discovery, choose **OFF** and enter the

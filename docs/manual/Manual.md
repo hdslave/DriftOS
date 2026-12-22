@@ -1256,10 +1256,10 @@ Below the connected screen, **Source code for this build** opens the exact devel
 
 DriftNet carries audio over Ethernet. It can record many of the sampler's parts simultaneously.
 
-1. Install **DriftNet for Mac 0.6.0 or newer** with its CoreAudio device. Connect both machines by wired IPv4 and allow local network access. [Downloads](https://github.com/hdslave/DriftNet/releases)
-2. On the sampler set **UTILITY > AUDIO > NETWORK AUDIO > SEND 16 TRACKS** to **AUTO**. On the Mac choose **DriftNet** or **VBAN / Emberline** under SP-16 Input and select the sampler. The display reads **FROM MAC** for PROTOCOL.
+1. Install **DriftNet for Mac 0.6.4 or newer** with its CoreAudio device. Connect both machines with one Ethernet cable or on the same wired network and allow local network access. [Downloads](https://github.com/hdslave/DriftNet/releases)
+2. On the sampler set **UTILITY > AUDIO > NETWORK AUDIO > SEND 16 TRACKS** to **AUTO**. In DriftNet leave **DriftNet** selected (or choose **VBAN / Emberline** to use VBAN); it finds the only compatible SP-16 and starts the stream automatically. The display reads **FROM MAC** for PROTOCOL. On a direct cable with no router, leave the Mac's Ethernet port on **Using DHCP**: macOS assigns a 169.254.x.x address and DriftNet answers the SP-16's DHCP request with a temporary address.
 3. In the recording app choose **DriftNet SP-16** at 48 kHz. Assign track 1 to input 1-2, track 2 to 3-4, through track 16 on 31-32. Keep output on your listening interface.
-4. Test one panned sound before recording all tracks. To change protocol, stop the Mac route and reconnect. OFF on the sampler stops streaming.
+4. Test one panned sound before recording all tracks. To change protocol, stop the Mac route and choose the protocol; DriftNet connects the sampler again. OFF on the sampler stops streaming.
 
 **Manual routing.** With SEND 16 TRACKS off, set PROTOCOL and the four MAC IP fields, then choose MAC IP or MULTICAST. DriftNet's **STEREO TRACKS** and **STEREO BUSES** are independent. Full stereo provides 32 track channels and four bus pairs. **NETWORK MASTER** selects the side of the analog filter. Global mute leaves dry input live.
 

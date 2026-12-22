@@ -1545,8 +1545,8 @@ footer p + p{margin-top:8px}
   <p class="sub-lead">Use a trusted wired network. Network audio is unencrypted, and the dry input can stay live even when the mix is muted.</p>
   <div class="try">
     <ol>
-      <li>Connect the SP-16 and Mac to the same Ethernet network. On the sampler, open <b>UTILITY › AUDIO › NETWORK AUDIO</b>. Leave <b>SEND 16 TRACKS</b> at <b>AUTO</b>. <b>PROTOCOL</b> reads <b>FROM MAC</b>.</li>
-      <li>In <a href="https://github.com/hdslave/DriftNet/releases/latest">DriftNet for Mac 0.6.0 or later</a>, choose <b>DriftNet</b> or <b>VBAN / Emberline</b> under <b>SP-16 Input</b>, then select the sampler under <b>Auto</b>. To switch protocols, stop routing and select the sampler again after changing the setting.</li>
+      <li>Connect the SP-16 and Mac with one Ethernet cable or on the same wired network. On the sampler, open <b>UTILITY › AUDIO › NETWORK AUDIO</b>. Leave <b>SEND 16 TRACKS</b> at <b>AUTO</b>. <b>PROTOCOL</b> reads <b>FROM MAC</b>.</li>
+      <li>In <a href="https://github.com/hdslave/DriftNet/releases/latest">DriftNet for Mac 0.6.4 or later</a>, leave <b>DriftNet</b> selected under <b>SP-16 Input</b> (or choose <b>VBAN / Emberline</b>). Under <b>Auto</b>, DriftNet opens the only compatible SP-16 and starts the stream itself. To switch protocols, stop routing and choose the new protocol; DriftNet connects the sampler again. On a direct cable with no router, DriftNet supplies a temporary 169.254.x.x address to the SP-16 while the Mac Ethernet port is on <b>Using DHCP</b>.</li>
       <li>In the DAW, choose <b>DriftNet SP-16</b> as the 48 kHz input. With the full stereo layout, tracks 1–16 use pairs 1–2 through 31–32. The next four pairs carry master, send return, headphones and dry input.</li>
     </ol>
     <p><b>Manual routing.</b> For another VBAN receiver, set <b>SEND 16 TRACKS</b> to <b>OFF</b> first. Choose <b>VBAN / EMBERLINE</b>, enter the receiver’s address under <b>MAC IP 1–4</b>, then select <b>MAC IP</b>. See <a href="https://github.com/hdslave/DriftOS#driftnet-network-audio-to-a-mac">network audio setup</a> for stream names and older receivers.</p>

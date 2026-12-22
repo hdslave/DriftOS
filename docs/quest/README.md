@@ -665,8 +665,8 @@ For a live arpeggio, select a MIDI, External Synth or PLUGIN track. Hold the str
 
 Use a trusted wired network. Network audio is unencrypted, and the dry input can stay live even when the mix is muted.
 
-1. Connect the SP-16 and Mac to the same Ethernet network. On the sampler, open **UTILITY › AUDIO › NETWORK AUDIO**. Leave **SEND 16 TRACKS** at **AUTO**. **PROTOCOL** reads **FROM MAC**.
-2. In [DriftNet for Mac 0.6.0 or later](https://github.com/hdslave/DriftNet/releases/latest), choose **DriftNet** or **VBAN / Emberline** under **SP-16 Input**, then select the sampler under **Auto**. To switch protocols, stop routing and select the sampler again after changing the setting.
+1. Connect the SP-16 and Mac with one Ethernet cable or on the same wired network. On the sampler, open **UTILITY › AUDIO › NETWORK AUDIO**. Leave **SEND 16 TRACKS** at **AUTO**. **PROTOCOL** reads **FROM MAC**.
+2. In [DriftNet for Mac 0.6.4 or later](https://github.com/hdslave/DriftNet/releases/latest), leave **DriftNet** selected under **SP-16 Input** (or choose **VBAN / Emberline**). Under **Auto**, DriftNet opens the only compatible SP-16 and starts the stream itself. To switch protocols, stop routing and choose the new protocol; DriftNet connects the sampler again. On a direct cable with no router, DriftNet supplies a temporary 169.254.x.x address to the SP-16 while the Mac Ethernet port is on **Using DHCP**.
 3. In the DAW, choose **DriftNet SP-16** as the 48 kHz input. With the full stereo layout, tracks 1–16 use pairs 1–2 through 31–32. The next four pairs carry master, send return, headphones and dry input.
 
 **Manual routing.** For another VBAN receiver, set **SEND 16 TRACKS** to **OFF** first. Choose **VBAN / EMBERLINE**, enter the receiver’s address under **MAC IP 1–4**, then select **MAC IP**. See [network audio setup](../../README.md#driftnet-network-audio-to-a-mac) for stream names and older receivers.
