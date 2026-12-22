@@ -82,8 +82,9 @@ void GlowPicture::mirror(bool x, bool y) noexcept
 
 void GlowPicture::fade(float seconds, float trailSeconds) noexcept
 {
+    // A trail can be one display frame: 8.3 ms at 120 Hz. The floor only guards a division by zero.
     const auto keep = static_cast<std::uint32_t>(
-        std::clamp(std::exp(-seconds / std::max(trailSeconds, 0.01f)), 0.0f, 1.0f) * 65535.0f);
+        std::clamp(std::exp(-seconds / std::max(trailSeconds, 1e-4f)), 0.0f, 1.0f) * 65535.0f);
     for (int ty = 0; ty < tiles_; ++ty)
         for (int tx = 0; tx < tiles_; ++tx)
         {

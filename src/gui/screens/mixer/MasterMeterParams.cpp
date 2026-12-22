@@ -37,8 +37,9 @@ constexpr float kLockCents[] = {0.1f, 0.5f, 1, 2, 5};
 constexpr std::string_view kDepths[] = {"48 dB", "72 dB", "96 dB", "120 dB"};
 constexpr float kDepthDb[] = {48, 72, 96, 120};
 constexpr std::string_view kScopeViews[] = {"WAVE", "OVERLAY", "PHASE", "XY"};
-constexpr std::string_view kScopeTrails[] = {"20 MS", "40 MS", "80 MS", "120 MS", "200 MS", "0.5 S", "1 S", "2 S"};
-constexpr float kScopeTrailSeconds[] = {0.02f, 0.04f, 0.08f, 0.12f, 0.2f, 0.5f, 1.0f, 2.0f};
+constexpr std::string_view kScopeTrails[] = {"1 FRAME", "20 MS",  "40 MS", "80 MS",
+                                            "120 MS",  "200 MS", "0.5 S", "1 S", "2 S"};
+constexpr float kScopeTrailSeconds[] = {kScopeTrailFrame, 0.02f, 0.04f, 0.08f, 0.12f, 0.2f, 0.5f, 1.0f, 2.0f};
 static_assert(std::size(kScopeTrails) == std::size(kScopeTrailSeconds));
 constexpr std::string_view kScopeTimes[] = {"5 MS", "10 MS", "20 MS", "50 MS", "100 MS", "200 MS", "500 MS", "1 S"};
 constexpr float kScopeMs[] = {5, 10, 20, 50, 100, 200, 500, 1000};
@@ -226,7 +227,7 @@ const MeterParam kParams[] = {
     {"meter.scopeView", enumColumn("VIEW", std::size(kScopeViews), &formatView), 0},
     {"meter.scopeTime", enumColumn("TIME", std::size(kScopeTimes), &formatScopeTime), 2},
     {"meter.scopeGain", enumColumn("GAIN", std::size(kScopeGains), &formatGain), 0},
-    {"meter.scopeTrail", enumColumn("TRAIL", std::size(kScopeTrails), &formatScopeTrail), 2},
+    {"meter.scopeTrail", enumColumn("TRAIL", std::size(kScopeTrails), &formatScopeTrail), 3},
     {"meter.scopeTrigger", enumColumn("TRIGGER", std::size(kScopeTriggers), &formatTrigger), 0},
     {"meter.scopeChannel", enumColumn("CHANNEL", std::size(kScopeChannels), &formatChannel), 0},
     {"meter.scopeFlipX", {.label = "FLIP X", .kind = Kind::Bool, .format = &formatFlip}, 0},

@@ -72,6 +72,37 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
     }
 }
 
+TEST_CASE("SettingsValues: old meter.scopeTrail indices shift once for 1 FRAME")
+{
+    for (const auto& [oldIndex, newIndex] : {std::pair {0, 1}, {2, 3}, {7, 8}})
+    {
+        CAPTURE(oldIndex);
+        const auto file = scratch("scope-trail-" + std::to_string(oldIndex)) / "settings.txt";
+        std::ofstream(file) << "@meter.scopeTrail " << oldIndex << "\n";
+        {
+            app::SettingsValues s(file);
+            CHECK(s.text("meter.scopeTrail") == std::to_string(newIndex));
+            CHECK(s.text("settings.version") == "2");
+            s.set("audio.bufferSize", 0, 1.0f); // writes the migrated value and the version line
+        }
+        {
+            app::SettingsValues s(file);
+            CHECK(s.text("meter.scopeTrail") == std::to_string(newIndex)); // not shifted twice
+        }
+    }
+    // A fresh file written by this build is never shifted.
+    const auto fresh = scratch("scope-trail-fresh") / "settings.txt";
+    {
+        app::SettingsValues s(fresh);
+        s.setText("meter.scopeTrail", "0"); // 1 FRAME
+    }
+    {
+        app::SettingsValues s(fresh);
+        CHECK(s.text("meter.scopeTrail") == "0");
+        CHECK(s.text("settings.version") == "2");
+    }
+}
+
 TEST_CASE("GuiHost: THEME starts as saved, SP-16 CLASSIC when nothing is saved")
 {
     edit::CommandBus bus;

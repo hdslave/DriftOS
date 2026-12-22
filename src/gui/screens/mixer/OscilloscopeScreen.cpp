@@ -110,14 +110,17 @@ public:
         static const View kEmpty {};
         const View& now = v != nullptr ? *v : kEmpty;
         const auto s = settingsOf(host_);
-        const double elapsed = std::clamp(ctx.nowMs - steppedMs_, 0.0, MasterMeterMotion::kStallMs);
+        const double sinceMs = ctx.nowMs - steppedMs_;
+        const double elapsed = std::clamp(sinceMs, 0.0, MasterMeterMotion::kStallMs);
         const bool frozenArt = s.mode == ScopeMode::XY && now.held;
         const bool snap = now.first != take_ || s.mode != drawnSettings_.mode ||
-                          (! frozenArt && ctx.nowMs - steppedMs_ > MasterMeterMotion::kStallMs);
+                          (! frozenArt && sinceMs > MasterMeterMotion::kStallMs);
         steppedMs_ = ctx.nowMs;
         take_ = now.first;
         drawnSerial_ = now.serial;
         moving_ = false;
+        if (sinceMs > 0.0 && sinceMs <= MasterMeterMotion::kStallMs)
+            lastFrameSeconds_ = static_cast<float>(sinceMs * 0.001);
         if (snap || ctx.nowMs - readMs_ >= kReadoutMs || now.held != read_.held || now.live != read_.live)
         {
             read_ = now;
@@ -125,8 +128,13 @@ public:
         }
         draw::plotPanel(dl, ctx.palette, kPanel, tokens::radiusM);
         const auto seconds = static_cast<float>(elapsed * 0.001);
+        // 1 FRAME: the measured display frame interval, so the last frame fades below a display level
+        // (1/256) just as the next one is drawn. Before the first measured frame, assume 60 Hz.
+        const auto trail = s.trailSeconds > kScopeTrailFrame
+                               ? s.trailSeconds
+                               : (lastFrameSeconds_ > 0.0f ? lastFrameSeconds_ : static_cast<float>(1.0 / 60.0));
         if (s.mode == ScopeMode::Phase || s.mode == ScopeMode::XY)
-            phase(dl, ctx, now, s, seconds, snap);
+            phase(dl, ctx, now, s, seconds, trail, snap);
         else
             wave(dl, ctx, now, s, seconds, snap);
         drawnSettings_ = s;
@@ -380,7 +388,8 @@ private:
     }
 
     // ---- PHASE -------------------------------------------------------------------------------------------------
-    void phase(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s, float seconds, bool snap) const
+    void phase(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s, float seconds,
+               float trailSeconds, bool snap) const
     {
         const auto& p = ctx.palette;
         const float px = pixelOf(ctx);
@@ -394,7 +403,7 @@ private:
         else if (xy)
             ring_.mirror(s.flipX != drawnSettings_.flipX, s.flipY != drawnSettings_.flipY);
         // PHASE normalises each input for comparing angles. XY preserves their amplitude ratio.
-        const auto peaks = ring_.take(v, s.trailSeconds);
+        const auto peaks = ring_.take(v, trailSeconds);
         if (xy)
         {
             if (ring_.fresh() || ! v.held)
@@ -409,7 +418,7 @@ private:
         if (ring_.fresh() || ! v.held) // held, the light stays as it is
         {
             const float x = gains_[0].linear(), y = gains_[1].linear();
-            ring_.draw(v, {s.flipX ? -x : x, s.flipY ? -y : y}, seconds, s.trailSeconds);
+            ring_.draw(v, {s.flipX ? -x : x, s.flipY ? -y : y}, seconds, trailSeconds);
         }
         moving_ = moving_ || (ring_.glowing() && ! v.held);
         if (xy)
@@ -535,6 +544,7 @@ private:
     mutable std::uint64_t drawnSerial_ = ~0ull, take_ = ~0ull;
     mutable Settings drawnSettings_ {};
     mutable double keptAliveMs_ = -1e18, steppedMs_ = -1e18, readMs_ = -1e18;
+    mutable float lastFrameSeconds_ = 0.0f; // the display's interval, for TRAIL = 1 FRAME
     mutable ScopeTrace trace_;
     mutable ScopeRing ring_;
     mutable MasterMeterRamp ramp_;

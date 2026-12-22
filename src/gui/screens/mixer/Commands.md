@@ -13,8 +13,9 @@
   fills `meter.analysis` from a contiguous 8,192-sample window up to 25 times per second. Set `a` to 1
   for SPECTRUM to request the plot, or 0 for TUNER. The last transform is available during HOLD.
 - `meter.scopeView` selects WAVE, OVERLAY, PHASE or XY. PHASE keeps the analysis readouts. XY draws both
-  channels with the same gain and hides the grid. Knob 4 controls `meter.scopeTrail` in both views, from
-  20 ms to 2 s. Its 80 ms default is independent of the STEREO IMAGE trail.
+  channels with the same gain and hides the grid. Knob 4 controls `meter.scopeTrail` in both views: 1 FRAME
+  (one display refresh, about 17 ms on the unit), then 20 ms to 2 s. Its 80 ms default is independent of the
+  STEREO IMAGE trail.
 - `meter.scopeFlipX` and `meter.scopeFlipY` mirror the XY picture horizontally and vertically. Both default
   to off. Tap FLIP X or FLIP Y, or hold SHIFT and turn knob 1 or 2. The saved settings apply to the live
   beam and the frozen picture. The source samples and PHASE measurements stay unchanged.

@@ -1,5 +1,6 @@
 #include "gui/screens/mixer/ScopeRing.h"
 
+#include "base/Limits.h"
 #include "gui/screens/mixer/ScopePeak.h"
 
 #include <algorithm>
@@ -59,9 +60,11 @@ ScopeRing::Peaks ScopeRing::take(const ScopeView& v, float trailSeconds) noexcep
     count_ = 0;
     if (v.capacity <= 0 || v.traces[0].samples == nullptr || v.traces[1].samples == nullptr)
         return {};
-    // A stall or a held view change must not repaint a long backlog on a short trail.
+    // A stall or a held view change must not repaint a long backlog on a short trail. Audio arrives in blocks of
+    // base::kBlockFrames, so one display frame's worth can exceed rate * trail by part of a block; keep a block of
+    // slack so the newest window never skips those samples.
     const int limit = std::min(kMostSamples, v.capacity / 2);
-    const double frames = v.rate * static_cast<double>(trailSeconds) + 2.0;
+    const double frames = v.rate * static_cast<double>(trailSeconds) + 2.0 + base::kBlockFrames;
     const auto most = static_cast<std::uint64_t>(std::clamp(frames, 0.0, static_cast<double>(limit)));
     if (next_ > v.total) // another view
         next_ = 0;

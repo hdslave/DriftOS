@@ -409,8 +409,13 @@ TEST_CASE("OSCILLOSCOPE views: INPUT 1 is METER's own choice, INPUT 2 its own; t
     CHECK(text(r.router, "meter.scopeTime") == "20 MS");
     CHECK(text(r.router, "meter.scopeTrail") == "80 MS");
     v.set("meter.scopeTrail", 0, 0);
-    CHECK(text(r.router, "meter.scopeTrail") == "20 MS");
+    CHECK(text(r.router, "meter.scopeTrail") == "1 FRAME");
     CHECK(r.settings.text("meter.scopeTrail") == "0");
+    v.set("meter.scopeTrail", 0, 1);
+    CHECK(text(r.router, "meter.scopeTrail") == "20 MS");
+    CHECK(r.settings.text("meter.scopeTrail") == "1");
+    CHECK(v.reset("meter.scopeTrail", 0));
+    CHECK(text(r.router, "meter.scopeTrail") == "80 MS");
     CHECK(text(r.router, "meter.trail") == "0.5 S"); // STEREO IMAGE has its own persistence
     v.set("meter.scopeView", 0, 3);
     CHECK(text(r.router, "meter.scopeView") == "XY");

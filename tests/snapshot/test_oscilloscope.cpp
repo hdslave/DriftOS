@@ -678,6 +678,116 @@ TEST_CASE("snapshot.oscilloscope: XY flips the live beam and the held trail on e
     CHECK_FALSE(rig.drewText("FLIP Y"));
 }
 
+TEST_CASE("snapshot.oscilloscope: 1 FRAME clears the last frame before the next is drawn", "[snapshot][scope]")
+{
+    const auto imageOf = [](const ScopeRig& r) -> const gui::Image* {
+        for (const auto& cmd : r.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Image && cmd.image && cmd.image->width == 300)
+                return cmd.image;
+        return nullptr;
+    };
+    // Two frames of a horizontal line in XY (0.4 up) at 0 dB: the first reaches 0.8 across, the second only 0.2.
+    const auto run = [&imageOf](double firstFps, double secondFps, float trail) {
+        ScopeRig rig;
+        rig.scale = 0.625f;
+        REQUIRE(rig.shell->open("mixer.scope"));
+        rig.values.set("meter.scopeView", 0, 3);
+        rig.values.set("meter.scopeGain", 0, 1); // 0 dB
+        rig.values.set("meter.scopeTrail", 0, trail);
+        rig.settle();
+        const int firstSamples = static_cast<int>(std::lround(kRate / firstFps));
+        const int secondSamples = static_cast<int>(std::lround(kRate / secondFps));
+        rig.signal.a = [firstSamples, secondSamples](double n) {
+            const double amp = n < firstSamples ? 0.8 : 0.2;
+            const double period = n < firstSamples ? firstSamples : secondSamples;
+            const double at = n < firstSamples ? n : n - firstSamples;
+            return static_cast<float>(amp * std::sin(kPi2 * at / period));
+        };
+        rig.signal.b = [](double) { return 0.4f; };
+        const auto step = [&](double fps, int samples) {
+            rig.signal.play(samples);
+            rig.now += 1000.0 / fps;
+            rig.dl.clear();
+            rig.shell->frame(rig.dl, rig.now, rig.scale);
+        };
+        step(firstFps, firstSamples);
+        CHECK(rig.drewText(trail == 0.0f ? "1 FRAME" : "80 MS"));
+        const auto* first = imageOf(rig);
+        REQUIRE(first != nullptr);
+        const auto face = first->pixels[0];
+        const auto lit = [face](const gui::Image* im, int x, int y) {
+            return (im->pixels[y * im->stride + x] & 0xFFFFFFu) != (face & 0xFFFFFFu);
+        };
+        const auto litAny = [&lit](const gui::Image* im, int from, int to) {
+            for (int y = 88; y <= 91; ++y)
+                for (int x = from; x <= to; ++x)
+                    if (lit(im, x, y))
+                        return true;
+            return false;
+        };
+        CHECK(litAny(first, 220, 250)); // the 0.8 stroke is out there
+        step(secondFps, secondSamples);
+        const auto* second = imageOf(rig);
+        REQUIRE(second != nullptr);
+        CHECK(litAny(second, 150, 170)); // the 0.2 stroke is drawn
+        return litAny(second, 220, 250); // the 0.8 stroke is still lit?
+    };
+    for (const double fps : {59.5, 60.0, 120.0})
+    {
+        CAPTURE(fps);
+        CHECK_FALSE(run(fps, fps, 0)); // 1 FRAME, one display refresh
+    }
+    // A display rate change between frames: 1 FRAME follows the new interval, 80 ms does not clear in one.
+    CHECK_FALSE(run(60.0, 120.0, 0));
+    CHECK_FALSE(run(120.0, 60.0, 0));
+    CHECK(run(60.0, 60.0, 3)); // 80 ms keeps the previous frame
+}
+
+TEST_CASE("snapshot.oscilloscope.glow: a one-frame trail clears saturated light at 120 Hz", "[snapshot][scope]")
+{
+    gui::screens::GlowPicture p;
+    p.resize(20);
+    for (int y = 0; y < 20; ++y)
+        for (int x = 0; x < 20; ++x)
+        {
+            p.ground(x, y) = 0xFF000000u;
+            p.ink(x, y) = 0xFFFFFFFFu;
+        }
+    p.settle(false);
+    p.add(10.0f, 10.0f, 65535.0f);
+    p.render();
+    REQUIRE(p.glowing());
+    // The fade floor must not clamp a 120 Hz frame period (8.3 ms) to a longer trail: 1/256 leaves no display level.
+    p.fade(1.0f / 120.0f * 5.545177f, 1.0f / 120.0f);
+    p.render();
+    CHECK_FALSE(p.glowing());
+    CHECK(p.image().pixels[10 * p.image().stride + 10] == 0xFF000000u);
+}
+
+TEST_CASE("snapshot.oscilloscope.ring: a one-frame window keeps samples from a full audio-block burst", "[snapshot][scope]")
+{
+    // 59.5 Hz: one frame gets 11 or 12 blocks of 64 samples. A spike in the oldest part of a 12-block burst
+    // must still be drawn, not skipped by the trail window.
+    constexpr int capacity = 2048;
+    std::array<float, capacity> x {}, y {};
+    ScopeView v;
+    v.capacity = capacity;
+    v.rate = 44100.0;
+    v.traces[0].samples = x.data();
+    v.traces[1].samples = y.data();
+    ScopeRing ring;
+    ring.setup({0xFF000000u, 0xFF000000u, 0xFF0000FFu, false, true}, 0.625f);
+    constexpr float trail = 1.0f / 59.5f;
+    v.total = 704; // 11 blocks
+    ring.take(v, trail);
+    ring.draw(v, {1.0f, 1.0f}, trail, trail);
+    x[710] = 1.0f; // the 27th sample of the next frame's burst
+    v.total += 768; // 12 blocks
+    ring.take(v, trail);
+    ring.draw(v, {1.0f, 1.0f}, trail, trail);
+    CHECK(ring.glowing());
+}
+
 TEST_CASE("snapshot.oscilloscope: sharp strokes do not thicken and clear within TRAIL", "[snapshot][scope]")
 {
     for (bool xy : {false, true})

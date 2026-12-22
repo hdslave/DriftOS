@@ -25,7 +25,7 @@
 //   meter.scopeView    VIEW     WAVE (a lane each), OVERLAY (one over the other), PHASE (compare), XY (art)
 //   meter.scopeTime    TIME     the width of the screen: 5 MS … 1 S (default 20 MS); from 200 MS on it rolls
 //   meter.scopeGain    GAIN     AUTO (follows the peaks), 0, +6, … +36 dB
-//   meter.scopeTrail   TRAIL    PHASE and XY beam lifetime, 20 ms to 2 s (default 80 ms)
+//   meter.scopeTrail   TRAIL    PHASE and XY beam lifetime: 1 FRAME, then 20 ms to 2 s (default 80 ms)
 //   meter.scopeTrigger TRIGGER  the trace whose rise through zero the picture stands on: INPUT 1, INPUT 2, or FREE
 //   meter.scopeChannel CHANNEL  with both inputs set, what of each is shown: L + R, LEFT, RIGHT
 //   meter.scopeFlipX   FLIP X   mirror the XY picture horizontally (default off)
@@ -96,7 +96,10 @@ enum class ScopeMode
 bool scopePaired(float index) noexcept;           // INPUT 2 is not OFF
 MeterOutput scopeSecond(float index) noexcept;    // what it picks then
 ScopeMode scopeMode(float index) noexcept;        // VIEW
-float scopeTrailSeconds(float index) noexcept;    // TRAIL, for the oscilloscope
+// 1 FRAME: one display refresh, about 17 ms on the unit's 59.5 Hz panel and 8.3 ms at 120 Hz. The oscilloscope
+// page resolves it to the frame interval it measured, so the last frame is gone before the next is shown.
+inline constexpr float kScopeTrailFrame = 0.0f;
+float scopeTrailSeconds(float index) noexcept;    // TRAIL, for the oscilloscope; kScopeTrailFrame = 1 FRAME
 double scopeSeconds(float index) noexcept;        // TIME
 float scopeGainDb(float index) noexcept;          // GAIN; kZoomAuto = AUTO
 int scopeTrigger(float index) noexcept;           // TRIGGER: the trace, −1 = FREE

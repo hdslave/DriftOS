@@ -186,6 +186,24 @@ void SettingsValues::load()
         const auto* s = utility::findSetting(key);
         values_[{key, static_cast<std::uint16_t>(scope)}] = s->column.clamp(value);
     }
+    // v0.0.7 saved meter.scopeTrail as its 0–7 index into 20 MS … 2 S. Adding 1 FRAME at the front shifts
+    // those indices by one; the version line tells a file already in the new order from an old one.
+    constexpr std::string_view kVersionKey = "settings.version", kVersion = "2";
+    if (texts_.find(kVersionKey) == texts_.end())
+    {
+        if (const auto it = texts_.find("meter.scopeTrail"); it != texts_.end())
+        {
+            int old = 0;
+            const auto result = std::from_chars(it->second.data(), it->second.data() + it->second.size(), old);
+            if (result.ec == std::errc {} && result.ptr == it->second.data() + it->second.size() && old >= 0 &&
+                old <= 7)
+            {
+                it->second = std::to_string(old + 1);
+                unsaved_ = true;
+            }
+        }
+        texts_[std::string(kVersionKey)] = std::string(kVersion);
+    }
     if (skipped > 0)
         APP_LOG_WARN("settings", "%s: %d unknown or malformed lines ignored", file_.string().c_str(), skipped);
 }
@@ -194,6 +212,7 @@ bool SettingsValues::save()
 {
     if (file_.empty() || ! unsaved_)
         return true;
+    texts_["settings.version"] = "2";
     std::error_code ec;
     std::filesystem::create_directories(file_.parent_path(), ec);
     const auto tmp = file_.string() + ".tmp";
