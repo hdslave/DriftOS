@@ -49,8 +49,9 @@
 
 namespace engine::seq
 {
-// WOGGLE's destinations (GenSpec::dest), patched one by one.
-inline constexpr std::uint8_t kGenToHits = 1, kGenToRotate = 2, kGenToSlide = 4;
+// WOGGLE's destinations (GenSpec::dest), patched one by one. SLIDE remains an engine-internal destination for
+// the low-level tests; the model no longer maps it: the app's three jacks are HITS, ROTATE and VEL.
+inline constexpr std::uint8_t kGenToHits = 1, kGenToRotate = 2, kGenToSlide = 4, kGenToVel = 8;
 // SLIDE counts in the sequencer's OFF SET unit, so a FREE slide is a step offset the engine already plays.
 inline constexpr int kGenSlideUnits = model::musictime::kOffsetsPerStep;
 // DRIFT counts 1/960 of a step (about 0.13 ms at 120 BPM on 1/16), so a step follows the woggled value with no audible
@@ -79,9 +80,9 @@ struct GenSpec
     std::uint8_t route = 0; // model::GenRoute
     std::uint8_t seed = 0;
     std::uint8_t cell = 0; // model::kGenCellEuclid, a rhythm, or model::kGenCellRandom
-    std::uint8_t dest = kGenToHits | kGenToRotate; // what WOGGLE moves (kGenTo… bits)
+    std::uint8_t dest = kGenToHits | kGenToRotate | kGenToVel; // what WOGGLE moves (kGenTo… bits)
     std::uint8_t input = 0; // model::GenInput: 0 the woggled value, 1 the stepped sample
-    std::uint8_t slide = 0; // model::GenSlide: 0 whole steps (GRID), 1 1/48 step (FREE)
+    std::uint8_t slide = 0; // internal slide destination: 0 whole steps (GRID), 1 1/48 step (FREE)
     std::uint8_t drift = 0; // 0–100: how far the woggle's voltage (driftWave) times each step (100 = half a step)
     std::uint8_t clock = 0; // model::GenClockMode: 0 RATE (SYNC), 1 FREE RATE (FREE)
     std::uint8_t freeRate = static_cast<std::uint8_t>(model::kGenFreeRateDefault); // index of model::kGenFreeHz
@@ -101,8 +102,8 @@ struct GenSpec
     std::uint16_t rests = 0;
     std::uint8_t hitDepth = 100;
     std::uint8_t turnDepth = 100;
-    std::uint8_t slideDepth = 100;
-    std::uint8_t accentDepth = 100;
+    std::uint8_t slideDepth = 100; // engine-internal slide destination (not mapped from the model)
+    std::uint8_t velDepth = 100;   // VEL: velocity accents, scaled by WOGGLE
     std::int16_t pocketUnits = 0; // 1/960 sixteenth at the current tempo
     bool linked() const noexcept { return role > model::kit::Auto || kitHits != 0; }
     bool reacts() const noexcept { return ! fixed && response && (linked() || (listen && relation)); }
@@ -247,9 +248,8 @@ inline GenSpec specFrom(const model::GenerativeSettings& s, double bpm = 120.0) 
     g.seed = static_cast<std::uint8_t>(std::clamp(s.seed, 0, 16));
     g.cell = static_cast<std::uint8_t>(std::clamp(s.cell, 0, model::kGenCells - 1));
     g.dest = static_cast<std::uint8_t>((s.toHits ? kGenToHits : 0) | (s.toRotate ? kGenToRotate : 0) |
-                                       (s.toSlide ? kGenToSlide : 0));
+                                       (s.toVel ? kGenToVel : 0));
     g.input = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.input), 0, 1));
-    g.slide = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.slide), 0, 1));
     g.drift = static_cast<std::uint8_t>(std::clamp(s.drift, 0, 100));
     g.clock = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.clock), 0, 1));
     g.freeRate = static_cast<std::uint8_t>(std::clamp(s.freeRate, 0, static_cast<int>(model::kGenFreeHz.size()) - 1));
@@ -268,8 +268,7 @@ inline GenSpec specFrom(const model::GenerativeSettings& s, double bpm = 120.0) 
     g.rests = static_cast<std::uint16_t>(std::clamp(s.rests, 0, 65535));
     g.hitDepth = static_cast<std::uint8_t>(std::clamp(s.hitDepth, 0, 100));
     g.turnDepth = static_cast<std::uint8_t>(std::clamp(s.turnDepth, 0, 100));
-    g.slideDepth = static_cast<std::uint8_t>(std::clamp(s.slideDepth, 0, 100));
-    g.accentDepth = static_cast<std::uint8_t>(std::clamp(s.accentDepth, 0, 100));
+    g.velDepth = static_cast<std::uint8_t>(std::clamp(s.velDepth, 0, 100));
     g.retimePocket(bpm);
     g.roll = static_cast<std::uint8_t>(std::clamp(s.roll, 0, 100));
     g.freeSteps = freePeriod(g.freeRate, bpm);
@@ -310,7 +309,7 @@ constexpr bool slides(const GenSpec& spec) noexcept
 // True when FREE SLIDE times hits off the grid (GRID moves them by whole steps).
 constexpr bool offGridSlide(const GenSpec& spec) noexcept
 {
-    return slides(spec) && spec.slide == static_cast<std::uint8_t>(model::GenSlide::Free);
+    return slides(spec) && spec.slide == 1;
 }
 
 // The playback scan and recording suppression must cover the same window in track steps.
@@ -569,7 +568,7 @@ constexpr int slideAt(const GenSpec& spec, int n, int in) noexcept
 {
     const int amount = (spec.slideDepth * spec.woggle + 50) / 100;
     const int reach = slideReach(n);
-    return spec.slide == static_cast<std::uint8_t>(model::GenSlide::Free)
+    return spec.slide == 1
                ? scaled(in, amount, reach * kGenSlideUnits)
                : scaled(in, amount, reach) * kGenSlideUnits;
 }
@@ -584,10 +583,10 @@ inline void patchNote(GenChaos& c, const GenSpec& spec, int n) noexcept
     const auto amount = [depth](int level) { return (level * depth + 50) / 100; };
     c.hitDelta = (dest & kGenToHits) != 0 ? scaled(in, amount(spec.hitDepth), hitSwing) : 0;
     c.rotDelta = (dest & kGenToRotate) != 0 ? scaled(in, amount(spec.turnDepth), rotSwing) : 0;
-    if (depth > 0 && ! spec.groove)
+    if ((dest & kGenToVel) != 0 && depth > 0)
     {
         const int unit = (in + 1000) / 2; // 0…1000
-        c.velocity = 100 + (unit * 87 / 1000 - 60) * spec.accentDepth / 100;
+        c.velocity = 100 + (unit * 87 / 1000 - 60) * amount(spec.velDepth) / 100;
     }
     if (spec.burst > 0 && spec.roll == 0)
     {
@@ -845,7 +844,7 @@ inline Groove grooveAt(const GenSpec& spec, const GenChaos& c, int phase, int st
         timing = beat ? -300 + in / 2 : (half || skip ? 300 : 500) + in / 2;
     }
     // One rounding after scaling the accent and its ±8 velocity variation. At depth 0 even a strong beat is 100.
-    return {100 + detail::scaled(accent * 1000 + in * 8, (spec.woggle * spec.accentDepth + 50) / 100, 1),
+    return {100 + detail::scaled(accent * 1000 + in * 8, (spec.woggle * spec.velDepth + 50) / 100, 1),
             detail::scaled(timing, spec.woggle, grooveReach(at, triple))};
 }
 

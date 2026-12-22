@@ -524,50 +524,11 @@ TEST_CASE("GENERATE follows the source pattern's loop and count until a switch o
     CHECK(r.seq.trackSource(0) == -1);
 }
 
-TEST_CASE("GENERATE TO STEPS bakes SLIDE where the engine plays it, FREE as each step's OFF SET",
-          "[domain][generative][slide]")
-{
-    for (const bool free : {false, true})
-        for (const bool own : {false, true})
-        {
-            CAPTURE(free, own);
-            edit::CommandBus bus;
-            auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
-            auto& p = scene.patterns[0];
-            p.length = 16;
-            if (own)
-                p.loops.length[0] = 8; // its own grid, at 1/16
-            auto& gen = scene.tracks[0].seq.gen;
-            gen.enabled = true;
-            gen.hits = 5;
-            gen.length = 0;
-            gen.woggle = 100;
-            gen.rate = 0;
-            gen.seed = 3;
-            gen.toHits = false;
-            gen.toRotate = false;
-            gen.toSlide = true;
-            gen.slide = free ? model::GenSlide::Free : model::GenSlide::Grid;
-            const auto spec = engine::seq::specFrom(gen);
-            // One pass of the cell, before a hit of the next pass can slide back into it.
-            const double end = (own ? 8 : 16) * 0.25 - 0.13;
-            const auto live = heard(p, spec, end);
-            REQUIRE(! live.empty());
-            REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
-            CHECK(heard(p, GenSpec {}, end) == live);
-            const bool offGrid = std::any_of(p.cells[0].begin(), p.cells[0].end(), [](const auto& c) {
-                return c.offset != 0;
-            });
-            CHECK(offGrid == free);
-        }
-}
-
 TEST_CASE("GENERATE TO STEPS bakes DRIFT into each step's OFF SET, to the nearest 1/48", "[domain][generative][drift]")
 {
     for (const bool own : {false, true})
-        for (const bool slide : {false, true})
-        {
-            CAPTURE(own, slide);
+    {
+        CAPTURE(own);
             edit::CommandBus bus;
             auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
             auto& p = scene.patterns[0];
@@ -580,13 +541,6 @@ TEST_CASE("GENERATE TO STEPS bakes DRIFT into each step's OFF SET, to the neares
             gen.hits = 5;
             gen.length = 0;
             gen.route = model::GenRoute::Add;
-            gen.woggle = slide ? 100 : 0;
-            gen.rate = 0;
-            gen.seed = 3;
-            gen.toHits = false;
-            gen.toRotate = false;
-            gen.toSlide = slide;
-            gen.slide = model::GenSlide::Free;
             gen.drift = 100;
             const auto spec = engine::seq::specFrom(gen);
             const double end = (own ? 8 : 16) * 0.25 - 0.26;
@@ -612,8 +566,7 @@ TEST_CASE("GENERATE TO STEPS bakes DRIFT into each step's OFF SET, to the neares
             CHECK(std::all_of(undone.begin(), undone.end(), [](const auto& c) { return c.offset == 0; }));
             REQUIRE(bus.redo());
             CHECK(driftNow() == 0);
-            if (! slide) // a second WRITE STEPS adds nothing (FREE SLIDE stays live and prints again, as before DRIFT)
-                CHECK(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 0);
+            CHECK(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 0);
         }
 }
 
@@ -628,7 +581,7 @@ TEST_CASE("GROOVE prints one cycle at the live FREE tempo with no second timing 
     p.cells[0][3].trig = model::Trig::Full;
     p.cells[0][3].velocity = 61;
     auto& gen = scene.tracks[0].seq.gen;
-    gen.enabled = gen.groove = gen.toSlide = true;
+    gen.enabled = gen.groove = true;
     gen.woggle = 100;
     gen.cell = 1;
     gen.drift = 7;
@@ -643,7 +596,6 @@ TEST_CASE("GROOVE prints one cycle at the live FREE tempo with no second timing 
     CHECK(gen.woggle == 0);
     CHECK(gen.drift == 0);
     CHECK(gen.groove);
-    CHECK(gen.toSlide);
     CHECK(p.cells[0][3].velocity == 61);
     const auto baked = heard(p, engine::seq::specFrom(gen), 3.75);
     REQUIRE(baked.size() == live.size());

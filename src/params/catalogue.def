@@ -623,7 +623,7 @@ APP_PARAM(EnvelopeModHold, APP_ON(Track, Lfo, envelopeHold, lfo.envelopeHold),
     .key = "lfo.envelopeHold", .label = "ENV HOLD", .shortLabel = "HOLD", .group = "MODULATION",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
 
-// WOGGLE's patch (appended): the destinations it moves, the value that feeds them, and how SLIDE lands.
+// WOGGLE's patch (appended): the destinations it moves and the value that feeds them.
 APP_PARAM(SeqGenToHits, APP_ON(Track, GenerativeSettings, toHits, seq.gen.toHits),
     .key = "seq.gen.toHits", .label = "TO HITS", .shortLabel = "HITS", .group = "GENERATE", .type = ParamType::Bool,
     .minValue = 0, .maxValue = 1, .defaultValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
@@ -631,15 +631,12 @@ APP_PARAM(SeqGenToRotate, APP_ON(Track, GenerativeSettings, toRotate, seq.gen.to
     .key = "seq.gen.toRotate", .label = "TO ROTATE", .shortLabel = "ROTATE", .group = "GENERATE",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .defaultValue = 1, .enumLabels = kOffOn,
     .scope = ParamScope::Track)
-APP_PARAM(SeqGenToSlide, APP_ON(Track, GenerativeSettings, toSlide, seq.gen.toSlide),
-    .key = "seq.gen.toSlide", .label = "TO SLIDE", .shortLabel = "SLIDE", .group = "GENERATE", .type = ParamType::Bool,
-    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(SeqGenToVel, APP_ON(Track, GenerativeSettings, toVel, seq.gen.toVel),
+    .key = "seq.gen.toVel", .label = "TO VEL", .shortLabel = "VEL", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .defaultValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
 APP_PARAM(SeqGenInput, APP_ON(Track, GenerativeSettings, input, seq.gen.input),
     .key = "seq.gen.input", .label = "INPUT", .shortLabel = "INPUT", .group = "GENERATE", .type = ParamType::Enum,
     .minValue = 0, .maxValue = 1, .enumLabels = kGenInputLabels, .scope = ParamScope::Track)
-APP_PARAM(SeqGenSlide, APP_ON(Track, GenerativeSettings, slide, seq.gen.slide),
-    .key = "seq.gen.slide", .label = "SLIDE ON", .shortLabel = "SLIDE ON", .group = "GENERATE",
-    .type = ParamType::Enum, .minValue = 0, .maxValue = 1, .enumLabels = kGenSlideLabels, .scope = ParamScope::Track)
 // DRIFT (appended): how far the woggle's moving voltage times each step that plays, apart from WOGGLE.
 APP_PARAM(SeqGenDrift, APP_ON(Track, GenerativeSettings, drift, seq.gen.drift),
     .key = "seq.gen.drift", .label = "DRIFT", .shortLabel = "DRIFT", .group = "GENERATE", .type = ParamType::Integer,
@@ -738,12 +735,8 @@ APP_PARAM(SeqGenTurnDepth, APP_ON(Track, GenerativeSettings, turnDepth, seq.gen.
     .key = "seq.gen.turnDepth", .label = "ROTATE DEPTH", .shortLabel = "TURN", .group = "GENERATE",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%", .scope = ParamScope::Track)
 
-APP_PARAM(SeqGenSlideDepth, APP_ON(Track, GenerativeSettings, slideDepth, seq.gen.slideDepth),
-    .key = "seq.gen.slideDepth", .label = "SLIDE DEPTH", .shortLabel = "SLIDE", .group = "GENERATE",
-    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%", .scope = ParamScope::Track)
-
-APP_PARAM(SeqGenAccentDepth, APP_ON(Track, GenerativeSettings, accentDepth, seq.gen.accentDepth),
-    .key = "seq.gen.accentDepth", .label = "ACCENT DEPTH", .shortLabel = "ACCENT", .group = "GENERATE",
+APP_PARAM(SeqGenVelDepth, APP_ON(Track, GenerativeSettings, velDepth, seq.gen.velDepth),
+    .key = "seq.gen.velDepth", .label = "VEL DEPTH", .shortLabel = "VEL", .group = "GENERATE",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%", .scope = ParamScope::Track)
 
 // Additional chord slots are appended so existing controller and project IDs remain stable.

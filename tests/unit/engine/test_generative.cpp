@@ -579,7 +579,7 @@ TEST_CASE("GENERATE FREE SLIDE plays each hit off its step, on the pattern's gri
         g.rate = 0;
         g.seed = 3; // a stream of its own: the same chaos in every session
         g.dest = engine::seq::kGenToSlide;
-        g.slide = static_cast<std::uint8_t>(model::GenSlide::Free);
+        g.slide = 1; // FREE
         r.seq.setGenerative(0, 0, g);
         r.clock.play();
         r.runUntilPpq(3.5);
@@ -620,7 +620,7 @@ TEST_CASE("GENERATE FREE SLIDE adds to a track's OFF SET within its range", "[se
     g.rate = 0;
     g.seed = 5;
     g.dest = engine::seq::kGenToSlide;
-    g.slide = static_cast<std::uint8_t>(model::GenSlide::Free);
+    g.slide = 1; // FREE
     r.seq.setGenerative(0, 0, g);
     r.seq.setTrackOffset(0, 0, 40);
     r.clock.play();

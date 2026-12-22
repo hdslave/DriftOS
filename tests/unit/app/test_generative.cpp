@@ -324,14 +324,13 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
     SECTION("GROOVE keeps the patch while browsing Zularic and printing a cycle")
     {
         tap(840, 460); // Woggle
-        tap(1120, 406); // patch SLIDE
-        tap(1210, 406); // FREE
+        tap(1120, 406); // patch VEL off
+        REQUIRE_FALSE(gen.toVel);
         tap(1004, 242); // GROOVE
         REQUIRE(gen.groove);
         tap(1120, 406); // the hidden jacks no longer take touches
         tap(1210, 406);
-        CHECK(gen.toSlide);
-        CHECK(gen.slide == model::GenSlide::Free);
+        CHECK_FALSE(gen.toVel);
         turn(Control::Knob5, 45);
         REQUIRE(gen.woggle > 0);
         const auto saved = gen;
@@ -351,7 +350,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         CHECK_FALSE(gen.groove);
         tap(1120, 298); // fixed HITS is inert
         CHECK(gen.toHits);
-        CHECK(gen.toSlide);
+        CHECK_FALSE(gen.toVel);
         tap(1004, 242); // GROOVE
         const auto before = gen;
         const auto v = preview();
@@ -359,7 +358,6 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         CHECK(v.output.count() == 5);
         CHECK(v.partMasks[0] == model::kGenRhythms[0].hits);
         CHECK(v.stepTiming[0] == 0);
-        CHECK(v.liveSlide == 0);
         tap(910, 180); // WRITE STEPS
         REQUIRE(gen.woggle == 0);
         CHECK(gen.groove);

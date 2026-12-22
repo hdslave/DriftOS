@@ -448,12 +448,12 @@ A repeating figure can change its accents without losing its identity. Start wit
 
 | PART | BODY plays the cell. ECHO shifts it half a cycle. GHOST uses the spaces, except on an empty or full cell. HALF thins it while keeping the first hit. |
 | GROOVE | In + WOGGLE CLOCK MOD choose GROOVE. Start with SON, WOGGLE 45%, RATE 1/4 and SEED 01. Listen to accents and small timing changes. The first pulse stays anchored. RANDOM can still redraw hits. |
-| PATCH | Tap the connections beside the scope. HITS alters density, ROTATE turns the cell and SLIDE displaces individual strokes. GRID moves whole steps. FREE moves by 1/48 step increments. |
+| PATCH | Tap the connections beside the scope. HITS alters density, ROTATE turns the cell and VEL shapes velocity accents. WOGGLE sets the overall amount; each destination's depth scales it further. PATCH starts with HITS, ROTATE and VEL connected. |
 | INPUT | STEPPED holds each new value. WOGGLED follows a moving curve. SMOOTH controls settling time and DISTURB changes its excursion. Watch the trace while listening. |
 | CLOCK | SYNC follows tempo from 1/16 to four bars. Tap the clock line for FREE and set 0.05 to 20 Hz. The modulation then has a fixed speed in seconds. |
 | DRIFT | Moves played hits early or late by up to half a step, even with WOGGLE at zero. A roll moves with its parent note. Start small against an unchanging kick. |
 
-**SEED** 1 through 16 repeats a track's random sequence from the same start. LINK at zero shares a stream redrawn on PLAY. Read HITS REPEAT or HITS CAN CHANGE before assuming that the next pass will match.
+**SEED** 1 through 16 repeats a track's random sequence from the same start. LINK at zero shares a stream redrawn on PLAY. The green loop icon means the hits repeat; the colour-shifting dice means they can change. Check it before assuming that the next pass will match.
 
 ## Let the parts answer {kit}
 
@@ -473,7 +473,7 @@ The PART knobs are CELL, FUNKY ROLL, ACTIVITY, POCKET, WOGGLE and RATE. POCKET s
 Make a four-bar conversation, rehearse a fill and decide which changes should survive the performance.
 
 | KIT | Switch banks of eight. Tap M to mute, a name to select or the percentage to change chance. SOURCE shows the first 16 positions before chance. LAST BAR folds actual hits into 16 columns. Tap a cell to edit a step or generator pin. |
-| PHRASE | Try BODY, BODY, ANSWER, FILL. BREAK opens space. Editing switches on EVOLVE. BALANCE changes density and roll strength. In PATCH drag the depths for HITS, ROTATE, SLIDE and ACCENT. |
+| PHRASE | Try BODY, BODY, ANSWER, FILL. BREAK opens space. Editing switches on EVOLVE. BALANCE changes density and roll strength. In PATCH drag the depths for HITS, ROTATE and VEL. |
 | JAM | Hold a gesture or LATCH it. Strip Back thins the kit, Lay Back delays hits, Trade Hits answers other parts and Turnaround leads into beat one. The strip adds temporary rolls. FILL queues one bar. |
 | CATCH BAR | Repeats the last complete sequenced bar with its timing and rolls. Current sounds, locks and mutes still apply. RELEASE, stop, changing patterns or leaving the page ends the hold. |
 

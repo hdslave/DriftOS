@@ -139,6 +139,25 @@ gui::screens::GenerateView makeDemoView(bool enabled, int route, int part, bool 
     }
     return v;
 }
+
+// The GENERATE top bar's rhythm badge (x 610..666, y 152..208): the die glyph adds a rounded-square face stroke,
+// while the loop glyph (Kind::Sync) is drawn from fills only. The badge border is the only other stroke there.
+const gui::DrawCmd* badgeDiceFace(const gui::DrawList& dl)
+{
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Stroke && c.rect.x >= 610 && c.rect.right() <= 666 && c.rect.y >= 152 &&
+            c.rect.bottom() <= 208 && c.rect.w < 40)
+            return &c;
+    return nullptr;
+}
+bool badgeShowsInk(const gui::DrawList& dl, std::uint32_t argb)
+{
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Fill && c.argb == argb && c.rect.x >= 610 && c.rect.right() <= 666 &&
+            c.rect.y >= 152 && c.rect.bottom() <= 208)
+            return true;
+    return false;
+}
 } // namespace
 
 TEST_CASE("GENERATE starts with three controls and reveals the selected modules", "[snapshot][generative]")
@@ -303,7 +322,7 @@ TEST_CASE("GENERATE accepts touches at the enlarged edges and leaves gaps inacti
     CHECK(sh.current().id == "track.sequence");
 }
 
-TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT and SLIDE grid",
+TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and VEL and picks its INPUT",
           "[snapshot][generative]")
 {
     snapshot::ShellFixture fx(false);
@@ -329,18 +348,19 @@ TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT
 
     touch(840, 460); // add Woggle alone
     REQUIRE(shows("FUNKY ROLL"));
-    CHECK(shows("SLIDE"));
-    CHECK(shows("GRID"));
+    CHECK(shows("VEL"));
+    CHECK_FALSE(shows("SLIDE"));
+    CHECK_FALSE(shows("GRID"));
     CHECK(shows("WOGGLED"));
     CHECK(get("seq.gen.toHits") == 1);
     CHECK(get("seq.gen.toRotate") == 1);
-    CHECK(get("seq.gen.toSlide") == 0);
+    CHECK(get("seq.gen.toVel") == 1);
 
     CHECK(shows("GROOVE"));
     touch(1000, 244);
     CHECK(get("seq.gen.groove") == 1);
     CHECK(shows("TURN KNOB 5"));
-    CHECK_FALSE(shows("SLIDE"));
+    CHECK_FALSE(shows("VEL"));
 
     auto gv = makeDemoView(true, 0, 0, true);
     gv.stepTiming[1] = -42;
@@ -350,44 +370,64 @@ TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT
     snapshot::writePpm(snapshot::render(fx.settle()), APP_ARTIFACT_DIR "/generate-screen-groove.ppm");
     CHECK(shows("EARLY 4.4%"));
     CHECK(shows("LATE 3.8%"));
-    CHECK(shows("HITS REPEAT"));
-    CHECK(shows("Rolls + feel vary"));
-    gv.groove = false;
+    CHECK_FALSE(shows("HITS REPEAT"));
+    CHECK_FALSE(shows("HITS CAN CHANGE"));
+    // GROOVE keeps the hits: the green lit loop badge, still over the next pass.
+    CHECK(badgeDiceFace(fx.dl) == nullptr);
+    CHECK(badgeShowsInk(fx.dl, gui::tokens::classic.play));
     fx.settle();
-    CHECK(shows("HITS CAN CHANGE"));
-    CHECK(shows("PATCH moves hits"));
+    CHECK(badgeDiceFace(fx.dl) == nullptr);
+    // Without GROOVE, Woggle's PATCH moves the hits: the die, cycling its colour.
+    gv.groove = false;
+    fx.now = 30000;
+    fx.settle();
+    CHECK(badgeDiceFace(fx.dl) != nullptr);
+    CHECK_FALSE(badgeShowsInk(fx.dl, gui::tokens::classic.play));
+    const auto diceInk = badgeDiceFace(fx.dl)->argb;
+    fx.now = 36000;
+    fx.settle();
+    CHECK(badgeDiceFace(fx.dl) != nullptr);
+    CHECK(badgeDiceFace(fx.dl)->argb != diceInk);
+    // Reduce Motion holds the die on one colour.
+    sh.state().reduceMotion = true;
+    fx.now = 40000;
+    fx.settle();
+    CHECK(badgeDiceFace(fx.dl) != nullptr);
+    const auto heldInk = badgeDiceFace(fx.dl)->argb;
+    fx.now = 44000;
+    fx.settle();
+    CHECK(badgeDiceFace(fx.dl)->argb == heldInk);
+    sh.state().reduceMotion = false;
     gv.toRotate = gv.toHits = false;
     fx.settle();
-    CHECK(shows("HITS REPEAT"));
+    CHECK(badgeDiceFace(fx.dl) == nullptr);
+    CHECK(badgeShowsInk(fx.dl, gui::tokens::classic.play));
     gv.cellName = "RANDOM";
     gv.groove = true;
     fx.settle();
-    CHECK(shows("RANDOM redraws hits"));
-    CHECK(shows("HITS CAN CHANGE"));
+    CHECK(badgeDiceFace(fx.dl) != nullptr);
     gv.hits = 16;
     fx.settle();
-    CHECK(shows("HITS REPEAT"));
+    CHECK(badgeDiceFace(fx.dl) == nullptr);
     gv.variesByStep = true;
     fx.settle();
-    CHECK(shows("HITS CAN CHANGE"));
+    CHECK(badgeDiceFace(fx.dl) != nullptr);
     gv.frozen = true;
     fx.settle();
-    CHECK(shows("MIDI FX take"));
+    CHECK(badgeDiceFace(fx.dl) == nullptr);
+    CHECK(badgeShowsInk(fx.dl, gui::tokens::classic.play));
     fx.views.erase("generate");
-    touch(1120, 406);
-    CHECK(get("seq.gen.toSlide") == 0);
+    touch(1120, 406); // GROOVE hides the jacks: VEL stays patched
+    CHECK(get("seq.gen.toVel") == 1);
     touch(840, 244);
     CHECK(get("seq.gen.groove") == 0);
-    CHECK(shows("SLIDE"));
-    touch(1120, 406); // SLIDE jack
-    CHECK(get("seq.gen.toSlide") == 1);
+    CHECK(shows("VEL"));
+    touch(1120, 406); // VEL jack
+    CHECK(get("seq.gen.toVel") == 0);
     touch(1120, 298); // HITS jack
     CHECK(get("seq.gen.toHits") == 0);
     touch(1120, 352); // ROTATE jack
     CHECK(get("seq.gen.toRotate") == 0);
-    touch(1210, 406); // GRID / FREE switch
-    CHECK(get("seq.gen.slide") == 1);
-    CHECK(shows("FREE"));
     touch(880, 484); // INPUT tile
     CHECK(get("seq.gen.input") == 1);
     CHECK(get("seq.gen.seed") == 0);
@@ -395,14 +435,11 @@ TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT
 
     touch(1120, 272); // gap between CLOSE and the HITS jack
     touch(1120, 328); // gap between the HITS and ROTATE jacks
-    touch(1176, 406); // gap between the SLIDE jack and its switch
+    touch(1074, 406); // gap beside the VEL jack
     CHECK(get("seq.gen.toHits") == 0);
     CHECK(get("seq.gen.toRotate") == 0);
-    CHECK(get("seq.gen.toSlide") == 1);
-    CHECK(get("seq.gen.slide") == 1);
-    touch(1210, 406);
+    CHECK(get("seq.gen.toVel") == 0);
     touch(880, 484);
-    CHECK(get("seq.gen.slide") == 0);
     CHECK(get("seq.gen.input") == 0);
 }
 
@@ -671,6 +708,42 @@ TEST_CASE("GENERATE protects hidden cells and fixed preset values", "[snapshot][
     v.enabled = false;
     tap(sh, 885, 176, 2000);
     CHECK(writes == 1);
+}
+
+TEST_CASE("GENERATE PATCH page offers HITS, ROTATE and VEL depths", "[snapshot][generative][perform]")
+{
+    snapshot::ShellFixture fx(false);
+    auto& sh = *fx.shell;
+    REQUIRE(sh.open("track.generate"));
+    fx.settle();
+    const auto scope = sh.state().trackScope();
+    const auto move = [&](std::int16_t action, float x, float y)
+    { sh.dispatch(touchEvt(action, x, y), fx.now += 2); };
+    tap(sh, 1200, 180, fx.now += 10); // PERFORM
+    tap(sh, 1080, 244, fx.now += 10); // PATCH page
+    fx.settle();
+    const auto shows = [&](std::string_view text)
+    {
+        for (const auto& cmd : fx.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd) == text)
+                return true;
+        return false;
+    };
+    CHECK(shows("HITS"));
+    CHECK(shows("ROTATE"));
+    CHECK(shows("VEL"));
+    CHECK_FALSE(shows("SLIDE"));
+    CHECK_FALSE(shows("ACCENT"));
+    tap(sh, 700, 464, fx.now += 10); // VEL label switches its connection
+    CHECK(fx.values.get("seq.gen.toVel", scope) == 0);
+    move(gui::touch::kDown, 1000, 360);
+    move(gui::touch::kDrag, 900, 360);
+    move(gui::touch::kUp, 900, 360);
+    CHECK(fx.values.get("seq.gen.hitDepth", scope) == 23);
+    move(gui::touch::kDown, 1100, 464);
+    move(gui::touch::kDrag, 900, 464);
+    move(gui::touch::kUp, 900, 464);
+    CHECK(fx.values.get("seq.gen.velDepth", scope) == 23);
 }
 
 TEST_CASE("GENERATE performance offers a full rhythm library, two banks and the live and shift knobs",

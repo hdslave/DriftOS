@@ -18,6 +18,7 @@ using engine::seq::kGenSlideUnits;
 using engine::seq::kGenToHits;
 using engine::seq::kGenToRotate;
 using engine::seq::kGenToSlide;
+using engine::seq::kGenToVel;
 using engine::seq::landAt;
 using engine::seq::woggleAt;
 
@@ -124,78 +125,116 @@ TEST_CASE("Moving RANDOM HALF peers match cold lookups across wraps, edits and s
 
 TEST_CASE("generative patch: WOGGLE moves only the destinations patched", "[seq][generative][woggle]")
 {
-    int hitMoves = 0, rotMoves = 0, slides = 0;
+    int hitMoves = 0, rotMoves = 0, slides = 0, velSwings = 0;
     for (long long clock = 0; clock < 256; ++clock)
     {
-        const auto all = woggleAt(moving(kGenToHits | kGenToRotate | kGenToSlide), 16, clock, kSeed, kStarts);
+        const auto all =
+            woggleAt(moving(kGenToHits | kGenToRotate | kGenToSlide | kGenToVel), 16, clock, kSeed, kStarts);
         const auto hits = woggleAt(moving(kGenToHits), 16, clock, kSeed, kStarts);
         const auto rotate = woggleAt(moving(kGenToRotate), 16, clock, kSeed, kStarts);
         const auto slide = woggleAt(moving(kGenToSlide), 16, clock, kSeed, kStarts);
+        const auto vel = woggleAt(moving(kGenToVel), 16, clock, kSeed, kStarts);
         const auto none = woggleAt(moving(0), 16, clock, kSeed, kStarts);
         CHECK(hits.hitDelta == all.hitDelta);
         CHECK(hits.rotDelta == 0);
         CHECK(hits.slide == 0);
+        CHECK(hits.velocity == 100);
         CHECK(rotate.rotDelta == all.rotDelta);
         CHECK(rotate.hitDelta == 0);
+        CHECK(rotate.velocity == 100);
         CHECK(slide.slide == all.slide);
         CHECK(slide.hitDelta == 0);
         CHECK(slide.rotDelta == 0);
+        CHECK(slide.velocity == 100);
+        CHECK(vel.velocity == all.velocity);
+        CHECK(vel.hitDelta == 0);
+        CHECK(vel.rotDelta == 0);
+        CHECK(vel.slide == 0);
         CHECK(none.hitDelta == 0);
         CHECK(none.rotDelta == 0);
         CHECK(none.slide == 0);
-        // The source, the velocity and the bursts do not depend on the patch.
+        CHECK(none.velocity == 100);
+        // The source and the bursts do not depend on the patch.
         CHECK(none.woggled == all.woggled);
-        CHECK(none.velocity == all.velocity);
         CHECK(none.burstRatchet == all.burstRatchet);
         hitMoves += all.hitDelta != 0 ? 1 : 0;
         rotMoves += all.rotDelta != 0 ? 1 : 0;
         slides += all.slide != 0 ? 1 : 0;
+        velSwings += all.velocity != 100 ? 1 : 0;
     }
     CHECK(hitMoves > 0);
     CHECK(rotMoves > 0);
     CHECK(slides > 0);
+    CHECK(velSwings > 0);
 
-    // With nothing patched the cell stands still, and its hits still swing in velocity.
+    // With nothing patched the cell stands still and every hit stays at velocity 100.
     const auto none = moving(0);
     auto still = none;
     still.woggle = 0;
-    bool swings = false;
     for (int k = 0; k < 64; ++k)
     {
         const auto d = decide(none, false, k % 16, 16, at(k), kSeed, kStarts);
         CHECK(d.play == decide(still, false, k % 16, 16, at(k), kSeed, kStarts).play);
-        swings |= d.play && d.velocity != 100;
+        CHECK(d.velocity == 100);
     }
-    CHECK(swings);
 }
 
-TEST_CASE("generative patch: the default patch is HITS and ROTATE from the woggled value", "[seq][generative][woggle]")
+TEST_CASE("generative patch: VEL scales its velocity swing with WOGGLE and VEL depth",
+          "[seq][generative][woggle][vel]")
+{
+    const auto range = [](int woggle, int depth) {
+        auto g = moving(kGenToVel, woggle);
+        g.velDepth = static_cast<std::uint8_t>(depth);
+        int low = 127, high = 0;
+        for (long long clock = 0; clock < 128; ++clock)
+        {
+            const auto c = woggleAt(g, 16, clock, kSeed, kStarts);
+            low = std::min(low, c.velocity);
+            high = std::max(high, c.velocity);
+        }
+        return high - low;
+    };
+    const int full = range(100, 100);
+    const int half = range(50, 100);
+    const int quarter = range(25, 100);
+    CHECK(full > 0);
+    CHECK(half > 0);
+    CHECK(quarter > 0);
+    CHECK(full > half);
+    CHECK(half > quarter);
+    CHECK(range(0, 100) == 0);
+    CHECK(range(100, 50) > 0);
+    CHECK(range(100, 50) < full);
+    CHECK(range(100, 0) == 0);
+}
+
+TEST_CASE("generative patch: the default patch is HITS, ROTATE and VEL from the woggled value",
+          "[seq][generative][woggle]")
 {
     const GenSpec g;
-    CHECK(g.dest == (kGenToHits | kGenToRotate));
+    CHECK(g.dest == (kGenToHits | kGenToRotate | kGenToVel));
     CHECK(g.input == static_cast<std::uint8_t>(model::GenInput::Woggled));
-    CHECK(g.slide == static_cast<std::uint8_t>(model::GenSlide::Grid));
 
     const model::GenerativeSettings saved;
     const auto spec = engine::seq::specFrom(saved);
-    CHECK(spec.dest == (kGenToHits | kGenToRotate));
+    CHECK(spec.dest == (kGenToHits | kGenToRotate | kGenToVel));
     CHECK(spec.input == 0);
-    CHECK(spec.slide == 0);
+    CHECK(spec.velDepth == 100);
 
     model::GenerativeSettings patched;
     patched.toHits = false;
-    patched.toSlide = true;
+    patched.toVel = false;
+    patched.velDepth = 42;
     patched.input = model::GenInput::Stepped;
-    patched.slide = model::GenSlide::Free;
     const auto other = engine::seq::specFrom(patched);
-    CHECK(other.dest == (kGenToRotate | kGenToSlide));
+    CHECK(other.dest == kGenToRotate);
     CHECK(other.input == 1);
-    CHECK(other.slide == 1);
+    CHECK(other.velDepth == 42);
 }
 
 TEST_CASE("generative patch: INPUT STEPPED feeds the held sample, WOGGLED the slewed one", "[seq][generative][woggle]")
 {
-    auto woggled = moving(kGenToHits | kGenToRotate | kGenToSlide);
+    auto woggled = moving(kGenToHits | kGenToRotate | kGenToSlide | kGenToVel);
     woggled.rate = 3; // a bar, so SMOOTH has room to glide
     woggled.smooth = 100;
     woggled.disturb = 0;
@@ -266,7 +305,7 @@ TEST_CASE("generative patch: SLIDE GRID moves each hit by whole steps from its o
 TEST_CASE("generative patch: SLIDE FREE lands between steps, on the nearest one", "[seq][generative][slide]")
 {
     auto g = moving(kGenToSlide);
-    g.slide = static_cast<std::uint8_t>(model::GenSlide::Free);
+    g.slide = 1; // FREE
     constexpr long long kFrom = 0, kTo = 160;
     std::map<long long, int> nearest; // owning step → the landing nearest to it, in 1/48 step from the step
     int offGrid = 0;
@@ -304,7 +343,7 @@ TEST_CASE("generative patch: SLIDE FREE lands between steps, on the nearest one"
 TEST_CASE("generative patch: FREE timing follows the route", "[seq][generative][slide]")
 {
     auto g = moving(kGenToSlide);
-    g.slide = static_cast<std::uint8_t>(model::GenSlide::Free);
+    g.slide = 1; // FREE
     int checked = 0;
     for (long long k = 0; k < 160; ++k)
     {

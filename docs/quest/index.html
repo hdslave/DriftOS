@@ -944,10 +944,10 @@ footer p + p{margin-top:8px}
     <p><b>Find every Zularic rhythm.</b> Tap <kbd>LIBRARY</kbd> beside the wheel, even with KIT or Woggle open. All fourteen named rhythms, EUCLID and RANDOM live here. Linking a named rhythm keeps your choice. Try a conga on BEMBE and switch from BODY to HALF. Seven hits become four. BEMBE and FUME-FUME use twelve pulses. On a 16-step loop the first four pulses play again before the loop resets. <kbd>USE ROLE BEAT</kbd> returns to the kit suggestion.</p>
     <p><b>Play the knobs.</b> Tap <kbd>PERFORM</kbd>. The six knobs are CELL, FUNKY ROLL, ACTIVITY, POCKET, WOGGLE and RATE. SHIFT gives ROTATE, MAX COUNT, RESPONSE, DRIFT, SEED and CLOCK. <kbd>EDITOR</kbd> returns to the full wheel, patch, scope, PLAY, GATE and ADD.</p>
     <p><b>Keep the pocket.</b> In PART, start at 50% activity and 0 ms. Drag left to push or right to lay back. Move up to add quieter hits and down to thin the pattern. Tap a bottom step to pin a hit, tap again for a rest, then tap to let the generator decide. These overrides repeat every 16 track steps. A written count still wins.</p>
-    <p><b>Know what moves.</b> <kbd>FIXED</kbd> repeats the generated figure and stops it reacting. <kbd>REACT</kbd> keeps the figure and lets linked parts listen. <kbd>EVOLVE</kbd> also runs the four-bar phrase and structural Woggle patch. Track chance, step locks and conditions still apply. Read HITS REPEAT or HITS CAN CHANGE above the wheel. Timing, velocity and roll counts can vary in all three modes.</p>
+    <p><b>Know what moves.</b> <kbd>FIXED</kbd> repeats the generated figure and stops it reacting. <kbd>REACT</kbd> keeps the figure and lets linked parts listen. <kbd>EVOLVE</kbd> also runs the four-bar phrase and structural Woggle patch. Track chance, step locks and conditions still apply. Check the green loop or the color-shifting dice above the wheel. Timing, velocity and roll counts can vary in all three modes.</p>
     <p><b>Play call and response.</b> Leave GENERATE off on a programmed rim track. On the conga, tap <kbd>LISTEN</kbd>, pick that track and choose ANSWER. Mute the rim or lower its chance. WITH reinforces a hit, ANSWER uses the next clear subdivision, AVOID leaves its place empty and AUTO returns to the kit. Turn SHIFT + knob 3 to reduce the influence.</p>
     <p><b>Read the kit.</b> In PERFORM, <kbd>KIT</kbd> has two banks of eight. SOURCE shows the first 16 steps before chance. LAST BAR marks positions the sequencer played, folded to 16 columns. Tap M to mute, a name to select, or the right edge to change track chance. A grid tap edits a programmed step or cycles a generator pin.</p>
-    <p><b>Shape a phrase.</b> In <kbd>PHRASE</kbd>, select a bar and choose BODY, ANSWER, BREAK or FILL. Try BODY, BODY, ANSWER, FILL. Editing a shape switches on EVOLVE. BALANCE changes density and roll intensity on the selected generator. In PATCH drag the HITS, ROTATE, SLIDE and ACCENT depths. Tap the first three labels to switch the connection.</p>
+    <p><b>Shape a phrase.</b> In <kbd>PHRASE</kbd>, select a bar and choose BODY, ANSWER, BREAK or FILL. Try BODY, BODY, ANSWER, FILL. Editing a shape switches on EVOLVE. BALANCE changes density and roll intensity on the selected generator. In PATCH drag the HITS, ROTATE and VEL depths. Tap a label to switch its connection.</p>
     <p><b>Perform and return.</b> Start playback. In <kbd>JAM</kbd>, hold a pad or use LATCH. Strip Back thins the kit, Lay Back delays generated notes, Trade Hits answers programmed snare and kick parts, and Turnaround leans into beat one. The strip adds temporary rolls. <kbd>FILL</kbd> queues one bar. <kbd>CATCH BAR</kbd> loops the last completed bar of sequencer onsets, including chance results, timing and roll counts. Sounds, locks and mutes remain live. RELEASE returns to the running pattern. Stop or change pattern to clear the hold. This is temporary and does not sample the audio.</p>
     <img loading="lazy" src="img/generate-library.png" width="800" height="480" alt="The rhythm library with a small pulse preview beneath each named rhythm and BEMBE selected">
   </details>
@@ -979,9 +979,8 @@ footer p + p{margin-top:8px}
         <label class="gl-ctl"><span class="gl-k">FUNKY ROLL</span><output id="gl-roll-v">0</output><input type="range" id="gl-roll" min="0" max="100" value="0"></label>
         <label class="gl-ctl"><span class="gl-k">DRIFT</span><output id="gl-drift-v">0</output><input type="range" id="gl-drift" min="0" max="100" value="0"></label>
         <label class="gl-ctl gl-sel"><span class="gl-k">SEED</span><select id="gl-seed"><option value="0">LINK</option><option value="1">01</option><option value="2">02</option><option value="3">03</option><option value="4">04</option><option value="5">05</option><option value="6">06</option><option value="7">07</option><option value="8">08</option><option value="9">09</option><option value="10">10</option><option value="11">11</option><option value="12">12</option><option value="13">13</option><option value="14">14</option><option value="15">15</option><option value="16">16</option></select></label>
-        <div class="gl-seg gl-jacks" role="group" aria-label="WOGGLE patched to" id="gl-dest"><span class="gl-k">PATCH TO</span><div><button type="button" data-v="1" aria-pressed="true">HITS</button><button type="button" data-v="2" aria-pressed="true">ROTATE</button><button type="button" data-v="4" aria-pressed="false">SLIDE</button></div></div>
+        <div class="gl-seg gl-jacks" role="group" aria-label="WOGGLE patched to" id="gl-dest"><span class="gl-k">PATCH TO</span><div><button type="button" data-v="1" aria-pressed="true">HITS</button><button type="button" data-v="2" aria-pressed="true">ROTATE</button><button type="button" data-v="8" aria-pressed="true">VEL</button></div></div>
         <div class="gl-seg gl-half" role="group" aria-label="INPUT" id="gl-input"><span class="gl-k">INPUT</span><div><button type="button" data-v="0" aria-pressed="true">WOGGLED</button><button type="button" data-v="1" aria-pressed="false">STEPPED</button></div></div>
-        <div class="gl-seg gl-half" role="group" aria-label="SLIDE" id="gl-slide"><span class="gl-k">SLIDE</span><div><button type="button" data-v="0" aria-pressed="true">GRID</button><button type="button" data-v="1" aria-pressed="false">FREE</button></div></div>
       </div>
     </div>
     <div class="gl-k" id="gl-variation" role="status"></div>
@@ -1019,17 +1018,17 @@ footer p + p{margin-top:8px}
     <div class="gen-card">
       <span class="lab">5 · WOGGLE CLOCK MOD</span>
       <h4>Keep the rhythm or move the hits</h4>
-      <p><b>Will it repeat?</b> HITS REPEAT means the same steps play each pass. The line below tells you if timing, accents or rolls can vary. HITS CAN CHANGE tells you when the steps themselves can change and why. RANDOM can still redraw hits in GROOVE. A fixed seed repeats a whole take from PLAY, including its changes between loops.</p>
+      <p><b>Will it repeat?</b> A green loop icon above the wheel means the same steps play each pass. A color-shifting dice means the steps themselves can change. Timing, accents and rolls can vary in either case. RANDOM can still redraw hits in GROOVE. A fixed seed repeats a whole take from PLAY, including its changes between loops.</p>
       <p><b>GROOVE.</b> Open WOGGLE CLOCK MOD and tap GROOVE to keep the rhythm. Knob 5 fades in accents and timing together. The first step of each cell stays on time. The pulse moves slightly, and the notes between beats move by up to 1/8 of a track step. Twelve-step cells group the accents in threes. Other cells group them in fours. Programmed notes keep their velocity, and ADD keeps their timing. VEL shows the preview velocity range. EARLY and LATE show the largest moves the generator adds as percentages of one step.</p>
       <p><b>Clock.</b> Knob 6 sets RATE from 1/16 to 4 BARS. SMOOTH softens changes between samples. DISTURB mixes in a second random value. Tap the clock line under SEED on the unit to switch to FREE, then turn knob 6 to set 0.05–20 Hz.</p>
-      <p><b>PATCH.</b> Tap PATCH to restore the saved connections. HITS and ROTATE start connected. At 100 they can change the hit count by a quarter of the cell and turn the rhythm by half its length. Fixed rhythms show PRESET COUNT. Any positive WOGGLE depth in PATCH gives generated notes the full 40–127 velocity range. At zero they play at 100.</p>
-      <p>Tap the jacks beside the scope to patch WOGGLE to HITS, ROTATE and SLIDE in any mix. ROTATE turns the whole cell. SLIDE moves each hit from its own step, up to a quarter of the cell: on GRID by whole steps, on FREE between steps, off the grid. The INPUT tile feeds them the WOGGLED value or the STEPPED one, and velocity follows it. Try it in the panel above: set WOGGLE, then PATCH TO SLIDE. On FREE the wheel and the bars show each hit off its step, and the readout gives the OFF SET it plays at, the one WRITE STEPS saves.</p>
-      <p><b>DRIFT.</b> With Woggle open, <kbd>SHIFT</kbd> + knob 4 moves every playing step by up to half a step at 100%, even a programmed note or the first step. This adds to GROOVE or FREE SLIDE and works at WOGGLE 0. DRIFT follows a separate wave that overshoots each new value and settles at a speed set by SMOOTH. Changing INPUT leaves it alone. Repeats follow the note.</p>
+      <p><b>PATCH.</b> Tap PATCH to restore the saved connections. HITS, ROTATE and VEL start connected. At WOGGLE 100 and full depth they can change the hit count by a quarter of the cell, turn the rhythm by half its length and span 40–127 velocity. WOGGLE sets the overall amount and each depth scales its own. Fixed rhythms show PRESET COUNT.</p>
+      <p>Tap the jacks beside the scope to patch WOGGLE to HITS, ROTATE and VEL in any mix. ROTATE turns the whole cell. VEL shapes velocity accents on generated notes: at WOGGLE 100 and full depth the range is 40–127, and smaller WOGGLE values narrow it. The INPUT tile feeds them the WOGGLED value or the STEPPED one. Try it in the panel above: set WOGGLE, then toggle VEL off and on and watch the velocity of generated hits.</p>
+      <p><b>DRIFT.</b> With Woggle open, <kbd>SHIFT</kbd> + knob 4 moves every playing step by up to half a step at 100%, even a programmed note or the first step. This adds to GROOVE and works at WOGGLE 0. DRIFT follows a separate wave that overshoots each new value and settles at a speed set by SMOOTH. Changing INPUT leaves it alone. Repeats follow the note.</p>
     </div>
     <div class="gen-card">
       <span class="lab">6 · FUNKY ROLL</span>
       <h4>Add a pickup before the beat</h4>
-      <p><b>Link a kit on the unit.</b> Enable GENERATE on the tracks you want. Tap KIT, then LINK ACTIVE GEN. AUTO reads the sample name and chooses a part. Try BD, SD, CH and OH for kick, snare, closed hat and open hat. Try BODY with GROOVE. Program a snare on another track and leave GENERATE off there. Lower its probability or mute it while playing. A linked clap can catch a missing backbeat. Closed hats cover missing open hats. When a programmed hit takes their place, percussion, shakers and toms can rest or play a quieter note nearby. HITS CAN CHANGE warns when another part can vary the rhythm. The preview shows one pass before live step modulation. In the editor, knob 1 selects KIT ROLE when the role supplies the beat. Choose a role for an unfamiliar name. OFF removes the role from this track. UNLINK ALL removes all roles in the scene in one undoable edit. The sandbox above demonstrates a single part.</p>
+      <p><b>Link a kit on the unit.</b> Enable GENERATE on the tracks you want. Tap KIT, then LINK ACTIVE GEN. AUTO reads the sample name and chooses a part. Try BD, SD, CH and OH for kick, snare, closed hat and open hat. Try BODY with GROOVE. Program a snare on another track and leave GENERATE off there. Lower its probability or mute it while playing. A linked clap can catch a missing backbeat. Closed hats cover missing open hats. When a programmed hit takes their place, percussion, shakers and toms can rest or play a quieter note nearby. The dice icon shows when another part can vary the rhythm. The preview shows one pass before live step modulation. In the editor, knob 1 selects KIT ROLE when the role supplies the beat. Choose a role for an unfamiliar name. OFF removes the role from this track. UNLINK ALL removes all roles in the scene in one undoable edit. The sandbox above demonstrates a single part.</p>
       <p><b>Funk backbeat.</b> Link a kick, snare and closed hat on their suggested beats. Choose GROOVE, set WOGGLE near 70 and try ACTIVITY 75 on the snare. Listen for a ghost just after beat two and another just before four. Turn ACTIVITY down to 50 for the two backbeats alone. With the same seed, the drums still choose different gaps.</p>
       <p><b>Swing ride.</b> Assign a ride sample to CLOSED HAT. Set its track loop to 12 steps at 1/8T. While linked, choose EUCLID in LIBRARY, set LENGTH to 12 and HITS to 4, then choose BODY. Set ACTIVITY to 76 for a skip after beats two and four. WOGGLE in GROOVE brings out the accents. Leave FUNKY ROLL at zero to hear the six strokes on their own.</p>
       <p>Start at 25% for quiet doubles. From 40% listen for a soft middle stroke and a stronger pickup. From 75% a four-stroke run can lead into the next phrase. The first pulse stays clear on multi-step cells. Rolls follow a four-bar phrase in 4/4. On a busy line, listen for a gap on beat three, then beat one of the next bar. Doubles play closer together around other drums and can stretch toward a triplet in the clear. FILL shares the last beat across the linked parts. A linked kit hears other tracks wherever their steps line up, even across different rates and loop lengths. Without a kit, rolls use tracks with the same rate and length. At each roll, the sequencer checks nearby generated and programmed hits against mutes, solos, step conditions and track or step probability. A skipped hit leaves space for the roll. Muting the rolling track cuts off pending roll taps. It leaves space around accents and shortens rolls on late swung steps. Tap the tile for 25% steps. It works even at WOGGLE 0. Only notes the generator adds can roll, so GATE adds none. Programmed counts and speed locks take priority. LEGACY keeps an older project's BURST sound until the first edit. Undo restores it.</p>
@@ -2106,12 +2105,12 @@ var Gen = (function () {
   function adv(c, n) { return clock(c.tick + n * c.stride, c.stride); }
   function sixteenth(c) { return tr((c.tick + (c.tick < 0 ? -12 : 12)) / 24); }
   var CALM = { stepped: 0, woggled: 0, hitDelta: 0, rotDelta: 0, slide: 0, drift: 0, velocity: 100, burstRatchet: 0, clockEdge: false };
-  // WOGGLE's patch (dest bits): HITS 1, ROTATE 2, SLIDE 4. A spec without one has the starting patch, HITS and ROTATE.
-  // INPUT 0 feeds them the woggled value, 1 the stepped one. SLIDE 0 moves hits by whole steps (GRID), 1 by 1/48 (FREE).
-  var TO_HITS = 1, TO_ROTATE = 2, TO_SLIDE = 4, UNITS = 48;
+  // WOGGLE's patch (dest bits): HITS 1, ROTATE 2, VEL 8. A spec without one has the starting patch, all three.
+  // INPUT 0 feeds them the woggled value, 1 the stepped one. SLIDE 4 remains the engine's internal destination.
+  var TO_HITS = 1, TO_ROTATE = 2, TO_VEL = 8, TO_SLIDE = 4, UNITS = 48;
   // DRIFT uses its own damped response to each clock edge, independently of INPUT.
   var DRIFT_UNITS = 960, DRIFT_REACH = DRIFT_UNITS / 2;
-  function destOf(s) { return s.groove ? 0 : s.dest === undefined ? TO_HITS | TO_ROTATE : s.dest; }
+  function destOf(s) { return s.groove ? 0 : s.dest === undefined ? TO_HITS | TO_ROTATE | TO_VEL : s.dest; }
   function slideReach(steps) { return clamp(tr(steps / 4), 1, 8); }
   function slides(s) { return s.woggle !== 0 && (destOf(s) & TO_SLIDE) !== 0; }
 
@@ -2153,7 +2152,10 @@ var Gen = (function () {
       var reach = slideReach(n);
       c.slide = s.slide === 1 ? scaled(inp, s.woggle, reach * UNITS) : scaled(inp, s.woggle, reach) * UNITS;
     }
-    if (!s.groove && s.woggle > 0) c.velocity = clamp(40 + tr(tr((inp + 1000) / 2) * 87 / 1000), 1, 127);
+    if (!s.groove && (dest & TO_VEL) && s.woggle > 0) {
+      var unit = tr((inp + 1000) / 2);
+      c.velocity = clamp(100 + tr((tr(unit * 87 / 1000) - 60) * s.woggle / 100), 1, 127);
+    }
     if (s.burst > 0 && !s.roll) {
       var hot = tr((next + 1000) / 2);
       if (hot * 100 > (100 - s.burst) * 1000) c.burstRatchet = clamp(2 + tr((s.burst * hot * 6 + 50000) / 100000), 2, 8);
@@ -2312,7 +2314,7 @@ var Gen = (function () {
   var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   var STEP_MS = 125, BAR = 16, HIST = 32;
   var spec = { enabled: true, cell: 0, hits: 5, length: 16, rotate: 0, part: 0, woggle: 0, rate: 3, smooth: 35, disturb: 30, roll: 0, route: 0, seed: 1,
-    dest: 3, input: 0, slide: 0, drift: 0, groove: 0, clock: 0, freeRate: 10 };
+    dest: 11, input: 0, slide: 0, drift: 0, groove: 0, clock: 0, freeRate: 10 };
   var stored = []; for (var i = 0; i < BAR; i++) stored.push(i % 4 === 0);
   var session = 0x1234567890ABCDEFn, starts = 3n, half = {};
   var k = -1, playing = false, wanted = !reduce, visible = false, last = 0, acc = 0, frac = 0;
@@ -2337,7 +2339,7 @@ var Gen = (function () {
   }
   // A programmed step keeps its own sound and velocity (100 here); only hits GENERATE adds take its velocity and roll.
   function velOf(d) { return d.bare ? d.velocity : 100; }
-  // Where a note plays, in steps from its own: a FREE slide plus DRIFT, kept within OFF SET's 47/48 of a step.
+  // Where a note plays, in steps from its own: OFF SET plus DRIFT, kept within OFF SET's 47/48 of a step.
   function moveOf(d) { var m = (d.offset || 0) / Gen.UNITS + (d.drift || 0) / Gen.DRIFT_UNITS; return Math.max(-47 / 48, Math.min(47 / 48, m)); }
   function n() { return Gen.cellSteps(spec, BAR); }
   function clockAt(step) { return Gen.clock(step * 24); }
@@ -2368,12 +2370,11 @@ var Gen = (function () {
     var n = Gen.cellSteps(spec, BAR), w = spec.woggle, r = spec.roll && spec.route !== 1;
     var random = spec.cell === Gen.RANDOM && spec.hits > 0 && spec.hits < n;
     var patch = !spec.groove && (((spec.dest & 1) && !Gen.rhythm(spec.cell) && w * Math.max(1, Math.floor(n / 4)) >= 50) ||
-      ((spec.dest & 2) && (Gen.rhythm(spec.cell) || (spec.hits > 0 && spec.hits < n)) && w * Math.max(1, Math.floor(n / 2)) >= 50) ||
-      ((spec.dest & 4) && (Gen.rhythm(spec.cell) || spec.hits > 0) && w * Gen.slideReach(n) >= 50));
+      ((spec.dest & 2) && (Gen.rhythm(spec.cell) || (spec.hits > 0 && spec.hits < n)) && w * Math.max(1, Math.floor(n / 2)) >= 50));
     var feel = w || spec.drift;
     $("gl-variation").dataset.moving = String(!!(random || patch));
-    $("gl-variation").textContent = random ? "HITS CAN CHANGE · RANDOM redraws hits" : patch ? "HITS CAN CHANGE · PATCH moves hits" :
-      "HITS REPEAT" + (r && feel ? " · Rolls + feel vary" : r ? " · Rolls vary" : feel ? " · Feel varies" : "");
+    $("gl-variation").textContent = random ? "Dice · hits can change: RANDOM redraws hits" : patch ? "Dice · hits can change: PATCH moves hits" :
+      "Loop · hits repeat" + (r && feel ? " · Rolls + feel vary" : r ? " · Rolls vary" : feel ? " · Feel varies" : "");
   }
   variation();
   function refresh() { variation(); ver++; dirty = true; if (playing) fillBar(k - k % BAR); else { preview(); draw(); } }
@@ -2387,14 +2388,12 @@ var Gen = (function () {
     say(r);
   }
   function sign(v) { return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v); }
-  // A slide in steps: whole on GRID, to a tenth on FREE (it counts 1/48 step).
-  function slideText(v) { return spec.slide === 1 ? (v > 0 ? "+" : v < 0 ? "−" : "±") + (Math.abs(v) / Gen.UNITS).toFixed(1) : sign(v / Gen.UNITS); }
   function say(r) {
     var w = "";
     if (spec.woggle > 0 && !spec.groove) {
       if ((spec.dest & 1) && !Gen.rhythm(spec.cell)) w += " H" + sign(r.w.hitDelta);
       if (spec.dest & 2) w += " R" + sign(r.w.rotDelta);
-      if (spec.dest & 4) w += " S" + slideText(r.w.slide);
+      if (spec.dest & 8) w += " V" + sign(r.w.velocity - 100);
       if (w) w = " ·" + w;
     }
     var d = r.d, rep = d.ratchet || 0;
@@ -2570,7 +2569,7 @@ var Gen = (function () {
     syncPatch();
     $("gl-hits").closest(".gl-ctl").style.opacity = $("gl-length").closest(".gl-ctl").style.opacity = fixed ? ".45" : "";
   }
-  [["gl-mode", "groove"], ["gl-clock", "clock"], ["gl-part", "part"], ["gl-route", "route"], ["gl-input", "input"], ["gl-slide", "slide"]].forEach(function (p) {
+  [["gl-mode", "groove"], ["gl-clock", "clock"], ["gl-part", "part"], ["gl-route", "route"], ["gl-input", "input"]].forEach(function (p) {
     var g = $(p[0]), key = p[1];
     g.addEventListener("click", function (e) {
       var b = e.target.closest("button"); if (!b) return;
@@ -2579,7 +2578,7 @@ var Gen = (function () {
       syncPatch(); refresh();
     });
   });
-  // WOGGLE's patch: each jack on its own, in any mix. GRID / FREE only matters with SLIDE patched.
+  // WOGGLE's patch: each jack on its own, in any mix.
   $("gl-dest").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
     var bit = +b.getAttribute("data-v");
@@ -2596,7 +2595,6 @@ var Gen = (function () {
       b.disabled = !!spec.groove || fixed;
       if (+b.getAttribute("data-v") === 1) b.textContent = fixed ? "PRESET COUNT" : "HITS";
     });
-    $("gl-slide").querySelectorAll("button").forEach(function (b) { b.disabled = !!spec.groove || !(spec.dest & 4); });
   }
   syncPatch();
   // The ring: tap to turn the cell one step, drag to turn it by hand, as on the SP-16.

@@ -325,7 +325,7 @@ TEST_CASE("model codec: GENERATE saves CLOCK, FREE RATE and GROOVE and keeps old
     seq.gen.relation = 2;
     seq.gen.phrase = 208;
     seq.gen.turnDepth = 0;
-    seq.gen.toSlide = true;
+    seq.gen.toVel = false;
     const auto saved = toCbor(seq);
     REQUIRE(saved.find(7)->find(20) != nullptr);
     REQUIRE(saved.find(7)->find(21) != nullptr);

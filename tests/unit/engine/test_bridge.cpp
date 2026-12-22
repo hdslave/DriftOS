@@ -618,18 +618,21 @@ TEST_CASE("bridge.param: GROOVE bypasses and restores a track's patch", "[engine
     EngineBridge bridge(*e);
     REQUIRE(bridge.setParam(ParamId::SeqGenOn, scope, 1));
     REQUIRE(bridge.setParam(ParamId::SeqGenWoggle, scope, 45));
-    REQUIRE(bridge.setParam(ParamId::SeqGenToSlide, scope, 1));
+    REQUIRE(bridge.setParam(ParamId::SeqGenToVel, scope, 0));
     REQUIRE(bridge.setParam(ParamId::SeqGenGroove, scope, 1));
     REQUIRE(bridge.setParam(ParamId::SeqGenRoll, scope, 75));
     runBlocks(*e, 1);
     const auto& g = e->sequencer().generative(1, 6);
     REQUIRE(g.groove);
     CHECK(g.roll == 75);
-    CHECK_FALSE(engine::seq::slides(g));
+    CHECK((g.dest & engine::seq::kGenToVel) == 0);
     CHECK(engine::seq::timesOffGrid(g));
     CHECK_FALSE(e->sequencer().generative(0, 6).groove);
     REQUIRE(bridge.setParam(ParamId::SeqGenGroove, scope, 0));
     runBlocks(*e, 1);
-    CHECK(engine::seq::slides(g));
+    CHECK((g.dest & engine::seq::kGenToVel) == 0);
     CHECK_FALSE(engine::seq::timesOffGrid(g));
+    REQUIRE(bridge.setParam(ParamId::SeqGenToVel, scope, 1));
+    runBlocks(*e, 1);
+    CHECK((g.dest & engine::seq::kGenToVel) != 0);
 }

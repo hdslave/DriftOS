@@ -336,7 +336,7 @@ function rand(seed,bar,s,t,k){
 function initial(){
  return {version:3,page:0,t:5,mode:1,bpm:104,xf:50,form:[0,0,1,3],edit:3,
  lanes:seq(8,t=>({mute:false,chance:[100,100,100,100,100,100,88,45][t],notes:cells[t],pin:0,rest:0,rhythm:0,part:0,rotate:0,activity:[50,50,50,55,50,62,50,50][t],
- pocket:[0,0,7,2,0,9,-6,0][t],roll:[0,0,12,17,0,64,30,0][t],woggle:[0,0,19,29,20,45,36,0][t],rate:2,cap:4,respond:100,drift:0,seed:t===5?2:1,follow:7,way:0,free:0,smooth:35,disturb:30,stepped:0,hits:28,turn:0,slide:16,accent:58}))};
+ pocket:[0,0,7,2,0,9,-6,0][t],roll:[0,0,12,17,0,64,30,0][t],woggle:[0,0,19,29,20,45,36,0][t],rate:2,cap:4,respond:100,drift:0,seed:t===5?2:1,follow:7,way:0,free:0,smooth:35,disturb:30,stepped:0,hits:28,turn:0,accent:58}))};
 }
 function waveAt(m,t,pos){
  const l=m.lanes[t], period=l.free?m.bpm/15/hz[l.rate]:[1,2,4,8,16,32,64][l.rate];
@@ -427,7 +427,7 @@ function score(m,bar,fill=false,shapeOverride=-1){
      const n=won(t,s),l=lanes[t],w=syll[t][s];if(!n)continue;
      if(n.kind!=='pin'){
        n.vel=lim(n.vel*(1+w*l.woggle*l.accent*.00011),.25,1);
-       n.ms=lim(l.pocket+w*(.11*l.woggle+.19*l.drift+(evolve?.15*l.slide:0)),-33,33);
+       n.ms=lim(l.pocket+w*(.11*l.woggle+.19*l.drift),-33,33);
      }
      if(!l.roll||s%(size(l)===12?3:4)===0||n.kind==='pin'||l.cap<2)continue;
      const r=lim(l.roll*(.55+m.xf*.009)+(form===3&&s>=11?27:0),0,100);
@@ -598,11 +598,11 @@ function refreshJam(){
 }
 function patchPage(){
  return '<div class="twins"><div class="panel rack"><div class="bar"><strong>WOGGLE</strong><div class="navgap">'+btn('stepped','STEPPED')+btn('smooth','WOGGLED')+'</div><span class="ice" id="dg-rate"></span></div><div class="wave" id="dg-wave"></div>'+routeLine('SMOOTH','smooth')+routeLine('DISTURB','disturb')+'</div>'+
- '<div class="panel rack"><div class="bar"><strong>MODULATION</strong>'+btn('arm','ENABLE EVOLVE')+'</div>'+routeLine('HITS','hits')+routeLine('ROTATE','turn')+routeLine('SLIDE','slide')+routeLine('ACCENT','accent')+'<small class="warm" id="dg-patchstate"></small></div></div>'+makeSteps();
+ '<div class="panel rack"><div class="bar"><strong>MODULATION</strong>'+btn('arm','ENABLE EVOLVE')+'</div>'+routeLine('HITS','hits')+routeLine('ROTATE','turn')+routeLine('VEL','accent')+'<small class="warm" id="dg-patchstate"></small></div></div>'+makeSteps();
 }
 function status(){
  const caught=!!hold;
- const locked=caught?'BAR HELD':jam>=0?'LIVE · '+gestures[jam]:queued>=0?'FILL · ONE BAR':m.mode===0?'GEN HITS REPEAT':'HITS CAN CHANGE';
+ const locked=caught?'BAR HELD':jam>=0?'LIVE · '+gestures[jam]:queued>=0?'FILL · ONE BAR':m.mode===0?'LOOP · HITS REPEAT':'DICE · HITS CAN CHANGE';
  let detail=['Steps keep their own chance',lane().way?ways[lane().way]+' · '+tracks[lane().follow].toUpperCase()+'  /  mutes and chance':'Following mutes and chance','Phrase and patch active'][m.mode];
  if(caught)detail=hold===previous?'Last full bar · mutes live':'Loop held · mutes live';
  else if(jam>=0)detail=latch?'Gesture latched':'Release to return';
@@ -686,7 +686,7 @@ function renderPatch(){
  $('rate').textContent=l.free?hz[l.rate]+' Hz':rates[l.rate];
  const arm=root.querySelector('[data-act="arm"]');
  arm.textContent=evolve?'EVOLVE ON':'ENABLE EVOLVE';arm.setAttribute('aria-pressed',String(evolve));
- $('patchstate').textContent=evolve?'All destinations active':'Only ACCENT active  ·  EVOLVE opens all four';
+ $('patchstate').textContent=evolve?'All destinations active':'Only VEL active  ·  EVOLVE opens all three';
  for(const [k,v] of [['stepped',l.stepped],['smooth',!l.stepped]])root.querySelector('[data-act="'+k+'"]').setAttribute('aria-pressed',String(!!v));
  const trace=seq(512,i=>waveAt(m,m.t,bar*16+i/16));
  const graph=[0,1].map(z=>'<polyline fill="none" stroke="'+(z?'var(--tr)':'var(--ice)')+'" opacity="'+(z===1-l.stepped?1:.58)+'" stroke-width="'+(z===1-l.stepped?2.8:1.9)+'" points="'+seq(512,i=>i+','+(69-trace[i][z]*56*l.woggle/70)).join(' ')+'"/>').join('');

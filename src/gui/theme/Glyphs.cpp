@@ -256,6 +256,14 @@ void draw(DrawList& dl, Kind kind, float x, float y, float size, std::uint32_t c
         p.l(6, 10, 18, 10);
         p.dot(14, 10, 2.6f);
         break;
+    case Kind::Dice: // a die face: rounded square outline with five pips
+        dl.stroke({x + 3 * k, y + 3 * k, 18 * k, 18 * k}, c, std::max(1.5f, 2.0f * k), 4 * k);
+        p.dot(8, 8, 1.7f);
+        p.dot(16, 8, 1.7f);
+        p.dot(12, 12, 1.7f);
+        p.dot(8, 16, 1.7f);
+        p.dot(16, 16, 1.7f);
+        break;
     }
 }
 } // namespace gui::glyph

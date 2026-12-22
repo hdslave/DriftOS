@@ -385,13 +385,13 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   and small timing shifts together. GROOVE leaves the start of each cell on time and lets weaker notes move by up to
   1/8 of a track step. Programmed notes keep their velocity and, in ADD, their timing. VEL, EARLY and LATE show
   the preview's velocity range and largest shifts as percentages of a step. Tap **LIBRARY** to try another rhythm
-  while Woggle plays. **HITS REPEAT** means the same steps play even if rolls, accents or timing vary.
-  **HITS CAN CHANGE** shows when the pattern can change between passes and tells you why. RANDOM still
-  redraws hits in GROOVE. Choose **PATCH** to return to the saved connections. Existing projects start on PATCH.
+  while Woggle plays. A **green loop** icon means the same steps play even if rolls, accents or timing vary.
+  A **color-shifting dice** icon means the pattern can change between passes. RANDOM still redraws hits in
+  GROOVE. Choose **PATCH** to return to the saved connections. Existing projects start on PATCH.
   To play together, enable GENERATE on several tracks, tap **KIT**, then **LINK ACTIVE GEN**. AUTO assigns
   parts by sample name. Try BODY with GROOVE. Leave your programmed drums as they are, even with GENERATE
   off. A clap can catch a skipped snare, closed hats cover a muted open hat and percussion can move to a
-  quieter subdivision. **HITS CAN CHANGE** warns when another track can vary the part. The first two
+  quieter subdivision. The **dice** icon shows when another track can vary the part. The first two
   drums with the same role get different parts. Use knob 1 to choose a role for an unfamiliar sample or
   override AUTO. **LIBRARY** keeps all fourteen Zularic rhythms, EUCLID and RANDOM available while linked.
   Choose **USE ROLE BEAT** to hear the suggested part again. OFF removes the role from one track.
@@ -411,10 +411,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Knob 6 sets the clock from 1/16 to 4 bars. Tap the clock line
   under SEED to switch it from SYNC to FREE: knob 6 then sets FREE RATE, 0.05 to 20 Hz, which runs against the bar
   and keeps its speed in seconds when the tempo changes; the line reads FREE 1.00 Hz. Tap the jacks beside
-  the scope in PATCH to move HITS, ROTATE and SLIDE in any mix. Presets show PRESET COUNT. In PATCH even a little
-  WOGGLE uses the full velocity range of 40–127 on generated notes. ROTATE turns the whole cell. SLIDE moves each hit
-  from its own step, by whole steps (GRID) or off the grid in 1/48 steps (FREE). Tap INPUT to feed them the WOGGLED
-  value or the STEPPED one. Velocity follows the same input. With a named rhythm and Woggle, hold SHIFT for
+  the scope in PATCH to move HITS, ROTATE and VEL in any mix. Presets show PRESET COUNT. All three start patched.
+  ROTATE turns the whole cell. VEL shapes velocity accents on generated notes, from 40 to 127 at full WOGGLE and
+  VEL depth. WOGGLE sets how far every patched destination moves; each destination's depth dial in PATCH scales
+  it further. Tap INPUT to feed them the WOGGLED value or the STEPPED one. With a named rhythm and Woggle, hold SHIFT for
   SMOOTH, DISTURB, INPUT, DRIFT, SEED and CLOCK. With the library open on EUCLID or RANDOM, knob 2 sets HITS,
   SHIFT + 3 sets FUNKY ROLL and SHIFT + 6 sets LENGTH. The INPUT and CLOCK tiles stay available on the panel.
   SHIFT + knob 4 sets DRIFT,

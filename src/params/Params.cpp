@@ -45,7 +45,6 @@ constexpr std::string_view kGenPartLabels[] = {"BODY", "ECHO", "GHOST", "HALF"};
 constexpr std::string_view kGenRateLabels[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "4 BARS"};
 constexpr std::string_view kGenRouteLabels[] = {"PLAY", "GATE", "ADD"};
 constexpr std::string_view kGenInputLabels[] = {"WOGGLED", "STEPPED"};
-constexpr std::string_view kGenSlideLabels[] = {"GRID", "FREE"};
 constexpr std::string_view kGenClockLabels[] = {"SYNC", "FREE"};
 // model::kGenFreeHz, as the screen shows them.
 constexpr std::string_view kGenFreeRateLabels[] = {

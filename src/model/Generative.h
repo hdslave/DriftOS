@@ -1,10 +1,9 @@
 // Clocked Euclidean rhythm for one track (SEQUENCE's GENERATE mode). The pattern is a Euclidean cell — hits spread
 // across a span, then turned — and one of four related parts of that cell. A second clock, divided from the same
 // transport, samples a chaos value (stepped, slewed, or kicked). Its destinations are patched one by one: the hit
-// count, the rotation, and SLIDE, which moves each hit from its own step, on the grid or off it. INPUT picks the
-// stepped or the unstepped (woggled) value to feed them; velocity always follows it. Saved with the track. Defaults
-// leave GENERATE off, so a project plays its steps as before, and patch HITS and ROTATE from the woggled value. DRIFT
-// times every step that plays by that value, on its own depth.
+// count, the rotation, and VEL, the velocity accents. INPUT picks the stepped or the unstepped (woggled) value to
+// feed them. Saved with the track. Defaults leave GENERATE off, so a project plays its steps as before, and patch
+// HITS, ROTATE and VEL from the woggled value. DRIFT times every step that plays by that value, on its own depth.
 #pragma once
 
 #include "model/Unknown.h"
@@ -47,12 +46,6 @@ inline constexpr std::array<float, 24> kGenFreeHz {0.05f, 0.07f, 0.1f, 0.13f, 0.
                                                    0.67f, 0.8f,  1.0f, 1.25f, 1.5f,  2.0f,  2.5f,  3.0f,
                                                    4.0f,  5.0f,  6.0f, 8.0f,  10.0f, 12.0f, 16.0f, 20.0f};
 inline constexpr int kGenFreeRateDefault = 10; // 1 Hz
-// How SLIDE moves a hit: by whole steps (GRID, gridded) or by 1/48 step off the grid (FREE, ungridded).
-enum class GenSlide : std::uint8_t
-{
-    Grid,
-    Free
-};
 
 // What the cell is made of (CELL). EUCLID spreads HITS over LENGTH. The rhythms are traditional timelines, kept as
 // they are usually written (16 steps, or 12 for the 12/8 bells); HITS and LENGTH do not change them, ROTATE turns
@@ -127,19 +120,19 @@ struct GenerativeSettings
     GenRoute route = GenRoute::Play;
     int seed = 0; // 0 = one chaos stream shared by every track, new each PLAY; 1–16 = a private stream that repeats
     int cell = kGenCellEuclid; // 0 EUCLID, 1… a rhythm of kGenRhythms, kGenCellRandom = RANDOM
-    // WOGGLE's patch: each destination on its own. Older projects read HITS and ROTATE from the woggled value.
+    // WOGGLE's patch: each destination on its own. Older projects carry no connection fields and default to all
+    // three connected, from the woggled value.
     bool toHits = true;   // moves HITS
     bool toRotate = true; // turns the cell (ROTATE)
-    bool toSlide = false; // slides each hit from its own step
+    bool toVel = true;    // shapes velocity accents (VEL)
     GenInput input = GenInput::Woggled;
-    GenSlide slide = GenSlide::Grid;
     // DRIFT: how far the woggle's moving voltage times each step that plays, apart from WOGGLE. 0 (and every project
     // saved before it) plays on time; 100 reaches half a step early or late.
     int drift = 0; // 0–100
     // CLOCK: SYNC (every project saved before it) clocks the woggle at RATE; FREE at FREE RATE, in Hz.
     GenClockMode clock = GenClockMode::Sync;
     int freeRate = kGenFreeRateDefault; // index of kGenFreeHz
-    // GROOVE keeps the cell intact. PATCH (false) recalls the saved HITS, ROTATE and SLIDE connections.
+    // GROOVE keeps the cell intact. PATCH (false) recalls the saved HITS, ROTATE and VEL connections.
     bool groove = false;
     int roll = 0; // 0–100, seeded fills on generated notes
     int kitRole = kit::Off;
@@ -160,8 +153,7 @@ struct GenerativeSettings
     int rests = 0;
     int hitDepth = 100;
     int turnDepth = 100;
-    int slideDepth = 100;
-    int accentDepth = 100;
+    int velDepth = 100; // VEL's velocity and accent depth, scaled by WOGGLE
     Unknown unknown {};
     friend bool operator==(const GenerativeSettings&, const GenerativeSettings&) = default;
 };

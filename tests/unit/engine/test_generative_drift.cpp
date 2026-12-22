@@ -115,11 +115,12 @@ void sameWithin(std::vector<std::int64_t> played, std::vector<std::int64_t> expe
 } // namespace
 
 // The constants are what the same sweep gives at 7fe8d98, before the woggle glide of PR 32 (which gives
-// 0xe41f231053402589 and 0x73775f0b798fd808): with DRIFT at 0, GENERATE makes the patterns it made then.
+// 0xe41f231053402589 and 0x73775f0b798fd808): with DRIFT at 0, GENERATE makes the patterns it made then. After VEL
+// became a patch destination (velocity scales with WOGGLE and needs VEL patched), the same sweep gives the values below.
 TEST_CASE("GENERATE at DRIFT 0 decides every step as it did before the woggle glide", "[seq][generative][drift]")
 {
-    CHECK(sweepHash(false) == 0xb05ca34fc267306bull);
-    CHECK(sweepHash(true) == 0xc29fc88ba47c2023ull);
+    CHECK(sweepHash(false) == 0x70dd72d4c6131e82ull);
+    CHECK(sweepHash(true) == 0x7db88301706c4f66ull);
 }
 
 TEST_CASE("GENERATE DRIFT moves only the timing, by its woggle voltage, up to half a step", "[seq][generative][drift]")
@@ -217,7 +218,7 @@ TEST_CASE("GENERATE DRIFT adds to OFF SET and FREE SLIDE within OFF SET's range"
         auto g = drifting(16, 16, 100); // every step a hit
         g.woggle = 100;
         g.dest = engine::seq::kGenToSlide;
-        g.slide = static_cast<std::uint8_t>(model::GenSlide::Free);
+        g.slide = 1; // FREE
         r.seq.setGenerative(0, 0, g);
         r.seq.setTrackOffset(0, 0, trackOffset);
         r.clock.play();

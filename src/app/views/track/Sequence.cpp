@@ -335,8 +335,7 @@ struct SequencePart
         v.rests = spec.rests;
         v.hitDepth = spec.hitDepth;
         v.turnDepth = spec.turnDepth;
-        v.slideDepth = spec.slideDepth;
-        v.accentDepth = spec.accentDepth;
+        v.velDepth = spec.velDepth;
         if (sh.ctx.engine)
         {
             const auto& feed = sh.ctx.engine->feed();
@@ -370,9 +369,8 @@ struct SequencePart
         v.cellName = cellName(spec);
         v.toHits = (spec.dest & engine::seq::kGenToHits) != 0;
         v.toRotate = (spec.dest & engine::seq::kGenToRotate) != 0;
-        v.toSlide = (spec.dest & engine::seq::kGenToSlide) != 0;
+        v.toVel = (spec.dest & engine::seq::kGenToVel) != 0;
         v.input = spec.input;
-        v.slide = spec.slide;
         v.drift = spec.drift;
         v.clock = spec.clock;
         v.freeRate = spec.freeRate;
@@ -517,7 +515,6 @@ struct SequencePart
         genView.liveWoggled = live.woggled;
         genView.hitDelta = genView.fixedRhythm() ? 0 : live.hitDelta;
         genView.rotDelta = live.rotDelta;
-        genView.liveSlide = live.slide;
         // DRIFT's voltage now, between steps too: what a step sounding at this moment is timed by.
         const double elapsed = (pos.heard - pos.runStart) / model::musictime::kQuartersPerStep;
         const auto heardAt = engine::seq::GenClock::at(pos.heard - pos.runStart);
@@ -589,7 +586,7 @@ struct SequencePart
         {
             const int phase = wheelStart + i;
             const auto clock = cycle.advance(phase);
-            // Where each part's hits land once WOGGLE has moved them, SLIDE included.
+            // Where each part's hits land once WOGGLE has moved them.
             for (int part = 0; part < 4; ++part)
                 if (engine::seq::landAt<true>(spec, part, phase, span, clock, seed, starts, &wheelHalf).hit)
                     genView.partMasks[static_cast<std::size_t>(part)] |= std::uint32_t{1} << i;

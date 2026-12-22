@@ -608,7 +608,7 @@ BENCH(sequencer_generate_peers, 18000)
 BENCH(sequencer_generate_slide, 18000)
 {
     sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 0, false,
-                   static_cast<int>(model::GenSlide::Free));
+                   static_cast<int>(1)); // slide FREE
 }
 
 BENCH(sequencer_shift_one, 18000)

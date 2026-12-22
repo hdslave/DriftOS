@@ -123,7 +123,7 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     g.route = std::min<std::uint8_t>(g.route, 2);
     g.seed = std::min<std::uint8_t>(g.seed, 16);
     g.cell = std::min<std::uint8_t>(g.cell, static_cast<std::uint8_t>(model::kGenCells - 1));
-    g.dest = static_cast<std::uint8_t>(g.dest & (kGenToHits | kGenToRotate | kGenToSlide));
+    g.dest = static_cast<std::uint8_t>(g.dest & (kGenToHits | kGenToRotate | kGenToSlide | kGenToVel));
     g.input = std::min<std::uint8_t>(g.input, 1);
     g.slide = std::min<std::uint8_t>(g.slide, 1);
     g.drift = std::min<std::uint8_t>(g.drift, 100);

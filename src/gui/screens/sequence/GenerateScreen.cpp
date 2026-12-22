@@ -36,7 +36,9 @@ constexpr float kHalfPi = 1.5707963267948966f;
 // The top controls are 35 px high on the 800 x 480 panel.
 constexpr RectF kActiveBtn{16, 152, 180, 56};
 constexpr RectF kRouteSeg{208, 152, 276, 56};
-constexpr RectF kRouteHint{496, 152, 284, 56};
+// The rhythm badge between ROUTE and WRITE STEPS: a green lit loop when the same hits repeat, a colour-shifting
+// die when they can change. It replaces the old two-line HITS REPEAT / HITS CAN CHANGE message.
+constexpr RectF kRhythmBadge{610, 152, 56, 56};
 constexpr RectF kWriteBtn{792, 152, 200, 56};
 constexpr RectF kModeSeg{1004, 152, 260, 56};
 constexpr float kTopMid = kActiveBtn.y + kActiveBtn.h * 0.5f;
@@ -73,8 +75,6 @@ constexpr RectF adjustButton(int row, int side) noexcept
 }
 constexpr std::string_view kAdjustKeys[] = {"seq.gen.hits", "seq.gen.length", "seq.gen.rotate"};
 constexpr std::string_view kAdjustNames[] = {"HITS", "LENGTH", "ROTATE"};
-constexpr std::string_view kRouteHints[] = {"Play the generated rhythm", "Keep matching steps only",
-                                            "Fill gaps between steps"};
 constexpr float kWheelCx = 196, kWheelCy = 404, kWheelOuterR = 112, kWheelInnerR = 76, kWheelHubR = 36;
 constexpr RectF kPartMatrix{364, 276, 248, 258};
 constexpr RectF partRowRect(int i) noexcept
@@ -93,18 +93,16 @@ constexpr RectF clockRect() noexcept
     const RectF r = telemetryRect(3);
     return {r.x, r.y + r.h * 0.5f, r.w, r.h * 0.5f};
 }
-// WOGGLE's patch: a jack per destination beside the scope (HITS, ROTATE, SLIDE), and SLIDE's GRID / FREE switch.
+// WOGGLE's patch: a jack per destination beside the scope (HITS, ROTATE, VEL).
 // The cables run from the scope into the patched jacks. Tile 1 picks the INPUT that feeds them.
 constexpr int kJacks = 3;
 constexpr RectF jackRect(int i) noexcept
 {
-    return {1080.0f, 276.0f + 54.0f * static_cast<float>(i), i == 2 ? 92.0f : 164.0f, 44.0f};
+    return {1080.0f, 276.0f + 54.0f * static_cast<float>(i), 164.0f, 44.0f};
 }
-constexpr RectF kSlideModeBtn{1178, 384, 66, 44};
-constexpr std::string_view kJackKeys[kJacks] = {"seq.gen.toHits", "seq.gen.toRotate", "seq.gen.toSlide"};
-constexpr std::string_view kJackNames[kJacks] = {"HITS", "ROTATE", "SLIDE"};
+constexpr std::string_view kJackKeys[kJacks] = {"seq.gen.toHits", "seq.gen.toRotate", "seq.gen.toVel"};
+constexpr std::string_view kJackNames[kJacks] = {"HITS", "ROTATE", "VEL"};
 constexpr std::string_view kInputNames[2] = {"WOGGLED", "STEPPED"};
-constexpr std::string_view kSlideNames[2] = {"GRID", "FREE"};
 
 // Bottom 16-step interaction strip (y 552..632, h 80)
 constexpr RectF kStepPanel {16, 552, 1248, 80};
@@ -130,7 +128,7 @@ enum Focus
     Step
 };
 constexpr int kPressedSeed = 10, kPressedBar = 11, kPrevCell = 12, kNextCell = 13, kPressedInput = 14,
-              kPressedSlideMode = 15, kPressedJack = 16, // + the jack's index
+              kPressedJack = 16, // + the jack's index
               kPressedClock = 24;
 
 // FREE RATE's readout, from its knob's labels: "FREE 1.00 Hz".
@@ -144,15 +142,6 @@ void freeText(char* out, std::size_t size, int freeRate) noexcept
     }
     else
         std::snprintf(out, size, "FREE");
-}
-
-// A slide in steps: whole on GRID, to a tenth of a step on FREE (its 1/48 step units).
-void slideText(char* out, std::size_t size, const char* prefix, int slide48, int mode) noexcept
-{
-    if (mode == 1)
-        std::snprintf(out, size, "%s%+.1f", prefix, static_cast<double>(slide48) / 48.0);
-    else
-        std::snprintf(out, size, "%s%+d", prefix, slide48 / 48);
 }
 
 int segmentAt(RectF r, int count, float x, float y) noexcept
@@ -191,6 +180,24 @@ void drawCircleFill(DrawList& dl, float cx, float cy, float r, std::uint32_t col
 void drawCircleStroke(DrawList& dl, float cx, float cy, float r, float width, std::uint32_t colour)
 {
     dl.stroke({cx - r, cy - r, 2 * r, 2 * r}, colour, width, r);
+}
+
+// The rhythm badge's dice shifts colour through the theme's signal tokens. Quantising time to one step keeps the
+// colour steady between frames and lets dirty() wake the shell only when a new shade is due.
+constexpr std::uint64_t kRhythmShiftStepMs = 50;
+constexpr std::uint64_t kRhythmShiftCycleSteps = 48; // 2.4 s per full turn of the four token colours
+std::uint64_t rhythmShiftTick(double nowMs) noexcept
+{
+    return static_cast<std::uint64_t>(std::max(0.0, nowMs) / static_cast<double>(kRhythmShiftStepMs));
+}
+std::uint32_t rhythmDiceInk(const tokens::Palette& p, std::uint64_t tick) noexcept
+{
+    const std::uint32_t stops[] = {p.accent, p.mod, p.warn, p.play};
+    constexpr int count = static_cast<int>(std::size(stops));
+    const float phase = static_cast<float>(tick % kRhythmShiftCycleSteps) / static_cast<float>(kRhythmShiftCycleSteps) *
+                        static_cast<float>(count);
+    const int i = static_cast<int>(phase) % count;
+    return theme::mix(stops[i], stops[(i + 1) % count], phase - std::floor(phase));
 }
 
 void drawPillBar(DrawList& dl, const UiContext& ctx, RectF r, std::span<const std::string_view> items, int selected,
@@ -313,10 +320,15 @@ public:
         drawnPlaying_ = host_ != nullptr && host_->state().playing;
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
+        if (host_ == nullptr)
+            return false;
         // A hardware BAR change can arrive without a touch. Draw once more on STOP to clear the playhead.
-        return host_ != nullptr && (host_->state().playing || drawnPlaying_ || shownBar() != drawnBar_);
+        if (host_->state().playing || drawnPlaying_ || shownBar() != drawnBar_)
+            return true;
+        // The dice shifts colour on a fixed step while the generator can change its hits.
+        return rhythmShifts_ && drawnRhythmTick_ != rhythmShiftTick(nowMs);
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -491,8 +503,7 @@ private:
             v.rests = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.rests", t, 0)));
             v.hitDepth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.hitDepth", t, 100)));
             v.turnDepth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.turnDepth", t, 100)));
-            v.slideDepth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.slideDepth", t, 100)));
-            v.accentDepth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.accentDepth", t, 100)));
+            v.velDepth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.velDepth", t, 100)));
             v.hits = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.hits", t, 4)));
             v.length = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.length", t, 16)));
             v.rotate = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.rotate", t, 0)));
@@ -513,9 +524,8 @@ private:
             v.groove = std::lround(trackParam(*host_, "seq.gen.groove", t, 0)) != 0;
             v.toHits = std::lround(trackParam(*host_, "seq.gen.toHits", t, 1)) != 0;
             v.toRotate = std::lround(trackParam(*host_, "seq.gen.toRotate", t, 1)) != 0;
-            v.toSlide = std::lround(trackParam(*host_, "seq.gen.toSlide", t, 0)) != 0;
+            v.toVel = std::lround(trackParam(*host_, "seq.gen.toVel", t, 1)) != 0;
             v.input = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.input", t, 0))), 0, 1);
-            v.slide = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.slide", t, 0))), 0, 1);
             v.drift = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.drift", t, 0))), 0, 100);
             v.clock = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.clock", t, 0))), 0, 1);
             v.freeRate = std::clamp(
@@ -590,6 +600,29 @@ private:
         }
     }
 
+    // The rhythm indicator, centred between ROUTE and WRITE STEPS. The loop is the green play token lit inside a
+    // matching badge; the die steps through the theme's signal colours (frozen to one shade under Reduce Motion).
+    // While GENERATE is off the icon dims, as the old PREVIEW line did.
+    void buildRhythmBadge(DrawList& dl, const UiContext& ctx, const GenerateView& v, bool changing) const
+    {
+        const auto& p = ctx.palette;
+        const std::uint64_t tick = rhythmShiftTick(ctx.nowMs);
+        const bool shifts = changing && (host_ == nullptr || ! host_->state().reduceMotion);
+        drawnRhythmTick_ = tick;
+        rhythmShifts_ = shifts;
+        const std::uint32_t ink = changing ? (shifts ? rhythmDiceInk(p, tick) : p.mod) : p.play;
+        const float opacity = v.enabled ? 1.0f : 0.42f;
+        const float cx = kRhythmBadge.x + kRhythmBadge.w * 0.5f;
+        const float cy = kRhythmBadge.y + kRhythmBadge.h * 0.5f;
+        dl.fill(kRhythmBadge, p.surface2, tk::radiusM);
+        dl.fill({kRhythmBadge.x + 3, kRhythmBadge.y + 3, kRhythmBadge.w - 6, kRhythmBadge.h - 6},
+                theme::withOpacity(ink, 0.14f * opacity), tk::radiusS);
+        dl.stroke(kRhythmBadge, theme::withOpacity(ink, 0.85f * opacity), 1.5f, tk::radiusM);
+        constexpr float kIcon = 32.0f;
+        glyph::draw(dl, changing ? glyph::Kind::Dice : glyph::Kind::Sync, cx - kIcon * 0.5f, cy - kIcon * 0.5f, kIcon,
+                    theme::withOpacity(ink, opacity));
+    }
+
     void buildTopBar(DrawList& dl, const UiContext& ctx, const GenerateView& v, std::uint32_t trackInk) const
     {
         const auto& p = ctx.palette;
@@ -622,8 +655,9 @@ private:
         else
             drawPillBar(dl, ctx, kRouteSeg, kRouteLabels, v.route, focus_ == Route, on ? trackInk : p.surface3, on);
 
-        // Describe the generator over successive passes, not just this frame's draw.
-        // PATCH must reach half a step before rounding can move a hit.
+        // The rhythm badge answers what the old HITS REPEAT / HITS CAN CHANGE message said, over successive passes:
+        // a green lit loop while the hits repeat, a colour-shifting die while they can change. PATCH must reach half
+        // a step before rounding can move a hit. A held bar and a frozen MIDI FX take repeat their take.
         const int n = std::max(1, v.effectiveLength);
         const bool random = ! v.fixed && v.cellName == "RANDOM" && v.hits > 0 && v.hits < n;
         const bool canRotate = v.fixedRhythm() || (v.hits > 0 && v.hits < n);
@@ -631,50 +665,10 @@ private:
         const bool patch =
             ! v.groove &&
             ((! v.fixedRhythm() && v.toHits && (v.woggle * v.hitDepth + 50) / 100 * std::max(1, n / 4) >= 50) ||
-             (canRotate && v.toRotate && (v.woggle * v.turnDepth + 50) / 100 * std::max(1, n / 2) >= 50) ||
-             ((v.fixedRhythm() || v.hits > 0) && v.toSlide &&
-              (v.woggle * v.slideDepth + 50) / 100 * std::clamp(n / 4, 1, 8) >= 50));
-        const bool rolls = v.burst > 0 && v.route != 1 && v.canRoll;
-        const bool timing = v.drift > 0 || (v.woggle > 0 && (v.groove || (v.toSlide && v.slide != 0)));
-        const bool accents = v.woggle > 0 && v.route != 1 && v.added.any();
-        const bool feel = timing || accents;
-        const bool changing =
-            ! v.frozen && (phrase || random || patch || v.variesByStep || v.preStepLfo || v.kitVaries);
-        const auto headline = v.performance == 3 ? "BAR HELD"
-                              : v.frozen         ? "FROZEN"
-                              : changing         ? "HITS CAN CHANGE"
-                                                 : "HITS REPEAT";
-        const std::string_view detail = v.performance == 3   ? "Last bar / mutes live"
-                                        : v.performance == 2 ? "One-bar fill"
-                                        : phrase             ? "Four-bar phrase"
-                                        : v.frozen           ? "MIDI FX take"
-                                        : random             ? "RANDOM redraws hits"
-                                        : patch              ? "PATCH moves hits"
-                                        : v.variesByStep     ? "Chance / conditions"
-                                        : v.preStepLfo       ? "Live step LFO"
-                                        : v.kitVaries        ? "KIT follows other hits"
-                                        : v.kitPeers         ? (rolls ? "Live kit + rolls" : "KIT follows mutes")
-                                        : rolls && feel      ? "Rolls + feel vary"
-                                        : rolls              ? "Rolls vary"
-                                        : timing && accents  ? "Timing + accents vary"
-                                        : timing             ? "Timing varies"
-                                        : accents            ? "Accents vary"
-                                                             : kRouteHints[std::clamp(v.route, 0, 2)];
-        const auto ink = changing ? p.warn : p.accent;
-        const float centre = kRouteHint.x + kRouteHint.w * 0.5f;
-        dl.fill(kRouteHint, p.surface2, tk::radiusS);
-        dl.fill({kRouteHint.x, kRouteHint.y, kRouteHint.w, 29}, ink, tk::radiusXs);
-        dl.text(centre, CapMid{kTopMid - 13}, Align::Centre, TextStyleId::ValueS, p.onAccent, headline);
-        char preview[64];
-        auto line = detail;
-        if (! v.enabled && ! v.frozen)
-        {
-            std::snprintf(preview, sizeof preview, "PREVIEW  %.*s", static_cast<int>(detail.size()), detail.data());
-            line = preview;
-        }
-        dl.text(centre, CapMid{kTopMid + 14}, Align::Centre,
-                fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, line, kRouteHint.w - 12),
-                p.text1, line);
+             (canRotate && v.toRotate && (v.woggle * v.turnDepth + 50) / 100 * std::max(1, n / 2) >= 50));
+        const bool changing = ! v.frozen && v.performance != 3 &&
+                              (phrase || random || patch || v.variesByStep || v.preStepLfo || v.kitVaries);
+        buildRhythmBadge(dl, ctx, v, changing);
 
         // Keep the edit range and the number of changed triggers visible before the tap.
         if (perform_ && (v.performance || gesture_ || ribbon_))
@@ -1070,8 +1064,8 @@ private:
     void buildPatch(DrawList& dl, const UiContext& ctx, const GenerateView& v, std::uint32_t liveInk) const
     {
         const auto& p = ctx.palette;
-        const bool patched[kJacks] = {v.toHits, v.toRotate, v.toSlide};
-        const int moves[kJacks] = {v.hitDelta, v.rotDelta, v.liveSlide};
+        const bool patched[kJacks] = {v.toHits, v.toRotate, v.toVel};
+        const int moves[kJacks] = {v.hitDelta, v.rotDelta, 0}; // VEL's live value shows in the tile below
         const float alpha = v.enabled ? (0.35f + 0.65f * static_cast<float>(v.woggle) / 100.0f) : 0.20f;
         const std::uint32_t cable = theme::withOpacity(v.woggle > 0 ? p.mod : liveInk, alpha);
         for (int i = 0; i < kJacks; ++i)
@@ -1105,13 +1099,6 @@ private:
                         moves[i] != 0 ? p.mod : p.text3, amount);
             }
         }
-        // SLIDE lands on the grid or off it.
-        draw::controlFace(dl, p, kSlideModeBtn, pressed_ == kPressedSlideMode ? p.surface3 : p.surface2, tk::radiusS);
-        const auto mode = kSlideNames[v.slide == 1 ? 1 : 0];
-        const auto modeStyle =
-            fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, mode, kSlideModeBtn.w - 8);
-        dl.text(kSlideModeBtn.x + kSlideModeBtn.w * 0.5f, CapMid {kSlideModeBtn.y + kSlideModeBtn.h * 0.5f},
-                Align::Centre, modeStyle, v.toSlide ? p.text1 : p.text3, mode);
     }
 
     // GROOVE shows the range in the actual output row, after routing, conditions and probability.
@@ -1263,12 +1250,6 @@ private:
             dl.fill({kScope.x + 202, kScope.y + 18, 6, 6}, p.text1, 3);
             dl.text(kScope.x + 214, CapMid {kScope.y + 21}, Align::Left, TextStyleId::Caption, p.text1, "DRIFT");
         }
-        if (! v.groove && v.toSlide)
-        {
-            char text[24];
-            slideText(text, sizeof text, "SLIDE ", v.liveSlide, v.slide);
-            dl.text(kScope.x + 10, CapMid{kScope.bottom() - 14}, Align::Left, TextStyleId::Caption, p.mod, text);
-        }
         if (v.drift > 0)
         {
             char text[24];
@@ -1306,6 +1287,8 @@ private:
             char live[24];
             if (v.groove || v.woggle == 0)
                 std::snprintf(live, sizeof live, "KNOB 5");
+            else if (! v.toVel)
+                std::snprintf(live, sizeof live, "VEL OFF");
             else
                 std::snprintf(live, sizeof live, "VEL %d", v.liveVelocity);
             dl.text(r.x + 10, CapMid {r.bottom() - 16}, Align::Left, TextStyleId::Caption,
@@ -1768,7 +1751,7 @@ private:
             setParam("seq.gen.seed", static_cast<float>((v.seed + 1) % 17));
             return true;
         }
-        // WOGGLE's patch: a jack toggles its destination, the switch beside SLIDE its GRID / FREE, tile 1 the INPUT.
+        // WOGGLE's patch: a jack toggles HITS, ROTATE or VEL; tile 1 is the INPUT.
         if (open.woggle)
         {
             if (const int mode = segmentAt(kWoggleMode, 2, x, y); mode >= 0)
@@ -1782,7 +1765,7 @@ private:
                 }
                 return true;
             }
-            const bool patched[kJacks] = {v.toHits, v.toRotate, v.toSlide};
+            const bool patched[kJacks] = {v.toHits, v.toRotate, v.toVel};
             for (int i = 0; i < kJacks; ++i)
                 if (! v.groove && (i != 0 || ! v.fixedRhythm()) && contains(jackRect(i), x, y))
                 {
@@ -1790,12 +1773,6 @@ private:
                     setParam(kJackKeys[i], patched[i] ? 0.0f : 1.0f);
                     return true;
                 }
-            if (! v.groove && contains(kSlideModeBtn, x, y))
-            {
-                pressed_ = kPressedSlideMode;
-                setParam("seq.gen.slide", v.slide == 1 ? 0.0f : 1.0f);
-                return true;
-            }
             if (contains(telemetryRect(1), x, y))
             {
                 pressed_ = kPressedInput;
@@ -1839,9 +1816,8 @@ private:
     static constexpr std::string_view shapeNames[] = {"BODY", "ANSWER", "BREAK", "FILL"};
     static constexpr std::string_view relations[] = {"AUTO", "WITH", "ANSWER", "AVOID"};
     static constexpr std::string_view jams[] = {"STRIP BACK", "LAY BACK", "TRADE HITS", "TURNAROUND"};
-    static constexpr std::string_view depthKeys[] = {"seq.gen.hitDepth", "seq.gen.turnDepth", "seq.gen.slideDepth",
-                                                     "seq.gen.accentDepth"};
-    static constexpr std::string_view depthNames[] = {"HITS", "ROTATE", "SLIDE", "ACCENT"};
+    static constexpr std::string_view depthKeys[] = {"seq.gen.hitDepth", "seq.gen.turnDepth", "seq.gen.velDepth"};
+    static constexpr std::string_view depthNames[] = {"HITS", "ROTATE", "VEL"};
     bool perform_ = false, listening_ = false, latch_ = false;
     int page_ = 0, bank_ = 0, phraseBar_ = 3, gesture_ = 0, ribbon_ = 0;
     static constexpr int kRollStrip = 6;
@@ -1993,10 +1969,10 @@ private:
         }
         else if (page_ == 3)
         {
-            const int values[] = {v.hitDepth, v.turnDepth, v.slideDepth, v.accentDepth};
-            const bool enabled[] = {v.toHits, v.toRotate, v.toSlide, true};
-            for (int i = 0; i < 4; ++i)
-                bar(i, depthNames[i], values[i], i == 3 || (enabled[i] && ! v.groove));
+            const int values[] = {v.hitDepth, v.turnDepth, v.velDepth};
+            const bool enabled[] = {v.toHits, v.toRotate, v.toVel};
+            for (int i = 0; i < 3; ++i)
+                bar(i, depthNames[i], values[i], i == 2 ? (v.groove || v.toVel) : (enabled[i] && ! v.groove));
         }
         else
         {
@@ -2025,7 +2001,7 @@ private:
             setParam("seq.gen.pocket", std::round(std::clamp((x - pad.x - 10) / (pad.w - 20), 0.0f, 1.0f) * 48 - 24));
             setParam("seq.gen.activity", percent((pad.bottom() - 10 - y) / (pad.h - 20)));
         }
-        else if (drag_ >= 1 && drag_ <= 4)
+        else if (drag_ >= 1 && drag_ <= 3)
             setParam(depthKeys[drag_ - 1], value);
         else if (drag_ == 5)
             setParam("seq.gen.balance", value);
@@ -2152,7 +2128,7 @@ private:
             {
                 if (row < 3 && x < 816)
                 {
-                    const bool on[] = {v.toHits, v.toRotate, v.toSlide};
+                    const bool on[] = {v.toHits, v.toRotate, v.toVel};
                     setParam(kJackKeys[row], on[row] ? 0.0f : 1.0f);
                 }
                 else
@@ -2197,6 +2173,8 @@ private:
     mutable int wheelSize_ = 0;
     mutable int drawnBar_ = 0;
     mutable bool drawnPlaying_ = false;
+    mutable std::uint64_t drawnRhythmTick_ = 0;
+    mutable bool rhythmShifts_ = false;
     int dragSteps_ = 0;
     std::uint16_t dragScope_ = 0;
     std::uint64_t dragProject_ = 0;

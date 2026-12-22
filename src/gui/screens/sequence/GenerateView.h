@@ -36,8 +36,7 @@ struct GenerateControls
     int rests = 0;
     int hitDepth = 100;
     int turnDepth = 100;
-    int slideDepth = 100;
-    int accentDepth = 100;
+    int velDepth = 100; // VEL: velocity accents, scaled by WOGGLE
     int kit = 0; // saved role selector, 1 follows the sample
     std::string_view roleName{}; // resolved role, empty for the manual cell
     int linked = 0;
@@ -58,13 +57,12 @@ struct GenerateControls
     int seed = 0;  // 0 = LINK, 1..16
     int cell = 0;  // 0 EUCLID, then the rhythms, then RANDOM (seq.gen.cell)
     std::string_view cellName = "EUCLID"; // static text
-    // WOGGLE's patch: its destinations, the value that feeds them, and how SLIDE lands
+    // WOGGLE's patch: its destinations (HITS, ROTATE, VEL) and the value that feeds them
     bool groove = false; // accent and time the cell without moving its hits
     bool toHits = true;
     bool toRotate = true;
-    bool toSlide = false;
+    bool toVel = true;
     int input = 0; // 0 WOGGLED, 1 STEPPED (seq.gen.input)
-    int slide = 0; // 0 GRID, 1 FREE (seq.gen.slide)
     int drift = 0; // 0..100: how far the woggle's voltage moves each step's timing (seq.gen.drift)
     int clock = 0;     // 0 SYNC (RATE), 1 FREE (FREE RATE) (seq.gen.clock)
     int freeRate = 10; // index into model::kGenFreeHz (seq.gen.freeRate)
@@ -101,7 +99,6 @@ struct GenerateView : GenerateControls
     int liveRotate = 0;
     int hitDelta = 0;
     int rotDelta = 0;
-    int liveSlide = 0; // 1/48 step a hit starting now would slide (whole steps on GRID)
     static constexpr int kDriftUnits = 960; // engine::seq::kGenDriftUnits
     int liveDrift = 0; // DRIFT of a step playing now, in 1/kDriftUnits step
     int liveVelocity = 100;
