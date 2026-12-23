@@ -406,6 +406,7 @@ private:
     }
     void replayBar(const Where&, double, double, notes::NoteRouter&, int) noexcept;
     struct GenStep;
+    static constexpr double kNever = -1.0e300;
     // GENERATE's decision for a grid point of a GENERATE track, made before the block places its note (DRIFT and
     // GROOVE can time it off the point) and kept until the point sounds. GenStep says how to place it.
     GenStep& keptStep(std::size_t track, GenClock clock) noexcept;
@@ -422,9 +423,9 @@ private:
     // The point's time came in this block (decision `d`): it never sounds again this run. A GROOVE hit it plays is
     // remembered by its tick.
     void markHeard(GenStep& m, const GenDecision& d, int track) noexcept;
-    // A point a block saw ahead (decision `d`). Until it sounds, if it was timed off its grid point, the step loop keeps
+    // A point whose step has come while its note is still ahead, at `at` (decision `d`). Until it sounds, if it was timed off its grid point, the step loop keeps
     // looking around the block for its track: a knob may move it back before a later block.
-    void markAhead(GenStep& m, const GenDecision& d, int track) noexcept;
+    void markAhead(GenStep& m, const GenDecision& d, int track, double at) noexcept;
     // Tracks with such a point (genAhead_), refreshed once a block.
     unsigned genPending() noexcept;
     // The decision as it sounds: a GROOVE hit already heard at this tick (before the loop changed) is not heard again.
@@ -557,9 +558,9 @@ private:
         std::uint64_t seed = 0, starts = 0;
         std::uint32_t epoch = 0;
         int phase = -1, span = 0; // phase −1: empty
+        double due = kNever; // when it was to sound as a block last saw it still to come (PPQ)
         bool stored = false;
-        bool ahead = false; // a block saw the note after its end (the point is still to come)
-        bool off = false;   // ... timed off its grid point (DRIFT, GROOVE)
+        bool off = false;   // still to come, timed off its grid point (DRIFT, GROOVE)
         bool heard = false; // the point's time came: it sounded, or was passed over, in this run
         GenDecision decision {};
     };

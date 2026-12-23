@@ -863,3 +863,28 @@ TEST_CASE("GENERATE switched off over a step leaves it silent when it comes back
     r.runUntilPpq(2.9);
     CHECK(notes() == 2);
 }
+
+TEST_CASE("A GENERATE step that SWING passed over never comes back later", "[seq][generative][live]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {}));
+    auto g = fourOnFloor();
+    g.rotate = 1; // on steps 2, 6, 10 and 14, which SWING delays
+    const auto turn = [&](int swing, int offset, int pocket) {
+        r.seq.setSwing(swing);
+        r.seq.setTrackOffset(0, 0, offset);
+        g.pocket = static_cast<std::int8_t>(pocket);
+        r.seq.setGenerative(0, 0, g);
+    };
+    const auto notes = [&] { return r.of(NoteKind::On, 0).size(); };
+    turn(225, 10, 0);
+    r.clock.play();
+    r.runUntilPpq(1.3); // step 6 has come round, and its note waits until 1.49
+    REQUIRE(notes() == 1);
+    turn(0, 0, 0);
+    r.runUntilPpq(1.5);
+    CHECK(notes() == 1);
+    turn(100, 0, 1); // the track is watched off its grid again
+    r.runUntilPpq(2.2);
+    CHECK(notes() == 1);
+}

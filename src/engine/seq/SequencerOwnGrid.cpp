@@ -209,16 +209,16 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             double at = u + shift;
             const bool future = at >= hi;
             if (gs != nullptr && future && gridAt < hi)
-                markAhead(*gs, d, t);
+                markAhead(*gs, d, t, at);
             if (future && (! c.zeroVelocity() || at >= scanHi))
                 continue;
             if (! moved)
             {
-                // A GENERATE point that was still to come (seen ahead, or its step is in this block) and that a knob has
+                // A GENERATE point that was still to come (as last seen, or its step is in this block) and that a knob has
                 // since moved before this block plays now, late, rather than not at all.
                 if (at < lo)
                 {
-                    if (gs == nullptr || ! (gs->ahead || (swung >= lo && ! ctxReset_)))
+                    if (gs == nullptr || ! (gs->due >= lo || (swung >= lo && ! ctxReset_)))
                         continue;
                     at = a;
                 }

@@ -258,7 +258,7 @@ Sequencer::GenStep& Sequencer::genStep(const GenSpec& spec, bool stored, int pha
         return decide(spec, stored, phase, span, clock, seed_, starts_, &randomHalf_[t], RollContext {.defer = true});
     };
     if (! same)
-        m = {spec, clock, seed_, starts_, genEpoch_, phase, span, stored, false, false, false, decided()};
+        m = {spec, clock, seed_, starts_, genEpoch_, phase, span, kNever, stored, false, false, decided()};
     else if (! m.heard && (m.stored != stored || ! sameBytes(m.spec, spec)))
     {
         // A knob moved before the point sounded: decide it again, as it now plays.
@@ -304,9 +304,9 @@ GenDecision Sequencer::heardDecision(const GenStep& m, const GenSpec& spec, bool
     return d;
 }
 
-void Sequencer::markAhead(GenStep& m, const GenDecision& d, int track) noexcept
+void Sequencer::markAhead(GenStep& m, const GenDecision& d, int track, double at) noexcept
 {
-    m.ahead = true;
+    m.due = at;
     if (m.heard || d.drift == 0)
         return;
     m.off = true;
@@ -1204,16 +1204,16 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             double at = u + shift[static_cast<std::size_t>(t)];
             const bool future = at >= hi;
             if (gs != nullptr && future && gridAt < hi)
-                markAhead(*gs, d, t);
+                markAhead(*gs, d, t, at);
             if (future && (! c.zeroVelocity() || at >= scanHi))
                 continue;
             if ((segMoved_ >> t & 1u) == 0)
             {
-                // A GENERATE point that was still to come (seen ahead, or its step is in this block) and that a knob has
+                // A GENERATE point that was still to come (as last seen, or its step is in this block) and that a knob has
                 // since moved before this block plays now, late, rather than not at all.
                 if (at < lo)
                 {
-                    if (gs == nullptr || ! (gs->ahead || (grid >= lo && ! ctxReset_)))
+                    if (gs == nullptr || ! (gs->due >= lo || (grid >= lo && ! ctxReset_)))
                         continue;
                     at = a;
                 }
