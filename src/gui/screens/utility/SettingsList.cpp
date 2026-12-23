@@ -580,8 +580,10 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 {
                     r.kind = SettingsRow::Kind::Info;
                     const auto& value = it->second;
-                    r.info = "=CONFIG " + (value == "1" ? "ON" : value == "0" ? "OFF" : value == "auto" ? "AUTO"
-                                           : value == "off" ? "OFF" : value);
+                    r.info = "=CONFIG " + (value == "0" || value == "off" ? "OFF"
+                                           : value == "1"                 ? "ON"
+                                           : value == "auto"              ? "AUTO"
+                                                                          : value);
                     rows.push_back(std::move(r));
                     continue;
                 }

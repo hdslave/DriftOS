@@ -540,6 +540,32 @@ TEST_CASE("snapshot.utility: AUDIO hides setup until opened, BACK returns to the
     CHECK_FALSE(drewText(fx, "MAC IP 1"));
 }
 
+TEST_CASE("snapshot.utility: a launch route locks CONNECTION and says what it is", "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    for (const auto& [launch, shown] : {std::pair{"auto", "CONFIG AUTO"}, {"off", "CONFIG OFF"},
+                                        {"192.168.1.20", "CONFIG 192.168.1.20"}})
+    {
+        CAPTURE(launch);
+        u::forgetUtilityFocus();
+        snapshot::ShellFixture fx;
+        u::UtilityView view;
+        view.unitAudio = true;
+        view.audioOverrides["driftnet.mode"] = launch;
+        fx.views[std::string(u::kUtilityView)] = &view;
+        REQUIRE(fx.shell->open("utility.networkAudio"));
+        fx.settle();
+        CHECK(drewText(fx, "CONNECTION"));
+        CHECK(drewText(fx, shown));
+        CHECK_FALSE(drewText(fx, "MAC IP 1")); // the launch address, not these fields, is in use
+        const auto mode = fx.values.get("driftnet.mode", 0);
+        push(fx);
+        turn(fx, -1);
+        push(fx);
+        CHECK(fx.values.get("driftnet.mode", 0) == mode);
+    }
+}
+
 TEST_CASE("snapshot.utility: project values are written on commit only", "[snapshot]")
 {
     gui::screens::utility::forgetUtilityFocus();
