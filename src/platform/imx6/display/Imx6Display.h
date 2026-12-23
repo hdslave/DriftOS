@@ -9,7 +9,7 @@
 // flavour.
 //
 // Settings: display=fb | x11 (default: fb, x11 when there is no frame buffer and DISPLAY is set), fb_device=/dev/fb0,
-// backlight=<sysfs dir> (default /sys/class/backlight/pwm-backlight.1, "none" = off).
+// backlight=<sysfs dir> (default /sys/class/backlight/pwm-backlight.1, on Linux 6.12 pwm-backlight; "none" = off).
 // Direct GLES2 requires fb_device to refer to the primary framebuffer. Other nodes use the software renderer.
 #pragma once
 

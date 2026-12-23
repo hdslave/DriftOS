@@ -107,7 +107,7 @@ private:
 
 Imx6Display::Imx6Display(const hal::PlatformSettings& settings)
     : fbDevice_(shared::setting(settings, "fb_device", kPrimaryFb)),
-      backlightDir_(shared::setting(settings, "backlight", "/sys/class/backlight/pwm-backlight.1"))
+      backlightDir_(shared::setting(settings, "backlight", defaultBacklightDir("/sys/class/backlight").string()))
 {
     fb_ = ::open(fbDevice_.c_str(), O_RDWR | O_CLOEXEC);
     const auto which = shared::setting(settings, "display");

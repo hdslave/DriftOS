@@ -60,6 +60,11 @@ TEST_CASE("The backlight's raw value: rounded, never black above zero, clamped")
     CHECK(backlightValue(0.0f, 248) == 0);
     CHECK(backlightValue(0.001f, 248) == 1);
     CHECK(backlightValue(2.0f, 7) == 7);
+    // Linux 6.12 has five steps: LCD BRIGHTNESS 1 to 5 are the steps, and the dimmed screen is the lowest
+    for (int step = 1; step <= 5; ++step)
+        CHECK(backlightValue(0.2f * static_cast<float>(step), 5) == step);
+    CHECK(backlightValue(0.1f, 5) == 1);
+    CHECK(backlightValue(0.02f, 5) == 1);
     CHECK(backlightValue(-1.0f, 7) == 0);
     CHECK(backlightValue(0.5f, 0) == 0); // no device
 }
