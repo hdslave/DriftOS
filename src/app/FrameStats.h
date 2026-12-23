@@ -1,6 +1,9 @@
 // Frame diagnostics (audio_diagnostics=1): what the GUI's frames cost on the UI thread and what they hand the GPU,
 // summed up in the shutdown summary as "gui" lines beside the "dsp" ones (GuiHost::reportFrameStats).
 //
+// Where frames follow the display (app/FramePacer.h), "frame present" and "frame total" hold the GPU's work and the
+// wait for the refresh too; the loop's own line at the end says how long that wait is on average.
+//
 // GuiHost makes one FrameStats when diagnostics are on and feeds it one FrameSample per drawn frame. Fixed memory: no
 // allocation or log line per frame. With diagnostics on, frame() reads the clock once per tick and twice more when it
 // draws; with them off there is no FrameStats and frame() reads no clock for it. UI thread only.
@@ -40,7 +43,7 @@ struct FrameSample
 {
     std::int64_t intervalNs = -1; // since the previous frame's start when the tick before this one drew too; -1: none
     std::int64_t buildNs = 0;     // frame() up to the renderer: the engine feeds, the UI state, the shell's DrawList
-    std::int64_t totalNs = 0;     // the whole frame(), renderer and present included
+    std::int64_t totalNs = 0;     // the whole frame(), renderer, present and its waits included
     long screenPixels = 0;        // the renderer's surface (partial against full frames)
 };
 

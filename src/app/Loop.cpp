@@ -31,6 +31,11 @@ Loop::Loop(hal::Platform& platform, LoopOptions options, base::os::TerminationRe
                 APP_LOG_INFO("loop", "GLES2: %s, %s", reinterpret_cast<const char*>(gl->getString(hal::gl::kRenderer)),
                              reinterpret_cast<const char*>(gl->getString(hal::gl::kVersion)));
         options_.frameHz = d->mode().refreshHz > 0 ? d->mode().refreshHz : options_.frameHz;
+        if (surface_ && surface_->showing() != hal::Showing::Unknown)
+        {
+            pacer_.emplace(platform_.clock(), *d, *surface_, options_.frameHz);
+            surface_->setBeforeShown([this] { pacer_->beforeShown(); });
+        }
         if (options_.showStartupFrame)
             drawFrame(0); // the launcher receipt still belongs to the first frame of run()
     }
@@ -179,6 +184,8 @@ LoopResult Loop::run()
     {
         if (idle && wake != nullptr)
             wake->consume(); // before draining, so an event queued during the frame still wakes the next wait
+        if (pacer_)
+            pacer_->begin();
         if (! platform_.pumpEvents())
         {
             r.windowClosed = true;
@@ -187,6 +194,8 @@ LoopResult Loop::run()
         const bool input = drainInput(panel, r, held);
         if (frameHook_)
             frameHook_();
+        if (pacer_ && quit_.load(std::memory_order_relaxed))
+            pacer_->rest(); // the last frame shows at once
         const bool drew = drawFrame(r.frames++);
         if (drew && ! presented_)
         {
@@ -213,6 +222,13 @@ LoopResult Loop::run()
         if (idle != wasIdle)
             next = now;
         next += idle ? std::max<std::int64_t>(frameNs, idleTickNs) : frameNs;
+        if (pacer_)
+        {
+            if (idle)
+                pacer_->rest();
+            else
+                next = pacer_->next(next);
+        }
         if (next <= now)
             next = now; // Resume immediately and give the following update a full frame period.
         else if (idle && wake != nullptr)
@@ -226,6 +242,15 @@ LoopResult Loop::run()
         }
         else
             clock.sleepUntilNs(next);
+    }
+    if (pacer_ && pacer_->following())
+    {
+        const auto& t = pacer_->tally();
+        APP_LOG_INFO("loop", "frames at %.3f Hz: %llu shown as a refresh began, %llu later, %.2f ms held on average, %llu looks",
+                     pacer_->refreshHz(), static_cast<unsigned long long>(t.onTime),
+                     static_cast<unsigned long long>(t.late),
+                     t.heldNs * 1e-6 / static_cast<double>(std::max<std::uint64_t>(t.onTime, 1)),
+                     static_cast<unsigned long long>(t.looks));
     }
     return r;
 }
