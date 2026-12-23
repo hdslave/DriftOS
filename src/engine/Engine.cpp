@@ -244,7 +244,7 @@ void Engine::setPatternMask(int scene, int pattern, bool solo, std::uint16_t mas
     switcher_.setPatternMuteSolo(s, p, solo ? switcher_.patternMute(s, p) : mask, solo ? mask : switcher_.patternSolo(s, p));
 }
 
-void Engine::activateScene(int s) noexcept
+void Engine::activateScene(int s, std::uint16_t heard) noexcept
 {
     s &= kScenes - 1;
     for (int t = 0; t < kTracks; ++t)
@@ -262,7 +262,8 @@ void Engine::activateScene(int s) noexcept
         slicePads_.setMap(t, m);
         sources_.sample(t).voice().setWaveTable(waveTables_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
     }
-    for (int t = 0; t < kTracks; ++t) // the outgoing scene's instruments fade (InstrumentSource.h)
+    // The outgoing scene's instruments fade (InstrumentSource.h), those of its muted tracks unheard.
+    for (int t = 0; t < kTracks; ++t)
     {
         auto* next = instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
         auto* old = sources_.instrument(t);
@@ -271,7 +272,7 @@ void Engine::activateScene(int s) noexcept
             midi_.leaveInstrument(t, *old); // a keyboard's sustain pedal is lifted on the one being left
             leaveStripBend(t, old);
         }
-        sources_.setInstrument(t, next, true);
+        sources_.setInstrument(t, next, true, (heard >> t & 1u) != 0);
         if (next != nullptr && next != old)
             returnStripBend(t, next);
     }
@@ -954,6 +955,7 @@ void Engine::stepEvents() noexcept
     const auto sampleScaleHits = stepProducers();  // 6
     stepModulation();                              // 7
     midi_.processOut(ctx_, sampleScaleHits);       // 8
+    sources_.setStepsMuted(mixer_.stepsMutedMask());
     sources_.finishHandovers();                    // (UNFREEZE at a top: before the tracks render on their threads)
 }
 
@@ -1047,6 +1049,7 @@ void Engine::stepTransport() noexcept
     chain_.process(ctx_, b.timing, switcher_, chainPlan_);
     arranger_.process(ctx_, b.timing, switcher_, transport_, arrangementPlan_);
     const double tempoBefore = transport_.bpm();
+    const std::uint16_t heard = mixer_.audibleMask(); // the switch brings the new scene's mutes
     const auto r = switcher_.process(ctx_, b.timing, transport_, mixer_, events_);
     arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
     // A take of bars that starts at this switch, or at the queued one, lasts them at the tempo set there (SCENE BPM, an
@@ -1056,7 +1059,7 @@ void Engine::stepTransport() noexcept
     b.timing.nextSwitchBarBpm = queuedBpm > 0.0 ? transport_.transport().barBpmAt(queuedBpm) : 0.0;
     if (r.sceneChanged)
     {
-        activateScene(b.timing.scene);
+        activateScene(b.timing.scene, heard);
         if (r.frame > 0)
             for (int t = 0; t < kTracks; ++t)
                 sources_.thru(t).scheduleInput(r.frame);

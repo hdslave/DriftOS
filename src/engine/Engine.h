@@ -352,7 +352,7 @@ public:
     void setAnalogFilter(int scene, const afs::AfsConfig& config) noexcept;
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
-    void activateScene(int s) noexcept;
+    void activateScene(int s, std::uint16_t heard = 0xFFFF) noexcept; // heard: the outgoing scene's audible tracks
     void selectFrozenRegions() noexcept; // active pattern regions for pads and subsequent channel locks
     void leaveStripBend(int t, sources::InstrumentSource* old) noexcept;
     void returnStripBend(int t, sources::InstrumentSource* next) noexcept;

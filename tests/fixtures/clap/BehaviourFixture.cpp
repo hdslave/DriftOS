@@ -526,7 +526,7 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
             applyEvent(p, e, pr->out_events);
             ++next;
         }
-        float v = pulse ? 1.0f : 0.0f;
+        float v = pulse ? 1.0f : gInfo.drone.load();
         if (sequence)
         {
             const auto step = stepAt(i);

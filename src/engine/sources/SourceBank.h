@@ -83,7 +83,13 @@ public:
     void setNoteSink(int track, notes::NoteSink* sink) noexcept { noteSinks_[idx(track)] = sink; }
     // The PLUGIN track's instrument (null = none). fade: the old one fades out (scene switch); else it is dropped
     // at once (it is being retired). The engine calls forget() for an object it no longer holds anywhere.
-    void setInstrument(int track, InstrumentSource* inst, bool fade) noexcept;
+    // heard = false: the old scene had the track muted, so nothing of it may come out of the new scene's: the old
+    // instrument, and any still fading, lets go unheard (InstrumentSource::drop) as the track renders next.
+    void setInstrument(int track, InstrumentSource* inst, bool fade, bool heard = true) noexcept;
+    // The tracks muted with MUTE MODE = STOP STEPS in this block (Mixer::stepsMuted), before they render: a PLUGIN
+    // track's plug-in plays them with the transport stopped, so that a sequence of its own stops with the steps. It
+    // starts at the song position once the track is unmuted.
+    void setStepsMuted(std::uint16_t tracks) noexcept { stepsMuted_ = tracks; }
     void forget(const InstrumentSource* inst) noexcept;
     // Track exchange (Engine::exchangeTracks, current scene): tracks a and b swap what sounds on them, the sample
     // instrument with its envelope lane, the thru source, the instrument and the ones still fading, and the type, so
@@ -130,7 +136,7 @@ private:
     void endCarry(int track) noexcept; // at once (cancelCarry)
     void withhold(int track, std::int32_t id) noexcept;
     bool withheld(int track, std::int32_t id) noexcept; // and forgets it
-    std::uint16_t divert_ = 0;
+    std::uint16_t divert_ = 0, stepsMuted_ = 0;
     // A sounding note of a PLUGIN track: the trigger that started it (the router's noteId), its own id and pitch.
     struct PluginNote
     {
@@ -150,6 +156,7 @@ private:
     {
         InstrumentSource* source = nullptr;
         double stopPpq = 0.0;
+        bool heard = true; // false: it lets go in its next render, unheard
     };
     static std::size_t idx(int track) noexcept { return static_cast<std::size_t>(track & (kTracks - 1)); }
 

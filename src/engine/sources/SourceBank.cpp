@@ -193,6 +193,15 @@ BlockContext stoppedAt(const BlockContext& ctx) noexcept
     c.ppqEnd = c.ppqStart;
     return c;
 }
+
+// The context of a plug-in whose track STOP STEPS mutes: the transport stopped, but a STOP still ends its notes.
+BlockContext stepsMutedAt(const BlockContext& ctx) noexcept
+{
+    auto c = stoppedAt(ctx);
+    c.stoppedThisBlock = ctx.stoppedThisBlock;
+    c.hardStopThisBlock = ctx.hardStopThisBlock;
+    return c;
+}
 } // namespace
 
 void SourceBank::handOver(int frame, double ppq, bool wrap, bool midPass, const BlockContext& ctx) noexcept
@@ -620,9 +629,12 @@ void SourceBank::setStockPlayback(bool on) noexcept
     envelopes_.setStockPlayback(on);
 }
 
-void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noexcept
+void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade, bool heard) noexcept
 {
     auto& cur = instruments_[idx(track)];
+    if (fade && ! heard) // the scenes before the one being left too: the mute held their tails back
+        for (auto& f : fading_[idx(track)])
+            f.heard = false;
     if (cur == inst)
         return;
     if (cur != nullptr && carrying(track))
@@ -636,13 +648,14 @@ void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noe
     forgetPluginNotes(track); // the one leaving ends its notes itself (allNotesOff, or it is dropped)
     if (cur != nullptr && fade)
     {
-        cur->allNotesOff(0);
+        if (heard)
+            cur->allNotesOff(0);
         auto& f = fading_[idx(track)];
         if (auto* oldest = f[kFading - 1].source; oldest != nullptr && ctx_ != nullptr)
             oldest->drop(*ctx_);              // it is never rendered again: it lets go now, not when it is torn down
         for (int i = kFading - 1; i > 0; --i) // the oldest fade is dropped
             f[static_cast<std::size_t>(i)] = f[static_cast<std::size_t>(i - 1)];
-        f[0] = {cur, ctx_ != nullptr ? ctx_->ppqStart : 0.0};
+        f[0] = {cur, ctx_ != nullptr ? ctx_->ppqStart : 0.0, heard};
     }
     cur = inst;
 }
@@ -764,6 +777,8 @@ bool SourceBank::renderHandover(int track, InstrumentSource& inst, const BlockCo
     from.frames = kBlockFrames - f;
     from.ppqStart = splitPpq_[t];
     from.startedThisBlock = true;
+    if ((stepsMuted_ >> t & 1u) != 0)
+        from = stepsMutedAt(from);
     alignas(16) float fl[kBlockFrames];
     alignas(16) float fr[kBlockFrames];
     if (input.left)
@@ -807,10 +822,12 @@ bool SourceBank::render(int track, const float* const* in, int numIn, float* l, 
             if (numIn > model::input::kInLineR)
                 input.right = in[model::input::kInLineR];
         }
+        const bool stepsMuted = (stepsMuted_ >> t & 1u) != 0 && types_[t] == notes::TrackType::Plugin;
         if (split_[t] >= 0)
             wrote = renderHandover(track, *inst, ctx, l, r, wrote, input) || wrote;
         else
-            wrote = renderInstrument(*inst, carrying(track) ? stoppedAt(ctx) : ctx, l, r, wrote, input) || wrote;
+            wrote = renderInstrument(*inst, carrying(track) ? stoppedAt(ctx) : stepsMuted ? stepsMutedAt(ctx) : ctx, l,
+                                     r, wrote, input) || wrote;
     }
     for (auto& f : fading_[t])
     {
@@ -820,6 +837,12 @@ bool SourceBank::render(int track, const float* const* in, int numIn, float* l, 
         auto tail = ctx;
         tail.playing = tail.startedThisBlock = tail.stoppedThisBlock = false;
         tail.ppqStart = tail.ppqEnd = f.stopPpq;
+        if (! f.heard)
+        {
+            f.source->drop(tail);
+            f = {};
+            continue;
+        }
         wrote = renderInstrument(*f.source, tail, l, r, wrote) || wrote;
         if (! f.source->sounding())
             f = {};

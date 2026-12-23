@@ -216,7 +216,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 
 ![Check MUTE and SOLO on each strip. The last two meters show the send return and master.](images/mixer.png)
 
-**One part.** In MUTE mode press a pad. STOP SOUND silences its sound. STOP STEPS suppresses its sequenced hits, useful when you still want to play the pad. Set this per track in TRACK SETTING.
+**One part.** In MUTE mode press a pad. **MUTE MODE** in TRACK MENU sets what that does, track by track. STOP SOUND silences everything the track plays. A plug-in's held notes, drones and own sequence go quiet too and are heard again when you unmute. STOP STEPS suppresses only the sequenced hits, useful when you still want to play the pad. A plug-in's own sequence stops with them and returns in time. Notes that are already ringing carry on.
 
 **A short list.** Hold MUTE and press each pad you want to solo. Repeat to remove a solo. SHIFT + MUTE + pad mutes the others. Repeat to unmute all. Outside MUTE, SHIFT + pad pauses a track, subject to TRACK MODE.
 

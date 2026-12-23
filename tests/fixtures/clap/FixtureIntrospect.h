@@ -40,6 +40,7 @@ struct FixtureIntrospect
     std::atomic<int> releaseFrames {128};        // the sound after a note off
     std::atomic<std::uint32_t> outputChannels {2};
     std::atomic<bool> localSequence {false};     // keep a local sequence running with the host stopped
+    std::atomic<float> drone {0.0f};             // a level it sounds at with no note held (× 0.5 L, × 0.25 R, × Gain)
     std::atomic<int> sequenceRestBlocks {0};    // play a pulse after this many silent blocks in PLAY
     std::atomic<bool> refuseActivate {false};    // activate() fails (counted in activates)
     std::atomic<bool> refuseInit {false};        // the plug-in's init() fails (not counted in inits)
@@ -90,6 +91,7 @@ struct FixtureIntrospect
         releaseFrames = 128;
         outputChannels = 2;
         localSequence = false;
+        drone = 0.0f;
         sequenceRestBlocks = 0;
         refuseActivate = false;
         refuseInit = false;
