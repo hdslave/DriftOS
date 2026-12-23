@@ -216,12 +216,34 @@ void Sequencer::arrangeAround(const Where& w, const PatternData& pattern) noexce
     performance_.dirty = true;
 }
 
+// Where a track keeps the point. A loop that starts again within a step of its last one has two points on the same index,
+// and each has to remember on its own that it sounded.
+Sequencer::GenStep& Sequencer::keptStep(std::size_t track, GenClock clock) noexcept
+{
+    auto& kept = genSteps_[track];
+    const auto away = [&](const GenStep& m) {
+        return m.epoch == genEpoch_ && m.phase >= 0 ? std::abs(m.clock.tick - clock.tick)
+                                                    : std::numeric_limits<long long>::max();
+    };
+    auto& own = kept[static_cast<std::size_t>(base::floorDivNear(clock.tick, static_cast<std::int64_t>(std::max(1, clock.stride))) & (kGenSteps - 1))];
+    if (const auto d = away(own); d == 0 || d >= static_cast<long long>(clock.stride) * (kGenSteps / 2))
+        return own;
+    auto* place = &own;
+    for (auto& m : kept)
+    {
+        if (away(m) == 0)
+            return m;
+        if (away(m) > away(*place))
+            place = &m;
+    }
+    return *place;
+}
+
 Sequencer::GenStep& Sequencer::genStep(const GenSpec& spec, bool stored, int phase, int span, GenClock clock,
                                         int track) noexcept
 {
     const auto t = static_cast<std::size_t>(track & kTrackMask);
-    const auto point = base::floorDivNear(clock.tick, static_cast<std::int64_t>(std::max(1, clock.stride)));
-    auto& m = genSteps_[t][static_cast<std::size_t>(point & (kGenSteps - 1))];
+    auto& m = keptStep(t, clock);
     const bool same = m.epoch == genEpoch_ && m.phase == phase && m.span == span && m.clock.tick == clock.tick &&
                       m.clock.stride == clock.stride && m.seed == seed_ && m.starts == starts_;
     const auto decided = [&]
@@ -1181,7 +1203,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const double u = grid + off * offsetPpq; // the step without SHIFT
             double at = u + shift[static_cast<std::size_t>(t)];
             const bool future = at >= hi;
-            if (gs != nullptr && future)
+            if (gs != nullptr && future && gridAt < hi)
                 markAhead(*gs, d, t);
             if (future && (! c.zeroVelocity() || at >= scanHi))
                 continue;

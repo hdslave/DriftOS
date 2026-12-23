@@ -799,3 +799,67 @@ TEST_CASE("The stage suppresses new movement while a live bar is held", "[genera
     CHECK(r.seq.performanceStatus() == 3);
     CHECK(r.seq.routerDropped() == 0);
 }
+
+TEST_CASE("GENERATE plays every step of a loop that starts again within a step once", "[seq][generative][live]")
+{
+    // 19 steps are nine and a half of a 1/8 track's: its last step and the first of the next pass overlap.
+    constexpr int kSteps = 19;
+    for (const auto rate : {model::TrackRate::Eighth, model::TrackRate::EighthTriplet, model::TrackRate::Quarter})
+        for (const int pocket : {-24, 0, 24})
+        {
+            CAPTURE(static_cast<int>(rate), pocket);
+            Rig r;
+            auto p = pattern(kSteps, 0, {});
+            p.loops.rate[0] = rate;
+            p.loops.reset = model::PhaseReset::Pattern;
+            r.setPattern(0, 0, p);
+            auto g = fourOnFloor();
+            g.hits = g.length;
+            g.pocket = static_cast<std::int8_t>(pocket);
+            r.seq.setGenerative(0, 0, g);
+            r.clock.play();
+            constexpr int kPasses = 4;
+            const double pass = kSteps * 0.25, end = kPasses * pass - 0.07; // clear of any note
+            r.runUntilPpq(kPasses * pass);
+            const double step = r.seq.installed(0, 0)->grids[0].step;
+            const double late = r.seq.generative(0, 0).pocketUnits * 0.25 / engine::seq::kGenDriftUnits;
+            int due = 0, played = 0;
+            for (int n = 0; n < kPasses; ++n)
+                for (double at = 0.0; at < pass - 1e-9; at += step)
+                    due += n * pass + at + late >= 0.0 && n * pass + at + late < end;
+            for (const auto& h : r.of(NoteKind::On, 0))
+                played += static_cast<double>(h.frame) * r.clock.ppqPerFrame() < end;
+            CHECK(played == due);
+        }
+}
+
+TEST_CASE("GENERATE switched off over a step leaves it silent when it comes back", "[seq][generative][live]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {}));
+    auto g = fourOnFloor();
+    g.pocket = 24; // late: the note is still to come when its step has passed
+    const auto turn = [&](bool on, int pocket) {
+        g.enabled = on;
+        g.pocket = static_cast<std::int8_t>(pocket);
+        r.seq.setGenerative(0, 0, g);
+    };
+    const auto notes = [&] { return r.of(NoteKind::On, 0).size(); };
+    turn(true, 24);
+    r.clock.play();
+    r.runUntilPpq(0.9);
+    REQUIRE(notes() == 1);
+    turn(false, 24);
+    r.runUntilPpq(1.02);
+    turn(true, 0);
+    r.runUntilPpq(1.9);
+    CHECK(notes() == 1);
+
+    // Its step came round while it played: a knob that pulls the note back plays it now, once.
+    turn(true, 24);
+    r.runUntilPpq(2.02);
+    REQUIRE(notes() == 1);
+    turn(true, 0);
+    r.runUntilPpq(2.9);
+    CHECK(notes() == 2);
+}

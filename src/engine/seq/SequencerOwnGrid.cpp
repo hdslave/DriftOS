@@ -208,7 +208,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const double u = swung + off * kOffsetPpq + static_cast<double>(d.drift) * g.step / kGenDriftUnits;
             double at = u + shift;
             const bool future = at >= hi;
-            if (gs != nullptr && future)
+            if (gs != nullptr && future && gridAt < hi)
                 markAhead(*gs, d, t);
             if (future && (! c.zeroVelocity() || at >= scanHi))
                 continue;

@@ -408,6 +408,7 @@ private:
     struct GenStep;
     // GENERATE's decision for a grid point of a GENERATE track, made before the block places its note (DRIFT and
     // GROOVE can time it off the point) and kept until the point sounds. GenStep says how to place it.
+    GenStep& keptStep(std::size_t track, GenClock clock) noexcept;
     GenStep& genStep(const GenSpec& spec, bool stored, int phase, int span, GenClock clock, int track) noexcept;
     bool finishGenerated(const Where&, const PatternData&, const notes::NoteRouter&, const GenStep&,
                          GenDecision, StepCell&, int track, double gridPpq, bool swung) noexcept;
