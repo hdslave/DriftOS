@@ -39,6 +39,7 @@ struct PluginPageView
     };
     Status status = Status::None;
     std::string_view name, vendor, error;
+    bool lineIn = false; // the instrument hears LINE IN L/R (org.sixteen.audio-input's live route)
     int page = 0, pages = 0; // the encoders' page and how many there are
     std::string_view pageName;
     std::array<PluginParamView, kSlots> slots {};

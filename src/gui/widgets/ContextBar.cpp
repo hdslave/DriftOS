@@ -285,7 +285,8 @@ RectF ContextBar::presetPrevRect() noexcept
 RectF ContextBar::presetKeyRect() noexcept
 {
     const auto r = presetPrevRect();
-    return {r.x - 8 - 64, r.y, 64, r.h};
+    constexpr float width = 88; // REPLACE, the longest one
+    return {r.x - 8 - width, r.y, width, r.h};
 }
 
 RectF ContextBar::presetKeyHit() noexcept

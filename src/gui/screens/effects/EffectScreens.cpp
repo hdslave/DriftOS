@@ -702,14 +702,14 @@ public:
             return v->slots[static_cast<std::size_t>(slot_)];
         return host_ != nullptr && isPlugin() ? plugin().presets.source : nullptr; // an app without "fx.presets"
     }
-    // The card's FX key (SELECT FX) while the plug-in's own screen fills the page (the header's is not drawn then).
+    // The card's REPLACE key (SELECT FX) while the plug-in's own screen fills the page (the header's is not drawn then).
     std::string_view presetKey() const override
     {
         if (host_ == nullptr)
             return {};
         const ViewHold hold{*this}; // the context bar asks every frame
         refresh();
-        return editing() ? std::string_view{"FX"} : std::string_view{};
+        return editing() ? std::string_view{"REPLACE"} : std::string_view{};
     }
     void presetKeyPressed() override
     {
@@ -947,6 +947,8 @@ private:
         const auto tab = fxTab(slot_);
         if (isPlugin() && ! plugin().loaded)
             caption_.format("PLUGIN UNAVAILABLE");
+        else if (isPlugin() && plugin().refused)
+            caption_.format("PLUGIN COULD NOT START");
         else if (isPlugin() && ! plugin().format.empty())
             caption_.format("%.*s · %.*s", static_cast<int>(tab.size()), tab.data(),
                             static_cast<int>(plugin().format.size()), plugin().format.data());
@@ -1383,7 +1385,7 @@ private:
         const std::string_view effect = fxIsNone(s.effect) ? std::string_view("none") : s.effect;
         EffectIcon::draw(dl, s.icon.empty() ? iconIdFor(effect) : s.icon, 40, 168, 40, p.text1);
         dl.text(96, 174, Align::Left, p.driftos ? TextStyleId::Body : TextStyleId::Caption,
-                isPlugin() && ! plugin().loaded ? p.warn : p.text2, caption_.view());
+                isPlugin() && (! plugin().loaded || plugin().refused) ? p.warn : p.text2, caption_.view());
         std::string_view title = fxIsNone(s.effect) ? std::string_view("NONE") : (s.name.empty() ? s.effect : s.name);
         if (isPlugin() && ! plugin().name.empty()) // the plug-in's name, short of the PRESETS room
             title = TrackTile::middleTruncate(plugin().name, kPresets.x - 16 - 96, TextStyleId::Title, ctx.measure,

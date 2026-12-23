@@ -158,7 +158,7 @@ TEST_CASE("snapshot.header: the menu and preset touch regions follow their visib
     }
     gui::ContextBarModel m;
     m.preset = true;
-    m.presetKey = "FX";
+    m.presetKey = "REPLACE";
     bar.set(m);
     CHECK(bar.hit(269, 97) == Bar::Bpm);
     CHECK(bar.hit(270, 97) == Bar::Quantize);

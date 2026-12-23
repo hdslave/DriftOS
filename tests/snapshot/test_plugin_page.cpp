@@ -425,6 +425,25 @@ TEST_CASE("plugin page: the plug-in's canvas fills the body; input goes to the p
     CHECK(fx.drew("Bass Station \xC2\xB7 Acme"));
 }
 
+TEST_CASE("plugin page: an instrument that hears the live input says LINE IN, on its own screen too",
+          "[snapshot][plugin][clap-rules]")
+{
+    PageFixture fx;
+    REQUIRE(fx.shell->open("track.plugin"));
+    fx.settle();
+    CHECK_FALSE(fx.drew("LINE IN"));
+    fx.page.lineIn = true;
+    ++fx.page.changes;
+    fx.settle();
+    CHECK(fx.drew("LINE IN"));
+    CHECK(fx.drew("Acme")); // beside the vendor
+    fx.send(hal::Control::Shift, Kind::Press);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    fx.send(hal::Control::Shift, Kind::Release);
+    REQUIRE(fx.list() != nullptr);
+    CHECK(fx.drew("PLUGIN \xC2\xB7 LINE IN")); // the PLUGIN menu, which also opens over a canvas
+}
+
 TEST_CASE("plugin page: no plug-in on the track: NO PLUGIN and SELECT PLUGIN; one that does not run says why",
           "[snapshot][plugin]")
 {

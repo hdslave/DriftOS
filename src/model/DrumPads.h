@@ -1,13 +1,15 @@
 // The DRUM MAP a track gets with an instrument whose keys are drums: Foundry's sixteen, on keys 36 to 51 in pad order
-// (pad 1 bottom left), each pad with its drum's name.
+// (pad 1 bottom left), each pad with its drum's name; for another plug-in, the first sixteen keys it names itself.
 #pragma once
 
 #include "base/Limits.h"
 #include "model/Track.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace model::drums
@@ -52,5 +54,30 @@ inline bool isFoundryPadMap(const MidiScale& scale)
         return true;
     map.drumNames = {};
     return scale == map;
+}
+
+// A key an instrument has a name for (CLAP's note-name, in the plug-in's order).
+struct NamedKey
+{
+    int key = 0;
+    std::string_view name;
+};
+
+// Pads 1 to 16 play the first sixteen of `keys` under their names, a pad without one plays nothing: the scale a track
+// starts with when its instrument names keys. The scale of a new track when it names none.
+inline MidiScale namedPadMap(std::string_view instrument, std::span<const NamedKey> keys)
+{
+    MidiScale scale;
+    if (keys.empty())
+        return scale;
+    scale.type = scales::kDrumMap;
+    scale.drumMapName = instrument;
+    scale.drumNotes.fill(scales::kDrumOff);
+    for (std::size_t pad = 0; pad < std::min(keys.size(), scale.drumNotes.size()); ++pad)
+    {
+        scale.drumNotes[pad] = static_cast<std::uint8_t>(keys[pad].key);
+        scale.drumNames[pad] = keys[pad].name;
+    }
+    return scale;
 }
 } // namespace model::drums

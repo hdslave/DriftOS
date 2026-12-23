@@ -31,9 +31,11 @@ clap_event_transport_t transportOf(const engine::BlockContext& ctx) noexcept
     t.header.type = CLAP_EVENT_TRANSPORT;
     t.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE |
               (ctx.playing ? static_cast<std::uint32_t>(CLAP_TRANSPORT_IS_PLAYING) : 0u);
-    t.tempo = ctx.bpm > 0.0 ? ctx.bpm : 120.0;
-    t.song_pos_beats = static_cast<clap_beattime>(std::llround(ctx.ppqStart * static_cast<double>(CLAP_BEATTIME_FACTOR)));
-    t.bar_number = static_cast<std::int32_t>(std::floor(ctx.ppqStart * 0.25));
+    // A plug-in may divide by the tempo and index by the position: always finite, the tempo above 0 (sp16plugins 5).
+    const double ppq = std::isfinite(ctx.ppqStart) ? ctx.ppqStart : 0.0;
+    t.tempo = std::isfinite(ctx.bpm) && ctx.bpm > 0.0 ? ctx.bpm : 120.0;
+    t.song_pos_beats = static_cast<clap_beattime>(std::llround(ppq * static_cast<double>(CLAP_BEATTIME_FACTOR)));
+    t.bar_number = static_cast<std::int32_t>(std::floor(ppq * 0.25));
     t.bar_start = static_cast<clap_beattime>(static_cast<std::int64_t>(t.bar_number) * 4 * CLAP_BEATTIME_FACTOR);
     t.tsig_num = 4;
     t.tsig_denom = 4;
@@ -67,6 +69,8 @@ void Instance::heldOn(std::int32_t noteId) noexcept
 {
     if (held_ < static_cast<int>(heldIds_.size()))
         heldIds_[static_cast<std::size_t>(held_++)] = noteId;
+    else
+        ++heldMore_;
 }
 
 void Instance::heldOff(std::int32_t noteId) noexcept
@@ -77,6 +81,27 @@ void Instance::heldOff(std::int32_t noteId) noexcept
             heldIds_[static_cast<std::size_t>(k)] = heldIds_[static_cast<std::size_t>(--held_)];
             return;
         }
+    if (heldMore_ > 0)
+        --heldMore_;
+}
+
+void Instance::oweRelease(engine::notes::NoteEvent e) noexcept
+{
+    e.frame = 0;
+    const bool every = e.kind == engine::notes::NoteKind::AllOff ||
+                       (e.kind == engine::notes::NoteKind::Choke && e.noteId <= engine::notes::kNoNote);
+    if (every || owedCount_ == owed_.size())
+    {
+        // One release of every note stands for the others, a choke when one of them was.
+        bool choke = e.kind == engine::notes::NoteKind::Choke;
+        for (std::uint32_t k = 0; k < owedCount_; ++k)
+            choke = choke || owed_[k].kind == engine::notes::NoteKind::Choke;
+        e = {};
+        e.kind = choke ? engine::notes::NoteKind::Choke : engine::notes::NoteKind::AllOff;
+        heldNone();
+        owedCount_ = 0;
+    }
+    owed_[owedCount_++] = e;
 }
 
 void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
@@ -90,7 +115,7 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
     // A release of nothing: the plug-in sleeps (it stops only with no note held) and nothing is queued for it, so
     // an Off / Choke / AllOff (a scene switch, transport stop) is not worth waking it for.
     const bool release = e.kind == NoteKind::Off || e.kind == NoteKind::Choke || e.kind == NoteKind::AllOff;
-    if (release && held_ == 0 && events_.size() == 0 && ! processing_.load(std::memory_order_relaxed))
+    if (release && notesHeld() == 0 && events_.size() == 0 && ! processing_.load(std::memory_order_relaxed))
         return;
     switch (e.kind)
     {
@@ -105,16 +130,29 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
             if (e.noteId > engine::notes::kNoNote)
                 heldOff(e.noteId);
             else
-                held_ = 0;
+                heldNone();
             break;
-        case NoteKind::AllOff: held_ = 0; break;
+        case NoteKind::AllOff: heldNone(); break;
         default: break;
     }
     const bool channelMsg = e.kind == NoteKind::Bend || e.kind == NoteKind::Pressure || e.kind == NoteKind::Cc
                             || e.kind == NoteKind::PolyPressure || e.kind == NoteKind::Program;
     const NoteDialect d = channelMsg && midiToo_ ? NoteDialect::Midi : dialect_;
     if (! pushNote_(e, d))
+    {
         ++droppedNotes_;
+        if (d == NoteDialect::None || events_.size() < InputEvents::kCapacity)
+            return; // it takes no such event
+        // The block's list is full. Every note that began still ends (sp16plugins 4.7): the release opens the next
+        // block. A note-on left out never began.
+        if (release)
+            oweRelease(e);
+        else if (e.kind == NoteKind::On)
+        {
+            heldOff(e.noteId);
+            --voices_;
+        }
+    }
     else if (channelMsg && e.source == engine::notes::NoteSource::Midi)
         liveControls_.fetch_add(1, std::memory_order_relaxed); // before process() reports what it moved
 }
@@ -565,6 +603,7 @@ bool Instance::warmUp(int blocks)
         ran = true;
         sendTranspose();
         const std::uint32_t frames = maxFrames_;
+        const clap_event_transport_t transport = transportOf({}); // stopped at the start of the song
         for (int k = 0; k < blocks; ++k)
         {
             for (auto& b : inBufs_)
@@ -578,7 +617,7 @@ bool Instance::warmUp(int blocks)
             clap_process_t proc {};
             proc.steady_time = -1; // "not available": the engine's clock starts with the first real block
             proc.frames_count = frames;
-            proc.transport = nullptr; // free running
+            proc.transport = &transport;
             proc.audio_inputs = inBufs_.empty() ? nullptr : inBufs_.data();
             proc.audio_inputs_count = static_cast<std::uint32_t>(inBufs_.size());
             proc.audio_outputs = outBufs_.empty() ? nullptr : outBufs_.data();
@@ -679,7 +718,8 @@ void Instance::dropEvents() noexcept
     // The notes pushed for this block never reach it, so none of them is held; nor is an earlier one (the block that
     // detached a running plug-in choked what it held; one that cannot start was given none).
     events_.clear();
-    held_ = 0;
+    heldNone();
+    owedCount_ = 0;
     midiNoteChannels_ = 0;
     voices_ = 0;
     noteEnded_ = false;
@@ -728,10 +768,13 @@ void Instance::sleepCheck(clap_process_status st, float peak, bool inputActive, 
     if (st == CLAP_PROCESS_ERROR)
     {
         processErrors_.fetch_add(1, std::memory_order_relaxed);
+        // The releases of what it plays find it stopped: silenced now, or it would play on when it wakes.
+        if (notesHeld() > 0 || voices_ > 0 || events_.size() > 0)
+            resetNow();
         stopProcessing();
         return;
     }
-    if (held_ > 0 || inputActive || peak > kQuiet)
+    if (notesHeld() > 0 || events_.size() > 0 || inputActive || peak > kQuiet)
     {
         releasedAndQuiet_.store(false, std::memory_order_release);
         quietBlocks_ = 0;
@@ -843,7 +886,9 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     OutputEvents::Param p {};
     std::uint64_t taken = 0;
     const auto chokeEvents = static_cast<std::uint32_t>(std::max(1, std::popcount(midiNoteChannels_)));
-    const std::uint32_t room = InputEvents::kCapacity - (detach && held_ > 0 ? chokeEvents : 0u);
+    const bool chokeAll = detach && (notesHeld() > 0 || owedCount_ > 0);
+    bool choked = true;
+    const std::uint32_t room = InputEvents::kCapacity - (chokeAll ? chokeEvents : 0u);
     replayGestureBegins(room);
     while (events_.size() < room && toAudio_.pop(p))
     {
@@ -861,16 +906,18 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
                                                                        : CLAP_EVENT_PARAM_GESTURE_END,
                                  0, p.id);
     }
-    if (detach && held_ > 0)
+    if (chokeAll)
     {
         // It lets go of the audio thread (a restart, an unmount): what it holds is choked after this block's own
         // events (the block fades out), or a note-off dropped while it is detached would leave the note held.
         engine::notes::NoteEvent choke;
         choke.kind = engine::notes::NoteKind::Choke; // (no note id: every note)
         choke.frame = static_cast<std::uint8_t>(std::min<std::uint32_t>(frames - 1, UINT8_MAX));
-        if (! pushNote_(choke, dialect_))
-            ++droppedNotes_;
-        held_ = 0;
+        choked = pushNote_(choke, dialect_);
+        if (! choked)
+            ++droppedNotes_; // the block's own notes fill the list: reset below
+        heldNone();
+        owedCount_ = 0;
     }
     if (tailChanged_.exchange(false, std::memory_order_acq_rel))
         tailFrames_ = tailExt_ != nullptr && tailExt_->get != nullptr
@@ -925,6 +972,11 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     delivered_.fetch_add(taken, std::memory_order_release); // the plug-in has them now (Instance.h "State")
     steadyTime_ = proc.steady_time + frames;
     events_.clear();
+    // The releases the full list had no room for open the next block, for which sleepCheck() keeps it awake.
+    static_assert(kOwed + kMidiChannels <= InputEvents::kCapacity);
+    for (std::uint32_t k = 0; k < owedCount_; ++k)
+        pushNote_(owed_[k], dialect_);
+    owedCount_ = 0;
 
     for (std::uint32_t k = 0; k < out_.paramCount(); ++k)
     {
@@ -970,6 +1022,8 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     }
     if (detach)
     {
+        if (! choked)
+            resetNow();
         stopProcessing(); // Running → DetachRequested: stopProcessing lands on Detached
         return wrote;
     }

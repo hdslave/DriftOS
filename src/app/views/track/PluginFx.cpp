@@ -448,6 +448,7 @@ const gui::screens::FxPluginView* PluginFx::fillView()
         v.format = pluginFormat(v.id);
         v.name = name;
         v.loaded = l.instance != nullptr;
+        v.refused = v.loaded && l.instance->startRefused();
         v.screen = l.screen != nullptr && l.screen->available();
         v.editor = editorOf(s, scene, track);
         if (l.controls != nullptr && l.controls->page() != nullptr)
@@ -474,7 +475,8 @@ const gui::screens::FxPluginView* PluginFx::fillView()
         h = mix(h, std::hash<std::string_view>{}(v.id));
         h = mix(h, std::hash<std::string>{}(name));
         h = mix(h, static_cast<std::uint64_t>(v.loaded) | static_cast<std::uint64_t>(v.screen) << 1 |
-                       static_cast<std::uint64_t>(v.editor) << 2);
+                       static_cast<std::uint64_t>(v.editor) << 2 |
+                       static_cast<std::uint64_t>(v.refused) << 3);
         h = mix(h, std::hash<std::string>{}(pages_[static_cast<std::size_t>(s)]));
         h = mix(h, static_cast<std::uint64_t>(v.pageIndex) << 16 | static_cast<std::uint64_t>(v.pageCount));
         h = mix(h, changes(s));
