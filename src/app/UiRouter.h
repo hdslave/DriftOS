@@ -88,7 +88,7 @@ struct AppContext
     // Why the open project may not be replaced now (OPEN, CREATE NEW): a live take not saved or unloaded, a take still
     // being recorded (the sampling session sets it). "" or null: it may.
     std::function<std::string()> projectChangeBlocked;
-    domain::Performer* performer = nullptr; // panel transport, for a PLAY requested during OPEN
+    domain::Performer* performer = nullptr; // panel transport, for a PLAY requested during OPEN; what a new step takes
     std::map<std::string, std::string, std::less<>> audioOverrides;
     std::function<std::string()> driftnetStatus;
     WebDisplay* webDisplay = nullptr;

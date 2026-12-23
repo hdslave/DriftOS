@@ -3,6 +3,7 @@
 #include "domain/GenerateContext.h"
 #include "domain/ModelSlots.h"
 #include "domain/NoteSteps.h"
+#include "domain/PluginState.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
@@ -13,6 +14,7 @@
 #include "model/GenerateKit.h"
 #include "model/StepCondition.h"
 #include "model/Project.h"
+#include "model/Scales.h"
 #include "model/Track.h"
 #include "model/TrackLoop.h"
 
@@ -576,7 +578,116 @@ bool replaceStepTrigger(edit::CommandBus& bus, TrackPattern at, int step, model:
     return bus.execute(std::move(group));
 }
 
-bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig entry)
+std::optional<int> scalePadSemitones(const model::Track& track, int pad) noexcept
+{
+    namespace sc = model::scales;
+    if (track.type == model::TrackType::Thru || track.isFrozen())
+        return std::nullopt;
+    if (track.type == model::TrackType::Sample)
+        return sc::padSemitones(pad, sc::scaleMask(track.padScale.type), track.padScale.keyShift, track.padScale.windowOffset);
+    const auto& scale = track.midiScale;
+    int note = 0;
+    if (scale.type == sc::kDrumMap)
+    {
+        note = scale.drumNotes[static_cast<std::size_t>(pad & (base::kPads - 1))];
+        if (note >= sc::kDrumOff)
+            return std::nullopt;
+    }
+    else
+        note = sc::midiPadNote(pad, sc::scaleMask(scale.type), scale.rootNote, scale.position, scale.degreeOffset);
+    return note - track.midi.notes[0];
+}
+
+int setStepPitches(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, const PadPitches& pitches,
+                   model::Trig entry, base::StepMask overdub)
+{
+    const auto t = static_cast<std::uint8_t>(at.track & (base::kTracks - 1));
+    edit::StepAt where {base::SceneIndex {at.scene & (base::kScenes - 1)},
+                        base::PatternIndex {at.pattern & (base::kPatterns - 1)}, base::TrackIndex {t}, 0};
+    const auto& project = bus.project();
+    const auto& track = project.scenes[static_cast<std::size_t>(where.scene.value())].tracks[t];
+    if (pitches.count == 0 || track.type == model::TrackType::Thru || track.isFrozen())
+        return 0;
+    const auto scope = base::Scope::ofTrack(where.scene, where.track);
+    const bool sample = track.type == model::TrackType::Sample;
+    std::array<int, base::kPads> played {};
+    std::size_t numPlayed = 0;
+    for (std::size_t i = 0; ! sample && i < pitches.count; ++i)
+        if (const auto key = stepKeyOf(project, scope, pitches.semitones[i]))
+            played[numPlayed++] = *key;
+    if (! sample && numPlayed == 0)
+        return 0; // no step can hold these notes
+    const auto& now = patternOf(project, at);
+    auto command = std::make_unique<edit::CommandGroup>("STEP");
+    int changed = 0;
+    for (int step = 0; step < std::min(now.length, base::kStepsPerPattern); ++step)
+    {
+        if (! steps[static_cast<std::size_t>(step)])
+            continue;
+        where.step = step;
+        bool edited = false;
+        const auto put = [&](std::unique_ptr<edit::Command> c) {
+            if (c->isNoOp(project))
+                return;
+            command->add(std::move(c));
+            edited = true;
+        };
+        NoteLocks locks;
+        if (sample)
+            locks.locks[locks.count++] = {model::LockSlot::Pitch,
+                                          stepPitchOf(project, scope, pitches.semitones[pitches.count - 1])};
+        else
+        {
+            std::array<int, base::kMidiNotesPerStep> keys {};
+            std::size_t n = 0;
+            const auto key = [&](int k) {
+                if (track.usesAs1())
+                    n = 0; // the latest key is the one it plays
+                if (n < keys.size() && std::find(keys.begin(), keys.begin() + static_cast<std::ptrdiff_t>(n), k) ==
+                                           keys.begin() + static_cast<std::ptrdiff_t>(n))
+                    keys[n++] = k;
+            };
+            if (overdub[static_cast<std::size_t>(step)] && plugins::isFoundry(track))
+            {
+                std::array<StepNote, base::kMidiNotesPerStep> notes {};
+                const int sounding = stepNotes(now, track.midi, track.type, t, step, notes);
+                for (int i = 0; i < sounding; ++i)
+                    key(notes[static_cast<std::size_t>(i)].pitch);
+            }
+            for (std::size_t i = 0; i < numPlayed; ++i)
+                key(played[i]);
+            locks = stepNoteLocks(track, {keys.data(), n}, true);
+        }
+        auto cell = now.cells[t][static_cast<std::size_t>(step)];
+        const bool fresh = cell.empty();
+        if (fresh)
+        {
+            cell = {};
+            for (const auto& l : now.locks) // left on an unlit step by an older pattern
+                if (l.step == step && l.track == t &&
+                    std::ranges::find(locks, l.slot, &NoteLock::slot) == locks.end())
+                    put(std::make_unique<edit::SetStepLock>(where, l.slot, std::nullopt, edit::Coalesce::No));
+        }
+        if (fresh || cell.trig == model::Trig::Param)
+            cell.trig = entry == model::Trig::Half ? model::Trig::Half : model::Trig::Full;
+        if (cell != now.cells[t][static_cast<std::size_t>(step)])
+            put(std::make_unique<edit::SetStepCell>(where, cell, edit::Coalesce::No));
+        for (const auto& l : locks)
+        {
+            std::optional<edit::SetStepLock::Lock> lock;
+            if (l.value)
+            {
+                const auto* old = fresh ? nullptr : now.lock(step, t, l.slot);
+                lock = edit::SetStepLock::Lock {*l.value, old != nullptr ? old->change : model::LockChange::Revert};
+            }
+            put(std::make_unique<edit::SetStepLock>(where, l.slot, lock, edit::Coalesce::No));
+        }
+        changed += edited ? 1 : 0;
+    }
+    return changed > 0 && bus.execute(std::move(command)) ? changed : 0;
+}
+
+bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig entry, const PadPitches& pitches)
 {
     if (step < 0 || step >= base::kStepsPerPattern)
         return false;
@@ -585,6 +696,9 @@ bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig en
     if (entry == model::Trig::Off)
         entry = model::Trig::Full;
     const auto trig = cell.empty() ? entry : model::Trig::Off;
+    if ((trig == model::Trig::Full || trig == model::Trig::Half) &&
+        setStepPitches(bus, at, base::stepBit(step), pitches, trig) > 0)
+        return true;
     return replaceStepTrigger(bus, at, step, trig) && trig != model::Trig::Off;
 }
 

@@ -486,10 +486,11 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
         sinks_->setSynthInput(t, ts.synthInput);
 }
 
-void NoteRouter::setPadMode(PadMode m, bool suppressPresses) noexcept
+void NoteRouter::setPadMode(PadMode m, bool suppressPresses, bool padsToStep) noexcept
 {
     pads_.mode = m;
     suppressPadPresses_ = suppressPresses;
+    padsToStep_ = padsToStep;
 }
 
 void NoteRouter::setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept
@@ -695,10 +696,11 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             e.absoluteNote = static_cast<std::int8_t>(key);
             e.semitones = clampSemis(key - ts.midiNote1); // record the pitch heard on this press
         }
+        const bool toStep = padsToStep_ && t == pads_.selected && e.source != NoteSource::Midi;
         if (captured)
         {
             e.stripKey = true;
-            if (liveHits_ && e.kind == NoteKind::On)
+            if (liveHits_ && ! toStep && e.kind == NoteKind::On)
                 liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad || pads_.mode == PadMode::Scale);
             if (liveHits_ && e.kind == NoteKind::Off)
                 liveHits_->onLiveRelease(e);
@@ -809,7 +811,7 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
         if (hit && attacks_ && isNoteTrack(ts.type))
             strum_.begin(output, attacks_->attack(e, scene_, ts.type, bpm), rate_);
         send(output);
-        if (liveHits_ != nullptr && ! audition && e.kind == NoteKind::On
+        if (liveHits_ != nullptr && ! audition && ! toStep && e.kind == NoteKind::On
             && (e.source == NoteSource::Pad || e.source == NoteSource::Midi || e.source == NoteSource::Repeat))
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad
                                         || ((e.source == NoteSource::Pad || e.source == NoteSource::Repeat)

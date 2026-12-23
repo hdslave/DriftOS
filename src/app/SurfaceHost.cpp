@@ -85,6 +85,24 @@ public:
         return shell_.state().heldPatternStep() > 0 || shell_.state().sequenceStepTouched;
     }
     int stepEntry() const override { return shell_.state().stepEntry; }
+    domain::HeldSteps takeHeldSteps() override
+    {
+        auto& state = shell_.state();
+        const auto steps = state.heldPatternSteps();
+        if (steps.none())
+            return {};
+        state.markStepKeysEdited();
+        if (state.heldStepsMoved()) // the pattern changed under the hold
+        {
+            shell_.showToast("Release step to change target");
+            return {};
+        }
+        return {{state.scene - 1, state.pattern - 1, selectedTrack()}, steps, {}, state.stepHolds()};
+    }
+    bool stepTakesPitch() const override
+    {
+        return shell_.state().heldPatternStep() > 0 && perf_.stepsTakePitch(perf_.currentScene(), selectedTrack());
+    }
     bool deferStepEntry() const override { return shell_.hasPluginStrip(); }
     bool stepKeyEdited(int key) const override
     {
@@ -422,6 +440,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         perf_.observe(feed->playing, feed->scene, feed->pattern, feed->blocks);
         perf_.observeQueued(feed->pendingScene, feed->pendingPattern);
         perf_.observeChain(feed->chainActive, feed->chainNext);
+        perf_.observeLinkedPads(feed->stripRootPads ? feed->stripTrack : -1, feed->stripPadKeys);
         if (port_->djs)
             port_->djs->frame(*feed, perf_.nudging() != 0);
     }

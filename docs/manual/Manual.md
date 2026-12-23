@@ -765,9 +765,13 @@ With SCALE on, all sixteen pads address the selected track. Start by finding two
 
 @octave
 
+### Put a pad's pitch on a step
+
+With SCALE lit, open HOME, hit a pad, then press a step key. The step plays that pitch. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. On a PLUGIN or MIDI track hold several pads for a chord. The step holds what REC would store for the same pads.
+
 ### Map drum sounds
 
-**MAP** on a note track's SET SCALE loads GM or a device drum map from the MIDI guides. Pick the pad by touch or knob 1 and adjust its note with knob 3. The names and assignments save with the project. Foundry brings its own map, with pad 1 as Bass Drum and pad 16 as Conga. FOUNDRY PADS in the MAP list restores it.
+**MAP** on a note track's SET SCALE loads GM or a device drum map from the MIDI guides. Pick the pad by touch or knob 1 and adjust its note with knob 3. The names and assignments save with the project. Foundry brings its own map, with pad 1 as Bass Drum and pad 16 as Conga. FOUNDRY PADS in the MAP list restores it. On a drum map, a step key pressed before any pad enters pad 1's drum.
 
 ## Write and audition a chord {chords}
 

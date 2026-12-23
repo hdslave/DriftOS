@@ -24,8 +24,11 @@
 //   step entry       no mode on and the screen does not take the step keys: a short press of step key n toggles a
 //                    trigger of the selected track on step (bar × 16 + n) of the current pattern (SEQ-040). Holding the
 //                    keys and turning a knob writes locks instead (the shell's UID-166); those releases do not
-//                    toggle. With SEQUENCE FOLLOW enabled, BAR pins a bar or resumes following playback. Auto-follow
-//                    waits for step edits to be released. AUTO follows in 8 BARS and keeps the edit bar in 4 BARS.
+//                    toggle. In SCALE pad mode a new FULL or HALF step takes the pitch of the pad hit last, and a pad
+//                    hit under held steps puts its pitch on them (Performer::entryPitches, padToSteps). On a DRUM MAP
+//                    track a step entered before any pad takes pad 1's drum. With SEQUENCE FOLLOW enabled, BAR pins a
+//                    bar or resumes following playback. Auto-follow waits for step edits to be released. AUTO follows
+//                    in 8 BARS and keeps the edit bar in 4 BARS.
 //
 // Message thread.
 #pragma once
@@ -61,6 +64,8 @@ public:
     // BAR MODE (model/BarMode.h): the bars a pattern can have, 4 or 8 (SHIFT + BAR reaches 5–8 only with 8).
     int maxBars() const noexcept;
     void knobTurned() noexcept;
+    // SCALE pad `pad` (0–15) sounded: the steps held now take its pitch, and their release leaves them as they are.
+    void scalePad(int pad);
     // BACK: leaves LENGTH / TRACK LENGTH (true = it was on, the key is taken).
     bool back() noexcept;
     bool lengthMode() const noexcept { return mode_ == KeyMode::Length || mode_ == KeyMode::TrackLength; }

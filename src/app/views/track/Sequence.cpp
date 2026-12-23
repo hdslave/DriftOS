@@ -7,6 +7,7 @@
 #include "app/EngineHost.h"
 #include "domain/GenerateContext.h"
 #include "domain/NoteSteps.h"
+#include "domain/Performer.h"
 #include "domain/PluginState.h"
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
@@ -873,7 +874,9 @@ void registerSequence(UiRouter& r, Shared& sh)
             return false;
         const int entry = part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;
         const auto trig = entry == 1 ? model::Trig::Half : (entry == 2 ? model::Trig::Param : model::Trig::Full);
-        domain::toggleStep(part->sh.bus(), where, step, trig);
+        const auto* performer = part->sh.ctx.performer;
+        domain::toggleStep(part->sh.bus(), where, step, trig,
+                           performer != nullptr ? performer->entryPitches(where.scene, where.track) : domain::PadPitches {});
         return true;
     });
     r.addCommand("seq.triggerType", [part](const gui::UiCommand& c) {

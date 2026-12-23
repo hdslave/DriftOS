@@ -2,16 +2,22 @@
 #include "domain/NoteSteps.h"
 
 #include "model/Pattern.h"
+#include "model/Project.h"
+#include "model/Scales.h"
 #include "model/Track.h"
+#include "params/Params.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace domain
 {
 namespace
 {
 constexpr auto& kNoteLocks = model::kNoteSlots;
+constexpr double kDefaultNote = 60.0; // NOTE when the track has none
+constexpr double kMaxPitch = 24.0;    // a step's PITCH, semitones either way
 
 int lockPitch(const model::Pattern& pat, int step, int track, model::LockSlot slot, int fallback) noexcept
 {
@@ -88,5 +94,47 @@ int stepNoteLengthTicks(const model::Pattern& pat, const model::MidiTrack& midi,
     const auto* len = pat.lock(step, static_cast<int>(t), model::LockSlot::MidiLength);
     const double steps = len != nullptr ? len->value : midi.length;
     return std::max(1, static_cast<int>(std::llround(steps * 120.0)));
+}
+
+std::optional<int> stepKeyOf(const model::Project& project, base::Scope track, int semitones)
+{
+    const double heard = params::get(project, params::ParamId::MidiNote, track).value_or(kDefaultNote) + semitones;
+    const auto transpose = params::get(project, params::ParamId::SeqTranspose, track).value_or(0.0);
+    const int key = static_cast<int>(heard - transpose);
+    const auto& note = params::spec(params::ParamId::MidiNote);
+    if (key < note.minValue || key > note.maxValue)
+        return std::nullopt; // the key played live, but a step would play another
+    return key;
+}
+
+double stepPitchOf(const model::Project& project, base::Scope track, int semitones)
+{
+    return std::clamp(params::get(project, params::ParamId::PlaybackPitch, track).value_or(0.0) + semitones, -kMaxPitch,
+                      kMaxPitch);
+}
+
+NoteLocks stepNoteLocks(const model::Track& track, std::span<const int> keys, bool pads) noexcept
+{
+    NoteLocks out;
+    const auto lock = [&](model::LockSlot slot, std::optional<double> value) { out.locks[out.count++] = {slot, value}; };
+    // Lowest first: the root, then the others as offsets above it. The empty slots sort last.
+    std::array<int, base::kMidiNotesPerStep> sorted {};
+    sorted.fill(std::numeric_limits<int>::max());
+    const auto n = std::min(keys.size(), sorted.size());
+    if (n == 0)
+        return out;
+    std::copy_n(keys.begin(), n, sorted.begin());
+    std::sort(sorted.begin(), sorted.end());
+    lock(kNoteLocks[0], sorted[0]);
+    const bool trackChord = pads && n == 1 && track.midiScale.type != model::scales::kDrumMap;
+    lock(model::LockSlot::Strum, trackChord ? std::optional<double> {} : 0.0);
+    for (std::size_t i = 1; ! track.usesAs1() && i < kNoteLocks.size(); ++i)
+    {
+        std::optional<double> offset; // none: the track's own
+        if (! trackChord)
+            offset = i < n ? sorted[i] - sorted[0] : 0; // 0 = OFF
+        lock(kNoteLocks[i], offset);
+    }
+    return out;
 }
 } // namespace domain

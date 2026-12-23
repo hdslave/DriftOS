@@ -144,7 +144,9 @@ public:
     // Parameter changes of the [scene][track] settings; type and input changes of the current scene reach the sinks.
     void setTrackParam(int scene, int track, TrackField, float value) noexcept;
     void setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept;
-    void setPadMode(PadMode, bool suppressPresses = false) noexcept;
+    // padsToStep: a held step takes what the selected track's pads play, so the live hit sink does not see them, nor
+    // their REPEAT hits.
+    void setPadMode(PadMode, bool suppressPresses = false, bool padsToStep = false) noexcept;
     void setSelected(int track) noexcept { pads_.selected = static_cast<std::uint8_t>(track & (kTracks - 1)); }
     void setShift(bool held) noexcept { pads_.shift = held; }
     void setScene(int scene) noexcept; // the same scene again (its image re-installed) keeps the TOGGLE latches
@@ -250,6 +252,7 @@ private:
     std::array<std::array<std::uint16_t, kChokeGroups>, kScenes> groups_ {}; // bit t = track t is in group g+1
     PadState pads_ {};
     bool suppressPadPresses_ = false;
+    bool padsToStep_ = false;
     struct HeldPad
     {
         std::int8_t track = -1; // −1: the pad has not started a note

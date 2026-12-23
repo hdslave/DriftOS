@@ -220,6 +220,7 @@ struct UiFeed
     std::array<int, 16> stripChord{};
     std::uint16_t stripLinkedChord = 0;
     std::optional<std::uint16_t> stripRootPads;
+    std::array<std::uint8_t, base::kPads> stripPadKeys {}; // LINK PADS (stripRootPads set): the pads' notes
     params::display::TouchArpMarks stripMarks{};
     int stripTrack = -1, stripBank = -1;
     std::array<float, model::kRibbonItems> stripValues{};

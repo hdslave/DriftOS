@@ -768,7 +768,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
     auto& smp = e.sampling();
     switch (m.id)
     {
-        case ControlId::PadMode: e.router().setPadMode(static_cast<notes::PadMode>(v), m.flag); break;
+        case ControlId::PadMode: e.router().setPadMode(static_cast<notes::PadMode>(v), m.flag, m.a != 0); break;
         case ControlId::SelectedTrack: e.router().setSelected(m.a); break;
         case ControlId::Shift:
             e.router().setShift(m.flag);

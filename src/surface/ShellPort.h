@@ -4,6 +4,7 @@
 #pragma once
 
 #include "base/BarSelection.h"
+#include "domain/ScalePads.h"
 #include "hal/Controls.h"
 
 #include <cstdint>
@@ -49,6 +50,11 @@ public:
     virtual base::BarSelection& barSelection() { return bars_; }
     virtual bool sequenceStepHeld() const { return false; }
     virtual int stepEntry() const { return 0; }
+    // The steps held now, for a pad that writes on them (`entered` is the caller's): their release leaves them as they
+    // are. None are returned when the scene, pattern or track changed under the hold; the app says so.
+    virtual domain::HeldSteps takeHeldSteps() { return {}; }
+    // A held step takes the pitch of the SCALE pads: REC leaves those hits alone.
+    virtual bool stepTakesPitch() const { return false; }
     // A clip may belong to a rest. Wait for release to distinguish entering a note from writing a clip.
     virtual bool deferStepEntry() const { return false; }
     // True while the held physical step key `key` (1–16) was used for a touch-screen edit (lock, lock-end).

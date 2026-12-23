@@ -97,6 +97,20 @@ void StepKeys::knobTurned() noexcept
             press.lockWritten = true;
 }
 
+void StepKeys::scalePad(int pad)
+{
+    auto held = shell_.takeHeldSteps();
+    for (auto& press : presses_)
+        if (press.patternStep >= 0)
+        {
+            press.lockWritten = true;
+            if (press.added)
+                held.entered[static_cast<std::size_t>(press.patternStep)] = true;
+        }
+    if (held.steps.any())
+        perf_.padToSteps(pad, held, 1 + std::clamp(shell_.stepEntry(), 0, 2));
+}
+
 bool StepKeys::stepKey(int key, bool pressed, bool shift)
 {
     if (key < 1 || key > kKeys)
