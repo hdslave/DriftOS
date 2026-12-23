@@ -7,6 +7,7 @@
 #include "app/UiSync.h"
 #include "app/units/djs1000/DjsSection.h"
 #include "base/Log.h"
+#include "domain/SceneOps.h"
 #include "engine/ExchangeBits.h"
 #include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
@@ -16,6 +17,7 @@
 #include "hal/Platform.h"
 #include "model/AftertouchLaw.h"
 #include "model/BarMode.h"
+#include "model/PluginMotion.h"
 #include "model/RibbonLaw.h"
 #include "model/MuteLayers.h"
 #include "params/Params.h"
@@ -279,12 +281,16 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
     {
         if (const auto* spec = params::find(key))
             postLane(engine::bridge::ControlId::MotionLive, static_cast<int>(spec->id), live, track, scene, scene);
+        else if (restPluginLane)
+            restPluginLane(scene, track, key, false, live);
     };
     // A lane taken over with REC off rests in the engine until the pass ends (or the message thread ends it first).
     recorder_.onTakeOver = [this](int scene, int track, std::string_view key, bool on)
     {
         if (const auto* spec = params::find(key))
             postLane(engine::bridge::ControlId::MotionTakeOver, static_cast<int>(spec->id), on, track, scene);
+        else if (restPluginLane)
+            restPluginLane(scene, track, key, true, on);
     };
     // A track exchange: the engine moves the lanes' live and take-over state in the block that applies it; the
     // recorder's moves and take-overs go with their tracks now, so what it ends later ends on the right lane, and the
@@ -492,6 +498,30 @@ void SurfaceHost::motionGesture(std::string_view key, base::Scope scope, double 
         recorder_.motionMove(*clock, track, key, value, nowMs_))
         return;
     recorder_.takeOver(*clock, track, key); // not recorded: a lane that plays is taken over until the pass ends
+}
+
+void SurfaceHost::motionGesture(const domain::PluginTarget& target, int scene, int track, double value, double nowMs)
+{
+    constexpr double kNoticeMs = 1000.0; // of rest before the toast comes again
+    if (engine_ == nullptr || target == nullptr)
+        return;
+    nowMs_ = std::max(nowMs_, nowMs);
+    const auto clock = playClock(engine_->feed());
+    if (! clock || clock->scene != scene)
+        return;
+    if (perf_.recArmed() && recorder_.motionRecordable(scene, track, target->key))
+    {
+        if (recorder_.motionMove(*clock, track, target->key, value, nowMs_, target))
+            return;
+        const auto& moved = perf_.bus().project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        if (moved.motionRec && ! domain::scenes::roomForPluginLane(moved, clock->pattern, target->key))
+        {
+            if (nowMs_ - lanesFullMs_ >= kNoticeMs)
+                shell_.showToast("NO MORE PLUG-IN MOTION LANES ON THIS TRACK");
+            lanesFullMs_ = nowMs_;
+        }
+    }
+    recorder_.takeOver(*clock, track, target->key);
 }
 
 std::optional<domain::MotionClock> SurfaceHost::playClock(const engine::UiFeed& feed) const
