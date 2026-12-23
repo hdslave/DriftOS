@@ -127,6 +127,7 @@ const char* usage() noexcept
            "  audio_periods=<n>      2 for SP-16 internal audio, 3 elsewhere by default\n"
            "  audio_filter_return_headroom=0|1 request at least four FILTER RETURN capture periods (default 1)\n"
            "  audio_aux_headroom=0|1 reserve a writable period on PHONES and FILTER SEND (default 1)\n"
+           "  audio_filter_loop_rest=0|1 no transfers on FILTER SEND and RETURN while the filter is off (default 0)\n"
            "  dsp_threads=0|1        track render helper (SP-16 with a pinned DSP role defaults to 1)\n"
            "  dsp_adaptive=0|1      cost-based track scheduling on SP-16 internal audio (default 1 there)\n"
            "  afs_loop_latency_frames=<frames>  analog loop delay before the engine input block (optional)\n"

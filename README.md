@@ -1148,6 +1148,7 @@ For a comparison, change one option at a time and repeat the same project and wo
 | `audio_filter_return_headroom=0` | Compare FILTER RETURN capture at the configured period count. Headroom is ON by default and requests at least four periods. |
 | `audio_period=128` and `audio_periods=3` | Try a 128-frame period and three periods on MAIN and LINE IN. FILTER RETURN, PHONES and FILTER SEND still request at least four periods with headroom enabled. |
 | `audio_aux_headroom=0` | Use the configured period count on PHONES and FILTER SEND (64 × 2 with the defaults) for comparison. |
+| `audio_filter_loop_rest=1` | Stop serving FILTER SEND and FILTER RETURN while the analog filter is off. Both streams keep running on silence. OFF by default: compare the period timing and listen for clicks when ACTIVE turns on. |
 | `dsp_adaptive=0` | Restore the alternating track split to check for dropouts or scheduling problems. `dsp_threads=0` also allows a one-core comparison. |
 | `dither=1` | Restore dithered playback packing to check changes in playback noise or output conversion. |
 | `-DAPP_LTO=OFF` | Rebuild without LTO to isolate a SP-16 Release build or runtime issue. Pass the option to `cmake --preset unit-armel` in the cross-toolchain container before building. |
