@@ -168,13 +168,18 @@ public:
     }
     // Step 6, before the router: this block's REPEAT hits (frame-accurate), at most kMaxHits; returns the count.
     void stopRepeats() noexcept;
-    int collectHits(const BlockContext&, std::span<notes::NoteEvent, kMaxHits> out,
-                    std::span<const notes::NoteEvent> pending = {}) noexcept;
+    // The voices with a repeat running or a late press to play (a bit each), which most blocks have none of.
+    std::uint32_t repeatsDue(const BlockContext&, std::span<const notes::NoteEvent> pending) noexcept;
+    int collectHits(const BlockContext&, std::uint32_t due, std::span<notes::NoteEvent, kMaxHits> out,
+                    std::span<const notes::NoteEvent> pending) noexcept;
     template <class Sink> // NoteRouter (push(const NoteEvent&) → bool) or a test sink
     void collect(const BlockContext& ctx, Sink& sink, std::span<const notes::NoteEvent> pending = {}) noexcept
     {
+        const auto due = repeatsDue(ctx, pending);
+        if (due == 0 && soundingPads_ == 0)
+            return; // before the hits: they take two kilobytes to set up
         std::array<notes::NoteEvent, kMaxHits> hits;
-        const int n = collectHits(ctx, hits, pending);
+        const int n = due != 0 ? collectHits(ctx, due, hits, pending) : 0;
         // End each previous plug-in strike before its replacement. If the router fills up,
         // retry the release next block and never overwrite the note ID that still needs it.
         if (soundingPads_ != 0)

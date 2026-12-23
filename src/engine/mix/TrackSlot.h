@@ -31,9 +31,11 @@
 #include "base/Compiler.h"
 #include "engine/BlockBuffers.h"
 #include "engine/mix/Mixer.h"
+#include "engine/notes/NoteEvent.h"
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <utility>
 
 namespace engine::voice
@@ -82,6 +84,8 @@ public:
     // Audio thread. Wake during block setup if the previous block had work for the helper, or if the notes queued for
     // this one will bring it some.
     void wakeHelper() noexcept;
+    // Earlier, from the notes just queued to be routed: enough of them to need the helper whatever the rest does.
+    void wakeForNotes(std::span<const notes::NoteEvent> pending) noexcept;
     void setSerialTracks(std::uint32_t mask) noexcept { serial_ = mask; }
 
     // ---- audio thread ----
@@ -139,6 +143,8 @@ public:
     std::uint32_t helperHomes() const noexcept { return helperHome_; }
     // Will the queued notes take the last block's work to a fork? (wakeHelper(); public for the tests)
     bool startsNeedHelper() const noexcept;
+    // Are so many tracks about to start a note that their allowances alone are worth a fork? (wakeForNotes())
+    static bool notesNeedHelper(std::span<const notes::NoteEvent> pending) noexcept;
 
 private:
     static void job(void* self, std::uint32_t mask) noexcept;

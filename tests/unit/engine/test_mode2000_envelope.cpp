@@ -348,6 +348,7 @@ TEST_CASE("2000 envelope: render() is next() frame for frame, in any block size 
         p.note.frames44 = pick(0, 3) == 0 ? -1 : pick(0, 30000);
         p.note.pitchStep = pick(0, 2) == 0 ? 0x1000 : pick(0x400, 0x4000);
         p.startEighths = pick(0, 3) == 0 ? pick(0, 0x3fff * 8) : 0;
+        const float by = pick(0, 2) == 0 ? 1.0f : static_cast<float>(pick(0, 100)) / 100.0f; // the note's own level
         Mode2000AmpEnvelope a, b;
         std::array<float, Mode2000AmpEnvelope::kShutdownCurveFrames> curve {};
         const int curveFrames = Mode2000AmpEnvelope::shutdownCurve(rate, curve);
@@ -370,15 +371,15 @@ TEST_CASE("2000 envelope: render() is next() frame for frame, in any block size 
             }
             else if (way == 1 && b.holdsFor(n))
             {
-                std::fill(block.begin(), block.begin() + n, b.heldGain());
+                std::fill(block.begin(), block.begin() + n, b.heldGain() * by);
                 b.holdFor(n);
                 ++held;
             }
             else
-                b.render(block.data(), n, curve.data(), curveFrames);
+                b.render(block.data(), n, curve.data(), curveFrames, by);
             for (int k = 0; k < n; ++k, ++f)
             {
-                const float want = a.next(curve.data(), curveFrames);
+                const float want = a.next(curve.data(), curveFrames) * by;
                 if (! skip && block[static_cast<std::size_t>(k)] != want && ++mismatches <= 5)
                     UNSCOPED_INFO("case " << c << " frame " << f << ": " << block[static_cast<std::size_t>(k)]
                                           << " != " << want);
