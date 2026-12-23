@@ -1111,7 +1111,13 @@ void PluginHost::frame(std::uint32_t nowMs, int currentScene, int queuedScene)
     queuedScene_ = queuedScene;
     tracks_.setScenes(currentScene, queuedScene);
     fx_.setScenes(currentScene, queuedScene);
-    reconcile();
+    if (reconcileGate_.due({bus_.changes(), scanGeneration_, scanner_ != nullptr ? 1u : 0u,
+                            static_cast<std::uint64_t>(currentScene), static_cast<std::uint64_t>(queuedScene)}))
+    {
+        reconcile();
+        if (waitingForMount_)
+            reconcileGate_.again();
+    }
     fx_.idle(nowMs);
     tracks_.idle(nowMs); // and the bridge's collect
     if (nowMs - savedMs_ >= opt_.autosaveMs)

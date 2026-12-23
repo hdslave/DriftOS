@@ -24,6 +24,7 @@
 #pragma once
 
 #include "app/AudioBeatSync.h"
+#include "app/ChangeGate.h"
 #include "base/Limits.h"
 #include "midi/Merge.h"
 #include "midi/PortManager.h"
@@ -91,7 +92,12 @@ public:
     std::string describe() const; // the console's "midi"
     // The controller ports (bit = slot, app/ControllerHost): their input goes to ports().takeTapped(), not to the
     // engine's MIDI IN. Applied with the settings (the ports are re-attached).
-    void setTapped(std::uint32_t slots) noexcept { tapped_ = slots; }
+    void setTapped(std::uint32_t slots) noexcept
+    {
+        if (tapped_ != slots)
+            gate_.again();
+        tapped_ = slots;
+    }
     std::uint32_t tapped() const noexcept { return tapped_; }
 
     // Keyed by persistent port id, "" for any port. Also applied before starting a hot-plugged reader.
@@ -146,6 +152,8 @@ private:
     std::unique_ptr<LinkSync> link_;
     std::array<std::optional<Slot>, kSlots> slots_ {};
     std::optional<Config> applied_;
+    ChangeGate<2> gate_;
+    bool linkStartStop_ = false; // as last wanted
     std::uint64_t lastChange_ = ~std::uint64_t {0};
     double lastScanMs_ = -1e18;
     std::uint64_t posts_ = 0;

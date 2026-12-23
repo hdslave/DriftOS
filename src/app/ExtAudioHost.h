@@ -20,6 +20,7 @@
 // (the engine's topology is fixed at start).
 #pragma once
 
+#include "app/ChangeGate.h"
 #include "audio/DeviceManager.h"
 #include "audio/bridge/BridgeSet.h"
 #include "hal/Audio.h"
@@ -115,6 +116,8 @@ private:
     audio::bridge::BridgeSet set_;
     std::unique_ptr<audio::DeviceManager> manager_;
     Notice notice_;
+    ChangeGate<1> projectGate_;
+    std::uint64_t projectUsb_ = 0; // the THRU tracks' USB inputs
     std::uint64_t extra_ = 0;
     std::uint16_t directAssignments_ = 0;
     std::uint64_t usbMask_ = 0; // the USB inputs last routed (the project's | extra_)

@@ -256,10 +256,13 @@ void ExtAudioHost::frame(double nowMs)
     syncOutputMap(changedDevice);
     // The THRU tracks', the sampler's SOURCE (extra_) and AUDIO IN SOURCE (the input tap: AUDIO INPUT BPM, AUDIO IN).
     const auto tapSource = static_cast<int>(std::lround(settings_.get("sync.audioSource", 0)));
-    usbMask_ = (bus_ != nullptr ? usbInputsOf(bus_->project()) : 0) | extra_ | usbInputsOf(tapSource);
+    const bool projectChanged = bus_ != nullptr && projectGate_.due({bus_->changes()}); // every track of every scene
+    if (projectChanged)
+        projectUsb_ = usbInputsOf(bus_->project());
+    usbMask_ = projectUsb_ | extra_ | usbInputsOf(tapSource);
     manager_->setUsbInputMask(usbMask_);
-    std::uint16_t direct = 0;
-    if (bus_ != nullptr)
+    std::uint16_t direct = projectChanged ? std::uint16_t {0} : directAssignments_;
+    if (projectChanged)
         for (const auto& scene : bus_->project().scenes)
             for (const auto& track : scene.tracks)
             {

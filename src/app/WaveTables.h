@@ -10,14 +10,21 @@
 // and destroy before them (completions still queued when it goes are dropped).
 #pragma once
 
+#include "app/ChangeGate.h"
+#include "base/Limits.h"
 #include "domain/WaveSource.h"
 #include "model/Project.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
 
+namespace edit
+{
+class CommandBus;
+}
 namespace engine::bridge
 {
 class EngineBridge;
@@ -43,7 +50,7 @@ public:
     WaveTables(const WaveTables&) = delete;
     WaveTables& operator= (const WaveTables&) = delete;
 
-    void frame(const model::Project& project);
+    void frame(const edit::CommandBus& bus);
     int building() const noexcept { return building_; } // builds in flight (tests)
     // The table built from `source` while a track plays it (or a render holds it), else null.
     std::shared_ptr<const engine::voice::wave::WaveTable> find(const domain::wave::Source& source);
@@ -65,6 +72,9 @@ private:
     const services::library::TrackSamples& samples_;
     engine::bridge::EngineBridge& bridge_;
     std::vector<Slot> slots_;
+    std::array<ChangeGate<1>, base::kScenes> gates_ {};    // a scene's edits: reading its WAVE tracks walks every lock
+    std::array<std::uint16_t, base::kScenes> waveTracks_ {}; // domain::wave::tracksOf
+    std::array<bool, base::kScenes> settled_ {};           // no WAVE track, no table installed and no build running
     std::vector<std::pair<Key, std::weak_ptr<const engine::voice::wave::WaveTable>>> cache_;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     int building_ = 0;

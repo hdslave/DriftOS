@@ -64,6 +64,8 @@ UtilitySync::Config UtilitySync::wanted() const
 
 void UtilitySync::frame()
 {
+    if (! gate_.due({bus_ != nullptr ? bus_->changes() : 0, settings_.revision()}))
+        return;
     const auto c = wanted();
     if (applied_ && *applied_ == c)
         return;
@@ -146,6 +148,9 @@ void UtilitySync::frame()
     if (ok)
         applied_ = c;
     else
+    {
         applied_.reset(); // the bridge was full: everything again next frame
+        gate_.again();
+    }
 }
 } // namespace app

@@ -178,6 +178,40 @@ TEST_CASE("GlesRenderer: a frame's vertex bytes are what its draws hand over", "
         CHECK(next.vertexBytes == fakegles::record().bufferBytes);
 }
 
+TEST_CASE("GlesRenderer: the areas a frame repairs share one vertex upload", "[render][gles-uploads]")
+{
+    const auto boxes = [](gui::DrawList& dl, std::uint32_t a, std::uint32_t b)
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xFF0B0D10u);
+        dl.fill({40, 40, 200, 40}, a, 6);
+        dl.text(140, 60, gui::Align::Centre, gui::TextStyleId::Label, 0xFFE8ECF2u, "LEFT");
+        dl.fill({1000, 600, 200, 40}, b, 6);
+        dl.text(1100, 620, gui::Align::Centre, gui::TextStyleId::Label, 0xFFE8ECF2u, "RIGHT");
+        dl.text(640, 300, gui::Align::Centre, gui::TextStyleId::Label, 0xFFE8ECF2u, "BETWEEN");
+    };
+    constexpr std::uint32_t kGrey = 0xFF262B33u, kLit = 0xFF445566u;
+    constexpr std::size_t kQuad = 4 * kVertexBytes;
+    const auto change = [&](std::uint32_t a, std::uint32_t b)
+    {
+        Rig rig;
+        gui::DrawList dl;
+        boxes(dl, kGrey, kGrey);
+        rig.render(dl);
+        boxes(dl, a, b);
+        return rig.render(dl).vertexBytes;
+    };
+    // Each area draws the background, its box and its own word, nothing of the others.
+    CHECK(change(kLit, kGrey) == (2 + 4) * kQuad); // LEFT
+    CHECK(change(kGrey, kLit) == (2 + 5) * kQuad); // RIGHT
+    CHECK(change(kLit, kLit) == (4 + 9) * kQuad);
+    CHECK(fakegles::record().scissors.size() == 2);
+    CHECK(fakegles::record().bufferUploads == 1);
+    CHECK(fakegles::record().bufferBytes == (4 + 9) * kQuad);
+    CHECK(fakegles::record().imageAtDraw.size() == 2); // a draw for each area
+    CHECK(fakegles::record().copies == 1);
+}
+
 TEST_CASE("GlesRenderer: client arrays count the same vertex bytes a VBO is given", "[render][gles-uploads]")
 {
     Rig vbo(true), arrays(false);

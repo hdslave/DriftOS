@@ -897,7 +897,7 @@ int run(hal::PlatformSettings settings)
                 samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data), &bus.project());
             }
             samples.frame();
-            waveTables.frame(bus.project());
+            waveTables.frame(bus);
         });
 
     const auto result = loop.run();

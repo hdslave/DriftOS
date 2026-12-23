@@ -7,6 +7,7 @@
 // are posted to the engine bridge (so undo and a project open take the same path). Message thread.
 #pragma once
 
+#include "app/ChangeGate.h"
 #include "model/Project.h"
 #include "params/MidiFxTarget.h"
 
@@ -69,6 +70,7 @@ private:
     const SettingsValues& settings_;
     const edit::CommandBus* bus_;
     std::optional<Config> applied_;
+    ChangeGate<2> gate_;
     std::uint64_t posts_ = 0;
 };
 } // namespace app
