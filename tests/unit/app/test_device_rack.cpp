@@ -611,10 +611,13 @@ TEST_CASE("every theme puts the effect knobs over the strip's readouts, and thei
     gesture(60, y + 30, 60, y - 30); // 32 lpx left of knob 1: inside it
     CHECK(chorus.params != params);
     host.control({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Shift}, ++now);
-    host.touch({TouchKind::Down, point(60), point(y + 30)}, ++now);
-    host.touch({TouchKind::Up, point(60), point(y + 30)}, ++now);
-    host.control({.kind = hal::ControlEvent::Kind::Release, .control = hal::Control::Shift}, ++now);
+    gesture(60, y + 10, 79, y - 10); // 12 px each way, as a tap on the unit wanders
     CHECK(chorus.params == params);
+    gesture(60, y + 30, 60, y - 60); // several steps, so that the next touch can only get back by a reset
+    CHECK(chorus.params != params);
+    gesture(60, y - 10, 79, y + 10); // downward too
+    CHECK(chorus.params == params);
+    host.control({.kind = hal::ControlEvent::Kind::Release, .control = hal::Control::Shift}, ++now);
 }
 
 TEST_CASE("TRACK MENU's devices move by the grip and bypass with SHIFT or BYPASS mode", "[app][device-rack]")
@@ -776,6 +779,71 @@ TEST_CASE("a tap on TRACK MENU's devices that wanders as a finger does on the un
         path({{451, 420}, {451, 434}, {451, 448}}); // the card ends at 436
         CHECK(shell.current().id == "track.rack");
         CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    }
+    SECTION("with SHIFT it bypasses the device it went down on, or the one left of the gap it went down in")
+    {
+        using Kind = hal::ControlEvent::Kind;
+        host.control({.kind = Kind::Press, .control = hal::Control::Shift}, ++now);
+        path({{496, 380}, {520, 372}, {531, 370}}); // CHORUS, 35 lpx across onto COMPRESSOR
+        CHECK(inserts[0].bypass);
+        CHECK_FALSE(inserts[1].bypass);
+        CHECK(shell.current().id == "track.menu");
+        path({{514, 380}, {520, 372}}); // the 8 lpx between them: CHORUS again
+        CHECK_FALSE(inserts[0].bypass);
+        CHECK_FALSE(inserts[1].bypass);
+        path({{640, 380}}); // between COMPRESSOR and + ADD
+        CHECK_FALSE(inserts[0].bypass);
+        CHECK(inserts[1].bypass);
+        // Over a gap, under it, right of + ADD and beyond: nothing.
+        for (const auto& miss : {std::pair {514.0f, 290.0f}, std::pair {514.0f, 432.0f}, std::pair {766.0f, 380.0f},
+                                 std::pair {840.0f, 380.0f}})
+        {
+            path({miss});
+            CHECK_FALSE(inserts[0].bypass);
+            CHECK(inserts[1].bypass);
+            CHECK(shell.popupDepth() == 0);
+        }
+        CHECK(shell.current().id == "track.menu");
+        host.control({.kind = Kind::Release, .control = hal::Control::Shift}, ++now);
+        path({{514, 380}}); // without SHIFT the card opens the rack
+        CHECK(shell.current().id == "track.rack");
+    }
+    SECTION("the device under the finger is outlined until the finger lifts, drags or opens a popup")
+    {
+        const auto outlined = [&](float x) {
+            draw();
+            const auto accent = gui::theme::palette(shell.state().skin).accent;
+            return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+                return cmd.op == gui::DrawCmd::Op::Stroke && cmd.argb == accent && cmd.rect.x == x &&
+                       cmd.rect.y == 310 && cmd.rect.w == 118 && cmd.rect.h == 116;
+            });
+        };
+        REQUIRE_FALSE(outlined(518));
+        for (const auto shift : {hal::ControlEvent::Kind::Release, hal::ControlEvent::Kind::Press,
+                                 hal::ControlEvent::Kind::Release}) // the gap right of it: only SHIFT + tap acts there
+        {
+            host.control({.kind = shift, .control = hal::Control::Shift}, ++now);
+            host.touch({TouchKind::Down, point(640), point(390)}, ++now);
+            CHECK(outlined(518) == (shift == hal::ControlEvent::Kind::Press));
+            path({{640, 390}, {640, 434}}); // a drag, so the lift does nothing
+        }
+        host.touch({TouchKind::Down, point(577), point(390)}, ++now);
+        CHECK(outlined(518));
+        host.touch({TouchKind::Move, point(607), point(390)}, ++now);
+        CHECK(outlined(518));
+        SECTION("drags")
+        {
+            host.touch({TouchKind::Move, point(577), point(434)}, ++now);
+            CHECK_FALSE(outlined(518));
+        }
+        SECTION("opens a popup, which takes the lift")
+        {
+            REQUIRE(shell.open("fx.select"));
+            host.touch({TouchKind::Up, point(577), point(390)}, ++now);
+            shell.back();
+            REQUIRE(shell.popupDepth() == 0);
+            CHECK_FALSE(outlined(518));
+        }
     }
     SECTION("past 40 lpx the touch is a swipe and opens nothing")
     {

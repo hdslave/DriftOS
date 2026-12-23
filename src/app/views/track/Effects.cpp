@@ -228,6 +228,7 @@ struct EffectsPart
             v.columns[n] = keys.knobKey(slot, *d, d->params[n], sync);
             v.shiftColumns[n] = keys.knobKey(slot, *d, d->params[n + base::kKnobs], sync);
         }
+        v.shiftFine = shiftFallback(v.columns, v.shiftColumns); // CHANNEL EQ's SHIFT page has four knobs of its own
         const int count = std::min<int>(static_cast<int>(d->options.size()), base::kKnobs);
         for (int i = 0; i < count; ++i)
         {

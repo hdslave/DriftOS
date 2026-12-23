@@ -1366,7 +1366,7 @@ TEST_CASE("SHIFT tapping a knob resets its value and a SHIFT drag still edits it
     auto& shell = r.gui.shell();
     REQUIRE(shell.open("track.note"));
     const auto knob = gui::layout::column(0);
-    const float x = knob.x + knob.w / 2, y = knob.y + knob.h / 2;
+    const float x = knob.x + knob.w / 2, y = knob.y + 32;
     r.touch(x, y);
     const auto& note = r.bus.project().scenes[0].tracks[0].midi.notes[0];
     CHECK(note == 67);
@@ -1376,8 +1376,8 @@ TEST_CASE("SHIFT tapping a knob resets its value and a SHIFT drag still edits it
     REQUIRE(r.bus.undo());
     CHECK(note == 67);
     r.screenTouch(x, y, gui::touch::kDown);
-    r.screenTouch(x, y - 26, gui::touch::kDrag);
-    r.screenTouch(x, y - 26, gui::touch::kUp);
+    r.screenTouch(x, y - 72, gui::touch::kDrag); // past what a wandering tap may move
+    r.screenTouch(x, y - 72, gui::touch::kUp);
     r.ev(Kind::Release, Control::Shift, 0);
     CHECK(note > 67);
 }

@@ -146,6 +146,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Touch shortcuts**. On NOTE, drag the overview to change octaves. Tap a key to set and hear the root.
   Lift your finger or leave the screen to release it. In SET SCALE, drag the map to move AREA and tap a pad
   to hear its pitch. Hold SHIFT and tap an editable knob or readout to restore its displayed default.
+  A small slip of the finger still counts as a tap. A longer drag edits the value.
   Hold SHIFT and tap a device in TRACK MENU to toggle bypass.
 - **BPM/QUANTIZE › COUNT IN** sits beside LIVE QNT. Choose OFF, 1 BAR or 2 BARS.
 

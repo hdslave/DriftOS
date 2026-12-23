@@ -68,7 +68,7 @@ Strike a square pad to play a sound. Press a narrow step key to decide when it p
 | Pads | The square bank starts at 1 in the bottom left. In ordinary PLAY mode each pad plays its track. Pressing a pad can make sound without changing the track you are editing. |
 | Step keys | The row of 16 runs left to right. In normal use each key places or removes a hit for the selected track. Other modes borrow the row to choose patterns, scenes and lengths. |
 | Rotary selector | Turn to move the highlight or change the focused value. Push to open or confirm. BACK returns one level. HOME brings you to the track grid. |
-| Six knobs | The strip along the bottom of the display tells you what each encoder does now. Try holding SHIFT for finer control or a second row. SHIFT + tap an editable knob or readout to reset it. |
+| Six knobs | The strip along the bottom of the display tells you what each encoder does now. Try holding SHIFT for finer control or a second row. SHIFT + tap an editable knob or readout to reset it. A small slip of the finger still counts as a tap. A longer drag edits the value. |
 | Transport | PLAY starts time moving. REC arms recording in the sequencer. STOP halts playback. Press STOP again to clear lingering sounds. |
 
 > When a knob surprises you, look at the bottom strip and the selected track number before you turn any farther.
@@ -221,6 +221,8 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 **One part.** In MUTE mode press a pad. STOP SOUND silences its sound. STOP STEPS suppresses its sequenced hits, useful when you still want to play the pad. Set this per track in TRACK SETTING.
 
 **A short list.** Hold MUTE and press each pad you want to solo. Repeat to remove a solo. SHIFT + MUTE + pad mutes the others. Repeat to unmute all. Outside MUTE, SHIFT + pad pauses a track, subject to TRACK MODE.
+
+**On MIXER.** Tap a track number to mute the track. Hold the number, or SHIFT + tap it, to solo.
 
 **What comes back?** UTILITY > PLAYBACK > SEQUENCE > MUTE / SOLO MEMORY stores new changes with the PATTERN by default. SCENE carries them across patterns. Unmuting in SCENE clears that track's pattern mutes in the scene too.
 
@@ -1018,7 +1020,7 @@ A hosted panel may have outward arrows to expand, a plug icon to change effects 
 Choose a job first. EQ changes particular frequencies. Dynamics change level according to the input or a trigger. Start with one adjustment and compare at equal loudness.
 
 | 2 BAND EQ | Broad low and high shaping. Take a little weight out of a loop that competes with the kick. |
-| CHANNEL EQ | Mix-channel tone controls. Hold SHIFT for HI CUT, LO FREQ, MID Q and HI FREQ. Start with cuts before boosts. |
+| CHANNEL EQ | Mix-channel tone controls. Hold SHIFT for HI CUT, LO FREQ, MID Q and HI FREQ, and for fine turns of HI GAIN and OUTPUT GAIN. Start with cuts before boosts. |
 | PARAM EQ | Four bands with more precise frequency and bandwidth. Use SHIFT for bands 3 and 4. Sweep a narrow cut across a ringing tone. |
 | DYNAMIC EQ | Four stereo-linked bands with level-dependent gain. Tap the band, drag for frequency and gain, then set RANGE and threshold. Try De-ess on sibilants or Tame Kick on an uneven bass drum. The graph shows the input and changing response. |
 | MULTI MODE FILTER | Choose which band passes. Low-pass softens the highs, high-pass removes lows and band-pass isolates the middle. RESONANCE emphasizes the edge. |
@@ -1430,6 +1432,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | SHIFT + lit SCALE / SLICE | Set Scale / Chop. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |
 | Hold MUTE + pad | Toggle solo. Add SHIFT to mute the others. |
+| SHIFT + tap a MIXER track number | Toggle solo. |
 | Hold STOP and press PLAY | Gate Play from step one. |
 | Hold SHIFT + BACK two seconds | Exit to boot menu where available. |
 
