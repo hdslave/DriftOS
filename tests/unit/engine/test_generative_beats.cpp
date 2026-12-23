@@ -1217,3 +1217,23 @@ TEST_CASE("The engine counts the times it ended the gestures itself", "[seq][gen
     r.step();
     CHECK(r.seq.performancesEnded() > before);
 }
+
+TEST_CASE("The first bar of a phrase comes back as the third in every kit", "[seq][generative][groove][beat]")
+{
+    // arrangeBeat() works it out once.
+    int wrong = 0;
+    GenSpec g;
+    for (int style = 1; style < static_cast<int>(kGenStyles.size()); ++style)
+        for (int beat = 0; beat < kGenBeatPicks; ++beat)
+            for (int role = kit::Kick; role < kit::Count; ++role)
+                for (const unsigned present : {0u, 1u << kit::Snare, 1u << kit::Open, ~0u})
+                    for (const std::uint32_t rhythm : {0u, 0x9124u, 0x5449u})
+                    {
+                        g.style = static_cast<std::uint8_t>(style);
+                        g.role = static_cast<kit::Role>(role);
+                        wrong += styledHits(g, beat, false, present, rhythm, 0) !=
+                                 styledHits(g, beat, false, present, rhythm, 2);
+                        wrong += style::backbeat(style, beat, 0) != style::backbeat(style, beat, 2);
+                    }
+    CHECK(wrong == 0);
+}

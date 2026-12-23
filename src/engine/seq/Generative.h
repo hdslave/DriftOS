@@ -479,8 +479,11 @@ inline void arrangeBeat(Tracks& tracks, const KitSteps& steps, bool anyWritten, 
         {
             voice.hits = figure(kStill);
             if (phrases && ! second)
-                for (int bar = 0; bar < style::kPhraseBars; ++bar)
-                    voice.turns[static_cast<std::size_t>(bar)] = static_cast<std::uint16_t>(voice.hits ^ figure(bar));
+            {
+                const auto turn = [&](int bar) { return static_cast<std::uint16_t>(voice.hits ^ figure(bar)); };
+                voice.turns = {turn(0), turn(1), 0, turn(3)};
+                voice.turns[2] = voice.turns[0]; // the first bar comes back: Figure::bar()
+            }
             // With three or more drums in a role, give the extra voices one
             // answering stroke each. Prefer a gap in the kit, then in this role.
             const unsigned taken = played[role] | players.any[role];
