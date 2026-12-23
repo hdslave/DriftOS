@@ -2,6 +2,7 @@
 // RENDER MODE / REMAINDER / DESTINATION, the summary and RENDER, and the REPEATS / BIT DEPTH / NORMALIZE strip served
 // as screen-local columns (RenderColumns.h), with no render host, opened from HOME.
 #include "gui/core/Touch.h"
+#include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/render/RenderColumns.h"
 #include "gui/screens/render/RenderHost.h"
 #include "snapshot/LocalColumns.h"
@@ -9,6 +10,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -111,6 +113,8 @@ public:
         status_.count = 1;
         return true;
     }
+    void loads(bool on) { status_.loading = on; }
+    void misses(std::vector<std::string> what) { status_.missing = std::move(what); }
     void wrote() { status_.written = ++status_.index; }
     void fail(std::string why)
     {
@@ -261,4 +265,55 @@ TEST_CASE("snapshot.project_renderAudio: the box says what a batch still does, a
     CHECK(page.shows("The USB stick is read-only"));
     page.fx.now += 10000; // longer than any toast
     CHECK(page.shows("The USB stick is read-only"));
+}
+
+TEST_CASE("snapshot.project_renderAudio: a render says that it loads samples, and names what is missing", "[snapshot][song]")
+{
+    RenderPage page;
+    page.render();
+    page.renders.loads(true);
+    CHECK(page.shows("Loading samples"));
+    page.renders.loads(false);
+    CHECK(page.shows("File 1 of 1"));
+    page.renders.wrote();
+    page.renders.misses({"Scene 2, track 7: Kick", "Scene 3, track 1: its FREEZE", "Scene 3, track 2: Hat",
+                         "Scene 4, track 1: Snare", "Scene 4, track 9: Ride"});
+    page.end();
+    CHECK(page.shows("RENDERED WITH GAPS"));
+    CHECK(page.shows("Missing from the file:"));
+    CHECK(page.shows("Scene 2, track 7: Kick"));
+    CHECK(page.shows("Scene 3, track 2: Hat"));
+    CHECK_FALSE(page.shows("Scene 4, track 1: Snare"));
+    CHECK(page.shows("and 2 more"));
+}
+
+// A song does not loop, so there is no start to put its tail on.
+TEST_CASE("snapshot.project_renderAudio: an ARRANGEMENT has no WRAP", "[snapshot][song]")
+{
+    const std::array<gui::screens::ArrangerRow, 2> rows {};
+    gui::screens::ArrangerView song;
+    song.rows = rows;
+    RenderPage page;
+    page.fx.base.views["arranger"] = &song;
+    auto& values = page.fx.shell->values();
+    const auto remainder = [&] { return static_cast<int>(values.get("render.remainder", 0)); };
+    constexpr float kMiddle = 1036, kLeft = 880, kRight = 1190; // WRAP; PATTERN and CUT; ARRANGEMENT and LEAVE
+    constexpr float kMode = 228, kRemainder = 332;
+    page.tap(kMiddle, kRemainder);
+    REQUIRE(remainder() == 1); // a PATTERN wraps
+    page.tap(kRight, kMode);
+    page.tap(kMiddle, kRemainder);
+    CHECK(remainder() == 1); // greyed: the choice for a PATTERN is kept
+    page.tap(kRight, kRemainder);
+    CHECK(remainder() == 2); // LEAVE was shown already, and is chosen now
+    page.tap(kLeft, kRemainder);
+    CHECK(remainder() == 0);
+    page.tap(kMiddle, kRemainder);
+    CHECK(remainder() == 0);
+    page.push(); // CUT, then LEAVE, then CUT again
+    CHECK(remainder() == 2);
+    page.push();
+    CHECK(remainder() == 0);
+    page.tap(kLeft, kMode);
+    page.tap(kLeft, kRemainder);
 }

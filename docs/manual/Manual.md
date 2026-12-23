@@ -1393,9 +1393,9 @@ RENDER AUDIO works offline. Use it for a finished stereo mix, separate tracks or
 ![These settings send a 24-bit stereo mix of the pattern to the library.](images/render.png)
 
 1. Open **PROJECT > RENDER AUDIO**. Choose OUT1-2 MASTER or other routed stereo pairs. **INDIVIDUAL TRACKS** renders selected stems with their inserts.
-2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves the remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
+2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves a pattern's remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
 3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. EXTERNAL writes to **RenderedAudio/** at the root of a USB stick, and RENDER asks which one if several are connected. TO TRACK needs one empty track per file. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
-4. Press **RENDER**, wait for analysis and audition the result. Library renders appear under **RenderedAudio/** in the DriftOS data folder. Wait for the result before taking a stick out. The live mix is muted while rendering. CANCEL stops the operation.
+4. Press **RENDER**, wait for analysis and audition the result. RENDER waits for samples that are still loading, and names those that are missing. Library renders appear under **RenderedAudio/** in the DriftOS data folder. Wait for the result before taking a stick out. The live mix is muted while rendering. CANCEL stops the operation.
 
 > Before delivering stems, line them up at the same start and compare with the mix. Earlier builds rendered every sliced sample as 16 equal pieces and left TIME STRETCH WAVE tracks silent. If your cuts differ or a track uses WAVE, render the mix and its stems again together. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
 

@@ -26,6 +26,7 @@ struct RenderRequest
 struct RenderStatus
 {
     bool busy = false;          // rendering, writing, and then the open project's recovery copy
+    bool loading = false;       // the running job waits for samples of its scenes that are still being loaded
     int index = 0, count = 0;   // the running job (0-based) of the batch
     float fraction = 0;         // of the whole batch, 0–1
     int written = 0;            // files finished in the last batch
@@ -33,6 +34,7 @@ struct RenderStatus
     bool failed = false;        // the last batch stopped on an error (error says why)
     std::uint32_t finished = 0; // +1 when a batch ends (any way)
     std::string error, lastFile;
+    std::vector<std::string> missing; // samples and plug-ins the last batch's files are without, and where
     double peakDb = -120;       // REN-020 analysis: the highest peak in the files (after NORMALIZE)
     double clippedDb = 0;       // how far an integer file's signal went over 0 dBFS and was cut off (0 = not)
     double bars = 0, bpm = 0;   // REN-021: the last file's length in bars and its tempo

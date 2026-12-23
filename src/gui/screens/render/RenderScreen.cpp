@@ -70,6 +70,7 @@ constexpr const char* kTrackLabels[] = {"TRACK 1",  "TRACK 2",  "TRACK 3",  "TRA
                                         "TRACK 7",  "TRACK 8",  "TRACK 9",  "TRACK 10", "TRACK 11", "TRACK 12",
                                         "TRACK 13", "TRACK 14", "TRACK 15", "TRACK 16"};
 // Focus order (project.md "Interactions"): the tracks in pad order, then MIX, then the right column, then RENDER.
+constexpr double kClipShown = 0.05; // dB: less than the message's one decimal
 constexpr int kFocusCount = base::kTracks + 4 + 3 + 1, kFocusMix = base::kTracks, kFocusMode = 20, kFocusRemainder = 21,
               kFocusDestination = 22, kFocusRender = 23;
 constexpr int trackAtFocus(int f) noexcept // focus 0–15 → track 1–16 in pad order
@@ -129,10 +130,11 @@ public:
         static constexpr std::string_view captions[3] = {"RENDER MODE", "REMAINDER", "DESTINATION"};
         const std::span<const std::string_view> items[3] = {kModes, kRemainders, kDestinations};
         const int selected[3] = {mem.mode, remainder(), mem.destination};
+        const std::uint32_t disabled[3] = {arrangementAvailable() ? 0u : 2u, wraps() ? 0u : 2u, 0u};
         for (int k = 0; k < 3; ++k)
         {
             caption(dl, ctx, 808, kSegments[k].y - 16, 456, captions[k], p.bg);
-            SegmentedModel m {items[k], selected[k], k == 0 && ! arrangementAvailable() ? 2u : 0u, {}, 0,
+            SegmentedModel m {items[k], selected[k], disabled[k], {}, 0,
                               focus == kFocusMode + k};
             Segmented::draw(dl, ctx, kSegments[k], m);
         }
@@ -248,7 +250,13 @@ private:
         const int r = static_cast<int>(std::lround(value("render.repeats")));
         return r >= 8 ? 3 : r >= 4 ? 2 : r >= 2 ? 1 : 0;
     }
-    int remainder() const { return std::clamp(static_cast<int>(std::lround(value("render.remainder"))), 0, 2); }
+    // WRAP puts a loop's tail on its start. A song does not loop: its tail stays at its end, as LEAVE keeps it.
+    static bool wraps() { return memory().mode == 0; }
+    int remainder() const
+    {
+        const int r = std::clamp(static_cast<int>(std::lround(value("render.remainder"))), 0, 2);
+        return r == 1 && ! wraps() ? 2 : r;
+    }
     bool arrangementAvailable() const
     {
         const auto* v = shell_ != nullptr ? shell_->viewAs<ArrangerView>("arranger") : nullptr;
@@ -312,9 +320,13 @@ private:
         }
         else if (f == kFocusRemainder)
         {
+            if (segment == 1 && ! wraps())
+                return;
+            int want = segment >= 0 ? segment : (remainder() + 1) % 3;
+            if (want == 1 && ! wraps())
+                want = 2;
             if (shell_->values().spec("render.remainder") != nullptr)
-                shell_->values().set("render.remainder", 0,
-                                     static_cast<float>(segment >= 0 ? segment : (remainder() + 1) % 3));
+                shell_->values().set("render.remainder", 0, static_cast<float>(want));
         }
         else if (f == kFocusDestination)
             mem.destination = segment >= 0 ? segment : (mem.destination + 1) % 3;
@@ -402,7 +414,9 @@ private:
         const auto& s = host->status();
         if (progress_ != nullptr && s.busy)
         {
-            if (s.index < s.count)
+            if (s.loading)
+                detail_.set("Loading samples");
+            else if (s.index < s.count)
                 detail_.format("File %d of %d", s.index + 1, s.count);
             else
                 detail_.set("Backing up the project"); // the files are written
@@ -418,6 +432,26 @@ private:
         }
         if (shell_ == nullptr)
             return;
+        if (! s.cancelled && ! s.failed && ! s.missing.empty())
+        {
+            constexpr std::size_t kNamed = 3;
+            MessageRequest m;
+            m.icon = glyph::Kind::Caution;
+            m.title = "RENDERED WITH GAPS";
+            m.lines.emplace_back(s.written == 1 ? "Missing from the file:" : "Missing from the files:");
+            for (std::size_t i = 0; i < std::min(s.missing.size(), kNamed); ++i)
+                m.lines.push_back(s.missing[i]);
+            if (s.missing.size() > kNamed)
+                m.lines.push_back("and " + std::to_string(s.missing.size() - kNamed) + " more");
+            if (s.clippedDb >= kClipShown)
+            {
+                char clipped[48];
+                std::snprintf(clipped, sizeof clipped, "The loudest peak is clipped by %.1f dB.", s.clippedDb);
+                m.lines.emplace_back(clipped);
+            }
+            m.buttons = {{"OK", ButtonStyle::Primary}};
+            return shell_->showMessage(std::move(m));
+        }
         std::string text;
         if (s.cancelled)
             text = "Render cancelled";
@@ -436,7 +470,7 @@ private:
         {
             char buf[160];
             char clipped[40] = "";
-            if (s.clippedDb >= 0.05)
+            if (s.clippedDb >= kClipShown)
                 std::snprintf(clipped, sizeof clipped, " (clipped by %.1f dB)", s.clippedDb);
             std::snprintf(buf, sizeof buf, "%d file%s rendered \xC2\xB7 peak %.1f dBFS%s \xC2\xB7 %.2f bars %.1f BPM",
                           s.written, s.written == 1 ? "" : "s", s.peakDb, clipped, s.bars, s.bpm);

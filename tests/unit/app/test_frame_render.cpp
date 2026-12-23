@@ -14,13 +14,19 @@
 #include "gui/screens/render/RenderHost.h"
 #include "edit/Commands.h"
 #include "model/Project.h"
+#include "platform/shared/audio/WavWriter.h"
 #include "unit/app/StickPlatform.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <span>
+#include <string>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -121,9 +127,14 @@ TEST_CASE("Frame area: RENDER AUDIO TO TRACK")
     req.destination = 2;
     REQUIRE(host.start(req));
     for (int frame = 0; frame < 10000 && host.status().busy; ++frame)
+    {
+        samples.workers().drain(); // track 1's file is not there: the render waits until that is known
+        samples.frame();
         router.frame(frame);
+    }
     REQUIRE_FALSE(host.status().failed);
     CHECK(host.status().written == 1);
+    CHECK(host.status().missing.empty()); // no step plays it
     const auto& t2 = bus.project().scenes[0].tracks[1];
     REQUIRE_FALSE(t2.playback.sample.empty());
     const auto* ref = bus.project().sample(t2.playback.sample);
@@ -148,6 +159,127 @@ TEST_CASE("Frame area: RENDER AUDIO TO TRACK")
     bus.replaceProject(std::move(full));
     CHECK_FALSE(host.start(req));
     CHECK(host.status().error == "Not enough empty tracks");
+    bus.setApplyHook({});
+    samples.detach();
+}
+
+// A sample still on its way in when RENDER was pressed was silent in the whole file, and nothing said so.
+TEST_CASE("Frame area: a render waits for the samples of its scenes and names the ones that never come", "[render][song]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "frame-render-loading";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    const std::vector<float> tone(12000, 0.5f);
+    for (const char* name : {"a.wav", "b.wav"})
+    {
+        platform::shared::WavWriter wav;
+        REQUIRE(wav.open((lib / "Samples" / name).string(), 44100, 1, platform::shared::WavSampleFormat::Float32));
+        REQUIRE(wav.write(std::span<const float>(tone)));
+        REQUIRE(wav.close());
+    }
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    app::EngineHost engine(2, 0, 44100.0);
+    samples.attach(engine);
+    edit::CommandBus bus;
+    bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto p = model::newProject();
+    for (const char* name : {"a", "b", "gone"})
+        p->samples.push_back({name, "$Lib/Samples/" + std::string(name) + ".wav", name, {}});
+    p->scenes[0].tracks[0].playback.sample = "a";
+    p->scenes[1].tracks[0].playback.sample = "b";
+    p->scenes[1].tracks[6].playback.sample = "gone"; // its file is not there
+    p->scenes[1].patterns[0].cells[6][0].trig = model::Trig::Full;
+    p->scenes[1].tracks[7].playback.sample = "gone"; // no step plays it
+    p->scenes[5].tracks[0].playback.sample = "gone"; // in no row of the song
+    for (int s = 0; s < 2; ++s)
+        p->scenes[static_cast<std::size_t>(s)].patterns[0].cells[0][0].trig = model::Trig::Full;
+    for (auto& scene : p->scenes)
+        scene.patterns[0].length = 16;
+    p->arrangement.sections.push_back({1, 0, 1, {}, {}});
+    p->arrangement.sections.push_back({0, 0, 1, {}, {}});
+    bus.replaceProject(std::move(p)); // the loads start here
+
+    app::AppContext context;
+    context.bus = &bus;
+    context.samples = &samples;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& host = *static_cast<const gui::screens::RenderView*>(router.view("render"))->host;
+    gui::screens::RenderRequest req;
+    req.mix = true;
+    req.arrangement = true;
+    router.values().set("render.bitDepth", 0, 0); // 16-bit
+    const auto& s = host.status();
+
+    REQUIRE(host.start(req));
+    CHECK(s.loading);
+    for (int frame = 0; frame < 5; ++frame)
+        router.frame(frame);
+    CHECK(s.busy);
+    CHECK(s.loading);
+    CHECK(s.written == 0);
+
+    // CANCEL works while it waits.
+    host.cancel();
+    router.frame(5);
+    CHECK_FALSE(s.busy);
+    CHECK_FALSE(s.loading);
+    CHECK(s.cancelled);
+    CHECK(s.missing.empty());
+
+    REQUIRE(host.start(req));
+    for (int frame = 0; frame < 10000 && s.busy; ++frame)
+    {
+        samples.workers().drain();
+        samples.frame();
+        router.frame(frame);
+    }
+    REQUIRE(s.written == 1);
+    CHECK_FALSE(s.loading);
+    CHECK(s.missing == std::vector<std::string> {"Scene 2, track 7: gone"});
+    std::ifstream in(s.lastFile, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto left = [&](std::size_t frame) {
+        std::int16_t v = 0;
+        std::memcpy(&v, bytes.data() + 44 + frame * 4, sizeof v);
+        return std::abs(static_cast<int>(v));
+    };
+    REQUIRE(bytes.size() > 44 + (88200 + 2000) * 4);
+    CHECK(left(2000) > 1000);         // the first row
+    CHECK(left(88200 + 2000) > 1000); // and the second
+
+    // A pattern whose samples are all there has nothing to tell, and the last batch's gaps are forgotten.
+    req.arrangement = false;
+    REQUIRE(host.start(req));
+    CHECK_FALSE(s.loading);
+    for (int frame = 0; frame < 10000 && s.busy; ++frame)
+        router.frame(frame);
+    CHECK(s.missing.empty());
+
+    // The page shows WRAP as LEAVE with ARRANGEMENT, and a track's file of that batch keeps its tail at its end too.
+    auto stem = std::make_unique<model::Project>(bus.project());
+    stem->scenes[0].patterns[0].cells[0][0].trig = model::Trig::Off;
+    stem->scenes[0].patterns[0].cells[0][15].trig = model::Trig::Full;
+    bus.replaceProject(std::move(stem));
+    router.values().set("render.remainder", 0, 1);
+    req.mix = false;
+    req.tracks = 1;
+    std::array<std::uintmax_t, 2> sizes {};
+    for (const bool song : {false, true})
+    {
+        req.arrangement = song;
+        REQUIRE(host.start(req));
+        for (int frame = 0; frame < 10000 && s.busy; ++frame)
+        {
+            samples.workers().drain();
+            samples.frame();
+            router.frame(frame);
+        }
+        REQUIRE(s.written == 1);
+        sizes[song ? 1 : 0] = fs::file_size(s.lastFile);
+    }
+    CHECK(sizes[0] == 44 + 88200 * 4); // the pattern alone, its tail on its start
+    CHECK(sizes[1] > sizes[0] + 4000 * 4);
     bus.setApplyHook({});
     samples.detach();
 }

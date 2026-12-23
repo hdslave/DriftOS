@@ -108,7 +108,9 @@ public:
         proto.bitDepth = depth <= 0 ? 16 : depth == 1 ? 24 : 32; // lint-ok: the BIT DEPTH values
         proto.normalize = prefs_.get("render.normalize", 0) >= 0.5f;
         const int rem = static_cast<int>(std::lround(prefs_.get("render.remainder", 0)));
-        proto.remainder = rem == 1 ? rd::Remainder::Wrap : rem == 2 ? rd::Remainder::Leave : rd::Remainder::Cut;
+        proto.remainder = rem == 0 ? rd::Remainder::Cut
+            : rem == 1 && ! req.arrangement ? rd::Remainder::Wrap // the page shows it as LEAVE with ARRANGEMENT
+                                            : rd::Remainder::Leave;
         std::vector<rd::Job> jobs;
         for (int output = 0; output < static_cast<int>(rd::Output::Count); ++output)
         {
@@ -184,6 +186,8 @@ public:
     // Once per UI frame: renders for about `budgetMs`, then writes a finished job's file and starts the next one.
     void pump(double budgetMs)
     {
+        if (status_.loading)
+            begin();
         if (! job_)
             return;
         const auto t0 = std::chrono::steady_clock::now();
@@ -218,9 +222,11 @@ public:
         const auto& file = written.value();
         ++status_.written;
         status_.lastFile = file.string();
-        if (! r.missing.empty())
-            APP_LOG_WARN("render", "%s: rendered without %zu plug-in(s): %s", file.filename().string().c_str(),
-                         r.missing.size(), r.missing.front().c_str());
+        for (const auto& what : r.missing)
+            missing(what);
+        if (! status_.missing.empty())
+            APP_LOG_WARN("render", "%s: %zu missing so far, the first: %s", file.filename().string().c_str(),
+                         status_.missing.size(), status_.missing.front().c_str());
         const double over = job.bitDepth < 32 ? std::max(peakDb, 0.0) : 0.0; // lint-ok: a bit depth
         status_.clippedDb = std::max(status_.clippedDb, over);
         status_.peakDb = std::max(status_.written > 1 ? status_.peakDb : -120.0, peakDb - over);
@@ -282,9 +288,50 @@ private:
         status_.error = std::move(why);
         return false;
     }
+    void missing(std::string what)
+    {
+        if (std::find(status_.missing.begin(), status_.missing.end(), what) == status_.missing.end())
+            status_.missing.push_back(std::move(what));
+    }
+    // Whether every sample the job plays is in memory, or never will be: the render takes them as they are when it is
+    // made. After a project is opened they come in one by one, the scene on the screen first.
+    bool samplesReady(const rd::Job& job)
+    {
+        const auto& p = c_.bus->project();
+        const auto tracks = rd::sampleTracksOf(p, job);
+        auto& loaded = c_.samples->tracks();
+        if (std::any_of(tracks.begin(), tracks.end(),
+                        [&](const auto& t) { return loaded.loading(base::SceneIndex {t.scene}, base::TrackIndex {t.track}); }))
+            return false;
+        for (const auto& t : tracks)
+        {
+            if (! t.heard || loaded.current(base::SceneIndex {t.scene}, base::TrackIndex {t.track}) != nullptr)
+                continue;
+            const auto& track = p.scenes[static_cast<std::size_t>(t.scene)].tracks[static_cast<std::size_t>(t.track)];
+            const auto* ref = track.isFrozen() ? nullptr : p.sample(track.playback.sample);
+            const auto name = track.isFrozen()   ? std::string("its FREEZE")
+                : ref == nullptr      ? std::string("its sample")
+                : ! ref->name.empty() ? ref->name
+                                      : fs::path(ref->path).stem().string();
+            missing("Scene " + std::to_string(t.scene + 1) + ", track " + std::to_string(t.track + 1) + ": " + name);
+        }
+        return true;
+    }
+    // The next job, or another look at whether its samples are in.
     void begin()
     {
         auto* samples = c_.samples;
+        status_.loading = false;
+        if (cancelled_)
+        {
+            status_.cancelled = true;
+            return finish();
+        }
+        if (samples != nullptr && ! samplesReady(queue_[static_cast<std::size_t>(status_.index)]))
+        {
+            status_.loading = true;
+            return;
+        }
         rd::SampleLookup lookup;
         if (samples != nullptr)
             lookup = [samples](int s, int t) {
