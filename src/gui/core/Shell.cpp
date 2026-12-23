@@ -1056,6 +1056,12 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                 dl.stroke(r, c.argb, c.strokeWidth, c.radius);
             else if (c.op == DrawCmd::Op::Image)
                 dl.image(r, *c.image, c.argb);
+            else if (c.op == DrawCmd::Op::Fills)
+            {
+                const DrawList::Together one(dl);
+                for (const auto& bar : slideList_.barsOf(c))
+                    dl.fill({bar.rect.x + slide, bar.rect.y, bar.rect.w, bar.rect.h}, bar.argb);
+            }
             else
             {
                 const auto clip =
