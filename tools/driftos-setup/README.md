@@ -59,11 +59,16 @@ files together, since successive development builds can have the same filenames.
   that is identical to a released version or to what Setup installed, and backs it
   up first. A changed or unknown file is kept. The review names both. An emptied
   documentation folder is removed too. Presets and samples are never touched.
+- If an old file changes during the update, or the computer refuses to delete it,
+  Setup keeps it, finishes the update and names the file on the last page. The next
+  review offers to remove it again, unless it was changed.
 - Each transaction keeps replaced and removed files both in the stick's
   .driftos-setup/transactions/ folder and in **DriftOS Backups** in your home
   folder. Recovery verifies the original hashes before restoring files. It
-  refuses if a file has been independently changed. Only files created by the
-  interrupted transaction and still matching that transaction may be removed.
+  refuses if a file that the update writes has been independently changed. An old
+  file that the update only removes stays as it is if somebody changed it, and
+  Setup names it. Only files created by the interrupted transaction and still
+  matching that transaction may be removed.
 - If a write fails, do not run the SP-16 with a partly updated stick. Reinsert it
   in your computer and choose **Recover update**, in the Setup version that
   started the update or a later one. Keep an independent

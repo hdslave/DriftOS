@@ -1,24 +1,30 @@
+import errno
 import hashlib
 import io
+import itertools
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 from collections import namedtuple
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import zipfile
 
 import drives
-from setup_core import (CHORD_BANK, Package, Refused, MIDI, META, RETIRED, plan, install, recover, retired_files, target,
-                        sha, receipt, exclusive)
+from setup_core import (CHORD_BANK, Package, Refused, MIDI, META, RETIRED, plan, install, recover, retired_files,
+                        target, sha, receipt, exclusive)
 
 LIST = Path(__file__).resolve().parent.parent / "retired-plugins.tsv"
 OLD, NEW = "Plugins/minitonic.clap", "Plugins/Fonic.clap"
 OLD_DOCS = [f"PluginDocs/Minitonic-docs/{name}" for name in ("LICENSES.txt", "README.txt")]
 NEW_DOCS = [f"PluginDocs/Fonic-docs/{name}" for name in ("LICENSES.txt", "README.txt")]
+PLUGINS = "driftos-data/driftos-docs/PLUGINS.txt"
 
 
 def package(version="0.0.6-alpha", **changes):
@@ -52,6 +58,60 @@ def renamed(version="0.0.8", **changes):
                     (OLD_DOCS[1], NEW_DOCS[1], b"readme"))
     return package(version, **{NEW: b"renamed", NEW_DOCS[0]: b"new licenses", NEW_DOCS[1]: b"new readme",
                                RETIRED: lines, **changes})
+
+
+class Unplugged(Exception):
+    pass
+
+
+def after(count):
+    """A drive check that fails once it has run `count` times."""
+    calls = iter(range(count))
+    def check():
+        if next(calls, None) is None:
+            raise Unplugged
+    return check
+
+
+@contextmanager
+def undeletable(*paths):
+    """Files that this computer refuses to delete: held open on Windows, locked on a Mac, simulated elsewhere."""
+    unlink = os.unlink
+    def refuse(path, **options):
+        if Path(path) in paths:
+            raise PermissionError(errno.EPERM, "Operation not permitted", str(path))
+        unlink(path, **options)
+    with ExitStack() as stack:
+        if os.name == "nt":
+            for p in paths:
+                stack.enter_context(p.open("rb"))
+        elif hasattr(os, "chflags"):
+            for p in paths:
+                os.chflags(p, stat.UF_IMMUTABLE)
+                stack.callback(os.chflags, p, 0)
+        else:
+            stack.enter_context(patch.object(os, "unlink", refuse))
+        yield
+
+
+@contextmanager
+def failing(count, gone, late):
+    """The file operation after `count` others fails, before its effect or `late`. With `gone`, so do all later ones."""
+    calls, faults = itertools.count(), []
+    operations = {name: getattr(os, name) for name in ("mkdir", "replace", "rmdir", "unlink")}
+    operations["fsync"] = lambda _: None  # Only its place among the others matters here, and it is slow.
+    def wrap(operation):
+        def run(*args, **options):
+            n = next(calls)
+            if n < count or n > count and not gone:
+                return operation(*args, **options)
+            faults.append(n)
+            if late and n == count:
+                operation(*args, **options)
+            raise OSError(errno.EIO, "simulated drive failure")
+        return run
+    with patch.multiple(os, **{name: wrap(operation) for name, operation in operations.items()}):
+        yield faults
 
 
 class WindowsDriveDiscoveryTests(unittest.TestCase):
@@ -101,7 +161,7 @@ class InstallerTests(unittest.TestCase):
         second = package("0.0.7-alpha", **{"Plugins/Anvil.clap": b"updated", MIDI: b"new default"})
         p = plan(self.root, second)
         self.assertIn(MIDI, p.keep)
-        backup = install(self.root, second, p, self.backup)
+        backup = install(self.root, second, p, self.backup).backup
         self.assertEqual(self.get("driftos"), second.files["driftos"])
         self.assertEqual(self.get("Plugins/Anvil.clap"), b"updated")
         self.assertEqual((backup / "backup/Plugins/Anvil.clap").read_bytes(), b"official")
@@ -157,7 +217,7 @@ class InstallerTests(unittest.TestCase):
         self.put("Plugins/Anvil.clap", b"old plugin")
         p = package()
         review = plan(self.root, p, replace_untracked=True, bootmenu=True)
-        b = install(self.root, p, review, self.backup)
+        b = install(self.root, p, review, self.backup).backup
         self.assertEqual((b / "backup/autoexec.bin").read_bytes(), b"old")
         self.assertEqual((b / "backup/Plugins/Anvil.clap").read_bytes(), b"old plugin")
 
@@ -244,9 +304,12 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.get("driftos"), b"new manual edit")
 
     def tree(self):
-        """Every file of the stick except Setup's own records."""
+        """Every file of the stick except Setup's own records and what a failed write left of its temporary file."""
         return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*")
-                if p.is_file() and META not in p.parts}
+                if p.is_file() and META not in p.parts and not p.name.startswith(".driftos-temp-")}
+
+    def pending(self):
+        return (self.root / META / "pending.json").exists()
 
     def removed(self, review):
         return [c["name"] for c in review.changes if c["new"] is None]
@@ -266,7 +329,8 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(review.replaced_by, {OLD: NEW, OLD_DOCS[0]: NEW_DOCS[0], OLD_DOCS[1]: NEW_DOCS[1]})
         self.assertEqual((review.conflicts, review.superseded), ([], []))
         before = self.tree()
-        local = install(self.root, release, review, self.backup)
+        local, kept = install(self.root, release, review, self.backup)
+        self.assertEqual(kept, [])
 
         expected = {**before, **release.files}
         for name in (OLD, *OLD_DOCS):
@@ -292,7 +356,7 @@ class InstallerTests(unittest.TestCase):
         # The bundle list of an unzipped stick identifies a release too.
         self.put(OLD, b"released 3")
         self.assertEqual(plan(self.root, renamed()).superseded, [OLD])
-        self.put("driftos-data/driftos-docs/PLUGINS.txt", f"{OLD}  SHA-256 {sha(b'released 3')}\n".encode())
+        self.put(PLUGINS, f"{OLD}  SHA-256 {sha(b'released 3')}\n".encode())
         self.assertEqual(self.removed(plan(self.root, renamed())), [OLD])
 
     def test_changed_old_files_are_kept_and_named(self):
@@ -379,7 +443,8 @@ class InstallerTests(unittest.TestCase):
                             ("sample", f"Samples/a.wav\tSamples/b.wav\t1\t{digest}"),
                             ("project", f"driftos-data/driftos/Projects/a\t{NEW}\t1\t{digest}"),
                             ("program", f"driftos\tautoexec.bin\t1\t{digest}"),
-                            ("sampler notice", f"driftos-data/driftos-docs/a\tdriftos-data/driftos-docs/b\t1\t{digest}"),
+                            ("sampler notice",
+                             f"driftos-data/driftos-docs/a\tdriftos-data/driftos-docs/b\t1\t{digest}"),
                             ("traversal", f"Plugins/../driftos\t{NEW}\t1\t{digest}"),
                             ("other folder", f"{OLD}\t{NEW_DOCS[0]}\t1\t{digest}"),
                             ("same name", f"{OLD}\tPlugins/MINITONIC.clap\t1\t{digest}"),
@@ -389,59 +454,241 @@ class InstallerTests(unittest.TestCase):
             with self.subTest(label=label), self.assertRaises(Refused):
                 plan(self.root, renamed(**{RETIRED: line.encode()}))
 
-    def test_old_files_go_last_and_an_interruption_recovers_exactly(self):
-        self.update(old_release())
+    def interrupt(self, change=None):
+        """Interrupt an update after each of its drive checks and recover it, until one update completes. Another
+        program does `change` to the first old document while the files are written. Returns what the update kept."""
         self.put("driftos-data/driftos/Projects/track", b"music")
         self.put("Presets/Plugins/mine", b"preset")
         before, record = self.tree(), receipt(self.root)
         release = renamed()
         new = [name for name in release.files if before.get(name) != release.files[name]]
-
-        class Unplugged(Exception):
-            pass
-
-        def after(count):
-            """A drive check that fails once it has run `count` times."""
-            calls = iter(range(count))
-            def check():
-                if next(calls, None) is None:
-                    raise Unplugged
-            return check
-
         interrupted = removed = 0
         for count in range(1000):
+            changed = []
+            def progress(_):
+                if change and not changed:
+                    change(self.root / OLD_DOCS[0])
+                    changed.append(OLD_DOCS[0])
             try:
-                install(self.root, release, plan(self.root, release), self.backup, after(count))
+                kept = install(self.root, release, plan(self.root, release), self.backup, after(count), progress).kept
                 break
             except Unplugged:
                 pass
             now = self.tree()
-            if any(name not in now for name in (OLD, *OLD_DOCS)):
+            if OLD not in now or OLD_DOCS[1] not in now:
                 removed += 1
                 self.assertEqual({name: now.get(name) for name in new}, {name: release.files[name] for name in new})
-            if (self.root / META / "pending.json").exists():
+            if self.pending():
                 interrupted += 1
                 try:
-                    recover(self.root, after(count % 23))
+                    left = recover(self.root, after(count % 23))
                 except Unplugged:  # Recovery itself can be interrupted and repeated.
-                    if (self.root / META / "pending.json").exists():
-                        recover(self.root)
-            self.assertEqual(self.tree(), before)
+                    left = recover(self.root)
+                self.assertEqual(left, changed)
+            expected = dict(before)
+            if changed:
+                del expected[OLD_DOCS[0]]
+                expected.update({name: data for name, data in now.items() if name.casefold().startswith(
+                    OLD_DOCS[0].casefold())})
+            self.assertEqual(self.tree(), expected)
             self.assertEqual(receipt(self.root), record)
+            if changed:
+                shutil.rmtree((self.root / OLD_DOCS[0]).parent)
+                for name in OLD_DOCS:
+                    self.put(name, before[name])
         self.assertGreater(interrupted, len(new))
-        self.assertGreaterEqual(removed, 3)
+        self.assertGreaterEqual(removed, 1)
+        self.assertEqual(receipt(self.root)["version"], release.version)
+        self.assertEqual({name: self.get(name) for name in new}, {name: release.files[name] for name in new})
+        return kept
+
+    def test_old_files_go_last_and_an_interruption_recovers_exactly(self):
+        self.update(old_release())
+        self.assertEqual(self.interrupt(), [])
         self.assertFalse(any((self.root / name).exists() for name in (OLD, *OLD_DOCS)))
 
-    def test_old_file_changed_during_the_update_is_kept(self):
+    def test_interruption_recovers_exactly_beside_an_old_file_that_cannot_be_deleted(self):
+        for locked in (OLD, OLD_DOCS[1]):
+            with self.subTest(locked=locked):
+                self.update(old_release())
+                with undeletable(self.root / locked):
+                    self.assertEqual(self.interrupt(), [locked])
+                self.assertEqual([name for name in (*OLD_DOCS, OLD) if (self.root / name).exists()], [locked])
+                shutil.rmtree(self.root)
+                self.root.mkdir()
+
+    # What another program can do to an old file while Setup works.
+    @staticmethod
+    def edit(path):
+        path.write_bytes(b"edited just now")
+
+    @staticmethod
+    def make_folder(path):
+        path.unlink()
+        path.mkdir()
+        (path / "mine.txt").write_bytes(b"mine")
+
+    @staticmethod
+    def respell(path):
+        path.rename(path.with_name(path.name.lower()))
+
+    def test_interruption_recovers_exactly_beside_an_old_file_changed_during_the_update(self):
+        for change in (self.edit, self.make_folder, self.respell):
+            with self.subTest(change=change.__name__):
+                self.update(old_release())
+                self.assertEqual(self.interrupt(change), [OLD_DOCS[0]])
+                shutil.rmtree(self.root)
+                self.root.mkdir()
+
+    def test_recovery_leaves_only_what_somebody_put_in_the_place_of_an_old_file(self):
         self.update(old_release())
-        def edit(message):
-            if message == "Removing " + OLD_DOCS[0]:
-                self.put(OLD_DOCS[0], b"edited just now")
+        before = self.tree()
         release = renamed()
-        with self.assertRaisesRegex(Refused, "changed during installation"):
-            install(self.root, release, plan(self.root, release), self.backup, progress=edit)
-        self.assertEqual(self.get(OLD_DOCS[0]), b"edited just now")
-        self.assertEqual(self.get(OLD), b"released 2")
+        def stop(message):
+            if message == "Removing " + OLD:
+                raise Unplugged
+        with self.assertRaises(Unplugged):
+            install(self.root, release, plan(self.root, release), self.backup, progress=stop)
+        # A folder with another spelling holds no such file. Nothing changes until the user has looked at it.
+        self.put("PluginDocs/minitonic-docs/mine.txt", b"mine")
+        now = self.tree()
+        with self.assertRaisesRegex(Refused, "Conflicting filename"):
+            recover(self.root)
+        self.assertEqual(self.tree(), now)
+        self.assertTrue(self.pending())
+        shutil.rmtree(self.root / "PluginDocs/minitonic-docs")
+        # The user's own file with the old name stays. Setup restores the other one.
+        self.put(OLD_DOCS[1], b"my notes")
+        self.assertEqual(recover(self.root), [OLD_DOCS[1]])
+        self.assertEqual(self.tree(), {**before, OLD_DOCS[1]: b"my notes"})
+        self.assertFalse(self.pending())
+
+    @unittest.skipIf(os.name == "nt", "a folder with an open file cannot be moved")
+    def test_recovery_restores_every_old_file_although_the_drive_was_gone_for_a_moment(self):
+        self.update(old_release())
+        before = self.tree()
+        release = renamed()
+        away = self.root.with_name("away")
+        def stop(message):
+            if message == "Removing " + OLD:
+                raise Unplugged
+        for count in range(20):
+            with self.assertRaises(Unplugged):
+                install(self.root, release, plan(self.root, release), self.backup, progress=stop)
+            self.assertFalse(any((self.root / name).exists() for name in OLD_DOCS))
+            calls = itertools.count()
+            def check():
+                n = next(calls)
+                if n == count:
+                    self.root.rename(away)
+                elif n == count + 1:
+                    away.rename(self.root)
+            try:
+                recover(self.root, check)
+            except (Refused, OSError):
+                pass
+            if away.exists():
+                away.rename(self.root)
+            if self.pending():
+                recover(self.root)
+            self.assertEqual(self.tree(), before)
+
+    def test_a_failing_file_operation_ends_in_a_verified_or_an_exactly_recovered_stick(self):
+        self.update(old_release())
+        before, record = self.tree(), receipt(self.root)
+        release = renamed()
+        updated = {**before, **release.files}
+        for name in (OLD, *OLD_DOCS):
+            del updated[name]
+        base = self.root.with_name("base")
+        self.root.rename(base)
+        for gone, late in ((False, False), (False, True), (True, False)):
+            finished, recovered, all_kept = 0, 0, set()
+            for count in itertools.count():
+                shutil.copytree(base, self.root)
+                kept = None
+                with self.subTest(gone=gone, late=late, count=count), failing(count, gone, late) as faults:
+                    try:
+                        kept = install(self.root, release, plan(self.root, release), self.backup).kept
+                    except OSError:
+                        pass
+                if kept is not None:
+                    finished += 1
+                    all_kept.update(kept)
+                    self.assertFalse(self.pending())
+                    self.assertEqual(self.tree(), {**updated, **{name: before[name] for name in kept}})
+                    self.assertEqual({name for name in receipt(self.root)["files"] if name in before},
+                                     {name for name in before if name != MIDI and (name in updated or name in kept)})
+                elif self.pending():
+                    recovered += 1
+                    with failing(count % 19, gone, late):
+                        try:
+                            recover(self.root)
+                        except OSError:
+                            pass
+                    if self.pending():
+                        recover(self.root)
+                    self.assertEqual(self.tree(), before)
+                    self.assertEqual(receipt(self.root), record)
+                else:  # It failed before the first change, or at the very last step.
+                    self.assertIn(self.tree(), (before, updated))
+                shutil.rmtree(self.root)
+                if not faults:
+                    break
+            self.assertGreater(finished, 1)
+            self.assertGreater(recovered, len(release.files))
+            # Only a refused deletion leaves an old file. A drive that is gone never passes for a finished update.
+            self.assertEqual(all_kept, set() if gone or late else {OLD, *OLD_DOCS})
+
+    def test_old_file_that_cannot_be_deleted_does_not_stop_the_update(self):
+        # The new package brings its own bundle list, so the next review depends on the receipt.
+        release = renamed(**{PLUGINS: f"{NEW}  SHA-256 {sha(b'renamed')}\n".encode()})
+        for source, content in (("receipt", b"released 3"), ("released version", b"released 1"),
+                                ("bundle list", b"released 3")):
+            with self.subTest(source=source):
+                if source == "receipt":
+                    self.update(old_release(**{OLD: content}))
+                self.put(OLD, content)
+                if source == "bundle list":
+                    self.put(PLUGINS, f"{OLD}  SHA-256 {sha(content)}\n".encode())
+                with undeletable(self.root / OLD):
+                    for attempt in range(2):
+                        review = plan(self.root, release)
+                        self.assertIn(OLD, self.removed(review))
+                        local, kept = install(self.root, release, review, self.backup)
+                        self.assertEqual(kept, [OLD])
+                        self.assertFalse(self.pending())
+                        self.assertEqual((self.get(OLD), self.get(NEW)), (content, b"renamed"))
+                        for copy in (self.root / META / "transactions" / local.name, local):
+                            self.assertEqual((copy / "backup" / OLD).read_bytes(), content)
+                        self.assertEqual(receipt(self.root)["version"], release.version)
+                        self.assertEqual(receipt(self.root)["files"][OLD], sha(content))
+                self.assertEqual(self.update(release).kept, [])
+                self.assertFalse((self.root / OLD).exists())
+                self.assertNotIn(OLD, receipt(self.root)["files"])
+                shutil.rmtree(self.root)
+                self.root.mkdir()
+
+    def test_old_file_changed_during_the_update_is_kept(self):
+        release = renamed()
+        for change in (self.edit, self.make_folder, self.respell, Path.unlink):
+            with self.subTest(change=change.__name__):
+                self.update(old_release())
+                review = plan(self.root, release)
+                after_change = {}
+                def progress(message):
+                    if message == "Removing " + OLD_DOCS[0]:
+                        change(self.root / OLD_DOCS[0])
+                        after_change.update(self.tree())
+                kept = install(self.root, release, review, self.backup, progress=progress).kept
+                self.assertEqual(kept, [] if change == Path.unlink else [OLD_DOCS[0]])
+                self.assertFalse(self.pending())
+                self.assertEqual(self.tree(), {name: data for name, data in after_change.items()
+                                               if name not in (OLD, OLD_DOCS[1])})
+                again = plan(self.root, release)
+                self.assertEqual((again.changes, again.superseded), ([], kept))
+                shutil.rmtree(self.root)
+                self.root.mkdir()
 
     def test_no_traversal_or_mutable_library_entries(self):
         for name in ("../outside", "Plugins/../driftos", "driftos-data/driftos/Projects/song",

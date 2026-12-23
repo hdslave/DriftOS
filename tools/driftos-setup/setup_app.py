@@ -484,7 +484,8 @@ class App:
             if not plan.changes and not self.result_warning:
                 self.result_head.configure(text="✓  You’re already up to date")
                 self.result_body.configure(text="Your USB stick already contains this release. Nothing needed to be written. Safely eject it before removing it."
-                                           + "".join(f"\n\nOld file kept: {name} (replaced by {plan.replaced_by[name]})" for name in plan.superseded))
+                                           + "".join(f"\n\nOld file kept: {name} (replaced by {plan.replaced_by[name]})"
+                                                     for name in plan.superseded))
                 self.backup_label.configure(text="")
                 self.status.set("No changes required.")
                 self.show_page(2)
@@ -509,14 +510,21 @@ class App:
             self.reviewed = None
             self.work(lambda: core.install(d.root, p, plan, self.backup,
                                            lambda: drives.confirm(d), self.report),
-                      self.complete, "Backing up files. Do not unplug your USB stick.")
+                      lambda done: self.complete(plan, done), "Backing up files. Do not unplug your USB stick.")
 
-    def complete(self, backup):
-        self.status.set("Files verified. No further action is needed in Setup.")
+    def complete(self, plan, done):
+        self.status.set("Files verified. " + ("Some old files are still on the stick." if done.kept else
+                                              "No further action is needed in Setup."))
         self.result_head.configure(text="✓  Files successfully verified" if not self.result_warning else "Files verified · check existing files")
         self.result_body.configure(text=("Some existing release files or the boot menu were kept. Check compatibility before booting." if self.result_warning else
                                          "1.  Safely eject the USB stick from your computer.\n\n2.  Start your SP-16 without the stick and wait for the stock home screen.\n\n3.  Insert the USB stick and select DriftOS."))
-        self.backup_label.configure(text=f"Backup on your computer:\n{backup}")
+        if done.kept:
+            text = "\n\nThese old files changed during the update or could not be removed:\n"
+            for name in done.kept:
+                text += f"{name} (replaced by {plan.replaced_by[name]})\n"
+            text += "The new files are installed. Choose Start over to try again, or delete the old files yourself."
+            self.result_body.configure(text=self.result_body.cget("text") + text)
+        self.backup_label.configure(text=f"Backup on your computer:\n{done.backup}")
         self.show_page(2)
 
     def recover(self):
@@ -529,9 +537,10 @@ class App:
             messagebox.showerror("Recovery", str(e), parent=self.w)
             return
         if messagebox.askyesno("Recovery", "Restore files from before the interrupted update? Changed user files will not be overwritten.", parent=self.w):
-            def done(_):
+            def done(left):
                 self.describe()
-                self.status.set("Recovery complete. The previous files have been restored.")
+                self.status.set("Recovery complete. The previous files have been restored."
+                                + (" Changed files were kept: " + ", ".join(left) if left else ""))
             self.work(lambda: core.recover(d.root, lambda: drives.confirm(d), self.report), done, "Recovering previous files…")
 
 

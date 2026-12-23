@@ -15,6 +15,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass
 from contextlib import contextmanager
+from typing import NamedTuple
 from urllib.request import Request, urlopen
 
 META = ".driftos-setup"
@@ -184,6 +185,15 @@ def file_hash(p: Path):
         return h.hexdigest()
 
 
+def old_file_hash(root, name):
+    """The hash of a file that a package replaces under another name, or None if there is no such file.
+    A folder, a link or another spelling of the name is not the released file: ""."""
+    try:
+        return file_hash(target(root, name))
+    except Refused:
+        return ""
+
+
 def flush_dir(p: Path):
     # Directory fsync is not available on every FAT/Windows implementation.
     if os.name != "nt":
@@ -306,7 +316,7 @@ def legacy_hashes(root):
 
 
 def retired_files(package):
-    """The package's list of renamed releases: each old path, its replacement and the released hashes of the old file."""
+    """The package's list of replaced files: each old path, its replacement and the released hashes of the old file."""
     result = {}
     for line in package.files.get(RETIRED, b"").decode("utf-8", errors="replace").splitlines():
         if not line.strip() or line.startswith("#"):
@@ -354,10 +364,7 @@ def plan(root: Path, package: Package, replace_untracked=False, bootmenu=False):
     for name, (new, released) in sorted(retired_files(package).items()):
         if name in package.files or new not in package.files:
             continue
-        try:
-            old = file_hash(target(root, name))
-        except Refused:
-            old = ""  # A folder, a link or another spelling of the name is not the released file.
+        old = old_file_hash(root, name)
         if old is None:
             continue
         replaced_by[name] = new
@@ -373,12 +380,36 @@ def remove_empty_folders(root, name):
     for folder in PurePosixPath(name).parents:
         if len(folder.parts) < 2:  # Plugins/ and PluginDocs/ stay.
             break
-        p = target(root, str(folder))
         try:
+            p = target(root, str(folder))
             p.rmdir()
-        except OSError:
+        except (OSError, Refused):
             break
         flush_dir(p.parent)
+
+
+def remove_old_file(root, name, reviewed):
+    """Remove an old file, and its documentation folder once that is empty. Returns False if the file stays, because
+    it changed since the review or the computer does not delete it. Whether the drive is still there is for the caller
+    to check."""
+    p = root / name
+    try:
+        live = old_file_hash(root, name)
+        if live not in (reviewed, None):
+            return False
+        if live is not None:
+            p.unlink()
+    except OSError:
+        if os.path.lexists(p):
+            return False
+    flush_dir(p.parent)
+    remove_empty_folders(root, name)
+    return True
+
+
+class Installed(NamedTuple):
+    backup: Path  # the copy on the computer
+    kept: list[str]  # old files that changed during the update or could not be removed
 
 
 def install(root: Path, package: Package, reviewed: Plan, backup_root: Path, check=lambda: None, progress=lambda x: None):
@@ -453,17 +484,17 @@ def _install(root, package, reviewed, backup_root, check, progress):
                 if file_hash(target(root, name)) != sha(package.files[name]):
                     raise Refused(f"Previously current file changed during installation: {name}")
                 managed[name] = sha(package.files[name])
-        # Every new file is verified. Only now remove the old files that they replace.
+        # Every new file is verified. Only now remove the old files that they replace. The update is complete without
+        # that. An old file that cannot be removed stays in the receipt too, so the next review offers it again.
+        kept = []
         for c in removals:
             check()
             progress("Removing " + c["name"])
-            p = target(root, c["name"])
-            if file_hash(p) != c["old"]:
-                raise Refused(f"File changed during installation: {c['name']}")
-            p.unlink()
-            flush_dir(p.parent)
-            remove_empty_folders(root, c["name"])
-            managed.pop(c["name"], None)
+            if remove_old_file(root, c["name"], c["old"]):
+                managed.pop(c["name"], None)
+            else:
+                managed[c["name"]] = c["old"]
+                kept.append(c["name"])
         check()
         record = target(root, META + "/receipt.json")
         write_file(record, encode({"version": package.version, "files": managed}), file_hash(record))
@@ -471,7 +502,7 @@ def _install(root, package, reviewed, backup_root, check, progress):
         os.replace(pending, target(tx, "completed.json"))
         flush_dir(tx)
         flush_dir(pending.parent)
-        return local
+        return Installed(local, kept)
     except Exception:
         # Deliberately keep the journal and backups. Recovery is explicit.
         raise
@@ -482,7 +513,17 @@ def recover(root: Path, check=lambda: None, progress=lambda x: None):
         return _recover(root, check, progress)
 
 
+def changed_by_others(root, change):
+    """True if there is something else in the place of an old file that the update was to remove. The update never
+    writes to these, so it is the user's or another program's and stays as it is."""
+    if change["new"] is not None or old_file_hash(root, change["name"]) in (change["old"], None):
+        return False
+    p = root / change["name"]
+    return p.parent.is_dir() and any(x.name.casefold() == p.name.casefold() for x in p.parent.iterdir())
+
+
 def _recover(root, check, progress):
+    """Returns the old files that it left alone, because the user or another program changed them."""
     check()
     pending = target(root, META + "/pending.json")
     j = read_json(pending)
@@ -497,13 +538,16 @@ def _recover(root, check, progress):
         if not allowed(name) or name in seen or not hashes or not all(HASH.fullmatch(h) for h in hashes):
             raise Refused("Invalid recovery journal.")
         seen.add(name)
-        live = file_hash(target(root, name))
-        if live not in (c["old"], c["new"]):
+        if not changed_by_others(root, c) and file_hash(target(root, name)) not in (c["old"], c["new"]):
             raise Refused(f"Changed after interruption; left untouched: {name}")
         if c["old"] is not None and file_hash(target(tx, "backup/" + name)) != c["old"]:
             raise Refused(f"Backup missing or damaged: {name}")
+    left = []
     for c in reversed(j["changes"]):
         check()
+        if changed_by_others(root, c):
+            left.append(c["name"])
+            continue
         p = target(root, c["name"])
         live = file_hash(p)
         if live == c["old"]:
@@ -523,3 +567,4 @@ def _recover(root, check, progress):
     os.replace(pending, target(tx, "rolled-back.json"))
     flush_dir(tx)
     flush_dir(pending.parent)
+    return left

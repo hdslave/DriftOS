@@ -10,7 +10,7 @@ from unittest.mock import patch
 import drives
 import setup_core as core
 from setup_app import App
-from test_setup import NEW, NEW_DOCS, OLD, OLD_DOCS, package, renamed
+from test_setup import NEW, NEW_DOCS, OLD, OLD_DOCS, package, renamed, undeletable
 
 
 class GuiTests(unittest.TestCase):
@@ -102,6 +102,53 @@ class GuiTests(unittest.TestCase):
         self.wait_for_work()
         self.assertIn('No changes required', self.app.status.get())
         self.assertIn(f'Old file kept: {OLD_DOCS[1]}', self.app.result_body.cget('text'))
+
+    def test_result_names_the_old_files_that_could_not_be_removed(self):
+        for name, content in ((OLD, b'released 1'), (OLD_DOCS[1], b'readme')):
+            (self.root / name).parent.mkdir(parents=True)
+            (self.root / name).write_bytes(content)
+        self.p = renamed()
+        with patch('setup_core.download', return_value=self.p):
+            self.ready()
+        with undeletable(self.root / OLD):
+            self.app.apply_btn.invoke()
+            self.wait_for_work()
+        self.assertEqual((self.app.page, self.app.interrupted), (2, False))
+        self.assertIn('Files verified. Some old files are still on the stick.', self.app.status.get())
+        body = self.app.result_body.cget('text')
+        self.assertIn('Safely eject', body)
+        self.assertIn(f'could not be removed:\n{OLD} (replaced by {NEW})\nThe new files are installed.', body)
+        self.assertNotIn(OLD_DOCS[1], body)
+        self.assertEqual((self.root / OLD).read_bytes(), b'released 1')
+        self.assertFalse((self.root / OLD_DOCS[1]).exists())
+        # The next review offers the file again.
+        self.app.again_btn.invoke()
+        self.app.install_btn.invoke()
+        self.wait_for_work()
+        self.assertIn(f'Back up & remove: {OLD}', self.app.preview.get('1.0', 'end'))
+        self.app.apply_btn.invoke()
+        self.wait_for_work()
+        self.assertFalse((self.root / OLD).exists())
+        self.assertIn('No further action', self.app.status.get())
+        self.assertNotIn(OLD, self.app.result_body.cget('text'))
+
+    def test_recovery_names_an_old_file_that_somebody_changed(self):
+        (self.root / OLD).parent.mkdir()
+        (self.root / OLD).write_bytes(b'released 1')
+        self.p = renamed()
+        with patch('setup_core.download', return_value=self.p):
+            self.ready()
+        with patch('setup_core.remove_old_file', side_effect=core.Refused('drive removed')):
+            self.app.apply_btn.invoke()
+            self.wait_for_work()
+        self.assertTrue(self.app.interrupted)
+        (self.root / OLD).write_bytes(b'edited just now')
+        self.app.recover_btn.invoke()
+        self.wait_for_work()
+        self.assertIn(f'Recovery complete. The previous files have been restored. Changed files were kept: {OLD}',
+                      self.app.status.get())
+        self.assertEqual((self.root / OLD).read_bytes(), b'edited just now')
+        self.assertFalse((self.root / NEW).exists())
 
     def test_refresh_invalidates_review_and_errors_clear_selection(self):
         self.ready()
