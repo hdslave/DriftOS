@@ -92,6 +92,7 @@ struct NoteEvent
     bool loopRestart = false;       // a live loop starting (again) at its pass (LiveSampler): 2000 MODE keeps its level
     std::uint8_t ratchetSpeed = 0;  // native speed index + 1, 0 uses the track
     std::uint8_t rollShape = 0;     // generated or printed strokes, 0 leaves ordinary retriggers untouched
+    bool toStep = false;            // a pad press that a held step took, or a repeat of it: not recorded
     std::int32_t gateFrames = 0;    // a sequenced note's scheduled duration, also used by retriggers and MIDI FX
 };
 

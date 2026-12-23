@@ -105,6 +105,7 @@ public:
     Performer& operator= (const Performer&) = delete;
 
     edit::CommandBus& bus() noexcept { return bus_; }
+    const edit::CommandBus& bus() const noexcept { return bus_; }
 
     // ---- pads ----
     void setFeel(const PadFeel& feel) noexcept { feel_ = feel; }
@@ -127,7 +128,9 @@ public:
     // Suppress new pad notes when the surface uses the pads for PATTERN or a screen captures them.
     void setPadsSilent(bool silent) noexcept;
     bool padsSilent() const noexcept { return silent_; }
-    // A held step takes what the pads play: they sound, and REC does not write them at the playhead as well.
+    // A held step takes what the SLICE or SCALE pads play: they sound, and REC does not write them at the playhead as
+    // well. The engine decides when a pad is struck: on the fast path a press just before this call still has the old
+    // state.
     void setPadsToStep(bool on) noexcept;
     // The engine takes the pad mode and the silence in one message. While a hold is open, setPadMode and setPadsSilent
     // only note the change and the last release posts the pair once: the surface holds it while it works out both
@@ -254,7 +257,8 @@ public:
     // POLYMETER (TRACK LENGTH mode): the track's loop [start, start + steps) in the pattern (domain/StepEdits.h).
     bool setTrackLoop(int scene, int pattern, int track, int start, int steps);
     bool toggleStep(int scene, int pattern, int track, int step);
-    bool setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry);
+    // slice >= 0: a new FULL trigger of a SAMPLE track plays that slice.
+    bool setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry, int slice = -1);
     // The first step pressed under SHIFT is the source for every subsequent press until SHIFT is released.
     void copyOrPasteStep(int scene, int pattern, int track, int step);
     struct StepCopyStatus

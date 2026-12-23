@@ -319,7 +319,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 - **XY FX on chosen tracks.** In XY FX › TRACKS, tap pads to put a group of tracks through the effect, then press DONE. LIMIT, ON by default, keeps the effect's wet signal under −0.3 dBFS.
 - **ANALOG FILTER CTRL.** Puts the SP-16's analog filter on a track's LFO and step locks: HP CUTOFF, DRIVE and ACTIVE.
 - **An XY pad for plug-ins.** On a plug-in device, XY PAD opens a touch pad. Assign one control to X and one to Y.
-- **Reset or bypass.** Hold SHIFT and tap an editable knob or readout to restore the displayed parameter’s default. Dragging still edits the value. In TRACK MENU, hold SHIFT and tap a device to toggle bypass.
+- **Reset or bypass.** Hold SHIFT and tap an editable knob or readout to restore the displayed parameter’s default. A small slip of the finger still counts as a tap. A longer drag edits the value. In TRACK MENU, hold SHIFT and tap a device to toggle bypass.
 - **Edit a bus from MIXER.** Tap the SEND or MASTER FX row to open its DEVICE CHAIN. SEND has four slots and a send fader. MASTER has six slots. A label like REVERB +1 means one more device is in use. BACK returns to MIXER.
 - **Save a master level per scene.** Turn on UTILITY › AUDIO › MASTER LEVEL PER SCENE and adjust MASTER in MIXER for each scene. A scene uses the project level until you give it its own. Turning the setting off restores the shared project level and keeps your scene levels for later.
 - **ADD EFFECT or ADD PLUG-IN.** In the rack editor an empty device offers ADD EFFECT and, where the track can take one, ADD PLUG-IN.
@@ -327,7 +327,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 
 ### Check pitch and frequency
 
-- **Compare two signals.** Tap the MASTER meter on HOME or MIXER. Hold SHIFT and turn knob 5 (METER) to choose the signal. Tap PHASE for STEREO IMAGE. Tap the vectorscope to open OSCILLOSCOPE. Choose INPUT 1 and INPUT 2 and turn VIEW to PHASE to compare them. For oscilloscope art, set INPUT 2 to OFF and turn VIEW one more click to XY. The left channel moves the beam horizontally and the right channel moves it vertically. Both axes share one gain. Tap FLIP X to mirror the picture left to right or FLIP Y to turn upside-down artwork upright. You can also hold SHIFT and turn knob 1 for X or knob 2 for Y. Both settings start off, work during HOLD and stay saved for XY. They leave the audio and PHASE readings unchanged. Turn knob 4 (TRAIL) from 80 ms to 40 or 20 ms, or to 1 FRAME (one screen refresh, about 17 ms), for less afterglow. Tap the picture to freeze or resume it.
+- **Compare two signals.** Tap the MASTER meter on HOME or MIXER. Hold SHIFT and turn knob 5 (METER) to choose the signal. Tap PHASE for STEREO IMAGE. Tap STEREO FIELD to switch the large panel to GONIOMETER and tap again to go back. The small OSCILLOSCOPE panel shows the wave of that signal. Tap it to open OSCILLOSCOPE. Choose INPUT 1 and INPUT 2 and turn VIEW to PHASE to compare them. For oscilloscope art, set INPUT 2 to OFF and turn VIEW one more click to XY. The left channel moves the beam horizontally and the right channel moves it vertically. Both axes share one gain. Tap FLIP X to mirror the picture left to right or FLIP Y to turn upside-down artwork upright. You can also hold SHIFT and turn knob 1 for X or knob 2 for Y. Both settings start off, work during HOLD and stay saved for XY. They leave the audio and PHASE readings unchanged. Turn knob 4 (TRAIL) from 80 ms to 40 or 20 ms, or to 1 FRAME (one screen refresh, about 17 ms), for less afterglow. Tap the picture to freeze or resume it.
 - **Tune a sample or instrument.** Open the MASTER meter on HOME or MIXER and tap TUNER. Turn knob 1 (METER) to choose MAIN OUT, DRIFTNET, a track or EXT IN 1-2. Play one note at a time. Set CHANNEL to isolate the left or right input if needed. A4 defaults to 440 Hz and adjusts from 400 to 480 Hz. Reduce SPAN for a closer look around zero. Knob 6 (LOCK) sets how close to the target the note must be to turn green. Choose 0.1 to 5 cents. The default is 1 cent. The trace below shows recent pitch drift.
 - **Fine-tune with the strobe.** Tap STROBE or turn VIEW on knob 5. The stripes move left when flat and right when sharp. Adjust the pitch until they stand still. You can still see fine drift inside the green zone. Tap NEEDLE to return.
 - **Inspect a mix.** Tap SPECTRUM for a logarithmic view from 20 Hz to 20 kHz. The top row shows the strongest peak. Drag across the plot to read a frequency band, its nearest note and its level in dBFS. Turn knob 6 (CURSOR) to step one band at a time. Tap PEAK to follow the loudest frequency again without erasing the peak trace. STEREO averages channel power, so opposite polarities stay visible. RANGE sets the depth of the plot. PEAK HOLD sets how long the upper trace stays.
@@ -454,16 +454,20 @@ Use LIVE SAMPLING to record two instruments connected to the left and right side
 
 **SAMPLING/EDIT** draws the waveform as you record. With REC LENGTH in bars, it writes the tempo and actual duration beside the WAV. Keep the `.wav.dat` file with it.
 
+**Leave it recording.** Arm REC on track 4 and go anywhere: other tracks, pages or scenes. The take lands where you pressed REC. The top line shows **ARMED T04** or **REC T04**. Tap it to go back and stop the take. Once it is saved or discarded, BACK returns to the page and track you left.
+
 1. To keep a whole unsaved take, tap **SAVE CHANGES**. In **SAVE RECORDING**, keep the suggested name or name a new copy in `Recordings/`. If you leave the track first, choose **SAVE…**, **DISCARD** or **CANCEL**.
 2. To keep just a loop, drag across the waveform and tap **LOOP** to audition it. For a known two-bar phrase, open **EDIT** and set **BAR** to 2. Or enter the original **BPM**. The project saves that tempo for this track. **AUTO BPM** clears the correction.
 3. Use **PAD PLAYS SELECTION** to change what the pad plays without writing a file. To export the selection, choose **EDIT › SAVE SELECTION**. On an already saved sample, **SAVE CHANGES** opens this dialog too.
 4. Choose **SAVE** to write the selection under `Samples/Saved/<project>/` and leave the pad alone. **SAVE & REPLACE** loads the new file on the pad.
 
+**Changing projects.** Every finished take is already a file in `Recordings/`. OPEN and CREATE NEW keep those files and drop only unsaved project changes, including which pad plays the take. A take that is armed or recording has to stop first, as it does before the exit to the boot menu.
+
 **Renaming later.** Connect the sticks containing projects that use the sound. In **BROWSE › SAMPLE ACTIONS › RENAME FILE**, review the links before tapping **APPLY**. DriftOS renames the tempo file too. Updating the open project clears its undo history. A stock project or recovery copy that uses the sample blocks the rename.
 
 ### Chop
 
-**Play a loop right away.** Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. A normal reload of the same sound keeps your edits. Choose **LOAD TO SLICES** to reset the grid.
+**Play a loop right away.** Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. On HOME, hit a pad, then press a step key to put that slice on the step. A normal reload of the same sound keeps your edits. Choose **LOAD TO SLICES** to reset the grid.
 
 BROWSE enables MASTER TEMPO for tempo-tagged loops and recognises full-file loop markers and the words LOOP, LOOPS or BPM in the file or folder name. For an untagged loop, **LOAD TO SLICES** also enables sync. DriftOS estimates the tempo from the length when no tempo data is available. Check BAR and BPM in SAMPLING if it guesses the wrong beat count. An existing stretch mode stays selected.
 
@@ -498,7 +502,7 @@ Once slices are on the steps, one button deals them again.
 **Try it**
 
 1. Put triggers on the steps you want. FULL triggers are the ones that count here.
-2. Give those steps a slice: <kbd>TRACK MENU</kbd> › <kbd>AUTOMATION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played.
+2. Give those steps a slice. In SLICE pad mode, hold a step key and hit the pad. Or open <kbd>TRACK MENU</kbd> › <kbd>AUTOMATION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played. While REC runs, a pad hit under a held step goes to that step only.
 3. Open SEQUENCE. Each of those steps shows its slice number, and <kbd>RANDOMIZE SLICES</kbd> joins the bottom row. Tap it, or turn <kbd>SELECT</kbd> to it and press.
 4. To change only some steps, select them with the step keys first. Each press is one undo step.
 

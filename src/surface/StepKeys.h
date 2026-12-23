@@ -24,11 +24,12 @@
 //   step entry       no mode on and the screen does not take the step keys: a short press of step key n toggles a
 //                    trigger of the selected track on step (bar × 16 + n) of the current pattern (SEQ-040). Holding the
 //                    keys and turning a knob writes locks instead (the shell's UID-166); those releases do not
-//                    toggle. In SCALE pad mode a new FULL or HALF step takes the pitch of the pad hit last, and a pad
-//                    hit under held steps puts its pitch on them (Performer::entryPitches, padToSteps). On a DRUM MAP
-//                    track a step entered before any pad takes pad 1's drum. With SEQUENCE FOLLOW enabled, BAR pins a
-//                    bar or resumes following playback. Auto-follow waits for step edits to be released. AUTO follows
-//                    in 8 BARS and keeps the edit bar in 4 BARS.
+//                    toggle. In SLICE pad mode a new FULL step plays the slice a pad played last, in SCALE pad mode a
+//                    new FULL or HALF step takes the pitch of the pad hit last, and a pad hit under held steps gives
+//                    them its slice or pitch (Performer::entryPitches, padToSteps). On a DRUM MAP track a step entered
+//                    before any pad takes pad 1's drum. With SEQUENCE FOLLOW enabled, BAR pins a bar or resumes
+//                    following playback. Auto-follow waits for step edits to be released. AUTO follows in 8 BARS and
+//                    keeps the edit bar in 4 BARS.
 //
 // Message thread.
 #pragma once
@@ -91,6 +92,7 @@ private:
         int deferredEntry = 0;
     };
 
+    int entrySlice() const; // for a new step: the slice played last in SLICE mode, else -1
     void select(int scene, int pattern);
     int bars() const noexcept;
 

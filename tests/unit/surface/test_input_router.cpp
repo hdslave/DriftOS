@@ -37,8 +37,8 @@ struct FakeShell final : surface::ShellPort
     int backs = 0, ejects = 0, bootmenuExits = 0, selected = 0;
     bool allowBackExit = false;
     std::uint32_t capture = 0;
-    int entry = 0; // FULL / HALF / PARAM
-    bool deferEntry = false, takesPitch = false;
+    int entry = 0, last = -1; // FULL / HALF / PARAM, the slice a pad last played
+    bool deferEntry = false, takesPitch = false, takesSlices = false;
     std::uint32_t holds = 0;
     base::StepMask held; // the step keys held now, pattern 1 bar 1
     long long steps = 0;
@@ -58,11 +58,13 @@ struct FakeShell final : surface::ShellPort
     int stepEntry() const override { return entry; }
     bool deferStepEntry() const override { return deferEntry; }
     domain::HeldSteps takeHeldSteps() override { return {{0, 0, selected}, held, {}, holds}; }
-    bool stepTakesPitch() const override { return takesPitch && held.any(); }
+    bool stepTakesPitch() const override { return takesPitch; }
     int selectedTrack() const override { return selected; }
     void selectTrack(int t) override { selected = t; }
     void trackHit(int t, double) override { hits.push_back(t); }
     void slicePadHit(int pad) override { slices.push_back(pad); }
+    int lastSlice() const override { return last; }
+    bool stepTakesSlices() const override { return takesSlices; }
     bool showing(Destination d) const override { return showingAny && showingNow == d; }
     void open(Destination d) override
     {
@@ -1894,6 +1896,117 @@ TEST_CASE("step entry: press sets a trigger; hold + turn keeps the trigger; a sc
     CHECK(r.router.steps().shownBar() == 1);
 }
 
+TEST_CASE("step entry in SLICE mode puts the slice played last on the step, one undo step", "[step-slice]")
+{
+    Rig r;
+    r.shell.selected = 2;
+    r.shell.last = 5;
+    r.shell.deferEntry = GENERATE(false, true); // a plug-in strip is open: entry waits for the release
+    CAPTURE(r.shell.deferEntry);
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    const auto before = pat;
+    r.tap(Control::PadModeSlice);
+    REQUIRE(r.perf.padMode() == PadMode::Slice);
+
+    r.tap(Control::Step5);
+    CHECK(pat.cells[2][4].trig == model::Trig::Full);
+    REQUIRE(pat.lock(4, 2, model::LockSlot::Slice) != nullptr);
+    CHECK(pat.lock(4, 2, model::LockSlot::Slice)->value == 5);
+    CHECK(pat.locks.size() == 1);
+    r.shell.last = 0; // slice 1 is a slice too
+    r.tap(Control::Step6);
+    REQUIRE(pat.lock(5, 2, model::LockSlot::Slice) != nullptr);
+    CHECK(pat.lock(5, 2, model::LockSlot::Slice)->value == 0);
+    REQUIRE(r.perf.undo());
+    REQUIRE(r.perf.undo());
+    CHECK(pat == before);
+    REQUIRE(r.perf.redo());
+
+    r.tap(Control::Step5); // a second tap takes the trigger and its slice away
+    CHECK(pat == before);
+}
+
+TEST_CASE("step entry stays plain without a slice hit, outside SLICE mode and for HALF and PARAM", "[step-slice]")
+{
+    Rig r;
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    const auto plain = [&](model::Trig trig) {
+        r.tap(Control::Step5);
+        CHECK(pat.cells[0][4].trig == trig);
+        CHECK(pat.locks.empty());
+    };
+    SECTION("no slice pad was hit on this track")
+    {
+        r.tap(Control::PadModeSlice);
+        plain(model::Trig::Full);
+    }
+    SECTION("the pads are not in SLICE mode")
+    {
+        r.shell.last = 5;
+        const auto key =
+            GENERATE(Control::PadModeSlice, Control::PadModeTrack, Control::PadModeScale, Control::PadModeMute);
+        r.tap(Control::PadModeSlice);
+        r.tap(key); // SLICE again: PLAY
+        REQUIRE(r.perf.padMode() != PadMode::Slice);
+        plain(model::Trig::Full);
+    }
+    SECTION("the entry is not a FULL trigger")
+    {
+        r.shell.last = 5;
+        r.shell.entry = GENERATE(1, 2);
+        r.tap(Control::PadModeSlice);
+        plain(r.shell.entry == 1 ? model::Trig::Half : model::Trig::Param);
+    }
+}
+
+TEST_CASE("SLICE pads that a held step takes sound and stay out of the recording", "[step-slice]")
+{
+    const bool direct = GENERATE(false, true); // the panel's fast path plays the pads before the surface sees them
+    CAPTURE(direct);
+    Rig r;
+    domain::PadTriggers triggers(r.bridge);
+    r.router.setDirectPads(direct);
+    r.tap(Control::PadModeSlice);
+    r.tap(Control::Rec);
+    r.tap(Control::Play);
+    runBlocks(*r.engine, 40);
+    struct Heard
+    {
+        int played = 0, recorded = 0;
+        bool operator==(const Heard&) const = default;
+    };
+    const auto pad = [&](int n) {
+        engine::EngineEvent ev;
+        while (r.engine->events().pop(ev)) {}
+        if (direct)
+            triggers.padHit(base::PadIndex::fromNumber(n), 100, 0);
+        r.ev(Kind::Press, hal::pad(n), 100, hal::kSourcePanel);
+        Heard heard {static_cast<int>(r.playedTracks().size())};
+        while (r.engine->events().pop(ev))
+            heard.recorded += ev.kind == engine::EngineEvent::Kind::RecordedHit ? 1 : 0;
+        if (direct)
+            triggers.padRelease(base::PadIndex::fromNumber(n), 0);
+        r.ev(Kind::Release, hal::pad(n), 0, hal::kSourcePanel);
+        runBlocks(*r.engine, 1);
+        return heard;
+    };
+    CHECK(pad(5) == Heard {1, 1});
+    r.shell.takesSlices = true;
+    r.press(Control::Step3);
+    runBlocks(*r.engine, 1);
+    CHECK(pad(6) == Heard {1, 0});
+    r.shell.takesSlices = false;
+    r.release(Control::Step3);
+    runBlocks(*r.engine, 1);
+    CHECK(pad(7) == Heard {1, 1});
+
+    r.shell.takesSlices = true; // a pad that plays its own track is recorded as ever
+    r.tap(Control::PadModeSlice);
+    r.press(Control::Step4);
+    runBlocks(*r.engine, 1);
+    CHECK(pad(8) == Heard {1, 1});
+}
+
 TEST_CASE("SHIFT + step copies once and replaces each destination with the cell and its locks", "[step-copy]")
 {
     Rig r;
@@ -2349,10 +2462,12 @@ TEST_CASE("SCALE pads that a held step takes sound and stay out of the recording
     CHECK(pad(6) == Heard {1, 0});
     REQUIRE(r.bus.project().scenes[0].patterns[0].lock(2, 0, model::LockSlot::Pitch) != nullptr);
     CHECK(r.bus.project().scenes[0].patterns[0].lock(2, 0, model::LockSlot::Pitch)->value == 5.0);
+    r.shell.takesPitch = false;
     r.release(Control::Step3);
     runBlocks(*r.engine, 1);
     CHECK(pad(7) == Heard {1, 1});
 
+    r.shell.takesPitch = true;
     r.tap(Control::PadModeScale); // PLAY: a pad that plays its own track is recorded as ever
     r.press(Control::Step4);
     runBlocks(*r.engine, 1);

@@ -79,6 +79,10 @@ int quantizeNoteStarts(edit::CommandBus&, TrackPattern, base::StepMask steps, in
 int sequencedSlice(const model::Pattern&, const model::StepLock&, int sliceCount) noexcept;
 // Replace only existing slice numbers. All replacements in a bar share one undo step.
 int randomizeSlices(edit::CommandBus&, TrackPattern, base::StepMask steps, int sliceCount);
+// Give steps of a SAMPLE track a slice (0-based), as one undo step. Each becomes a FULL trigger if it is not one: an
+// unlit step starts fresh, any other keeps its velocity, timing and other locks. Steps past the pattern's length are
+// left alone. Returns the steps changed.
+int setStepSlice(edit::CommandBus&, TrackPattern, base::StepMask steps, int slice);
 // Replace one cell and its locks as a single edit, including any locks on a previously unlit step.
 bool replaceStepTrigger(edit::CommandBus&, TrackPattern, int step, model::Trig);
 

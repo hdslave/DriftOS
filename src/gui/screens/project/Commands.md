@@ -12,6 +12,9 @@ OPEN, DELETE and IMPORT SCENE request a background listing. A late result is ign
 Tap NAME, TIME, SIZE, SCENES or LOCATION to sort, tap again to reverse it, or drag to scroll. TIME starts with the newest save.
 SCENES counts named scenes, loaded tracks and populated patterns once per scene. A dash means the count is unavailable.
 The selection follows the path across sorts and refreshes. OPEN exposes the selector shortcut's actions on the touchscreen.
+CREATE NEW, OPEN and IMPORT SCENE check for a take in the way before their question (`ProjectSource::blocked`,
+`importBlocked`) and show the reason instead. With unsaved changes, the question before CREATE NEW and OPEN names what
+is lost. If the project has unsaved takes, it adds that the recordings stay in the Recordings folder.
 OPEN is cancellable while reading the file. After the document changes, PREPARING AUDIO waits for workers,
 plug-in mounts and the engine queue. PLAY requests one start when ready. STOP cancels that request.
 First SAVE and SAVE AS both offer SAVE TO USB for a native copy under `Projects/` at the stick root.

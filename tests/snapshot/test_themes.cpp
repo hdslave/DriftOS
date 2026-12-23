@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <set>
 #include <string>
 
@@ -776,6 +777,84 @@ TEST_CASE("snapshot.theme: Classic HOME scrolls a full sample title beside its t
     const auto* afterModal = textCmd(fx.dl, sample.name);
     REQUIRE(afterModal != nullptr);
     CHECK(afterModal->scrollPixels == 0);
+}
+
+TEST_CASE("snapshot.theme: a take on its way has a chip in the status row and a badge on its tile", "[snapshot][theme]")
+{
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = skin;
+    state.wallClock.set("12:59 PM");
+    state.cpuTemp.set("100C");
+    state.tracks[3].name = "Loop_04";
+    state.tracks[3].unsavedTake = true; // the last take there: the one on its way shows first
+    const int elsewhere = state.scene % 16 + 1;
+    char named[24];
+    std::snprintf(named, sizeof(named), "ARMED S%02d T04", elsewhere);
+    struct Look
+    {
+        gui::TakeInFlight take;
+        std::string_view chip, badge;
+    };
+    for (const auto& look : {Look {{state.scene, 4, true}, "REC T04", "RECORDING"},
+                             Look {{state.scene, 4, false}, "ARMED T04", "ARMED"},
+                             Look {{elsewhere, 4, false}, named, "UNSAVED TAKE"}})
+    {
+        CAPTURE(static_cast<int>(skin), look.chip);
+        state.take = look.take;
+        const auto& dl = fx.settle();
+        CHECK(textCmd(dl, look.badge) != nullptr);
+        CHECK((textCmd(dl, "UNSAVED TAKE") != nullptr) == (look.badge == "UNSAVED TAKE"));
+        const auto* text = textCmd(dl, look.chip);
+        REQUIRE(text != nullptr);
+        const auto& chip = *(text - 1);
+        CHECK(chip.op == (look.take.recording ? DrawCmd::Op::Fill : DrawCmd::Op::Stroke));
+        CHECK(chip.rect.w >= snapshot::measure(text->style, look.chip) + 16);
+        CHECK(chip.rect.bottom() <= L::statusH);
+        // Clear of its neighbours: IN on the right, the CPU temperature on the left.
+        const auto *in = textCmd(dl, "IN"), *cpu = textCmd(dl, "100C");
+        REQUIRE(in != nullptr);
+        REQUIRE(cpu != nullptr);
+        CHECK(chip.rect.right() + 8 <= in->rect.x - snapshot::measure(in->style, "IN"));
+        CHECK(cpu->rect.x + snapshot::measure(cpu->style, "100C") + 8 <= chip.rect.x);
+    }
+    state.take = {};
+    fx.settle();
+    CHECK(textCmd(fx.dl, "ARMED T04") == nullptr);
+}
+
+TEST_CASE("snapshot.theme: the MUTE badge never covers the page's name, and its detail is there when it has room",
+          "[snapshot][theme]")
+{
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
+    const bool take = GENERATE(false, true), readouts = GENERATE(false, true);
+    CAPTURE(static_cast<int>(skin), take, readouts);
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = skin;
+    if (readouts) // all of them
+    {
+        state.wallClock.set("12:59 PM");
+        state.cpuTemp.set("100C");
+        state.syncBadge = "MIDI";
+        fx.values.set("ui.showDsp", 0, 1);
+    }
+    if (take)
+        state.take = {state.scene % 16 + 1, 16, false};
+    state.padMuteView = gui::UiState::PadMuteView::Mute;
+    for (int t = 1; t <= 10; ++t)
+        fx.values.set("track.muteMode", state.trackScope(t), 1);
+    REQUIRE(fx.shell->open("sampling.edit"));
+    const auto& dl = fx.settle();
+    const auto* name = textCmd(dl, "SAMPLING/EDIT"); // the row is drawn first
+    const auto* mute = textCmd(dl, "MUTE");
+    REQUIRE(name != nullptr);
+    REQUIRE(name->rect.y < L::statusH);
+    REQUIRE(mute != nullptr);
+    const float width = snapshot::measure(name->style, "SAMPLING/EDIT") + 12 * name->tracking;
+    CHECK(name->rect.x + width + 4 <= (mute - 1)->rect.x);
+    CHECK((textCmd(dl, "SOUND 6 \xC2\xB7 STEPS 10") != nullptr) == ! (take && readouts));
 }
 
 TEST_CASE("snapshot.theme: Classic scroll uses even steps at the display rate", "[snapshot][theme]")

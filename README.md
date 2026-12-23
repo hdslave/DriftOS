@@ -146,16 +146,18 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Touch shortcuts**. On NOTE, drag the overview to change octaves. Tap a key to set and hear the root.
   Lift your finger or leave the screen to release it. In SET SCALE, drag the map to move AREA and tap a pad
   to hear its pitch. Hold SHIFT and tap an editable knob or readout to restore its displayed default.
+  A small slip of the finger still counts as a tap. A longer drag edits the value.
   Hold SHIFT and tap a device in TRACK MENU to toggle bypass.
 - **BPM/QUANTIZE › COUNT IN** sits beside LIVE QNT. Choose OFF, 1 BAR or 2 BARS.
 
 ### Meters and device racks
 
 - **MIXER** opens the SEND or MASTER device chain from the corresponding FX row. BACK returns to MIXER.
-  Tap the MASTER meter on HOME or MIXER to open MASTER METER. Tap PHASE for STEREO IMAGE, then
-  tap the vectorscope to open OSCILLOSCOPE and compare two inputs. The **TUNER** and **SPECTRUM** tabs
-  share the same audio. On LEVELS or STEREO IMAGE, hold SHIFT and turn knob 5 to choose **METER**.
-  On TUNER and SPECTRUM use knob 1. Choose MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
+  Tap the MASTER meter on HOME or MIXER to open MASTER METER. Tap PHASE for STEREO IMAGE. Tap
+  STEREO FIELD to switch it to GONIOMETER and back. Tap the small OSCILLOSCOPE panel to open the full
+  page and compare two inputs. The **TUNER** and **SPECTRUM** tabs share the same audio. On LEVELS or
+  STEREO IMAGE, hold SHIFT and turn knob 5 to choose **METER**. On TUNER and SPECTRUM use knob 1.
+  Choose MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
   Tune a single note against an adjustable A4 with the needle or strobe. Drag across the spectrum to read
   frequency, note and level. **HOLD** freezes both analysis pages so you can switch between them.
   For oscilloscope art, turn **VIEW** to **XY**. Leave **INPUT 2** off to plot left across and right up.
@@ -228,7 +230,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   stays where you touched, and knob 2 moves it: **ADD SLICE** cuts there, or on a slice's start at the playhead, else in
   half. With **TAP CUTS** lit, each tap cuts. DELETE SLICE joins a slice to the one before. GRID SLICE and AUTO SLICE
   (transients) cut the whole sample. START and END move the slice's two ends. Slice steps in the patterns follow their
-  cuts to the new numbers. Push the rotary to hear the current slice, SHIFT + push to reach the buttons with it.
+  cuts to the new numbers. Push the rotary to hear the current slice, SHIFT + push to reach the buttons with it. On
+  HOME in SLICE pad mode, hit a pad, then a step key to put that slice on the step, or hold the step and hit the pad.
 - **Slice to pad**: drag a slice down onto one of the sixteen pads under the waveform, or press **TO PAD** and hit the
   pad. That track plays the slice with the source's pitch, direction and TIME STRETCH, through its own effects. Both
   share one sample in memory. MORE › SLICES ACROSS THE PADS spreads them from the current slice on. UNDO brings the
@@ -268,6 +271,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Recording a sample**. Check the input meters before REC in SAMPLING/EDIT or LIVE SAMPLING.
   SAMPLING/EDIT draws the waveform as you record. With REC LENGTH set in bars, it saves the recorded
   tempo and actual duration in a `.wav.dat` file beside the WAV. Keep the pair together when moving files.
+- **A take goes on when you leave SAMPLING/EDIT**, armed or recording, so you can play other tracks into it. It lands
+  on the track and scene where REC was pressed. **REC T04** (or **ARMED T04**) stays in the status row: tap it to go
+  back and stop the take. Once it is saved or discarded, BACK returns to the page and track you left. Until the take
+  ends no second take starts and SOURCE stays as it is.
 - **Naming recordings**. When leaving SAMPLING/EDIT with an unsaved take, choose SAVE… to name the recording
   or accept the suggested name.
   LIVE SAMPLING keeps recording without a name prompt. SAVE and SAVE ALL LIVE TAKES keep their automatic
@@ -607,8 +614,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Switching input pairs, opening a project or creating one starts fresh history. Missing audio is silent and the take
   still ends on the selected beat. The WAV in `Recordings/` keeps a beat on either side for NUDGE. Pads and saved
   projects use the selected window. LOOP AFTER REC is canceled if its track is in another scene.
-  Before changing projects, save or unload pending live takes. SAVE keeps the chosen track's take, and SAVE ALL
-  LIVE TAKES in the waveform view keeps outstanding live takes across scenes.
+  SAVE keeps the chosen track's take, and SAVE ALL LIVE TAKES in the waveform view keeps outstanding live takes across
+  scenes. An unsaved take does not hold up OPEN or CREATE NEW. Its WAV stays in `Recordings/`, and the question about
+  unsaved changes says so. A take that is armed or recording has to stop first.
 
 ### Touch strip and pads
 
@@ -903,8 +911,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   NETWORK TIME. SYNC NOW requests the time once, even when automatic sync is off.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
 - **TRACK MENU**: the envelope thumbnail keeps each knob on its own scale, so it no longer jumps while you turn.
-- **Live takes**: an edit, undo, swap or OPEN that would replace the track of an unsaved take or one still recording
-  is refused, with a message, and UNLOAD puts back the track's sample from before the take.
+- **Live takes**: an edit, undo, swap or IMPORT SCENE that would replace the track of an unsaved take or one still
+  recording is refused, with a message, and UNLOAD puts back the track's sample from before the take. OPEN, CREATE NEW
+  and the exit to the boot menu are refused only while a take is armed, recording or finishing.
 - **MIDI**: the clock follower (technopop47's, from freesp16 PR 13) keeps the clock's tempo through late, lost and
   catch-up ticks and pauses in the clock; a MIDI port that stops taking data no longer plays its queued notes all at
   once when it comes back, and its Stop and Note-Offs still go out.
@@ -1016,7 +1025,7 @@ USB device, so **AUTO STANDBY** is inhibited while the stick is inserted.
 To return to the boot menu, hold **SHIFT + BACK** together for **2 seconds**. You can also choose
 **UTILITY › SYSTEM › EXIT TO BOOTMENU** or hold **SHIFT + USB STOP** for 1.5 seconds.
 If the project has unsaved changes, choose **OK** to return with a recovery copy or **CANCEL** to stay.
-Use **SAVE** first to update the project file. Save or unload any pending live take before leaving.
+Use **SAVE** first to update the project file. A take that is armed or recording has to stop before you can leave.
 
 The **USB CONNECT** light stays on while a stick is mounted. It blinks during sample and preview reads, project
 saves and the **USB STOP** hold. A blinking light can also mean DriftOS cannot verify the USB mounts.

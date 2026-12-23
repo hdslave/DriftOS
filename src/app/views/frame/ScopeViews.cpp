@@ -3,7 +3,8 @@
 //   meter.scope1, meter.scope2, meter.scopeChannel   the two inputs and what of them is shown (ScopeField); the page's
 //                      other knobs are the page's own (gui/screens/mixer/MasterMeterParams.h)
 //   meter.keepScope    (command) the page is open (it sends one every 250 ms): the engine hands its samples over while
-//                      they keep coming and stops a second after the last
+//                      they keep coming and stops a second after the last. a = 1: from STEREO IMAGE, for its small
+//                      picture of the page: always the wave, so PHASE is not measured, and never held
 //   meter.keepAnalysis (command) TUNER or SPECTRUM is open. Take the same signal in stereo, leaving INPUT 2 alone.
 //   meter.holdScope    (command) the picture stands still / runs on
 //
@@ -126,6 +127,20 @@ struct ScopePart
         wantsPlot = plot;
     }
 
+    // STEREO IMAGE's small picture has nothing to let a HOLD go with. It measures no PHASE either, so the readings end
+    // here: the page would open with these old ones.
+    void preview(bool on)
+    {
+        if (on && ! previewing)
+        {
+            view.correlated = {};
+            view.sumValid = view.offsetValid = view.phaseValid = false;
+        }
+        previewing = on;
+        if (on)
+            hold(false);
+    }
+
     void frame(double nowMs)
     {
         now = nowMs;
@@ -179,7 +194,7 @@ struct ScopePart
             posted = wanted;
             postedAt = nowMs;
         }
-        const bool phase = ! analysing && scopeMode(value("meter.scopeView")) == ScopeMode::Phase;
+        const bool phase = ! analysing && ! previewing && scopeMode(value("meter.scopeView")) == ScopeMode::Phase;
         bool any = false;
         for (ScopeChunk c; chunks.pop(c);)
             if (! view.held && (! analysing || (c.first == wanted[0] && c.second == ScopeChunk::kOff)))
@@ -413,7 +428,7 @@ struct ScopePart
     AnalysisView analysis;
     int analysedSide = 0;
     double analysedAt = -1e18, receivedAt = -1e18;
-    bool analysing = false, wantsPlot = false;
+    bool analysing = false, wantsPlot = false, previewing = false;
     AppContext& ctx;
     UiRouter& router;
     View view;
@@ -429,8 +444,9 @@ struct ScopePart
 void registerScopeViews(UiRouter& r, AppContext& context)
 {
     auto part = std::make_shared<ScopePart>(context, r);
-    r.addCommand("meter.keepScope", [part](const gui::UiCommand&) {
+    r.addCommand("meter.keepScope", [part](const gui::UiCommand& c) {
         part->keep(false);
+        part->preview(c.a != 0);
         return true;
     });
     r.addCommand("meter.keepAnalysis", [part](const gui::UiCommand& c) {

@@ -780,7 +780,7 @@ bool Performer::toggleStep(int scene, int pattern, int track, int step)
     return setStepTrigger(scene, pattern, track, step, ! set, stepTrig_);
 }
 
-bool Performer::setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry)
+bool Performer::setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry, int slice)
 {
     if (step < 0 || step >= base::kStepsPerPattern || entry < 1 || entry > 3)
         return false;
@@ -789,6 +789,9 @@ bool Performer::setStepTrigger(int scene, int pattern, int track, int step, bool
     const bool set = cell.trig == model::Trig::Full || cell.trig == model::Trig::Half;
     if (on == set || (on && cell.trig == static_cast<model::Trig>(entry)))
         return false;
+    if (on && static_cast<model::Trig>(entry) == model::Trig::Full &&
+        setStepSlice(bus_, {scene, pattern, track}, base::stepBit(step), slice) > 0)
+        return true;
     // A PARAM step with a NOTE of its own keeps it unless a pad was hit.
     const bool ownNote = cell.trig == model::Trig::Param &&
                          src.lock(step, wrap(track, base::kTracks), model::LockSlot::MidiNote) != nullptr;

@@ -304,6 +304,7 @@ private:
         std::uint8_t track = 0, velocity = 0;
         std::int8_t semitones = 0, absoluteNote = -1;
         std::int16_t pressure = -1;
+        bool toStep = false;
     };
     double blockStart_ = 0.0; // running sample count, including stopped transport
     std::array<RepeatNote, kMaxHits> notes_ {};

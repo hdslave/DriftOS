@@ -132,6 +132,71 @@ TEST_CASE("domain: STEP entry clears hidden locks and timing only at the target,
     CHECK(p == programmed);
 }
 
+TEST_CASE("domain: a slice goes on steps as one undo step and keeps what the steps already have",
+          "[domain][step-slice]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    p.length = 24;
+    auto& cells = p.cells[5];
+    cells[2] = {model::Trig::Off, 3, -35, 4}; // an unlit step with an old pattern's timing and locks
+    p.setLock({2, 5, LockSlot::Pitch, -12.0});
+    p.setLock({2, 5, LockSlot::Slice, 9.0, model::LockChange::Hold});
+    cells[3] = {model::Trig::Param, 80, 6, 0};
+    p.setLock({3, 5, LockSlot::Volume, 40.0});
+    cells[4] = {model::Trig::Half, 81, 7, 2};
+    cells[6] = {model::Trig::Full, 82, -8, 3};
+    p.setLock({6, 5, LockSlot::Slice, 1.0, model::LockChange::Hold});
+    p.setLock({6, 5, LockSlot::Pan, 5.0});
+    cells[7] = full(70);
+    p.setLock({7, 5, LockSlot::Slice, 11.0}); // has the slice already
+    p.setLock({2, 6, LockSlot::Pitch, 7.0});  // another track
+    const auto before = p;
+
+    base::StepMask steps;
+    for (int s : {1, 2, 3, 4, 6, 7, 24, 127}) // 25 and 128 are past the pattern's length
+        steps[static_cast<std::size_t>(s)] = true;
+    CHECK(domain::setStepSlice(bus, kAt, steps, 11) == 5);
+    const auto sliceAt = [&](int step) {
+        const auto* l = p.lock(step, 5, LockSlot::Slice);
+        return l != nullptr ? l->value : -1.0;
+    };
+    for (int s : {1, 2, 3, 4, 6, 7})
+    {
+        CAPTURE(s);
+        CHECK(cells[static_cast<std::size_t>(s)].trig == model::Trig::Full);
+        CHECK(sliceAt(s) == 11.0);
+    }
+    CHECK(cells[1] == full());
+    CHECK(cells[2] == full()); // fresh
+    CHECK(p.lock(2, 5, LockSlot::Pitch) == nullptr);
+    CHECK(p.lock(2, 5, LockSlot::Slice)->change == model::LockChange::Revert);
+    CHECK(cells[3] == model::StepCell {model::Trig::Full, 80, 6, 0});
+    CHECK(p.lock(3, 5, LockSlot::Volume) != nullptr);
+    CHECK(cells[4] == model::StepCell {model::Trig::Full, 81, 7, 2});
+    CHECK(cells[6] == before.cells[5][6]);
+    CHECK(p.lock(6, 5, LockSlot::Pan) != nullptr);
+    CHECK(p.lock(6, 5, LockSlot::Slice)->change == model::LockChange::Hold);
+    CHECK(cells[24].empty());
+    CHECK(cells[127].empty());
+    CHECK(p.lock(2, 6, LockSlot::Pitch) != nullptr);
+    const auto after = p;
+    CHECK(domain::setStepSlice(bus, kAt, steps, 11) == 0); // nothing left to change
+    CHECK(bus.history().undoDepth() == 1);
+    REQUIRE(bus.undo());
+    CHECK(p == before);
+    REQUIRE(bus.redo());
+    CHECK(p == after);
+
+    CHECK(domain::setStepSlice(bus, kAt, steps, -1) == 0);
+    CHECK(domain::setStepSlice(bus, kAt, steps, base::kSlices) == 0);
+    CHECK(domain::setStepSlice(bus, kAt, {}, 3) == 0);
+    const_cast<model::Project&>(bus.project()).scenes[1].tracks[5].type = model::TrackType::Midi;
+    CHECK(domain::setStepSlice(bus, kAt, steps, 3) == 0); // only a SAMPLE track has slices
+    CHECK(p == after);
+}
+
 TEST_CASE("domain: STEP entry sets a trigger of the entry type and clears a set one", "[domain]")
 {
     edit::CommandBus bus;

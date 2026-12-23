@@ -1,7 +1,7 @@
-// View "meter.scope" (OSCILLOSCOPE, screen `mixer.scope`): the two traces on the screen, as the engine hands them over
-// (mix::SignalScope), and what was measured of them (app/views/frame/ScopeViews.cpp fills it). Commands:
-// `meter.keepScope` (the page is open: the traces run while these keep coming), `meter.holdScope` (the picture stands
-// still, or runs on).
+// View "meter.scope" (OSCILLOSCOPE, screen `mixer.scope`, and its small picture on STEREO IMAGE): the two traces on the
+// screen, as the engine hands them over (mix::SignalScope), and what was measured of them
+// (app/views/frame/ScopeViews.cpp fills it). Commands: `meter.keepScope` (the page is open: the traces run while these
+// keep coming; a = 1 from STEREO IMAGE), `meter.holdScope` (the picture stands still, or runs on).
 //
 // With INPUT 2 off the traces are INPUT 1's left and right. With both set they are INPUT 1 and INPUT 2, each as CHANNEL
 // says. Every reading is of the pair, whatever it is.

@@ -36,6 +36,7 @@ public:
     void back();                          // closes the top popup first, then steps back in history (or static parent)
     void backTo(std::string_view screenId); // leaves for this screen, visited on the way here or not; keeps the track
     void home();
+    void forget(std::string_view screenId); // takes a visited screen out of BACK's way (each is on it once at most)
 
     const ScreenSpec& current() const;
     const ScreenSpec* backTarget() const noexcept;

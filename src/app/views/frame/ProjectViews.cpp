@@ -7,8 +7,8 @@
 // stock source again. SAVE TO USB saves the bundle into <stick>/driftos-projects (the open file from then on), and OPEN
 // lists both current and older USB bundles with the stick's badge. SAVE, SAVE AS and SAVE AS PACKAGE write in the
 // background. OPEN reads and imports on a worker before replacing the current document. OPEN and CREATE NEW are
-// refused while the sampling session
-// holds the project (AppContext::projectChangeBlocked: a live take not saved or unloaded, a take still recording).
+// refused while a take is armed, recording or finishing (AppContext::projectChangeBlocked), and IMPORT SCENE while
+// its scene has such a take or an unsaved one (sceneImportBlocked).
 // Without a document (tests, a tool) the "project" view is not registered and the screens show their unavailable
 // state.
 #include "app/Document.h"
@@ -239,6 +239,21 @@ public:
         const auto why = pj::validateName(utf8);
         return why ? std::string(*why) : std::string();
     }
+
+    std::string blocked() const override
+    {
+        if (doc_.fileEditInProgress())
+            return "A file operation is still in progress";
+        return context_.projectChangeBlocked ? context_.projectChangeBlocked() : std::string();
+    }
+    std::string importBlocked(int scene) const override
+    {
+        if (auto why = fileBusy(); ! why.empty())
+            return why;
+        return context_.sceneImportBlocked ? context_.sceneImportBlocked(scene < 0 ? currentScene() : scene)
+                                           : std::string();
+    }
+    bool unsavedTakes() const override { return context_.unsavedTakes && context_.unsavedTakes(); }
 
     void create(const std::string& name, std::function<void(bool, std::string)> done) override
     {
@@ -589,9 +604,7 @@ public:
             scene = currentScene();
         if (scene >= base::kScenes)
             return done(false, "Invalid scene");
-        if (auto why = fileBusy(); ! why.empty())
-            return done(false, std::move(why));
-        if (auto why = blocked(); ! why.empty())
+        if (auto why = importBlocked(scene); ! why.empty())
             return done(false, std::move(why));
         const auto& bus = doc_.bus();
         const auto generation = bus.generation();
@@ -618,7 +631,7 @@ public:
                 const auto& current = self.doc_.bus();
                 if (current.generation() != generation || current.history().state() != history)
                     return done(false, "The project changed while importing. Import the scene again.");
-                if (auto why = self.blocked(); ! why.empty())
+                if (auto why = self.importBlocked(scene); ! why.empty())
                     return done(false, std::move(why));
                 bool pressureConflict = false;
                 const bool changed = domain::packages::importScene(self.doc_.bus(), scene, *imported->project,
@@ -1076,13 +1089,6 @@ private:
         return doc_.saving() ? "Wait for SAVE to finish" : "";
     }
 
-    // Why the open project may not be replaced now ("" = it may; AppContext::projectChangeBlocked).
-    std::string blocked() const
-    {
-        if (doc_.fileEditInProgress())
-            return "A file operation is still in progress";
-        return context_.projectChangeBlocked ? context_.projectChangeBlocked() : std::string();
-    }
     // The scene the screens show (the context bar's), else the project's stored one.
     int currentScene() const
     {

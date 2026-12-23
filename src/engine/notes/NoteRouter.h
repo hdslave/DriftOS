@@ -144,8 +144,8 @@ public:
     // Parameter changes of the [scene][track] settings; type and input changes of the current scene reach the sinks.
     void setTrackParam(int scene, int track, TrackField, float value) noexcept;
     void setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept;
-    // padsToStep: a held step takes what the selected track's pads play, so the live hit sink does not see them, nor
-    // their REPEAT hits.
+    // padsToStep: a held step takes what the SLICE or SCALE pads pressed from now on play, so the live hit sink does not
+    // see those presses, nor their REPEAT hits (NoteEvent::toStep), however late they play.
     void setPadMode(PadMode, bool suppressPresses = false, bool padsToStep = false) noexcept;
     void setSelected(int track) noexcept { pads_.selected = static_cast<std::uint8_t>(track & (kTracks - 1)); }
     void setShift(bool held) noexcept { pads_.shift = held; }

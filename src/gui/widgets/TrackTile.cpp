@@ -375,20 +375,23 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         dl.fill({b.x + inset, b.y + 68, w, 4}, p.surface3, 2);
         dl.fill({b.x + inset, b.y + 68, std::max(4.0f, w * std::min(1.0f, m.loading)), 4}, p.accent, 2);
     }
-    else if (! name.empty())
+    else if (! name.empty() || ! m.takeBadge.empty())
     {
-        // sampling.md "Take ready (unsaved)": an UNSAVED TAKE badge at the right of the name row until it is saved.
+        // sampling.md "Take ready (unsaved)": an UNSAVED TAKE badge at the right of the name row until it is saved. A
+        // take on its way shows there first, also on an empty track.
         const bool sample = stockHome && s.typeBadge == "SMPL";
         const float inset = stockHome ? kHomeInset : (stock ? 12 : 16);
         const float nameX = b.x + inset;
         const float right = stock ? b.right() - inset - (s.missing ? 28.0f : 0.0f)
                                   : (setting || p.noir ? b.right() - 16 : meterX - 8);
         float nameW = right - nameX - (s.motion != 0 && ! setting ? MotionBadge::kW + 8 : 0.0f); // the M badge's room
-        if (s.unsavedTake)
+        const bool coming = ! m.takeBadge.empty();
+        if (coming || s.unsavedTake)
         {
-            constexpr std::string_view kUnsaved = "UNSAVED TAKE";
-            const float w = textW(ctx, TextStyleId::Caption, kUnsaved) + 16;
-            badge(dl, ctx, nameX + nameW - w, b.y + (p.noir ? 57 : (sample ? 50 : 45)), kUnsaved, p.surface1, p.warn, w);
+            const auto take = coming ? m.takeBadge : std::string_view("UNSAVED TAKE");
+            const float w = textW(ctx, TextStyleId::Caption, take) + 16;
+            badge(dl, ctx, nameX + nameW - w, b.y + (p.noir ? 57 : (sample ? 50 : 45)), take, p.surface1,
+                  coming ? p.rec : p.warn, w);
             nameW -= w + 8;
         }
         const auto style = p.driftos || sample ? TextStyleId::Value : TextStyleId::Title;

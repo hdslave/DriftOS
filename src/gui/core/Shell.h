@@ -151,6 +151,8 @@ private:
     void turnEncoder(int n0, int detents, double nowMs);
     bool tapLockEnd(int n0); // a tap on a held step's locked column: its lock end mode cycles (true = changed)
     void resetColumn(int n0);
+    bool shiftTapHeld() const noexcept; // a SHIFT + tap on a column is under the finger
+    void finishShiftTap();
     void activateRail(int index, float x = -1, float y = -1);
     bool railAvailable(int index) const noexcept;
     bool railFocusable(int index) const noexcept;
@@ -158,6 +160,7 @@ private:
     void moveRailFocus(int detents);
     bool toggleRailFocus();
     bool jumpKey(hal::Control);
+    void openTake();
     void contextAction(ContextBar::Item);
     void handleTouch(const hal::ControlEvent&, UiContext&);
     void drawMidiMap(DrawList&, const UiContext&) const;
@@ -242,8 +245,8 @@ private:
     bool scrollNames_ = true;                    // SCROLL NAMES (ui.scrollNames), likewise
     bool touchOnRelease_ = false;                // TOUCH BUTTON RESPONSE ON RELEASE (ui.touchRelease), likewise
     // A header or rail button held by a touch while TOUCH BUTTON RESPONSE is ON RELEASE (UiContext::touchOnRelease):
-    // it shows pressed and acts on the lift inside it. A lift elsewhere, a screen change or a popup taking a touch
-    // meanwhile cancels it.
+    // it shows pressed and acts on the lift inside it, with SHIFT as it was at the touch. A lift elsewhere, a screen
+    // change or a popup taking a touch meanwhile cancels it.
     struct HeldButton
     {
         enum class Kind : std::uint8_t
@@ -255,6 +258,7 @@ private:
         int index = -1;            // ContextBar::Item or the rail index
         float x = 0, y = 0;        // where the touch landed (a rail owner's action reads it)
         std::uint32_t changes = 0; // the navigator's change count at the touch
+        bool shift = false;
     } heldButton_{};
 
     enum class TouchOwner : std::uint8_t
@@ -266,7 +270,10 @@ private:
     } touchOwner_ = TouchOwner::None;
     int dragColumn_ = -1, touchDrags_ = 0;
     float dragY_ = 0, touchX_ = 0, touchY_ = 0;
-    bool stripDragged_ = false; // a turn or horizontal swipe cancels the tap
+    double touchDownMs_ = 0;
+    // The touch on a column is no tap: it turned the knob or swiped across. A SHIFT touch: it left the tap's reach, the
+    // column's encoder turned under it, or the step whose lock it was on was let go of.
+    bool stripDragged_ = false;
     bool stripShiftTap_ = false; // SHIFT was already held when the column touch started
     int stripTouchQuickSource_ = 0;
     std::uint16_t stripTouchScope_ = 0;

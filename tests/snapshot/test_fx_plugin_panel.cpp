@@ -435,6 +435,23 @@ TEST_CASE("fx plugin panel: XY touches use the selected slot, increase upwards a
     p.shell->selectTrack(3); // playing another pad keeps this insert on screen
     CHECK(p.shell->state().selectedTrack == 2);
     CHECK(p.shell->current().id == "track.rack.xy");
+
+    // The status row's take chip leaves it all the same, and BACK returns to this insert of this track.
+    p.shell->state().take = {p.shell->state().scene, 4, true};
+    p.settle();
+    const auto chip = p.texts("REC T04");
+    REQUIRE(chip.size() == 1);
+    p.tap(chip[0]->rect.x, 20);
+    CHECK(p.shell->current().id == "sampling.edit");
+    CHECK(p.shell->state().selectedTrack == 4);
+    p.shell->back();
+    p.settle();
+    CHECK(p.shell->current().id == "track.rack.xy");
+    CHECK(p.shell->state().selectedTrack == 2);
+    p.touch(430, 378, gui::touch::kDown);
+    CHECK(pad.selection.slot == static_cast<int>(base::FxSlot::Fx2));
+    CHECK(pad.selection.track == p.shell->state().trackScope(2)); // the scope it was bound with
+    p.touch(430, 378, gui::touch::kUp);
 }
 
 TEST_CASE("fx plugin panel: the frame that opens the native editor draws it", "[snapshot][fx][plugin]")

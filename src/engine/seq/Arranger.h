@@ -50,7 +50,7 @@ namespace engine::seq
 struct RowState
 {
     std::int16_t row = -1;        // the playing row, −1 = the song does not play
-    std::uint8_t remaining = 0;   // passes left in it, the current one included (ARR-007: "1 / 2" = remaining / repeats)
+    std::uint8_t remaining = 0;   // passes left in it, the current one included
     std::uint8_t repeats = 0;
     std::int16_t cued = 0;        // the row PLAY starts from while the song does not play
 };

@@ -204,7 +204,9 @@ void InputRouter::updateSilence()
     const bool shiftPickPad = options_.shiftPick && shift_ && pads_.mode() == domain::PadMode::Track;
     perf_.setPadsSilent(direct_ && (steps_.patternHeld() || pads_.trackHeld() || (pads_.padsSelectOnly() && ! shift_) ||
                                     shiftPickPad || (shell_.captures() & kCapturePads) != 0));
-    perf_.setPadsToStep(perf_.padMode() == domain::PadMode::Scale && shell_.stepTakesPitch());
+    const auto mode = perf_.padMode();
+    perf_.setPadsToStep((mode == domain::PadMode::Slice && shell_.stepTakesSlices()) ||
+                        (mode == domain::PadMode::Scale && shell_.stepTakesPitch()));
 }
 
 void InputRouter::endTrackMode()

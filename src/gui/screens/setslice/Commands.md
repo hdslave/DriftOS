@@ -11,7 +11,7 @@ audio under the new numbers.
 - `slice.auto` — a = track: AUTO SLICE, transients at a chosen sensitivity, confirmed before they replace the cuts.
 - `slice.area` — a = track, b = AREA 0–3: which 16 slices the pads play.
 - `slice.setColour` — a = track, b = slice, c = palette index (−1 for AUTO). PAD COLOR edits the selected slice.
-- `slice.selectPad` — a = pad 0–15 in the current AREA. A valid hit selects its slice.
+- `slice.selectPad` — a = pad 0–15 in the current AREA. A valid hit selects its slice, and the next FULL step entered on that track in SLICE pad mode plays it (every scene and track keeps its own until another project opens). Steps held at the hit take the slice at once, in one undo step: each becomes a FULL trigger with that SLICE lock and keeps its other settings, and letting go no longer toggles it. A pad without a slice leaves the held steps as they are. REC leaves out a hit struck for a held step and its REPEAT hits, however late they play. REC records the hit as usual when no held step can take it: the key is past the pattern's end, or the scene, pattern or track has changed under the hold (a toast then says to release the step first).
 - `slice.setCount` — a = track, b = 2 … 64: GRID SLICE's choice (the popup has asked before discarding edited points).
 - `slice.toPad` — a = track, b = slice, c = the pad (track 0–15) that gets it: the same pool sample played from the slice's region, with the source's pitch, direction and TIME STRETCH, as a one-shot. Refused on the source's own pad and on tracks that are no SAMPLE track.
 - `slice.toPads` — a = track, b = first slice, c = first pad: one slice a pad from there up, passing over the pads `slice.toPad` refuses. Asks first.

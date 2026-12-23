@@ -68,7 +68,7 @@ Strike a square pad to play a sound. Press a narrow step key to decide when it p
 | Pads | The square bank starts at 1 in the bottom left. In ordinary PLAY mode each pad plays its track. Pressing a pad can make sound without changing the track you are editing. |
 | Step keys | The row of 16 runs left to right. In normal use each key places or removes a hit for the selected track. Other modes borrow the row to choose patterns, scenes and lengths. |
 | Rotary selector | Turn to move the highlight or change the focused value. Push to open or confirm. BACK returns one level. HOME brings you to the track grid. |
-| Six knobs | The strip along the bottom of the display tells you what each encoder does now. Try holding SHIFT for finer control or a second row. SHIFT + tap an editable knob or readout to reset it. |
+| Six knobs | The strip along the bottom of the display tells you what each encoder does now. Try holding SHIFT for finer control or a second row. SHIFT + tap an editable knob or readout to reset it. A small slip of the finger still counts as a tap. A longer drag edits the value. |
 | Transport | PLAY starts time moving. REC arms recording in the sequencer. STOP halts playback. Press STOP again to clear lingering sounds. |
 
 > When a knob surprises you, look at the bottom strip and the selected track number before you turn any farther.
@@ -84,6 +84,8 @@ HOME shows the 16 tracks in one scene. Use it to select a sound, check levels or
 **In the grid.** Turn the selector or tap a tile to select it. Push the selector or tap the selected tile again for TRACK MENU. Tap the master meter for a closer look at your levels.
 
 **Along the bottom.** Here the sample controls are volume, stereo position, pitch, time stretch, looping and trigger mode. Change tracks and watch the labels change with you.
+
+**Reading the pads.** SAMPLING/EDIT names a take by scene, track and number, such as REC S01 T04 001. LIVE SAMPLING names it by tempo and length, such as bpm120_32beat_1. The label after SMPL on a HOME pad is that track's TIME STRETCH setting. A live take turns it from OFF to MASTER TEMPO (M.TMP). A SAMPLING/EDIT take leaves it as it was.
 
 ## Load your first sounds {load}
 
@@ -219,6 +221,8 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 **One part.** In MUTE mode press a pad. STOP SOUND silences its sound. STOP STEPS suppresses its sequenced hits, useful when you still want to play the pad. Set this per track in TRACK SETTING.
 
 **A short list.** Hold MUTE and press each pad you want to solo. Repeat to remove a solo. SHIFT + MUTE + pad mutes the others. Repeat to unmute all. Outside MUTE, SHIFT + pad pauses a track, subject to TRACK MODE.
+
+**On MIXER.** Tap a track number to mute the track. Hold the number, or SHIFT + tap it, to solo.
 
 **What comes back?** UTILITY > PLAYBACK > SEQUENCE > MUTE / SOLO MEMORY stores new changes with the PATTERN by default. SCENE carries them across patterns. Unmuting in SCENE clears that track's pattern mutes in the scene too.
 
@@ -421,7 +425,7 @@ An arrangement is a set of instructions for visiting patterns. With two one-bar 
 
 1. Tap the musical note on HOME to open **ARRANGER**. Turn the selector to **END OF ARRANGEMENT**. Push to insert the current scene and pattern or turn a row knob to append.
 2. Use knobs 1 through 4 for **SCENE, PATTERN, REPEAT and BPM**. Set the first row to scene 1, pattern 1, four repeats. Keep the tempo inherited. Add pattern 2 twice, then pattern 1 twice. Read POSITION and LENGTH to check the result. Rows with an explicit BPM set the tempo when entered.
-3. Turn **ARRANGEMENT** on. Press PLAY from the start or use **SHIFT + selector push** on a row to rehearse from there. Watch the remaining repeat count. Set **SONG END** under UTILITY > PLAYBACK for stopping or looping.
+3. Turn **ARRANGEMENT** on. Press PLAY from the start or use **SHIFT + selector push** on a row to rehearse from there. REPEAT on the playing row counts its passes, from 1 / 4 to 4 / 4. Set **SONG END** under UTILITY > PLAYBACK for stopping or looping.
 4. Turn ARRANGEMENT off to resume manual pattern changes. Save the project. To make an audio file of the song see [[render]].
 
 ### Revise the form
@@ -618,6 +622,10 @@ Choose an unused Sample track and open TRACK MENU > SAMPLING/EDIT. This page rec
 4. Use **REC LENGTH** for a timed take of up to eight bars. To align the start instead of using threshold, choose REC QUANTIZE at 1, 2, 4, 8 or 16 beats. Arm REC ahead of the chosen boundary.
 5. Press **REC**. The waveform grows while recording. Press REC again to finish early or leave standby. Listen before choosing SAVE CHANGES. Keep the **.wav.dat** tempo file beside its WAV on bar-length takes.
 
+**Play while it records.** Once REC is armed or running you can go to other tracks and pages, and change scene. The take goes on and lands on the track and scene where you pressed REC. HOME marks the track, and the top line shows **ARMED T04** or **REC T04** on every page. Tap that label to return to the take, then press REC to finish it or choose DROP THE TAKE. Once a finished take is saved or discarded, BACK returns to the page and track you left. With REC LENGTH off a take ends by itself after 32 seconds. Only one of these takes runs at a time, and its SOURCE stays fixed until it ends. On other pages REC still records steps.
+
+> RESAMPLE takes the whole mix. The input you monitor and any sound you audition on another page are in it too. That input stays audible until the take ends, even with INPUT MONITOR off in LIVE SAMPLING. To keep auditions out, set **SETTING > PREVIEW MONITOR > HEADPHONES** in BROWSE.
+
 > For a clean resample, first mute anything you want to exclude. Record a short test and listen with the original parts muted so you hear the recording only once.
 
 ## Selection, pad or file? {selection}
@@ -663,7 +671,7 @@ SHIFT + TRACK opens LIVE SAMPLING on the current scene. Empty Sample tracks have
 
 ### Choose when to begin
 
-From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An outstanding take can block an edit, swap, undo or project change. Save it or unload it before leaving.
+From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
 
 ## Two inputs and an overdub {overdub}
 
@@ -704,6 +712,7 @@ A newly loaded sample starts with an equal 16-slice grid. Press SLICE to play it
 2. Tap to hear a slice and place POSITION. Knob 2 refines that point. ADD SLICE cuts there. TAP CUTS makes successive taps cut. DELETE SLICE joins to the previous piece.
 3. Knob 1 chooses the slice. Knobs 3 and 4 refine START and END. Knob 5 moves AREA through groups of pads. Knob 6 sets PAD COLOR. AUTO follows slice order.
 4. Play in SLICE mode. Use the selector push to audition in CHOP, or SHIFT + push to reach tools. The cuts are ready to sequence immediately.
+5. To put a slice on a step, stay in SLICE mode and open HOME. Hit the slice's pad, then press a step key. Or hold a step key and hit the pad, which also changes the slice of a lit step. While REC runs, a pad hit under a held step goes to that step only.
 
 ## Spread slices across pads {kitcut}
 
@@ -744,7 +753,7 @@ Keep the timing of a good performance and change only which pieces of the record
 
 In this example, leave the first hit alone and select the other three. Each selected hit can change slice without moving in time. The SLICE lane counts from zero, so a value of 15 chooses slice 16.
 
-1. In SLICE mode arm REC and play several slices. Each recorded hit stores the slice it used. Alternatively create FULL hits and open AUTOMATION > ADD PARAMETER > SLICE. Give each hit a slice value.
+1. In SLICE mode hit a pad and press a step key to put its slice there. Do this for several steps. You can also arm REC and play the slices. Each recorded hit stores the slice it used. Alternatively create FULL hits and open AUTOMATION > ADD PARAMETER > SLICE. Give each hit a slice value.
 2. Go to SEQUENCE. Look for slice numbers above the events. Select just the hits you want to change, or leave the whole displayed bar available.
 3. Tap **RANDOMIZE SLICES**. Each eligible FULL trigger with a valid slice lock receives a different playable slice. The hit positions and other locks stay put. Each press has its own undo.
 
@@ -767,7 +776,7 @@ With SCALE on, all sixteen pads address the selected track. Start by finding two
 
 ### Put a pad's pitch on a step
 
-With SCALE lit, open HOME, hit a pad, then press a step key. The step plays that pitch. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. On a PLUGIN or MIDI track hold several pads for a chord. The step holds what REC would store for the same pads.
+With SCALE lit, open HOME, hit a pad, then press a step key. The step plays that pitch. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. On a PLUGIN or MIDI track hold several pads for a chord. The step holds what REC would store for the same pads. While REC runs, a pad hit under a held step goes to that step only.
 
 ### Map drum sounds
 
@@ -1015,7 +1024,7 @@ A hosted panel may have outward arrows to expand, a plug icon to change effects 
 Choose a job first. EQ changes particular frequencies. Dynamics change level according to the input or a trigger. Start with one adjustment and compare at equal loudness.
 
 | 2 BAND EQ | Broad low and high shaping. Take a little weight out of a loop that competes with the kick. |
-| CHANNEL EQ | Mix-channel tone controls. Hold SHIFT for HI CUT, LO FREQ, MID Q and HI FREQ. Start with cuts before boosts. |
+| CHANNEL EQ | Mix-channel tone controls. Hold SHIFT for HI CUT, LO FREQ, MID Q and HI FREQ, and for fine turns of HI GAIN and OUTPUT GAIN. Start with cuts before boosts. |
 | PARAM EQ | Four bands with more precise frequency and bandwidth. Use SHIFT for bands 3 and 4. Sweep a narrow cut across a ringing tone. |
 | DYNAMIC EQ | Four stereo-linked bands with level-dependent gain. Tap the band, drag for frequency and gain, then set RANGE and threshold. Try De-ess on sibilants or Tame Kick on an uneven bass drum. The graph shows the input and changing response. |
 | MULTI MODE FILTER | Choose which band passes. Low-pass softens the highs, high-pass removes lows and band-pass isolates the middle. RESONANCE emphasizes the edge. |
@@ -1091,7 +1100,7 @@ Tap **MASTER** on HOME or MIXER. A peak meter catches brief hits. Integrated lou
 @meters
 
 1. Open **LEVELS**, RESET the history and play the loudest section. Read peak, integrated loudness, range and overs. PAUSE holds the programme statistics while live levels continue. Use the target, ceiling, time and range knobs to frame the comparison.
-2. Tap **PHASE** for STEREO IMAGE. A mono source keeps the trace near the centre. Compare a wide part with mono playback. Tap the vectorscope for **OSCILLOSCOPE**. For stereo oscilloscope art, set INPUT 2 to OFF and choose **XY**. Use **FLIP X**, **FLIP Y** and **TRAIL** to orient the drawing and sharpen its trace.
+2. Tap **PHASE** for STEREO IMAGE. A mono source keeps the picture near the centre. Compare a wide part with mono playback. Tap **STEREO FIELD** to see the same signal as a **GONIOMETER** and tap again to go back. Knobs 2 and 3 belong to the picture you see. The small panel shows the wave of the signal chosen with **METER**. **SOURCE** does not change it. Set it with **TIME** and **GAIN** and tap it for the full **OSCILLOSCOPE**. For stereo oscilloscope art, set INPUT 2 to OFF and choose **XY**. Use **FLIP X**, **FLIP Y** and **TRAIL** to orient the drawing and sharpen its trace.
 3. Choose **METER** with SHIFT + knob 5 on LEVELS or STEREO IMAGE, or knob 1 on TUNER and SPECTRUM. Select MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
 4. For **TUNER** play a single sustained note. Choose needle or strobe, set A4, channel, span and tolerance. In **SPECTRUM** drag across the graph for frequency, note and level. HOLD freezes both analysis views.
 
@@ -1284,6 +1293,8 @@ A project saves the music and references to its audio. Copy the samples too when
 
 RESUME can reopen the working session. AUTOSAVE makes recovery copies. SAVE updates the named file.
 
+Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back only after POWER or the exit to the boot menu, so SAVE it once.
+
 **SHIFT + BACK** undoes up to four recent edits. SHIFT + HOME redoes. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
 
 ## Library and USB storage {storage}
@@ -1300,7 +1311,7 @@ SYSTEM marks protected items. **LIBRARY LOCATIONS** adds folders to BROWSE.
 
 **Other media.** Hold **USB STOP** for two seconds and wait for confirmation. If reads or writes are busy, wait and retry. USB CONNECT can blink during reads, saves, eject or unverified mounts.
 
-**Boot menu.** Use **UTILITY > SYSTEM > EXIT TO BOOTMENU**, hold SHIFT + BACK for two seconds or SHIFT + USB STOP for 1.5 seconds. Save or unload live takes first. If asked, OK exits with a recovery copy and CANCEL stays. Leave the boot stick inserted until shutdown.
+**Boot menu.** Use **UTILITY > SYSTEM > EXIT TO BOOTMENU**, hold SHIFT + BACK for two seconds or SHIFT + USB STOP for 1.5 seconds. Stop any take that is armed or recording first. If asked, OK exits with a recovery copy and CANCEL stays. Leave the boot stick inserted until shutdown.
 
 ## Exchange projects and scenes {interop}
 
@@ -1420,10 +1431,13 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | SHIFT + BAR 1-4 | Reach bars 5-8 in eight-bar mode. |
 | SHIFT then step | Copy a step, then paste to following keys while SHIFT remains held. |
 | Held step then knob | Set a lock. Add SHIFT after the step for the alternate strip. |
+| SLICE: held step then pad | Put that slice on the step. |
+| SCALE: held step then pad | Put that pitch on the step. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / Chop. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |
 | Hold MUTE + pad | Toggle solo. Add SHIFT to mute the others. |
+| SHIFT + tap a MIXER track number | Toggle solo. |
 | Hold STOP and press PLAY | Gate Play from step one. |
 | Hold SHIFT + BACK two seconds | Exit to boot menu where available. |
 

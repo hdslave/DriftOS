@@ -99,9 +99,30 @@ public:
         }
         return {{state.scene - 1, state.pattern - 1, selectedTrack()}, steps, {}, state.stepHolds()};
     }
+    // A step is held that a pad can write on: one of the shown pattern and not past its end.
+    bool stepTakesPads() const
+    {
+        const auto& state = shell_.state();
+        if (state.heldPatternStep() == 0 || state.heldStepsMoved())
+            return false;
+        // The shift drops the keys past the pattern's end: they hold no step.
+        const int length = perf_.patternLength(perf_.currentScene(), perf_.currentPattern());
+        return (state.heldPatternSteps() << static_cast<std::size_t>(base::kStepsPerPattern - length)).any();
+    }
     bool stepTakesPitch() const override
     {
-        return shell_.state().heldPatternStep() > 0 && perf_.stepsTakePitch(perf_.currentScene(), selectedTrack());
+        return stepTakesPads() && perf_.stepsTakePitch(perf_.currentScene(), selectedTrack());
+    }
+    int lastSlice() const override
+    {
+        const auto* v = shell_.viewAs<gui::screens::SliceView>("slices");
+        return v != nullptr ? v->lastPadSlice : -1;
+    }
+    bool stepTakesSlices() const override
+    {
+        const auto& scene = perf_.bus().project().scenes[static_cast<std::size_t>(perf_.currentScene())];
+        return stepTakesPads() &&
+               scene.tracks[static_cast<std::size_t>(selectedTrack())].type == model::TrackType::Sample;
     }
     bool deferStepEntry() const override { return shell_.hasPluginStrip(); }
     bool stepKeyEdited(int key) const override

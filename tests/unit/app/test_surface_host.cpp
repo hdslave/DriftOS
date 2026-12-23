@@ -1439,7 +1439,7 @@ TEST_CASE("SHIFT tapping a knob resets its value and a SHIFT drag still edits it
     auto& shell = r.gui.shell();
     REQUIRE(shell.open("track.note"));
     const auto knob = gui::layout::column(0);
-    const float x = knob.x + knob.w / 2, y = knob.y + knob.h / 2;
+    const float x = knob.x + knob.w / 2, y = knob.y + 32;
     r.touch(x, y);
     const auto& note = r.bus.project().scenes[0].tracks[0].midi.notes[0];
     CHECK(note == 67);
@@ -1449,8 +1449,8 @@ TEST_CASE("SHIFT tapping a knob resets its value and a SHIFT drag still edits it
     REQUIRE(r.bus.undo());
     CHECK(note == 67);
     r.screenTouch(x, y, gui::touch::kDown);
-    r.screenTouch(x, y - 26, gui::touch::kDrag);
-    r.screenTouch(x, y - 26, gui::touch::kUp);
+    r.screenTouch(x, y - 72, gui::touch::kDrag); // past what a wandering tap may move
+    r.screenTouch(x, y - 72, gui::touch::kUp);
     r.ev(Kind::Release, Control::Shift, 0);
     CHECK(note > 67);
 }
@@ -1699,6 +1699,51 @@ TEST_CASE("surface in the app: SHIFT + selector starts or queues the focused arr
     CHECK(engine.feed().scene == 1);
     CHECK(engine.feed().pattern == 2);
     CHECK(engine.feed().bpm == 125.0f);
+}
+
+TEST_CASE("surface in the app: ARRANGER shows which pass of a repeated row plays", "[arranger]")
+{
+    auto project = model::newProject();
+    project->settings.tempo = 130.0;
+    project->settings.playArrangement = true;
+    project->scenes[0].patterns[0].length = 4;
+    project->arrangement.sections = {{0, 0, 2, {}}, {0, 1, 1, {}}};
+    edit::CommandBus bus;
+    bus.replaceProject(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    engine.sync().installProject(bus.project());
+    app::GuiHost gui(bus, &engine, {});
+    const auto run = [&](int blocks) {
+        engine.engine().process({.frames = blocks * engine::kBlockFrames});
+        engine.collect();
+    };
+    run(16);
+    REQUIRE(gui.shell().open("arranger"));
+    gui::DrawList dl;
+    double now = 1000.0;
+    const auto pass = [&] {
+        for (int i = 0; i < 2; ++i)
+        {
+            dl.clear();
+            gui.shell().frame(dl, now += 1000.0);
+        }
+        std::string found;
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c).find(" / ") != std::string_view::npos)
+                found += dl.textOf(c);
+        return found;
+    };
+    CHECK(pass().empty());
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    run(100);
+    REQUIRE(engine.feed().arrangerRow == 0);
+    CHECK(pass() == "1 / 2");
+    run(260); // past the first of the row's two passes
+    REQUIRE(engine.feed().arrangerRow == 0);
+    CHECK(pass() == "2 / 2");
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Pause));
+    run(4);
+    CHECK(pass() == "2 / 2");
 }
 
 TEST_CASE("surface in the app: four adjacent SAMPLE steps each play a fresh attack", "[step-fresh]")

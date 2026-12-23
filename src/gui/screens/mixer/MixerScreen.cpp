@@ -748,10 +748,10 @@ private:
         if (pressedChip_ && (e.value == touch::kUp || e.value == touch::kDrag))
         {
             const int track = pressedChip_;
-            const bool inside = contains(ChannelStrip::mixerLayout(track, true).mute, x, y);
-            if (! inside || e.value == touch::kUp)
+            const bool tap = ! touch::pastTap(x - chipX_, y - chipY_); // it may wander past the small chip's edge
+            if (! tap || e.value == touch::kUp)
                 pressedChip_ = 0;
-            if (inside && e.value == touch::kUp)
+            if (tap && e.value == touch::kUp)
             {
                 const auto id = chipShift_ || nowMs - chipDownMs_ >= chipHoldMs ? "track.solo" : "track.mute";
                 setTrackParam(*host_, id, track, trackFlag(*host_, id, track) ? 0.0f : 1.0f);
@@ -818,6 +818,8 @@ private:
                 pressedChip_ = t;
                 chipShift_ = host_->state().shift;
                 chipDownMs_ = nowMs;
+                chipX_ = x;
+                chipY_ = y;
             }
             else if (contains(layout.mute, x, y))
                 setTrackParam(*host_, "track.mute", t, trackFlag(*host_, "track.mute", t) ? 0.0f : 1.0f);
@@ -860,6 +862,7 @@ private:
     int pressedChip_ = 0;
     bool chipShift_ = false;
     double chipDownMs_ = 0;
+    float chipX_ = 0, chipY_ = 0;
     mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<32> soloTab_;
     mutable std::array<FixedText<32>, 2> busNames_ {}; // TYPE rows with more than one device
