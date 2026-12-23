@@ -48,6 +48,8 @@ void StepKeys::setPlayStep(int step) noexcept
 
 void StepKeys::select(int scene, int pattern)
 {
+    if (scene != perf_.currentScene() && shell_.askSceneTempo(scene, pattern))
+        return;
     perf_.requestPattern(scene, pattern);
 }
 

@@ -368,7 +368,7 @@ int run(hal::PlatformSettings settings)
         Document::Config dc;
         dc.dataDir = paths.data;
         dc.bootUsbRoot = bootUsbRoot;
-        dc.resume = get(settings, "resume", "1") != "0";
+        dc.resume = resumesLastProject(&utility, get(settings, "resume", "1") != "0");
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));
         syncAutosave();

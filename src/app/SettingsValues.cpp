@@ -5,6 +5,7 @@
 #include "dsp/stretch/TimeStretcher.h"
 #include "edit/CommandBus.h"
 #include "model/BarMode.h"
+#include "model/Project.h"
 #include "gui/screens/utility/SettingsColumns.h"
 
 #include <charconv>
@@ -45,6 +46,21 @@ AutosaveChoice autosaveChoice(const gui::ParamSource* settings, bool allowed,
     c.on = c.on && allowed;
     c.idleMs = fixedIdleMs.value_or(c.idleMs);
     return c;
+}
+
+SceneBpmPolicy sceneBpmPolicy(const gui::ParamSource* settings) noexcept
+{
+    if (settings == nullptr || settings->spec("scene.bpmPolicy") == nullptr)
+        return SceneBpmPolicy::Apply;
+    const auto v = std::lround(settings->get("scene.bpmPolicy", 0));
+    return v == 1 ? SceneBpmPolicy::Ask : v == 2 ? SceneBpmPolicy::Ignore : SceneBpmPolicy::Apply;
+}
+
+bool playsAtProjectTempo(const gui::ParamSource* settings, const model::Project& project, int scene) noexcept
+{
+    const auto policy = sceneBpmPolicy(settings);
+    return policy == SceneBpmPolicy::Ignore ||
+           (policy == SceneBpmPolicy::Ask && scene == project.settings.currentScene);
 }
 
 SettingsValues::SettingsValues(std::filesystem::path file) : file_(std::move(file))
@@ -252,5 +268,10 @@ bool SettingsValues::save()
     }
     unsaved_ = false;
     return true;
+}
+
+bool resumesLastProject(const gui::ParamSource* settings, bool allowed) noexcept
+{
+    return allowed && (settings == nullptr || settings->get("project.resume", 0) >= 0.5f);
 }
 } // namespace app

@@ -24,6 +24,11 @@ namespace edit
 class CommandBus;
 }
 
+namespace model
+{
+struct Project;
+}
+
 namespace app
 {
 class SettingsValues final : public gui::ParamSource
@@ -87,4 +92,17 @@ struct AutosaveChoice
 // screen says, `fixedIdleMs` (autosave_interval) replaces its minutes. OFF on the screen counts with both.
 AutosaveChoice autosaveChoice(const gui::ParamSource* settings, bool allowed = true,
                               std::optional<double> fixedIdleMs = std::nullopt) noexcept;
+
+// RESUME (UTILITY › SYSTEM): the program starts with the last project, else with a new one. `allowed` false
+// (driftos.conf's resume=0) always starts a new one. ON without settings.
+bool resumesLastProject(const gui::ParamSource* settings, bool allowed = true) noexcept;
+
+// SCENE BPM (UTILITY › PLAYBACK): what a switch to a scene with a tempo of its own does. Apply: the tempo steps to it.
+// Ask: the player is asked first (FrameArea); a switch nobody asked for by hand keeps the tempo. Ignore: the tempo
+// stays. Apply without settings.
+enum class SceneBpmPolicy : std::uint8_t { Apply, Ask, Ignore };
+SceneBpmPolicy sceneBpmPolicy(const gui::ParamSource* settings) noexcept;
+// `scene` plays at the project's tempo, not at its own: with Ignore, and with Ask once it is selected (USE made them
+// the same). For what is rendered, frozen or converted for it.
+bool playsAtProjectTempo(const gui::ParamSource* settings, const model::Project& project, int scene) noexcept;
 } // namespace app

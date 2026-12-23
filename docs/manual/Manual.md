@@ -250,7 +250,7 @@ Hold STOP and tap PLAY repeatedly. Try releasing on the third kick. A held XY ge
 Tap the BPM readout. Set the pulse first, then decide how tightly the instrument should place your hits around it.
 
 1. Turn the selector for whole beats per minute or hold SHIFT for tenths. Tap **TAP** on successive beats to estimate the tempo. Use NUDGE for a temporary correction and RESET to return. A sync badge can give an external clock control instead.
-2. Use **SHIFT + selector push** for the metronome. Set its MONITOR and VOLUME in UTILITY > PLAYBACK. COUNT IN gives you no lead-in, one bar or two.
+2. Use **SHIFT + selector push** for the metronome. Set its VOLUME in UTILITY > PLAYBACK. MONITOR at HEADPHONES keeps the click out of MAIN and resamples. At MASTER the headphones hear it only while they follow the master. In 8CH mode, MASTER also plays in the headphones because no output carries the master. COUNT IN gives you no lead-in, one bar or two.
 3. Choose a recording grid. **1/8** gives two positions per beat, **1/16** four and **1/32** eight. A **T** means triplets, three evenly spaced notes in the time normally occupied by two. OFF keeps your timing.
 4. **LIVE QNT** also moves what you hear while playing pads during a run. Between lines a hit waits for the next line. Within 25 ms after a line it sounds immediately. A brief tap released early still plays for its original duration. Stopped pads remain immediate.
 
@@ -403,7 +403,7 @@ Use SCENE MANAGER when you need to move a larger piece of music. Make a second p
 
 A chain loops neighbouring patterns. A follow action tells DriftOS what to do after a chosen number of passes.
 
-In **UTILITY > PLAYBACK > SEQUENCE**, set PATTERN SWITCH to RESTART from the beginning or CONTINUE in phase. SCENE BPM can APPLY, ASK or IGNORE the tempo stored with a scene.
+In **UTILITY > PLAYBACK > SEQUENCE**, set PATTERN SWITCH to RESTART from the beginning or CONTINUE in phase. SCENE BPM decides what a scene with its own tempo does when you switch to it. APPLY takes that tempo and is the default. ASK lets you choose USE, KEEP or CANCEL before the switch, whether you pick the scene on screen or with the step keys. IGNORE keeps the current tempo. Songs use the tempo of their rows.
 
 ### Conduct from the step keys
 
@@ -1297,7 +1297,7 @@ Two machines can agree on tempo and still disagree about beat one. Set one leade
 | AUDIO IN | Choose AUDIO IN SOURCE, play a steady beat and watch AUDIO INPUT BPM. Tap **BEAT 1** on a downbeat. AUDIO IN OFFSET moves DriftOS up to 50 ms early or late. |
 | ABLETON LINK | Connect to a shared IPv4 network. Choose start and stop sync under LINK SETTING if you want transport to be shared too. |
 
-**CLOCK LOSS** chooses KEEP TEMPO or STOP. **CLOCK WHILE STOPPED** keeps eligible outgoing clocks running during a pause. **OUTPUT LATENCY** adjusts alignment for the chosen output.
+**CLOCK LOSS** chooses KEEP TEMPO or STOP. **CLOCK WHILE STOPPED** keeps eligible outgoing clocks running during a pause. **CLOCK OFFSET** moves everything one port sends up to 50 ms early or late.
 
 DIN and USB have their own OUT MODE. OUT sends this instrument's data. OUT+MERGE A/B adds the chosen input. THRU A/B forwards that input. Use MIDI PORTS to choose directions and check for a loop if one strike produces two notes.
 
@@ -1345,7 +1345,7 @@ A project saves the music and references to its audio. Copy the samples too when
 
 ### Recovery and undo
 
-RESUME can reopen the working session. AUTOSAVE makes a recovery copy once a change has gone unsaved for 1 or 5 minutes. OFF stops these copies. SAVE updates the named file.
+RESUME can reopen the working session. With RESUME OFF, each start is a new project and unsaved changes are not brought back, so SAVE before you switch off. AUTOSAVE makes a recovery copy once a change has gone unsaved for 1 or 5 minutes. OFF stops these copies. SAVE updates the named file.
 
 Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back only after POWER or the exit to the boot menu, so SAVE it once.
 
@@ -1409,10 +1409,10 @@ Open the gear on HOME. Read **INFORMATION** for build and disk space before repo
 
 | PLAYBACK | Switch quantize, bars and follow, pad starts, restart or continue, scene tempo policy, song end, FX LFO restart, mute memory, motion policy, metronome and STOP. |
 | SYNC | Internal, MIDI Clock, Pro DJ Link, Audio In or Ableton Link. The chosen source exposes more options. See [[sync]]. |
-| MIDI | Project input and output groups, maps and programs. Machine ports, controllers, merge and thru, clock loss and latency. |
+| MIDI | Project input and output groups, maps and programs. Machine ports, controllers, merge and thru, clock loss and offset. |
 | PADS & STRIP | Velocity response, sensitivity, mode select timing, lamps, slice colours, aftertouch and strip settings. |
 | AUDIO | Sound Mode, stretch backend, input latency, per-scene master, audio device, USB map, SP-16 audio and network audio. |
-| DISPLAY | Theme, brightness, screen saver, UI scale, waveform, activity, calibration and Web Display. |
+| DISPLAY | Theme, brightness, screen saver, waveform, activity, calibration and Web Display. |
 | SYSTEM | Resume, autosave, standby, date and time, library, files, trash, keyboard map and boot menu exit. |
 
 Theme, pad feel and stop behaviour live on the machine. Live sampler inputs and waveform zoom belong to the session. Keep a native project when transferring stored musical settings.
@@ -1425,7 +1425,7 @@ Choose a screen theme, adjust the touch response and set the pads to suit your p
 
 **Theme.** Choose SP-16 CLASSIC, DRIFTOS, DARK, LIGHT or NOIR in DISPLAY. Classic is the fresh default. NOIR keeps the screen restrained while track colour remains on the swatch and pad.
 
-**Readability.** Set LCD BRIGHTNESS, UI SCALE or SCREEN SAVER as available. TWO TONE waveform shows peak and body separately. SCROLL NAMES off shortens long names. PAD TRIG FLASH starts on and operates the pad lamps. TRACK TRIG FLASH animates tiles. MOTION STEP LEDS lights automation steps dim white.
+**Readability.** Set LCD BRIGHTNESS or SCREEN SAVER as available. TWO TONE waveform shows peak and body separately. SCROLL NAMES off shortens long names. PAD TRIG FLASH starts on and operates the pad lamps. TRACK TRIG FLASH animates tiles. MOTION STEP LEDS lights automation steps dim white.
 
 **Touch.** TOUCH BUTTON RESPONSE at ON RELEASE lets you drag off a button to cancel.
 
@@ -1453,7 +1453,7 @@ Save your work, repeat the same short passage and change one thing at a time. St
 
 **Wrong tempo.** Check clock source and source BPM. Test a known one-bar loop. Compare RESAMPLE and MASTER TEMPO. For audio follow, align BEAT 1.
 
-**Late attacks.** Inspect silence before the onset, OFFSET, SWING and REC QUANTIZE. Test a tightly trimmed click on the same track. Check INPUT LATENCY for audio capture and compare MIDI note and monitoring paths separately.
+**Late attacks.** Inspect silence before the onset, OFFSET, SWING and REC QUANTIZE. Test a tightly trimmed click on the same track. Check INPUT LATENCY for audio capture: a take started by PLAY, QUANTIZE or a bar skips that many more samples. Compare MIDI note and monitoring paths separately.
 
 **Crackles on changes.** Show DSP USAGE and note when it peaks. Bypass a heavy insert, stop unused network streams or close a viewer and repeat. Freeze a compatible instrument or render a stretched part. Change SP-16 audio settings one at a time and relaunch where indicated.
 

@@ -738,15 +738,20 @@ void repeatLane(model::MotionLane& lane, int length, int passes)
 }
 } // namespace
 
-Freeze freezeToPattern(const model::Project& project, int scene, int pattern, int track, bool replace, int maxSteps)
+Freeze freezeToPattern(const model::Project& project, int scene, int pattern, int track, bool replace, int maxSteps,
+                       bool ignoreSceneBpm)
 {
     // BAR MODE: what plays is what freezes, so a copy whose patterns are cut to the mode's length stands in for the
-    // project (the edits below are values: nothing refers to the copy once the command is made).
+    // project (the edits below are values: nothing refers to the copy once the command is made). So does one whose
+    // scenes have no tempo of their own when they do not play at it.
     std::unique_ptr<model::Project> capped;
-    if (maxSteps < base::kStepsPerPattern)
+    if (maxSteps < base::kStepsPerPattern || ignoreSceneBpm)
     {
         capped = std::make_unique<model::Project>(project);
         model::capLengths(*capped, maxSteps);
+        if (ignoreSceneBpm)
+            for (auto& s : capped->scenes)
+                s.bpm.reset();
     }
     const model::Project& p = capped ? *capped : project;
     Freeze f;

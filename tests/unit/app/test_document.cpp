@@ -3,6 +3,7 @@
 // leaves no new bundle behind, and a standby's checked write that keeps the project unsaved when it fails.
 #include "app/Document.h"
 
+#include "app/SettingsValues.h"
 #include "base/os/File.h"
 #include "domain/LibraryFiles.h"
 #include "domain/ModelSlots.h"
@@ -225,6 +226,39 @@ TEST_CASE("document: resume=0 starts a new project, frame() settles the resume w
     d.start(0);
     CHECK(d.bundle().empty());
     CHECK(tempo(d) == model::ProjectSettings {}.tempo); // not a whole Project (4 MB) on the stack
+}
+
+TEST_CASE("document: UTILITY's RESUME decides what the next start opens, resume=0 wins", "[app][document]")
+{
+    CHECK(app::resumesLastProject(nullptr));
+    CHECK_FALSE(app::resumesLastProject(nullptr, false));
+
+    const auto dir = scratch("resume-setting");
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        setTempo(d, 90);
+        REQUIRE(d.save().ok());
+        d.frame(services::store::Resume::kSettleMs + 1, false);
+        d.shutdown();
+    }
+    const auto file = dir / "settings.txt"; // the choice as the next start reads it
+    const auto opens = [&](bool allowed) {
+        const app::SettingsValues settings(file);
+        app::Document d(config(dir, app::resumesLastProject(&settings, allowed)));
+        d.start(0);
+        return ! d.bundle().empty(); // not shut down: the last project stays the one to resume
+    };
+    CHECK(opens(true)); // ON, the default
+    CHECK_FALSE(opens(false));
+    app::SettingsValues settings(file);
+    settings.set("project.resume", 0, 0);
+    REQUIRE(settings.save());
+    CHECK_FALSE(opens(true));
+    settings.set("project.resume", 0, 1);
+    REQUIRE(settings.save());
+    CHECK(opens(true));
+    CHECK_FALSE(opens(false));
 }
 
 TEST_CASE("document: SAVE AS preserves bundled samples and stock import files", "[app][document]")
