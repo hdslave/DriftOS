@@ -1086,8 +1086,8 @@ KitBeatEdits kitBeatEdits(const model::Project& project, base::Scope track, para
         if (id != Id::SeqGenMine && ! (selected && fresh) && g.style != model::kGenStyleOriginal && g.feel == 0 &&
             (selected || ! grooves))
             edits.first.push_back({scope, Id::SeqGenFeel, model::kGenFeelStart});
-        // MORPH by hand takes over from AUTO MORPH.
-        if (id == Id::SeqGenMorph && g.travel)
+        // MORPH by hand takes over from AUTO MORPH, also on a track that has just joined a kit on its way.
+        if (id == Id::SeqGenMorph && (g.travel || (selected && fresh)))
             edits.first.push_back({scope, Id::SeqGenTravel, 0});
         edits.kit.push_back({scope, id, value});
     }

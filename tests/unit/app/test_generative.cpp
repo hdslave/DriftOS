@@ -1949,3 +1949,63 @@ TEST_CASE_METHOD(GenerateArea, "SEQUENCE's view tells a frozen take from a gener
     gen.enabled = false;
     CHECK_FALSE(view().genFrozen);
 }
+
+TEST_CASE_METHOD(GenerateArea, "A track that joins the kit with a turn of any knob is undone to what it was",
+                 "[app][generative][undo]")
+{
+    gen.feel = 40;
+    gen.style = 9;
+    gen.beat = 3;
+    gen.nextBeat = 5;
+    gen.morph = 20;
+    gen.travel = 2;
+    gen.roll = 35;
+    gen.mine = true;
+    double now = 1000;
+    bus.setClock([&] { return now; });
+    const int index = 0;
+    app::ModelParamSource values(bus, &index);
+    constexpr std::uint16_t kJoining = 1; // the track beside the kit's, untouched so far
+    for (const char* key : {"seq.gen.style", "seq.gen.beat", "seq.gen.nextBeat", "seq.gen.morph", "seq.gen.travel",
+                            "seq.gen.mine", "seq.gen.roll", "seq.gen.feel", "seq.gen.hits"})
+    {
+        CAPTURE(key);
+        const auto before = std::make_unique<model::Project>(bus.project());
+        now += 5000;
+        values.set(key, 0, 2.0f);
+        for (const float value : {1.0f, 0.0f, 1.0f})
+        {
+            now += 40; // one turn of the knob, right after the same one on the track beside it
+            values.set(key, kJoining, value);
+        }
+        int undone = 0;
+        while (bus.undo())
+            ++undone;
+        CHECK(undone > 0);
+        CHECK(bus.project() == *before);
+        while (bus.redo())
+        {
+        }
+        CHECK_FALSE(bus.project() == *before);
+        while (bus.undo())
+        {
+        }
+    }
+}
+
+TEST_CASE_METHOD(GenerateArea, "MORPH by hand takes over from AUTO MORPH on a track that joins with it too",
+                 "[app][generative][beat]")
+{
+    gen.feel = 40;
+    gen.style = 9;
+    gen.travel = 2;
+    const int index = 0;
+    app::ModelParamSource values(bus, &index);
+    values.set("seq.gen.morph", 1, 60.0f);
+    for (const int t : {0, 1})
+    {
+        CAPTURE(t);
+        CHECK(scene.tracks[static_cast<std::size_t>(t)].seq.gen.morph == 60);
+        CHECK(scene.tracks[static_cast<std::size_t>(t)].seq.gen.travel == 0);
+    }
+}

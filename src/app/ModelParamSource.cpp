@@ -99,12 +99,25 @@ void addGenerateEdits(std::vector<std::unique_ptr<edit::Command>>& change,
     for (const auto& e : edits)
         change.push_back(std::make_unique<edit::SetParam>(e.id, e.track, e.value, coalesce));
 }
+// What a track takes on as it joins the kit can include the setting that is being edited. The last value stands alone:
+// a group that sets one thing twice cannot be joined to the group before it without losing what UNDO gives back.
+std::vector<std::unique_ptr<edit::Command>> onePerSetting(std::vector<std::unique_ptr<edit::Command>> edits)
+{
+    std::vector<std::unique_ptr<edit::Command>> kept;
+    kept.reserve(edits.size());
+    for (auto& e : edits)
+    {
+        std::erase_if(kept, [&](const auto& earlier) { return earlier->absorbs(*e); });
+        kept.push_back(std::move(e));
+    }
+    return kept;
+}
 std::unique_ptr<edit::Command> generateChange(const params::ParamSpec& p,
                                               std::vector<std::unique_ptr<edit::Command>> edits,
                                               edit::Coalesce coalesce, std::uint64_t gesture = 0)
 {
     auto change = std::make_unique<edit::CommandGroup>(std::string(p.label), coalesce, gesture);
-    for (auto& e : edits)
+    for (auto& e : onePerSetting(std::move(edits)))
         change->add(std::move(e));
     return change;
 }
@@ -406,7 +419,7 @@ void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit>
         cmds.push_back(std::make_unique<edit::SetParam>(id, s, v, edit::Coalesce::Yes));
     }
     if (! cmds.empty())
-        bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
+        bus_.execute(edit::asOne(onePerSetting(std::move(cmds)), edit::Coalesce::Yes, gesture));
 }
 
 const model::StepLock* ModelParamSource::lockAt(const params::ParamSpec& p, std::uint16_t scope, int step) const
