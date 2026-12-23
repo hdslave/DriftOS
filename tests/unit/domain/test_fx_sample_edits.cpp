@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cmath>
+#include <optional>
 
 using model::EffectType;
 
@@ -47,6 +48,23 @@ TEST_CASE("domain: FX type changes keep per-type memory, defaults and the slot k
     CHECK(fx1.params == std::array<double, 6> {}); // FX-091
     REQUIRE(bus.undo());
     CHECK(bus.project().scenes[2].tracks[4].insertFx[0] == before);
+}
+
+TEST_CASE("domain: SYNC converts at the tempo the scene plays at", "[domain][scene-bpm]")
+{
+    const auto synced = [](std::optional<double> own, bool ignoreSceneBpm)
+    {
+        auto p = model::newProject();
+        p->settings.tempo = 120.0;
+        p->scenes[0].bpm = own;
+        edit::CommandBus bus(std::move(p));
+        REQUIRE(domain::selectFxType(bus, 1, 0, 0, EffectType::InsertDelay));
+        REQUIRE(domain::setFxOption(bus, 1, 0, 0, "sync", 1, ignoreSceneBpm));
+        return bus.project().scenes[0].tracks[0].insertFx[1].params;
+    };
+    const auto at120 = synced({}, false);
+    CHECK(synced(60.0, true) == at120);
+    CHECK_FALSE(synced(60.0, false) == at120);
 }
 
 TEST_CASE("domain: SYNC moves the delay time to the sync grid and back", "[domain]")

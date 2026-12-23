@@ -813,8 +813,8 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
     // No return, monitor, click, preview, FX or gain changes: the cleared master meter already matches.
-    if (silentTracks_ && ! returnActive_ && monitorL_ == nullptr && ! b.auxActive && h.masterFx == nullptr &&
-        h.xyFx == nullptr && returnRoute_.idle() && masterRamp_.idle() && trimRamp_.idle())
+    if (silentTracks_ && ! returnActive_ && monitorL_ == nullptr && ! b.auxActive && ! b.masterAuxActive &&
+        h.masterFx == nullptr && h.xyFx == nullptr && returnRoute_.idle() && masterRamp_.idle() && trimRamp_.idle())
     {
         b.master.clear();
         return;
@@ -873,6 +873,11 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
     {
         dsp::add(m.l, b.aux.l, kN);
         dsp::add(m.r, b.aux.r, kN);
+    }
+    if (b.masterAuxActive) // the click with METRONOME MONITOR = MASTER
+    {
+        dsp::add(m.l, b.masterAux.l, kN);
+        dsp::add(m.r, b.masterAux.r, kN);
     }
     if (! stockPlayback_ && globals_[static_cast<std::size_t>(GlobalParam::MasterLimiter)] != 0)
         limiter_.process(m.l, m.r, kN);

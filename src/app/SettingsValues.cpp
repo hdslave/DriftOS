@@ -5,6 +5,7 @@
 #include "dsp/stretch/TimeStretcher.h"
 #include "edit/CommandBus.h"
 #include "model/BarMode.h"
+#include "model/Project.h"
 #include "gui/screens/utility/SettingsColumns.h"
 
 #include <charconv>
@@ -29,6 +30,37 @@ int maxPatternSteps(const gui::ParamSource* settings) noexcept
                           ? model::barModeOf(static_cast<int>(std::lround(settings->get("seq.barMode", 0))))
                           : model::kDefaultBarMode;
     return model::maxSteps(mode);
+}
+
+AutosaveChoice autosaveChoice(const gui::ParamSource* settings, bool allowed,
+                              std::optional<double> fixedIdleMs) noexcept
+{
+    AutosaveChoice c;
+    if (settings != nullptr && settings->spec("settings.autosave") != nullptr)
+        switch (std::lround(settings->get("settings.autosave", 0))) // OFF, 1 min, 5 min
+        {
+            case 0: c.on = false; break;
+            case 2: c.idleMs = 300000.0; break;
+            default: break;
+        }
+    c.on = c.on && allowed;
+    c.idleMs = fixedIdleMs.value_or(c.idleMs);
+    return c;
+}
+
+SceneBpmPolicy sceneBpmPolicy(const gui::ParamSource* settings) noexcept
+{
+    if (settings == nullptr || settings->spec("scene.bpmPolicy") == nullptr)
+        return SceneBpmPolicy::Apply;
+    const auto v = std::lround(settings->get("scene.bpmPolicy", 0));
+    return v == 1 ? SceneBpmPolicy::Ask : v == 2 ? SceneBpmPolicy::Ignore : SceneBpmPolicy::Apply;
+}
+
+bool playsAtProjectTempo(const gui::ParamSource* settings, const model::Project& project, int scene) noexcept
+{
+    const auto policy = sceneBpmPolicy(settings);
+    return policy == SceneBpmPolicy::Ignore ||
+           (policy == SceneBpmPolicy::Ask && scene == project.settings.currentScene);
 }
 
 SettingsValues::SettingsValues(std::filesystem::path file) : file_(std::move(file))
@@ -236,5 +268,10 @@ bool SettingsValues::save()
     }
     unsaved_ = false;
     return true;
+}
+
+bool resumesLastProject(const gui::ParamSource* settings, bool allowed) noexcept
+{
+    return allowed && (settings == nullptr || settings->get("project.resume", 0) >= 0.5f);
 }
 } // namespace app

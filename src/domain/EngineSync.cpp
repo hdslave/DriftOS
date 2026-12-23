@@ -217,6 +217,7 @@ void EngineSync::installPrintScene(const model::Project& project, int scene, int
     sendAllParams(project, scene, bpm);
     auto image = engine::scene::buildSceneImage(project, scene, fx_, quirkMask_, maxSteps_);
     image->follow = {};
+    image->bpm = 0.0f; // `bpm` is the tempo: no switch takes the scene's own
     image->fx.slot.fill({}); // the dry tap precedes the inserts, so no FX instance needs preparing
     auto& strip = image->tracks[static_cast<std::size_t>(track)].strip;
     strip.mute = false;
@@ -335,6 +336,11 @@ bool EngineSync::setMaxPatternSteps(const model::Project& project, int steps)
 
 void EngineSync::installProject(const model::Project& project)
 {
+    // A switch still queued was the last project's: it would land after the parameters, with its scene's tempo.
+    engine::bridge::SwitchMsg cancel;
+    cancel.op = engine::bridge::SwitchOp::Cancel;
+    if (! bridge_.post(cancel))
+        ++stats_.failed;
     if (! bridge_.beginProjectPrograms())
         ++stats_.failed;
     sendAllParams(project);

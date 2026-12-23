@@ -197,6 +197,22 @@ TEST_CASE("seq.arranger: loop plays row 1 again exactly at the end; repeats coun
     CHECK(rig.seq.active());
 }
 
+TEST_CASE("seq.arranger: PATTERN SWITCH CONTINUE leaves every row change of a song where RESTART has it", "[arrangement]")
+{
+    const auto play = [](bool continues) {
+        SongRig rig;
+        rig.sw.setContinue(continues);
+        setSong(rig, kSong);
+        playFromTop(rig);
+        for (int i = 0; i < 20000 && rig.clock.stops() == 0; ++i)
+            rig.step();
+        return std::pair {rig.switches, rig.rowStarts};
+    };
+    const auto restart = play(false);
+    REQUIRE(restart.first.size() >= 4);
+    CHECK(play(true) == restart);
+}
+
 TEST_CASE("seq.arranger: manual scene/pattern requests are refused while song mode is on", "[arrangement]")
 {
     SongRig rig;

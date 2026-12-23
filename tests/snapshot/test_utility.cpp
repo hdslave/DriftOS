@@ -319,7 +319,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
          {"FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER",
           "AUDIO DIAGNOSTICS"}},
         {"utility.display",
-         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
+         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "KEYBOARD MAP"}},
@@ -352,7 +352,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           List {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "LINK SETTING"});
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
-          List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",
+          List {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",
                 "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
 }
 
@@ -385,13 +385,13 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     namespace u = gui::screens::utility;
     u::forgetUtilityFocus();
     snapshot::ShellFixture fx;
-    u::UtilityView view; // a computer with a sensor: THEME, UI SCALE, AMP ENV AUTO ZOOM, DSP USAGE, CPU TEMP
+    u::UtilityView view; // a computer with a sensor: THEME, AMP ENV AUTO ZOOM, DSP USAGE, CPU TEMP
     view.temperature = true;
     fx.views[std::string(u::kUtilityView)] = &view;
     REQUIRE(fx.shell->open("utility.display"));
     fx.settle();
     CHECK(fx.values.get("ui.showCpuTemp", 0) == 0); // OFF by default
-    turn(fx, 4);
+    turn(fx, 3);
     push(fx);
     turn(fx, 1);
     push(fx);
@@ -420,7 +420,7 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     view.temperature = false; // no sensor: the row is not offered
     snapshot::TableSource values;
     CHECK(u::rowLabels("utility.display", values, &view) ==
-          std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE",
+          std::vector<std::string> {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE",
                                     "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES",
                                     "TOUCH BUTTON RESPONSE"});
 }
