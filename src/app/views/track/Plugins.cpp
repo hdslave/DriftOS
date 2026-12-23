@@ -11,7 +11,6 @@
 #include "model/Project.h"
 
 #include <algorithm>
-#include <cctype>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,13 +20,6 @@ namespace app::track
 namespace
 {
 using gui::popups::PluginChoice;
-
-bool lessNoCase(const std::string& a, const std::string& b)
-{
-    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y) {
-        return std::tolower(x) < std::tolower(y);
-    });
-}
 
 struct Part
 {
@@ -61,7 +53,9 @@ struct Part
                     owned.push_back({p.info.id, p.info.name.empty() ? p.info.id : p.info.name, p.info.vendor});
                 }
             }
-        std::stable_sort(owned.begin(), owned.end(), [](const Owned& a, const Owned& b) { return lessNoCase(a.name, b.name); });
+        std::stable_sort(owned.begin(), owned.end(), [](const Owned& a, const Owned& b) {
+            return gui::pluginBefore(a.id, a.name, b.id, b.name);
+        });
         choices.clear();
         for (const auto& o : owned)
             choices.push_back({o.id, o.name, o.vendor});
