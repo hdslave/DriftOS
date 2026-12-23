@@ -37,6 +37,7 @@ struct PluginPageView
         Live
     };
     Status status = Status::None;
+    bool slink = false;
     std::string_view name, vendor, error;
     int page = 0, pages = 0; // the encoders' page and how many there are
     std::string_view pageName;

@@ -239,7 +239,8 @@ private:
         {
             kSelectItem,
             kPresetsItem,
-            kBypassItem
+            kBypassItem,
+            kSlinkItem
         };
         ListRequest req;
         req.title = "PLUGIN";
@@ -247,6 +248,8 @@ private:
         req.items.push_back({"PRESETS", {}, {}, kPresetsItem});
         req.items.push_back(
             {bypassed() ? std::string_view("BYPASS: ON") : std::string_view("BYPASS: OFF"), {}, {}, kBypassItem});
+        if (const auto* v = view(); v && v->slink)
+            req.items.push_back({"EXPORT TO PIANO ROLL", {}, {}, kSlinkItem});
         req.current = -1;
         req.onChoose = [this](int, const ListItem& item)
         {
@@ -254,6 +257,8 @@ private:
                 host_->open("plugin.select");
             else if (item.value == kPresetsItem)
                 host_->open("plugin.presets");
+            else if (item.value == kSlinkItem)
+                host_->command({"plugin.slinkExport"});
             else
                 toggleBypass();
         };

@@ -16,3 +16,16 @@ on the selected track's plug-in in the current scene; the app ignores them (retu
 
 BYPASS uses the undoable track parameter `plugin.bypass`. The PRESET card and PRESETS button open the shared
 browser through the view `plugin.presets` (`PluginPresets.h`). The card's arrows step through the same list.
+
+## Slink export
+
+On a live SP-16 Slink instrument, SHIFT + SELECT opens EXPORT TO PIANO ROLL.
+`plugin.slinkExport` opens the options and previews the destination before writing the current
+track loop as one undoable pattern edit. MERGE skips occupied cells. The optional switch to
+Notes is a live plug-in edit shared by all patterns.
+
+Stock Slink reports rounded MIDI pitches and plays MIDI legato with 303 glide.
+The optional private 0.9.31-roll1 build exposes `org.driftos.slink-roll/1` for exact pitch and slide
+origins. On its printed steps CC2 P4 marks the data (83), P5/P6 hold the 14-bit starting pitch
+in 1/128 semitones plus one (zero means no incoming slide), and Pitch Bend stores the residual
+in standard two-semitone bend units. These locks are read on the instrument path only.

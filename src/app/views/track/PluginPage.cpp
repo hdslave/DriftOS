@@ -11,6 +11,7 @@
 // PRESETS: the view "plugin.presets" (gui/screens/plugin/PluginPresets.h) is a source over app/PluginPresets for the
 // selected track's plug-in in the current scene; a list binds what follows (a load, a save) to the plug-in it listed.
 #include "app/PluginHost.h"
+#include "app/views/track/SlinkReader.h"
 #include "app/PluginPresets.h"
 #include "app/views/track/PluginParam.h"
 #include "app/views/track/TrackShared.h"
@@ -232,6 +233,7 @@ struct Page
         if (status != view.status)
             ++changes;
         view.status = status;
+        view.slink = status == Status::Live && node->instance().info().id == slink::id;
         view.error = {};
         if (status == Status::Missing)
             view.error = host->scanner() != nullptr && host->scanner()->plugin(track.plugin.id) != nullptr
@@ -385,6 +387,7 @@ void registerPluginPage(UiRouter& r, Shared& sh)
     auto presets = std::make_shared<Presets>(sh);
     r.addView("plugin.presets", [presets] { return static_cast<const void*>(presets->fill()); });
     auto part = std::make_shared<Page>(sh);
+    r.addCommand("plugin.slinkExport", [&sh](const gui::UiCommand&) { exportSlink(sh); return true; });
     r.addView("plugin.page", [part] { return static_cast<const void*>(part->fill()); });
     r.addFrame([part](double nowMs) { part->frame(nowMs); });
     for (const char* id :

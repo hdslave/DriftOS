@@ -70,6 +70,7 @@ void registerSequence(UiRouter&, Shared&);
 void registerEffects(UiRouter&, Shared&);
 void registerPluginFreeze(UiRouter&, Shared&);
 void registerPlugins(UiRouter&, Shared&);
+void exportSlink(Shared&);
 void registerPluginPage(UiRouter&, Shared&); // the PLUGIN page and a PLUGIN track's encoders (PluginPage.cpp)
 void registerBrowse(UiRouter&, Shared&);
 void registerMotion(UiRouter&, Shared&);

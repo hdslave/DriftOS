@@ -2,6 +2,8 @@
 // transport, the port buffers, the plug-in's output events, the sleep rules and the detach handshake of a restart.
 // Real-time: no allocation, no lock, no system call (the buffers were sized by activate()).
 #include "plugin/clap/Instance.h"
+#include "plugin/clap/SlinkRoll.h"
+#include "model/Enums.h"
 
 #include "base/os/Fpu.h"
 #include "base/os/Time.h"
@@ -385,6 +387,17 @@ bool Instance::pushNote_(const engine::notes::NoteEvent& e, NoteDialect d) noexc
         return sent;
     }
     const bool sent = plugin::clap::pushNote(events_, d, notePort_, e, maxFrames_);
+    if (sent && ! midi && e.kind == NoteKind::On && e.locks && e.noteId > 0 &&
+        info_.id == "com.hdslave.tb-mpc-3-p-0" && info_.version == "0.9.31-roll1")
+    {
+        using Slot = model::LockSlot;
+        const auto get = [&](Slot slot, float& value) { return e.locks->get(static_cast<int>(slot), value); };
+        float tag, hi, lo, bend;
+        if (get(Slot::Cc2P4, tag) && tag == 83 && get(Slot::Cc2P5, hi) && get(Slot::Cc2P6, lo) &&
+            get(Slot::PitchBend, bend))
+            if (const auto* roll = static_cast<const SlinkRoll*>(extension(slinkRollId)))
+                roll->stage(plugin_, e.noteId, static_cast<int>(bend / 32), static_cast<int>(hi * 128 + lo) - 1);
+    }
     if (sent && midi && e.kind == NoteKind::On)
         midiNoteChannels_ |= std::uint32_t {1} << (e.channel & 15u);
     return sent;
