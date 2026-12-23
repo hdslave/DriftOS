@@ -3,12 +3,8 @@
 #include "base/Limits.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/voice/wave/WaveTable.h"
-#include "model/PlaybackGrid.h"
 #include "services/library/TrackSamples.h"
 #include "services/library/Workers.h"
-
-#include <algorithm>
-#include <cmath>
 
 namespace app
 {
@@ -43,7 +39,7 @@ WaveTables::WaveTables(services::library::Workers& workers, const services::libr
 
 WaveTables::~WaveTables() = default; // alive_ goes: completions still queued find it expired
 
-WaveTables::Table WaveTables::cached(const Key& key)
+WaveTables::Table WaveTables::find(const Key& key)
 {
     std::erase_if(cache_, [](const auto& e) { return e.second.expired(); });
     for (const auto& [k, table] : cache_)
@@ -62,50 +58,20 @@ bool WaveTables::install(int scene, int track, const Table& table, const Key& ke
     return slot.valid;
 }
 
-namespace
-{
-bool isWave(double v) noexcept { return std::lround(v) == static_cast<long>(model::StretchMode::Wave); }
-
-// The tracks of a scene that a step lock or a recorded lane of TIME STRETCH plays as WAVE (their notes need the table
-// as much as a track set to WAVE does).
-std::uint16_t lockedToWave(const model::Scene& sc) noexcept
-{
-    std::uint16_t m = 0;
-    for (const auto& pat : sc.patterns)
-        for (const auto& l : pat.locks)
-            if (l.slot == model::LockSlot::Stretch && l.track < base::kTracks && isWave(l.value))
-                m = static_cast<std::uint16_t>(m | 1u << l.track);
-    for (int t = 0; t < base::kTracks; ++t)
-        for (const auto& lane : sc.tracks[static_cast<std::size_t>(t)].motion)
-            if (lane.param == "playback.stretch" &&
-                std::any_of(lane.points.begin(), lane.points.end(), [](const auto& p) { return isWave(p.value); }))
-                m = static_cast<std::uint16_t>(m | 1u << t);
-    return m;
-}
-} // namespace
-
 void WaveTables::frame(const model::Project& project)
 {
     for (int s = 0; s < base::kScenes; ++s)
     {
         const auto& sc = project.scenes[static_cast<std::size_t>(s)];
-        const std::uint16_t locked = lockedToWave(sc);
+        const std::uint16_t tracks = domain::wave::tracksOf(sc);
         for (int t = 0; t < base::kTracks; ++t)
         {
             auto& slot = slots_[static_cast<std::size_t>(s * base::kTracks + t)];
-            const auto& track = sc.tracks[static_cast<std::size_t>(t)];
-            const bool wave = track.playback.stretch == model::StretchMode::Wave || (locked >> t & 1u) != 0;
+            const bool wave = (tracks >> t & 1u) != 0;
             const auto* buffer = wave ? samples_.current(base::SceneIndex(s), base::TrackIndex(t)) : nullptr;
-            Key want {};
-            if (buffer != nullptr)
-            {
-                const auto r = model::playback::clampRegion(
-                    {std::max<std::int64_t>(0, track.playback.start), 0,
-                     track.playback.length > 0 ? track.playback.length : model::playback::kWholeSample},
-                    buffer->frames);
-                want = {buffer, buffer->contentId, buffer->frames, r.start, r.length,
-                        wave::clampKnob(wave::FrameSize, track.playback.wave[wave::FrameSize])};
-            }
+            const Key want = buffer != nullptr // most tracks play no WAVE
+                                 ? domain::wave::sourceOf(sc.tracks[static_cast<std::size_t>(t)].playback, buffer)
+                                 : Key {};
             if (slot.busy || (slot.valid && slot.sent == want))
                 continue;
             if (want.buffer == nullptr) // no WAVE (or no sample): no table
@@ -113,7 +79,7 @@ void WaveTables::frame(const model::Project& project)
                 install(s, t, {}, want);
                 continue;
             }
-            if (auto shared = cached(want))
+            if (auto shared = find(want))
             {
                 install(s, t, shared, want);
                 continue;

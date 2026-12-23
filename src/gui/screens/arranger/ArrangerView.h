@@ -16,8 +16,9 @@ struct ArrangerRow
 struct ArrangerView
 {
     std::span<const ArrangerRow> rows {};
-    int playing = -1;           // the row the song plays (−1 = none)
-    int remaining = 0;          // passes left on the playing row, the current one included
+    int playing = -1;           // the row the song plays (−1 = none, or it was deleted while it plays)
+    int remaining = 0;          // passes left on that row, the current one included (0 = the song does not play)
+    int repeats = 1;            // of its REPEAT as the engine has it: a turned knob reaches it a moment later
     bool clipboardHasRow = false;
 };
 } // namespace gui::screens

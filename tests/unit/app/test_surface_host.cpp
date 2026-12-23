@@ -1639,6 +1639,7 @@ TEST_CASE("surface in the app: ARRANGER shows which pass of a repeated row plays
     edit::CommandBus bus;
     bus.replaceProject(std::move(project));
     app::EngineHost engine(2, 0, 44100.0);
+    bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
     engine.sync().installProject(bus.project());
     app::GuiHost gui(bus, &engine, {});
     const auto run = [&](int blocks) {
@@ -1666,12 +1667,152 @@ TEST_CASE("surface in the app: ARRANGER shows which pass of a repeated row plays
     run(100);
     REQUIRE(engine.feed().arrangerRow == 0);
     CHECK(pass() == "1 / 2");
-    run(260); // past the first of the row's two passes
+    const auto turn = [&](Control control, std::int16_t detents) {
+        gui.control({.kind = Kind::Turn, .control = control, .value = detents, .source = hal::kSourcePanel}, now);
+        run(4);
+    };
+    turn(Control::Selector, 3); // END OF ARRANGEMENT, then the first row
+    turn(Control::Selector, -2);
+    turn(Control::Knob3, 2); // REPEAT turned while the row plays: the same pass plays on
+    REQUIRE(bus.project().arrangement.sections[0].repeats == 4);
+    CHECK(pass() == "1 / 4");
+    run(260); // past the first of the row's passes
     REQUIRE(engine.feed().arrangerRow == 0);
+    CHECK(pass() == "2 / 4");
+    turn(Control::Knob3, -2);
     CHECK(pass() == "2 / 2");
     REQUIRE(engine.bridge().transport(engine::TransportCmd::Pause));
     run(4);
     CHECK(pass() == "2 / 2");
+}
+
+TEST_CASE("surface in the app: ARRANGER's song goes on with its row when the list is edited", "[arranger]")
+{
+    auto project = model::newProject();
+    project->settings.tempo = 130.0;
+    project->settings.playArrangement = true;
+    for (int p = 0; p < 3; ++p)
+        project->scenes[0].patterns[static_cast<std::size_t>(p)].length = 4;
+    project->arrangement.sections = {{0, 0, 1, {}}, {0, 1, 4, {}}, {0, 2, 2, {}}};
+    edit::CommandBus bus;
+    bus.replaceProject(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    engine.sync().installProject(bus.project());
+    app::GuiHost gui(bus, &engine, {});
+    const auto run = [&](int blocks) {
+        engine.engine().process({.frames = blocks * engine::kBlockFrames});
+        engine.collect();
+    };
+    constexpr int kPass = 318; // blocks: 4 steps at 130 BPM
+    run(16);
+    REQUIRE(gui.shell().open("arranger"));
+    gui::DrawList dl;
+    double now = 1000.0;
+    // The row that plays (from 1; 0 = none), its pattern and the pass the screen shows.
+    const auto song = [&] {
+        for (int i = 0; i < 2; ++i)
+        {
+            dl.clear();
+            gui.shell().frame(dl, now += 1000.0);
+        }
+        const auto feed = engine.feed();
+        auto text = std::to_string(feed.arrangerRow + 1) + ": pattern " + std::to_string(feed.pattern + 1);
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c).find(" / ") != std::string_view::npos)
+                text += ", " + std::string(dl.textOf(c));
+        return text;
+    };
+    const auto send = [&](Kind kind, Control control, std::int16_t value = 0) {
+        gui.control({.kind = kind, .control = control, .value = value, .source = hal::kSourcePanel}, now);
+    };
+    const auto press = [&](Control key) {
+        send(Kind::Press, key);
+        send(Kind::Release, key);
+        run(4);
+    };
+    const auto focus = [&](int row) {
+        send(Kind::Turn, Control::Selector, 9); // END OF ARRANGEMENT
+        send(Kind::Turn, Control::Selector,
+             static_cast<std::int16_t>(row - 1 - static_cast<int>(bus.project().arrangement.sections.size())));
+    };
+    const auto move = [&](int row, std::int16_t by) {
+        focus(row);
+        send(Kind::Press, Control::Shift);
+        send(Kind::Turn, Control::Selector, by);
+        send(Kind::Release, Control::Shift);
+        run(4);
+    };
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    run(3 * kPass + 100);
+    REQUIRE(song() == "2: pattern 2, 3 / 4");
+
+    SECTION("DELETE on it: the row in its place plays from its first pass, UNDO takes it back")
+    {
+        focus(2);
+        press(Control::ExtClear);
+        REQUIRE(bus.project().arrangement.sections.size() == 2);
+        CHECK(song() == "0: pattern 2");
+        CHECK(gui.shell().state().sceneLocked); // the song still plays
+        press(Control::ExtUndo);
+        CHECK(song() == "2: pattern 2, 3 / 4");
+        press(Control::ExtRedo);
+        run(kPass);
+        CHECK(song() == "2: pattern 3, 1 / 2");
+        press(Control::ExtUndo); // too late for the deleted row
+        CHECK(song() == "3: pattern 3, 1 / 2");
+        run(kPass);
+        CHECK(song() == "3: pattern 3, 2 / 2");
+    }
+    SECTION("SHIFT + push queues row 1: DELETE and UNDO, then a copy put above it, leave it queued")
+    {
+        focus(1);
+        send(Kind::Press, Control::Shift);
+        press(Control::SelectorPush);
+        send(Kind::Release, Control::Shift);
+        press(Control::ExtClear);
+        REQUIRE(bus.project().arrangement.sections.size() == 2);
+        press(Control::ExtUndo);
+        focus(1);
+        press(Control::ExtCopy);
+        press(Control::ExtPaste);
+        CHECK(song() == "3: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK(song() == "2: pattern 1, 1 / 1");
+    }
+    SECTION("DELETE on the row above it")
+    {
+        focus(1);
+        press(Control::ExtClear);
+        CHECK(song() == "1: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK(song() == "2: pattern 3, 1 / 2");
+    }
+    SECTION("a copy of it is put before it")
+    {
+        focus(2);
+        press(Control::ExtCopy);
+        press(Control::ExtPaste);
+        REQUIRE(bus.project().arrangement.sections.size() == 4);
+        REQUIRE(bus.project().arrangement.sections[1] == bus.project().arrangement.sections[2]);
+        CHECK(song() == "3: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK(song() == "4: pattern 3, 1 / 2");
+    }
+    SECTION("it is moved up")
+    {
+        move(2, -1);
+        CHECK(song() == "1: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK(song() == "2: pattern 1, 1 / 1");
+    }
+    SECTION("it is moved to the end")
+    {
+        move(2, 1);
+        CHECK(song() == "3: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK_FALSE(engine.feed().playing);
+    }
 }
 
 TEST_CASE("surface in the app: four adjacent SAMPLE steps each play a fresh attack", "[step-fresh]")
