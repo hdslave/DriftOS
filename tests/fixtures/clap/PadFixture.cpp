@@ -143,7 +143,9 @@ const clap_plugin_params_t kParamsExt {
         std::snprintf(info->name, sizeof info->name, "%s", d.name);
         info->max_value = d.max;
         info->default_value = d.def;
-        info->flags = CLAP_PARAM_IS_AUTOMATABLE | (d.stepped ? CLAP_PARAM_IS_STEPPED : 0u);
+        info->flags = CLAP_PARAM_IS_AUTOMATABLE;
+        if (d.stepped)
+            info->flags |= CLAP_PARAM_IS_STEPPED;
         return true;
     },
     .get_value =

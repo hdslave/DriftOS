@@ -3,6 +3,8 @@
 // keep every automation off a control the player holds, and what the player moved for the recorder (takeMoved).
 #include "PadRig.h"
 
+#include "plugin/clap/RemoteControls.h"
+
 #include "fixtures/clap/Screen1Introspect.h"
 
 #include <catch_amalgamated.hpp>
@@ -326,6 +328,82 @@ TEST_CASE("plug-in motion: a state loaded under a lane becomes the own value, an
     h.lanes.clear();
     h.run();
     CHECK(h.held(X) == 0.1);
+}
+
+TEST_CASE("plug-in motion: a state's value counts though a lane has played the same one", "[plugin][motion][state]")
+{
+    PadRig preset;
+    REQUIRE(preset.inst->setValue(kX, 0.0));
+    REQUIRE(preset.inst->setValue(PadIntrospect::id(PadRig::Mode), 1.0));
+    preset.run();
+    auto state = preset.inst->saveState();
+    REQUIRE(state);
+
+    PadRig h;
+    REQUIRE(h.inst->setValue(PadIntrospect::id(PadRig::Mode), 3.0));
+    h.lane(X, 0.8);
+    h.lane(PadRig::Mode, 1.0);
+    h.run();
+    h.lane(PadRig::Mode, 2.0);
+    h.run();
+    std::vector<double> before;
+    h.inst->pluginValues(before);
+    SECTION("a loaded state")
+    {
+        REQUIRE(h.inst->loadState(state.value()));
+        CHECK(h.own(X) == 0.0); // the lane has sent one value so far
+        CHECK(h.own(PadRig::Mode) == 1.0);
+    }
+    SECTION("the plug-in's own screen")
+    {
+        h.pad.values[PadRig::Mode] = 1.0;
+        CHECK(h.inst->adoptPluginValues(before) == 1);
+        h.run();
+        CHECK(h.own(PadRig::Mode) == 1.0);
+    }
+    SECTION("nothing changed")
+    {
+        CHECK(h.inst->adoptPluginValues(before) == 0);
+        CHECK(h.own(PadRig::Mode) == 3.0);
+    }
+}
+
+TEST_CASE("plug-in motion: the host's pad and a reset count under a lane though the own value stays",
+          "[plugin][motion][remote][plugin-xy]")
+{
+    using Moves = std::vector<plugin::clap::ParamValue>;
+    const auto only = [](const Moves& moves, clap_id id, double value) {
+        return moves.size() == 1 && moves[0].id == id && moves[0].value == value;
+    };
+    PadRig h;
+    REQUIRE(h.inst->setValue(kX, 0.3));
+    h.run();
+    h.lane(X, 0.8);
+    h.run(2);
+    REQUIRE(h.held(X) == 0.8);
+    CHECK(h.inst->automated(kX));
+    CHECK_FALSE(h.inst->automated(kY));
+    h.moved();
+
+    plugin::clap::RemoteControls controls(*h.inst);
+    controls.movePad({kX, kY}, {0.3, 5.0}); // where both controls stand; no lane plays Y
+    h.run();
+    CHECK(only(h.moved(), kX, 0.3));
+    h.run();
+    CHECK(only(h.moved(), kX, 0.3)); // the finger rests
+    controls.releasePad();
+    h.run();
+    CHECK(h.moved().empty());
+
+    REQUIRE(h.inst->setValue(kX, 0.5));
+    h.run();
+    h.moved();
+    REQUIRE(controls.resetParam(kX)); // at its default already
+    CHECK(only(h.moved(), kX, 0.5));
+    h.stop(X);
+    h.run();
+    REQUIRE(controls.resetParam(kX));
+    CHECK(h.moved().empty());
 }
 
 TEST_CASE("plug-in motion: a lane rests while its parameter is recorded or taken over", "[plugin][motion]")
