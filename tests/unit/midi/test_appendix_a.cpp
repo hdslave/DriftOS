@@ -1072,7 +1072,8 @@ TEST_CASE("A.4 LENGTH: 0.25-64 STEP, default 1, the gate -> its paired Note Off"
         REQUIRE(on.size() == 1);
         REQUIRE(offs.size() == 1);
         CHECK(offs[0].bytes[1] == on[0].bytes[1]);
-        CHECK(offs[0].frame - on[0].frame == std::llround(static_cast<double>(steps) * 0.125 * kRate));
+        // Rounded down: a note never outlasts its steps, so its off comes before the next step's note.
+        CHECK(offs[0].frame - on[0].frame == static_cast<std::int64_t>(static_cast<double>(steps) * 0.125 * kRate));
     }
 }
 
