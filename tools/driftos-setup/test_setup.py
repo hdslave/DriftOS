@@ -638,7 +638,9 @@ class InstallerTests(unittest.TestCase):
                 shutil.rmtree(self.root)
                 if not faults:
                     break
-            self.assertGreater(finished, 1)
+            # On a drive that is gone, only errors that the update ignores (a folder's fsync, not used on Windows) let
+            # another run finish than the last one, which had no fault.
+            self.assertGreaterEqual(finished, 1 if gone else 2)
             self.assertGreater(recovered, len(release.files))
             # Only a refused deletion leaves an old file. A drive that is gone never passes for a finished update.
             self.assertEqual(all_kept, set() if gone or late else {OLD, *OLD_DOCS})
