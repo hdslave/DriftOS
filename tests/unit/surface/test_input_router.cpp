@@ -45,6 +45,14 @@ struct FakeShell final : surface::ShellPort
     Destination showingNow = Destination::SetSlice;
     bool showingAny = false;
     std::vector<int> hits, slices;
+    std::vector<std::pair<int, int>> asked; // scene / pattern offered for SCENE BPM ASK
+    bool asks = false;
+
+    bool askSceneTempo(int scene, int pattern) override
+    {
+        asked.emplace_back(scene, pattern);
+        return asks;
+    }
 
     void forward(const hal::ControlEvent& e, double) override
     {
@@ -1869,6 +1877,24 @@ TEST_CASE("SCENE mode: a scene key shows its patterns, a pattern key commits (SC
     CHECK(r.perf.pendingPattern() == 1);
     r.tap(Control::Scene);
     CHECK(r.router.steps().mode() == surface::KeyMode::Off);
+}
+
+TEST_CASE("SCENE mode: SCENE BPM ASK takes the switch to another scene, not to a pattern of this one")
+{
+    Rig r;
+    r.shell.asks = true;
+    r.tap(Control::Scene);
+    r.tap(Control::Step3);
+    r.tap(Control::Step2);
+    CHECK(r.shell.asked == std::vector<std::pair<int, int>> {{2, 1}});
+    CHECK(r.perf.pendingScene() == -1); // the shell switches after the answer
+    r.tap(Control::Scene);
+    r.tap(Control::Scene);
+    r.tap(Control::Step1);
+    r.tap(Control::Step4);
+    CHECK(r.shell.asked.size() == 1);
+    CHECK(r.perf.pendingScene() == 0);
+    CHECK(r.perf.pendingPattern() == 3);
 }
 
 TEST_CASE("SHIFT + PATTERN: pattern-length mode on the step and BAR keys (SCN-011)")

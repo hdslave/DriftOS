@@ -1,5 +1,6 @@
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
+#include "app/SettingsValues.h"
 #include "app/views/track/TrackShared.h"
 #include "domain/PluginState.h"
 #include "domain/Render.h"
@@ -39,6 +40,7 @@ struct Take
     std::vector<rd::Rendered> captures;
     std::size_t frames = 0; // unique loops, excluding their seams
     int maxSteps = base::kStepsPerPattern;
+    bool projectTempo = false; // the scene plays at the project's tempo, not at its own (SCENE BPM)
     int gatePasses = 2, passes = 2;
     double passFrames = 0; // unrounded length of one pass
     bool again = false; // the pattern is being recorded again with more passes
@@ -157,7 +159,8 @@ struct Part : std::enable_shared_from_this<Part>
             model::capLengths(*job->project, job->maxSteps);
             job->scene = c.a;
             job->track = c.b;
-            job->clip.tempo = rd::printTempo(*job->project, c.a);
+            job->projectTempo = playsAtProjectTempo(sh.ctx.settings, sh.project(), c.a);
+            job->clip.tempo = rd::printTempo(*job->project, c.a, job->projectTempo);
             job->clip.padPattern = c.c;
             job->generation = sh.bus().generation();
             job->sceneRevision = sh.bus().sceneRevisions()[c.a].scene;
@@ -416,6 +419,7 @@ struct Part : std::enable_shared_from_this<Part>
             job.source = rd::Source::Track;
             job.instrumentOnly = true;
             job.maxSteps = j->maxSteps;
+            job.ignoreSceneBpm = j->projectTempo;
             // One pass more than the print: what rings on after it, as the transport pauses, says whether the print
             // holds every earlier pass's release (passesFor).
             job.repeats = j->passes + 1;

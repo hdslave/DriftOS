@@ -724,6 +724,10 @@ void EngineBridge::applySwitch(Engine& e, const SwitchMsg& m) noexcept
             if (! e.arranger().engaged())
                 sw.requestAtPassEnd(m.scene, m.pattern);
             break;
+        case SwitchOp::Restore:
+            if (! e.arranger().engaged())
+                sw.restore(m.scene, m.pattern);
+            break;
         case SwitchOp::Cancel: sw.cancel(); break;
         case SwitchOp::Queue:
             if (! e.arranger().refusesSwitch(m.value))
@@ -734,6 +738,7 @@ void EngineBridge::applySwitch(Engine& e, const SwitchMsg& m) noexcept
         case SwitchOp::Continue: sw.setContinue(m.flag); break;
         case SwitchOp::FollowSceneBpm: sw.setFollowSceneBpm(m.flag); break;
         case SwitchOp::SongMode: e.arranger().setSongMode(m.flag); break;
+        case SwitchOp::SongLoop: e.arranger().setLoop(m.flag); break;
         case SwitchOp::ArrangerStart:
         {
             auto& arranger = e.arranger();
@@ -883,13 +888,18 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             else
             {
                 if (! e.transport().playing() && ! e.arranger().engaged())
-                    e.switcher().request(m.a, m.b);
+                    e.switcher().restore(m.a, m.b);
                 e.midi().finishProjectPrograms(v != 0);
             }
             break;
         case ControlId::MidiInToMidiTracks: e.midi().setInToNoteTracks(m.flag); break;
         case ControlId::PreviewGain: e.preview().setGain(m.value); break;
         case ControlId::PreviewPhones: e.setPreviewPhonesOnly(m.flag); break;
+        case ControlId::MetronomeMonitor:
+            e.setClickMonitor(v == 1   ? mix::ClickMonitor::Master
+                              : v == 2 ? mix::ClickMonitor::Phones
+                                       : mix::ClickMonitor::Both);
+            break;
         case ControlId::SamplingNewProject: smp.newProject(); break;
         case ControlId::LiveMode: smp.setLiveMode(m.flag); break;
         case ControlId::LiveInput: smp.setLiveInput(m.a, v); break;

@@ -104,6 +104,7 @@ public:
         proto.repeats = std::max(1, req.repeats);
         proto.stretchBackend = stretchBackend(c_.settings);
         proto.maxSteps = maxPatternSteps(c_.settings); // BAR MODE: as the patterns play
+        proto.ignoreSceneBpm = playsAtProjectTempo(c_.settings, p, proto.scene);
         const int depth = static_cast<int>(std::lround(prefs_.get("render.bitDepth", 0)));
         proto.bitDepth = depth <= 0 ? 16 : depth == 1 ? 24 : 32; // lint-ok: the BIT DEPTH values
         proto.normalize = prefs_.get("render.normalize", 0) >= 0.5f;

@@ -3,6 +3,8 @@
 // leaves no new bundle behind, and a standby's checked write that keeps the project unsaved when it fails.
 #include "app/Document.h"
 
+#include "app/SettingsValues.h"
+#include "base/Log.h"
 #include "base/os/File.h"
 #include "domain/LibraryFiles.h"
 #include "domain/ModelSlots.h"
@@ -17,12 +19,15 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <array>
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 using params::ParamId;
@@ -237,6 +242,39 @@ TEST_CASE("document: resume=0 starts a new project, frame() settles the resume w
     d.start(0);
     CHECK(d.bundle().empty());
     CHECK(tempo(d) == model::ProjectSettings {}.tempo); // not a whole Project (4 MB) on the stack
+}
+
+TEST_CASE("document: UTILITY's RESUME decides what the next start opens, resume=0 wins", "[app][document]")
+{
+    CHECK(app::resumesLastProject(nullptr));
+    CHECK_FALSE(app::resumesLastProject(nullptr, false));
+
+    const auto dir = scratch("resume-setting");
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        setTempo(d, 90);
+        REQUIRE(d.save().ok());
+        d.frame(services::store::Resume::kSettleMs + 1, false);
+        d.shutdown();
+    }
+    const auto file = dir / "settings.txt"; // the choice as the next start reads it
+    const auto opens = [&](bool allowed) {
+        const app::SettingsValues settings(file);
+        app::Document d(config(dir, app::resumesLastProject(&settings, allowed)));
+        d.start(0);
+        return ! d.bundle().empty(); // not shut down: the last project stays the one to resume
+    };
+    CHECK(opens(true)); // ON, the default
+    CHECK_FALSE(opens(false));
+    app::SettingsValues settings(file);
+    settings.set("project.resume", 0, 0);
+    REQUIRE(settings.save());
+    CHECK_FALSE(opens(true));
+    settings.set("project.resume", 0, 1);
+    REQUIRE(settings.save());
+    CHECK(opens(true));
+    CHECK_FALSE(opens(false));
 }
 
 TEST_CASE("document: SAVE AS preserves bundled samples and stock import files", "[app][document]")
@@ -1229,6 +1267,30 @@ TEST_CASE("document: a stick taken out soon after every start is no crash once t
     }
 }
 
+TEST_CASE("document: a recovery copy waits longer while music plays, and is made once it stops", "[app][document]")
+{
+    const auto dir = scratch("autosave-playing");
+    app::Document d(config(dir));
+    d.start(0);
+    setTempo(d, 101);
+    d.frame(1000, true);
+    d.frame(1000 + 61'000, true);
+    CHECK_FALSE(d.snapshotPending());
+    d.frame(1000 + 62'000, false); // stopped: the edit is over a minute old
+    CHECK(d.snapshotPending());
+    d.shutdown();
+
+    app::Document playing(config(scratch("autosave-playing-on")));
+    playing.start(0);
+    setTempo(playing, 101);
+    playing.frame(1000, true);
+    playing.frame(1000 + 299'000, true);
+    CHECK_FALSE(playing.snapshotPending());
+    playing.frame(1000 + 300'000, true);
+    CHECK(playing.snapshotPending());
+    playing.shutdown();
+}
+
 TEST_CASE("document: file operations pause recovery writes and refresh the saved base before resuming",
           "[app][document]")
 {
@@ -1352,6 +1414,285 @@ TEST_CASE("document: a background save finishes in frame(); edits made meanwhile
         CHECK_FALSE(ro.saving());
         ro.setBeforeSave({});
     }
+}
+
+// How often the last save rested, from its line in the log ("doc: save", "autosave").
+struct RestLog
+{
+    explicit RestLog(const fs::path& dir) : file((dir / "log.txt").string()), level(base::Log::instance().level())
+    {
+        REQUIRE(base::Log::instance().openFile(file));
+        base::Log::instance().setLevel(base::LogLevel::Debug);
+    }
+    ~RestLog() { base::Log::instance().setLevel(level); }
+    int last(const std::string& of) const
+    {
+        base::Log::instance().sync();
+        std::ifstream in(file);
+        int n = -1;
+        for (std::string line; std::getline(in, line);)
+            if (const auto end = line.find(" rests,"); end != std::string::npos && line.find(" " + of) < end)
+                n = std::stoi(line.substr(line.rfind(' ', end - 1) + 1));
+        return n;
+    }
+    std::string file;
+    base::LogLevel level;
+};
+
+// A save looks through each scene at least three times over, 64 KB at a time.
+constexpr int kWholeSaveRests = base::kScenes * static_cast<int>(3 * sizeof(model::Scene) / (80 * 1024));
+
+TEST_CASE("document: a SAVE while music plays is copied in pieces, and rests until the transport stops",
+          "[app][document]")
+{
+    const auto dir = scratch("save-playing");
+    app::Document d(config(dir));
+    d.start(0);
+    setTempo(d, 121);
+    const auto bundle = d.projectsDir() / "Live.sixteen";
+    int calls = 0;
+    base::Result<void> got;
+    const auto done = [&](base::Result<void> r) { ++calls, got = std::move(r); };
+    const auto finish = [&](bool playing)
+    {
+        for (int i = 0; i < 20'000 && d.saving(); ++i)
+        {
+            d.frame(0, playing);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE_FALSE(d.saving());
+    };
+    const RestLog log(dir);
+    const auto rests = [&] { return log.last("doc: save"); };
+    d.frame(0, true);
+    const auto serial = d.snapshotSerial(); // the next one: the snapshot is taken, the worker writes
+    const auto writing = [&] { return d.snapshotSerial() != serial; };
+    d.saveInBackground(bundle, done);
+    REQUIRE(d.saving());
+    CHECK(d.snapshotPending());
+    for (int i = 0; i < 20; ++i)
+        d.frame(0, true);
+    REQUIRE(d.saving());
+    CHECK_FALSE(writing()); // still being copied
+    CHECK(calls == 0);
+    setTempo(d, 122); // the save has the project as it is once the copy is complete
+
+    SECTION("it plays on")
+    {
+        finish(true);
+        CHECK(got.ok());
+        CHECK_FALSE(d.bus().dirty());
+        CHECK(rests() >= kWholeSaveRests);
+
+        setTempo(d, 90); // every scene is copied already: it starts within a frame or two
+        const auto before = d.snapshotSerial();
+        d.saveInBackground({}, done);
+        for (int i = 0; i < 2; ++i)
+            d.frame(0, true);
+        CHECK(d.snapshotSerial() != before);
+        finish(true);
+        CHECK(calls == 2);
+        CHECK(services::store::openBundle(bundle).value().project->settings.tempo == 90);
+        setTempo(d, 122);
+        REQUIRE(d.save().ok());
+        --calls;
+    }
+    SECTION("STOP while it is copied: the rest at once, and no rests")
+    {
+        d.frame(0, false);
+        CHECK(writing());
+        std::this_thread::sleep_for(std::chrono::milliseconds(50)); // from its start, not from the next frame
+        finish(false);
+        CHECK(rests() == 0);
+    }
+    SECTION("STOP or a wait while it is written: no more rests")
+    {
+        const bool waits = GENERATE(false, true);
+        CAPTURE(waits);
+        // Another try when this thread was held up and the save got far before it was told.
+        int least = kWholeSaveRests;
+        for (int attempt = 0; attempt < 5 && least > kWholeSaveRests / 4; ++attempt)
+        {
+            if (attempt > 0)
+                d.saveInBackground(bundle, done);
+            const auto before = attempt > 0 ? d.snapshotSerial() : serial;
+            for (int i = 0; i < 1000 && d.snapshotSerial() == before; ++i)
+                d.frame(0, true);
+            REQUIRE(d.saving());
+            if (waits)
+                d.waitForSave();
+            else
+                finish(false);
+            least = std::min(least, rests());
+            CHECK(calls == 1);
+            calls = attempt < 4 && least > kWholeSaveRests / 4 ? 0 : 1;
+        }
+        CHECK(least <= kWholeSaveRests / 4);
+    }
+    SECTION("whoever waits while it is copied gets it at once")
+    {
+        d.waitForSave();
+        CHECK_FALSE(d.saving());
+    }
+    SECTION("leaving: written, with nobody to tell")
+    {
+        d.shutdown();
+        CHECK_FALSE(d.saving());
+        CHECK(calls == 0);
+        ++calls;
+    }
+    SECTION("a standby")
+    {
+        REQUIRE(d.prepareStandby().ok());
+        CHECK_FALSE(d.saving());
+    }
+    SECTION("another project: the one asked for is saved first")
+    {
+        d.newProject();
+        CHECK_FALSE(d.saving());
+        CHECK(tempo(d) == 120);
+    }
+    SECTION("the project read meanwhile is applied: the one asked for is saved first")
+    {
+        auto other = model::newProject();
+        other->settings.tempo = 77;
+        const auto path = d.projectsDir() / "Other.sixteen";
+        REQUIRE(services::store::saveBundle(*other, path));
+        auto prepared = app::Document::readProject(path, d.projectsDir());
+        REQUIRE(prepared);
+        REQUIRE(d.applyOpen(std::move(prepared).value()));
+        CHECK(tempo(d) == 77);
+        CHECK(d.bundle() == path);
+    }
+    CHECK(calls == 1);
+    CHECK(got.ok());
+    const auto saved = services::store::openBundle(bundle);
+    REQUIRE(saved);
+    CHECK(saved->project->settings.tempo == 122);
+}
+
+TEST_CASE("document: a SAVE while music plays that cannot start says so", "[app][document]")
+{
+    app::Document d(config(scratch("save-playing-refused"), false));
+    d.start(0);
+    d.frame(0, true);
+    int calls = 0;
+    std::string why;
+    const auto done = [&](base::Result<void> r) { ++calls, why = r ? "" : r.error().message; };
+    d.setBeforeSave([](const fs::path&) -> base::Result<void> { return base::Result<void>::failure("no"); });
+    d.saveInBackground(d.projectsDir() / "X.sixteen", done);
+    for (int i = 0; i < 1000 && d.saving(); ++i)
+        d.frame(0, true);
+    CHECK_FALSE(d.saving());
+    CHECK(calls == 1);
+    CHECK(why == "no");
+
+    // The pieces it had copied are let go: the next SAVE copies a frame at a time again, after the hook's own edits.
+    for (int s = 0; s < base::kScenes; ++s)
+        d.bus().execute(std::make_unique<edit::SetParam>(
+            ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {0}), 40.0));
+    int hooks = 0;
+    d.setBeforeSave(
+        [&](const fs::path& bundle) -> base::Result<void>
+        {
+            CHECK(bundle == (hooks == 0 ? fs::path {} : d.projectsDir() / "Y.sixteen"));
+            ++hooks;
+            d.bus().execute(std::make_unique<edit::SetParam>(
+                ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {9}, base::TrackIndex {3}), 41.0));
+            return {};
+        });
+    const auto serial = d.snapshotSerial();
+    d.saveInBackground(d.projectsDir() / "Y.sixteen", done);
+    CHECK(hooks == 1); // before the scenes it changes are copied
+    int frames = 0;
+    for (; frames < 1000 && d.snapshotSerial() == serial; ++frames)
+        d.frame(0, true);
+    CHECK(frames > 2 * base::kScenes);
+    d.waitForSave();
+    CHECK(calls == 2);
+    CHECK(why.empty());
+    CHECK(hooks == 2);
+    CHECK(services::store::openBundle(d.projectsDir() / "Y.sixteen").value().project->scenes[9].tracks[3].volume == 41);
+    d.setBeforeSave({});
+
+    // Refused at once: the project may be another one when the file operation is over.
+    d.setFileEditInProgress(true);
+    d.saveInBackground(d.projectsDir() / "X.sixteen", done);
+    CHECK_FALSE(d.saving());
+    CHECK(calls == 3);
+    CHECK_FALSE(why.empty());
+    d.setFileEditInProgress(false);
+    CHECK_FALSE(fs::exists(d.projectsDir() / "X.sixteen"));
+
+    // Leaving: nobody is there to be told of a refusal either.
+    d.setBeforeSave([](const fs::path&) -> base::Result<void> { return base::Result<void>::failure("no"); });
+    d.saveInBackground(d.projectsDir() / "X.sixteen", done);
+    REQUIRE(d.saving());
+    d.shutdown();
+    CHECK_FALSE(d.saving());
+    CHECK(calls == 3);
+}
+
+TEST_CASE("document: whoever waits also gets the save that another save's completion asked for", "[app][document]")
+{
+    app::Document d(config(scratch("save-from-completion"), false));
+    d.start(0);
+    d.frame(0, true);
+    const auto first = d.projectsDir() / "A.sixteen", second = d.projectsDir() / "B.sixteen",
+               third = d.projectsDir() / "C.sixteen";
+    std::vector<int> done;
+    d.saveInBackground(first, [&](base::Result<void>) {
+        done.push_back(1);
+        d.saveInBackground(second, [&](base::Result<void> r) { done.push_back(r ? 2 : -2); });
+    });
+    SECTION("a wait") { d.waitForSave(); }
+    SECTION("another SAVE") // replaces neither
+    {
+        d.saveInBackground(third, [&](base::Result<void> r) { done.push_back(r ? 3 : -3); });
+        CHECK(done == std::vector {1, 2});
+        d.waitForSave();
+        CHECK(done == std::vector {1, 2, 3});
+        CHECK(d.bundle() == third);
+        done.pop_back();
+    }
+    CHECK_FALSE(d.saving());
+    CHECK(done == std::vector {1, 2});
+    CHECK(fs::exists(first / "manifest.cbor"));
+    CHECK(fs::exists(second / "manifest.cbor"));
+}
+
+TEST_CASE("document: a SAVE while a recovery copy is written waits for it without hurrying it", "[app][document]")
+{
+    const auto dir = scratch("save-over-autosave");
+    app::Document d(config(dir));
+    d.start(0);
+    const RestLog log(dir);
+    setTempo(d, 101);
+    d.frame(0, true);
+    double now = 300'000;
+    d.frame(now, true);
+    REQUIRE(d.snapshotPending());
+    const bool written = GENERATE(false, true); // the copy is being made, or written already
+    CAPTURE(written);
+    const auto folder = d.dataDir() / "System" / "autosave"; // made when the writing starts
+    for (int i = 0; written && i < 1000 && ! fs::exists(folder); ++i)
+        d.frame(++now, true);
+    CHECK(fs::exists(folder) == written);
+    bool saved = false;
+    d.saveInBackground(d.projectsDir() / "Song.sixteen", [&](base::Result<void> r) { saved = r.ok(); });
+    for (int i = 0; i < 20'000 && d.saving(); ++i)
+    {
+        d.frame(++now, true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(saved);
+    CHECK_FALSE(d.bus().dirty());
+    if (written)
+        CHECK(log.last("autosave:") >= kWholeSaveRests);
+    else
+        CHECK(log.last("autosave:") == -1); // it never came to it
+    CHECK(log.last("doc: save") >= kWholeSaveRests);
+    CHECK_FALSE(fs::exists(d.autosaveCopy()));
 }
 
 TEST_CASE("document: damaged projects need a new destination after open and resume", "[app][document][project-io]")

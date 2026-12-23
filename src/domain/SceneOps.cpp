@@ -182,7 +182,8 @@ private:
     std::optional<model::AfsSettings> value_;
 };
 
-// Selecting a pattern of a scene with a SCENE BPM sets the tempo to it (manual addendum 1.6, 2.3 SCENE BPM).
+// Selecting a pattern of a scene with a SCENE BPM sets the tempo to it (manual addendum 1.6, 2.3 SCENE BPM), unless
+// UTILITY's SCENE BPM keeps the tempo.
 class SetCurrent final : public edit::Command
 {
 public:
@@ -1668,12 +1669,12 @@ std::unique_ptr<edit::Command> setXfadeGroup(const Project& p, int scene, int pa
     return std::make_unique<SetXfadeGroup>(scene, pattern, track, groupB);
 }
 
-std::unique_ptr<edit::Command> setCurrent(const Project& p, int scene, int pattern)
+std::unique_ptr<edit::Command> setCurrent(const Project& p, int scene, int pattern, bool sceneTempo)
 {
     if (! sceneOk(scene) || ! patternOk(pattern) ||
         (p.settings.currentScene == scene && p.settings.currentPattern == pattern))
         return nullptr;
-    return std::make_unique<SetCurrent>(scene, pattern, p.scenes[at(scene)].bpm);
+    return std::make_unique<SetCurrent>(scene, pattern, sceneTempo ? p.scenes[at(scene)].bpm : std::nullopt);
 }
 
 bool roomForPluginLane(const Track& track, int pattern, std::string_view key) noexcept

@@ -325,6 +325,10 @@ public:
     // (ControlId::PreviewPhones), from the next block.
     void setPreviewPhonesOnly(bool on) noexcept { previewPhonesOnly_ = on; }
     bool previewPhonesOnly() const noexcept { return previewPhonesOnly_; }
+    // METRONOME MONITOR (ControlId::MetronomeMonitor), from the next block. As Both where its choice would be silent:
+    // Phones without a headphone port, Master in 8CH (no output plays the master).
+    void setClickMonitor(mix::ClickMonitor m) noexcept { clickMonitor_ = m; }
+    mix::ClickMonitor clickMonitor() const noexcept { return clickMonitor_; }
     // FIRST PRESS CUTS LOOPS (UTILITY › PLAYBACK › STOP BUTTON; ControlId::StopCutsLoops): true (the default) = a
     // Stop(1) that leaves the transport stopped (StopAction::Loops: the STOP key, a FOLLOW ACTION's STOP, the song's
     // end, an Ableton Link stop, MIDI CLOCK LOSS = STOP) fades the looping sample voices, and a LOOP AFTER REC take
@@ -587,6 +591,7 @@ private:
     taps::SamplingStage sampling_;
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
     bool previewPhonesOnly_ = false;
+    mix::ClickMonitor clickMonitor_ = mix::ClickMonitor::Both;
     bool stopCutsLoops_ = true, stopCutsRepeat_ = true;
     EventQueue events_;
     midi_rt::MidiStage midi_;

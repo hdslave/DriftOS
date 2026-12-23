@@ -65,18 +65,23 @@ public:
             metronome_.reset();
     }
 
-    void renderClick(const BlockContext& ctx, BlockBuffers& b) noexcept
+    // `monitor`: where the click goes (METRONOME MONITOR, resolved by the engine for the outputs there are).
+    void renderClick(const BlockContext& ctx, BlockBuffers& b,
+                     mix::ClickMonitor monitor = mix::ClickMonitor::Both) noexcept
     {
         metronome_.set(true, clickGain_, ! metronomeOn_);
         metronome_.setBarOrigin(b.timing.patternStartPpq);
         if (! metronome_.renderMono(ctx))
             return;
-        if (b.auxActive)
-            metronome_.addTo(b.aux.l, b.aux.r);
+        const bool phones = monitor == mix::ClickMonitor::Phones, master = monitor == mix::ClickMonitor::Master;
+        auto& bus = phones ? b.phonesAux : master ? b.masterAux : b.aux;
+        bool& active = phones ? b.phonesAuxActive : master ? b.masterAuxActive : b.auxActive;
+        if (active)
+            metronome_.addTo(bus.l, bus.r);
         else
         {
-            metronome_.copyTo(b.aux.l, b.aux.r); // aux was empty: no clear + add
-            b.auxActive = true;
+            metronome_.copyTo(bus.l, bus.r); // it was empty: no clear + add
+            active = true;
         }
     }
 

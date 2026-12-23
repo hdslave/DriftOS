@@ -114,6 +114,40 @@ TEST_CASE("surface in the app: chords open the screens, BACK returns where the u
     CHECK(r.screen() == "mixer");
 }
 
+TEST_CASE("surface in the app: SCENE BPM ASK questions a scene chosen with the step keys", "[scene-bpm]")
+{
+    app::SettingsValues settings;
+    settings.set("scene.bpmPolicy", 0, 1);
+    app::AppContext ctx;
+    ctx.settings = &settings;
+    Rig r(ctx);
+    auto p = model::newProject();
+    p->settings.tempo = 120.0;
+    p->scenes[2].bpm = 90.0;
+    r.bus.replaceProject(std::move(p));
+    r.frame();
+    const auto choose = [&] { // SCENE, scene 3, pattern 2
+        r.tap(Control::Scene);
+        r.tap(Control::Step3);
+        r.tap(Control::Step2);
+        r.tap(Control::Scene);
+    };
+    const auto& s = r.bus.project().settings;
+    choose();
+    REQUIRE(r.gui.shell().popupOpen());
+    CHECK(s.currentScene == 0);
+    r.tap(Control::Back);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(s.currentScene == 0);
+    choose();
+    REQUIRE(r.gui.shell().popupOpen());
+    r.tap(Control::SelectorPush); // USE 90.0, the default
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(r.bus.project().settings.currentScene == 2);
+    CHECK(r.bus.project().settings.currentPattern == 1);
+    CHECK(r.bus.project().settings.tempo == 90.0);
+}
+
 TEST_CASE("surface in the app: SHIFT + BACK leaves a clean project and confirms unsaved edits")
 {
     int exits = 0;

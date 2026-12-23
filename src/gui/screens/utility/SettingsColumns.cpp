@@ -46,17 +46,9 @@ int formatInteger(const void*, float v, char* buf, int n) noexcept
     return put(buf, n, "%ld", std::lround(v));
 }
 // v1 ParamSpec::formatValue + " unit" (SettingsList valueText).
-int formatMs(const void*, float v, char* buf, int n) noexcept
-{
-    return put(buf, n, "%ld ms", std::lround(v));
-}
 int formatSamples(const void*, float v, char* buf, int n) noexcept
 {
     return put(buf, n, "%ld smp", std::lround(v));
-}
-int formatPercent(const void*, float v, char* buf, int n) noexcept // "100 %" (v1 settings.cpp formatPercent)
-{
-    return put(buf, n, "%ld %%", std::lround(v));
 }
 int formatDefault5(const void*, float v, char* buf, int n) noexcept // "5 (Default)" (utility.md)
 {
@@ -269,7 +261,6 @@ constexpr Setting kSettings[] = {
     choice("midi.clockWhileStopped", "CLOCK WHILE STOPPED", lOffOn, 0, Kind::Bool),
     // A machine setting (not "midi.in.": the project does not store it): MIDI IN keys play MIDI / AS-1 tracks.
     choice("midi.inToMidiTracks", "MIDI IN TO MIDI TRACKS", lOffOn, 1, Kind::Bool),
-    integer("midi.outLatency", "OUTPUT LATENCY", 0, 100, 12, &formatMs),
     choice("midi.portIn", "IN", lOffOn, 1),
     choice("midi.portMode", "PORT MODE", lPortMode, 0),
     integer("midi.portOffset", "PORT OFFSET", -50, 50, 0, &formatOffsetMs),
@@ -319,11 +310,10 @@ constexpr Setting kSettings[] = {
     choice("system.screenSaver", "SCREEN SAVER", lOffOn, 1, Kind::Bool),
     choice("system.autoStandby", "AUTO STANDBY", lOffOn, 1, Kind::Bool),
     // ---- behaviour and display (v1 scene.cpp, project.cpp, settings.cpp, arrangement.cpp, ribbon.cpp, fx.cpp)
-    choice("scene.bpmPolicy", "SCENE BPM", lBpmPolicy, 1),
+    choice("scene.bpmPolicy", "SCENE BPM", lBpmPolicy, 0),
     choice("project.resume", "RESUME", lOffOn, 1, Kind::Bool),
     choice("settings.autosave", "AUTOSAVE", lAutosave, 1),
     choice("ui.theme", "THEME", lTheme, 3), // SP-16 CLASSIC unless a theme is saved
-    integer("ui.scale", "UI SCALE", 100, 200, 100, &formatPercent, 25, 5),
     choice("ui.envAutoZoom", "AMP ENV AUTO ZOOM", lOffOn, 0),
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),
     // v2: the platform's CPU / SoC temperature in the status row (app/TemperatureReadout), where it has a sensor.

@@ -355,16 +355,23 @@ int run(hal::PlatformSettings settings)
     // BAR MODE (a machine preference): the first install already plays 4 BARS' 64 steps when it is chosen.
     engine->sync().startMaxPatternSteps(maxPatternSteps(&utility));
     std::unique_ptr<edit::CommandBus> scratchBus;
+    const bool autosaveAllowed = get(settings, "autosave", "1") != "0";
+    const auto fixedAutosaveMs = settings.contains("autosave_interval")
+                                     ? std::optional(getNumber(settings, "autosave_interval", 60.0) * 1000.0)
+                                     : std::nullopt;
+    const auto syncAutosave = [&] {
+        if (document)
+            document->setAutosave(autosaveChoice(&utility, autosaveAllowed, fixedAutosaveMs));
+    };
     if (get(settings, "document", "1") != "0" && ! paths.data.empty())
     {
         Document::Config dc;
         dc.dataDir = paths.data;
         dc.bootUsbRoot = bootUsbRoot;
-        dc.resume = get(settings, "resume", "1") != "0";
-        dc.autosave = get(settings, "autosave", "1") != "0";
-        dc.autosaveIdleMs = getNumber(settings, "autosave_interval", 60.0) * 1000.0;
+        dc.resume = resumesLastProject(&utility, get(settings, "resume", "1") != "0");
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));
+        syncAutosave();
     }
     else
         scratchBus = std::make_unique<edit::CommandBus>();
@@ -778,7 +785,8 @@ int run(hal::PlatformSettings settings)
     loop.setFrameHook(
         [&]
         {
-            if (const bool playing = engine->feed().playing; playing != idleInhibited)
+            const bool playing = engine->feed().playing;
+            if (playing != idleInhibited)
             {
                 idleInhibited = playing;
                 platform.power().inhibitIdle(playing);
@@ -787,7 +795,7 @@ int run(hal::PlatformSettings settings)
                 console.poll();
             const bool saving = document && document->saving();
             if (document)
-                document->frame(static_cast<double>(base::os::monotonicNs()) / 1e6, false);
+                document->frame(static_cast<double>(base::os::monotonicNs()) / 1e6, playing);
             if (saving && ! document->saving())
             {
                 auto roots = samples.tracks().roots();
@@ -881,6 +889,7 @@ int run(hal::PlatformSettings settings)
             if (machineRevision != utility.revision())
             {
                 syncMachineSettings();
+                syncAutosave();
                 machineRevision = utility.revision();
             }
             stretchBank.collect();
