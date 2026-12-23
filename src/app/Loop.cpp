@@ -34,7 +34,7 @@ Loop::Loop(hal::Platform& platform, LoopOptions options, base::os::TerminationRe
         if (surface_ && surface_->showing() != hal::Showing::Unknown)
         {
             pacer_.emplace(platform_.clock(), *d, *surface_, options_.frameHz);
-            surface_->setBeforeShown([this] { pacer_->beforeShown(); });
+            surface_->setBeforeShown([this](std::span<const hal::Rect> changed) { pacer_->beforeShown(changed); });
         }
         if (options_.showStartupFrame)
             drawFrame(0); // the launcher receipt still belongs to the first frame of run()
@@ -246,7 +246,7 @@ LoopResult Loop::run()
     if (pacer_ && pacer_->following())
     {
         const auto& t = pacer_->tally();
-        APP_LOG_INFO("loop", "frames at %.3f Hz: %llu shown as a refresh began, %llu later, %.2f ms held on average, %llu looks",
+        APP_LOG_INFO("loop", "frames at %.3f Hz: %llu on time, %llu too late, %.2f ms held on average, %llu looks",
                      pacer_->refreshHz(), static_cast<unsigned long long>(t.onTime),
                      static_cast<unsigned long long>(t.late),
                      t.heldNs * 1e-6 / static_cast<double>(std::max<std::uint64_t>(t.onTime, 1)),

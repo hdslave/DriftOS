@@ -233,6 +233,44 @@ TEST_CASE("render damage: a scroll changes ink rows while the backdrop stays val
     CHECK_FALSE(damage.sceneUnchanged());
 }
 
+TEST_CASE("render damage: where most of the screen changes, all is redrawn, but what changed is known",
+          "[render][damage]")
+{
+    gui::FrameDamage damage(&rendertest::atlas(0.625f));
+    gui::DrawList dl;
+    const auto build = [&](std::uint32_t large, std::uint32_t small)
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff182327u);
+        dl.fill({0, 160, 1280, 560}, large);
+        dl.fill({40, 40, 80, 40}, small);
+    };
+    build(0xff00ff00u, 0xff00ff00u);
+    REQUIRE(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::Full);
+    REQUIRE(damage.changed().size() == 1); // the first one: everything
+    CHECK(damage.changed()[0].area() == 800L * 480);
+
+    build(0xff0000ffu, 0xff00ff00u);
+    REQUIRE(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::Full);
+    CHECK(damage.rects()[0].area() == 800L * 480);
+    CHECK(damage.pixels() == 800L * 480);
+    REQUIRE(damage.changed().size() == 1);
+    CHECK(damage.changed()[0].y0 <= 100);
+    CHECK(damage.changed()[0].y0 >= 97);
+    CHECK(damage.changed()[0].y1 >= 450);
+    CHECK(damage.changed()[0].y1 <= 453);
+
+    build(0xff0000ffu, 0xff0000ffu); // a small one after it
+    REQUIRE(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::Partial);
+    REQUIRE(damage.changed().size() == damage.rects().size());
+    CHECK(damage.changed()[0].y1 < 60);
+
+    build(0xff00ff00u, 0xff0000ffu);
+    dl.invalidateAll();
+    REQUIRE(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::Full);
+    CHECK(damage.changed()[0].area() == 800L * 480);
+}
+
 TEST_CASE("render damage: repaint of a retained backdrop excludes matched scrolling names", "[render][damage]")
 {
     const auto& atlas = rendertest::atlas(0.625f);

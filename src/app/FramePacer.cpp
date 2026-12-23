@@ -15,15 +15,63 @@ constexpr double kNominalSpan = 0.08; // a display's rate and the one it goes by
 constexpr double kScatter = 0.4 * kMs; // looks this near the line are on it
 constexpr double kAstray = 2.0 * kMs;
 
-constexpr double kMarginNs = 0.6 * kMs;  // a frame is complete so long before its refresh, mostly
+constexpr double kMarginNs = 0.5 * kMs;  // a frame is complete so long before it must be, mostly
 constexpr double kBeforeNs = 0.5 * kMs;  // the display is asked for a refresh so long before it is due
+// A display tells that a refresh begins at some time in the pause between two pictures, which is a tenth of the whole
+// at most: its first row is read then or by so much later. A picture is written from the top to the bottom too, much
+// faster.
+constexpr double kReading = 0.9;         // of a refresh, from the first row to the last
+constexpr double kWritingNs = 1.0 * kMs; // the whole of a picture, at most
+constexpr double kEarlyNs = 0.3 * kMs;   // one that changes everywhere comes so long before its refresh
+constexpr double kGuardNs = 0.2 * kMs;   // and none comes nearer than this to a row that is read
+constexpr float kFew = 0.1f;             // of the height: no more than a few rows
 constexpr std::int64_t kAskAgainNs = 5'000'000'000;
 constexpr int kMostLooks = 90, kMostFailures = 3, kUnmeasured = 32, kInTime = 8;
 constexpr int kAnsweredWell = 100; // looks after which earlier failures are forgotten
-constexpr double kUp = 0.5;
+constexpr double kMostly = 1.0 / 16.0;
 constexpr double kMuchLongerNs = 2.0 * kMs, kApartNs = 0.3 * kMs;
-constexpr double kHalfWay = 0.6; // of a refresh, after which the longest of the slow frames are complete
+constexpr double kSoonest = 1.3; // refreshes before its own that a slow frame begins
+constexpr double kHalfWay = 0.5; // of a refresh, after which the longest of the flipped frames are complete
 } // namespace
+
+ChangedRows ChangedRows::of(std::span<const hal::Rect> changed, int height) noexcept
+{
+    if (changed.empty() || height <= 0)
+        return {};
+    // Areas beside each other or one above the other are one to the display. There are a few at most.
+    int top = height, bottom = 0, tallTop = height, tallBottom = 0;
+    for (const auto& c : changed)
+    {
+        int from = std::clamp(c.y, 0, height), to = std::clamp(c.y + c.height, 0, height);
+        if (from >= to)
+            continue;
+        top = std::min(top, from);
+        bottom = std::max(bottom, to);
+        for (std::size_t more = changed.size(); more > 0; --more)
+        {
+            const int a = from, b = to;
+            for (const auto& o : changed)
+                if (o.y <= to && o.y + o.height >= from)
+                {
+                    from = std::max(std::min(from, o.y), 0);
+                    to = std::min(std::max(to, o.y + o.height), height);
+                }
+            if (a == from && b == to)
+                break;
+        }
+        if (static_cast<float>(to - from) > kFew * static_cast<float>(height))
+        {
+            tallTop = std::min(tallTop, from);
+            tallBottom = std::max(tallBottom, to);
+        }
+    }
+    const auto share = [height](int row) { return static_cast<float>(row) / static_cast<float>(height); };
+    if (tallTop < tallBottom)
+        return {share(tallTop), share(tallBottom), true};
+    if (top < bottom)
+        return {share(top), share(bottom), false};
+    return {0.5f, 0.5f, false}; // nothing
+}
 
 void RefreshClock::forget() noexcept
 {
@@ -143,8 +191,42 @@ void RefreshClock::add(std::int64_t seenNs) noexcept
 }
 
 FramePacer::FramePacer(hal::Clock& clock, hal::Display& display, hal::RenderSurface& surface, double nominalHz) noexcept
-    : clock_(clock), display_(display), surface_(surface), refresh_(nominalHz), takesNs_(0.5e9 / nominalHz)
+    : clock_(clock), display_(display), surface_(surface), refresh_(nominalHz), takesNs_(0.5e9 / nominalHz),
+      mostlyNs_(takesNs_)
 {
+}
+
+double FramePacer::afterNs(const ChangedRows& rows) const noexcept
+{
+    const double read = kReading * refresh_.periodNs() - kWritingNs;
+    return std::max(static_cast<double>(rows.top) * read - kGuardNs, -kEarlyNs);
+}
+
+double FramePacer::beforeNs(const ChangedRows& rows) const noexcept
+{
+    const double left = static_cast<double>(1.0f - rows.bottom) * kReading * refresh_.periodNs();
+    return std::max(left - kGuardNs, kEarlyNs);
+}
+
+// What the next frames change is what the last ones did: the most of it counts, for a while.
+void FramePacer::plan(const ChangedRows& rows) noexcept
+{
+    const auto join = [](ChangedRows& to, const ChangedRows& r)
+    {
+        if (r.tall == to.tall)
+            to = {std::min(to.top, r.top), std::max(to.bottom, r.bottom), r.tall};
+        else if (r.tall)
+            to = r;
+    };
+    if (sinceRows_ == 0)
+        changing_ = rows;
+    else
+        join(changing_, rows);
+    join(rows_, rows);
+    if (++sinceRows_ < kPage)
+        return;
+    rows_ = changing_;
+    sinceRows_ = 0;
 }
 
 // Off, or no such display. The timer has the frames for a while, after some of these for good.
@@ -182,27 +264,46 @@ bool FramePacer::look() noexcept
 void FramePacer::learn(std::int64_t tookNs) noexcept
 {
     // Frames of one page take much the same time. One that takes much longer, as when a page opens, says little about
-    // the next: it is shown when it is complete. A second one soon after it counts, up at once and down slowly.
+    // the next: it is shown when it is complete. A second one soon after it counts.
     const double period = refresh_.periodNs();
     const double took = std::min(static_cast<double>(tookNs) + kMarginNs, 2.0 * period);
-    const double down = unmeasured_ > 0 ? 0.6 : 0.010;
+    const bool rare = unmeasured_ > 0; // the only one in a while
     unmeasured_ = 0;
     const bool longer = took > takesNs_ + kMuchLongerNs, alone = longer && sinceLonger_ >= kSoon;
     sinceLonger_ = longer ? 0 : std::min(sinceLonger_ + 1, kSoon);
     if (alone)
         return;
-    takesNs_ += (took - takesNs_) * (took > takesNs_ ? kUp : down);
-    slow_ = takesNs_ > period - (slow_ ? 1.5 * kMs : 0.0);
+    longestNs_ = std::max(longestNs_, took);
+    takesNs_ = std::max(takesNs_, took);
+    if (rare || ++sinceTakes_ >= kPage)
+    {
+        takesNs_ = std::exchange(longestNs_, 0.0);
+        sinceTakes_ = 0;
+    }
+    // Frames that fit into a refresh on average catch up after one that did not.
+    mostlyNs_ += (took - mostlyNs_) * (rare ? 0.5 : kMostly);
+    slow_ = mostlyNs_ > period;
 }
 
 // When the frame for a refresh begins.
 std::int64_t FramePacer::startFor(std::int64_t refresh) const noexcept
 {
-    // A frame that nothing holds is complete as far from a refresh as it can be, half way between two: then the longer
-    // and the shorter ones still fall between the same two, and none takes the place of another.
     const double period = refresh_.periodNs();
-    const double before = held() ? std::max(takesNs_, 2.0 * kMs)
-                                 : std::clamp(takesNs_ - kHalfWay * period, -0.3 * period, period);
+    double before = 0.0;
+    if (surface_.showing() != hal::Showing::AtOnce)
+        // The display takes the last one complete before a refresh. Half way between two, the longer and the shorter
+        // ones still fall between the same two, and none takes the place of another.
+        before = std::clamp(takesNs_ - kHalfWay * period, -0.3 * period, period);
+    else if (slow_)
+        // Nobody waits for it: in the middle of the time in which it may come.
+        before = std::min(mostlyNs_ - 0.5 * (afterNs(rows_) - beforeNs(rows_)), kSoonest * period);
+    else
+    {
+        // One that is to see its refresh begin is complete before that. Where a few rows change, one that comes too
+        // late is not torn, but its refresh shows the one before again: they have half the time to spare.
+        const double spare = refresh_.due(beganNs_) ? 0.0 : afterNs(rows_) * (rows_.tall ? 1.0 : 0.5);
+        before = std::max(takesNs_, 2.0 * kMs) - spare;
+    }
     return refresh_.at(refresh) - static_cast<std::int64_t>(before);
 }
 
@@ -218,8 +319,10 @@ void FramePacer::begin() noexcept
         target_ = refresh_.after(beganNs_);
 }
 
-void FramePacer::beforeShown() noexcept
+void FramePacer::beforeShown(std::span<const hal::Rect> changed) noexcept
 {
+    const auto rows = ChangedRows::of(changed, surface_.size().height);
+    plan(rows);
     // The first frame after a rest is not planned: what the user did shows at once.
     if (! following_ || ! planned_)
         return;
@@ -238,25 +341,34 @@ void FramePacer::beforeShown() noexcept
             surface_.finish();
             learn(clock_.monotonicNs() - beganNs_);
         }
+        // It began as early as a slow one: now that they are quick, the next is still in time for the same refresh.
+        if (held() && startFor(target_) > clock_.monotonicNs())
+            --target_;
         return;
     }
     const auto due = refresh_.at(target_);
+    const auto last = due + static_cast<std::int64_t>(afterNs(rows));
     auto now = clock_.monotonicNs();
-    if (now < due)
+    if (now < last)
     {
         surface_.finish();
         now = clock_.monotonicNs();
     }
     learn(now - beganNs_);
-    if (now >= due)
+    if (now >= last)
     {
         ++tally_.late;
         return;
     }
     ++tally_.onTime;
-    tally_.heldNs += static_cast<double>(due - now);
-    if (! lookBefore(due))
-        clock_.sleepUntilNs(due);
+    if (lookBefore(due))
+        return;
+    // The display is at the rows that change, for the refresh before.
+    const auto first = due - static_cast<std::int64_t>(beforeNs(rows));
+    if (! rows.tall || now >= first)
+        return;
+    tally_.heldNs += static_cast<double>(first - now);
+    clock_.sleepUntilNs(first);
 }
 
 // Another look at a refresh that is to come, when it is time for one: true when that has taken until it began.

@@ -187,16 +187,19 @@ public:
     const hal::Gles2Api* gles() const noexcept override { return &api_; }
     hal::Showing showing() const noexcept override { return target_.showing; }
     void finish() noexcept override { api_.finish(); }
-    void setBeforeShown(std::function<void()> call) override { beforeShown_ = std::move(call); }
-    void present(std::span<const hal::Rect>) override
+    void setBeforeShown(std::function<void(std::span<const hal::Rect>)> call) override
+    {
+        beforeShown_ = std::move(call);
+    }
+    void present(std::span<const hal::Rect> damage) override
     {
         if (beforeShown_)
-            beforeShown_();
+            beforeShown_(damage);
         egl_.swapBuffers(display_, surface_);
     }
 
 private:
-    std::function<void()> beforeShown_;
+    std::function<void(std::span<const hal::Rect>)> beforeShown_;
     EglTarget target_;
     Egl egl_;
     hal::Gles2Api api_;

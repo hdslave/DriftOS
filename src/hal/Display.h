@@ -68,11 +68,12 @@ public:
     // Gles2: make the context current on the calling (render) thread, and the entry points to draw with.
     virtual bool makeCurrent() noexcept { return false; }
     virtual const Gles2Api* gles() const noexcept { return nullptr; }
-    // Shows the frame. `damage` lists the changed areas (empty = everything). Waits for vsync where the platform does.
+    // Shows the frame. `damage` lists the changed areas (empty = everything), also where all of it is copied. Waits for
+    // vsync where the platform does.
     virtual void present(std::span<const Rect> damage) = 0;
     virtual Showing showing() const noexcept { return Showing::Unknown; }
-    // present() makes this call when the frame has been handed over, before showing it.
-    virtual void setBeforeShown(std::function<void()>) {}
+    // present() makes this call when the frame has been handed over, before showing it, with its `damage`.
+    virtual void setBeforeShown(std::function<void(std::span<const Rect>)>) {}
     // Returns when all of the frame handed over so far has been drawn.
     virtual void finish() noexcept {}
 };
