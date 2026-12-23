@@ -389,7 +389,7 @@ class App:
             elif (d.root / "hdslaveos-sp16").exists():
                 desc = "An older hdslaveOS-SP16 installation was found. Its files are kept."
             else:
-                desc = "Ready for a new installation. Existing files will not be erased."
+                desc = "Ready for a new installation. Your own files will not be erased."
         except Exception:
             desc = "Choose a USB stick." if self.disks else "No compatible stick found. Insert a FAT32 USB stick and choose Find USB."
         self.drive_hint.configure(text=desc)
@@ -460,21 +460,31 @@ class App:
             self.review_notice.configure(text=("Some existing files need attention. Read the notes below before continuing." if self.result_warning else
                                                "Your projects, samples and settings are not replaced. Changed release files are backed up."))
             new = sum(c["old"] is None for c in plan.changes)
-            text = (f"Destination: {d.root}\n\n{new} new files  ·  {len(plan.changes)-new} replacements  ·  {len(plan.same)} already current\n"
-                    f"{len(plan.keep) + len(plan.conflicts)} existing release paths kept\n")
+            removed = sum(c["new"] is None for c in plan.changes)
+            text = (f"Destination: {d.root}\n\n{new} new files  ·  {len(plan.changes)-new-removed} replacements  ·  {len(plan.same)} already current\n"
+                    f"{len(plan.keep) + len(plan.conflicts) + len(plan.superseded)} existing release paths kept\n")
+            if removed:
+                text += f"Old files to remove: {removed}. Each has a new name in this release.\n"
             if "autoexec.bin" in plan.keep:
                 text += "\nNOTE: The existing boot menu is kept. Check it supports DriftOS before booting.\n"
             if plan.conflicts:
                 text += "\nNOTE: Conflicting untracked files are kept. Review these before booting.\n"
+            if plan.superseded:
+                text += "\nNOTE: Old files are kept if they were changed or their replacement is not installed.\n"
             for change in plan.changes:
-                if change["old"] is not None:
+                if change["new"] is None:
+                    text += f"\nBack up & remove: {change['name']} (replaced by {plan.replaced_by[change['name']]})"
+                elif change["old"] is not None:
                     text += "\nBack up & replace: " + change["name"]
             for name in plan.keep + plan.conflicts:
                 text += "\nKeep: " + name
+            for name in plan.superseded:
+                text += f"\nKeep: {name} (replaced by {plan.replaced_by[name]})"
             self.display(text)
             if not plan.changes and not self.result_warning:
                 self.result_head.configure(text="✓  You’re already up to date")
-                self.result_body.configure(text="Your USB stick already contains this release. Nothing needed to be written. Safely eject it before removing it.")
+                self.result_body.configure(text="Your USB stick already contains this release. Nothing needed to be written. Safely eject it before removing it."
+                                           + "".join(f"\n\nOld file kept: {name} (replaced by {plan.replaced_by[name]})" for name in plan.superseded))
                 self.backup_label.configure(text="")
                 self.status.set("No changes required.")
                 self.show_page(2)
@@ -495,7 +505,7 @@ class App:
         verb = "Update" if (d.root / "driftos").exists() else "Install"
         if messagebox.askyesno("Confirm " + verb,
                                f"{verb} DriftOS {p.version} on {d.label} ({d.root})?\n\n"
-                               "All overwritten files are backed up. No folders are replaced.", parent=self.w):
+                               "All overwritten and removed files are backed up. No folders are replaced.", parent=self.w):
             self.reviewed = None
             self.work(lambda: core.install(d.root, p, plan, self.backup,
                                            lambda: drives.confirm(d), self.report),

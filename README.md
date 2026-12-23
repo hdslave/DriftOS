@@ -944,7 +944,7 @@ The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 ## Run on the SP-16
 
 **Back up the whole stick first.** DriftOS Setup updates individual release files and keeps your library.
-Its backups cover replaced files only. Use an existing FAT32 stick. Setup never formats a drive.
+Its backups cover replaced and removed files only. Use an existing FAT32 stick. Setup never formats a drive.
 
 | Which build? | What to download |
 | --- | --- |

@@ -132,6 +132,24 @@ class PackageTest(unittest.TestCase):
         self.assertCountEqual(re.findall(r"^\| \*\*([^*]+)\*\* \|", chapter, re.M), names)
         self.assertCountEqual(re.findall(r"<tr><td><b>([^<]+)</b>", plug), names)
 
+    def test_renamed_files_are_known_to_the_scanner_and_bundled_under_one_name(self):
+        source = ROOT / "tools/retired-plugins.tsv"
+        rows = [line.split("\t") for line in source.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+        old = {row[0].removeprefix("Plugins/").lower() for row in rows if row[0].endswith(".clap")}
+        scanner = (ROOT / "src/plugin/scan/Scanner.cpp").read_text(encoding="utf-8")
+        ranked = scanner.split("kRetiredFiles {", 1)[1].split("}", 1)[0]
+        self.assertEqual(set(re.findall(r'"([^"]+)"', ranked)), old)
+
+        for name, replacement, *_ in rows:
+            for files in ({}, {name: (b"", 0)}, {replacement: (b"", 0)}):
+                self.assertEqual(packager.retired_text(source, files), source.read_bytes())
+            with self.assertRaisesRegex(packager.Refused, "is bundled beside its replacement"):
+                packager.retired_text(source, {name: (b"", 0), replacement: (b"", 0)})
+        broken = self.root / "retired.tsv"
+        broken.write_text("Plugins/a.clap\tPlugins/b.clap\t" + "0" * 64 + "\n")
+        with self.assertRaisesRegex(packager.Refused, "expected old file, replacement, release, sha256"):
+            packager.retired_text(broken, {})
+
     @patch("sys.stderr", new_callable=io.StringIO)
     @patch.dict(os.environ, OFFLINE="0")
     @patch.object(packager.time, "sleep")
@@ -224,9 +242,11 @@ class PackageTest(unittest.TestCase):
             for path, source in comparison.items():
                 self.assertEqual(z.read(path), source.read_bytes())
             names = [NAME, BOOT_IMAGE, presets, chord_bank, *comparison, f"{DOCS}/INSTALL.txt", f"{DOCS}/PLUGINS.txt", f"{DOCS}/BOOTMENU.txt",
+                     f"{DOCS}/RETIRED.tsv",
                      *(f"{DOCS}/{p}" for p in expected)]
             self.assertCountEqual(z.namelist(),
                                   [*names, "Plugins/Test.clap", "Plugins/Test-docs/README.md", self.license_path])
+            self.assertEqual(z.read(f"{DOCS}/RETIRED.tsv"), (ROOT / "tools/retired-plugins.tsv").read_bytes())
             self.assertEqual(z.read("Plugins/Test.clap"), self.clap)
             self.assertEqual(z.read(self.license_path), self.license_text)
             self.assertIn("https://github.com/owner/test/releases/tag/v1.0", z.read(f"{DOCS}/PLUGINS.txt").decode())

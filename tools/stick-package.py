@@ -31,6 +31,7 @@ BOOT_IMAGE = "autoexec.bin"
 BOOT_SECTOR = 512
 PLUGIN_DOCS = "PluginDocs"
 PLUGIN_DOC_FILES = {"INSTALL.txt", "README.md", "THIRD_PARTY.md"}
+RETIRED_COLUMNS = ("old file", "replacement", "release", "sha256")
 MAX_RELEASE_BYTES = 200 * 1024 * 1024
 PROJECT = re.compile(r"^\s*project\(\s*([a-z][a-z0-9-]*)\s+VERSION\s+([0-9][0-9A-Za-z.+-]*)", re.M)
 ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
@@ -290,6 +291,22 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
     return "\n".join(lines)
 
 
+def retired_text(path: pathlib.Path, files: dict[str, tuple[bytes, int]]) -> bytes:
+    """The list of released files that have a new name (RETIRED.tsv). DriftOS Setup removes an old file when the
+    package holds its replacement (tools/driftos-setup/setup_core.py, retired_files)."""
+    text = path.read_bytes()
+    for number, line in enumerate(text.decode("utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != len(RETIRED_COLUMNS):
+            raise Refused(f"{path}:{number}: expected {', '.join(RETIRED_COLUMNS)}")
+        old, replacement = fields[:2]
+        if old in files and replacement in files:
+            raise Refused(f"{old} is bundled beside its replacement {replacement}")
+    return text
+
+
 def read_bootmenu_pin(path: pathlib.Path) -> dict[str, str]:
     rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.lstrip().startswith("#")]
@@ -440,7 +457,8 @@ build, extract the outer stick-package archive on your computer first. Keep the 
 The separate driftos-setup.sha256 file checks the installers.
 
 Choose Review changes, then Install now or Update now and confirm. Setup backs up overwritten files on the
-computer and stick. Check any unknown boot menu or conflicting files it kept before starting the SP-16.
+computer and stick. When a bundled plug-in has a new file name, Setup also backs up and removes the old file,
+unless it was changed. Check any unknown boot menu or conflicting files it kept before starting the SP-16.
 Wait for verification and eject the stick safely. If a copy is interrupted, reconnect the stick and choose
 Recover update before booting the SP-16.
 
@@ -464,6 +482,8 @@ the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later. Update bo
 For a manual update, back up the entire stick and extract the ZIP into a temporary folder on your computer.
 Merge files individually. Preserve custom plug-ins, settings and any edited MIDI/presets.tsv. On a Mac,
 Finder's Replace can delete a whole folder and its contents. Keep {name}-data/ and Plugins/ intact.
+RETIRED.tsv beside this file lists released files that have a new name. Delete such an old file once its
+replacement is on the stick. Projects and presets are not affected.
 
 The app saves new projects in Projects/ and new samples in Samples/ at the root of the boot stick.
 OPEN and BROWSE still find the earlier library under {name}-data/, which also holds the app settings.
@@ -513,6 +533,7 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
         raise Refused(f"{bank.name}: MIDI_CHORD_SETS must be a UTF-8 DriftOS Chords 1 bank of at most 1 MiB")
     files[f"{name}-data/{name}/Chords/MIDI.tsv"] = (data, 0o644)
     files[f"{docs}/PLUGINS.txt"] = (add_plugins(files, pins).encode(), 0o644)
+    files[f"{docs}/RETIRED.tsv"] = (retired_text(ROOT / "tools" / "retired-plugins.tsv", files), 0o644)
     bootmenu = add_bootmenu(files, docs, ident)
 
     when = stamp()

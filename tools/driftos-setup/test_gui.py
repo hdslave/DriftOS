@@ -10,7 +10,7 @@ from unittest.mock import patch
 import drives
 import setup_core as core
 from setup_app import App
-from test_setup import package
+from test_setup import NEW, NEW_DOCS, OLD, OLD_DOCS, package, renamed
 
 
 class GuiTests(unittest.TestCase):
@@ -80,6 +80,28 @@ class GuiTests(unittest.TestCase):
         self.assertIsNone(self.app.reviewed)
         self.assertEqual(str(self.app.apply_btn.cget('state')), 'disabled')
         self.assertIn('No changes required', self.app.status.get())
+
+    def test_review_names_the_old_files_it_removes_and_keeps(self):
+        for name, content in ((OLD, b'released 1'), (OLD_DOCS[1], b'my notes')):
+            (self.root / name).parent.mkdir(parents=True)
+            (self.root / name).write_bytes(content)
+        self.p = renamed()
+        with patch('setup_core.download', return_value=self.p):
+            self.ready()
+        text = self.app.preview.get('1.0', 'end')
+        self.assertIn('Old files to remove: 1', text)
+        self.assertIn(f'Back up & remove: {OLD} (replaced by {NEW})', text)
+        self.assertIn(f'Keep: {OLD_DOCS[1]} (replaced by {NEW_DOCS[1]})', text)
+        self.assertTrue((self.root / OLD).exists())
+        self.app.apply_btn.invoke()
+        self.wait_for_work()
+        self.assertFalse((self.root / OLD).exists())
+        self.assertEqual((self.root / OLD_DOCS[1]).read_bytes(), b'my notes')
+        self.app.again_btn.invoke()
+        self.app.install_btn.invoke()
+        self.wait_for_work()
+        self.assertIn('No changes required', self.app.status.get())
+        self.assertIn(f'Old file kept: {OLD_DOCS[1]}', self.app.result_body.cget('text'))
 
     def test_refresh_invalidates_review_and_errors_clear_selection(self):
         self.ready()

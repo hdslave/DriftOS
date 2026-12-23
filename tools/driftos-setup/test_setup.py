@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,13 @@ from pathlib import Path
 import zipfile
 
 import drives
-from setup_core import CHORD_BANK, Package, Refused, MIDI, META, plan, install, recover, target, sha, receipt, exclusive
+from setup_core import (CHORD_BANK, Package, Refused, MIDI, META, RETIRED, plan, install, recover, retired_files, target,
+                        sha, receipt, exclusive)
+
+LIST = Path(__file__).resolve().parent.parent / "retired-plugins.tsv"
+OLD, NEW = "Plugins/minitonic.clap", "Plugins/Fonic.clap"
+OLD_DOCS = [f"PluginDocs/Minitonic-docs/{name}" for name in ("LICENSES.txt", "README.txt")]
+NEW_DOCS = [f"PluginDocs/Fonic-docs/{name}" for name in ("LICENSES.txt", "README.txt")]
 
 
 def package(version="0.0.6-alpha", **changes):
@@ -26,6 +33,25 @@ def package(version="0.0.6-alpha", **changes):
             z.writestr(k, v)
     name = f"driftos-{version}-stick.zip"
     return Package.read(buf.getvalue(), f"{sha(buf.getvalue())}  {name}\n".encode(), name)
+
+
+def retired(*lines):
+    """RETIRED.tsv with one line per (old file, replacement, content of a released version)."""
+    return ("# old file\treplacement\trelease\tsha256\n"
+            + "".join(f"{old}\t{new}\t1.0\t{sha(content)}\n" for old, new, content in lines)).encode()
+
+
+def old_release(**changes):
+    """A package from before the rename."""
+    return package("0.0.7", **{OLD: b"released 2", OLD_DOCS[0]: b"licenses", OLD_DOCS[1]: b"readme", **changes})
+
+
+def renamed(version="0.0.8", **changes):
+    """A package whose plug-in and documents have new names, with two released versions of the old plug-in."""
+    lines = retired((OLD, NEW, b"released 1"), (OLD, NEW, b"released 2"), (OLD_DOCS[0], NEW_DOCS[0], b"licenses"),
+                    (OLD_DOCS[1], NEW_DOCS[1], b"readme"))
+    return package(version, **{NEW: b"renamed", NEW_DOCS[0]: b"new licenses", NEW_DOCS[1]: b"new readme",
+                               RETIRED: lines, **changes})
 
 
 class WindowsDriveDiscoveryTests(unittest.TestCase):
@@ -216,6 +242,206 @@ class InstallerTests(unittest.TestCase):
         with self.assertRaises(Refused):
             recover(self.root)
         self.assertEqual(self.get("driftos"), b"new manual edit")
+
+    def tree(self):
+        """Every file of the stick except Setup's own records."""
+        return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*")
+                if p.is_file() and META not in p.parts}
+
+    def removed(self, review):
+        return [c["name"] for c in review.changes if c["new"] is None]
+
+    def update(self, release, **options):
+        return install(self.root, release, plan(self.root, release, **options), self.backup)
+
+    def test_renamed_release_replaces_the_files_setup_installed(self):
+        # The old files are not in the package's list, so only the receipt identifies them.
+        self.update(old_release(**{OLD: b"a build Setup installed", OLD_DOCS[1]: b"its readme"}))
+        self.put("Presets/Plugins/minitonic.clap", b"released 2")
+        self.put("Samples/minitonic.clap", b"released 2")
+        self.put("Plugins/copy of minitonic.clap", b"released 2")
+        release = renamed()
+        review = plan(self.root, release)
+        self.assertEqual(self.removed(review), [OLD_DOCS[0], OLD_DOCS[1], OLD])
+        self.assertEqual(review.replaced_by, {OLD: NEW, OLD_DOCS[0]: NEW_DOCS[0], OLD_DOCS[1]: NEW_DOCS[1]})
+        self.assertEqual((review.conflicts, review.superseded), ([], []))
+        before = self.tree()
+        local = install(self.root, release, review, self.backup)
+
+        expected = {**before, **release.files}
+        for name in (OLD, *OLD_DOCS):
+            del expected[name]
+        self.assertEqual(self.tree(), expected)
+        self.assertFalse((self.root / "PluginDocs/Minitonic-docs").exists())
+        stick, = (p for p in (self.root / META / "transactions").iterdir() if p.name == local.name)
+        for name in (OLD, *OLD_DOCS):
+            for copy in (stick, local):
+                self.assertEqual((copy / "backup" / name).read_bytes(), before[name])
+            self.assertNotIn(name, receipt(self.root)["files"])
+        self.assertEqual(receipt(self.root)["files"][NEW], sha(b"renamed"))
+        again = plan(self.root, release)
+        self.assertEqual((again.changes, again.superseded, again.replaced_by), ([], [], {}))
+
+    def test_renamed_release_replaces_a_released_file_setup_did_not_install(self):
+        for content in (b"released 1", b"released 2"):
+            with self.subTest(content=content):
+                self.put(OLD, content)
+                self.update(renamed())
+                self.assertFalse((self.root / OLD).exists())
+                self.assertEqual(self.get(NEW), b"renamed")
+        # The bundle list of an unzipped stick identifies a release too.
+        self.put(OLD, b"released 3")
+        self.assertEqual(plan(self.root, renamed()).superseded, [OLD])
+        self.put("driftos-data/driftos-docs/PLUGINS.txt", f"{OLD}  SHA-256 {sha(b'released 3')}\n".encode())
+        self.assertEqual(self.removed(plan(self.root, renamed())), [OLD])
+
+    def test_changed_old_files_are_kept_and_named(self):
+        self.update(old_release())
+        self.put(OLD, b"my own build")
+        self.put(OLD_DOCS[1], b"my notes")
+        self.put("PluginDocs/Minitonic-docs/tips.txt", b"mine too")
+        release = renamed()
+        # Replacing conflicting release files does not remove a changed old file.
+        for options in ({}, {"replace_untracked": True, "bootmenu": True}):
+            review = plan(self.root, release, **options)
+            self.assertEqual(self.removed(review), [OLD_DOCS[0]])
+            self.assertEqual(review.superseded, [OLD_DOCS[1], OLD])
+            self.assertEqual(review.replaced_by[OLD], NEW)
+        install(self.root, release, review, self.backup)
+        self.assertEqual(self.get(OLD), b"my own build")
+        self.assertEqual(self.get(NEW), b"renamed")
+        self.assertFalse((self.root / OLD_DOCS[0]).exists())
+        self.assertEqual(self.get(OLD_DOCS[1]), b"my notes")
+        self.assertEqual(self.get("PluginDocs/Minitonic-docs/tips.txt"), b"mine too")
+        again = plan(self.root, release)
+        self.assertEqual((again.changes, again.superseded), ([], [OLD_DOCS[1], OLD]))
+
+    def test_documentation_folder_stays_until_it_is_empty(self):
+        self.update(old_release())
+        self.put("PluginDocs/Minitonic-docs/tips.txt", b"mine")
+        self.update(renamed())
+        self.assertEqual([p.name for p in (self.root / "PluginDocs/Minitonic-docs").iterdir()], ["tips.txt"])
+
+    def test_old_file_stays_without_an_installed_replacement(self):
+        self.put(OLD, b"released 1")
+        for label, release in (("replacement not in the package", package(**{RETIRED: renamed().files[RETIRED]})),
+                               ("no list in the package", package(**{NEW: b"renamed"})),
+                               ("old file still in the package", renamed(**{OLD: b"released 1"}))):
+            with self.subTest(label=label):
+                review = plan(self.root, release)
+                self.assertEqual((self.removed(review), review.superseded), ([], []))
+                self.update(release)
+                self.assertEqual(self.get(OLD), b"released 1")
+                (self.root / NEW).unlink(missing_ok=True)
+        # The package holds the replacement, but a custom file of that name is kept in its place.
+        self.put(NEW, b"custom")
+        review = plan(self.root, renamed())
+        self.assertIn(NEW, review.conflicts)
+        self.assertEqual((self.removed(review), review.superseded), ([], [OLD]))
+        self.assertEqual(self.removed(plan(self.root, renamed(), replace_untracked=True)), [OLD])
+
+    def test_only_a_regular_file_with_the_exact_old_name_is_removed(self):
+        for label, name in (("folder", OLD + "/Contents"), ("another spelling", "Plugins/MINITONIC.clap")):
+            with self.subTest(label=label):
+                self.put(name, b"released 1")
+                review = plan(self.root, renamed())
+                self.assertEqual((self.removed(review), review.superseded), ([], [OLD]))
+                self.update(renamed())
+                self.assertEqual(self.get(name), b"released 1")
+                shutil.rmtree(self.root / "Plugins")
+
+    def test_current_packages_remove_nothing(self):
+        """The repository's list, with a package that still has the old names or neither name."""
+        lines = LIST.read_bytes()
+        files = retired_files(package(**{RETIRED: lines}))
+        self.assertEqual(files[OLD][0], NEW)
+        for old in files:
+            self.put(old, old.encode())
+        for release in (package("0.0.8", **{RETIRED: lines}),
+                        package("0.0.8", **{RETIRED: lines, **{old: old.encode() for old in files}}),
+                        package("0.0.8", **{RETIRED: lines, **{old: b"next version" for old in files}})):
+            review = plan(self.root, release)
+            self.assertEqual((self.removed(review), review.superseded, review.replaced_by), ([], [], {}))
+            before = self.tree()
+            self.update(release)
+            self.assertLessEqual(before.keys(), self.tree().keys())
+
+    def test_repository_list_is_consistent(self):
+        lines = [line.split("\t") for line in LIST.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+        self.assertEqual(len({(old, digest) for old, _, _, digest in lines}), len(lines))
+        files = retired_files(package(**{RETIRED: LIST.read_bytes()}))
+        self.assertEqual(sum(len(released) for _, released in files.values()), len(lines))
+        self.assertFalse(files.keys() & {new for new, _ in files.values()})
+
+    def test_invalid_list_is_refused(self):
+        digest = sha(b"released 1")
+        for label, line in (("preset", f"Presets/Plugins/a.clap\t{NEW}\t1\t{digest}"),
+                            ("sample", f"Samples/a.wav\tSamples/b.wav\t1\t{digest}"),
+                            ("project", f"driftos-data/driftos/Projects/a\t{NEW}\t1\t{digest}"),
+                            ("program", f"driftos\tautoexec.bin\t1\t{digest}"),
+                            ("sampler notice", f"driftos-data/driftos-docs/a\tdriftos-data/driftos-docs/b\t1\t{digest}"),
+                            ("traversal", f"Plugins/../driftos\t{NEW}\t1\t{digest}"),
+                            ("other folder", f"{OLD}\t{NEW_DOCS[0]}\t1\t{digest}"),
+                            ("same name", f"{OLD}\tPlugins/MINITONIC.clap\t1\t{digest}"),
+                            ("hash", f"{OLD}\t{NEW}\t1\t{digest[1:]}"),
+                            ("columns", f"{OLD}\t{NEW}\t{digest}"),
+                            ("two replacements", f"{OLD}\t{NEW}\t1\t{digest}\n{OLD}\tPlugins/B.clap\t2\t{digest}")):
+            with self.subTest(label=label), self.assertRaises(Refused):
+                plan(self.root, renamed(**{RETIRED: line.encode()}))
+
+    def test_old_files_go_last_and_an_interruption_recovers_exactly(self):
+        self.update(old_release())
+        self.put("driftos-data/driftos/Projects/track", b"music")
+        self.put("Presets/Plugins/mine", b"preset")
+        before, record = self.tree(), receipt(self.root)
+        release = renamed()
+        new = [name for name in release.files if before.get(name) != release.files[name]]
+
+        class Unplugged(Exception):
+            pass
+
+        def after(count):
+            """A drive check that fails once it has run `count` times."""
+            calls = iter(range(count))
+            def check():
+                if next(calls, None) is None:
+                    raise Unplugged
+            return check
+
+        interrupted = removed = 0
+        for count in range(1000):
+            try:
+                install(self.root, release, plan(self.root, release), self.backup, after(count))
+                break
+            except Unplugged:
+                pass
+            now = self.tree()
+            if any(name not in now for name in (OLD, *OLD_DOCS)):
+                removed += 1
+                self.assertEqual({name: now.get(name) for name in new}, {name: release.files[name] for name in new})
+            if (self.root / META / "pending.json").exists():
+                interrupted += 1
+                try:
+                    recover(self.root, after(count % 23))
+                except Unplugged:  # Recovery itself can be interrupted and repeated.
+                    if (self.root / META / "pending.json").exists():
+                        recover(self.root)
+            self.assertEqual(self.tree(), before)
+            self.assertEqual(receipt(self.root), record)
+        self.assertGreater(interrupted, len(new))
+        self.assertGreaterEqual(removed, 3)
+        self.assertFalse(any((self.root / name).exists() for name in (OLD, *OLD_DOCS)))
+
+    def test_old_file_changed_during_the_update_is_kept(self):
+        self.update(old_release())
+        def edit(message):
+            if message == "Removing " + OLD_DOCS[0]:
+                self.put(OLD_DOCS[0], b"edited just now")
+        release = renamed()
+        with self.assertRaisesRegex(Refused, "changed during installation"):
+            install(self.root, release, plan(self.root, release), self.backup, progress=edit)
+        self.assertEqual(self.get(OLD_DOCS[0]), b"edited just now")
+        self.assertEqual(self.get(OLD), b"released 2")
 
     def test_no_traversal_or_mutable_library_entries(self):
         for name in ("../outside", "Plugins/../driftos", "driftos-data/driftos/Projects/song",

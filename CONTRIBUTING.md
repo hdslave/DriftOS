@@ -35,6 +35,9 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 2. Verify the ZIP and the single ARM `.clap` inside it. Record both SHA-256 digests, the version, tag,
    asset name and documentation folder in [the bundle manifest](tools/bundled-plugins.tsv).
    Verify the license file too. A separate notices file needs its own digest in the final column.
+   If the release renames its `.clap` or its documentation folder, add every released version of each old file to
+   [the list of retired files](tools/retired-plugins.tsv) with its replacement, and the old `.clap` name to
+   `kRetiredFiles` in `src/plugin/scan/Scanner.cpp`. Check that the new ZIP contains every replacement you list.
 3. Update the [release table](README.md#install-clap-plug-ins) and any affected license references.
    For roster changes, check chapters 01 and 05 and the summary table in [Quest](docs/quest/README.md)
    and the [web manual](docs/quest/index.html). Keep the release and development lists distinct.

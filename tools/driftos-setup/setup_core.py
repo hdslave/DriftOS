@@ -20,6 +20,7 @@ from urllib.request import Request, urlopen
 META = ".driftos-setup"
 MIDI = "driftos-data/driftos/MIDI/presets.tsv"
 CHORD_BANK = "driftos-data/driftos/Chords/MIDI.tsv"
+RETIRED = "driftos-data/driftos-docs/RETIRED.tsv"
 REPO = "hdslave/DriftOS"
 MAX_BYTES = 200 * 1024 * 1024
 VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\Z")
@@ -277,10 +278,12 @@ class Plan:
     version: str
     digest: str
     before: dict
-    changes: list[dict]
+    changes: list[dict]  # new files and replacements first, then removals ("new" is None)
     keep: list[str]
     same: list[str]
     conflicts: list[str]
+    replaced_by: dict[str, str]  # each old file of a renamed release on the stick, and its new name
+    superseded: list[str]  # those of them that are kept
 
 
 def legacy_hashes(root):
@@ -299,6 +302,26 @@ def legacy_hashes(root):
                 if m[1] in result and result[m[1]] != m[2]:
                     raise Refused("Conflicting previous bundle hashes; review the stick manually.")
                 result[m[1]] = m[2]
+    return result
+
+
+def retired_files(package):
+    """The package's list of renamed releases: each old path, its replacement and the released hashes of the old file."""
+    result = {}
+    for line in package.files.get(RETIRED, b"").decode("utf-8", errors="replace").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 4:
+            raise Refused("Invalid list of replaced files in the package.")
+        old, new, _, digest = fields
+        # Only plug-ins and their documents. Presets, samples and the user's library can never be listed.
+        folder = safe_parts(old)[0]
+        if (folder not in ("Plugins", "PluginDocs") or folder != safe_parts(new)[0] or not allowed(old)
+                or not allowed(new) or old.casefold() == new.casefold() or not HASH.fullmatch(digest)
+                or result.setdefault(old, (new, set()))[0] != new):
+            raise Refused("Invalid list of replaced files in the package.")
+        result[old][1].add(digest)
     return result
 
 
@@ -326,7 +349,36 @@ def plan(root: Path, package: Package, replace_untracked=False, bootmenu=False):
             changes.append({"name": name, "old": old, "new": new})
         else:
             conflicts.append(name)
-    return Plan(package.version, package.digest, before, changes, keep, same, conflicts)
+    installed = {*same, *(c["name"] for c in changes)}
+    replaced_by, superseded = {}, []
+    for name, (new, released) in sorted(retired_files(package).items()):
+        if name in package.files or new not in package.files:
+            continue
+        try:
+            old = file_hash(target(root, name))
+        except Refused:
+            old = ""  # A folder, a link or another spelling of the name is not the released file.
+        if old is None:
+            continue
+        replaced_by[name] = new
+        if new in installed and (old in released or old == managed.get(name)):
+            changes.append({"name": name, "old": old, "new": None})
+        else:
+            superseded.append(name)
+    return Plan(package.version, package.digest, before, changes, keep, same, conflicts, replaced_by, superseded)
+
+
+def remove_empty_folders(root, name):
+    """Remove the documentation folder of a removed file once nothing is left in it. rmdir refuses anything else."""
+    for folder in PurePosixPath(name).parents:
+        if len(folder.parts) < 2:  # Plugins/ and PluginDocs/ stay.
+            break
+        p = target(root, str(folder))
+        try:
+            p.rmdir()
+        except OSError:
+            break
+        flush_dir(p.parent)
 
 
 def install(root: Path, package: Package, reviewed: Plan, backup_root: Path, check=lambda: None, progress=lambda x: None):
@@ -352,7 +404,7 @@ def _install(root, package, reviewed, backup_root, check, progress):
         p = target(root, c["name"])
         if file_hash(p) != c["old"]:
             raise Refused(f"File changed since review: {c['name']}")
-        bytes_needed += len(package.files[c["name"]]) + (p.stat().st_size if c["old"] else 0)
+        bytes_needed += (len(package.files[c["name"]]) if c["new"] else 0) + (p.stat().st_size if c["old"] else 0)
     # A user or another application could change a file that was already
     # current after the review. Do not report a successful mixed release.
     for name in reviewed.same:
@@ -381,17 +433,19 @@ def _install(root, package, reviewed, backup_root, check, progress):
     # The OS lock excludes concurrent updates. Publish the complete journal
     # atomically before touching any application files.
     write_file(pending, encode(journal), None)
+    writes = [c for c in reviewed.changes if c["new"] is not None]
+    removals = [c for c in reviewed.changes if c["new"] is None]
     try:
-        for c in reviewed.changes:
+        for c in writes:
             check()
             progress("Installing " + c["name"])
             write_file(target(root, c["name"]), package.files[c["name"]], c["old"])
         check()
-        for c in reviewed.changes:
+        for c in writes:
             if file_hash(target(root, c["name"])) != c["new"]:
                 raise Refused("Final verification failed.")
         managed = dict(reviewed.before["files"])
-        for c in reviewed.changes:
+        for c in writes:
             if c["name"] != MIDI:
                 managed[c["name"]] = c["new"]
         for name in reviewed.same:
@@ -399,6 +453,17 @@ def _install(root, package, reviewed, backup_root, check, progress):
                 if file_hash(target(root, name)) != sha(package.files[name]):
                     raise Refused(f"Previously current file changed during installation: {name}")
                 managed[name] = sha(package.files[name])
+        # Every new file is verified. Only now remove the old files that they replace.
+        for c in removals:
+            check()
+            progress("Removing " + c["name"])
+            p = target(root, c["name"])
+            if file_hash(p) != c["old"]:
+                raise Refused(f"File changed during installation: {c['name']}")
+            p.unlink()
+            flush_dir(p.parent)
+            remove_empty_folders(root, c["name"])
+            managed.pop(c["name"], None)
         check()
         record = target(root, META + "/receipt.json")
         write_file(record, encode({"version": package.version, "files": managed}), file_hash(record))
@@ -428,8 +493,8 @@ def _recover(root, check, progress):
     seen = set()
     for c in j["changes"]:
         name = c["name"]
-        if (not allowed(name) or name in seen or not HASH.fullmatch(c["new"])
-                or c["old"] is not None and not HASH.fullmatch(c["old"])):
+        hashes = [h for h in (c["old"], c["new"]) if h is not None]  # None: no such file before or after.
+        if not allowed(name) or name in seen or not hashes or not all(HASH.fullmatch(h) for h in hashes):
             raise Refused("Invalid recovery journal.")
         seen.add(name)
         live = file_hash(target(root, name))
