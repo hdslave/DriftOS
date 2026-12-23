@@ -144,7 +144,7 @@ bool same(const T& a, const T& b)
         {
             if (! (a[i] == b[i]))
                 return false;
-            Pace::point();
+            Pace::point(2 * sizeof(a[i]));
         }
         return true;
     }
@@ -216,7 +216,7 @@ cbor::Value encodeValue(const T& v, const T& def)
                 if (! (v[i] == def[i]))
                     out.map().emplace_back(static_cast<long long>(i), encodeValue(v[i], def[i]));
                 if constexpr (sizeof(E) >= kLargePiece)
-                    Pace::point();
+                    Pace::point(2 * sizeof(E));
                 else
                     Pace::step();
             }

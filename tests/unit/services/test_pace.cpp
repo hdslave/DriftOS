@@ -117,6 +117,54 @@ TEST_CASE("save pace: a scene can rest between its patterns and tracks", "[servi
           here + base::kPatterns * (base::kScenes - 1));
 }
 
+TEST_CASE("save pace: once nobody waits any more it rests again, and the hurry is no piece of work",
+          "[services][autosave][pace]")
+{
+    Pace pace({.workNs = 0, .restNs = 0});
+    const Pace::Scope paced(pace);
+    pace.hurry();
+    Pace::point();
+    base::os::sleepForNs(200'000'000);
+    Pace::point();
+    CHECK(pace.rests() == 0);
+    pace.hurry(false);
+    Pace::point(); // work counts from here
+    CHECK(pace.rests() == 0);
+    Pace::point();
+    CHECK(pace.rests() == 1);
+    CHECK(pace.longestUs() < 150'000);
+    pace.hurry();
+    Pace::rest();
+    CHECK(pace.rests() == 1);
+    pace.hurry(false);
+    Pace::rest(); // asked for outright: at once
+    CHECK(pace.rests() == 2);
+}
+
+TEST_CASE("save pace: a piece of work is short in memory too", "[services][autosave][pace]")
+{
+    // Looking through a scene that holds nothing: far too quick for the time to end a piece.
+    const auto project = model::newProject();
+    const auto pieces = [](std::size_t bytes, const std::function<void()>& work)
+    {
+        Pace pace({.workNs = 3'600'000'000'000, .restNs = 0, .bytes = bytes});
+        const Pace::Scope paced(pace);
+        work();
+        return pace.rests();
+    };
+    constexpr std::size_t kPiece = 64 * 1024;
+    // The scene and the default one it is compared with: all of the patterns and the tracks.
+    constexpr auto kRead = 2 * (sizeof(model::Scene::patterns) + sizeof(model::Scene::tracks));
+    const auto rests = pieces(kPiece, [&] { (void) toCbor(project->scenes[1]); });
+    CHECK(rests >= kRead / (kPiece + 2 * sizeof(model::Pattern)));
+    CHECK(rests <= 2 * kRead / kPiece);
+    // A piece is the patterns that fill it.
+    constexpr auto kFill = (kPiece + sizeof(model::Pattern) - 1) / sizeof(model::Pattern);
+    CHECK(pieces(kPiece, [&] { (void) holdsOffsets(project->scenes[1]); }) == base::kPatterns / kFill);
+    CHECK(pieces(kPiece, [&] { (void) crc32c(std::vector<std::byte>(256 * 1024)); }) == 4);
+    CHECK(Pace::Rate {}.bytes == kPiece);
+}
+
 TEST_CASE("save pace: files can rest between them and inside a long copy", "[services][autosave][pace]")
 {
     const auto dir = scratch("files");
@@ -139,6 +187,22 @@ TEST_CASE("save pace: files can rest between them and inside a long copy", "[ser
     AtomicWriter carrying(dir / "Carried.sixteen");
     CHECK(points([&] { REQUIRE(carrying.carryOver(from / "carried")); }) >= 5);
     CHECK(points([&] { REQUIRE(carrying.commit()); }) >= 5); // each flushed
+}
+
+TEST_CASE("save pace: it rests around every call that writes, however little was done", "[services][autosave][pace]")
+{
+    const auto dir = scratch("around-writes");
+    Pace pace({.workNs = 3'600'000'000'000, .restNs = 0, .bytes = std::size_t {1} << 30});
+    const Pace::Scope paced(pace);
+    Pace::point(1000);
+    CHECK(pace.rests() == 0);
+    AtomicWriter writer(dir / "Song.sixteen");
+    CHECK(pace.rests() == 2); // before and after its folder is made
+    REQUIRE(writer.writeFile("a", std::string_view("1")));
+    CHECK(pace.rests() == 3);
+    REQUIRE(writer.writeFile("b", std::string_view("2")));
+    CHECK(pace.rests() == 4);
+    REQUIRE(writer.commit());
 }
 
 TEST_CASE("save pace: a paced save writes the same files, and only its own thread rests", "[services][autosave][pace]")
@@ -213,5 +277,7 @@ TEST_CASE("autosave: whoever waits for a background copy does not wait for its r
     const auto last = autosave->file();
     autosave.reset();
     CHECK(openBundle(last).value().project->scenes[2].tracks[1].volume == value);
-    CHECK(static_cast<double>(base::os::monotonicNs() - began) / 1e6 < kLongMs);
+    // (on a slow machine the copies themselves take their time: some twenty of them)
+    const double least = 40 * static_cast<double>(unpaced) / 1e6;
+    CHECK(static_cast<double>(base::os::monotonicNs() - began) / 1e6 < kLongMs + least);
 }

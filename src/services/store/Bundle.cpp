@@ -74,7 +74,7 @@ bool mixerLock(const model::StepLock& lock, const model::Scene& kinds) noexcept
 bool holdsSteps(const model::Scene& scene) noexcept
 {
     return std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const model::Pattern& pattern) {
-        Pace::point();
+        Pace::point(sizeof pattern);
         const auto stepped = [](const auto& track) {
             return std::any_of(track.begin(), track.end(), [](const auto& cell) { return cell != model::StepCell {}; });
         };
@@ -171,9 +171,10 @@ std::uint32_t crc32c(std::span<const std::byte> bytes) noexcept
     constexpr std::size_t kPiece = 32 * 1024;
     for (std::size_t from = 0; from < bytes.size(); from += kPiece)
     {
-        for (const auto b : bytes.subspan(from, std::min(kPiece, bytes.size() - from)))
+        const auto piece = bytes.subspan(from, std::min(kPiece, bytes.size() - from));
+        for (const auto b : piece)
             crc = table[(crc ^ static_cast<std::uint32_t>(b)) & 0xFFu] ^ (crc >> 8);
-        Pace::point();
+        Pace::point(piece.size());
     }
     return crc ^ 0xFFFFFFFFu;
 }
@@ -229,7 +230,7 @@ bool holdsOffsets(const model::Scene& scene) noexcept
     };
     return std::any_of(scene.tracks.begin(), scene.tracks.end(), trackOffset) ||
            std::any_of(scene.patterns.begin(), scene.patterns.end(), [&](const model::Pattern& pattern) {
-               Pace::point();
+               Pace::point(sizeof pattern + pattern.locks.size() * sizeof(model::StepLock));
                return std::any_of(pattern.locks.begin(), pattern.locks.end(),
                                   [](const model::StepLock& l) { return l.slot == model::LockSlot::Offset; }) ||
                       std::any_of(pattern.cells.begin(), pattern.cells.end(), [&](const auto& track) {
@@ -354,7 +355,7 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             const auto& scene = project.scenes[static_cast<std::size_t>(s)];
             // A four-bar scene keeps its original schema. Older builds open scenes with eight-bar data read-only.
             const bool extended = std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const auto& pattern) {
-                Pace::point();
+                Pace::point(sizeof pattern + pattern.locks.size() * sizeof(model::StepLock));
                 constexpr int kFourBarSteps = 4 * base::kStepsPerBar;
                 return pattern.hasSequenceAfter(kFourBarSteps);
             });

@@ -75,7 +75,7 @@ Result<void> makeFolders(const fs::path& folder)
 // Copies contents, including on mounts without hard links.
 Result<void> copyFile(const fs::path& from, const fs::path& to)
 {
-    if (auto r = base::os::copyFile(str(from), str(to), &Pace::point); ! r)
+    if (auto r = base::os::copyFile(str(from), str(to), []() noexcept { Pace::point(64 * 1024); }); ! r)
         return failure("copy", r.error());
     return {};
 }
@@ -293,8 +293,10 @@ AtomicWriter::AtomicWriter(Path bundle, Mode mode) : bundle_(std::move(bundle)),
         return;
     }
     std::error_code ec;
+    Pace::rest(); // the save was built in memory: from here on it writes
     if (! fs::create_directory(staging_, ec) && ! ec)
         ec = std::make_error_code(std::errc::file_exists);
+    Pace::rest();
     if (ec) // the staging folder is no name the user knows: its path is for the log
         initError_ = base::Error {
             "Could not save " + bundle_.stem().string() + ": " + base::os::systemReason(ec.value()),
@@ -333,7 +335,7 @@ Result<void> AtomicWriter::writeFile(const Path& relativePath, std::span<const s
     if (auto r = base::os::writeFileSynced(str(f), bytes); ! r)
         return failure("write", r.error());
     synced_.push_back(f);
-    Pace::point();
+    Pace::rest();
     return {};
 }
 

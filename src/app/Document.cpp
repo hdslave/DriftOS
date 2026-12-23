@@ -84,7 +84,7 @@ Document::Document(Config config)
 // A save between prepareSave() (UI thread) and finishSave() (UI thread); run() writes, on a worker or the caller.
 struct Document::SaveJob
 {
-    std::unique_ptr<model::Project> snapshot;
+    std::shared_ptr<const model::Project> snapshot;
     fs::path bundle; // the document's file once written (SAVE AS, the first SAVE): a failed save leaves it as it was
     fs::path writeBundle; // on USB, reached through the held directory, even if the mount point is detached
     std::optional<UsbVolume> volume;
@@ -102,6 +102,8 @@ struct Document::SaveJob
     bool fresh = false, as = false, installed = false, replacedOpenUsb = false;
     SaveDone done;
     base::Result<void> result;
+    // Someone waits for a SAVE: it works in the pieces of an autosave, a fifth of the time instead of a tenth.
+    store::Pace pace {{.restNs = 1'200'000}};
     std::atomic<bool> finished {false};
     base::os::Thread thread;
 
@@ -151,8 +153,7 @@ void Document::RemoveFolder::operator()(const fs::path* folder) const
 
 Document::~Document()
 {
-    if (job_)
-        (void) finishSave(false); // the UI that asked is gone
+    completeSave(false); // the UI that asked is gone
 }
 
 void Document::restored(fs::path copy)
@@ -356,14 +357,21 @@ void Document::setAutosave(const AutosaveChoice& choice) noexcept
 
 void Document::frame(double nowMs, bool playing)
 {
-    if (job_ && job_->finished.load(std::memory_order_acquire))
-        (void) finishSave(true);
+    playing_ = playing;
+    if (job_)
+    {
+        job_->pace.hurry(! playing);
+        if (job_->finished.load(std::memory_order_acquire))
+            (void) finishSave(true);
+    }
     bus_.flush();
+    if (request_ && (! playing || (autosave_.standAside() && autosave_.snapshot().step())))
+        startSave();
     // No copy while a save is written: it would carry the open file's name, which a SAVE AS leaves (only the new
     // name's copy is discarded when it finishes). The edits wait for the next tick after it.
-    if (! fileEditInProgress_ && ! job_)
+    if (! fileEditInProgress_ && ! saving())
         autosave_.tick(nowMs, playing);
-    if (! settled_ && ! job_ && nowMs - startedMs_ >= store::Resume::kSettleMs)
+    if (! settled_ && ! saving() && nowMs - startedMs_ >= store::Resume::kSettleMs)
     {
         resume_.settle();
         settled_ = true;
@@ -419,6 +427,7 @@ base::Result<void> Document::applyOpen(PreparedOpen prepared)
 {
     if (prepared.volume && ! openUsbVolume(*prepared.volume))
         return base::Result<void>::failure("The selected USB location is unavailable", prepared.bundle.string());
+    waitForSave(); // it is of the project still open
     auto& opened = prepared.opened;
     protection_ = {opened.damagedChunks, opened.readOnly};
     unread_ = opened.unreadScenes;
@@ -518,7 +527,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     autosave_.waitForWrite();
     job->options.recordingsFrom = {autosave_.file(), restoredFrom_};
     job->state = bus_.beginCheckpoint();
-    job->snapshot = std::make_unique<model::Project>(bus_.project());
+    job->snapshot = autosave_.snapshot().take(); // what frame() has not copied yet is copied here
     job->selection = selection_;
     ++saveSerial_; // even a reported sync failure can leave a published bundle
     job_ = std::move(job);
@@ -529,7 +538,12 @@ base::Result<void> Document::finishSave(bool notify)
 {
     auto job = std::move(job_);
     if (job->thread.joinable())
+    {
+        job->pace.hurry();
         job->thread.join();
+        APP_LOG_DEBUG("doc", "save: %u rests, longest piece of work %u us", static_cast<unsigned>(job->pace.rests()),
+                      static_cast<unsigned>(job->pace.longestUs()));
+    }
     if (job->result)
     {
         protection_ = {};
@@ -565,10 +579,21 @@ base::Result<void> Document::finishSave(bool notify)
     return job->result;
 }
 
-void Document::waitForSave()
+void Document::waitForSave() { completeSave(true); }
+
+void Document::completeSave(bool notify)
 {
-    if (job_)
-        (void) finishSave(true);
+    while (saving()) // again for a save that a completion asked for
+    {
+        if (request_)
+        {
+            if (! notify)
+                request_->done = {};
+            startSave();
+        }
+        if (job_)
+            (void) finishSave(notify);
+    }
 }
 
 base::Result<void> Document::save()
@@ -589,14 +614,33 @@ base::Result<void> Document::saveAs(const fs::path& bundle)
 
 void Document::saveInBackground(const fs::path& bundle, SaveDone done, std::optional<UsbVolume> volume)
 {
-    if (auto r = prepareSave(bundle, ! bundle.empty(), std::move(volume)); ! r)
+    waitForSave();
+    request_ = SaveRequest {bundle, std::move(done), std::move(volume)};
+    if (! playing_ || fileEditInProgress_ || readOnly()) // (those two refuse it)
+        startSave();
+    else if (beforeSave_) // what it changes, before that is copied; the save asks it again and reports a failure
+        (void) beforeSave_({});
+}
+
+void Document::startSave()
+{
+    auto request = std::move(*request_);
+    request_.reset();
+    if (auto r = prepareSave(request.bundle, ! request.bundle.empty(), std::move(request.volume)); ! r)
     {
-        if (done)
-            done(r);
+        APP_LOG_WARN("doc", "save not started: %s (%s)", r.error().message.c_str(), r.error().detail.c_str());
+        autosave_.snapshot().release();
+        if (request.done)
+            request.done(r);
         return;
     }
-    job_->done = std::move(done);
-    auto body = [raw = job_.get(), &resume = resume_] { raw->run(resume); };
+    job_->done = std::move(request.done);
+    job_->pace.hurry(! playing_);
+    auto body = [raw = job_.get(), &resume = resume_]
+    {
+        const store::Pace::Scope paced(raw->pace);
+        raw->run(resume);
+    };
     auto started = config_.threads != nullptr
                        ? base::threads::spawn(*config_.threads, base::threads::Role::Worker, body, "save")
                        : base::os::Thread::start({.name = "save"}, body);
@@ -639,8 +683,7 @@ void Document::moved(const fs::path& bundle)
 
 void Document::shutdown()
 {
-    if (job_)
-        (void) finishSave(false); // leaving: no screen to tell
+    completeSave(false); // leaving: no screen to tell
     if (bus_.dirty())
     {
         bus_.flush();

@@ -1345,7 +1345,7 @@ A project saves the music and references to its audio. Copy the samples too when
 
 ### Recovery and undo
 
-RESUME can reopen the working session. With RESUME OFF, each start is a new project and unsaved changes are not brought back, so SAVE before you switch off. AUTOSAVE makes a recovery copy once a change has gone unsaved for 1 or 5 minutes. OFF stops these copies. SAVE updates the named file.
+RESUME can reopen the working session. With RESUME OFF, each start is a new project and unsaved changes are not brought back, so SAVE before you switch off. AUTOSAVE makes a recovery copy once a change has gone unsaved for 1 or 5 minutes, or for 5 minutes while the song plays. OFF stops these copies. SAVE updates the named file. While the song plays, DriftOS writes both a little at a time to protect the sound, so a SAVE takes longer than with the transport stopped.
 
 Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back only after POWER or the exit to the boot menu, so SAVE it once.
 

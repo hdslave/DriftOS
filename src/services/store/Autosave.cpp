@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <system_error>
+#include <utility>
 
 namespace services::store
 {
@@ -21,7 +22,7 @@ struct Autosave::Job
 {
     explicit Job(Pace::Rate rate) noexcept : pace(rate) {}
 
-    std::unique_ptr<model::Project> snapshot;
+    std::shared_ptr<const model::Project> snapshot;
     fs::path file;
     SaveOptions options;
     edit::DirtyChunks taken;
@@ -57,7 +58,7 @@ struct Autosave::Job
     }
 };
 
-Autosave::Autosave(edit::CommandBus& bus, Config config) : bus_(bus), config_(std::move(config))
+Autosave::Autosave(edit::CommandBus& bus, Config config) : bus_(bus), config_(std::move(config)), snapshot_(bus)
 {
     changes_ = bus_.subscribe(
         [this](const edit::ChangeSet& c)
@@ -134,8 +135,7 @@ std::optional<fs::path> Autosave::newerThan(const fs::path& folder, const std::s
 
 void Autosave::setTarget(std::string name, fs::path bundle)
 {
-    if (job_)
-        job_->join(), finish();
+    waitForWrite();
     name_ = name.empty() ? std::string("untitled") : std::move(name);
     bundle_ = std::move(bundle);
     base_ = stampOf(bundle_);
@@ -170,6 +170,7 @@ void Autosave::tick(double nowMs, bool playing)
             pending_ = {};
         }
         pendingSinceMs_.reset();
+        stopCopying();
         return;
     }
     if (! pending_.any())
@@ -178,14 +179,32 @@ void Autosave::tick(double nowMs, bool playing)
         pendingSinceMs_ = nowMs;
     const double interval = playing ? std::max(config_.playingIntervalMs, config_.idleIntervalMs)
                                     : config_.idleIntervalMs;
-    if (enabled_ && nowMs - *pendingSinceMs_ >= interval)
+    if (! enabled_)
+        return stopCopying();
+    copying_ = copying_ || nowMs - *pendingSinceMs_ >= interval;
+    if (copying_ && snapshot_.step())
         writeNow();
+}
+
+void Autosave::stopCopying() noexcept
+{
+    if (std::exchange(copying_, false))
+        snapshot_.release();
+}
+
+bool Autosave::standAside()
+{
+    stopCopying();
+    if (job_ && job_->done.load(std::memory_order_acquire))
+        finish();
+    return job_ == nullptr;
 }
 
 std::shared_ptr<Autosave::Job> Autosave::prepare()
 {
     auto job = std::make_shared<Job>(config_.pace);
-    job->snapshot = std::make_unique<model::Project>(bus_.project());
+    job->snapshot = snapshot_.take(); // what tick() has not copied yet is copied here
+    copying_ = false;
     job->file = file();
     job->full = full_;
     job->taken = pending_;
@@ -233,6 +252,7 @@ bool Autosave::writeNow()
     }
     job->thread = std::move(started.value());
     job_ = std::move(job);
+    APP_LOG_DEBUG("autosave", "writing %s", job_->file.string().c_str());
     return true;
 }
 
@@ -279,6 +299,7 @@ void Autosave::finish()
 
 void Autosave::waitForWrite()
 {
+    stopCopying();
     if (job_)
     {
         job_->join();

@@ -1,7 +1,8 @@
 // Autosave (plan §11.1; v1 PRJ-030/031 ported to bundles): a copy of the edited project in
 // <system>/autosave/<name>.sixteen — never the user's bundle — written on a worker from a snapshot, rewriting only the
-// chunks changed since the last copy (the rest is hard-linked by the bundle writer). The worker rests between short
-// pieces of work (Pace.h), so a copy made while music plays leaves the audio thread its share of the memory bus.
+// chunks changed since the last copy (the rest is hard-linked by the bundle writer). Neither the snapshot (a piece per
+// tick(), ProjectCopy.h) nor the writing (Pace.h) is done in one go, so a copy made while music plays leaves the audio
+// thread its share of the cache and the memory bus.
 // A project without a saved bundle uses <system>/autosave/untitled/<name>.sixteen.
 //
 // When: tick() (once per UI-loop iteration, after the bus's flush) writes when the project has unsaved changes not in
@@ -14,7 +15,7 @@
 //
 // The copy's autosave.cbor names the project and the bundle state the edits started from (the CRC of the bundle's
 // manifest), so newerThan() needs no clock — the unit's clock restarts at 2016 on every boot.
-// Cost on the message thread: one copy of the model into the snapshot (≈ 4 MB).
+// Cost on the message thread: the scenes changed since the last snapshot, 48 KB of them a tick.
 #pragma once
 
 #include "base/Limits.h"
@@ -22,6 +23,7 @@
 #include "base/threads/ThreadMap.h"
 #include "edit/CommandBus.h"
 #include "services/store/Pace.h"
+#include "services/store/ProjectCopy.h"
 
 #include <bitset>
 #include <cstdint>
@@ -85,6 +87,10 @@ public:
     bool writeNow();                       // starts a write; false when nothing is unsaved or one runs
     base::Result<void> writeBlocking();    // waits for a write in flight, then writes on the caller if needed
     void waitForWrite();                    // finish the current write, keeping pending edits
+    // Another save of the project comes first: no copy starts while this is called every frame instead of tick(). A
+    // write in flight keeps its pace. True once none is.
+    bool standAside();
+    ProjectCopy& snapshot() noexcept { return snapshot_; } // for that save too
     void refreshBase();                     // a maintenance edit changed the saved bundle
     // The user saved the bundle: the copy is stale. `since`: chunks edited after the save's snapshot (a background
     // save), still unsaved, so the next copy holds them.
@@ -93,7 +99,7 @@ public:
     // what it finds nowhere else, as a SAVE does. "" = none.
     void keepRecordingsFrom(std::filesystem::path copy) { recordingsFrom_ = std::move(copy); }
 
-    bool busy() const noexcept { return job_ != nullptr; }
+    bool busy() const noexcept { return copying_ || job_ != nullptr; } // taking a snapshot or writing it
     int writes() const noexcept { return writes_; }
     std::filesystem::path file() const { return fileFor(config_.folder, name_, bundle_.empty()); }
     std::function<void(const base::Result<void>&)> onWritten; // message thread, after each write
@@ -111,6 +117,7 @@ private:
     bool unsaved() const noexcept;
     std::shared_ptr<Job> prepare();
     void finish();
+    void stopCopying() noexcept;
     void discardCopy();
 
     edit::CommandBus& bus_;
@@ -126,6 +133,8 @@ private:
     std::filesystem::path importFolder_;
     std::uint32_t base_ = 0;
     Protection protection_ {};
+    ProjectCopy snapshot_; // before the job that reads it
+    bool copying_ = false; // a copy is due: tick() takes its snapshot
     std::shared_ptr<Job> job_;
     bool enabled_ = true;
     int writes_ = 0;

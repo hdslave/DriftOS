@@ -13,6 +13,7 @@ app_module(services
         store/Cbor.cpp
         store/JsonDump.cpp
         store/Pace.cpp
+        store/ProjectCopy.cpp
         store/Resume.cpp
         library/AudioFile.cpp
         library/CompressedAudio.cpp
