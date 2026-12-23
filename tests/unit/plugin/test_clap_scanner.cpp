@@ -327,3 +327,48 @@ TEST_CASE("scanner: first search root wins even with duplicates in an old cache"
     CHECK(current.find(winner.string()) == nullptr);
     CHECK(plugin::host::resolveBinary(ref, current).value() == canonical(fallback));
 }
+
+TEST_CASE("scanner: a renamed release wins over its old file in the same search root", "[plugin][scan]")
+{
+    TempDir t;
+    const auto shared = fs::path(t.path) / "z-stick" / "Plugins";
+    const auto other = fs::path(t.path) / "a-other";
+    fs::create_directories(shared / "nested");
+    fs::create_directories(other);
+    const auto canonical = [](const fs::path& p) { return fs::weakly_canonical(p).string(); };
+    const std::string id = "org.freesp16.example-synth";
+    // Each old file name. A FAT32 stick can hold it in another case.
+    const auto [oldName, newName] = GENERATE(table<std::string, std::string>({{"Syllable.clap", "Zilla.clap"},
+                                                                              {"SYLLABLE.CLAP", "Zilla.clap"},
+                                                                              {"minitonic.clap", "Fonic.clap"},
+                                                                              {"Riptide.clap", "Mist.clap"},
+                                                                              {"TB-MPC-3-P-0.clap", "Slink.clap"},
+                                                                              {"TB-MPC-3-P-0.clap", "nested/z.clap"}}));
+    CAPTURE(oldName, newName);
+    const auto old = shared / oldName;
+    fs::copy_file(plugintest::exampleSynth(), old);
+    Scanner s(options(t));
+    const plugin::host::PluginRef ref {id, canonical(old), {}, {}, false};
+
+    // Alone, or before a copy in a later search root, the old file still loads.
+    const auto later = other / "a.clap";
+    fs::copy_file(plugintest::exampleSynth(), later);
+    s.scanAll({shared.string(), other.string()});
+    REQUIRE(s.files().size() == 2);
+    CHECK(s.files()[0].path == canonical(old));
+    CHECK(s.files()[0].plugins.at(0).usable());
+    CHECK(s.files()[1].plugins.at(0).shadowedBy == canonical(old));
+    CHECK(plugin::host::resolveBinary(ref, s).value() == canonical(old));
+
+    // Beside the renamed release it is the duplicate, and a project that names the old file gets the release.
+    const auto release = shared / newName;
+    fs::copy_file(plugintest::exampleSynth(), release);
+    s.scanAll({shared.string(), other.string()});
+    REQUIRE(s.files().size() == 3);
+    CHECK(s.files()[0].path == canonical(release));
+    CHECK(s.files()[0].plugins.at(0).usable());
+    CHECK(s.files()[1].path == canonical(old));
+    CHECK(s.files()[1].plugins.at(0).shadowedBy == canonical(release));
+    CHECK(s.files()[2].plugins.at(0).shadowedBy == canonical(release));
+    CHECK(plugin::host::resolveBinary(ref, s).value() == canonical(release));
+}

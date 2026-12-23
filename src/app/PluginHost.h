@@ -42,6 +42,7 @@
 #pragma once
 
 #include "app/PluginPresets.h"
+#include "domain/Recorder.h"
 #include "domain/Render.h"
 
 #include "plugin/clap/DsoRegistry.h"
@@ -195,6 +196,14 @@ public:
     // For new user selections. Project recall, undo, render and preset replacement keep their normal paths.
     // `alsoActive`: instruments the same edit brings live in other scenes (the playing and the queued one).
     base::Result<void> checkSelection(int scene, bool replacing, int requested = 1, int alsoActive = 0) const;
+    // MOTION RECORD of the plug-ins of a track, instrument and inserts (the SEND and MASTER ones belong to none).
+    // takeMotion: once a UI frame, after frame(): what the player moved on those of `scene` since the last call
+    // (Instance::takeMoved); moves in another scene are dropped. setMotionRest: domain::Recorder's onLive and
+    // onTakeOver for a plug-in parameter's lane.
+    using Moved = std::function<void(int track, const domain::PluginTarget& target, double value)>;
+    void takeMotion(int scene, const Moved& moved);
+    void setMotionRest(int scene, int track, std::string_view key, plugin::clap::Instance::MotionRest why, bool on);
+
     bool audioLoadHigh() const; // UI redraws use the latest audio period's DSP load.
     void scanAtBoot() { startScan(false); } // synchronous, before audio starts
     void requestScan() { startScan(opt_.background); } // first use if boot skipped the scan
@@ -218,6 +227,8 @@ public:
     std::unique_ptr<PresetSlot> presetFxSlot(int scene, int slot, int track);
 
 private:
+    // The live plug-in in `insert` (-1: the instrument) of (scene, track), or null.
+    plugin::clap::Instance* liveInsert(int scene, int track, int insert) noexcept;
     // Paced loading: whether a slot of `scene` that needs `ref`'s binary is mounted this frame (its binary loaded by
     // the loader, or failed to; a mount left for this frame). Always true when paced loading is off.
     bool readyToMount(const plugin::host::PluginRef& ref, int scene);
@@ -284,5 +295,6 @@ private:
     std::uint64_t project_; // the bus's generation the slots were reconciled with
     std::unique_ptr<plugin::clap::LibraryLoader> loader_; // paced loading (Options::pacedLoading)
     int mountsLeft_ = 0;                                  // of this frame's reconcile (Options::mountsPerFrame)
+    std::vector<plugin::clap::ParamValue> moved_;         // takeMotion()'s
 };
 } // namespace app

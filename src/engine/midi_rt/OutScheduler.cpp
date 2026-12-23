@@ -332,6 +332,7 @@ int OutScheduler::soundingCount() const noexcept
 void OutScheduler::endBlock() noexcept
 {
     const std::int64_t end = blockStart_ + kBlockFrames;
+    const int queued = numEvents_;
     for (int i = 0; i < numOffs_;)
     {
         const PendingOff o = offs_[static_cast<std::size_t>(i)];
@@ -343,6 +344,13 @@ void OutScheduler::endBlock() noexcept
         }
         else
             ++i;
+    }
+    // A note that ends where another starts ends first, or a monophonic synth slides: the due Offs go ahead of what the
+    // block queued, and the sort keeps them there on their frame. (A note's own On is always on an earlier frame.)
+    if (queued != 0 && queued != numEvents_)
+    {
+        std::rotate(events_.begin(), events_.begin() + queued, events_.begin() + numEvents_);
+        std::rotate(eventOwners_.begin(), eventOwners_.begin() + queued, eventOwners_.begin() + numEvents_);
     }
     // Stable insertion sort by (frame, frac, order): a block holds few messages, already ordered input costs n
     // compares. Transport and clock go before channel messages at the same time (§9.2; orderOf in MidiWire).

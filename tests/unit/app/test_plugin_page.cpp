@@ -12,6 +12,7 @@
 #include "app/ModelParamSource.h"
 #include "app/PluginHost.h"
 #include "app/PowerHost.h"
+#include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/track/TrackShared.h"
@@ -21,6 +22,7 @@
 #include "domain/PluginState.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "gui/screens/browse/BrowseView.h"
 #include "gui/screens/motion/ClipEditor.h"
 #include "gui/screens/motion/MatrixView.h"
 #include "gui/screens/motion/MotionView.h"
@@ -35,6 +37,8 @@
 #include "plugin/clap/StateFiles.h"
 #include "services/store/Bundle.h"
 #include "unit/plugin/PluginTestUtil.h"
+
+#include "fixtures/clap/Screen1Introspect.h"
 
 #include "SynthCore.h"
 
@@ -546,6 +550,219 @@ TEST_CASE("GENERATE hands its notes to a plug-in that was playing its own patter
     generate(true);
     generate(false);
     CHECK(inst.value(kMode) == 1.0);
+}
+
+TEST_CASE("plugin page: a plug-in opens BROWSE for a file, gets the one the player loads and is returned to",
+          "[app][plugin][page][sample-menu]")
+{
+    using gui::screens::BrowseView;
+    using Kind = hal::ControlEvent::Kind;
+    // On the unit the library is a folder of the boot stick under another name: the plug-in keeps the stick's.
+    const bool unit = GENERATE(false, true);
+    CAPTURE(unit);
+    Rig rig;
+    const auto stick = rig.dir / "stick", onStick = stick / "driftos-data" / "driftos";
+    const auto lib = unit ? rig.dir / "data" / "driftos" : rig.dir / "lib";
+    if (unit)
+    {
+        fs::create_directories(onStick);
+        fs::create_directory_symlink(stick / "driftos-data", rig.dir / "data"); // (a bind mount there)
+    }
+    fs::create_directories(lib / "Samples" / "Drums");
+    const auto wav = [](const fs::path& file) { // 100 frames, mono, 16 bits, 44.1 kHz
+        std::string bytes(
+            "RIFF\xec\0\0\0WAVEfmt \x10\0\0\0\1\0\1\0\x44\xac\0\0\x88\x58\1\0\2\0\x10\0data\xc8\0\0\0", 44);
+        bytes.resize(244);
+        std::ofstream(file, std::ios::binary) << bytes;
+    };
+    for (const char* name : {"clap.wav", "kick.wav", "loop.mp3", "snare.wav"}) // (readable: only its type is wrong)
+        wav(lib / "Samples" / "Drums" / name);
+    std::ofstream(lib / "Samples" / "Drums" / "broken.wav") << "RIFF";
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }, unit ? stick : fs::path {});
+    CHECK(samples.pathOnStick("/elsewhere/a.wav") == "/elsewhere/a.wav");
+    CHECK(samples.pathInLibrary(rig.dir / "library/a.wav") == rig.dir / "library/a.wav");
+    CHECK(samples.pathInLibrary(samples.pathOnStick(lib / "Samples/a.wav")) == lib / "Samples/a.wav");
+    auto plugins = rig.host();
+    makePlugin(*rig.bus, rig.engine, "test.screen1", "Screen one");
+    plugins->frame(0, 0, -1);
+    app::AppContext ctx;
+    ctx.plugins = plugins.get();
+    ctx.samples = &samples;
+    std::vector<fs::path> trashed;
+    app::GuiHost gui(*rig.bus, nullptr, APP_SOURCE_DIR "/resources/atlas", {}, ctx);
+    gui.context().trashSample = [&](const fs::path& file, const std::function<void()>&) { // (in place of its own)
+        trashed.push_back(file);
+        return true;
+    };
+    auto& shell = gui.shell();
+    platform::shared::MemorySurface screen({800, 480});
+    double now = 10;
+    const auto draw = [&](int frames = 3) { // the folders are read on the library's worker
+        while (frames-- > 0)
+        {
+            samples.workers().drain();
+            samples.frame();
+            gui.frame(screen, now += 32);
+        }
+    };
+    const auto key = [&](hal::Control control) {
+        gui.control({Kind::Press, control}, now += 10);
+        gui.control({Kind::Release, control}, now += 10);
+        draw();
+    };
+    const auto browser = [&] { return shell.viewAs<BrowseView>("browse"); };
+    const auto rowOf = [&](std::string_view name) {
+        const auto rows = browser()->rows;
+        for (std::size_t i = 0; i < rows.size(); ++i)
+            if (rows[i].name == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    const auto at = [&](std::string_view id) { return shell.current().id == id; };
+    auto& fx = *static_cast<Screen1Introspect*>(
+        const_cast<void*>(plugins->tracks().node(0, 0)->instance().extension(SCREEN1_EXT_INTROSPECT)));
+    fx.reset();
+    const auto drums = (unit ? onStick : lib) / "Samples" / "Drums"; // as the plug-in names it
+    const auto kick = (drums / "kick.wav").string(), snare = (drums / "snare.wav").string();
+
+    REQUIRE(shell.open("track.menu"));
+    CHECK_FALSE(fx.askMenu(2, "KICK", kick.c_str(), "wav")); // its page is not open
+    REQUIRE(shell.open("track.plugin"));
+    draw();
+    const auto before = rig.bus->project();
+    REQUIRE(fx.askMenu(2, "Kick", kick.c_str(), "wav"));
+    CHECK(at("track.plugin")); // never inside the plug-in's call
+    draw();
+    REQUIRE(at("plugin.browse"));
+
+    // The tree is open down to the drum's file, which is marked; files the plug-in cannot read are greyed out.
+    const auto* v = browser();
+    CHECK(v->title == "LOAD TO KICK");
+    REQUIRE(rowOf("kick.wav") >= 0);
+    CHECK(v->focusRow == rowOf("kick.wav"));
+    CHECK(v->rows[static_cast<std::size_t>(rowOf("kick.wav"))].assigned);
+    CHECK_FALSE(v->assignedEmpty);
+    REQUIRE(rowOf("loop.mp3") >= 0);
+    CHECK(v->rows[static_cast<std::size_t>(rowOf("loop.mp3"))].disabled);
+    CHECK_FALSE(v->info[static_cast<std::size_t>(rowOf("loop.mp3"))].loadable);
+    CHECK(v->info[static_cast<std::size_t>(rowOf("loop.mp3"))].otherType);
+    CHECK_FALSE(shell.command({"browse.loadPick", rowOf("loop.mp3"), 0, 0}));
+    REQUIRE(rowOf("broken.wav") >= 0); // the right type, but nothing to read
+    CHECK_FALSE(v->info[static_cast<std::size_t>(rowOf("broken.wav"))].loadable);
+    CHECK_FALSE(v->info[static_cast<std::size_t>(rowOf("broken.wav"))].otherType);
+    CHECK(fx.menuLoads == 0);
+
+    // A push hands the file over. The menu stays for the next try and the track itself is untouched.
+    gui.control({Kind::Turn, hal::Control::Selector, 1}, now += 10);
+    draw();
+    REQUIRE(rowOf("snare.wav") > rowOf("loop.mp3"));
+    gui.control({Kind::Turn, hal::Control::Selector, 1}, now += 10);
+    draw();
+    key(hal::Control::SelectorPush);
+    CHECK(fx.menuLoads == 1);
+    CHECK(fx.menuTarget == 2u);
+    CHECK(std::string(fx.menuPath) == snare);
+    CHECK(at("plugin.browse"));
+    CHECK(browser()->rows[static_cast<std::size_t>(rowOf("snare.wav"))].assigned);
+    CHECK_FALSE(browser()->rows[static_cast<std::size_t>(rowOf("kick.wav"))].assigned);
+    CHECK(rig.slot().id == "test.screen1");
+    CHECK(rig.bus->project().scenes[0].tracks[0].playback.sample.empty());
+    CHECK(rig.bus->project() == before);
+    CHECK_FALSE(shell.command({"browse.trash", rowOf("snare.wav"), 0, 0})); // the plug-in plays it
+    CHECK(trashed.empty());
+    CHECK(shell.command({"browse.trash", rowOf("kick.wav"), 0, 0}));
+    CHECK(trashed == std::vector<fs::path> {lib / "Samples/Drums/kick.wav"});
+
+    // A refusal says why and changes nothing.
+    fx.menuRefuses = true;
+    REQUIRE(shell.command({"browse.loadPick", rowOf("clap.wav"), 0, 0}));
+    draw();
+    CHECK(shell.popupOpen());
+    CHECK(browser()->rows[static_cast<std::size_t>(rowOf("snare.wav"))].assigned);
+    shell.back();
+    draw();
+    REQUIRE_FALSE(shell.popupOpen());
+
+    // The BACK button returns to the plug-in, and its own BACK does not come here again.
+    CHECK(fx.menuCloses == 0);
+    shell.backFromButton();
+    draw();
+    CHECK(at("track.plugin"));
+    CHECK(fx.menuCloses == 1);
+    shell.back();
+    draw();
+    CHECK(at("track.menu"));
+
+    // HOME ends the choice too; BACK from HOME is the plug-in's page.
+    REQUIRE(shell.open("track.plugin"));
+    draw();
+    REQUIRE(fx.askMenu(5, nullptr, nullptr, nullptr));
+    draw();
+    REQUIRE(at("plugin.browse"));
+    CHECK(browser()->assignedEmpty);
+    CHECK_FALSE(browser()->rows[static_cast<std::size_t>(rowOf("loop.mp3"))].disabled); // it reads every type
+    shell.selectTrack(3); // a pad plays, the file still goes to track 1's plug-in
+    CHECK(shell.state().selectedTrack == 1);
+    shell.home();
+    draw();
+    CHECK(fx.menuCloses == 2);
+    CHECK(fx.menuTarget == 5u);
+    shell.back();
+    draw();
+    CHECK(at("track.plugin"));
+
+    // BROWSE was left on a text search: the plug-in's menu still opens at its own file.
+    REQUIRE(shell.open("track.browse"));
+    draw();
+    REQUIRE(shell.command({"browse.search.clap"}));
+    draw();
+    REQUIRE(browser()->title == "TEXT: \"clap\"");
+    REQUIRE(shell.open("track.plugin"));
+    draw();
+    REQUIRE(fx.askMenu(2, "Kick", kick.c_str(), "wav"));
+    draw();
+    REQUIRE(at("plugin.browse"));
+    CHECK(browser()->title == "LOAD TO KICK");
+    REQUIRE(rowOf("kick.wav") >= 0);
+    CHECK(browser()->focusRow == rowOf("kick.wav"));
+    shell.backFromButton();
+    draw();
+    REQUIRE(at("track.plugin"));
+    CHECK(fx.menuCloses == 3);
+
+    // The plug-in goes while the menu is open: the menu goes with it.
+    REQUIRE(fx.askMenu(6, "SNARE", nullptr, "wav"));
+    draw();
+    REQUIRE(at("plugin.browse"));
+    REQUIRE(domain::plugins::setTrackPlugin(*rig.bus, 0, 0, {}, {}));
+    plugins->frame(now, 0, -1);
+    draw();
+    CHECK(at("track.plugin"));
+    CHECK(fx.menuCloses == 4);
+
+    // The track's own BROWSE is what it was.
+    REQUIRE(shell.open("track.browse"));
+    draw();
+    CHECK(browser()->title.empty());
+    CHECK_FALSE(shell.command({"browse.loadPick", rowOf("kick.wav"), 0, 0}));
+    CHECK(fx.menuLoads == 2);
+
+    // The player opens another page and the plug-in goes before the next frame is drawn: that page stays.
+    makePlugin(*rig.bus, rig.engine, "test.screen1", "Screen one");
+    plugins->frame(now, 0, -1);
+    REQUIRE(shell.open("track.plugin"));
+    draw();
+    auto& again = *static_cast<Screen1Introspect*>(
+        const_cast<void*>(plugins->tracks().node(0, 0)->instance().extension(SCREEN1_EXT_INTROSPECT)));
+    REQUIRE(again.askMenu(1, nullptr, nullptr, nullptr));
+    draw();
+    REQUIRE(at("plugin.browse"));
+    REQUIRE(shell.open("sampling.edit"));
+    REQUIRE(domain::plugins::setTrackPlugin(*rig.bus, 0, 0, {}, {}));
+    plugins->frame(now, 0, -1);
+    CHECK_FALSE(shell.command({"plugin.reset", 0, 0, 0})); // the page's part notices, and the choice ends
+    draw();
+    CHECK(at("sampling.edit"));
 }
 
 TEST_CASE("plugin page: the encoders turn the live plug-in's remote-controls page; SHIFT turns slots 7 and 8",

@@ -588,11 +588,20 @@ std::vector<fs::path> otherDevices(const fs::path& projects)
     return out;
 }
 
+bool refusesFolders(const fs::path& folder)
+{
+    std::error_code ec, ignored;
+    const auto probe = folder / "driftos-test";
+    if (fs::create_directory(probe, ec))
+        fs::remove(probe, ignored);
+    return ec.value() == EROFS;
+}
+
 // A folder on a read-only file system, if there is one ("" if not). No user can make a folder in these two anyway.
 fs::path readOnlyFolder()
 {
     for (const fs::path folder : {"/sys", "/System/Library"})
-        if (std::error_code ec; ! fs::create_directory(folder / "driftos-test", ec) && ec.value() == EROFS)
+        if (refusesFolders(folder))
             return folder;
     return {};
 }
@@ -1320,7 +1329,8 @@ TEST_CASE("Frame area: on a read-only DriftOS stick, messages name that stick an
 TEST_CASE("Frame area: SAVE TO USB names the USB stick that refuses it", "[usb-project]")
 {
     const auto stick = readOnlyFolder();
-    if (stick.empty())
+    // The save writes through the opened folder. Under qemu-arm that is the sysroot's own /sys, which can be written.
+    if (const auto opened = base::os::OpenDirectory::open(stick.string()); ! opened || ! refusesFolders(opened->path()))
         SKIP("needs a read-only file system");
     UsbRig rig("usb-refuses", {stick}); // listed as one that can be written
     std::string error;

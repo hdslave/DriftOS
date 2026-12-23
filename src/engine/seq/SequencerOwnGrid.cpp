@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <optional>
 
 namespace engine::seq
 {
@@ -339,10 +340,8 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)
-            {
-                const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);
-                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router, dry);
-            }
+                schedule({blockStart_ + frame + framesForGate(gate), e.noteId, e.track, dry, true, at + gatePpq(gate, 0.0)},
+                         router);
         }
     }
     return whole ? until : a;

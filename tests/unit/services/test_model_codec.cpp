@@ -50,6 +50,16 @@ struct Top
     Kind solo = Kind::A;
     friend bool operator==(const Top&, const Top&) = default;
 };
+// model::MotionLane as builds before the plug-in lanes had it.
+struct OldMotionLane
+{
+    std::string param {};
+    int pattern = 0;
+    std::vector<model::MotionPoint> points {};
+    model::Unknown unknown {};
+    bool enabled = true;
+    friend bool operator==(const OldMotionLane&, const OldMotionLane&) = default;
+};
 } // namespace codec_probe
 
 template <>
@@ -80,6 +90,16 @@ struct model::Reflect<codec_probe::Top>
     static constexpr auto fields = std::make_tuple(Field<S, std::vector<codec_probe::Outer>> {&S::outers, 1, "outers", ""},
                                                    Field<S, std::vector<codec_probe::Kind>> {&S::plain, 2, "plain", ""},
                                                    Field<S, codec_probe::Kind> {&S::solo, 3, "solo", ""}, FieldsEnd {});
+};
+template <>
+struct model::Reflect<codec_probe::OldMotionLane>
+{
+    using S = codec_probe::OldMotionLane;
+    static constexpr std::string_view name = "MotionLane";
+    static constexpr auto fields = std::make_tuple(Field<S, std::string> {&S::param, 1, "param", ""},
+                                                   Field<S, int> {&S::pattern, 2, "pattern", ""},
+                                                   Field<S, std::vector<model::MotionPoint>> {&S::points, 3, "points", ""},
+                                                   Field<S, bool> {&S::enabled, 4, "enabled", ""}, FieldsEnd {});
 };
 
 namespace
@@ -220,6 +240,33 @@ TEST_CASE("model codec: External Synth AUDIO IN is tag 33, absent while OFF", "[
         fromCbor(saved, back, report);
         CHECK(back == t);
     }
+    CHECK(report.warnings.empty());
+}
+
+TEST_CASE("model codec: slice sounds are tag 7, absent while no slice has one", "[services][codec][slice-sound]")
+{
+    DecodeReport report;
+    const model::SliceSettings none;
+    CHECK(toCbor(none).map().empty()); // an old project's bytes stay the same
+    model::SliceSettings loaded;       // one saved before slice sounds loads without any
+    fromCbor(toCbor(none), loaded, report);
+    CHECK(loaded.sounds.empty());
+
+    model::SliceSettings s;
+    s.sounds = {{}, {.reverse = true, .pitchCents = -700, .levelTenths = 25}};
+    const auto saved = toCbor(s);
+    const auto* sounds = saved.find(7);
+    REQUIRE(sounds != nullptr);
+    REQUIRE(sounds->isArray());
+    REQUIRE(sounds->asArray().size() == 2);
+    CHECK(sounds->asArray()[0].asMap().empty());
+    const auto& one = sounds->asArray()[1];
+    CHECK(one.find(1)->asBool());
+    CHECK(one.find(2)->asInt() == -700);
+    CHECK(one.find(3)->asInt() == 25);
+    model::SliceSettings back;
+    fromCbor(saved, back, report);
+    CHECK(back == s);
     CHECK(report.warnings.empty());
 }
 
@@ -1232,4 +1279,34 @@ TEST_CASE("model codec: GENERATE from 0.0.7 keeps its accents: ACCENT DEPTH is V
         CHECK(gen.toVel);
         CHECK(gen.velDepth == 35);
     }
+}
+
+TEST_CASE("model codec: plug-in motion lanes leave the app's own lanes' bytes alone and pass an older build",
+          "[services][codec][motion]")
+{
+    DecodeReport report;
+    // A lane of the app's own parameter: the bytes a build before wrote, and they read as the same lane.
+    const codec_probe::OldMotionLane before {"track.volume", 3, {{0.0, 12.0}, {7.5, 100.0}}, {}, false};
+    const model::MotionLane now {"track.volume", 3, {{0.0, 12.0}, {7.5, 100.0}}, {}, false};
+    CHECK(cbor::encode(toCbor(now)) == cbor::encode(toCbor(before)));
+    model::MotionLane read;
+    fromCbor(toCbor(before), read, report);
+    CHECK(read == now);
+
+    // A plug-in parameter's: an older build keeps what it does not know and writes it back.
+    const model::MotionLane plugin {"plugin:-1:com.example.synth:7", 3,     {{0.0, 20.0}, {7.5, 440.0}}, {}, true,
+                                    "Example Synth",                 "CUTOFF", 20.0, 20000.0, true};
+    codec_probe::OldMotionLane older;
+    fromCbor(toCbor(plugin), older, report);
+    CHECK(older.param == plugin.param);
+    CHECK(older.points == plugin.points);
+    CHECK(older.unknown.fields.size() == 5);
+    older.pattern = 4; // copied to another pattern there
+    model::MotionLane back;
+    fromCbor(toCbor(older), back, report);
+    CHECK(back.unknown.fields.empty());
+    auto expected = plugin;
+    expected.pattern = 4;
+    CHECK(back == expected);
+    CHECK(report.warnings.empty());
 }

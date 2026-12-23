@@ -10,6 +10,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -19,6 +20,7 @@
 
 using namespace voicetest;
 using engine::voice::InterpolatorKind;
+using engine::voice::kernels::Fixed;
 using engine::voice::TrackVoice;
 
 namespace
@@ -552,63 +554,349 @@ TEST_CASE("voice.pitch: held stereo chords keep every harmony head through pitch
     }
 }
 
-TEST_CASE("voice.int16: a one-shot can replay a shifted block only at its exact Q32 position",
+namespace
+{
+// A head that reads through a replay window, checked against plain reads of the float copy.
+struct Replayed
+{
+    std::unique_ptr<engine::voice::ReplayWindow> window = std::make_unique<engine::voice::ReplayWindow>();
+    engine::voice::Head h;
+
+    ~Replayed() { engine::voice::endHead(h); }
+
+    void attack(const Pair& pair, Fixed step, InterpolatorKind kind, const engine::voice::Region& region = {})
+    {
+        engine::voice::beginHead(h, pair.packed.get(), region, step, kind);
+    }
+    // The next `count` frames; whether they came out of the window rather than the sample.
+    bool read(const Pair& pair, int count)
+    {
+        CAPTURE(h.d, h.step, count, window->next, window->size);
+        const auto pos = h.d;
+        const int size = window->size, next = window->next;
+        float* dst[] {actual.l, actual.r};
+        reference(pair, pos, count);
+        // Whole blocks take the block reader where there is one, as in the voice.
+        const bool block = count == kBlockFrames && h.interp == InterpolatorKind::Hermite4;
+        if (window->passed(h) && ! block) // past its run: the voice reads the rest with renderHead
+        {
+            CHECK_FALSE(engine::voice::readReplayRange(h, dst, count, *window));
+            CHECK(h.d == pos);
+            h.d += count * h.step;
+            return false;
+        }
+        REQUIRE((block ? engine::voice::readHermiteBlock(h, dst, nullptr, window.get())
+                       : engine::voice::readReplayRange(h, dst, count, *window)));
+        CHECK(h.d == pos + count * h.step);
+        compare(count);
+        return pos == h.startD ? window->next == count && count <= size && window->size == size
+                               : ! window->left && window->size == size && window->next != next;
+    }
+    // The same for a head that is fading out: only the window, or nothing.
+    bool copy(const Pair& pair, engine::voice::Head& tail, int count)
+    {
+        const auto pos = tail.d;
+        const int size = window->size, next = window->next;
+        float* dst[] {actual.l, actual.r};
+        const bool copied = engine::voice::copyReplayRange(tail, dst, count, *window);
+        CHECK(window->size == size);
+        CHECK(window->next == next); // the playing note keeps its place
+        CHECK(tail.d == (copied ? pos + count * tail.step : pos));
+        if (copied)
+        {
+            reference(pair, pos, count);
+            compare(count);
+        }
+        return copied;
+    }
+
+private:
+    engine::StereoBlock actual, expected;
+
+    void reference(const Pair& pair, Fixed pos, int count)
+    {
+        float* ref[] {expected.l, expected.r};
+        engine::voice::readFrames(pair.float32.get(), pos, h.step, h.interp, ref, count);
+    }
+    void compare(int count) const
+    {
+        const auto bytes = static_cast<std::size_t>(count) * sizeof(float);
+        CHECK(std::memcmp(actual.l, expected.l, bytes) == 0);
+        CHECK(std::memcmp(actual.r, expected.r, bytes) == 0);
+    }
+};
+
+engine::voice::Region from(std::int64_t start)
+{
+    engine::voice::Region region;
+    region.start = start;
+    return region;
+}
+} // namespace
+
+TEST_CASE("voice.int16: a note played again takes its first samples from the replay window", "[voice][int16][interp]")
+{
+    namespace k = engine::voice::kernels;
+    using Window = engine::voice::ReplayWindow;
+    const Pair a(32000, 2, 75u, dsp::SampleFormat::Int16);
+    const Pair b(32000, 2, 76u, dsp::SampleFormat::Int16);
+    dsp::prepareStereoView(*b.packed); // both the packed and the prepared reader fill the window
+    REQUIRE(b.packed->stereoView.load() != nullptr);
+    const auto step = k::toFixed(1.1739);
+    Replayed r; // one window throughout: every change of note has to be noticed
+    for (const auto kind : {InterpolatorKind::Hermite4, InterpolatorKind::Linear})
+        for (const Pair* pair : {&a, &b})
+        {
+            CAPTURE(static_cast<int>(kind), pair == &b);
+            r.attack(*pair, step, kind, from(153));
+            const auto first = r.h.startD;
+            for (int i = 0; i < Window::kFrames; i += kBlockFrames)
+                CHECK_FALSE(r.read(*pair, kBlockFrames)); // the first time through, from the sample
+            REQUIRE(r.window->size == Window::kFrames);
+            CHECK_FALSE(r.read(*pair, kBlockFrames)); // past the end of the window
+            CHECK(r.window->left);
+
+            r.h.d = first;
+            CHECK(r.read(*pair, 19)); // split elsewhere: the attack's own frames all the same
+            for (int count = 1; count <= kBlockFrames; ++count)
+                CHECK(r.read(*pair, count));
+            // From another exact step of the note, but not from beside one, and then not again until an attack.
+            r.h.d = first + 73 * step;
+            CHECK(r.read(*pair, 41));
+            r.h.d = first + (Window::kFrames - kBlockFrames) * step;
+            CHECK(r.read(*pair, kBlockFrames));
+            for (const auto offset : {Fixed {-1}, Fixed {1}})
+            {
+                r.h.d = first;
+                CHECK(r.read(*pair, kBlockFrames));
+                r.h.d = first + 73 * step + offset;
+                CHECK_FALSE(r.read(*pair, kBlockFrames));
+                CHECK(r.window->left);
+                r.h.d = first + 73 * step;
+                CHECK_FALSE(r.read(*pair, 17));
+            }
+            // A pitch change during the note leaves the window alone; the same change at an attack starts it over.
+            r.h.d = first;
+            CHECK(r.read(*pair, kBlockFrames));
+            r.h.step = step + 256;
+            CHECK_FALSE(r.read(*pair, kBlockFrames));
+            CHECK(r.window->size == Window::kFrames);
+            r.h.d = first;
+            CHECK_FALSE(r.read(*pair, 23));
+            CHECK(r.window->size == 23);
+            r.attack(*pair, step + 256, kind, from(154)); // the same rate from the next frame of the sample
+            CHECK_FALSE(r.read(*pair, 22));
+            CHECK(r.window->size == 22);
+        }
+}
+
+TEST_CASE("voice.int16: after a row of notes that never repeat, the window keeps a note from its second time on",
           "[voice][int16][interp]")
 {
     namespace k = engine::voice::kernels;
-    const Pair a(32000, 2, 75u, dsp::SampleFormat::Int16);
-    const Pair b(32000, 2, 76u, dsp::SampleFormat::Int16);
-    // Exercise the packed and prepared readers with the same window. A change
-    // of buffer must invalidate the old data even if the cursor still matches.
-    dsp::prepareStereoView(*b.packed);
-    REQUIRE(b.packed->stereoView.load() != nullptr);
-    auto window = std::make_unique<engine::voice::HermiteWindow>();
-    engine::voice::Head h;
-    engine::StereoBlock actual, expected;
-    float* out[2] = {actual.l, actual.r};
-    float* ref[2] = {expected.l, expected.r};
-    const auto check = [&](k::Fixed pos) {
-        h.d = pos;
-        engine::voice::readFrames(h.buf, pos, h.step, h.interp, ref, kBlockFrames);
-        REQUIRE(engine::voice::readHermiteBlock(h, out, nullptr, window.get()));
-        CHECK(h.d == pos + kBlockFrames * h.step);
-        CHECK(std::memcmp(actual.l, expected.l, sizeof(actual.l)) == 0);
-        CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
+    using Window = engine::voice::ReplayWindow;
+    const Pair pair(8192, 2, 417u, dsp::SampleFormat::Int16);
+    const auto play = [&](Replayed& r, int note, int split, const engine::voice::Region& region = {}) {
+        r.attack(pair, k::kOne / 2 + 256 * (note + 1), InterpolatorKind::Hermite4, region);
+        const bool first = r.read(pair, split);
+        return r.read(pair, kBlockFrames) && first;
     };
-    for (const auto* sample : {a.packed.get(), b.packed.get()})
+    Replayed r;
+    for (const int split : {17, kBlockFrames})
     {
-        const auto step = k::toFixed(1.1739);
-        engine::voice::beginHead(h, sample, {}, step, InterpolatorKind::Hermite4);
-        const auto first = k::toFixed(153.375);
-        check(first - kBlockFrames * step);
-        REQUIRE(window->size == 0);
-        for (int i = 0; i < window->kFrames; i += kBlockFrames)
-            check(first + i * step);
-        REQUIRE(window->size == window->kFrames);
-        check(first + 19 * step);
-        REQUIRE(window->next == 19 + kBlockFrames);
-        check(h.d);
-        CHECK(window->next == 19 + 2 * kBlockFrames);
-        const auto aligned = first + 73 * step;
-        h.d = aligned - 1;
-        CHECK_FALSE(window->read(h, out));
-        check(aligned - 1);
-        check(aligned + 1);
-        check(first - step);
-        check(first + (window->kFrames - kBlockFrames) * step);
-        check(first + (window->kFrames - kBlockFrames + 1) * step);
-        for (int i = 0; i < 8; ++i)
+        CAPTURE(split);
+        r.window->invalidate();
+        for (int note = 0; note < Window::kUnrepeated; ++note)
         {
-            ++h.step;
-            check(first + i * kBlockFrames * h.step);
-            CHECK(window->size == 0);
+            CHECK_FALSE(play(r, note, split));
+            CHECK(r.window->size == split + kBlockFrames);
         }
-        h.step = step;
-        check(first - kBlockFrames * step);
-        check(first);
-        CHECK(window->size == kBlockFrames);
-        engine::voice::endHead(h);
+        for (const int note : {20, 21, 22, 22}) // the last of them plays again
+        {
+            CHECK(r.window->size == (note == 20 ? split + kBlockFrames : 0));
+            CHECK_FALSE(play(r, note, split));
+        }
+        CHECK(r.window->size == split + kBlockFrames);
+        CHECK(play(r, 22, split));
+        CHECK_FALSE(play(r, 23, split)); // and the next note is kept at once again
+        CHECK(r.window->size == split + kBlockFrames);
+
+        // A loop repeats by itself.
+        for (int note = 24; note < 24 + Window::kUnrepeated; ++note)
+            CHECK_FALSE(play(r, note, split));
+        CHECK(r.window->size == 0);
+        engine::voice::Region loop;
+        loop.loop = true;
+        loop.length = 2000;
+        CHECK_FALSE(play(r, 50, split, loop));
+        CHECK(r.window->size == split + kBlockFrames);
     }
+}
+
+TEST_CASE("voice.int16: a repeated note goes on from the sample where the window's run stops",
+          "[voice][int16][interp]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(8192, 2, 291u, dsp::SampleFormat::Int16);
+    const auto step = k::kOne / 2 + 768;
+    Replayed r;
+    r.attack(pair, step, InterpolatorKind::Hermite4);
+    for (const int count : {19, 64, 54})
+        CHECK_FALSE(r.read(pair, count));
+    REQUIRE(r.window->size == 137);
+    r.h.d = r.h.startD;
+    CHECK(r.read(pair, 53));
+    CHECK(r.read(pair, 64));
+    CHECK_FALSE(r.read(pair, 21)); // one frame more than is held: all of them again, and the run is longer
+    CHECK(r.window->size == 138);
+    CHECK_FALSE(r.read(pair, 30));
+    r.h.d = r.h.startD;
+    for (const int count : {64, 64, 40})
+        CHECK(r.read(pair, count));
+
+    // Under another rounding mode nothing is taken from the window or left in it.
+    engine::StereoBlock output {};
+    float* dst[] {output.l, output.r};
+    auto tail = r.h;
+    tail.d = r.h.d = r.h.startD;
+    const int mode = std::fegetround();
+    REQUIRE(std::fesetround(FE_UPWARD) == 0);
+    const bool range = engine::voice::readReplayRange(r.h, dst, 40, *r.window);
+    const bool copied = engine::voice::copyReplayRange(tail, dst, 40, *r.window);
+    std::fesetround(mode);
+    CHECK_FALSE(range);
+    CHECK_FALSE(copied);
+    CHECK(r.h.d == r.h.startD);
+    CHECK(r.window->size == 168);
+
+    // A span with the end of the sample in it stays with renderHead, and the head stays where it was.
+    r.h.d = r.h.stopD - r.h.step * 17;
+    const auto before = r.h.d;
+    CHECK_FALSE(engine::voice::readReplayRange(r.h, dst, 17, *r.window));
+    CHECK(r.h.d == before);
+}
+
+TEST_CASE("voice.int16: a note that fades out copies from the window without moving the playing note",
+          "[voice][int16][interp]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(20000, 2, 417u, dsp::SampleFormat::Int16);
+    const Pair other(20000, 2, 418u, dsp::SampleFormat::Int16);
+    for (const auto kind : {InterpolatorKind::Hermite4, InterpolatorKind::Linear})
+    {
+        const auto step = k::toFixed(0.8713);
+        Replayed r;
+        r.attack(pair, step, kind, from(40));
+        for (int i = 0; i < 10; ++i)
+            CHECK_FALSE(r.read(pair, kBlockFrames));
+        auto tail = r.h; // cut here by the same note, so the run ends where the tail begins
+        r.h.d = r.h.startD;
+        CHECK(r.read(pair, 31));
+        CHECK_FALSE(r.copy(pair, tail, 1));
+        tail.d -= 200 * step; // cut earlier in the note
+        CHECK(r.copy(pair, tail, 33));
+        CHECK(r.read(pair, 33));
+        CHECK(r.copy(pair, tail, kBlockFrames));
+        CHECK(r.copy(pair, tail, 103 - kBlockFrames));
+        CHECK(r.copy(pair, tail, kBlockFrames));
+        CHECK(tail.d == tail.startD + 640 * step);
+        CHECK_FALSE(r.copy(pair, tail, 1));
+        // Another place, rate, reader or sample is another note.
+        const auto refused = [&](auto change) {
+            auto h = r.h;
+            h.d = h.startD + 100 * step;
+            CHECK(r.copy(pair, h, 8));
+            change(h);
+            CHECK_FALSE(r.copy(pair, h, 8));
+        };
+        refused([](auto& h) { ++h.d; });
+        refused([](auto& h) { --h.d; });
+        refused([](auto& h) { ++h.step; });
+        refused([](auto& h) { h.startD += k::kOne; });
+        refused([&](auto& h) { h.buf = other.packed.get(); });
+        refused([&](auto& h) {
+            h.interp = kind == InterpolatorKind::Linear ? InterpolatorKind::Hermite4 : InterpolatorKind::Linear;
+        });
+        refused([](auto& h) { h.stock = true; });
+        refused([](auto& h) { h.finished = true; });
+        refused([](auto& h) { h.stopD = h.d + 8 * h.step; });
+    }
+}
+
+TEST_CASE("voice.int16: a loop reads its passes through the window up to its seam", "[voice][int16][interp][loop]")
+{
+    namespace k = engine::voice::kernels;
+    const Pair pair(4096, 2, 903u, dsp::SampleFormat::Int16);
+    engine::voice::Region region;
+    region.loop = true;
+    region.start = region.loopStart = 11;
+    region.length = 2000;
+    for (const auto kind : {InterpolatorKind::Hermite4, InterpolatorKind::Linear})
+        for (const auto step : {k::kOne / 2, k::kOne / 2 + 1})
+        {
+            Replayed r;
+            r.attack(pair, step, kind, region);
+            const auto seam = r.h.loopEndD - r.h.xfade;
+            while (seam - r.h.d > kBlockFrames * step)
+                CHECK_FALSE(r.read(pair, kBlockFrames));
+            const int held = r.window->size;
+            engine::StereoBlock output {};
+            float* dst[] {output.l, output.r};
+            const auto before = r.h.d;
+            CHECK_FALSE(engine::voice::readReplayRange(r.h, dst, kBlockFrames, *r.window)); // the seam is in it
+            CHECK(r.h.d == before);
+            // The next pass: on the note's own steps again only if the loop is a whole number of them.
+            r.h.d = r.h.startD + 300 * step + (step == k::kOne / 2 ? 0 : r.h.loopLen % step);
+            CHECK(r.read(pair, kBlockFrames) == (step == k::kOne / 2));
+            CHECK(r.window->size == held);
+        }
+}
+
+TEST_CASE("voice.int16: tracks full of repeated notes, tails and loops sound as their float copies",
+          "[voice][int16][interp][loop]")
+{
+    const Pair a(30000, 2, 611u, dsp::SampleFormat::Int16);
+    const Pair b(30000, 2, 612u, dsp::SampleFormat::Int16);
+    for (const auto kind : {InterpolatorKind::Hermite4, InterpolatorKind::Linear})
+        for (const bool loop : {false, true})
+        {
+            CAPTURE(static_cast<int>(kind), loop);
+            const auto render = [&](bool packed) {
+                TrackVoice voice;
+                voice.prepare(kRate, kBlockFrames);
+                voice.setQuality(kind);
+                const auto* first = packed ? a.packed.get() : a.float32.get();
+                const auto* second = packed ? b.packed.get() : b.float32.get();
+                voice.setSample(first);
+                std::mt19937 rng(29u);
+                const auto start = [&](int block) {
+                    const auto pick = rng();
+                    if (block % 97 == 0)
+                        voice.setSample(block % 194 == 0 ? first : second, pick % 2 == 0);
+                    if (block % 41 == 0)
+                        voice.setModCents(static_cast<int>(engine::voice::ModSource::Transpose),
+                                          pick % 3 == 0 ? 150.0f : 0.0f);
+                    // Mostly the same note, often twice in a block; now and then another start or rate.
+                    for (unsigned i = 0; i < (block % 7 == 0 ? 1 + pick / 8 % 2 : 0u); ++i)
+                        voice.start(playback(pick / 32 % 5 == 0 ? 700 : 20, 9000, loop, loop ? 1500 : 0, false,
+                                             pick / 256 % 6 == 0 ? -230.0f : 310.0f),
+                                    0.0f, static_cast<int>(pick / 4096 % 32 + 32 * i), 0.8f);
+                };
+                auto out = run(voice, 900, start);
+                voice.setSample(nullptr);
+                return out;
+            };
+            const auto packed = render(true);
+            const auto reference = render(false);
+            float peak = 0.0f;
+            for (const float x : reference.tailL)
+                peak = std::max(peak, std::abs(x));
+            CHECK(peak > 0.1f); // the tails sounded too
+            CHECK(sameBits(packed.mainL, reference.mainL));
+            CHECK(sameBits(packed.mainR, reference.mainR));
+            CHECK(sameBits(packed.tailL, reference.tailL));
+            CHECK(sameBits(packed.tailR, reference.tailR));
+        }
 }
 
 TEST_CASE("voice.int16: repeated one-shots keep their own tails, pitch changes and sample after exchange",
@@ -647,71 +935,6 @@ TEST_CASE("voice.int16: repeated one-shots keep their own tails, pitch changes a
     CHECK(sameBits(packed.tailR, reference.tailR));
     CHECK(a.packed->refs.load() == 0);
     CHECK(b.packed->refs.load() == 0);
-}
-
-TEST_CASE("voice.int16: a retrigger at a different offset reuses the exact pre-gain attack",
-          "[voice][int16][interp]")
-{
-    namespace k = engine::voice::kernels;
-    const Pair pair(8192, 2, 291u, dsp::SampleFormat::Int16);
-    auto cache = std::make_unique<engine::voice::HermiteWindow>();
-    engine::voice::Head h;
-    const auto step = k::kOne / 2 + 768;
-    engine::voice::beginHead(h, pair.packed.get(), {}, step, InterpolatorKind::Hermite4);
-    const auto start = h.startD;
-    const auto check = [&](int count) {
-        CAPTURE(h.d, h.step, count);
-        const auto pos = h.d;
-        engine::StereoBlock actual {}, expected {};
-        float* dst[] {actual.l, actual.r};
-        float* ref[] {expected.l, expected.r};
-        engine::voice::readFrames(pair.float32.get(), pos, h.step, h.interp, ref, count);
-        const bool ok = count == kBlockFrames ? engine::voice::readHermiteBlock(h, dst, nullptr, cache.get())
-                                              : engine::voice::readHermiteRange(h, dst, count, *cache);
-        REQUIRE(ok);
-        CHECK(h.d == pos + count * h.step);
-        CHECK(std::memcmp(actual.l, expected.l, sizeof(actual.l)) == 0);
-        CHECK(std::memcmp(actual.r, expected.r, sizeof(actual.r)) == 0);
-    };
-
-    // Fill with a partial first read, then change the split without changing pitch.
-    check(19);
-    check(kBlockFrames);
-    check(54);
-    REQUIRE(cache->size == 137);
-    h.d = start;
-    check(53);
-    CHECK(cache->next == 53);
-    check(kBlockFrames);
-    check(20);
-    CHECK(cache->next == 137);
-
-    // Read through a prepared pair. One tick away from the cached grid must miss.
-    dsp::prepareStereoView(*pair.packed);
-    REQUIRE(pair.packed->stereoView.load() != nullptr);
-    for (int count = 1; count <= kBlockFrames; ++count)
-    {
-        h.d = start + count * step + 1;
-        check(count);
-        CHECK(cache->next == 137);
-    }
-    h.d = start;
-    h.step += 256;
-    check(41);
-    CHECK(cache->size == 41);
-    CHECK(cache->next == 0);
-
-    engine::StereoBlock output {};
-    float* dst[] {output.l, output.r};
-    h.d = h.stopD - h.step * 17;
-    const auto before = h.d;
-    CHECK_FALSE(engine::voice::readHermiteRange(h, dst, 17, *cache));
-    CHECK(h.d == before);
-    h.d = start;
-    h.loop = true;
-    CHECK_FALSE(engine::voice::readHermiteRange(h, dst, 12, *cache));
-    CHECK(h.d == start);
-    engine::voice::endHead(h);
 }
 
 TEST_CASE("voice.int16: partial stereo reads through a prepared view preserve padded edge taps",

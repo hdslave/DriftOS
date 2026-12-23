@@ -71,6 +71,8 @@ struct ScreenSpec
     bool alignToPads = false;
     // The calibration body takes the entire panel, since the current map may land a tap in the frame.
     bool captureScreenTouch = false;
+    // It answers one request of its parent screen: once left, BACK goes past it, to the parent.
+    bool transient = false;
 };
 
 class ScreenRegistry

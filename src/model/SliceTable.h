@@ -1,7 +1,8 @@
 // The slice table the engine plays (spec 02-features/slicing.md SLC-003/004/010/011, audio-engine.md "Sample
 // memory": voices read through a slice view, slicing never copies audio). An immutable plain value — at most 65 frame
-// offsets — built on the message thread from the track's slice settings and its sample's frame count (< 10 µs) and
-// handed to the engine per scene × track through an ObjectSwap; engine/voice/SliceMap.h is the engine's name for it.
+// offsets and each slice's own sound — built on the message thread from the track's slice settings and its sample's
+// frame count and handed to the engine per scene × track through an ObjectSwap; engine/voice/SliceMap.h is the engine's
+// name for it.
 // It lives in model/ because both halves use it: services builds it, the engine reads it.
 //
 // Pad → region is O(1): slice = firstPadSlice + pad (pad 0 = bottom-left), region = [points[s], points[s + 1]).
@@ -24,12 +25,23 @@ struct SliceRegion // end = the next slice's start (SLC-004)
     friend constexpr bool operator== (const SliceRegion&, const SliceRegion&) = default;
 };
 
+inline constexpr auto kUnityGains = [] {
+    std::array<float, kTableSlices> gains {};
+    gains.fill(1.0f);
+    return gains;
+}();
+
 struct SliceTable
 {
     std::int32_t slices = 0;  // 0 (no sample) … 64
     std::int32_t firstPadSlice = 0;
     std::int64_t frames = 0;  // the sample's frame count the table was built for (points[slices] = frames)
     std::array<std::int64_t, kTableSlices + 1> points {};
+    // Each slice's own sound (model::SliceSound, in range), neutral for one that has none.
+    std::uint64_t reversed = 0;                       // bit s: slice s turns the track's REVERSE around
+    std::array<std::int16_t, kTableSlices> cents {};  // added to the track's PITCH
+    std::array<float, kTableSlices> gain = kUnityGains; // LEVEL, exactly 1 at 0 dB
+    friend constexpr bool operator== (const SliceTable&, const SliceTable&) = default;
 
     constexpr int count() const noexcept { return slices; }
     // Region of slice `s` (0-based); an empty region for a slice that does not exist.

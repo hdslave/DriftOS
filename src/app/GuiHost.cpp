@@ -219,6 +219,11 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
     values_.motionTaken = [this](int scene, int pattern, int track, std::string_view key) {
         return surface_->recorder().takenOver(scene, pattern, track, key);
     };
+    surface_->restPluginLane = [this](int scene, int track, std::string_view key, bool taken, bool on) {
+        using Instance = plugin::clap::Instance;
+        if (context_.plugins != nullptr)
+            context_.plugins->setMotionRest(scene, track, key, taken ? Instance::MotionTaken : Instance::MotionLive, on);
+    };
     registerAreas(router_, context_);
     midiMap_ = std::make_unique<MidiMap>(context_);
     shell_->midiMap = midiMap_.get();
@@ -380,6 +385,10 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
                        : rec.takenOver(state.scene - 1, pattern_, t, {}) ? 4
                                                                          : s.motion;
         }
+    if (context_.plugins != nullptr && live)
+        context_.plugins->takeMotion(feed.scene, [&](int track, const domain::PluginTarget& target, double value) {
+            surface_->motionGesture(target, feed.scene, track, value, nowMs);
+        });
     const bool input = surface_->frame(nowMs, live ? &feed : nullptr);
     router_.frame(nowMs);
     midiMap_->frame();

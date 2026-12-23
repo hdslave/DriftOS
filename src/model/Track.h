@@ -64,6 +64,15 @@ struct SequencerSettings // SequencerData
     friend bool operator== (const SequencerSettings&, const SequencerSettings&) = default;
 };
 
+struct SliceSound // one slice's own sound, on top of the track's (ranges: base/Limits.h kSlicePitchCents, kSliceLevelMin)
+{
+    bool reverse = false; // turns the track's REVERSE around
+    int pitchCents = 0;   // added to the track's PITCH
+    int levelTenths = 0;  // tenths of a dB
+    Unknown unknown {};
+    friend bool operator== (const SliceSound&, const SliceSound&) = default;
+};
+
 struct SliceSettings // SliceData
 {
     std::vector<std::int64_t> grids {}; // user-moved slice points (frames)
@@ -71,6 +80,7 @@ struct SliceSettings // SliceData
     int windowOffset = 0;              // native AREA, in pages of 16 pads
     std::optional<int> padOffset {};   // stock AREA, in slices
     std::vector<std::int64_t> colours {}; // per-slice overrides (−1 = automatic palette)
+    std::vector<SliceSound> sounds {};    // by slice number; the slices past its end have no sound of their own
     std::int64_t gridStart = 0;        // grid origin after re-slicing from a moved first cut
     Unknown unknown {};
     friend bool operator== (const SliceSettings&, const SliceSettings&) = default;
@@ -363,6 +373,11 @@ struct MotionLane
     std::vector<MotionPoint> points {};
     Unknown unknown {};
     bool enabled = true;
+    // A plug-in parameter's lane (model/PluginMotion.h): the plug-in's and the parameter's names, its range and
+    // whether it moves in whole numbers. The app's own parameters have these in the catalogue: left at the defaults.
+    std::string device {}, name {};
+    double low = 0.0, high = 1.0;
+    bool stepped = false;
     friend bool operator== (const MotionLane&, const MotionLane&) = default;
 };
 

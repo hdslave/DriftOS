@@ -20,6 +20,7 @@ public:
     void build(DrawList&, const UiContext&) const override;
     bool handle(const hal::ControlEvent&, UiContext&) override;
     bool textKey(TextKey) override;
+    void cancel() override;
 
     int focusedRow() const noexcept { return focus_; }
     bool editing() const noexcept { return editing_; }
@@ -29,6 +30,11 @@ public:
     {
         if (i >= 0 && i < static_cast<int>(req_.rows.size()))
             req_.rows[static_cast<std::size_t>(i)].value = v;
+    }
+    void setOption(int i, int option) noexcept // … and a choice (CHOP: typed cuts make CUT MODE MANUAL)
+    {
+        if (i >= 0 && i < static_cast<int>(req_.rows.size()))
+            req_.rows[static_cast<std::size_t>(i)].current = option;
     }
 
 private:

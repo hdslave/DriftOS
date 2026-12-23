@@ -12,6 +12,9 @@
 - `browse.trash` — a = row: SAMPLE ACTIONS → MOVE TO TRASH uses the same confirmation and project-reference checks as Utility → System → Files.
 - `browse.setting` — a = setting (0 FILTER TYPE, 1 SORT, 2 PREVIEW, 3 PREVIEW VOLUME, 4 LOAD TO), b = value: a browse preference changed (v1 kept them as Global parameters; v2 has no catalogue row, so the screen keeps the value unless the ParamSource knows the `browse.*` key).
 
+- `browse.pick` — a = 1 when the screen `plugin.browse` opens (before its `browse.resume`), 0 when it closes: the tree chooses a file for the selected track's plug-in (`track/SamplePick.h`). Its file is the assigned one, types it cannot read are disabled and `BrowseView::onlyTypes` says which load.
+- `browse.loadPick` — a = row: hands the row's file to that plug-in. The screen stays. A refusal is the "Can't load" message with the plug-in's reason. The track, its sample and the undo history are untouched.
+
 - `browse.search.<text>` — the search dialog's GO: FILTER TYPE = TEXT, the hits of `<text>` over every location (the text rides on the id: UiCommand carries none; an empty text = back to FOLDER).
 
 Popup ids opened: `browse.filterType` (FILTER TYPE list FOLDER / TEXT; TEXT opens `browse.search`, the "Search samples" text dialog with CANCEL / GO whose result lists the hits with the title `TEXT: "<query>"`, or one row `No samples match "<query>"`), `browse.setting` (SETTING: PREVIEW MONITOR MASTER + HEADPHONES / HEADPHONES, PREVIEW VOLUME 0–127).

@@ -10,11 +10,13 @@
 #include <clap/ext/params.h>
 #include <clap/ext/tail.h>
 #include <clap/process.h>
+#include <sixteen/transpose.h>
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace plugin::clap
 {
@@ -135,6 +137,9 @@ bool Instance::rtParam(clap_id id, RtParamView& out) const noexcept
 
 bool Instance::clipActive(clap_id id) const noexcept
 {
+    for (unsigned i = 0; i < motionCount_; ++i)
+        if (motionHeld_[i].id == id)
+            return ! motionHeld_[i].parked;
     for (unsigned i = 0; i < offsetsCount_; ++i)
         if (liveOffsets_[i].id == id)
             return true;
@@ -144,17 +149,73 @@ bool Instance::clipActive(clap_id id) const noexcept
     return false;
 }
 
+bool Instance::playerGesture(const OutputEvents::Param& p) noexcept
+{
+    if (p.kind == OutputEvents::Param::Value)
+        return false;
+    const auto* snap = snapshotPub_.load(std::memory_order_seq_cst);
+    const auto* e = snap ? snap->find(p.id) : nullptr;
+    if (! e || ! e->writable || renderOffline_) // (nobody touches a render's own instance)
+        return true;
+    const auto gesture = e->base->gesture.load(std::memory_order_relaxed);
+    const bool held = (gesture & 1u) != 0;
+    if (p.kind == OutputEvents::Param::End)
+    {
+        if (held)
+        {
+            e->base->gesture.store(gesture + 1, std::memory_order_release);
+            gestureChanges_.fetch_add(1, std::memory_order_release);
+        }
+        return true;
+    }
+    // What automation held of it lets go where it is. The parked entry gives the own value back once the player lets
+    // go, unless a lane plays it then.
+    const bool automated = clipActive(p.id);
+    for (unsigned i = 0; i < clipCount_; ++i)
+        if (clipHeld_[i].id == p.id)
+        {
+            clipHeld_[i] = clipHeld_[--clipCount_];
+            break;
+        }
+    for (unsigned i = 0; i < offsetsCount_; ++i)
+        if (liveOffsets_[i].id == p.id)
+        {
+            liveOffsets_[i] = liveOffsets_[--offsetsCount_];
+            break;
+        }
+    if (auto* m = motionOf(p.id))
+        m->parked = m->due = true;
+    else if (automated && motionCount_ < motionHeld_.size())
+        motionHeld_[motionCount_++] = {p.id, 0.0, false, true, true};
+    e->base->active.store(false, std::memory_order_release);
+    e->base->gesture.store(gesture + (held ? 2u : 1u), std::memory_order_release);
+    gestureChanges_.fetch_add(1, std::memory_order_release);
+    return true;
+}
+
+Instance::HeldMotion* Instance::motionOf(clap_id id) noexcept
+{
+    for (unsigned i = 0; i < motionCount_; ++i)
+        if (motionHeld_[i].id == id)
+            return &motionHeld_[i];
+    return nullptr;
+}
+
 void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
 {
+    // The last block's values still wait: the plug-in was not run (an insert that sleeps on silence).
+    const bool waiting = clipSynced_ && events_.size() != 0;
     clipSynced_ = true;
     const bool modulation = ! block.offsets.empty() || offsetsCount_;
-    if (! modulation && ! clipCount_ && block.count == 0)
+    const bool motion = ! block.motion.empty() || motionCount_;
+    if (! modulation && ! motion && ! clipCount_ && block.count == 0)
         return;
     const bool steady = block.revision && block.revision == clipRevision_ && ! block.reset && ! block.count;
-    if (! modulation && steady)
+    if (! modulation && ! motion && steady)
         return; // No step edge or edit. No lane scans on steady audio blocks.
     ScopedAudioCall guard(inAudioCall_);
-    if (audio_.load(std::memory_order_seq_cst) == Detached)
+    const auto audio = audio_.load(std::memory_order_seq_cst);
+    if (audio == Detached)
         return;
     const auto* snap = snapshotPub_.load(std::memory_order_seq_cst);
     if (! snap)
@@ -191,18 +252,43 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
     const auto send = [&](const Entry& e, std::uint32_t frame, double v) noexcept {
         if (! events_.paramValue(frame, e.id, v, e.cookie, true))
             return false;
+        e.base->before.store(e.base->effective.load(std::memory_order_relaxed), std::memory_order_release);
         e.base->effective.store(v, std::memory_order_release);
+        if (auto* m = motionOf(e.id))
+            m->due = false;
         return true;
     };
-    const auto heldValue = [&](const Entry& e, bool& locked) noexcept {
+    // The player holds it (sp16plugins 6.7): nothing here moves it. A block that detaches the plug-in still gives the
+    // own values back.
+    const auto player = [&](const Entry& e) noexcept { return audio != DetachRequested && e.base->touched(); };
+    // What plays below the matrix: a motion lane, else the held step lock, else the own value (`held`: not that).
+    const auto heldValue = [&](const Entry& e, bool& held) noexcept {
+        held = true;
+        if (const auto* m = motionOf(e.id); m && m->playing)
+            return m->value;
         for (unsigned k = 0; k < clipCount_; ++k)
             if (clipHeld_[k].id == e.id)
-            {
-                locked = true;
                 return clipHeld_[k].value;
-            }
-        locked = false;
+        held = false;
         return e.base->value.load(std::memory_order_acquire);
+    };
+    const auto aimed = [&](const base::RouteTarget& target) noexcept -> const Entry* {
+        if (target.insert != insert || target.plugin != snap->plugin)
+            return nullptr;
+        const auto* e = snap->find(target.id);
+        if (lv2Description_ && target.symbol)
+        {
+            e = nullptr;
+            for (const auto& candidate : snap->entries)
+                if (candidate.port == target.symbol)
+                {
+                    e = &candidate;
+                    break;
+                }
+        }
+        else if (lv2Description_ || target.symbol)
+            return nullptr;
+        return e && e->writable && e->low == target.low && e->high == target.high ? e : nullptr;
     };
     const auto findOffset = [](const auto& items, unsigned count, clap_id id) noexcept -> const Offset* {
         for (unsigned j = 0; j < count; ++j)
@@ -210,30 +296,42 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
                 return &items[j];
         return nullptr;
     };
+    if (motion)
+    {
+        const auto loads = loads_.load(std::memory_order_acquire);
+        const bool loaded = std::exchange(loadsSeen_, loads) != loads; // the plug-in holds what was loaded
+        for (unsigned i = 0; i < motionCount_; ++i)
+        {
+            motionHeld_[i].playing = false;
+            motionHeld_[i].due = motionHeld_[i].due || loaded;
+        }
+        for (const auto& lane : block.motion)
+        {
+            const auto* e = aimed(lane.target);
+            if (! e || e->stepped != lane.stepped || e->base->rest.load(std::memory_order_acquire) != 0)
+                continue;
+            auto* m = motionOf(e->id);
+            if (! m)
+            {
+                if (motionCount_ == motionHeld_.size())
+                    continue;
+                m = &motionHeld_[motionCount_++];
+                *m = {e->id, 0.0, false, player(*e), ! e->base->active.load(std::memory_order_relaxed)};
+            }
+            m->value = lane.value;
+            m->playing = true;
+        }
+    }
     if (modulation)
     {
         std::array<Offset, base::kMatrixTargets> next {};
         unsigned count = 0;
         for (const auto& offset : block.offsets)
         {
-            const auto& target = offset.target;
-            if (target.insert != insert || target.plugin != snap->plugin || ! std::isfinite(offset.amount) ||
-                offset.amount == 0 || count == next.size())
+            if (! std::isfinite(offset.amount) || offset.amount == 0 || count == next.size())
                 continue;
-            const auto* e = snap->find(target.id);
-            if (lv2Description_ && target.symbol)
-            {
-                e = nullptr;
-                for (const auto& candidate : snap->entries)
-                    if (candidate.port == target.symbol)
-                    {
-                        e = &candidate;
-                        break;
-                    }
-            }
-            else if (lv2Description_ || target.symbol)
-                continue;
-            if (e && e->writable && ! e->stepped && e->low == target.low && e->high == target.high)
+            const auto* e = aimed(offset.target);
+            if (e && ! e->stepped && ! player(*e))
                 next[count++] = {e->id, static_cast<double>(offset.amount) * (e->high - e->low)};
         }
         // Releases have priority. Retain a failed release until the event list has room.
@@ -248,11 +346,11 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
                 liveOffsets_[kept++] = *q;
             else
             {
-                bool locked = false;
-                if (! send(*e, 0, heldValue(*e, locked)))
+                bool held = false;
+                if (! send(*e, 0, heldValue(*e, held)))
                     liveOffsets_[kept++] = {id, 0};
                 else
-                    e->base->active.store(locked, std::memory_order_release);
+                    e->base->active.store(held, std::memory_order_release);
             }
         }
         offsetsCount_ = kept;
@@ -263,8 +361,8 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
             const bool active = findOffset(liveOffsets_, offsetsCount_, q.id) != nullptr;
             if (! e || (! active && offsetsCount_ == liveOffsets_.size()))
                 continue;
-            bool locked = false;
-            const double value = std::clamp(heldValue(*e, locked) + q.delta, e->low, e->high);
+            bool held = false;
+            const double value = std::clamp(heldValue(*e, held) + q.delta, e->low, e->high);
             if ((! active || e->base->effective.load(std::memory_order_acquire) != value) && ! send(*e, 0, value))
                 continue;
             if (! active)
@@ -275,7 +373,45 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
             }
         }
     }
+    // The motion lanes: a value where it changed. A lane that no longer plays gives the held lock or the own value back,
+    // and a full list keeps that for the next block.
+    for (unsigned i = 0; i < motionCount_;)
+    {
+        auto& m = motionHeld_[i];
+        const auto* e = snap->find(m.id);
+        if (e && player(*e))
+        {
+            m.parked = m.due = true;
+            ++i;
+            continue;
+        }
+        m.parked = false;
+        if (e && e->writable)
+        {
+            bool held = false;
+            double v = heldValue(*e, held);
+            const auto* offset = findOffset(liveOffsets_, offsetsCount_, e->id);
+            if (offset)
+                v = std::clamp(v + offset->delta, e->low, e->high);
+            const bool due = m.due || e->base->effective.load(std::memory_order_relaxed) != v;
+            const bool sent = ! due || (! (waiting && m.playing) && send(*e, 0, v));
+            if (sent && m.playing)
+            {
+                e->base->played.store(true, std::memory_order_release);
+                e->base->active.store(true, std::memory_order_release);
+            }
+            if (! sent || m.playing)
+            {
+                ++i;
+                continue;
+            }
+            e->base->active.store(held || offset != nullptr, std::memory_order_release);
+        }
+        m = motionHeld_[--motionCount_];
+    }
     const auto writePoint = [&](const Entry& e, std::uint32_t frame, double v) noexcept {
+        if (const auto* lane = motionOf(e.id); lane && lane->playing)
+            return true; // the lane plays above the lock, which is held for when it stops
         if (const auto* m = findOffset(liveOffsets_, offsetsCount_, e.id))
             v = std::clamp(v + m->delta, e.low, e.high);
         return send(e, frame, v);
@@ -313,7 +449,8 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
                 ++i;
                 continue;
             }
-            if (e && ! findOffset(liveOffsets_, offsetsCount_, e->id))
+            if (const auto* lane = e ? motionOf(e->id) : nullptr;
+                e && ! (lane && lane->playing) && ! findOffset(liveOffsets_, offsetsCount_, e->id))
                 e->base->active.store(false, std::memory_order_release);
             held = clipHeld_[--clipCount_];
         }
@@ -323,7 +460,7 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
         {
             const auto* p = point(lane, edge.step);
             const auto* e = p ? resolve(lane) : nullptr;
-            if (! e)
+            if (! e || player(*e))
                 continue;
             unsigned i = 0;
             while (i < clipCount_ && clipHeld_[i].id != e->id)
@@ -426,6 +563,7 @@ bool Instance::warmUp(int blocks)
     if (startProcessing())
     {
         ran = true;
+        sendTranspose();
         const std::uint32_t frames = maxFrames_;
         for (int k = 0; k < blocks; ++k)
         {
@@ -482,6 +620,17 @@ void Instance::replayGestureBegins(std::uint32_t room) noexcept
         events_.paramGesture(CLAP_EVENT_PARAM_GESTURE_BEGIN, 0, gestureReplay_[gestureReplayAt_++]);
 }
 
+void Instance::sendTranspose() noexcept
+{
+    const auto* ext = transposeExt_.load(std::memory_order_acquire);
+    if (ext == nullptr || (! transposeUnsent_ && transposeSent_ == transpose_))
+        return;
+    checkAudio("set_transpose");
+    call(offline_, [this, ext] { ext->set_transpose(plugin_, transpose_); });
+    transposeSent_ = transpose_;
+    transposeUnsent_ = false;
+}
+
 void Instance::flushInstead() noexcept
 {
     checkAudio("params.flush");
@@ -511,13 +660,14 @@ void Instance::flushInstead() noexcept
         delivered_.fetch_add(n, std::memory_order_release); // in the plug-in's state now (Instance.h "State")
         for (std::uint32_t k = 0; k < out_.paramCount(); ++k)
         {
+            if (playerGesture(out_.param(k)))
+                continue;
             if (! fromAudio_.push(out_.param(k)))
             {
                 ++droppedFromAudio_;
                 rescanParams_.store(true, std::memory_order_release);
             }
-            if (out_.param(k).kind == OutputEvents::Param::Value)
-                pluginEdited_.store(true, std::memory_order_relaxed);
+            pluginEdited_.store(true, std::memory_order_relaxed);
         }
         out_.clear();
     }
@@ -561,6 +711,7 @@ void Instance::resetNow() noexcept
         return;
     checkAudio("reset");
     call(offline_, [this] { plugin_->reset(plugin_); });
+    transposeUnsent_ = true;
 }
 
 void Instance::stopNow() noexcept
@@ -640,7 +791,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         return false;
     }
     const bool detach = state == DetachRequested;
-    if ((clipCount_ || offsetsCount_) && (! clipSynced_ || detach))
+    if ((clipCount_ || offsetsCount_ || motionCount_) && (! clipSynced_ || detach))
         syncClips({}, -1); // fading or removed device
     clipSynced_ = false;
     const bool transportStarted = ctx.startedThisBlock || (ctx.playing && ! transportPlaying_);
@@ -686,6 +837,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     else
         processRequested_.store(false, std::memory_order_relaxed);
 
+    sendTranspose(); // before this block's notes and the plug-in's own steps, whatever woke it
     // Host edits at frame 0 (before this block's notes, which are at ≥ 0: the list stays sorted), as many as the list
     // has room for (reserve detach's choke events); the rest stay queued for the next block, which they keep awake.
     OutputEvents::Param p {};
@@ -776,15 +928,16 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
 
     for (std::uint32_t k = 0; k < out_.paramCount(); ++k)
     {
-        if (clipActive(out_.param(k).id) && out_.param(k).kind == OutputEvents::Param::Value)
+        if (playerGesture(out_.param(k)))
+            continue; // a finger on the plug-in's own control: automation keeps off it from here on
+        if (clipActive(out_.param(k).id))
             continue; // do not learn an echo of the temporary value as the preset
         if (! fromAudio_.push(out_.param(k))) // full: the cache catches up on the next rescan
         {
             ++droppedFromAudio_;
             rescanParams_.store(true, std::memory_order_release);
         }
-        if (out_.param(k).kind == OutputEvents::Param::Value)
-            pluginEdited_.store(true, std::memory_order_relaxed);
+        pluginEdited_.store(true, std::memory_order_relaxed);
     }
     if (const auto ended = out_.noteEnds(); ended > 0)
     {

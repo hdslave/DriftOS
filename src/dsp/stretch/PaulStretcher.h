@@ -17,6 +17,7 @@ struct PaulSettings
 
     // Zero for an invalid request, including a length outside the signed frame domain.
     std::int64_t frames(std::int64_t input) const noexcept;
+    friend bool operator== (const PaulSettings&, const PaulSettings&) = default;
 };
 
 class PaulStretcher

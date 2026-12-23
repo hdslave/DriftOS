@@ -30,6 +30,7 @@
 #include "gui/widgets/Toggle.h"
 
 #include "base/Limits.h"
+#include "base/PluginClips.h"
 
 #include <algorithm>
 #include <array>
@@ -46,7 +47,8 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr int kSlots = MotionView::kSlotBits; // the lock slots MotionView can name (two 64-bit words)
-constexpr int kMaxLanes = kSlots + 32;        // lock slots plus recorded-only lanes (e.g. CC3 / CC4)
+// Lock slots plus recorded-only lanes (e.g. CC3 / CC4, plug-in parameters).
+constexpr int kMaxLanes = kSlots + 32 + base::kPluginLanes;
 constexpr int kRecordedBuckets = 8;           // curve samples per step in MotionLanesView
 constexpr int kSteps = base::kStepsPerPattern;
 constexpr int kVisibleLanes = 4;

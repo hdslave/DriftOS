@@ -17,7 +17,7 @@ TEST_CASE("wave touch: a tap that drifts 30 panel pixels leaves the line under i
 {
     WaveTouch t;
     const std::array<WaveTouch::Line, 2> lines {{{4, 300}, {5, 320}}};
-    t.down(312, 200, 1000, lines, true, true);
+    t.down(312, 200, 1000, lines, true);
     CHECK(t.drag(330, 190, 1030).act == Act::None); // 18 lpx, then back
     CHECK(t.drag(300, 205, 1060).act == Act::None);
     const auto out = t.up(1090);
@@ -32,7 +32,7 @@ TEST_CASE("wave touch: a rested finger takes the line where it is, a quick drag 
     const std::array<WaveTouch::Line, 1> line {{{2, 300}}};
     SECTION("held: the drift of the wait is not added")
     {
-        t.down(310, 200, 0, line, true, false);
+        t.down(310, 200, 0, line, true);
         CHECK(t.drag(318, 200, 100).act == Act::None);
         CHECK_FALSE(t.tick(150));
         CHECK(t.waiting());
@@ -49,7 +49,7 @@ TEST_CASE("wave touch: a rested finger takes the line where it is, a quick drag 
     }
     SECTION("held and let go: a slow tap, the line stays")
     {
-        t.down(310, 200, 0, line, true, false);
+        t.down(310, 200, 0, line, true);
         CHECK(t.tick(200));
         CHECK(t.drag(300, 200, 260).act == Act::None);
         CHECK(t.drag(319, 200, 300).act == Act::None);
@@ -59,40 +59,58 @@ TEST_CASE("wave touch: a rested finger takes the line where it is, a quick drag 
     }
     SECTION("travelled: the line keeps its distance from the touch point")
     {
-        t.down(310, 200, 0, line, true, false);
+        t.down(310, 200, 0, line, true);
         CHECK(t.drag(345, 200, 20).act == Act::None);
         CHECK(t.drag(360, 200, 30).x == 350);
         CHECK(t.drag(400, 200, 40).x == 390);
     }
 }
 
-TEST_CASE("wave touch: sideways pans, down lifts the slice, two taps are a double tap", "[wave-touch]")
+TEST_CASE("wave touch: a grip has its line in hand from the touch on, and a tap on it moves nothing", "[wave-touch]")
 {
     WaveTouch t;
-    t.down(600, 200, 0, {}, true, true);
+    const WaveTouch::Line line {3, 300};
+    SECTION("the line comes to the finger once it has gone further than a tap drifts")
+    {
+        t.grip(330, 200, 0, line); // the grip is wide: the finger need not be on the line
+        CHECK(t.held() == 3);
+        CHECK(t.drag(370, 200, 20).act == Act::None);
+        const auto a = t.drag(374, 200, 30);
+        CHECK(a.act == Act::Move);
+        CHECK(a.line == 3);
+        CHECK(a.x == 344);
+        CHECK(t.drag(390, 200, 40, true).x == 346); // SHIFT: an eighth
+        CHECK(t.drag(346, 200, 50).x == 302);       // it follows back too
+        CHECK(t.up(300).act == Act::Release);
+    }
+    SECTION("a touch that drifted 25 panel pixels is a tap, however long it lasted")
+    {
+        const double held = GENERATE(60.0, 190.0, 800.0);
+        t.grip(330, 200, 0, line);
+        CHECK(t.drag(290, 200, held / 2).act == Act::None);
+        CHECK(t.drag(370, 200, held * 0.75).act == Act::None);
+        CHECK(t.up(held).act == Act::Tap);
+    }
+}
+
+TEST_CASE("wave touch: sideways pans, two taps are a double tap", "[wave-touch]")
+{
+    WaveTouch t;
+    t.down(600, 200, 0, {}, true);
     CHECK(t.drag(620, 210, 10).act == Act::None);
     const auto pan = t.drag(650, 210, 20);
     CHECK(pan.act == Act::Pan);
     CHECK(pan.dx == 30);
     CHECK(t.up(30).act == Act::None);
 
-    t.down(600, 200, 0, {}, true, true);
-    CHECK(t.drag(610, 260, 10).act == Act::Lift);
-    CHECK(t.lifted());
-    t.drag(400, 590, 20); // anywhere, once lifted
-    const auto drop = t.up(30);
-    CHECK(drop.act == Act::Drop);
-    CHECK(drop.x == 400);
-    CHECK(drop.y == 590);
-
-    t.down(600, 200, 0, {}, false, false); // neither allowed
+    t.down(600, 200, 0, {}, false); // not here
     CHECK(t.drag(700, 300, 10).act == Act::None);
     t.cancel();
-    t.down(600, 200, 1000, {}, true, true);
+    t.down(600, 200, 1000, {}, true);
     CHECK(t.up(1050).act == Act::Tap);
-    t.down(610, 200, 1200, {}, true, true);
+    t.down(610, 200, 1200, {}, true);
     CHECK(t.up(1250).act == Act::DoubleTap);
-    t.down(610, 200, 1400, {}, true, true);
+    t.down(610, 200, 1400, {}, true);
     CHECK(t.up(1450).act == Act::Tap); // a third one starts again
 }
 

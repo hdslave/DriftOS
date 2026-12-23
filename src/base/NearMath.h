@@ -21,6 +21,17 @@ inline long lroundExact(float v) noexcept
     return part >= 0.5f ? whole + 1 : (part <= -0.5f ? whole - 1 : whole);
 }
 
+// The same for a double, within 2^30 either way, where the truncated value and one more fit a 32-bit long.
+inline long lroundExact(double v) noexcept
+{
+    constexpr double kExact = 1073741824.0; // 2^30
+    if (! (v > -kExact && v < kExact))
+        return std::lround(v);
+    const auto whole = static_cast<std::int32_t>(v);
+    const double part = v - static_cast<double>(whole);
+    return part >= 0.5 ? whole + 1 : (part <= -0.5 ? whole - 1 : whole);
+}
+
 // std::floor(x): below 2^23 in size the truncated value is exact, and one less when it lies above x. A −0 and any
 // whole value come back as they are.
 inline float floorExact(float x) noexcept

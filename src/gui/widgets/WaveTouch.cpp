@@ -75,20 +75,29 @@ void WaveView::pan(float dx, float plotW) noexcept
 }
 
 // --- WaveTouch -------------------------------------------------------------------------------------------------------
-void WaveTouch::down(float x, float y, double nowMs, std::span<const Line> lines, bool pans, bool lifts) noexcept
+void WaveTouch::down(float x, float y, double nowMs, std::span<const Line> lines, bool pans) noexcept
 {
     state_ = State::Press;
     downX_ = x_ = x;
     downY_ = y_ = y;
     downMs_ = nowMs;
     pans_ = pans;
-    lifts_ = lifts;
-    moved_ = false;
+    grip_ = moved_ = false;
     line_ = {};
     for (const auto& l : lines) // the nearest one in reach
         if (l.takes(x) && (line_.id < 0 || std::fabs(l.x - x) < std::fabs(line_.x - x)))
             line_ = l;
     lineX_ = line_.x;
+}
+
+void WaveTouch::grip(float x, float y, double nowMs, const Line& line) noexcept
+{
+    down(x, y, nowMs, {}, false);
+    state_ = State::Line;
+    grip_ = true;
+    line_ = line;
+    lineX_ = line.x;
+    restX_ = x;
 }
 
 bool WaveTouch::tick(double nowMs) noexcept
@@ -105,10 +114,8 @@ WaveTouch::Out WaveTouch::drag(float x, float y, double nowMs, bool fine) noexce
     float dx = x - x_;
     if (state_ == State::Press)
     {
-        const float sideways = std::fabs(x - downX_), downwards = y - downY_;
-        if (lifts_ && downwards > kSlop && downwards > 1.2f * sideways)
-            state_ = State::Lifted;
-        else if (line_.id >= 0)
+        const float sideways = std::fabs(x - downX_);
+        if (line_.id >= 0)
         {
             if (! tick(nowMs) && sideways > kSlop)
             {
@@ -128,15 +135,14 @@ WaveTouch::Out WaveTouch::drag(float x, float y, double nowMs, bool fine) noexce
         if (! moved_)
         {
             const float by = x - restX_;
-            if (std::fabs(by) <= kSettle)
+            if (std::fabs(by) <= (grip_ ? kSlop : kSettle))
                 return {};
             moved_ = true;
-            dx = by - std::copysign(kSettle, by); // without a jump
+            dx = grip_ ? by : by - std::copysign(kSettle, by); // a line the finger waited on follows without a jump
         }
         lineX_ += fine ? dx / 8 : dx;
         return {Act::Move, line_.id, lineX_, y, dx};
     case State::Pan: return {Act::Pan, -1, x, y, dx};
-    case State::Lifted: return {Act::Lift, -1, x, y, dx};
     default: return {};
     }
 }
@@ -149,7 +155,6 @@ WaveTouch::Out WaveTouch::up(double nowMs) noexcept
     switch (was)
     {
     case State::Line: return {Act::Release, line_.id, lineX_, y_, 0};
-    case State::Lifted: return {Act::Drop, -1, x_, y_, 0};
     case State::Press:
     {
         const bool twice = nowMs - tapMs_ <= kDoubleMs && std::fabs(downX_ - tapX_) <= kSlop;

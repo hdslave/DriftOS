@@ -134,7 +134,7 @@ public:
 private:
     void route(const hal::ControlEvent& e, double nowMs);
     void updateSilence();
-    void endTrackMode(); // the screen has no TRACK mode (kNoTrackMode)
+    void followScreen(); // the pad modes the current screen asks for (kSliceMode, kNoTrackMode)
     void checkStripMode(double nowMs);
     void endStripMode();
     void finishBack(double nowMs);

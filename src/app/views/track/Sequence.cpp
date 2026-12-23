@@ -8,6 +8,7 @@
 #include "app/EngineHost.h"
 #include "domain/GenerateContext.h"
 #include "domain/NoteSteps.h"
+#include "domain/Performer.h"
 #include "domain/PluginState.h"
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
@@ -768,7 +769,7 @@ struct SequencePart
                     // A step without a NOTE2 lock plays the track's own chord, which its one pad sounded.
                     const bool one = h.pitched && pat.lock(h.step, t, model::LockSlot::Note2) != nullptr;
                     holdBuf[n++] = {h.step, static_cast<int>(std::lround(h.steps * 120.0f)),
-                                    one ? domain::recordedPitch(track, h.semitones) : -1};
+                                    one ? domain::recordedPitch(track, h.semitones, h.ownTranspose) : -1};
                 }
             view.held = {holdBuf.data(), n};
         }
@@ -947,7 +948,9 @@ void registerSequence(UiRouter& r, Shared& sh)
             return false;
         const int entry = part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;
         const auto trig = entry == 1 ? model::Trig::Half : (entry == 2 ? model::Trig::Param : model::Trig::Full);
-        domain::toggleStep(part->sh.bus(), where, step, trig);
+        const auto* performer = part->sh.ctx.performer;
+        domain::toggleStep(part->sh.bus(), where, step, trig,
+                           performer != nullptr ? performer->entryPitches(where.scene, where.track) : domain::PadPitches {});
         return true;
     });
     r.addCommand("seq.triggerType", [part](const gui::UiCommand& c) {

@@ -7,6 +7,7 @@
 #include "domain/FrameOps.h"
 #include "domain/ModelSlots.h"
 #include "domain/MuteMemory.h"
+#include "domain/PluginState.h"
 #include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
@@ -14,6 +15,7 @@
 #include "edit/SetValue.h"
 #include "gui/core/Columns.h"
 #include "model/LockEnds.h"
+#include "model/PluginMotion.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -264,6 +266,12 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
             bus_.execute(std::move(edit));
         return;
     }
+    if (p->id == params::ParamId::MidiScaleType && static_cast<int>(v) == model::scales::kDrumMap)
+        if (auto map = domain::plugins::chooseDrumMap(project, s.scene.value(), s.track.value()))
+        {
+            bus_.execute(std::move(map));
+            return;
+        }
     if (v >= 0.5 && (p->id == params::ParamId::ProjectMode2000 || p->id == params::ParamId::ProjectStockPlayback))
     {
         const auto other = p->id == params::ParamId::ProjectMode2000 ? params::ParamId::ProjectStockPlayback
@@ -568,6 +576,8 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
 
 std::string_view ModelParamSource::motionKey(std::string_view key, std::uint16_t scope) const
 {
+    if (model::pluginmotion::isKey(key))
+        return key; // a plug-in's knob names its lane itself (PluginParamView::motionKey)
     const auto* p = params::find(key);
     if (p == nullptr)
         return fallback_ != nullptr ? fallback_->motionKey(key, scope) : std::string_view {};
