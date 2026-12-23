@@ -173,8 +173,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   opening it, and a push opens it (or adds one on the empty place). Past the first or last device it moves on.
   To bypass a device, turn on **BYPASS** at the top of TRACK MENU and tap the device. Tap **BYPASS** again
   to return to editing. In the rack editor an empty device offers **ADD EFFECT**
-  and, where the track can take one, **ADD PLUG-IN**. A track holds six devices. The move arrows change
-  playback order while each device keeps its step locks, motion, modulation and MIDI address. A device moves past its
+  and, where the track can take one, **ADD PLUG-IN**. A track holds six devices. In the rack editor the MOVE keys, a
+  drag along the device row or SHIFT + a turn of the selector change the playback order on Track, Send and Master,
+  while each device keeps its step locks, motion, modulation and MIDI address. SHIFT + turn moves the device the
+  selector is on. The dot at a device's right end turns BYPASS on or off, so drag a device by the rest of its tile.
+  A playing Send or Master chain dips for a few milliseconds as the order changes, to avoid a click. A device moves past its
   neighbour and never into the empty places after the chain, so the devices stay together. An empty place between
   devices, from an imported project or an effect chosen on a later FX page, stays open to add a device until a
   device moves. Stock FX1 and FX2
@@ -186,7 +189,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   In SP-16 CLASSIC an effect's knobs sit above the encoders that turn them, on the editor and the effect pages.
   The rack editor offers Track, Send and Master. To adjust the selected track’s send, drag the fader beside the four Send slots or tap the amount for precise entry. Master has six slots.
   On **MIXER**, tap the **SEND** or **MASTER** row under **FX SETTING › TYPE** to open the same DEVICE CHAIN on that bus,
-  at its first device; BACK returns to MIXER. The row names the bus's first device, wherever it sits, and **+1**, **+2**…
+  at its first device; BACK returns to MIXER. The row names the device that runs first, wherever it sits, and **+1**, **+2**…
   for the devices after it.
   Older projects retain their separate scene rack settings when saved. Those devices are inactive during playback.
   Incoming channel and

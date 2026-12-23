@@ -1709,6 +1709,31 @@ TEST_CASE("stock sidecars preserve retired rack and send data separately from th
     CHECK(restored.masterFxExtra == scene.masterFxExtra);
 }
 
+TEST_CASE("stock sidecars keep SEND's and MASTER's device order, and the report names it",
+          "[services][sp16x][device-rack][bus-order]")
+{
+    auto source = model::newProject();
+    source->scenes[0].sendOrder = {1, 0, 2, 3};
+    source->scenes[3].masterOrder = {1, 2, 0, 3, 4, 5};
+    auto stock = exportOf(*source, nullptr);
+    const auto report = stock.report.toText();
+    const auto lines = [&](std::string_view text) {
+        int n = 0;
+        for (auto at = report.find(text); at != std::string::npos; at = report.find(text, at + 1))
+            ++n;
+        return n;
+    };
+    CHECK(lines("SEND device order") == 1);
+    CHECK(lines("MASTER device order") == 1);
+    auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    auto project = importOf(stock.tree);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    CHECK(project->scenes[0].sendOrder == source->scenes[0].sendOrder);
+    CHECK(project->scenes[0].masterOrder == base::kDefaultMasterOrder);
+    CHECK(project->scenes[3].masterOrder == source->scenes[3].masterOrder);
+}
+
 TEST_CASE("stock sidecars keep an External Synth track's AUDIO IN", "[services][sp16x][synthInput]")
 {
     auto source = model::newProject();

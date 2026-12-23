@@ -348,6 +348,7 @@ public:
     void installScene(const scene::SceneImage& image) noexcept;
     void setMidiControls(int scene, int track, const scene::TrackImage& image) noexcept;
     void setInsertOrder(int scene, int track, const base::InsertOrder& order) noexcept;
+    void setBusOrder(int scene, const base::SendOrder& send, const base::MasterOrder& master) noexcept;
     void setPluginKey(int scene, int track, std::uint64_t key) noexcept;
     void setAnalogFilter(int scene, const afs::AfsConfig& config) noexcept;
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The

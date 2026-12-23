@@ -1461,7 +1461,7 @@ TEST_CASE("reordered copies of a plug-in keep separate XY mappings and sounds on
         }
         if (! reopen)
         {
-            REQUIRE(domain::moveFxDevice(bus, 0, 0, 1, -1));
+            REQUIRE(domain::moveFxDevice(bus, 0, 0, base::FxSlot::Fx2, -1));
             REQUIRE(document.saveAs(rig.bundle));
         }
         const auto& order = bus.project().scenes[0].tracks[0].insertOrder;

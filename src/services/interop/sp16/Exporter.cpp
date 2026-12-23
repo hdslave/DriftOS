@@ -848,6 +848,10 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
         effectToIr(c, sc.sendFx, send, where + kArrow + "SendFx", false);
         auto& master = isc->masterFx ? *isc->masterFx : isc->masterFx.emplace();
         effectToIr(c, sc.masterFx, master, where + kArrow + "MasterFx", false);
+        if (base::validOrder(sc.sendOrder) != base::kDefaultSendOrder)
+            c.lost(where + kArrow + "SEND device order", "custom order", "", "device order uses the native sidecar", As);
+        if (base::validOrder(sc.masterOrder) != base::kDefaultMasterOrder)
+            c.lost(where + kArrow + "MASTER device order", "custom order", "", "device order uses the native sidecar", As);
 
         auto& rt = isc->routing ? *isc->routing : isc->routing.emplace();
         const ir::Routing ort = rt;

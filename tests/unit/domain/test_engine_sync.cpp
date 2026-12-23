@@ -43,9 +43,12 @@ using params::ParamId;
 
 namespace
 {
-void runBlocks(Engine& e, int blocks)
+// Runs the engine with a sine of level `input` on LINE IN, one cycle a block, and returns the last block of MAIN L.
+std::vector<float> runBlocks(Engine& e, int blocks, float input = 0.0f)
 {
     std::vector<float> l(engine::kBlockFrames), r(engine::kBlockFrames);
+    for (std::size_t i = 0; i < l.size(); ++i)
+        l[i] = r[i] = input * std::sin(6.2831853f * static_cast<float>(i) / static_cast<float>(l.size()));
     std::vector<std::vector<float>> bufs(Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
     std::array<float*, Engine::kOutputs> out {};
     for (int c = 0; c < Engine::kOutputs; ++c)
@@ -62,6 +65,7 @@ void runBlocks(Engine& e, int blocks)
         base::rt::ScopedRealtimeThread rt;
         e.process(io);
     }
+    return bufs[0];
 }
 
 base::Scope trackScope(int s, int t) { return base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t}); }
@@ -456,6 +460,76 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     CHECK(r.sync.stats().scenes == before.scenes);
     CHECK(r.sync.stats().patterns == before.patterns + 2);
     CHECK(r.sync.stats().failed == 0);
+}
+
+TEST_CASE("domain.sync: a SEND or MASTER device's move is one message, not the scene again", "[domain][bus-order]")
+{
+    using base::FxSlot;
+    Rig r;
+    for (auto [slot, type] : {std::pair{FxSlot::Send, model::EffectType::Reverb}, std::pair{FxSlot::Send2, model::EffectType::SendDelay},
+                              std::pair{FxSlot::Master, model::EffectType::Compressor}, std::pair{FxSlot::Master2, model::EffectType::Limiter}})
+        for (const int scene : {0, 5})
+            REQUIRE(domain::selectFxType(r.bus, static_cast<int>(slot), scene, 0, type));
+    r.settle(16);
+    const auto before = r.sync.stats();
+    // A live value belongs to the engine. Any reactivation of this scene would restore the model's level.
+    auto live = r.engine->mixer().strip(0, 12);
+    live.volume = 39;
+    r.engine->mixer().setStrip(0, 12, live, 0);
+    REQUIRE(domain::moveFxDevice(r.bus, 0, 0, FxSlot::Send, 1));
+    REQUIRE(domain::moveFxDevice(r.bus, 0, 0, FxSlot::Master2, -1));
+    REQUIRE(domain::moveFxDevice(r.bus, 5, 0, FxSlot::Master, 1)); // a scene that does not play
+    r.settle();
+    CHECK(r.sync.stats().controls == before.controls + 3);
+    CHECK(r.sync.stats().scenes == before.scenes);
+    CHECK(r.sync.stats().failed == 0);
+    CHECK(r.engine->mixer().strip(0, 12).volume == 39);
+    CHECK(r.engine->fxScene(0).sendOrder == base::SendOrder{1, 0, 2, 3});
+    CHECK(r.engine->fxScene(0).masterOrder == base::MasterOrder{1, 0, 2, 3, 4, 5});
+    CHECK(r.engine->fxScene(5).sendOrder == base::kDefaultSendOrder);
+    CHECK(r.engine->fxScene(5).masterOrder == base::MasterOrder{1, 0, 2, 3, 4, 5});
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(r.engine->fxScene(5).masterOrder == base::kDefaultMasterOrder);
+    CHECK(r.sync.stats().scenes == before.scenes);
+}
+
+TEST_CASE("domain.sync: a SEND or MASTER device moved while the engine plays is heard in its new place",
+          "[domain][bus-order]")
+{
+    using base::FxSlot;
+    const bool send = GENERATE(true, false);
+    CAPTURE(send);
+    auto p = model::newProject();
+    auto& scene = p->scenes[0];
+    scene.tracks[0].type = model::TrackType::Thru;
+    scene.tracks[0].send.amount = send ? 127 : 0;
+    auto& first = send ? scene.sendFx : scene.masterFx;
+    auto& second = send ? scene.sendFxExtra[0] : scene.masterFxExtra[0];
+    first.type = model::EffectType::ChannelEq; // a boost, then a clipper: the other way round sounds different
+    first.params = {0.0, 0.5, 0.5, 0.5, 0.5, 1.0};
+    second.type = model::EffectType::Distortion;
+    second.params = {0.8, 0.5, 0.5, 0.5, 0.0, 1.0};
+    p->scenes[1] = scene;
+    auto other = std::make_unique<model::Project>(*p);
+    other->scenes[0].sendOrder = {1, 0, 2, 3};
+    other->scenes[0].masterOrder = {1, 0, 2, 3, 4, 5};
+    Rig moved, opened; // opened with the order the other one is moved to
+    moved.bus.replaceProject(std::move(p));
+    opened.bus.replaceProject(std::move(other));
+    const auto apart = [&] {
+        const auto a = runBlocks(*moved.engine, 400, 0.2f), b = runBlocks(*opened.engine, 400, 0.2f);
+        float most = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            most = std::max(most, std::fabs(a[i] - b[i]));
+        return most;
+    };
+    CHECK(apart() > 0.05f);
+    const auto device = send ? FxSlot::Send : FxSlot::Master;
+    REQUIRE(domain::moveFxDevice(moved.bus, 1, 0, device, 1)); // scene 2 does not play
+    CHECK(apart() > 0.05f);
+    REQUIRE(domain::moveFxDevice(moved.bus, 0, 0, device, 1));
+    CHECK(apart() < 1e-4f);
 }
 
 TEST_CASE("domain.sync: a sample assignment sends the track's region, LOOP and TIME STRETCH (a live take lands looped "

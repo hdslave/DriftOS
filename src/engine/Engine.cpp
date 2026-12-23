@@ -167,6 +167,15 @@ void Engine::setInsertOrder(int s, int t, const base::InsertOrder& order) noexce
         fx_.setInsertOrder(t, stored);
 }
 
+void Engine::setBusOrder(int s, const base::SendOrder& send, const base::MasterOrder& master) noexcept
+{
+    auto& stored = fxScenes_[static_cast<std::size_t>(s)];
+    stored.sendOrder = send;
+    stored.masterOrder = master;
+    if (s == currentScene())
+        fx_.setBusOrder(send, master);
+}
+
 void Engine::setPluginKey(int s, int t, std::uint64_t key) noexcept
 {
     pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = key;

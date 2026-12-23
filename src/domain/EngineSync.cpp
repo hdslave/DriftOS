@@ -419,7 +419,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
     struct Controls
     {
         std::uint16_t modulation = 0, midi = 0, midiFx = 0, order = 0, plugin = 0;
-        bool analogFilter = false;
+        bool analogFilter = false, busOrder = false;
     };
     std::array<Controls, base::kScenes> controls {};
     std::array<std::bitset<engine::fxbank::kFxSlots>, base::kScenes> fxSlots {};
@@ -503,6 +503,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                 else
                     change.modulation |= bit;
             }
+            else if (s >= 0 && c.kind == Structure::InsertOrder)
+                controls[static_cast<std::size_t>(s)].busOrder = true;
             else
                 scenes |= sceneBit;
             break;
@@ -587,6 +589,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                     const auto cfg = engine::scene::afsConfigOf(scene.afs ? *scene.afs : project.settings.afs);
                     sent(bridge_.post(engine::bridge::AnalogFilterMsg {s, cfg.active, cfg.track, cfg.postFx}));
                 }
+                if (change.busOrder)
+                    sent(bridge_.post(engine::bridge::BusOrderMsg {s, scene.sendOrder, scene.masterOrder}));
                 const unsigned changed = change.modulation | change.midi | change.midiFx | change.order | change.plugin;
                 for (unsigned left = changed; left; left &= left - 1)
                 {

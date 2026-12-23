@@ -408,6 +408,32 @@ TEST_CASE("old native scenes keep their rack, send and master fields at their or
     CHECK(cbor::encode(toCbor(*scene)) == cbor::encode(saved));
 }
 
+TEST_CASE("model codec: SEND's and MASTER's device order (Scene tags 19 and 20), left out while it is the default",
+          "[services][codec][device-rack][bus-order]")
+{
+    auto p = model::newProject();
+    CHECK(toCbor(p->scenes[2]).find(19) == nullptr);
+    CHECK(toCbor(p->scenes[2]).find(20) == nullptr);
+    p->scenes[2].sendOrder = {2, 0, 1, 3};
+    p->scenes[2].masterOrder = {5, 4, 3, 2, 1, 0};
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    CHECK(report.warnings.empty());
+    CHECK(report.unknownFields == 0);
+    CHECK(back->scenes[2].sendOrder == p->scenes[2].sendOrder);
+    CHECK(back->scenes[2].masterOrder == p->scenes[2].masterOrder);
+    CHECK(*back == *p);
+    REQUIRE(toCbor(p->scenes[2]).find(19) != nullptr);
+    REQUIRE(toCbor(p->scenes[2]).find(20) != nullptr);
+
+    // A device named twice, or a place there is not: the chain runs in the default order.
+    CHECK(base::validOrder(base::SendOrder{0, 0, 1, 2}) == base::kDefaultSendOrder);
+    CHECK(base::validOrder(base::MasterOrder{0, 1, 2, 3, 4, 6}) == base::kDefaultMasterOrder);
+    CHECK(base::inOrder(base::kSendFxSlots, {0, 0, 1, 2}) == base::kSendFxSlots);
+    CHECK(base::inOrder(base::kSendFxSlots, {3, 0, 1, 2}) ==
+          std::array{base::FxSlot::Send4, base::FxSlot::Send, base::FxSlot::Send2, base::FxSlot::Send3});
+}
+
 TEST_CASE("model codec: a PLUGIN FX slot's preset reference round-trips (PluginFx tag 5), left out when empty",
           "[services][codec][plugin]")
 {
