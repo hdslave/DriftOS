@@ -30,7 +30,7 @@ namespace gui::screens
 {
 enum SamplingSetting : int
 {
-    kSmpSource,       // sampling.source     0 LINE IN, 1 L, 2 R, 3 RESAMPLE, 4 … USB (v1 core/audio/InputChannels.h)
+    kSmpSource,       // sampling.source     0 LINE IN, 1 L, 2 R, 3 RESAMPLE, 4 … USB, 52 … tracks (model/InputCodes.h)
     kSmpThreshold,    // sampling.threshold  0 OFF, 1 … 41 = −60 … −20 dB, 42 PLAY
     kSmpLength,       // sampling.length     0 OFF, 1 … 8 BAR
     kSmpQuantize,     // sampling.quantize   0 OFF, 1 / 2 / 4 / 8 / 16 BEATS

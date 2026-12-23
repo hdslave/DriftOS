@@ -23,6 +23,9 @@
 // routing while the interface is unplugged. No interface chosen: the right side says where to choose one. INTERNAL's
 // code 3 is LINE IN L+R (SUMMED) for THRU and MASTER OUT (RESAMPLE) for the sampler.
 //
+// The sampler has a third device under EXTERNAL, RESAMPLE's ONE TRACK: TRACK 1 … 16 OUT with the tracks' names. A track
+// is recorded after its FX and fader while the whole song plays on.
+//
 // Input: the rotary walks INTERNAL, its channels, EXTERNAL, its channels (the right side follows the device in focus);
 // SHIFT + turn jumps between the devices; push on a device enters its channels, push on a channel chooses it and
 // closes. Touch: a device shows its channels, a channel focuses, a second tap chooses. BACK, ✕ or outside: no change.
@@ -61,7 +64,10 @@ using Kind = hal::ControlEvent::Kind;
 using State = InputSourcesView::State;
 
 constexpr float kW = 880, kLeftW = 304, kTileH = 112, kTileGap = 12;
-constexpr int kDevices = 2, kVisibleRows = L::listVisibleRows;
+constexpr float kTileH3 = 104, kTileGap3 = 8, kTileTop3 = 12; // three devices in the same panel
+constexpr int kDevices = 3, kVisibleRows = L::listVisibleRows; // INTERNAL, EXTERNAL, the sampler's TRACKS
+constexpr int kTracksDevice = static_cast<int>(SourceDevice::Track);
+constexpr float kTrackNameX = 260; // a track row's name column: TRACK 16 OUT stands whole before it
 constexpr int kOfflineUsbInputs = 8; // channels offered while the interface is not running
 
 class SourcePopup final : public PopupWidget
@@ -69,7 +75,7 @@ class SourcePopup final : public PopupWidget
 public:
     using Write = std::function<void(int code)>;
     SourcePopup(const InputSourcesView* view, SourceUse use, int current, std::string_view title, Write write)
-        : PopupWidget(PopupSpec::Kind::List), use_(use), current_(clampSource(current)), write_(std::move(write))
+        : PopupWidget(PopupSpec::Kind::List), use_(use), current_(clampSource(current, use)), write_(std::move(write))
     {
         known_ = view != nullptr;
         if (view != nullptr)
@@ -78,7 +84,7 @@ public:
         rebuildRows();
         const int dev = static_cast<int>(sourceDevice(current_));
         focus_ = stopOf(dev, rowOf(dev, current_));
-        for (int d = 0; d < kDevices; ++d)
+        for (int d = 0; d < devices(); ++d)
             scrollTo(d, rowOf(d, current_));
     }
 
@@ -102,7 +108,7 @@ public:
         draw::panel(dl, p, b);
         draw::titleBand(dl, p, b, L::popupTitleH, title_.data(), false, true, false);
         draw::vline(dl, b.x + kLeftW, b.y + L::popupTitleH, b.bottom(), p.border);
-        for (int d = 0; d < kDevices; ++d)
+        for (int d = 0; d < devices(); ++d)
             tile(dl, ctx, d);
         channels(dl, ctx);
     }
@@ -141,7 +147,7 @@ public:
                 cancel();
             return true;
         }
-        for (int d = 0; d < kDevices; ++d)
+        for (int d = 0; d < devices(); ++d)
             if (contains(tileRect(d), x, y))
             {
                 if (shown() == d && stops_[static_cast<std::size_t>(focus_)].row < 0)
@@ -199,6 +205,8 @@ private:
         int device, row; // row −1 = the device's tile
     };
 
+    int devices() const noexcept { return use_ == SourceUse::Sampling ? kDevices : kTracksDevice; }
+
     // The USB channels the EXTERNAL side lists (0: none, no interface chosen and none in use).
     int usbChannels() const noexcept
     {
@@ -231,7 +239,7 @@ private:
         known_ = live != nullptr;
         view_ = live ? *live : InputSourcesView{};
         rebuildRows();
-        for (int d = 0; d < kDevices; ++d)
+        for (int d = 0; d < devices(); ++d)
             first_[d] = std::min(first_[d], std::max(0, static_cast<int>(rows_[d].size()) - kVisibleRows));
         const int row = rowOf(focused.device, code);
         focus_ = stopOf(focused.device, row);
@@ -244,7 +252,7 @@ private:
         for (auto& rows : rows_)
             rows.clear();
         buildRows();
-        for (int d = 0; d < kDevices; ++d)
+        for (int d = 0; d < devices(); ++d)
         {
             stops_.push_back({d, -1});
             for (int r = 0; r < static_cast<int>(rows_[d].size()); ++r)
@@ -291,6 +299,11 @@ private:
             std::snprintf(t, sizeof t, "IN %d", c);
             usb.push_back({usbMonoCode(c), t, usbMissing(usbMonoCode(c))});
         }
+        for (int k = 1; use_ == SourceUse::Sampling && k <= base::kTracks; ++k)
+        {
+            std::snprintf(t, sizeof t, "TRACK %d OUT", k);
+            rows_[kTracksDevice].push_back({trackCode(k), t, {}}); // its name is read when drawn
+        }
     }
 
     int rowOf(int device, int code) const noexcept
@@ -335,7 +348,7 @@ private:
     void moveFocus(int detents) { focusStop(focus_ + detents); } // no wrap
     void jumpDevice(int detents)
     {
-        const int d = std::clamp(shown() + (detents > 0 ? 1 : -1), 0, kDevices - 1);
+        const int d = std::clamp(shown() + (detents > 0 ? 1 : -1), 0, devices() - 1);
         focusStop(stopOf(d, -1));
     }
     void push()
@@ -367,7 +380,9 @@ private:
     RectF tileRect(int d) const noexcept
     {
         const auto b = bounds();
-        return {b.x + 16, b.y + L::popupTitleH + 16 + (kTileH + kTileGap) * static_cast<float>(d), kLeftW - 32, kTileH};
+        const bool three = devices() == kDevices;
+        const float h = three ? kTileH3 : kTileH, gap = three ? kTileGap3 : kTileGap, top = three ? kTileTop3 : 16.0f;
+        return {b.x + 16, b.y + L::popupTitleH + top + (h + gap) * static_cast<float>(d), kLeftW - 32, h};
     }
 
     void tile(DrawList& dl, const UiContext& ctx, int d) const
@@ -381,9 +396,12 @@ private:
             dl.stroke(r, p.accent, 2, tk::radiusM);
         const float x = r.x + 16, w = r.w - 32;
         // Line 1: the side; line 2: the device; line 3: its state; line 4: the source in use on it.
-        std::string_view side = d == 0 ? "INTERNAL" : "EXTERNAL \xC2\xB7 USB";
+        std::string_view side = d == 0               ? "INTERNAL"
+                                : d == kTracksDevice ? "RESAMPLE"
+                                                     : "EXTERNAL \xC2\xB7 USB";
         dl.text(x, r.y + 20, Align::Left, TextStyleId::Caption, p.text3, side);
-        std::string_view name = d == 1                      ? std::string_view(view_.interfaceName)
+        std::string_view name = d == kTracksDevice            ? std::string_view("ONE TRACK")
+                                : d == 1                      ? std::string_view(view_.interfaceName)
                                 : use_ != SourceUse::Sampling ? std::string_view("LINE IN")
                                                               : std::string_view("LINE IN \xC2\xB7 MASTER");
         if (d == 1 && name.empty())
@@ -425,6 +443,11 @@ private:
             }
             else
                 std::snprintf(out, n, in == 1 ? "1 CHANNEL \xC2\xB7 L" : "2 CHANNELS \xC2\xB7 L / R");
+            return;
+        }
+        if (d == kTracksDevice)
+        {
+            std::snprintf(out, n, "AFTER ITS FX AND FADER");
             return;
         }
         if (! known_)
@@ -484,6 +507,11 @@ private:
             {
                 m.value = row.value;
                 m.valueX = w - 200;
+                if (d == kTracksDevice && state != nullptr) // the track's name
+                {
+                    m.value = state->tracks[static_cast<std::size_t>(sourceTrack(row.code) - 1)].name;
+                    m.valueX = kTrackNameX;
+                }
                 m.focused = focus.row == r;
                 m.current = row.code == current_;
                 m.indent = 16;
@@ -548,8 +576,8 @@ SourceRequest samplingSourceRequest(ScreenHost& host, std::string title, SourceU
 {
     namespace smp = screens::sampling;
     int current = samplingSource(host);
-    if (use == SourceUse::Monitor && current == kSourceLineSum)
-        current = kSourceLine; // RESAMPLE: the monitored input is LINE IN
+    if (use == SourceUse::Monitor && sourceInternal(current))
+        current = kSourceLine; // RESAMPLE or a track: the monitored input is LINE IN
     return {use, current, std::move(title),
             [&host](int code) { smp::Settings(&host).set(screens::kSmpSource, static_cast<float>(code)); }};
 }

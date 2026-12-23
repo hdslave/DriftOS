@@ -353,6 +353,11 @@ public:
         case kSmpQuantize: c.subReadout = kQuantize[std::clamp(asInt(c.value), 0, 5)]; break;
         default: break;
         }
+        if (column0 == kColMonitor && popups::sourceInternal(asInt(settings_.get(kSmpSource))))
+        {
+            c.inactive = true; // no input is heard: it would be in RESAMPLE's take
+            c.subReadout = "INPUT NOT HEARD";
+        }
         if (column0 == kColSelStart || column0 == kColSelEnd)
         {
             const bool first = column0 == kColSelStart;

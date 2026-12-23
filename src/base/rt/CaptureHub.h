@@ -153,7 +153,8 @@ struct FinishedTake
     std::int64_t sourceStart = 0;        // first frame of the current uninterrupted SOURCE
     std::int32_t nudge = 0;              // audible window at completion, even if another take is armed
     float bpm = 0.0f;                    // the take's tempo (its bars' at the start): the sample's BPM, its name's
-    float beats = 0.0f;                  // the REC LENGTH it ran for in beats; 0 = MANUAL or ended early (its name)
+    float beats = 0.0f;                  // the beats it ran for (REC LENGTH, or whole ones to a stop on the grid);
+                                         // 0 = ended off the grid (its name)
     std::int32_t side = 0;               // a mono take's ring channel: 0 = left, 1 = right (model::input::sideOf)
 };
 inline constexpr int kFinishedSlots = 16; // every track's take can finish between two of the reader's frames
@@ -182,6 +183,7 @@ struct LiveLaneStatus
     std::atomic<std::int32_t> liveNudge {0};         // frames, clamped to ±liveMargin (SMP-024)
     std::atomic<std::int32_t> liveMargin {0};        // one beat at the take's tempo (frames)
     std::atomic<std::int32_t> liveInput {0};         // the take's input code (model/InputCodes.h)
+    std::atomic<std::int32_t> liveStopping {0};      // 1: ended by hand, it records on to its PATTERN QUANTIZE boundary
     std::atomic<float> liveBpm {120.0f};
     std::atomic<std::int32_t> liveStretched {0}; // 1: the loop plays at another tempo than the take's (TIME
                                                  // STRETCH); OVERDUB waits until it is back

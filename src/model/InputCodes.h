@@ -10,11 +10,14 @@
 //   4+3j  USB a/b        4+2j / 5+2j  (a = 2j+1, b = 2j+2)
 //   5+3j  USB a          4+2j  (mono)
 //   6+3j  USB b          5+2j  (mono)        j = 0 … 15 → USB 1 … 32
+//   52+t  TRACK t+1 OUT  none: the sampler only (kSamplerCodeMax), the track after its fader; t = 0 … 15
 //
 // Engine input channels: 0/1 the unit's LINE IN, 2/3 the analog filter's return (never an input choice), 4 … 35 the
 // USB interface's capture channels 1 … 32. A channel the running device does not have is absent (a null pointer):
 // the code stays as chosen (a project keeps its routing when the interface is missing) and the input is silent.
 #pragma once
+
+#include "base/Limits.h"
 
 namespace model::input
 {
@@ -28,6 +31,9 @@ inline constexpr int kCodeLine = 0, kCodeLineL = 1, kCodeLineR = 2, kCodeSpecial
 inline constexpr int kCodeUsbFirst = 4;
 inline constexpr int kCodeCount = kCodeUsbFirst + 3 * (kMaxUsbInputs / 2); // 52
 inline constexpr int kCodeMax = kCodeCount - 1;
+// The sampler's SOURCE goes on past the inputs: one track's own output (never a THRU track's or an input tap's choice).
+inline constexpr int kCodeTrackFirst = kCodeCount;                        // 52 = TRACK 1
+inline constexpr int kSamplerCodeMax = kCodeTrackFirst + base::kTracks - 1; // 67
 
 struct InputChoice
 {
@@ -37,14 +43,29 @@ struct InputChoice
     bool mono = false;    // one channel (left == right), or the summed MONO
     int usbFirst = 0;     // USB channel number 1 … 32 of `left` (0 = not USB)
     int usbLast = 0;      // the highest USB channel number it needs
+    int track = -1;       // the sampler: this track's output (0-based), no input channel (left/right unused)
 };
 
 constexpr int clampCode(int code) noexcept { return code < 0 ? 0 : (code > kCodeMax ? kCodeMax : code); }
+constexpr int clampSamplerCode(int code) noexcept
+{
+    return code < 0 ? 0 : (code > kSamplerCodeMax ? kSamplerCodeMax : code);
+}
+// The track (0-based) a sampler code records, -1 = an input or RESAMPLE.
+constexpr int trackOf(int code) noexcept
+{
+    return code >= kCodeTrackFirst && code <= kSamplerCodeMax ? code - kCodeTrackFirst : -1;
+}
+// The sampler records DriftOS itself (RESAMPLE or a track), not an input.
+constexpr bool internalSource(int code) noexcept { return code == kCodeSpecial || trackOf(code) >= 0; }
 
 constexpr InputChoice decode(int code) noexcept
 {
-    code = clampCode(code);
     InputChoice c;
+    c.track = trackOf(code);
+    if (c.track >= 0)
+        return c;
+    code = clampCode(code);
     switch (code)
     {
         case kCodeLine: return c;
@@ -83,9 +104,12 @@ constexpr int synthInputCode(int mode) noexcept
 }
 
 // The stereo pair a code's channels belong to, as its code: LINE IN for LINE IN, L and R; a USB pair for its pair and
-// either of its channels; 3 (MONO / RESAMPLE) is its own. Takes of one pair can record together (LIVE SAMPLING).
+// either of its channels; 3 (MONO / RESAMPLE) and a track are their own. Takes of one pair can record together (LIVE
+// SAMPLING).
 constexpr int pairOf(int code) noexcept
 {
+    if (trackOf(code) >= 0)
+        return code;
     code = clampCode(code);
     if (code <= kCodeLineR)
         return kCodeLine;
@@ -96,6 +120,8 @@ constexpr int pairOf(int code) noexcept
 // A mono code's channel in its pair: 0 = the left (LINE IN L, USB a), 1 = the right (LINE IN R, USB b); 0 otherwise.
 constexpr int sideOf(int code) noexcept
 {
+    if (trackOf(code) >= 0)
+        return 0;
     code = clampCode(code);
     if (code == kCodeLineR)
         return 1;
@@ -106,4 +132,6 @@ static_assert(pairOf(kCodeLineR) == kCodeLine && pairOf(kCodeUsbFirst + 5) == kC
 static_assert(sideOf(kCodeLineR) == 1 && sideOf(kCodeLineL) == 0 && sideOf(kCodeUsbFirst + 5) == 1);
 static_assert(decode(kCodeUsbFirst).left == kInUsbFirst && decode(kCodeUsbFirst).right == kInUsbFirst + 1);
 static_assert(decode(kCodeMax).usbFirst == kMaxUsbInputs && decode(kCodeMax).left == kMaxInputs - 1);
+static_assert(decode(kCodeTrackFirst + 4).track == 4 && ! decode(kCodeTrackFirst + 4).usb && decode(kCodeMax).track < 0);
+static_assert(pairOf(kCodeTrackFirst + 1) == kCodeTrackFirst + 1 && sideOf(kCodeTrackFirst + 2) == 0);
 } // namespace model::input

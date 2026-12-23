@@ -138,7 +138,7 @@ enum class ControlId : std::uint8_t
     SamplingNewProject,   // invalidate capture history at the next audio block
     LiveMode,             // flag = LIVE SAMPLING open (off disarms armed tracks)
     LiveArm,              // a = scene, b = track, value = the arm's id (1 … 2^24 − 1, exact in a float), flag = now
-    LiveDisarm,           // a = track (flag = every track): Armed → Idle, Recording → stops now
+    LiveDisarm,           // a = track (flag = every track): Armed → Idle, Recording → ends on the next boundary
     LiveOverdub,          // flag = arm/cancel, a = scene, b = track
     LiveLength,           // value = LiveSampler length index (kLiveBeats, kLiveManual)
     LiveLoopAfterRec,     // flag

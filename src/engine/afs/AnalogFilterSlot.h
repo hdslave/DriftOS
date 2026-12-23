@@ -188,6 +188,12 @@ public:
     {
         return cur_.route == Route::Master && looping() && xf_ == Xfade::None ? primeLatencyFrames() : 0;
     }
+    // The same of track `track` (0-based) while the filter is on it (SamplingStage's track SOURCE).
+    int trackLatencyFrames(int track) const noexcept
+    {
+        return cur_.route != Route::Master && cur_.track == track && looping() && xf_ == Xfade::None
+                   ? primeLatencyFrames() : 0;
+    }
     void routeOutputs(BlockBuffers& b) const noexcept; // the FilterSend port while the loop runs
     void endBlock() noexcept;
 
