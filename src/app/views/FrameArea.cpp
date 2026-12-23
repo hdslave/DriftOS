@@ -25,6 +25,7 @@
 #include "gui/screens/mixer/Afs.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
+#include "gui/widgets/Message.h"
 #include "model/BarMode.h"
 #include "model/Project.h"
 
@@ -32,6 +33,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <memory>
@@ -179,6 +181,8 @@ private:
     std::map<std::string, float, std::less<>> memory_;
 };
 
+constexpr std::uint64_t kSettleBlocks = 32; // lint-ok: a posted switch is in the engine's feed well before this
+
 struct FrameState
 {
     explicit FrameState(AppContext& c) : ctx(c), afs(c) { sceneManager.scenes = slots; }
@@ -195,7 +199,17 @@ struct FrameState
     gui::screens::SceneManagerView sceneManager;
     std::uint64_t seenBlocks = 0;
     int requestedScene = -1, requestedPattern = -1; // a switch posted to the engine, not yet seen in its feed
+    std::uint64_t requestedAt = 0;                  // ... the engine's block counter then
+    bool requestedTempo = false;                    // ... which takes the scene's tempo (SCENE BPM ASK answered USE)
+    // SCENE BPM ASK's open question: the popup owns it, so it is gone when the popup is.
+    struct Question
+    {
+        gui::PopupWidget* popup = nullptr;
+        bool answered = false;
+    };
+    std::weak_ptr<Question> question;
     edit::Subscription opened;
+    std::uint64_t openedGeneration = 0; // the project opened_() last saw
 
     gui::screens::MixerView mixer;
     int busPage = 0;
@@ -220,10 +234,50 @@ struct FrameState
     bool songMode() const { return project().settings.playArrangement && arr::rowCount(project()) > 0; }
 
     // ---- scene / pattern switch
+    bool appliesSceneTempo() const { return sceneBpmPolicy(ctx.settings) == SceneBpmPolicy::Apply; }
     bool queue(int scene, int pattern)
     {
         if (songMode())
             return false;
+        return ask(scene, pattern) || request(scene, pattern, appliesSceneTempo());
+    }
+    // SCENE BPM ASK: a switch by hand to another scene whose own tempo differs from the current one waits for the
+    // answer (true). USE takes the scene's tempo with the switch, KEEP only switches, CANCEL and BACK stay here.
+    bool ask(int scene, int pattern)
+    {
+        if (const auto open = question.lock(); open && ! open->answered && open->popup != nullptr)
+            open->popup->cancel(); // another scene chosen meanwhile
+        scene &= base::kScenes - 1;
+        if (songMode() || ctx.host == nullptr || sceneBpmPolicy(ctx.settings) != SceneBpmPolicy::Ask ||
+            scene == project().settings.currentScene)
+            return false;
+        const auto& own = project().scenes[at(scene)].bpm;
+        const double tempo = project().settings.tempo;
+        if (! own || std::abs(*own - tempo) < 0.05)
+            return false;
+        char line[64], now[64], keep[24], use[24];
+        std::snprintf(line, sizeof line, "Scene %d has its own tempo: %.1f BPM.", scene + 1, *own);
+        std::snprintf(now, sizeof now, "The current tempo is %.1f BPM.", tempo);
+        std::snprintf(keep, sizeof keep, "KEEP %.1f", tempo);
+        std::snprintf(use, sizeof use, "USE %.1f", *own);
+        auto q = std::make_shared<Question>();
+        gui::MessageRequest r;
+        r.title = "SCENE BPM";
+        r.lines = {line, now};
+        r.buttons = {{"CANCEL", gui::ButtonStyle::Plain},
+                     {keep, gui::ButtonStyle::Plain},
+                     {use, gui::ButtonStyle::Primary}};
+        r.onResult = [this, q, scene, pattern, generation = ctx.bus->generation()](int button) {
+            q->answered = true;
+            if (button > 0 && ! songMode() && ctx.bus->generation() == generation) // not in another project
+                request(scene, pattern, button == 2);
+        };
+        q->popup = ctx.host->showPopup(std::make_unique<gui::Message>(std::move(r)));
+        question = q;
+        return q->popup != nullptr;
+    }
+    bool request(int scene, int pattern, bool sceneTempo)
+    {
         scene &= base::kScenes - 1;
         pattern &= base::kPatterns - 1;
         if (ctx.engine != nullptr)
@@ -232,35 +286,44 @@ struct FrameState
             m.op = SwitchOp::Request;
             m.scene = static_cast<std::uint8_t>(scene);
             m.pattern = static_cast<std::uint8_t>(pattern);
+            m.flag = sceneTempo;
             if (! ctx.engine->bridge().post(m))
                 return false;
+            requestedAt = ctx.engine->feed().blocks;
             requestedScene = scene;
             requestedPattern = pattern;
+            requestedTempo = sceneTempo;
             if (playing())
                 return true; // the engine switches at the boundary; follow() takes it into the model
         }
-        run(sc::setCurrent(project(), scene, pattern)); // stopped: at once (SCN-021)
+        run(sc::setCurrent(project(), scene, pattern, sceneTempo)); // stopped: at once (SCN-021)
         return true;
     }
     // Once per frame: the model's selection follows the switches the engine made (queued ones, the arranger's).
     void follow()
     {
-        if (ctx.engine == nullptr)
+        // Another project was opened and the change is not delivered yet: the engine still stands where the last one was.
+        if (ctx.engine == nullptr || ctx.bus->generation() != openedGeneration)
             return;
         const auto feed = ctx.engine->feed();
         if (feed.blocks == seenBlocks)
             return; // the engine is not running: nothing new
         seenBlocks = feed.blocks;
+        bool sceneTempo = appliesSceneTempo() && ! songMode(); // a song plays at its rows' tempo
         if (requestedScene >= 0)
         {
             if (! songMode() && (feed.scene != requestedScene || feed.pattern != requestedPattern))
             {
-                if (feed.playing || feed.pendingScene >= 0)
-                    return; // still on its way
+                const bool queued = feed.pendingScene == requestedScene && feed.pendingPattern == requestedPattern;
+                if (queued || feed.blocks - requestedAt < kSettleBlocks)
+                    return; // still on its way (else a key replaced or cancelled it)
             }
+            else if (requestedTempo && ! songMode())
+                sceneTempo = true;
             requestedScene = requestedPattern = -1;
+            requestedTempo = false;
         }
-        run(sc::setCurrent(project(), feed.scene, feed.pattern));
+        run(sc::setCurrent(project(), feed.scene, feed.pattern, sceneTempo));
     }
     // A project was opened: the engine starts from its saved selection.
     void opened_(const edit::ChangeSet& changes)
@@ -269,6 +332,9 @@ struct FrameState
         {
             if (ctx.engine != nullptr)
                 ctx.engine->engine().setCueSelection({});
+            openedGeneration = ctx.bus->generation();
+            requestedScene = requestedPattern = -1; // a switch still on its way was the last project's
+            requestedTempo = false;
             selectSaved();
         }
     }
@@ -312,13 +378,15 @@ struct FrameState
             return;
         const auto& s = project().settings;
         SwitchMsg m;
-        m.op = SwitchOp::Request;
+        m.op = SwitchOp::Restore;
         m.scene = static_cast<std::uint8_t>(s.currentScene & (base::kScenes - 1));
         m.pattern = static_cast<std::uint8_t>(s.currentPattern & (base::kPatterns - 1));
         if (ctx.engine->bridge().post(m))
         {
             requestedScene = m.scene;
             requestedPattern = m.pattern;
+            requestedTempo = false;
+            requestedAt = ctx.engine->feed().blocks;
         }
     }
 
@@ -591,6 +659,7 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
             s->inputBpm->idle(now); // the panel closed: the tap goes off
         s->follow();
     });
+    s->openedGeneration = s->ctx.bus->generation();
     s->selectSaved(); // the project opened before the GUI (resume)
     s->opened = s->ctx.bus->subscribe([w = std::weak_ptr<FrameState>(s)](const edit::ChangeSet& c) {
         if (auto st = w.lock())
@@ -600,6 +669,7 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
     const auto sceneOf = [](int at) { return (at / base::kPatterns) & (base::kScenes - 1); };
     const auto patternOf = [](int at) { return at & (base::kPatterns - 1); };
     r.addCommand("scene.queue", [s](const UiCommand& c) { return s->queue(c.a, c.b); });
+    r.addCommand("scene.ask", [s](const UiCommand& c) { return s->ask(c.a, c.b); }); // the step keys': true = it asks
     using Kind = gui::screens::SceneClipboard::Kind;
     r.addCommand("scene.copy", [s](const UiCommand& c) {
         if (! s->clipboard().copyScene(s->project(), c.a))

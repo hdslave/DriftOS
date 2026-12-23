@@ -1,5 +1,7 @@
 #include "services/store/Cbor.h"
 
+#include "services/store/Pace.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -370,6 +372,7 @@ void encodeTo(const Value& value, Bytes& out)
             // Deterministic: entries sorted by the bytes of their encoded keys. For non-negative integer keys (every
             // map of the model: field tags, element indices) that order is the numeric one — a longer head encodes
             // a larger number — so they sort in place, without encoding each key apart.
+            Pace::step();
             const auto& m = value.asMap();
             if (std::all_of(m.begin(), m.end(), [](const auto& e) { return e.first.isInt() && e.first.asInt() >= 0; }))
             {

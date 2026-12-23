@@ -1360,7 +1360,7 @@ void Engine::stepTracks() noexcept
 {
     auto& b = *b_;
     b.auxActive = false; // the aux writers of this block (preview, metronome) start from nothing
-    b.phonesAuxActive = false;
+    b.phonesAuxActive = b.masterAuxActive = false;
     fx_.beginBlock(fxContext(), ctx_.startedThisBlock);
     // Time stretch (step 8a): a queued backend swap, the governor (FX load + last block's MASTER TEMPO voices), the
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.
@@ -1450,7 +1450,10 @@ void Engine::stepMaster() noexcept
         preview_.render(b.aux.l, b.aux.r);
         b.auxActive = true;
     }
-    transport_.renderClick(ctx_, b);
+    const bool clickHeard = clickMonitor_ == mix::ClickMonitor::Phones
+                                ? outputs_.hasPhones()
+                                : outputs_.router().mode() == mix::AssignMode::MasterPlus6;
+    transport_.renderClick(ctx_, b, clickHeard ? clickMonitor_ : mix::ClickMonitor::Both);
     mixer_.processMaster(b, hooks_);
     masterMeter_.tap(mix::MeterTap::PreFilter, b.master.l, b.master.r, kBlockFrames);
     // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:

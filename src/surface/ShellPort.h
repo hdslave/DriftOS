@@ -69,6 +69,9 @@ public:
     // A pad hit for the screen's track tiles (HOME's flash).
     virtual void trackHit(int /*track0*/, double /*nowMs*/) {}
     virtual void slicePadHit(int /*pad0*/) {}
+    // A key chose a pattern of another scene. True: the shell asks about the scene's tempo first (SCENE BPM ASK) and
+    // makes the switch itself.
+    virtual bool askSceneTempo(int /*scene0*/, int /*pattern0*/) { return false; }
     virtual bool showing(Destination) const = 0;
     virtual void open(Destination) = 0;
     virtual void back() = 0;

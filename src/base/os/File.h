@@ -22,8 +22,9 @@ std::string systemReason(int code, std::string_view disk = "the disk");
 // Writes `bytes` to `path` (created or truncated) and syncs its data to the medium before returning.
 Result<void> writeFileSynced(const std::string& path, std::span<const std::byte> bytes);
 Result<std::vector<std::byte>> readFile(const std::string& path, std::size_t maxBytes = SIZE_MAX);
-// Copies `from` into `to` (created or truncated) through ordinary reads and writes. Not synced.
-Result<void> copyFile(const std::string& from, const std::string& to);
+// Copies `from` into `to` (created or truncated) through ordinary reads and writes. Not synced. `between`, if any, runs
+// after each piece of 64 KiB (the caller's pace).
+Result<void> copyFile(const std::string& from, const std::string& to, void (*between)() noexcept = nullptr);
 // Reads `path` from start to end in pieces of `chunkBytes` and keeps none of it: the pages stay in the page cache, so a
 // mapping of the file made afterwards finds them there (a library's segments then lock without reading storage).
 // `between(done, total)` runs after each piece (the caller's pace); false stops the read early. The bytes read.

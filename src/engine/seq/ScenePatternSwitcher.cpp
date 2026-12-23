@@ -24,7 +24,7 @@ void ScenePatternSwitcher::reset() noexcept
 {
     state_ = {0, 0, -1, -1, 0.0};
     previous_ = state_;
-    applyBpm_ = atPassEnd_ = false;
+    applyBpm_ = keepBpm_ = atPassEnd_ = false;
     switchable_ = true;
     continue_ = false;
     followBpm_ = true;
@@ -52,7 +52,13 @@ void ScenePatternSwitcher::request(int scene, int pattern, bool applyBpm) noexce
     state_.pendingScene = static_cast<std::int8_t>(scene);
     state_.pendingPattern = static_cast<std::int8_t>(pattern);
     applyBpm_ = applyBpm;
-    atPassEnd_ = false;
+    keepBpm_ = atPassEnd_ = false;
+}
+
+void ScenePatternSwitcher::restore(int scene, int pattern) noexcept
+{
+    request(scene, pattern, false);
+    keepBpm_ = state_.pendingPattern >= 0;
 }
 
 void ScenePatternSwitcher::requestAtPassEnd(int scene, int pattern) noexcept
@@ -64,8 +70,7 @@ void ScenePatternSwitcher::requestAtPassEnd(int scene, int pattern) noexcept
 void ScenePatternSwitcher::cancel() noexcept
 {
     state_.pendingScene = state_.pendingPattern = -1;
-    applyBpm_ = false;
-    atPassEnd_ = false;
+    applyBpm_ = keepBpm_ = atPassEnd_ = false;
 }
 
 void ScenePatternSwitcher::applyQueue(float value) noexcept
@@ -187,23 +192,27 @@ void ScenePatternSwitcher::switchTo(double at, int frame, SwitchResult& r) noexc
     double& start = state_.patternStartPpq;
     if (continue_)
     {
-        // SCN-025 CONTINUE: the step position within the pass, kept modulo the new length.
+        // SCN-025 CONTINUE: the step position within the pass, kept modulo the new length. A pass that began off the grid
+        // (QUANTIZE OFF) can end a rounding error early: its end is position 0, not the last moment of the old pass.
+        const auto within = [](double pos, double length) {
+            pos = std::fmod(pos, length);
+            return length - pos < kEps ? 0.0 : pos;
+        };
         double pos = at - start;
-        pos = pos > 0.0 ? std::fmod(pos, lengthQuarters(state_.scene, state_.pattern)) : 0.0;
-        pos = std::fmod(pos, lengthQuarters(scene, pattern));
-        start = at - pos;
+        pos = pos > 0.0 ? within(pos, lengthQuarters(state_.scene, state_.pattern)) : 0.0;
+        start = at - within(pos, lengthQuarters(scene, pattern));
     }
     else
         start = at; // RESTART: the new pattern's step 1 sits on the boundary
     r.switched = true;
     r.sceneChanged = scene != state_.scene;
     r.frame = frame;
-    if (sceneBpm_[static_cast<std::size_t>(scene)] > 0.0f && (followBpm_ || applyBpm_))
+    if (sceneBpm_[static_cast<std::size_t>(scene)] > 0.0f && takesSceneBpm())
         r.tempo = sceneBpm_[static_cast<std::size_t>(scene)]; // SCN-004: any pattern of a scene with a SCENE BPM
     state_.scene = static_cast<std::uint8_t>(scene);
     state_.pattern = static_cast<std::uint8_t>(pattern);
     state_.pendingScene = state_.pendingPattern = -1;
-    applyBpm_ = atPassEnd_ = false;
+    applyBpm_ = keepBpm_ = atPassEnd_ = false;
     masksDirty_ = true; // SCN-012: the new pattern's masks, from the switch frame
 }
 

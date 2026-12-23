@@ -136,6 +136,7 @@ public:
         shell_.state().tracks[static_cast<std::size_t>(track0 & (base::kTracks - 1))].lastHitMs = nowMs;
     }
     void slicePadHit(int pad) override { shell_.command({"slice.selectPad", pad}); }
+    bool askSceneTempo(int scene, int pattern) override { return shell_.command({"scene.ask", scene, pattern}); }
     bool showing(Destination d) const override
     {
         const auto id = shell_.current().id;
