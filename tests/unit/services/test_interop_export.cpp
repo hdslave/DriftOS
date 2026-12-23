@@ -1792,14 +1792,20 @@ TEST_CASE("stock project sidecar restores a moved slice 1 start", "[services][in
     CHECK(project->scenes[0].tracks[0].slices == slices);
 }
 
-TEST_CASE("stock project sidecar restores slice colours without replacing the stock grid", "[services][interop][slice][colour]")
+TEST_CASE("stock project sidecar restores slice colours and sounds without replacing the stock grid", "[services][interop][slice][colour]")
 {
     auto source = model::newProject();
     auto& slices = source->scenes[0].tracks[0].slices;
     slices.gridCount = 32;
     slices.padOffset = 3;
     slices.colours = {-1, 9, 12};
+    slices.sounds = {{}, {.reverse = true, .levelTenths = -30}};
+    source->scenes[0].tracks[1].slices.colours = {4}; // colours alone are no loss of sound
     auto stock = exportOf(*source, nullptr);
+    const auto report = stock.report.toText();
+    const auto lost = report.find("slice sounds use the native sidecar");
+    CHECK(lost != std::string::npos);
+    CHECK(report.find("slice sounds use the native sidecar", lost + 1) == std::string::npos);
     auto extra = makeProjectSidecar(*source, stock.tree);
     REQUIRE(extra);
     auto project = importOf(stock.tree);
@@ -1807,6 +1813,7 @@ TEST_CASE("stock project sidecar restores slice colours without replacing the st
     REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *project));
     auto expected = before;
     expected.colours = slices.colours;
+    expected.sounds = slices.sounds;
     CHECK(project->scenes[0].tracks[0].slices == expected);
 }
 

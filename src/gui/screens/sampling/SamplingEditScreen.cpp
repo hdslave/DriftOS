@@ -15,7 +15,7 @@
 //     The overview follows the growing take and its write head while recording.
 //   - The selection is the stretch the edits act on. It is the screen's own, as on the stock unit: the whole sample when
 //     the screen opens, and no pad plays it until PAD PLAYS SELECTION, TRIM or SAVE & REPLACE makes it so.
-//   - Actions under the overview: PLAY (STOP) · LOOP · CHOP · TO PAD · TRIM · PAD PLAYS SELECTION; while a take runs
+//   - Actions under the overview: PLAY (STOP) · LOOP · SLICE · TO PAD · TRIM · PAD PLAYS SELECTION; while a take runs
 //     STOP AND KEEP · DROP THE TAKE. With LOOP lit PLAY repeats the selection, and its ends can be moved while it sounds.
 //   - Knobs, as on the stock unit: SOURCE (its device under the value) · REC THRESHOLD (a warn line on the INPUT meter;
 //     inactive while REC QUANTIZE is on) · REC LENGTH (SHIFT: REC QUANTIZE) · SELECTION START · SELECTION END · MONITOR
@@ -26,7 +26,7 @@
 //   - A take waits and records on when the screen is left or another track is selected: the status row's chip leads back
 //     to it. Until it ends no other take starts and the recording settings stay as they are, on every track.
 //   - Leaving or selecting another track with an unsaved take asks `Discard the recording?` (UID-784).
-//     CHOP can still open on that take, and its BACK returns here.
+//     SLICE can still open on that take, and its BACK returns here.
 //   - Rotary, as on the stock unit: zooms about the chosen flag (a tap on S or E chooses it, filled; another lets go), with
 //     none about the middle of the screen; SHIFT + rotary zooms the height. Its push plays and stops the selection;
 //     SHIFT + push gives it to the rail.
@@ -183,7 +183,7 @@ public:
         {
         case Play: return {.label = auditioning() ? "STOP" : "PLAY", .disabled = empty, .primary = auditioning()};
         case Loop: return {.label = "LOOP", .toggle = true, .on = loop_, .disabled = empty};
-        case Chop: return {.label = "CHOP", .disabled = empty};
+        case Chop: return {.label = "SLICE", .disabled = empty};
         case ToPad: return {.label = "TO PAD", .disabled = empty};
         case Trim: return {.label = "TRIM", .disabled = empty || (m.start == 0 && m.end == m.frames)};
         default: return {.label = "PAD PLAYS", .line2 = "SELECTION", .disabled = empty || padPlays(m)};
@@ -353,6 +353,11 @@ public:
         case kSmpQuantize: c.subReadout = kQuantize[std::clamp(asInt(c.value), 0, 5)]; break;
         default: break;
         }
+        if (column0 == kColMonitor && popups::sourceInternal(asInt(settings_.get(kSmpSource))))
+        {
+            c.inactive = true; // no input is heard: it would be in RESAMPLE's take
+            c.subReadout = "INPUT NOT HEARD";
+        }
         if (column0 == kColSelStart || column0 == kColSelEnd)
         {
             const bool first = column0 == kColSelStart;
@@ -423,7 +428,7 @@ public:
     // --- LeaveGuard (UID-784) ----------------------------------------------------------------------------------------
     bool mayLeave(std::string_view target) override
     {
-        // CHOP works on the take where it is, and BACK comes back here.
+        // SLICE works on the take where it is, and BACK comes back here.
         return target == "track.playback.setSlice" || mayLeaveTake();
     }
 
@@ -798,7 +803,7 @@ private:
             const WaveTouch::Line lines[] = {(top ? s.takes(x) : ! en.takes(x)) ? s : en};
             touchTrack_ = track();
             touchAudio_ = m.overview != nullptr ? m.overview->data : nullptr;
-            touch_.down(x, y, nowMs, lines, true, false);
+            touch_.down(x, y, nowMs, lines, true);
             return true;
         }
         if (nav_.held())

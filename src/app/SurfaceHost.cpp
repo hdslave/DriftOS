@@ -152,8 +152,16 @@ public:
             shell_.state().padMuteView == gui::UiState::PadMuteView::None)
             if (const auto* v = shell_.viewAs<gui::screens::ChordView>("chords"); v && v->mode == 2 && ! v->more)
                 mask |= surface::kCapturePads;
+        if (id == "track.playback.setSlice")
+        {
+            mask |= surface::kSliceScreen;
+            if (const auto* v = shell_.viewAs<gui::screens::SliceView>("slices"); v && ! v->starts.empty() &&
+                v->pads[static_cast<std::size_t>(selectedTrack())].type == 0) // a SAMPLE track with a sample
+                mask |= surface::kSliceMode;
+        }
         if (const auto* popup = shell_.topPopup(); popup && popup->capturesPads())
-            return surface::kCapturePads | (mask & (surface::kNoTrackMode | surface::kCaptureRec)); // TRACK mode and REC stay the screen's
+            return surface::kCapturePads | // TRACK mode, REC and the pads' SLICE mode stay the screen's
+                   (mask & (surface::kNoTrackMode | surface::kCaptureRec | surface::kSliceMode | surface::kSliceScreen));
         return mask;
     }
     long long knobSteps(int knob0) const override

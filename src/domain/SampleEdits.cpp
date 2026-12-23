@@ -4,6 +4,8 @@
 #include "domain/SliceEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/SetValue.h"
+#include "model/EnvTime.h"
+#include "model/Mode2000.h"
 
 #include <algorithm>
 #include <cmath>
@@ -64,6 +66,25 @@ model::Playback loadedPlayback(const model::Track& now, const SampleLoad& load)
         next.loopStart = load.loopStart ? std::clamp<std::int64_t>(*load.loopStart, 0, next.length) : 0;
     }
     return next;
+}
+
+// The AMP ENVELOPE VELOCITY at which `to` is as loud as `from` with a slice's LEVEL on top. None: levelFits is false.
+std::optional<int> velocityFor(const model::Project& p, const model::AmpEnvelope& from, const model::AmpEnvelope& to,
+                               int levelTenths) noexcept
+{
+    constexpr int kFull = model::ampenv::kMaxFiniteIndex;
+    const auto gain = [&p](int index) {
+        return p.settings.mode2000 ? static_cast<float>(model::mode2000::value(index)) / 100.0f
+                                   : model::ampenv::velocityGain(index);
+    };
+    const float wanted = (from.bypass ? 1.0f : gain(from.volume)) * slice::levelGain(levelTenths);
+    if (to.bypass || wanted > 1.001f) // past full by more than rounding
+        return std::nullopt;
+    int best = from.bypass ? kFull : std::clamp(from.volume, 0, kFull);
+    for (int i = 1; i <= kFull; ++i) // never 0, which is silent
+        if (std::abs(gain(i) - wanted) < std::abs(gain(best) - wanted))
+            best = i;
+    return best;
 }
 } // namespace
 
@@ -180,6 +201,7 @@ static bool assignRegion(edit::CommandBus& bus, int scene, int track, const Samp
         slices.gridStart = 0;
         slices.grids.clear();
         slices.colours.clear();
+        slices.sounds.clear();
         for (int i = 0; i < points.count; ++i)
         {
             if (points.end(i) <= start || points.start(i) >= end)
@@ -196,6 +218,12 @@ static bool assignRegion(edit::CommandBus& bus, int scene, int track, const Samp
             {
                 slices.colours.resize(static_cast<std::size_t>(count), -1);
                 slices.colours.back() = colour;
+            }
+            if (static_cast<std::size_t>(i) < now.slices.sounds.size() &&
+                now.slices.sounds[static_cast<std::size_t>(i)] != model::SliceSound {})
+            {
+                slices.sounds.resize(static_cast<std::size_t>(count));
+                slices.sounds.back() = now.slices.sounds[static_cast<std::size_t>(i)];
             }
         }
         if (slices.padOffset)
@@ -246,6 +274,15 @@ static bool assignRegion(edit::CommandBus& bus, int scene, int track, const Samp
     return bus.execute(std::move(group));
 }
 
+bool levelFits(const model::Project& p, int scene, int from, int to, int levelTenths) noexcept
+{
+    const auto& source = trackOf(p, scene, from).ampEnv;
+    const auto& target = trackOf(p, scene, to).ampEnv;
+    // A bypassed envelope plays at full level: right for a slice that does too.
+    return velocityFor(p, source, target, levelTenths) ||
+           (levelTenths == 0 && (source.bypass || source.volume >= model::ampenv::kMaxFiniteIndex));
+}
+
 bool sendRegions(edit::CommandBus& bus, int scene, int from, std::span<const RegionSend> sends, std::string_view label)
 {
     if (scene < 0 || scene >= base::kScenes || from < 0 || from >= base::kTracks)
@@ -267,12 +304,24 @@ bool sendRegions(edit::CommandBus& bus, int scene, int from, std::span<const Reg
         next.loop = false;
         next.bypass = now.playback.bypass;
         next.unknown = now.playback.unknown;
+        if (send.sound)
+        {
+            next.reverse = next.reverse != send.sound->reverse;
+            next.pitchCents = std::clamp(next.pitchCents + send.sound->pitchCents, -base::kSlicePitchCents, base::kSlicePitchCents);
+            auto velocity = velocityFor(bus.project(), source.ampEnv, now.ampEnv, send.sound->levelTenths);
+            if (! velocity)
+                velocity = velocityFor(bus.project(), source.ampEnv, now.ampEnv, 0);
+            if (velocity && *velocity != now.ampEnv.volume)
+                group->add(std::make_unique<edit::SetParam>(
+                    params::ParamId::EnvVelocity,
+                    base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {send.track}), *velocity));
+        }
         if (now.slices != model::SliceSettings {})
             group->add(edit::makeSetValue(label, sliceValue(scene, send.track), model::SliceSettings {}, edit::Coalesce::No));
         if (next != now.playback)
             group->add(edit::makeSetValue(label, playbackValue(scene, send.track), std::move(next), edit::Coalesce::No));
     }
-    return ! group->empty() && bus.execute(std::move(group));
+    return ! sends.empty() && (group->empty() || bus.execute(std::move(group)));
 }
 
 bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load, std::int64_t start,

@@ -129,33 +129,47 @@ inline constexpr std::array<std::string_view, kSamplingSettings> kSettingKeys = 
 
 // SOURCE (SMP-001; v1 core/audio/InputChannels.h): LINE IN stereo, L, R, RESAMPLE, then a USB interface's pairs and
 // channels — code 4 + 3j = USB a/b, 5 + 3j = USB a, 6 + 3j = USB b (a = 2j + 1, b = 2j + 2), j = 0 … 15
-// (gui/popups/InputSourcesView.h decodes them).
-inline constexpr int kSourceMax = popups::kSourceCodeMax;
+// (gui/popups/InputSourcesView.h decodes them), then 52 + t = track t + 1's output.
+inline constexpr int kSourceMax = popups::kSourceSamplerMax;
 inline int formatSource(const void*, float v, char* buf, int n) noexcept
 {
     return popups::sourceShort(static_cast<int>(std::lround(v)), buf, n, popups::SourceUse::Sampling);
+}
+// The SOURCE knobs' order: LINE IN, L, R, RESAMPLE, the 16 tracks, then the USB interface's inputs, so the tracks are
+// next to RESAMPLE and not behind 48 USB sources.
+inline float stepSource(float v, int detents) noexcept
+{
+    constexpr int kLine = popups::kSourceUsbFirst, kUsb = popups::kSourceTrackFirst - popups::kSourceUsbFirst;
+    const int code = popups::clampSource(static_cast<int>(std::lround(v)), popups::SourceUse::Sampling);
+    int at = popups::sourceTrack(code) > 0 ? code - kUsb : code < kLine ? code : code + base::kTracks;
+    at = std::clamp(at + detents, 0, kSourceMax);
+    return static_cast<float>(at < kLine ? at : at < kLine + base::kTracks ? at + kUsb : at - base::kTracks);
 }
 inline const popups::InputSourcesView* inputSources(const ScreenHost& host)
 {
     return host.viewAs<popups::InputSourcesView>(popups::kInputSourcesView);
 }
-// Whether the running devices deliver a SOURCE (RESAMPLE always; no "audio.inputs" view: unknown, so yes).
+// Whether the running devices deliver a SOURCE (RESAMPLE and a track always; no "audio.inputs" view: unknown, so yes).
 inline bool sourcePresent(const ScreenHost& host, int code) noexcept
 {
     return popups::sourcePresent(inputSources(host), code, popups::SourceUse::Sampling);
 }
-// The device a SOURCE is on, for the strip's sub-readout: "INTERNAL", the USB interface's name, "USB INTERFACE".
+// The device a SOURCE is on, for the strip's sub-readout: "INTERNAL", "RESAMPLE" (a track), the USB interface's name,
+// "USB INTERFACE".
 inline std::string_view sourceDeviceName(const ScreenHost& host, int code) noexcept
 {
     if (popups::sourceDevice(code) == popups::SourceDevice::Internal)
         return "INTERNAL";
+    if (popups::sourceDevice(code) == popups::SourceDevice::Track)
+        return "RESAMPLE";
     const auto* v = inputSources(host);
     return v != nullptr && ! v->interfaceName.empty() ? std::string_view(v->interfaceName) : "USB INTERFACE";
 }
 
 // The SOURCE chip, right-aligned at `right`, 32 tall from `y`: "SOURCE", the INT / USB tag, "LINE IN · L/R STEREO" /
-// "RESAMPLE · MASTER OUT" / "<interface> · IN 3/4 STEREO" and a ⌄ (it opens SAMPLING SOURCE). A source the running
-// devices lack: ⚠ and the text in warn. Disabled (a take records, SMP-001): dimmed. Returns the chip (the tap target).
+// "RESAMPLE · MASTER OUT" / "RESAMPLE · TRACK 5 OUT" / "<interface> · IN 3/4 STEREO" and a ⌄ (it opens SAMPLING
+// SOURCE). A source the running devices lack: ⚠ and the text in warn. Disabled (a take records, SMP-001): dimmed.
+// Returns the chip (the tap target).
 inline RectF drawSourceChip(DrawList& dl, const UiContext& ctx, const ScreenHost& host, float right, float y, int code,
                             bool enabled)
 {
@@ -165,7 +179,7 @@ inline RectF drawSourceChip(DrawList& dl, const UiContext& ctx, const ScreenHost
     { return ctx.measure ? ctx.measure(s, t) : 8.0f * static_cast<float>(t.size()); };
     const bool usb = popups::sourceDevice(code) == popups::SourceDevice::External;
     const bool present = sourcePresent(host, code);
-    const bool resample = popups::clampSource(code) == popups::kSourceLineSum;
+    const bool resample = popups::sourceInternal(code);
     std::string_view device = resample ? "RESAMPLE" : "LINE IN";
     if (usb)
         device = sourceDeviceName(host, code);
@@ -261,12 +275,18 @@ inline ColumnSpec makeColumn(std::string_view label, ColumnSpec::Kind kind, floa
     c.bipolar = bipolar;
     return c;
 }
+inline ColumnSpec sourceColumn()
+{
+    auto c = makeColumn("SOURCE", ColumnSpec::Kind::Enum, 0, kSourceMax, &formatSource);
+    c.stepFor = &stepSource;
+    return c;
+}
 // The settings' columns (v1 sampling.cpp / samplingui.cpp), indexed by SamplingSetting.
 inline const std::array<ColumnSpec, kSamplingSettings>& settingColumns()
 {
     using K = ColumnSpec::Kind;
     static const std::array<ColumnSpec, kSamplingSettings> columns = {{ // rt-ok: message thread, built once
-        makeColumn("SOURCE", K::Enum, 0, kSourceMax, &formatSource),
+        sourceColumn(),
         makeColumn("REC THRESHOLD", K::Integer, 0, 42, &formatThreshold),
         makeColumn("REC LENGTH", K::Enum, 0, 8, &formatRecLength),
         makeColumn("REC QUANTIZE", K::Enum, 0, 5, &formatQuantize),

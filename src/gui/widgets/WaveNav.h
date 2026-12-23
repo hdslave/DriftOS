@@ -1,4 +1,4 @@
-// The row under every waveform (PLAYBACK, CHOP on a track, SAMPLING/EDIT, CHOP on a file): the overview strip, then the
+// The row under every waveform (PLAYBACK, SAMPLING/EDIT, CHOP): the overview strip, then the
 // zoom keys − and +, and UNDO (REDO while SHIFT is held) where the screen edits the project. The keys stand at the row's
 // right end on each screen, so they are found without looking. A zoom key doubles the zoom a press and repeats while it
 // is held. The overview's own touch is OverviewTouch (WaveTouch.h).

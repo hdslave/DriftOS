@@ -186,7 +186,7 @@ An unlit mode bank means ordinary PLAY. If the pads start selecting, silencing o
 | PLAY | Strike a pad to play the corresponding track. The editing outline stays put. |
 | TRACK | Choose the track to edit with the pads. For the quiet selection options, see below. |
 | MUTE | Press a pad to toggle its track's mute. The light goes dark or dims. Tap the same pad again to bring the part back. |
-| SLICE | Play different regions of the selected sample. With SLICE lit, SHIFT + SLICE opens SET SLICE. See [[slices]]. |
+| SLICE | Play different regions of the selected sample. With SLICE lit, SHIFT + SLICE opens the SLICE screen. See [[slices]]. |
 | SCALE | Play different pitches of the selected sound. With SCALE lit, SHIFT + SCALE opens SET SCALE. See [[scale]]. |
 
 ### Select quietly during a show
@@ -583,7 +583,7 @@ OFF and RESAMPLE mimic the instrument's playback behaviour. Downward pitch shift
 
 Sample playback uses linear repitching and a different amp envelope. LEVEL, ATTACK and DECAY run from 0 to 100. START places decay after the attack. END times it near the sample's end. SETTING adjusts velocity influence on attack and level. TUNE runs from -120 to +120 in approximately ten-cent increments. The same stored controls can sound different when you switch modes.
 
-> A one-shot with 30 ms or less left at its playing pitch can be silent in 2000. Lengthen it, tune down or switch mode. Check the warning in PLAYBACK, CHOP or AMP ENVELOPE.
+> A one-shot with 30 ms or less left at its playing pitch can be silent in 2000. Lengthen it, tune down or switch mode. Check the warning in PLAYBACK, SLICE or AMP ENVELOPE.
 
 ## Granular playback {grain}
 
@@ -618,7 +618,7 @@ The track region supplies the table. Ordinary looping, reverse, individual slice
 
 Choose an unused Sample track and open TRACK MENU > SAMPLING/EDIT. This page records sound. A pad strike here still does the job of the current pad mode.
 
-1. Connect a line-level source to INPUT. Tap **SOURCE** or use knob 1. Pick LINE IN for stereo, L or R for one side, or an available USB pair or channel. For a sound already playing inside DriftOS, use RESAMPLE. Keep the return out of its own input.
+1. Connect a line-level source to INPUT. Tap **SOURCE** or use knob 1. Pick LINE IN for stereo, L or R for one side, or an available USB pair or channel. For the whole mix playing inside DriftOS, use RESAMPLE. For a single part of it, choose **ONE TRACK** and a track from TRACK 1 OUT to TRACK 16 OUT. Keep the return out of its own input.
 2. Play the loudest phrase. Watch the INPUT meter. Reduce the source level if it overloads. MONITOR LEVEL changes how loudly you listen. SOFT LIMITER can restrain peaks, but cannot repair an overloaded input.
 3. For a free take, set **REC QUANTIZE** off with SHIFT + knob 3. Set REC THRESHOLD off for an immediate start, a level from -60 to -20 dB to wait for sound, or PLAY to wait for transport. Watch the standby message.
 4. Use **REC LENGTH** for a timed take of up to eight bars. To align the start instead of using threshold, choose REC QUANTIZE at 1, 2, 4, 8 or 16 beats. Arm REC ahead of the chosen boundary.
@@ -626,7 +626,7 @@ Choose an unused Sample track and open TRACK MENU > SAMPLING/EDIT. This page rec
 
 **Play while it records.** Once REC is armed or running you can go to other tracks and pages, and change scene. The take goes on and lands on the track and scene where you pressed REC. HOME marks the track, and the top line shows **ARMED T04** or **REC T04** on every page. Tap that label to return to the take, then press REC to finish it or choose DROP THE TAKE. Once a finished take is saved or discarded, BACK returns to the page and track you left. With REC LENGTH off a take ends by itself after 32 seconds. Only one of these takes runs at a time, and its SOURCE stays fixed until it ends. On other pages REC still records steps.
 
-> RESAMPLE takes the whole mix. The input you monitor and any sound you audition on another page are in it too. That input stays audible until the take ends, even with INPUT MONITOR off in LIVE SAMPLING. To keep auditions out, set **SETTING > PREVIEW MONITOR > HEADPHONES** in BROWSE.
+> RESAMPLE takes the whole mix, with any sound you audition on another page. The input is not heard while SOURCE is RESAMPLE or a track, so a microphone stays out of the take, even with INPUT MONITOR on in LIVE SAMPLING. To record an input with the mix, play it through a THRU track ([[thru]]). To keep auditions out, set **SETTING > PREVIEW MONITOR > HEADPHONES** in BROWSE.
 
 > For a clean resample, first mute anything you want to exclude. Record a short test and listen with the original parts muted so you hear the recording only once.
 
@@ -668,12 +668,24 @@ SHIFT + TRACK opens LIVE SAMPLING on the current scene. Empty Sample tracks have
 
 1. In PLAY or TRACK mode, choose an empty track with knob 1. Use **SHIFT + knob 1** to choose SOURCE for this track. INPUT MONITOR starts off. Enable it with knob 6 if needed and set its level with SHIFT + knob 6.
 2. Set RETRO off, REC LENGTH to 4 BEATS, LOOP AFTER REC on and PATTERN QUANTIZE to BAR. Start playback. Strike the empty pad before beat one. Recording starts at the boundary. Play a one-bar phrase.
-3. Let the window finish or hit the same pad again to stop early. Listen to the loop against the beat. Push the selector or tap the framed track for waveform view. Use NUDGE to shift the window. The recording keeps a beat of margin on either side.
+3. Let the window finish or hit the pad again to end it on the next bar line. Listen to the loop against the beat. Push the selector or tap the framed track for waveform view. Use NUDGE to shift the window. The recording keeps a beat of margin on either side.
 4. Use SAVE for the selected take. In waveform view **RENAME**, **NORMALIZE** and **SAVE ALL LIVE TAKES** help finish the session. The last command includes other scenes. UNLOAD restores the previous assignment.
 
 ### Choose when to begin
 
 From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
+
+## Sample one track {onetrack}
+
+Sing into a vocoder or play a synth part and keep just that part, with every other track still running.
+
+1. Select an empty Sample track. Tap **SOURCE**, choose **ONE TRACK** and pick the track to record, for example TRACK 5 OUT. SHIFT + knob 1 reaches the tracks after RESAMPLE.
+2. Set PATTERN QUANTIZE to BAR and choose a REC LENGTH, or MANUAL to stop by hand. Start playback and hit the empty pad. The take starts on the next bar line.
+3. Perform the part. To finish by hand, hit the pad again. Its tile blinks and the take ends on the next bar line. With PATTERN QUANTIZE off, or while stopped, it ends at once.
+
+The take has the track after its inserts and fader. The other tracks, the SEND and MASTER effects and the monitored input are not in it. A muted track records silence. Several pads can record the same track at once, but not two different tracks.
+
+> To keep the whole mix, choose RESAMPLE as SOURCE. In LIVE SAMPLING, switch INPUT MONITOR off first, or the input you hear is in that take.
 
 ## Two inputs and an overdub {overdub}
 
@@ -683,8 +695,8 @@ A stereo cable can carry two independent mono performances. Give each side its o
 
 1. Feed a synth into the left input and percussion into the right. In LIVE SAMPLING select empty track 12, set SOURCE to LINE IN L, then select empty track 13 and set LINE IN R.
 2. Set a common length and BAR switching. With playback running, hit pads 12 and 13 before the same bar line. Confirm that each recorded waveform contains just one instrument.
-3. Mute them in turn. Pan or process the two tracks independently. Simultaneous takes must share one physical pair. The same principle works with the two channels of one USB pair.
-4. For another layer on a looping take, open waveform view, choose the input and arm **OVERDUB** at the take's original tempo. The pass starts at the next wrap. **UNDO LAYER** can recall up to eight earlier layer versions.
+3. Mute them in turn. Pan or process the two tracks independently. Simultaneous takes must share one physical pair, or record the same track. The same principle works with the two channels of one USB pair.
+4. For another layer on a looping take, open waveform view, choose the input or another track's output and arm **OVERDUB** at the take's original tempo. The pass starts at the next wrap. **UNDO LAYER** can recall up to eight earlier layer versions.
 
 > A stretched take cannot overdub. Return to its recording tempo and allow another pass. A following clock can keep a loop in stretch even when the rounded BPM looks right. Live source choices belong to this session.
 
@@ -706,15 +718,39 @@ A LOOP AFTER REC take plays naturally at its recorded tempo. When tempo changes 
 
 ## Cut a sample in place {slices}
 
-A newly loaded sample starts with an equal 16-slice grid. Press SLICE to play it right away. To edit the cuts while keeping the file intact, open CHOP from PLAYBACK or press SHIFT + SLICE.
+A newly loaded sample starts with an equal 16-slice grid. Press SLICE to play it right away. To change the slices, open the SLICE screen: press SHIFT + SLICE while SLICE is lit, or tap SLICE in PLAYBACK or SAMPLING/EDIT. The file on the drive stays as it is. What you see is what the pads play.
 
-![The vertical lines divide one recording. Select a slice, then compare its start with the green position bar.](images/chop.png)
+![Slice 5 plays backwards. The keys of slices 7, 8 and 9 show their own sound.](images/slice.png)
 
-1. Drag the first line past any count-in. GRID SLICE divides what remains into equal pieces. AUTO SLICE finds attacks and skips leading silence. Gaps and tails stay with the preceding slice. Confirm the proposed grid to remap existing slice steps.
-2. Tap to hear a slice and place POSITION. Knob 2 refines that point. ADD SLICE cuts there. TAP CUTS makes successive taps cut. DELETE SLICE joins to the previous piece.
-3. Knob 1 chooses the slice. Knobs 3 and 4 refine START and END. Knob 5 moves AREA through groups of pads. Knob 6 sets PAD COLOR. AUTO follows slice order.
-4. Play in SLICE mode. Use the selector push to audition in CHOP, or SHIFT + push to reach tools. The cuts are ready to sequence immediately.
-5. To put a slice on a step, stay in SLICE mode and open HOME. Hit the slice's pad, then press a step key. Or hold a step key and hit the pad, which also changes the slice of a lit step. While REC runs, a pad hit under a held step goes to that step only.
+While the screen is open the pads play the slices. Tap a slice, or hit its pad, to select and hear it. PADS steps through the slices in sixteens. Hold PLAY or push the selector to hear the selected slice.
+
+### Set the cuts
+
+Open **CUTS**. A tap on the waveform never moves a cut.
+
+1. To skip a count-in, select slice 1 and drag its START grip to the first hit.
+2. **GRID SLICE** divides what remains into equal pieces. If you have moved cuts, or set pad colors or slice sounds, it names what the new grid replaces and asks first. SNAP CUTS TO ZERO moves each cut to the nearest zero crossing. Slice steps follow their audio to the new slices.
+3. **AUTO SLICE** finds attacks and skips leading silence. Turn SENSITIVITY until the cuts you see are right, then tap APPLY.
+4. To cut by hand, tap the place and check the green line. Knob 2 refines it. **CUT HERE** cuts there. With **TAP TO CUT** lit, each tap cuts. **JOIN** adds the selected slice to the one before it.
+5. Drag the START and END grips of the selected slice, or turn knobs 3 and 4. For a small move use the knobs, SHIFT or the selector's zoom. Knob 6 sets PAD COLOR.
+
+## Slice sounds and steps {slicesound}
+
+One slice can play backwards, tuned or at its own level while the others stay as they are. Its settings come on top of the track's and are saved with the project.
+
+### Give a slice its own sound
+
+Open **SLICE > SOUND** and select a slice.
+
+1. **REVERSE** plays that slice backwards. If the whole track is reversed already, it plays forwards.
+2. **PITCH** tunes it up to 24 semitones either way on top of the track's PITCH. **LEVEL** runs from -60 to +12 dB. With SHIFT held, their knobs move in cents and tenths of a dB.
+3. The key of each changed slice shows what is different, such as REV or +3. **RESET SLICE** takes that slice's own settings off. **USE FOR ALL** gives its settings to every slice.
+
+> **No change to hear?** PITCH does nothing while the track's TIME STRETCH is RESAMPLE, and REVERSE does nothing while it is WAVE. The card then says so. With **LISTEN** on, a change plays the slice while the pattern is stopped.
+
+### Put a slice on a step
+
+Press SLICE and open HOME. Hit the slice's pad, then press a step key. Or hold a step key and hit the pad, which also changes the slice of a lit step. While REC runs, a pad hit under a held step goes to that step only.
 
 ## Spread slices across pads {kitcut}
 
@@ -722,17 +758,21 @@ Several pads can share one recording. Export individual files when you want to t
 
 ### Give each slice its own pad
 
-1. Open **CHOP** on the source track. Drag a slice down to its destination. You can also choose **TO PAD** and strike the destination pad.
-2. Play the new pad. It keeps the pitch, direction and stretch of the source and uses the destination track’s effects.
-3. For several slices, choose **MORE > SLICES ACROSS THE PADS**. The spread begins with the current slice. Undo restores the previous assignments.
+1. Open **SLICE > COPY / SAVE** on the source track. Select the slice, then tap the pad on the screen that should play it. A pad that has a sample asks before it is replaced.
+2. Play the new pad. It is a copy, so later changes to the cuts leave it alone. It keeps the pitch, direction, stretch and AMP ENVELOPE VELOCITY of the source and uses the destination track’s effects.
+3. For several slices, choose **AND UP** and tap the first pad. The spread begins with the selected slice and passes over tracks that are not SAMPLE tracks. Undo restores the previous assignments.
+
+> A copy keeps the slice's LEVEL when its VELOCITY has room for it. If not, the message asks you to set LEVEL on that track.
 
 ### Save a separate file for each slice
 
-From **FILES** or **BROWSE**, open **CHOP**. Choose equal, BPM grid, transient or manual cuts. Turn **ZERO SNAP** off for exact grid durations.
+**SLICE > COPY / SAVE** writes the slices of a track to Samples. **SAVE SLICE** makes one WAV, and **SAVE ALL** makes a folder with one for each slice. The files have each slice's own sound and the track's PITCH, REVERSE and TIME STRETCH, but no envelope or effects. The pads do not change.
+
+To cut a file that is on no track, open **CHOP** from **FILES** or **BROWSE**. Choose equal, BPM grid, transient or manual cuts. Turn **ZERO SNAP** off for exact grid durations.
 
 **CHOP IN PLACE** plays up to 64 slices directly. **EXPORT TO SAMPLES** writes the individual files. MP3 cuts become 24-bit WAV.
 
-> **Already made the cuts?** In track CHOP, choose **MORE > PROCESS OR EXPORT SLICES** to carry them into the file editor. See [[exportcuts]].
+> **Already made the cuts?** In SLICE, choose **COPY / SAVE > OPEN IN CHOP** to carry them into the file editor. See [[exportcuts]].
 
 ## Process a batch of slices {exportcuts}
 
@@ -1440,7 +1480,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | Held step then knob | Set a lock. Add SHIFT after the step for the alternate strip. |
 | SLICE: held step then pad | Put that slice on the step. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
-| SHIFT + lit SCALE / SLICE | Set Scale / Chop. |
+| SHIFT + lit SCALE / SLICE | Set Scale / SLICE screen. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |
 | Hold MUTE + pad | Toggle solo. Add SHIFT to mute the others. |
 | SHIFT + tap a MIXER track number | Toggle solo. |
@@ -1519,7 +1559,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Chain, devices | [[rack]] |
 | Chain, patterns | [[chain]] |
 | Choke groups | [[setting]] |
-| Chop and slicing | [[slices]], [[kitcut]], [[exportcuts]] |
+| CHOP and slices | [[slices]], [[slicesound]], [[kitcut]], [[exportcuts]] |
 | Chord pads | [[chords]], [[voicing]], [[chordpads]] |
 | CLAP | [[plugin]], [[bundle]] |
 | Clock | [[tempo]], [[sync]], [[timing]] |
@@ -1549,7 +1589,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Installation | [[install]], [[plugin]] |
 | Keyboard | [[keyboard]], [[platform]] |
 | LFO | [[lfo]], [[matrix]] |
-| Live sampling | [[live]], [[overdub]], [[retro]] |
+| Live sampling | [[live]], [[onetrack]], [[overdub]], [[retro]] |
 | Locks | [[locks]], [[clips]] |
 | Loop points | [[playback]], [[zoom]] |
 | LV2 | [[plugin]] |
@@ -1587,7 +1627,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Recovery | [[install]], [[project]] |
 | Render and stems | [[render]] |
 | Repeat | [[repeat]] |
-| Resample | [[stretch]], [[take]], [[render]] |
+| Resample | [[stretch]], [[take]], [[onetrack]], [[render]] |
 | Retrigger | [[offset]] |
 | Retroactive capture | [[retro]] |
 | Reverb | [[timefx]] |

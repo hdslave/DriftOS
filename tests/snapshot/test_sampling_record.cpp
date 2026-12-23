@@ -490,6 +490,18 @@ TEST_CASE("sampling live: the take's tile fills its bar while it records and bli
     hub.status.lane(3).liveBars = 0.0f;
     fx.settle();
     CHECK(fx.inkOf("RECORDING") == p.rec);
+    // Ended by hand, on its way to the PATTERN QUANTIZE boundary: STOPPING, blinking.
+    hub.status.lane(3).liveStopping = 1;
+    fx.now += 500; // the blink's lit half again
+    fx.settle();
+    CHECK_FALSE(fx.drew("RECORDING"));
+    CHECK(fx.inkOf("STOPPING") == p.rec);
+    fx.now += 500;
+    fx.dl.clear();
+    fx.shell->frame(fx.dl, fx.now);
+    CHECK(fx.inkOf("STOPPING") == gui::theme::withOpacity(p.rec, 0.25f));
+    hub.status.lane(3).liveStopping = 0;
+    fx.settle();
     // Another scene's take is not this scene's tile.
     hub.status.lane(3).liveScene = 1;
     fx.settle();

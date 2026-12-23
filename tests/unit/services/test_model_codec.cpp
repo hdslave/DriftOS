@@ -243,6 +243,33 @@ TEST_CASE("model codec: External Synth AUDIO IN is tag 33, absent while OFF", "[
     CHECK(report.warnings.empty());
 }
 
+TEST_CASE("model codec: slice sounds are tag 7, absent while no slice has one", "[services][codec][slice-sound]")
+{
+    DecodeReport report;
+    const model::SliceSettings none;
+    CHECK(toCbor(none).map().empty()); // an old project's bytes stay the same
+    model::SliceSettings loaded;       // one saved before slice sounds loads without any
+    fromCbor(toCbor(none), loaded, report);
+    CHECK(loaded.sounds.empty());
+
+    model::SliceSettings s;
+    s.sounds = {{}, {.reverse = true, .pitchCents = -700, .levelTenths = 25}};
+    const auto saved = toCbor(s);
+    const auto* sounds = saved.find(7);
+    REQUIRE(sounds != nullptr);
+    REQUIRE(sounds->isArray());
+    REQUIRE(sounds->asArray().size() == 2);
+    CHECK(sounds->asArray()[0].asMap().empty());
+    const auto& one = sounds->asArray()[1];
+    CHECK(one.find(1)->asBool());
+    CHECK(one.find(2)->asInt() == -700);
+    CHECK(one.find(3)->asInt() == 25);
+    model::SliceSettings back;
+    fromCbor(saved, back, report);
+    CHECK(back == s);
+    CHECK(report.warnings.empty());
+}
+
 TEST_CASE("model codec: plain Euclidean defaults and legacy Woggle depth", "[services][codec][generative]")
 {
     DecodeReport report;
