@@ -85,6 +85,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace engine::mod
 {
@@ -100,10 +101,10 @@ struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitone
     std::int8_t slice = -1; // the slice a SLICE-mode pad played (EngineEvent::slice), −1 = none
 };
 
-// The recorded key or pad still held now (recNote()): the roll grows its rectangle while it is held.
-struct HeldRecNote
+// A step being recorded from a key or pad that is still held (heldNotes()): the roll grows its notes until the release.
+struct HeldNote
 {
-    int track = -1, step = -1, scene = -1, pattern = -1;
+    std::uint8_t track = 0, step = 0;
     double onPpq = 0.0;
 };
 
@@ -248,8 +249,9 @@ public:
 
     // ---- state (audio thread; tests after the block) ----
     int playStep() const noexcept { return playStep_; } // 0–127 of the current pattern at p0 (the playhead feed)
-    // The recorded key or pad held right now (the first in the hold table), or track −1.
-    HeldRecNote recNote() const noexcept;
+    // The steps of (scene, pattern) whose recorded keys or pads are still held, one entry a step (its longest hold);
+    // none unless REC is armed and the transport plays. Returns how many it wrote to `out`.
+    int heldNotes(int scene, int pattern, std::span<HeldNote> out) const noexcept;
     bool armed() const noexcept { return armed_; }
     double swingFraction() const noexcept { return swing_ / kStepPpq; } // 0–0.75 step
     float swing() const noexcept { return static_cast<float>(swingFraction()); }
@@ -382,8 +384,8 @@ private:
     }
     void replayBar(const Where&, double, double, notes::NoteRouter&, int) noexcept;
     struct GenStep;
-    // GENERATE's decision for a grid point of a GENERATE track, made before the block places its note (FREE SLIDE and
-    // DRIFT can time it off the point) and kept until the point sounds. GenStep says how to place it.
+    // GENERATE's decision for a grid point of a GENERATE track, made before the block places its note (DRIFT and
+    // GROOVE can time it off the point) and kept until the point sounds. GenStep says how to place it.
     GenStep& genStep(const GenSpec& spec, bool stored, int phase, int span, GenClock clock, int track) noexcept;
     bool finishGenerated(const Where&, const PatternData&, const notes::NoteRouter&, const GenStep&,
                          GenDecision, StepCell&, int track, double gridPpq, bool swung) noexcept;
@@ -394,15 +396,15 @@ private:
         int phase = 0, span = 0;
         RollRow row {};
     } rollCache_;
-    // The point's time came in this block (decision `d`): it never sounds again this run, and a SLIDE hit it plays is
-    // remembered by the point it started from.
+    // The point's time came in this block (decision `d`): it never sounds again this run. A GROOVE hit it plays is
+    // remembered by its tick.
     void markHeard(GenStep& m, const GenDecision& d, int track) noexcept;
     // A point a block saw ahead (decision `d`). Until it sounds, if it was timed off its grid point, the step loop keeps
     // looking around the block for its track: a knob may move it back before a later block.
     void markAhead(GenStep& m, const GenDecision& d, int track) noexcept;
     // Tracks with such a point (genAhead_), refreshed once a block.
     unsigned genPending() noexcept;
-    // The decision as it sounds: a SLIDE hit that already sounded from a neighbouring point is not heard again.
+    // The decision as it sounds: a GROOVE hit already heard at this tick (before the loop changed) is not heard again.
     GenDecision heardDecision(const GenStep& m, const GenSpec& spec, bool stored, int track) const noexcept;
     static void dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
@@ -430,10 +432,7 @@ private:
     std::array<std::uint16_t, kScenes> kitVoices_ {}; // active roles that can supply bare notes
     std::array<std::uint16_t, kScenes> genEnabled_{}; // includes GATE for CATCH BAR
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
-    std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: FREE SLIDE or DRIFT can time a note off its step
-    // bit t: GENERATE moves notes between or off the grid points (SLIDE, DRIFT), so the step loop decides its points
-    // ahead of the block (GenStep)
-    std::array<std::uint16_t, kScenes> genLook_ {};
+    std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: DRIFT or GROOVE can time a note off its step
     std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
     std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern
@@ -522,9 +521,9 @@ private:
     // Keep the optional RANDOM history out of the data used on every block.
     std::array<RandomHalf, kTracks> randomHalf_{};
     // GENERATE decides every grid point of a GENERATE track before the block places its note, so every block the note
-    // could reach asks for it again, and a SLIDE looks up to 8 steps either way. Keep the last few per track, one per
-    // grid point (more than a block's window holds), so each point is decided once. A point is decided again while a
-    // knob changes its settings, until it sounds: then it is `heard`, and no later change can place it a second time.
+    // could reach asks for it again. Keep the last few per track, one per grid point (more than a block's window
+    // holds), so each point is decided once. A point is decided again while a knob changes its settings, until it
+    // sounds: then it is `heard`, and no later change can place it a second time.
     struct GenStep
     {
         GenSpec spec {};
@@ -534,18 +533,16 @@ private:
         int phase = -1, span = 0; // phase −1: empty
         bool stored = false;
         bool ahead = false; // a block saw the note after its end (the point is still to come)
-        bool off = false;   // ... timed off its grid point (SLIDE, DRIFT)
+        bool off = false;   // ... timed off its grid point (DRIFT, GROOVE)
         bool heard = false; // the point's time came: it sounded, or was passed over, in this run
         GenDecision decision {};
     };
-    // Keep a source up to eight places behind the landing as well as the block's lookahead.
-    static constexpr int kSlideMemos = 16; // a power of two
-    std::array<std::array<GenStep, kSlideMemos>, kTracks> slideMemo_ {};
-    // The PATCH and GROOVE hits heard with SLIDE connected, by source tick, so a hit a knob moves to
-    // the next point does not play twice.
+    static constexpr int kGenSteps = 16; // a power of two
+    std::array<std::array<GenStep, kGenSteps>, kTracks> genSteps_ {};
+    // The GROOVE hits heard, by tick, so a point decided anew after its loop changed does not play twice.
     struct HeardSources
     {
-        std::array<long long, kSlideMemos> tick {};
+        std::array<long long, kGenSteps> tick {};
         std::uint32_t epoch = 0;
         std::uint8_t count = 0, next = 0;
         bool has(long long t) const noexcept

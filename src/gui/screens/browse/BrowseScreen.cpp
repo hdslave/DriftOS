@@ -289,9 +289,9 @@ public:
         return true;
     }
 
-    // --- LeaveGuard: the BACK key goes up a folder before it leaves; the context bar's BACK button leaves at once ---
+    // --- LeaveGuard: the BACK key goes up a folder before it leaves; the BACK button always opens the TRACK MENU ---
     bool mayLeave(std::string_view target) override { return ! target.empty() || host_ == nullptr || ! goUp(); }
-    bool mayLeaveFromBackButton(std::string_view) override { return true; }
+    std::string_view backButtonTarget() const override { return "track.menu"; }
 
 private:
     bool goUp()

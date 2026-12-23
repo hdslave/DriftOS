@@ -1,6 +1,6 @@
-// The ROLL's QUANTIZE dialog (QuantizePopup.h): grid (1/16, 1/32, 1/16T — the divisions of one 1/16 step the
-// step-anchored roll can hold), SWING −50…+50 % and APPLY / CANCEL. The SELECTOR walks the controls and its push
-// picks (APPLY quantizes); touch picks any control; BACK leaves without quantizing.
+// The ROLL's QUANTIZE dialog (QuantizePopup.h): grid (1/16, 1/32 or 1/16T), SWING −50…+50 % and APPLY / CANCEL. The
+// SELECTOR walks the controls and its push picks (APPLY quantizes); touch picks any control; BACK leaves without
+// quantizing.
 #include "gui/screens/sequence/QuantizePopup.h"
 
 #include "gui/core/Popup.h"
@@ -24,11 +24,10 @@ using Kind = hal::ControlEvent::Kind;
 
 struct GridChoice
 {
-    int ticks;
+    int spacing; // in 1/48 of a 1/16 step
     std::string_view label;
 };
-// 120 ticks = one 1/16 step (the default); 60 = half a step (1/32); 40 = a third of a step (1/16T).
-constexpr std::array<GridChoice, 3> kGrids {{{120, "1/16"}, {60, "1/32"}, {40, "1/16T"}}};
+constexpr std::array<GridChoice, 3> kGrids {{{48, "1/16"}, {24, "1/32"}, {32, "1/16T"}}};
 constexpr int kGridCount = static_cast<int>(kGrids.size());
 constexpr int kFocusSwingDown = kGridCount, kFocusSwingUp = kGridCount + 1, kFocusCancel = kGridCount + 2,
               kFocusApply = kGridCount + 3, kFocusCount = kGridCount + 4;
@@ -210,8 +209,7 @@ private:
     {
         gLastGrid = grid_;
         gLastSwing = swing_;
-        const int gridTicks = kGrids[static_cast<std::size_t>(grid_)].ticks;
-        const int packedSettings = gridTicks | ((swing_ + 50) << 8);
+        const int packedSettings = kGrids[static_cast<std::size_t>(grid_)].spacing | ((swing_ + 50) << 8);
         const int packedScope = (bar_ << 16) | (mask_ & 0xFFFFu);
         const bool moved = host_.command({"seq.quantizeNotes", track_, packedSettings, packedScope});
         host_.showToast(moved ? "Quantized notes" : "Nothing to quantize");

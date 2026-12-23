@@ -186,6 +186,8 @@ std::string sceneChunkName(int scene)
 namespace
 {
 constexpr std::string_view kOffsetKey = "seq.offset"; // OFF SET's key (params/catalogue.def), for its motion lanes
+// GENERATE's VEL DEPTH: ACCENT DEPTH up to 0.0.7.
+constexpr std::string_view kAccentDepthKey = "seq.gen.accentDepth", kVelDepthKey = "seq.gen.velDepth";
 } // namespace
 
 int swingFromEarlierBuild(const model::Project& project) noexcept
@@ -685,6 +687,9 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
             convertOffsetsFrom24ths(scene);
         scene.stockOffsets = false;
     }
+    for (auto& link : out.project->midiLearn) // a controller stays linked to a renamed parameter
+        if (link.param == kAccentDepthKey)
+            link.param = kVelDepthKey;
     // An earlier build's SWING, in % of a step: a project saved without the mark converts at every open until this
     // build saves it.
     auto& settings = out.project->settings;

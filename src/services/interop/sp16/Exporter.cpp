@@ -173,12 +173,15 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
     if (insert || ! orig.bypass)
         out.bypass = insert ? in.bypass : false; // Send/Master: the stock never reads bBypass (FX-046)
 
+    const bool delay = in.type == model::EffectType::InsertDelay || in.type == model::EffectType::SendDelay;
+    if (delay && in.type2 != 0)
+        c.lost(path + ".KILL INPUT", "ON", "", "the stock delays have no such option", As);
     // Options: the observed strings, or the documented ints when the original used those.
     const bool asInts = (orig.type1 || orig.type2) && ! orig.option1 && ! orig.option2;
     if (asInts)
     {
         out.type1 = i64(in.type1);
-        out.type2 = i64(in.type2);
+        out.type2 = delay ? orig.type2 : i64(in.type2);
         return;
     }
     auto option = [&](int which, int v) -> ir::S

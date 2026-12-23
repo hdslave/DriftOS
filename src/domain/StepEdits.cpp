@@ -134,43 +134,40 @@ int zeroOffsets(model::Pattern& p, int track, base::StepMask steps)
     return n;
 }
 
-int snapNoteOffsets(model::Pattern& p, int track, base::StepMask steps, int gridTicks, int swingPercent)
+int snapNoteOffsets(model::Pattern& p, int track, base::StepMask steps, int grid, int swingPercent)
 {
-    // The grids are divisions of a 1/16 step (120 ticks); 120 ticks = one step.
-    gridTicks = std::clamp(gridTicks, 1, 120);
-    swingPercent = std::clamp(swingPercent, -50, 50);
+    constexpr int kPerStep = model::musictime::kOffsetsPerStep, kMax = model::musictime::kMaxOffset;
+    grid = std::clamp(grid, 1, kPerStep);
+    const int swing = static_cast<int>(std::lround(std::clamp(swingPercent, -50, 50) * grid / 200.0));
     const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
-    constexpr double kTicksPerOffset = 120.0 / 48.0; // 2.5 ticks per 1/48 step
-    constexpr double kMaxOffsetTicks = 47.0 * kTicksPerOffset; // ±117.5 ticks
-    const int maxIndex = static_cast<int>(std::floor(kMaxOffsetTicks / gridTicks));
-    const int swingTicks = static_cast<int>(std::lround(swingPercent / 100.0 * gridTicks / 2.0));
+    // Where step 0 lies and how far apart the steps are, in 1/48 of a 1/16, from the start of the track's loop.
+    const auto loop = model::trackloop::effectiveLoop(p.length, p.loops.start[t], p.loops.length[t]);
+    const int spacing = static_cast<int>(
+        std::lround(model::trackloop::quartersPerStep(p.loops.rate[t]) / model::musictime::kQuartersPerStep * kPerStep));
+    const auto lineAt = [&](int k) { return k * grid + ((k & 1) != 0 ? swing : 0); };
     int n = 0;
     for (int s = 0; s < base::kStepsPerPattern; ++s)
     {
-        if (! steps[s])
-            continue;
         auto& c = p.cells[t][static_cast<std::size_t>(s)];
-        if (c.empty())
-            continue; // no sounding note to quantize
+        if (! steps[static_cast<std::size_t>(s)] || c.empty())
+            continue;
         const auto* lock = p.lock(s, static_cast<int>(t), model::LockSlot::Offset);
-        const int before = std::clamp(lock != nullptr ? static_cast<int>(std::lround(lock->value)) : int {c.offset},
-                                      -47, 47);
-        // The offset grid lines live inside this step's own ±47/48 range: nearest one, never a neighbouring step.
-        int index = static_cast<int>(std::llround(static_cast<double>(before) * kTicksPerOffset / gridTicks));
-        index = std::clamp(index, -maxIndex, maxIndex);
-        int ticks = index * gridTicks;
-        // Odd grid lines (k × gridTicks from the pattern's start) take the swing: later (+) or earlier (−).
-        const double line = (static_cast<double>(s * 120) + ticks) / static_cast<double>(gridTicks);
-        const auto k = static_cast<long long>(std::llround(line));
-        if (k >= 0 && std::abs(line - static_cast<double>(k)) <= 1e-6 && (k & 1) != 0)
-            ticks += swingTicks;
-        const int after = std::clamp(static_cast<int>(std::llround(ticks / kTicksPerOffset)), -47, 47);
+        const int before =
+            std::clamp(lock != nullptr ? static_cast<int>(std::lround(lock->value)) : int {c.offset}, -kMax, kMax);
+        const int step = (s - loop.start) * spacing;
+        // The nearest line, the later one of two as near. A step reaches less than a 1/16 either way: a line just
+        // outside gives way to the one before it.
+        const int from = step + before + grid / 2;
+        const int k = from >= 0 ? from / grid : -((grid - 1 - from) / grid);
+        int after = lineAt(k) - step;
+        if (after > kMax)
+            after = lineAt(k - 1) - step;
+        else if (after < -kMax)
+            after = lineAt(k + 1) - step;
         if (after == before)
             continue;
         if (lock != nullptr)
-            std::erase_if(p.locks, [&](const model::StepLock& l) {
-                return l.track == t && l.step == s && l.slot == model::LockSlot::Offset;
-            });
+            p.clearLock(s, static_cast<int>(t), model::LockSlot::Offset);
         c.offset = static_cast<std::int8_t>(after);
         ++n;
     }
@@ -179,10 +176,10 @@ int snapNoteOffsets(model::Pattern& p, int track, base::StepMask steps, int grid
 
 namespace
 {
-// FREE SLIDE and DRIFT: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own
-// timing, else the track's) plus `slide` (1/48 of a 1/16, rounded), within ±47. A lock keeps the result; so does a zero that must
-// stand in for a track OFF SET. True when the step changed.
-bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slide)
+// GROOVE and DRIFT: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own
+// timing, else the track's) plus `by` (1/48 of a 1/16, rounded), within ±47. A lock keeps the result; so does a zero
+// that must stand in for a track OFF SET. True when the step changed.
+bool bakeTiming(model::Pattern& p, int s, int track, int trackOffset, double by)
 {
     constexpr int kMaxOffset = model::musictime::kMaxOffset;
     auto& c = p.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(s)];
@@ -190,7 +187,7 @@ bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slid
     const int own = lock != nullptr ? static_cast<int>(std::lround(lock->value))
                     : c.offset != 0 ? c.offset
                                     : trackOffset;
-    const int at = std::clamp(own + static_cast<int>(std::lround(slide)), -kMaxOffset, kMaxOffset);
+    const int at = std::clamp(own + static_cast<int>(std::lround(by)), -kMaxOffset, kMaxOffset);
     if (at == own)
         return false;
     if (lock != nullptr || (at == 0 && trackOffset != 0))
@@ -334,8 +331,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     bool oddStart = false;
     const auto cycle = pos.cycle(length, loop, now.loops.rate[track], now.loops.reset, &oddStart);
     const int trackOffset = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.offset;
-    // A FREE SLIDE counts 1/48 of the track's own step. A step's OFF SET counts 1/48 of a 1/16.
-    const double slideScale =
+    // DRIFT counts in the track's own step. A step's OFF SET counts 1/48 of a 1/16.
+    const double stepScale =
         model::trackloop::ownGrid(length, loop, now.loops.rate[track])
             ? model::trackloop::gridOf(length, loop.start, loop.length, now.loops.rate[track], now.loops.reset).step /
                   model::musictime::kQuartersPerStep
@@ -356,9 +353,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                : engine::seq::RollContext{};
         const auto d = engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts,
                                            &half, parts);
-        // Print GROOVE or FREE SLIDE together with DRIFT, to the nearest 1/48 the step can hold.
-        const double moved =
-            (d.offset + static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset) * slideScale;
+        // Print GROOVE together with DRIFT, to the nearest 1/48 the step can hold.
+        const double moved = static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset * stepScale;
         if (! d.play)
         {
             if (c.empty())
@@ -385,9 +381,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                                   model::LockChange::Revert, d.rollShape});
             }
             ++changed;
-            bakeSlide(next, s, static_cast<int>(track), trackOffset, moved);
+            bakeTiming(next, s, static_cast<int>(track), trackOffset, moved);
         }
-        else if (moved != 0.0 && bakeSlide(next, s, static_cast<int>(track), trackOffset, moved))
+        else if (moved != 0.0 && bakeTiming(next, s, static_cast<int>(track), trackOffset, moved))
             ++changed;
     }
     if (clear.any())
@@ -451,11 +447,11 @@ int quantizeOffsets(edit::CommandBus& bus, TrackPattern at, base::StepMask steps
     return n;
 }
 
-int quantizeNoteStarts(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, int gridTicks, int swingPercent)
+int quantizeNoteStarts(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, int grid, int swingPercent)
 {
     const auto& now = patternOf(bus.project(), at);
     model::Pattern next = now;
-    const int n = snapNoteOffsets(next, at.track, steps, gridTicks, swingPercent);
+    const int n = snapNoteOffsets(next, at.track, steps, grid, swingPercent);
     if (n == 0)
         return 0;
     commit(bus, at, std::move(next), "QUANTIZE", edit::Coalesce::No);
