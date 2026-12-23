@@ -593,14 +593,13 @@ TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, 
     two.slots.setForkJoin(&fj);
     two.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
     bool identical = true, asked = false;
-    // One block on both sides, `starts` of the tracks starting a note; true = the helper was called.
-    const auto run = [&](int starts)
+    // One block on both sides, `notes` of the tracks starting (or cutting off) a note; true = the helper was called.
+    const auto run = [&](int notes, engine::notes::NoteKind kind = engine::notes::NoteKind::On)
     {
         for (auto* side : {&one, &two})
         {
-            for (int t = 0; t < starts; ++t)
-                side->rig->router.push(Rig::event(t, engine::notes::NoteKind::On, 3 * t,
-                                                  engine::notes::NoteSource::Sequencer, 40 + 5 * t));
+            for (int t = 0; t < notes; ++t)
+                side->rig->router.push(Rig::event(t, kind, 3 * t, engine::notes::NoteSource::Sequencer, 40 + 5 * t));
             base::rt::ScopedRealtimeThread rt;
             side->rig->router.process();
         }
@@ -630,6 +629,19 @@ TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, 
         // The notes cut off above still fade. Sixteen of them alone are nearly enough for a fork.
         static_assert(engine::kTracks * TrackSlots::kNoteFadeUs + engine::kTracks > 70);
         CHECK(run(0));
+    }
+    // Eight notes out of silence: their allowance alone falls short of a fork, with the tracks' own cost they reach it.
+    static_assert(8 * TrackSlots::kNoteStartUs < 70 && 8 * TrackSlots::kNoteStartUs + 8 >= 70);
+    for (int pass = 0; pass < 4; ++pass)
+    {
+        run(engine::kTracks, engine::notes::NoteKind::Choke);
+        for (int block = 0; block < 64; ++block)
+            run(0);
+        for (int t = 0; t < engine::kTracks; ++t)
+            REQUIRE_FALSE(two.rig->src(t).sounding());
+        CAPTURE(pass);
+        CHECK(run(8));
+        CHECK(asked);
     }
     fj.stop();
     helper.join();

@@ -253,7 +253,7 @@ APP_COLD APP_NOINLINE bool readFadedLoop(Head& h, float* const out[2]) noexcept
     const int end = framesBefore(h.loopEndD);
     const int start = framesBefore(zone);
     // Keep hermiteBlock specialized for full blocks. A wrap inside this block needs two
-    // ordinary Hermite spans, including their original scalar tails.
+    // ordinary Hermite spans.
     if (end == kBlockFrames)
         kernels::vector::hermiteBlock(src, h.d, h.step, out, kBlockFrames, nullptr);
     else

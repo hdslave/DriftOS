@@ -182,7 +182,8 @@ private:
     std::uint32_t measured_ = 0, hosted_ = 0, helperHome_ = 0;
     int nextMeasurement_ = 0;
     std::uint32_t started_ = 0; // Adaptive: the tracks that started a note in the last block
-    unsigned steadyUs_ = 0;     // and that block's estimated work without its notes' allowances
+    std::uint32_t weighed_ = 0; // the tracks without a plug-in that rendered in it
+    unsigned steadyUs_ = 0;     // and its estimated work without its notes' allowances
     std::array<std::uint8_t, kTracks> itemTrack_ {}; // ForkJoin::share's bit i is track itemTrack_[i]
     HelperSplit split_ = HelperSplit::Fixed;
     bool pairTracks_ = true;

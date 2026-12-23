@@ -16,6 +16,9 @@ namespace
 {
 constexpr int kKeysPerTrack = 1 + sources::SourceBank::kFading + fxbank::kInsertUnits;
 constexpr unsigned kMinimumWorkUs = 70; // adaptive: less busy work than this, with no plug-in: no fork
+constexpr unsigned kNewTrackUs = 20;    // adaptive: a track not timed yet
+
+constexpr unsigned knownCostUs(unsigned costUs) noexcept { return costUs == 0 ? kNewTrackUs : costUs; }
 }
 
 // The track's source into its block; true = the block holds audio for the strip.
@@ -195,10 +198,15 @@ bool TrackSlots::startsNeedHelper() const noexcept
 {
     if (split_ != HelperSplit::Adaptive || sources_ == nullptr)
         return false;
-    unsigned starts = 0;
+    unsigned notesUs = 0;
     for (int t = 0; t < kTracks; ++t)
-        starts += sources_->sample(t).hasPendingStarts() ? 1u : 0u;
-    return starts != 0 && steadyUs_ + starts * kNoteStartUs >= kMinimumWorkUs;
+        if (sources_->sample(t).hasPendingStarts())
+        {
+            notesUs += kNoteStartUs;
+            if (((weighed_ >> t) & 1u) == 0) // from silence: its render is not in the last block's work either
+                notesUs += knownCostUs(track_[static_cast<std::size_t>(t)].costUs);
+        }
+    return notesUs != 0 && steadyUs_ + notesUs >= kMinimumWorkUs;
 }
 
 std::uint32_t TrackSlots::hostedTracks() const noexcept
@@ -311,7 +319,6 @@ TrackSlots::Homes TrackSlots::chooseHomes(const UnitCost* units, int count, unsi
 
 TrackSlots::Plan TrackSlots::planAdaptive() noexcept
 {
-    constexpr unsigned kNewTrackUs = 20;  // a track not timed yet
     constexpr unsigned kRebalanceUs = 10; // a fork must shorten the block by more than this
 
     // 1. Busy tracks: plug-in hosts joined per binary (union-find, the lowest track the root), the others weighed.
@@ -383,7 +390,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
             noteUs += kNoteStartUs;
         }
         notesUs += noteUs;
-        const auto w = (track_[i].costUs == 0 ? kNewTrackUs : track_[i].costUs) + noteUs;
+        const auto w = knownCostUs(track_[i].costUs) + noteUs;
         weight[i] = w;
         if ((serial_ & bit) != 0)
             serialUs += w;
@@ -395,6 +402,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
     }
     hosted_ = hosted;
     started_ = starting;
+    weighed_ = busy & ~hosted;
 
     // 2. The units: their tracks and cost (the sum of their tracks' peaks), and where they rendered in the last block.
     std::array<UnitCost, kTracks> units {};
@@ -492,7 +500,7 @@ void TrackSlots::exchangeTracks(int a, int b) noexcept
     if (a < 0 || a >= kTracks || b < 0 || b >= kTracks || a == b)
         return;
     std::swap(track_[static_cast<std::size_t>(a)], track_[static_cast<std::size_t>(b)]);
-    for (auto* m : {&hosted_, &helperHome_, &started_})
+    for (auto* m : {&hosted_, &helperHome_, &started_, &weighed_})
     {
         const auto differ = ((*m >> a) ^ (*m >> b)) & 1u;
         *m ^= (differ << a) | (differ << b);
@@ -513,7 +521,7 @@ void TrackSlots::process(BlockBuffers& b, const Hooks& hooks, bool idle) noexcep
         previousHelper_ = 0;
         if (worker && split_ == HelperSplit::Adaptive)
         {
-            hosted_ = helperHome_ = started_ = 0;
+            hosted_ = helperHome_ = started_ = weighed_ = 0;
             steadyUs_ = 0;
             nextMeasurement_ = (nextMeasurement_ + 1) % kTracks;
         }
