@@ -299,6 +299,8 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     // too (recordLength); until then the step keeps the LENGTH it had (a fresh hit that is never released keeps it).
     if (startsStep && ! pad)
         lock(model::LockSlot::MidiLength, std::nullopt);
+    if (fresh && type == model::TrackType::Plugin) // it adds to the notes: the take's would sound elsewhere
+        lock(model::LockSlot::Pitch, std::nullopt);
     writeOwnValues(stepKey, c);
     ++recorded_;
 }
