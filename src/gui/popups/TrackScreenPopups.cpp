@@ -1,7 +1,7 @@
 // The popups the Track area's screens open (setslice, setscale, ampenvelope, lfo, motion, browse and sampling
 // Commands.md; v1 registered them next to each screen): lists over a parameter's enum (SCALE, SHAPE), SETTING popups
-// over a few parameters (AMP ENVELOPE's and the LFO's SETTING), and the lists the app's views feed (GRID SLICE,
-// DESTINATION, ADD PARAMETER, FILTER TYPE) whose choice is a UiCommand. Every value goes through the host's
+// over a few parameters (AMP ENVELOPE's and the LFO's SETTING), and the lists the app's views feed (DESTINATION,
+// ADD PARAMETER, FILTER TYPE) whose choice is a UiCommand. Every value goes through the host's
 // ParamSource or a command; nothing here knows the model.
 //
 // v2 differs from v1: the SCALE list has no per-row degree strip yet and BROWSE's SETTING shows PREVIEW MONITOR as a
@@ -17,7 +17,6 @@
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/sampling/SamplingView.h"
-#include "gui/screens/setslice/SliceView.h"
 #include "gui/widgets/Dialog.h"
 #include "gui/widgets/ListPopup.h"
 #include "gui/widgets/Message.h"
@@ -27,7 +26,6 @@
 #include "params/Params.h"
 
 #include <array>
-#include <bit>
 #include <cmath>
 #include <span>
 #include <string>
@@ -162,67 +160,6 @@ std::unique_ptr<PopupWidget> makeLfoSetting(const PopupSpec& s, ScreenHost& h)
     const std::span<const SettingKey> audioRows = kAudioLfoSetting;
     const bool sample = screens::trackMode(h, h.state().selectedTrack) == 0;
     return settingOf(h, s.title, sample ? audioRows : audioRows.first(audioRows.size() - 1));
-}
-
-// "3 moved cuts, 1 pad color and 4 slice sounds": what GRID SLICE would replace; empty when there is nothing.
-std::string sliceLosses(const screens::SliceView& v)
-{
-    const std::pair<int, const char*> kinds[] {{std::popcount(v.edited >> 1u), "moved cut"}, // GRID keeps the first cut
-                                               {std::popcount(v.colourOverrides), "pad color"},
-                                               {std::popcount(v.sounds), "slice sound"}};
-    std::vector<std::string> parts;
-    for (const auto& [n, name] : kinds)
-        if (n > 0)
-            parts.push_back(std::to_string(n) + " " + name + (n == 1 ? "" : "s"));
-    std::string text;
-    for (std::size_t i = 0; i < parts.size(); ++i)
-        text += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
-    return text;
-}
-
-// ---- GRID SLICE: 2 … 64; asks first when cuts, colours or sounds would be lost (UI-296).
-constexpr std::array<int, 6> kGridCounts {2, 4, 8, 16, 32, 64}; // lint-ok: GRID SLICE's rows (SLC-001)
-constexpr std::string_view kGridLabels[] = {"2", "4", "8", "16", "32", "64"};
-
-std::unique_ptr<PopupWidget> makeSliceGrid(const PopupSpec& s, ScreenHost& h)
-{
-    ListRequest req;
-    req.title = s.title;
-    const auto* v = h.viewAs<screens::SliceView>("slices");
-    const int now = v != nullptr ? v->gridCount : screens::SliceView {}.gridCount;
-    const bool grid = v == nullptr || v->edited == 0; // no cut was moved, slice 1's start included
-    const std::string losses = v != nullptr ? sliceLosses(*v) : std::string {};
-    for (std::size_t i = 0; i < kGridCounts.size(); ++i)
-    {
-        req.items.push_back({kGridLabels[i], {}, {}, kGridCounts[i]});
-        if (kGridCounts[i] == now)
-            req.current = static_cast<int>(i);
-    }
-    const int t = track0(h);
-    req.onChoose = [&h, now, grid, losses, t](int, const ListItem& it)
-    {
-        if (it.value == now && grid)
-            return; // with moved cuts the same count divides the sample again
-        if (losses.empty())
-        {
-            h.command({"slice.setCount", t, it.value});
-            return;
-        }
-        MessageRequest m;
-        m.icon = glyph::Kind::Caution;
-        m.title = "GRID SLICE";
-        m.lines = {"Replace " + losses + "?", "Slice steps follow their audio to the new slices."};
-        m.buttons = {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}};
-        m.defaultButton = 0;
-        const int count = it.value;
-        m.onResult = [&h, t, count](int button)
-        {
-            if (button == 1)
-                h.command({"slice.setCount", t, count});
-        };
-        h.showMessage(std::move(m));
-    };
-    return std::make_unique<ListPopup>(std::move(req));
 }
 
 // ---- LFO DESTINATION: the app's generated list, grouped by module.
@@ -428,7 +365,6 @@ void registerTrackScreenPopups(PopupRegistry& r)
     r.add({.kind = K::List, .id = "lfo.shape", .title = "SHAPE", .list = &kLfoShapeList});
     r.add({.kind = K::Setting, .id = "env.setting", .title = "SETTING", .create = &makeEnvSetting});
     r.add({.kind = K::Setting, .id = "lfo.setting", .title = "SETTING", .create = &makeLfoSetting});
-    r.add({.kind = K::List, .id = "slice.grid", .title = "GRID SLICE", .create = &makeSliceGrid});
     r.add({.kind = K::List, .id = "lfo.destination", .title = "DESTINATION", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "lfo.destination2", .title = "DESTINATION 2", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "lfo.envelopeDestination", .title = "ENV DEST", .create = &makeLfoDestination});

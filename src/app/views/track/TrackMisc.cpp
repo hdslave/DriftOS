@@ -1,5 +1,5 @@
 // The Track area's small views (playback/SampleView.h, popups/MidiChannelsView.h): view "samples" — per track of the
-// current scene the buffer it plays with the pool's overview pyramid (PLAYBACK, SET SLICE, the thumbnails), its
+// current scene the buffer it plays with the pool's overview pyramid (PLAYBACK, SLICE, the thumbnails), its
 // length, rate and name, and for one track asked by samples.channels (a = track + 1, 0 = none: LIVE SAMPLING's
 // waveform) a stereo sample's channels apart (SamplePool::channelOverview, built on a worker) — and SELECT CH: view
 // "midi.outChannels" with the command midi.outChannel (a = track 0–15, b = channel 1–16) over the model's MIDI OUT

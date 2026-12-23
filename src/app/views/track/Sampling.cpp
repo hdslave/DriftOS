@@ -220,7 +220,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     std::vector<std::string> selectionSamples;          // that sample's id, and those of the edits made from it
     bool selectionTouched = false;                      // START, END, BAR or BPM was set by hand
     double knownBpm = 0; // the sample's own tempo, from its sidecar or set here; 0 = BAR and BPM are a guess
-    bool keepSelection = false; // SAMPLING/EDIT was left for CHOP, whose BACK returns to it
+    bool keepSelection = false; // SAMPLING/EDIT was left for SLICE, whose BACK returns to it
     edit::Subscription opened; // the bus: a new project
     edit::ChangeSet exchanged; // the guard's scratch
 
@@ -2419,7 +2419,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         std::erase_if(takes, [&](const Take& o) { return o.scene == take.scene && o.track == take.track; });
         domain::restoreSample(sh.bus(), take.scene, take.track, take.playback, take.slices, "DISCARD RECORDING");
         // A save or recovery snapshot may already name the take. Restore the pad in
-        // that case but keep the file, just as when CHOP assigned it to another pad.
+        // that case but keep the file, just as when SLICE copied it to another pad.
         const auto* doc = sh.ctx.document;
         const bool protectedTake = doc && (doc->snapshotPending() || doc->fileEditInProgress() ||
                                            take.snapshot != doc->snapshotSerial());

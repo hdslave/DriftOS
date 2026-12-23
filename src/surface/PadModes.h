@@ -27,6 +27,9 @@
 //   no TRACK   a screen without TRACK mode (kNoTrackMode: SAMPLING/EDIT, as on the stock unit) ends TRACK mode and a
 //              TRACK hold, and the TRACK key does nothing there: no TRACK mode, TRACK + pad or mute latch. PLAY, MUTE,
 //              SLICE and SCALE work as on any screen. TRACK mode stays off when the screen closes
+//   slices     a screen that shows the selected track's slices (kSliceMode: SLICE) turns SLICE mode on, and gives back
+//              the mode it found when it closes. A mode key pressed there is the user's: its mode stays, there and
+//              after, also when another track is selected and this one again
 //   MUTE       pad n toggles track n's mute (the MIXER's track.mute, undoable)
 //   SLICE      the pads play the selected track's slices   SCALE  the selected track at the pad's degree
 //              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity). The shell hears
@@ -50,6 +53,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace surface
 {
@@ -81,6 +85,9 @@ public:
     // The screen has no TRACK mode (kNoTrackMode: SAMPLING/EDIT): TRACK mode or a TRACK hold ends, and neither MUTE,
     // SLICE or SCALE turned off later nor a solo gesture's end brings it back. The other modes stay.
     void leaveTrack();
+    // The screen shows slices or no longer does (kSliceMode); `open`: it is SLICE, with or without slices to show
+    // (kSliceScreen). A MUTE hold ends first.
+    void showSlices(bool on, bool open);
     void usedWhileHeld() noexcept { soloUsed_ = true; } // a chord used a pad while MUTE was held
     // Once per UI frame: the held mode key's hold time; the selection made elsewhere (rotary, HOME) to the engine.
     void tick(double nowMs);
@@ -140,6 +147,13 @@ private:
     bool trackSwitched_ = false; // OVER 1sec switched the mode in this hold: a pad puts back modeAtTrack_
     domain::PadMode modeAtTrack_ = domain::PadMode::Play; // the mode the TRACK press found
     domain::PadMode baseAtTrack_ = domain::PadMode::Play; // and the base
+    bool slicesShown_ = false;
+    struct Slices
+    {
+        std::optional<domain::PadMode> before; // the mode showSlices() found; none = the mode now is the user's own
+        bool chosen = false;                   // a mode key was pressed on the screen: it no longer asks for SLICE
+    };
+    Slices slices_, slicesAtTrack_; // now, and as the TRACK press found them
     std::uint16_t latchPick_ = 0;
     double latchSinceMs_ = 0, armSinceMs_ = 0;
     int postedSelection_ = -1;

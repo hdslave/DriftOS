@@ -1,8 +1,8 @@
-// WaveformEditor (07-ui-design/screens/playback.md; UI-235…239, UI-344, UID-700…710): the PLAYBACK / SET SLICE editor
+// WaveformEditor (07-ui-design/screens/playback.md; UI-235…239, UI-344, UID-700…710): the PLAYBACK / CHOP editor
 // 224, 152, 1040 × 360 — min/max columns every 3 lpx (exact per column when the overview carries its samples, see
 // WaveOverview::data; otherwise from the pyramid level whose bin is ≤ one column), the START / LOOP START / END flags
 // (48 × 44 touch objects) with their lines, the loop band (track colour 12 %), the slice grid (play 18 %, with GRID
-// SNAP beats 35 % / bars 70 %), slice boxes (SET SLICE), the 2 lpx playhead, `mod` ghost flags for locked positions
+// SNAP beats 35 % / bars 70 %), slice boxes (CHOP), the 2 lpx playhead, `mod` ghost flags for locked positions
 // while a step is held, and the chosen flag (the one the rotary zooms on) filled in text-1. Plus the OverviewStrip (the
 // whole sample, the part outside START … END dimmed, zoom window frame, loop band) and the ZoomGauge (LIVE SAMPLING).
 // Budget: ≤ 341 editor + 456 overview column rects per redraw (≤ 960), no allocation; the exact columns read
@@ -94,20 +94,15 @@ struct WaveformModel
     int gridCount = 16;
     double zoomCentre = 0.5, zoomX = 1, zoomY = 1; // window = centre ± 0.5 / zoomX of the sample
     int activeCursor = -1;                         // the chosen flag: 0 S, 1 L, 2 E, −1 none
-    std::int64_t positionBar = -1;                 // CHOP: the POSITION bar's frame, −1 none
     std::array<std::int64_t, 3> lockGhosts{};      // S, L, E positions locked on the held step
     std::uint8_t ghostMask = 0;                    // bit k = ghost k shown
-    int slices = 0, currentSlice = 0;              // SET SLICE: slice boxes instead of flags
-    // The slice starts in frames plus the sample end (slices + 1 entries; empty = `slices` equal slices /
-    // the equal `gridCount` grid). With points, PLAYBACK draws its grid at them (SLC-011) and SET SLICE draws its lines
-    // at them and numbered boxes for the AREA's 16 slices from `firstBox` (0-based); bit k of `slicesEdited` = point k
-    // was moved or added (its top box gets a 2 lpx outline).
+    int slices = 0, currentSlice = 0;              // CHOP: slice boxes instead of flags
+    // The slice starts in frames plus the sample end (slices + 1 entries; empty: the equal `gridCount` grid). PLAYBACK
+    // draws its grid at them (SLC-011); CHOP its lines, and numbered boxes for 16 slices from `firstBox` (0-based).
     std::span<const std::int64_t> slicePoints{};
-    std::uint64_t slicesEdited = 0;
     int firstBox = 0;
-    // 2000 MODE's 30 ms rule (screens/ampenvelope/Mode2000View.h): notes that play nothing. Bit k of `slicesSilent` =
-    // slice k (SET SLICE: its boxes in the warning ink); `regionSilent` = the region (PLAYBACK: a TOO SHORT caption).
-    std::uint64_t slicesSilent = 0;
+    // 2000 MODE's 30 ms rule (screens/ampenvelope/Mode2000View.h): the region plays nothing (PLAYBACK: a TOO SHORT
+    // caption).
     bool regionSilent = false;
     std::string_view silentText{}; // the caption's words
     std::uint32_t colour = 0;

@@ -6,7 +6,7 @@
 // sample end); the graph is what a hit on the track's pad plays (full velocity, the track's PITCH, its region's length
 // when it plays once). A note's own pitch and its velocity are not known here. The 30 ms rule (a one-shot with 30 ms or
 // less to play is silent, model/Mode2000Envelope.h tooShort) is shown where a region or a slice is drawn: AMP
-// ENVELOPE's graph and the TRACK MENU thumbnail, PLAYBACK's region and SET SLICE's slices (silentSlices below, at the
+// ENVELOPE's graph and the TRACK MENU thumbnail, PLAYBACK's region and SLICE's slices (silentSlices below, at the
 // track's PITCH and each slice's own).
 #pragma once
 
@@ -93,7 +93,7 @@ template <typename Get> m2k::Note noteOf(Get get, const SampleView& sample)
     return n;
 }
 
-// The 30 ms rule on SET SLICE: bit k = slice k (from starts[k] to the next start, the last to the sample's end) is
+// The 30 ms rule on SLICE: bit k = slice k (from starts[k] to the next start, the last to the sample's end) is
 // silent when a pad hit plays it once at the track's PITCH plus its own (`cents`: SliceView::pitchCents), as the engine
 // plays a SLICE note (voice::sliceRegion, sliceSound). 0 when a hit loops; the first 64 slices.
 template <typename Get>
@@ -118,7 +118,7 @@ std::uint64_t silentSlices(Get get, const SampleView& sample, std::span<const st
     return bits;
 }
 
-// The words the screens show for a silent note: the graphs and PLAYBACK's region, and SET SLICE's SLICE No. column.
+// The words the screens show for a silent note: the graphs and PLAYBACK's region, and SLICE's SLICE No. column.
 inline constexpr std::string_view kTooShort = "TOO SHORT \xC2\xB7 SILENT IN 2000 MODE";
 inline constexpr std::string_view kTooShortColumn = "TOO SHORT";
 

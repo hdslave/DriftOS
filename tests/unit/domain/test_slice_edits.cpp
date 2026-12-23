@@ -48,7 +48,6 @@ TEST_CASE("AUTO SLICE remaps step locks and keeps colors on the same boundary", 
                                                            edit::SetStepLock::Lock{3.0})));
     const auto& locks = bus.project().scenes[0].patterns[0].locks;
     const std::array<std::int64_t, 3> starts {100, 215, 345};
-    CHECK(sl::changedSliceLocks(bus.project(), 0, 0, starts, 500) == 1);
     REQUIRE(sl::applyGrid(bus, 0, 0, starts, 500));
     CHECK(sl::slicePoints(slice, 500).start(2) == 345);
     CHECK(sl::colourOverride(slice, 0) == 3);
@@ -163,8 +162,8 @@ TEST_CASE("domain: an imported slice area positions the pads one slice at a time
     CHECK(t.region(t.sliceForPad(0)) == model::slice::SliceRegion {1000, 2000});
     CHECK(sl::setArea(bus, 0, 0, 1, frames));
     CHECK(sl::buildTable(slices(bus, 0, 0), frames).sliceForPad(0) == 1);
-    CHECK(bus.undo());
-    CHECK(sl::buildTable(slices(bus, 0, 0), frames).sliceForPad(0) == 2);
+    CHECK_FALSE(bus.canUndo()); // where the pads are is no edit
+    CHECK(sl::setArea(bus, 0, 0, 2, frames));
     CHECK(sl::deletePoint(bus, 0, 0, 1, frames));
     CHECK(slices(bus, 0, 0).padOffset == 1);
 }
@@ -207,7 +206,7 @@ TEST_CASE("domain: slice 1's start moves; the table plays slice 1 from it and GR
     CHECK(points.start(1) == 800 + (frames - 800) / 4);
     CHECK(points.end(3) == frames);
     CHECK(sl::buildTable(slices(bus, 0, 0), frames).region(0) == model::slice::SliceRegion {800, 4600});
-    // ADD SLICE and DELETE SLICE on later slices keep it.
+    // CUT HERE and JOIN on later slices keep it.
     CHECK(sl::addPoint(bus, 0, 0, 2000, frames));
     CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 800);
     CHECK(sl::deletePoint(bus, 0, 0, 1, frames));

@@ -47,7 +47,7 @@ Older builds can drop unfamiliar settings when saving.
 | --- | --- |
 | Write and edit chords | [Chord Mode](docs/chords.md) builds up to eight notes with an optional strum. Edit individual pitches in the [piano roll](#sequencing-and-automation). |
 | Perform a rhythm | [GENERATE](docs/quest/README.md#generate-in-depth) adds linked kit parts, Funky Rolls and live timing controls. Try the [listening lab](docs/quest/generator.html) in the extracted source folder. |
-| Record and slice a loop | [Live sampling](#live-sampling) can capture the two sides of one input on separate tracks. [SAMPLING/EDIT and CHOP](#sample-editing-and-files) add touch editing, tempo correction and offline PAUL STRETCH. |
+| Record and slice a loop | [Live sampling](#live-sampling) can capture the two sides of one input on separate tracks. [SAMPLING/EDIT, SLICE and CHOP](#sample-editing-and-files) add touch editing, tempo correction and offline PAUL STRETCH. |
 | Save and undo edits | [Project shortcuts](#projects-and-shortcuts) cover saving to USB, copying a scene and undoing or redoing up to four edits. |
 | Free up an instrument slot | The [stick bundle](#install-clap-plug-ins) grows from six plug-ins to fourteen. [FREEZE](#freeze-a-plug-in-track) renders patterns to audio and unloads the instrument until you unfreeze the track. |
 | Shape and check the mix | Try [DYNAMIC EQ](docs/dynamic-eq.md), TRANCE GATE and XY FX throws. Open [MASTER METER](#meters-and-device-racks) to tune a note, inspect the spectrum or compare waveforms. |
@@ -197,7 +197,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 
 ### Sample editing and files
 
-- **Every wave screen** (PLAYBACK, CHOP, SAMPLING/EDIT and CHOP on a file) has the same touch and the same row under the
+- **Every wave screen** (PLAYBACK, SAMPLING/EDIT and CHOP on a file) has the same touch and the same row under the
   waveform: the overview, **−** and **+** to zoom, and **UNDO** (REDO with SHIFT held), which names what it undid. Drag
   the overview's window to move the view and its ends to zoom. Hold or drag a line to move it: a loupe shows the frames
   under your finger. A double tap fills the screen, again shows everything. As on the stock unit the rotary zooms and
@@ -206,10 +206,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **SAMPLING/EDIT** works as on the stock unit: the same six knobs (REC QUANTIZE is on SHIFT + REC LENGTH, which goes to 8
   bars), and a selection of its own that opens as the whole sample and never changes what a pad plays. From there it goes
   further. Drag across the waveform to select, tap to hear it. **LOOP** repeats the selection, and its ends can be moved
-  while it sounds. The keys under the overview act on the selection: **CHOP**, **TO PAD**, **TRIM** and **PAD PLAYS
+  while it sounds. The keys under the overview act on the selection: **SLICE**, **TO PAD**, **TRIM** and **PAD PLAYS
   SELECTION**, which makes it the track's PLAYBACK range. **EDIT** has BAR and BPM, then trim, auto trim, normalize (the
-  selection or the whole sample), fades, silence, reverse and snap to zero, one tap each. A take can be chopped
-  straight away, and BACK returns from CHOP.
+  selection or the whole sample), fades, silence, reverse and snap to zero, one tap each. A take can be sliced
+  straight away, and BACK returns from SLICE.
 - **Correct a loop in SAMPLING/EDIT → EDIT**. Set **BPM** to the original tempo or select a known length and
   set **BAR** to its bar count. SHIFT gives fine steps. The track follows project tempo immediately using
   MASTER TEMPO, or keeps its existing RESAMPLE, MASTER TEMPO or TWO BAND mode. The project saves the correction
@@ -228,28 +228,34 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   the result with playback stretch off. Undo restores the track and leaves the file in `Recordings/`.
   In **CHOP › EDIT SLICES**, enabling PAUL STRETCH replaces reverse, pitch and tempo matching for the
   selected slices.
-- **CHOP on a track** (SET SLICE on the stock unit) cuts the loaded sample in place, full screen, with nothing to export.
-  Open it from PLAYBACK, SAMPLING/EDIT or SHIFT + SLICE. Tap a slice to select and hear it. The green **POSITION** bar
-  stays where you touched, and knob 2 moves it: **ADD SLICE** cuts there, or on a slice's start at the playhead, else in
-  half. With **TAP CUTS** lit, each tap cuts. DELETE SLICE joins a slice to the one before. GRID SLICE and AUTO SLICE
-  (transients) cut the whole sample. START and END move the slice's two ends. Slice steps in the patterns follow their
-  cuts to the new numbers. Push the rotary to hear the current slice, SHIFT + push to reach the buttons with it. On
-  HOME in SLICE pad mode, hit a pad, then a step key to put that slice on the step, or hold the step and hit the pad.
-- **Slice to pad**: drag a slice down onto one of the sixteen pads under the waveform, or press **TO PAD** and hit the
-  pad. That track plays a copy of the slice with the source's pitch, direction, TIME STRETCH and AMP ENVELOPE VELOCITY,
-  through its own effects. Both share one sample in memory. MORE › SLICES ACROSS THE PADS spreads them from the current
-  slice on. UNDO brings the replaced samples back. TO PAD on SAMPLING/EDIT does the same with the selection and leaves
-  the pad's VELOCITY alone.
+- **SLICE** (SET SLICE on the stock unit) changes the slices of the loaded sample in place. What it shows is what the
+  pads play. Open it from PLAYBACK, SAMPLING/EDIT or SHIFT + lit SLICE. While it is open the pads play the slices, and
+  leaving it brings back the pad mode you had. Tap a slice or hit its pad to select and hear it. **PADS** steps through
+  the slices in sixteens. Push the rotary to hear the selected slice, turn it to choose another or, on CUTS, to zoom.
+  On HOME in SLICE pad mode, hit a pad, then a step key to put that slice on the step, or hold the step and hit the pad.
+  - **SOUND** gives the slice its own **REVERSE**, **PITCH** (−24 to +24 semitones) and **LEVEL** (−60 to +12 dB) on top
+    of the track's. SHIFT gives the knobs cents and tenths of a dB. RESET SLICE takes them off, USE FOR ALL gives them to
+    every slice. Nothing on this page moves a cut.
+  - **CUTS** has the cutting tools. Drag the **START** or **END** grip of the selected slice to move its cut. A tap puts
+    the green line, knob 2 moves it, and **CUT HERE** cuts there. With **TAP TO CUT** lit, each tap cuts. **JOIN** adds
+    the slice to the one before. **GRID SLICE** makes up to 64 equal slices or one of the whole sample. **AUTO SLICE**
+    shows the cuts at the hits while you set SENSITIVITY, and APPLY makes them. Slice steps in the patterns
+    follow their cuts to the new numbers.
+  - **COPY / SAVE** copies the slice, or it and those after it, to the pads you tap. That track plays the copy with the
+    source's pitch, direction, TIME STRETCH and AMP ENVELOPE VELOCITY, through its own effects. Both share one sample in
+    memory, and UNDO brings a replaced sample back. **SAVE SLICE** and **SAVE ALL** write WAV files to Samples with each
+    slice's sound and the track's PITCH, REVERSE and TIME STRETCH, without envelope or effects.
+- **TO PAD** on SAMPLING/EDIT copies the selection to a pad in the same way and leaves the pad's VELOCITY alone.
 - **ZERO SNAP** is one switch for every wave screen. It starts ON and is not saved. A touch lands on the zero crossing
   nearest to it within 10 ms, and a knob turn moves to the next one. Hold SHIFT to place a line freely: a knob moves one
   frame a detent and a drag an eighth of your finger's travel. In PLAYBACK, GRID SNAP decides instead while it is on.
-  MORE › ALL CUTS TO ZERO CROSSINGS snaps the cuts you already have. GRID SLICE on a track keeps its equal parts exact.
+  SLICE › CUTS › GRID SLICE › SNAP CUTS TO ZERO snaps the cuts you already have. Its equal slices stay exact.
   CHOP on a file snaps every cut it makes while the switch is on, so turn it off to export EQUAL or BPM GRID slices of
   exact length.
 - **CHOP on a file**: open it from FILES or BROWSE for equal, BPM-grid, transient, or manually timed cuts.
   **CHOP IN PLACE** plays the file itself on a track in up to 64 slices, with no export. EXPORT TO SAMPLES writes the
   slices to the Samples library: CHOP retains 16-bit and 24-bit PCM and exports MP3 slices as 24-bit WAV.
-  **EDIT SLICES → WAVEFORM** works like CHOP on a track: drag lines, TAP CUTS, SPLIT, DELETE SLICE, ZERO SNAP and TO PAD, which
+  **EDIT SLICES → WAVEFORM** has lines to drag, TAP CUTS, SPLIT, DELETE SLICE, ZERO SNAP and TO PAD, which
   exports that slice and loads it on the pad you hit. Pads 1–16 audition and select slices. Knob 5 moves the pad window
   one slice per detent. SHIFT + pad marks a slice.
   LISTEN plays up to 30 seconds of the processed result. STOP or BACK ends the preview. In EDIT, choose THIS SLICE,
@@ -260,7 +266,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   destination to join the exported slices with a playable slice grid (up to 64 slices and 64 seconds). MAKE KIT maps
   the first 16 exported slices, in order, to tracks 1–16 of the current scene. It skips non-sample tracks and slices
   longer than 64 seconds. Both actions ask before replacing samples and support one-step undo. The individual WAV files
-  stay in the Samples library. From a track's CHOP, MORE › PROCESS OR EXPORT SLICES opens this editor with that track's
+  stay in the Samples library. SLICE › COPY / SAVE › OPEN IN CHOP opens this editor with that track's
   cuts. FILES can normalize a long mono or stereo recording to a fresh 24-bit WAV at −0.1 dBFS. BACK cancels the
   operation.
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
@@ -540,7 +546,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **2000** in UTILITY › AUDIO › Sound Mode gives SAMPLE tracks linear repitching and the VMPC2000XL amp
   envelope. LEVEL, ATTACK and DECAY run from 0 to 100. DECAY MODE selects START or END. ATTACK and DECAY
   show the ramp time beside the number. AMP ENVELOPE › SETTING adjusts how velocity changes attack and level.
-  TUNE runs from −120 to +120 in estimated 10-cent steps. AMP ENVELOPE, PLAYBACK and CHOP flag one-shots
+  TUNE runs from −120 to +120 in estimated 10-cent steps. AMP ENVELOPE, PLAYBACK and SLICE flag one-shots
   too short for the 30 ms rule. Switching modes keeps the original control values. Older 2000 projects may sound
   different with this mapping. [Details](docs/2000-mode.md)
 - **TIME STRETCH → TWO BAND** adapts tristantinus's EMBER16 master tempo algorithm for streaming playback.
@@ -560,22 +566,22 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   STRETCH OFF.
 - **16- and 24-bit sample memory** (the idea from tristantinus's EMBER16): mono and stereo 8- and 16-bit WAV, AIFF
   and FLAC files at the project's sample rate stay 16-bit in memory, and 24-bit ones stay 24-bit. They use half (16-bit)
-  or three quarters (24-bit) of the RAM and sound bit for bit as before. Playback, GRAIN and WAVE, CHOP, waveforms,
+  or three quarters (24-bit) of the RAM and sound bit for bit as before. Playback, GRAIN and WAVE, SLICE, waveforms,
   render, preview and sample edits all read them. 32-bit, float, MP3, resampled and multichannel files stay float. The
   memory meter shows the smaller size.
-- **Slice 1 can start later** (the idea from tristantinus's EMBER16): in CHOP, drag slice 1's line, or select slice
-  1 and turn knob 3 START, to skip silence or a count-in. A detent moves 1/128 of the view; SHIFT moves one frame. GRID keeps
+- **Slice 1 can start later** (the idea from tristantinus's EMBER16): in SLICE › CUTS, select slice
+  1 and drag its START grip or turn knob 3, to skip silence or a count-in. A detent moves 1/128 of the view; SHIFT moves one frame. GRID keeps
   the moved start and divides only what follows. Pads and slice step locks play from it. Native projects and exported
   packages keep it for DriftOS. In CHOP's **EDIT SLICES → WAVEFORM**, knob 1 selects a slice and knobs 3
   START and 4 END move its lines (1/128 of the view a detent, SHIFT one frame). **AUTO SLICE** in EDIT SLICES cuts again with the CHOP settings between slice 1's start
   and the end.
-- **Slice pad colors** from LiveSP16. In SLICE mode each pad shows its slice color. In CHOP, select a slice
+- **Slice pad colors** from LiveSP16. In SLICE mode each pad shows its slice color. In SLICE › CUTS, select a slice
   with knob 1 or hit its pad, then turn knob 6 for PAD COLOR. AUTO cycles the palette in slice order.
   Colors are saved in the project and follow the slice when cuts are moved. To light every SLICE pad in the track's
   color instead, set **SLICE PAD COLOR** in UTILITY › PADS & STRIP to TRACK COLOR. The default is PER SLICE. The
   setting is kept on the machine, and the slices' saved colors stay in the project.
-- **AUTO** in CHOP detects transients from the current first slice to the end. Confirm the proposed grid
-  to replace it and remap slice step locks as one undo. In SAMPLING/EDIT, **AUTO TRIM** removes quiet ends from the
+- **AUTO SLICE** finds the hits from the current first slice to the end. It shows the cuts before APPLY
+  makes them, and slice step locks follow in one undo. In SAMPLING/EDIT, **AUTO TRIM** removes quiet ends from the
   selection and **REVERSE SELECTION** renders it backwards to a new file. Every edit in EDIT keeps the sample's
   resolution: a 24-bit or float sample stays one.
 
@@ -699,7 +705,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 
 - **WAVEFORM STYLE** (UTILITY › DISPLAY): STANDARD, the default, or TWO TONE from tristantinus's EMBER16. TWO TONE
   draws the peaks in a muted tone and the loudness in a strong tone. It applies to every sample waveform in
-  PLAYBACK, CHOP, SAMPLING/EDIT, the TRACK MENU thumbnail and LIVE SAMPLING, in every theme.
+  PLAYBACK, SLICE, SAMPLING/EDIT, the TRACK MENU thumbnail and LIVE SAMPLING, in every theme.
 - **ANIMATED FX ICONS** (UTILITY › DISPLAY, ON by default, from tristantinus's EMBER16): while a track plays or has
   just sounded, its FX cards in TRACK MENU move with their effect at the rate and depth set on the effect's page.
   Modulation effects sweep, TREMOLO swells, delays and reverbs echo, and dynamics move with the level. Bypassed

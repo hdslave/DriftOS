@@ -335,7 +335,7 @@ private:
                 if (const WaveTouch::Line line {static_cast<int>(i), WaveformEditor::xOf(m, plot(), plan_->boundary(i))};
                     line.takes(x) && line.x >= plot().x - 1 && line.x <= plot().right() + 1) // only a line that shows
                     near_.push_back(line);
-            touch_.down(x, y, nowMs, near_, zoom_.zoomed(), false);
+            touch_.down(x, y, nowMs, near_, zoom_.zoomed());
             return;
         }
         if (nav_.held())

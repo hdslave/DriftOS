@@ -53,7 +53,7 @@ File edits keep writing known tempo to the new file's `.dat` sidecar.
 
 ## Popups (by id; another lane draws them)
 
-- `sampling.editList`: the EDIT panel (UID-781, popups/SampleEditPanel): BAR and BPM, then the edits above, CHOP, SELECTION
+- `sampling.editList`: the EDIT panel (UID-781, popups/SampleEditPanel): BAR and BPM, then the edits above, SLICE, SELECTION
   TO PAD and SAVE SELECTION as keys. One tap runs an edit and closes the panel.
   SAVE SAMPLE starts with the current sample name. The pad keeps the chosen name. If the WAV name is taken,
   the new file gets a number without changing the next suggestion.

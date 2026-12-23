@@ -1,4 +1,4 @@
-// SET SLICE (setslice/Commands.md, spec 02-features/slicing.md SLC-001…006, SLC-010/011; v1 core/commands/slice
+// SLICE (setslice/Commands.md, spec 02-features/slicing.md SLC-001…006, SLC-010/011; v1 core/commands/slice
 // SlicePoints + SliceCommands, services/analysis/SliceDetect): the slice points of a Sample track as pure integer
 // functions over model::SliceSettings and the sample's frame count, and the edits over the CommandBus (one undo step
 // each; edit::SetValue<SliceSettings> on the track, a Structure::Slices change that reaches the engine's slice map).
@@ -7,7 +7,7 @@
 // Manually edited points are stored in SliceSettings::grids as flat
 // (tag, frame) pairs — empty for an untouched grid:
 //   tag 0…63   grid point `tag` moved to `frame`
-//   tag 64     a point added at `frame` (ADD SLICE)
+//   tag 64     a point added at `frame` (CUT HERE)
 // The slice starts are the grid (with its moved points) plus the added points sorted by frame; a point at or past
 // the sample end or on an earlier point's frame is dropped, so slices are never empty. Slice i plays
 // [point i, point i+1) with point `count` = the sample end (SLC-004). Every point but slice 1's can be deleted, which
@@ -109,7 +109,7 @@ bool setCount(edit::CommandBus&, int scene, int track, int count, std::int64_t f
 bool movePoint(edit::CommandBus&, int scene, int track, int slice, std::int64_t frame, std::int64_t frames);
 bool addPoint(edit::CommandBus&, int scene, int track, std::int64_t frame, std::int64_t frames);
 bool deletePoint(edit::CommandBus&, int scene, int track, int slice, std::int64_t frames);
-bool setArea(edit::CommandBus&, int scene, int track, int area, std::int64_t frames);
+bool setArea(edit::CommandBus&, int scene, int track, int area, std::int64_t frames); // no undo step
 // Stored override (−1 = automatic) and the colour shown by a pad in SLICE mode.
 int colourOverride(const model::SliceSettings&, int slice) noexcept;
 int sliceColour(const model::SliceSettings&, int slice) noexcept;
@@ -126,8 +126,6 @@ bool resetSliceSound(edit::CommandBus&, int scene, int track, int slice, std::in
 bool soundToAllSlices(edit::CommandBus&, int scene, int track, int slice, std::int64_t frames);
 // AUTO SLICE's result. A step lock and a colour go to the new slice their old cut falls in, or to the cut up to `reach`
 // frames later, which is the old one on its zero crossing.
-int changedSliceLocks(const model::Project&, int scene, int track, std::span<const std::int64_t> starts,
-                      std::int64_t frames, std::int64_t reach = 0);
 bool applyGrid(edit::CommandBus&, int scene, int track, std::span<const std::int64_t> starts, std::int64_t frames,
                std::int64_t reach = 0);
 // Every cut onto the zero crossing nearest to it (ZERO SNAP's window), except a start at frame 0 and one whose

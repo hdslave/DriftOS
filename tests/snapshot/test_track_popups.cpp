@@ -17,6 +17,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -134,13 +135,12 @@ TEST_CASE("track popups: GRID SLICE asks before discarding edited points, then s
 {
     PopupFixture fx;
     gui::screens::SliceView slices;
-    slices.gridCount = 16;
+    const std::array<std::int64_t, 16> starts {};
+    slices.starts = starts;
     fx.views["slices"] = &slices;
     REQUIRE(fx.shell->open("slice.grid"));
     fx.settle();
-    REQUIRE(fx.list() != nullptr);
-    CHECK(fx.list()->focusedItem() == 3); // 16
-    fx.selector(hal::ControlEvent::Kind::Turn, 1);
+    fx.selector(hal::ControlEvent::Kind::Turn, 1); // from 16, the one it has
     fx.selector(hal::ControlEvent::Kind::Press);
     REQUIRE(fx.sent.size() == 1);
     CHECK(fx.sent[0] == "slice.setCount 0 32 0");
@@ -162,7 +162,8 @@ TEST_CASE("track popups: GRID SLICE names what it would replace, and only that",
 {
     PopupFixture fx;
     gui::screens::SliceView slices;
-    slices.gridCount = 16;
+    const std::array<std::int64_t, 16> starts {};
+    slices.starts = starts;
     fx.views["slices"] = &slices;
     // Chooses the row `turn` away from the current count; the question asked, "" = none.
     const auto choose = [&](int turn) -> std::string {
@@ -456,7 +457,7 @@ TEST_CASE("track popups: EDIT shows BAR and BPM and runs each edit with one tap,
         CHECK(drawn("111.8") == 1);
         CHECK(drawn("BAR  FIXED") == 1); // the one set last
         for (const std::string_view label : {"TRIM TO", "AUTO TRIM", "WHOLE SAMPLE", "FADE IN", "FADE OUT", "SILENCE", "REVERSE",
-                                             "SNAP ENDS", "TO ZERO", "PAUL STRETCH", "CHOP", "TO PAD", "SAVE"})
+                                             "SNAP ENDS", "TO ZERO", "PAUL STRETCH", "SLICE", "TO PAD", "SAVE"})
         {
             CAPTURE(label);
             CHECK(drawn(label) == 1);

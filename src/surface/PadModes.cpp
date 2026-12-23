@@ -2,6 +2,8 @@
 
 #include "surface/ShellPort.h"
 
+#include <utility>
+
 namespace surface
 {
 namespace
@@ -92,6 +94,8 @@ void PadModes::onModeKey(PadMode m)
 {
     if (m == PadMode::Slice && mode_ != PadMode::Slice && selectedIsNoteTrack())
         return; // manual p.49
+    if (m != PadMode::Mute) // MUTE decides on its release: it may be a solo gesture
+        slices_ = {.before = {}, .chosen = true};
     if (m != mode_ && m != PadMode::Play)
         setMode(m);
     else if (m == PadMode::Mute || m == PadMode::Slice || m == PadMode::Scale)
@@ -152,6 +156,7 @@ void PadModes::onTrackKey(bool pressed, double nowMs)
         trackSwitched_ = false;
         modeAtTrack_ = mode_;
         baseAtTrack_ = base_;
+        slicesAtTrack_ = slices_;
         if (holdMs_ > 0)
         {
             heldMode_ = PadMode::Track;
@@ -190,6 +195,9 @@ void PadModes::padWhileTrackHeld()
     trackSwitched_ = false; // OVER 1sec switched already: back to the mode the press found
     mode_ = modeAtTrack_;
     base_ = baseAtTrack_;
+    slices_ = slicesAtTrack_;
+    if (! slicesShown_ && slices_.before) // the slices went during the hold: so does their mode
+        setMode(*std::exchange(slices_.before, std::nullopt));
     if (muteDown_)
         modeBeforeMute_ = mode_; // MUTE held since: its release keeps this mode
     post();
@@ -208,6 +216,21 @@ void PadModes::leaveTrack()
     if (mode_ != PadMode::Track)
         return;
     setMode(PadMode::Play);
+    post();
+}
+
+void PadModes::showSlices(bool on, bool open)
+{
+    if (! open)
+        slices_.chosen = false;
+    if (on == slicesShown_ || muteDown_ || latching_)
+        return;
+    slicesShown_ = on;
+    if (on ? slices_.chosen || mode_ == PadMode::Slice || selectedIsNoteTrack() : ! slices_.before)
+        return;
+    const auto found = mode_;
+    setMode(on ? PadMode::Slice : *slices_.before);
+    slices_.before = on ? std::optional(found) : std::nullopt;
     post();
 }
 
@@ -247,6 +270,8 @@ void PadModes::onMuteKey(bool pressed, double nowMs)
         heldMode_ = PadMode::Play;
     if (soloUsed_)
         setMode(modeBeforeMute_); // a solo gesture, not a mode change
+    else if (mode_ != modeBeforeMute_)
+        slices_ = {.before = {}, .chosen = true};
     post();
 }
 

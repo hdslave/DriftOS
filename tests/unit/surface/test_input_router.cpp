@@ -907,6 +907,157 @@ TEST_CASE("a screen without TRACK mode: nothing begun before it brings TRACK bac
     }
 }
 
+TEST_CASE("a screen that shows slices: SLICE mode while it is open, then the mode it found", "[pads][slice]")
+{
+    Rig r;
+    const auto mode = [&r] { return r.router.pads().mode(); };
+    const auto show = [&r](bool on) {
+        r.shell.capture = on ? surface::kSliceMode | surface::kSliceScreen : 0;
+        r.router.frame(r.now);
+    };
+    const auto check = [&](PadMode expected) {
+        CHECK(mode() == expected);
+        CHECK(r.perf.padMode() == expected); // the engine plays the pads: it must hear of it too
+    };
+    SECTION("PLAY, TRACK, MUTE and SCALE come back")
+    {
+        const auto [key, found] = GENERATE(table<Control, PadMode>({{Control::Home, PadMode::Play},
+                                                                   {Control::PadModeTrack, PadMode::Track},
+                                                                   {Control::PadModeMute, PadMode::Mute},
+                                                                   {Control::PadModeScale, PadMode::Scale}}));
+        r.tap(key);
+        REQUIRE(mode() == found);
+        show(true);
+        check(PadMode::Slice);
+        r.tap(Control::Pad3); // a pad is no mode key
+        CHECK(r.shell.slices.size() == 1);
+        show(false);
+        check(found);
+    }
+    SECTION("the event that opens and the one that closes the screen switch at once, before the next pad")
+    {
+        r.shell.capture = surface::kSliceMode;
+        r.ev(Kind::Release, Control::SelectorPush, 0);
+        check(PadMode::Slice);
+        r.shell.capture = 0;
+        r.ev(Kind::Release, Control::Back, 0);
+        check(PadMode::Play);
+    }
+    SECTION("a SLICE mode that was on already stays on")
+    {
+        r.tap(Control::PadModeSlice);
+        show(true);
+        show(false);
+        check(PadMode::Slice);
+    }
+    SECTION("a mode key pressed there is the user's: it stays, there and after")
+    {
+        const auto key = GENERATE(Control::PadModeScale, Control::PadModeMute, Control::PadModeTrack);
+        show(true);
+        r.tap(key);
+        const auto chosen = mode();
+        REQUIRE(chosen != PadMode::Slice);
+        r.router.frame(r.now += 16);
+        check(chosen);
+        show(false);
+        check(chosen);
+    }
+    SECTION("a mode key pressed there is the user's until the screen closes, over a track without slices too")
+    {
+        const auto key = GENERATE(Control::PadModeScale, Control::PadModeMute);
+        show(true);
+        r.tap(key);
+        const auto chosen = mode();
+        r.shell.capture = surface::kSliceScreen;
+        r.router.frame(r.now += 16);
+        check(chosen);
+        show(true);
+        check(chosen);
+        show(false);
+        check(chosen);
+        show(true); // opened again, it asks again
+        check(PadMode::Slice);
+    }
+    SECTION("a track without slices gives the old mode back, and SLICE returns with the slices")
+    {
+        show(true);
+        r.shell.capture = surface::kSliceScreen;
+        r.router.frame(r.now += 16);
+        check(PadMode::Play);
+        show(true);
+        check(PadMode::Slice);
+        show(false);
+        check(PadMode::Play);
+    }
+    SECTION("TRACK + a pad there under OVER 1sec, held past its time: the old mode still comes back")
+    {
+        r.silent();
+        auto o = r.router.options();
+        o.modeHoldMs = 1000;
+        r.router.setOptions(o);
+        show(true);
+        r.press(Control::PadModeTrack);
+        r.router.frame(r.now += 1200);
+        CHECK(mode() == PadMode::Track);
+        r.tap(Control::Pad4);
+        r.release(Control::PadModeTrack);
+        r.router.frame(r.now += 16);
+        CHECK(mode() == PadMode::Slice);
+        show(false);
+        check(PadMode::Play);
+    }
+    SECTION("the lit SLICE key turns it off there, and on again: then SLICE is the user's")
+    {
+        show(true);
+        r.tap(Control::PadModeSlice);
+        r.router.frame(r.now += 16);
+        check(PadMode::Play);
+        r.tap(Control::PadModeSlice);
+        show(false);
+        check(PadMode::Slice);
+    }
+    SECTION("a solo gesture there keeps SLICE, and the old mode still comes back")
+    {
+        r.tap(Control::PadModeScale);
+        show(true);
+        r.press(Control::PadModeMute);
+        r.tap(Control::Pad3);
+        r.release(Control::PadModeMute);
+        CHECK(r.track(2).solo);
+        check(PadMode::Slice);
+        show(false);
+        check(PadMode::Scale);
+    }
+    SECTION("the screen opens or closes while MUTE is held: the gesture ends first")
+    {
+        r.press(Control::PadModeMute);
+        r.tap(Control::Pad3);
+        show(true);
+        CHECK(r.perf.padMode() == PadMode::Mute); // the pads still solo
+        r.release(Control::PadModeMute);
+        r.router.frame(r.now);
+        check(PadMode::Slice);
+        r.press(Control::PadModeMute);
+        r.tap(Control::Pad4);
+        show(false);
+        CHECK(r.perf.padMode() == PadMode::Mute);
+        r.release(Control::PadModeMute);
+        r.router.frame(r.now);
+        check(PadMode::Play);
+    }
+    SECTION("on to a screen without TRACK mode: a TRACK mode found before ends there")
+    {
+        r.tap(Control::PadModeTrack);
+        show(true);
+        r.shell.capture = surface::kCaptureRec | surface::kNoTrackMode;
+        r.router.frame(r.now);
+        check(PadMode::Play);
+        r.shell.capture = 0;
+        r.router.frame(r.now);
+        check(PadMode::Play);
+    }
+}
+
 TEST_CASE("a screen without TRACK mode: the fast path's pads sound there, once, and select nothing",
           "[track-select][sampling]")
 {

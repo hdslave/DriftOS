@@ -52,6 +52,18 @@ struct TakeInFlight
     bool operator==(const TakeInFlight&) const = default;
 };
 
+// Where the user was on a track's SLICE screen: kept for the session, never saved in the project.
+struct SlicePlace
+{
+    int page = 0;                 // SOUND, CUTS, COPY / SAVE
+    int slice = 0;
+    bool listen = true;           // a tapped slice and a changed value sound
+    std::int64_t frames = 0;      // the sample length the green line and the zoom were made for
+    std::int64_t line = -1;       // the green line's frame, -1 = on the slice's start
+    double zoom = 1, centre = 0.5;
+    std::uint64_t seenHit = 0;    // the pad hit this place already follows
+};
+
 // A short fixed text (BPM "120.0", position "001:01:01"): set with printf-style formatting, read as a view.
 template <std::size_t N> struct FixedText
 {
@@ -87,6 +99,7 @@ struct UiState
 
     int selectedTrack = 1; // 1–16, persists across screens (UID-502)
     base::FxSlot rackSlot = base::FxSlot::Fx1; // stable address of the device open in the chain editor
+    std::array<SlicePlace, base::kTracks> slicePlaces {};
     int scene = 1, pattern = 1;
     bool playing = false, recArmed = false, dirty = false;
     int quickSource = 0; // 1 AT, 2 LFO. The matrix uses the same keys as temporary filters.

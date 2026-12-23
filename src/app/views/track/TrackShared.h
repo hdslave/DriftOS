@@ -100,6 +100,7 @@ void registerBrowse(UiRouter&, Shared&);
 void registerMotion(UiRouter&, Shared&);
 void registerPluginClips(UiRouter&, Shared&);
 void registerSlices(UiRouter&, Shared&);
+void registerSliceFiles(UiRouter&, Shared&); // SLICE's SAVE AS WAV FILES (SliceFiles.cpp)
 void registerLfo(UiRouter&, Shared&);
 void registerRouting(UiRouter&, Shared&);
 void registerTrackMisc(UiRouter&, Shared&); // samples, midi.outChannels
