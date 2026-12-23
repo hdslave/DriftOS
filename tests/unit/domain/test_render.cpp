@@ -95,6 +95,14 @@ TEST_CASE("render: a pattern for its length × repeats, deterministic")
     p->scenes[0].bpm = 60.0; // the scene's tempo
     job.repeats = 1;
     CHECK(run(*p, job, b).nominalFrames == 2 * 88200);
+    job.ignoreSceneBpm = true; // SCENE BPM = IGNORE: the project's
+    const auto ignored = run(*p, job, b);
+    CHECK(ignored.nominalFrames == 88200);
+    CHECK(ignored.bpm == Catch::Approx(120.0));
+    CHECK(peak(ignored.left, 22050, 25000) > 0.05f); // the steps play at it too
+    CHECK(p->scenes[0].bpm == 60.0);
+    CHECK(printTempo(*p, 0) == 60.0);
+    CHECK(printTempo(*p, 0, true) == 120.0);
 }
 
 TEST_CASE("render: a stem hears only its track")

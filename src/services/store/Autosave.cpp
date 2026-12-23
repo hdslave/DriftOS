@@ -7,9 +7,11 @@
 #include "model/Project.h"
 #include "services/store/Bundle.h"
 #include "services/store/Cbor.h"
+#include "services/store/Pace.h"
 
 #include <atomic>
 #include <system_error>
+#include <utility>
 
 namespace services::store
 {
@@ -18,7 +20,9 @@ using base::Result;
 
 struct Autosave::Job
 {
-    std::unique_ptr<model::Project> snapshot;
+    explicit Job(Pace::Rate rate) noexcept : pace(rate) {}
+
+    std::shared_ptr<const model::Project> snapshot;
     fs::path file;
     SaveOptions options;
     std::function<Result<void>()> record; // Config::recordUntitled, for a project without a file
@@ -27,6 +31,7 @@ struct Autosave::Job
     bool source = false;        // of an import never saved: its source files go along
     bool sourceLeftOut = false; // … but there was no room for them
     Result<void> result;
+    Pace pace;
     std::atomic<bool> done {false};
     base::os::Thread thread;
 
@@ -44,9 +49,19 @@ struct Autosave::Job
             result = record();
         done.store(true, std::memory_order_release);
     }
+    void runInBackground()
+    {
+        const Pace::Scope paced(pace);
+        run();
+    }
+    void join() // whoever waits does not wait for the rests
+    {
+        pace.hurry();
+        thread.join();
+    }
 };
 
-Autosave::Autosave(edit::CommandBus& bus, Config config) : bus_(bus), config_(std::move(config))
+Autosave::Autosave(edit::CommandBus& bus, Config config) : bus_(bus), config_(std::move(config)), snapshot_(bus)
 {
     changes_ = bus_.subscribe(
         [this](const edit::ChangeSet& c)
@@ -60,7 +75,7 @@ Autosave::Autosave(edit::CommandBus& bus, Config config) : bus_(bus), config_(st
 Autosave::~Autosave()
 {
     if (job_)
-        job_->thread.join();
+        job_->join();
 }
 
 fs::path Autosave::fileFor(const fs::path& folder, const std::string& name, bool untitled)
@@ -123,8 +138,7 @@ std::optional<fs::path> Autosave::newerThan(const fs::path& folder, const std::s
 
 void Autosave::setTarget(std::string name, fs::path bundle)
 {
-    if (job_)
-        job_->thread.join(), finish();
+    waitForWrite();
     name_ = name.empty() ? std::string("untitled") : std::move(name);
     bundle_ = std::move(bundle);
     base_ = stampOf(bundle_);
@@ -159,6 +173,7 @@ void Autosave::tick(double nowMs, bool playing)
             pending_ = {};
         }
         pendingSinceMs_.reset();
+        stopCopying();
         return;
     }
     if (! pending_.any())
@@ -167,14 +182,32 @@ void Autosave::tick(double nowMs, bool playing)
         pendingSinceMs_ = nowMs;
     const double interval = playing ? std::max(config_.playingIntervalMs, config_.idleIntervalMs)
                                     : config_.idleIntervalMs;
-    if (enabled_ && nowMs - *pendingSinceMs_ >= interval)
+    if (! enabled_)
+        return stopCopying();
+    copying_ = copying_ || nowMs - *pendingSinceMs_ >= interval;
+    if (copying_ && snapshot_.step())
         writeNow();
+}
+
+void Autosave::stopCopying() noexcept
+{
+    if (std::exchange(copying_, false))
+        snapshot_.release();
+}
+
+bool Autosave::standAside()
+{
+    stopCopying();
+    if (job_ && job_->done.load(std::memory_order_acquire))
+        finish();
+    return job_ == nullptr;
 }
 
 std::shared_ptr<Autosave::Job> Autosave::prepare()
 {
-    auto job = std::make_shared<Job>();
-    job->snapshot = std::make_unique<model::Project>(bus_.project());
+    auto job = std::make_shared<Job>(config_.pace);
+    job->snapshot = snapshot_.take(); // what tick() has not copied yet is copied here
+    copying_ = false;
     job->file = file();
     job->full = full_;
     if (bundle_.empty())
@@ -211,7 +244,7 @@ bool Autosave::writeNow()
     std::error_code ec;
     fs::create_directories(config_.folder, ec);
     auto job = prepare();
-    auto body = [raw = job.get()] { raw->run(); };
+    auto body = [raw = job.get()] { raw->runInBackground(); };
     auto started = config_.threads != nullptr
                        ? base::threads::spawn(*config_.threads, base::threads::Role::Worker, body, "autosave")
                        : base::os::Thread::start({.name = "autosave"}, body);
@@ -224,6 +257,7 @@ bool Autosave::writeNow()
     }
     job->thread = std::move(started.value());
     job_ = std::move(job);
+    APP_LOG_DEBUG("autosave", "writing %s", job_->file.string().c_str());
     return true;
 }
 
@@ -246,7 +280,7 @@ void Autosave::finish()
     auto job = std::move(job_);
     if (! job)
         return;
-    job->thread.join();
+    job->join();
     if (! job->result || job->sourceLeftOut)
     {
         // Nothing lost: those chunks are still to write, and the copy may be torn or lack files — write it whole next
@@ -255,7 +289,11 @@ void Autosave::finish()
         full_ = true;
     }
     if (job->result)
+    {
         ++writes_;
+        APP_LOG_DEBUG("autosave", "%s: %u rests, longest piece of work %u us", job->file.string().c_str(),
+                      static_cast<unsigned>(job->pace.rests()), static_cast<unsigned>(job->pace.longestUs()));
+    }
     else
         APP_LOG_WARN("autosave", "%s: %s", job->file.string().c_str(), job->result.error().message.c_str());
     if (job->sourceLeftOut)
@@ -266,11 +304,18 @@ void Autosave::finish()
 
 void Autosave::waitForWrite()
 {
+    stopCopying();
     if (job_)
     {
-        job_->thread.join();
+        job_->join();
         finish();
     }
+}
+
+void Autosave::hurry(bool on) noexcept
+{
+    if (job_)
+        job_->pace.hurry(on);
 }
 
 void Autosave::refreshBase() { base_ = stampOf(bundle_); }

@@ -97,6 +97,7 @@ struct Job
     bool instrumentOnly = false;           // print the selected instrument before the channel strip
     Output output = Output::Main;          // physical stereo pair for a mix render
     int maxSteps = base::kStepsPerPattern; // BAR MODE (model/BarMode.h): the patterns play at most this many steps
+    bool ignoreSceneBpm = false;           // at the project's tempo whatever the scenes' own is (SCENE BPM = IGNORE)
     std::optional<PrintWindow> printWindow; // instrument-only track with LEAVE, otherwise keep the full render
     std::string stretchBackend = "wsola"; // snapshot of STRETCH ENGINE for all jobs in a batch
 };
@@ -148,7 +149,7 @@ struct Plugins
 using WaveLookup = std::function<std::shared_ptr<const engine::voice::wave::WaveTable>(const wave::Source&)>;
 
 // The same rounded, bounded BPM the pattern transport plays, for both the print and its loop metadata.
-double printTempo(const model::Project& project, int scene) noexcept;
+double printTempo(const model::Project& project, int scene, bool ignoreSceneBpm = false) noexcept;
 
 class OfflineRender
 {

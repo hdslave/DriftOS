@@ -304,8 +304,16 @@ TEST_CASE("snapshot.project_renderAudio: an ARRANGEMENT has no WRAP", "[snapshot
     page.tap(kRight, kMode);
     page.tap(kMiddle, kRemainder);
     CHECK(remainder() == 1); // greyed: the choice for a PATTERN is kept
+    const auto choices = [&] // the pixels of REMAINDER's three
+    {
+        const auto img = snapshot::render(page.fx.settle(), 1280, 768);
+        const auto row = [&](int y) { return img.px.begin() + y * 1280; };
+        return std::vector<std::uint32_t>(row(312), row(352));
+    };
+    const auto shown = choices();
     page.tap(kRight, kRemainder);
-    CHECK(remainder() == 2); // LEAVE was shown already, and is chosen now
+    CHECK(remainder() == 2);
+    CHECK(choices() == shown); // LEAVE was shown already, and is chosen now
     page.tap(kLeft, kRemainder);
     CHECK(remainder() == 0);
     page.tap(kMiddle, kRemainder);

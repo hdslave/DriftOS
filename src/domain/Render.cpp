@@ -64,14 +64,17 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
 {
     auto p = std::make_unique<model::Project>(source);
     model::capLengths(*p, job.maxSteps); // as BAR MODE plays them
+    if (job.ignoreSceneBpm)
+        for (auto& scene : p->scenes)
+            scene.bpm.reset();
     const int s = job.scene & (base::kScenes - 1);
     p->settings.currentScene = s;
     p->settings.currentPattern = job.pattern & (base::kPatterns - 1);
     p->settings.playArrangement = job.source == Source::Arrangement;
     if (job.instrumentOnly && job.source == Source::Track)
-        p->settings.tempo = printTempo(source, s);
+        p->settings.tempo = printTempo(source, s, job.ignoreSceneBpm);
     else if (job.source != Source::Arrangement)
-        p->settings.tempo = tempoOf(source, s); // the scene's BPM from the first block on
+        p->settings.tempo = tempoOf(*p, s); // the scene's BPM from the first block on
     if (job.source == Source::Track)
     {
         auto& scene = p->scenes[at(s)];
@@ -235,9 +238,9 @@ std::vector<SampleTrack> sampleTracksOf(const model::Project& p, const Job& job)
     return out;
 }
 
-double printTempo(const model::Project& project, int scene) noexcept
+double printTempo(const model::Project& project, int scene, bool ignoreSceneBpm) noexcept
 {
-    return model::musictime::clampBpm(tempoOf(project, scene));
+    return model::musictime::clampBpm(ignoreSceneBpm ? project.settings.tempo : tempoOf(project, scene));
 }
 
 struct OfflineRender::Rig
@@ -350,7 +353,7 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     const auto& p = r.dryPrint ? project : *r.project;
     const int scene = job.scene & (base::kScenes - 1);
     const int pattern = job.pattern & (base::kPatterns - 1);
-    const double bpm = r.dryPrint ? printTempo(p, scene) : p.settings.tempo;
+    const double bpm = r.dryPrint ? printTempo(p, scene, job.ignoreSceneBpm) : p.settings.tempo;
     if (r.dryPrint)
     {
         r.sync->startMaxPatternSteps(job.maxSteps);
