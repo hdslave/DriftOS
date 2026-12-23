@@ -317,7 +317,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   [Zoom, navigation and editing](docs/quest/README.md#edit-notes-in-the-piano-roll)
 - **Recorded motion** from tristantinus's EMBER16: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
-  record as lanes. WAVE FRAME SIZE is excluded. On a MIDI or External Synth track, PITCH BEND, AFTER TOUCH and
+  record as lanes. WAVE FRAME SIZE is excluded. So do the parameters of a track's plug-ins, the instrument and those in
+  its rack ([below](#motion-record-with-plug-ins)). On a MIDI or External Synth track, PITCH BEND, AFTER TOUCH and
   CC1–CC4 rows record while ACTIVE. The touch strip records too: PITCH
   writes PITCH (PITCH BEND on a MIDI track), USER1 and USER2 write their items' parameters, HOLD included, and on
   release the lane returns to the parameter's own value. Each 1/8 step keeps the first value of a move, and the lane
@@ -1490,6 +1491,26 @@ stick, beside `Plugins/`. Neither folder is named after an app, so any app on th
 same way finds the same plug-ins and presets; copy `Presets/Plugins/` to another stick, with the matching plug-ins,
 to take the library along. A project keeps its own copy of its plug-ins' settings when it is saved, so changing a
 preset later leaves saved projects as they were.
+
+## MOTION RECORD with plug-ins
+
+With MOTION RECORD on, REC armed and the pattern playing, a PLUGIN track records what you move on its instrument and on
+the plug-ins in its rack, however you move it: on the plug-in's own screen (an XY pad writes one lane per axis), with the
+encoders of its page, with HOME knobs 5 and 6 or with a mapped MIDI control. The next passes play the movement back to the
+plug-in. While your finger or hand is on a control the lane stays silent and the control is yours; a finger that rests
+on a pad keeps recording the place it rests on. Record over a lane by moving the control again. SHIFT + REC undoes
+the take. With REC off a control you touch keeps your value until the pattern starts again.
+
+The knobs and the plug-in's saved sound keep the value you set yourself. It comes back when the lane is OFF or cleared,
+the pattern changes or playback stops. A step lock on the same control gives way to its lane; matrix modulation adds to it.
+
+**MOTION** lists each lane under the parameter's name, those of a rack device behind its slot (FX2 CUTOFF), with ON / OFF,
+CLEAR and CLEAR ALL. Lanes are copied, moved and undone with their pattern and track, and FREEZE and RENDER AUDIO play
+them. A lane belongs to the plug-in it was recorded on: choose another one and the lane rests, named with its plug-in, until
+that plug-in is back in the same place. A track plays up to 32 plug-in lanes in a pattern; NO MORE PLUG-IN MOTION LANES ON
+THIS TRACK shows when a movement finds no room. Plug-ins in SEND and MASTER belong to no track and do not record.
+
+Earlier releases open a project with these lanes, keep them when they save and do not play them.
 
 ## Freeze a plug-in track
 
