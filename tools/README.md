@@ -54,8 +54,8 @@ An update replaces the bundled file. Personal sets in `Chords/User.tsv` are in t
 `retired-plugins.tsv` lists the old file names of plug-ins and their documents, with their replacements and the SHA-256 of
 the released versions. A package may still hold a file under its old name, but never beside its replacement. Old copies
 that a ZIP up to 0.0.7 left in a stick's `Plugins/` can stay: of two copies of a plug-in, one of them in `driftos-system`,
-the scanner uses the newer version, and of two equal ones the one in `driftos-system`. In one folder it ranks the old names
-last (`kRetiredFiles` in `src/plugin/scan/Scanner.cpp`).
+the scanner uses the newer version, and of two equal ones the one in `Plugins/`, as the shared stick layout says. In one
+folder it ranks the old names last (`kRetiredFiles` in `src/plugin/scan/Scanner.cpp`).
 
 The packager also installs the pinned VHS boot menu as `autoexec.bin` at the root of the stick ZIP
 (`bundled-bootmenu.tsv`, [how it is pinned](launch-transition/README.md#install-the-prebuilt-boot-menu)). It checks the

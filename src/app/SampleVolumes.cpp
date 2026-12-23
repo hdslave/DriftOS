@@ -47,7 +47,7 @@ Found removableRoot(const fs::path& mount)
     if (isDir(stock))
         return {stock, true};
     const auto old = mount / kStockFolderOld / "Samples";
-    if (isDir(old) && ! isDir(mount / kStockFolder))
+    if (isDir(old)) // also beside a PIONEER DJ SAMPLER that has only Projects, as SAVE AS PACKAGE makes it
         return {old, true};
     return {mount, false};
 }

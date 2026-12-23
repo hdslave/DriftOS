@@ -553,9 +553,9 @@ Do not drag the ZIP of 0.0.7 or an earlier release onto a stick with your files:
 replace together with your files.
 
 Tidy a stick from 0.0.7 or earlier (optional)
-Older releases also put files in Plugins/, {PLUGIN_DOCS}/ and {name}-data/. They can stay: {display} uses the newer copy of
-each plug-in and never deletes anything on its own. If you want a tidier stick, start {display} once, check that your
-projects open, and then delete these on the computer:
+Older releases also put files in Plugins/, {PLUGIN_DOCS}/ and {name}-data/. They can stay: {display} uses the newer version of
+each plug-in, or the one in Plugins/ if both report the same one, and never deletes anything on its own. If you want a
+tidier stick, start {display} once, check that your projects open, and then delete these on the computer:
 - {name}-data/{name}-docs/, the old documentation.
 - {PLUGIN_DOCS}/, if you added nothing to it.
 - empty folders in {name}-data/{name}/.

@@ -1096,11 +1096,13 @@ it. That's why the ZIP holds only one folder, `driftos-system`, and nothing of y
 
 > **Check that the extracted folder has `driftos-system` in it.** The ZIPs of 0.0.7 and earlier don't. They hold
 > `driftos-data` and `Plugins`, which a Mac would replace together with your settings, older projects and added plug-ins.
-> Don't drag one of those onto a stick with your files.
+> Don't drag one of those onto a stick with your files. The page of the
+> [0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7) says how to update a stick to it.
 
 Releases up to 0.0.7 put plug-ins, documentation and two tables in `Plugins/`, `PluginDocs/` and `driftos-data/`. Those
-files can stay. DriftOS uses the newer copy of each plug-in, and your projects and presets find it by its ID. If you use
-your own boot menu, replacing `autoexec.bin` removes it.
+files can stay. Of two copies of a plug-in DriftOS uses the newer version, or the one in `Plugins/` if both report the
+same one. Your projects and presets find a plug-in by its ID. If you use your own boot menu, replacing `autoexec.bin`
+removes it.
 
 **A tidier stick, if you want one.** DriftOS never deletes old files on its own. Once DriftOS has started and your
 projects open, you can delete these on the computer:
@@ -1595,7 +1597,7 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 The updated 0.0.7 stick installs thirteen instruments and one dedicated effect.
 Releases after 0.0.7 keep them in `driftos-system/Plugins/`, apart from the plug-ins you add in `Plugins/`. Of two copies
-of the same plug-in DriftOS uses the newer version.
+of the same plug-in DriftOS uses the newer version, or the one in `Plugins/` if both report the same one.
 The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its ARM binary.
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
 Use the individual release links below to add or update a plug-in on an existing stick.

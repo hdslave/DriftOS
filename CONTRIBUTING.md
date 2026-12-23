@@ -85,8 +85,9 @@ Keep the [README steps](README.md#run-on-the-sp-16), the [manual](docs/manual/Ma
 `INSTALL.txt` aligned.
 
 DriftOS Setup, the desktop installer that came with 0.0.7 and earlier releases, is no longer built or shipped. Its
-[source](tools/driftos-setup/README.md) stays in the repository. CI still runs its file safety tests, because
-copies people already have can install later stick ZIPs.
+[source](tools/driftos-setup/README.md) stays in the repository, and CI still runs its file safety tests, because people
+still have copies. Those refuse later stick ZIPs before they write anything. Say so in the notes of the next release:
+an old copy offers the new version and then refuses it.
 
 ## License of contributions
 
