@@ -321,9 +321,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Step pitches, velocity, length and strum stay in the sequencer when you clear automation.
 - **Piano roll**. On a MIDI, External Synth or PLUGIN track, open **TRACK MENU › SEQUENCE › ROLL**.
   Tap an empty cell to add a pitch. Tap a note to select it, or press a step key repeatedly to cycle through
-  the chord. Knob 4 moves the step to an empty position, knob 5 changes its length and knob 6 changes
-  the selected pitch. Moving the root transposes the whole chord. Double-tap a chord member to remove it.
-  Use **CLEAR TRIGGERS** on the selected step to remove the whole chord.
+  the chord. Knob 4 moves the step to an empty position, knob 5 changes the selected note's length and knob 6
+  its pitch. Drag up or down in the VEL lane to change its velocity. A drag on another chord's stem changes
+  that whole chord. Moving the root transposes the whole chord. Double-tap a chord member to remove it. Use
+  **CLEAR TRIGGERS** on the selected step to remove the whole chord.
   [Zoom, navigation and editing](docs/quest/README.md#edit-notes-in-the-piano-roll)
 - **Recorded motion** from tristantinus's EMBER16: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
@@ -468,8 +469,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **MIDI IN to MIDI and External Synth tracks** from tristantinus's EMBER16. A keyboard on
   a MIDI or External Synth track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
   from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE SETTING › MIDI IN
-  TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
-  length you held them, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
+  TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, each with its own velocity and the
+  length you held it, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
   SHIFT + REC undoes the take. Mutes, STOP SOUND and solo silence live keys too, and a key's note-off always reaches the
   note it started. A CC or key that a synth echoes straight back is ignored. A key you let go and play again at the same
   velocity plays, unless it comes within about 50 ms of the last press (longer at a large audio buffer) or MIDI FX held
@@ -494,10 +495,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Choose from the built-in sets, Reverie’s bundled pad sets, or your own. Hold a chord pad to sustain a plug-in preview.
   Save a native project to keep all eight notes and their timing.
 - **Notes on PLUGIN tracks.** Set NOTE, LENGTH and the first three intervals (NOTE2–4) on the **NOTE** card in
-  TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. NOTE defaults to 60 and sets the
+  TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. LENGTH there moves every note of
+  the step's chord. The piano roll sets one note's length. NOTE defaults to 60 and sets the
   root for steps, pads and keys. Pads play the chord and MIDI IN keys play individually. REC saves the chord you
-  play on each step with its loudest velocity and the length you held it. SCALE pads record their pitch too.
-  Steps imported from a MIDI file play the same way.
+  play on each step, each note with its own velocity and the length you held it. SCALE pads record their pitch too.
+  Steps imported from a MIDI file play the same way, a chord at its lowest note's velocity and length.
 - **PLUGIN velocity** starts ON. Use knob 4 on HOME, knob 2 on TRACK MENU › NOTE or knob 1 on TRACK SETTING.
   OFF sends steps, pads and keys at 127 before MIDI FX. REC keeps the velocities you played either way, so turning
   VELOCITY back ON restores the dynamics.

@@ -542,7 +542,7 @@ TEST_CASE("model enums: every named value is accepted, and no other number", "[s
     check(model::OutputAssign::Mono8, "OutputAssign");
     check(model::DirectOut::Ch8, "DirectOut");
     check(model::AfsRouteMode::Master, "AfsRouteMode");
-    check(model::LockSlot::Condition, "LockSlot");
+    check(model::LockSlot::NoteLen8, "LockSlot");
     check(model::TrackRate::Quarter, "TrackRate");
     check(model::PhaseReset::Bars16, "PhaseReset");
     check(model::FollowAction::Stop, "FollowAction");
@@ -757,6 +757,23 @@ TEST_CASE("model codec: a list entry is left out when the enum that says what it
     CHECK(got == want);
     CHECK(report.unknownValues == 6);
     CHECK(report.damaged == 0);
+}
+
+TEST_CASE("model codec: a chord note's own velocity and length come back exactly", "[services][codec][chord-notes]")
+{
+    auto p = model::newProject();
+    auto& pat = p->scenes[1].patterns[4];
+    pat.cells[3][0] = {model::Trig::Full, 120, 0, 0};
+    pat.setLock({0, 3, model::LockSlot::Note2, 7.0});
+    for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
+    {
+        pat.setLock({0, 3, model::kNoteVelSlots[i], static_cast<double>(i + 1) / 9.0});
+        pat.setLock({0, 3, model::kNoteLenSlots[i], 0.25 * static_cast<double>(i + 1)});
+    }
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    CHECK(back->scenes[1].patterns[4].locks == pat.locks);
+    CHECK(report.warnings.empty());
 }
 
 TEST_CASE("model codec: an entry is left out at the depth of the value that says what it is",

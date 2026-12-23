@@ -169,11 +169,13 @@ struct UiFeed
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
     std::int8_t pendingScene = -1, pendingPattern = -1; // the switch the switcher has queued (−1 none)
     std::uint8_t patternStep = 0;           // the rendered step within the active pattern (0-based)
-    // The current pattern's steps being recorded from keys and pads still held (seq::Sequencer::heldNotes): track and
-    // step 0-based, how long so far in 1/16 steps. The roll grows their notes.
+    // The current pattern's notes being recorded from keys and pads still held (seq::Sequencer::heldNotes): track and
+    // step 0-based, which key, how long so far in 1/16 steps. The roll grows them.
     struct HeldNote
     {
         std::uint8_t track = 0, step = 0;
+        std::int8_t semitones = 0;
+        bool pitched = false;
         float steps = 0.0f;
     };
     static constexpr int kMaxHeldNotes = 16;

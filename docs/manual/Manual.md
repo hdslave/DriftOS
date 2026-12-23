@@ -376,12 +376,12 @@ Use ROLL on a MIDI, External Synth or PLUGIN track. Time runs across the page an
 
 1. Open **TRACK MENU > SEQUENCE > ROLL**. Tap an empty cell to add a pitch. On the same step add two more, leaving a few rows between them. A step holds up to eight pitches. The AS-1 profile takes one.
 2. Tap a note for pitch, bar, step, velocity and length. Repeatedly press its step key to move through a chord. Knob 6 changes the selected pitch. Moving the root transposes the whole stack.
-3. Use knob 4 to move the step to an empty position. Knob 5 adjusts its gate, the time before release. Timing, length and velocity are shared by the step. Tap VEL to open AUTOMATION.
+3. Knob 4 moves the step to an empty position. Knob 5 adjusts the selected note's gate, the time before release. Drag up or down in the VEL lane to change its velocity, or on another chord's stem to change that whole chord. Each note keeps its own length and velocity; timing is the step's. For the whole chord's length, hold the step on NOTE and turn LENGTH.
 4. For a close view, choose **1 BAR** and the BAR keys. Drag vertically to pan. ZOOM + and - centre on the selection. FIT restores the pitch range. ALL restores the full pattern.
 
 **DONE** deselects. Double-tap a chord member or a single note to remove it. To clear the entire chord including the root, select the step and use CLEAR TRIGGERS. Hold **SHIFT** and tap CLEAR to clear every bar of the track's pattern.
 
-While **REC** records a pad or MIDI key on a note track, its note's bar grows in the roll until you let go; the held length becomes the step's LENGTH. On a note track **QUANTIZE** opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap **APPLY**. It snaps the selected step, the targets or the shown bar; CANCEL or BACK leaves the notes alone.
+While **REC** records a pad or MIDI key on a note track, its note's bar grows in the roll until you let go. Each note of a chord keeps the length you held it. On a note track **QUANTIZE** opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap **APPLY**. It snaps the selected step, the targets or the shown bar; CANCEL or BACK leaves the notes alone.
 
 ## Copy in Scene Manager {manage}
 
@@ -826,7 +826,7 @@ Up to 512 sets fit within a 1 MiB file. See the [format example at this revision
 
 ### Voice limits
 
-Plug-in polyphony depends on the instrument. AS-1 offers **Root**, **Bass** and **Arp** in MORE, with a 120 ms sweep for Arp if no strum is set. Sample chords share one amp envelope and use offsets within two octaves of the tuned sound. Save natively to preserve eight notes and strum. A stock step carries four note fields.
+Plug-in polyphony depends on the instrument. AS-1 offers **Root**, **Bass** and **Arp** in MORE, with a 120 ms sweep for Arp if no strum is set. Sample chords share one amp envelope and use offsets within two octaves of the tuned sound. Save natively to preserve eight notes, their own velocities and lengths, and strum. A stock step carries four note fields with one velocity and one length.
 
 ## Send MIDI notes {midi}
 
@@ -866,7 +866,7 @@ Enable the port in **UTILITY > MIDI > MIDI PORTS**. In **CONTROLLERS** choose **
 
 1. Enable **NOTE/CC** under MIDI IN. Set **CHANNEL MAPPING** for the target track. Initial channels follow track numbers. OFF disables that track's input. Check **TRACK n SENDS HERE** if there may be a return loop.
 2. For MIDI or External Synth, enable **MIDI IN TO MIDI TRACKS**. Incoming notes are relative to MIDI 60 and the track NOTE. They pass through MIDI FX and follow mute and solo. For PLUGIN, bend, sustain, pressure, CC and program changes go to the instrument too.
-3. Arm REC. Play a short chord, release, then disarm. Recorded pitches, the loudest strike and the held length belong to the step. QUANTIZE affects placement. SHIFT + REC undoes the pass.
+3. Arm REC. Play a short chord, release, then disarm. Each recorded note keeps its pitch, its velocity and the length you held it. QUANTIZE affects placement. SHIFT + REC undoes the pass.
 4. Use the controller page for a supported profile or **LEARN** to bind logical panel functions. Test transport and pads before assigning the rest.
 
 **Velocity.** For MIDI or External Synth, NOTE velocity of 100 gives an even strike. Set it to OFF to use played velocity. A step VELOCITY lock of OFF silences its notes. A PLUGIN track's velocity switch defaults on. Off sends 127 before MIDI FX, while recording retains your original dynamics.

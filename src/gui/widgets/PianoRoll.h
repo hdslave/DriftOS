@@ -37,11 +37,12 @@ struct RollNote
     int slot = 0;                // the chord slot 0–7 (0 = the root)
 };
 
-// A step being recorded from a key or pad that is still held: its notes draw this length, not their stored gate.
+// A key or pad being recorded that is still held: its note draws this length, not the stored gate.
 struct RollHold
 {
     int step = 0;   // the 0-based pattern step
     int length = 0; // ticks held so far
+    int pitch = -1; // its note; −1 = the step's every note (a pad that played the track's chord)
 };
 
 struct PianoRollModel
@@ -83,6 +84,17 @@ struct PianoRollModel
         const auto g = gridRect();
         const float span = static_cast<float>(std::max(1, lengthSteps)) * 120.0f;
         return g.x + g.w * static_cast<float>(tick - firstStep * 120) / span;
+    }
+    // A step's velocity stem in the lane, drawn where its notes start; the lane shows the starts inside the view.
+    bool stemShown(const RollNote& n) const noexcept
+    {
+        return n.start >= firstStep * 120 && n.start < (firstStep + lengthSteps) * 120;
+    }
+    RectF stemColumn(const RollNote& n) const noexcept
+    {
+        const auto lane = laneRect();
+        const float w = std::min(8.0f, lane.w / static_cast<float>(std::max(1, lengthSteps)) * 0.5f);
+        return {std::min(xOfTick(n.start), lane.right() - w), lane.y, w, lane.h};
     }
     int tickAt(float x) const noexcept
     {

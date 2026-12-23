@@ -101,10 +101,12 @@ struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitone
     std::int8_t slice = -1; // the slice a SLICE-mode pad played (EngineEvent::slice), −1 = none
 };
 
-// A step being recorded from a key or pad that is still held (heldNotes()): the roll grows its notes until the release.
+// A key or pad being recorded that is still held (heldNotes()): the roll grows its note until the release.
 struct HeldNote
 {
     std::uint8_t track = 0, step = 0;
+    std::int8_t semitones = 0; // which key (EngineEvent::semitones); an unpitched pad: the step's every note
+    bool pitched = false;
     double onPpq = 0.0;
 };
 
@@ -249,7 +251,7 @@ public:
 
     // ---- state (audio thread; tests after the block) ----
     int playStep() const noexcept { return playStep_; } // 0–127 of the current pattern at p0 (the playhead feed)
-    // The steps of (scene, pattern) whose recorded keys or pads are still held, one entry a step (its longest hold);
+    // The recorded keys and pads of (scene, pattern) still held, one entry for each note of a step (its longest hold);
     // none unless REC is armed and the transport plays. Returns how many it wrote to `out`.
     int heldNotes(int scene, int pattern, std::span<HeldNote> out) const noexcept;
     bool armed() const noexcept { return armed_; }
@@ -327,7 +329,8 @@ private:
     // The step the hit was recorded on, −1 = none.
     int record(int track, int velocity, double hitPpq, const Where& w, bool current,
                std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}) noexcept;
-    void holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart) noexcept;
+    void holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart,
+                 RecordPitch pitch) noexcept;
     void push(EngineEvent::Kind kind, int track, int step, int value, int offset48,
               std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}, int scene = -1,
               int pattern = -1) noexcept;
@@ -515,6 +518,7 @@ private:
         std::int8_t scene = 0, pattern = 0;
         bool waitsForStart = false; // recorded while stopped: measured from the first played block
         std::uint8_t origin = EngineEvent::kOriginMidi; // a MIDI IN key's, or a pad's (kOriginLive)
+        RecordPitch pitch {};
     };
     std::array<HeldKey, notes::NoteRouter::kMaxHeldMidi> heldKeys_ {};
 

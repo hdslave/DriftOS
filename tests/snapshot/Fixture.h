@@ -302,6 +302,7 @@ struct ShellFixture
     std::vector<std::string> log;
     std::function<bool(const gui::UiCommand&)> onCommand; // the app's side of the screens' commands (none: refused)
     std::map<std::string, const void*, std::less<>> views; // demo view structs by name (the screens' fixtures)
+    std::map<std::string, int, std::less<>> reads;         // how often the screens asked for each view
 
     explicit ShellFixture(bool darkReference = true)
     {
@@ -318,6 +319,7 @@ struct ShellFixture
         cfg.log = [this](const std::string& l) { log.push_back(l); };
         cfg.commands = [this](const gui::UiCommand& c) { return onCommand && onCommand(c); };
         cfg.views = [this](std::string_view n) -> const void* {
+            ++reads[std::string(n)];
             const auto it = views.find(n);
             return it == views.end() ? nullptr : it->second;
         };

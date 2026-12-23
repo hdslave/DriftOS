@@ -35,17 +35,28 @@ Tap an empty cell to add a pitch. Tap a note to select it, tap DONE to deselect,
 remove it. Pressing SELECTOR removes the selection and selects the next note. The step keys cycle through a
 step's chord and then deselect. Drag the grid vertically to pan. Drag the keys to zoom or tap ZOOM + or ZOOM -
 to zoom around the selected pitch or the middle of the view. FIT or a tap on the keys restores the full pitch
-range of the phrase. Tap VEL or its lane to open AUTOMATION.
+range of the phrase.
 
 The highlighted key, step and velocity stem identify the selection. The readout shows its pitch, bar,
-step within the bar, velocity and gate length in steps. Timing, velocity and length belong to the whole step.
+step within the bar, velocity and gate length in steps. Each note of a chord has its own velocity and length;
+the step's VELOCITY is its loudest note's and its LENGTH its longest note's. LENGTH turned on a held step (NOTE,
+HOME) moves all its notes by the same amount, within 0.25–64 steps. Timing belongs to the whole step.
 Columns 1–3, CLEAR and QUANTIZE target the selected step, even across bars. SHIFT moves it to an empty step
 (fine adjusts micro timing by 1/48 step). Without a selection, SHIFT rotates the whole pattern. LENGTH adjusts
-the selected step's gate or the track default. NOTE changes pitch by octaves or, in fine mode, semitones.
+the selected note's gate or the track default. NOTE changes pitch by octaves or, in fine mode, semitones.
 Chord members store an offset from the root, so changing the root transposes the chord.
 
-While REC records pads or MIDI keys on a note track, the note of each one held grows to the playhead until it
-is released. CLEAR with SHIFT held clears every bar of the pattern (`seq.confirmClear` b = −1).
+Drag up or down in the VEL lane to set velocity, two canvas units for each value after the first 40. The drag sets
+the chord of the stem nearest to where it starts, at most 40 units or one step's width away, and keeps the balance
+between its notes. Early and late notes count where their stem is drawn. The tool row shows the chord's bar, step and
+velocity until the finger lifts. A selected note takes the drag instead when it starts within 40 units of the note's
+own stem, on the VEL label, or with no other stem in reach. A drag on another chord's stem drops the selection, and a
+selected note outside the shown bars is left alone. A chord's stem is as tall as its loudest note, with a mark at each
+softer one. A tap there does nothing. On a PLUGIN track with VELOCITY OFF the notes play at 127, so the drag shows
+"Track VELOCITY is OFF" and changes nothing.
+
+While REC records pads or MIDI keys on a note track, the note of each one held grows to the playhead until its own
+release. CLEAR with SHIFT held clears every bar of the pattern (`seq.confirmClear` b = −1).
 QUANTIZE opens the QUANTIZE dialog: GRID 1/16 · 1/32 · 1/16T, SWING −50…+50 % (odd grid lines early or late)
 and APPLY / CANCEL; APPLY sends `seq.quantizeNotes` for the selected step, the targets or the shown bar.
 
@@ -59,6 +70,11 @@ ones.
 - `seq.rollDelete` — a = track, b = step, c = chord slot 0–7 (0 is the root): the slot's note stops sounding (a chord member takes a
 NOTE lock of 0 = OFF; the root of an otherwise silent step clears the step's trigger and locks). One undo step. False
 for the root of a sounding chord: clear the step instead.
+- `seq.rollVelocity` — a = track, b = step | (chord slot + 1) << 8 (slot part 0 = every note of the step), c = velocity
+1–127. The step keeps the loudest note's velocity and each softer note its share of it. One undo step; consecutive
+turns coalesce. False on a PLUGIN track with VELOCITY OFF.
+- `seq.rollLength` — a = track, b as above with a slot, c = length in quarter steps (1–256). The step keeps the longest
+note's length. One undo step; consecutive turns coalesce.
 
 ### GENERATE
 

@@ -511,6 +511,7 @@ struct Tally
 {
     std::map<std::pair<bool, int>, int> noSlot; // (midi kind, LockSlot) → locks the stock cannot hold
     int changes = 0, cellExtras = 0, clamped = 0, sampleVelocity = 0, invalidTracks = 0;
+    int ownNotes = 0; // locks of one chord note's velocity or length
 };
 
 model::Trig trigOf(const StepRecord& rec)
@@ -716,6 +717,11 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
         if (lk.track >= scene.tracks.size())
         {
             ++tally.invalidTracks;
+            continue;
+        }
+        if (model::ownNoteSlot(lk.slot))
+        {
+            ++tally.ownNotes;
             continue;
         }
         const bool midi = isMidi(scene.tracks[lk.track].type);
@@ -994,6 +1000,9 @@ void reportTally(Ctx& c, const Tally& t)
         c.lost("Step locks", std::to_string(n) + " locks", "",
                std::string("no stock slot for this parameter on a ") + (key.first ? "MIDI" : "sample") + " track",
                Fw);
+    if (t.ownNotes > 0)
+        c.lost("Step locks", std::to_string(t.ownNotes) + " chord-note velocities / lengths", "",
+               "a stock step has one velocity and one length", Fw);
     if (t.changes > 0)
         c.approx("Step locks", std::to_string(t.changes) + " LATCH / RING / GLIDE", "REVERT (STEP)",
                  "the stock's value-change field is not understood", As);
@@ -1061,6 +1070,8 @@ void countWritten(MigrationReport& r, const model::Project& p, const Samples& sa
         n.droppedLocks += k;
         n.locks -= k;
     }
+    n.droppedLocks += t.ownNotes;
+    n.locks -= t.ownNotes;
     for (const auto& id : ids)
     {
         ++n.samples;

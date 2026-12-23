@@ -20,6 +20,8 @@
 #include "model/Enums.h"
 
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 namespace engine::seq
 {
@@ -28,7 +30,9 @@ struct GenPosition;
 
 namespace edit
 {
+class Command;
 class CommandBus;
+struct StepAt;
 }
 
 namespace model
@@ -99,6 +103,17 @@ bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
 bool moveStep(edit::CommandBus&, TrackPattern, int from, int to);
 bool addStepNote(edit::CommandBus&, TrackPattern, int step, int pitch, model::Trig entry);
 bool removeStepNote(edit::CommandBus&, TrackPattern, int step, int slot);
+// One sounding note's own velocity (1–127) or length (0.25–64 steps); the others keep what they sound with. The step's
+// VELOCITY and LENGTH become its loudest and its longest note's (model::kNoteVelSlots), so on a step of one note they
+// are the note's. Velocity with slot −1: the whole chord, its balance kept. The changes of one knob turn or drag are
+// one undo step. False when nothing changed: the slot is silent, or every note of the track plays at 127 (a PLUGIN
+// track with TRACK SETTING VELOCITY OFF).
+bool setNoteVelocity(edit::CommandBus&, TrackPattern, int step, int slot, int velocity);
+bool setNoteLength(edit::CommandBus&, TrackPattern, int step, int slot, double steps);
+// LENGTH set on a step by hand: adds the edits that move the notes with a length of their own as far as the step's
+// LENGTH goes (0.25–64 steps), so a chord keeps its shape. None for a step whose notes are equal.
+void moveNoteLengths(const model::Project&, const edit::StepAt&, double length,
+                     std::vector<std::unique_ptr<edit::Command>>& edits);
 
 // MOTION (motion/Commands.md): one step's lock of a slot, a slot's every lock, or every lock of the track (no slot)
 // in the pattern. These operations and lockedSlots skip sequencer note data. Returns the number removed.

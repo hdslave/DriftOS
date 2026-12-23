@@ -53,7 +53,7 @@ std::string_view PianoRoll::noteName(int note) noexcept
 int PianoRollModel::displayLength(const RollNote& n) const noexcept
 {
     for (const auto& h : held)
-        if (h.step == n.step)
+        if (h.step == n.step && (h.pitch < 0 || h.pitch == n.note))
             return std::max(kMinHoldTicks, h.length);
     return n.length;
 }
@@ -196,19 +196,33 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
 
     dl.fill({lane.x, lane.bottom() - 4, lane.w, 1}, p.borderStrong);
     dl.text(keys.x + keys.w / 2, CapMid {lane.y + lane.h / 2}, Align::Centre, TextStyleId::Label, p.text2, "VEL");
-    // Velocity belongs to the step, so the whole chord shares one stem.
-    int previousStep = -1;
-    for (const auto& n : m.notes)
+    // A chord shares one stem, as tall as its loudest note, with a mark across it at each softer note's velocity. The
+    // selected note's own stem stands in front.
+    for (std::size_t i = 0, next = 0; i < m.notes.size(); i = next)
     {
-        if (n.step == previousStep || n.start < firstTick || n.start >= endTick)
+        const auto& first = m.notes[i];
+        int loudest = 0;
+        for (next = i; next < m.notes.size() && m.notes[next].step == first.step; ++next)
+            loudest = std::max(loudest, static_cast<int>(m.notes[next].velocity));
+        if (! m.stemShown(first))
             continue;
-        previousStep = n.step;
-        const bool selected = selection && selection->step == n.step;
-        const float w = std::min(8.0f, stepW * 0.5f);
-        const float x = std::min(m.xOfTick(n.start), lane.right() - w);
-        const float h = std::max(2.0f, (lane.h - 8) * n.velocity / 127.0f);
-        dl.fill({x, lane.bottom() - 4 - h, w, h},
-                theme::withOpacity(selected ? p.accent : theme::mix(m.colour, p.text1, 0.4f), mutedA), 1);
+        const auto column = m.stemColumn(first);
+        const float x = column.x, w = column.w;
+        const auto height = [&](int velocity) {
+            return std::max(2.0f, (lane.h - 8) * static_cast<float>(velocity) / 127.0f);
+        };
+        const auto stem = [&](int velocity, std::uint32_t ink) {
+            const float h = height(velocity);
+            dl.fill({x, lane.bottom() - 4 - h, w, h}, theme::withOpacity(ink, mutedA), 1);
+        };
+        const int chosen = selection && selection->step == first.step ? selection->velocity : 0;
+        if (loudest > chosen)
+            stem(loudest, theme::mix(m.colour, p.text1, 0.4f));
+        if (chosen > 0)
+            stem(chosen, p.accent);
+        for (std::size_t k = i; k < next; ++k)
+            if (const int v = m.notes[k].velocity; v < loudest && &m.notes[k] != selection)
+                dl.fill({x, lane.bottom() - 4 - height(v), w, 2}, theme::withOpacity(p.text1, mutedA));
     }
     dl.fill({g.x, lane.y - 0.5f, g.w, 1}, p.border);
 
