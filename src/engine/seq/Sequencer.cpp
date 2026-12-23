@@ -1129,6 +1129,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         auto* suppress = ! current ? nullptr
                          : pass == supBase_ ? &suppress_
                          : pass == supBase_ + 1 ? &suppressNext_ : nullptr;
+        std::optional<GenDecision> generated; // filled in only where a generator plays (one a track would be cleared for each)
         for (; tracks != 0; tracks &= tracks - 1)
         {
             const int t = std::countr_zero(tracks);
@@ -1144,10 +1145,9 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (gs != nullptr && gs->heard)
                 continue;
             static constexpr GenDecision kStored {};
-            std::optional<GenDecision> generated; // filled in only where a generator plays
             if (gs != nullptr)
                 generated = heardDecision(*gs, spec, stored, t);
-            const GenDecision& d = generated ? *generated : kStored;
+            const GenDecision& d = gs != nullptr ? *generated : kStored;
             if (gs != nullptr)
                 dressStep(c, spec, d);
             const int own = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
