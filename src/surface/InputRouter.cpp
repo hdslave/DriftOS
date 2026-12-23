@@ -297,7 +297,10 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         const auto bit = static_cast<std::uint16_t>(1u << (hal::indexOf(c) - 1));
         auto& captured = capturedPads_[e.source];
         if (press && (cap & kCapturePads))
+        {
             captured |= bit;
+            perf_.forgetPads(); // the pad hit last is the screen's
+        }
         if ((captured & bit) != 0)
         {
             if (release)

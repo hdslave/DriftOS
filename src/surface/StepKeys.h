@@ -26,10 +26,10 @@
 //                    keys and turning a knob writes locks instead (the shell's UID-166); those releases do not
 //                    toggle. In SLICE pad mode a new FULL step plays the slice a pad played last, in SCALE pad mode a
 //                    new FULL or HALF step takes the pitch of the pad hit last, and a pad hit under held steps gives
-//                    them its slice or pitch (Performer::entryPitches, padToSteps). On a DRUM MAP track a step entered
-//                    before any pad takes pad 1's drum. With SEQUENCE FOLLOW enabled, BAR pins a bar or resumes
-//                    following playback. Auto-follow waits for step edits to be released. AUTO follows in 8 BARS and
-//                    keeps the edit bar in 4 BARS.
+//                    them its slice or pitch (Performer::entryPitches, padToSteps). On a DRUM MAP track whose NOTE is
+//                    not on the map, a step entered before any pad takes pad 1's drum. With SEQUENCE FOLLOW enabled,
+//                    BAR pins a bar or resumes following playback. Auto-follow waits for step edits to be released.
+//                    AUTO follows in 8 BARS and keeps the edit bar in 4 BARS.
 //
 // Message thread.
 #pragma once
@@ -89,6 +89,7 @@ private:
         int patternStep = -1;
         int scene = 0, pattern = 0, track = 0;
         bool added = false, lockWritten = false;
+        bool keepLit = false; // a pad without a pitch was hit: the release may enter the step, but never takes it off
         int deferredEntry = 0;
     };
 

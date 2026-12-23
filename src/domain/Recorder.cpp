@@ -227,6 +227,13 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     Chord& c = it->second;
     auto& longest = holds_.try_emplace(stepKey, 0.0f).first->second; // its release sets the step's LENGTH
     const auto& pat = sc.patterns[static_cast<std::size_t>(pattern)];
+    if (! fresh && ! c.isOn(pat, step, t.value(), mono))
+    {
+        // Edited since (a pad on the held step, a NOTE turn, the step cleared): this key meets the step as it is now.
+        c = {};
+        longest = 0.0f;
+        fresh = true;
+    }
     const auto& stored = pat.cells[static_cast<std::size_t>(t.value())][static_cast<std::size_t>(step)];
     if (fresh && plugins::isFoundry(track))
     {
@@ -301,6 +308,23 @@ Recorder::Chord Recorder::Chord::sorted() const
     Chord c = *this;
     std::ranges::sort(std::span(c.keys).first(static_cast<std::size_t>(count)), {}, &Key::note);
     return c;
+}
+
+bool Recorder::Chord::isOn(const model::Pattern& pat, int step, int track, bool mono) const
+{
+    if (count == 0 || pat.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)].empty())
+        return false;
+    const Chord c = sorted();
+    const int root = c.keys[0].note;
+    const auto holds = [&](std::size_t i, int value) {
+        const auto slot = model::kNoteSlots[i];
+        const auto* lock = pat.lock(step, track, slot);
+        return lock != nullptr ? lock->value == params::forLock(slot)->clamp(value) : i > 0 && value == 0; // 0 = OFF
+    };
+    for (std::size_t i = 1; ! mono && i < model::kNoteSlots.size(); ++i)
+        if (! holds(i, i < static_cast<std::size_t>(count) ? c.keys[i].note - root : 0))
+            return false;
+    return holds(0, root);
 }
 
 // The softer keys' velocities and the shorter keys' lengths, over what the step's notes had before.

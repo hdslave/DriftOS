@@ -290,6 +290,24 @@ TEST_CASE("domain: setStepPitches keeps what a lit step has and writes nothing i
     CHECK_FALSE(domain::scalePadSemitones(track, 0));
 }
 
+TEST_CASE("domain: a pad's pitch replaces a PLUGIN step's PITCH lock, which would move it", "[domain][step-scale]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[1].tracks[5];
+    track.type = model::TrackType::Plugin;
+    p.cells[5][0].trig = model::Trig::Full;
+    p.setLock({0, 5, LockSlot::Pitch, 4.0});
+    domain::PadPitches pitch;
+    pitch.add(2);
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), pitch, model::Trig::Full) == 1);
+    CHECK(p.lock(0, 5, LockSlot::MidiNote)->value == track.midi.notes[0] + 2.0);
+    CHECK((p.lock(0, 5, LockSlot::Pitch) == nullptr));
+    REQUIRE(bus.undo());
+    CHECK(p.lock(0, 5, LockSlot::Pitch)->value == 4.0);
+}
+
 TEST_CASE("domain: pads add to a Foundry step's drums only where asked", "[domain][step-scale][foundry]")
 {
     using model::LockSlot;

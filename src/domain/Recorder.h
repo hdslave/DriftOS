@@ -90,6 +90,7 @@ struct EngineEvent;
 }
 namespace model
 {
+struct Pattern;
 struct Project;
 }
 namespace model::pluginmotion
@@ -236,6 +237,8 @@ private:
         int count = 0;
         bool locksVelocity = false; // a MIDI IN key set the step's VELOCITY lock
         Chord sorted() const;       // lowest first, as the step's NOTE … NOTE8
+        // The step still holds these notes: nothing but this pass's keys has changed them.
+        bool isOn(const model::Pattern&, int step, int track, bool mono) const;
     };
     void writeOwnValues(const StepKey&, const Chord&);
     std::map<StepKey, Chord> chords_;

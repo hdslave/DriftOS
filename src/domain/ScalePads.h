@@ -20,16 +20,11 @@ public:
     // The pads still held stay with the one hit now (a chord); the others are forgotten.
     void hit(int pad) noexcept
     {
-        keep(down_);
+        keep(down_ & ~bit(pad));
         down_ |= bit(pad);
-        add(pad);
-    }
-    void release(int pad) noexcept { down_ &= ~bit(pad); }
-    void add(int pad) noexcept
-    {
-        keep(~bit(pad));
         pads_[count_++] = pad;
     }
+    void release(int pad) noexcept { down_ &= ~bit(pad); }
     void clear() noexcept { *this = {}; }
     std::span<const int> pads() const noexcept { return {pads_.data(), count_}; }
 
@@ -49,7 +44,7 @@ private:
 };
 
 // The steps held when a pad is hit. `entered`: those the hold itself set. `hold` counts the holds, from the first step
-// pressed to the last one let go: the pads hit during one add up to a chord.
+// pressed to the last one let go: a Foundry step keeps the drums the hold's earlier pads put on it.
 struct HeldSteps
 {
     TrackPattern at;

@@ -2432,11 +2432,15 @@ TEST_CASE("a SCALE pad hit under a held step puts its pitch there, and the relea
     CHECK(pat.locks.empty());
     CHECK(pat.cells[2][3] == lit);
 
-    // The pads hit under one hold are the step's chord, on every step held.
+    // Pads held together are the step's chord, on every step held. One hit after the others are up starts over.
     r.press(Control::Step6);
     r.press(Control::Step8);
+    r.tap(Control::Pad2);
+    CHECK(value(5, LockSlot::MidiNote) == 61.0);
     for (const auto pad : {Control::Pad8, Control::Pad1, Control::Pad5})
-        r.tap(pad);
+        r.press(pad);
+    for (const auto pad : {Control::Pad8, Control::Pad1, Control::Pad5})
+        r.release(pad);
     r.release(Control::Step6);
     r.release(Control::Step8);
     for (const int step : {5, 7})
@@ -2447,6 +2451,14 @@ TEST_CASE("a SCALE pad hit under a held step puts its pitch there, and the relea
         CHECK(value(step, LockSlot::Note3) == 7.0);
         CHECK(value(step, LockSlot::Note4) == 0.0);
     }
+    // A pad held since before the step is part of the chord.
+    r.press(Control::Pad1);
+    r.press(Control::Step10);
+    r.tap(Control::Pad5);
+    r.release(Control::Step10);
+    r.release(Control::Pad1);
+    CHECK(value(9, LockSlot::MidiNote) == 60.0);
+    CHECK(value(9, LockSlot::Note2) == 4.0);
     // The next hold starts over.
     r.press(Control::Step6);
     r.tap(Control::Pad3);
@@ -2569,11 +2581,61 @@ TEST_CASE("steps of a DRUM MAP track take the pad's drum, and pad 1's before any
     r.release(Control::Step5);
     CHECK(note(4) == 37.0);
     CHECK(second(4) == 0.0);
+    // An OFF pad takes nothing from the hold: a lit step stays, and an unlit one is entered.
+    const bool defer = GENERATE(false, true);
+    r.shell.deferEntry = defer;
     r.press(Control::Step5);
-    r.tap(Control::Pad9); // OFF
+    r.tap(Control::Pad9);
     r.release(Control::Step5);
     CHECK(note(4) == 37.0);
     CHECK(pat.cells[2][4].trig == model::Trig::Full);
+    r.press(Control::Step10);
+    r.tap(Control::Pad9);
+    r.release(Control::Step10);
+    CHECK(pat.cells[2][9].trig == model::Trig::Full);
+    // Two drums tapped one after the other under a hold both play.
+    r.press(Control::Step11);
+    r.tap(Control::Pad3);
+    r.tap(Control::Pad1);
+    r.release(Control::Step11);
+    CHECK(note(10) == 36.0);
+    CHECK(second(10) == 2.0);
+}
+
+TEST_CASE("a step of a DRUM MAP track keeps the track's NOTE while that is one of the drums", "[step-scale]")
+{
+    const int own = GENERATE(38, 60); // 60 is not on the map
+    CAPTURE(own);
+    Rig r;
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[2];
+    track.type = model::TrackType::Midi;
+    track.midi.notes[0] = static_cast<std::uint8_t>(own);
+    track.midiScale = model::drums::foundryPadMap();
+    r.bus.replaceProject(std::move(p));
+    r.shell.selected = 2;
+    r.router.frame(r.now);
+    r.tap(Control::Step1);
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    CHECK(pat.cells[2][0].trig == model::Trig::Full);
+    const auto* note = pat.lock(0, 2, model::LockSlot::MidiNote);
+    CHECK((note != nullptr ? note->value : own) == (own == 60 ? 36 : own));
+}
+
+TEST_CASE("a pad the screen takes is the one hit last: the next step gets no pitch of an earlier SCALE pad",
+          "[step-scale]")
+{
+    Rig r;
+    scaleTrack(r, 2, model::TrackType::Plugin);
+    r.tap(Control::PadModeScale);
+    r.tap(Control::Pad5);
+    r.shell.capture = surface::kCapturePads; // Chord Lock
+    r.tap(Control::Pad3);
+    r.shell.capture = surface::kCaptureNone;
+    r.tap(Control::Step1);
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    CHECK(pat.cells[2][0].trig == model::Trig::Full);
+    CHECK(pat.locks.empty());
 }
 
 TEST_CASE("SCALE pads that a held step takes sound and stay out of the recording", "[step-scale]")

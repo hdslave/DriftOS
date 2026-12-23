@@ -210,6 +210,7 @@ void Performer::padRelease(int pad) noexcept
     if (pad < 0 || pad >= base::kPads || bridge_ == nullptr)
         return;
     played_.release(pad);
+    heldPlayed_.release(pad);
     if (direct_)
         return;
     engine::notes::LiveNote n;
@@ -317,7 +318,9 @@ PadPitches Performer::entryPitches(int scene, int track) const
     track = wrap(track, base::kTracks);
     auto out = playedPitches(scene, track);
     const auto& t = trackAt(bus_.project(), scene, track);
-    if (out.count == 0 && engine::notes::isNoteTrack(t.type) && t.midiScale.type == model::scales::kDrumMap)
+    const auto& drums = t.midiScale.drumNotes;
+    if (out.count == 0 && engine::notes::isNoteTrack(t.type) && t.midiScale.type == model::scales::kDrumMap &&
+        std::ranges::find(drums, t.midi.notes[0]) == drums.end())
         if (const auto pitch = scalePadSemitones(t, 0))
             out.add(*pitch);
     return out;
@@ -329,15 +332,16 @@ bool Performer::padToSteps(int pad, const HeldSteps& held, int entry)
         return false; // a DRUM MAP pad that is OFF
     const bool first = held.hold != padHold_;
     if (first)
-        heldPlayed_.clear();
+        heldPlayed_ = held.at.track == selected_ && held.at.scene == playedScene_ ? played_ : PlayedPads {};
     padHold_ = held.hold;
-    heldPlayed_.add(pad);
+    heldPlayed_.hit(pad);
     auto pitches = noPitches(held.at.scene, held.at.track);
     for (const int p : heldPlayed_.pads())
         if (const auto pitch = padPitch(held.at.scene, held.at.track, p))
             pitches.add(*pitch);
-    return setStepPitches(bus_, held.at, held.steps, pitches, static_cast<model::Trig>(entry),
-                          first ? held.steps & ~held.entered : held.steps) > 0;
+    setStepPitches(bus_, held.at, held.steps, pitches, static_cast<model::Trig>(entry),
+                   first ? held.steps & ~held.entered : held.steps);
+    return true;
 }
 
 void Performer::setShift(bool held) noexcept

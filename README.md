@@ -852,11 +852,13 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Drum Maps** are available in SET SCALE on MIDI, External Synth and PLUGIN tracks. MAP lists GM and device trigger
   CSVs in the MIDI guide folders.
   The project keeps each pad's note and sound name. Choose a pad with encoder 1 or touch, then set its MIDI note
-  with encoder 3. In SCALE pad mode it plays the assigned note. A step key pressed before any pad enters pad 1's drum.
+  with encoder 3. In SCALE pad mode it plays the assigned note. A step key pressed before any pad enters the track's
+  NOTE when that is one of the map's drums, otherwise pad 1's drum.
 - **Foundry's drums on the pads.** Choosing Foundry on a track whose SET SCALE is untouched gives it a drum map: pad 1
   Bass Drum to pad 16 Conga, with the names on the pads. Another plug-in takes the map away again unless you changed
   it. Projects from earlier versions get the map when they open, also only where SET SCALE is untouched. Their steps play
-  as before. **FOUNDRY PADS** in the MAP list loads it again.
+  as before. **FOUNDRY PADS** in the MAP list loads it again. To play a Keys Voice sound such as 808 Bass Keys from the
+  SCALE pads, choose another scale in SET SCALE.
 
 ### Library and import
 

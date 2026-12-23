@@ -140,12 +140,13 @@ public:
     void releasePadState() noexcept;
     int selected() const noexcept { return selected_; }
     // The SCALE pad hit last on the selected track (with the pads held at that moment: a chord) gives its pitch to the
-    // FULL or HALF steps entered there, until the pad mode, the track, the scene or the project changes. Without one, a
-    // step of a DRUM MAP track takes pad 1's drum: the track's NOTE need not be a drum of the map.
+    // FULL or HALF steps entered there, until the pad mode, the track, the scene or the project changes or a screen
+    // (Chord Lock) takes a pad. Without one, a step of a DRUM MAP track whose NOTE is not a drum of the map takes pad 1's drum.
     PadPitches entryPitches(int scene, int track) const;
-    // SCALE pad `pad` was hit while steps are held: they take its pitch, with those of the pads hit before it in the
-    // same hold (setStepPitches). False when no step changed.
+    // SCALE pad `pad` was hit while steps are held: they take its pitch, with those of the pads still held
+    // (setStepPitches). False for a pad without a pitch: a DRUM MAP's that is OFF.
     bool padToSteps(int pad, const HeldSteps& held, int entry);
+    void forgetPads() noexcept { played_.clear(); }
     // The track's steps can hold the pitch of a SCALE pad (not THRU, not a frozen plug-in).
     bool stepsTakePitch(int scene, int track) const noexcept;
     // LINK PADS (the feed, once per UI frame): the notes the strip's arpeggiator gives the SCALE pads of a track in
@@ -307,7 +308,6 @@ private:
     std::optional<int> padPitch(int scene, int track, int pad) const noexcept; // semitones above the track's own
     PadPitches playedPitches(int scene, int track) const; // entryPitches without a DRUM MAP's default
     PadPitches noPitches(int scene, int track) const noexcept; // none yet, for the track's instrument
-    void forgetPads() noexcept { played_.clear(); }
     PlayedPads played_, heldPlayed_; // SCALE pads: hit last, and during the step hold padHold_
     int playedScene_ = 0;
     std::uint64_t playedGeneration_ = 0;

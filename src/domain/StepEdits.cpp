@@ -789,7 +789,9 @@ int setStepPitches(edit::CommandBus& bus, TrackPattern at, base::StepMask steps,
                 if (n < notes.size() && std::ranges::find(kept, played[i], &StepNote::pitch) == kept.end())
                     notes[n++] = {played[i], -1};
             }
-            std::ranges::sort(std::span(notes).first(n), {}, &StepNote::pitch); // as the step's NOTE … NOTE8
+            for (std::size_t i = 1; i < n; ++i) // lowest first, as the step's NOTE … NOTE8
+                for (std::size_t k = i; k > 0 && notes[k].pitch < notes[k - 1].pitch; --k)
+                    std::swap(notes[k], notes[k - 1]);
             std::array<int, base::kMidiNotesPerStep> keys {};
             std::ranges::transform(notes, keys.begin(), &StepNote::pitch);
             locks = stepNoteLocks(track, {keys.data(), n}, true);
@@ -818,6 +820,8 @@ int setStepPitches(edit::CommandBus& bus, TrackPattern at, base::StepMask steps,
             }
             put(std::make_unique<edit::SetStepLock>(where, l.slot, lock, edit::Coalesce::No));
         }
+        if (track.type == model::TrackType::Plugin) // it adds to the notes: the pads' would sound elsewhere
+            put(std::make_unique<edit::SetStepLock>(where, model::LockSlot::Pitch, std::nullopt, edit::Coalesce::No));
         // A drum that stays keeps its own velocity and length. The pads' notes play at the step's.
         for (const auto* own : {&model::kNoteVelSlots, &model::kNoteLenSlots})
             for (std::size_t i = 0; ! fresh && ! sample && i < own->size(); ++i)

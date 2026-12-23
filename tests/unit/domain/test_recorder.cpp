@@ -1431,6 +1431,49 @@ TEST_CASE("SCALE pads on a MIDI track: the pads of one step are its chord", "[mi
     CHECK(lockOf(bus, 2, 14, LockSlot::MidiNote) == nullptr);
 }
 
+TEST_CASE("A key recorded on a step that was edited during the pass meets the step as it is now",
+          "[midi-in-tracks][scale-pads][step-scale]")
+{
+    using model::LockSlot;
+    const bool foundry = GENERATE(false, true);
+    CAPTURE(foundry);
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[2];
+    track.type = model::TrackType::Plugin;
+    track.midi.notes[0] = 36;
+    if (foundry)
+    {
+        track.plugin.id = "com.hdslave.foundry";
+        track.midiScale = model::drums::foundryPadMap();
+    }
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    REQUIRE(rec.onEvent(scalePad(2, 4, 90, 0), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(2, 4, 90, 2), 0, 0)); // the pass collects the step's keys
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiNote) == 36.0);
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note2) == 2.0);
+
+    // The step takes another pad's pitch under the player's finger, then the loop comes round to it.
+    domain::PadPitches pitch;
+    pitch.add(5);
+    REQUIRE(domain::setStepPitches(bus, {0, 0, 2}, base::stepBit(4), pitch, model::Trig::Full) == 1);
+    REQUIRE(rec.onEvent(scalePad(2, 4, 90, 12), 0, 0));
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiNote) == (foundry ? 41.0 : 48.0)); // a drum take adds, a key replaces
+    if (foundry)
+        CHECK(lockValue(bus, 2, 4, LockSlot::Note2) == 7.0);
+    // Without an edit the pass goes on collecting, a chord wider than NOTE2's range included.
+    REQUIRE(rec.onEvent(scalePad(2, 8, 90, -36), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(2, 8, 90, 80), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(2, 8, 90, 3), 0, 0));
+    CHECK(lockValue(bus, 2, 8, LockSlot::MidiNote) == 0.0);
+    CHECK(lockValue(bus, 2, 8, LockSlot::Note2) == 39.0);
+    CHECK(lockValue(bus, 2, 8, LockSlot::Note3) > 39.0);
+    // Cleared by hand: the next key is the step's only one.
+    REQUIRE(domain::toggleStep(bus, {0, 0, 2}, 8, model::Trig::Full, {}) == false);
+    REQUIRE(rec.onEvent(scalePad(2, 8, 90, 4), 0, 0));
+    CHECK(lockValue(bus, 2, 8, LockSlot::MidiNote) == 40.0);
+}
+
 TEST_CASE("SCALE pads on a DRUM MAP track: one pad is its drum note alone", "[midi-in-tracks][scale-pads]")
 {
     using model::LockSlot;
@@ -1987,7 +2030,7 @@ TEST_CASE("SCALE pads put on steps leave TRANSPOSE to a plug-in that adds it its
     const domain::HeldSteps held {{0, 0, 3}, base::stepBit(6), {}, 1};
     REQUIRE(r.perf.padToSteps(6, held, static_cast<int>(model::Trig::Full)));
     CHECK(lockValue(r.bus, 3, 6, LockSlot::MidiNote) == keyOf(6));
-    REQUIRE(r.perf.padToSteps(9, held, static_cast<int>(model::Trig::Full)));
+    REQUIRE(r.perf.padToSteps(9, held, static_cast<int>(model::Trig::Full))); // pad 6 is still down
     CHECK(lockValue(r.bus, 3, 6, LockSlot::MidiNote) == keyOf(6));
     CHECK(lockValue(r.bus, 3, 6, LockSlot::Note2) == keyOf(9) - keyOf(6));
     // The plug-in goes: the next steps lose TRANSPOSE, which playback adds again.
