@@ -54,7 +54,8 @@ inline void process(void* sv, const int* p, const Ctx& c, Rng&, const Ev* in, in
             if (fixed)
             {
                 const bool held = e.len < 0;
-                e.len = static_cast<std::int32_t>(std::lround(params::midifx::gateFixedSteps(p[Fixed]) * c.sps));
+                // Rounded down, as every note's length is: 1 STEP ends where the next step starts, not a frame after.
+                e.len = static_cast<std::int32_t>(params::midifx::gateFixedSteps(p[Fixed]) * c.sps + 1e-6);
                 if (held)
                     s.add(e.id, 0, true);
             }

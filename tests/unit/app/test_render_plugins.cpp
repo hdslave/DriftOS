@@ -117,6 +117,7 @@ struct Rig
     std::unique_ptr<app::PluginHost> host;
     std::uint32_t now = 0;
     int scene = 0; // the plug-in host's current scene: only its slots (and the queued scene's) are loaded
+    int queued = -1;
     float load = 0.0f, ceiling = 0.0f; // the host's DSP check (ceiling 0: off), set before the first open()
     std::vector<std::vector<float>> bufs =
         std::vector<std::vector<float>>(engine::Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
@@ -171,7 +172,7 @@ struct Rig
         options.folders.push_back(host->companions(bus.project()));
         REQUIRE(services::store::saveBundle(bus.project(), to, options));
     }
-    void frame() { host->frame(now += 16, scene, -1); }
+    void frame() { host->frame(now += 16, scene, queued); }
     // One live block (the test's thread as the audio thread, as a render's own), then the UI frame.
     void block()
     {
@@ -2828,6 +2829,375 @@ TEST_CASE("A plug-in with its own sequencer freezes to its line, in step, while 
         REQUIRE(bridge.transport(engine::TransportCmd::HardStop, 0.0));
         break;
     }
+    }
+}
+
+// The behaviour fixture's knobs, as they were once a test is over (the fixture's library may outlive its engines).
+struct FixtureKnobs
+{
+    explicit FixtureKnobs(FixtureIntrospect& f) : fx(f) { fx.reset(); }
+    ~FixtureKnobs() { fx.reset(); }
+    FixtureKnobs(const FixtureKnobs&) = delete;
+    FixtureKnobs& operator= (const FixtureKnobs&) = delete;
+    FixtureIntrospect& fx;
+};
+
+TEST_CASE("MUTE of a PLUGIN track: STOP SOUND silences held notes, a drone and the plug-in's own sequence, sends too",
+          "[plugin][mute]")
+{
+    enum class What
+    {
+        Held,
+        Drone,
+        Sequence
+    };
+    const auto what = GENERATE(What::Held, What::Drone, What::Sequence);
+    const bool viaSend = GENERATE(false, true); // heard through the SEND effect alone, or on the track alone
+    const bool bySolo = GENERATE(false, true);  // muted itself, or by another track's SOLO
+    CAPTURE(static_cast<int>(what), viaSend, bySolo);
+    Rig rig;
+    auto project = song(what == What::Sequence ? "test.synth.sequencer" : "test.synth.clap", "", "");
+    project->scenes[0].patterns[0].cells[kSynth] = {}; // no steps
+    auto& t = project->scenes[0].tracks[kSynth];
+    if (viaSend)
+    {
+        const int slot = static_cast<int>(base::FxSlot::Send);
+        fxOf(*project, slot, 0, 0).type = model::EffectType::Plugin;
+        fxOf(*project, slot, 0, 0).params[5] = 1.0;
+        fxOf(*project, slot, 0, 0).plugin.id = "test.stereo";
+        t.volume = 0;
+        t.send.amount = 127;
+    }
+    rig.open(std::move(project));
+    REQUIRE(rig.host->tracks().live(0, kSynth));
+    REQUIRE((! viaSend || rig.host->fx().live(0, engine::fxbank::kSendSlot)));
+    auto& fx = plugintest::introspect(rig.host->tracks().node(0, kSynth)->instance());
+    const FixtureKnobs knobs(fx);
+    auto& bridge = rig.engine.bridge();
+    // The peak of the main outputs over `blocks`.
+    const auto heard = [&](int blocks)
+    {
+        float m = 0.0f;
+        for (int b = 0; b < blocks; ++b)
+        {
+            rig.block();
+            for (const auto c : {0u, 1u})
+                m = std::max(m, peak(rig.bufs[2 * static_cast<std::size_t>(engine::OutPort::Main) + c]));
+        }
+        return m;
+    };
+    heard(16); // the project reaches the engine: a note before that is not yet a PLUGIN track's
+    if (what == What::Held)
+    {
+        engine::notes::LiveNote n;
+        n.track = kSynth;
+        n.velocity = 100;
+        REQUIRE(bridge.postNote(n));
+    }
+    if (what == What::Drone)
+    {
+        fx.drone = 0.5f;
+        REQUIRE(rig.host->tracks().node(0, kSynth)->instance().setValue(kSynthGain, 1.0)); // (an edit wakes it)
+    }
+    REQUIRE(bridge.transport(engine::TransportCmd::Play, 0.0));
+    REQUIRE(heard(100) > 0.001f);
+
+    const auto mute = [&](bool on)
+    {
+        const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kSynth + (bySolo ? 1 : 0)});
+        REQUIRE(bridge.setParam(bySolo ? params::ParamId::TrackSolo : params::ParamId::TrackMute, scope, on ? 1 : 0));
+    };
+    fx.sequenceStart = -1.0;
+    mute(true);
+    heard(3);
+    const int processed = fx.processes, ended = fx.noteOffs + fx.chokes;
+    CHECK(heard(700) == 0.0f); // into the second pass of its line
+    CHECK(fx.processes == processed + 700); // it plays on, unheard, and is told nothing
+    CHECK(fx.noteOffs + fx.chokes == ended);
+    CHECK(fx.lastPlaying);
+    mute(false);
+    CHECK(heard(4) > 0.001f);
+    CHECK(fx.sequenceStart == -1.0); // its sequence never stopped
+}
+
+TEST_CASE("MUTE MODE STOP STEPS stops a plug-in's own sequence with the steps; it comes back in time",
+          "[plugin][mute]")
+{
+    Rig rig;
+    auto project = song("test.synth.sequencer", "", "");
+    project->scenes[0].patterns[0].cells[kSynth] = {};
+    project->scenes[0].tracks[kSynth].muteMode = model::MuteMode::Steps;
+    rig.open(std::move(project));
+    REQUIRE(rig.host->tracks().live(0, kSynth));
+    auto& fx = plugintest::introspect(rig.host->tracks().node(0, kSynth)->instance());
+    const FixtureKnobs knobs(fx);
+    fx.sequenceCount = 1; // from the song position
+    auto& bridge = rig.engine.bridge();
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kSynth});
+    const auto& main = rig.bufs[2 * static_cast<std::size_t>(engine::OutPort::Main)];
+    constexpr double kStep = 44100.0 * 15.0 / 120.0; // a sixteenth, in frames
+    REQUIRE(bridge.transport(engine::TransportCmd::Play, 0.0));
+    float gain = 0.0f; // the channel strip's
+    // In step with the song: `blocks` blocks, each at the level of the step its frame 10 is in.
+    const auto inStep = [&](int blocks)
+    {
+        int checked = 0;
+        for (int b = 0; b < blocks; ++b)
+        {
+            rig.block();
+            const double at = rig.engine.engine().context().ppqStart * 4.0 + 10.0 / kStep;
+            if (const double inside = at - std::floor(at); inside < 0.1 || inside > 0.9)
+                continue;
+            const float level = static_cast<float>(static_cast<std::int64_t>(std::floor(at)) % 16 + 1) / 64.0f;
+            if (gain <= 0.0f)
+                gain = main[10] / level;
+            CAPTURE(b, at);
+            CHECK(main[10] == Catch::Approx(gain * level).epsilon(1e-4));
+            ++checked;
+        }
+        CHECK(checked > blocks / 2);
+    };
+    inStep(300);
+    REQUIRE(gain > 0.1f);
+
+    REQUIRE(bridge.setParam(params::ParamId::TrackMute, scope, 1));
+    rig.block();
+    rig.block();
+    for (int b = 0; b < 100; ++b)
+    {
+        rig.block();
+        CHECK(peak(main) == 0.0f);
+    }
+    CHECK_FALSE(fx.lastPlaying);
+    engine::notes::LiveNote n; // played live it is still heard
+    n.track = kSynth;
+    n.velocity = 100;
+    REQUIRE(bridge.postNote(n));
+    rig.block();
+    rig.block();
+    CHECK(peak(main) > 0.01f);
+    CHECK(fx.noteOffs + fx.chokes == 0);
+    n.velocity = 0;
+    REQUIRE(bridge.postNote(n));
+    for (int b = 0; b < 50; ++b)
+        rig.block();
+
+    fx.sequenceStart = -1.0;
+    REQUIRE(bridge.setParam(params::ParamId::TrackMute, scope, 0));
+    rig.block();
+    CHECK(fx.lastPlaying);
+    CHECK(fx.sequenceStart == Catch::Approx(rig.engine.engine().context().ppqStart).margin(1e-6));
+    inStep(400);
+    CHECK(fx.wrongThread == 0);
+}
+
+TEST_CASE("A scene change away from a muted PLUGIN track chokes its plug-in unheard; back again it plays as ever",
+          "[plugin][mute][scene]")
+{
+    Rig rig;
+    auto project = song("test.synth.clap", "", "");
+    project->scenes[0].patterns[0].cells[kSynth] = {};
+    project->scenes[1] = project->scenes[0];
+    project->scenes[0].tracks[kSynth].mute = true;
+    rig.queued = 1; // both scenes' plug-ins loaded
+    rig.open(std::move(project));
+    REQUIRE(rig.host->tracks().live(0, kSynth));
+    REQUIRE(rig.host->tracks().live(1, kSynth));
+    auto& fx = plugintest::introspect(rig.host->tracks().node(0, kSynth)->instance());
+    const FixtureKnobs knobs(fx);
+    fx.releaseFrames = 1 << 20; // a release that rings on
+    auto& bridge = rig.engine.bridge();
+    const auto& main = rig.bufs[2 * static_cast<std::size_t>(engine::OutPort::Main)];
+    const auto note = [&](int velocity)
+    {
+        engine::notes::LiveNote n;
+        n.track = kSynth;
+        n.velocity = static_cast<std::uint8_t>(velocity);
+        REQUIRE(bridge.postNote(n));
+    };
+    const auto go = [&](int scene)
+    {
+        engine::bridge::SwitchMsg m;
+        m.op = engine::bridge::SwitchOp::Request;
+        m.scene = static_cast<std::uint8_t>(scene);
+        REQUIRE(bridge.post(m));
+        float heard = 0.0f;
+        for (int b = 0; b < 200; ++b)
+        {
+            rig.block();
+            heard = std::max(heard, peak(main));
+        }
+        REQUIRE(rig.engine.engine().currentScene() == scene);
+        return heard;
+    };
+    for (int b = 0; b < 16; ++b) // the project reaches the engine: a note before that is not yet a PLUGIN track's
+        rig.block();
+    note(100);
+    for (int b = 0; b < 20; ++b)
+        rig.block();
+    REQUIRE(fx.noteOns == 1);
+    REQUIRE(peak(main) == 0.0f);
+    CHECK(go(1) == 0.0f);
+    CHECK(fx.chokes == 1);
+    CHECK(fx.noteOffs == 0);
+    CHECK(rig.engine.engine().sources().fadingInstruments(kSynth) == 0);
+    note(100); // the new scene's own
+    rig.block();
+    rig.block();
+    CHECK(fx.noteOns == 2);
+    CHECK(peak(main) > 0.01f);
+
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kSynth});
+    REQUIRE(bridge.setParam(params::ParamId::TrackMute, scope, 0));
+    go(0);
+    note(100);
+    rig.block();
+    rig.block();
+    CHECK(fx.noteOns == 3);
+    CHECK(rig.host->tracks().node(0, kSynth)->instance().sounding());
+    CHECK(fx.wrongThread == 0);
+}
+
+TEST_CASE("TRANSPOSE of a plug-in that adds it itself: its running sequence at once, a render and a Freeze as live",
+          "[pluginfreeze][transpose]")
+{
+    base::threads::ThreadMap threads;
+    app::SampleHost samples(threads, fs::path(base::os::tempDirectory()), [] { return fs::path{}; });
+    Rig rig;
+    samples.attach(rig.engine);
+    struct Detach
+    {
+        app::SampleHost& h;
+        ~Detach() { h.detach(); }
+    } detach{samples};
+    auto probe = plugin::clap::Instance::create(rig.libraries, (rig.clapDir / "synth.clap").string(),
+                                                "test.synth.transpose", plugin::clap::Role::Instrument);
+    REQUIRE(probe);
+    auto& fx = plugintest::introspect(*probe.value());
+    const FixtureKnobs knobs(fx);
+    fx.sequenceCount = 1; // its line follows the song position
+    constexpr double kStep = 44100.0 * 15.0 / 120.0; // a sixteenth, in frames
+    const auto level = [](std::int64_t step, int transpose)
+    { return static_cast<float>(step % 16 + 1 + transpose) / 64.0f; };
+    const auto audio = [&]
+    {
+        auto p = std::make_unique<model::Project>(rig.bus.project());
+        auto host = rig.host->forRender(*p);
+        rd::Job job;
+        job.repeats = 2;
+        return render(*p, job, host,
+                      [&](int s, int t) { return samples.tracks().current(base::SceneIndex{s}, base::TrackIndex{t}); });
+    };
+    SECTION("a step's key stays as written and the plug-in adds the value; one without the extension gets their sum")
+    {
+        const std::string id = GENERATE("test.synth.transpose", "test.synth.clap");
+        CAPTURE(id);
+        auto project = song(id, "", "");
+        project->scenes[0].tracks[kSynth].seq.transpose = 3;
+        const bool own = id == "test.synth.transpose";
+        rig.open(std::move(project));
+        REQUIRE(rig.host->tracks().live(0, kSynth));
+        fx.lastKey = fx.lastPitch = -1;
+        const auto offline = audio();
+        CHECK(peak(offline.left) > 0.01f);
+        CHECK(fx.lastKey == (own ? 60 : 63));
+        CHECK(fx.lastPitch == 63);
+        fx.lastKey = fx.lastPitch = -1;
+        rig.take(4096);
+        CHECK(fx.lastKey == (own ? 60 : 63));
+        CHECK(fx.lastPitch == 63);
+        CHECK((fx.transposeCalls > 0) == own);
+        CHECK(fx.untoldBlocks == 0);
+        CHECK(fx.wrongThread == 0);
+    }
+    SECTION("turned while its own sequence plays, with no note to bring it")
+    {
+        auto project = song("test.synth.transpose", "", "");
+        project->scenes[0].patterns[0].cells[kSynth] = {};
+        rig.open(std::move(project));
+        REQUIRE(rig.host->tracks().live(0, kSynth));
+        const auto& main = rig.bufs[2 * static_cast<std::size_t>(engine::OutPort::Main)];
+        REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::Play, 0.0));
+        float gain = 0.0f; // the channel strip's
+        const auto inStep = [&](int blocks, int transpose)
+        {
+            for (int b = 0; b < blocks; ++b)
+            {
+                rig.block();
+                const double at = rig.engine.engine().context().ppqStart * 4.0 + 10.0 / kStep;
+                if (const double inside = at - std::floor(at); inside < 0.1 || inside > 0.9)
+                    continue;
+                const float now = level(static_cast<std::int64_t>(std::floor(at)), transpose);
+                if (gain <= 0.0f)
+                    gain = main[10] / now;
+                CAPTURE(b, at, transpose);
+                CHECK(main[10] == Catch::Approx(gain * now).epsilon(1e-4));
+            }
+        };
+        inStep(110, 0);
+        REQUIRE(gain > 0.1f);
+        const auto turn = [&](int semitones)
+        {
+            REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(
+                params::ParamId::SeqTranspose, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kSynth}),
+                static_cast<double>(semitones), edit::Coalesce::No)));
+        };
+        const int starts = fx.starts, calls = fx.transposeCalls;
+        turn(5);
+        inStep(110, 5); // from the very next block
+        turn(12);
+        inStep(110, 12);
+        CHECK(fx.starts == starts);
+        CHECK(fx.transposeCalls == calls + 2);
+        CHECK(fx.noteOns == 0);
+        CHECK(fx.untoldBlocks == 0);
+        CHECK(fx.wrongThread == 0);
+        CHECK_FALSE(rig.host->tracks().node(0, kSynth)->instance().stateDirty()); // no edit of the plug-in's
+    }
+    SECTION("a render and a print of its own sequence have it once, and the frozen track sounds the same")
+    {
+        auto project = song("test.synth.transpose", "", "");
+        project->scenes[0].patterns[0].cells[kSynth] = {};
+        project->scenes[0].tracks[kSynth].seq.transpose = 3;
+        rig.open(std::move(project));
+        REQUIRE(rig.host->tracks().live(0, kSynth));
+        app::AppContext ctx;
+        ctx.bus = &rig.bus;
+        ctx.plugins = rig.host.get();
+        ctx.samples = &samples;
+        app::UiRouter router;
+        app::registerTrackArea(router, ctx);
+        const auto pump = [&]
+        {
+            router.frame(rig.now);
+            samples.workers().drain();
+            samples.frame();
+            rig.block();
+        };
+        const auto live = audio();
+        const auto& track = rig.bus.project().scenes[0].tracks[kSynth];
+        REQUIRE(router.command({"plugin.freeze", 0, kSynth, 0}));
+        for (int i = 0; i < 5000 && ! track.isFrozen(); ++i)
+            pump();
+        REQUIRE(track.isFrozen());
+        for (int i = 0; i < 8; ++i)
+            pump();
+        const auto* print = samples.tracks().current(base::SceneIndex{0}, base::TrackIndex{kSynth});
+        REQUIRE(print);
+        for (int k = 0; k < 16; ++k)
+        {
+            CAPTURE(k);
+            const int mid = track.plugin.frozen->start[0] + static_cast<int>((k + 0.5) * kStep);
+            CHECK(dsp::sampleAt(*print, 0, mid) == Catch::Approx(level(k, 3)));
+        }
+        const auto frozen = audio();
+        REQUIRE(live.left.size() == frozen.left.size());
+        REQUIRE(peak(live.left) > 0.05f);
+        float diff = 0;
+        for (std::size_t i = 0; i < live.left.size(); ++i)
+            diff = std::max(diff, std::abs(frozen.left[i] - live.left[i]));
+        CHECK(diff < 1e-4f);
+        CHECK(fx.untoldBlocks == 0);
     }
 }
 

@@ -3,6 +3,7 @@
 #include "services/store/Bundle.h"
 
 #include "base/os/File.h"
+#include "model/DrumPads.h"
 #include "services/store/AtomicWriter.h"
 
 #include <catch_amalgamated.hpp>
@@ -56,6 +57,7 @@ std::unique_ptr<model::Project> sampleProject()
     slices.colours = {-1, 7};
     slices.sounds = {{.reverse = true, .pitchCents = -700, .levelTenths = -60}, {}, {.levelTenths = 25}};
     t.motion.push_back({"track.volume", 0, {{0.0, 10.0, {}}, {7.5, 120.0, {}}}, {}});
+    t.motion.push_back({"plugin:1:test.pad.fx:2", 0, {{0.0, 1.0, {}}, {7.5, 9.0, {}}}, {}, true, "Pad FX", "Y", 0.0, 10.0});
     auto& pat = p->scenes[2].patterns[1];
     pat.length = 32;
     pat.cells[4][0] = {model::Trig::Full, 90, 0, 0};
@@ -556,6 +558,34 @@ TEST_CASE("bundle: an earlier build's OFF SET in 1/24 step opens in 1/48 step, o
     CHECK(savedScene(own, 0).stockOffsets);
     CHECK(*openBundle(own).value().project == *native);
     CHECK(readText(bundle / "scene-10.cbor") == readText(own / "scene-10.cbor"));
+}
+
+TEST_CASE("bundle: a Foundry track with SET SCALE untouched opens with its drums on the pads", "[services][bundle][foundry]")
+{
+    const auto bundle = scratch("foundry-pads") / "Song.sixteen";
+    auto p = sampleProject();
+    auto& tracks = p->scenes[1].tracks;
+    for (const std::size_t t : {0u, 1u, 2u, 3u})
+    {
+        tracks[t].type = model::TrackType::Plugin;
+        tracks[t].plugin.id = "com.hdslave.foundry";
+    }
+    tracks[1].midiScale.rootNote = 48;                    // changed by the player
+    tracks[2].plugin.id = "org.example.synth";            // another instrument
+    tracks[3].midiScale = model::drums::foundryPadMap();  // had the map, and then a scale of the player's
+    tracks[3].midiScale.type = 0;
+    p->scenes[1].patterns[0].cells[0][4].trig = model::Trig::Full;
+    p->scenes[1].patterns[0].setLock({4, 0, model::LockSlot::MidiNote, 66.0, {}});
+    REQUIRE(saveBundle(*p, bundle).ok());
+    auto expected = std::make_unique<model::Project>(*p);
+    expected->scenes[1].tracks[0].midiScale = model::drums::foundryPadMap();
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    CHECK(*opened.value().project == *expected); // nothing else, the stored steps included
+    CHECK(opened.value().report.damaged == 0);
+    CHECK(*openBundle(bundle).value().project == *expected); // not saved since: again
+    REQUIRE(saveBundle(*opened.value().project, bundle).ok());
+    CHECK(*openBundle(bundle).value().project == *expected);
 }
 
 TEST_CASE("bundle: SWING counts the unit's %; an earlier build's converts once", "[services][bundle][swing]")

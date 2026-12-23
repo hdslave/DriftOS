@@ -44,7 +44,8 @@ public:
 
     // $CLAP_PATH (':'-separated) first, then ~/.clap, /usr/lib/clap, /usr/local/lib/clap (the CLAP convention).
     static std::vector<std::string> defaultSearchPaths();
-    // The *.clap files below `dirs`, in search-root order and then in byte order within each root.
+    // The *.clap files below `dirs`, in search-root order and then in byte order within each root. Files under a name
+    // that a later release replaced come last in their root.
     static std::vector<std::string> findBinaries(const std::vector<std::string>& dirs,
                                                  const std::filesystem::path& excludedFolder = {});
 

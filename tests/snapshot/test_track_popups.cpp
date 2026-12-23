@@ -543,11 +543,12 @@ TEST_CASE("track popups: SAVE SELECTION proposes a name and sends it on the comm
 
 TEST_CASE("track popups: SELECT PLUGIN lists NONE and the scanned instruments, then sends plugin.select", "[popups]")
 {
+    const std::string fonic = GENERATE("Minitonic", "Fonic"); // the plug-in's own name in old and new releases
     PopupFixture fx;
     const std::vector<gui::popups::PluginChoice> plugins {
         {"org.a.bass", "hdslave Bass", "hdslave"},
         {"org.b.pad", "Pad", ""},
-        {"io.github.minitonic.minitonic", "Minitonic", "Minitonic"}};
+        {"io.github.minitonic.minitonic", fonic, "Minitonic"}};
     gui::popups::PluginSelectView view;
     view.plugins = plugins;
     view.current = 1;

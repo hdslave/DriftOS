@@ -12,6 +12,7 @@ app_module(plugin
         clap/PluginScreen.cpp
         clap/Presets.cpp
         clap/RemoteControls.cpp
+        clap/SampleMenu.cpp
         clap/ScreenExt.cpp
         clap/StateFiles.cpp
         clap/UserPresets.cpp

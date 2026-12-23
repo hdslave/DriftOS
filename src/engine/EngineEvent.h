@@ -41,6 +41,9 @@ struct EngineEvent
     // the recorder stores them as the step's PITCH lock (SEQ-041: the step replays what was heard).
     std::int8_t semitones = 0;
     bool pitched = false;
+    // RecordedHit, RecordedLength: the track's plug-in adds TRANSPOSE itself, to this live note as to the step that
+    // will replay it.
+    bool ownTranspose = false;
     // RecordedHit: the slice a SLICE-mode pad played (0 = slice 1; −1 = none); the recorder stores it as the step's
     // SLICE lock, so that the step replays the slice that was heard.
     std::int8_t slice = -1;

@@ -109,6 +109,41 @@ TEST_CASE("plugin track: a CLAP instrument plays on a PLUGIN track and retires c
     CHECK(rig.block() == 0.0f);
 }
 
+TEST_CASE("plugin track: a plug-in dropped asleep wakes with the transport when it is heard again",
+          "[plugin][engine][mute]")
+{
+    DsoRegistry reg;
+    plugintest::AudioThread audio;
+    auto made = Instance::create(reg, plugintest::behaviourFixture(), "test.synth.clap", Role::Instrument);
+    REQUIRE(made);
+    REQUIRE(made.value()->activate(44100.0));
+    auto* node = new PluginInstrument(std::move(made.value()));
+    auto& fx = plugintest::introspect(node->instance());
+    fx.reset();
+    fx.statusMode = 1; // CONTINUE_IF_NOT_QUIET
+    std::array<float, engine::kBlockFrames> l {}, r {};
+    engine::BlockContext ctx {};
+    ctx.playing = true;
+    const auto block = [&] { audio.run([&] { node->render(ctx, l.data(), r.data()); }); };
+    for (int k = 0; k < 8; ++k)
+        block();
+    REQUIRE(fx.starts == 1);
+    REQUIRE_FALSE(node->instance().processingNow()); // asleep while the song plays on
+    block();
+    CHECK(fx.starts == 1);
+    audio.run([&] {
+        auto left = ctx; // its muted track went to another scene
+        left.playing = false;
+        node->drop(left);
+    });
+    CHECK(fx.starts == 1); // not woken to be told
+    block();               // its scene is back, in the same PLAY
+    CHECK(fx.starts == 2);
+    CHECK(fx.wrongThread == 0);
+    CHECK(node->instance().hostThreadViolations() == 0);
+    node->release();
+}
+
 TEST_CASE("plugin track: the bridge's destructor releases an installed instrument", "[plugin][engine]")
 {
     DsoRegistry reg;

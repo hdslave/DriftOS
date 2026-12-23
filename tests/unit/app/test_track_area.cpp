@@ -41,6 +41,7 @@
 #include "gui/widgets/SoftwareKeyboard.h"
 #include "gui/widgets/WaveNav.h"
 #include "gui/widgets/WaveTouch.h"
+#include "model/DrumPads.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "services/interop/sp16/StockDisk.h"
@@ -3092,4 +3093,71 @@ TEST_CASE("track area: TRANCE GATE exposes two pages and factory patterns across
         REQUIRE(restored);
         CHECK(domain::fxPresetPayload(restored.value(), 0) == saved);
     }
+}
+
+TEST_CASE("app: SET SCALE's MAP list opens on a PLUGIN track and offers FOUNDRY PADS on Foundry", "[app][plugin][foundry]")
+{
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "foundry-drum-map";
+    fs::remove_all(lib);
+    fs::create_directories(lib);
+    edit::CommandBus bus;
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    app::AppContext context;
+    context.samples = &samples;
+    app::GuiHost host {bus, nullptr, "", {}, context};
+    auto& shell = host.shell();
+    const bool foundry = GENERATE(true, false);
+    CAPTURE(foundry);
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[0];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = foundry ? "com.hdslave.foundry" : "org.example.synth";
+    track.midiScale.type = 6; // a scale of the player's
+    bus.replaceProject(std::move(project));
+    const auto& scale = bus.project().scenes[0].tracks[0].midiScale;
+    const auto map = model::drums::foundryPadMap();
+
+    // DRUM MAP starts from the instrument's drums, or General MIDI's.
+    shell.values().set("midi.scale.type", shell.state().trackScope(), static_cast<float>(model::scales::kDrumMap));
+    CHECK(scale.type == model::scales::kDrumMap);
+    CHECK(scale.drumNotes == (foundry ? map.drumNotes : model::scales::kDefaultDrumNotes));
+    CHECK(scale.drumNames[0] == (foundry ? "Bass Drum" : ""));
+
+    REQUIRE(shell.open("track.setScaleMidi"));
+    double now = 1000;
+    const auto choose = [&](int row) {
+        REQUIRE(shell.command({"midi.drumMap"}));
+        samples.workers().drain();
+        gui::DrawList draw;
+        shell.frame(draw, now += 20);
+        REQUIRE(dynamic_cast<gui::ListPopup*>(shell.topPopup()) != nullptr);
+        int own = 0, general = 0;
+        for (const auto& c : draw.commands())
+            if (c.op == gui::DrawCmd::Op::Text)
+            {
+                own += draw.textOf(c) == "FOUNDRY PADS" ? 1 : 0;
+                general += draw.textOf(c) == "GM (STANDARD)" ? 1 : 0;
+            }
+        CHECK(own == (foundry ? 1 : 0));
+        CHECK(general == 1);
+        if (row > 0)
+            host.control({Turn, Selector, static_cast<std::int16_t>(row)}, now += 20);
+        host.control({Press, SelectorPush}, now += 20);
+        host.control({Release, SelectorPush}, now += 20);
+        CHECK(shell.topPopup() == nullptr);
+    };
+    choose(foundry ? 1 : 0); // GM (STANDARD)
+    CHECK(scale.drumNotes == model::scales::kDefaultDrumNotes);
+    CHECK(scale.drumMapName.empty());
+    if (! foundry)
+        return;
+    choose(0); // FOUNDRY PADS
+    CHECK(scale.drumNotes == map.drumNotes);
+    CHECK(scale.drumNames == map.drumNames);
+    CHECK(scale.drumMapName == "Foundry");
+    CHECK(scale.rootNote == 60); // the player's ROOT NOTE stays
+    REQUIRE(bus.undo());
+    CHECK(scale.drumNotes == model::scales::kDefaultDrumNotes);
 }

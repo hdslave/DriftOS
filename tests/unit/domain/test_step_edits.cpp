@@ -4,6 +4,7 @@
 #include "domain/StepEdits.h"
 
 #include "edit/CommandBus.h"
+#include "model/DrumPads.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
 
@@ -205,6 +206,143 @@ TEST_CASE("domain: STEP entry sets a trigger of the entry type and clears a set 
     CHECK(bus.project().scenes[1].patterns[2].cells[5][20].empty());
     REQUIRE(bus.undo());
     CHECK(bus.project().scenes[1].patterns[2].cells[5][20].trig == model::Trig::Half);
+}
+
+TEST_CASE("domain: setStepPitches keeps what a lit step has and writes nothing it cannot hold", "[domain][step-scale]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[1].tracks[5];
+    track.type = model::TrackType::Midi;
+    p.length = 8;
+    const auto steps = [](std::initializer_list<int> list) {
+        base::StepMask mask;
+        for (const int s : list)
+            mask |= base::stepBit(s);
+        return mask;
+    };
+    const auto pads = [](std::initializer_list<int> list) {
+        domain::PadPitches out;
+        for (const int semitones : list)
+            out.add(semitones);
+        return out;
+    };
+    const auto value = [&](int step, LockSlot slot) {
+        const auto* lock = p.lock(step, 5, slot);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+    auto param = full(50);
+    param.trig = model::Trig::Param;
+    p.cells[5][1] = full(40);
+    p.cells[5][2] = param;
+    p.setLock({1, 5, LockSlot::Pan, 0.25});
+    p.setLock({1, 5, LockSlot::MidiNote, 40.0, model::LockChange::Hold});
+    p.setLock({2, 5, LockSlot::Pan, 0.5});
+    p.setLock({3, 5, LockSlot::Pan, 0.75}); // hidden: step 4 is unlit
+    const auto before = p;
+
+    CHECK(domain::setStepPitches(bus, kAt, steps({1, 2, 3, 9}), pads({7}), model::Trig::Half) == 3);
+    CHECK(p.cells[5][1] == full(40));
+    CHECK(value(1, LockSlot::Pan) == 0.25);
+    CHECK(value(1, LockSlot::MidiNote) == 67.0);
+    CHECK(p.lock(1, 5, LockSlot::MidiNote)->change == model::LockChange::Hold);
+    CHECK(p.cells[5][2].trig == model::Trig::Half); // PARAM becomes the entry type and keeps the rest
+    CHECK(p.cells[5][2].velocity == 50);
+    CHECK(value(2, LockSlot::Pan) == 0.5);
+    CHECK(p.cells[5][3].trig == model::Trig::Half);
+    CHECK(value(3, LockSlot::Pan) == -1.0); // a fresh step
+    CHECK(p.cells[5][9].empty()); // past the pattern's length
+    const auto written = p;
+    CHECK(domain::setStepPitches(bus, kAt, steps({1, 2, 3}), pads({7}), model::Trig::Full) == 0); // the same again
+    REQUIRE(bus.undo());
+    CHECK(p == before); // one undo step
+    REQUIRE(bus.redo());
+    CHECK(p == written);
+
+    // Eight notes at most, and none out of a step's range.
+    CHECK(domain::setStepPitches(bus, kAt, steps({4}), pads({0, 1, 2, 3, 4, 5, 6, 7, 8}), model::Trig::Full) == 1);
+    CHECK(value(4, LockSlot::MidiNote) == 60.0);
+    CHECK(value(4, LockSlot::Note8) == 7.0);
+    CHECK(domain::setStepPitches(bus, kAt, steps({5}), pads({60, 0}), model::Trig::Full) == 1);
+    CHECK(value(5, LockSlot::MidiNote) == 60.0);
+    CHECK(value(5, LockSlot::Note2) == -1.0);
+    CHECK(domain::setStepPitches(bus, kAt, steps({6}), pads({60}), model::Trig::Full) == 0);
+    CHECK(domain::setStepPitches(bus, kAt, steps({6}), {}, model::Trig::Full) == 0);
+    CHECK(p.cells[5][6].empty());
+
+    // A lit step taps off whatever the pads are; an unlit one gets their pitch.
+    CHECK_FALSE(domain::toggleStep(bus, kAt, 4, model::Trig::Full, pads({2})));
+    CHECK(p.cells[5][4].empty());
+    CHECK(value(4, LockSlot::MidiNote) == -1.0);
+    CHECK(domain::toggleStep(bus, kAt, 4, model::Trig::Full, pads({2})));
+    CHECK(value(4, LockSlot::MidiNote) == 62.0);
+    CHECK(domain::toggleStep(bus, kAt, 6, model::Trig::Param, pads({2})));
+    CHECK(value(6, LockSlot::MidiNote) == -1.0);
+
+    // THRU and a frozen plug-in play no pitch.
+    track.type = model::TrackType::Thru;
+    CHECK(domain::setStepPitches(bus, kAt, steps({7}), pads({2}), model::Trig::Full) == 0);
+    CHECK_FALSE(domain::scalePadSemitones(track, 0));
+    track.type = model::TrackType::Plugin;
+    track.plugin.frozen.emplace();
+    CHECK(domain::setStepPitches(bus, kAt, steps({7}), pads({2}), model::Trig::Full) == 0);
+    CHECK_FALSE(domain::scalePadSemitones(track, 0));
+}
+
+TEST_CASE("domain: a pad's pitch replaces a PLUGIN step's PITCH lock, which would move it", "[domain][step-scale]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[1].tracks[5];
+    track.type = model::TrackType::Plugin;
+    p.cells[5][0].trig = model::Trig::Full;
+    p.setLock({0, 5, LockSlot::Pitch, 4.0});
+    domain::PadPitches pitch;
+    pitch.add(2);
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), pitch, model::Trig::Full) == 1);
+    CHECK(p.lock(0, 5, LockSlot::MidiNote)->value == track.midi.notes[0] + 2.0);
+    CHECK((p.lock(0, 5, LockSlot::Pitch) == nullptr));
+    REQUIRE(bus.undo());
+    CHECK(p.lock(0, 5, LockSlot::Pitch)->value == 4.0);
+}
+
+TEST_CASE("domain: pads add to a Foundry step's drums only where asked", "[domain][step-scale][foundry]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[1].tracks[5];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = "com.hdslave.foundry";
+    track.midiScale = model::drums::foundryPadMap();
+    domain::PadPitches snare, hat;
+    snare.add(*domain::scalePadSemitones(track, 1));
+    hat.add(*domain::scalePadSemitones(track, 3));
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), snare, model::Trig::Full) == 1);
+    const auto value = [&](LockSlot slot) { return p.lock(0, 5, slot) != nullptr ? p.lock(0, 5, slot)->value : -1.0; };
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), hat, model::Trig::Full, base::stepBit(0)) == 1);
+    CHECK(value(LockSlot::MidiNote) == 37.0);
+    CHECK(value(LockSlot::Note2) == 2.0);
+    // The drums that stay keep their own velocity and length, also when a lower drum takes the first place.
+    p.setLock({0, 5, LockSlot::NoteLen1, 0.5});
+    p.setLock({0, 5, LockSlot::NoteVel2, 0.25});
+    domain::PadPitches bass;
+    bass.add(*domain::scalePadSemitones(track, 0));
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), bass, model::Trig::Full, base::stepBit(0)) == 1);
+    CHECK(value(LockSlot::MidiNote) == 36.0);
+    CHECK(value(LockSlot::Note2) == 1.0);
+    CHECK(value(LockSlot::Note3) == 3.0);
+    CHECK(value(LockSlot::NoteLen1) == -1.0);
+    CHECK(value(LockSlot::NoteLen2) == 0.5);
+    CHECK(value(LockSlot::NoteVel2) == -1.0);
+    CHECK(value(LockSlot::NoteVel3) == 0.25);
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), hat, model::Trig::Full) == 1);
+    CHECK(value(LockSlot::MidiNote) == 39.0);
+    CHECK(value(LockSlot::Note2) == 0.0);
+    CHECK(value(LockSlot::NoteLen2) == -1.0); // another note's
+    CHECK(value(LockSlot::NoteVel3) == -1.0);
 }
 
 TEST_CASE("domain: MOTION clears a step's lock, a lane, or every lane of the track", "[domain]")

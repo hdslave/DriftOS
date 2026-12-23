@@ -7,6 +7,7 @@
 #include "app/UiSync.h"
 #include "app/units/djs1000/DjsSection.h"
 #include "base/Log.h"
+#include "domain/SceneOps.h"
 #include "engine/ExchangeBits.h"
 #include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
@@ -16,6 +17,7 @@
 #include "hal/Platform.h"
 #include "model/AftertouchLaw.h"
 #include "model/BarMode.h"
+#include "model/PluginMotion.h"
 #include "model/RibbonLaw.h"
 #include "model/MuteLayers.h"
 #include "params/Params.h"
@@ -85,6 +87,34 @@ public:
         return shell_.state().heldPatternStep() > 0 || shell_.state().sequenceStepTouched;
     }
     int stepEntry() const override { return shell_.state().stepEntry; }
+    domain::HeldSteps takeHeldSteps() override
+    {
+        auto& state = shell_.state();
+        const auto steps = state.heldPatternSteps();
+        if (steps.none())
+            return {};
+        state.markStepKeysEdited();
+        if (state.heldStepsMoved()) // the pattern changed under the hold
+        {
+            shell_.showToast("Release step to change target");
+            return {};
+        }
+        return {{state.scene - 1, state.pattern - 1, selectedTrack()}, steps, {}, state.stepHolds()};
+    }
+    // A step is held that a pad can write on: one of the shown pattern and not past its end.
+    bool stepTakesPads() const
+    {
+        const auto& state = shell_.state();
+        if (state.heldPatternStep() == 0 || state.heldStepsMoved())
+            return false;
+        // The shift drops the keys past the pattern's end: they hold no step.
+        const int length = perf_.patternLength(perf_.currentScene(), perf_.currentPattern());
+        return (state.heldPatternSteps() << static_cast<std::size_t>(base::kStepsPerPattern - length)).any();
+    }
+    bool stepTakesPitch() const override
+    {
+        return stepTakesPads() && perf_.stepsTakePitch(perf_.currentScene(), selectedTrack());
+    }
     int lastSlice() const override
     {
         const auto* v = shell_.viewAs<gui::screens::SliceView>("slices");
@@ -92,16 +122,9 @@ public:
     }
     bool stepTakesSlices() const override
     {
-        const auto& state = shell_.state();
-        if (state.heldPatternStep() == 0 || state.heldStepsMoved())
-            return false;
-        const int scene = perf_.currentScene();
-        const auto& track = perf_.bus().project().scenes[static_cast<std::size_t>(scene)]
-                                .tracks[static_cast<std::size_t>(selectedTrack())];
-        // The shift drops the keys past the pattern's end: they hold no step.
-        const int length = perf_.patternLength(scene, perf_.currentPattern());
-        return track.type == model::TrackType::Sample &&
-               (state.heldPatternSteps() << static_cast<std::size_t>(base::kStepsPerPattern - length)).any();
+        const auto& scene = perf_.bus().project().scenes[static_cast<std::size_t>(perf_.currentScene())];
+        return stepTakesPads() &&
+               scene.tracks[static_cast<std::size_t>(selectedTrack())].type == model::TrackType::Sample;
     }
     bool deferStepEntry() const override { return shell_.hasPluginStrip(); }
     bool stepKeyEdited(int key) const override
@@ -305,12 +328,16 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
     {
         if (const auto* spec = params::find(key))
             postLane(engine::bridge::ControlId::MotionLive, static_cast<int>(spec->id), live, track, scene, scene);
+        else if (restPluginLane)
+            restPluginLane(scene, track, key, false, live);
     };
     // A lane taken over with REC off rests in the engine until the pass ends (or the message thread ends it first).
     recorder_.onTakeOver = [this](int scene, int track, std::string_view key, bool on)
     {
         if (const auto* spec = params::find(key))
             postLane(engine::bridge::ControlId::MotionTakeOver, static_cast<int>(spec->id), on, track, scene);
+        else if (restPluginLane)
+            restPluginLane(scene, track, key, true, on);
     };
     // A track exchange: the engine moves the lanes' live and take-over state in the block that applies it; the
     // recorder's moves and take-overs go with their tracks now, so what it ends later ends on the right lane, and the
@@ -448,6 +475,8 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         perf_.observe(feed->playing, feed->scene, feed->pattern, feed->blocks);
         perf_.observeQueued(feed->pendingScene, feed->pendingPattern);
         perf_.observeChain(feed->chainActive, feed->chainNext);
+        perf_.observeLinkedPads(feed->stripRootPads ? feed->stripTrack : -1, feed->stripPadKeys);
+        perf_.observeOwnTranspose(feed->ownTranspose);
         if (port_->djs)
             port_->djs->frame(*feed, perf_.nudging() != 0);
     }
@@ -518,6 +547,30 @@ void SurfaceHost::motionGesture(std::string_view key, base::Scope scope, double 
         recorder_.motionMove(*clock, track, key, value, nowMs_))
         return;
     recorder_.takeOver(*clock, track, key); // not recorded: a lane that plays is taken over until the pass ends
+}
+
+void SurfaceHost::motionGesture(const domain::PluginTarget& target, int scene, int track, double value, double nowMs)
+{
+    constexpr double kNoticeMs = 1000.0; // of rest before the toast comes again
+    if (engine_ == nullptr || target == nullptr)
+        return;
+    nowMs_ = std::max(nowMs_, nowMs);
+    const auto clock = playClock(engine_->feed());
+    if (! clock || clock->scene != scene)
+        return;
+    if (perf_.recArmed() && recorder_.motionRecordable(scene, track, target->key))
+    {
+        if (recorder_.motionMove(*clock, track, target->key, value, nowMs_, target))
+            return;
+        const auto& moved = perf_.bus().project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        if (moved.motionRec && ! domain::scenes::roomForPluginLane(moved, clock->pattern, target->key))
+        {
+            if (nowMs_ - lanesFullMs_ >= kNoticeMs)
+                shell_.showToast("NO MORE PLUG-IN MOTION LANES ON THIS TRACK");
+            lanesFullMs_ = nowMs_;
+        }
+    }
+    recorder_.takeOver(*clock, track, target->key);
 }
 
 std::optional<domain::MotionClock> SurfaceHost::playClock(const engine::UiFeed& feed) const

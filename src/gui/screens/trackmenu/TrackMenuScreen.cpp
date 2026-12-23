@@ -856,7 +856,10 @@ private:
         const int t = state().selectedTrack;
         if (i == kMuteItem) // MUTE MODE: STOP SOUND ↔ STOP STEPS
         {
-            setTrackParam(*host_, "track.muteMode", t, trackFlag(*host_, "track.muteMode", t) ? 0.0f : 1.0f);
+            const bool steps = ! trackFlag(*host_, "track.muteMode", t);
+            setTrackParam(*host_, "track.muteMode", t, steps ? 1.0f : 0.0f);
+            // The button reads like a mute of its own: say what it changed.
+            host_->showToast(steps ? "STOP STEPS: MUTE stops only the steps" : "STOP SOUND: MUTE silences the track");
             return;
         }
         if (i == kNameItem)

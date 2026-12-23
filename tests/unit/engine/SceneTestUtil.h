@@ -15,7 +15,7 @@ namespace scenetest
 struct Clock
 {
     double sampleRate = 44100.0, bpm = 120.0;
-    bool playing = false, startEdge = false, preCount = false;
+    bool playing = false, startEdge = false, preCount = false, locateEdge = false;
     std::int64_t block = 0;           // blocks rendered so far (absolute frame of block b, frame f = b * kBlockFrames + f)
     std::int64_t anchorBlock = 0;     // block of the last tempo change / start
     double anchorPpq = 0.0, stoppedPpq = 0.0;
@@ -45,6 +45,12 @@ struct Clock
         }
         bpm = b;
     }
+    void locate(double ppq)
+    {
+        locateEdge = true;
+        anchorPpq = ppq;
+        anchorBlock = block;
+    }
     // The next block's context (advances the clock).
     engine::BlockContext next()
     {
@@ -54,10 +60,11 @@ struct Clock
         c.bpm = bpm;
         c.playing = playing;
         c.startedThisBlock = startEdge;
+        c.locatedThisBlock = locateEdge;
         c.blockIndex = static_cast<std::uint64_t>(block);
         c.ppqStart = playing ? ppqAt(block) : stoppedPpq;
         c.ppqEnd = playing ? ppqAt(block + 1) : stoppedPpq;
-        startEdge = false;
+        startEdge = locateEdge = false;
         ++block;
         return c;
     }

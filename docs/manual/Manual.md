@@ -218,7 +218,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 
 ![Check MUTE and SOLO on each strip. The last two meters show the send return and master.](images/mixer.png)
 
-**One part.** In MUTE mode press a pad. STOP SOUND silences its sound. STOP STEPS suppresses its sequenced hits, useful when you still want to play the pad. Set this per track in TRACK SETTING.
+**One part.** In MUTE mode press a pad. **MUTE MODE** in TRACK MENU sets what that does, track by track. STOP SOUND silences everything the track plays. A plug-in's held notes, drones and own sequence go quiet too and are heard again when you unmute. STOP STEPS suppresses only the sequenced hits, useful when you still want to play the pad. A plug-in's own sequence stops with them and returns in time. Notes that are already ringing carry on.
 
 **A short list.** Hold MUTE and press each pad you want to solo. Repeat to remove a solo. SHIFT + MUTE + pad mutes the others. Repeat to unmute all. Outside MUTE, SHIFT + pad pauses a track, subject to TRACK MODE.
 
@@ -284,7 +284,7 @@ A hit can sit on step 13 in the score and still arrive slightly before beat four
 | Knob 2 | RETRIGGER CNT sets the hit count from 1 to 16. Start at 2. A count of 1 gives the original stroke alone. |
 | Knob 3 | RETRIGGER SPD sets the distance between strokes. At 1/32, two strokes fit a 1/16 step. Try 1/48 for three. A smaller note value means faster repeats. |
 | Knobs 4 and 5 | Set SHIFT AREA to BAR or ALL. Turn the on-screen SHIFT control one click to rotate the track a step. Locks travel with their triggers. The physical SHIFT key opens other controls. |
-| Knob 6 | TRANSPOSE moves pitches on applicable parts. Check the lowest and highest notes after moving a phrase. |
+| Knob 6 | TRANSPOSE moves the pitches of the track's steps, as knob 3 does on HOME. An instrument plug-in made for it also moves its own running sequence and the notes you play live. Check the lowest and highest notes after moving a phrase. |
 
 ### Repair a loose performance
 
@@ -366,7 +366,7 @@ A lock is a point. Recorded motion follows a gesture through time. AUTOMATION le
 
 CLEAR STEP removes one point. CLEAR PARAMETER removes that parameter's locks and associated recording in the pattern. CLEAR ALL reaches the track's lanes in this pattern. SHIFT + tap an M badge asks to clear its scope. The HOME badge covers the whole track in that pattern.
 
-Record volume, pan, send, pitch, envelope, insert, GRAIN and WAVE movements except FRAME SIZE. Strip targets can write too. Active MIDI bend, pressure and CC1-4 lanes transmit with triggers. **REC INTO OFF LANE** in PLAYBACK decides whether a new pass enables a disabled lane or leaves it off for later.
+Record volume, pan, send, pitch, envelope, insert, GRAIN and WAVE movements except FRAME SIZE. Strip targets can write too. The controls of a track's plug-ins record from their own screen, the encoders and mapped MIDI. See [[clips]]. Active MIDI bend, pressure and CC1-4 lanes transmit with triggers. **REC INTO OFF LANE** in PLAYBACK decides whether a new pass enables a disabled lane or leaves it off for later.
 
 ## Edit notes in the piano roll {roll}
 
@@ -822,9 +822,13 @@ With SCALE on, all sixteen pads address the selected track. Start by finding two
 
 @octave
 
+### Put a pad's pitch on a step
+
+With SCALE lit, open HOME, hit a pad, then press a step key. The step plays that pitch. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. A Foundry step adds the drum to the ones it has. On a PLUGIN or MIDI track hold several pads together for a chord. The step holds the notes REC would store for the same pads, all at the step's velocity. While REC runs, a pad hit under a held step goes to that step only.
+
 ### Map drum sounds
 
-**MAP** on MIDI SET SCALE loads GM or a device drum map from the MIDI guides. Pick the pad by touch or knob 1 and adjust its note with knob 3. The names and assignments save with the project.
+**MAP** on a note track's SET SCALE loads GM or a device drum map from the MIDI guides. Pick the pad by touch or knob 1 and adjust its note with knob 3. The names and assignments save with the project. Foundry brings its own map, with pad 1 as Bass Drum and pad 16 as Conga. FOUNDRY PADS in the MAP list restores it. For a Keys Voice sound such as 808 Bass Keys, choose another scale in SET SCALE. On a drum map, a step key pressed before any pad enters the track's NOTE if it is one of the drums, otherwise pad 1's drum.
 
 ## Write and audition a chord {chords}
 
@@ -958,7 +962,8 @@ CLAP and LV2 add instruments and effects. Each platform needs builds made for it
 1. Place an SP-16 CLAP build or complete LV2 bundle under **Plugins/** at the stick root. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
 2. Set an empty track to **PLUGIN**. In TRACK MENU choose **SELECT PLUGIN**, pick an instrument, then strike its pad. An audio effect belongs under SELECT FX > PLUGIN instead.
 3. Open the **PLUGIN** card for its controls or canvas. Choose **SET SCALE** in TRACK MENU to set the pad register and starting note. SHIFT gives fine steps or parameters 7 and 8 where supported. LV2 uses the encoders.
-4. On HOME knobs **5 and 6** follow the last adjusted parameters. Tap a populated column to pin or unpin it. Pins save with the project. Adjust velocity on HOME, NOTE or TRACK SETTING.
+4. A plug-in that plays your own files can open **BROWSE** for them. Push the selector to load a file into the plug-in. Tap the on-screen BACK button to return to it. Files it cannot read are greyed out.
+5. On HOME knobs **5 and 6** follow the last adjusted parameters. Tap a populated column to pin or unpin it. Pins save with the project. Adjust velocity on HOME, NOTE or TRACK SETTING.
 
 Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16 soft-float ABI and supported libraries. LV2 requires a known unit ABI at this revision. Prefer the publisher's SP-16 build. Some LV2 external-file state and unsupported port or extension requirements cause the scanner to omit a bundle.
 
@@ -997,9 +1002,13 @@ A plug-in can use a different setting for one hit while keeping its saved sound.
 2. Open **TRACK MENU > AUTOMATION > CLIPS**. Filter by INSTRUMENT, effect slot or ALL USED. Choose the parameter and tap EDIT. Use GRID to place or inspect points and DETAILS for the focused route.
 3. Read BASE for the underlying value. Adjust **STEP**, **VALUE** or **END** where available. **CLEAR STEP** removes its point. Tap the clip's ON or OFF control to compare with the stored patch.
 
+### Record a movement
+
+Turn on MOTION RECORD, arm REC and play. Move an XY pad or a knob of the instrument or of a plug-in in the rack. The pattern repeats the movement and leaves a control alone while you hold it. **MOTION** lists each lane by its name. A track plays up to 32 of them in a pattern.
+
 ### Check what else moves the control
 
-The modulation matrix can show a destination that has both a clip and live routes. Use the parameter name and effect number to distinguish identical controls on two devices. See [[matrix]].
+A recorded lane replaces a clip's value on the same control. The modulation matrix can show a destination that has both a clip and live routes. Use the parameter name and effect number to distinguish identical controls on two devices. See [[matrix]].
 
 # Mix and process
 
@@ -1481,6 +1490,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | SHIFT then step | Copy a step, then paste to following keys while SHIFT remains held. |
 | Held step then knob | Set a lock. Add SHIFT after the step for the alternate strip. |
 | SLICE: held step then pad | Put that slice on the step. |
+| SCALE: held step then pad | Put that pitch on the step. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / SLICE screen. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |
