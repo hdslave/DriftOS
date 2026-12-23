@@ -139,14 +139,14 @@ public:
             Segmented::draw(dl, ctx, kSegments[k], m);
         }
         const int files = targets();
-        const int free = freeTracks();
+        const int free = mem.destination == 2 ? freeTracks() : 0;
         bool blocked = files == 0;
         std::uint32_t ink = p.text2;
         if (files == 0)
             summary_.set("Choose at least one target");
         else if (mem.destination == 2 && free < files)
         {
-            summary_.format("Needs %d empty track%s, %d free", files, files == 1 ? "" : "s", free);
+            summary_.format("Needs %d empty track%s without steps, %d free", files, files == 1 ? "" : "s", free);
             ink = p.warn;
             blocked = true;
         }
@@ -289,15 +289,11 @@ private:
             n += (mem.tracks >> (t - 1) & 1u) != 0 && ! empty(t) ? 1 : 0;
         return n;
     }
-    // Empty SAMPLE tracks of the current scene: where TO TRACK puts the files (REN-004).
+    // The tracks of the current scene TO TRACK may put the files on (REN-004).
     int freeTracks() const
     {
-        if (shell_ == nullptr)
-            return 0;
-        int n = 0;
-        for (int t = 1; t <= base::kTracks; ++t)
-            n += empty(t) && trackMode(*shell_, t) == 0 ? 1 : 0;
-        return n;
+        const auto* h = renderHost();
+        return h != nullptr ? h->freeTracks((shell_->state().scene - 1) & (base::kScenes - 1)) : 0;
     }
     void activate(int f, int segment)
     {

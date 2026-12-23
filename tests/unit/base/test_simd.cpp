@@ -1,11 +1,14 @@
 #include "base/os/Fpu.h"
 #include "base/simd/F32x4.h"
+#include "base/simd/Stream.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <random>
 
 using namespace base::simd;
@@ -191,4 +194,38 @@ TEST_CASE("F32x4: comparisons, select, integer lanes, truncation and gather matc
     REQUIRE((s.lane(0) == 1.0f && s.lane(1) == 2.0f && s.lane(2) == 3.0f && s.lane(3) == 4.0f));
     const auto si = I32x4::set(5, 6, 7, 8);
     REQUIRE((si.lane(0) == 5 && si.lane(3) == 8));
+}
+
+TEST_CASE("Stream: eight floats in and out leave each pointer behind them and touch nothing else")
+{
+    float from[32], to[32];
+    for (int i = 0; i < 32; ++i)
+        from[i] = static_cast<float>(i + 1);
+    for (int at = 0; at < 8; ++at) // whatever the alignment
+        for (int out = 0; out < 8; ++out)
+        {
+            std::fill(std::begin(to), std::end(to), -1.0f);
+            const float* p = from + at;
+            float* q = to + out;
+            for (int k = 0; k < 2; ++k)
+            {
+                const auto x = loadNext(p);
+                REQUIRE(p == from + at + 8 * (k + 1));
+                if (k == 0)
+                    storeNext(q, x);
+                else
+                {
+                    storeNext(q, x.lo());
+                    REQUIRE(q == to + out + 12);
+                    storeNext(q, x.hi() + F32x4::splat(100.0f));
+                }
+                REQUIRE(q == to + out + 8 * (k + 1));
+            }
+            for (int i = 0; i < 32; ++i)
+            {
+                const int j = i - out;
+                const bool written = j >= 0 && j < 16;
+                REQUIRE(to[i] == (written ? from[at + j] + (j >= 12 ? 100.0f : 0.0f) : -1.0f));
+            }
+        }
 }

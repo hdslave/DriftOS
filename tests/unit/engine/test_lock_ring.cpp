@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 using engine::fxbank::FxSlotBank;
@@ -229,6 +230,53 @@ TEST_CASE("lock ring: a new RING throw fades the old tail out, which frees the s
     r.run(2, true);
     r.bank.applyStepLocks(r.track, r.none());
     CHECK(r.bank.slot(r.s).ringing()); // handed over again
+}
+
+TEST_CASE("lock ring: every released instance is handed back, whichever slots let go and however often it is asked",
+          "[locks][lockend][ring]")
+{
+    Rig r;
+    // The spares of tracks from..to, let go by a type change of their slots.
+    const auto letGo = [&r](int from, int to) {
+        std::vector<const fx::EffectBase*> spares;
+        for (int t = from; t <= to; ++t)
+        {
+            const int slot = insertSlot(t, Rig::unit);
+            r.bank.setType(slot, r.delay);
+            for (int block = 0; block < 4; ++block)
+            {
+                r.bank.beginBlock(banktest::context(), false);
+                r.bank.processInsert(t, r.l, r.r);
+            }
+            r.bank.applyStepLocks(t, r.lock(1u << kMix));
+            REQUIRE(r.bank.slot(slot).spareWanted() == r.delay);
+            auto e = r.bank.slot(slot).makeInstance(r.delay);
+            spares.push_back(e.get());
+            REQUIRE(r.bank.adoptSpare(slot, r.delay, e.release()) == nullptr);
+        }
+        CHECK(r.bank.takeReleased() == nullptr); // asked in every block, long before there is one
+        for (int t = from; t <= to; ++t)
+            r.bank.setType(insertSlot(t, Rig::unit), r.other);
+        return spares;
+    };
+    const auto collect = [&r] {
+        std::vector<const fx::EffectBase*> out;
+        while (auto* e = r.bank.takeReleased())
+        {
+            out.push_back(e);
+            delete e;
+        }
+        return out;
+    };
+    for (const auto& [from, to] : {std::pair {4, 6}, std::pair {15, 15}, std::pair {0, 1}})
+    {
+        const auto spares = letGo(from, to);
+        const auto out = collect();
+        CHECK(out.size() == spares.size());
+        for (const auto* e : spares)
+            CHECK(std::find(out.begin(), out.end(), e) != out.end());
+        CHECK(r.bank.takeReleased() == nullptr);
+    }
 }
 
 TEST_CASE("lock ring: a type change drops the spare and the tail", "[locks][lockend][ring]")

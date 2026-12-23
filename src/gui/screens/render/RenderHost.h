@@ -18,7 +18,7 @@ struct RenderRequest
     bool arrangement = false; // RENDER MODE: the song instead of the current pattern (MIX only)
     std::uint32_t tracks = 0; // bit t-1: track t through its insert FX on a direct output
     int repeats = 1;          // 1, 2, 4, 8 (PATTERN)
-    int destination = 0;      // 0 LIBRARY, 1 EXTERNAL, 2 TO TRACK (one empty track per file, undoable)
+    int destination = 0;      // 0 LIBRARY, 1 EXTERNAL, 2 TO TRACK (one empty track without steps per file, undoable)
     int scene = 0, pattern = 0; // 0-based, the current ones
     std::uint8_t directOutputs = 0; // bits 0…2: OUT 3–4, 5–6, 7–8
 };
@@ -48,6 +48,8 @@ public:
     virtual bool start(const RenderRequest&) = 0;
     virtual void cancel() = 0;
     virtual const RenderStatus& status() const = 0;
+    // The tracks of a scene (0-based) TO TRACK may use: SAMPLE tracks without a sample that no step plays.
+    virtual int freeTracks(int scene) const = 0;
     // Where the files go, for the summary ("Library / RenderedAudio").
     virtual std::string_view destinationName(bool external) const = 0;
     // EXTERNAL's places (the USB sticks), by name; empty: none, `why` says why. The screen asks which one when there are
