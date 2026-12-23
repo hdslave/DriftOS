@@ -436,6 +436,9 @@ class InstallerTests(unittest.TestCase):
         files = retired_files(package(**{RETIRED: LIST.read_bytes()}))
         self.assertEqual(sum(len(released) for _, released in files.values()), len(lines))
         self.assertFalse(files.keys() & {new for new, _ in files.values()})
+        # Every release that installs Slink's old file in the shared plug-in folder.
+        slink = [release for old, _, release, _ in lines if old == "Plugins/TB-MPC-3-P-0.clap"]
+        self.assertEqual(slink, ["Slink 0.9." + patch for patch in "11 15 16 19 20 21 22 23 25 26 27 28 30 31".split()])
 
     def test_invalid_list_is_refused(self):
         digest = sha(b"released 1")
