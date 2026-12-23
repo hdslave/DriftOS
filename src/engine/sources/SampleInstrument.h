@@ -155,7 +155,7 @@ private:
         std::uint64_t lockMask = 0, lockMaskHi = 0;
         int frame = -1;
     };
-    void queueStart(notes::NoteEvent, Start) noexcept;
+    void queueStart(notes::NoteEvent, const Start&) noexcept;
     void applyTune(voice::PlaybackParams&) const noexcept;
     mod::Mode2000Note mode2000Note(const voice::PlaybackParams&) const noexcept;
     void startPendingThrough(int frame) noexcept;
@@ -178,6 +178,8 @@ private:
     int lane_ = 0;
     int numStarts_ = 0;
     unsigned envelopeStarts_ = 0; // unique IDs within the queued gain events for the current block
+    float pitchStepCents_ = 0.0f; // the pitch pitchStep_ is for (2000 MODE's envelope)
+    std::int32_t pitchStep_ = model::ampenv2000::kUnityPitch;
     // A STOP STEPS mute or a choke gates the playing print while its read head follows the transport: it fades out
     // over the choke fade (printClosing_: its frames so far) and stays silent until the next real hit opens the gate
     // at its exact frame, including a ratchet.
@@ -199,7 +201,7 @@ private:
     voice::PlaybackLocks locks_;
     voice::PlaybackParams base_ {};
     float basePitch_ = 0.0f;
-    std::array<Start, kMaxStarts> starts_; // written before read
+    std::array<Start, kMaxStarts + 1> starts_; // written before read; the last is where a full block fills in one more
     int onsetFrames_ = 44;
     bool carryHasSample_ = false, carryKeepVoice_ = false, carryHasPlayback_ = false;
     const voice::SampleBuffer* carrySample_ = nullptr; // one reference while held

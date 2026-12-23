@@ -621,11 +621,20 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     return r;
 }
 
-notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcept
+const TxTrack& MidiStage::playingTrack(const notes::NoteEvent& e) const noexcept
 {
     const int playing = engine_ != nullptr ? engine_->router().scene() : 0;
-    const auto& s = tracks_[static_cast<std::size_t>(playing & (base::kScenes - 1))]
-                           [static_cast<std::size_t>(e.track & kTracksMask)];
+    return tracks_[static_cast<std::size_t>(playing & (base::kScenes - 1))][static_cast<std::size_t>(e.track & kTracksMask)];
+}
+
+bool MidiStage::playsSampleChord(const notes::NoteEvent& e) const noexcept
+{
+    return playingTrack(e).sampleChord || (e.locks && e.locks->has(static_cast<int>(LockSlot::Strum)));
+}
+
+notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcept
+{
+    const auto& s = playingTrack(e);
     notes::PluginPlay r;
     // TRACK SETTING VELOCITY OFF: every note at full velocity, whatever the pad, step or key played (the recorded
     // step keeps what was played, so turning it back ON brings the dynamics back), as a SAMPLE track does.
@@ -638,7 +647,7 @@ notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcep
     if (e.memberLength > 0)
         r.own.lengths[0] = e.memberLength;
     r.strum = lockOr(e, LockSlot::Strum, s.strum);
-    r.sampleChord = s.sampleChord || (e.locks && e.locks->has(static_cast<int>(LockSlot::Strum)));
+    r.sampleChord = playsSampleChord(e);
     if (e.source == notes::NoteSource::Midi && e.gate) // a MIDI IN key: its own pitch, no chord
         std::fill(r.keys.begin() + 1, r.keys.end(), -1);
     return r;

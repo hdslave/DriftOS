@@ -17,7 +17,9 @@
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cmath>
+#include <initializer_list>
 #include <random>
 #include <utility>
 #include <vector>
@@ -399,6 +401,167 @@ TEST_CASE("2000 envelope: render() is next() frame for frame, in any block size 
         CHECK(count > 100); // every stage was rendered
     CHECK(skipped > 1000);
     CHECK(held > 1000);
+}
+
+TEST_CASE("2000 envelope: a ramp's gain is its level over the full scale, at every level", "[mode2000][ampenv][simd]")
+{
+    // LEVEL 200 and ATTACK 100 climb one eighth a frame: every level a note can reach, in blocks of every size.
+    Mode2000AmpEnvelope::Parameters p;
+    p.attackMs = Mode2000AmpEnvelope::userCurveMs(100);
+    p.holdMs = -1;
+    p.soundLevel = 200;
+    Ref ref(p);
+    constexpr int kFull = 0x7fff * 8;
+    std::array<float, 64> g {};
+    int level = 0, wrong = 0, first = -1;
+    for (int n = 1; level < kFull; n = n % 64 + 1)
+    {
+        ref.env.render(g.data(), n, ref.curve.data(), ref.frames);
+        for (int i = 0; i < n; ++i)
+        {
+            level = std::min(level + 1, kFull);
+            if (g[static_cast<std::size_t>(i)] != static_cast<float>(level) / static_cast<float>(0x3fff * 8) && wrong++ == 0)
+                first = level;
+        }
+    }
+    INFO("first wrong level " << first);
+    CHECK(wrong == 0);
+    CHECK(ref.env.stage() == Stage::Attack);
+}
+
+TEST_CASE("2000 envelope: a note played again plays as on a new envelope", "[mode2000][ampenv]")
+{
+    // A track keeps the plan of its last note for the next one with the same setup. Whatever the last note went
+    // through (its end, a release, a HALF restart's level), the next has to start as on an envelope never used.
+    std::vector<Mode2000AmpEnvelope::Parameters> setups(1, captured());
+    const auto also = [&](auto change) { change(setups.emplace_back(captured())); };
+    also([](auto& p) { p.attackMs = 1; });
+    also([](auto& p) { p.decayMs = 1; });
+    also([](auto& p) { p.holdMs = 0; });
+    also([](auto& p) { p.holdMs = 200; });
+    also([](auto& p) { p.velocity = 60; });
+    also([](auto& p) { p.velocity = 60, p.velocityToAttack = 50; });
+    also([](auto& p) { p.velocity = 60, p.velocityToLevel = 50; });
+    also([](auto& p) { p.soundLevel = 40; });
+    also([](auto& p) { p.note.frames44 = 20000; });
+    also([](auto& p) { p.note.pitchStep = 0x2000; });
+    std::array<float, Mode2000AmpEnvelope::kShutdownCurveFrames> curve {};
+    const int shutdown = Mode2000AmpEnvelope::shutdownCurve(kRate, curve);
+    std::mt19937 random(41);
+    const auto below = [&](std::size_t n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(random); };
+    Mode2000AmpEnvelope kept;
+    std::array<float, 64> g {}, want {};
+    std::size_t last = 0;
+    int repeats = 0;
+    for (int note = 0; note < 1500; ++note)
+    {
+        const auto pick = below(2) != 0 ? last : below(setups.size());
+        repeats += note > 0 && pick == last;
+        last = pick;
+        auto p = setups[pick];
+        p.startEighths = below(3) == 0 ? static_cast<int>(below(0x3fff * 8)) : 0;
+        const double rate = below(8) == 0 ? 48000.0 : kRate;
+        CAPTURE(note, pick, p.startEighths, rate);
+        Mode2000AmpEnvelope fresh;
+        kept.configure(p, rate);
+        fresh.configure(p, rate);
+        CHECK(kept.stage() == fresh.stage());
+        CHECK(kept.transitionTicks() == fresh.transitionTicks());
+        CHECK(kept.forcedStopTicks() == fresh.forcedStopTicks());
+        const auto release = below(3) == 0 ? below(120) : 1000; // some notes end by a release, some on their own
+        const auto blocks = below(2) != 0 ? 3 + below(20) : 150 + below(200);
+        bool same = true;
+        for (std::size_t b = 0; b < blocks && same; ++b)
+        {
+            if (b == release)
+            {
+                kept.startRelease();
+                fresh.startRelease();
+            }
+            const int n = 1 + static_cast<int>(below(64));
+            kept.render(g.data(), n, curve.data(), shutdown);
+            fresh.render(want.data(), n, curve.data(), shutdown);
+            same = std::equal(g.begin(), g.begin() + n, want.begin()) && kept.stage() == fresh.stage();
+        }
+        CHECK(same);
+    }
+    CHECK(repeats > 500);
+}
+
+TEST_CASE("2000 envelope: a block's gains do not depend on where its events cut it", "[mode2000][ampenv][simd]")
+{
+    // The releases are of notes that are not playing: they only cut the block, so most frames come from the four-frame
+    // loops on one lane and from the tail of a cut on the other.
+    std::mt19937 random(77);
+    const auto below = [&](int n) { return std::uniform_int_distribution<int>(0, n - 1)(random); };
+    for (const bool mode2000 : {true, false})
+    {
+        AmpEnvParams p;
+        p.release = 60;
+        p.retrigger = true;
+        auto whole = envelope(p, mode2000), cut = envelope(p, mode2000);
+        const Mode2000Note note {30000, 0x1234};
+        std::vector<float> a, b;
+        for (int block = 0; block < 3000; ++block)
+        {
+            if (block % 9 == 0) // FULL and HALF restarts at every level: fades from the old one, the velocity's gain
+            {
+                auto hit = ampenv_test::hit(below(60), 1 + below(127), below(2) != 0 ? NoteKind::On : NoteKind::Half,
+                                            NoteSource::Sequencer);
+                whole.trigger(hit, false, mode2000 ? &note : nullptr);
+                cut.trigger(hit, false, mode2000 ? &note : nullptr);
+            }
+            std::array<int, 5> at {};
+            for (int& frame : at)
+                frame = below(64);
+            std::sort(at.begin(), at.end());
+            for (const int frame : at)
+            {
+                engine::notes::NoteEvent off {};
+                off.kind = NoteKind::Off;
+                off.noteId = 1000000;
+                off.frame = static_cast<std::uint8_t>(frame);
+                cut.trigger(off, false);
+            }
+            ampenv_test::render(whole, a, 1);
+            ampenv_test::render(cut, b, 1);
+        }
+        CAPTURE(mode2000);
+        REQUIRE(a.size() == b.size());
+        const auto wrong = std::mismatch(a.begin(), a.end(), b.begin());
+        CHECK(wrong.first == a.end());
+        CHECK(*std::max_element(a.begin(), a.end()) > 0.5f);
+        CHECK(*std::min_element(a.begin(), a.end()) < 0.1f);
+    }
+}
+
+TEST_CASE("2000 envelope: a note's times and rates divide as 64-bit integers do", "[mode2000][ampenv]")
+{
+    const auto rate = [](std::int64_t target, std::int64_t step, std::int64_t ms)
+    {
+        const std::int64_t under = 0x57db * ms;
+        return (target * step + under / 2) / under;
+    };
+    const auto playable = [](std::int64_t frames, std::int64_t step)
+    { return std::min<std::int64_t>((frames * 10 / 441 - 30) * 4096 / step, INT_MAX); };
+    std::mt19937 random(2000);
+    const auto pick = [&](std::initializer_list<int> edges, int lo, int hi)
+    {
+        const auto i = std::uniform_int_distribution<std::size_t>(0, 2 * edges.size() - 1)(random);
+        return i < edges.size() ? edges.begin()[i] : std::uniform_int_distribution<int>(lo, hi)(random);
+    };
+    for (int i = 0; i < 200000; ++i)
+    {
+        const int target = pick({1, 0x3fff, 0x7ffe, 0x7fff}, 1, 0x7fff), step = pick({1, 0x1000, 0xffff}, 1, 0xffff);
+        const int ms = pick({1, 5000, 59999, 60000, 60001, INT_MAX}, 1, 200000);
+        if (m2k::rateForMs(target, step, ms) != rate(target, step, ms))
+            FAIL("rateForMs(" << target << ", " << step << ", " << ms << ")");
+        m2k::Setup setup;
+        setup.note = {pick({0, 1322, 1323, 1324, 21167999, 21168000, 21168001, INT_MAX}, 0, 60000000), step};
+        const auto want = playable(setup.note.frames44, step);
+        if (m2k::plan(setup).playableMs != want)
+            FAIL("playableMs of " << setup.note.frames44 << " frames at " << step << ": " << want);
+    }
 }
 
 TEST_CASE("2000 envelope: the bank plays a SAMPLE note's 2000 envelope times LEVEL, frame for frame",
@@ -954,6 +1117,49 @@ TEST_CASE("2000 envelope: a SAMPLE track's HALF restart runs at the note's pitch
     CHECK(octave < unity * 7 / 10);
     CHECK(silentAfterHalf(0.0f, unity) == unity);
     CHECK(silentAfterHalf(1200.0f, unity) == octave);
+}
+
+TEST_CASE("2000 envelope: each SAMPLE note runs at its own pitch, whatever pitch came before", "[mode2000][notes]")
+{
+    // START (HOLD 0) on a loop: the note decays from its start and stops sooner the higher it plays. A track keeps the
+    // last note's pitch step for the next note at that pitch.
+    using notetest::Rig;
+    voicetest::TestBuffer buf(notetest::dc(44100));
+    AmpEnvParams p;
+    p.hold = 0;
+    p.release = 60;
+    const auto make = [&]
+    {
+        auto r = notetest::makeRig();
+        r->sources.setMode2000(true);
+        r->src(0).setSample(buf.get());
+        r->env(0, p);
+        return r;
+    };
+    const auto lasts = [](Rig& r, float cents) // from the note's first frame to its first silent one
+    {
+        engine::voice::PlaybackParams pp;
+        pp.pitchCents = cents;
+        pp.region.loop = true;
+        r.src(0).setPlayback(pp);
+        const auto from = static_cast<std::ptrdiff_t>(r.history[0].size());
+        REQUIRE(r.router.push(Rig::event(0, NoteKind::On, 0)));
+        r.blocks(1500);
+        const auto& h = r.history[0];
+        const auto at = std::find(h.begin() + from, h.end(), 0.0f);
+        REQUIRE(at != h.end());
+        return static_cast<int>(at - h.begin() - from);
+    };
+    auto track = make();
+    const int unity = lasts(*make(), 0.0f);
+    for (const float cents : {0.0f, 1200.0f, 1200.0f, -700.0f, 0.0f, 300.0f})
+    {
+        CAPTURE(cents);
+        const int fresh = lasts(*make(), cents);
+        CHECK(lasts(*track, cents) == fresh);
+        if (cents == 1200.0f)
+            CHECK(fresh < unity * 7 / 10); // the pitch does change how long a note lasts
+    }
 }
 
 TEST_CASE("2000 envelope: a SAMPLE note's pitch is bounded as the voice bounds it, ±48 semitones", "[mode2000][notes]")

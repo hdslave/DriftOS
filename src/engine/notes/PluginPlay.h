@@ -26,5 +26,7 @@ public:
     virtual ~PluginPlaySource() = default;
     // Audio thread. `on`: an On as the router applied it (its semitones: pad scale, MIDI key − 60, TRANSPOSE).
     virtual PluginPlay pluginPlay(const NoteEvent& on) const noexcept = 0;
+    // Whether a SAMPLE track plays `on` as a chord: pluginPlay(on).sampleChord, without working out the keys.
+    virtual bool playsSampleChord(const NoteEvent& on) const noexcept { return pluginPlay(on).sampleChord; }
 };
 } // namespace engine::notes

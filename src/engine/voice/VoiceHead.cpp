@@ -2,6 +2,8 @@
 
 #include "base/Compiler.h"
 #include "base/IntMath.h"
+#include "base/simd/F32x4.h"
+#include "base/simd/Interpolation.h"
 #include "base/simd/Pcm.h"
 #include "dsp/BlockOps.h"
 
@@ -16,6 +18,16 @@ namespace
 using kernels::kOne;
 
 int channelsOf(const Head& h) noexcept { return h.buf->channels >= 2 ? 2 : 1; }
+
+// std::fegetround() == FE_TONEAREST, asked several times a voice in every block: on the unit one instruction, not a call.
+bool usualRounding() noexcept
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    return base::simd::nearestRounding();
+#else
+    return std::fegetround() == FE_TONEAREST;
+#endif
+}
 
 // Frames until d reaches B (d < B), at most cap; 0 when d >= B. (boundary − d + step − 1) / step, held to cap: a
 // 64-bit division only in the block the range ends in (base/IntMath.h).
@@ -242,7 +254,7 @@ APP_COLD APP_NOINLINE bool readFadedLoop(Head& h, float* const out[2]) noexcept
     const int end = framesBefore(h.loopEndD);
     const int start = framesBefore(zone);
     // Keep hermiteBlock specialized for full blocks. A wrap inside this block needs two
-    // ordinary Hermite spans, including their original scalar tails.
+    // ordinary Hermite spans.
     if (end == kBlockFrames)
         kernels::vector::hermiteBlock(src, h.d, h.step, out, kBlockFrames, nullptr);
     else
@@ -304,7 +316,7 @@ void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed ste
                const StockPlayback* carried, bool stockLoop) noexcept
 {
     endHead(h);
-    h = Head {};
+    h.clear();
     if (buf == nullptr || buf->frames <= 0 || step <= 0)
         return;
     const Region r = region.clamp(buf->frames);
@@ -412,72 +424,172 @@ bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, floa
     return true;
 }
 
-bool HermiteWindow::read(const Head& h, float* const out[2], int count) noexcept
+namespace
 {
-    if (step != h.step || start != h.startD || buffer != h.buf || (h.d == h.startD && first != h.d))
+// The whole number of steps in `offset`, or −1. Up to 2^15 steps of at most 2^33 are exact in a double, so an exact
+// multiple divides to its integer (no 64-bit division, which is a library routine on the unit).
+int wholeSteps(Fixed offset, Fixed step) noexcept
+{
+    const auto n = static_cast<int>(base::toDouble(offset) / base::toDouble(step));
+    return n * step == offset ? n : -1;
+}
+
+// `count` frames of both channels. Spans between notes are short: a library call each would cost more than the copy.
+APP_ALWAYS_INLINE void copyFrames(const float* l, const float* r, float* toL, float* toR, int count) noexcept
+{
+    using base::simd::F32x4;
+    if (count < 4)
     {
-        buffer = h.buf;
-        start = h.startD;
-        // Capture an attack even when it lands partway through a block. At
-        // other positions wait for a contiguous read so pitch modulation
-        // does not keep copying audio that cannot be reused.
-        first = h.d == h.startD ? h.d : h.d + count * h.step;
-        step = h.step;
-        size = next = 0;
-        return false;
+        for (int i = 0; i < count; ++i)
+        {
+            toL[i] = l[i];
+            toR[i] = r[i];
+        }
+        return;
     }
-    if (size < count || h.d < first)
-        return false;
-    const Fixed offset = h.d - first;
-    if (offset > (size - count) * step)
-        return false;
-    if (offset == 0)
-        next = 0; // retrigger at the attack, even after a partial read
-    else if (next * step != offset)
+    const auto four = [](const float*& from, float*& to) {
+        F32x4::load(from).store(to);
+        from += 4;
+        to += 4;
+    };
+    const int rest = count & 3;
+    for (count >>= 2; count >= 4; count -= 4)
     {
-        // Only a discontinuity needs a division. Even one Q32 tick off this
-        // grid requires the ordinary interpolation, never a rounded index.
-        const auto frame = static_cast<int>(offset / step);
-        if (frame * step != offset)
-            return false;
-        next = frame;
+        four(l, toL), four(l, toL), four(l, toL), four(l, toL);
+        four(r, toR), four(r, toR), four(r, toR), four(r, toR);
     }
-    for (int c = 0; c < 2; ++c)
-        std::memcpy(out[c], data[c] + next, static_cast<std::size_t>(count) * sizeof(float));
+    for (; count > 0; --count)
+        four(l, toL), four(r, toR);
+    if (rest != 0) // the last four frames, some of them again
+    {
+        F32x4::load(l + rest - 4).store(toL + rest - 4);
+        F32x4::load(r + rest - 4).store(toR + rest - 4);
+    }
+}
+
+// Whether `h` reads its next `count` frames plainly, with one interpolator and no boundary or seam in them. The taps
+// are exact multiples of 2^−15 under the usual rounding mode, so no intermediate can be subnormal and a vector and a
+// scalar read agree.
+bool plainSpan(const Head& h, int count) noexcept
+{
+    if (! h.active || h.finished || h.stock || h.dir != 1 ||
+        (h.interp != InterpolatorKind::Hermite4 && h.interp != InterpolatorKind::Linear) || h.step <= 0 ||
+        h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr ||
+        h.buf->format != dsp::SampleFormat::Int16 || h.buf->channels != 2 || count <= 0 || count > kBlockFrames)
+        return false;
+    return (h.loop ? h.loopEndD - h.xfade : h.stopD) - h.d > count * h.step;
+}
+} // namespace
+
+void ReplayWindow::take(Head& h, float* const out[2], int count) noexcept
+{
+    copyFrames(data[0] + next, data[1] + next, out[0], out[1], count);
     next += count;
+    h.d = at += count * step;
+}
+
+bool ReplayWindow::read(const Head& h, float* const out[2], int count) noexcept
+{
+    if (h.d == h.startD) // an attack: the run starts over unless it is this note's
+    {
+        if (holds(h))
+            rewind();
+        else
+        {
+            buffer = h.buf;
+            at = start = h.startD;
+            step = h.step;
+            interp = h.interp;
+            size = next = 0;
+            left = unrepeated == kUnrepeated && ! h.loop; // a loop plays again by itself
+            unrepeated += unrepeated < kUnrepeated;
+        }
+    }
+    else if (left)
+        return false;
+    else if (! holds(h)) // the pitch moved during the note
+    {
+        left = true;
+        return false;
+    }
+    else if (h.d != at) // read elsewhere meanwhile, or a loop's wrap
+    {
+        const auto offset = h.d - start;
+        const int n = offset > 0 && offset <= size * step ? wholeSteps(offset, step) : -1;
+        if (n < 0)
+        {
+            left = true;
+            return false;
+        }
+        next = n;
+        at = h.d;
+    }
+    if (next + count > size)
+        return false;
+    copyFrames(data[0] + next, data[1] + next, out[0], out[1], count);
+    next += count;
+    at += count * step;
     return true;
 }
 
-void HermiteWindow::append(const Head& h, float* const out[2], int count) noexcept
+void ReplayWindow::append(const float* const out[2], int count) noexcept
 {
-    if (size > kFrames - count || h.d < first || h.d - first != size * step)
+    if (left)
         return;
-    for (int c = 0; c < 2; ++c)
-        std::memcpy(data[c] + size, out[c], static_cast<std::size_t>(count) * sizeof(float));
-    size += count;
+    if (next > kFrames - count)
+    {
+        left = true;
+        return;
+    }
+    copyFrames(out[0], out[1], data[0] + next, data[1] + next, count);
+    next += count;
+    at += count * step;
+    size = next; // read() had no more to give
 }
 
-bool readHermiteRange(Head& h, float* const out[2], int count, HermiteWindow& replay) noexcept
+bool ReplayWindow::copy(const Head& h, float* const out[2], int count) const noexcept
 {
-    if (h.loop || h.stock || ! h.active || h.finished || h.dir != 1 || h.interp != InterpolatorKind::Hermite4 ||
-        h.step <= 0 || h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr ||
-        h.buf->format != dsp::SampleFormat::Int16 || h.buf->channels != 2 ||
-        count <= 0 || count > kBlockFrames || std::fegetround() != FE_TONEAREST)
+    const auto offset = h.d - start;
+    if (! holds(h) || size < count || offset < 0 || offset > (size - count) * step)
         return false;
-    const auto advance = count * h.step;
-    if (h.d >= h.stopD || h.stopD - h.d <= advance)
+    const int from = wholeSteps(offset, step);
+    if (from < 0)
         return false;
+    copyFrames(data[0] + from, data[1] + from, out[0], out[1], count);
+    return true;
+}
 
+bool readReplayRange(Head& h, float* const out[2], int count, ReplayWindow& replay) noexcept
+{
+    if (! usualRounding())
+        return false;
+    if (h.d == replay.start && replay.holds(h)) // played again
+        replay.rewind();
+    if (replay.ready(h, count))
+    {
+        replay.take(h, out, count);
+        return true;
+    }
+    if (replay.passed(h) || ! plainSpan(h, count))
+        return false;
     if (! replay.read(h, out, count))
     {
         readFrames(h.buf, h.d, h.step, h.interp, out, count);
-        replay.append(h, out, count);
+        replay.append(out, count);
     }
-    h.d += advance;
+    h.d += count * h.step;
     return true;
 }
 
-bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle, HermiteWindow* replay) noexcept
+bool copyReplayRange(Head& h, float* const out[2], int count, const ReplayWindow& replay) noexcept
+{
+    if (! replay.holds(h) || ! plainSpan(h, count) || ! usualRounding() || ! replay.copy(h, out, count))
+        return false;
+    h.d += count * h.step;
+    return true;
+}
+
+bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle, ReplayWindow* replay) noexcept
 {
     if (! h.active || h.finished || h.stock || h.interp != InterpolatorKind::Hermite4 || h.dir != 1 ||
         h.step <= 0 || h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr || h.buf->channels != 2)
@@ -497,9 +609,8 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
     }
     else if (b.format == dsp::SampleFormat::Int16)
     {
-        // Only one-shot packed reads under the usual rounding mode populate the window.
-        // Their taps are exact multiples of 2^-15 and no intermediate can be subnormal.
-        if (replay != nullptr && (h.loop || std::fegetround() != FE_TONEAREST))
+        // Only packed reads under the usual rounding mode populate the window (plainSpan).
+        if (replay != nullptr && (replay->passed(h) || ! usualRounding()))
             replay = nullptr;
         if (replay != nullptr && replay->read(h, out))
         {
@@ -511,7 +622,7 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
             const float* src[2] = {view, view + dsp::viewStride(b.frames)};
             kernels::vector::hermiteBlock(src, h.d, h.step, out, kBlockFrames, cycle);
             if (replay != nullptr)
-                replay->append(h, out);
+                replay->append(out);
             h.d += advance;
             return true;
         }
@@ -531,7 +642,7 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
         const float* src[2] = {window[0], window[1]};
         kernels::vector::hermiteBlock(src, h.d - first * kOne, h.step, out, kBlockFrames, cycle);
         if (replay != nullptr)
-            replay->append(h, out);
+            replay->append(out);
     }
     else
         return false;
@@ -618,20 +729,51 @@ int skipHead(Head& h, int n) noexcept
     return m;
 }
 
+namespace
+{
+using base::simd::F32x4;
+
+// Calls `four` with the gains of frames j … j + 3 and `one` for each frame left over. Frame j of a fade with
+// `left` frames to go plays at (left − 1 − j)·delta. The counts are whole numbers far below 2^24, so stepping
+// four lanes down together is exact and every frame gets the same gain, rounded once, in either form.
+template <class Four, class One>
+APP_ALWAYS_INLINE void forFadeGains(int left, float delta, int frames, Four four, One one) noexcept
+{
+    const float top = static_cast<float>(left - 1);
+    int j = 0;
+    if (frames >= 4)
+    {
+        const F32x4 scale = F32x4::splat(delta), step = F32x4::splat(4.0f);
+        F32x4 count = F32x4::splat(top) - F32x4::set(0.0f, 1.0f, 2.0f, 3.0f);
+        for (; j + 4 <= frames; j += 4, count = count - step)
+            four(j, count * scale);
+    }
+    for (; j < frames; ++j)
+        one(j, (top - static_cast<float>(j)) * delta);
+}
+} // namespace
+
 void applyGain(Head& h, float* const out[2], int n) noexcept
 {
     if (h.fadeLeft > 0)
     {
         const int m = h.fadeLeft < n ? h.fadeLeft : n;
-        const float top = static_cast<float>(h.fadeLeft - 1), dg = h.delta; // frame j: (fadeLeft − 1 − j)·delta
-        for (int c = 0; c < 2; ++c)
-        {
-            float* o = out[c];
-            for (int j = 0; j < m; ++j)
-                o[j] *= (top - static_cast<float>(j)) * dg;
-            if (m < n)
+        const float dg = h.delta;
+        float* const l = out[0];
+        float* const r = out[1];
+        forFadeGains(
+            h.fadeLeft, dg, m,
+            [&](int j, F32x4 gain) {
+                (F32x4::load(l + j) * gain).store(l + j);
+                (F32x4::load(r + j) * gain).store(r + j);
+            },
+            [&](int j, float gain) {
+                l[j] *= gain;
+                r[j] *= gain;
+            });
+        if (m < n)
+            for (float* o : {l, r})
                 std::memset(o + m, 0, static_cast<std::size_t>(n - m) * sizeof(float));
-        }
         h.fadeLeft -= m;
         h.gain = static_cast<float>(h.fadeLeft) * dg;
         if (h.fadeLeft == 0)
@@ -664,17 +806,21 @@ void addWithGain(Head& h, float* const dst[2], const float* const src[2], int n)
         return;
     }
     const int m = h.fadeLeft < n ? h.fadeLeft : n;
-    const float top = static_cast<float>(h.fadeLeft - 1), dg = h.delta; // frame j: (fadeLeft − 1 − j)·delta
+    const float dg = h.delta;
     float* const dl = dst[0];
     float* const dr = dst[1];
     const float* const sl = src[0];
     const float* const sr = src[1];
-    for (int j = 0; j < m; ++j)
-    {
-        const float gain = (top - static_cast<float>(j)) * dg;
-        dl[j] += sl[j] * gain;
-        dr[j] += sr[j] * gain;
-    }
+    forFadeGains(
+        h.fadeLeft, dg, m,
+        [&](int j, F32x4 gain) {
+            (F32x4::load(dl + j) + F32x4::load(sl + j) * gain).store(dl + j);
+            (F32x4::load(dr + j) + F32x4::load(sr + j) * gain).store(dr + j);
+        },
+        [&](int j, float gain) {
+            dl[j] += sl[j] * gain;
+            dr[j] += sr[j] * gain;
+        });
     h.fadeLeft -= m;
     h.gain = static_cast<float>(h.fadeLeft) * dg;
     if (h.fadeLeft == 0)

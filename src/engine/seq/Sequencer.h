@@ -516,6 +516,7 @@ private:
     int playStep_ = 0, pushed_ = 0;
     std::uint64_t routerDropped_ = 0, offsForced_ = 0;
 
+    notes::NoteEvent blankStep_ {}; // what emit() starts each step's event from; never written
     std::array<PendingOff, kMaxPendingOffs> offs_ {};
     int numOffs_ = 0;
     double offsPpf_ = 0.0, offsPpq_ = 0.0; // the tempo their frames are at, and where the next block starts by it

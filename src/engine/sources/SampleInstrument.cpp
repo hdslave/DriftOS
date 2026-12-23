@@ -27,6 +27,16 @@ std::uint8_t clampFrame(int f) noexcept
     return static_cast<std::uint8_t>(f < 0 ? 0 : (f > kBlockFrames - 1 ? kBlockFrames - 1 : f));
 }
 
+// Silences one block. In place: the call to memset would take as long as the stores.
+void clearBlock(float (&block)[kBlockFrames]) noexcept
+{
+    using base::simd::F32x4;
+    static_assert(kBlockFrames % 4 == 0);
+    const auto silence = F32x4::zero();
+    for (int i = 0; i < kBlockFrames; i += 4)
+        silence.store(block + i);
+}
+
 // A new note gets its envelope before the previous note's tails are added.
 // Both channels use the same gains. Keep the multiply and add in their original order.
 void mixStart(float* l, float* r, const float* gain, const float* tailL, const float* tailR) noexcept
@@ -451,23 +461,26 @@ mod::Mode2000Note SampleInstrument::mode2000Note(const voice::PlaybackParams& pa
     return note;
 }
 
-void SampleInstrument::queueStart(notes::NoteEvent e, Start start) noexcept
+void SampleInstrument::queueStart(notes::NoteEvent e, const Start& start) noexcept
 {
     e.track = static_cast<std::uint8_t>(lane_);
     e.frame = start.frame;
+    auto envelopeStart = start.envelopeStart;
     if (bank_->mode2000())
     {
         const auto note = mode2000Note(start.params);
-        start.envelopeStart = ++envelopeStarts_;
-        bank_->trigger(e, e.gate, &note,
-                       {start.params.pitchCents, start.cents, start.params.stretch, start.envelopeStart});
+        envelopeStart = ++envelopeStarts_;
+        bank_->trigger(e, e.gate, &note, {start.params.pitchCents, start.cents, start.params.stretch, envelopeStart});
     }
     else
         bank_->trigger(e, e.gate);
     if (numStarts_ == kMaxStarts)
         --numStarts_; // TrackVoice also keeps eight events per block
-    start.noteId = e.noteId;
-    starts_[static_cast<std::size_t>(numStarts_++)] = start;
+    auto& queued = starts_[static_cast<std::size_t>(numStarts_++)];
+    if (&queued != &start)
+        queued = start;
+    queued.noteId = e.noteId;
+    queued.envelopeStart = envelopeStart;
 }
 
 void SampleInstrument::startPendingThrough(int frame) noexcept
@@ -606,7 +619,16 @@ void SampleInstrument::pushChord(const notes::NoteEvent& e, const notes::PluginP
     {
         case NoteKind::On:
         {
-            voice::PlaybackParams params = locks_.resolve(base_, mask, values, change, maskHi);
+            // The start carries the resolved parameters from here on: a row of notes copies each set only once.
+            // It is filled in where queueStart keeps it.
+            Start& start = starts_[static_cast<std::size_t>(numStarts_)];
+            start.frame = static_cast<std::uint8_t>(frame);
+            start.rejoin = start.rise = false;
+            start.noteId = 0;
+            start.regionLocks = 0;
+            start.envelopeStart = 0;
+            auto& params = start.params;
+            locks_.resolveInto(params, base_, mask, values, change, maskHi);
             applyTune(params);
             basePitch_ = params.pitchCents;
             const int slice = resolveSlice(e, mask, values, change);
@@ -626,9 +648,8 @@ void SampleInstrument::pushChord(const notes::NoteEvent& e, const notes::PluginP
                         params.chord.intervals[params.chord.count++] = static_cast<std::int8_t>(*it - keys.front());
                 }
             }
-            Start start{static_cast<std::uint8_t>(frame),
-                        static_cast<float>(transpose) * voice::kPitchCentsPerUnit + sound.cents, params,
-                        static_cast<std::int8_t>(slice)};
+            start.cents = static_cast<float>(transpose) * voice::kPitchCentsPerUnit + sound.cents;
+            start.slice = static_cast<std::int8_t>(slice);
             start.sound = sound;
             if (slice < 0 && values != nullptr)
                 start.regionLocks = mask & kRegionLocks & ~locks_.heldMask();
@@ -817,8 +838,13 @@ bool SampleInstrument::render(float* l, float* r, voice::LayerRead* layer) noexc
             {
                 const float cents = voice_.pitchForNote(p.track, p.note, base_.printed);
                 constexpr float limit = voice::stretch::kMasterTempoMaxCents;
-                note.pitchStep = model::ampenv2000::pitchStep(
-                    model::usesMasterTempo(p.stretch) ? std::clamp(cents, -limit, limit) : cents);
+                const float at = model::usesMasterTempo(p.stretch) ? std::clamp(cents, -limit, limit) : cents;
+                if (at != pitchStepCents_) // the last note's pitch again: no 2^x
+                {
+                    pitchStep_ = model::ampenv2000::pitchStep(at);
+                    pitchStepCents_ = at;
+                }
+                note.pitchStep = pitchStep_;
             }
         });
     // New starts, queued events and deferred starts can hand a voice off to a tail in this block.
@@ -826,8 +852,8 @@ bool SampleInstrument::render(float* l, float* r, voice::LayerRead* layer) noexc
     bool mixTails = starting || voice_.hasPendingEvents() || voice_.tailsActive();
     if (mixTails)
     {
-        std::memset(tailL_, 0, sizeof(tailL_));
-        std::memset(tailR_, 0, sizeof(tailR_));
+        clearBlock(tailL_);
+        clearBlock(tailR_);
     }
     if (starting)
     {
@@ -849,9 +875,11 @@ bool SampleInstrument::render(float* l, float* r, voice::LayerRead* layer) noexc
             const Start& s = starts_[static_cast<std::size_t>(i)];
             // A printed loop's own downbeat continues its last frame; any other printed start fades the old head.
             const float tail = s.frame > 0 ? gain_[s.frame - 1] : before;
-            const auto params = playbackAtStart(s);
-            voice_.start(params, s.cents, s.frame, params.region.printedPhrase ? (s.rejoin ? 1.0f : 0.0f) : tail,
-                         s.noteId, s.sound.gain);
+            auto& params = voice_.start(s.params, s.cents, s.frame,
+                                        s.params.region.printedPhrase ? (s.rejoin ? 1.0f : 0.0f) : tail, s.noteId,
+                                        s.sound.gain);
+            if (! params.printed && regionMod_.active())
+                params.region = modulatedRegion(params.region, s.slice, regionMod_);
             noteSlice_ = s.slice; // later knob changes keep the sounding slice's region
             noteSound_ = s.sound;
             noteRegion_ = s.params.region;

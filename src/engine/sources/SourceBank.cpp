@@ -377,16 +377,14 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
     switch (types_[idx(t)])
     {
         case notes::TrackType::Sample:
-            if (e.kind == notes::NoteKind::On && pluginPlay_ && e.source != notes::NoteSource::Midi && ! e.loopRestart)
+            if (e.kind == notes::NoteKind::On && pluginPlay_ && e.source != notes::NoteSource::Midi && ! e.loopRestart &&
+                pluginPlay_->playsSampleChord(e))
             {
                 auto root = e;
                 root.semitones = 0;
                 const auto chord = resolvePlugin(root);
-                if (chord.sampleChord)
-                {
-                    sample_[idx(t)].pushChord(e, &chord);
-                    return;
-                }
+                sample_[idx(t)].pushChord(e, &chord);
+                return;
             }
             sample_[idx(t)].push(e);
             return;

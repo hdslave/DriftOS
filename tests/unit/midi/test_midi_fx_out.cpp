@@ -2364,6 +2364,33 @@ TEST_CASE("MIDI IN on a MIDI track is polyphonic: held keys each sound and each 
     CHECK(f.r.e->midi().out().soundingCount() == 0);
 }
 
+TEST_CASE("A SAMPLE track's note is a chord by its CHORD setting or its step's STRUM lock", "[chord-mode][midi]")
+{
+    // The track asks playsSampleChord() for every note and works out the keys (pluginPlay) only for a chord.
+    Rig r;
+    std::array<float, model::kLockSlotCount> values {};
+    engine::notes::LockSet locks {};
+    locks.values = values.data();
+    for (const bool setting : {false, true})
+        for (const auto locked : {model::LockSlot::Strum, model::kNoteSlots[0], model::LockSlot::Start})
+            for (const bool given : {false, true})
+            {
+                engine::midi_rt::TxTrack track;
+                track.sampleChord = setting;
+                r.midi().setTrack(0, 3, track);
+                const auto slot = static_cast<int>(locked);
+                locks.mask = slot < 64 ? std::uint64_t {1} << slot : 0;
+                locks.maskHi = slot < 64 ? 0 : std::uint64_t {1} << (slot - 64);
+                engine::notes::NoteEvent on {};
+                on.track = 3;
+                on.locks = given ? &locks : nullptr;
+                const bool want = setting || (given && locked == model::LockSlot::Strum);
+                CAPTURE(setting, slot, given);
+                CHECK(r.midi().playsSampleChord(on) == want);
+                CHECK(r.midi().pluginPlay(on).sampleChord == want);
+            }
+}
+
 TEST_CASE("Eight descending attacks reach MIDI output once each, before and through MIDI FX", "[chord-mode][midi]")
 {
     for (const int shift : {0, 1})
