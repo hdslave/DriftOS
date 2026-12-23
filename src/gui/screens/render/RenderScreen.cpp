@@ -8,7 +8,8 @@
 //     its scene routing. Individual tracks render the pattern through their own inserts (REN-001).
 //   - RENDER MODE PATTERN | ARRANGEMENT (disabled while the arrangement is empty), REMAINDER CUT | WRAP | LEAVE
 //     (render.remainder, REN-002), DESTINATION LIBRARY | EXTERNAL | TO TRACK (REN-003/004; TO TRACK needs one empty
-//     track per file: the summary says so in `warn` and RENDER is disabled).
+//     track per file: the summary says so in `warn` and RENDER is disabled. EXTERNAL is a USB stick: RENDER says when
+//     none is in, and asks which one when there are several).
 //   - Knobs: REPEATS (render.repeats walked 1×, 2×, 4×, 8×; disabled in ARRANGEMENT), BIT DEPTH (render.bitDepth,
 //     `16-bit` / `24-bit` / `32-bit float`), NORMALIZE (render.normalize, REN-010).
 //   - RENDER → the blocking Progress with CANCEL (live output muted meanwhile, REN-005); the end is a Toast with the
@@ -36,6 +37,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -261,7 +263,7 @@ private:
     {
         const auto* h = renderHost();
         if (h == nullptr)
-            return memory().destination == 1 ? std::string_view("the chosen folder")
+            return memory().destination == 1 ? std::string_view("USB / RenderedAudio")
                                              : std::string_view("Library / RenderedAudio");
         return h->destinationName(memory().destination == 1);
     }
@@ -320,8 +322,35 @@ private:
             render();
     }
 
-    // The batch: MIX first, then the tracks in number order; one job each (REN-001). The domain builds the jobs.
+    // EXTERNAL asks for its stick first: none says why, one is used, several are a choice.
     void render()
+    {
+        auto* host = renderHost();
+        if (host == nullptr || memory().destination != 1 || targets() == 0 || busy())
+            return start();
+        std::string why;
+        auto places = std::make_shared<std::vector<std::string>>(host->usbTargets(why));
+        if (places->empty())
+            return toast(std::move(why));
+        const auto choose = [this](int index)
+        {
+            if (auto* h = renderHost())
+                h->chooseUsbTarget(index);
+            start();
+        };
+        if (places->size() == 1)
+            return choose(0);
+        ListRequest r;
+        r.title = "RENDER TO";
+        for (std::size_t i = 0; i < places->size(); ++i)
+            r.items.push_back({.label = (*places)[i], .value = static_cast<int>(i)});
+        r.current = 0;
+        r.onChoose = [choose, places](int index, const ListItem&) { choose(index); }; // keep the labels alive
+        shell_->showList(std::move(r));
+    }
+
+    // The batch: MIX first, then the tracks in number order; one job each (REN-001). The domain builds the jobs.
+    void start()
     {
         auto& mem = memory();
         const int files = targets();

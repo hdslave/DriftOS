@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace gui::screens
 {
@@ -24,7 +25,7 @@ struct RenderRequest
 
 struct RenderStatus
 {
-    bool busy = false;
+    bool busy = false;          // rendering, writing, and then the open project's recovery copy
     int index = 0, count = 0;   // the running job (0-based) of the batch
     float fraction = 0;         // of the whole batch, 0–1
     int written = 0;            // files finished in the last batch
@@ -41,12 +42,16 @@ class RenderHost
 {
 public:
     virtual ~RenderHost() = default;
-    // false = refused at once (busy, no project, EXTERNAL without a location); status().error says why.
+    // false = refused at once (busy, no project, EXTERNAL without a USB stick); status().error says why.
     virtual bool start(const RenderRequest&) = 0;
     virtual void cancel() = 0;
     virtual const RenderStatus& status() const = 0;
-    // Where the files go, for the summary ("Library / RenderedAudio", a volume name).
+    // Where the files go, for the summary ("Library / RenderedAudio").
     virtual std::string_view destinationName(bool external) const = 0;
+    // EXTERNAL's places (the USB sticks), by name; empty: none, `why` says why. The screen asks which one when there are
+    // several (chooseUsbTarget, by index), and start() writes to the one chosen.
+    virtual std::vector<std::string> usbTargets(std::string& why) = 0;
+    virtual void chooseUsbTarget(int index) = 0;
 };
 
 // The "render" view (null host = rendering not available).

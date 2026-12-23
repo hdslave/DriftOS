@@ -1,6 +1,7 @@
 // RENDER AUDIO through the router: the "render" view's host renders the current pattern (MIX) and a stem on offline
 // engines in the frame hook and writes the WAV files into RenderedAudio; render.* preferences are router values;
-// refusals report why; TO TRACK puts the files on the free tracks, the samples load, one undo step.
+// refusals report why; TO TRACK puts the files on the free tracks, the samples load, one undo step; EXTERNAL writes them
+// to the USB stick chosen and to no other; a batch ends once the project's recovery copy is written.
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/SampleHost.h"
@@ -11,11 +12,16 @@
 #include "edit/CommandBus.h"
 
 #include "gui/screens/render/RenderHost.h"
+#include "edit/Commands.h"
 #include "model/Project.h"
+#include "unit/app/StickPlatform.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -52,7 +58,8 @@ TEST_CASE("Frame area: RENDER AUDIO writes the batch's files")
     CHECK_FALSE(host.status().error.empty());
     req.mix = true;
     req.destination = 1;
-    CHECK_FALSE(host.start(req)); // no external location
+    CHECK_FALSE(host.start(req)); // no USB stick
+    CHECK(host.status().error == "No USB stick: insert one to render to it");
     req.destination = 0;
     req.arrangement = true;
     CHECK_FALSE(host.start(req)); // the arrangement is empty
@@ -143,4 +150,195 @@ TEST_CASE("Frame area: RENDER AUDIO TO TRACK")
     CHECK(host.status().error == "Not enough empty tracks");
     bus.setApplyHook({});
     samples.detach();
+}
+
+namespace
+{
+struct StickRig
+{
+    fs::path dir;
+    std::unique_ptr<StickPlatform> platform;
+    app::Document doc;
+    app::AppContext context;
+    app::UiRouter router;
+    gui::screens::RenderHost* host = nullptr;
+    gui::screens::RenderRequest request; // the mix and track 3, to EXTERNAL
+
+    static fs::path scratch(const std::string& name)
+    {
+        const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / ("frame-render-" + name);
+        fs::remove_all(dir);
+        fs::create_directories(dir / "stick");
+        fs::create_directories(dir / "internal");
+        return dir;
+    }
+    static app::Document::Config config(const fs::path& dir)
+    {
+        app::Document::Config c;
+        c.dataDir = dir / "data";
+        c.autosave = false;
+        return c;
+    }
+    explicit StickRig(const std::string& name, bool stick = true, bool readOnly = false)
+        : dir(scratch(name)), doc(config(dir))
+    {
+        auto base = hal::createPlatform({{"data_root", (dir / "root").string()}});
+        REQUIRE(base.ok());
+        platform = std::make_unique<StickPlatform>(
+            std::move(base.value()), stick ? std::vector<fs::path> {dir / "stick"} : std::vector<fs::path> {}, readOnly,
+            dir / "internal"); // the stock disk, which is no place for EXTERNAL
+        (void) doc.start(0);
+        auto p = model::newProject();
+        p->scenes[0].patterns[0].length = 16;
+        doc.bus().replaceProject(std::move(p));
+        context.bus = &doc.bus();
+        context.document = &doc;
+        context.platform = platform.get();
+        app::registerFrameArea(router, context);
+        host = static_cast<const gui::screens::RenderView*>(router.view("render"))->host;
+        request.mix = true;
+        request.tracks = 1u << 2;
+        request.destination = 1;
+    }
+    fs::path stick() const { return dir / "stick"; }
+    void choose()
+    {
+        std::string why;
+        REQUIRE(host->usbTargets(why) == std::vector<std::string> {"STICK 1"});
+        CHECK(why.empty());
+        host->chooseUsbTarget(0);
+    }
+    void run(int files)
+    {
+        for (int frame = 0; frame < 10000 && host->status().busy && host->status().written < files; ++frame)
+            router.frame(frame);
+    }
+};
+} // namespace
+
+TEST_CASE("Frame area: RENDER AUDIO to EXTERNAL writes the files on the USB stick", "[render][external]")
+{
+    StickRig rig("external");
+    CHECK_FALSE(rig.host->start(rig.request)); // none chosen yet
+    rig.choose();
+    for (int batch = 1; batch <= 2; ++batch)
+    {
+        REQUIRE(rig.host->start(rig.request));
+        rig.run(99);
+        const auto& s = rig.host->status();
+        CHECK_FALSE(s.busy);
+        CHECK_FALSE(s.failed);
+        CHECK(s.written == 2);
+        // The second batch keeps the first one's files.
+        const auto number = std::to_string(batch);
+        const auto stem = rig.stick() / "RenderedAudio" / ("Untitled_01_01_T03_" + number + ".wav");
+        CHECK(fs::file_size(rig.stick() / "RenderedAudio" / ("Untitled_01_01_" + number + ".wav")) == 44 + 88200 * 6);
+        CHECK(fs::file_size(stem) == 44 + 88200 * 6); // 24-bit stereo, 1 bar
+        CHECK(s.lastFile == stem.string());
+    }
+    CHECK(std::distance(fs::directory_iterator(rig.stick() / "RenderedAudio"), {}) == 4); // nothing half-written
+    CHECK_FALSE(fs::exists(rig.dir / "data" / "RenderedAudio"));
+
+    rig.request.destination = 0; // LIBRARY is where it was
+    REQUIRE(rig.host->start(rig.request));
+    rig.run(99);
+    CHECK(fs::exists(rig.dir / "data" / "RenderedAudio" / "Untitled_01_01_1.wav"));
+}
+
+TEST_CASE("Frame area: RENDER AUDIO to EXTERNAL says why it cannot", "[render][external]")
+{
+    std::string why;
+    SECTION("no stick")
+    {
+        StickRig rig("external-none", false);
+        CHECK(rig.host->usbTargets(why).empty());
+        CHECK(why == "No USB stick: insert one to render to it");
+        CHECK_FALSE(rig.host->start(rig.request));
+        CHECK(rig.host->status().error == why);
+    }
+    SECTION("read-only")
+    {
+        StickRig rig("external-locked", true, true);
+        rig.choose();
+        CHECK_FALSE(rig.host->start(rig.request));
+        CHECK(rig.host->status().error == "The USB stick is read-only");
+        CHECK(fs::is_empty(rig.stick()));
+    }
+    SECTION("the stick was taken out after it was chosen")
+    {
+        StickRig rig("external-gone");
+        rig.choose();
+        fs::rename(rig.stick(), rig.dir / "first");
+        CHECK_FALSE(rig.host->start(rig.request));
+        CHECK(rig.host->status().error == "The selected USB stick is no longer available");
+        CHECK_FALSE(rig.host->status().busy);
+    }
+    SECTION("another stick came in its place during the render")
+    {
+        StickRig rig("external-swapped");
+        rig.choose();
+        REQUIRE(rig.host->start(rig.request));
+        rig.run(1);
+        REQUIRE(rig.host->status().written == 1);
+        fs::rename(rig.stick(), rig.dir / "first");
+        fs::create_directories(rig.stick());
+        rig.run(99);
+        const auto& s = rig.host->status();
+        CHECK_FALSE(s.busy);
+        CHECK(s.failed);
+        CHECK(s.written == 1);
+        CHECK(s.error == "The selected USB stick is no longer available");
+        CHECK(fs::is_empty(rig.stick()));
+        CHECK(fs::exists(rig.dir / "first" / "RenderedAudio" / "Untitled_01_01_1.wav"));
+    }
+    SECTION("the folder cannot be made")
+    {
+        StickRig rig("external-blocked");
+        std::ofstream(rig.stick() / "RenderedAudio") << "a file with the folder's name";
+        rig.choose();
+        REQUIRE(rig.host->start(rig.request));
+        rig.run(99);
+        CHECK(rig.host->status().failed);
+        CHECK(rig.host->status().written == 0);
+        CHECK(rig.host->status().error == "The USB stick has a file named RenderedAudio where the folder goes");
+        CHECK_FALSE(rig.host->status().busy);
+    }
+}
+
+TEST_CASE("Frame area: a render is done once the project it came from can come back", "[render][cut-off]")
+{
+    const int destination = GENERATE(0, 1);
+    CAPTURE(destination);
+    fs::path data;
+    {
+        StickRig rig("cut-off");
+        data = rig.dir;
+        app::SampleHost samples(base::threads::ThreadMap {}, rig.dir / "data", [&] { return rig.doc.bundle(); });
+        rig.context.samples = &samples;
+        rig.doc.bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 133.0));
+        rig.request.destination = destination;
+        if (destination == 1)
+            rig.choose();
+        REQUIRE(rig.host->start(rig.request));
+        rig.run(2);
+        const auto& s = rig.host->status();
+        REQUIRE(s.written == 2);
+        CHECK(s.busy); // the recovery copy is still being written
+        CHECK(s.finished == 0);
+        CHECK_FALSE(rig.host->start(rig.request));
+        for (int i = 0; i < 2000 && s.busy; ++i)
+        {
+            rig.doc.frame(100, false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK_FALSE(s.busy);
+        CHECK(s.finished == 1);
+        CHECK_FALSE(s.failed);
+        // The stick is taken out here.
+    }
+    app::Document doc(StickRig::config(data));
+    (void) doc.start(0);
+    CHECK(doc.bus().project().settings.tempo == 133);
+    CHECK(doc.bus().dirty());
 }

@@ -140,6 +140,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` at the root of the stick.
   Move it to `PIONEER DJ SAMPLER/Projects/` on the stick before opening it in the stock software.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
+  **RENDER AUDIO** with DESTINATION **EXTERNAL** writes its WAV files to `RenderedAudio/` at the root of the stick.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
   Undo restores the previous scene in one step. The clipboard stays intact.
 - **Undo and redo** up to four recent edits. Hold SHIFT and tap BACK to undo or HOME to redo.

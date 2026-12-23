@@ -17,6 +17,7 @@
 #include "services/store/Bundle.h"
 #include "services/universal/RawTree.h"
 #include "services/universal/Universal.h"
+#include "unit/app/StickPlatform.h"
 #include "unit/services/FileSizeLimit.h"
 
 #include "base/os/File.h"
@@ -42,65 +43,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-// The headless platform with one removable volume (a USB stick) mounted at `stick`.
-class StickPlatform final : public hal::Platform
-{
-public:
-    StickPlatform(std::unique_ptr<hal::Platform> base, std::vector<fs::path> sticks, bool readOnly, fs::path internal = {})
-        : base_(std::move(base)), storage_(base_->storage(), std::move(sticks), readOnly, std::move(internal))
-    {
-    }
-    std::string_view id() const noexcept override { return base_->id(); }
-    std::string describe() const override { return base_->describe(); }
-    hal::Capabilities caps() const noexcept override { return base_->caps(); }
-    const hal::BoardProfile& board() const noexcept override { return base_->board(); }
-    hal::Clock& clock() noexcept override { return base_->clock(); }
-    hal::AudioSystem& audio() noexcept override { return base_->audio(); }
-    hal::MidiSystem& midi() noexcept override { return base_->midi(); }
-    hal::Storage& storage() noexcept override { return storage_; }
-    hal::Power& power() noexcept override { return base_->power(); }
-    hal::Sensors& sensors() noexcept override { return base_->sensors(); }
-    hal::SystemTuning& tuning() noexcept override { return base_->tuning(); }
-    base::threads::ThreadMap& threadMap() noexcept override { return base_->threadMap(); }
-
-private:
-    class Storage final : public hal::Storage
-    {
-    public:
-        Storage(hal::Storage& base, std::vector<fs::path> sticks, bool readOnly, fs::path internal)
-            : base_(base), sticks_(std::move(sticks)), readOnly_(readOnly), internal_(std::move(internal))
-        {
-        }
-        hal::StoragePaths paths() const override { return base_.paths(); }
-        std::vector<hal::Volume> volumes() override
-        {
-            std::vector<hal::Volume> out;
-            if (! internal_.empty())
-                out.push_back({"internal", "INTERNAL", internal_.string(), "ext4", false, true});
-            for (std::size_t i = 0; i < sticks_.size(); ++i)
-            {
-                hal::Volume v;
-                v.id = "sd" + std::string(1, static_cast<char>('a' + i)) + "1";
-                v.label = sticks_[i].filename() == v.id ? v.id : "STICK " + std::to_string(i + 1);
-                v.mountPoint = sticks_[i].string();
-                v.fileSystem = "vfat";
-                v.removable = true;
-                v.readOnly = readOnly_;
-                out.push_back(std::move(v));
-            }
-            return out;
-        }
-
-    private:
-        hal::Storage& base_;
-        std::vector<fs::path> sticks_;
-        bool readOnly_;
-        fs::path internal_;
-    };
-    std::unique_ptr<hal::Platform> base_;
-    Storage storage_;
-};
-
 fs::path scratch(const std::string& name)
 {
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / ("frame-project-" + name);
