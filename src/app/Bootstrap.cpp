@@ -967,12 +967,12 @@ int run(hal::PlatformSettings settings)
     engine->reportDspTiming();
     if (gui)
         gui->reportFrameStats();
+    gui.reset();      // first: the page on screen sends its last commands, which reach the hosts below
     extAudio.reset(); // the master is stopped: the bridges can go, then the secondaries close
     if (engine)
         engine->sync().removeExchangeHook(pluginExchange);
     plugins.reset();  // nothing renders them now
     converter.reset();
-    gui.reset();
     midi.reset(); // the port threads end before the engine's MIDI hub goes
     samples.detach();
     if (document)

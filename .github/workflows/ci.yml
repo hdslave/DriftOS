@@ -78,6 +78,11 @@ jobs:
           build/headless/tests/tests_services '[project-io]'
           build/headless/tests/tests_universal '[universal][import]'
           build/headless/tests/tests_base 'MpscQueue:*'
+      - name: The whole program starts, quits and switches off
+        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless'
+        run: |
+          cmake --build --preset headless --target tests_platform_headless
+          build/headless/tests/tests_platform_headless
       - name: Full unit tests
         if: env.FULL_TEST_SUITE == 'true'
         run: ctest --preset ${{ matrix.preset }}
