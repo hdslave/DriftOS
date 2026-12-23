@@ -126,6 +126,12 @@ class InstallerTests(unittest.TestCase):
             self.put("driftos", program(installed))
             p = plan(self.root, package("0.0.6-alpha"))
             self.assertEqual((p.installed, p.downgrade), (installed, downgrade))
+        # The same number with a different program: which one is newer cannot be told.
+        self.put("driftos", program("0.0.6-alpha") + b"a later build")
+        p = plan(self.root, package("0.0.6-alpha"))
+        self.assertEqual((p.other_build, p.downgrade), (True, False))
+        self.put("driftos", program("0.0.6-alpha"))
+        self.assertFalse(plan(self.root, package("0.0.6-alpha")).other_build)
         # The receipt keeps the version Setup installed last. A program copied by hand afterwards counts.
         p = package("0.0.7")
         install(self.root, p, plan(self.root, p), self.backup)
@@ -143,6 +149,16 @@ class InstallerTests(unittest.TestCase):
             self.put("driftos", content)
             p = plan(self.root, package())
             self.assertEqual((p.installed, p.downgrade), (None, False), content[:80])
+
+    def test_a_file_of_endless_notes_is_given_up_quickly(self):
+        head = bytearray(program("0.0.8")[:52])
+        core.struct.pack_into("<HH", head, 42, 32, 32)
+        size = 4_000_000
+        self.put("driftos", bytes(head) + struct.pack("<8I", 4, 1076, 0, 0, size, size, 4, 4) * 32 + bytes(size))
+        reads = []
+        with patch.object(core.struct, "unpack", side_effect=lambda *a: reads.append(a) or struct.unpack_from(*a)):
+            self.assertIsNone(core.program_version(self.root / "driftos"))
+        self.assertLess(len(reads), 200)
 
     def test_legacy_conflicts_are_preserved(self):
         self.put("autoexec.bin", b"custom menu")
@@ -329,9 +345,6 @@ class IncludedPackageTests(unittest.TestCase):
         self.assertEqual(listed(release("0.0.7"), have=have), ["v0.0.7"])
         # The installers and other files are optional. The stick ZIP and its checksum are not.
         self.assertEqual(listed(release("0.0.8", extra=[{"name": "DriftOS-Setup-Windows-x64.exe"}])), ["v0.0.8"])
-        # GitHub lists by date, so a fix for an older version can come first.
-        self.assertEqual(listed(release("0.0.7"), release("0.0.10"), release("0.0.10-alpha"), release("0.0.9")),
-                         ["v0.0.10", "v0.0.10-alpha", "v0.0.9", "v0.0.7"])
         incomplete = release("0.0.9")
         incomplete["assets"].pop()
         self.assertEqual(listed(incomplete), [])
@@ -341,6 +354,14 @@ class IncludedPackageTests(unittest.TestCase):
         checksums += b"0" * 64 + b"  DriftOS-Setup-Windows-x64.exe\n"
         with patch("setup_core.fetch", side_effect=[checksums, archive]):
             self.assertEqual(core.download("v0.0.8").version, "0.0.8")
+
+    def test_the_latest_version_is_the_newest_unless_a_final_one_is_higher(self):
+        for tags, latest in ((["v0.0.7"], "v0.0.7"),
+                             (["v0.0.8-alpha", "v0.0.7"], "v0.0.8-alpha"),
+                             (["v0.0.8", "v0.1.0-experimental"], "v0.0.8"),  # An earlier experiment stays a choice.
+                             (["v0.1.1", "v0.2.0"], "v0.2.0"),  # A later fix for an older version.
+                             (["v0.0.6-alpha", "v0.0.5-alpha"], "v0.0.6-alpha")):
+            self.assertEqual(core.latest(tags), latest)
 
     def test_version_order(self):
         ordered = ["0.0.6-alpha", "0.0.6-alpha.2", "0.0.6-alpha.10", "0.0.6-experimental", "0.0.6", "v0.0.7-alpha",
