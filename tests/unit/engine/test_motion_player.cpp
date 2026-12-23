@@ -7,6 +7,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <memory>
+#include <string>
 #include <utility>
 
 using engine::mod::buildMotion;
@@ -141,6 +142,110 @@ TEST_CASE("motion.player", "[engine][motion]")
     timing.preCount = true;
     player.process(playingAt(9.0), timing, matrix);
     CHECK(player.published() == 0);
+}
+
+TEST_CASE("motion.plugins: a plug-in parameter's lane plays in its own units, beside the matrix", "[engine][motion]")
+{
+    const auto plugin = [](const char* key, int pattern, double low, double high, bool stepped,
+                           std::initializer_list<model::MotionPoint> pts) {
+        auto l = lane(key, pattern, pts);
+        l.low = low;
+        l.high = high;
+        l.stepped = stepped;
+        return l;
+    };
+    auto scene = sceneWithLanes(); // track 2: VOLUME, track 5: LFO SHAPE
+    scene->tracks[2].motion.push_back(plugin("plugin:-1:test.pad:2", 0, -5.0, 5.0, false, {{8.0, 5.0, {}}, {0.0, -5.0, {}}}));
+    scene->tracks[2].motion.push_back(plugin("plugin:1:lv2:urn:x:gain", 0, 0.0, 3.0, true, {{0.0, 1.0, {}}, {4.0, 3.0, {}}}));
+    scene->tracks[9].motion.push_back(plugin("plugin:-1:test.pad:2", 1, 0.0, 1.0, false, {{0.0, 1.0, {}}}));
+    scene->tracks[9].motion.push_back(plugin("plugin:-1:test.pad:7", 0, 1.0, 1.0, false, {{0.0, 1.0, {}}})); // no range
+    scene->tracks[9].motion.push_back(plugin("plugin:-1:test.pad", 0, 0.0, 1.0, false, {{0.0, 1.0, {}}}));   // damaged
+    auto off = plugin("plugin:-1:test.pad:3", 0, 0.0, 1.0, false, {{0.0, 1.0, {}}});
+    off.enabled = false;
+    scene->tracks[9].motion.push_back(off);
+    SetPtr set {buildMotion(*scene, 0)};
+    REQUIRE(set != nullptr);
+    CHECK(set->lanes.size() == 2);
+    REQUIRE(set->plugins.size() == 2);
+    CHECK(set->plugins[0].target == base::RouteTarget {base::routeToken("test.pad"), 0, 2, -1, -5.0, 5.0});
+    CHECK(set->plugins[1].target ==
+          base::RouteTarget {base::routeToken("lv2:urn:x"), base::routeToken("gain"), UINT32_MAX, 1, 0.0, 3.0});
+
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    const auto play = [&](double ppq) {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(ppq), timing, matrix);
+    };
+    CHECK(player.pluginMask() == 0);
+    play(0.5); // step 2
+    CHECK(player.pluginMask() == 1u << 2);
+    CHECK(player.pluginLanes(9).empty());
+    auto lanes = player.pluginLanes(2);
+    REQUIRE(lanes.size() == 2);
+    CHECK(lanes[0].target == set->plugins[0].target);
+    CHECK(lanes[0].value == Catch::Approx(-2.5));
+    CHECK(lanes[1].value == 1.0); // stepped: no ramp
+    CHECK(player.published() == 2); // the app's own lanes, as before
+    play(1.0);
+    CHECK(player.pluginLanes(2)[0].value == Catch::Approx(0.0).margin(1e-6));
+    CHECK(player.pluginLanes(2)[1].value == 3.0);
+    play(4.25); // the next pass, step 1
+    CHECK(player.pluginLanes(2)[0].value == Catch::Approx(-3.75));
+
+    // The block after it stops still names the track, so that its plug-ins get their own values back; then nothing.
+    player.process(engine::BlockContext {}, timing, matrix);
+    CHECK(player.pluginMask() == 1u << 2);
+    CHECK(player.pluginLanes(2).empty());
+    player.process(engine::BlockContext {}, timing, matrix);
+    CHECK(player.pluginMask() == 0);
+    play(1.0);
+    timing.pattern = 1; // a pattern without a lane of its own here
+    play(1.0);
+    CHECK(player.pluginMask() == 1u << 2);
+    CHECK(player.pluginLanes(2).empty());
+    play(1.0);
+    CHECK(player.pluginMask() == 0);
+    timing.pattern = 0;
+
+    // A track exchange moves the instances before the block's lanes are played: the one to release is on track 6 now.
+    play(1.0);
+    player.exchangeTracks(0, 2, 5, true);
+    CHECK(player.pluginMask() == 1u << 5);
+    player.install(0, 0, nullptr);
+}
+
+TEST_CASE("motion.plugins: a track plays as many plug-in lanes as it records, and no more", "[engine][motion]")
+{
+    model::Scene scene;
+    for (int t : {1, 15})
+        for (int id = 0; id < base::kPluginLanes + 3; ++id) // a project written elsewhere
+        {
+            const auto key = "plugin:-1:test.pad:" + std::to_string(id);
+            scene.tracks[static_cast<std::size_t>(t)].motion.push_back(lane(key.c_str(), 0, {{0.0, id / 100.0, {}}}));
+        }
+    SetPtr set {buildMotion(scene, 0)};
+    REQUIRE(set != nullptr);
+    CHECK(set->plugins.size() == 2 * base::kPluginLanes);
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(0.0), timing, matrix);
+    }
+    CHECK(player.pluginMask() == (1u << 1 | 1u << 15));
+    for (int t : {1, 15})
+    {
+        const auto lanes = player.pluginLanes(t);
+        REQUIRE(lanes.size() == base::kPluginLanes);
+        for (std::size_t k = 0; k < lanes.size(); ++k)
+            CHECK(lanes[k].value == Catch::Approx(static_cast<double>(k) / 100.0).margin(1e-6));
+    }
+    player.install(0, 0, nullptr);
 }
 
 TEST_CASE("motion.live: a lane being recorded rests while the move goes on", "[engine][motion]")

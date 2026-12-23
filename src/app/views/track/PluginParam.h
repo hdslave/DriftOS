@@ -1,6 +1,7 @@
 // Stable parameter identity shared by MIDI maps, HOME encoders and plug-in XY pads.
 #pragma once
 
+#include "model/PluginMotion.h"
 #include "plugin/clap/Instance.h"
 #include "plugin/lv2/Metadata.h"
 
@@ -50,5 +51,17 @@ inline clap_id parameterId(const plugin::clap::Instance& inst, std::string_view 
     const auto* end = key.data() + key.size();
     const auto r = std::from_chars(key.data(), end, id);
     return r.ec == std::errc{} && r.ptr == end ? id : CLAP_INVALID_ID;
+}
+
+// The key of parameter `id`'s MOTION RECORD lanes (model/PluginMotion.h) with the plug-in in `insert` (-1: the track's
+// instrument). Empty: no lane can name it.
+inline std::string motionKey(const plugin::clap::Instance& inst, int insert, clap_id id)
+{
+    if (const auto* desc = inst.lv2Description())
+    {
+        const auto symbol = portSymbol(*desc, id);
+        return symbol.empty() ? std::string{} : model::pluginmotion::key(insert, inst.info().id, symbol);
+    }
+    return model::pluginmotion::key(insert, inst.info().id, id);
 }
 } // namespace app::track

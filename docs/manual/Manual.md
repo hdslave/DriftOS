@@ -366,7 +366,7 @@ A lock is a point. Recorded motion follows a gesture through time. AUTOMATION le
 
 CLEAR STEP removes one point. CLEAR PARAMETER removes that parameter's locks and associated recording in the pattern. CLEAR ALL reaches the track's lanes in this pattern. SHIFT + tap an M badge asks to clear its scope. The HOME badge covers the whole track in that pattern.
 
-Record volume, pan, send, pitch, envelope, insert, GRAIN and WAVE movements except FRAME SIZE. Strip targets can write too. Active MIDI bend, pressure and CC1-4 lanes transmit with triggers. **REC INTO OFF LANE** in PLAYBACK decides whether a new pass enables a disabled lane or leaves it off for later.
+Record volume, pan, send, pitch, envelope, insert, GRAIN and WAVE movements except FRAME SIZE. Strip targets can write too. The controls of a track's plug-ins record from their own screen, the encoders and mapped MIDI. See [[clips]]. Active MIDI bend, pressure and CC1-4 lanes transmit with triggers. **REC INTO OFF LANE** in PLAYBACK decides whether a new pass enables a disabled lane or leaves it off for later.
 
 ## Edit notes in the piano roll {roll}
 
@@ -949,9 +949,13 @@ A plug-in can use a different setting for one hit while keeping its saved sound.
 2. Open **TRACK MENU > AUTOMATION > CLIPS**. Filter by INSTRUMENT, effect slot or ALL USED. Choose the parameter and tap EDIT. Use GRID to place or inspect points and DETAILS for the focused route.
 3. Read BASE for the underlying value. Adjust **STEP**, **VALUE** or **END** where available. **CLEAR STEP** removes its point. Tap the clip's ON or OFF control to compare with the stored patch.
 
+### Record a movement
+
+Turn on MOTION RECORD, arm REC and play. Move an XY pad or a knob of the instrument or of a plug-in in the rack. The pattern repeats the movement and leaves a control alone while you hold it. **MOTION** lists each lane by its name. A track plays up to 32 of them in a pattern.
+
 ### Check what else moves the control
 
-The modulation matrix can show a destination that has both a clip and live routes. Use the parameter name and effect number to distinguish identical controls on two devices. See [[matrix]].
+A recorded lane replaces a clip's value on the same control. The modulation matrix can show a destination that has both a clip and live routes. Use the parameter name and effect number to distinguish identical controls on two devices. See [[matrix]].
 
 # Mix and process
 

@@ -361,9 +361,11 @@ void RemoteControls::writePadValue(clap_id& open, clap_id id, double value, bool
             open = id;
         }
         inst_.edit(id, value);
+        inst_.holdMoved(id);
     }
     if (open != CLAP_INVALID_ID && (release || ! writable))
     {
+        inst_.releaseHold(open);
         inst_.endEdit(open);
         open = CLAP_INVALID_ID;
     }
@@ -395,6 +397,7 @@ bool RemoteControls::flushPad()
     for (std::size_t i = 0; i < pad_.open.size(); ++i)
         if (pad_.open[i] != empty && pad_.open[i] != pad_.ids[i])
         {
+            inst_.releaseHold(pad_.open[i]);
             inst_.endEdit(pad_.open[i]);
             pad_.open[i] = empty;
         }
@@ -404,6 +407,7 @@ bool RemoteControls::flushPad()
             writePadValue(pad_.open[i], pad_.ids[i], pad_.values[i], pad_.released);
         else if (pad_.released && pad_.open[i] != empty)
         {
+            inst_.releaseHold(pad_.open[i]);
             inst_.endEdit(pad_.open[i]);
             pad_.open[i] = empty;
         }

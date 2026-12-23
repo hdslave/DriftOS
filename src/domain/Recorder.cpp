@@ -8,6 +8,7 @@
 #include "engine/EngineEvent.h"
 #include "model/BarMode.h"
 #include "model/MusicTime.h"
+#include "model/PluginMotion.h"
 #include "model/Project.h"
 #include "model/RibbonLaw.h"
 #include "model/Scales.h"
@@ -426,6 +427,8 @@ bool motionRecordable(const model::Project& p, int scene, int track, std::string
 {
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return false;
+    if (model::pluginmotion::isKey(key))
+        return model::pluginmotion::parse(key).has_value();
     const auto* spec = params::find(key);
     if (spec == nullptr)
         return false;
@@ -468,11 +471,13 @@ bool Recorder::motionRecordable(int scene, int track, std::string_view key) cons
     return domain::motionRecordable(bus_.project(), scene, track, key);
 }
 
-bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value)
+bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value,
+                            const PluginTarget& plugin)
 {
     if (key.starts_with("midi.") && ! domain::motionRecordable(bus_.project(), scene, track, key))
         return false; // a move or strip hold of a MIDI row that goes on after a new TRACK TYPE (or the row's ACTIVE off)
-    auto command = scenes::recordMotionPoint(bus_.project(), scene, pattern, track, key, step, value, offLaneOn_);
+    auto command =
+        scenes::recordMotionPoint(bus_.project(), scene, pattern, track, key, step, value, offLaneOn_, plugin);
     if (! command)
         return false;
     begin();
@@ -532,7 +537,7 @@ void Recorder::put(Move& m, long long abs, int rel, double value, double nowMs, 
     const long long gap = abs - m.lastAbs;
     if (gap > 1 && (still || (gap <= kMotionJoinBuckets && nowMs - m.sampleMs < kMotionJoinMs)))
         eraseBuckets(m, m.lastRel + 1, gap - 1);
-    recordMotion(m.scene, m.pattern, m.track, m.key, static_cast<double>(rel) / kMotionBuckets, value);
+    recordMotion(m.scene, m.pattern, m.track, m.key, static_cast<double>(rel) / kMotionBuckets, value, m.plugin);
     m.lastAbs = abs;
     m.lastRel = rel;
     m.written = value;
@@ -564,7 +569,8 @@ void Recorder::sample(Move& m, const Where& w, double nowMs)
     put(m, w.abs, w.rel, m.value, nowMs, false);
 }
 
-bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key, double value, double nowMs)
+bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key, double value, double nowMs,
+                          const PluginTarget& plugin)
 {
     Where w;
     const auto same = [&](const Waiting& o) {
@@ -579,7 +585,7 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
         {
             const auto it = std::find_if(waiting_.begin(), waiting_.end(), same);
             if (it == waiting_.end())
-                waiting_.push_back({c.scene, c.pattern, track, std::string(key), value, nowMs});
+                waiting_.push_back({c.scene, c.pattern, track, std::string(key), plugin, value, nowMs});
             else
             {
                 it->value = value;
@@ -592,9 +598,11 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
     if (track < 0 || track >= base::kTracks || ! std::isfinite(value) || ! where(c, w))
         return false;
     const auto* spec = params::find(key);
-    if (spec == nullptr || ! bus_.project().scenes[static_cast<std::size_t>(c.scene)].tracks[static_cast<std::size_t>(track)].motionRec)
+    const auto& moved = bus_.project().scenes[static_cast<std::size_t>(c.scene)].tracks[static_cast<std::size_t>(track)];
+    if ((plugin == nullptr && spec == nullptr) || ! moved.motionRec ||
+        (plugin != nullptr && ! scenes::roomForPluginLane(moved, c.pattern, key)))
         return false;
-    value = spec->clamp(value);
+    value = plugin != nullptr ? plugin->clamp(value) : spec->clamp(value);
     const auto it = std::find_if(moves_.begin(), moves_.end(), [&](const Move& m) {
         return m.scene == c.scene && m.pattern == c.pattern && m.track == track && m.key == key;
     });
@@ -605,6 +613,7 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
         m.pattern = c.pattern;
         m.track = track;
         m.key = std::string(key);
+        m.plugin = plugin;
         m.buckets = w.buckets;
         m.lastAbs = w.abs;
         m.lastRel = w.rel;
@@ -613,7 +622,7 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
         moves_.push_back(std::move(m));
         if (onLive)
             onLive(c.scene, track, key, true);
-        recordMotion(c.scene, c.pattern, track, key, static_cast<double>(w.rel) / kMotionBuckets, value);
+        recordMotion(c.scene, c.pattern, track, key, static_cast<double>(w.rel) / kMotionBuckets, value, plugin);
         return true;
     }
     Move& m = *it;
@@ -652,7 +661,7 @@ void Recorder::startWaiting(const MotionClock* c, double nowMs)
             c != nullptr && w.scene == c->scene && w.pattern == c->pattern && nowMs - w.seenMs < kMotionHoldMs;
         if (here && c->beforeRun())
             waiting_.push_back(std::move(w)); // not heard yet
-        else if (here && motionMove(*c, w.track, w.key, w.value, nowMs)) // else another pattern, stopped, or held out
+        else if (here && motionMove(*c, w.track, w.key, w.value, nowMs, w.plugin)) // else: elsewhere, stopped, held out
             for (auto& m : moves_)
                 if (m.scene == w.scene && m.pattern == w.pattern && m.track == w.track && m.key == w.key)
                     m.seenMs = w.seenMs; // its hold counts from the report

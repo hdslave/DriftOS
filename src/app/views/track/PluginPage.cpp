@@ -56,7 +56,7 @@ struct Page
     bool textsValid = false;
     std::uint64_t serial = 0, changes = 1;
     std::vector<gui::ImageRect> dirty;
-    std::array<std::string, kSlots + 2> names, values;
+    std::array<std::string, kSlots + 2> names, values, motionKeys;
     std::array<std::string, 2> pinsSeen;
     std::string name, vendor, pageName;
     PluginPageView view;
@@ -147,6 +147,8 @@ struct Page
         slot.id = id;
         slot.stepped = p->stepped();
         slot.bipolar = p->minValue < 0 && p->maxValue > 0;
+        motionKeys[i] = motionKey(inst, -1, id);
+        slot.motionKey = motionKeys[i];
         return slot;
     }
 

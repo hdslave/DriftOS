@@ -1,6 +1,7 @@
 #include "app/PluginHost.h"
 
 #include "app/Document.h"
+#include "app/views/track/PluginParam.h"
 #include "base/FxSlot.h"
 
 #include "base/Log.h"
@@ -11,6 +12,7 @@
 #include "domain/FxEdits.h"
 #include "domain/PluginState.h"
 #include "edit/CommandBus.h"
+#include "model/PluginMotion.h"
 #include "model/PluginStates.h"
 #include "model/Project.h"
 #include "plugin/clap/Presets.h"
@@ -425,6 +427,55 @@ void PluginHost::exchange(int scene, int a, int b)
         std::swap(fxRow[static_cast<std::size_t>(engine::fxbank::insertSlot(a, u))],
                   fxRow[static_cast<std::size_t>(engine::fxbank::insertSlot(b, u))]);
     fx_.exchange(scene, a, b);
+}
+
+plugin::clap::Instance* PluginHost::liveInsert(int scene, int track, int insert) noexcept
+{
+    if (insert < 0)
+        return tracks_.live(scene, track) ? &tracks_.node(scene, track)->instance() : nullptr;
+    const int slot = engine::fxbank::insertSlot(track, insert);
+    return fx_.live(scene, slot) ? &fx_.node(scene, slot)->instance() : nullptr;
+}
+
+void PluginHost::takeMotion(int scene, const Moved& moved)
+{
+    const auto take = [&](int s) {
+        if (s < 0 || s >= base::kScenes)
+            return;
+        for (int t = 0; t < base::kTracks; ++t)
+            for (int insert = -1; insert < base::kInsertsPerTrack; ++insert)
+            {
+                auto* inst = liveInsert(s, t, insert);
+                if (inst == nullptr)
+                    continue;
+                inst->takeMoved(moved_);
+                if (s != scene)
+                    continue;
+                for (const auto& m : moved_)
+                {
+                    const auto* p = inst->param(m.id);
+                    auto key = track::motionKey(*inst, insert, m.id);
+                    if (p == nullptr || key.empty())
+                        continue;
+                    moved(t, std::make_shared<const model::pluginmotion::Target>(model::pluginmotion::Target {
+                                 std::move(key), inst->info().name, p->name, p->minValue, p->maxValue, p->stepped()}),
+                          m.value);
+                }
+            }
+    };
+    take(currentScene_);
+    if (queuedScene_ != currentScene_)
+        take(queuedScene_);
+}
+
+void PluginHost::setMotionRest(int scene, int track, std::string_view key, plugin::clap::Instance::MotionRest why,
+                               bool on)
+{
+    const auto lane = model::pluginmotion::parse(key);
+    if (! lane || scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return;
+    if (auto* inst = liveInsert(scene, track, lane->insert); inst != nullptr && inst->info().id == lane->plugin)
+        inst->setMotionRest(track::parameterId(*inst, lane->parameter), why, on);
 }
 
 void PluginHost::reconcileFx(const plugin::clap::StateStore& store)

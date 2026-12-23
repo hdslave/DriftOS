@@ -2,6 +2,7 @@
 
 #include "app/PluginHost.h"
 #include "app/UiRouter.h"
+#include "app/views/track/PluginParam.h"
 #include "app/views/track/TrackShared.h"
 
 #include "base/os/Time.h"
@@ -245,6 +246,33 @@ const gui::ColumnSpec* PluginFx::spec(std::string_view key) const
     s.format = &formatControl;
     s.ctx = &k;
     return &s;
+}
+
+std::string_view PluginFx::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    int slot = 0, control = 0, scene = 0, track = 0;
+    if (! parse(key, slot, control))
+        return {};
+    const int unit = base::insertFxUnit(static_cast<base::FxSlot>(slot));
+    if (unit < 0)
+        return {}; // SEND and MASTER belong to no track
+    sceneTrackOf(scope, scene, track);
+    const auto l = live(slot, scene, track);
+    const auto* p = l.controls != nullptr ? l.controls->paramFor(encoderFor(control), control >= base::kKnobs) : nullptr;
+    if (! assignable(p))
+        return {};
+    auto it = keys_.find(key);
+    if (it == keys_.end())
+        it = keys_.emplace(std::string(key), Key{}).first;
+    auto& k = it->second;
+    if (k.motionOf != l.instance || k.motionGeneration != l.generation || k.motionId != p->id)
+    {
+        k.motionKey = track::motionKey(*l.instance, unit, p->id);
+        k.motionOf = l.instance;
+        k.motionGeneration = l.generation;
+        k.motionId = p->id;
+    }
+    return k.motionKey;
 }
 
 float PluginFx::get(std::string_view key, std::uint16_t scope) const

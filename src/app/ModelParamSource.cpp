@@ -14,6 +14,7 @@
 #include "edit/SetValue.h"
 #include "gui/core/Columns.h"
 #include "model/LockEnds.h"
+#include "model/PluginMotion.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -470,6 +471,8 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
 
 std::string_view ModelParamSource::motionKey(std::string_view key, std::uint16_t scope) const
 {
+    if (model::pluginmotion::isKey(key))
+        return key; // a plug-in's knob names its lane itself (PluginParamView::motionKey)
     const auto* p = params::find(key);
     if (p == nullptr)
         return fallback_ != nullptr ? fallback_->motionKey(key, scope) : std::string_view {};

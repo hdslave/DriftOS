@@ -50,6 +50,11 @@
 //     tells the engine, so the knob, controller or strip is heard instead of the lane being replaced
 //   - a report made while the output still plays what came before the pattern's run (MotionClock::beforeRun: just
 //     after a switch) waits: its move begins once the run is heard, unless its hold has ended by then
+// A plug-in's parameter is recorded the same way, whatever moved it: an encoder, HOME's knobs, a mapped controller or
+// the plug-in's own screen (app::PluginHost says what moved, its instrument's or an insert's). Its lane's key names the
+// insert, the plug-in and the parameter (model/PluginMotion.h) and the move carries the parameter's name and range,
+// which no catalogue has. While a finger rests on a control of the plug-in's screen the move goes on, as the strip's
+// does. SEND and MASTER plug-ins belong to no track: not recorded.
 // The strip's PITCH on a MIDI / AS-1 track records its PITCH BEND row: BIPOLAR centre 64 = 0, linear to 8191 at the
 // top and to −8192 at the bottom; UP 0 at the bottom, linear to 8191 at the top (the strip's PITCH law; our choice).
 //
@@ -69,6 +74,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -86,9 +92,16 @@ namespace model
 {
 struct Project;
 }
+namespace model::pluginmotion
+{
+struct Target;
+}
 
 namespace domain
 {
+// A plug-in parameter that moves (null: one of the app's own, which the catalogue describes).
+using PluginTarget = std::shared_ptr<const model::pluginmotion::Target>;
+
 // Where the transport is, for MOTION RECORD: the engine's current scene / pattern, the position being heard and where
 // the current pass of the pattern began (engine::UiFeed's heardPpq / patternStartPpq).
 struct MotionClock
@@ -114,6 +127,7 @@ struct StripTake
 // What MOTION RECORD records on a track (its knobs, controllers and the strip): VOLUME, PAN, SEND, PITCH, AMP
 // ENVELOPE, GRAIN / WAVE and the insert FX knobs; on a MIDI / AS-1 track also its MIDI rows (PITCH BEND, AFTER TOUCH,
 // the CC1–CC4 values), each only while it is ACTIVE and its page is not bypassed (what is not sent is not recorded).
+// The parameters of the track's plug-ins, instrument and inserts, too.
 bool motionRecordable(const model::Project&, int scene, int track, std::string_view key) noexcept;
 
 class Recorder
@@ -131,7 +145,8 @@ public:
     // One point of a lane at `step` (its bucket), no move: true when it was written. Nothing is written for a MIDI row
     // the track does not record now (motionRecordable: after a new TRACK TYPE, a row made inactive); the strip's USER
     // items write their other parameters (AMP ENV VELOCITY …) as before.
-    bool recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value);
+    bool recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value,
+                      const PluginTarget& plugin = {});
     // UTILITY's REC INTO OFF LANE: a point recorded into a lane that is OFF turns it ON (true, the default) or leaves it
     // OFF with the point kept (scenes::recordMotionPoint).
     void setOffLaneTurnsOn(bool on) noexcept { offLaneOn_ = on; }
@@ -141,8 +156,10 @@ public:
     int maxPatternSteps() const noexcept { return maxSteps_; }
     bool motionRecordable(int scene, int track, std::string_view key) const noexcept; // in the current document
     // MOTION RECORD: `key` of `track` stands at `value` now (a change, or the same value still applied). False when
-    // nothing records (MOTION RECORD off on the track, an unknown key).
-    bool motionMove(const MotionClock&, int track, std::string_view key, double value, double nowMs);
+    // nothing records (MOTION RECORD off on the track, an unknown key, no room for one more plug-in lane:
+    // scenes::roomForPluginLane). A plug-in parameter's key comes with its `plugin`.
+    bool motionMove(const MotionClock&, int track, std::string_view key, double value, double nowMs,
+                    const PluginTarget& plugin = {});
     // MOTION RECORD of the touch strip, once per UI frame before motionFrame() (null = not recording): what the strip
     // applies to each target track with MOTION RECORD on is a move of that lane, reported every frame while the strip
     // acts (HOLD included): PITCH = the track's PITCH (its value + the strip's cents) on a sample track, USER1 / USER2 =
@@ -184,6 +201,7 @@ private:
     {
         int scene = 0, pattern = 0, track = 0;
         std::string key;
+        PluginTarget plugin;    // a plug-in parameter's
         int buckets = 1;        // the pattern's buckets when the move began
         long long lastAbs = 0;  // the last point's bucket, counted from the transport's start
         int lastRel = 0;        // the same bucket in the pattern (0 … buckets − 1)
@@ -239,6 +257,7 @@ private:
     {
         int scene = 0, pattern = 0, track = 0;
         std::string key;
+        PluginTarget plugin;
         double value = 0.0, seenMs = 0.0;
     };
     std::vector<Waiting> waiting_;

@@ -363,6 +363,11 @@ struct MotionLane
     std::vector<MotionPoint> points {};
     Unknown unknown {};
     bool enabled = true;
+    // A plug-in parameter's lane (model/PluginMotion.h): the plug-in's and the parameter's names, its range and
+    // whether it moves in whole numbers. The app's own parameters have these in the catalogue: left at the defaults.
+    std::string device {}, name {};
+    double low = 0.0, high = 1.0;
+    bool stepped = false;
     friend bool operator== (const MotionLane&, const MotionLane&) = default;
 };
 

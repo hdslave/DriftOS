@@ -52,6 +52,14 @@ struct PluginOffset
     float amount = 0;
 };
 
+// A MOTION RECORD lane's value of a plug-in parameter in this block, in the parameter's units (mod/MotionPlayer).
+struct PluginMotion
+{
+    RouteTarget target;
+    double value = 0;
+    bool stepped = false;
+};
+
 struct PluginLane
 {
     struct Point { int step; double value; bool latch; };
@@ -69,6 +77,7 @@ struct ClipBlock
     std::uint64_t revision = 0; // immutable pattern image, zero for uncached inputs
     std::span<const PluginLane> lanes;
     std::span<const PluginOffset> offsets {};
+    std::span<const PluginMotion> motion {};
     std::array<Edge, 8> edges {}; // displaced neighbours and a pattern boundary
     int count = 0;
     bool reset = false;
