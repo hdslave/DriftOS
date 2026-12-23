@@ -185,9 +185,18 @@ public:
     hal::Size size() const noexcept override { return target_.size ? target_.size() : hal::Size {}; }
     bool makeCurrent() noexcept override { return egl_.makeCurrent(display_, surface_, surface_, context_) != 0; }
     const hal::Gles2Api* gles() const noexcept override { return &api_; }
-    void present(std::span<const hal::Rect>) override { egl_.swapBuffers(display_, surface_); }
+    hal::Showing showing() const noexcept override { return target_.showing; }
+    void finish() noexcept override { api_.finish(); }
+    void setBeforeShown(std::function<void()> call) override { beforeShown_ = std::move(call); }
+    void present(std::span<const hal::Rect>) override
+    {
+        if (beforeShown_)
+            beforeShown_();
+        egl_.swapBuffers(display_, surface_);
+    }
 
 private:
+    std::function<void()> beforeShown_;
     EglTarget target_;
     Egl egl_;
     hal::Gles2Api api_;

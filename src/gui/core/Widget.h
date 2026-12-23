@@ -78,6 +78,9 @@ struct UiContext
     // Message's buttons, CUE's keys and MIXER's numbers; other bodies, lists, tiles and drags act on the touch).
     bool touchOnRelease = false;
     bool sharedTextScroll = false; // resolve offsets after the visible names have been drawn
+    // When the display's refresh that this frame is for begins, on nowMs's clock; 0 where the display does not tell.
+    // From one frame to the next it goes by whole refreshes, whenever the frames themselves begin.
+    double refreshMs = 0.0;
 };
 
 class Widget

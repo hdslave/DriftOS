@@ -7,6 +7,7 @@
 #include "hal/Gles2.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 
@@ -46,6 +47,14 @@ enum class RenderBackend : std::uint8_t
     Gles2, // the GUI issues GLES2 calls on the render thread with the surface's context current
 };
 
+// How a frame reaches the panel once present() has it.
+enum class Showing : std::uint8_t
+{
+    Unknown, // or present() waits for the display itself
+    AtOnce,  // over the picture on the panel, wherever that has got to: best as a refresh begins
+    Flipped, // with the next refresh
+};
+
 class RenderSurface
 {
 public:
@@ -61,6 +70,11 @@ public:
     virtual const Gles2Api* gles() const noexcept { return nullptr; }
     // Shows the frame. `damage` lists the changed areas (empty = everything). Waits for vsync where the platform does.
     virtual void present(std::span<const Rect> damage) = 0;
+    virtual Showing showing() const noexcept { return Showing::Unknown; }
+    // present() makes this call when the frame has been handed over, before showing it.
+    virtual void setBeforeShown(std::function<void()>) {}
+    // Returns when all of the frame handed over so far has been drawn.
+    virtual void finish() noexcept {}
 };
 
 struct DisplayMode
@@ -76,6 +90,8 @@ public:
     virtual ~Display() = default;
     virtual DisplayMode mode() const noexcept = 0;
     virtual base::Result<std::unique_ptr<RenderSurface>> createSurface(RenderBackend backend) = 0;
+    // Returns as the panel begins its next refresh; false when it cannot tell. [ui]
+    virtual bool waitForRefresh() noexcept { return false; }
     virtual void setBacklight(float /*level01*/) {}
     // Puts the screen back the way the next program expects it (the unit: frame buffer pan to 0,0). [any, also from a
     // crash path: must be async-signal-safe in practice]

@@ -215,7 +215,8 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
                      waveStyle_,
                      scrollNames_,
                      touchOnRelease_,
-                     true};
+                     true,
+                     refreshMs_};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
