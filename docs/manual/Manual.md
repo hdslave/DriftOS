@@ -68,7 +68,7 @@ Strike a square pad to play a sound. Press a narrow step key to decide when it p
 | Pads | The square bank starts at 1 in the bottom left. In ordinary PLAY mode each pad plays its track. Pressing a pad can make sound without changing the track you are editing. |
 | Step keys | The row of 16 runs left to right. In normal use each key places or removes a hit for the selected track. Other modes borrow the row to choose patterns, scenes and lengths. |
 | Rotary selector | Turn to move the highlight or change the focused value. Push to open or confirm. BACK returns one level. HOME brings you to the track grid. |
-| Six knobs | The strip along the bottom of the display tells you what each encoder does now. Try holding SHIFT for finer control or a second row. SHIFT + tap an editable knob or readout to reset it. |
+| Six knobs | The strip along the bottom of the display tells you what each encoder does now. Try holding SHIFT for finer control or a second row. SHIFT + tap an editable knob or readout to reset it. A small slip of the finger still counts as a tap. A longer drag edits the value. |
 | Transport | PLAY starts time moving. REC arms recording in the sequencer. STOP halts playback. Press STOP again to clear lingering sounds. |
 
 > When a knob surprises you, look at the bottom strip and the selected track number before you turn any farther.
@@ -84,6 +84,8 @@ HOME shows the 16 tracks in one scene. Use it to select a sound, check levels or
 **In the grid.** Turn the selector or tap a tile to select it. Push the selector or tap the selected tile again for TRACK MENU. Tap the master meter for a closer look at your levels.
 
 **Along the bottom.** Here the sample controls are volume, stereo position, pitch, time stretch, looping and trigger mode. Change tracks and watch the labels change with you.
+
+**Reading the pads.** SAMPLING/EDIT names a take by scene, track and number, such as REC S01 T04 001. LIVE SAMPLING names it by tempo and length, such as bpm120_32beat_1. The label after SMPL on a HOME pad is that track's TIME STRETCH setting. A live take turns it from OFF to MASTER TEMPO (M.TMP). A SAMPLING/EDIT take leaves it as it was.
 
 ## Load your first sounds {load}
 
@@ -220,6 +222,8 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 
 **A short list.** Hold MUTE and press each pad you want to solo. Repeat to remove a solo. SHIFT + MUTE + pad mutes the others. Repeat to unmute all. Outside MUTE, SHIFT + pad pauses a track, subject to TRACK MODE.
 
+**On MIXER.** Touch a track number to mute the track at once. The selected track stays selected, so you can keep playing it in SCALE or SLICE. SHIFT + tap a number to solo.
+
 **What comes back?** UTILITY > PLAYBACK > SEQUENCE > MUTE / SOLO MEMORY stores new changes with the PATTERN by default. SCENE carries them across patterns. Unmuting in SCENE clears that track's pattern mutes in the scene too.
 
 ## Play, pause, stop and cue {transport}
@@ -284,7 +288,7 @@ A hit can sit on step 13 in the score and still arrive slightly before beat four
 
 ### Repair a loose performance
 
-On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. On a note track's ROLL, QUANTIZE opens a dialog instead: choose the grid (1/16, 1/32 or 1/16T) and SWING, then tap APPLY. Hold SHIFT and tap CLEAR to clear every bar of the track's pattern. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
+On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. On a note track's ROLL, QUANTIZE opens a dialog instead: choose the grid (1/16, 1/32 or 1/16T) and SWING, then tap APPLY. 1/16T moves straight sixteenths onto the beat's triplets, a shuffle. Hold SHIFT and tap CLEAR to clear every bar of the track's pattern. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
 
 > For a roll that grows into the last beat, give the earlier hat two strokes and the next four faster strokes. Listen for the next kick. Too many repeats can obscure its attack.
 
@@ -372,12 +376,12 @@ Use ROLL on a MIDI, External Synth or PLUGIN track. Time runs across the page an
 
 1. Open **TRACK MENU > SEQUENCE > ROLL**. Tap an empty cell to add a pitch. On the same step add two more, leaving a few rows between them. A step holds up to eight pitches. The AS-1 profile takes one.
 2. Tap a note for pitch, bar, step, velocity and length. Repeatedly press its step key to move through a chord. Knob 6 changes the selected pitch. Moving the root transposes the whole stack.
-3. Use knob 4 to move the step to an empty position. Knob 5 adjusts its gate, the time before release. Timing, length and velocity are shared by the step. Tap VEL to open AUTOMATION.
+3. Knob 4 moves the step to an empty position. Knob 5 adjusts the selected note's gate, the time before release. Drag up or down in the VEL lane to change its velocity, or on another chord's stem to change that whole chord. Each note keeps its own length and velocity; timing is the step's. For the whole chord's length, hold the step on NOTE and turn LENGTH.
 4. For a close view, choose **1 BAR** and the BAR keys. Drag vertically to pan. ZOOM + and - centre on the selection. FIT restores the pitch range. ALL restores the full pattern.
 
 **DONE** deselects. Double-tap a chord member or a single note to remove it. To clear the entire chord including the root, select the step and use CLEAR TRIGGERS. Hold **SHIFT** and tap CLEAR to clear every bar of the track's pattern.
 
-While **REC** records a pad or MIDI key on a note track, its note's bar grows in the roll until you let go; the held length becomes the step's LENGTH. On a note track **QUANTIZE** opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap **APPLY**. It snaps the selected step, the targets or the shown bar; CANCEL or BACK leaves the notes alone.
+While **REC** records a pad or MIDI key on a note track, its note's bar grows in the roll until you let go. Each note of a chord keeps the length you held it. On a note track **QUANTIZE** opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap **APPLY**. It snaps the selected step, the targets or the shown bar; CANCEL or BACK leaves the notes alone.
 
 ## Copy in Scene Manager {manage}
 
@@ -421,12 +425,14 @@ An arrangement is a set of instructions for visiting patterns. With two one-bar 
 
 1. Tap the musical note on HOME to open **ARRANGER**. Turn the selector to **END OF ARRANGEMENT**. Push to insert the current scene and pattern or turn a row knob to append.
 2. Use knobs 1 through 4 for **SCENE, PATTERN, REPEAT and BPM**. Set the first row to scene 1, pattern 1, four repeats. Keep the tempo inherited. Add pattern 2 twice, then pattern 1 twice. Read POSITION and LENGTH to check the result. Rows with an explicit BPM set the tempo when entered.
-3. Turn **ARRANGEMENT** on. Press PLAY from the start or use **SHIFT + selector push** on a row to rehearse from there. Watch the remaining repeat count. Set **SONG END** under UTILITY > PLAYBACK for stopping or looping.
+3. Turn **ARRANGEMENT** on. Press PLAY from the start or use **SHIFT + selector push** on a row to rehearse from there. REPEAT on the playing row counts its passes, from 1 / 4 to 4 / 4. Set **SONG END** under UTILITY > PLAYBACK for stopping or looping.
 4. Turn ARRANGEMENT off to resume manual pattern changes. Save the project. To make an audio file of the song see [[render]].
 
 ### Revise the form
 
 SHIFT + turn moves a row. COPY then PASTE inserts before the focus. SHIFT + COPY duplicates. DELETE removes a row. The list can hold 999 rows with up to 99 repeats each. Knobs 5 and 6 control headphones and master, so watch your level when reaching for BPM.
+
+You can edit the list while the song plays. The playing row keeps its pass count when you turn its REPEAT or when you insert, delete or move rows around it. If you delete the playing row, its pattern plays to the end and then the row now in its place starts. UNDO before that point lets the row play on. When no row follows, **SONG END** decides whether the song stops or loops. If you delete every row, the pattern keeps looping and UNDO starts the song from row 1 at the next pattern end.
 
 # Generate rhythms
 
@@ -618,6 +624,10 @@ Choose an unused Sample track and open TRACK MENU > SAMPLING/EDIT. This page rec
 4. Use **REC LENGTH** for a timed take of up to eight bars. To align the start instead of using threshold, choose REC QUANTIZE at 1, 2, 4, 8 or 16 beats. Arm REC ahead of the chosen boundary.
 5. Press **REC**. The waveform grows while recording. Press REC again to finish early or leave standby. Listen before choosing SAVE CHANGES. Keep the **.wav.dat** tempo file beside its WAV on bar-length takes.
 
+**Play while it records.** Once REC is armed or running you can go to other tracks and pages, and change scene. The take goes on and lands on the track and scene where you pressed REC. HOME marks the track, and the top line shows **ARMED T04** or **REC T04** on every page. Tap that label to return to the take, then press REC to finish it or choose DROP THE TAKE. Once a finished take is saved or discarded, BACK returns to the page and track you left. With REC LENGTH off a take ends by itself after 32 seconds. Only one of these takes runs at a time, and its SOURCE stays fixed until it ends. On other pages REC still records steps.
+
+> RESAMPLE takes the whole mix. The input you monitor and any sound you audition on another page are in it too. That input stays audible until the take ends, even with INPUT MONITOR off in LIVE SAMPLING. To keep auditions out, set **SETTING > PREVIEW MONITOR > HEADPHONES** in BROWSE.
+
 > For a clean resample, first mute anything you want to exclude. Record a short test and listen with the original parts muted so you hear the recording only once.
 
 ## Selection, pad or file? {selection}
@@ -663,7 +673,7 @@ SHIFT + TRACK opens LIVE SAMPLING on the current scene. Empty Sample tracks have
 
 ### Choose when to begin
 
-From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An outstanding take can block an edit, swap, undo or project change. Save it or unload it before leaving.
+From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
 
 ## Two inputs and an overdub {overdub}
 
@@ -704,6 +714,7 @@ A newly loaded sample starts with an equal 16-slice grid. Press SLICE to play it
 2. Tap to hear a slice and place POSITION. Knob 2 refines that point. ADD SLICE cuts there. TAP CUTS makes successive taps cut. DELETE SLICE joins to the previous piece.
 3. Knob 1 chooses the slice. Knobs 3 and 4 refine START and END. Knob 5 moves AREA through groups of pads. Knob 6 sets PAD COLOR. AUTO follows slice order.
 4. Play in SLICE mode. Use the selector push to audition in CHOP, or SHIFT + push to reach tools. The cuts are ready to sequence immediately.
+5. To put a slice on a step, stay in SLICE mode and open HOME. Hit the slice's pad, then press a step key. Or hold a step key and hit the pad, which also changes the slice of a lit step. While REC runs, a pad hit under a held step goes to that step only.
 
 ## Spread slices across pads {kitcut}
 
@@ -744,7 +755,7 @@ Keep the timing of a good performance and change only which pieces of the record
 
 In this example, leave the first hit alone and select the other three. Each selected hit can change slice without moving in time. The SLICE lane counts from zero, so a value of 15 chooses slice 16.
 
-1. In SLICE mode arm REC and play several slices. Each recorded hit stores the slice it used. Alternatively create FULL hits and open AUTOMATION > ADD PARAMETER > SLICE. Give each hit a slice value.
+1. In SLICE mode hit a pad and press a step key to put its slice there. Do this for several steps. You can also arm REC and play the slices. Each recorded hit stores the slice it used. Alternatively create FULL hits and open AUTOMATION > ADD PARAMETER > SLICE. Give each hit a slice value.
 2. Go to SEQUENCE. Look for slice numbers above the events. Select just the hits you want to change, or leave the whole displayed bar available.
 3. Tap **RANDOMIZE SLICES**. Each eligible FULL trigger with a valid slice lock receives a different playable slice. The hit positions and other locks stay put. Each press has its own undo.
 
@@ -817,7 +828,7 @@ Up to 512 sets fit within a 1 MiB file. See the [format example at this revision
 
 ### Voice limits
 
-Plug-in polyphony depends on the instrument. AS-1 offers **Root**, **Bass** and **Arp** in MORE, with a 120 ms sweep for Arp if no strum is set. Sample chords share one amp envelope and use offsets within two octaves of the tuned sound. Save natively to preserve eight notes and strum. A stock step carries four note fields.
+Plug-in polyphony depends on the instrument. AS-1 offers **Root**, **Bass** and **Arp** in MORE, with a 120 ms sweep for Arp if no strum is set. Sample chords share one amp envelope and use offsets within two octaves of the tuned sound. Save natively to preserve eight notes, their own velocities and lengths, and strum. A stock step carries four note fields with one velocity and one length.
 
 ## Send MIDI notes {midi}
 
@@ -857,7 +868,7 @@ Enable the port in **UTILITY > MIDI > MIDI PORTS**. In **CONTROLLERS** choose **
 
 1. Enable **NOTE/CC** under MIDI IN. Set **CHANNEL MAPPING** for the target track. Initial channels follow track numbers. OFF disables that track's input. Check **TRACK n SENDS HERE** if there may be a return loop.
 2. For MIDI or External Synth, enable **MIDI IN TO MIDI TRACKS**. Incoming notes are relative to MIDI 60 and the track NOTE. They pass through MIDI FX and follow mute and solo. For PLUGIN, bend, sustain, pressure, CC and program changes go to the instrument too.
-3. Arm REC. Play a short chord, release, then disarm. Recorded pitches, the loudest strike and the held length belong to the step. QUANTIZE affects placement. SHIFT + REC undoes the pass.
+3. Arm REC. Play a short chord, release, then disarm. Each recorded note keeps its pitch, its velocity and the length you held it. QUANTIZE affects placement. SHIFT + REC undoes the pass.
 4. Use the controller page for a supported profile or **LEARN** to bind logical panel functions. Test transport and pads before assigning the rest.
 
 **Velocity.** For MIDI or External Synth, NOTE velocity of 100 gives an even strike. Set it to OFF to use played velocity. A step VELOCITY lock of OFF silences its notes. A PLUGIN track's velocity switch defaults on. Off sends 127 before MIDI FX, while recording retains your original dynamics.
@@ -1001,7 +1012,7 @@ In TRACK MENU, the DEVICE CHAIN is the order a sound meets its effects.
 
 1. Tap **+ ADD** and choose STOCK, NEW or PLUGIN. Pick the effect or open an existing device to edit it. A track takes six devices, SEND takes four and MASTER takes six. From the rack editor you can move among all three.
 2. Turn the selector through the devices. The focused effect gives its knobs to the bottom strip. Push or tap for the full editor. Swipe to reveal more devices.
-3. Drag a device by its grip or use its move arrows to change order. Locks, motion, modulation and MIDI address follow the device. Try distortion before a delay, then after it. In the second case each echo is also distorted.
+3. To change the order, drag a device along the rack editor's row, tap a MOVE key, or hold SHIFT and turn the selector to move the device it is on. With DYNAMIC EQ tap the device first, because the selector picks its bands. The dot at a device's right end turns BYPASS on or off, so drag a device by the rest of its tile. TRACK, SEND and MASTER all work this way. In TRACK MENU, drag a device by its grip. A SEND or MASTER chain that is playing dips for a few milliseconds as the order changes. Locks, motion, modulation and MIDI address follow the device. Try distortion before a delay, then after it. In the second case each echo is also distorted.
 4. SHIFT + tap a device to bypass it. Or enable the top BYPASS button, tap devices to bypass or re-enable them, then leave that mode. Saved older scene bus racks can still be present in a file, while the project bus chains play.
 
 A hosted panel may have outward arrows to expand, a plug icon to change effects and a remove button. Tap **XY PAD** for a two-parameter touch control saved with that device. Assign X PARAMETER and Y PARAMETER first. BACK from the full-size panel returns to its device.
@@ -1011,7 +1022,7 @@ A hosted panel may have outward arrows to expand, a plug icon to change effects 
 Choose a job first. EQ changes particular frequencies. Dynamics change level according to the input or a trigger. Start with one adjustment and compare at equal loudness.
 
 | 2 BAND EQ | Broad low and high shaping. Take a little weight out of a loop that competes with the kick. |
-| CHANNEL EQ | Mix-channel tone controls. Hold SHIFT for HI CUT, LO FREQ, MID Q and HI FREQ. Start with cuts before boosts. |
+| CHANNEL EQ | Mix-channel tone controls. Hold SHIFT for HI CUT, LO FREQ, MID Q and HI FREQ, and for fine turns of HI GAIN and OUTPUT GAIN. Start with cuts before boosts. |
 | PARAM EQ | Four bands with more precise frequency and bandwidth. Use SHIFT for bands 3 and 4. Sweep a narrow cut across a ringing tone. |
 | DYNAMIC EQ | Four stereo-linked bands with level-dependent gain. Tap the band, drag for frequency and gain, then set RANGE and threshold. Try De-ess on sibilants or Tame Kick on an uneven bass drum. The graph shows the input and changing response. |
 | MULTI MODE FILTER | Choose which band passes. Low-pass softens the highs, high-pass removes lows and band-pass isolates the middle. RESONANCE emphasizes the edge. |
@@ -1087,7 +1098,7 @@ Tap **MASTER** on HOME or MIXER. A peak meter catches brief hits. Integrated lou
 @meters
 
 1. Open **LEVELS**, RESET the history and play the loudest section. Read peak, integrated loudness, range and overs. PAUSE holds the programme statistics while live levels continue. Use the target, ceiling, time and range knobs to frame the comparison.
-2. Tap **PHASE** for STEREO IMAGE. A mono source keeps the trace near the centre. Compare a wide part with mono playback. Tap the vectorscope for **OSCILLOSCOPE**. For stereo oscilloscope art, set INPUT 2 to OFF and choose **XY**. Use **FLIP X**, **FLIP Y** and **TRAIL** to orient the drawing and sharpen its trace.
+2. Tap **PHASE** for STEREO IMAGE. A mono source keeps the picture near the centre. Compare a wide part with mono playback. Tap **STEREO FIELD** to see the same signal as a **GONIOMETER** and tap again to go back. Knobs 2 and 3 belong to the picture you see. The small panel shows the wave of the signal chosen with **METER**. **SOURCE** does not change it. Set it with **TIME** and **GAIN** and tap it for the full **OSCILLOSCOPE**. For stereo oscilloscope art, set INPUT 2 to OFF and choose **XY**. Use **FLIP X**, **FLIP Y** and **TRAIL** to orient the drawing and sharpen its trace.
 3. Choose **METER** with SHIFT + knob 5 on LEVELS or STEREO IMAGE, or knob 1 on TUNER and SPECTRUM. Select MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
 4. For **TUNER** play a single sustained note. Choose needle or strobe, set A4, channel, span and tolerance. In **SPECTRUM** drag across the graph for frequency, note and level. HOLD freezes both analysis views.
 
@@ -1245,7 +1256,7 @@ Enable Link on the other machine and choose it as SYNC SOURCE. Look for peers or
 
 ### Use Web Display
 
-1. Open **UTILITY > DISPLAY** and turn on **WEB DISPLAY**. Enter the displayed **BROWSER ADDRESS** in your browser, including port 8080. The page connects straight away. One browser at a time can control the screen. The hardware panel has priority.
+1. Open **UTILITY > DISPLAY** and turn on **WEB DISPLAY**. Enter the displayed **BROWSER ADDRESS** in your browser, including port 8080. The page connects straight away; DriftOS 0.0.7 and earlier ask for the 8-digit code shown on the sampler first. One browser at a time can control the screen. The hardware panel has priority.
 2. Click to tap and drag to move a finger. Scroll to turn the selector and right-click to press it. Disconnect or turn the service off at the sampler.
 
 Below the connected screen, **Source code for this build** opens the exact development revision or the source archive for a release.
@@ -1257,11 +1268,11 @@ Below the connected screen, **Source code for this build** opens the exact devel
 DriftNet carries audio over Ethernet. It can record many of the sampler's parts simultaneously.
 
 1. Install **DriftNet for Mac 0.6.4 or newer** with its CoreAudio device. Connect both machines with one Ethernet cable or on the same wired network and allow local network access. [Downloads](https://github.com/hdslave/DriftNet/releases)
-2. On the sampler set **UTILITY > AUDIO > NETWORK AUDIO > SEND 16 TRACKS** to **AUTO**. In DriftNet leave **DriftNet** selected (or choose **VBAN / Emberline** to use VBAN); it finds the only compatible SP-16 and starts the stream automatically. The display reads **FROM MAC** for PROTOCOL. On a direct cable with no router, leave the Mac's Ethernet port on **Using DHCP**: macOS assigns a 169.254.x.x address and DriftNet answers the SP-16's DHCP request with a temporary address.
+2. On the sampler set **UTILITY > AUDIO > NETWORK AUDIO > CONNECTION** (SEND 16 TRACKS in 0.0.7) to **AUTO**. In DriftNet leave **DriftNet** selected (or choose **VBAN / Emberline** to use VBAN); it finds the only compatible SP-16 and starts the stream automatically. The display reads **FROM MAC** for PROTOCOL. On a direct cable with no router, leave the Mac's Ethernet port on **Using DHCP**: macOS assigns a 169.254.x.x address and DriftNet newer than 0.6.5 gives the SP-16 a temporary address.
 3. In the recording app choose **DriftNet SP-16** at 48 kHz. Assign track 1 to input 1-2, track 2 to 3-4, through track 16 on 31-32. Keep output on your listening interface.
 4. Test one panned sound before recording all tracks. To change protocol, stop the Mac route and choose the protocol; DriftNet connects the sampler again. OFF on the sampler stops streaming.
 
-**Manual routing.** With SEND 16 TRACKS off, set PROTOCOL and the four MAC IP fields, then choose MAC IP or MULTICAST. DriftNet's **STEREO TRACKS** and **STEREO BUSES** are independent. Full stereo provides 32 track channels and four bus pairs. **NETWORK MASTER** selects the side of the analog filter. Global mute leaves dry input live.
+**Manual routing.** With CONNECTION on OFF, set PROTOCOL and the four MAC IP fields, then choose MAC IP or MULTICAST. Changing an address later turns CONNECTION off until you choose MAC IP again. DriftNet's **STEREO TRACKS** and **STEREO BUSES** are independent. Full stereo provides 32 track channels and four bus pairs. **NETWORK MASTER** selects the side of the analog filter. Global mute leaves dry input live.
 
 VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and the others carry master and buses. Local peers can request unencrypted audio. Use a trusted LAN. See the [network reference for repair and older layouts](https://github.com/hdslave/DriftOS/blob/v0.0.7/README.md#driftnet-network-audio-to-a-mac).
 
@@ -1274,11 +1285,14 @@ A project saves the music and references to its audio. Copy the samples too when
 1. Tap the paper icon for **PROJECT**. **SAVE** names a new project or confirms an overwrite. **SAVE AS** creates another native copy. **SAVE TO USB** writes in **Projects/** at the selected stick’s root.
 2. **OPEN** scans storage in the background. Sort by NAME, SIZE, SCENES, LOCATION or TIME. SCENES counts populated scenes. Tap a heading again to reverse it. Drag to scroll. Tap once to select a project, again to open it. **ACTIONS** renames, duplicates or deletes.
 3. After changing a stick, tap **REFRESH**. CANCEL stops waiting. An import already writing can finish in the background while the current project stays open.
-4. After moving files, check **MISSING SAMPLES**. It lists files active Sample tracks still need across the project's scenes. A same-name duplicate may be ambiguous. Restore the original path or reassign the intended audio.
+4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit the project, but it has no file yet. Keep the DriftOS stick in, because removing it closes DriftOS and unsaved edits can be lost. Use SAVE once that stick can be written. SAVE TO USB helps if a second stick is connected at the same time.
+5. After moving files, check **MISSING SAMPLES**. It lists files active Sample tracks still need across the project's scenes. A same-name duplicate may be ambiguous. Restore the original path or reassign the intended audio.
 
 ### Recovery and undo
 
 RESUME can reopen the working session. AUTOSAVE makes recovery copies. SAVE updates the named file.
+
+Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back only after POWER or the exit to the boot menu, so SAVE it once.
 
 **SHIFT + BACK** undoes up to four recent edits. SHIFT + HOME redoes. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
 
@@ -1296,13 +1310,17 @@ SYSTEM marks protected items. **LIBRARY LOCATIONS** adds folders to BROWSE.
 
 **Other media.** Hold **USB STOP** for two seconds and wait for confirmation. If reads or writes are busy, wait and retry. USB CONNECT can blink during reads, saves, eject or unverified mounts.
 
-**Boot menu.** Use **UTILITY > SYSTEM > EXIT TO BOOTMENU**, hold SHIFT + BACK for two seconds or SHIFT + USB STOP for 1.5 seconds. Save or unload live takes first. If asked, OK exits with a recovery copy and CANCEL stays. Leave the boot stick inserted until shutdown.
+**Boot menu.** Use **UTILITY > SYSTEM > EXIT TO BOOTMENU**, hold SHIFT + BACK for two seconds or SHIFT + USB STOP for 1.5 seconds. Stop any take that is armed or recording first. If asked, OK exits with a recovery copy and CANCEL stays. Leave the boot stick inserted until shutdown.
+
+### The USB stick is read-only
+
+A stick can become read-only after a file-system error. DriftOS can still open its projects, but SAVE fails and says that the DriftOS stick is read-only. Keep that stick in: removing it closes DriftOS and loses unsaved work. If a second stick is connected at the same time, SAVE TO USB can keep the work there. Then switch the unit off, copy the files from the DriftOS stick to a computer and run a disk check on it.
 
 ## Exchange projects and scenes {interop}
 
 Keep a native **.sixteen** project as the working master. Export a package to move music to the original SP-16 software or another compatible tool.
 
-| OPEN stock | Reads stock projects, packages and supported sidecars. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
+| OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
 | SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to the root. Move the package to PIONEER DJ SAMPLER/Projects/ before opening it in stock. Confirm replacements and wait for completion. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |
@@ -1320,11 +1338,11 @@ RENDER AUDIO works offline. Use it for a finished stereo mix, separate tracks or
 ![These settings send a 24-bit stereo mix of the pattern to the library.](images/render.png)
 
 1. Open **PROJECT > RENDER AUDIO**. Choose OUT1-2 MASTER or other routed stereo pairs. **INDIVIDUAL TRACKS** renders selected stems with their inserts.
-2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves the remainder to the front for looping and **LEAVE** retains the tail.
+2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves the remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
 3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. TO TRACK needs one empty track per file. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
 4. Press **RENDER**, wait for analysis and audition the result. Library renders appear under **RenderedAudio/**. The live mix is muted while rendering. CANCEL stops the operation.
 
-> Before delivering stems, line them up at the same start and compare with the mix. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
+> Before delivering stems, line them up at the same start and compare with the mix. Earlier builds rendered every sliced sample as 16 equal pieces and left TIME STRETCH WAVE tracks silent. If your cuts differ or a track uses WAVE, render the mix and its stems again together. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
 
 # Settings and diagnosis
 
@@ -1416,10 +1434,12 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | SHIFT + BAR 1-4 | Reach bars 5-8 in eight-bar mode. |
 | SHIFT then step | Copy a step, then paste to following keys while SHIFT remains held. |
 | Held step then knob | Set a lock. Add SHIFT after the step for the alternate strip. |
+| SLICE: held step then pad | Put that slice on the step. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / Chop. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |
 | Hold MUTE + pad | Toggle solo. Add SHIFT to mute the others. |
+| SHIFT + tap a MIXER track number | Toggle solo. |
 | Hold STOP and press PLAY | Gate Play from step one. |
 | Hold SHIFT + BACK two seconds | Exit to boot menu where available. |
 

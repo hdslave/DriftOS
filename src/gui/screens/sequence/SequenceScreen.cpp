@@ -30,9 +30,10 @@
 //     pitches, a drag on the keys' strip zooms them, a tap there refits them. The SELECTOR push removes the selected
 //     note; the step keys select the notes of their bar's steps. SHIFT moves the selected note a step per detent
 //     (fine: its micro timing; no selection: the whole pattern, as in STEP mode), LENGTH its gate, NOTE its pitch;
-//     columns 1–3 act on the selected note's step. A tap on the velocity lane opens AUTOMATION. Touch holds the step only
-//     in STEP mode. A recorded note's bar grows to the playhead while its pad or key is held, then takes the held
-//     length on release. QUANTIZE opens the dialog (grid and swing), applying to the selected note's step, the
+//     columns 1–3 act on the selected note's step. A vertical drag on a stem of the velocity lane sets its chord's
+//     velocity, or the selected note's (laneDown). Touch holds the step only in STEP mode. A recorded note's bar
+//     grows to the playhead while its pad or key is held, then takes the held length on release.
+//     QUANTIZE opens the dialog (grid and swing), applying to the selected note's step, the
 //     targets, else the shown bar. The roll shows the stored triggers; GENERATE paints the grid only.
 // The pattern's cells and the playing step come from the "sequence" view (SequenceView.h); commands in Commands.md.
 // seq.shift and seq.triggerType have no catalogue row (v1 kept them as parameters): screen-local columns / state.
@@ -60,6 +61,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 
 namespace gui::screens
 {
@@ -111,6 +113,7 @@ constexpr double kRollDoubleTapMs = 400; // ROLL: two taps on one note remove it
 // lpx before a roll touch becomes a pan / zoom: the unit's resistive panel reports a still finger 5–30 lpx away
 // between down and up, so a smaller slop turns taps into pans; a tap acts where it went down (rollUp).
 constexpr float kRollDragSlop = 40;
+constexpr float kLaneLpxPerVelocity = 2; // the velocity lane: a drag past its slop covers 1–127 on the screen
 constexpr std::uint16_t kBarMask = 0xFFFFu; // lint-ok: one bar's step bits
 constexpr std::string_view kNoteLockKeys[] = {"midi.note", "midi.note2", "midi.note3", "midi.note4",
                                               "midi.note5", "midi.note6", "midi.note7", "midi.note8"};
@@ -365,6 +368,7 @@ public:
     // The shell resolves the strip before every draw and encoder event, including turns between frames.
     const StripSpec* contextualStrip() const override
     {
+        stripNoteRead_ = false;
         if (host_ != nullptr && (host_->state().shift || host_->state().stepHeld > 0 || targets_.any()))
         {
             strip_ = controls();
@@ -566,13 +570,7 @@ private:
         m.playFraction = st.playing && v.playStep > 0
                              ? (static_cast<float>(v.playStep - 1 - m.firstStep) + v.playFraction) / m.lengthSteps
                              : -1.0f;
-        m.recStep = -1;
-        m.recLength = 0;
-        if (v.recStep >= 0 && v.recTrack == t - 1)
-        {
-            m.recStep = v.recStep;
-            m.recLength = static_cast<int>(std::lround(v.recHeldSteps * 120.0f));
-        }
+        m.held = v.held;
         // Fit the entire phrase so a bar change never shifts the keys. Leave two rows of space either side
         // and at least 16 rows even at MIDI 0 or 127.
         int lo = v.drumPadRoot >= 0 ? v.drumPadRoot : 127;
@@ -631,14 +629,30 @@ private:
         targets_.reset();
     }
 
-    float rollLength() const // the selected note's gate (its MidiLength lock), else the track's LENGTH
+    // The strip's selected note, null without one: its columns share one read of the pattern (contextualStrip).
+    const RollNote* selectedNote() const
     {
-        const auto scope = host_->state().trackScope();
-        float v = 0;
-        if (selValid_ && host_->values().lockOf("midi.length", scope, selStep_ + 1, v))
-            return v;
+        if (! selValid_)
+            return nullptr;
+        if (! stripNoteRead_)
+        {
+            const auto& v = view();
+            const int idx = selectedIndex(v);
+            stripNote_ = idx >= 0 ? std::optional(v.notes[static_cast<std::size_t>(idx)]) : std::nullopt;
+            stripNoteRead_ = true;
+        }
+        return stripNote_ ? &*stripNote_ : nullptr;
+    }
+
+    float rollLength() const // the selected note's gate, else the track's LENGTH
+    {
+        if (const auto* note = selectedNote())
+            return static_cast<float>(note->length) / 120.0f;
         return trackParam(*host_, "midi.length", host_->state().selectedTrack, 1.0f);
     }
+
+    // The commands' address of a chord's note: the step and its slot, −1 = every note of the step.
+    static constexpr int noteArg(int step, int slot) noexcept { return step | ((slot + 1) << 8); }
 
     bool rollColumn(ParamColumnModel& c) const
     {
@@ -657,9 +671,8 @@ private:
         }
         else
         {
-            const auto& v = view();
-            const int idx = selectedIndex(v);
-            if (idx < 0)
+            const auto* note = selectedNote();
+            if (note == nullptr)
             {
                 c.value = 60;
                 c.inactive = true;
@@ -667,7 +680,7 @@ private:
             }
             else
             {
-                c.value = static_cast<float>(v.notes[static_cast<std::size_t>(idx)].note);
+                c.value = static_cast<float>(note->note);
                 const int len =
                     c.spec->formatValue(c.value, rollNoteText_.data(), static_cast<int>(rollNoteText_.size()));
                 c.valueText = std::string_view(rollNoteText_.data(), static_cast<std::size_t>(std::clamp(len, 0, 15)));
@@ -684,11 +697,11 @@ private:
         {
             const float step = fine ? spec.fineStep : spec.coarseStep;
             const float v = spec.clamp(rollLength() + static_cast<float>(detents) * step);
-            const auto scope = host_->state().trackScope();
             if (selValid_)
-                host_->values().setLock("midi.length", scope, selStep_ + 1, v);
+                host_->command({"seq.rollLength", host_->state().selectedTrack - 1, noteArg(selStep_, selSlot_),
+                                static_cast<int>(std::lround(v * 4))}); // quarter steps
             else
-                host_->values().set("midi.length", scope, v);
+                host_->values().set("midi.length", host_->state().trackScope(), v);
             return true;
         }
         if (&spec == &kRollNoteColumn)
@@ -927,6 +940,21 @@ private:
         if (v.length > kStepsPerBar)
             Segmented::draw(dl, ctx, kRollRange, {kRanges, oneBar_ ? 1 : 0});
         const float left = v.length > kStepsPerBar ? kRollRange.right() + 12 : kZoomIn.right() + 24;
+        constexpr float kPlaceColumn = 76;
+        const auto place = [&](float x, int step, int velocity) {
+            char label[24];
+            std::snprintf(label, sizeof label, "BAR %d", step / kStepsPerBar + 1);
+            dl.text(x, CapMid {473}, Align::Left, TextStyleId::BodyStrong, p.text1, label);
+            std::snprintf(label, sizeof label, "STEP %02d", step % kStepsPerBar + 1);
+            dl.text(x + kPlaceColumn, CapMid {473}, Align::Left, TextStyleId::BodyStrong, p.text1, label);
+            std::snprintf(label, sizeof label, "VEL %d", velocity);
+            dl.text(x, CapMid {495}, Align::Left, TextStyleId::Body, p.text2, label);
+        };
+        if (m.selected < 0 && rollDown_ && rollLane_ && rollMoved_ && laneChord())
+        {
+            place(left, laneTarget_ & 0xFF, laneSent_);
+            return;
+        }
         if (m.selected < 0)
         {
             dl.text(left, CapMid {473}, Align::Left, TextStyleId::BodyStrong, p.text1,
@@ -942,16 +970,11 @@ private:
         const auto style = fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::BodyStrong}, name, pitch.w - 6);
         dl.fill(pitch, p.accentWeak, tk::radiusS);
         dl.text(pitch.x + pitch.w / 2, CapMid {484}, Align::Centre, style, p.text1, name);
-        const float col1 = pitch.right() + 10, col2 = col1 + 76;
-        char label[24];
-        std::snprintf(label, sizeof label, "BAR %d", n.step / kStepsPerBar + 1);
-        dl.text(col1, CapMid {473}, Align::Left, TextStyleId::BodyStrong, p.text1, label);
-        std::snprintf(label, sizeof label, "STEP %02d", n.step % kStepsPerBar + 1);
-        dl.text(col2, CapMid {473}, Align::Left, TextStyleId::BodyStrong, p.text1, label);
-        std::snprintf(label, sizeof label, "VEL %d", n.velocity);
-        dl.text(col1, CapMid {495}, Align::Left, TextStyleId::Body, p.text2, label);
-        std::snprintf(label, sizeof label, "LEN %.2f", m.displayLength(n) / 120.0);
-        dl.text(col2, CapMid {495}, Align::Left, TextStyleId::Body, p.text2, label);
+        const float x = pitch.right() + 10;
+        place(x, n.step, n.velocity);
+        char length[24];
+        std::snprintf(length, sizeof length, "LEN %.2f", m.displayLength(n) / 120.0);
+        dl.text(x + kPlaceColumn, CapMid {495}, Align::Left, TextStyleId::Body, p.text2, length);
         Button::draw(dl, ctx, kRollDone, {"DONE"});
     }
 
@@ -999,12 +1022,10 @@ private:
                 selectBar(selStep_ / kStepsPerBar);
             return true;
         }
-        if (contains(m.inner(), x, y) && y >= m.laneRect().y) // VEL and its stems open automation
-        {
-            host_->open("track.motion");
-            return true;
-        }
-        if (! contains(m.keysRect(), x, y) && ! contains(m.gridRect(), x, y))
+        rollLane_ = contains(m.inner(), x, y) && y >= m.laneRect().y;
+        if (rollLane_)
+            laneDown(x);
+        else if (! contains(m.keysRect(), x, y) && ! contains(m.gridRect(), x, y))
             return false; // below the panel: the bottom row takes it
         rollDown_ = true;
         downFirstStep_ = m.firstStep;
@@ -1020,8 +1041,81 @@ private:
         return true;
     }
 
+    // What a drag in the velocity lane sets: the chord of the nearest stem, or the selected note when the finger is at
+    // its stem, on the VEL label or near no other stem. A selected note outside the shown bars is left alone.
+    void laneDown(float x)
+    {
+        const auto& v = view();
+        const auto& m = roll_;
+        const auto away = [&](const RollNote& n) {
+            const auto stem = m.stemColumn(n);
+            return std::abs(stem.x + stem.w / 2 - x);
+        };
+        const RollNote* target = nullptr;
+        float nearest = std::max(kRollDragSlop, m.laneRect().w / static_cast<float>(m.lengthSteps));
+        for (const auto& n : v.notes)
+            if (m.stemShown(n) && away(n) <= nearest)
+            {
+                target = &n;
+                nearest = away(n);
+            }
+        int slot = -1;
+        if (const int idx = selectedIndex(v); idx >= 0)
+        {
+            const auto& n = v.notes[static_cast<std::size_t>(idx)];
+            const bool shown = m.stemShown(n) || (n.step >= m.firstStep && n.step < m.firstStep + m.lengthSteps);
+            if (shown &&
+                (target == nullptr || target->step == n.step || x < m.laneRect().x || away(n) <= kRollDragSlop))
+            {
+                target = &n;
+                slot = n.slot;
+            }
+        }
+        laneVelocity_ = 0;
+        if (target != nullptr)
+            for (const auto& n : v.notes)
+                if (n.step == target->step && (slot < 0 || n.slot == slot))
+                    laneVelocity_ = std::max(laneVelocity_, static_cast<int>(n.velocity));
+        laneSent_ = laneVelocity_;
+        laneTarget_ = target != nullptr ? noteArg(target->step, slot) : 0;
+    }
+
+    bool laneChord() const noexcept { return laneVelocity_ > 0 && laneTarget_ >> 8 == 0; } // it sets a whole chord
+
+    void laneDrag(float y)
+    {
+        const float up = rollDownY_ - y;
+        if (! rollMoved_ && std::abs(up) >= kRollDragSlop)
+        {
+            rollMoved_ = true;
+            laneFrom_ = up > 0 ? kRollDragSlop : -kRollDragSlop; // from here on, so that the value does not jump
+            const int track = host_->state().selectedTrack;
+            if (laneVelocity_ > 0 && trackMode(*host_, track) == 4 && // PLUGIN: every note plays at 127
+                ! trackFlag(*host_, "env.velocitySensitive", track, true))
+            {
+                laneVelocity_ = 0;
+                host_->showToast("Track VELOCITY is OFF");
+            }
+            if (selValid_ && laneChord())
+                clearRollSelection();
+        }
+        if (! rollMoved_ || laneVelocity_ == 0)
+            return;
+        const int velocity =
+            std::clamp(laneVelocity_ + static_cast<int>(std::lround((up - laneFrom_) / kLaneLpxPerVelocity)), 1, 127);
+        if (velocity == laneSent_)
+            return;
+        laneSent_ = velocity;
+        host_->command({"seq.rollVelocity", host_->state().selectedTrack - 1, laneTarget_, velocity});
+    }
+
     void rollDrag(float x, float y)
     {
+        if (rollLane_)
+        {
+            laneDrag(y);
+            return;
+        }
         if (! rollMoved_ && std::hypot(x - rollDownX_, y - rollDownY_) < kRollDragSlop)
             return;
         rollMoved_ = true;
@@ -1048,7 +1142,7 @@ private:
     {
         rollDown_ = false;
         const float x = rollDownX_, y = rollDownY_;
-        if (rollMoved_ || downFirstStep_ != roll_.firstStep || downLength_ != roll_.lengthSteps)
+        if (rollLane_ || rollMoved_ || downFirstStep_ != roll_.firstStep || downLength_ != roll_.lengthSteps)
         {
             lastTapMs_ = -10000;
             return; // a following bar may have replaced the one under the finger
@@ -1621,7 +1715,10 @@ private:
     mutable int selStep_ = 0, selSlot_ = 0; // ROLL: the selected note (0-based step, chord slot)
     mutable bool selValid_ = false;
     mutable bool rollDown_ = false;
-    bool rollMoved_ = false, rollZoom_ = false;
+    bool rollMoved_ = false, rollZoom_ = false, rollLane_ = false;
+    int laneTarget_ = 0, laneVelocity_ = 0, laneSent_ = 0; // the velocity lane's drag: noteArg, the velocity it began
+                                                           // at (0 = no note), the last one sent
+    float laneFrom_ = 0;
     int downFirstStep_ = 0, downLength_ = 0;
     float rollDownX_ = 0, rollDownY_ = 0;
     float zoomRowH_ = PianoRollModel::kDefaultRowH, zoomY_ = 0, zoomAnchor_ = 60;
@@ -1639,6 +1736,8 @@ private:
     mutable std::array<std::array<char, 24>, kTargetColumns> columnText_ {};
     mutable std::array<char, 24> loopText_ {};
     mutable std::array<char, 16> rollLenText_ {}, rollNoteText_ {}; // ROLL: LENGTH / NOTE value texts
+    mutable std::optional<RollNote> stripNote_; // … and the note they show (selectedNote)
+    mutable bool stripNoteRead_ = false;
 };
 
 std::unique_ptr<Widget> makeSequenceBody(const ScreenSpec&, const BodyArgs& a)

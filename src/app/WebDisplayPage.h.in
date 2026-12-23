@@ -63,10 +63,15 @@ const find = s => document.querySelector(s);
 const canvas = find('canvas'), statusText = find('#status'), messageText = find('#message');
 const fullButton = find('#full'), leaveButton = find('#leave'), connectButton = find('#connect');
 const ctx = canvas.getContext('2d', {alpha:false});
-const client = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
-let session = null, pointer = null, position = '', wheel = 0, lastWheel = 0, retryTimer = null;
+// A reload keeps this tab's ID, so the sampler does not take it for another tab.
+let client = '';
+try { client = sessionStorage.getItem('client') || ''; sessionStorage.removeItem('client'); } catch {}
+client ||= Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
+window.addEventListener('pagehide', () => { try { sessionStorage.setItem('client', client); } catch {} });
+window.addEventListener('pageshow', e => { if (e.persisted) try { sessionStorage.removeItem('client'); } catch {} });
+let session = null, pointer = null, position = '', wheel = 0, lastWheel = 0, retryTimer = null, tries = 0;
 function statusLabel(text) {
-  statusText.textContent = text;
+  if (statusText.textContent !== text) statusText.textContent = text;
   statusText.classList.toggle('live', text === 'LIVE');
 }
 function setButtons(live) {
@@ -74,27 +79,29 @@ function setButtons(live) {
   leaveButton.hidden = !live;
   connectButton.hidden = live || session !== null;
 }
-function disconnect(message = '', retry = true) {
+function say(message) {
+  if (messageText.textContent !== message) messageText.textContent = message;
+}
+// The reason stays on the page until a frame arrives. Retries to a missing sampler slow from 1 s to 5 s.
+function disconnect(message = '', retry = true, label = 'CONNECTING') {
   if (document.fullscreenElement) document.exitFullscreen();
   if (session && session.waiting) session.waiting.abort();
   session = pointer = null;
   ctx.clearRect(0,0,800,480);
-  messageText.textContent = message;
+  say(message);
   setButtons(false);
   connectButton.hidden = retry;
   clearTimeout(retryTimer);
   if (retry) {
-    statusLabel('CONNECTING');
-    retryTimer = setTimeout(connect, 1000);
+    statusLabel(label);
+    retryTimer = setTimeout(connect, Math.min(5000, 1000 * 2 ** tries++));
   } else statusLabel('DISCONNECTED');
 }
 function connect() {
   if (session) return;
   clearTimeout(retryTimer);
-  messageText.textContent = '';
   const s = {frame:'0', queue:[], sending:false, image:new ImageData(W, H), waiting:null};
   session = s;
-  statusLabel('CONNECTING');
   setButtons(false);
   refresh(s);
 }
@@ -107,9 +114,12 @@ async function request(s, path, headers) {
       signal:controller.signal, headers:{'X-Drift-Client':client,...headers}});
     if (session !== s) return;
     if (!response.ok) {
-      const why = {403:'This browser could not connect. Reload the page.',
-                   409:'Another tab is connected. Waiting for it to disconnect.'};
-      disconnect(why[response.status] || 'Connection interrupted. Reconnecting…');
+      if (response.status === 409 && path === '/frame') {
+        tries = 0; // a refusal is cheap: ask every second
+        disconnect('Another browser tab is connected. Waiting for it to disconnect.', true, 'WAITING');
+      } else if (response.status === 403)
+        disconnect('This browser could not connect. Reload the page.', false);
+      else disconnect('Connection interrupted. Reconnecting…');
       return;
     }
     const data = response.status === 200 ? await response.arrayBuffer() : null;
@@ -169,14 +179,16 @@ async function refresh(s) {
       else if (!apply(s, result)) return disconnect('Incomplete display frame. Reconnecting…');
       else {
         s.frame = result.frame;
+        tries = 0;
+        say('');
         statusLabel('LIVE');
         setButtons(true);
       }
     }
   }
 }
-leaveButton.onclick = () => { disconnect('', false); messageText.textContent = 'Disconnected.'; };
-connectButton.onclick = connect;
+leaveButton.onclick = () => disconnect('Disconnected.', false);
+connectButton.onclick = () => { tries = 0; say(''); statusLabel('CONNECTING'); connect(); };
 fullButton.onclick = () => canvas.requestFullscreen();
 connect();
 async function send(action) {

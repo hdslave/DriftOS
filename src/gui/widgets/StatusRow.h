@@ -3,6 +3,9 @@
 // middle segments collapse to `…` beyond 560 lpx. Indicators right-aligned to x 1264, 40 apart: PLAY ▶, REC ●, OUT,
 // IN, the SYNC badge when active, and independently enabled DSP usage and CPU temperature.
 // The centre notification slot belongs to toasts and caution chips. MUTE or SOLO sits before the indicators.
+// SAMPLING/EDIT's take has a chip left of IN on every screen (REC T04, ARMED T04; its scene too when another one is
+// shown): the shell opens the take on a tap. MUTE's detail (SOUND 9 · STEPS 7) is left out where it would push the badge
+// over the breadcrumb.
 // The mute latch (freesp16): MUTE LATCH (accent) while its MUTE + TRACK gesture is open, MUTES ARMED (warn) until the
 // armed tracks change.
 #pragma once
@@ -32,6 +35,8 @@ struct StatusRowModel
     bool alignToPads = false;  // align the breadcrumb with the pad grid
     std::span<const std::string_view> stripOwners{}; // the active owner, then those waiting
     int copySource = 0, copyDestination = 0; // while SHIFT holds the step clipboard
+    TakeInFlight take{};
+    int scene = 1; // the one shown
 };
 
 class StatusRow final : public Widget
@@ -42,11 +47,14 @@ public:
     RectF bounds() const noexcept override;
     void build(DrawList&, const UiContext&) const override;
     bool dirty(double nowMs) const override; // REC pulse, MIDI activity
+    // The take's chip as last drawn (empty = none).
+    RectF takeChip() const noexcept { return takeChip_; }
 
     // Which segments are drawn (index into the breadcrumb, -1 = the `…` placeholder) within 560 lpx (UID-300).
     static int layout(std::span<const std::string_view> crumbs, const TextMeasure&, std::array<int, kMaxSegments>& out);
 
 private:
     StatusRowModel model_;
+    mutable RectF takeChip_{};
 };
 } // namespace gui

@@ -112,7 +112,7 @@ constexpr float kChipGripWidth = 74, kChipGripHeight = 44;
 // A finger on the SP-16's resistive panel wanders while it rests and as it lifts, and the unit reports every move of
 // 2 px or more: on a unit, most taps moved up to 15 px and a few more than 20. A touch stays a tap on the device it went
 // down on until it has moved kDragSlop; only then does it drag a device or scroll the chain.
-constexpr float kDragSlop = 40; // canvas units, 25 touchscreen pixels
+constexpr float kDragSlop = touch::kTapSlop;
 // A dragged device scrolls the chain toward an edge once it is this far from where it went down, in that direction.
 constexpr float kRevealSlop = 10;
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
@@ -341,7 +341,7 @@ constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1
 constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, kAudioInItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8,
                                9, 10, 11, kSeqItem, kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
-class TrackPanel final : public Widget, public StripOwner
+class TrackPanel final : public Widget, public StripOwner, public HoldOwner
 {
 public:
     explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host), midiFxKnobs_(a.host), ccStrip_(a.host)
@@ -521,7 +521,7 @@ public:
             return false;
         const float x = touch::x(e), y = touch::y(e);
         if (e.value == touch::kDown)
-            rackTouch_ = {}; // each touch starts afresh: one whose lift went to a popup no longer claims the next
+            rackTouch_ = {}; // each touch starts afresh
         if (rackTouch_.active || (hasRack() && e.value == touch::kDown && contains(rackRect(), x, y)))
             return touchRack(e.value, x, y);
         if (e.value != touch::kDown)
@@ -550,6 +550,7 @@ public:
             }
         return contains(bounds(), x, y);
     }
+    void releaseHold() override { rackTouch_ = {}; } // HoldOwner: a popup takes the lift, so no device stays pressed
 
 private:
     static inline int s_returnFocus = -1; // rt-ok: message thread; the module page opened last (BACK lands on it)
@@ -1047,9 +1048,11 @@ private:
         const auto revision = v ? v->changes : 0;
         if (phase == touch::kDown)
         {
-            const bool hit = x >= layout.left() && x < layout.right() && contains(r, x, y);
-            const bool grip = hit && x < r.x + kChipGripWidth && y < r.y + kChipGripHeight &&
-                              ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
+            const bool device = ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
+            // SHIFT + tap acts on a device alone, so the gap right of it counts too: a finger 5 px off means the device.
+            const RectF target {r.x, r.y, device && state().shift ? kChipPitch : r.w, r.h};
+            const bool hit = x >= layout.left() && x < layout.right() && contains(target, x, y);
+            const bool grip = hit && device && x < r.x + kChipGripWidth && y < r.y + kChipGripHeight;
             rackTouch_ = {true, false, grip, state().shift, state().scene, state().selectedTrack,
                           hit ? pos : -1, -1, x, y, layout.scroll, revision};
             return true;
@@ -1063,7 +1066,7 @@ private:
             return true;
         }
         const float dx = x - rackTouch_.x, dy = y - rackTouch_.y;
-        rackTouch_.dragged |= std::max(std::abs(dx), std::abs(dy)) >= kDragSlop;
+        rackTouch_.dragged |= touch::pastTap(dx, dy);
         if (rackTouch_.dragged)
         {
             if (rackTouch_.grip)
@@ -1106,7 +1109,8 @@ private:
         // A tap acts where the finger went down (inside the panel): the lift may have wandered past its edge.
         if (gesture.position < 0)
         {
-            openRack(slots.front(), false);
+            if (! gesture.shift) // SHIFT + tap bypasses a device: one that misses them all does nothing
+                openRack(slots.front(), false);
             return true;
         }
         const auto slot = slots[static_cast<std::size_t>(gesture.position)];
@@ -1149,7 +1153,9 @@ private:
                 draw::controlFace(dl, p, face, p.surface1, tk::radiusS);
                 dl.stroke(face, sv.bypass ? p.warn : colour, 1, tk::radiusS);
             }
-            if (rackTouch_.active && rackTouch_.grip && rackTouch_.dragged && i == rackTouch_.target)
+            // The place under the finger, or the one a dragged device goes to.
+            if (rackTouch_.active &&
+                (rackTouch_.dragged ? rackTouch_.grip && i == rackTouch_.target : i == rackTouch_.position))
                 dl.stroke(face, p.accent, 3, tk::radiusS);
             else if (i == cursor && face.w == r.w) // the rotary's place: a push opens it (or adds a device there)
             {

@@ -80,7 +80,6 @@ void Route::frame(const SettingsValues& prefs, const std::optional<std::string>&
     const auto transport = prefs.get("driftnet.transport", 0) >= 0.5f ? Transport::Vban : Transport::DriftNet;
     if (transport_ == transport && mode_ == mode && buses_ == buses && stereo_ == stereo && launch == launch_)
         return;
-    const bool settle = mode_ != -2 && (mode == 1 || mode == 2);
     transport_ = transport;
     mode_ = mode;
     buses_ = buses;
@@ -115,9 +114,6 @@ void Route::frame(const SettingsValues& prefs, const std::optional<std::string>&
         requestedTransport_ = transport;
         requestedBuses_ = buses;
         requestedStereo_ = stereo;
-        // Do not briefly stream to an intermediate destination when the
-        // encoder moves between Auto and Off. Stopping is always immediate.
-        startAfter_ = settle ? base::os::monotonicNs() + 350'000'000 : 0;
     }
     if (! worker_.joinable())
     {
@@ -194,8 +190,6 @@ void Route::run()
                 mode = request_;
                 busMode = requestedBuses_;
                 stereoMode = requestedStereo_;
-                if (moved)
-                    retry = startAfter_;
             }
             // STEREO BUSES and STEREO TRACKS alone keep the route: the Mac's
             // lease, its key and the network address. The check below starts
@@ -205,7 +199,7 @@ void Route::run()
                 stop();
                 close();
                 lease.stop();
-                next = blocked = 0;
+                next = retry = blocked = 0;
                 watching = false;
                 report(mode.empty() ? "OFF" : "STARTING");
             }

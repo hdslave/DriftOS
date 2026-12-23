@@ -7,6 +7,10 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <map>
+#include <random>
+#include <vector>
+
 using namespace domain::arrangement;
 
 namespace
@@ -109,4 +113,77 @@ TEST_CASE("arrangement: the row limit")
     CHECK_FALSE(insertRow(bus.project(), 0, rowOf(0, 0)));
     CHECK_FALSE(duplicateRow(bus.project(), 0));
     CHECK(deleteRow(bus.project(), 0));
+}
+
+TEST_CASE("arrangement: every edit reports how the rows moved, UNDO brings a deleted row back as itself")
+{
+    edit::CommandBus bus;
+    std::vector<int> ids;                  // a list that only hears of the edits
+    std::map<int, model::Section> content; // what the row with this id was inserted with
+    std::map<std::uint32_t, int> gone;     // by the deletion's number
+    int next = 0, back = 0;
+    bool history = false; // UNDO or REDO runs: a row it inserts was there before
+    bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) {
+        CHECK(c.touches(edit::Structure::Arrangement));
+        for (const auto& e : c.rowEdits())
+        {
+            CHECK((! history || e.from >= 0 || e.deletion != 0));
+            int id = e.from < 0 && e.deletion == 0 ? next++ : -1;
+            if (e.from >= 0)
+            {
+                id = ids[static_cast<std::size_t>(e.from)];
+                ids.erase(ids.begin() + e.from);
+            }
+            else if (e.deletion != 0)
+            {
+                REQUIRE(gone.contains(e.deletion));
+                id = gone[e.deletion];
+                ++back;
+            }
+            if (e.to >= 0)
+                ids.insert(ids.begin() + e.to, id);
+            else
+                CHECK(gone.emplace(e.deletion, id).second); // a number of its own
+        }
+        const auto& now = p.arrangement.sections;
+        REQUIRE(now.size() == ids.size());
+        for (std::size_t i = 0; i < now.size(); ++i)
+        {
+            const auto [known, isNew] = content.emplace(ids[i], now[i]);
+            CHECK((isNew || known->second == now[i]));
+        }
+    });
+    std::mt19937 rng(7);
+    const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+    RowClipboard clip;
+    for (int i = 0; i < 600; ++i)
+    {
+        CAPTURE(i);
+        const auto& p = bus.project();
+        const int n = rowCount(p);
+        if (i % 50 == 20) // a recording pass: the edits made in it are undone as one
+            bus.beginGroup("RECORD");
+        if (i % 50 == 25)
+            bus.endGroup();
+        auto row = rowOf(pick(16), pick(16));
+        row.repeats = 1 + pick(99);
+        const int kind = n == 0 ? 0 : pick(9);
+        history = kind >= 6;
+        switch (kind)
+        {
+        case 0: run(bus, insertRow(p, pick(n + 1), row)); break;
+        case 1: run(bus, appendRow(p, row)); break;
+        case 2: run(bus, duplicateRow(p, pick(n))); break;
+        case 3: run(bus, moveRow(p, pick(n), pick(n))); break;
+        case 4: run(bus, deleteRow(p, pick(n))); break;
+        case 5:
+            clip.copy(p, pick(n));
+            run(bus, clip.pasteBefore(p, pick(n + 1)));
+            break;
+        case 6:
+        case 7: bus.undo(); break;
+        default: bus.redo(); break;
+        }
+    }
+    CHECK(back > 20);
 }

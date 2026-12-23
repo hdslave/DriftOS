@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <span>
 #include <vector>
 
 namespace domain::midifx
@@ -48,8 +49,6 @@ constexpr double kQuietSamples = 4.0;  // no note this near the cut
 constexpr double kCutStep = 1.0 / 96;  // the cut's search step …
 constexpr double kCutRange = 0.5;      // … within half a step of the pass boundary
 constexpr double kChordSteps = 1.0 / 48; // one OFFSET unit
-constexpr int kChordVelocity = 2;
-constexpr double kChordLength = 0.25;
 constexpr double kOffsetsPerStep = model::musictime::kOffsetsPerStep;
 constexpr int kMaxOffset = model::musictime::kMaxOffset; // a step's OFFSET (model::StepCell::offset)
 constexpr double kWrapSteps = 0.5 / kOffsetsPerStep;     // nearer the loop's end than half an OFFSET unit: step 1
@@ -65,16 +64,27 @@ struct Note
     int condition = model::condition::kAlways;
 };
 
+struct ChordNote
+{
+    int key = 0, vel = 0;
+    double len = 0; // steps
+};
+
 struct Chord
 {
     double x = 0; // steps from the frozen pattern's start
-    int vel = 0;
-    double len = 0;
-    std::array<int, kChordMax> keys {};
+    std::array<ChordNote, kChordMax> notes {};
     int n = 0;
     int step = -1, offset = 0;
     int condition = model::condition::kAlways;
-    bool has(int key) const noexcept { return std::find(keys.begin(), keys.begin() + n, key) != keys.begin() + n; }
+    std::span<ChordNote> sounding() noexcept { return std::span {notes}.first(static_cast<std::size_t>(n)); }
+    ChordNote* find(int key) noexcept
+    {
+        const auto s = sounding();
+        const auto it = std::ranges::find(s, key, &ChordNote::key);
+        return it != s.end() ? &*it : nullptr;
+    }
+    void add(const ChordNote& note) noexcept { notes[static_cast<std::size_t>(n++)] = note; }
 };
 
 std::size_t at(int i) noexcept { return static_cast<std::size_t>(i); }
@@ -565,30 +575,23 @@ std::vector<Chord> fit(std::vector<Note> notes, int steps, double swing, int cho
         Chord c;
         c.condition = notes[i].condition;
         c.x = notes[i].at;
-        c.vel = notes[i].vel;
-        c.len = notes[i].len;
-        c.keys[0] = notes[i].key;
-        c.n = 1;
+        c.add({notes[i].key, notes[i].vel, notes[i].len});
         taken[i] = true;
         for (std::size_t j = i + 1; j < notes.size() && notes[j].at - c.x <= kChordSteps; ++j)
         {
             if (taken[j] || notes[j].condition != c.condition)
                 continue;
-            if (c.has(notes[j].key)) // the same key twice at once: one note, the louder (and longer) one
+            if (auto* same = c.find(notes[j].key)) // the same key twice at once: one note, the louder (and longer) one
             {
                 taken[j] = true;
                 ++r.merged;
-                if (c.n == 1)
-                {
-                    c.vel = std::max(c.vel, notes[j].vel);
-                    c.len = std::max(c.len, notes[j].len);
-                }
+                same->vel = std::max(same->vel, notes[j].vel);
+                same->len = std::max(same->len, notes[j].len);
             }
-            else if (c.n < chordMax && std::abs(notes[j].vel - c.vel) <= kChordVelocity &&
-                     std::abs(notes[j].len - c.len) <= kChordLength)
+            else if (c.n < chordMax)
             {
                 taken[j] = true;
-                c.keys[at(c.n++)] = notes[j].key;
+                c.add({notes[j].key, notes[j].vel, notes[j].len});
             }
         }
         chords.push_back(c);
@@ -664,12 +667,11 @@ std::vector<Chord> fit(std::vector<Note> notes, int steps, double swing, int cho
                 near = &o;
             }
         }
-        for (int k = 0; k < c.n; ++k)
+        for (const auto& note : c.sounding())
         {
-            const int key = c.keys[at(k)];
-            if (near != nullptr && ! near->has(key) && near->n < chordMax)
+            if (near != nullptr && near->find(note.key) == nullptr && near->n < chordMax)
             {
-                near->keys[at(near->n++)] = key;
+                near->add(note);
                 ++r.moved;
             }
             else
@@ -934,13 +936,15 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     if (passes > 1)
         keepPasses(*np, src, sc, target, track, length, passes, heard.swing, f.report);
     constexpr auto& kNoteLocks = model::kNoteSlots;
+    const double hair = kTwinSamples / heard.sps; // a length is heard to the sample
     for (auto& c : chords)
     {
         // The printed chord holds at most eight voices. Sort only the sounding prefix.
         for (int i = 1; i < c.n; ++i)
-            for (int j = i; j > 0 && c.keys[at(j - 1)] > c.keys[at(j)]; --j)
-                std::swap(c.keys[at(j - 1)], c.keys[at(j)]);
-        const int root = c.keys[0] - heard.transpose;
+            for (int j = i; j > 0 && c.notes[at(j - 1)].key > c.notes[at(j)].key; --j)
+                std::swap(c.notes[at(j - 1)], c.notes[at(j)]);
+        const auto voices = c.sounding();
+        const int root = voices[0].key - heard.transpose;
         if (root < 0 || root > kMaxNote)
         {
             f.report.dropped += c.n;
@@ -948,20 +952,30 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
         }
         auto& cell = np->cells[at(track)][at(c.step)];
         cell.trig = model::Trig::Full;
-        cell.velocity = static_cast<std::uint8_t>(std::clamp(c.vel, 1, 127));
+        const int loudest = std::ranges::max(voices, {}, &ChordNote::vel).vel;
+        cell.velocity = static_cast<std::uint8_t>(std::clamp(loudest, 1, 127));
         cell.offset = static_cast<std::int8_t>(c.offset);
         cell.retrig = 0;
         lock(*np, c.step, track, kNoteLocks[0], root);
         lock(*np, c.step, track, model::LockSlot::Strum, 0);
         for (int k = 1; k < kChordMax && ! as1; ++k)
             if (k < c.n)
-                lock(*np, c.step, track, kNoteLocks[at(k)], c.keys[at(k)] - c.keys[0]);
+                lock(*np, c.step, track, kNoteLocks[at(k)], voices[at(k)].key - voices[0].key);
             else if (tr.midi.notes[at(k)] != 0)
                 lock(*np, c.step, track, kNoteLocks[at(k)], 0); // OFF: no note of the track's own added
         lock(*np, c.step, track, model::LockSlot::MidiVelocity, cell.velocity);
-        if (c.len < kMinLength - 1e-9)
-            f.report.shortNotes += c.n;
-        lock(*np, c.step, track, model::LockSlot::MidiLength, std::clamp(c.len, kMinLength, kMaxLength));
+        const double longest = std::clamp(std::ranges::max(voices, {}, &ChordNote::len).len, kMinLength, kMaxLength);
+        lock(*np, c.step, track, model::LockSlot::MidiLength, longest);
+        for (std::size_t k = 0; k < voices.size(); ++k) // the notes that are softer or end sooner hold their own
+        {
+            if (voices[k].vel < cell.velocity)
+                lock(*np, c.step, track, model::kNoteVelSlots[k],
+                     static_cast<double>(std::max(voices[k].vel, 1)) / cell.velocity);
+            if (const double own = std::max(voices[k].len, kMinLength); own < longest - hair)
+                lock(*np, c.step, track, model::kNoteLenSlots[k], own);
+            if (voices[k].len < kMinLength - hair)
+                ++f.report.shortNotes;
+        }
         if (tr.seq.retriggerCount > 1)
             lock(*np, c.step, track, model::LockSlot::RetriggerCount, 1);
         if (c.offset == 0 && tr.seq.offset != 0)

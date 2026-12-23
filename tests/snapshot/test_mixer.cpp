@@ -262,23 +262,38 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
         // The upper edge of the larger mute target used to be part of the fader.
         const float volume = fx.values.get("track.volume", scope);
         const float edgeY = 371 * gui::touch::kToCanvas;
+        const int selected = fx.shell->state().selectedTrack;
+        REQUIRE(selected != 16);
         touch(cx, edgeY, gui::touch::kDown);
+        CHECK(fx.values.get("track.mute", scope) == 1); // on the touch, not the lift
         touch(cx, edgeY, gui::touch::kUp);
-        CHECK(fx.shell->state().selectedTrack == 16);
         CHECK(fx.values.get("track.mute", scope) == 1);
         CHECK(fx.values.get("track.volume", scope) == volume);
         touch(cx, chipY, gui::touch::kDown);
-        touch(cx, chipY, gui::touch::kUp, 550);
-        CHECK(fx.values.get("track.solo", scope) == 1);
-        fx.shell->state().shift = true;
-        touch(cx, chipY, gui::touch::kDown);
-        touch(cx, chipY, gui::touch::kUp);
+        touch(cx, chipY, gui::touch::kDrag, 900);
+        touch(cx, chipY, gui::touch::kUp, 900);
+        CHECK(fx.values.get("track.mute", scope) == 0); // a long hold is the same one toggle, and no solo
         CHECK(fx.values.get("track.solo", scope) == 0);
+        fx.shell->state().shift = true;
+        for (const float want : {1.0f, 0.0f})
+        {
+            touch(cx, chipY, gui::touch::kDown);
+            CHECK(fx.values.get("track.solo", scope) == want);
+            touch(cx, chipY, gui::touch::kUp);
+            CHECK(fx.values.get("track.solo", scope) == want);
+        }
+        CHECK(fx.values.get("track.mute", scope) == 0);
         fx.shell->state().shift = false;
+        // The finger slides over the meter: the mute stays, the fader does not move.
         touch(cx, chipY, gui::touch::kDown);
         touch(cx, chipY - 80, gui::touch::kDrag);
-        touch(cx, chipY, gui::touch::kUp);
+        touch(cx, chipY - 160, gui::touch::kDrag);
+        touch(cx, chipY, gui::touch::kUp, 550);
         CHECK(fx.values.get("track.mute", scope) == 1);
+        CHECK(fx.values.get("track.solo", scope) == 0);
+        CHECK(fx.values.get("track.volume", scope) == volume);
+        CHECK(fx.shell->state().selectedTrack == selected);
+        fx.shell->selectTrack(16);
         // Track 16 is selected: a touch at the top of its meter moves nothing, the drag down carries the fader to 0.
         touch(cx, layout.meter.y + 1, gui::touch::kDown);
         CHECK(fx.values.get("track.volume", scope) == volume);
@@ -480,6 +495,99 @@ struct Toucher
     }
 };
 } // namespace
+
+TEST_CASE("snapshot.mixer: a number mutes its track and never selects it, on every pixel around it",
+          "[snapshot][wide-mixer][mute-numbers]")
+{
+    snapshot::ShellFixture fx(false);
+    REQUIRE(fx.shell->open("mixer"));
+    fx.settle();
+    auto& state = fx.shell->state();
+    const Toucher touch {fx};
+    constexpr float px = gui::touch::kToCanvas;
+    fx.shell->selectTrack(3);
+    // The numbers' band in panel pixels: from the meters' foot to the strips' end, tracks 1 to 16 without a gap.
+    const auto first = gui::ChannelStrip::numberHit(1), last = gui::ChannelStrip::numberHit(base::kTracks);
+    const auto pixel = [](float canvas) { return static_cast<int>(std::ceil(canvas / px - 0.01f)); };
+    const int x0 = pixel(first.x), x1 = pixel(last.right()), y0 = pixel(first.y), y1 = pixel(first.bottom());
+    REQUIRE(x1 - x0 == 36 * base::kTracks);
+    REQUIRE(y1 - y0 >= 33);
+    int wrongTrack = 0, selected = 0;
+    for (int x = x0; x < x1; ++x)
+        for (const int y : {y0, (y0 + y1) / 2, y1 - 1})
+        {
+            const auto scope = state.trackScope((x - x0) / 36 + 1);
+            const float before = fx.values.get("track.mute", scope);
+            touch(static_cast<float>(x) * px, static_cast<float>(y) * px, gui::touch::kDown);
+            wrongTrack += fx.values.get("track.mute", scope) == before;
+            touch(static_cast<float>(x) * px, static_cast<float>(y) * px, gui::touch::kUp);
+            selected += state.selectedTrack != 3;
+        }
+    CHECK(wrongTrack == 0);
+    CHECK(selected == 0);
+    // One pixel higher is the meter: it still selects, and mutes nothing.
+    const auto scope = state.trackScope(5);
+    const float before = fx.values.get("track.mute", scope);
+    const auto meter = gui::ChannelStrip::mixerLayout(5, true, true).meter;
+    touch(meter.x + meter.w / 2, static_cast<float>(y0 - 1) * px, gui::touch::kDown);
+    touch(meter.x + meter.w / 2, static_cast<float>(y0 - 1) * px, gui::touch::kUp);
+    CHECK(state.selectedTrack == 5);
+    CHECK(fx.values.get("track.mute", scope) == before);
+}
+
+TEST_CASE("snapshot.mixer: holding a number never solos, and TOUCH BUTTON RESPONSE ON RELEASE waits for the lift",
+          "[snapshot][wide-mixer][mute-numbers]")
+{
+    snapshot::ShellFixture fx(false);
+    const bool release = GENERATE(false, true);
+    const bool wasMuted = GENERATE(false, true);
+    CAPTURE(release, wasMuted);
+    fx.values.set("ui.touchRelease", 0, release ? 1.0f : 0.0f);
+    REQUIRE(fx.shell->open("mixer"));
+    fx.settle();
+    auto& state = fx.shell->state();
+    const Toucher touch {fx};
+    fx.shell->selectTrack(3);
+    const auto scope = state.trackScope(7);
+    const auto r = gui::ChannelStrip::numberHit(7);
+    const float x = r.x + r.w / 2, y = r.y + r.h / 2;
+    const auto mute = [&] { return fx.values.get("track.mute", scope) >= 0.5f; };
+    const auto solo = [&] { return fx.values.get("track.solo", scope) >= 0.5f; };
+    fx.values.set("track.mute", scope, wasMuted ? 1.0f : 0.0f);
+
+    touch(x, y, gui::touch::kDown);
+    CHECK(mute() == (release ? wasMuted : ! wasMuted));
+    touch(x, y, gui::touch::kUp);
+    CHECK(mute() == ! wasMuted);
+    CHECK_FALSE(solo());
+    fx.values.set("track.mute", scope, wasMuted ? 1.0f : 0.0f);
+
+    touch(x, y, gui::touch::kDown);
+    fx.now += 600;
+    touch(x + 3, y, gui::touch::kDrag); // a finger that rests there changes nothing more
+    CHECK(mute() == (release ? wasMuted : ! wasMuted));
+    fx.now += 600;
+    touch(x + 3, y, gui::touch::kUp);
+    CHECK(mute() == ! wasMuted);
+    CHECK_FALSE(solo());
+    fx.values.set("track.mute", scope, wasMuted ? 1.0f : 0.0f);
+
+    state.shift = true; // SHIFT is the solo
+    touch(x, y, gui::touch::kDown);
+    CHECK(solo() == ! release);
+    state.shift = false; // let go of just before the finger
+    touch(x, y, gui::touch::kUp);
+    CHECK(solo());
+    CHECK(mute() == wasMuted);
+    fx.values.set("track.solo", scope, 0);
+
+    touch(x, y, gui::touch::kDown); // sliding off: the touch's mute stays; ON RELEASE it is cancelled
+    touch(x, y - 120, gui::touch::kDrag);
+    touch(x, y, gui::touch::kUp);
+    CHECK(mute() == (release ? wasMuted : ! wasMuted));
+    CHECK_FALSE(solo());
+    CHECK(state.selectedTrack == 3);
+}
 
 TEST_CASE("snapshot.mixer: the first touch on a fader selects its track, a second touch and drag moves it",
           "[snapshot][wide-mixer]")

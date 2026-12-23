@@ -3,8 +3,11 @@
 //   field   the stereo field as half a disc: the level in every direction (StereoField) from the disc's middle
 //           outward, filled, and the held level as a line. Rings and the two lines at ±45° (only left, only right)
 //           under it.
-//   scope   the vectorscope: every point of the signal at (SIDE, MID), left up the left edge and right up the right
+//   scope   the goniometer: every point of the signal at (SIDE, MID), left up the left edge and right up the right
 //           one, glowing for TRAIL. The diamond is full scale at 0 dB of ZOOM.
+//
+// The page shows one of them at a time and draws only that one. clearScope() when it changes, so that the goniometer
+// starts dark.
 //
 // Both take the accent where left and right agree (|SIDE| < |MID|) and turn toward the warning and the record red beyond
 // ±45°, where a sum to mono cancels: the louder the sound there, the more, so a quiet wash of it stays calm.
@@ -28,7 +31,7 @@ class StereoPainter
 {
 public:
     // In canvas lpx. The disc's middle is at (kFieldW / 2, kFieldH) of its picture, the diamond's at its picture's.
-    static constexpr float kFieldW = 552, kFieldH = 280, kFieldRadius = 272, kScopeSide = 256;
+    static constexpr float kFieldW = 552, kFieldH = 280, kFieldRadius = 272, kScopeSide = 304;
     static constexpr float kFieldTopDb = -10.0f, kRingDb = 10.0f; // the disc's edge; a ring every so much under it
     struct Inks
     {

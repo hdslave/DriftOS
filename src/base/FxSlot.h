@@ -38,19 +38,40 @@ constexpr bool isFxSend(FxSlot slot) noexcept
 {
     return effectScope(slot) == FxScope::Send;
 }
-using InsertOrder = std::array<std::uint8_t, kInsertsPerTrack>;
+// The order a chain's devices run in, as places of its slot list above: a device moves without changing its address.
+using InsertOrder = std::array<std::uint8_t, kInsertFxSlots.size()>;
+using SendOrder = std::array<std::uint8_t, kSendFxSlots.size()>;
+using MasterOrder = std::array<std::uint8_t, kMasterFxSlots.size()>;
 inline constexpr InsertOrder kDefaultInsertOrder {0, 1, 2, 3, 4, 5};
+inline constexpr SendOrder kDefaultSendOrder {0, 1, 2, 3};
+inline constexpr MasterOrder kDefaultMasterOrder {0, 1, 2, 3, 4, 5};
 
-constexpr InsertOrder validInsertOrder(const InsertOrder& candidate) noexcept
+// The candidate if it names every place once, else (a damaged file) the default order.
+template <std::size_t N>
+constexpr std::array<std::uint8_t, N> validOrder(const std::array<std::uint8_t, N>& candidate) noexcept
 {
+    std::array<std::uint8_t, N> standard {};
     unsigned seen = 0;
-    for (unsigned unit : candidate)
+    for (std::size_t i = 0; i < N; ++i)
     {
-        if (unit >= kInsertsPerTrack || (seen & (1u << unit)) != 0)
-            return kDefaultInsertOrder;
-        seen |= 1u << unit;
+        standard[i] = static_cast<std::uint8_t>(i);
+        if (candidate[i] < N)
+            seen |= 1u << candidate[i];
     }
-    return candidate;
+    return seen == (1u << N) - 1 ? candidate : standard;
+}
+constexpr InsertOrder validInsertOrder(const InsertOrder& candidate) noexcept { return validOrder(candidate); }
+
+// A chain's slots in the order its devices run.
+template <std::size_t N>
+constexpr std::array<FxSlot, N> inOrder(const std::array<FxSlot, N>& slots,
+                                        const std::array<std::uint8_t, N>& order) noexcept
+{
+    auto out = slots;
+    const auto places = validOrder(order);
+    for (std::size_t i = 0; i < N; ++i)
+        out[i] = slots[places[i]];
+    return out;
 }
 constexpr FxSlot insertFxSlot(int unit) noexcept { return kInsertFxSlots[static_cast<std::size_t>(unit)]; }
 constexpr int insertFxUnit(FxSlot slot) noexcept

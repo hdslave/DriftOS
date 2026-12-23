@@ -35,7 +35,6 @@ private:
     mutable std::mutex mutex_; // never held over a network call or join
     int requestedBuses_ = 0, requestedStereo_ = 0;
     std::string request_, state_ = "OFF";
-    std::int64_t startAfter_ = 0;
     std::atomic<bool> quit_{false};
     base::os::Event event_;
     base::os::Thread worker_;

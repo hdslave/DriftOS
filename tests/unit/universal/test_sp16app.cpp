@@ -147,6 +147,7 @@ TEST_CASE("sp16app: an insert effect on a bus is its Sp16BusFx node", "[universa
                      {{"effectType", Var::ofString(std::string(stockType))}},
                      {Node {"Sp16BusFx",
                             {{"effectType", Var::ofString(std::string(ours))},
+                             {"bType2", Var::ofInt(1)},
                              {"params", knobs({0.25, 0.5, 0.5, 0.5, 0.5, 0.75})}},
                             {}}}};
     };
@@ -183,7 +184,9 @@ TEST_CASE("sp16app: an insert effect on a bus is its Sp16BusFx node", "[universa
         auto& p = *imported.value().project;
         restoreTristanInline(stock, p);
         CHECK(p.scenes[0].masterFx.type == model::EffectType::InsertDelay);
+        CHECK(p.scenes[0].masterFx.type2 == 0); // KILL INPUT is this app's own: bType2 is not it
         CHECK(p.scenes[0].sendFx.type == model::EffectType::ParametricEq2);
+        CHECK(p.scenes[0].sendFx.type2 == 1);
     }
     SECTION("ignored while the stock node holds a bus effect of its own")
     {

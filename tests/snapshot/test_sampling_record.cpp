@@ -90,6 +90,85 @@ TEST_CASE("sampling record: while a take records, SAMPLING/EDIT's overview shows
 
 namespace
 {
+// SAMPLING/EDIT open on the selected track while its take (REC LENGTH OFF) records.
+struct RunningTake
+{
+    RunningTake()
+    {
+        REQUIRE(hub.ring.allocate(1 << 20));
+        auto& s = hub.status;
+        s.takeTrack = (fx.shell->state().selectedTrack - 1) & (base::kTracks - 1);
+        s.takeScene = (fx.shell->state().scene - 1) & (base::kScenes - 1);
+        s.takeSeq = 1;
+        s.takeStart = 0;
+        s.state = static_cast<std::int32_t>(base::capture::RecState::Recording);
+        sampling.hub = &hub;
+        fx.views["sampling"] = &sampling;
+    }
+    void record(float level, int seconds)
+    {
+        const std::vector<float> x(2205, level);
+        for (int i = 0; i < 20 * seconds; ++i)
+            hub.ring.write(x.data(), x.data(), 2205);
+    }
+    // One screen frame: the waveform's columns of at least that height in the editor (all 306 = its whole span).
+    int columns(float height)
+    {
+        fx.settle(1);
+        int n = 0;
+        for (const auto& c : fx.dl.commands())
+            n += c.op == DrawCmd::Op::Fill && c.rect.w < 3.5f && c.rect.h > height && c.rect.h < 200 && c.rect.y > 196 &&
+                 c.rect.bottom() < 472;
+        return n;
+    }
+
+    base::capture::CaptureHub hub; // before the fixture: the screen's teardown still reads the view
+    gui::screens::SamplingView sampling;
+    snapshot::ShellFixture fx;
+};
+} // namespace
+
+TEST_CASE("sampling record: back in the middle of a long take, the waveform is caught up over some frames",
+          "[snapshot][sampling]")
+{
+    RunningTake take;
+    take.record(0.5f, 14); // the editor spans 16 s
+    REQUIRE(take.fx.shell->open("sampling.edit"));
+    constexpr int kAll = 306 * 14 / 16;
+    const int first = take.columns(40);
+    CHECK(first > 0);
+    CHECK(first <= kAll / 8); // one frame does not read it all
+    int last = first;
+    for (int i = 0; i < 12; ++i)
+        last = take.columns(40);
+    CHECK(std::abs(last - kAll) <= 1);
+    CHECK(take.fx.shell->dirty(take.fx.now)); // and a running take asks for its frames
+}
+
+TEST_CASE("sampling record: a take shown again after another track has its waveform in the right place",
+          "[snapshot][sampling]")
+{
+    RunningTake take;
+    auto& shell = *take.fx.shell;
+    REQUIRE(shell.open("sampling.edit"));
+    take.record(0.5f, 2);
+    for (int i = 0; i < 4; ++i)
+        take.columns(40);
+    CHECK(std::abs(take.columns(40) - 306 * 2 / 4) <= 1); // the editor spans 4 s
+
+    const int own = shell.state().selectedTrack;
+    shell.selectTrack(own % base::kTracks + 1);
+    CHECK(take.columns(4) == 0);
+    take.record(0.05f, 12);
+    shell.selectTrack(own);
+    for (int i = 0; i < 12; ++i)
+        take.columns(40);
+    CHECK(std::abs(take.columns(40) - 306 * 2 / 16) <= 1); // now 16 s: the loud start is an eighth of it
+    CHECK(std::abs(take.columns(4) - 306 * 14 / 16) <= 1);
+}
+
+namespace
+{
 // The shell with the commands it sends ("id a b c"), as the app's track area would get them.
 struct LiveFixture
 {

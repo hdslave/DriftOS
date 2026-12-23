@@ -39,10 +39,6 @@ struct SequenceView : SequenceControls
     int playStep = 0;                                          // 1–128 while the transport plays this pattern, 0 = none
     double retriggerSwing = 0.0;
     float playFraction = 0;                                    // position inside the playing step 0–1
-    // The recorded note held right now on the selected track while REC plays (the roll's growing rectangle):
-    // 0-based track and pattern step, −1 = none; recHeldSteps grows while the pad or key is held (in steps).
-    int recTrack = -1, recStep = -1;
-    float recHeldSteps = 0.0f;
     int sliceCount = 0;                                        // playable slices in the selected sample
     // GENERATE: the grid shows the rhythm the track will play. `programmed` is the stored triggers underneath it
     // (bit s = step s holds one), so CLEAR still counts those.
@@ -53,5 +49,6 @@ struct SequenceView : SequenceControls
     base::StepMask programmed {};
     base::StepMask stepOffsets{}; // QUANTIZE clears step offsets, never the track default
     std::span<const gui::RollNote> notes {}; // the track's sounding notes when noteTrack (derived from its steps)
+    std::span<const gui::RollHold> held {};  // its steps being recorded from keys and pads still held
 };
 } // namespace gui::screens

@@ -1,5 +1,5 @@
-// GENERATE live: a knob turned while the pattern plays (DRIFT, SMOOTH, WOGGLE with FREE SLIDE) moves notes that a block
-// has already seen ahead. Each note still sounds exactly once: none is dropped, none plays twice.
+// GENERATE live: a knob turned while the pattern plays (DRIFT, SMOOTH, GROOVE's WOGGLE) moves notes that a block has
+// already seen ahead. Each note still sounds exactly once: none is dropped, none plays twice.
 #include "SeqRig.h"
 #include "engine/mix/Mixer.h"
 
@@ -130,32 +130,6 @@ TEST_CASE("GENERATE: turning DRIFT while it plays neither drops nor repeats a no
     }
 }
 
-TEST_CASE("GENERATE: turning WOGGLE with FREE SLIDE neither drops nor repeats a hit", "[seq][generative][live]")
-{
-    GenSpec g;
-    g.enabled = true;
-    g.hits = 1;
-    g.length = 16;
-    g.rate = 0;
-    g.smooth = 0;
-    g.disturb = 0;
-    g.seed = 3;
-    g.dest = engine::seq::kGenToSlide;
-    g.slide = 1;
-    g.woggle = 50;
-    for (const int every : {1, 8})
-    {
-        CAPTURE(every);
-        const auto c = play(g, 16, 128.0, [every](GenSpec& s, int b) { s.woggle = triangle(b / every, 100); });
-        CHECK(c.missing == 0);
-        CHECK(c.doubled == 0);
-    }
-    g.slide = 0; // GRID: whole steps
-    const auto c = play(g, 16, 128.0, [](GenSpec& s, int b) { s.woggle = triangle(b, 100); });
-    CHECK(c.missing == 0);
-    CHECK(c.doubled == 0);
-}
-
 TEST_CASE("GENERATE: a new PLAY hears every step again", "[seq][generative][live]")
 {
     auto g = fourOnFloor();
@@ -220,8 +194,6 @@ TEST_CASE("GROOVE plays all tracks once per grid point at maximum swing", "[seq]
     g.groove = true;
     g.hits = 16;
     g.woggle = 100;
-    g.dest |= engine::seq::kGenToSlide;
-    g.slide = 1;
     for (int t = 0; t < base::kTracks; ++t)
     {
         p.loops.rate[static_cast<std::size_t>(t)] = model::trackloop::rateOf(t % model::trackloop::kRates);
@@ -272,22 +244,21 @@ TEST_CASE("GROOVE keeps every hit during live depth sweeps", "[seq][generative][
     }
 }
 
-TEST_CASE("Changing GROOVE during a slide keeps each source hit exactly once", "[generative][live]")
+TEST_CASE("Changing GROOVE keeps a still cell's hits exactly once", "[generative][live]")
 {
     auto g = fourOnFloor();
     g.hits = 1;
     g.woggle = 75;
-    g.dest = engine::seq::kGenToSlide;
+    g.drift = 100;
+    g.dest = engine::seq::kGenToVel; // PATCH leaves the rhythm still, so both modes hit the same steps
     for (const auto rate : {model::TrackRate::Sixteenth, model::TrackRate::Eighth})
-        for (const int slide : {0, 1})
-            for (const int every : {1, 100, 317})
-            {
-                CAPTURE(static_cast<int>(rate), slide, every);
-                g.slide = static_cast<std::uint8_t>(slide);
-                const auto c = play(g, 16, 128.0, [every](GenSpec& s, int b) { s.groove = (b / every) % 2 != 0; }, rate);
-                CHECK(c.missing == 0);
-                CHECK(c.doubled == 0);
-            }
+        for (const int every : {1, 100, 317})
+        {
+            CAPTURE(static_cast<int>(rate), every);
+            const auto c = play(g, 16, 128.0, [every](GenSpec& s, int b) { s.groove = (b / every) % 2 != 0; }, rate);
+            CHECK(c.missing == 0);
+            CHECK(c.doubled == 0);
+        }
 }
 
 TEST_CASE("FUNKY ROLL listens to the live mixer at the hit, after the swing lookahead", "[generative][live][roll]")

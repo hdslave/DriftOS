@@ -17,12 +17,14 @@
 //                 (0 = OFF); a MIDI track keeps eight keys (a ninth replaces the softest when louder), an AS-1 track
 //                 the latest one. VELOCITY = the loudest key (cell and lock). RecordedLength sets LENGTH to the
 //                 longest key's hold, in quarter steps (0.25–64); a key held past the pass's end keeps the track's
-//                 LENGTH.
+//                 LENGTH. A softer key and one released sooner keep their own velocity and length
+//                 (model::kNoteVelSlots, kNoteLenSlots).
 //   SCALE pads    (pitched; a pad or the strip's REPEAT) on a MIDI / AS-1 / PLUGIN track: each pad is a key of its step's
 //                 chord, as MIDI IN keys are (so a chord played on several pads records every pad, not the track's
 //                 NOTE alone). Unlike a key: VELOCITY is not locked (a pad plays at the track's VELOCITY, its own when
 //                 that is OFF, as the step does), the step's LENGTH stays until the pad lifts (issue #64: a pad's
-//                 release sets LENGTH as a key's does), and a pad alone on its step leaves NOTE2–8
+//                 release sets LENGTH as a key's does), its own velocity is kept where the step plays it (not under a
+//                 MIDI track's fixed VELOCITY), and a pad alone on its step leaves NOTE2–8
 //                 unlocked (it sounded the track's NOTE2–8 too; a DRUM MAP pad sounded its drum note alone: OFF).
 //   pads          (origin kOriginLive) a pad recorded on a note track (MIDI / AS-1 / PLUGIN) sets its step's LENGTH
 //                 the same way: the longest hold on the step in the pass, so the step sounds as long as the pad was
@@ -199,22 +201,29 @@ private:
         int rel = 0, buckets = 1; // the bucket in the pattern and the pattern's bucket count
     };
     void begin();
-    // A MIDI IN key, or a SCALE pad (`pad`), into its step's chord. False when no step could hold its note (nothing
-    // written).
-    bool recordKey(const engine::EngineEvent& e, int scene, int pattern, bool pad);
+    // A MIDI IN key, or a SCALE pad (`pad`), into its step's chord. Nothing when no step could hold its note.
+    void recordKey(const engine::EngineEvent& e, int scene, int pattern, bool pad);
     bool recordLength(const engine::EngineEvent& e);
 
-    // The chord a step collects during the open pass (MIDI IN keys of MIDI / AS-1 tracks).
+    // The chord a step collects during the open pass (MIDI IN keys and SCALE pads of note tracks).
     using StepKey = std::tuple<int, int, int, int>; // scene, pattern, track, step
+    struct Key
+    {
+        int note = 0, velocity = 0;
+        float length = 0.0f; // steps, its longest hold so far (0 = not released yet)
+    };
     struct Chord
     {
-        std::array<int, base::kMidiNotesPerStep> keys {}, velocities {}; // NOTE + NOTE2–8
+        std::array<Key, base::kMidiNotesPerStep> keys {}; // NOTE + NOTE2–8, as they came
         int count = 0;
-        float length = 0.0f; // steps, the longest key's hold so far (0 = none released yet)
+        bool locksVelocity = false; // a MIDI IN key set the step's VELOCITY lock
+        Chord sorted() const;       // lowest first, as the step's NOTE … NOTE8
     };
+    void writeOwnValues(const StepKey&, const Chord&);
     std::map<StepKey, Chord> chords_;
-    // The steps this pass recorded a pad on, on a note track: the longest hold so far, in steps (0 = none released).
-    std::map<StepKey, float> padHolds_;
+    // The steps this pass recorded a key or a pad on, on a note track: the longest hold so far, in steps (0 = none
+    // released).
+    std::map<StepKey, float> holds_;
     bool offLaneOn_ = true; // REC INTO OFF LANE: TURN ON
     int maxSteps_ = base::kStepsPerPattern; // BAR MODE
 

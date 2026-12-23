@@ -9,6 +9,12 @@
   one every 250 ms) and stops a second after the last.
 - `meter.keepImage` — the same from STEREO IMAGE (`mixer.image`): the engine measures the stereo image as well.
 - `meter.keepScope` — the same from OSCILLOSCOPE (`mixer.scope`): the engine hands the two inputs' samples over.
+  STEREO IMAGE sends it with `a` = 1 for its small picture of the page. That picture is always the wave, so PHASE is
+  not measured, and a HOLD left on in OSCILLOSCOPE is let go.
+- `meter.fieldView` selects what STEREO IMAGE's large panel shows: FIELD (0, the default) or GONIOMETER (1). A tap on
+  the panel changes it and the setting is saved. Only the picture shown is drawn. Knobs 2 and 3 follow it: RANGE and
+  PEAK HOLD for the field, ZOOM and TRAIL for the goniometer. Knobs 4 and 5 are OSCILLOSCOPE's `meter.scopeTime` and
+  `meter.scopeGain`. A tap on the small picture opens `mixer.scope`.
 - `meter.keepAnalysis` keeps the stereo samples of METER flowing to TUNER and SPECTRUM. The message thread
   fills `meter.analysis` from a contiguous 8,192-sample window up to 25 times per second. Set `a` to 1
   for SPECTRUM to request the plot, or 0 for TUNER. The last transform is available during HOLD.
@@ -30,6 +36,6 @@
 - `meter.pause` — PAUSE on / off: the program values stop growing; the level meters keep moving.
 - The page's knobs are values, not commands: `meter.target`, `meter.ceiling`, `meter.time`, `meter.range`, `meter.hold`,
   `meter.measure` (MasterMeterParams.h), kept in the settings file. PEAK HOLD and MEASURE reach the engine. STEREO
-  IMAGE's own: `meter.source` (reaches the engine), `meter.field`, `meter.zoom`, `meter.trail`.
+  IMAGE's own: `meter.source` (reaches the engine), `meter.field`, `meter.zoom`, `meter.trail`, `meter.fieldView`.
 - `meter.output` is METER on the LEVELS and STEREO SHIFT strips and knob 1 on both analysis pages.
   It selects MAIN OUT, DRIFTNET, TRACK 1 … 16 or EXT IN 1-2 for this session.

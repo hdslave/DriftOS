@@ -97,6 +97,11 @@ void StepKeys::knobTurned() noexcept
             press.lockWritten = true;
 }
 
+int StepKeys::entrySlice() const
+{
+    return perf_.padMode() == domain::PadMode::Slice ? shell_.lastSlice() : -1;
+}
+
 bool StepKeys::stepKey(int key, bool pressed, bool shift)
 {
     if (key < 1 || key > kKeys)
@@ -123,7 +128,7 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
                 if (shell_.deferStepEntry())
                     press.deferredEntry = entry;
                 else
-                    press.added = perf_.setStepTrigger(scene, pattern, track, step, true, entry);
+                    press.added = perf_.setStepTrigger(scene, pattern, track, step, true, entry, entrySlice());
             }
         }
         else if (press.patternStep >= 0)
@@ -138,7 +143,8 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
                     if (target.scene != scene || target.pattern != pattern || target.track != shell_.selectedTrack() ||
                         ! shell_.deferStepEntry())
                         return false;
-                    if (perf_.setStepTrigger(scene, pattern, target.track, target.patternStep, true, target.deferredEntry))
+                    if (perf_.setStepTrigger(scene, pattern, target.track, target.patternStep, true,
+                                             target.deferredEntry, entrySlice()))
                         return false;
                 }
                 perf_.setStepTrigger(target.scene, target.pattern, target.track, target.patternStep, false, 1);

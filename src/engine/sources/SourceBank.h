@@ -51,6 +51,9 @@ public:
     // its plug-in's key (scene::TrackImage::pluginKey).
     void freezeState(int scene, int track, bool printed, bool plugin, std::uint64_t pluginKey) noexcept;
     void chaseThaws(bool playing) noexcept;
+    // Before the block's notes: ends the PLUGIN notes whose own length (notes::OwnNotes) is over in this block. The Off
+    // comes ahead of the block's others, so a key played again on its frame starts after it.
+    void endOwnNotes() noexcept;
     // UNFREEZE while the transport plays carries the print on (SampleInstrument::beginCarry) until the block's pattern
     // top (Sequencer::top; frame −1: none) once the track's plug-in is there: the plug-in takes over on that frame, and
     // its transport starts there (a plug-in counting its own steps from PLAY comes in in step, as one following the
@@ -121,6 +124,7 @@ private:
     // for its frame and velocity), each on its own id, key and channel. False = none.
     bool endPluginNotes(int track, std::int32_t owner, notes::NoteEvent end, InstrumentSource& inst) noexcept;
     void forgetPluginNotes(int track) noexcept;
+    std::int64_t frameOf(int frame) const noexcept; // of this block, on the engine's clock
     void routeThru(int track) noexcept; // the ThruSource's input and whether it plays, from the type and inputs
     void toInstrument(int track, InstrumentSource& inst, const notes::NoteEvent& e) noexcept; // or held back (handOver)
     void chase(int track) noexcept; // the notes held for UNFREEZE onto the track's plug-in, at the handover's frame
@@ -131,9 +135,12 @@ private:
     void withhold(int track, std::int32_t id) noexcept;
     bool withheld(int track, std::int32_t id) noexcept; // and forgets it
     std::uint16_t divert_ = 0;
-    // A sounding note of a PLUGIN track: the trigger that started it (the router's noteId), its own id and pitch.
+    // A sounding note of a PLUGIN track: the trigger that started it (the router's noteId), its own id and pitch, and
+    // the frame a chord note shorter than its trigger ends on (kWithTrigger: the trigger's Off ends it).
+    static constexpr std::int64_t kWithTrigger = INT64_MAX;
     struct PluginNote
     {
+        std::int64_t endsAt = kWithTrigger;
         std::int32_t owner = notes::kNoNote, id = notes::kNoNote;
         std::uint32_t order = 0; // of its trigger: the oldest goes first
         std::int8_t semitones = 0;
@@ -142,6 +149,7 @@ private:
     std::array<PluginNote, kPluginNotes> pluginNotes_ {};
     std::array<std::uint8_t, kTracks> pluginNotesOf_ {}; // per track
     int numPluginNotes_ = 0;
+    std::int64_t nextOwnEnd_ = kWithTrigger; // no note's endsAt comes before it
     // The ids of a chord's further notes: 0x60000000 …, apart from the router's (1 …) and the MIDI FX stage's
     // (0x40000001 …), which reach the same instrument.
     std::uint32_t pluginNoteSeq_ = 0, pluginOrder_ = 0;
@@ -157,12 +165,13 @@ private:
     // image plays the steps as a SAMPLE track's) for UNFREEZE to play on (chaseThaws): the triggers whose Off has not
     // come, in the order they started, less the oldest that playPlugin would have ended to make room. Only note data
     // is retained. Lock pointers belong to one installed pattern: each note's keys (its step's NOTE and PITCH locks)
-    // are worked out as it starts.
+    // and its own lengths are worked out as it starts.
     struct HeldPrint
     {
         std::array<notes::NoteEvent, kPluginNotesPerTrack> notes{};
         std::array<notes::PluginPlay, kPluginNotesPerTrack> plays{};
         std::array<std::uint8_t, kPluginNotesPerTrack> keys{}; // the keys each plays
+        std::array<std::int64_t, kPluginNotesPerTrack> starts{}; // its frame: a shorter note of it may be over
         int count = 0, keysHeld = 0, scene = -1;
         bool printed = false, thawing = false;
         std::uint64_t pluginKey = 0; // the track's plug-in at its last freezeState

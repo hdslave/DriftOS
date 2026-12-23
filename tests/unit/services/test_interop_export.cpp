@@ -351,6 +351,29 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     CHECK_FALSE(again.report.exported);
 }
 
+TEST_CASE("export: a chord's own note velocities and lengths are one reported loss", "[services][interop][chord-notes]")
+{
+    auto p = model::newProject();
+    auto& scene = p->scenes[0];
+    scene.tracks[2].type = model::TrackType::Midi;
+    scene.tracks[3].type = model::TrackType::Plugin;
+    for (const std::uint8_t t : {std::uint8_t {2}, std::uint8_t {3}})
+    {
+        scene.patterns[0].cells[t][0] = {model::Trig::Full, 80, 0, 0};
+        scene.patterns[0].setLock({0, t, LockSlot::NoteVel2, 0.5});
+        scene.patterns[0].setLock({0, t, LockSlot::NoteLen1, 1.0});
+        scene.patterns[0].setLock({0, t, LockSlot::NoteLen8, 2.0});
+    }
+    const auto e = exportOf(*p, nullptr);
+    const auto text = e.report.toText();
+    INFO(text);
+    CHECK(text.find("6 chord-note velocities / lengths") != std::string::npos);
+    CHECK(text.find("a stock step has one velocity and one length") != std::string::npos);
+    CHECK(text.find("no stock slot for this parameter") == std::string::npos);
+    CHECK(e.report.counts.locks == 0);
+    CHECK(e.report.counts.droppedLocks == 6);
+}
+
 TEST_CASE("export: a native file's numbers its enums do not name export as their defaults",
           "[services][interop][enum-values]")
 {
@@ -1709,6 +1732,31 @@ TEST_CASE("stock sidecars preserve retired rack and send data separately from th
     CHECK(restored.masterFxExtra == scene.masterFxExtra);
 }
 
+TEST_CASE("stock sidecars keep SEND's and MASTER's device order, and the report names it",
+          "[services][sp16x][device-rack][bus-order]")
+{
+    auto source = model::newProject();
+    source->scenes[0].sendOrder = {1, 0, 2, 3};
+    source->scenes[3].masterOrder = {1, 2, 0, 3, 4, 5};
+    auto stock = exportOf(*source, nullptr);
+    const auto report = stock.report.toText();
+    const auto lines = [&](std::string_view text) {
+        int n = 0;
+        for (auto at = report.find(text); at != std::string::npos; at = report.find(text, at + 1))
+            ++n;
+        return n;
+    };
+    CHECK(lines("SEND device order") == 1);
+    CHECK(lines("MASTER device order") == 1);
+    auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    auto project = importOf(stock.tree);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    CHECK(project->scenes[0].sendOrder == source->scenes[0].sendOrder);
+    CHECK(project->scenes[0].masterOrder == base::kDefaultMasterOrder);
+    CHECK(project->scenes[3].masterOrder == source->scenes[3].masterOrder);
+}
+
 TEST_CASE("stock sidecars keep an External Synth track's AUDIO IN", "[services][sp16x][synthInput]")
 {
     auto source = model::newProject();
@@ -2232,4 +2280,35 @@ TEST_CASE("stock export reports TRANCE GATE and the sidecar restores its pattern
     CHECK(restored.shiftParams == slot.shiftParams);
     CHECK(restored.type1 == slot.type1);
     CHECK(restored.type2 == slot.type2);
+}
+
+TEST_CASE("stock delays: a second option in the file never turns KILL INPUT on, and KILL INPUT never reaches the file",
+          "[interop][delay]")
+{
+    const int second = GENERATE(0, 1);
+    CAPTURE(second);
+    const auto effect = [second](std::string name, const char* type) {
+        return Node {std::move(name),
+                     {{"effectType", Var::ofString(type)}, {"type1", Var::ofInt(1)}, {"type2", Var::ofInt(second)}},
+                     {}};
+    };
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {effect("InsertFx0", "FxType_InsertDelay"), effect("InsertFx1", "FxType_LoFi")}},
+        effect("SendFx", "FxType_SendDelay"),
+    }}}};
+    auto project = importOf(stock);
+    auto& scene = project->scenes[0];
+    auto& insert = scene.tracks[0].insertFx[0];
+    REQUIRE(insert.type == model::EffectType::InsertDelay);
+    REQUIRE(scene.sendFx.type == model::EffectType::SendDelay);
+    CHECK(insert.type1 == 1);
+    CHECK(insert.type2 == 0);
+    CHECK(scene.sendFx.type2 == 0);
+    CHECK(scene.tracks[0].insertFx[1].type2 == second); // LO-FI's own second option
+    CHECK(firstDiff(stock, exportOf(*project, &stock).tree).empty());
+
+    insert.type2 = 1;
+    const auto latched = exportOf(*project, &stock);
+    CHECK(firstDiff(stock, latched.tree).empty());
+    CHECK(latched.report.toText().find("KILL INPUT") != std::string::npos);
 }

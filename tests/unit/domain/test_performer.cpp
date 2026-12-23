@@ -756,6 +756,42 @@ TEST_CASE("step entry toggles a trigger; PATTERN + pad clears a track's triggers
     CHECK(r.perf.patternLength(0, 0) == 6);
 }
 
+TEST_CASE("step entry with a slice: a new FULL trigger of a SAMPLE track plays it, anything else stays plain",
+          "[step-slice]")
+{
+    Rig r;
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    const auto slice = [&](int step, int track = 3) {
+        const auto* l = pat.lock(step, track, model::LockSlot::Slice);
+        return l != nullptr ? static_cast<int>(l->value) : -1;
+    };
+    CHECK(r.perf.setStepTrigger(0, 0, 3, 4, true, 1, 0));
+    CHECK(r.perf.stepTrig(0, 0, 3, 4) == 1);
+    CHECK(slice(4) == 0);
+    CHECK_FALSE(r.perf.setStepTrigger(0, 0, 3, 4, true, 1, 7)); // set already: entry leaves it alone
+    CHECK(slice(4) == 0);
+    CHECK(r.perf.setStepTrigger(0, 0, 3, 5, true, 2, 7)); // HALF
+    CHECK(r.perf.setStepTrigger(0, 0, 3, 6, true, 3, 7)); // PARAM
+    CHECK(pat.locks.size() == 1);
+
+    // A PARAM step entered as a note keeps its locks and takes the slice, in one undo step.
+    const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {3}, 6};
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Volume,
+                                                              edit::SetStepLock::Lock {40.0})));
+    const auto param = pat;
+    CHECK(r.perf.setStepTrigger(0, 0, 3, 6, true, 1, 7));
+    CHECK(r.perf.stepTrig(0, 0, 3, 6) == 1);
+    CHECK(slice(6) == 7);
+    CHECK(pat.lock(6, 3, model::LockSlot::Volume) != nullptr);
+    CHECK(r.perf.undo());
+    CHECK(pat == param);
+
+    const_cast<model::Project&>(r.bus.project()).scenes[0].tracks[2].type = model::TrackType::Midi;
+    CHECK(r.perf.setStepTrigger(0, 0, 2, 4, true, 1, 7));
+    CHECK(r.perf.stepTrig(0, 0, 2, 4) == 1);
+    CHECK(slice(4, 2) == -1);
+}
+
 TEST_CASE("scene / pattern requests are pending until the engine switched; the current one cancels (SCN-020/021)")
 {
     Rig r;

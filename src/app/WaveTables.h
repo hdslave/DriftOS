@@ -1,15 +1,16 @@
 // TIME STRETCH WAVE's tables (engine/voice/wave/WaveTable.h), built off the audio thread and installed into the
-// engine per scene and track. A track plays WAVE when its TIME STRETCH is WAVE, or when a step lock or a recorded lane
-// of its scene sets TIME STRETCH to WAVE. Once per UI frame the host compares every WAVE track's sample, region (START, LENGTH)
-// and FRAME SIZE with the table it installed; a change starts a build on the library's workers (one at a time per
-// track: a knob turned on keeps the newest region for the next build), and the finished table is installed through
-// EngineBridge (InstallKind::WaveTable). Tables are shared: the tracks and scenes that play the same region of the
-// same sample hold one table. A track that leaves WAVE (or loses its sample) gets no table, so its memory is freed.
+// engine per scene and track. Once per UI frame the host compares every WAVE track's sample, region (START, LENGTH) and
+// FRAME SIZE (domain/WaveSource.h, shared with RENDER AUDIO) with the table it installed; a change starts a build on
+// the library's workers (one at a time per track: a knob turned on keeps the newest region for the next build), and the
+// finished table is installed through EngineBridge (InstallKind::WaveTable). Tables are shared: the tracks and scenes
+// that play the same region of the same sample hold one table, and RENDER AUDIO's files hold it too (find()). A track
+// that leaves WAVE (or loses its sample) gets no table, so its memory is freed.
 //
 // Until its table is installed a WAVE note is silent. Message thread only; create after the engine and the sample host
 // and destroy before them (completions still queued when it goes are dropped).
 #pragma once
 
+#include "domain/WaveSource.h"
 #include "model/Project.h"
 
 #include <cstdint>
@@ -17,10 +18,6 @@
 #include <utility>
 #include <vector>
 
-namespace dsp
-{
-struct SampleBuffer;
-}
 namespace engine::bridge
 {
 class EngineBridge;
@@ -48,16 +45,11 @@ public:
 
     void frame(const model::Project& project);
     int building() const noexcept { return building_; } // builds in flight (tests)
+    // The table built from `source` while a track plays it (or a render holds it), else null.
+    std::shared_ptr<const engine::voice::wave::WaveTable> find(const domain::wave::Source& source);
 
 private:
-    struct Key
-    {
-        const dsp::SampleBuffer* buffer = nullptr;
-        std::uint64_t contentId = 0;
-        std::int64_t frames = 0, start = 0, length = 0;
-        int size = 0;
-        friend bool operator== (const Key&, const Key&) = default;
-    };
+    using Key = domain::wave::Source;
     struct Slot
     {
         Key sent {};       // what the engine holds (buffer null = no table: the engine starts with none, so a track
@@ -68,7 +60,6 @@ private:
     using Table = std::shared_ptr<const engine::voice::wave::WaveTable>;
 
     bool install(int scene, int track, const Table& table, const Key& key);
-    Table cached(const Key& key);
 
     services::library::Workers& workers_;
     const services::library::TrackSamples& samples_;

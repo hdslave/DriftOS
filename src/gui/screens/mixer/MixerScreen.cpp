@@ -5,10 +5,14 @@
 // SETTING (the last slot, shared). The rail is the shell's (RailOwner): the FX SETTING card is two rail items with
 // their own rects, drawn by this body as one card (the last slot's two, too); the selectors run this screen's popups. The rotary walks the rail, then past its end the strips (railFocusEnter);
 // turning back from strip 1 returns to the rail's last item. Strip columns 1–3 (VOLUME, PAN, SEND AMOUNT) follow
-// the selected track, 4–6 (HEADPHONES, SEND, MASTER) are global (separator before column 4). MUTE/SOLO toggle per
-// strip. A touch on a strip's meter selects its track; on the selected track, a touch and drag moves its fader from
-// where it was (UID-561, UI-209; FaderTouch.h), so a stray touch never changes the mix. The selected strip's fader is
-// drawn armed (an accent line and pointer).
+// the selected track, 4–6 (HEADPHONES, SEND, MASTER) are global (separator before column 4). A touch on a strip's
+// meter selects its track; on the selected track, a touch and drag moves its fader from where it was (UID-561, UI-209;
+// FaderTouch.h), so a stray touch never changes the mix. The selected strip's fader is drawn armed (an accent line and
+// pointer).
+// The numbers under the meters are live MUTE buttons, apart from the strips: a touch on one never selects its track, so
+// the pads go on playing the selected track (SCALE, SLICE) while others are muted. They mute on the touch, however long
+// it lasts and wherever the finger goes next; with SHIFT they solo. TOUCH BUTTON RESPONSE ON RELEASE: they act on the
+// lift, with SHIFT as it was touched, and a slide past a tap's reach (touch::pastTap) cancels.
 // ANALOG FILTER SETTING (UID-556/557): a SettingPopup over the afs.* values (gui/screens/mixer/Afs.h) — INSERT
 // TRACK, INSERT ORDER (disabled while INSERT TRACK = MASTER), ACTIVE, PROCESSOR (EXTERNAL, the analog filter: opens
 // `mixer.afs`), DRIVE, HP CUTOFF (LP CUTOFF and RESONANCE are the analog board's own pots). FX MODE is
@@ -102,7 +106,6 @@ constexpr float stockPx = 1.6f;
 constexpr float stockTypeY = stockFx.y + 59 * stockPx;
 constexpr RectF stockFxMode{stockFx.x, stockFx.y, stockFx.w, stockTypeY - stockFx.y};
 constexpr RectF stockFxType{stockFx.x, stockTypeY, stockFx.w, stockFx.y + stockFx.h - stockTypeY};
-constexpr double chipHoldMs = 500;
 
 void stockValue(DrawList& dl, const UiContext& ctx, RectF box, std::string_view text, bool pressed,
                 bool compact = false)
@@ -316,7 +319,7 @@ public:
             return true;
         }
         if (touch::isTouch(e))
-            return touchAt(e, e.timeNs > 0 ? static_cast<double>(e.timeNs) / 1e6 : ctx.nowMs);
+            return touchAt(e, ctx.touchOnRelease);
         return false;
     }
 
@@ -742,20 +745,19 @@ private:
         host_->showSetting(std::move(req));
     }
 
-    bool touchAt(const hal::ControlEvent& e, double nowMs)
+    void toggle(const char* key, int t) { setTrackParam(*host_, key, t, trackFlag(*host_, key, t) ? 0.0f : 1.0f); }
+
+    bool touchAt(const hal::ControlEvent& e, bool onRelease)
     {
         const float x = touch::x(e), y = touch::y(e);
-        if (pressedChip_ && (e.value == touch::kUp || e.value == touch::kDrag))
+        if (number_ && (e.value == touch::kUp || e.value == touch::kDrag))
         {
-            const int track = pressedChip_;
-            const bool inside = contains(ChannelStrip::mixerLayout(track, true).mute, x, y);
-            if (! inside || e.value == touch::kUp)
-                pressedChip_ = 0;
-            if (inside && e.value == touch::kUp)
-            {
-                const auto id = chipShift_ || nowMs - chipDownMs_ >= chipHoldMs ? "track.solo" : "track.mute";
-                setTrackParam(*host_, id, track, trackFlag(*host_, id, track) ? 0.0f : 1.0f);
-            }
+            const int t = number_;
+            const bool up = e.value == touch::kUp, tap = ! touch::pastTap(x - numberX_, y - numberY_);
+            if (up || ! tap)
+                number_ = 0;
+            if (up && tap)
+                toggle(numberKey_, t);
             return true;
         }
         if (e.value == touch::kUp)
@@ -773,7 +775,7 @@ private:
         }
         if (e.value != touch::kDown)
             return false;
-        pressedChip_ = 0;
+        number_ = 0;
         fader_.end();
         // The SEND bus lies between the last strip and the MASTER meter.
         if (host_->midiMap && host_->midiMap->active() && y >= L::contentTop && y < L::contentBottom &&
@@ -793,15 +795,29 @@ private:
             const float gutter = wide ? 0.8f : 2;
             if (! contains({r.x - gutter, r.y, r.w + 2 * gutter, r.h}, x, y))
                 continue;
+            if (contains(wide ? ChannelStrip::numberHit(t) : layout.mute, x, y)) // MUTE: the selection stays
+            {
+                const char* key = host_->state().shift ? "track.solo" : "track.mute";
+                if (host_->mapParameter(key, host_->state().trackScope(t)))
+                    return true;
+                if (onRelease)
+                {
+                    number_ = t;
+                    numberKey_ = key;
+                    numberX_ = x;
+                    numberY_ = y;
+                }
+                else
+                    toggle(key, t);
+                return true;
+            }
             const bool wasSelected = host_->state().selectedTrack == t;
             host_->selectTrack(t);
             if (host_->midiMap && host_->midiMap->active())
             {
                 const bool midi = midiMixed(*host_, t);
                 const char* key = volumeKey(t);
-                if (contains(layout.mute, x, y))
-                    key = host_->state().shift ? "track.solo" : "track.mute";
-                else if (contains(layout.solo, x, y))
+                if (contains(layout.solo, x, y))
                     key = "track.solo";
                 else if (wide && y < ChannelStrip::kClassicSendY + ChannelStrip::kClassicSendRadius + 4)
                     key = midi ? "midi.mix.send" : "send.amount";
@@ -813,16 +829,8 @@ private:
             if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan", "send.amount"}, mark);
                 lane >= 0 && contains(ChannelStrip::motionBadge(t, wide, true), x, y))
                 host_->command({"motion.open", t - 1, lane, host_->state().shift ? 1 : 0});
-            else if (wide && contains(layout.mute, x, y))
-            {
-                pressedChip_ = t;
-                chipShift_ = host_->state().shift;
-                chipDownMs_ = nowMs;
-            }
-            else if (contains(layout.mute, x, y))
-                setTrackParam(*host_, "track.mute", t, trackFlag(*host_, "track.mute", t) ? 0.0f : 1.0f);
             else if (contains(layout.solo, x, y))
-                setTrackParam(*host_, "track.solo", t, trackFlag(*host_, "track.solo", t) ? 0.0f : 1.0f);
+                toggle("track.solo", t);
             else if (contains(layout.meter, x, y) && wasSelected)
                 fader_.begin(t, y, faderY(t)); // the selected track's fader: a drag moves it (UID-561)
             // A touch on another track's meter only selected that track.
@@ -857,9 +865,9 @@ private:
 
     ScreenHost* host_;
     FaderTouch fader_;
-    int pressedChip_ = 0;
-    bool chipShift_ = false;
-    double chipDownMs_ = 0;
+    int number_ = 0; // ON RELEASE: the number a touch holds (0 none), what its lift toggles and where it went down
+    const char* numberKey_ = "track.mute";
+    float numberX_ = 0, numberY_ = 0;
     mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<32> soloTab_;
     mutable std::array<FixedText<32>, 2> busNames_ {}; // TYPE rows with more than one device

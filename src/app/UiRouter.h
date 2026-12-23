@@ -60,6 +60,7 @@ class PluginHost;
 class PowerHost;
 class SampleHost;
 class SettingsValues;
+class WaveTables;
 class WebDisplay;
 struct StripLive;
 
@@ -70,6 +71,7 @@ struct AppContext
     edit::CommandBus* bus = nullptr; // never null once the GUI runs
     EngineHost* engine = nullptr;
     SampleHost* samples = nullptr;
+    WaveTables* waveTables = nullptr;      // TIME STRETCH WAVE's tables (null: tests)
     Document* document = nullptr;
     SettingsValues* settings = nullptr;
     hal::Platform* platform = nullptr;
@@ -85,9 +87,12 @@ struct AppContext
     AnalogFilterCv* analogCv = nullptr;    // owns the DAC when its worker started
     std::filesystem::path synthPresetFile;
     gui::ScreenHost* host = nullptr;
-    // Why the open project may not be replaced now (OPEN, CREATE NEW): a live take not saved or unloaded, a take still
-    // being recorded (the sampling session sets it). "" or null: it may.
+    // Why the open project may not be replaced or left now (OPEN, CREATE NEW, the boot menu): a take still armed,
+    // recording or finishing (the sampling session sets it). "" or null: it may.
     std::function<std::string()> projectChangeBlocked;
+    // The same for IMPORT SCENE into one scene (0-based): an unsaved take there, or one on its way there.
+    std::function<std::string(int scene)> sceneImportBlocked;
+    std::function<bool()> unsavedTakes; // some scene has a take not saved yet
     domain::Performer* performer = nullptr; // panel transport, for a PLAY requested during OPEN
     std::map<std::string, std::string, std::less<>> audioOverrides;
     std::function<std::string()> driftnetStatus;

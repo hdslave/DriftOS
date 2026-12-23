@@ -23,13 +23,22 @@ struct Autosave::Job
     SaveOptions options;
     edit::DirtyChunks taken;
     bool full = false;
+    bool source = false;        // of an import never saved: its source files go along
+    bool sourceLeftOut = false; // … but there was no room for them
     Result<void> result;
     std::atomic<bool> done {false};
     base::os::Thread thread;
 
     void run()
     {
-        result = saveBundle(*snapshot, file, options);
+        bool installed = false;
+        result = saveBundle(*snapshot, file, options, &installed);
+        if (! result && ! installed && source) // the edits alone: they are nowhere else
+        {
+            options.copyAssetsFrom = fs::path {};
+            result = saveBundle(*snapshot, file, options);
+            sourceLeftOut = result.ok();
+        }
         done.store(true, std::memory_order_release);
     }
 };
@@ -92,6 +101,8 @@ std::optional<Autosave::Header> Autosave::readHeader(const fs::path& copy)
         h.protection.damagedChunks = static_cast<unsigned long long>(bits->asInt());
     if (const auto* ro = m.find(6))
         h.protection.readOnly = ro->asBool();
+    if (const auto* t = m.find(7); t != nullptr && t->isText() && fs::path(t->asText()).filename() == t->asText())
+        h.title = t->asText();
     return h;
 }
 
@@ -114,10 +125,18 @@ void Autosave::setTarget(std::string name, fs::path bundle)
     name_ = name.empty() ? std::string("untitled") : std::move(name);
     bundle_ = std::move(bundle);
     base_ = stampOf(bundle_);
+    importTitle_.clear();
+    importFolder_.clear();
     protection_ = {};
     pending_ = {};
     pendingSinceMs_.reset();
     full_ = true;
+}
+
+void Autosave::setImport(std::string title, fs::path folder)
+{
+    importTitle_ = std::move(title);
+    importFolder_ = std::move(folder);
 }
 
 bool Autosave::unsaved() const noexcept { return bus_.dirty() && pending_.any(); }
@@ -159,6 +178,9 @@ std::shared_ptr<Autosave::Job> Autosave::prepare()
     job->options.dirty = full_ ? Dirty::all() : Dirty {pending_.project, pending_.scenes};
     if (! recordingsFrom_.empty())
         job->options.recordingsFrom = {recordingsFrom_};
+    job->source = ! importFolder_.empty();
+    if (full_) // this project's source files, if any, and not those of the project the last copy was of
+        job->options.copyAssetsFrom = importFolder_;
     cbor::Value header(cbor::Map {});
     header.set(1, cbor::Value(std::string("freesp16-autosave")));
     header.set(2, cbor::Value(name_));
@@ -168,6 +190,8 @@ std::shared_ptr<Autosave::Job> Autosave::prepare()
         header.set(5, protection_.damagedChunks.to_ullong());
     if (protection_.readOnly)
         header.set(6, true);
+    if (! importTitle_.empty())
+        header.set(7, cbor::Value(importTitle_));
     job->options.extraFiles.push_back({kHeaderFile, cbor::encode(header)});
     pending_ = {};
     full_ = false;
@@ -218,15 +242,19 @@ void Autosave::finish()
     if (! job)
         return;
     job->thread.join();
-    if (! job->result)
+    if (! job->result || job->sourceLeftOut)
     {
-        // Nothing lost: those chunks are still to write, and the copy may be torn — write it whole next time.
+        // Nothing lost: those chunks are still to write, and the copy may be torn or lack files — write it whole next
+        // time.
         pending_.merge(job->taken);
         full_ = true;
-        APP_LOG_WARN("autosave", "%s: %s", job->file.string().c_str(), job->result.error().message.c_str());
     }
-    else
+    if (job->result)
         ++writes_;
+    else
+        APP_LOG_WARN("autosave", "%s: %s", job->file.string().c_str(), job->result.error().message.c_str());
+    if (job->sourceLeftOut)
+        APP_LOG_WARN("autosave", "%s: written without the import's source files", job->file.string().c_str());
     if (onWritten)
         onWritten(job->result);
 }

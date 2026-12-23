@@ -82,7 +82,7 @@ struct ScopeRig : meterrig::Rig
 };
 } // namespace
 
-TEST_CASE("snapshot.oscilloscope: a touch on the vectorscope opens it, its back arrow goes back", "[snapshot][scope]")
+TEST_CASE("snapshot.oscilloscope: a touch on its small picture opens it, its back arrow goes back", "[snapshot][scope]")
 {
     ScopeRig rig;
     REQUIRE(rig.shell->open("mixer.image"));
@@ -96,7 +96,7 @@ TEST_CASE("snapshot.oscilloscope: a touch on the vectorscope opens it, its back 
     rig.tap(60, 96); // the header's arrow
     CHECK(rig.shell->current().id == "mixer.image");
     rig.settle();
-    rig.tap(400, 420); // the field beside it opens nothing
+    rig.tap(400, 420); // the field beside it opens no page
     CHECK(rig.shell->current().id == "mixer.image");
 }
 

@@ -19,7 +19,8 @@ namespace
 {
 Error ioError(const char* what, const std::string& path)
 {
-    return Error {what, path + ": " + std::strerror(errno)};
+    const int code = errno;
+    return Error {what, path + ": " + std::strerror(code), code};
 }
 
 bool writeAll(int fd, const std::byte* p, std::size_t n) noexcept
@@ -56,6 +57,17 @@ std::string unescape(const char* s)
     return out;
 }
 } // namespace
+
+std::string systemReason(int code, std::string_view disk)
+{
+    switch (code)
+    {
+        case EROFS: return std::string(disk) + " is read-only";
+        case ENOSPC: return std::string(disk) + " is full";
+        case EIO: return "the disk could not be read or written";
+        default: return std::strerror(code);
+    }
+}
 
 Result<void> writeFileSynced(const std::string& path, std::span<const std::byte> bytes)
 {
@@ -100,6 +112,36 @@ Result<std::vector<std::byte>> readFile(const std::string& path, std::size_t max
     }
     ::close(fd);
     return data;
+}
+
+Result<void> copyFile(const std::string& from, const std::string& to)
+{
+    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in < 0)
+        return ioError("Could not read a file", from);
+    const int out = ::open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (out < 0)
+    {
+        const auto err = ioError("Could not write a file", to);
+        ::close(in);
+        return err;
+    }
+    Result<void> result;
+    std::byte buf[65536];
+    while (result)
+    {
+        const ssize_t r = ::read(in, buf, sizeof buf);
+        if (r == 0)
+            break;
+        if (r < 0 && errno != EINTR)
+            result = ioError("Could not read a file", from);
+        else if (r > 0 && ! writeAll(out, buf, static_cast<std::size_t>(r)))
+            result = ioError("Could not write a file", to);
+    }
+    ::close(in);
+    if (::close(out) != 0 && result)
+        result = ioError("Could not write a file", to);
+    return result;
 }
 
 Result<std::uint64_t> readThrough(const std::string& path, std::size_t chunkBytes,
