@@ -581,6 +581,61 @@ TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across activ
     CHECK(fj.forks() > 0);
 }
 
+TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, though the blocks before needed none",
+          "[engine][forkjoin]")
+{
+    voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
+    Side one(buf), two(buf);
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    two.slots.setForkJoin(&fj);
+    two.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
+    bool identical = true, asked = false;
+    // One block on both sides, `starts` of the tracks starting a note; true = the helper was called.
+    const auto run = [&](int starts)
+    {
+        for (auto* side : {&one, &two})
+        {
+            for (int t = 0; t < starts; ++t)
+                side->rig->router.push(Rig::event(t, engine::notes::NoteKind::On, 3 * t,
+                                                  engine::notes::NoteSource::Sequencer, 40 + 5 * t));
+            base::rt::ScopedRealtimeThread rt;
+            side->rig->router.process();
+        }
+        asked = two.slots.startsNeedHelper();
+        const auto before = fj.forks();
+        for (auto* side : {&one, &two})
+        {
+            base::rt::ScopedRealtimeThread rt;
+            side->slots.wakeHelper();
+            side->slots.process(*side->b, side->hooks);
+        }
+        identical &= one.b->activeTracks == two.b->activeTracks;
+        identical &= same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus);
+        return fj.forks() != before;
+    };
+    run(engine::kTracks);
+    for (int pass = 0; pass < 8; ++pass)
+    {
+        for (int block = 0; block < 4 * engine::kTracks; ++block) // every track's cost is known, and steady
+        {
+            run(0);
+            CHECK_FALSE(asked); // no note, no early wake for one
+        }
+        CAPTURE(pass);
+        CHECK(run(engine::kTracks));
+        CHECK(asked);
+        // The notes cut off above still fade. Sixteen of them alone are nearly enough for a fork.
+        static_assert(engine::kTracks * TrackSlots::kNoteFadeUs + engine::kTracks > 70);
+        CHECK(run(0));
+    }
+    fj.stop();
+    helper.join();
+    CHECK(identical);
+}
+
 TEST_CASE("forkjoin.tracks: a fixed partition still keeps a hosted instrument on the audio thread", "[engine][forkjoin]")
 {
     struct ProbeInstrument final : engine::sources::InstrumentSource
