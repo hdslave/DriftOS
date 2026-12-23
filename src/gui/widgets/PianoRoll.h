@@ -12,8 +12,8 @@
 //   double-tap a note             remove it
 // The time window uses absolute pattern ticks, including the clipped tails of earlier notes.
 //
-// DriftOS notes are step-anchored (engine/midi_rt/MidiOutGen.cpp pitchesOf): each note sounds on one step's trigger,
-// so a note's identity is its (step, slot), stable across re-sorts.
+// Legacy chord slots are 0–7. Independent notes use the pattern event index plus kMidiNotesPerStep.
+// Their step is the nearest trigger for panel selection and parameter locks.
 #pragma once
 
 #include "gui/core/Widget.h"
@@ -34,13 +34,14 @@ struct RollNote
     int start = 0;               // ticks from the pattern's start
     int length = 120;            // ticks, ≥ 1
     int step = 0;                // the 0-based pattern step it sounds on
-    int slot = 0;                // the chord slot 0–7 (0 = the root)
+    int slot = 0;                // legacy chord slot or independent event index plus kMidiNotesPerStep
 };
 
 struct PianoRollModel
 {
     int firstStep = 0, lengthSteps = 16; // visible range within the pattern (zero-based)
     int editBar = 0;                    // the bar under the step keys (zero-based)
+    std::span<const RollNote> liveNotes {}; // transient, never selectable
     std::span<const RollNote> notes {}; // entire pattern, including notes crossing the window edges
     std::uint32_t colour = 0;           // the track colour
     bool muted = false;                 // notes at 40 %

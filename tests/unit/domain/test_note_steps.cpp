@@ -6,6 +6,7 @@
 #include "domain/NoteSteps.h"
 
 #include "domain/StepEdits.h"
+#include "domain/RollTiming.h"
 #include "edit/CommandBus.h"
 #include "model/Project.h"
 
@@ -285,4 +286,33 @@ TEST_CASE("domain: an AS-1 track is mono only with the AS-1 synth preset", "[dom
     sounding(bus, 0, n);
     CHECK(n == 1); // the AS-1 profile: the root only
     CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 67, model::Trig::Full));
+}
+
+TEST_CASE("Independent roll notes survive quantize, restore, single-note edits and deletion", "[domain][roll]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    auto& p = pat(bus);
+    p.midiNotes = {{5, 65, 75, 38, 15}, {5, 72, 39, 62, 96}};
+    p.projectNotes(5, 0);
+    p.projectNotes(5, 1);
+    const auto original = p;
+    domain::RollTiming timing;
+    base::StepMask mask;
+    mask.set();
+    int skipped = 0;
+    REQUIRE(timing.edit(p, 5, p.length, mask, 240, 0, skipped));
+    CHECK(p.cells[5][1].empty());
+    CHECK(p.midiNotes[1].start == 0);
+    REQUIRE(timing.edit(p, 5, p.length, mask, 0, 0, skipped));
+    CHECK(p.midiNotes[1].start == original.midiNotes[1].start);
+    CHECK(p.midiNotes[0].start == original.midiNotes[0].start);
+    REQUIRE(domain::addRollEvent(bus, kAt, 0, 51, model::Trig::Full));
+    REQUIRE(domain::editNoteEvent(bus, kAt, base::kMidiNotesPerStep, 1, 352));
+    CHECK(p.midiNotes[0].length == 352);
+    CHECK(p.midiNotes[1].length == 96);
+    REQUIRE(domain::removeStepNote(bus, kAt, 0, base::kMidiNotesPerStep));
+    CHECK_FALSE(p.cells[5][0].empty());
+    CHECK(domain::clearSteps(p, 5, mask) == 2);
+    CHECK(p.midiNotes.empty());
 }

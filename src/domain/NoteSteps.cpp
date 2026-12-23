@@ -89,4 +89,21 @@ int stepNoteLengthTicks(const model::Pattern& pat, const model::MidiTrack& midi,
     const double steps = len != nullptr ? len->value : midi.length;
     return std::max(1, static_cast<int>(std::llround(steps * 120.0)));
 }
+void promoteChord(model::Pattern& p, const model::Track& track, int t, int step)
+{
+    if (std::ranges::any_of(p.midiNotes, [&](const auto& n) { return n.track == t && n.step(p.length) == step; }))
+        return;
+    std::array<StepNote, base::kMidiNotesPerStep> keys {};
+    const int count = stepNotes(p, track.midi, track.type, t, step, keys);
+    if (!count)
+        return;
+    const int velocity = stepNoteVelocity(p, track, t, step);
+    const int length = std::clamp(stepNoteLengthTicks(p, track.midi, t, step), 1, model::MidiNote::limit);
+    const auto* offset = p.lock(step, t, model::LockSlot::Offset);
+    const auto& cell = p.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(step)];
+    const int delta = static_cast<int>(std::lround((offset ? offset->value : cell.offset) * 2.5));
+    const int tick = std::clamp(step * 120 + std::clamp(delta, -60, 59), 0, model::MidiNote::limit - 1);
+    for (int k = 0; k < count; ++k)
+        p.midiNotes.push_back({t, keys[static_cast<std::size_t>(k)].pitch, velocity, tick, length});
+}
 } // namespace domain

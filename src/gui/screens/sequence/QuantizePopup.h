@@ -1,6 +1,6 @@
 // The ROLL's QUANTIZE dialog (SEQUENCE, note tracks): a modal popup with the quantize grid, a swing amount and
-// APPLY / CANCEL. Command `seq.quantizeNotes` applies it to the screen's edit scope (the selected note's step, the
-// targets, else the shown bar).
+// ORIGINAL / APPLY / CANCEL. Command `seq.quantizeNotes` applies it to the screen's edit scope (the selected note's step, the
+// targets, else all played bars).
 #pragma once
 
 #include <cstdint>

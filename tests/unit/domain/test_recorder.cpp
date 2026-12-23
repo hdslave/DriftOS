@@ -456,12 +456,16 @@ TEST_CASE("end to end: REC + PLAY, a chord from MIDI IN on a MIDI track is recor
             step = step < 0 ? s : 100;
     REQUIRE(step >= 0);
     REQUIRE(step < base::kStepsPerPattern);
-    CHECK(lockValue(r.bus, 1, step, LockSlot::MidiNote) == 60.0);
-    CHECK(lockValue(r.bus, 1, step, LockSlot::Note2) == 4.0);
-    CHECK(lockValue(r.bus, 1, step, LockSlot::Note3) == 7.0);
-    CHECK(lockValue(r.bus, 1, step, LockSlot::Note4) == 0.0);
-    CHECK(lockValue(r.bus, 1, step, LockSlot::MidiVelocity) == 100.0);
-    CHECK(lockValue(r.bus, 1, step, LockSlot::MidiLength) == 2.0);
+    const auto& keys = r.bus.project().scenes[0].patterns[0].midiNotes;
+    REQUIRE(keys.size() == 3);
+    CHECK(keys[0].pitch == 60);
+    CHECK(keys[1].pitch == 64);
+    CHECK(keys[2].pitch == 67);
+    CHECK(keys[0].velocity == 100);
+    CHECK(keys[1].velocity == 80);
+    CHECK(keys[2].velocity == 90);
+    for (const auto& note : keys)
+        CHECK(std::abs(note.length - 240) <= 2);
     r.perf.stop();
     r.run(1);
     CHECK_FALSE(r.rec.passOpen());
@@ -1484,10 +1488,22 @@ TEST_CASE("end to end: a chord on three SCALE pads records all three on MIDI and
         if (cell(r.bus, 0, 0, 3, s).trig != model::Trig::Full)
             continue;
         ++steps;
-        std::vector<int> heard {static_cast<int>(lockValue(r.bus, 3, s, LockSlot::MidiNote))};
-        for (auto slot : {LockSlot::Note2, LockSlot::Note3, LockSlot::Note4})
-            if (const int offset = static_cast<int>(lockValue(r.bus, 3, s, slot)); offset > 0)
-                heard.push_back(heard[0] + offset);
+        std::vector<int> heard;
+        if (type == model::TrackType::Midi)
+        {
+            const auto& pat = r.bus.project().scenes[0].patterns[0];
+            for (const auto& note : pat.midiNotes)
+                if (note.track == 3 && note.step(pat.length) == s)
+                    heard.push_back(note.pitch);
+            std::sort(heard.begin(), heard.end());
+        }
+        else
+        {
+            heard.push_back(static_cast<int>(lockValue(r.bus, 3, s, LockSlot::MidiNote)));
+            for (auto slot : {LockSlot::Note2, LockSlot::Note3, LockSlot::Note4})
+                if (const int offset = static_cast<int>(lockValue(r.bus, 3, s, slot)); offset > 0)
+                    heard.push_back(heard[0] + offset);
+        }
         std::vector<int> played; // the notes the pads played (SET SCALE (MIDI))
         for (int pad : chord)
             played.push_back(engine::notes::midiScalePadNote(r.eng->router().settings(0, 3), pad));
@@ -1497,4 +1513,37 @@ TEST_CASE("end to end: a chord on three SCALE pads records all three on MIDI and
         CHECK(played.front() == 60); // pad 1: the root, the track's NOTE
     }
     CHECK(steps == 1);
+}
+
+TEST_CASE("Recorded chord uses the release of each key even in reverse order", "[domain][roll]")
+{
+    edit::CommandBus bus;
+    auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+    scene.tracks[0].type = model::TrackType::Midi;
+    domain::Recorder rec(bus);
+    auto e = hit(0, 0, 38);
+    e.origin = engine::EngineEvent::kOriginMidi;
+    e.tick = e.rawTick = 3;
+    e.keyId = 42;
+    REQUIRE(rec.onEvent(e, 0, 0));
+    e.keyId = 43;
+    e.semitones = 7;
+    e.value = 101;
+    REQUIRE(rec.onEvent(e, 0, 0));
+    e.kind = engine::EngineEvent::Kind::RecordedLength;
+    e.amount = 0.25f;
+    REQUIRE(rec.onEvent(e, 0, 0));
+    e.amount = 1.5f;
+    e.keyId = 42;
+    REQUIRE(rec.onEvent(e, 0, 0));
+    rec.update(false, false);
+    const auto& notes = scene.patterns[0].midiNotes;
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[1].pitch - notes[0].pitch == 7);
+    CHECK(notes[0].length == 180);
+    CHECK(notes[1].length == 30);
+    CHECK(notes[0].velocity == 38);
+    CHECK(notes[1].velocity == 101);
+    bus.undo();
+    CHECK(notes.empty());
 }

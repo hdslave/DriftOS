@@ -4,6 +4,7 @@
 
 #include "base/Limits.h"
 #include "model/Enums.h"
+#include "model/MidiNote.h"
 #include "model/FollowRule.h"
 #include "model/PatternMidiProgram.h"
 #include "model/Unknown.h"
@@ -112,6 +113,23 @@ struct Pattern
     std::array<TrackSteps, base::kTracks> cells {}; // cells[track][step] (track-major, as the stock StepData)
     std::vector<StepLock> locks {};                 // sorted by (step, track, slot), no duplicates
     std::vector<PluginClip> pluginClips {};
+    std::vector<MidiNote> midiNotes {};
+    void projectNotes(int track, int step)
+    {
+        auto& cell = cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)];
+        int velocity = 0;
+        for (const auto& n : midiNotes)
+            if (n.track == track && n.valid() && n.step(length) == step)
+                velocity = std::max(velocity, n.velocity);
+        if (!velocity)
+            cell = {};
+        else
+        {
+            cell.trig = Trig::Full;
+            cell.velocity = static_cast<std::uint8_t>(velocity);
+            cell.offset = 0;
+        }
+    }
     // XFADER (freesp16): the tracks in the crossfader's group B (the others are in A); a pattern never set: 9–16 in B.
     std::array<bool, base::kTracks> xfadeB {false, false, false, false, false, false, false, false,
                                             true,  true,  true,  true,  true,  true,  true,  true};

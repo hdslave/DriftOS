@@ -173,6 +173,7 @@ struct UiFeed
     // recTrack 0–15 and recStep 0-based, −1 = none; recHeldSteps = how long it has been held, in steps.
     std::int8_t recTrack = -1;
     std::int16_t recStep = -1;
+    seq::RollPresses rollPresses {};
     float recHeldSteps = 0.0f;
     std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007)
     std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included

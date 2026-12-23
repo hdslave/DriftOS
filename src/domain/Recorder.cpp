@@ -1,4 +1,6 @@
 #include "domain/Recorder.h"
+#include "domain/ModelSlots.h"
+#include "edit/SetValue.h"
 #include "domain/NoteSteps.h"
 #include "domain/PluginState.h"
 #include "domain/SceneOps.h"
@@ -129,6 +131,7 @@ void Recorder::begin()
         return;
     bus_.beginGroup("RECORD"); // Performer::undoRecordingPass looks for this label
     open_ = true;
+    recording_.clear();
     chords_.clear();
     padHolds_.clear();
 }
@@ -137,7 +140,18 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
 {
     using Kind = engine::EngineEvent::Kind;
     if (e.kind == Kind::RecordedLength)
-        return recordLength(e);
+    {
+        auto held = recording_.extract(e.keyId);
+        if (!held)
+            return recordLength(e);
+        const auto& r = held.mapped();
+        auto next = bus_.project().scenes[static_cast<std::size_t>(r.scene)].patterns[static_cast<std::size_t>(r.pattern)];
+        if (r.index >= next.midiNotes.size() || next.midiNotes[r.index] != r.note)
+            return false;
+        next.midiNotes[r.index].length = std::clamp(static_cast<int>(std::lround(e.amount * 120.f)), 1, model::MidiNote::limit);
+        bus_.execute(edit::makeSetValue("RECORD", patternValue(r.scene, r.pattern), std::move(next), edit::Coalesce::No));
+        return true;
+    }
     if (e.kind != Kind::RecordedHit && e.kind != Kind::ErasedStep)
         return false;
     if (e.scene >= 0 && e.pattern >= 0) // the pattern the engine recorded into (a hit heard before a switch)
@@ -153,6 +167,18 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     begin();
     if (e.kind == Kind::ErasedStep)
     {
+        const auto& original = bus_.project().scenes[static_cast<std::size_t>(s.value())].patterns[static_cast<std::size_t>(p.value())];
+        if (!original.midiNotes.empty())
+        {
+            auto next = original;
+            if (std::erase_if(next.midiNotes, [&](const auto& n) { return n.track == t.value() && n.step(next.length) == step; }))
+            {
+                next.projectNotes(t.value(), step);
+                bus_.execute(edit::makeSetValue("ERASE", patternValue(s.value(), p.value()), std::move(next), edit::Coalesce::No));
+                ++erased_;
+                return true;
+            }
+        }
         const StepKey key {s.value(), p.value(), t.value(), step};
         chords_.erase(key);
         padHolds_.erase(key);
@@ -168,6 +194,24 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         return true;
     }
     const auto& track = bus_.project().scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
+    if (track.type == model::TrackType::Midi && e.keyId && e.tick >= 0)
+    {
+        auto next = bus_.project().scenes[static_cast<std::size_t>(s.value())].patterns[static_cast<std::size_t>(p.value())];
+        const int pitch = std::clamp(static_cast<int>(track.midi.notes[0]) + e.semitones - track.seq.transpose, 0, 127);
+        model::MidiNote n {t.value(), pitch, std::clamp<int>(e.value, 1, 127), e.tick,
+                           std::clamp(static_cast<int>(std::lround(track.midi.length * 120.0)), 1, model::MidiNote::limit), e.rawTick};
+        n.followSwing = !e.rawTiming;
+        if (!n.valid())
+            return false;
+        promoteChord(next, track, t.value(), n.step(next.length));
+        if (e.origin != engine::EngineEvent::kOriginRepeat)
+            recording_[e.keyId] = {s.value(), p.value(), next.midiNotes.size(), n};
+        next.midiNotes.push_back(n);
+        next.projectNotes(t.value(), n.step(next.length));
+        bus_.execute(edit::makeSetValue("RECORD", patternValue(s.value(), p.value()), std::move(next), edit::Coalesce::No));
+        ++recorded_;
+        return true;
+    }
     // A MIDI IN key on a MIDI / AS-1 / PLUGIN track (a PLUGIN track's steps play their NOTE … NOTE8 too): the keys
     // played on a step are its chord.
     const bool plugin = track.type == model::TrackType::Plugin;

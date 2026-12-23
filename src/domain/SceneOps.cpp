@@ -636,6 +636,7 @@ struct StepRangeValues
     std::vector<model::StepCell> cells; // track-major, first span followed by the wrapped span
     std::vector<model::StepLock> locks; // destination steps and tracks, in pattern lock order
     std::optional<Clips> clips;
+    std::optional<std::vector<model::MidiNote>> notes;
 };
 
 // Like edit::Exchange, the command and its inverse share a holder. After swapping, it contains exactly what undo needs.
@@ -653,6 +654,8 @@ public:
     {
         auto& pattern = slot_.get(project, slot_.where);
         exchangeLocks(pattern);
+        if (values_->notes)
+            pattern.midiNotes.swap(*values_->notes);
         if (values_->clips)
             pattern.pluginClips.swap(*values_->clips);
         static_assert(std::is_trivially_copyable_v<model::StepCell>);
@@ -760,12 +763,30 @@ private:
 
 std::unique_ptr<edit::Command> exchangeStepRange(std::string_view label, int scene, int pattern, const Pattern& original,
                                                 StepRange range, std::span<const model::StepCell> replacement,
-                                                std::vector<model::StepLock> locks, Clips clips)
+                                                std::vector<model::StepLock> locks, Clips clips,
+                                                std::span<const model::MidiNote> pasted = {})
 {
+    auto notes = original.midiNotes;
+    std::erase_if(notes, [&](const auto& note) {
+        const int step = note.step(original.length);
+        return range.includesTrack(note.track) && (step < range.wrappedCount ||
+            (step >= range.first && step < range.first + range.firstCount));
+    });
+    for (auto note : pasted)
+    {
+        const int rel = (note.start + 60) / 120;
+        const int to = rel < range.firstCount ? range.first + rel : rel - range.firstCount;
+        note.start = std::clamp(note.start + (to - rel) * 120, 0, model::MidiNote::limit - 1);
+        note.original = -1;
+        if (range.endTrack == range.firstTrack + 1)
+            note.track = range.firstTrack;
+        notes.push_back(note);
+    }
     // A full, lock-free matrix costs about the same space as a pattern. Keep the direct whole-pattern exchange there.
     if (range.coversPattern() && original.locks.empty() && locks.empty() && clips == original.pluginClips)
     {
         Pattern next = original;
+        next.midiNotes = std::move(notes);
         if (replacement.empty())
         {
             for (auto& cells : next.cells)
@@ -786,7 +807,9 @@ std::unique_ptr<edit::Command> exchangeStepRange(std::string_view label, int sce
 
     auto cells = replacement.empty() ? std::vector<model::StepCell>(at(range.cellCount()))
                                      : std::vector<model::StepCell>(replacement.begin(), replacement.end());
-    auto held = std::make_shared<StepRangeValues>(StepRangeValues {std::move(cells), std::move(locks), {}});
+    auto held = std::make_shared<StepRangeValues>(StepRangeValues {std::move(cells), std::move(locks), {}, {}});
+    if (notes != original.midiNotes)
+        held->notes = std::move(notes);
     if (clips != original.pluginClips)
         held->clips = std::move(clips);
     return std::make_unique<ExchangeStepRange>(label, edit::patternSlot(sceneIx(scene), base::PatternIndex {pattern}),
@@ -908,6 +931,8 @@ std::string printSignature(const Scene& scene, const Pattern& p, int track, Lane
                          std::move(swingValue));
     if (retriggerSwing && sw > 0)
         inputs.emplace_back(true); // The original signature still applies to straight retriggers.
+    if (! column.midiNotes.empty())
+        inputs.emplace_back(encoded(column.midiNotes));
     if (! column.pluginClips.empty())
         inputs.emplace_back(encoded(column.pluginClips));
     const auto group = scene.tracks[at(track)].chokeGroup;
@@ -1016,6 +1041,12 @@ Column columnValues(const Pattern& p, int track)
 {
     Column c;
     c.cells = p.cells[at(track)];
+    for (auto note : p.midiNotes)
+        if (note.track == track)
+        {
+            note.track = 0;
+            c.midiNotes.push_back(note);
+        }
     for (auto& clip : p.pluginClips)
         if (clip.track == track)
         {
@@ -1040,6 +1071,12 @@ Column columnValues(const Pattern& p, int track)
 void putColumnValues(Pattern& p, int track, const Column& c)
 {
     p.cells[at(track)] = c.cells;
+    std::erase_if(p.midiNotes, [track](const auto& note) { return note.track == track; });
+    for (auto note : c.midiNotes)
+    {
+        note.track = track;
+        p.midiNotes.push_back(note);
+    }
     std::erase_if(p.pluginClips, [track](const auto& clip) { return clip.track == track; });
     for (const auto& clip : c.pluginClips)
     {
@@ -1135,6 +1172,7 @@ void Clipboard::clear()
     motion_.clear();
     stepCells_.clear();
     stepLocks_.clear();
+    stepNotes_.clear();
     stepClips_.clear();
 }
 
@@ -1182,6 +1220,13 @@ bool Clipboard::copySteps(const Project& p, int scene, int pattern, int track, i
             auto lock = *it;
             lock.step = static_cast<std::uint8_t>(lock.step - first);
             stepLocks_.push_back(lock);
+        }
+    for (auto note : src.midiNotes)
+        if (note.track >= firstTrack && note.track < firstTrack + trackCount &&
+            note.step(src.length) >= first && note.step(src.length) < first + count)
+        {
+            note.start -= first * 120;
+            stepNotes_.push_back(note);
         }
     for (const auto& lane : src.pluginClips)
         if (lane.track >= firstTrack && lane.track < firstTrack + trackCount)
@@ -1286,7 +1331,7 @@ std::unique_ptr<edit::Command> Clipboard::pasteSteps(const Project& p, int scene
     };
     auto clips = replaceClips(original, range, stepClips_, stepsTrack_ >= 0);
     const bool unchangedCells = cellsMatch() && clips == original.pluginClips;
-    if (unchangedCells && stepLocks_.empty() && ! range.hasLocks(original))
+    if (unchangedCells && original.midiNotes.empty() && stepNotes_.empty() && stepLocks_.empty() && ! range.hasLocks(original))
         return nullptr;
 
     std::vector<model::StepLock> locks;
@@ -1322,7 +1367,7 @@ std::unique_ptr<edit::Command> Clipboard::pasteSteps(const Project& p, int scene
         if (unchangedCells && locksMatch())
             return nullptr;
     }
-    return exchangeStepRange("PASTE STEPS", scene, pattern, original, range, stepCells_, std::move(locks), std::move(clips));
+    return exchangeStepRange("PASTE STEPS", scene, pattern, original, range, stepCells_, std::move(locks), std::move(clips), stepNotes_);
 }
 
 std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene, int track, bool withSequence) const

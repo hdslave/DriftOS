@@ -52,6 +52,9 @@ struct EngineEvent
     // The track exchanges the engine had applied when it pushed this (EventQueue): an event that predates an exchange
     // names its tracks as they were (domain::EventExchange).
     std::uint32_t exchanges = 0;
+    std::int32_t keyId = 0;
+    int tick = -1, rawTick = -1;
+    bool rawTiming = false;
 };
 static_assert(std::is_trivially_copyable_v<EngineEvent>);
 

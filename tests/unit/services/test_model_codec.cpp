@@ -1123,3 +1123,17 @@ TEST_CASE("plugin clips round trip names, missing LV2 symbols, mute and long pat
     CHECK(clips.front().points.size() == 2);
     CHECK(clips.front().points.front().step == 64);
 }
+
+TEST_CASE("Roll note timing, individual lengths and program locks persist", "[services][codec][roll]")
+{
+    model::Pattern source;
+    source.midiNotes = {{0, 60, 33, 0, 30, 7}, {0, 65, 99, 0, 720, 15}};
+    source.projectNotes(0, 0);
+    source.setLock({0, 0, model::LockSlot::MidiBankMsb, 5});
+    source.setLock({0, 0, model::LockSlot::MidiBankLsb, 32});
+    source.setLock({0, 0, model::LockSlot::MidiProgram, 19});
+    DecodeReport report;
+    model::Pattern restored;
+    fromCbor(toCbor(source), restored, report);
+    CHECK(restored == source);
+}

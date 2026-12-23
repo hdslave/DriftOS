@@ -1,4 +1,5 @@
 #include "domain/StepEdits.h"
+#include "domain/RollTiming.h"
 
 #include "domain/GenerateContext.h"
 #include "domain/ModelSlots.h"
@@ -89,6 +90,14 @@ void rotateTrack(model::Pattern& p, int track, StepRange r, int detents) noexcep
         column[static_cast<std::size_t>(i)] = cells[static_cast<std::size_t>(r.first + i)];
     for (int i = 0; i < r.count; ++i)
         cells[static_cast<std::size_t>(r.first + (i + d) % r.count)] = column[static_cast<std::size_t>(i)];
+    for (auto& note : p.midiNotes)
+        if (note.track == track && inRange(note.step(p.length), r))
+        {
+            const int from = note.step(p.length);
+            const int to = r.first + (from - r.first + d) % r.count;
+            note.start = std::max(0, note.start + (to - from) * 120);
+            note.original = -1;
+        }
     // The locks travel with their cells: re-key the track's locks inside the range, then restore the order.
     bool moved = false;
     for (auto& l : p.locks)
@@ -103,6 +112,7 @@ void rotateTrack(model::Pattern& p, int track, StepRange r, int detents) noexcep
 
 int clearSteps(model::Pattern& p, int track, base::StepMask steps)
 {
+    std::erase_if(p.midiNotes, [&](const auto& n) { return n.track == track && steps[n.step(p.length)]; });
     const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
     int n = 0;
     for (int s = 0; s < base::kStepsPerPattern; ++s)
@@ -451,6 +461,16 @@ int quantizeOffsets(edit::CommandBus& bus, TrackPattern at, base::StepMask steps
     return n;
 }
 
+bool editRollTiming(edit::CommandBus& bus, TrackPattern at, RollTiming& timing, int span,
+                    base::StepMask steps, int gridTicks, int swingPercent, int& skipped)
+{
+    auto next = patternOf(bus.project(), at);
+    if (!timing.edit(next, at.track, span, steps, gridTicks, swingPercent, skipped))
+        return false;
+    commit(bus, at, std::move(next), gridTicks ? "QUANTIZE" : "ORIGINAL", edit::Coalesce::No);
+    return true;
+}
+
 int quantizeNoteStarts(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, int gridTicks, int swingPercent)
 {
     const auto& now = patternOf(bus.project(), at);
@@ -565,6 +585,16 @@ bool replaceStepTrigger(edit::CommandBus& bus, TrackPattern at, int step, model:
                               base::PatternIndex {at.pattern & (base::kPatterns - 1)}, base::TrackIndex {t}, step};
     model::StepCell cell;
     cell.trig = trig;
+    if (std::ranges::any_of(now.midiNotes, [&](const auto& note) {
+            return note.track == t && note.step(now.length) == step;
+        }))
+    {
+        auto next = now;
+        clearSteps(next, t, base::stepBit(step));
+        next.cells[t][static_cast<std::size_t>(step)] = cell;
+        commit(bus, at, std::move(next), "STEP", edit::Coalesce::No);
+        return true;
+    }
     auto change = std::make_unique<edit::SetStepCell>(where, cell, edit::Coalesce::No);
     // Older patterns can have timing and locks left on an unlit step. Clear only this cell's locks,
     // on both erase and fresh entry. The usual unlocked tap needs just one small command.
@@ -602,6 +632,12 @@ bool moveStep(edit::CommandBus& bus, TrackPattern at, int from, int to)
     if (now.cells[t][static_cast<std::size_t>(from)].empty() || ! now.cells[t][static_cast<std::size_t>(to)].empty())
         return false;
     model::Pattern next = now;
+    for (auto& note : next.midiNotes)
+        if (note.track == at.track && note.step(now.length) == from)
+        {
+            note.start = std::clamp(note.start + (to - from) * 120, 0, model::MidiNote::limit - 1);
+            note.original = -1;
+        }
     next.cells[t][static_cast<std::size_t>(to)] = next.cells[t][static_cast<std::size_t>(from)];
     next.cells[t][static_cast<std::size_t>(from)] = model::StepCell {};
     // The target holds no trigger, but it can hold locks: they give way to the moved step's, so the note sounds as
@@ -684,8 +720,60 @@ bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, mo
     return true;
 }
 
+bool addRollEvent(edit::CommandBus& bus, TrackPattern at, int step, int pitch, model::Trig entry)
+{
+    const auto& track = bus.project().scenes[static_cast<std::size_t>(at.scene)].tracks[static_cast<std::size_t>(at.track)];
+    if (track.type != model::TrackType::Midi)
+        return addStepNote(bus, at, step, pitch, entry);
+    auto next = patternOf(bus.project(), at);
+    if (step < 0 || step >= next.length || pitch < 0 || pitch > 127)
+        return false;
+    const auto same = [&](const auto& n) { return n.track == at.track && n.step(next.length) == step; };
+    const int len = std::clamp(stepNoteLengthTicks(next, track.midi, at.track, step), 1, model::MidiNote::limit);
+    const int played = stepNoteVelocity(next, track, at.track, step);
+    const int vel = played > 0 ? played : track.midi.velocity > 0 ? track.midi.velocity : 100;
+    promoteChord(next, track, at.track, step);
+    if (std::ranges::any_of(next.midiNotes, [&](const auto& n) { return same(n) && n.pitch == pitch; }))
+        return false;
+    next.midiNotes.push_back({at.track, pitch, vel, step * 120, len});
+    next.projectNotes(at.track, step);
+    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::No);
+    return true;
+}
+
+bool editNoteEvent(edit::CommandBus& bus, TrackPattern at, int slot, int field, int value)
+{
+    auto next = patternOf(bus.project(), at);
+    const auto index = static_cast<std::size_t>(slot - base::kMidiNotesPerStep);
+    if (index >= next.midiNotes.size() || next.midiNotes[index].track != at.track)
+        return false;
+    auto& note = next.midiNotes[index];
+    const int oldStep = note.step(next.length);
+    if (field == 0)
+        note.pitch = std::clamp(value, 0, 127);
+    else if (field == 1)
+        note.length = std::clamp(value, 1, model::MidiNote::limit);
+    else if (field == 2)
+    {
+        note.start = std::clamp(value, 0, next.length * 120 - 1);
+        note.original = -1;
+        next.projectNotes(at.track, note.step(next.length));
+    }
+    else if (field == 4)
+        note.velocity = std::clamp(value, 1, 127);
+    else if (field == 3)
+        next.midiNotes.erase(next.midiNotes.begin() + static_cast<std::ptrdiff_t>(index));
+    else
+        return false;
+    next.projectNotes(at.track, oldStep);
+    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::No);
+    return true;
+}
+
 bool removeStepNote(edit::CommandBus& bus, TrackPattern at, int step, int slot)
 {
+    if (slot >= base::kMidiNotesPerStep)
+        return editNoteEvent(bus, at, slot, 3, 0);
     if (step < 0 || step >= base::kStepsPerPattern || slot < 0 || slot >= static_cast<int>(base::kMidiNotesPerStep))
         return false;
     const auto& prj = bus.project();

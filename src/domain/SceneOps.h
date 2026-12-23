@@ -42,6 +42,7 @@ struct Column
     bool printedGenerator = false;
     bool printedStepLfo = false;
     model::PatternMidiProgram midiProgram {};
+    std::vector<model::MidiNote> midiNotes {};
     std::vector<model::PluginClip> pluginClips {};
 };
 // Identifies the sequenced inputs recorded into a phrase, including choke-group peers and the project's SWING (the
@@ -111,6 +112,7 @@ private:
     std::vector<Column> columns_; // Track with sequence: per pattern, then per track
     std::vector<std::vector<model::MotionLane>> motion_; // Pattern: each track's lanes of the copied pattern
     std::vector<model::StepCell> stepCells_; // Steps: only the selected range, track-major
+    std::vector<model::MidiNote> stepNotes_;
     std::vector<model::PluginClip> stepClips_;
     std::vector<model::StepLock> stepLocks_; // Steps: step offsets within the range, in StepLock order
     int stepsTrack_ = -1, stepsCount_ = 0;

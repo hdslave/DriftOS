@@ -356,7 +356,20 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     }
     const auto recallPorts = recall ? activePorts : newProgramPorts;
     if (! loadingPrograms_ && (recall || recallPorts != 0 || outSched_.hasProgramRetries()))
-        sendBankProgram(scene, mask, activePorts, recallFrame, recallPorts, forceProgram);
+    {
+        // A downbeat lock supersedes automatic recall. Avoid a second patch load before the first note.
+        auto recallMask = mask;
+        if (out_[static_cast<std::size_t>(Enable::NoteCc)])
+            for (const auto& e : router.performanceEvents())
+                if (e.source == notes::NoteSource::Sequencer && blockStart_ + e.frame == recallFrame &&
+                    (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half) &&
+                    (audible & (1u << e.track)) && e.locks &&
+                    (e.locks->has(static_cast<int>(LockSlot::MidiBankMsb)) ||
+                     e.locks->has(static_cast<int>(LockSlot::MidiBankLsb)) ||
+                     e.locks->has(static_cast<int>(LockSlot::MidiProgram))))
+                    recallMask &= static_cast<std::uint16_t>(~(1u << e.track));
+        sendBankProgram(scene, recallMask, activePorts, recallFrame, recallPorts, forceProgram);
+    }
     if (! out_[static_cast<std::size_t>(Enable::NoteCc)]) // OUT NOTE/CC (A.1)
     {
         endKeyboardOut(-1, true);
@@ -370,7 +383,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     }
 
     mixerActive_ = true;
-    sendMixer(scene, mask, ports, recallFrame);
+
     for (const auto& e : router.performanceEvents())
     {
         const int t = e.track;
@@ -459,13 +472,32 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                 continue;
         }
         const std::int32_t audition = (preview || (e.source == notes::NoteSource::Repeat && e.pad >= 0)) ? e.noteId : 0;
-        if (e.chordMember)
+        if (e.chordMember || e.pianoContinuation)
         {
             if (! fx.routes(t) || e.dry)
                 for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
                     if (m & 1u)
                         outSched_.note(static_cast<int>(p), ch, e.absoluteNote, e.velocity, at, e.memberLength, t, audition);
             continue; // the original hit already sent the CC rows
+        }
+        if (e.source == notes::NoteSource::Sequencer && e.locks)
+        {
+            const int msb = lockOr(e, LockSlot::MidiBankMsb, -1);
+            const int lsb = lockOr(e, LockSlot::MidiBankLsb, -1);
+            const int pc = lockOr(e, LockSlot::MidiProgram, -1);
+            if (msb >= 0 || lsb >= 0 || pc >= 0)
+            {
+                using Program = model::PatternMidiProgram;
+                const auto* pd = programPerPattern_ ? engine_->sequencer().installed(noteScene, engine_->buffers().timing.pattern) : nullptr;
+                const auto baseProgram = pd ? pd->midiPrograms[static_cast<std::size_t>(t)] : Program {};
+                const auto& profile = s.as1Profile ? kAs1Tx : kGenericTx;
+                for (auto dest = activePorts; dest; dest &= dest - 1)
+                    outSched_.bankProgram(std::countr_zero(dest), ch, std::span(profile.preamble).first(
+                        static_cast<std::size_t>(profile.numPreamble)),
+                        msb >= 0 ? msb : Program::resolve(baseProgram.bankMsb, s.bankMsb),
+                        lsb >= 0 ? lsb : Program::resolve(baseProgram.bankLsb, s.bankLsb),
+                        pc >= 0 ? pc : Program::resolve(baseProgram.program, s.program), at, t);
+            }
         }
         // CC1 / CC2 (A p.51: "sent when pressing pads of a MIDI track or triggered by a sequence"): the ACTIVE values,
         // unless bypassed, just before the trigger's notes. CC1 P1 / P2 are pitch bend and aftertouch.
@@ -534,6 +566,8 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         }
     }
     midiFxOut(ports, audible);
+    // Keep mixer feedback out of the way of first attacks on a serial MIDI port.
+    sendMixer(scene, mask, ports, recallFrame);
     laneOut(scene, audible, ports, recallFrame);
 }
 
@@ -564,7 +598,7 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
                       engine_->router().settings(scene, e.track).type == model::TrackType::As1;
     const double framesPerStep = 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate_;
     NotePlay r;
-    if (e.chordMember)
+    if (e.chordMember || e.pianoNote)
     {
         r.keys[0] = e.absoluteNote;
         r.velocity = e.velocity;
@@ -990,6 +1024,19 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         lockedRows_ = {};
     }
     const std::uint32_t ports = unitOut_ & (kMaxPorts < 32 ? (1u << kMaxPorts) - 1u : ~0u);
+    // Reserve queue capacity for transport and ticks before a burst of patch/CC traffic.
+    const ClockOutSettings s {out_[static_cast<std::size_t>(Enable::Clock)], out_[static_cast<std::size_t>(Enable::StartStop)],
+                              out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};
+    const double startPosition = ctx.startedThisBlock ? tr.startPpq() : ctx.ppqStart;
+    const auto spp16 = static_cast<std::int64_t>(std::llround(startPosition * 4.0));
+    const ClockOutEdges edges{ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock(),
+                              ctx.stoppedThisBlock ? stopBack_ : 0};
+    stopBack_ = 0;
+    // The transport only applies external tempo corrections while moving. A stopped master can still send clock.
+    auto clockCtx = ctx;
+    if (! ctx.playing && s.clock && s.whileStopped && following_ && follower_.locked())
+        clockCtx.bpm = follower_.tempo();
+    clockOut_.process(clockCtx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
     const auto& arp = engine_->touchArp();
     if (arp.cut() || loadingPrograms_ || ! out_[static_cast<std::size_t>(Enable::NoteCc)])
         outSched_.endStrip(blockStart_);
@@ -1009,18 +1056,6 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     recordScalePadHits(ctx, sampleScaleHits); // show sequenced notes even when external MIDI output is disabled
     easePadPressure(ports);
     publishPadChannelPressure(ports);
-    const ClockOutSettings s {out_[static_cast<std::size_t>(Enable::Clock)], out_[static_cast<std::size_t>(Enable::StartStop)],
-                              out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};
-    const double at = ctx.startedThisBlock ? tr.startPpq() : ctx.ppqStart;
-    const auto spp16 = static_cast<std::int64_t>(std::llround(at * 4.0));
-    const ClockOutEdges edges{ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock(),
-                              ctx.stoppedThisBlock ? stopBack_ : 0};
-    stopBack_ = 0;
-    // The transport only applies external tempo corrections while moving. A stopped master can still send clock.
-    auto clockCtx = ctx;
-    if (! ctx.playing && s.clock && s.whileStopped && following_ && follower_.locked())
-        clockCtx.bpm = follower_.tempo();
-    clockOut_.process(clockCtx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
     markSent();
     outSched_.endBlock();
     if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)

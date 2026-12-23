@@ -297,13 +297,13 @@ APP_PARAM(MidiCc2Bypass, APP_ON(Track, MidiTrack, cc2Bypass, midi.cc2Bypass),
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
 APP_PARAM(MidiBankMsb, APP_ON(Track, MidiTrack, bankMsb, midi.bankMsb),
     .key = "midi.bankMsb", .label = "BANK MSB", .shortLabel = "MSB", .group = "BANK/PROG", .type = ParamType::Integer,
-    .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
+    .minValue = 0, .maxValue = 127, .flags = kLockable, .scope = ParamScope::Track, .lockSlot = model::LockSlot::MidiBankMsb)
 APP_PARAM(MidiBankLsb, APP_ON(Track, MidiTrack, bankLsb, midi.bankLsb),
     .key = "midi.bankLsb", .label = "BANK LSB", .shortLabel = "LSB", .group = "BANK/PROG", .type = ParamType::Integer,
-    .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
+    .minValue = 0, .maxValue = 127, .flags = kLockable, .scope = ParamScope::Track, .lockSlot = model::LockSlot::MidiBankLsb)
 APP_PARAM(MidiProgram, APP_ON(Track, MidiTrack, program, midi.program),
     .key = "midi.program", .label = "PROG CHANGE", .shortLabel = "PROG", .group = "BANK/PROG",
-    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .flags = kLockable, .scope = ParamScope::Track, .lockSlot = model::LockSlot::MidiProgram)
 
 // ---- SCENE
 APP_PARAM(SceneColour, APP_ON(Scene, Scene, colour, colour),

@@ -1,3 +1,4 @@
+#include "engine/midi_rt/ClockOut.h"
 // Appendix A contract tests (plan Appendix A, P8 exit criterion): one test case per row of the normative tables, named
 // after the row. A.1 rows whose storage is the model's (project / machine settings) check the model's default and
 // the engine's behaviour for the setting; A.2 rows check the routing of midi/Merge; A.3 / A.4 drive the engine.
@@ -2586,4 +2587,71 @@ TEST_CASE("A sustain pedal's lift that a full block refuses is sent in the next 
     r.clear();
     r.blocks(2);
     CHECK(r.heard(3).empty()); // once
+}
+
+TEST_CASE("Start, first clock and patch precede the first two roll notes", "[midi][roll]")
+{
+    using namespace engine::midi_rt;
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(1);
+    OutScheduler scheduler;
+    scheduler.attach(hub.get());
+    scheduler.beginBlock(0);
+    ClockOut clock;
+    clock.prepare(44100);
+    engine::BlockContext ctx {};
+    ctx.playing = ctx.startedThisBlock = true;
+    ctx.ppqEnd = engine::kBlockFrames / 22050.0;
+    clock.process(ctx, {true, true}, 1, 0, 1.0 / 22050.0, {}, 0, scheduler);
+    scheduler.bankProgram(0, 0, {}, 4, 9, 17, 0, 0);
+    scheduler.note(0, 0, 60, 33, 0, 30, 0);
+    scheduler.note(0, 0, 67, 99, 0, 120, 0);
+    scheduler.note(0, 0, 64, 82, 45, 80, 0);
+    scheduler.endBlock();
+    MidiOutEvent e;
+    for (const int status : {0xFA, 0xF8, 0xB0, 0xB0, 0xC0, 0x90, 0x90, 0x80, 0x90})
+    {
+        REQUIRE(hub->popOut(0, e));
+        CHECK(e.bytes[0] == status);
+        if (status == 0x80)
+            CHECK(e.frame == 30);
+    }
+    CHECK(e.frame == 45);
+    CHECK_FALSE(hub->popOut(0, e));
+}
+
+TEST_CASE("A downbeat program lock overrides pattern recall once for a roll chord", "[midi-program-scope][roll]")
+{
+    model::Pattern pattern;
+    pattern.midiPrograms[0] = {.bankLsb = 7, .program = 41};
+    pattern.midiNotes = {{0, 60, 33, 0, 30}, {0, 67, 99, 0, 64}};
+    pattern.projectNotes(0, 0);
+    pattern.setLock({0, 0, model::LockSlot::MidiBankMsb, 5});
+    pattern.setLock({0, 0, model::LockSlot::MidiProgram, 19});
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    midiTrack(r, 0, tx, TrackType::Midi);
+    r.e->sequencer().install(0, 0, data.get());
+    r.midi().setProgramPerPattern(true);
+    r.blocks(1);
+    r.clear();
+    r.play();
+    r.blocks(1);
+    for (int port : {0, 1})
+    {
+        const auto pcs = r.sent(0xc0, port);
+        REQUIRE(pcs.size() == 1);
+        CHECK(pcs.front().bytes[1] == 19);
+        const auto ccs = r.sent(0xb0, port);
+        REQUIRE(ccs.size() >= 2);
+        CHECK(ccs[0].bytes == std::vector<std::uint8_t>{0xb0, 0, 5});
+        CHECK(ccs[1].bytes == std::vector<std::uint8_t>{0xb0, 32, 7});
+        const auto ons = r.sent(0x90, port);
+        REQUIRE(ons.size() == 2);
+        CHECK(ons[0].bytes == std::vector<std::uint8_t>{0x90, 60, 33});
+        CHECK(ons[1].bytes == std::vector<std::uint8_t>{0x90, 67, 99});
+        CHECK(ons[0].frame == pcs[0].frame);
+    }
 }

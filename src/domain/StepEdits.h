@@ -70,6 +70,9 @@ int quantizeOffsets(edit::CommandBus&, TrackPattern, base::StepMask steps);
 // 1/16T; every grid divides a step). swingPercent −50…+50 moves every odd grid line (k × gridTicks, k odd) later (+)
 // or earlier (−) by swing% × gridTicks / 2, as the unit's swing does. A moved step's OFF SET lock is dropped and the
 // new offset lives in its cell. Returns the steps moved (0 = nothing changed: no undo step).
+struct RollTiming;
+bool editRollTiming(edit::CommandBus&, TrackPattern, RollTiming&, int span, base::StepMask,
+                    int gridTicks, int swingPercent, int& skipped);
 int quantizeNoteStarts(edit::CommandBus&, TrackPattern, base::StepMask steps, int gridTicks, int swingPercent);
 // Slice index selected by a valid slice lock on a playing FULL step, or -1.
 int sequencedSlice(const model::Pattern&, const model::StepLock&, int sliceCount) noexcept;
@@ -94,6 +97,8 @@ bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
 // step instead).
 bool moveStep(edit::CommandBus&, TrackPattern, int from, int to);
 bool addStepNote(edit::CommandBus&, TrackPattern, int step, int pitch, model::Trig entry);
+bool addRollEvent(edit::CommandBus&, TrackPattern, int step, int pitch, model::Trig entry);
+bool editNoteEvent(edit::CommandBus&, TrackPattern, int slot, int field, int value);
 bool removeStepNote(edit::CommandBus&, TrackPattern, int step, int slot);
 
 // MOTION (motion/Commands.md): one step's lock of a slot, a slot's every lock, or every lock of the track (no slot)

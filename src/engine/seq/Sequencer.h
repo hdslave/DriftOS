@@ -97,6 +97,8 @@ struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitone
 {
     bool pitched = false;
     std::int8_t semitones = 0;
+    std::int32_t keyId = 0;
+    int tick = -1, rawTick = -1;
     std::int8_t slice = -1; // the slice a SLICE-mode pad played (EngineEvent::slice), −1 = none
 };
 
@@ -106,6 +108,16 @@ struct HeldRecNote
     int track = -1, step = -1, scene = -1, pattern = -1;
     double onPpq = 0.0;
 };
+
+// Held recorded keys for the live roll overlay. Monitoring alone never populates this list.
+struct RollPress
+{
+    double ppq = 0;
+    std::int32_t id = notes::kNoNote;
+    std::uint8_t track = 0, velocity = 0;
+    std::int8_t semitones = 0;
+};
+using RollPresses = std::array<RollPress, base::kPads>;
 
 class Sequencer final : public notes::LiveHitSink
 {
@@ -249,6 +261,7 @@ public:
     // ---- state (audio thread; tests after the block) ----
     int playStep() const noexcept { return playStep_; } // 0–127 of the current pattern at p0 (the playhead feed)
     // The recorded key or pad held right now (the first in the hold table), or track −1.
+    const RollPresses& rollPresses() const noexcept { return rollPresses_; }
     HeldRecNote recNote() const noexcept;
     bool armed() const noexcept { return armed_; }
     double swingFraction() const noexcept { return swing_ / kStepPpq; } // 0–0.75 step
@@ -408,6 +421,10 @@ private:
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     std::int32_t framesForGate(float steps, double swingDelay = 0.0) const noexcept;
     bool conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept;
+    bool emitPiano(const Where& w, const PatternData* pd, int s, int t, const StepCell& c,
+                   double gridAt, double grid, double unit, double chanceUnit, double shift,
+                   double lo, double hi, int frameEnd, bool current, bool suppressed, bool bypass,
+                   notes::NoteRouter& router) noexcept;
     bool stepWins(int scene, int track, const PatternData& pattern, const notes::LockSet* locks,
                   double gridPpq, double gridUnit) const noexcept;
     // Pending Offs (min-heap on `at`).
@@ -517,6 +534,7 @@ private:
         bool waitsForStart = false; // recorded while stopped: measured from the first played block
         std::uint8_t origin = EngineEvent::kOriginMidi; // a MIDI IN key's, or a pad's (kOriginLive)
     };
+    RollPresses rollPresses_ {};
     std::array<HeldKey, notes::NoteRouter::kMaxHeldMidi> heldKeys_ {};
 
     // Keep the optional RANDOM history out of the data used on every block.

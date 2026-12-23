@@ -152,7 +152,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     // so the track can still catch points from before this block.
     const double shift = dry ? 0.0 : early_[ti]; // MIDI FX SHIFT (≤ 0): not for a pattern whose MIDI FX are OFF
     const bool moved = (segMoved_ & track) != 0;
-    const double offset = offsets[ti] != 0 || ((pd.stepOffsetTracks | segMoved_) & track) != 0 ? kStepPpq : kEps;
+    const double offset = (pd.pianoTracks & track) ? g.step : offsets[ti] != 0 || ((pd.stepOffsetTracks | segMoved_) & track) != 0 ? kStepPpq : kEps;
     // Reserve room for GROOVE or FREE SLIDE plus DRIFT, in the track's own steps, on top of OFF SET.
     // A track with a point seen ahead that has not sounded keeps a step either way: a knob that turns FREE SLIDE or
     // DRIFT off can move that note back before this block, to be played late, not lost (Sequencer.h GenStep).
@@ -192,6 +192,17 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const double gridAt = origin + static_cast<double>(k) * g.step;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             StepCell c = pd.cells[static_cast<std::size_t>(s)][ti];
+            if (stored && (pd.pianoTracks & track) && router.settings(w.scene, t).type == model::TrackType::Midi)
+            {
+                bool suppressed = live && (ownFirst_ & track) && k == 0 && std::fabs(origin - w.origin) < 1e-7;
+                const auto& pending = ownSuppress_[ti];
+                for (unsigned used = live ? pending.used : 0; used; used &= used - 1)
+                    if (std::fabs(gridAt - pending.at[static_cast<std::size_t>(std::countr_zero(used))]) < 1e-7)
+                        suppressed = true;
+                if (emitPiano(w, &pd, s, t, c, gridAt, swung, g.step, kChancePpq, shift, lo, hi,
+                              frameEnd, live, suppressed, dry, router))
+                    continue;
+            }
             const auto& spec = playingGenerators(w.scene)[static_cast<std::size_t>(t)];
             const bool generate = spec.enabled && (pd.frozenGenerators & track) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart, g.step);
@@ -431,6 +442,9 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
         }
     }
     const int step = g.stepOf(k);
+    pitch.rawTick = std::clamp(step * 120 + static_cast<int>(std::lround((hitPpq - swung) * 120 / g.step)),
+                               0, model::MidiNote::limit - 1);
+    pitch.tick = unquantized ? pitch.rawTick : step * 120;
     push(EngineEvent::Kind::RecordedHit, track, step, velocity, offset48, origin, pitch, w.scene, w.pattern);
     return step;
 }

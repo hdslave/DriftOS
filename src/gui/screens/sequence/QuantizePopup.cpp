@@ -1,6 +1,4 @@
-// The ROLL's QUANTIZE dialog (QuantizePopup.h): grid (1/16, 1/32, 1/16T — the divisions of one 1/16 step the
-// step-anchored roll can hold), SWING −50…+50 % and APPLY / CANCEL. The SELECTOR walks the controls and its push
-// picks (APPLY quantizes); touch picks any control; BACK leaves without quantizing.
+// Note quantization. ORIGINAL retrieves the unquantized take without undoing unrelated edits.
 #include "gui/screens/sequence/QuantizePopup.h"
 
 #include "gui/core/Popup.h"
@@ -27,15 +25,17 @@ struct GridChoice
     int ticks;
     std::string_view label;
 };
-// 120 ticks = one 1/16 step (the default); 60 = half a step (1/32); 40 = a third of a step (1/16T).
-constexpr std::array<GridChoice, 3> kGrids {{{120, "1/16"}, {60, "1/32"}, {40, "1/16T"}}};
+// Ticks at 480 PPQN. Keep the legacy 40-tick division as 1/32T.
+constexpr std::array<GridChoice, 9> kGrids {{{1920, "1/1"}, {960, "1/2"}, {480, "1/4"},
+                                             {240, "1/8"}, {120, "1/16"}, {60, "1/32"},
+                                             {160, "1/8T"}, {80, "1/16T"}, {40, "1/32T"}}};
 constexpr int kGridCount = static_cast<int>(kGrids.size());
-constexpr int kFocusSwingDown = kGridCount, kFocusSwingUp = kGridCount + 1, kFocusCancel = kGridCount + 2,
-              kFocusApply = kGridCount + 3, kFocusCount = kGridCount + 4;
+constexpr int kFocusSwingDown = kGridCount, kFocusSwingUp = kGridCount + 1, kFocusOriginal = kGridCount + 2,
+              kFocusCancel = kGridCount + 3, kFocusApply = kGridCount + 4, kFocusCount = kGridCount + 5;
 constexpr int kSwingStep = 5, kSwingMax = 50;
 
 // The grid and the swing the dialog last applied (it reopens where it was left, like the unit's settings).
-int gLastGrid = 0, gLastSwing = 0;
+int gLastGrid = 4, gLastSwing = 0;
 
 class QuantizePopup final : public PopupWidget
 {
@@ -57,24 +57,26 @@ public:
         const auto& p = ctx.palette;
         const auto b = bounds();
         draw::panel(dl, p, b);
-        draw::titleBand(dl, p, b, 48, "QUANTIZE", true, true, true);
-        dl.text(b.x + 24, b.y + 96, Align::Left, TextStyleId::BodyStrong, p.text2, "GRID");
+        draw::titleBand(dl, p, b, 48, bar_ < 0 ? "QUANTIZE  /  ALL BARS" : "QUANTIZE  /  SELECTION", true, true, true);
+        dl.text(b.x + 24, b.y + 80, Align::Left, TextStyleId::BodyStrong, p.text2, "GRID");
         for (int i = 0; i < kGridCount; ++i)
             Button::draw(dl, ctx, gridButton(i),
                          {kGrids[static_cast<std::size_t>(i)].label,
                           i == grid_ ? ButtonStyle::Primary : ButtonStyle::Plain, false, pressed_ == i,
                           focus_ == i});
-        dl.text(b.x + 24, b.y + 216, Align::Left, TextStyleId::BodyStrong, p.text2, "SWING");
+        dl.text(b.x + 24, b.y + 304, Align::Left, TextStyleId::BodyStrong, p.text2, "SWING");
         char swingText[32];
         if (swing_ == 0)
             std::snprintf(swingText, sizeof swingText, "0%%");
         else
             std::snprintf(swingText, sizeof swingText, "%+d%% %s", swing_, swing_ < 0 ? "EARLY" : "LATE");
-        dl.text(b.x + b.w * 0.5f, CapMid {b.y + 260}, Align::Centre, TextStyleId::Value, p.text1, swingText);
+        dl.text(b.x + b.w * 0.5f, CapMid {b.y + 344}, Align::Centre, TextStyleId::Value, p.text1, swingText);
         Button::draw(dl, ctx, swingDown(), {"\xE2\x88\x92", ButtonStyle::Plain, false, pressed_ == kFocusSwingDown,
                                             focus_ == kFocusSwingDown});
         Button::draw(dl, ctx, swingUp(), {"+", ButtonStyle::Plain, false, pressed_ == kFocusSwingUp,
                                           focus_ == kFocusSwingUp});
+        Button::draw(dl, ctx, originalButton(), {"ORIGINAL", ButtonStyle::Plain, false, pressed_ == kFocusOriginal,
+                                                 focus_ == kFocusOriginal});
         Button::draw(dl, ctx, cancelButton(), {"CANCEL", ButtonStyle::Plain, false, pressed_ == kFocusCancel,
                                                focus_ == kFocusCancel});
         Button::draw(dl, ctx, applyButton(), {"APPLY", ButtonStyle::Primary, false, pressed_ == kFocusApply,
@@ -150,6 +152,11 @@ public:
             pressed_ = focus_ = kFocusSwingUp;
             return true;
         }
+        if (contains(originalButton(), x, y))
+        {
+            pressed_ = focus_ = kFocusOriginal;
+            return true;
+        }
         if (contains(cancelButton(), x, y))
         {
             pressed_ = focus_ = kFocusCancel;
@@ -164,22 +171,27 @@ public:
     }
 
 private:
-    static constexpr RectF kPanel{340, 190, 600, 372};
+    static constexpr RectF kPanel{340, 106, 600, 456};
     RectF gridButton(int i) const noexcept
     {
         const auto b = bounds();
-        const float w = (b.w - 48 - 2 * 8) / static_cast<float>(kGridCount);
-        return {b.x + 24 + (w + 8) * static_cast<float>(i), b.y + 120, w, 64};
+        const float w = (b.w - 48 - 2 * 8) / 3.0f;
+        return {b.x + 24 + (w + 8) * static_cast<float>(i % 3), b.y + 94 + 60 * static_cast<float>(i / 3), w, 52};
     }
     RectF swingDown() const noexcept
     {
         const auto b = bounds();
-        return {b.x + 24, b.y + 232, 72, 56};
+        return {b.x + 24, b.y + 316, 72, 56};
     }
     RectF swingUp() const noexcept
     {
         const auto b = bounds();
-        return {b.right() - 24 - 72, b.y + 232, 72, 56};
+        return {b.right() - 24 - 72, b.y + 316, 72, 56};
+    }
+    RectF originalButton() const noexcept
+    {
+        const auto b = bounds();
+        return {b.x + 24, b.y + b.h - 72, 196, 48};
     }
     RectF cancelButton() const noexcept
     {
@@ -201,6 +213,11 @@ private:
             adjustSwing(-kSwingStep);
         else if (focus == kFocusSwingUp)
             adjustSwing(kSwingStep);
+        else if (focus == kFocusOriginal)
+        {
+            host_.command({"seq.quantizeNotes", track_, 0, -1});
+            closed = true;
+        }
         else if (focus == kFocusCancel)
             cancel();
         else if (focus == kFocusApply)
@@ -211,10 +228,9 @@ private:
         gLastGrid = grid_;
         gLastSwing = swing_;
         const int gridTicks = kGrids[static_cast<std::size_t>(grid_)].ticks;
-        const int packedSettings = gridTicks | ((swing_ + 50) << 8);
-        const int packedScope = (bar_ << 16) | (mask_ & 0xFFFFu);
-        const bool moved = host_.command({"seq.quantizeNotes", track_, packedSettings, packedScope});
-        host_.showToast(moved ? "Quantized notes" : "Nothing to quantize");
+        const int packedSettings = (gridTicks & 255) | ((swing_ + 50) << 8) | ((gridTicks >> 8) << 16);
+        const int packedScope = bar_ < 0 ? -1 : (bar_ << 16) | (mask_ & 0xFFFFu);
+        host_.command({"seq.quantizeNotes", track_, packedSettings, packedScope});
         closed = true;
     }
 

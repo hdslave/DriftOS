@@ -88,6 +88,7 @@ struct NoteEvent
     bool scalePad = false;           // physical pad pressed in SCALE mode
     bool pluginScalePad = false;    // a physical SCALE press routed to a plug-in, even at zero transpose
     bool chordMember = false; // a delayed attack owned by noteId, already resolved
+    bool pianoNote = false, pianoContinuation = false;
     int memberLength = 0; // MIDI duration at the original attack
     bool loopRestart = false;       // a live loop starting (again) at its pass (LiveSampler): 2000 MODE keeps its level
     std::uint8_t ratchetSpeed = 0;  // native speed index + 1, 0 uses the track

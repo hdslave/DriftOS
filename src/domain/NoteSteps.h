@@ -37,4 +37,6 @@ int stepNotes(const model::Pattern&, const model::MidiTrack&, model::TrackType, 
 int stepNoteVelocity(const model::Pattern&, const model::Track&, int track, int step) noexcept;
 // The step's gate in ticks (120 = one step) from the MidiLength lock or the track's LENGTH, ≥ 1.
 int stepNoteLengthTicks(const model::Pattern&, const model::MidiTrack&, int track, int step) noexcept;
+// Retain the sounding keys when an independent note is overdubbed on a legacy step.
+void promoteChord(model::Pattern&, const model::Track&, int track, int step);
 } // namespace domain

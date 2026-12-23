@@ -351,7 +351,7 @@ TEST_CASE("snapshot.track_sequence.roll: CLEAR and QUANTIZE act on the selected 
     CHECK(f.textPresent("APPLY"));
     CHECK(f.textPresent("SWING"));
     CHECK(edit.id == "seq.confirmClear"); // nothing sent yet
-    f.tap(640, 342); // grid 1/32
+    f.tap(830, 284); // grid 1/32
     f.tap(880, 450); // SWING +
     f.tap(840, 514); // APPLY
     CHECK(edit.id == "seq.quantizeNotes");
@@ -581,3 +581,26 @@ TEST_CASE("piano roll: clipped notes and close neighbours in a later bar", "[rol
     CHECK(m.noteAt(m.gridRect().right(), y) == -1);
 }
 } // namespace
+
+TEST_CASE("Roll offers all-bar quantize, cancel and original timing", "[snapshot][roll]")
+{
+    RollFixture f;
+    f.secondBar();
+    gui::UiCommand edit {};
+    f.fx.onCommand = [&](const auto& c) {
+        if (c.id == "seq.quantizeNotes")
+            edit = c;
+        return true;
+    };
+    f.tap(1204, 580);
+    REQUIRE(f.textPresent("ORIGINAL"));
+    CHECK(f.textPresent("1/1"));
+    CHECK(f.textPresent("1/8T"));
+    f.tap(648, 514);
+    CHECK(edit.id.empty());
+    f.tap(1204, 580);
+    f.tap(452, 514);
+    CHECK(edit.id == "seq.quantizeNotes");
+    CHECK(edit.b == 0);
+    CHECK(edit.c == -1);
+}

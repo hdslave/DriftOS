@@ -206,6 +206,7 @@ enum class LockSlot : std::uint8_t
     Fx6P1, Fx6P2, Fx6P3, Fx6P4, Fx6P5, Fx6P6,
     Condition, // pattern pass, independent of probability
     Note5, Note6, Note7, Note8, Strum,
+    MidiBankMsb, MidiBankLsb, MidiProgram,
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);

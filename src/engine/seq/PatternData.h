@@ -7,6 +7,7 @@
 // RETRIGGER CNT lock (else the cell's count when non-zero) and the RETRIGGER SPD lock + 1; 0 = the track value.
 // Lock values are in the parameter's unit (frames, semitones, 0–127, enum index, steps), as float (SEQ-024).
 #pragma once
+#include "model/MidiNote.h"
 
 #include "base/Limits.h"
 #include "base/PluginClips.h"
@@ -72,6 +73,8 @@ struct PatternData
     std::uint16_t zeroVelocityTracks = 0; // tracks with a FULL step explicitly locked to AMP ENVELOPE velocity 0
     std::array<std::array<StepCell, base::kTracks>, base::kStepsPerPattern> cells {}; // [step][track]
     std::span<const notes::LockSet> locks {};
+    std::span<const model::MidiNote> piano {};
+    std::uint16_t pianoTracks = 0;
     std::array<model::PatternMidiProgram, base::kTracks> midiPrograms {};
     // POLYMETER (model/TrackLoop.h): bit t = track t steps on its own grid, grids[t]; `reset` = the pattern's RESET.
     std::uint16_t ownGridMask = 0;

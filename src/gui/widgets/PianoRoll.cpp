@@ -188,6 +188,18 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
         if (selected)
             selectedKey = key;
     }
+    // Paint live input even before the recorder publishes its step. Keep it out of hit testing.
+    for (const auto& n : m.liveNotes)
+    {
+        const float y = m.noteY(static_cast<float>(n.note));
+        const float top = std::max(g.y, y + 0.5f);
+        const float bottomEdge = std::min(g.bottom(), y + m.rowH - 0.5f);
+        const float x = m.xOfTick(n.start);
+        const float left = std::max(g.x, x);
+        const float right = std::min(g.right(), std::max(x + 3.f, m.xOfTick(n.start + n.length)));
+        if (n.start < endTick && n.start + n.length > firstTick && bottomEdge > top && right > left)
+            dl.fill({left, top, right - left, bottomEdge - top}, p.accent, 1);
+    }
     // A later onset on the same pitch must not cover the selection outline.
     if (selectedKey.w > 0)
         dl.stroke({selectedKey.x - 1, selectedKey.y - 1, selectedKey.w + 2, selectedKey.h + 2},
@@ -195,16 +207,20 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
 
     dl.fill({lane.x, lane.bottom() - 4, lane.w, 1}, p.borderStrong);
     dl.text(keys.x + keys.w / 2, CapMid {lane.y + lane.h / 2}, Align::Centre, TextStyleId::Label, p.text2, "VEL");
-    // Velocity belongs to the step, so the whole chord shares one stem.
+    // Independent attacks at the same tick share horizontal space in the velocity lane.
+    int coincident = 0, lastStart = -1;
     int previousStep = -1;
     for (const auto& n : m.notes)
     {
-        if (n.step == previousStep || n.start < firstTick || n.start >= endTick)
+        const bool event = n.slot >= base::kMidiNotesPerStep;
+        if ((!event && n.step == previousStep) || n.start < firstTick || n.start >= endTick)
             continue;
         previousStep = n.step;
-        const bool selected = selection && selection->step == n.step;
-        const float w = std::min(8.0f, stepW * 0.5f);
-        const float x = std::min(m.xOfTick(n.start), lane.right() - w);
+        coincident = n.start == lastStart ? coincident + 1 : 0;
+        lastStart = n.start;
+        const bool selected = selection && (event ? selection == &n : selection->step == n.step);
+        const float w = event ? std::clamp(stepW / 9.f, 1.f, 6.f) : std::min(8.0f, stepW * 0.5f);
+        const float x = std::min(m.xOfTick(n.start) + static_cast<float>(coincident) * (w + 0.5f), lane.right() - w);
         const float h = std::max(2.0f, (lane.h - 8) * n.velocity / 127.0f);
         dl.fill({x, lane.bottom() - 4 - h, w, h},
                 theme::withOpacity(selected ? p.accent : theme::mix(m.colour, p.text1, 0.4f), mutedA), 1);

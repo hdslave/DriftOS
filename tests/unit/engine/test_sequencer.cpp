@@ -1254,3 +1254,67 @@ TEST_CASE("A written sample chord keeps its gate open through the strum and rele
     CHECK(offs.front().e.noteId == ons[0].e.noteId);
     CHECK(offs.front().frame == ons[0].frame + 8820 + frameOf(0.0625));
 }
+
+TEST_CASE("Roll monitors simultaneous MIDI and pad presses only while recording", "[seq][roll]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {})); // lint-ok: one bar
+    r.seq.setGateSteps(0, 2, 1.0f);
+    r.clock.play();
+    r.runUntilPpq(0.1);
+    NoteEvent e {};
+    e.kind = NoteKind::On;
+    e.track = 2;
+    e.velocity = 100;
+    e.noteId = 11;
+    e.semitones = 7;
+    e.source = NoteSource::Midi;
+    r.seq.onLiveHit(e, true);
+    CHECK(r.seq.rollPresses()[0].id == engine::notes::kNoNote);
+    CHECK(r.events.of(EngineEvent::Kind::RecordedHit).empty());
+    r.seq.setRecordArmed(true);
+    r.seq.onLiveHit(e, true);
+    e.source = NoteSource::Pad;
+    e.noteId = 12;
+    e.semitones = 0;
+    r.seq.onLiveHit(e, false);
+    const auto& keys = r.seq.rollPresses();
+    CHECK(keys[0].semitones == 7);
+    CHECK(keys[1].semitones == 0);
+    CHECK(keys[1].id == 12);
+    CHECK(r.events.of(EngineEvent::Kind::RecordedHit).size() == 2);
+    e.kind = NoteKind::Off;
+    r.seq.onLiveRelease(e);
+    CHECK(keys[1].id == engine::notes::kNoNote);
+    CHECK(keys[0].id == 11);
+    r.clock.stop();
+    r.run(1);
+    CHECK(keys[0].id == engine::notes::kNoNote);
+}
+
+TEST_CASE("Piano roll starts on frame zero and preserves individual gates, velocity and substep attacks", "[seq][roll]")
+{
+    Rig r;
+    r.router.setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+    auto p = pattern(16, 0, {}); // lint-ok: one bar
+    p.midiNotes = {{0, 60, 33, 0, 24}, {0, 67, 110, 0, 120}, {0, 64, 82, 1, 48}, {0, 71, 72, 115, 64}};
+    p.projectNotes(0, 0);
+    p.projectNotes(0, 1);
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(0.5);
+    const auto on = r.of(NoteKind::On);
+    REQUIRE(on.size() == 4);
+    CHECK(on[0].frame == 0);
+    CHECK(on[1].frame == 0);
+    CHECK(on[0].e.velocity == 33);
+    CHECK(on[1].e.velocity == 110);
+    CHECK(on[0].e.absoluteNote == 60);
+    CHECK(on[1].e.absoluteNote == 67);
+    CHECK(on[0].e.noteId != on[1].e.noteId);
+    CHECK(on[0].e.gateFrames == 1103);
+    CHECK(on[1].e.gateFrames == 5513);
+    CHECK(on[2].frame == 45);
+    CHECK(on[3].frame == 5282);
+    CHECK(r.of(NoteKind::Off).size() == 4);
+}

@@ -41,6 +41,7 @@ struct SequenceView : SequenceControls
     float playFraction = 0;                                    // position inside the playing step 0–1
     // The recorded note held right now on the selected track while REC plays (the roll's growing rectangle):
     // 0-based track and pattern step, −1 = none; recHeldSteps grows while the pad or key is held (in steps).
+    std::span<const RollNote> liveNotes {};
     int recTrack = -1, recStep = -1;
     float recHeldSteps = 0.0f;
     int sliceCount = 0;                                        // playable slices in the selected sample

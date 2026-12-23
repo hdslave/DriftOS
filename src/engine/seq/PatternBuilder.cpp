@@ -24,6 +24,7 @@ struct PatternObject final : PatternData
         std::string id, symbol; // rt-ok: message-thread builder
         std::vector<base::PluginLane::Point> points; // rt-ok: message-thread builder storage
     };
+    std::vector<model::MidiNote> roll; // rt-ok: message-thread builder storage
     std::vector<Storage> owners; // rt-ok: message-thread builder storage
     std::vector<base::PluginLane> lanes; // rt-ok: message-thread builder storage
     std::vector<notes::LockSet> sets;  // rt-ok: message-thread builder storage
@@ -57,6 +58,19 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
     d.xfadeB = trackMask(in.xfadeB);
     d.midiFxOff = trackMask(in.midiFxOff);
     d.midiPrograms = in.midiPrograms;
+    for (const auto& note : in.midiNotes)
+        if (note.valid() && note.start < d.length * model::MidiNote::ticks)
+        {
+            const auto bit = static_cast<std::uint16_t>(1u << note.track);
+            d.stepTracks[static_cast<std::size_t>(note.step(d.length))] |= bit;
+            d.tracksWithSteps |= bit;
+            p->roll.push_back(note); // rt-ok: message-thread builder storage
+            d.pianoTracks |= static_cast<std::uint16_t>(1u << note.track);
+        }
+    std::stable_sort(p->roll.begin(), p->roll.end(), [&](const auto& x, const auto& y) {
+        return std::tuple(x.step(d.length), x.track, x.start) < std::tuple(y.step(d.length), y.track, y.start);
+    });
+    d.piano = p->roll;
     if (! in.pluginClips.empty())
     {
         static std::atomic<std::uint64_t> revision {0};

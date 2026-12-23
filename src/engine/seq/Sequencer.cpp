@@ -480,6 +480,7 @@ void Sequencer::prepare(double sampleRate) noexcept
     numOffs_ = 0;
     blockStart_ = clock_ = 0;
     heldKeys_ = {};
+    rollPresses_ = {};
     starts_ = 0;
 }
 
@@ -558,6 +559,8 @@ void Sequencer::setRecordArmed(bool armed) noexcept
         clearSuppress();
         heldKeys_ = {}; // REC off ends the take: a key released later records nothing
     }
+    if (! armed)
+        rollPresses_ = {};
     armed_ = armed;
 }
 
@@ -582,6 +585,10 @@ void Sequencer::push(EngineEvent::Kind kind, int track, int step, int value, int
     e.semitones = pitch.semitones;
     e.pitched = pitch.pitched;
     e.slice = pitch.slice;
+    e.keyId = pitch.keyId;
+    e.tick = pitch.tick;
+    e.rawTick = pitch.rawTick;
+    e.rawTiming = quantize_ == model::QuantizeUnit::Off;
     e.scene = static_cast<std::int8_t>(scene);
     e.pattern = static_cast<std::int8_t>(pattern);
     events_->pushEvent(e); // a full queue counts the drop
@@ -737,6 +744,8 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     if (hasPrev_ && (now.scene != cur_.scene || now.pattern != cur_.pattern ||
                      (now.first && ! ctx.startedThisBlock && now.start != cur_.start)))
         clearSuppress();
+    if ((playing_ && !ctx.playing) || ctx.stoppedThisBlock || ctx.startedThisBlock || now.scene != cur_.scene || now.pattern != cur_.pattern)
+        rollPresses_ = {};
     prev_ = cur_;
     const bool hadPrev = hasPrev_;
     cur_ = now;
@@ -988,6 +997,63 @@ void Sequencer::replayBar(const Where& w, double a, double b, notes::NoteRouter&
     }
 }
 
+bool Sequencer::emitPiano(const Where& w, const PatternData* pd, int s, int t, const StepCell& c,
+                   double gridAt, double grid, double unit, double chanceUnit, double shift,
+                   double lo, double hi, int frameEnd, bool current, bool suppressed, bool bypass,
+                   notes::NoteRouter& router) noexcept
+{
+    const double p0 = p0_, ppf = ppf_;
+    const auto len = pd->length;
+    const auto key = [len](const model::MidiNote& note) { return note.step(len) * base::kTracks + note.track; };
+    const auto group = std::ranges::equal_range(pd->piano, s * base::kTracks + t, {}, key);
+    if (!group.empty())
+    {
+        const auto* locks = pd->lockOf(c);
+        for (const auto& note : group)
+        {
+            const double delta = (note.start - s * model::MidiNote::ticks) * (unit / model::MidiNote::ticks);
+            const double time = (note.followSwing ? grid : gridAt) + delta + shift;
+            if (time < lo || time >= hi)
+                continue;
+            const int pos = std::max(firstFrame_, frameAt(time, p0, ppf));
+            if (pos >= frameEnd || suppressed)
+                continue;
+            if (current && (erase_ & (1u << t)))
+            {
+                push(EngineEvent::Kind::ErasedStep, t, s, 0, 0);
+                break;
+            }
+            if (!conditionMet(w, t, locks, gridAt) || !stepWins(w.scene, t, *pd, locks, gridAt, chanceUnit))
+                break;
+            notes::NoteEvent hit {};
+            hit.source = notes::NoteSource::Sequencer;
+            hit.kind = notes::NoteKind::On;
+            hit.track = static_cast<std::uint8_t>(t);
+            hit.frame = static_cast<std::uint8_t>(pos);
+            hit.velocity = static_cast<std::uint8_t>(note.velocity);
+            hit.absoluteNote = static_cast<std::int8_t>(std::clamp(note.pitch + router.settings(w.scene, t).transpose, 0, 127));
+            hit.pianoNote = true;
+            hit.pianoContinuation = &note != &group.front();
+            hit.locks = locks;
+            hit.ratchet = c.retrigCount;
+            hit.ratchetSpeed = c.retrigSpeed;
+            hit.rollShape = c.rollShape();
+            hit.dry = bypass;
+            hit.noteId = router.newNoteId();
+            hit.gateFrames = hit.memberLength = std::max(1, static_cast<int>(std::lround(note.length * (kStepPpq / model::MidiNote::ticks) / ppf)));
+            if (router.push(hit))
+            {
+                ++pushed_;
+                scheduleOff(t, hit.noteId, blockStart_ + pos + hit.gateFrames, router, bypass);
+            }
+            else
+                ++routerDropped_;
+        }
+        return true;
+    }
+    return false;
+}
+
 void Sequencer::emit(const Where& w, double a, double b, bool current, notes::NoteRouter& router, int frameEnd) noexcept
 {
     rollCache_.pattern = nullptr; // never reuse peer gates across audio blocks or pattern switches
@@ -1097,7 +1163,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
 
     // GENERATE tracks that SLIDE or DRIFT, and any with a point seen ahead that has not sounded: a knob can move such a
     // note off its step, or back from after this block to before it (Sequencer.h GenStep).
-    const unsigned displaced = pd->stepOffsetTracks | offsetTracks_[static_cast<std::size_t>(w.scene)] | movedTracks |
+    const unsigned displaced = pd->pianoTracks | pd->stepOffsetTracks | offsetTracks_[static_cast<std::size_t>(w.scene)] | movedTracks |
                                genLook_[static_cast<std::size_t>(w.scene)] | genPending_ |
                                (performance_.gesture == 2 ? gen : 0u);
     for (int n = nLo; (mainTracks != 0 || pd->frozenTracks != 0) && n < nHi; ++n)
@@ -1134,6 +1200,11 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const int t = std::countr_zero(tracks);
             const bool stored = (pd->stepTracks[static_cast<std::size_t>(s)] >> t & 1u) != 0;
             StepCell c = row[static_cast<std::size_t>(t)];
+            if (stored && (pd->pianoTracks & (1u << t)) && router.settings(w.scene, t).type == model::TrackType::Midi &&
+                emitPiano(w, pd, s, t, c, gridAt, grid, kStepPpq, kStepPpq, shift[static_cast<std::size_t>(t)],
+                          lo, hi, frameEnd, current, suppress && (*suppress)[static_cast<std::size_t>(t)][s],
+                          (dryTracks & (1u << t)) != 0, router))
+                continue;
             const auto& spec = playingGenerators(w.scene)[static_cast<std::size_t>(t)];
             const bool generate = spec.enabled && (pd->frozenGenerators & (1u << t)) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart);
@@ -1295,6 +1366,7 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
     const int track = e.track & kTrackMask;
     // A pitched hit (a MIDI note, a SCALE pad or the touch strip's REPEAT of a held SCALE pad) keeps its semitones.
     RecordPitch pitch {pitched, pitched ? e.semitones : std::int8_t {0}};
+    pitch.keyId = e.noteId;
     // A SLICE-mode pad carries its slice as a slice-number lock (voice/SlicePadLocks.h): the step records it, so that
     // it replays the slice that was heard.
     if (float slice = 0.0f;
@@ -1323,11 +1395,13 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
             return;
         // SEQ-047: the first hit while stopped starts the transport and is recorded on step 1 (it sounded now, so
         // step 1 must not sound again when the pass starts).
+        pitch.tick = pitch.rawTick = 0;
         startRequest_ = true;
         if (const auto* pd = installed(cur_.scene, cur_.pattern); ownGrid(pd, track)) // POLYMETER: the loop's start
         {
             ownFirst_ = static_cast<std::uint16_t>(ownFirst_ | (1u << track));
             const int first = pd->grids[static_cast<std::size_t>(track)].start;
+            pitch.tick = pitch.rawTick = first * 120;
             push(EngineEvent::Kind::RecordedHit, track, first, e.velocity, 0, origin, pitch, cur_.scene, cur_.pattern);
             holdKey(e, first, cur_, 0.0, true); // a MIDI key's length counts from the pass's start
             return;
@@ -1369,6 +1443,12 @@ void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, dou
                          static_cast<std::int8_t>(w.pattern),
                          waitsForStart,
                          pad ? EngineEvent::kOriginLive : EngineEvent::kOriginMidi};
+            for (auto& press : rollPresses_)
+                if (press.id == notes::kNoNote)
+                {
+                    press = {onPpq, e.noteId, k.track, e.velocity, e.semitones};
+                    break;
+                }
             return;
         }
 }
@@ -1387,6 +1467,9 @@ void Sequencer::onLiveRelease(const notes::NoteEvent& e) noexcept
 {
     if (e.noteId == notes::kNoNote)
         return;
+    for (auto& press : rollPresses_)
+        if (press.id == e.noteId)
+            press = {};
     for (auto& k : heldKeys_)
     {
         if (k.noteId != e.noteId)
@@ -1397,6 +1480,7 @@ void Sequencer::onLiveRelease(const notes::NoteEvent& e) noexcept
             ev.kind = EngineEvent::Kind::RecordedLength;
             ev.track = k.track;
             ev.step = k.step;
+            ev.keyId = k.noteId;
             ev.origin = k.origin; // a MIDI IN key's, or a pad's (the recorder sets the step's LENGTH from it)
             ev.scene = k.scene;
             ev.pattern = k.pattern;
@@ -1450,6 +1534,9 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
         else if (pass == supBase_ + 1)
             suppressNext_[static_cast<std::size_t>(track)][q.step] = true;
     }
+    pitch.rawTick = early ? 0 : std::clamp(static_cast<int>(std::lround(pos * 120)), 0, len * 120 - 1);
+    pitch.tick = quantize_ == model::QuantizeUnit::Off ? pitch.rawTick :
+                 std::clamp(q.step * 120 + static_cast<int>(std::lround(q.offset48 * 2.5)), 0, len * 120 - 1);
     push(EngineEvent::Kind::RecordedHit, track, q.step, velocity, q.offset48, origin, pitch, w.scene, w.pattern);
     return q.step;
 }
@@ -1502,6 +1589,10 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
         auto& o = offs_[static_cast<std::size_t>(k)];
         o.track = static_cast<std::uint8_t>(exchangedTrack(o.track, a, b));
     }
+    if (cur_.scene == scene)
+        for (auto& press : rollPresses_)
+            if (press.id != notes::kNoNote)
+                press.track = static_cast<std::uint8_t>(exchangedTrack(press.track, a, b));
     for (auto& k : heldKeys_)
         if (k.noteId != notes::kNoNote && k.scene == scene)
             k.track = static_cast<std::uint8_t>(exchangedTrack(k.track, a, b));

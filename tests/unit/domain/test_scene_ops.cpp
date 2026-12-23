@@ -1002,3 +1002,22 @@ TEST_CASE("scenes: pasting all tracks matches frozen phrases against the pasted 
     REQUIRE(dest.tracks[0].isFrozen());
     CHECK(dest.tracks[0].plugin.frozen->start[0] == 200);
 }
+
+TEST_CASE("Piano roll copy and clear carry independent notes across tracks", "[domain][roll]")
+{
+    auto project = sample();
+    auto& p = project->scenes[0].patterns[0];
+    p.midiNotes = {{2, 60, 33, 470, 100}, {2, 64, 101, 482, 52}};
+    p.projectNotes(2, 4);
+    edit::CommandBus bus(std::move(project));
+    Clipboard clip;
+    REQUIRE(clip.copySteps(bus.project(), 0, 0, 2, 4, 1));
+    REQUIRE(run(bus, clip.pasteSteps(bus.project(), 0, 0, 5, 8)));
+    REQUIRE(p.midiNotes.size() == 4);
+    CHECK(p.midiNotes[2].start == 950);
+    CHECK(p.midiNotes[3].track == 5);
+    REQUIRE(run(bus, clearSteps(bus.project(), 0, 0, 5, 0, base::kStepsPerPattern)));
+    CHECK(p.midiNotes.size() == 2);
+    bus.undo();
+    CHECK(p.midiNotes.size() == 4);
+}

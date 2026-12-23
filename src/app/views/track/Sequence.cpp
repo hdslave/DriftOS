@@ -7,6 +7,11 @@
 #include "app/EngineHost.h"
 #include "domain/GenerateContext.h"
 #include "domain/NoteSteps.h"
+#include "domain/ModelSlots.h"
+#include "edit/SetValue.h"
+#include "domain/RollTiming.h"
+#include <map>
+#include <tuple>
 #include "domain/PluginState.h"
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
@@ -79,6 +84,31 @@ struct SequencePart
 {
     explicit SequencePart(Shared& s) : sh(s) {}
     Shared& sh;
+    std::uint64_t timingGeneration = 0;
+    std::map<int, domain::RollTiming> timing;
+    bool quantize(const gui::UiCommand& c)
+    {
+        auto& bus = sh.bus();
+        if (timingGeneration != bus.generation())
+        {
+            timing.clear();
+            timingGeneration = bus.generation();
+        }
+        const auto where = at(c.a);
+        const auto& pat = sh.project().scenes[static_cast<std::size_t>(where.scene)]
+                              .patterns[static_cast<std::size_t>(where.pattern)];
+        const int key = (where.scene * base::kPatterns + where.pattern) * base::kTracks + where.track;
+        const int grid = (c.b & 255) | ((c.b >> 16) << 8);
+        const int swing = ((c.b >> 8) & 255) - 50;
+        const auto mask = c.c < 0 ? playedSteps(pat) : domain::barSteps(c.c >> 16, static_cast<unsigned>(c.c) & 65535u);
+        int skipped = 0;
+        const bool changed = domain::editRollTiming(bus, where, timing[key], sh.playedSteps(pat.length),
+                                                    mask, grid, swing, skipped);
+        if (auto* host = sh.ctx.host)
+            host->showToast(skipped ? "Occupied steps kept" : grid == 0 ? (changed ? "Original timing" : "No original timing")
+                                                                       : (changed ? "Quantized notes" : "No change"));
+        return changed;
+    }
     gui::screens::SequenceView view;
     gui::screens::SequenceControls stepControls;
     gui::screens::GenerateControls genControls;
@@ -86,6 +116,7 @@ struct SequencePart
     gui::screens::GenerateKitView kitView;
     base::StepMask stepSpeeds; // explicit RETRIGGER SPEED locks
     base::StepMask stepCounts; // explicit counts from stored cells or RETRIGGER CNT locks
+    std::vector<gui::RollNote> liveBuf;
     std::vector<gui::RollNote> noteBuf; // the roll's notes of the selected track (view.notes spans it)
 
     int sliceCount(int t, const model::Track& track) const noexcept
@@ -194,21 +225,41 @@ struct SequencePart
         }
         view.sliceCount = std::max(0, slices);
         view.playStep = sh.playStep(view.length, &view.playFraction);
+        fillPlayhead(pat, t);
+        liveBuf.clear();
         view.recTrack = -1;
         view.recStep = -1;
         view.recHeldSteps = 0.0f;
         if (sh.ctx.engine != nullptr)
         {
             const auto feed = sh.ctx.engine->feed();
-            if (feed.playing && feed.recTrack == t && feed.scene == static_cast<std::uint8_t>(sh.scene()) &&
+            if (feed.playing && view.noteTrack && feed.scene == static_cast<std::uint8_t>(sh.scene()) &&
                 feed.pattern == static_cast<std::uint8_t>(sh.pattern()))
             {
-                view.recTrack = feed.recTrack;
+                const int span = std::max(1, view.length) * 120;
+                const int cursor = (std::max(0, view.playStep - 1) * 120 +
+                                    static_cast<int>(std::lround(view.playFraction * 120.f))) % span;
+                for (const auto& press : feed.rollPresses)
+                {
+                    if (press.id == engine::notes::kNoNote || press.track != t)
+                        continue;
+                    const int pitch = std::clamp(static_cast<int>(track.midi.notes[0]) + press.semitones - seq.transpose, 0, 127);
+                    const int age = static_cast<int>(std::clamp((feed.heardPpq - press.ppq) * 480.0, 0.0, static_cast<double>(span)));
+                    const int start = (cursor - age + span) % span;
+                    const auto append = [&](int pos, int duration) {
+                        liveBuf.push_back({static_cast<std::uint8_t>(pitch), press.velocity, pos, duration, -1, -1});
+                    };
+                    const int len = std::max(8, age);
+                    append(start, std::min(len, span - start));
+                    if (start + len > span)
+                        append(0, start + len - span);
+                }
+                view.recTrack = track.type == model::TrackType::Midi ? -1 : feed.recTrack;
                 view.recStep = feed.recStep;
                 view.recHeldSteps = feed.recHeldSteps;
             }
         }
-        fillPlayhead(pat, t);
+        view.liveNotes = liveBuf;
         if (! pat.generatorFrozen(static_cast<std::size_t>(t)))
             paintGenerative(seq);
         fillRollNotes(pat, track, t);
@@ -229,6 +280,21 @@ struct SequencePart
         std::array<domain::StepNote, base::kMidiNotesPerStep> sounding {};
         for (int s = 0; s < view.length; ++s)
         {
+            const auto before = noteBuf.size();
+            if (track.type == model::TrackType::Midi)
+                for (std::size_t i = 0; i < pat.midiNotes.size(); ++i)
+                {
+                    const auto& event = pat.midiNotes[i];
+                    if (event.track == t && event.valid() && event.start < view.length * 120 && event.step(view.length) == s)
+                        noteBuf.push_back({static_cast<std::uint8_t>(event.pitch), static_cast<std::uint8_t>(event.velocity),
+                                           event.start, event.length, s, static_cast<int>(i) + base::kMidiNotesPerStep});
+                }
+            if (noteBuf.size() != before)
+            {
+                std::sort(noteBuf.begin() + static_cast<std::ptrdiff_t>(before), noteBuf.end(),
+                          [](const auto& a, const auto& b) { return std::tie(a.start, a.note) < std::tie(b.start, b.note); });
+                continue;
+            }
             const int n = domain::stepNotes(pat, track.midi, track.type, t, s, sounding);
             if (n == 0)
                 continue;
@@ -885,6 +951,41 @@ void registerSequence(UiRouter& r, Shared& sh)
                            part->sh.maxSteps());
         return true;
     });
+    r.addCommand("seq.transposeNotes", [part](const gui::UiCommand& c) {
+        const auto at = part->at(c.a);
+        const auto& scene = part->sh.project().scenes[static_cast<std::size_t>(at.scene)];
+        const auto& pattern = scene.patterns[static_cast<std::size_t>(at.pattern)];
+        const auto& track = scene.tracks[static_cast<std::size_t>(at.track)];
+        auto group = std::make_unique<edit::CommandGroup>("TRANSPOSE NOTES");
+        base::StepMask projected;
+        if (!pattern.midiNotes.empty() && track.type == model::TrackType::Midi)
+        {
+            auto next = pattern;
+            for (auto& note : next.midiNotes)
+                if (note.track == at.track && note.valid() && note.start < part->sh.playedSteps(pattern.length) * 120)
+                {
+                    projected.set(note.step(pattern.length));
+                    note.pitch = std::clamp(note.pitch + c.c, 0, 127);
+                }
+            if (projected.any())
+                group->add(edit::makeSetValue("TRANSPOSE NOTES", domain::patternValue(at.scene, at.pattern),
+                                              std::move(next), edit::Coalesce::No));
+        }
+        std::array<domain::StepNote, base::kMidiNotesPerStep> notes {};
+        for (int step = 0; step < part->sh.playedSteps(pattern.length); ++step)
+        {
+            if (projected[step] || !domain::stepNotes(pattern, track.midi, track.type, at.track, step, notes))
+                continue;
+            const int pitch = std::clamp(notes[0].pitch + c.c, 0, 119);
+            if (pitch == notes[0].pitch)
+                continue;
+            const edit::StepAt where {base::SceneIndex {at.scene}, base::PatternIndex {at.pattern},
+                                      base::TrackIndex {at.track}, step};
+            group->add(std::make_unique<edit::SetStepLock>(where, model::LockSlot::MidiNote,
+                edit::SetStepLock::Lock {static_cast<double>(pitch)}, edit::Coalesce::No));
+        }
+        return group->size() != 0 && part->sh.bus().execute(std::move(group));
+    });
     r.addCommand("seq.loop", [part](const gui::UiCommand& c) { // POLYMETER
         domain::setTrackLoop(part->sh.bus(), part->at(c.a), c.b, c.c, part->sh.maxSteps());
         return true;
@@ -904,20 +1005,23 @@ void registerSequence(UiRouter& r, Shared& sh)
         domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, base::kBarsPerPattern - 1), mask));
         return true;
     });
-    // The ROLL's QUANTIZE dialog: a = track, b = grid ticks | ((swing + 50) << 8), c = (bar << 16) | mask.
-    r.addCommand("seq.quantizeNotes", [part](const gui::UiCommand& c) {
-        const int track = c.a & (base::kTracks - 1);
-        const int gridTicks = c.b & 0xFF;
-        const int swing = ((c.b >> 8) & 0xFF) - 50;
-        const int bar = (c.c >> 16) & (base::kBarsPerPattern - 1);
-        const std::uint32_t mask = static_cast<std::uint32_t>(c.c) & 0xFFFFu;
-        return domain::quantizeNoteStarts(part->sh.bus(), part->at(track), domain::barSteps(bar, mask), gridTicks,
-                                          swing) > 0;
-    });
+    r.addCommand("seq.quantizeNotes", [part](const gui::UiCommand& c) { return part->quantize(c); });
     r.addCommand("seq.rollAdd", [part](const gui::UiCommand& c) {
         const int entry = part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;
         const auto trig = entry == 1 ? model::Trig::Half : model::Trig::Full; // PARAM would voice nothing
-        return domain::addStepNote(part->sh.bus(), part->at(c.a), c.b, c.c, trig);
+        return domain::addRollEvent(part->sh.bus(), part->at(c.a), c.b, c.c, trig);
+    });
+    r.addCommand("seq.eventVelocity", [part](const gui::UiCommand& c) {
+        return domain::editNoteEvent(part->sh.bus(), part->at(c.a), c.b, 4, c.c);
+    });
+    r.addCommand("seq.eventPitch", [part](const gui::UiCommand& c) {
+        return domain::editNoteEvent(part->sh.bus(), part->at(c.a), c.b, 0, c.c);
+    });
+    r.addCommand("seq.eventLength", [part](const gui::UiCommand& c) {
+        return domain::editNoteEvent(part->sh.bus(), part->at(c.a), c.b, 1, c.c);
+    });
+    r.addCommand("seq.eventStart", [part](const gui::UiCommand& c) {
+        return domain::editNoteEvent(part->sh.bus(), part->at(c.a), c.b, 2, c.c);
     });
     r.addCommand("seq.rollMove", [part](const gui::UiCommand& c) {
         return domain::moveStep(part->sh.bus(), part->at(c.a), c.b, c.c);

@@ -765,6 +765,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.scene = b_->timing.scene;
     feedAcc_.pattern = b_->timing.pattern;
     feedAcc_.patternStep = feedAcc_.ppq > 0.0 ? static_cast<std::uint8_t>(switcher_.stepAt(feedAcc_.ppq)) : 0;
+    feedAcc_.rollPresses = sequencer_.rollPresses();
     feedAcc_.recTrack = -1;
     feedAcc_.recStep = -1;
     feedAcc_.recHeldSteps = 0.0f;

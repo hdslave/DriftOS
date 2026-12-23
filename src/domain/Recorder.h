@@ -60,6 +60,7 @@
 //
 // Message thread only.
 #pragma once
+#include "model/MidiNote.h"
 
 #include "base/Limits.h"
 
@@ -213,6 +214,8 @@ private:
         float length = 0.0f; // steps, the longest key's hold so far (0 = none released yet)
     };
     std::map<StepKey, Chord> chords_;
+    struct Recording { int scene, pattern; std::size_t index; model::MidiNote note; };
+    std::map<int, Recording> recording_;
     // The steps this pass recorded a pad on, on a note track: the longest hold so far, in steps (0 = none released).
     std::map<StepKey, float> padHolds_;
     bool offLaneOn_ = true; // REC INTO OFF LANE: TURN ON
