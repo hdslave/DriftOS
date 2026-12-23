@@ -1701,7 +1701,9 @@ TEST_CASE("A JAM gesture lasts as long as whatever holds it", "[snapshot][genera
     // A popup takes the release, so it ends the gesture.
     s.push();
     CHECK(s.performed(0) == std::vector{1});
-    s.sh.showMessage({.title = "SAVED"});
+    gui::MessageRequest saved;
+    saved.title = "SAVED";
+    s.sh.showMessage(saved);
     CHECK(s.performed(0) == std::vector{0});
 }
 
