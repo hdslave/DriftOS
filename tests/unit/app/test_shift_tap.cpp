@@ -500,6 +500,9 @@ TEST_CASE("a knob turns by touch after 8 px without SHIFT, and with SHIFT while 
 TEST_CASE("MIXER's number chips take a tap that wanders off them: MUTE, and SOLO with SHIFT", "[app][shift-tap]")
 {
     Rig r;
+    const bool release = GENERATE(false, true); // TOUCH BUTTON RESPONSE
+    CAPTURE(release);
+    r.shell.values().set("ui.touchRelease", 0, release ? 1.0f : 0.0f);
     r.open("mixer");
     const auto chip = gui::ChannelStrip::mixerLayout(5, true, true).mute; // 35 x 33 px
     const auto on = [&](std::string_view key, int track) { return r.value(key, track) >= 0.5f; };
@@ -517,12 +520,14 @@ TEST_CASE("MIXER's number chips take a tap that wanders off them: MUTE, and SOLO
         r.tap(chip, {{-4, 22}}); // below it
         CHECK_FALSE(on(key, 5));
     }
-    SECTION("a longer slide cancels the tap, also when the finger comes back")
+    SECTION("a longer slide: ON TOUCH has acted already, ON RELEASE it cancels, also when the finger comes back")
     {
         r.tap(chip, {{26, 0}});
-        CHECK_FALSE(on(key, 5));
+        CHECK(on(key, 5) == ! release);
         r.tap(chip, {{0, -30}, {0, 0}});
-        CHECK_FALSE(on(key, 5));
+        CHECK_FALSE(on(key, 5)); // ON TOUCH: the second touch put it back
         CHECK_FALSE(on(other, 5));
+        CHECK_FALSE(on(key, 6));
     }
+    CHECK(r.shell.state().selectedTrack == 1);
 }
