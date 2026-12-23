@@ -25,6 +25,7 @@ the disk. These messages and a failed SAVE name the disk that refused: the Drift
 First SAVE and SAVE AS both offer SAVE TO USB for a native copy under `Projects/` at the stick root.
 When booted from USB, normal SAVE AS and CREATE NEW use the boot stick's `Projects/` folder. OPEN still lists
 the earlier library and USB project folders.
-SAVE AS PACKAGE offers SAVE TO USB for a `.tpkg` at the root of the selected stick. Both accept the boot stick.
+SAVE AS PACKAGE offers SAVE TO USB for a `.tpkg` in `PIONEER DJ SAMPLER/Projects/` on the selected stick. Both accept
+the boot stick.
 After changing sticks, tap REFRESH. A row from an earlier scan cannot open, rename, duplicate or delete
 a native project on a replacement stick.

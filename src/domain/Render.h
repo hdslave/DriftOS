@@ -76,7 +76,7 @@ enum class Output : std::uint8_t { Main, Out34, Out56, Out78, Count };
 enum class Remainder : std::uint8_t
 {
     Cut,
-    Wrap,
+    Wrap, // onto the start, for a pattern that loops; a song does not, so its tail stays at its end (LEAVE)
     Leave
 };
 
@@ -122,6 +122,16 @@ struct RenderSample
     float bpm;
 };
 using SampleLookup = std::function<RenderSample(int scene, int track)>;
+
+// The tracks of the job whose audio is a sample's (or a Freeze's): the lookup has to have it when the render is made,
+// and one it does not have is silent in the file.
+struct SampleTrack
+{
+    int scene = 0, track = 0; // 0-based
+    bool heard = true;        // a step of the job plays it: without its sample something is missing in the file
+    friend bool operator== (const SampleTrack&, const SampleTrack&) = default;
+};
+std::vector<SampleTrack> sampleTracksOf(const model::Project&, const Job&);
 
 // What the render needs to host the job's CLAP plug-ins (app/PluginHost::forRender). Without a registry every PLUGIN
 // slot renders as missing: a PLUGIN track silent, an insert or MASTER slot passing its input, a SEND slot silent. The
@@ -194,9 +204,10 @@ base::Result<void> writeWav(const std::filesystem::path& file, const Rendered&, 
 // "<project>_ARR_<n>.wav"; n = the first free number from 1.
 std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view project, const Job&);
 
-// REN-004 TO TRACK: the tracks of `scene` a rendered file may go to — SAMPLE tracks without a sample — in order.
+// REN-004 TO TRACK: the tracks of `scene` a rendered file may go to — SAMPLE tracks without a sample. The ones without
+// steps come first: steps left on a track would set off the file, and their locks play parts of it.
 std::vector<int> freeTracks(const model::Project&, int scene);
-// The pool gains `refs` (an id it already lists is reused) and the first free tracks of `scene` play them in order,
+// The pool gains `refs` (an id it already lists is reused) and the free tracks of `scene` play them in that order,
 // one undo step ("RENDER TO TRACK"); null when `refs` is empty or there are fewer free tracks than refs.
 std::unique_ptr<edit::Command> placeOnTracks(const model::Project&, int scene, const std::vector<model::SampleRef>& refs);
 } // namespace domain::render

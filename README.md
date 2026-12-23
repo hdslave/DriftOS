@@ -140,6 +140,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/`
   on the stick, where the stock software opens it.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
+  **RENDER AUDIO** with DESTINATION **EXTERNAL** writes its WAV files to `Samples/RenderedAudio/` on the stick.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
   Undo restores the previous scene in one step. The clipboard stays intact.
 - **Undo and redo** up to four recent edits. Hold SHIFT and tap BACK to undo or HOME to redo.
@@ -599,11 +600,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   packages keep it for DriftOS. In CHOP's **EDIT SLICES → WAVEFORM**, knob 1 selects a slice and knobs 3
   START and 4 END move its lines (1/128 of the view a detent, SHIFT one frame). **AUTO SLICE** in EDIT SLICES cuts again with the CHOP settings between slice 1's start
   and the end.
-- **Slice pad colors** from LiveSP16. In SLICE mode each pad shows its slice color. In SLICE › CUTS, select a slice
-  with knob 1 or hit its pad, then turn knob 6 for PAD COLOR. AUTO cycles the palette in slice order.
-  Colors are saved in the project and follow the slice when cuts are moved. To light every SLICE pad in the track's
-  color instead, set **SLICE PAD COLOR** in UTILITY › PADS & STRIP to TRACK COLOR. The default is PER SLICE. The
-  setting is kept on the machine, and the slices' saved colors stay in the project.
+- **Slice pad colors.** In SLICE mode the pads light in the track's color, as in the stock software. To give a slice a
+  color of its own (from LiveSP16), select it in SLICE › CUTS with knob 1 or hit its pad, then turn knob 6 for PAD COLOR.
+  AUTO takes it off again. Colors are saved in the project and follow the slice when cuts are moved. To give every slice
+  a different color in slice order, set **SLICE PAD COLOR** in UTILITY › PADS & STRIP to PER SLICE. The default is TRACK
+  COLOR. The setting is kept on the machine.
 - **AUTO SLICE** finds the hits from the current first slice to the end. It shows the cuts before APPLY
   makes them, and slice step locks follow in one undo. In SAMPLING/EDIT, **AUTO TRIM** removes quiet ends from the
   selection and **REVERSE SELECTION** renders it backwards to a new file. Every edit in EDIT keeps the sample's
@@ -1162,6 +1163,8 @@ name, version, and icon. The boot menu documentation covers multi-app setup and 
 
 Use rear **POWER** to shut down. DriftOS first writes unsaved changes to its recovery copy and notes the open project,
 so with RESUME on (the default) the next start reopens it as you left it. SAVE still updates the project file.
+SAVE AS PACKAGE and EXPORT SCENE write the recovery copy too, before they finish. You can then take the stick to a
+computer, and the project is open again at the next start, even if you have never saved it.
 Leave the stick connected while DriftOS writes and the boot menu unmounts it.
 The [bundled VHS menu](tools/launch-transition/README.md#the-sp-16-standby-handoff)
 keeps the panel link running and checks POWER again before requesting standby. Releasing POWER early can

@@ -433,7 +433,7 @@ int run(hal::PlatformSettings settings)
         if (! settingsFile.empty())
             o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
         if (document) // the states the session writes, beside the document's autosave and resume state
-            o.sessionFolder = (document->systemDir() / "plugin-session").string();
+            o.sessionFolder = document->pluginSessionDir().string();
         plugins = std::make_unique<PluginHost>(
             clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
             [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
@@ -631,8 +631,11 @@ int run(hal::PlatformSettings settings)
         };
         if (! pluginNotice.empty())
             caution("PLUG-INS", std::move(pluginNotice));
-        if (const auto warning = document ? document->recoveryWarning() : std::string {}; ! warning.empty())
-            caution("PROJECT RECOVERY", {warning});
+        auto warning = document ? document->recoveryWarning() : std::string {};
+        if (document && warning.empty())
+            warning = document->startNotice();
+        if (! warning.empty())
+            caution("PROJECT RECOVERY", {std::move(warning)});
         gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
@@ -970,12 +973,12 @@ int run(hal::PlatformSettings settings)
     engine->reportDspTiming();
     if (gui)
         gui->reportFrameStats();
+    gui.reset();      // first: the page on screen sends its last commands, which reach the hosts below
     extAudio.reset(); // the master is stopped: the bridges can go, then the secondaries close
     if (engine)
         engine->sync().removeExchangeHook(pluginExchange);
     plugins.reset();  // nothing renders them now
     converter.reset();
-    gui.reset();
     midi.reset(); // the port threads end before the engine's MIDI hub goes
     samples.detach();
     if (document)

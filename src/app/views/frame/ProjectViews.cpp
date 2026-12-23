@@ -20,6 +20,7 @@
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
 #include "app/UiRouter.h"
+#include "app/views/frame/Exports.h"
 #include "app/views/frame/FrameParts.h"
 #include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
@@ -215,7 +216,7 @@ public:
             const auto usb = usbTarget();
             if (! usb)
                 return false;
-            folder = usb->folder;
+            folder = projectsOn(*usb);
         }
         const auto bundle = pj::bundleFor(folder, name);
         std::error_code ec;
@@ -235,7 +236,7 @@ public:
     void chooseUsbTarget(int index) override
     {
         usbChoice_ = index >= 0 && static_cast<std::size_t>(index) < usbChoices_.size()
-                         ? std::optional<UsbProjects>(usbChoices_[static_cast<std::size_t>(index)])
+                         ? std::optional<UsbStick>(usbChoices_[static_cast<std::size_t>(index)])
                          : std::nullopt;
     }
     std::string validateName(std::string_view utf8) const override
@@ -444,8 +445,8 @@ public:
                 }
                 if (usb->readOnly)
                     return done(false, "The USB stick is read-only");
-                folder = usb->folder;
-                volume = Document::UsbVolume {folder.parent_path(), usb->identity};
+                folder = projectsOn(*usb);
+                volume = Document::UsbVolume {usb->root, usb->identity};
             }
             bundle = pj::bundleFor(folder, name); // an existing one: the screen asked to replace
         }
@@ -476,9 +477,7 @@ public:
         if (const auto usb = usbTarget())
         {
             std::error_code ec;
-            return fs::exists(packageFolder(usb->folder.parent_path()) /
-                                  (std::string(name) + std::string(sp::kPackageExtension)),
-                              ec);
+            return fs::exists(packageFolder(usb->root) / (std::string(name) + std::string(sp::kPackageExtension)), ec);
         }
         return false;
     }
@@ -490,7 +489,7 @@ public:
             return done(false, std::move(why));
         if (auto why = validateName(name); ! why.empty())
             return done(false, why);
-        std::optional<UsbProjects> usb;
+        std::optional<UsbStick> usb;
         if (target != PackageTarget::Projects)
         {
             usb = usbTarget();
@@ -510,9 +509,9 @@ public:
             std::optional<base::os::FolderLock> lock;
             if (usb)
             {
-                auto mounted = base::os::OpenDirectory::open(usb->folder.parent_path().string());
-                if (! mounted || mounted->identity() != usb->identity)
-                    return base::Result<domain::packages::Saved>::failure("The selected USB stick is no longer available");
+                auto mounted = openStick(*usb);
+                if (! mounted)
+                    return mounted.error();
                 output = packageFolder(mounted->path());
                 std::error_code folderError;
                 fs::create_directories(output, folderError);
@@ -545,17 +544,19 @@ public:
                 for (const auto& changed : {output, output.parent_path(), output.parent_path().parent_path()})
                     if (auto synced = base::os::syncDirectory(changed.string()); ! synced)
                         return synced.error();
-                const auto mounted = base::os::OpenDirectory::open(usb->folder.parent_path().string());
-                if (! mounted || mounted->identity() != usb->identity)
-                    return base::Result<domain::packages::Saved>::failure("The selected USB stick is no longer available");
+                if (const auto mounted = openStick(*usb); ! mounted)
+                    return mounted.error();
             }
             return saved;
         };
-        auto report = [done = std::move(done)](const base::Result<domain::packages::Saved>& result) {
-            done(result.ok(), result ? stockSaveMessage(result.value()) : result.error().message);
+        auto report = [done = std::move(done)](DocumentProjects& self,
+                                               const base::Result<domain::packages::Saved>& result) {
+            if (! result)
+                return done(false, result.error().message);
+            self.exported(done, stockSaveMessage(result.value()));
         };
         if (samples_ == nullptr)
-            return report(pack(doc_.bus().project()));
+            return report(*this, pack(doc_.bus().project()));
         auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
         auto result = std::make_shared<std::optional<base::Result<domain::packages::Saved>>>();
         samples_->workers().run([pack = std::move(pack), snapshot, result] { result->emplace(pack(*snapshot)); },
@@ -565,7 +566,7 @@ public:
                                         self->doc_.setFileEditInProgress(false);
                                         if (**result)
                                             ++self->revision_;
-                                        report(**result);
+                                        report(*self, **result);
                                     }
                                 });
     }
@@ -590,10 +591,10 @@ public:
                 [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
         };
         runFileJob<domain::packages::Saved>("Could not export the scene", std::move(pack),
-            [done = std::move(done)](DocumentProjects&, base::Result<domain::packages::Saved> report) {
+            [done = std::move(done)](DocumentProjects& self, base::Result<domain::packages::Saved> report) {
                 if (! report)
                     return done(false, report.error().message);
-                done(true, stockSaveMessage(report.value()));
+                self.exported(done, stockSaveMessage(report.value()));
             });
     }
     std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes()); }
@@ -862,35 +863,9 @@ private:
         return out;
     }
 
+    std::vector<UsbStick> usbVolumes() const { return usbSticks(stockVolumes()); }
     // Native projects go in Projects at the root of each USB stick.
-    struct UsbProjects
-    {
-        fs::path folder;
-        std::string badge;
-        base::os::OpenDirectory::Identity identity;
-        bool readOnly = false;
-    };
-    std::vector<UsbProjects> usbVolumes() const { return usbVolumes(stockVolumes()); }
-    static std::vector<UsbProjects> usbVolumes(const std::vector<hal::Volume>& volumes)
-    {
-        std::vector<UsbProjects> out;
-        std::vector<std::uint64_t> seen;
-        for (const auto& v : volumes)
-        {
-            if (! v.removable)
-                continue;
-            const auto directory = base::os::OpenDirectory::open(v.mountPoint);
-            if (! directory)
-                continue;
-            const auto identity = directory->identity();
-            if (std::find(seen.begin(), seen.end(), identity.device) != seen.end())
-                continue;
-            seen.push_back(identity.device);
-            out.push_back(
-                {fs::path(v.mountPoint) / pj::kUsbProjectsFolder, volumeDisplayLabel(v), identity, v.readOnly});
-        }
-        return out;
-    }
+    static fs::path projectsOn(const UsbStick& usb) { return usb.root / pj::kUsbProjectsFolder; }
     // A row may outlive its stick, even if a new one appears at the same path.
     std::string unavailable(const ProjectEntry& entry, bool write) const
     {
@@ -902,12 +877,12 @@ private:
         for (const auto& usb : usbVolumes())
         {
             const auto& id = usb.identity;
-            if (usb.folder.parent_path() == root && entry.volumeId == std::array {id.device, id.inode, id.mount})
+            if (usb.root == root && entry.volumeId == std::array {id.device, id.inode, id.mount})
                 return write && usb.readOnly ? "The USB stick is read-only" : "";
         }
         return "The USB stick changed. Refresh the project list.";
     }
-    std::optional<UsbProjects> usbTarget() const // the one chosen (chooseUsbTarget), else the first
+    std::optional<UsbStick> usbTarget() const // the one chosen (chooseUsbTarget), else the first
     {
         const auto all = usbVolumes();
         if (all.empty())
@@ -916,17 +891,17 @@ private:
             return all.front();
         const auto match =
             std::find_if(all.begin(), all.end(), [&](const auto& usb)
-                         { return usb.folder == usbChoice_->folder && usb.identity == usbChoice_->identity; });
-        return match == all.end() ? std::nullopt : std::optional<UsbProjects>(*match);
+                         { return usb.root == usbChoice_->root && usb.identity == usbChoice_->identity; });
+        return match == all.end() ? std::nullopt : std::optional<UsbStick>(*match);
     }
     // The bundles SAVE TO USB wrote, with their volume's badge.
     static std::vector<ProjectEntry> onUsb(const std::vector<hal::Volume>& volumes, std::set<fs::path>& listed)
     {
         std::vector<ProjectEntry> out;
-        for (const auto& usb : usbVolumes(volumes))
+        for (const auto& usb : usbSticks(volumes))
         {
-            const auto root = usb.folder.parent_path();
-            for (const auto& folder : {usb.folder, root / pj::kPreviousUsbProjectsFolder, root / pj::kLegacyUsbProjectsFolder})
+            for (const auto& folder : {projectsOn(usb), usb.root / pj::kPreviousUsbProjectsFolder,
+                                       usb.root / pj::kLegacyUsbProjectsFolder})
             {
                 if (! listed.insert(folder.lexically_normal()).second)
                     continue;
@@ -1181,6 +1156,12 @@ private:
         return doc_.saving() ? "Wait for SAVE to finish" : "";
     }
 
+    void exported(std::function<void(bool, std::string)> done, std::string text)
+    {
+        backUpExported(context_, weak_from_this(),
+                       [done = std::move(done), text = std::move(text)] { done(true, text); });
+    }
+
     // The scene the screens show (the context bar's), else the project's stored one.
     int currentScene() const
     {
@@ -1229,8 +1210,8 @@ private:
     bool openCancelled_ = false;
     unsigned imports_ = 0;
     std::uint32_t revision_ = 1;
-    std::vector<UsbProjects> usbChoices_;
-    std::optional<UsbProjects> usbChoice_;
+    std::vector<UsbStick> usbChoices_;
+    std::optional<UsbStick> usbChoice_;
 };
 
 struct ProjectState

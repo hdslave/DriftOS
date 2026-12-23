@@ -270,6 +270,15 @@ TEST_CASE("autosave: whoever waits for a background copy does not wait for its r
     REQUIRE(autosave->writeBlocking());
     CHECK(copied() == value);
     edit();
+    autosave->hurry(true); // told to be quick, it is done without anyone standing still for it
+    while (autosave->busy() && static_cast<double>(base::os::monotonicNs() - began) / 1e6 < kLongMs)
+    {
+        base::os::sleepForNs(1'000'000);
+        autosave->tick(0, false);
+    }
+    CHECK_FALSE(autosave->busy());
+    CHECK(copied() == value);
+    edit();
     const auto file = autosave->file();
     autosave->setTarget("Other", {});
     CHECK(openBundle(file).value().project->scenes[2].tracks[1].volume == value);
