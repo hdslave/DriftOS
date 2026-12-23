@@ -687,6 +687,7 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
         const int t = e.track & (kTracks - 1); // push() refused larger tracks
         const TrackSettings& ts = settings_[scene_][t];
         const bool step = e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger;
+        e.ownTranspose = (ownTranspose_ >> t & 1u) != 0;
         const bool audition = e.port == LiveNote::kAuditionPort;
         const bool captured = arp && ! audition && arp->capture(e);
         if (arp && e.kind == NoteKind::On && e.scalePad && t == arp->track() && arp->padScale())
@@ -720,8 +721,11 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             if (step && ts.type == TrackType::Plugin && e.locks != nullptr && e.locks->values != nullptr &&
                 e.locks->get(kLockSlotPitch, lockedPitch))
                 e.semitones = clampSemis(e.semitones + static_cast<int>(std::lround(lockedPitch)));
-            if (step && ts.transpose != 0)
+            if (step && ts.transpose != 0 && ! e.ownTranspose)
+            {
                 e.semitones = clampSemis(e.semitones + ts.transpose);
+                e.transposed = ts.transpose;
+            }
             if (step && ts.type == TrackType::Plugin && e.noteId != kNoNote && e.semitones != 0)
             {
                 // Reuse cleared entries before evicting the oldest. A long note can outlive many short ones.

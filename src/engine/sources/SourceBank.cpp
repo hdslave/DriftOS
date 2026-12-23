@@ -178,7 +178,12 @@ void SourceBank::chase(int track) noexcept
         auto on = h.notes[static_cast<std::size_t>(i)];
         on.track = static_cast<std::uint8_t>(track);
         on.frame = static_cast<std::uint8_t>(split_[t] > 0 ? split_[t] : 0);
-        playPlugin(on, *instruments_[t], &h.plays[static_cast<std::size_t>(i)]);
+        auto play = h.plays[static_cast<std::size_t>(i)];
+        if (on.transposed != 0 && instruments_[t]->takesTranspose())
+            for (int& key : play.keys) // routed while the print played, with the TRANSPOSE this plug-in adds itself
+                if (key >= 0)
+                    key = std::clamp(key - on.transposed, 0, 127); // lint-ok: MIDI key range
+        playPlugin(on, *instruments_[t], &play);
     }
     h.thawing = false;
 }
@@ -686,6 +691,15 @@ void SourceBank::exchangeTracks(int a, int b) noexcept
         else if (n.track == j)
             n.track = static_cast<std::uint8_t>(i);
     std::swap(pluginNotesOf_[i], pluginNotesOf_[j]);
+}
+
+std::uint16_t SourceBank::ownTranspose() const noexcept
+{
+    unsigned tracks = 0;
+    for (std::size_t t = 0; t < instruments_.size(); ++t)
+        if (types_[t] == notes::TrackType::Plugin && instruments_[t] != nullptr && instruments_[t]->takesTranspose())
+            tracks |= 1u << t;
+    return static_cast<std::uint16_t>(tracks);
 }
 
 void SourceBank::forget(const InstrumentSource* inst) noexcept

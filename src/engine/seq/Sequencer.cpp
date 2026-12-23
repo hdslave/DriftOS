@@ -542,6 +542,7 @@ void Sequencer::push(EngineEvent::Kind kind, int track, int step, int value, int
     e.semitones = pitch.semitones;
     e.pitched = pitch.pitched;
     e.slice = pitch.slice;
+    e.ownTranspose = pitch.ownTranspose;
     e.scene = static_cast<std::int8_t>(scene);
     e.pattern = static_cast<std::int8_t>(pattern);
     events_->pushEvent(e); // a full queue counts the drop
@@ -1288,6 +1289,7 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
     const int track = e.track & kTrackMask;
     // A pitched hit (a MIDI note, a SCALE pad or the touch strip's REPEAT of a held SCALE pad) keeps its semitones.
     RecordPitch pitch {pitched, pitched ? e.semitones : std::int8_t {0}};
+    pitch.ownTranspose = e.ownTranspose;
     // A SLICE-mode pad carries its slice as a slice-number lock (voice/SlicePadLocks.h): the step records it, so that
     // it replays the slice that was heard.
     if (float slice = 0.0f;

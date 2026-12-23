@@ -1170,6 +1170,12 @@ std::uint16_t Engine::stepProducers() noexcept
     if (scaleSample != nullptr)
         scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
     beginTouchArp();
+    // TRANSPOSE: a plug-in that adds it itself is told the playing scene's value, any other gets transposed keys.
+    const std::uint16_t ownTranspose = sources_.ownTranspose();
+    for (unsigned m = ownTranspose; m != 0; m &= m - 1)
+        sources_.setTranspose(std::countr_zero(m),
+                              router_.settings(router_.scene(), std::countr_zero(m)).transpose);
+    router_.setOwnTranspose(ownTranspose);
     router_.process(touchArp_.enabled() ? &touchArp_ : nullptr, ctx_.bpm);
     mixer_.flushRelease(); // a switch's LATCH release, when no lock application came after its frame
     ribbon_.observe(router_.blockEvents(), pads);

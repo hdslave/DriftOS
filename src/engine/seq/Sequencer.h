@@ -102,6 +102,7 @@ struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitone
     bool pitched = false;
     std::int8_t semitones = 0;
     std::int8_t slice = -1; // the slice a SLICE-mode pad played (EngineEvent::slice), −1 = none
+    bool ownTranspose = false; // the track's plug-in adds TRANSPOSE to it (EngineEvent::ownTranspose)
 };
 
 // A step being recorded from a key or pad that is still held (heldNotes()): the roll grows its notes until the release.

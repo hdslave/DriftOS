@@ -12,6 +12,7 @@
 #include "engine/bridge/EngineBridge.h"
 #include "engine/notes/NoteRouter.h"
 #include "engine/notes/TrackSettings.h"
+#include "engine/sources/InstrumentSource.h"
 #include "model/Scales.h"
 #include "model/Project.h"
 #include "params/Params.h"
@@ -1497,4 +1498,61 @@ TEST_CASE("end to end: a chord on three SCALE pads records all three on MIDI and
         CHECK(played.front() == 60); // pad 1: the root, the track's NOTE
     }
     CHECK(steps == 1);
+}
+
+TEST_CASE("end to end: a plug-in that adds TRANSPOSE itself records its keys as played, any other less TRANSPOSE",
+          "[midi-in-tracks][scale-pads][transpose]")
+{
+    using model::LockSlot;
+    struct Synth final : engine::sources::InstrumentSource
+    {
+        explicit Synth(bool t) : takes(t) {}
+        void push(const engine::notes::NoteEvent&) noexcept override {}
+        void allNotesOff(int) noexcept override {}
+        bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+        bool sounding() const noexcept override { return false; }
+        bool takesTranspose() const noexcept override { return takes; }
+        const bool takes;
+    };
+    const bool takes = GENERATE(true, false);
+    const bool midi = GENERATE(true, false); // a MIDI IN key, or a SCALE pad
+    CAPTURE(takes, midi);
+    LiveRig r;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[3];
+    track.type = model::TrackType::Plugin;
+    track.midi.notes[0] = 60;
+    track.seq.transpose = 5;
+    r.eng->installScene(*engine::scene::buildSceneImage(*project, 0, r.eng->fx()));
+    r.bus.replaceProject(std::move(project));
+    Synth synth(takes);
+    r.eng->setInstrument(0, 3, &synth);
+    r.eng->transport().setTempo(120.0);
+    r.perf.setSelected(3);
+    r.perf.setPadMode(domain::PadMode::Scale);
+    r.perf.toggleRecArm();
+    r.perf.play();
+    r.run(8);
+    int played = 67;
+    if (midi)
+        REQUIRE(r.eng->router().pushMidi(3, 0, 67, 0, 0, 100, 7));
+    else
+    {
+        r.perf.padPress(4, 100);
+        played = engine::notes::midiScalePadNote(r.eng->router().settings(0, 3), 4);
+    }
+    r.run(4);
+    r.perf.stop();
+    r.run(1);
+    REQUIRE(r.rec.recorded() == 1);
+    int steps = 0;
+    for (int s = 0; s < base::kStepsPerPattern; ++s)
+        if (cell(r.bus, 0, 0, 3, s).trig == model::Trig::Full)
+        {
+            ++steps;
+            // What the step sends: its NOTE, and TRANSPOSE too unless the plug-in adds it to this note as it did live.
+            CHECK(lockValue(r.bus, 3, s, LockSlot::MidiNote) == played - (takes ? 0 : 5));
+        }
+    CHECK(steps == 1);
+    r.eng->setInstrument(0, 3, nullptr);
 }

@@ -90,6 +90,14 @@ public:
     // track's plug-in plays them with the transport stopped, so that a sequence of its own stops with the steps. It
     // starts at the song position once the track is unmuted.
     void setStepsMuted(std::uint16_t tracks) noexcept { stepsMuted_ = tracks; }
+    // The PLUGIN tracks whose plug-in adds TRANSPOSE itself (InstrumentSource::takesTranspose), and the value of the
+    // track's current one. Before the block's notes are routed.
+    std::uint16_t ownTranspose() const noexcept;
+    void setTranspose(int track, int semitones) noexcept
+    {
+        if (auto* inst = instruments_[idx(track)]; inst != nullptr)
+            inst->setTranspose(semitones);
+    }
     void forget(const InstrumentSource* inst) noexcept;
     // Track exchange (Engine::exchangeTracks, current scene): tracks a and b swap what sounds on them, the sample
     // instrument with its envelope lane, the thru source, the instrument and the ones still fading, and the type, so

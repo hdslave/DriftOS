@@ -219,9 +219,10 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     const auto type = track.type;
     const bool mono = track.usesAs1();
     // The NOTE that replays the key as heard: the track's NOTE + the key's semitones (a live key is not transposed),
-    // less the TRANSPOSE that playback adds to steps.
+    // less the TRANSPOSE that playback adds to steps only (a plug-in that adds it itself does to both).
     const double heard = params::get(project, params::ParamId::MidiNote, scope).value_or(kDefaultNote) + e.semitones;
-    const auto transpose = params::get(project, params::ParamId::SeqTranspose, scope).value_or(0.0);
+    const auto transpose =
+        e.ownTranspose ? 0.0 : params::get(project, params::ParamId::SeqTranspose, scope).value_or(0.0);
     const int key = static_cast<int>(heard - transpose);
     const auto& note = params::spec(params::ParamId::MidiNote);
     if (key < note.minValue || key > note.maxValue)

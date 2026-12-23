@@ -59,6 +59,10 @@ struct FixtureIntrospect
     // of that process call (−1 / 0: not yet)
     std::atomic<double> sequenceStart {-1.0};
     std::atomic<std::uint32_t> sequenceStartFrames {0};
+    // test.synth.transpose: the value and number of set_transpose calls, the process() calls that came before the first
+    // of them after an activate() or reset(), the last note on's key with the value added (every synth: its own, 0
+    // without one), and the struct it offers: 0 good, 1 another version, 2 too short, 3 no callback
+    std::atomic<int> transpose {0}, transposeCalls {0}, untoldBlocks {0}, lastPitch {-1}, transposeFault {0};
 
     void reset() noexcept
     {
@@ -107,5 +111,7 @@ struct FixtureIntrospect
         derivedSeed = -1.0;
         sequenceStart = -1.0;
         sequenceStartFrames = 0;
+        transpose = transposeCalls = untoldBlocks = transposeFault = 0;
+        lastPitch = -1;
     }
 };

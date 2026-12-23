@@ -13,11 +13,11 @@
 //                 its chord (the rule follows tristantinus's SP-16 APP, its own design; how a chord is kept is this
 //                 recorder's): the first key on a step in the pass replaces what the step played (its notes and
 //                 LENGTH), each later one adds to it. NOTE = the lowest key as heard (the track's NOTE + the key's
-//                 semitones, less the track's TRANSPOSE, which playback adds again), NOTE2–8 = the others above it
-//                 (0 = OFF); a MIDI track keeps eight keys (a ninth replaces the softest when louder), an AS-1 track
-//                 the latest one. VELOCITY = the loudest key (cell and lock). RecordedLength sets LENGTH to the
-//                 longest key's hold, in quarter steps (0.25–64); a key held past the pass's end keeps the track's
-//                 LENGTH.
+//                 semitones, less the track's TRANSPOSE, which playback adds again, or as played for a plug-in that
+//                 adds TRANSPOSE to live notes too), NOTE2–8 = the others above it (0 = OFF); a MIDI track keeps
+//                 eight keys (a ninth replaces the softest when louder), an AS-1 track the latest one. VELOCITY =
+//                 the loudest key (cell and lock). RecordedLength sets LENGTH to the longest key's hold, in quarter
+//                 steps (0.25–64); a key held past the pass's end keeps the track's LENGTH.
 //   SCALE pads    (pitched; a pad or the strip's REPEAT) on a MIDI / AS-1 / PLUGIN track: each pad is a key of its step's
 //                 chord, as MIDI IN keys are (so a chord played on several pads records every pad, not the track's
 //                 NOTE alone). Unlike a key: VELOCITY is not locked (a pad plays at the track's VELOCITY, its own when

@@ -43,6 +43,11 @@ public:
     // muted track's at a scene switch): it lets go now, as in a last block (ctx: this block's context), ending what it
     // holds. Default: nothing to end.
     virtual void drop(const BlockContext& ctx) noexcept { (void)ctx; }
+    // It adds the track's TRANSPOSE to every note it starts, one of its own sequence too: the router leaves it out of
+    // the notes, and the current instrument is given the playing scene's value before it renders (a fading one is not,
+    // so it keeps the one it had).
+    virtual bool takesTranspose() const noexcept { return false; }
+    virtual void setTranspose(int semitones) noexcept { (void)semitones; }
     // The code this instrument runs in: one key per loaded plug-in binary, the same for every instance of it (the
     // fork-join keeps the tracks of one binary on one thread in a block, engine/mix/TrackSlot). Null = not known: every
     // instrument with a null key is counted as one binary.

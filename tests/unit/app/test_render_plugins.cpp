@@ -3058,6 +3058,149 @@ TEST_CASE("A scene change away from a muted PLUGIN track chokes its plug-in unhe
     CHECK(fx.wrongThread == 0);
 }
 
+TEST_CASE("TRANSPOSE of a plug-in that adds it itself: its running sequence at once, a render and a Freeze as live",
+          "[pluginfreeze][transpose]")
+{
+    base::threads::ThreadMap threads;
+    app::SampleHost samples(threads, fs::path(base::os::tempDirectory()), [] { return fs::path{}; });
+    Rig rig;
+    samples.attach(rig.engine);
+    struct Detach
+    {
+        app::SampleHost& h;
+        ~Detach() { h.detach(); }
+    } detach{samples};
+    auto probe = plugin::clap::Instance::create(rig.libraries, (rig.clapDir / "synth.clap").string(),
+                                                "test.synth.transpose", plugin::clap::Role::Instrument);
+    REQUIRE(probe);
+    auto& fx = plugintest::introspect(*probe.value());
+    const FixtureKnobs knobs(fx);
+    fx.sequenceCount = 1; // its line follows the song position
+    constexpr double kStep = 44100.0 * 15.0 / 120.0; // a sixteenth, in frames
+    const auto level = [](std::int64_t step, int transpose)
+    { return static_cast<float>(step % 16 + 1 + transpose) / 64.0f; };
+    const auto audio = [&]
+    {
+        auto p = std::make_unique<model::Project>(rig.bus.project());
+        auto host = rig.host->forRender(*p);
+        rd::Job job;
+        job.repeats = 2;
+        return render(*p, job, host,
+                      [&](int s, int t) { return samples.tracks().current(base::SceneIndex{s}, base::TrackIndex{t}); });
+    };
+    SECTION("a step's key stays as written and the plug-in adds the value; one without the extension gets their sum")
+    {
+        const std::string id = GENERATE("test.synth.transpose", "test.synth.clap");
+        CAPTURE(id);
+        auto project = song(id, "", "");
+        project->scenes[0].tracks[kSynth].seq.transpose = 3;
+        const bool own = id == "test.synth.transpose";
+        rig.open(std::move(project));
+        REQUIRE(rig.host->tracks().live(0, kSynth));
+        fx.lastKey = fx.lastPitch = -1;
+        const auto offline = audio();
+        CHECK(peak(offline.left) > 0.01f);
+        CHECK(fx.lastKey == (own ? 60 : 63));
+        CHECK(fx.lastPitch == 63);
+        fx.lastKey = fx.lastPitch = -1;
+        rig.take(4096);
+        CHECK(fx.lastKey == (own ? 60 : 63));
+        CHECK(fx.lastPitch == 63);
+        CHECK((fx.transposeCalls > 0) == own);
+        CHECK(fx.untoldBlocks == 0);
+        CHECK(fx.wrongThread == 0);
+    }
+    SECTION("turned while its own sequence plays, with no note to bring it")
+    {
+        auto project = song("test.synth.transpose", "", "");
+        project->scenes[0].patterns[0].cells[kSynth] = {};
+        rig.open(std::move(project));
+        REQUIRE(rig.host->tracks().live(0, kSynth));
+        const auto& main = rig.bufs[2 * static_cast<std::size_t>(engine::OutPort::Main)];
+        REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::Play, 0.0));
+        float gain = 0.0f; // the channel strip's
+        const auto inStep = [&](int blocks, int transpose)
+        {
+            for (int b = 0; b < blocks; ++b)
+            {
+                rig.block();
+                const double at = rig.engine.engine().context().ppqStart * 4.0 + 10.0 / kStep;
+                if (const double inside = at - std::floor(at); inside < 0.1 || inside > 0.9)
+                    continue;
+                const float now = level(static_cast<std::int64_t>(std::floor(at)), transpose);
+                if (gain <= 0.0f)
+                    gain = main[10] / now;
+                CAPTURE(b, at, transpose);
+                CHECK(main[10] == Catch::Approx(gain * now).epsilon(1e-4));
+            }
+        };
+        inStep(110, 0);
+        REQUIRE(gain > 0.1f);
+        const auto turn = [&](int semitones)
+        {
+            REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(
+                params::ParamId::SeqTranspose, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kSynth}),
+                static_cast<double>(semitones), edit::Coalesce::No)));
+        };
+        const int starts = fx.starts, calls = fx.transposeCalls;
+        turn(5);
+        inStep(110, 5); // from the very next block
+        turn(12);
+        inStep(110, 12);
+        CHECK(fx.starts == starts);
+        CHECK(fx.transposeCalls == calls + 2);
+        CHECK(fx.noteOns == 0);
+        CHECK(fx.untoldBlocks == 0);
+        CHECK(fx.wrongThread == 0);
+        CHECK_FALSE(rig.host->tracks().node(0, kSynth)->instance().stateDirty()); // no edit of the plug-in's
+    }
+    SECTION("a render and a print of its own sequence have it once, and the frozen track sounds the same")
+    {
+        auto project = song("test.synth.transpose", "", "");
+        project->scenes[0].patterns[0].cells[kSynth] = {};
+        project->scenes[0].tracks[kSynth].seq.transpose = 3;
+        rig.open(std::move(project));
+        REQUIRE(rig.host->tracks().live(0, kSynth));
+        app::AppContext ctx;
+        ctx.bus = &rig.bus;
+        ctx.plugins = rig.host.get();
+        ctx.samples = &samples;
+        app::UiRouter router;
+        app::registerTrackArea(router, ctx);
+        const auto pump = [&]
+        {
+            router.frame(rig.now);
+            samples.workers().drain();
+            samples.frame();
+            rig.block();
+        };
+        const auto live = audio();
+        const auto& track = rig.bus.project().scenes[0].tracks[kSynth];
+        REQUIRE(router.command({"plugin.freeze", 0, kSynth, 0}));
+        for (int i = 0; i < 5000 && ! track.isFrozen(); ++i)
+            pump();
+        REQUIRE(track.isFrozen());
+        for (int i = 0; i < 8; ++i)
+            pump();
+        const auto* print = samples.tracks().current(base::SceneIndex{0}, base::TrackIndex{kSynth});
+        REQUIRE(print);
+        for (int k = 0; k < 16; ++k)
+        {
+            CAPTURE(k);
+            const int mid = track.plugin.frozen->start[0] + static_cast<int>((k + 0.5) * kStep);
+            CHECK(dsp::sampleAt(*print, 0, mid) == Catch::Approx(level(k, 3)));
+        }
+        const auto frozen = audio();
+        REQUIRE(live.left.size() == frozen.left.size());
+        REQUIRE(peak(live.left) > 0.05f);
+        float diff = 0;
+        for (std::size_t i = 0; i < live.left.size(); ++i)
+            diff = std::max(diff, std::abs(frozen.left[i] - live.left[i]));
+        CHECK(diff < 1e-4f);
+        CHECK(fx.untoldBlocks == 0);
+    }
+}
+
 TEST_CASE("Frozen tracks through shared-print switches, FOLLOW ACTIONS, live chokes and inexact pass lengths",
           "[pluginfreeze]")
 {

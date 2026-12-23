@@ -80,6 +80,7 @@ struct clap_plugin_latency;
 struct clap_plugin_tail;
 struct clap_plugin_timer_support;
 struct clap_plugin_render;
+struct sixteen_plugin_transpose;
 
 namespace plugin::lv2 { struct Description; }
 
@@ -319,6 +320,12 @@ public:
     double effectiveValue(clap_id id) const noexcept; // message thread, includes active clips and matrix offsets
     bool automate(clap_id id, double value, int frame = 0) noexcept;
     bool modulate(clap_id id, double amount, int frame = 0) noexcept;
+    // TRANSPOSE as the plug-in's own (org.sixteen.transpose/1): it adds the value to every note it starts, so the
+    // host leaves it out of the keys (any thread: a restart asks the plug-in again). setTranspose() keeps the value for
+    // the next process() on, which hands it over first if the plug-in has not got it: a change, an activation, a
+    // reset. An instance that is only fading out is given none, and so ends on the one it had.
+    bool takesTranspose() const noexcept { return transposeExt_.load(std::memory_order_acquire) != nullptr; }
+    void setTranspose(int semitones) noexcept { transpose_ = semitones; }
     bool sounding() const noexcept { return processing_.load(std::memory_order_relaxed) || held_ > 0; }
     bool ringOutFinished() const noexcept
     {
@@ -428,6 +435,7 @@ private:
     void stopProcessing() noexcept;
     void letGo() noexcept;        // Running → Idle, or Detached when a detach was asked meanwhile
     void flushInstead() noexcept; // claimed: the edits and flush requests of a plug-in that cannot process
+    void sendTranspose() noexcept; // claimed: set_transpose, before a process() that needs it (setTranspose)
     void dropEvents() noexcept;   // a block that does not reach the plug-in: its notes are not delivered, none held
     void sleepCheck(clap_process_status st, float peak, bool inputActive, std::uint32_t frames) noexcept;
     bool pushNote_(const engine::notes::NoteEvent& e, NoteDialect d) noexcept;
@@ -449,6 +457,7 @@ private:
     const clap_plugin_tail* tailExt_ = nullptr;
     const clap_plugin_timer_support* timerExt_ = nullptr;
     const clap_plugin_render* renderExt_ = nullptr;
+    std::atomic<const sixteen_plugin_transpose*> transposeExt_ {nullptr}; // an instrument's, checked (takesTranspose)
     const void* mainToken_ = nullptr;
     std::atomic<const void*> audioToken_ {nullptr};
 
@@ -550,6 +559,9 @@ private:
     bool noteEnded_ = false;
     bool fadeIn_ = false;
     bool transportPlaying_ = false;
+    int transpose_ = 0;             // setTranspose()
+    bool transposeUnsent_ = true;   // the plug-in was not told since its activation or reset (activate() sets it too)
+    int transposeSent_ = 0;         // else the value it has
     int quietBlocks_ = 0;
     std::int64_t quietFrames_ = 0;
     std::uint32_t tailFrames_ = 0;
