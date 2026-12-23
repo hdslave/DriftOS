@@ -231,25 +231,27 @@ std::unique_ptr<PopupWidget> makeProgChange(const PopupSpec&, ScreenHost& h)
 }
 } // namespace
 
-// ---- PLUGIN track (PR #16's plugin.select): NONE, then the scanned instruments ("name · vendor"); a row while the scan
-// runs (the list is built again when it has finished: ScanList) or finds nothing. The labels are owned by the
-// request's onChoose (it lives as long as the list).
+// ---- PLUGIN track (PR #16's plugin.select): NONE, then the scanned instruments ("name · vendor" and the version); a row
+// while the scan runs (the list is built again when it has finished: ScanList) or finds nothing. The labels are owned
+// by the request's onChoose (it lives as long as the list).
 ListRequest selectPluginList(ScreenHost& h)
 {
     const auto* view = h.viewAs<PluginSelectView>("plugin.select");
     auto labels = std::make_shared<std::vector<std::string>>();
     const std::size_t n = view != nullptr ? view->plugins.size() : 0;
-    labels->reserve(n + 2);
+    labels->reserve(2 * n + 1); // the items view them: never moved
     for (std::size_t i = 0; i < n; ++i)
     {
         const auto& p = view->plugins[i];
         labels->push_back(pluginLabel(p.id, p.name, p.vendor));
+        labels->push_back(pluginDetail(p.version, {}));
     }
     ListRequest req;
     req.title = "SELECT PLUGIN";
+    req.fitDetail = true;
     req.items.push_back({"NONE", {}, {}, -1});
     for (std::size_t i = 0; i < n; ++i)
-        req.items.push_back({(*labels)[i], {}, {}, static_cast<int>(i)});
+        req.items.push_back({(*labels)[2 * i], {}, {}, static_cast<int>(i), true, (*labels)[2 * i + 1]});
     if (view == nullptr)
         req.items.push_back({"NO PLUG-IN HOST", {}, {}, -2, false});
     else if (view->scanning)

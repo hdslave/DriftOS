@@ -59,6 +59,7 @@ private:
     int visibleRows() const noexcept;
     float rowsTop() const noexcept;
     void buildBrowseRows();
+    float detailWidth(const UiContext&) const;
     void updateSearch();
     bool searchTouch(float x, float y, UiContext& ctx);
     void tapRow(float x, float y);
@@ -80,5 +81,6 @@ private:
     std::vector<Row> rows_;
     int browseFocus_ = -1, focus_ = -1, first_ = 0;
     bool chosen_ = false;
+    mutable float fittedDetail_ = 0; // fitDetail's column, measured once at the first build
 };
 } // namespace gui

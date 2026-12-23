@@ -104,6 +104,7 @@ struct ListRequest
     int current = -1;            // index of the current value (accent + ✓, focused on open, UID-902)
     int focus = -1;              // the item focused on open when it is not the current one (−1: the current)
     float detailW = 160;         // the detail column's width
+    bool fitDetail = false;      // the column widens from detailW until every item's detail shows in full (at most half)
     bool grouped = false;        // insert group header rows from ListItem::group
     std::function<void(int index, const ListItem&)> onChoose;
     std::function<void()> onCancel;

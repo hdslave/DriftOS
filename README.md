@@ -1531,6 +1531,10 @@ to edit the instrument. **SET SCALE** adjusts the scale pads' root note and rang
 **Chord Lock** on to play the selected chord set while editing the instrument.
 For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
 
+Both pickers show each plug-in's version on the right, exactly as the plug-in reports it. An LV2 bundle's is its
+`lv2:minorVersion` and `lv2:microVersion`. No number there means the plug-in reports none. Include the version when you
+report a problem with a plug-in.
+
 ### Install LV2 plug-ins
 
 Place an entire `.lv2` bundle, including its `manifest.ttl`, in `Plugins/`. The scanner also looks

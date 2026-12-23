@@ -516,6 +516,25 @@ bool ListPopup::text(std::string_view s)
     return true;
 }
 
+// One column for the whole list, so it stays put while the rows scroll. Each row ends 48 before the edge, where the
+// current one has its ✓.
+float ListPopup::detailWidth(const UiContext& ctx) const
+{
+    if (search_)
+        return 312;
+    if (! req_.fitDetail || ! ctx.measure)
+        return req_.detailW;
+    if (fittedDetail_ == 0)
+    {
+        fittedDetail_ = req_.detailW;
+        for (const auto& it : req_.items)
+            if (! it.detail.empty())
+                fittedDetail_ = std::max(fittedDetail_, std::ceil(ctx.measure(TextStyleId::Body, it.detail)) + 48);
+        fittedDetail_ = std::min(fittedDetail_, L::popupW / 2);
+    }
+    return fittedDetail_;
+}
+
 void ListPopup::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
@@ -534,6 +553,7 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
         search_->keyboard.build(dl, ctx);
     }
     const int n = std::min(rowCount(), visibleRows());
+    const float detailW = detailWidth(ctx);
     for (int i = 0; i < n; ++i)
     {
         const int r = first_ + i;
@@ -552,7 +572,7 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
             m.disabled = ! it.enabled;
             m.value = req_.rowDetail ? req_.rowDetail(entry.item) : it.detail;
             if (! m.value.empty())
-                m.valueX = b.w - (search_ ? 312.0f : req_.detailW);
+                m.valueX = b.w - detailW;
             m.indent = req_.grouped ? 16.0f : 0.0f;
             m.labelX = it.icon.empty() && ! hasChip(entry.item) ? 24.0f : 72.0f;
         }
