@@ -231,6 +231,57 @@ TEST_CASE("lock ring: a new RING throw fades the old tail out, which frees the s
     CHECK(r.bank.slot(r.s).ringing()); // handed over again
 }
 
+TEST_CASE("fx bank: what several slots release in one block all comes out, and so does what follows an empty look",
+          "[locks][ring][idle]")
+{
+    Rig r;
+    constexpr int kOtherTrack = 9;
+    const int slots[] = {r.s, insertSlot(kOtherTrack, Rig::unit)};
+    r.bank.setType(slots[1], r.delay);
+    for (int b = 0; b < 4; ++b)
+    {
+        r.bank.beginBlock(banktest::context(), false);
+        r.bank.processInsert(kOtherTrack, r.l, r.r);
+    }
+    while (auto* e = r.bank.takeReleased())
+        delete e;
+    for (int round = 0; round < 2; ++round)
+    {
+        INFO("round " << round);
+        CHECK(r.bank.takeReleased() == nullptr);
+        r.bank.applyStepLocks(Rig::track, r.lock(1u << kMix));
+        r.bank.applyStepLocks(kOtherTrack, r.lock(1u << kMix));
+        for (const int s : slots)
+        {
+            r.s = s;
+            REQUIRE(r.provide());
+        }
+        for (const int s : slots)
+            r.bank.setType(s, r.other); // each hands its spare back
+        int out = 0;
+        while (auto* e = r.bank.takeReleased())
+        {
+            ++out;
+            delete e;
+        }
+        CHECK(out >= 2);
+        for (const int s : slots)
+        {
+            CHECK_FALSE(r.bank.slot(s).hasReleased());
+            r.bank.setType(s, r.delay);
+        }
+        for (int b = 0; b < 40; ++b)
+        {
+            r.bank.beginBlock(banktest::context(), false);
+            r.bank.processInsert(Rig::track, r.l, r.r);
+            r.bank.processInsert(kOtherTrack, r.l, r.r);
+        }
+        while (auto* e = r.bank.takeReleased())
+            delete e;
+    }
+    r.s = slots[0];
+}
+
 TEST_CASE("lock ring: a type change drops the spare and the tail", "[locks][lockend][ring]")
 {
     SECTION("the spare")

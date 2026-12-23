@@ -31,6 +31,7 @@ FxSlotBank::FxSlotBank()
         o = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
         const auto s = static_cast<std::size_t>(i);
         o->bindActivity(running_[s], current_[s], pending_[s]);
+        o->bindReleased(&released_);
         slots_[s].store(o.get(), std::memory_order_relaxed);
     }
     constexpr int buses[] {kSendSlot, kMasterSlot};
@@ -229,9 +230,13 @@ void FxSlotBank::clearPlugins() noexcept
 
 ::fx::EffectBase* FxSlotBank::takeReleased() noexcept
 {
+    // The tracks' threads set it and have joined by now, so a look that finds nothing covers every slot.
+    if (! released_.load(std::memory_order_relaxed))
+        return nullptr;
     for (auto& o : owned_)
         if (o->hasReleased())
             return o->takeReleased();
+    released_.store(false, std::memory_order_relaxed);
     return nullptr;
 }
 

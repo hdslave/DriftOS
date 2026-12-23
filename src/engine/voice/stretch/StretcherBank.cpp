@@ -93,6 +93,7 @@ void StretcherBank::prepare(double sampleRate, int maxBlock)
     twoBand_.front()->setRatios(0.25, 1.0);
     twoBandPull_ = twoBand_.front()->framesNeeded(maxBlock_);
     twoBand_.front()->setRatios(1.0, 1.0);
+    lanesTier_ = -1;
     prepared_ = true;
     auto set = build(selected_);
     if (! set)
@@ -149,12 +150,16 @@ void StretcherBank::beginBlock(const GovernorInput& fx) noexcept
     in.masterTempoVoices = players_.exchange(0, std::memory_order_relaxed);
     decision_ = govern(in, config_);
     primes_ = kMaxPrimesPerBlock;
-    if (current_ != nullptr && current_->lanes.front())
-        for (const auto& s : current_->lanes)
-            s->setQuality(decision_.tier); // grain backends: from each lane's next note
-    if (prepared_)
+    if (prepared_ && (lanesTier_ != decision_.tier || lanesGeneration_ != generation_)) // new lanes start at tier 0
+    {
+        lanesTier_ = decision_.tier;
+        lanesGeneration_ = generation_;
+        if (current_ != nullptr && current_->lanes.front())
+            for (const auto& s : current_->lanes)
+                s->setQuality(decision_.tier); // grain backends: from each lane's next note
         for (const auto& s : twoBand_)
             s->setQuality(decision_.tier);
+    }
     holdFlag_.store(decision_.holdNew, std::memory_order_relaxed);
     tierFlag_.store(decision_.tier, std::memory_order_relaxed);
 }

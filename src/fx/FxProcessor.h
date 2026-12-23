@@ -184,6 +184,8 @@ public:
     // Audio thread: one released instance (null when none), to be freed off the audio thread.
     EffectBase* takeReleased() noexcept;
     bool hasReleased() const noexcept { return outCount_ != 0; }
+    // Set whenever an instance goes to takeReleased, for an owner of many processors: it need not ask them all.
+    void bindReleased(std::atomic<bool>* handedBack) noexcept { handedBack_ = handedBack; }
     // Any thread: the type the slot waits for an instance of (−1 = none); the types it holds (bit = type, < 64).
     int missing() const noexcept { return missing_.load(std::memory_order_relaxed); }
     std::uint64_t presentMask() const noexcept { return present_.load(std::memory_order_relaxed); }
@@ -215,6 +217,7 @@ private:
     void killStep() noexcept;
     void trim() noexcept; // OnDemand: release what is neither current, pending nor prefetched; publish missing/present
     bool release(std::unique_ptr<EffectBase>& e) noexcept; // into the outbox; false = full (kept)
+    void handBack(std::unique_ptr<EffectBase>& e) noexcept; // the same, with room known to be there
     void dropRing() noexcept;                              // a type change: the spare leaves, the tail fades out
     void ringSplit(float* l, float* r) noexcept;           // the input's tail share (fading out); l/r keep the rest
     void ringTail(float* l, float* r, const ProcessContext& ctx) noexcept; // runs the tail, adds it to l/r
@@ -264,6 +267,7 @@ private:
     int keep_ = -1; // OnDemand: the last adopted type (a prefetch), kept while neither current nor pending
     std::array<EffectBase*, kOutbox> out_{};
     int outCount_ = 0;
+    std::atomic<bool>* handedBack_ = nullptr;
     std::atomic<int> missing_{-1};
     std::atomic<std::uint64_t> present_{0};
     Meters meters_ {};

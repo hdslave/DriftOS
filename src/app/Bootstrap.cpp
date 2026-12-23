@@ -775,7 +775,7 @@ int run(hal::PlatformSettings settings)
     loop.setFrameHook(
         [&]
         {
-            if (const bool playing = engine->feed().playing; playing != idleInhibited)
+            if (const bool playing = engine->playing(); playing != idleInhibited)
             {
                 idleInhibited = playing;
                 platform.power().inhibitIdle(playing);

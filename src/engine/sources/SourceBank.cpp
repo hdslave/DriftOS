@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <utility>
 
 namespace engine::sources
@@ -19,6 +21,8 @@ SourceBank::~SourceBank() = default;
 void SourceBank::prepare(double sampleRate, int maxBlock)
 {
     envelopes_.prepare(sampleRate);
+    settled_ = false;
+    held_ = true;
     numPluginNotes_ = 0;
     nextOwnEnd_ = kWithTrigger;
     pluginNotesOf_.fill(0);
@@ -101,6 +105,8 @@ const notes::PluginPlay* SourceBank::HeldPrint::observe(const notes::NoteEvent& 
 void SourceBank::freezeState(int scene, int track, bool printed, bool plugin, std::uint64_t pluginKey) noexcept
 {
     auto& h = heldPrints_[idx(track)];
+    settled_ = false;
+    held_ = true;
     // Going on live (UNFREEZE) onto the plug-in the frozen track holds, the notes held for it play on (chaseThaws).
     // Onto another (a live track pasted over the frozen one), none does, as a live track given another plug-in starts
     // it on none (setInstrument).
@@ -132,6 +138,7 @@ void SourceBank::freezeState(int scene, int track, bool printed, bool plugin, st
 
 void SourceBank::endCarry(int track) noexcept
 {
+    settled_ = false;
     carry_[idx(track)] = false;
     sample_[idx(track)].cancelCarry();
 }
@@ -139,8 +146,14 @@ void SourceBank::endCarry(int track) noexcept
 void SourceBank::chaseThaws(bool playing) noexcept
 {
     for (unsigned m = pendingCarry_; m != 0; m &= m - 1)
+    {
+        settled_ = false;
         sample_[idx(std::countr_zero(m))].cancelCarry(); // no UNFREEZE came with it (freezeState)
+    }
     pendingCarry_ = 0;
+    if (! held_) // most blocks: no track has any of it
+        return;
+    held_ = false;
     for (int t = 0; t < kTracks; ++t)
     {
         auto& h = heldPrints_[idx(t)];
@@ -153,6 +166,8 @@ void SourceBank::chaseThaws(bool playing) noexcept
         }
         if (h.thawing && ! carrying(t)) // (one carrying its print: at the top, handOver)
             chase(t);
+        held_ = held_ || h.thawing || h.count != 0 || carrying(t) || withheld_[idx(t)].count != 0 ||
+                split_[idx(t)] >= 0 || heldBack_[idx(t)].count != 0;
     }
 }
 
@@ -224,6 +239,9 @@ BlockContext stepsMutedAt(const BlockContext& ctx) noexcept
 
 void SourceBank::handOver(int frame, double ppq, bool wrap, bool midPass, const BlockContext& ctx) noexcept
 {
+    if (! held_)
+        return;
+    settled_ = false;
     for (int t = 0; t < kTracks; ++t)
     {
         auto& q = heldBack_[idx(t)];
@@ -275,6 +293,7 @@ void SourceBank::handOver(int frame, double ppq, bool wrap, bool midPass, const 
 
 void SourceBank::handOverNow(int track) noexcept
 {
+    settled_ = false;
     carry_[idx(track)] = false;
     sample_[idx(track)].endCarry(split_[idx(track)]); // (none: a switch ended it)
     chase(track); // before the top's own notes: as the live track, the held notes started before them
@@ -330,6 +349,7 @@ void SourceBank::push(const notes::NoteEvent& e) noexcept
     using notes::NoteSource;
     // A carried print is gated as a frozen track's (SampleInstrument::push), up to the top: its steps (STOP STEPS), a
     // choke. The top's own are the plug-in's: the print fades out there as it was (handOverNow).
+    settled_ = false;
     const int split = split_[idx(e.track)];
     if (auto& sample = sample_[idx(e.track)];
         sample.carrying() && (split < 0 || e.frame < split) &&
@@ -345,6 +365,7 @@ void SourceBank::push(const notes::NoteEvent& e) noexcept
 
 void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
 {
+    settled_ = false;
     const int t = e.track;
     auto& h = heldPrints_[idx(t)];
     const int split = split_[idx(t)];
@@ -354,6 +375,7 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
     const auto* play = resolve && (h.printed || types_[idx(t)] == notes::TrackType::Plugin)
                            ? h.observe(e, *this)
                            : nullptr;
+    held_ = held_ || h.count != 0;
     using notes::NoteKind;
     using notes::NoteSource;
     if (types_[idx(t)] == notes::TrackType::Plugin && (carrying(t) || e.frame < split) &&
@@ -537,6 +559,7 @@ void SourceBank::toInstrument(int track, InstrumentSource& inst, const notes::No
 
 void SourceBank::withhold(int track, std::int32_t id) noexcept
 {
+    held_ = true;
     auto& w = withheld_[idx(track)];
     if (w.count < static_cast<int>(w.ids.size()))
         w.ids[static_cast<std::size_t>(w.count++)] = id;
@@ -615,6 +638,7 @@ void SourceBank::setType(int track, notes::TrackType type) noexcept
     auto& current = types_[idx(track)];
     if (type == current)
         return;
+    settled_ = false;
     const auto bit = static_cast<std::uint16_t>(1u << idx(track));
     if (carrying(track) || (pendingCarry_ & bit) != 0)
     {
@@ -655,6 +679,7 @@ void SourceBank::setSynthInput(int track, int mode) noexcept
 
 void SourceBank::routeThru(int track) noexcept
 {
+    settled_ = false;
     const auto t = idx(track);
     auto& thru = thru_[t];
     if (types_[t] == notes::TrackType::Thru)
@@ -675,6 +700,7 @@ void SourceBank::routeThru(int track) noexcept
 
 void SourceBank::setMode2000(bool on) noexcept
 {
+    settled_ = false;
     const auto kind = on ? voice::InterpolatorKind::Linear : voice::InterpolatorKind::Hermite4;
     for (auto& s : sample_)
         s.voice().setQuality(kind);
@@ -683,6 +709,7 @@ void SourceBank::setMode2000(bool on) noexcept
 
 void SourceBank::setStockPlayback(bool on) noexcept
 {
+    settled_ = false;
     for (auto& s : sample_)
         s.voice().setStockPlayback(on);
     envelopes_.setStockPlayback(on);
@@ -696,6 +723,7 @@ void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade, boo
             f.heard = false;
     if (cur == inst)
         return;
+    settled_ = false;
     if (cur != nullptr && carrying(track))
     {
         // The plug-in UNFREEZE brought back is replaced (a paste) or gone: the carry ends, with the notes held for it.
@@ -724,6 +752,7 @@ void SourceBank::exchangeTracks(int a, int b) noexcept
     const auto i = idx(a), j = idx(b);
     if (i == j)
         return;
+    settled_ = false;
     sample_[i].exchange(sample_[j]);
     envelopes_.exchangeLanes(static_cast<int>(i), static_cast<int>(j));
     std::swap(thru_[i], thru_[j]);
@@ -774,7 +803,20 @@ int SourceBank::fadingInstruments(int track) const noexcept
     return n;
 }
 
-bool SourceBank::renderIdle() const noexcept
+bool SourceBank::renderIdle() noexcept
+{
+#if APP_RT_CHECKS
+    if (settled_ && ! tracksIdle())
+    {
+        std::fprintf(stderr, "SourceBank: a track woke without settled_ being cleared\n"); // rt-ok: aborts next
+        std::abort();
+    }
+#endif
+    settled_ = settled_ || tracksIdle();
+    return settled_;
+}
+
+bool SourceBank::tracksIdle() const noexcept
 {
     for (std::size_t i = 0; i < sample_.size(); ++i)
     {

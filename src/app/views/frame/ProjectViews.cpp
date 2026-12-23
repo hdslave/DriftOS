@@ -377,7 +377,7 @@ public:
                 return fail("The current project changed while loading. Open the project again.");
             auto* engine = self.context_.engine;
             const auto dropped = engine ? engine->bridge().dropped() : 0;
-            if (engine && engine->feed().playing)
+            if (engine && engine->playing())
                 engine->bridge().transport(engine::TransportCmd::HardStop);
             if (auto r = self.doc_.applyOpen(std::move(loaded->prepared)); ! r)
                 return fail(r.error().message);

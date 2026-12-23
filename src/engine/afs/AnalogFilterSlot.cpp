@@ -621,6 +621,18 @@ void AnalogFilterSlot::calibrate() noexcept
     sent_ = true;
 }
 
+bool AnalogFilterSlot::calibrationDue() const noexcept
+{
+    return useMeasuredLatency_ && loopLatencyFrames_ == 0 && sendPort_ && returnPort_ &&
+           loop_.lastGoodLatency() <= 0 && calibrateTries_ < kCalibrateTries;
+}
+
+bool AnalogFilterSlot::loopInUse() const noexcept
+{
+    return cur_.active || target_.active || phase_ != Dip::None || xf_ != Xfade::None || loop_.pinging() ||
+           calibrationDue();
+}
+
 std::uint32_t AnalogFilterSlot::keepAliveMask() const noexcept
 {
     if (cur_.route == Route::Master || cur_.track < 0)

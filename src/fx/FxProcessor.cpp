@@ -135,7 +135,7 @@ void FxProcessor::trim() noexcept
         if (mode_ == Instances::OnDemand && i != cur_ && i != pend_ && i != keep_ && outCount_ < kOutbox)
         {
             shells_[t].attach(nullptr); // not running: a non-current shell has finished its stop fade
-            out_[static_cast<std::size_t>(outCount_++)] = e.release();
+            handBack(e);
             continue;
         }
         if (t < 64)
@@ -540,13 +540,20 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
 
 // ---- RING ----
 
+void FxProcessor::handBack(std::unique_ptr<EffectBase>& e) noexcept
+{
+    out_[static_cast<std::size_t>(outCount_++)] = e.release();
+    if (handedBack_ != nullptr)
+        handedBack_->store(true, std::memory_order_relaxed);
+}
+
 bool FxProcessor::release(std::unique_ptr<EffectBase>& e) noexcept
 {
     if (! e)
         return true;
     if (outCount_ >= kOutbox)
         return false;
-    out_[static_cast<std::size_t>(outCount_++)] = e.release();
+    handBack(e);
     return true;
 }
 

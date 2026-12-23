@@ -431,8 +431,14 @@ TEST_CASE("Analog filter CV writer follows FX and panel changes between display 
     {
         void setRouting(bool) override {}
         void setLimiter(bool) override {}
-        void setHighpassCv(std::uint16_t v) override { cutoff.store(v); }
-        std::atomic<int> cutoff {-1};
+        bool setHighpassCv(std::uint16_t v) override
+        {
+            if (failures.load() > 0 && failures.fetch_sub(1) > 0)
+                return false;
+            cutoff.store(v);
+            return true;
+        }
+        std::atomic<int> cutoff {-1}, failures {3}; // the first writes after the start fail
     } board;
     app::EngineHost host(2, 0, 44100.0);
     app::AnalogFilterCv writer;
@@ -451,6 +457,11 @@ TEST_CASE("Analog filter CV writer follows FX and panel changes between display 
             base::os::sleepForNs(1'000'000);
         return board.cutoff.load() == value;
     };
+
+    // A write that failed comes again within milliseconds, although nothing has changed since.
+    const auto started = base::os::monotonicNs();
+    REQUIRE(reaches(0));
+    CHECK(base::os::monotonicNs() - started < 500'000'000);
 
     auto& e = host.engine();
     const int type = fx::typeIndexOf(e.fx().types(fx::SlotKind::Insert), "afsControl");
@@ -486,7 +497,11 @@ TEST_CASE("Analog filter mixer encoders keep editing the manual settings under a
     {
         void setRouting(bool) override {}
         void setLimiter(bool) override {}
-        void setHighpassCv(std::uint16_t value) override { cutoff = value; }
+        bool setHighpassCv(std::uint16_t value) override
+        {
+            cutoff = value;
+            return true;
+        }
         int cutoff = -1;
     } board;
     app::EngineHost host(12, 4, 44100.0, app::EngineHost::ChannelMap::UnitCodecs);

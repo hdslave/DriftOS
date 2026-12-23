@@ -402,6 +402,9 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
 
 void Sequencer::clearSuppress() noexcept
 {
+    if (! suppressed_) // every stopped block asks
+        return;
+    suppressed_ = false;
     suppress_.fill(0);
     suppressNext_.fill(0);
     supBase_ = 0;
@@ -414,6 +417,7 @@ void Sequencer::advancePass(long long pass) noexcept
 {
     if (pass == supBase_)
         return;
+    suppressed_ = true;
     if (pass == supBase_ + 1)
         suppress_ = suppressNext_;
     else
@@ -746,14 +750,18 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     if (ctx.bpm > 0.0 && std::abs(ctx.bpm - genBpm_) > genBpm_ * 0.002)
         retimeFree(ctx.bpm);
     boundary_ = false;
-    for (auto& k : heldKeys_)
-        if (ctx.stoppedThisBlock)
-            k = HeldKey {}; // stop ends the take's held keys (the recorder's pass has closed)
-        else if (k.noteId != notes::kNoNote && k.waitsForStart && playing_)
-        {
-            k.onPpq = from; // PAD STARTS SEQ: the key's step starts with the pass
-            k.waitsForStart = false;
-        }
+    if (ctx.stoppedThisBlock)
+        heldKeys_ = {}; // stop ends the take's held keys (the recorder's pass has closed)
+    else if (keysWait_ && playing_)
+    {
+        keysWait_ = false;
+        for (auto& k : heldKeys_)
+            if (k.noteId != notes::kNoNote && k.waitsForStart)
+            {
+                k.onPpq = from; // PAD STARTS SEQ: the key's step starts with the pass
+                k.waitsForStart = false;
+            }
+    }
     if (! playing_)
     {
         decidedValid_ = false;
@@ -1324,6 +1332,7 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
         // SEQ-047: the first hit while stopped starts the transport and is recorded on step 1 (it sounded now, so
         // step 1 must not sound again when the pass starts).
         startRequest_ = true;
+        suppressed_ = true;
         if (const auto* pd = installed(cur_.scene, cur_.pattern); ownGrid(pd, track)) // POLYMETER: the loop's start
         {
             ownFirst_ = static_cast<std::uint16_t>(ownFirst_ | (1u << track));
@@ -1362,6 +1371,7 @@ void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, dou
     for (auto& k : heldKeys_)
         if (k.noteId == notes::kNoNote)
         {
+            keysWait_ = keysWait_ || waitsForStart;
             k = HeldKey {e.noteId,
                          onPpq,
                          static_cast<std::uint8_t>(e.track & kTrackMask),
@@ -1461,6 +1471,7 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
     {
         const long long n = static_cast<long long>(passBase) + q.step + (q.wrapped ? len : 0); // its grid index
         const long long pass = w.pass + floorDiv(n, len);
+        suppressed_ = true;
         if (pass == supBase_)
             suppress_[static_cast<std::size_t>(track)][q.step] = true;
         else if (pass == supBase_ + 1)

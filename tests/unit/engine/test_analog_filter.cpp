@@ -415,6 +415,8 @@ struct InvertingDelayLoopRig
     std::size_t writeIdx = 0;
     std::int64_t framePos = 0;
     bool returnPort = true; // false: the engine gets no return inputs (the loop is gone)
+    bool rests = false;     // silence on the return while the engine leaves the loop unused
+    float hiss = 0.0f;      // a level the board adds to the return
 
     int deviceLag;
 
@@ -454,6 +456,7 @@ struct InvertingDelayLoopRig
         {
             const std::size_t readBase =
                 (writeIdx + kDelayRingFrames - static_cast<std::size_t>(deviceLag)) % kDelayRingFrames;
+            const bool resting = rests && ! engine->analogFilter().loopInUse();
             for (int i = 0; i < kBlockFrames; ++i)
             {
                 const float x = gen(framePos + i);
@@ -461,8 +464,8 @@ struct InvertingDelayLoopRig
                 inR[static_cast<std::size_t>(i)] = x;
                 // Simulated device round trip with inverted polarity.
                 const std::size_t idx = (readBase + static_cast<std::size_t>(i)) % kDelayRingFrames;
-                retL[static_cast<std::size_t>(i)] = -ringL[idx];
-                retR[static_cast<std::size_t>(i)] = -ringR[idx];
+                retL[static_cast<std::size_t>(i)] = resting ? 0.0f : hiss - ringL[idx];
+                retR[static_cast<std::size_t>(i)] = resting ? 0.0f : hiss - ringR[idx];
             }
             AudioIO io;
             io.in = in.data();
@@ -726,6 +729,61 @@ TEST_CASE("afs.crossfade: measuring a short internal loop enables the same-route
     rig.stepBlocks(12, dc);
     afs.setConfig({.active = false});
     CHECK(afs.dipping());
+}
+
+TEST_CASE("afs.engine: an unused loop carries silence, and what its return holds is never heard", "[engine][afs]")
+{
+    const auto tone = [](std::int64_t f) { return inputAt(f); };
+    for (const int configuredLag : {0, 240})
+    {
+        INFO("configured lag " << configuredLag);
+        InvertingDelayLoopRig served(configuredLag, 240), rested(configuredLag, 240);
+        rested.rests = true;
+        served.hiss = rested.hiss = 0.01f;
+        std::uint32_t seed = 7;
+        const auto roll = [&seed](std::uint32_t n)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            return (seed >> 16) % n;
+        };
+        int unused = 0, switches = 0;
+        for (int b = 0; b < 6000; ++b)
+        {
+            if (b >= 1500 && roll(40) == 0) // the quiet calibration is over by then
+            {
+                AfsConfig config;
+                config.active = roll(2) != 0;
+                config.track = roll(3) == 0 ? 0 : -1;
+                config.postFx = roll(2) != 0;
+                for (auto* rig : {&served, &rested})
+                    rig->engine->analogFilter().setConfig(config);
+                ++switches;
+            }
+            const auto a = served.stepBlocks(1, tone), z = rested.stepBlocks(1, tone);
+            REQUIRE(a.main == z.main);
+            REQUIRE(a.send == z.send);
+            if (rested.engine->analogFilter().loopInUse())
+                continue;
+            ++unused;
+            REQUIRE(std::all_of(z.send.begin(), z.send.end(), [](float x) { return x == 0.0f; }));
+        }
+        CHECK(unused > 1000);
+        CHECK(switches > 50);
+    }
+}
+
+TEST_CASE("afs.engine: the loop stays in use until its delay is measured", "[engine][afs]")
+{
+    const auto silence = [](std::int64_t) { return 0.0f; };
+    InvertingDelayLoopRig rig(0, 80);
+    int blocks = 0;
+    for (; blocks < 2000 && (blocks < 4 || rig.engine->analogFilter().loopInUse()); ++blocks)
+        rig.stepBlocks(1, silence);
+    CHECK(blocks > 690); // the wait before the first try
+    CHECK(blocks < 1500);
+    rig.engine->analogFilter().setConfig({.active = true});
+    CHECK(rig.engine->analogFilter().loopInUse());
+    CHECK(rig.engine->analogFilter().crossfading()); // it knows the delay: no dip
 }
 
 TEST_CASE("afs.crossfade: a route change keeps the previous source out of the new route", "[engine][afs]")

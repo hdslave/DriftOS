@@ -195,6 +195,8 @@ public:
                    ? primeLatencyFrames() : 0;
     }
     void routeOutputs(BlockBuffers& b) const noexcept; // the FilterSend port while the loop runs
+    // Whether the loop carries, or is about to carry, anything: sound, a switch under way or a measurement.
+    bool loopInUse() const noexcept;
     void endBlock() noexcept;
 
     // ---- inspection (tests) ----
@@ -297,6 +299,7 @@ private:
     alignas(16) float mixGain_[kBlockFrames] {};
     StereoBlock dry_ {};     // the dry signal of the crossfade at the point
     StereoBlock pointIn_ {}; // a PRE FX point's input under a dip, blended with its output (processAt)
+    bool calibrationDue() const noexcept;
     // The quiet calibration (calibrate): blocks until the next try, tries left on this connection, its silent input.
     static constexpr int kCalibrateDelayBlocks = 690;   // ≈ 1 s with the loop's ports there before the first try
     static constexpr int kCalibrateRetryBlocks = 3445;  // ≈ 5 s between tries
