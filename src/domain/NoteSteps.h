@@ -38,6 +38,10 @@ struct StepNote
 // trigger, a MidiVelocity lock of 0 on a MIDI / AS-1 track). `out` takes up to kMidiNotesPerStep; returns the count.
 int stepNotes(const model::Pattern&, const model::MidiTrack&, model::TrackType, int track, int step,
               std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept;
+// The stepNotes a PLUGIN step keeps when pads add to it, moved by its PITCH, which a pad's notes take off the step. One
+// that no NOTE can hold is left out.
+int keptNotes(const model::Pattern&, const model::Track&, int track, int step,
+              std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept;
 // The NOTE that replays a key or a SCALE pad as it was heard (EngineEvent::semitones): the track's NOTE + its
 // semitones, less the TRANSPOSE that playback adds to steps only (ownTranspose: the track's plug-in adds it itself, to
 // live notes too, so nothing comes off).

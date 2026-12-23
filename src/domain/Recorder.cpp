@@ -239,7 +239,7 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     {
         // A later drum take adds to the step's sounding hits. Use the pitches as stored, before track transpose.
         std::array<StepNote, base::kMidiNotesPerStep> notes {};
-        c.count = stepNotes(pat, track.midi, type, t.value(), step, notes);
+        c.count = keptNotes(pat, track, t.value(), step, notes);
         for (std::size_t i = 0; i < static_cast<std::size_t>(c.count); ++i)
         {
             const int slot = notes[i].slot;
