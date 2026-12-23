@@ -101,6 +101,17 @@ template <bool Vector> void ParamEq::run(float* left, float* right) noexcept
     constexpr int frames = base::kBlockFrames;
     if (dsp::strip::silent(left, right, frames) && idleTail())
         return;
+    if (Vector && std::ranges::none_of(bands_, [](const Band& b)
+                                       { return b.frequency.moving() || b.gain.moving() || b.q.moving(); }))
+    {
+        Svf* active[kBands];
+        int count = 0;
+        for (auto& band : bands_)
+            if (band.filter.on)
+                active[count++] = &band.filter;
+        Svf::cascadeBlock(active, count, left, right);
+        return;
+    }
     for (int s = 0; s < frames; s += dsp::strip::kSub)
     {
         // The bands' glides and designs first (they do not read the signal), then the bands that are on, in order.

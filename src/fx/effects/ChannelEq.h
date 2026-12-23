@@ -46,6 +46,7 @@ private:
     bool idleTail() noexcept;
     void designCut(int stage, bool on, dsp::strip::Svf::Shape shape, float logHz, bool snap) noexcept;
     unsigned changedCuts() const noexcept;
+    bool settled() const noexcept;
     template <bool Vector> void run(float* left, float* right) noexcept;
 
     double fs_ = 44100.0;
