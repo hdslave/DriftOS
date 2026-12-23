@@ -317,18 +317,22 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
         return true;
     }
 
-    // The track's own cuts in CHOP's file editor, where slices are pitched, stretched, reversed and exported.
-    bool process(int track)
+    // The track's slices in CHOP's file editor, each with its own sound, open on the selected one.
+    bool process(int track, int slice)
     {
         const auto* b = sh.buffer(track);
         if (b == nullptr || b->frames <= 0 || sh.ctx.samples == nullptr || ! sh.ctx.openChopAt)
             return false;
         const auto pts = domain::slice::slicePoints(settings(track), b->frames);
-        std::vector<double> at;
+        AppContext::ChopCuts cuts({});
         for (int i = 0; i < pts.count; ++i)
-            at.push_back(static_cast<double>(pts.start(i)) / static_cast<double>(b->frames));
+        {
+            cuts.starts.push_back(static_cast<double>(pts.start(i)) / static_cast<double>(b->frames));
+            cuts.sounds.push_back(domain::slice::sliceSound(settings(track), i));
+        }
+        cuts.selected = slice;
         return sh.ctx.openChopAt(sh.ctx.samples->tracks().file(base::SceneIndex {sh.scene()}, base::TrackIndex {track}),
-                                 std::move(at));
+                                 std::move(cuts));
     }
 
     // Frames [from, to) of a track's sample through the preview voice: the raw audio, so an edge that clicks is heard.
@@ -500,7 +504,7 @@ void registerSlices(UiRouter& r, Shared& sh)
     r.addCommand("slice.snapAll", [part](const gui::UiCommand& c) { return part->snapAll(c.a & (base::kTracks - 1)); });
     r.addCommand("slice.toPad", [part](const gui::UiCommand& c) { return part->toPad(c.a & (base::kTracks - 1), c.b, c.c); });
     r.addCommand("slice.toPads", [part](const gui::UiCommand& c) { return part->toPads(c.a & (base::kTracks - 1), c.b, c.c); });
-    r.addCommand("slice.process", [part](const gui::UiCommand& c) { return part->process(c.a & (base::kTracks - 1)); });
+    r.addCommand("slice.process", [part](const gui::UiCommand& c) { return part->process(c.a & (base::kTracks - 1), c.b); });
     r.addCommand("wave.audition", [part](const gui::UiCommand& c) { return part->audition(c, false); });
     r.addCommand("wave.loop", [part](const gui::UiCommand& c) { return part->audition(c, true); });
     r.addCommand("wave.region", [part](const gui::UiCommand& c) { return part->audition(c, part->sh.auditionLoop, false); });

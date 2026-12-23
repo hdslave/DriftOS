@@ -9,6 +9,7 @@
 
 #include "base/FxSlot.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "model/EnvTime.h"
 #include "model/Mode2000.h"
 #include "model/Project.h"
@@ -187,6 +188,54 @@ TEST_CASE("domain: a sample load and unload are one undo step each", "[domain]")
     REQUIRE(bus.undo());
     CHECK(bus.project().samples.empty());
     CHECK(bus.project().scenes[0].tracks[1].slices.gridCount == 4);
+}
+
+TEST_CASE("domain: steps, colors and AREA follow a track's slices to the ones they became", "[domain][sample][chop]")
+{
+    edit::CommandBus bus;
+    auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+    auto& track = scene.tracks[1];
+    track.slices.gridCount = 40;
+    track.slices.colours = {7, 3, -1, 5};
+    track.slices.windowOffset = 2;
+    track.slices.padOffset = 20;
+    const auto step = [&](int pattern, int at, model::LockSlot slot, double value) {
+        const edit::StepAt where {base::SceneIndex {0}, base::PatternIndex {pattern}, base::TrackIndex {1}, at};
+        REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(where, slot, edit::SetStepLock::Lock {value})));
+    };
+    step(0, 0, model::LockSlot::Slice, 3);
+    step(2, 5, model::LockSlot::Slice, 1);
+    step(2, 6, model::LockSlot::Slice, 39); // led nowhere: keeps its number
+    step(2, 7, model::LockSlot::Slice, 0);
+    step(2, 8, model::LockSlot::Pitch, 3); // no slice number
+    const auto before = scene;
+    const auto value = [&](int pattern, int at) {
+        for (const auto& lock : scene.patterns[static_cast<std::size_t>(pattern)].locks)
+            if (lock.track == 1 && lock.step == at)
+                return lock.value;
+        return -1.0;
+    };
+
+    domain::TrackSampleLoad load {.track = 1, .sample = {}, .slices = model::SliceSettings {}};
+    load.sample.ref = {"sha256:chain", "$Lib/Samples/chain.wav", "chain", {}};
+    load.sample.frames = 1000;
+    load.sample.sourceBpm = 97.0;
+    load.slices->gridCount = 34;
+    load.follow.assign(40, -1);
+    load.follow[0] = 1, load.follow[1] = 1, load.follow[2] = 2, load.follow[3] = 4; // 1 and 2 became one
+    REQUIRE(domain::assignTrackSamples(bus, 0, std::array {load}, "LOAD TO TRACK"));
+    CHECK(track.playback.sourceBpm == 97.0);
+    CHECK(track.slices.gridCount == 34);
+    CHECK(track.slices.colours == std::vector<std::int64_t> {-1, 7, -1, -1, 5});
+    CHECK(track.slices.windowOffset == 2);
+    CHECK(track.slices.padOffset == 18); // the last sixteen of 34
+    CHECK(value(0, 0) == 4);
+    CHECK(value(2, 5) == 1);
+    CHECK(value(2, 6) == 39);
+    CHECK(value(2, 7) == 1);
+    CHECK(value(2, 8) == 3);
+    REQUIRE(bus.undo());
+    CHECK(scene == before);
 }
 
 TEST_CASE("domain: trimming rebases playback, slice starts and region locks together", "[domain][sample]")

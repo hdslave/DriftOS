@@ -509,6 +509,13 @@ model::SliceSound sliceSound(const model::SliceSettings& s, int slice) noexcept
             .levelTenths = std::clamp(sound.levelTenths, base::kSliceLevelMin, base::kSliceLevelMax)};
 }
 
+model::SliceSound onTop(const model::SliceSound& a, const model::SliceSound& b) noexcept
+{
+    return {.reverse = a.reverse != b.reverse,
+            .pitchCents = std::clamp(a.pitchCents + b.pitchCents, -base::kSlicePitchCents, base::kSlicePitchCents),
+            .levelTenths = std::clamp(a.levelTenths + b.levelTenths, base::kSliceLevelMin, base::kSliceLevelMax)};
+}
+
 float levelGain(int levelTenths) noexcept
 {
     return levelTenths == 0 ? 1.0f : static_cast<float>(std::pow(10.0, levelTenths / 200.0));

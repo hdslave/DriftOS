@@ -2739,13 +2739,21 @@ TEST_CASE("track area: a track's cuts go to CHOP's file editor, and each onto a 
 
     // The file itself, not its library alias, with the track's cuts.
     fs::path opened;
-    std::vector<double> cuts;
-    a.ctx.openChopAt = [&](const fs::path& file, std::vector<double> at) {
+    app::AppContext::ChopCuts given({});
+    const auto& cuts = given.starts;
+    a.ctx.openChopAt = [&](const fs::path& file, app::AppContext::ChopCuts at) {
         opened = file;
-        cuts = std::move(at);
+        given = std::move(at);
         return true;
     };
-    REQUIRE(a.cmd("slice.process", 0));
+    REQUIRE(a.cmd("slice.setReverse", 0, 5, 1));
+    REQUIRE(a.cmd("slice.setPitch", 0, 5, -150));
+    REQUIRE(a.cmd("slice.setLevel", 0, 5, 25));
+    REQUIRE(a.cmd("slice.process", 0, 5));
+    CHECK(given.selected == 5);
+    REQUIRE(given.sounds.size() == 16);
+    CHECK(given.sounds[5] == model::SliceSound {.reverse = true, .pitchCents = -150, .levelTenths = 25});
+    CHECK(given.sounds[4] == model::SliceSound {});
     CHECK(fs::exists(opened));
     CHECK(opened.filename() == "loop.wav");
     REQUIRE(cuts.size() == 16);

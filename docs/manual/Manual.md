@@ -770,7 +770,7 @@ Several pads can share one recording. Export individual files when you want to t
 
 To cut a file that is on no track, open **CHOP** from **FILES** or **BROWSE**. Choose equal, BPM grid, transient or manual cuts. Turn **ZERO SNAP** off for exact grid durations.
 
-**CHOP IN PLACE** plays up to 64 slices directly. **EXPORT TO SAMPLES** writes the individual files. MP3 cuts become 24-bit WAV.
+**CHOP IN PLACE** plays up to 64 slices directly. On a track that already plays the file, steps, pad colors and tempo stay with their slices. **EXPORT TO SAMPLES** writes the individual files. MP3 cuts become 24-bit WAV.
 
 > **Already made the cuts?** In SLICE, choose **COPY / SAVE > OPEN IN CHOP** to carry them into the file editor. See [[exportcuts]].
 
@@ -778,12 +778,16 @@ To cut a file that is on no track, open **CHOP** from **FILES** or **BROWSE**. C
 
 Build a playable kit from a field recording. Start with a few marked sounds. You can audition processed cuts before filling an entire scene.
 
-1. Open **EDIT SLICES > WAVEFORM**. Pads 1 through 16 select and audition. Move the pad window with knob 5. Use TAP CUTS, SPLIT or DELETE SLICE to repair boundaries. SHIFT + pad marks a piece.
-2. In **EDIT** set the scope to THIS SLICE, MARKED or ALL. Try a small gain change, fade, mono conversion, reverse or pitch shift up to two octaves either way. Listen to the quietest and loudest pieces.
-3. TRIM SILENCE removes ends at or below -60 dBFS after mono conversion and before reverse, pitch or tempo processing. For tempo matching, set SOURCE / GRID BPM before entering the editor and enable TIME STRETCH. Pitch changes preserve duration. Tempo changes preserve pitch.
-4. **LISTEN** auditions up to 30 seconds. STOP or BACK ends the preview. Name the export folder and choose one, marked or all. TO PAD here exports and assigns the cut.
+1. Open **EDIT SLICES > WAVEFORM**. Pads 1 through 16 select and audition. Knob 5 moves them to the next sixteen slices. Use TAP CUTS, SPLIT or DELETE SLICE to repair boundaries. SHIFT + pad marks a piece.
+2. In **EDIT** set PROCESS TARGET to THIS SLICE, MARKED or ALL. Try a small gain change, fade, mono conversion, reverse or pitch shift up to two octaves either way. Each change plays at once while the pattern is stopped. The slice list and the waveform show what you changed, such as REV +12 -6 dB.
+3. TRIM SILENCE removes ends at or below -60 dBFS after mono conversion and before reverse, pitch or tempo processing. For tempo matching, check **SOURCE BPM** and turn on TIME STRETCH. SOURCE BPM starts at the tempo the track or the file has, else at the project's. Pitch changes preserve duration. Tempo changes preserve pitch.
+4. **LISTEN** auditions up to 30 seconds. STOP, BACK or HOME ends the preview. Name the export folder and choose one, marked or all. TO PAD here exports and assigns the cut.
+
+The editor stays open after an export, a CANCEL or an error. BACK asks before it drops slices that you changed and did not export. HOME or a screen key closes the editor and keeps them until DriftOS is turned off: open the file in CHOP again and choose GO ON. Slices you left alone show what SLICE changed meanwhile.
 
 ### After export
+
+Set **AFTER EXPORT** in CHOP or in EDIT SLICES. CHOP IN PLACE can give a track's slices REVERSE, PITCH and GAIN. Any other edit reaches a track this way.
 
 **LOAD TO TRACK** joins the exported material with a playable grid, up to 64 pieces and 64 seconds. **MAKE KIT** addresses tracks 1 through 16 in order from the first 16 cuts, skipping non-sample tracks and pieces longer than 64 seconds. Check the confirmation before replacing assignments. Undo restores the tracks while the individual files remain in Samples.
 

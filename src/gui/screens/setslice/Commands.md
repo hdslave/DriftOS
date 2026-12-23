@@ -31,7 +31,7 @@ BAND a new REVERSE starts with the next hit. LEVEL also applies while AMP ENVELO
 - `slice.toPads` — a = track, b = first slice, c = first pad: one slice a pad from there up, passing over the pads `slice.toPad` refuses. Asks first when one of them has a sample.
 - `slice.save` — a = track, b = slice: a WAV file of the slice in Samples, "<sample> slice 05.wav", as the track's own voice plays it: the track's TIME STRETCH, PITCH and REVERSE with the slice's own and its LEVEL, without envelope, effects or mixer. A WAVE track's slices are written without WAVE (its sound has no end). A slice that is only cut or reversed keeps the sample's own format; others are 32-bit float. The project does not change.
 - `slice.saveAll` — a = track: the same for every slice, in a new folder "<sample> slices".
-- `slice.process` — a = track: OPEN IN CHOP, its file in CHOP's slice editor with these cuts.
+- `slice.process` — a = track, b = slice: OPEN IN CHOP, the track's file in CHOP's slice editor with its cuts and each slice's own sound, open on that slice.
 - `slice.setReverse` — a = track, b = slice, c = 0 / 1.
 - `slice.setPitch` — a = track, b = slice, c = cents, −2400 … 2400. The turns of one second on one slice are one undo step, as for `slice.setLevel`.
 - `slice.setLevel` — a = track, b = slice, c = tenths of a dB, −600 … 120.

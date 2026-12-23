@@ -198,7 +198,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 ### Sample editing and files
 
 - **Every wave screen** (PLAYBACK, SAMPLING/EDIT and CHOP on a file) has the same touch and the same row under the
-  waveform: the overview, **−** and **+** to zoom, and **UNDO** (REDO with SHIFT held), which names what it undid. Drag
+  waveform: the overview, **−** and **+** to zoom, and, except in CHOP on a file, **UNDO** (REDO with SHIFT held), which
+  names what it undid. Drag
   the overview's window to move the view and its ends to zoom. Hold or drag a line to move it: a loupe shows the frames
   under your finger. A double tap fills the screen, again shows everything. As on the stock unit the rotary zooms and
   SHIFT + rotary zooms the height. The zoom goes to the S, L or E flag you used last, which is filled. Tap that flag to let
@@ -252,22 +253,34 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   SLICE › CUTS › GRID SLICE › SNAP CUTS TO ZERO snaps the cuts you already have. Its equal slices stay exact.
   CHOP on a file snaps every cut it makes while the switch is on, so turn it off to export EQUAL or BPM GRID slices of
   exact length.
-- **CHOP on a file**: open it from FILES or BROWSE for equal, BPM-grid, transient, or manually timed cuts.
-  **CHOP IN PLACE** plays the file itself on a track in up to 64 slices, with no export. EXPORT TO SAMPLES writes the
+- **CHOP on a file**: open it from FILES or BROWSE for equal, BPM-grid, transient, or manually timed cuts. Typed cut
+  times set CUT MODE to MANUAL.
+  **CHOP IN PLACE** plays the file itself on a track in up to 64 slices, with no export. On a track that already plays
+  the file, slice steps, pad colors, AREA and tempo stay with their slices. EXPORT TO SAMPLES writes the
   slices to the Samples library: CHOP retains 16-bit and 24-bit PCM and exports MP3 slices as 24-bit WAV.
+  **EDIT SLICES** lists the slices and what you changed on each, such as `REV +12 -6 dB`. The pads play and select them,
+  edits included, sixteen at a time. The editor stays open after an export, a CANCEL or an error. BACK asks before it
+  drops slices that you changed and did not export. HOME or a screen key closes the editor and keeps them until DriftOS
+  is turned off: open the file in CHOP again and choose GO ON. Slices that you left alone then have what SLICE changed
+  meanwhile.
   **EDIT SLICES → WAVEFORM** has lines to drag, TAP CUTS, SPLIT, DELETE SLICE, ZERO SNAP and TO PAD, which
-  exports that slice and loads it on the pad you hit. Pads 1–16 audition and select slices. Knob 5 moves the pad window
-  one slice per detent. SHIFT + pad marks a slice.
-  LISTEN plays up to 30 seconds of the processed result. STOP or BACK ends the preview. In EDIT, choose THIS SLICE,
-  MARKED or ALL to apply reverse, pitch (−24 to +24 semitones), gain, fades or mono. Set SOURCE / GRID BPM before
-  opening the editor, then enable TIME STRETCH to match the project tempo. Pitch preserves duration and tempo changes
+  exports that slice and loads it on the pad you hit. Knob 5 moves the pads to the next sixteen slices. SHIFT + pad marks
+  a slice.
+  Open a slice, or tap EDIT on the waveform, to change it. You hear each change at once unless the pattern plays. LISTEN
+  plays up to 30 seconds of the processed result. STOP, BACK or HOME ends the preview. Choose THIS SLICE,
+  MARKED or ALL to apply reverse, pitch (−24 to +24 semitones), gain, fades or mono. SOURCE BPM starts at the tempo
+  the track or the file has, else at the project's. Type the right one, then turn on TIME STRETCH to match the project
+  tempo. Pitch preserves duration and tempo changes
   preserve pitch. TRIM SILENCE removes quiet ends below or at −60 dBFS after mono conversion and before reverse, pitch
-  or tempo processing. Export one slice, the marked set or all slices. Set AFTER EXPORT to LOAD TO TRACK and choose a
-  destination to join the exported slices with a playable slice grid (up to 64 slices and 64 seconds). MAKE KIT maps
+  or tempo processing. Export one slice, the marked set or all slices. CHOP IN PLACE gives REVERSE, PITCH and GAIN
+  to the track's slices as their own sound. Slices with other edits reach a track through an export: set
+  AFTER EXPORT to LOAD TO TRACK to join them with a playable slice grid (up to 64 slices and 64 seconds) on the
+  destination track. MAKE KIT maps
   the first 16 exported slices, in order, to tracks 1–16 of the current scene. It skips non-sample tracks and slices
-  longer than 64 seconds. Both actions ask before replacing samples and support one-step undo. The individual WAV files
+  longer than 64 seconds. Both actions ask before replacing samples and support one-step undo. LOAD TO TRACK
+  says so when the track would lose its other slices. The individual WAV files
   stay in the Samples library. SLICE › COPY / SAVE › OPEN IN CHOP opens this editor with that track's
-  cuts. FILES can normalize a long mono or stereo recording to a fresh 24-bit WAV at −0.1 dBFS. BACK cancels the
+  cuts and slice sounds. FILES can normalize a long mono or stereo recording to a fresh 24-bit WAV at −0.1 dBFS. BACK cancels the
   operation.
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.

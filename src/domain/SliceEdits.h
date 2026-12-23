@@ -116,6 +116,7 @@ int sliceColour(const model::SliceSettings&, int slice) noexcept;
 bool setSliceColour(edit::CommandBus&, int scene, int track, int slice, int colour, std::int64_t frames);
 // A slice's own sound in range, neutral when it has none, and its LEVEL as a gain (exactly 1 at 0 dB).
 model::SliceSound sliceSound(const model::SliceSettings&, int slice) noexcept;
+model::SliceSound onTop(const model::SliceSound&, const model::SliceSound&) noexcept; // both, one after the other
 float levelGain(int levelTenths) noexcept;
 bool setSliceReverse(edit::CommandBus&, int scene, int track, int slice, bool reverse, std::int64_t frames);
 // Clamped to their ranges. Consecutive turns of one slice's value coalesce.

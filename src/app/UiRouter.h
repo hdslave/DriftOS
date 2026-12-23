@@ -18,6 +18,7 @@
 #include "base/Types.h"
 
 #include "gui/core/ScreenHost.h"
+#include "model/Track.h"
 
 #include <filesystem>
 #include <functional>
@@ -125,8 +126,16 @@ struct AppContext
     std::function<bool(SampleNameRequest)> nameSample;
     std::function<void(const std::filesystem::path&, const std::filesystem::path&)> sampleMoved;
     std::function<bool(const std::filesystem::path&)> openChop;
-    // CHOP's slice editor on a file already cut, each slice starting at a fraction (0 … 1) of its length.
-    std::function<bool(const std::filesystem::path&, std::vector<double>)> openChopAt;
+    // CHOP's slice editor on a file already cut: where each slice starts (a fraction, 0 … 1, of the file's length), the
+    // one to open on (−1: none is chosen yet), and each one's own sound on the track (empty: as it is in the file).
+    struct ChopCuts
+    {
+        ChopCuts(std::vector<double> at) : starts(std::move(at)) {}
+        std::vector<double> starts;
+        int selected = -1;
+        std::vector<model::SliceSound> sounds {}; // one a start
+    };
+    std::function<bool(const std::filesystem::path&, ChopCuts)> openChopAt;
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
     // MOTION RECORD: a move of (scene, pattern, track 0-based, lane key) records now (RECORDED MOTION's RECORDING).
     std::function<bool(int, int, int, std::string_view)> motionMoving;

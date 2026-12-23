@@ -20,6 +20,7 @@ using Kind = hal::ControlEvent::Kind;
 
 SettingPopup::SettingPopup(SettingRequest request) : PopupWidget(PopupSpec::Kind::Setting), req_(std::move(request))
 {
+    focus_ = std::clamp(req_.focus, 0, std::max(static_cast<int>(req_.rows.size()) - 1, 0));
     while (focus_ < static_cast<int>(req_.rows.size()) - 1 && req_.rows[static_cast<std::size_t>(focus_)].disabled)
         ++focus_;
 }
@@ -98,6 +99,13 @@ void SettingPopup::back()
         editing_ = false;
         return;
     }
+    cancel();
+}
+
+void SettingPopup::cancel()
+{
+    if (! closed && req_.onCancel)
+        req_.onCancel();
     closed = true;
 }
 
@@ -151,13 +159,13 @@ bool SettingPopup::handle(const hal::ControlEvent& e, UiContext&)
         const auto b = bounds();
         if (! contains(b, x, y))
         {
-            closed = true; // click outside: close, no change
+            cancel(); // click outside: close, no change
             return true;
         }
         if (y < b.y + L::popupTitleH)
         {
             if (x >= b.x + b.w - 28 - L::rowH / 2)
-                closed = true;
+                cancel();
             return true;
         }
         const int r = static_cast<int>((y - b.y - L::popupTitleH) / L::rowH);

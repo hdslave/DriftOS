@@ -45,6 +45,8 @@ model::Playback loadedPlayback(const model::Track& now, const SampleLoad& load)
         next.loop = *load.loop;
     if (load.stretch)
         next.stretch = *load.stretch;
+    if (load.sourceBpm)
+        next.sourceBpm = *load.sourceBpm;
     const std::int64_t frames = std::max<std::int64_t>(0, load.frames);
     if (load.region)
     {
@@ -86,6 +88,47 @@ std::optional<int> velocityFor(const model::Project& p, const model::AmpEnvelope
             best = i;
     return best;
 }
+
+// TrackSampleLoad::follow: what belonged to the track's slices, on the slices they became (`next`, an exact grid).
+void followSlices(edit::CommandGroup& group, const model::Project& project, int scene, int track,
+                  std::span<const int> follow, model::SliceSettings& next)
+{
+    const auto& now = trackOf(project, scene, track).slices;
+    const int count = next.gridCount;
+    std::vector<bool> given(static_cast<std::size_t>(count), false);
+    for (int i = 0; i < static_cast<int>(follow.size()); ++i)
+    {
+        const int to = follow[static_cast<std::size_t>(i)];
+        if (to < 0 || to >= count || given[static_cast<std::size_t>(to)])
+            continue;
+        given[static_cast<std::size_t>(to)] = true;
+        if (const int colour = slice::colourOverride(now, i); colour >= 0)
+        {
+            next.colours.resize(std::max(next.colours.size(), static_cast<std::size_t>(to) + 1), -1);
+            next.colours[static_cast<std::size_t>(to)] = colour;
+        }
+    }
+    next.windowOffset = slice::clampArea(now.windowOffset, count);
+    if (now.padOffset)
+        next.padOffset = std::clamp(*now.padOffset, 0, std::max(count - base::kPads, 0));
+    next.unknown = now.unknown;
+
+    const auto& patterns = project.scenes[static_cast<std::size_t>(scene)].patterns;
+    for (int pattern = 0; pattern < base::kPatterns; ++pattern)
+        for (const auto& lock : patterns[static_cast<std::size_t>(pattern)].locks)
+        {
+            if (lock.track != track || lock.slot != model::LockSlot::Slice || ! (lock.value >= 0.0) ||
+                lock.value >= static_cast<double>(follow.size()))
+                continue;
+            const int to = follow[static_cast<std::size_t>(lock.value)];
+            if (to < 0 || static_cast<double>(to) == lock.value)
+                continue;
+            const edit::StepAt at {base::SceneIndex {scene}, base::PatternIndex {pattern}, base::TrackIndex {track}, lock.step};
+            group.add(std::make_unique<edit::SetStepLock>(at, lock.slot,
+                                                          edit::SetStepLock::Lock {static_cast<double>(to), lock.change},
+                                                          edit::Coalesce::No));
+        }
+}
 } // namespace
 
 bool assignTrackSamples(edit::CommandBus& bus, int scene, std::span<const TrackSampleLoad> loads, std::string_view label)
@@ -122,6 +165,8 @@ bool assignTrackSamples(edit::CommandBus& bus, int scene, std::span<const TrackS
         if (item.slices || load.resetSlices)
         {
             auto slices = item.slices.value_or(model::SliceSettings {});
+            if (! item.follow.empty())
+                followSlices(*group, project, scene, t, item.follow, slices);
             if (slices != now.slices)
                 group->add(edit::makeSetValue(label, sliceValue(scene, t), std::move(slices), edit::Coalesce::No));
         }
