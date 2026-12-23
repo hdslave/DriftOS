@@ -942,7 +942,7 @@ TEST_CASE("Frame area: an export is done once the project it came from can come 
         CHECK(text == "Saved " + name);
         CHECK(host.message.title == "PROJECT NOT BACKED UP");
         REQUIRE(host.message.lines.size() == 2);
-        CHECK(host.message.lines[1] == "SAVE the project before you take the stick out.");
+        CHECK(host.message.lines[1] == "SAVE the project, and keep the stick in until then.");
         host.message = {};
         REQUIRE(fs::remove(folder));
 

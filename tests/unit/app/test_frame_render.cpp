@@ -305,6 +305,36 @@ TEST_CASE("Frame area: RENDER AUDIO to EXTERNAL says why it cannot", "[render][e
     }
 }
 
+TEST_CASE("Frame area: a cancelled render frees the page at once and is backed up all the same", "[render][cut-off]")
+{
+    StickRig rig("cut-off-cancelled");
+    app::SampleHost samples(base::threads::ThreadMap {}, rig.dir / "data", [&] { return rig.doc.bundle(); });
+    rig.context.samples = &samples;
+    rig.doc.bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 133.0));
+    rig.request.destination = 0;
+    REQUIRE(rig.host->start(rig.request));
+    rig.run(1);
+    const auto& s = rig.host->status();
+    REQUIRE(s.written == 1);
+    rig.host->cancel();
+    rig.router.frame(0);
+    CHECK(s.cancelled);
+    CHECK_FALSE(s.busy);
+    CHECK(s.finished == 1);
+    const auto copied = [folder = rig.dir / "data" / "System" / "autosave"] {
+        std::error_code ec;
+        const fs::recursive_directory_iterator files(folder, ec);
+        return ! ec && std::any_of(begin(files), end(files), [](const auto& f) { return f.is_regular_file(); });
+    };
+    for (int i = 0; i < 2000 && ! copied(); ++i)
+    {
+        rig.doc.frame(100, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(copied());
+}
+
 TEST_CASE("Frame area: a render is done once the project it came from can come back", "[render][cut-off]")
 {
     const int destination = GENERATE(0, 1);

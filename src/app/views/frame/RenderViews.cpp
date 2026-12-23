@@ -2,7 +2,8 @@
 // then the tracks in number order), each rendered on its own offline engine from a copy of the project and the
 // document's decoded samples, a few milliseconds of blocks per UI frame (the frame hook), then written as WAV into
 // <library>/RenderedAudio through the store's atomic writer, or with EXTERNAL (REN-003) into RenderedAudio at the root
-// of the USB stick chosen: opened for each file, so a render never holds a stick, and never on one swapped in meanwhile.
+// of the USB stick chosen. The batch holds that stick's folder open: no other stick can take its device number, so one
+// swapped in meanwhile is always told apart, and nothing is written to it.
 // TO TRACK (REN-004) then puts the batch's files on the current scene's free SAMPLE tracks in one undo step (the pool
 // gains them; the sample hook loads them). A batch that wrote files ends once the open project's recovery copy is
 // written too. The render.* preferences are a router value layer kept for the session.
@@ -80,15 +81,18 @@ public:
         if (toTrack && c_.samples == nullptr)
             return refuse("Samples are not available");
         std::optional<UsbStick> stick;
+        std::optional<base::os::OpenDirectory> held;
         if (req.destination == 1)
         {
             if (! choice_)
                 return refuse(kNoStick);
-            if (const auto there = openStick(*choice_); ! there)
+            auto there = openStick(*choice_);
+            if (! there)
                 return refuse(there.error().message);
             if (choice_->readOnly)
                 return refuse("The USB stick is read-only");
             stick = choice_;
+            held.emplace(std::move(there.value()));
         }
         const auto dir = stick ? stick->root / kFolder : folder();
         if (dir.empty())
@@ -140,6 +144,7 @@ public:
         queue_ = std::move(jobs);
         dir_ = dir;
         stick_ = std::move(stick);
+        held_ = std::move(held);
         cancelled_ = false;
         toTrack_ = toTrack;
         scene_ = proto.scene;
@@ -255,10 +260,9 @@ private:
                 return w.error();
             return file;
         }
-        const auto stick = openStick(*stick_);
-        if (! stick)
-            return stick.error();
-        const auto root = fs::path(stick->path());
+        if (const auto there = openStick(*stick_); ! there)
+            return there.error();
+        const auto root = fs::path(held_->path());
         std::error_code ec;
         fs::create_directories(root / kFolder, ec);
         if (ec)
@@ -323,8 +327,14 @@ private:
             status_.busy = false;
             ++status_.finished;
         };
+        held_.reset();
         if (status_.written == 0)
             return ended();
+        if (status_.cancelled) // the page is free at once, and what was written is backed up all the same
+        {
+            ended();
+            return backUpExported(c_, weak_from_this(), [] {});
+        }
         backUpExported(c_, weak_from_this(), [weak = weak_from_this(), ended] {
             if (const auto self = weak.lock())
                 ended();
@@ -348,6 +358,7 @@ private:
     fs::path dir_;
     std::vector<UsbStick> choices_; // usbTargets()
     std::optional<UsbStick> choice_, stick_; // the one chosen; the running batch's (EXTERNAL)
+    std::optional<base::os::OpenDirectory> held_; // stick_'s folder while the batch runs
     std::vector<model::SampleRef> placed_; // TO TRACK: the batch's files so far
     int scene_ = 0;
     bool cancelled_ = false, toTrack_ = false;

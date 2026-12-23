@@ -50,8 +50,8 @@ void backUpExported(AppContext& context, std::weak_ptr<const void> owner, std::f
             gui::MessageRequest request;
             request.icon = gui::glyph::Kind::Caution;
             request.title = "PROJECT NOT BACKED UP";
-            request.lines = {"The export is done, but the open project's unsaved changes could not be backed up.",
-                             "SAVE the project before you take the stick out."};
+            request.lines = {"The open project's unsaved changes could not be backed up.",
+                             "SAVE the project, and keep the stick in until then."};
             request.buttons = {{"OK", gui::ButtonStyle::Primary}};
             context.host->showMessage(std::move(request));
         });

@@ -104,9 +104,19 @@ public:
     bool start(const gui::screens::RenderRequest& r) override
     {
         started.push_back(r.destination);
+        const int finished = status_.finished;
+        status_ = {};
+        status_.finished = finished;
         status_.busy = true;
         status_.count = 1;
         return true;
+    }
+    void wrote() { status_.written = ++status_.index; }
+    void fail(std::string why)
+    {
+        status_.failed = true;
+        status_.error = std::move(why);
+        end();
     }
     void end()
     {
@@ -234,4 +244,21 @@ TEST_CASE("snapshot.project_renderAudio: EXTERNAL renders to a USB stick", "[sna
     CHECK(page.renders.chosen == 1);
     CHECK(page.renders.started == std::vector<int> {0, 1, 1});
     page.end();
+}
+
+TEST_CASE("snapshot.project_renderAudio: the box says what a batch still does, and keeps why it failed", "[snapshot][external]")
+{
+    RenderPage page;
+    page.render();
+    CHECK(page.shows("File 1 of 1"));
+    page.renders.wrote(); // the file is there, the project's recovery copy is not yet
+    CHECK(page.shows("Backing up the project"));
+    page.end();
+
+    page.render();
+    page.renders.fail("The USB stick is read-only");
+    CHECK(page.shows("RENDER FAILED"));
+    CHECK(page.shows("The USB stick is read-only"));
+    page.fx.now += 10000; // longer than any toast
+    CHECK(page.shows("The USB stick is read-only"));
 }

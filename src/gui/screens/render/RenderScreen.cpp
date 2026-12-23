@@ -402,7 +402,10 @@ private:
         const auto& s = host->status();
         if (progress_ != nullptr && s.busy)
         {
-            detail_.format("File %d of %d", s.index + 1, s.count);
+            if (s.index < s.count)
+                detail_.format("File %d of %d", s.index + 1, s.count);
+            else
+                detail_.set("Backing up the project"); // the files are written
             progress_->set(s.fraction, detail_.view());
         }
         if (s.finished == seenFinished_)
@@ -418,8 +421,17 @@ private:
         std::string text;
         if (s.cancelled)
             text = "Render cancelled";
-        else if (s.failed)
-            text = "Render failed: " + s.error;
+        else if (s.failed) // a box that stays: the reason, and what there is of the batch
+        {
+            MessageRequest m;
+            m.icon = glyph::Kind::Caution;
+            m.title = "RENDER FAILED";
+            m.lines = {s.error};
+            if (s.written > 0)
+                m.lines.push_back(std::to_string(s.written) + " of " + std::to_string(s.count) + " files were written.");
+            m.buttons = {{"OK", ButtonStyle::Primary}};
+            return shell_->showMessage(std::move(m));
+        }
         else
         {
             char buf[160];
