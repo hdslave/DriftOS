@@ -677,7 +677,7 @@ struct SequencePart
             genView.stepVel[su] =
                 static_cast<std::uint8_t>(generated ? d.velocity : std::clamp<int>(cells[su].velocity, 1, 127));
             if (! genView.frozen)
-                genView.stepTiming[su] = static_cast<std::int16_t>(d.drift + d.offset * engine::seq::kGenDriftPerOffset);
+                genView.stepTiming[su] = static_cast<std::int16_t>(d.drift);
             if (repeats > 1)
                 genView.stepBurst[su] = static_cast<std::uint8_t>(std::min(repeats, 16));
             if (onWheel)

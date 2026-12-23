@@ -26,8 +26,6 @@
 //   sequencer_generate_groove  16 Zularic GHOST tracks, GROOVE and FUNKY ROLL on the two fastest grids
 //   sequencer_generate_kit     two sets of kit roles with ACTIVITY, GROOVE and FUNKY ROLL on the shared grid
 //   sequencer_generate_peers   linked RANDOM HALF parts predicting their neighbours for FUNKY ROLL
-//   sequencer_generate_slide   the same with WOGGLE patched to SLIDE FREE as well: every step looks 8 steps either way
-//                              for the hits that land on it, and is decided before the block places it
 //   sequencer_shift_one        EUCLID with MIDI FX SHIFT on one track
 //   sequencer_shift_all        EUCLID with MIDI FX SHIFT on every track
 //   sequencer_conditions       the same grids with different pass conditions on all tracks
@@ -221,7 +219,7 @@ enum class Groove { Off, Ghost, Kit, Peers };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
                     Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false,
-                    int slide = -1, bool stockMidiGates = false, Groove groove = Groove::Off)
+                    bool stockMidiGates = false, Groove groove = Groove::Off)
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -301,14 +299,8 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         {
             g.groove = true;
             g.roll = 85;
-            g.dest |= engine::seq::kGenToSlide;
             g.woggle = 100;
             g.part = static_cast<std::uint8_t>(model::GenPart::Ghost);
-        }
-        if (slide >= 0)
-        {
-            g.dest = engine::seq::kGenToHits | engine::seq::kGenToRotate | engine::seq::kGenToSlide;
-            g.slide = static_cast<std::uint8_t>(slide);
         }
         for (int t = 0; t < base::kTracks; ++t)
         {
@@ -562,7 +554,7 @@ BENCH(sequencer_sparse, 12000)
 
 BENCH(sequencer_stock_midi_gates, 16000)
 {
-    sequencerBench(state, false, false, -1, Conditions::Off, 0, false, -1, true);
+    sequencerBench(state, false, false, -1, Conditions::Off, 0, false, true);
 }
 
 BENCH(sequencer_zero_locks, 12000)
@@ -592,23 +584,17 @@ BENCH(sequencer_generate_euclid, 18000)
 
 BENCH(sequencer_generate_groove, 18000)
 {
-    sequencerBench(state, true, false, 1, Conditions::Off, 0, false, -1, false, Groove::Ghost);
+    sequencerBench(state, true, false, 1, Conditions::Off, 0, false, false, Groove::Ghost);
 }
 
 BENCH(sequencer_generate_kit, 18000)
 {
-    sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 0, false, -1, false, Groove::Kit);
+    sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 0, false, false, Groove::Kit);
 }
 
 BENCH(sequencer_generate_peers, 18000)
 {
-    sequencerBench(state, false, false, model::kGenCellRandom, Conditions::Off, 0, false, -1, false, Groove::Peers);
-}
-
-BENCH(sequencer_generate_slide, 18000)
-{
-    sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 0, false,
-                   static_cast<int>(1)); // slide FREE
+    sequencerBench(state, false, false, model::kGenCellRandom, Conditions::Off, 0, false, false, Groove::Peers);
 }
 
 BENCH(sequencer_shift_one, 18000)

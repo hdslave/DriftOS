@@ -176,10 +176,10 @@ int snapNoteOffsets(model::Pattern& p, int track, base::StepMask steps, int grid
 
 namespace
 {
-// FREE SLIDE and DRIFT: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own
-// timing, else the track's) plus `slide` (1/48 of a 1/16, rounded), within ±47. A lock keeps the result; so does a zero that must
-// stand in for a track OFF SET. True when the step changed.
-bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slide)
+// GROOVE and DRIFT: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own
+// timing, else the track's) plus `by` (1/48 of a 1/16, rounded), within ±47. A lock keeps the result; so does a zero
+// that must stand in for a track OFF SET. True when the step changed.
+bool bakeTiming(model::Pattern& p, int s, int track, int trackOffset, double by)
 {
     constexpr int kMaxOffset = model::musictime::kMaxOffset;
     auto& c = p.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(s)];
@@ -187,7 +187,7 @@ bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slid
     const int own = lock != nullptr ? static_cast<int>(std::lround(lock->value))
                     : c.offset != 0 ? c.offset
                                     : trackOffset;
-    const int at = std::clamp(own + static_cast<int>(std::lround(slide)), -kMaxOffset, kMaxOffset);
+    const int at = std::clamp(own + static_cast<int>(std::lround(by)), -kMaxOffset, kMaxOffset);
     if (at == own)
         return false;
     if (lock != nullptr || (at == 0 && trackOffset != 0))
@@ -331,8 +331,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     bool oddStart = false;
     const auto cycle = pos.cycle(length, loop, now.loops.rate[track], now.loops.reset, &oddStart);
     const int trackOffset = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.offset;
-    // A FREE SLIDE counts 1/48 of the track's own step. A step's OFF SET counts 1/48 of a 1/16.
-    const double slideScale =
+    // DRIFT counts in the track's own step. A step's OFF SET counts 1/48 of a 1/16.
+    const double stepScale =
         model::trackloop::ownGrid(length, loop, now.loops.rate[track])
             ? model::trackloop::gridOf(length, loop.start, loop.length, now.loops.rate[track], now.loops.reset).step /
                   model::musictime::kQuartersPerStep
@@ -353,9 +353,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                : engine::seq::RollContext{};
         const auto d = engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts,
                                            &half, parts);
-        // Print GROOVE or FREE SLIDE together with DRIFT, to the nearest 1/48 the step can hold.
-        const double moved =
-            (d.offset + static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset) * slideScale;
+        // Print GROOVE together with DRIFT, to the nearest 1/48 the step can hold.
+        const double moved = static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset * stepScale;
         if (! d.play)
         {
             if (c.empty())
@@ -382,9 +381,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                                   model::LockChange::Revert, d.rollShape});
             }
             ++changed;
-            bakeSlide(next, s, static_cast<int>(track), trackOffset, moved);
+            bakeTiming(next, s, static_cast<int>(track), trackOffset, moved);
         }
-        else if (moved != 0.0 && bakeSlide(next, s, static_cast<int>(track), trackOffset, moved))
+        else if (moved != 0.0 && bakeTiming(next, s, static_cast<int>(track), trackOffset, moved))
             ++changed;
     }
     if (clear.any())

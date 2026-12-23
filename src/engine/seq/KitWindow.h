@@ -102,14 +102,13 @@ struct KitWindow
         const int stride = own ? static_cast<int>(std::lround(grid.step * GenClock::kTicks * 4)) : GenClock::kTicks;
         const auto period = own && grid.period > 0.0 ? GenClock::at(grid.period).tick : 0;
         const bool moving = g.enabled && (g.shaped() || (! g.kitHits && g.cell == model::kGenCellRandom) ||
-                                          (! g.groove && g.woggle && g.dest));
+                                          movesCell(g));
         const int n = g.enabled ? cellSteps(g, grid.length) : 1;
         const auto role = model::kit::checked(g.role > model::kit::Auto ? g.role : g.sampleRole);
         const auto offset = clock.tick - originTick;
         const bool common = ! own && mainPhase >= 0;
         const bool straight = common || (clock.stride == stride && ! period && offset % stride == 0);
         const int centre = common ? mainPhase : straight ? grid.stepOf(offset / stride) - grid.start : 0;
-        detail::SlideWindow window;
         for (int delta = -1; delta <= 1; ++delta)
         {
             GenClock point{clock.tick + delta * clock.stride, stride};
@@ -136,7 +135,7 @@ struct KitWindow
                 phase = grid.stepOf(tick / stride) - grid.start;
             }
             const bool hit =
-                g.enabled && (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, half, &window).hit
+                g.enabled && (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, half).hit
                                      : cellHit(g, g.hits, n, g.rotate, g.part, phase, point, seed, starts));
             const bool react = g.enabled && g.route != 1 && responds(g, phase);
             const bool direct = react && listens(g);
