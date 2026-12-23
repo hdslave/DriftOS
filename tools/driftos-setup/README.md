@@ -56,9 +56,12 @@ files together, since successive development builds can have the same filenames.
   reviewing the named files. Replaced files are backed up first.
 - When a bundled plug-in has a new file name, Setup removes the old file and its
   documents once the new files are installed and verified. It only removes a file
-  that is identical to a released version or to what Setup installed, and backs it
-  up first. A changed or unknown file is kept. The review names both. An emptied
-  documentation folder is removed too. Presets and samples are never touched.
+  that is identical to a released version in the package's list, to what Setup
+  installed, or to the plug-in that `PLUGINS.txt` on the stick identifies by its
+  hash, and backs it up first. Any other file is kept, and so is an old file whose
+  replacement was not installed. The review names the files it removes and keeps.
+  An emptied documentation folder is removed too. Presets and samples are never
+  touched.
 - If an old file changes during the update, or the computer refuses to delete it,
   Setup keeps it, finishes the update and names the file on the last page. The next
   review offers to remove it again, unless it was changed.

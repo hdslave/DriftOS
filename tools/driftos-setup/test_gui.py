@@ -92,6 +92,7 @@ class GuiTests(unittest.TestCase):
         self.assertIn('Old files to remove: 1', text)
         self.assertIn(f'Back up & remove: {OLD} (replaced by {NEW})', text)
         self.assertIn(f'Keep: {OLD_DOCS[1]} (replaced by {NEW_DOCS[1]})', text)
+        self.assertIn('kept if Setup does not recognize them or their replacement is not installed', text)
         self.assertTrue((self.root / OLD).exists())
         self.app.apply_btn.invoke()
         self.wait_for_work()

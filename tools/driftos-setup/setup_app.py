@@ -470,7 +470,8 @@ class App:
             if plan.conflicts:
                 text += "\nNOTE: Conflicting untracked files are kept. Review these before booting.\n"
             if plan.superseded:
-                text += "\nNOTE: Old files are kept if they were changed or their replacement is not installed.\n"
+                text += ("\nNOTE: Old files are kept if Setup does not recognize them or their replacement is not "
+                         "installed.\n")
             for change in plan.changes:
                 if change["new"] is None:
                     text += f"\nBack up & remove: {change['name']} (replaced by {plan.replaced_by[change['name']]})"

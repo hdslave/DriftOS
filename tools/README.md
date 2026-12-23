@@ -43,10 +43,11 @@ the cache. The stick includes Reverie’s [Chord Pads](../docs/chords.md) as `Ch
 Set `MIDI_CHORD_SETS` to use a different bank in a custom build.
 Setup updates the bundled file. Personal sets in `Chords/User.tsv` stay with the library.
 
-`RETIRED.tsv` is a copy of `retired-plugins.tsv`: the released plug-in files and documents that have a new name, with
-their replacements and the SHA-256 of the released versions. [Setup](driftos-setup/README.md#existing-libraries-and-recovery)
-removes an old file only when the package holds its replacement. The scanner ranks the same old plug-in names last
-(`kRetiredFiles` in `src/plugin/scan/Scanner.cpp`).
+`RETIRED.tsv` is a copy of `retired-plugins.tsv`: the old file names of plug-ins and their documents, with their
+replacements and the SHA-256 of the released versions. A package may still hold a file under its old name, but never
+beside its replacement. [Setup](driftos-setup/README.md#existing-libraries-and-recovery) removes an old file only when
+the package holds its replacement. The scanner ranks the same old plug-in names last (`kRetiredFiles` in
+`src/plugin/scan/Scanner.cpp`).
 
 The packager also installs the pinned VHS boot menu as `autoexec.bin` at the root of the stick ZIP
 (`bundled-bootmenu.tsv`, [how it is pinned](launch-transition/README.md#install-the-prebuilt-boot-menu)). It checks the

@@ -1,7 +1,9 @@
-# Released files that a later release replaces under another name. One line per release, with its verified SHA-256.
+# Old file names of released plug-ins and their documents, each with the name that replaces it. One line per released
+# version whose SHA-256 is known.
 # DriftOS Setup backs up and removes an old file once its replacement is installed, and only when the file is one of
-# these releases or a copy Setup installed. When updating by hand, delete an old file that is still beside its
-# replacement. Projects and presets keep working, because the plug-in's ID stays the same.
+# these versions, a copy Setup installed, or the plug-in that PLUGINS.txt on the stick records with its SHA-256. When
+# updating by hand, delete an old file that is beside its replacement. Projects and presets keep working, because the
+# plug-in's ID stays the same.
 # old file	replacement	release	sha256
 Plugins/minitonic.clap	Plugins/Fonic.clap	Fonic 0.1.15	dff3bc96566d0c1bf2046ceff86d27d9e76ea9249a9382f61234edadbe863885
 PluginDocs/Minitonic-docs/LICENSES.txt	PluginDocs/Fonic-docs/LICENSES.txt	Fonic 0.1.15	78b2013e816370d5eee38430e7c99cbfc32643f8c93c4a540f242ecaf6fd0650

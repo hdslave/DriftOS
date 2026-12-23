@@ -134,7 +134,8 @@ class PackageTest(unittest.TestCase):
 
     def test_renamed_files_are_known_to_the_scanner_and_bundled_under_one_name(self):
         source = ROOT / "tools/retired-plugins.tsv"
-        rows = [line.split("\t") for line in source.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+        rows = [line.split("\t") for line in source.read_text(encoding="utf-8").splitlines()
+                if not line.startswith("#")]
         old = {row[0].removeprefix("Plugins/").lower() for row in rows if row[0].endswith(".clap")}
         scanner = (ROOT / "src/plugin/scan/Scanner.cpp").read_text(encoding="utf-8")
         ranked = scanner.split("kRetiredFiles {", 1)[1].split("}", 1)[0]
@@ -149,6 +150,19 @@ class PackageTest(unittest.TestCase):
         broken.write_text("Plugins/a.clap\tPlugins/b.clap\t" + "0" * 64 + "\n")
         with self.assertRaisesRegex(packager.Refused, "expected old file, replacement, release, sha256"):
             packager.retired_text(broken, {})
+
+    def test_texts_agree_on_what_setup_does_with_an_old_file(self):
+        install = " ".join(packager.install_text(packager.identity(), []).split())
+        for name, text in (("INSTALL.txt", install),
+                           ("Quest guide", (ROOT / "docs/quest/README.md").read_text(encoding="utf-8")),
+                           ("web manual", (ROOT / "docs/quest/index.html").read_text(encoding="utf-8"))):
+            with self.subTest(text=name):
+                self.assertIn("a bundled plug-in has a new file name, Setup backs up the old file and removes it once "
+                              "the new one is installed. It keeps and names an old file that it does not recognize or "
+                              "cannot remove.", text)
+        # True for a package that still has the old names and for one with the new names.
+        self.assertIn("RETIRED.tsv beside this file lists old file names and their replacements. If both files are on "
+                      "the stick, delete the old one.", install)
 
     @patch("sys.stderr", new_callable=io.StringIO)
     @patch.dict(os.environ, OFFLINE="0")
