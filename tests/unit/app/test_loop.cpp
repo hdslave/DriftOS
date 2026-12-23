@@ -110,18 +110,21 @@ private:
         hal::RenderBackend backend() const noexcept override { return hal::RenderBackend::Soft; }
         hal::Size size() const noexcept override { return {800, 480}; }
         hal::Showing showing() const noexcept override { return hal::Showing::AtOnce; }
-        void setBeforeShown(std::function<void()> call) override { beforeShown_ = std::move(call); }
-        void present(std::span<const hal::Rect>) override
+        void setBeforeShown(std::function<void(std::span<const hal::Rect>)> call) override
+        {
+            beforeShown_ = std::move(call);
+        }
+        void present(std::span<const hal::Rect> damage) override
         {
             display_.handedNs = display_.clock_.monotonicNs();
             if (beforeShown_)
-                beforeShown_();
+                beforeShown_(damage);
             display_.shownNs = display_.clock_.monotonicNs();
         }
 
     private:
         PacedDisplay& display_;
-        std::function<void()> beforeShown_;
+        std::function<void(std::span<const hal::Rect>)> beforeShown_;
     };
     platform::shared::VirtualClock& clock_;
 };
@@ -280,10 +283,15 @@ TEST_CASE("loop: frames follow the display, but for the first one, one after a r
     app::Loop loop(platform, {}, nullptr);
     loop.setIdlePredicate([] { return true; });
     int frame = 0, followed = 0;
+    std::int64_t before = 0; // the refresh the last one was told
     bool draws = true;
+    // All of the screen changes, or an area below its middle, which the display comes to later.
+    const auto changed = GENERATE(std::vector<hal::Rect> {}, std::vector<hal::Rect> {{0, 240, 800, 200}});
     loop.setFrameHook([&] {
         ++frame;
         draws = frame <= 400 || frame > 435; // long enough without one for the loop to rest
+        if (! draws)
+            before = 0;
         if (frame == 435)
             wake.signal(); // the user is back
         if (frame == 700)
@@ -294,21 +302,26 @@ TEST_CASE("loop: frames follow the display, but for the first one, one after a r
             return false;
         platform.time.advance(3 * kMs);
         const auto told = loop.refreshNs();
-        surface.present({});
+        surface.present(changed);
         CAPTURE(frame);
         const bool atOnce = display.shownNs == display.handedNs;
         if (frame == 1 || frame == 436 || frame == 700)
             CHECK(atOnce);
         else if ((frame > 100 && frame < 400) || (frame > 440 && frame < 700))
         {
-            // Shown as a refresh begins, the one it was told, and every one of them gets a frame.
-            CHECK(std::abs(display.shownNs - (display.after(display.shownNs + kMs) - display.kPeriodNs)) < kMs / 10);
-            CHECK(std::abs(display.shownNs - told) < kMs / 10);
-            followed += atOnce ? 0 : 1;
+            // Every refresh gets a frame, the one it was told. It is shown just before that begins, or, where there is
+            // time, when it is complete, unless it has seen the refresh begin.
+            CHECK(std::abs(told - (display.after(told + kMs) - display.kPeriodNs)) < kMs / 10);
+            const auto early = told - display.shownNs;
+            CHECK(early < kMs / 2);
+            CHECK(early > (changed.empty() ? -kMs / 10 : -7 * kMs));
+            CHECK((before == 0 || std::abs(told - before - display.kPeriodNs) < kMs / 5));
+            before = told;
+            followed += atOnce == ! changed.empty() ? 1 : 0;
         }
         return true;
     });
     loop.run();
     CHECK(frame == 700);
-    CHECK(followed == 299 + 259);
+    CHECK(followed >= 299 + 259 - (changed.empty() ? 0 : 12)); // the ones that have seen a refresh begin
 }

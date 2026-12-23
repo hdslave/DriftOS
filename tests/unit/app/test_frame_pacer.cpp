@@ -10,6 +10,7 @@
 #include <functional>
 #include <random>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -96,7 +97,7 @@ struct Bench
     {
     }
     // One turn of the loop: the CPU's part of a frame, and the GPU's after half of that. Returns when it was shown.
-    std::int64_t frame(std::int64_t cpuNs, std::int64_t gpuNs)
+    std::int64_t frame(std::int64_t cpuNs, std::int64_t gpuNs, std::span<const hal::Rect> changed = {})
     {
         pacer.begin();
         began = clock.monotonicNs();
@@ -104,7 +105,7 @@ struct Bench
         const auto before = surface.drawnNs;
         clock.advance(cpuNs);
         surface.drawnNs = std::max(surface.drawnNs, clock.monotonicNs() - cpuNs / 2) + gpuNs;
-        pacer.beforeShown();
+        pacer.beforeShown(changed);
         clock.sleepUntilNs(before); // the GPU lets one frame wait, not more
         const auto shown = std::max(clock.monotonicNs(), surface.drawnNs);
         clock.advance(200'000);
@@ -117,6 +118,17 @@ struct Bench
         pacer.begin();
         clock.advance(300'000);
         rest();
+    }
+    // The first refresh that shows a picture complete at `shown`, in this row. The display reads for nine tenths of a
+    // refresh, from `lead` of it after the beginning, and the picture takes `writing` ns from its first row to its
+    // last.
+    std::int64_t seenIn(std::int64_t shown, int row = 240, double lead = 0.05, double writing = 0.5e6) const
+    {
+        if (surface.showing() != hal::Showing::AtOnce)
+            return panel.refreshOf(shown) + 1;
+        const double share = row / 480.0, period = 1e9 / 59.5;
+        const double before = (lead + 0.9 * share) * period - writing * share;
+        return panel.refreshOf(shown - static_cast<std::int64_t>(before)) + 1;
     }
     void rest()
     {
@@ -208,7 +220,7 @@ TEST_CASE("refresh clock: a pause among the first looks does not give a wrong ra
     CHECK(clock.knows(time.monotonicNs()));
 }
 
-TEST_CASE("frame pacer: every refresh gets one frame, shown as it begins", "[app][pacer]")
+TEST_CASE("frame pacer: every refresh gets one frame, shown just before it begins", "[app][pacer]")
 {
     Bench b(59.5);
     for (int i = 0; i < 60; ++i)
@@ -217,6 +229,7 @@ TEST_CASE("frame pacer: every refresh gets one frame, shown as it begins", "[app
     CHECK(b.pacer.refreshHz() == Catch::Approx(59.5).epsilon(1e-3));
     auto last = b.panel.refreshOf(b.frame(2 * kMs, 3 * kMs) + kMs / 2);
     const int looks = b.panel.looks;
+    int looked = looks;
     for (int i = 0; i < 3600; ++i)
     {
         // Now and then a longer one that is still in time.
@@ -225,10 +238,146 @@ TEST_CASE("frame pacer: every refresh gets one frame, shown as it begins", "[app
         const auto refresh = b.panel.refreshOf(shown + kMs / 2);
         INFO("frame " << i);
         REQUIRE(refresh == last + 1);
-        REQUIRE(std::abs(static_cast<double>(shown - b.panel.at(refresh))) < (b.panel.looks > looks ? 1.1 : 0.2) * kMs);
+        // The display's first row may be read as the refresh begins. One that has seen it begin comes a little later.
+        const auto early = b.panel.at(refresh) - shown;
+        REQUIRE(early < kMs / 2);
+        if (b.panel.looks == looked)
+            REQUIRE(early > kMs / 10);
+        else
+            REQUIRE(early > -kMs);
+        looked = b.panel.looks;
         last = refresh;
     }
     CHECK(b.panel.looks - looks < 45); // of a minute's refreshes
+}
+
+TEST_CASE("frame pacer: rows that change are those of one area, or of areas that meet", "[app][pacer]")
+{
+    using app::ChangedRows;
+    const auto rows = [](std::vector<hal::Rect> changed) { return ChangedRows::of(changed, 480); };
+    const auto are = [](const ChangedRows& r, int top, int bottom, bool tall) {
+        CHECK(r.top == Catch::Approx(top / 480.0));
+        CHECK(r.bottom == Catch::Approx(bottom / 480.0));
+        CHECK(r.tall == tall);
+    };
+    are(rows({}), 0, 480, true); // all of it
+    are(ChangedRows::of({}, 0), 0, 480, true);
+    are(rows({{25, 96, 700, 288}}), 96, 384, true);
+    are(rows({{25, 96, 700, 48}}), 96, 144, false);
+    are(rows({{25, 96, 700, 49}}), 96, 145, true);
+    // A line of text above a tall area is too little to be seen torn, but not where it meets that area.
+    are(rows({{300, 40, 80, 20}, {25, 96, 700, 288}}), 96, 384, true);
+    are(rows({{300, 76, 80, 20}, {25, 96, 700, 288}}), 76, 384, true);
+    are(rows({{25, 96, 700, 288}, {300, 384, 80, 20}}), 96, 404, true);
+    // Small ones that are a tall one together, in any order.
+    are(rows({{0, 100, 9, 30}, {0, 160, 9, 30}, {0, 130, 9, 30}}), 100, 190, true);
+    are(rows({{0, 160, 9, 30}, {0, 130, 9, 30}, {0, 100, 9, 30}, {0, 300, 9, 9}}), 100, 190, true);
+    are(rows({{0, 100, 9, 30}, {0, 200, 9, 30}}), 100, 230, false);
+    are(rows({{0, 120, 9, 10}, {0, 100, 9, 10}, {0, 140, 9, 10}, {0, 110, 9, 10}, {0, 130, 9, 10}}), 100, 150, true);
+    are(rows({{0, 60, 9, 60}, {0, 300, 9, 60}}), 60, 360, true);
+    are(rows({{0, 300, 9, 60}, {0, 60, 9, 60}}), 60, 360, true);
+    // What is off the screen is not read, and an empty area changes nothing.
+    are(rows({{0, -50, 9, 150}, {0, 470, 9, 60}}), 0, 100, true);
+    are(rows({{0, -90, 9, 60}, {0, 90, 9, 0}, {0, 500, 9, 90}}), 240, 240, false);
+}
+
+TEST_CASE("frame pacer: a picture never comes while the display reads the rows that change", "[app][pacer]")
+{
+    // The first row is read as the refresh begins, or a tenth of it later; a picture is written in 0.3 ms, or in 1.
+    const auto [top, bottom] = GENERATE(std::pair {96, 384}, std::pair {0, 480}, std::pair {0, 200},
+                                        std::pair {300, 480}, std::pair {200, 260});
+    const auto gpu = GENERATE(3 * kMs, 9 * kMs, 13 * kMs);
+    const hal::Rect changed {20, top, 700, bottom - top};
+    Bench b(59.5);
+    for (int i = 0; i < 200; ++i)
+        b.frame(i % 7 == 0 ? 2 * kMs : kMs, gpu, {&changed, 1});
+    REQUIRE(b.pacer.following());
+    const double period = 1e9 / 59.5;
+    const auto late = b.pacer.tally().late;
+    int torn = 0, looks = 0;
+    std::int64_t last = 0;
+    double age = 0.0;
+    for (int i = 0; i < 2000; ++i)
+    {
+        const int before = b.panel.looks;
+        const auto shown = b.frame(i % 7 == 0 ? 2 * kMs : kMs, gpu, {&changed, 1});
+        const auto refresh = b.seenIn(shown, (top + bottom) / 2);
+        if (i > 0)
+            REQUIRE(refresh == last + 1);
+        last = refresh;
+        looks += b.panel.looks - before;
+        age += static_cast<double>(b.panel.at(refresh)) - static_cast<double>(b.began);
+        for (const double lead : {0.0, 0.05, 0.1})
+            for (const double writing : {0.3 * kMs, 1.0 * kMs})
+                torn += b.seenIn(shown, top, lead, writing) != b.seenIn(shown, bottom - 1, lead, writing) &&
+                                b.panel.looks == before
+                            ? 1
+                            : 0;
+    }
+    CHECK(torn == 0);
+    CHECK(looks < 40);
+    CHECK(b.pacer.tally().free == 0);
+    CHECK(b.pacer.tally().late == late);
+    // It begins later the lower the rows are: they have more time to be complete in.
+    const double needs = static_cast<double>(gpu) + 1.5 * kMs + 0.5 * kMs;
+    const double spare = top == 0 ? -0.3 * kMs : top / 480.0 * (0.9 * period - kMs) - 0.2 * kMs;
+    CHECK(age / 2000 == Catch::Approx(needs - spare).margin(0.7 * kMs));
+}
+
+TEST_CASE("frame pacer: a few rows are shown when they are complete", "[app][pacer]")
+{
+    Bench b(59.5);
+    const hal::Rect line {20, 230, 700, 24};
+    const std::vector<hal::Rect> lines {{20, 156, 700, 7}, {20, 233, 700, 6}, {20, 386, 700, 6}};
+    const std::vector<hal::Rect> ends {{20, 10, 700, 7}, {20, 460, 700, 6}};
+    const auto changed = GENERATE_COPY(std::vector {line}, lines, ends);
+    const auto gpu = [](int i) { return i % 2 == 0 ? 3 * kMs : 2 * kMs; };
+    for (int i = 0; i < 200; ++i)
+        b.frame(2 * kMs, gpu(i), changed);
+    REQUIRE(b.pacer.following());
+    const int looks = b.panel.looks;
+    int waited = 0;
+    std::int64_t last = 0;
+    for (int i = 0; i < 1000; ++i)
+    {
+        const int looked = b.panel.looks;
+        const auto shown = b.frame(2 * kMs, gpu(i), changed);
+        waited += shown > b.began + kMs + gpu(i) ? 1 : 0;
+        const auto refresh = b.seenIn(shown, changed.front().y);
+        if (i > 0)
+            REQUIRE(refresh == last + 1);
+        // One that takes longer than these is still seen in time.
+        if (changed.front().y > 100 && b.panel.looks == looked)
+            REQUIRE(b.seenIn(shown + 2 * kMs, changed.front().y, 0.0, 1e6) == refresh);
+        last = refresh;
+    }
+    CHECK(waited <= b.panel.looks - looks); // but for one that has seen a refresh begin
+}
+
+TEST_CASE("frame pacer: after a change of the whole screen, all of it is seen in time for a while", "[app][pacer]")
+{
+    Bench b(59.5);
+    const auto low = GENERATE(hal::Rect {20, 240, 700, 200}, hal::Rect {20, 430, 700, 20});
+    for (int i = 0; i < 300; ++i)
+        b.frame(2 * kMs, 3 * kMs, {&low, 1});
+    REQUIRE(b.pacer.following());
+    const auto late = b.pacer.tally().late;
+    b.frame(2 * kMs, 3 * kMs); // the first one is planned as those before it, and may be late
+    CHECK(b.pacer.tally().late <= late + 1);
+    const auto then = b.pacer.tally().late;
+    for (int i = 0; i < 40; ++i)
+        b.frame(2 * kMs, 3 * kMs, i % 10 == 9 ? std::span<const hal::Rect> {} : std::span<const hal::Rect> {&low, 1});
+    CHECK(b.pacer.tally().late == then);
+    // And then forgotten: a frame begins as late as it may again.
+    for (int i = 0; i < 100; ++i)
+        b.frame(2 * kMs, 3 * kMs, {&low, 1});
+    double age = 0.0;
+    for (int i = 0; i < 100; ++i)
+    {
+        const auto shown = b.frame(2 * kMs, 3 * kMs, {&low, 1});
+        age += static_cast<double>(b.panel.at(b.panel.refreshOf(shown)) - b.began) / 100;
+    }
+    CHECK(age < 0.5 * kMs);
 }
 
 TEST_CASE("frame pacer: a frame that comes late is shown at once, and the next one is in time", "[app][pacer]")
@@ -290,7 +439,7 @@ TEST_CASE("frame pacer: slow frames come no less often than with a timer", "[app
     std::vector<std::int64_t> seen;
     constexpr int kFrames = 600;
     for (int i = 0; i < kFrames; ++i)
-        seen.push_back(b.panel.refreshOf(b.frame(cpu, gpu + (i * 7 % 5 - 2) * 1'100'000))); // not all alike
+        seen.push_back(b.seenIn(b.frame(cpu, gpu + (i * 7 % 5 - 2) * 1'100'000))); // not all alike
     const double each = static_cast<double>(b.clock.monotonicNs() - from) / kFrames;
     CHECK(each <= std::max({1e9 / 59.5, static_cast<double>(cpu + 200'000), static_cast<double>(gpu)}) * 1.004);
     if (std::max(cpu, gpu) > 18 * kMs)
@@ -319,14 +468,17 @@ TEST_CASE("frame pacer: frames that take about a refresh, now less and now more,
     REQUIRE(b.pacer.following());
     std::int64_t last = 0, first = 0;
     int seen = 0;
+    const auto free = b.pacer.tally().free;
     for (int i = 0; i < 12'000; ++i)
     {
-        const auto refresh = b.panel.refreshOf(b.frame(spread(12 * kMs), spread(9 * kMs)));
+        const auto refresh = b.seenIn(b.frame(spread(12 * kMs), spread(9 * kMs)));
         first = i == 0 ? refresh : first;
         seen += refresh != last ? 1 : 0;
         last = refresh;
     }
     CHECK(static_cast<double>(seen) > 0.985 * static_cast<double>(last - first));
+    // They are in time for the most part, although the longest of them are not.
+    CHECK(b.pacer.tally().free - free < 600);
     // And quick ones are held again soon after.
     for (int i = 0; i < 80; ++i)
         b.frame(2 * kMs, 3 * kMs);
@@ -334,6 +486,52 @@ TEST_CASE("frame pacer: frames that take about a refresh, now less and now more,
     for (int i = 0; i < 100; ++i)
         b.frame(2 * kMs, 3 * kMs);
     CHECK(b.pacer.tally().onTime >= onTime + 98);
+}
+
+TEST_CASE("frame pacer: from slow frames to quick ones, no refresh goes by without one", "[app][pacer]")
+{
+    const hal::Rect area {20, 96, 700, 288};
+    const auto changed = std::span<const hal::Rect> {&area, 1}.first(GENERATE(0u, 1u)); // all of the screen, or that
+    const auto slow = GENERATE(2000, range(120, 160)); // at any time between two measured ones
+    const auto gpu = GENERATE(3 * kMs, 9 * kMs);
+    Bench b(59.5);
+    for (int i = 0; i < 200; ++i)
+        b.frame(2 * kMs, 13 * kMs, changed);
+    REQUIRE(b.pacer.following());
+    for (int i = 0; i < slow; ++i)
+        b.frame(12 * kMs, 12 * kMs, changed);
+    auto last = b.seenIn(b.frame(2 * kMs, gpu, changed));
+    const auto free = b.pacer.tally().free, late = b.pacer.tally().late;
+    int held = 0;
+    for (int i = 0; i < 100; ++i)
+    {
+        const int looks = b.panel.looks;
+        const auto onTime = b.pacer.tally().onTime;
+        const auto refresh = b.seenIn(b.frame(2 * kMs, gpu, changed));
+        REQUIRE(refresh <= last + 1 + b.panel.looks - looks); // a look at the display can take the place of a frame
+        last = refresh;
+        // Held again, they begin no earlier than such frames need, whatever came before.
+        if (b.pacer.tally().onTime > onTime && ++held > 2)
+            REQUIRE(b.refreshNs - b.began < gpu + 3 * kMs);
+    }
+    CHECK(b.pacer.tally().free < free + 70); // and they are held again
+    CHECK(b.pacer.tally().late == late);
+}
+
+TEST_CASE("frame pacer: slow frames that keep up are complete between two readings of what changes", "[app][pacer]")
+{
+    const auto [top, cpu, gpu] = GENERATE(std::tuple {144, 13, 15}, std::tuple {280, 12, 14});
+    Bench b(59.5);
+    const hal::Rect area {20, top, 700, 196};
+    int torn = 0;
+    for (int i = 0; i < 1500; ++i)
+    {
+        const auto shown = b.frame(cpu * kMs, (gpu + i * 7 % 3 - 1) * kMs, {&area, 1}); // not all alike
+        torn += i >= 500 && b.seenIn(shown, area.y) != b.seenIn(shown, area.y + area.height - 1) ? 1 : 0;
+    }
+    REQUIRE(b.pacer.following());
+    CHECK(b.pacer.tally().free > 1300);
+    CHECK(torn < 40); // of a thousand
 }
 
 TEST_CASE("frame pacer: a display that cannot tell its refreshes leaves the timer as it is", "[app][pacer]")
