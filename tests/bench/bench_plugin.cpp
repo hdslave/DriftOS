@@ -8,6 +8,8 @@
 //   plugin_host_one_voice    the host's own cost: the behaviour fixture (a trivial voice) with one held note
 //   plugin_live_input        stereo input while an instrument holds a note
 //   plugin_example_8_voices  the SDK example synth with all 8 voices sounding
+//   plugin_motion_2          MOTION RECORD lanes of an XY pad that move in every block
+//   plugin_motion_8          every parameter of the example synth the same way
 #include "bench/harness/Bench.h"
 
 #include "base/rt/RealtimeContract.h"
@@ -19,6 +21,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -50,6 +53,16 @@ struct Hosted
             inst->pushNote(e);
         }
     }
+    // The first `count` parameters as MOTION RECORD lanes, between a quarter and three quarters of their range.
+    std::vector<base::PluginMotion> motion(std::size_t count) const
+    {
+        std::vector<base::PluginMotion> lanes;
+        for (const auto& p : inst->params())
+            if (lanes.size() < count && ! p.readOnly() && ! p.hidden())
+                lanes.push_back({{base::routeToken(inst->info().id), 0, p.id, -1, p.minValue, p.maxValue},
+                                 p.minValue + 0.25 * (p.maxValue - p.minValue), p.stepped()});
+        return lanes;
+    }
     void block()
     {
         inst->process(ctx, nullptr, nullptr, l.data(), r.data());
@@ -65,6 +78,27 @@ struct Hosted
             block(); // stop_processing on this "audio" thread before the instance goes
     }
 };
+
+void motionLanes(bench::State& state, std::size_t count)
+{
+    Hosted h("sp16_example_synth.clap", "org.freesp16.example-synth");
+    if (! h.inst)
+        return;
+    auto lanes = h.motion(count);
+    base::ClipBlock clips;
+    clips.motion = lanes;
+    h.timed([&] {
+        h.notes(1);
+        double turn = 0.5;
+        state.run([&] {
+            for (auto& lane : lanes)
+                lane.value += turn * (lane.target.high - lane.target.low);
+            turn = -turn;
+            h.inst->syncClips(clips, -1);
+            h.block();
+        });
+    });
+}
 } // namespace
 
 BENCH(plugin_asleep, 300)
@@ -178,6 +212,16 @@ BENCH(plugin_step_clips, 18000)
         h.inst->syncClips(clips, -1);
         h.block();
     }); });
+}
+
+BENCH(plugin_motion_2, 18000)
+{
+    motionLanes(state, 2);
+}
+
+BENCH(plugin_motion_8, 18000)
+{
+    motionLanes(state, 8);
 }
 
 BENCH(plugin_matrix, 18000)

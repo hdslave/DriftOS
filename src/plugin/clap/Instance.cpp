@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace plugin::clap
 {
@@ -446,6 +447,32 @@ std::vector<ParamValue> Instance::clipBases() const
     return out;
 }
 
+bool Instance::ClipBase::echo(double read, double range) const noexcept
+{
+    const double near = 1.0e-6 * std::max(range, std::fabs(read)); // a plug-in may keep it as a float
+    return std::fabs(read - effective.load(std::memory_order_acquire)) <= near ||
+           std::fabs(read - before.load(std::memory_order_acquire)) <= near;
+}
+
+// A state or preset sets the own values of the parameters that automation plays over at the moment, too; the plug-in
+// holds them until the audio thread sends the automated ones again (loads_). A value that may be automation's own
+// leaves the own value as it was.
+void Instance::takeLoadedValues() noexcept
+{
+    settleTouches(); // what a finger held has been replaced
+    if (snapshot_ != nullptr && paramsExt_ != nullptr && paramsExt_->get_value != nullptr)
+        for (const auto& e : snapshot_->entries)
+        {
+            double v = 0.0;
+            if (! e.base->active.load(std::memory_order_acquire) || ! paramsExt_->get_value(plugin_, e.id, &v) ||
+                ! std::isfinite(v) || e.base->echo(v, e.high - e.low))
+                continue;
+            if (const auto it = paramIndex_.find(e.id); it != paramIndex_.end())
+                cacheValue(it->second, v);
+        }
+    loads_.fetch_add(1, std::memory_order_acq_rel);
+}
+
 void Instance::refreshParams()
 {
     checkMain("params.get_info");
@@ -484,6 +511,7 @@ void Instance::refreshParams()
         params_.push_back(std::move(p));
         values_.push_back(v);
     }
+    moved_.reserve(params_.size()); // noteMoved() keeps one entry each
     publishSnapshot();
 }
 
@@ -553,6 +581,7 @@ void Instance::deactivate()
     }
     processing_.store(false, std::memory_order_release);
     activated_ = false;
+    settleTouches();
     if (plugin_->deactivate != nullptr)
         plugin_->deactivate(plugin_);
 }
@@ -673,8 +702,91 @@ void Instance::pumpTimers(std::uint32_t nowMs)
     }
 }
 
+void Instance::settleTouches() noexcept
+{
+    if (snapshot_ != nullptr)
+        for (const auto& e : snapshot_->entries) // an open one (odd) with the END that may still come
+            e.base->settled.store((e.base->gesture.load(std::memory_order_acquire) + 1u) & ~1u, std::memory_order_release);
+    touches_.clear();
+    touchDrains_ = 0;
+}
+
+void Instance::trackTouches()
+{
+    // The gestures that had ended by the last drain: their last values have been taken, so automation may go on.
+    std::erase_if(touches_, [this](const Touch& t) {
+        if ((t.gesture & 1u) != 0)
+            return false;
+        if (const auto* e = snapshot_ ? snapshot_->find(t.id) : nullptr)
+            e->base->settled.store(t.gesture, std::memory_order_release);
+        return true;
+    });
+    if (touchDrains_ > 0 && --touchDrains_ == 0)
+        settleTouches();
+    const auto changes = gestureChanges_.load(std::memory_order_acquire);
+    if (std::exchange(gesturesSeen_, changes) == changes || snapshot_ == nullptr)
+        return;
+    // Read before the queue: the values of a gesture seen ended here are in it.
+    for (const auto& e : snapshot_->entries)
+    {
+        const auto gesture = e.base->gesture.load(std::memory_order_acquire);
+        if (! e.base->touched())
+            continue;
+        const auto it = std::ranges::find(touches_, e.id, &Touch::id);
+        if (it != touches_.end())
+            it->gesture = gesture;
+        else
+            touches_.push_back({e.id, gesture, false});
+    }
+}
+
+void Instance::noteMoved(std::size_t index)
+{
+    if (! params_[index].assignable())
+        return;
+    const ParamValue now {params_[index].id, values_[index]};
+    if (const auto it = std::ranges::find(moved_, now.id, &ParamValue::id); it != moved_.end())
+        it->value = now.value;
+    else
+        moved_.push_back(now);
+}
+
+void Instance::holdMoved(clap_id id)
+{
+    if (std::ranges::find(holds_, id) == holds_.end())
+        holds_.push_back(id);
+}
+
+void Instance::takeMoved(std::vector<ParamValue>& out)
+{
+    out.assign(moved_.begin(), moved_.end());
+    moved_.clear();
+    const auto rests = [&](clap_id id) {
+        if (const auto* p = param(id);
+            p != nullptr && p->assignable() && std::ranges::find(out, id, &ParamValue::id) == out.end())
+            out.push_back({id, value(id)});
+    };
+    for (const auto& t : touches_)
+        if (t.moved && (t.gesture & 1u) != 0)
+            rests(t.id);
+    for (const auto id : holds_)
+        rests(id);
+}
+
+void Instance::setMotionRest(clap_id id, MotionRest why, bool on) noexcept
+{
+    const auto* e = snapshot_ ? snapshot_->find(id) : nullptr;
+    if (e == nullptr)
+        return;
+    if (on)
+        e->base->rest.fetch_or(why, std::memory_order_acq_rel);
+    else
+        e->base->rest.fetch_and(static_cast<std::uint8_t>(~why), std::memory_order_acq_rel);
+}
+
 void Instance::drainFromAudio()
 {
+    trackTouches();
     // The audio thread pushes a plug-in's values before it raises the flag: the flag first, so a value pushed after
     // the queue was emptied leaves the flag raised for the next drain.
     const bool edited = pluginEdited_.exchange(false, std::memory_order_acq_rel);
@@ -693,6 +805,13 @@ void Instance::drainFromAudio()
                 }
                 cacheValue(it->second, p.value);
                 any = true;
+                const auto touch = std::ranges::find(touches_, p.id, &Touch::id);
+                if (! p.derived && (changed || touch != touches_.end()))
+                {
+                    noteMoved(it->second); // in a gesture also where it already was: the finger holds it there
+                    if (touch != touches_.end())
+                        touch->moved = true;
+                }
             }
     if (any)
         ++paramsSerial_;
@@ -797,7 +916,7 @@ void Instance::pluginValues(std::vector<double>& out) const
     }
 }
 
-int Instance::adoptPluginValues(std::span<const double> before)
+int Instance::adoptPluginValues(std::span<const double> before, bool held)
 {
     if (before.size() != params_.size() || paramsExt_ == nullptr || paramsExt_->get_value == nullptr)
         return 0;
@@ -807,6 +926,9 @@ int Instance::adoptPluginValues(std::span<const double> before)
         double v = before[k];
         if (! paramsExt_->get_value(plugin_, params_[k].id, &v) || v == before[k] || ! std::isfinite(v))
             continue;
+        if (const auto* e = snapshot_ ? snapshot_->find(params_[k].id) : nullptr;
+            e != nullptr && e->base->active.load(std::memory_order_acquire) && e->base->echo(v, e->high - e->low))
+            continue; // automation moved it meanwhile
         ++taken;
         recent_.remember(params_[k]);
         if (params_[k].readOnly() || ! activated_ || ! queueParam(OutputEvents::Param::Value, params_[k].id, v))
@@ -816,6 +938,9 @@ int Instance::adoptPluginValues(std::span<const double> before)
             ++paramsSerial_;
             noteStateChange();
         }
+        noteMoved(k);
+        if (held)
+            holdMoved(params_[k].id);
     }
     return taken;
 }
@@ -900,6 +1025,7 @@ bool Instance::edit(clap_id id, double v) noexcept
         return false;
     if (value(id) != before)
         recent_.remember(*param(id));
+    noteMoved(paramIndex_.find(id)->second);
     return true;
 }
 
@@ -964,6 +1090,7 @@ base::Result<void> Instance::loadPreset(std::uint32_t kind, const std::string& l
     if (! ext->from_location(plugin_, kind, loc, loadKey.empty() ? nullptr : loadKey.c_str()))
         return base::Result<void>::failure(presetError_.empty() ? "The plug-in could not load the preset" : presetError_,
                                            location + " " + loadKey);
+    takeLoadedValues();
     refreshParams();
     noteStateChange();
     processRequested_.store(true, std::memory_order_release);
@@ -1104,6 +1231,7 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
     };
     if (! stateExt_->load(plugin_, &is))
         return base::Result<void>::failure("The plug-in rejected the saved state", info_.id);
+    takeLoadedValues();
     refreshParams();
     edits_.fetch_add(1, std::memory_order_acq_rel); // another state, clean
     clearDirty();

@@ -521,6 +521,12 @@ TEST_CASE("FREEZE TO PATTERN: a frozen pattern of several passes plays every mot
     tracks[2].motion.push_back(lane("track.volume", {{8.0, 100.0, {}}, {4.0, 20.0, {}}})); // held at both ends
     tracks[3].motion.push_back(lane("track.pan", {{12.0, -40.0, {}}, {20.0, 40.0, {}}}));  // a point past the end
     tracks[0].motion.push_back(lane("lfo.shape", {{2.0, 1.0, {}}, {10.0, 3.0, {}}}));    // steps; the frozen track's own
+    auto pad = lane("plugin:-1:test.pad:2", {{8.0, 10.0, {}}, {4.0, 2.0, {}}}); // plug-in parameters say it themselves
+    pad.high = 10.0;
+    auto mode = lane("plugin:-1:test.pad:3", {{2.0, 1.0, {}}, {10.0, 3.0, {}}});
+    mode.high = 3.0;
+    mode.stepped = true;
+    tracks[4].motion = {pad, mode};
     edit::CommandBus bus(std::make_unique<model::Project>(*p));
     auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
     INFO(f.why);
@@ -536,22 +542,34 @@ TEST_CASE("FREEZE TO PATTERN: a frozen pattern of several passes plays every mot
     REQUIRE(frozen != nullptr);
     REQUIRE(src->lanes.size() == 3);
     REQUIRE(frozen->lanes.size() == 3);
-    for (std::size_t i = 0; i < 3; ++i)
-    {
-        const auto& a = src->lanes[i];
-        const auto& b = frozen->lanes[i];
-        REQUIRE(a.track == b.track);
-        REQUIRE(a.dest == b.dest);
+    const auto same = [](const auto& a, const auto& b) {
         int wrong = 0;
         double first = -1.0;
         for (int j = 0; j < 64 * 32; ++j) // every 1/32 step of the 64, the pass ends included
         {
             const double x = j / 32.0;
-            if (std::fabs(engine::mod::motionValueAt(b, x) - engine::mod::motionValueAt(a, std::fmod(x, 16.0))) > 1e-6f)
+            if (std::fabs(engine::mod::motionValueAt(b.points, b.stepped, x) -
+                          engine::mod::motionValueAt(a.points, a.stepped, std::fmod(x, 16.0))) > 1e-6f)
                 first = wrong++ == 0 ? x : first;
         }
-        CAPTURE(i, first);
+        CAPTURE(first);
         CHECK(wrong == 0);
+    };
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        CAPTURE(i);
+        REQUIRE(src->lanes[i].track == frozen->lanes[i].track);
+        REQUIRE(src->lanes[i].dest == frozen->lanes[i].dest);
+        same(src->lanes[i], frozen->lanes[i]);
+    }
+    REQUIRE(src->plugins.size() == 2);
+    REQUIRE(frozen->plugins.size() == 2);
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        CAPTURE(i);
+        REQUIRE(src->plugins[i].target == frozen->plugins[i].target);
+        REQUIRE(src->plugins[i].stepped == frozen->plugins[i].stepped);
+        same(src->plugins[i], frozen->plugins[i]);
     }
 }
 
