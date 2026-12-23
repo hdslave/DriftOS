@@ -777,21 +777,27 @@ footer p + p{margin-top:8px}
   </div>
   <div class="try">
     <span class="lab">Try it · Prepare the stick</span>
-    <p><b>Installing offline?</b> Download <code>driftos-0.0.7-stick.zip</code> and <code>driftos-0.0.7.sha256</code> from the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.7">same release</a>. In step 3 choose <b>Use a downloaded ZIP…</b> and select both files. On main, Setup includes DriftOS and needs no second download.</p>
     <ol>
-      <li>Download <b>DriftOS Setup</b> from the <a href="https://github.com/hdslave/DriftOS/releases">DriftOS release page</a>. Choose the download for your computer.<ul>
-        <li><b>Mac (Intel or Apple Silicon):</b> <code>DriftOS-Setup-macOS-universal.zip</code></li>
-        <li><b>Windows (x64):</b> <code>DriftOS-Setup-Windows-x64.exe</code></li>
-        <li><b>Linux (x64, compatible desktop):</b> <code>DriftOS-Setup-Linux-x64.tar.gz</code></li>
+      <li>Download <a href="https://github.com/hdslave/DriftOS/releases/download/v0.0.7/driftos-0.0.7-stick.zip">driftos-0.0.7-stick.zip</a> from the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.7">0.0.7 release</a>.</li>
+      <li>Format a USB flash drive as <b>FAT32</b>. This <b>erases the drive</b>, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32 and empty.<ul>
+        <li><b>Windows:</b> in <b>This PC</b>, right-click the stick, choose <b>Format</b>, set <b>File system</b> to <b>FAT32</b> and press <b>Start</b>.</li>
+        <li><b>Mac:</b> in <b>Disk Utility</b> choose <b>View › Show All Devices</b>, select the stick's top line and click <b>Erase</b>. Choose <b>Master Boot Record</b> and <b>MS-DOS (FAT)</b>.</li>
+        <li><b>Linux:</b> in <b>Disks</b> or the file manager, format the stick and pick the type <b>FAT</b>.</li>
       </ul></li>
-      <li>Insert a FAT32 USB stick in the computer. Back up important files first. Setup never formats a drive.</li>
-      <li>Open Setup (extract the Mac ZIP or Linux archive first). Select your USB stick. Setup selects the latest published release. For an offline install, select the downloaded ZIP and checksum. Choose <b>Review changes</b>, then <b>Install now</b> or <b>Update now</b> and confirm. Projects, samples and settings are kept; overwritten release files are backed up on the computer and stick. No Python or terminal is required.</li>
-      <li>Wait for verification, then safely eject the stick. If Setup keeps an unknown boot menu or conflicting files, check compatibility before booting. If an update was interrupted, reconnect the stick and choose <b>Recover update</b> before using it.</li>
+      <li>Extract the ZIP on your computer. On Windows, right-click it and choose <b>Extract All…</b>. On a Mac, double-click it. On Linux, right-click it and choose <b>Extract</b>.</li>
+      <li>Open the extracted folder, select everything <em>inside</em> it and copy that to the stick. When you open the stick you must see <code>autoexec.bin</code>, <code>driftos</code>, <code>driftos-data</code>, <code>Plugins</code> and <code>PluginDocs</code> straight away, not one folder that holds them. Don't rename anything.</li>
+      <li>Eject the stick on the computer, then pull it out.</li>
+    </ol>
+  </div>
+  <div class="try">
+    <span class="lab">Try it · Boot into DriftOS</span>
+    <ol>
       <li>Switch the SP-16 on <em>without</em> the stick and wait for the stock home screen.</li>
       <li>Insert the stick. When the boot menu appears, turn <kbd>SELECT</kbd> to DriftOS and press it. The first start creates your library folders on the stick. Check the version in UTILITY › INFORMATION.</li>
       <li>To finish, hold the rear <kbd>POWER</kbd> button until the unit switches off. Leave the stick in while DriftOS writes and the boot menu unmounts it.</li>
     </ol>
-    <p><b>Manual install.</b> For an empty FAT32 stick, extract the inner stick ZIP at its root and continue at step 5. For a stick with an existing library, follow the <a href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">update guide</a>. Avoid replacing entire folders, especially with Finder on Mac. Keep an independent backup of your music.</p>
+    <p><b>Back to the stock software.</b> Nothing is installed on the SP-16. Switch it on without the stick and the stock software starts. From DriftOS, hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds for the boot menu, then press <kbd>BACK</kbd> twice.</p>
+    <p><b>It doesn't start?</b> If the stock software stays on the screen, check that the stick is FAT32 and that <code>autoexec.bin</code> is at its top level. If the menu shows no DriftOS row, <code>driftos</code> is missing beside it. The README has <a href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">every step and more checks</a>.</p>
   </div>
   <div class="tree">
     <span class="lab">The stick, folder by folder</span>
@@ -821,8 +827,8 @@ footer p + p{margin-top:8px}
       <li><b>POWER keeps your session.</b> <small>Rear POWER shutdown needs boot menu 1.3.0 or later. DriftOS first writes unsaved changes to its recovery copy and notes the open project, so with RESUME on, the default, the next start reopens it as you left it. SAVE still updates the project file. If that write fails, CANCEL keeps the unit on and SWITCH OFF shuts down without the unsaved changes. With the bundled boot menu, releasing POWER early can cancel shutdown.</small></li>
       <li><b>A way back to the menu.</b> <small>Hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds, choose UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds. With unsaved changes, choose OK to return with a recovery copy or CANCEL to stay.</small></li>
       <li><b>Apps side by side.</b> <small>Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one stick.</small></li>
-      <li><b>Coming from hdslaveOS-SP16.</b> <small>Back up the stick before updating. The bundled boot menu can reuse your old library and settings; Setup keeps unrecognized boot menus by default. See the <a href="https://github.com/hdslave/DriftOS#upgrade-an-hdslaveos-sp16-stick">upgrade guide</a>.</small></li>
-      <li><b>Updates.</b> <small>If your release includes Setup, open it with the stick connected and review the changes. Setup skips files that already match and keeps conflicting custom files by default. On main, if a bundled plug-in has a new file name, Setup backs up the old file and removes it once the new one is installed. It keeps and names an old file that it does not recognize or cannot remove.</small></li>
+      <li><b>Coming from hdslaveOS-SP16.</b> <small>Back up the stick before updating. The bundled boot menu can reuse your old library and settings. See the <a href="https://github.com/hdslave/DriftOS#upgrade-an-hdslaveos-sp16-stick">upgrade guide</a>.</small></li>
+      <li><b>Updates.</b> <small>Back up the whole stick, then copy the new <code>autoexec.bin</code> and <code>driftos</code> together and the new files inside <code>Plugins/</code> and <code>PluginDocs/</code>. Never replace the whole <code>driftos-data</code> or <code>Plugins</code> folder, because Finder on a Mac deletes what was in it. Follow the <a href="https://github.com/hdslave/DriftOS#update-a-stick">update steps</a>.</small></li>
       <li><b>Plug-ins on the stick.</b> <small>The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. Put additional ARM builds in <code>Plugins/</code> as <code>.clap</code> files or whole <code>.lv2</code> bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.</small></li>
       <li><b>Stock work comes along.</b> <small>FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.</small></li>
       <li><b>No auto standby with the stick in.</b> <small>The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.</small></li>
@@ -1750,7 +1756,7 @@ footer p + p{margin-top:8px}
 <!-- ───────────────────────────── FINISH ───────────────────────────── -->
 <section class="finish glass" id="finish" aria-labelledby="finish-h">
   <h2 id="finish-h"><span class="cr">Get DriftOS</span></h2>
-  <p class="big">Get the installer or stick ZIP from the DriftOS 0.0.7 release.</p>
+  <p class="big">Get the stick ZIP from the DriftOS 0.0.7 release.</p>
   <div class="cta">
     <a class="btn main" href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.7">Get DriftOS</a>
     <a class="btn" href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">Stick setup</a>

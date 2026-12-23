@@ -1,6 +1,11 @@
 # DriftOS Setup
 
-[Download DriftOS Setup](https://github.com/hdslave/DriftOS/releases) to install or update DriftOS on a FAT32 USB stick.
+> **No longer built or released.** New releases have the stick ZIP only. To install or update DriftOS, follow
+> [the steps in the README](../../README.md#run-on-the-sp-16). A copy of Setup you already have keeps working: it can
+> still install or update a stick from a release's ZIP and checksum, and recover an update that was interrupted. The
+> rest of this page describes Setup as it was when it shipped.
+
+DriftOS Setup installed or updated DriftOS on a FAT32 USB stick.
 The packaged application runs without a separate Python installation.
 
 When upgrading to 0.0.7 or later, download Setup from the release you plan to install.
@@ -107,9 +112,7 @@ Add `--stick-package FOLDER` to include the stick ZIP and `.sha256` in that fold
 cuts a finished download's network and installs its included package into a temporary folder. On Windows it
 adds a firewall rule for the test, which needs an administrator, and turns on the Windows firewall.
 
-Every new version tag requires all three Setup downloads.
-CI blocks the draft if a build or smoke test fails. Pull requests, main, version tags and manual runs
-build the native installers and run window tests, a packaged GUI smoke test and an offline install. The Mac download contains both CPU slices and the exact same artifact is launched on a separate Intel runner.
+CI no longer builds the applications. It runs `test_setup.py` only.
 For Linux the build smoke uses xvfb-run. macOS builds are not Developer ID
 notarized; before promoting them as a frictionless public download, configure
 Developer ID signing/notarization. Windows executables also need a publisher

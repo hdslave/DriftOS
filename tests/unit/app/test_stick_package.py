@@ -151,15 +151,17 @@ class PackageTest(unittest.TestCase):
         with self.assertRaisesRegex(packager.Refused, "expected old file, replacement, release, sha256"):
             packager.retired_text(broken, {})
 
-    def test_texts_agree_on_what_setup_does_with_an_old_file(self):
+    def test_texts_agree_on_how_to_prepare_and_update_a_stick(self):
         install = " ".join(packager.install_text(packager.identity(), []).split())
-        for name, text in (("INSTALL.txt", install),
-                           ("Quest guide", (ROOT / "docs/quest/README.md").read_text(encoding="utf-8")),
-                           ("web manual", (ROOT / "docs/quest/index.html").read_text(encoding="utf-8"))):
+        texts = {"INSTALL.txt": install}
+        for path in ("README.md", "docs/manual/Manual.md", "docs/quest/README.md", "docs/quest/index.html"):
+            texts[path] = (ROOT / path).read_text(encoding="utf-8")
+        for name, text in texts.items():
             with self.subTest(text=name):
-                self.assertIn("a bundled plug-in has a new file name, Setup backs up the old file and removes it once "
-                              "the new one is installed. It keeps and names an old file that it does not recognize or "
-                              "cannot remove.", text)
+                self.assertNotRegex(text, r"DriftOS[ -]Setup")
+                for step in (r"FAT32", r"everything (<em>|\*)?inside", r"MS-DOS \(FAT\)", r"[Nn]ever replace the whole",
+                             r"(without|\*without\*|<em>without</em>|with) the (USB )?stick"):
+                    self.assertRegex(text, step)
         # True for a package that still has the old names and for one with the new names.
         self.assertIn("RETIRED.tsv beside this file lists old file names and their replacements. If both files are on "
                       "the stick, delete the old one.", install)
@@ -275,9 +277,10 @@ class PackageTest(unittest.TestCase):
             install = z.read(f"{DOCS}/INSTALL.txt").decode()
             self.assertIn(f"{DISPLAY} {VERSION}", install)
             self.assertIn(BOOT_IMAGE, install)
-            self.assertIn("DriftOS Setup", install)
-            self.assertIn("Recover update", install)
-            self.assertIn("Never", install)
+            self.assertNotIn("DriftOS Setup", install)
+            for step in ("FAT32", "without the stick", "turn SELECT to", f"Replace {NAME} and {BOOT_IMAGE}",
+                         "Never format a stick that contains your music", "Never replace the whole Plugins"):
+                self.assertIn(step, install)
             self.assertIn("Find the source code at\nhttps://github.com/hdslave/DriftOS\n", install)
             for relative, source in expected.items():
                 self.assertEqual(z.read(f"{DOCS}/{relative}"), (ROOT / source).read_bytes())

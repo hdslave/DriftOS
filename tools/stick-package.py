@@ -447,27 +447,38 @@ def install_text(ident: dict, pins: list[dict[str, str]]) -> str:
     source = source_url(ident) or repo
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
-Use DriftOS Setup for guided installation and file-level updates on a FAT32 USB stick. Choose the Mac universal
-ZIP (Intel or Apple Silicon), Windows x64 EXE or Linux x64 archive from {repo}/releases.
-Back up your library separately. Never format a stick that contains your music.
+Install on a new stick
+1. Format a USB flash drive as FAT32. This erases it, so copy off anything you need. A drive of 32 GB or less is easiest.
+   Windows: right-click the drive in This PC, choose Format and set File system to FAT32.
+   Mac: in Disk Utility choose View > Show All Devices, select the stick, then Erase with Master Boot Record and
+   MS-DOS (FAT).
+   Linux: format it as FAT in Disks or the file manager.
+2. Extract {name}-{version}-stick.zip on your computer. Copy everything inside the extracted folder to the stick.
+   {BOOT_IMAGE} (the boot menu) and {name} must be at the top level of the stick, with exactly those names.
+3. Eject the stick on the computer.
 
-Select the stick in Setup. Choose the published release, or choose Use a downloaded ZIP and select
-{name}-{version}-stick.zip and {name}-{version}.sha256 from the same release or build. For a GitHub Actions
-build, extract the outer stick-package archive on your computer first. Keep the inner stick ZIP intact.
-Setup installs the version it includes without an internet connection.
+Boot into {display}
+1. Start the SP-16 without the stick and wait for the stock application to reach its home screen.
+2. Insert the stick. In the boot menu turn SELECT to {display} and press it.
+3. Check UTILITY > INFORMATION > Version No. for {version}.
+4. To switch off, hold rear POWER until the unit is off. Leave the stick in place until then.
+Nothing is installed on the SP-16. Without the stick it starts the stock software. SHIFT + BACK held for 2 seconds
+returns from {display} to the boot menu, where BACK twice starts the stock software.
 
-Choose Review changes, then Install now or Update now and confirm. Setup backs up overwritten files on the
-computer and stick. When a bundled plug-in has a new file name, Setup backs up the old file and removes it once the
-new one is installed. It keeps and names an old file that it does not recognize or cannot remove. Check any
-unknown boot menu or conflicting files it kept before starting the SP-16. Wait for verification and eject the
-stick safely. If a copy is interrupted, reconnect the stick and choose Recover update before booting the SP-16.
+Update a stick
+1. Copy the whole stick to your computer. Never format a stick that contains your music.
+2. Extract the new ZIP on the computer. Replace {name} and {BOOT_IMAGE} on the stick, always both.
+3. Copy the files inside Plugins/ and the folders inside {PLUGIN_DOCS}/ and {name}-data/{name}-docs/ to the same places.
+   Never replace the whole Plugins or {name}-data folder: on a Mac, Finder's Replace deletes everything in it.
+4. Preserve custom plug-ins, settings and any edited MIDI/presets.tsv.
+5. RETIRED.tsv beside this file lists old file names and their replacements. If both files are on the stick, delete
+   the old one. Projects and presets are not affected.
 
-For manual installation on an empty, backed-up FAT32 USB stick, unzip this archive at its root. It installs the boot menu ({BOOT_IMAGE}), the {name}
-executable and the bundled CLAP plug-ins, so a blank stick needs nothing else. Keep both files named as they are.
-Start the SP-16 without the stick, wait for the stock application to reach its home screen, then insert the
-stick and select {display}. The boot menu plays the VHS transition while the sampler starts and handles
-rear POWER shutdown. Check UTILITY > INFORMATION > Version No. for {version}. Leave the boot stick in place
-until the SP-16 has powered off. BOOTMENU.txt beside this file gives the menu version, source and license.
+If it does not start
+If the stock software stays on the screen, check that the stick is FAT32 and {BOOT_IMAGE} is at its top level.
+If the menu has no {display} row, {name} is missing beside {BOOT_IMAGE}. Copy it and press HOME in the menu.
+Attach bootmenu.log from the stick to a report at {repo}/issues.
+BOOTMENU.txt beside this file gives the menu version, source and license.
 
 Back up your stick before upgrading from hdslaveOS-SP16. Move the old hdslaveos-sp16 executable off the stick
 so the boot menu shows one sampler entry. Leave hdslaveos-sp16-data/ and hdslaveos-sp16.conf in place. The
@@ -479,12 +490,6 @@ menu, see the project README for keeping your existing data and settings. The {d
 the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later. Update both {name} and
 {BOOT_IMAGE} together to keep the SP-16 panel link running through USB unmount.
 
-For a manual update, back up the entire stick and extract the ZIP into a temporary folder on your computer.
-Merge files individually. Preserve custom plug-ins, settings and any edited MIDI/presets.tsv. On a Mac,
-Finder's Replace can delete a whole folder and its contents. Keep {name}-data/ and Plugins/ intact.
-RETIRED.tsv beside this file lists old file names and their replacements. If both files are on the stick, delete
-the old one. Projects and presets are not affected.
-
 The app saves new projects in Projects/ and new samples in Samples/ at the root of the boot stick.
 OPEN and BROWSE still find the earlier library under {name}-data/, which also holds the app settings.
 For optional boot-menu settings, put key=value lines in {name}.conf.
@@ -495,7 +500,7 @@ PLUGINS.txt lists the bundled versions and license paths.
 For audio troubleshooting, see audio-check/core3-ab.md beside this file.
 Plug-in user presets are stored in Presets/Plugins/.
 
-Read the Quest manual and setup instructions in docs/quest/README.md and README.md in the matching source.
+Read the Quest manual and stick instructions in docs/quest/README.md and README.md in the matching source.
 For the interactive manual, open docs/quest/index.html from that source folder in a browser.
 
 Find the source code at

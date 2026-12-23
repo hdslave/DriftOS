@@ -22,21 +22,20 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 ## Prepare the stick {install}
 
-DriftOS runs from a USB stick. Back up the entire stick before you start. It may hold the only copy of a project or recording.
+DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 
-### Install with DriftOS Setup
+### Format and fill a new stick
 
-1. Use a FAT32 stick with free space. Download **DriftOS Setup** for Mac, Windows or Linux from the [0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). Use the installer from this release when upgrading. Setup keeps the existing format and backs up the files it replaces.
-2. Open Setup and select the stick and **0.0.7**.
-3. For an offline install, download **driftos-0.0.7-stick.zip** and **driftos-0.0.7.sha256** from the same release. Select both through **Use a downloaded ZIP** in Setup.
-4. Select **Review changes**. Check the destination, retained menu and plug-ins. Choose **Install now** or **Update now**, confirm and wait for verification. After an interruption, reconnect the stick to the computer and choose **Recover update** before using it.
-5. Copy your three sounds to **Samples/First Beat/** at the stick root. Create the folders if necessary. Eject the stick from the computer.
+1. On your computer, download **driftos-0.0.7-stick.zip** from the [0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7).
+2. Format the stick as **FAT32**. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick, then **Erase** with **Master Boot Record** and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest.
+3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin** and **driftos** side by side at the top level. Keep their names.
+4. Copy your three sounds to **Samples/First Beat/** on the stick. Create the folders if necessary. Eject the stick from the computer.
 
-### Install by hand
+### Update a stick
 
-On an empty, backed-up stick, extract the stick ZIP at the root. Look for **autoexec.bin** and **driftos** side by side. Copy your sounds as in step 5.
+Copy the whole stick to your computer first. Extract the new ZIP there. Replace **autoexec.bin** and **driftos** together, then copy the files inside **Plugins** and **PluginDocs**. Leave your settings, custom plug-ins and edited MIDI presets in place.
 
-> **Updating an existing library?** Unpack into a temporary folder and merge the files individually. Replacing a whole folder can erase its contents. Keep your settings, custom plug-ins, edited MIDI presets and a copy of your menu.
+> **Never replace the whole driftos-data or Plugins folder.** Finder on a Mac deletes what was in it. For every step and help with a stick that won't start, see the [project guide](https://github.com/hdslave/DriftOS#run-on-the-sp-16).
 
 ## Start up and create a project {boot}
 
@@ -908,7 +907,7 @@ Choose **EXTERNAL SYNTH** if you want a profile for the instrument and a return 
 3. Play a note. Use the AUDIO knobs for volume, pan, send and OUT ASSIGN. Insert effects process the return. The MIXER still shows the MIDI mixer for this track.
 4. If pitch changes work and knobs do nothing, inspect the hardware synth's CC receive setting. Access Virus profiles, for example, expect controller data on LoPage or Page A according to model.
 
-A missing profile after an update can mean Setup preserved a customized **MIDI/presets.tsv**. Compare it with the matching package before replacing it. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
+A missing profile after an update can mean the stick still has your earlier **MIDI/presets.tsv**. Compare it with the matching package before replacing it. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
 
 ## Play from a MIDI keyboard {keyboard}
 

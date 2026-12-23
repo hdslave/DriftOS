@@ -858,8 +858,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   NRPN. Stock AS-1 tracks open with their existing mappings, monophonic notes, and bank/program behavior. Other synth
   presets support chords and standard bank/program messages. The selected preset and addresses save with the track.
 
-  **Missing a profile after an update?** Setup leaves an existing `MIDI/presets.tsv` in place. Compare it with
-  `driftos-data/driftos/MIDI/presets.tsv` in the stick ZIP. Back up any edits before replacing the table.
+  **Missing a profile after an update?** Your `MIDI/presets.tsv` stays as it was unless you replace it. Compare it
+  with `driftos-data/driftos/MIDI/presets.tsv` in the stick ZIP. Back up any edits before replacing the table.
 - **MIDI CC3 and CC4** each have six assignable controls for 7-bit CC, 14-bit CC, or NRPN. Press the selector with
   SHIFT or tap a focused card to configure it. INSTRUMENT GUIDE searches the bundled device profiles and assigns one
   control at a time. For custom [midi.guide](https://midi.guide) CSVs, choose LIBRARY / USB GUIDES and place the files in
@@ -1008,28 +1008,123 @@ The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 ## Run on the SP-16
 
-**Back up the whole stick first.** DriftOS Setup updates individual release files and keeps your library.
-Its backups cover replaced and removed files only. Use an existing FAT32 stick. Setup never formats a drive.
+DriftOS runs from a USB flash drive, called the stick here. Nothing is installed on the SP-16 itself. Take the stick
+out, switch the unit on, and the stock software starts as before.
 
-| Which build? | What to download |
+You need a computer (Windows, Mac or Linux) and a USB flash drive formatted as **FAT32**. DriftOS and its plug-ins take
+about 75 MB, and the rest is for your samples and projects. A drive of 32 GB or less is the easiest choice, because some
+versions of Windows don't offer FAT32 for bigger ones.
+
+Already have DriftOS on a stick? Go to [Update a stick](#update-a-stick). Your projects are on it, so don't format it.
+
+### Prepare the stick
+
+**1. Download the stick ZIP.** Get
+[driftos-0.0.7-stick.zip](https://github.com/hdslave/DriftOS/releases/download/v0.0.7/driftos-0.0.7-stick.zip) from the
+[0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). The files named **Source code** and
+**source.tar.gz** are for developers and don't run on the SP-16.
+
+**2. Format the stick as FAT32.** Formatting **erases everything on the drive**. Copy off anything you need first, and
+check that you selected the right drive. If the stick is already FAT32 and empty, skip this step.
+
+- **Windows:** In File Explorer open **This PC**, right-click the stick and choose **Format**. Set **File system** to
+  **FAT32** (not exFAT or NTFS), leave **Quick Format** on and press **Start**.
+- **Mac:** Open **Disk Utility** and choose **View › Show All Devices**. Select the stick's top line in the sidebar and
+  click **Erase**. Set **Scheme** to **Master Boot Record** and **Format** to **MS-DOS (FAT)**, then click **Erase**.
+- **Linux:** Right-click the stick in the file manager or open **Disks**, choose to format it and pick the type **FAT**
+  (for use with all systems). In a terminal, `sudo mkfs.vfat -F 32 /dev/sdX1` does the same. Check the device name with
+  `lsblk` first.
+
+**3. Extract the ZIP on the computer.**
+
+- **Windows:** Right-click the ZIP, choose **Extract All…** and press **Extract**.
+- **Mac:** Double-click the ZIP. Safari may already have extracted it into a folder in Downloads.
+- **Linux:** Right-click the ZIP and choose **Extract**.
+
+**4. Copy everything inside the extracted folder to the stick.** Open the extracted folder until you see `autoexec.bin`
+and `driftos`. Select everything there (**Ctrl + A**, or **Command + A** on a Mac) and copy it to the stick. Copy the
+contents, not the folder around them. Open the stick and check that these five are the first things you see:
+
+```text
+autoexec.bin    driftos    driftos-data    Plugins    PluginDocs
+```
+
+Windows may show `autoexec.bin` as `autoexec`. Don't rename anything.
+
+**5. Eject the stick.** Wait for the copy to finish. On Windows use **Eject** in the drive's right-click menu. On a Mac
+click the eject symbol beside the stick in Finder. On Linux choose **Eject** or **Unmount**. Then pull it out.
+
+### Boot into DriftOS
+
+1. Turn your speakers down. Switch the SP-16 on **without the stick** and wait for the stock home screen.
+2. Insert the stick into the SP-16's USB-A port. The boot menu takes over the screen.
+3. Turn the **SELECT** knob to **DriftOS** and press it. You can also touch the DriftOS row.
+4. A VHS picture plays, then the DriftOS home screen opens. The first start creates your library folders on the stick.
+5. Open **UTILITY › INFORMATION** and check that **Version No.** matches your download.
+
+The boot menu remembers the last app you started. From the second time on it starts that app by itself after 8 seconds.
+Turn or press any control to stop the countdown. **Keep the stick in for as long as DriftOS runs.**
+
+### Shut down, or go back to the stock software
+
+- **Switch off:** Save your project. Hold the rear **POWER** switch until the unit is off, and only then take the
+  stick out.
+- **Next time in the stock software:** Switch the unit on without the stick.
+- **Straight to the stock software:** Hold **SHIFT + BACK** for 2 seconds to return to the boot menu. Then press **BACK**
+  twice, or choose the first row.
+
+### Update a stick
+
+Your projects, samples and settings are on the stick. An update replaces the app's own files and leaves yours alone.
+
+1. **Copy the whole stick to a folder on your computer.** This is your backup.
+2. Download the new stick ZIP and extract it on the computer, as in steps 1 and 3 above. Don't format the stick.
+3. Copy these from the extracted folder to the same place on the stick, and replace the old ones:
+
+   | Copy | To |
+   | --- | --- |
+   | `autoexec.bin` and `driftos`, always both | the top level of the stick |
+   | the files inside `Plugins/` | `Plugins/` on the stick |
+   | the folders inside `PluginDocs/` | `PluginDocs/` on the stick |
+   | the `driftos-docs` folder inside `driftos-data/` | `driftos-data/` on the stick |
+   | `MIDI.tsv` inside `driftos-data/driftos/Chords/` | `driftos-data/driftos/Chords/` on the stick |
+
+4. If `driftos-data/driftos-docs/` contains `RETIRED.tsv`, open it. It lists plug-in files that have a new name.
+   Where the old and the new file are both on the stick, delete the old one. Projects and presets keep working.
+5. Eject the stick, boot into DriftOS and check **Version No.**
+
+> **Never replace the whole `driftos-data` or `Plugins` folder.** On a Mac, Finder's **Replace** deletes the old folder
+> with everything in it. `driftos-data` holds settings and older projects, and `Plugins` holds plug-ins you added.
+
+Leave `driftos-data/driftos/MIDI/presets.tsv` alone if you edited it. If you use your own boot menu, replacing
+`autoexec.bin` removes it.
+
+### If DriftOS doesn't start
+
+| What you see | What to check |
 | --- | --- |
-| [Published 0.0.7](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7) | Get the matching [DriftOS Setup](tools/driftos-setup/README.md) for Mac, Windows or Linux. Open Setup and select the release and stick. |
-| [Development builds](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) | Sign in to GitHub, choose a successful `main` run and download **stick-package**. Extract the outer archive on your computer. In Setup choose **Use a downloaded ZIP…**, then select `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256` from that same run. |
+| The stock software stays on the screen | `autoexec.bin` must be at the top level of the stick with exactly that name, and the stick must be FAT32. Windows shows the format under **Properties**, a Mac under **Get Info**. Take the stick out, wait for the stock home screen and insert it again. |
+| The boot menu opens without a DriftOS row | `driftos` must be beside `autoexec.bin`, not inside another folder. It has no file extension. Copy it again, then press **HOME** in the menu to look again. |
+| DriftOS returns to the boot menu | The bottom line says why. Copy `autoexec.bin` and `driftos` again from the same ZIP. |
+| **Version No.** shows the old version | The old `driftos` is still on the stick. Replace it and check that the copy finished. |
+| The stick became read-only | Copy your files off it, then check or reformat it on the computer. |
 
-Setup from releases after 0.0.7 includes that version and installs it without internet. For an offline install
-with the 0.0.7 Setup, download the stick ZIP and its `.sha256` file from the release and choose **Use a downloaded ZIP…**.
+The boot menu writes `bootmenu.log` to the stick. If there is no such file after a try, the SP-16 never ran
+`autoexec.bin`: check the format and the file, or try another stick. If there is one, attach it to an
+[issue](https://github.com/hdslave/DriftOS/issues).
 
-Choose **Review changes**, check the listed files, then **Install now** or **Update now** and confirm.
-Check any custom boot menu or plug-ins Setup kept. Once verification finishes, eject the stick safely.
-If a write was interrupted, reconnect it to the computer and choose **Recover update** before using the stick.
+### Development builds
 
-### Manual stick setup
+Sign in to GitHub, open a successful `main` run of
+[the CI workflow](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) and download
+**stick-package**. Extract it once to find the stick ZIP inside, then follow the steps above with that ZIP. Development
+builds keep the number of the last release.
 
-For manual installation on an empty backed-up FAT32 stick, extract the stick ZIP to its root. It contains the sampler, the VHS boot menu
-(`autoexec.bin`), and the bundled plug-ins. For an existing stick, back up `autoexec.bin` before replacing it.
-Other boot menus can launch DriftOS with their usual splash. The VHS transition uses the menu bundled
-with DriftOS, and rear **POWER** shutdown needs boot menu v1.3.0 or later.
-[Boot menu releases](https://github.com/freesp16/bootmenu/releases)
+### What is on the stick
+
+The ZIP holds the sampler, the VHS boot menu (`autoexec.bin`) and the bundled plug-ins. Other boot menus can launch
+DriftOS with their usual splash. The VHS transition uses the menu bundled with DriftOS, and rear **POWER** shutdown needs
+boot menu v1.3.0 or later. [Boot menu releases](https://github.com/freesp16/bootmenu/releases)
 
 ```text
 USB stick/
@@ -1044,15 +1139,7 @@ USB stick/
 └── Presets/Plugins/           shared plug-in user presets
 ```
 
-For an existing stick, extract the ZIP to a temporary folder on the computer first. Merge the contents
-file by file. Preserve your custom boot menu, plug-ins, settings and any edited `MIDI/presets.tsv`.
-On a Mac, Finder’s **Replace** on a folder can remove the existing folder and all its contents.
-Keep both `driftos-data/` and `Plugins/` intact. For a guided update, use Setup above.
-
-### Launch and shut down
-
-1. Start the SP-16 without the stick and wait for the stock software to reach its home screen.
-2. Insert the stick. When the boot menu appears, turn **SELECT** to **DriftOS** and press it to launch.
+### More about the boot menu and shutdown
 
 The boot menu uses the executable's filename as the app ID, so `freesp16` and `driftos` can sit side by
 side on one stick and open separate projects and settings. It reads `driftos.conf` as `key=value` lines
@@ -1085,7 +1172,8 @@ SP-16 has powered off**, even after returning to the boot menu.
 
 ### Upgrade an hdslaveOS-SP16 stick
 
-1. Back up the stick with the SP-16 off. Use DriftOS Setup to review and install the newest release. If the existing boot menu is unrecognized, Setup keeps it by default; to use the bundled menu intentionally, select the boot-menu replacement under **Other options**, review and confirm its backup. For manual updates use `unzip` as shown above, not Finder's **Replace**.
+1. Back up the stick, then follow [Update a stick](#update-a-stick). Copying `autoexec.bin` replaces the old boot menu
+   with the bundled one.
 2. Launch **DriftOS**. The bundled boot menu reuses `hdslaveos-sp16-data/hdslaveos-sp16/` when the new data tree
    contains only the bundled files. It uses `hdslaveos-sp16.conf` when `driftos.conf` is absent. If you already have
    a DriftOS library on the stick, the menu opens that library.
@@ -1108,7 +1196,7 @@ args=--data_dir=/root/data/hdslaveos-sp16
 
 If your previous configuration uses a custom `data_dir`, put that path in the `args` line.
 
-For later updates, reopen DriftOS Setup. It downloads the full stick ZIP and replaces only selected, changed files. Advanced manual app-only updates can replace `driftos` on the stick after backup. Native **SAVE TO USB** copies go to
+Native **SAVE TO USB** copies go to
 `Projects/` on the destination drive. **OPEN** also lists earlier exports in `driftos-projects/` and `hdslaveos-sp16-projects/`.
 
 If you still use a pre-rename build, follow the upgrade steps above with a
@@ -1707,12 +1795,9 @@ debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, a Linux Release
-build, an SDK build, and the unit package. A matching version tag creates a draft release with the stick ZIP,
-DriftOS Setup, the exact tagged source archive, and SHA-256 checksums.
-**Every versioned release must include DriftOS Setup:** `DriftOS-Setup-macOS-universal.zip`,
-`DriftOS-Setup-Windows-x64.exe` and `DriftOS-Setup-Linux-x64.tar.gz`, each carrying the stick ZIP.
-CI requires all three platform builds, their smoke tests and an install with no network, including the same Mac app on Intel,
-before creating the draft. Keep both versions of the [Quest manual](docs/quest/README.md) current.
+build, an SDK build, and the unit package. A matching version tag creates a draft release with three files: the stick ZIP,
+the exact tagged source archive and their SHA-256 checksums. Keep both versions of the
+[Quest manual](docs/quest/README.md) current.
 Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
 the tag's version. To reproduce an alpha package locally, check out its tag and export
 `SP16_RELEASE_SUFFIX=-alpha` before running the unit build and stick packager. The base version comes from
