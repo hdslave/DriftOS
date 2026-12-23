@@ -158,7 +158,16 @@ TEST_CASE("Frame area: RENDER AUDIO TO TRACK")
         t.playback.sample = "sha256:x";
     bus.replaceProject(std::move(full));
     CHECK_FALSE(host.start(req));
-    CHECK(host.status().error == "Not enough empty tracks");
+    CHECK(host.freeTracks(0) == 0);
+    CHECK(host.status().error == "Not enough empty tracks without steps");
+
+    // The only empty track has a step: the step would play the file.
+    auto stepped = std::make_unique<model::Project>(bus.project());
+    stepped->scenes[0].tracks[5].playback.sample.clear();
+    stepped->scenes[0].patterns[3].cells[5][2].trig = model::Trig::Full;
+    bus.replaceProject(std::move(stepped));
+    CHECK_FALSE(host.start(req));
+    CHECK(host.status().error == "Not enough empty tracks without steps");
     bus.setApplyHook({});
     samples.detach();
 }

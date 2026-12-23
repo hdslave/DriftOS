@@ -705,18 +705,65 @@ TEST_CASE("render: TO TRACK puts the files on the free SAMPLE tracks, one undo s
     CHECK(bus.project().scenes[1].tracks[2].volume == 60); // the mixer's is not the sample's
     REQUIRE(bus.undo());
 
-    // Steps left on a track would set off the file: the tracks without any come first, whatever pattern they are in.
+    // A track that steps or GENERATE play is not free, whatever pattern they are in.
     auto stepped = std::make_unique<model::Project>(bus.project());
     stepped->scenes[1].patterns[6].cells[2][5].trig = model::Trig::Full;
     stepped->scenes[0].patterns[0].cells[3][0].trig = model::Trig::Full; // another scene's
+    stepped->scenes[1].tracks[4].seq.gen.enabled = true;
     const auto after = freeTracks(*stepped, 1);
-    CHECK(after.size() == free.size());
+    CHECK(after.size() == free.size() - 2);
     CHECK(after.front() == 3);
-    CHECK(after.back() == 2);
+    CHECK(std::ranges::count(after, 4) == 0);
 
     // Not enough free tracks: refused.
     std::vector<model::SampleRef> many(free.size() + 1, refs[0]);
     CHECK_FALSE(placeOnTracks(bus.project(), 1, many));
+}
+
+// Steps on a track without a sample still choke: a song may cut a sound off with them, so TO TRACK leaves them alone.
+TEST_CASE("render: a song plays the same after its render went TO TRACK", "[render][song]")
+{
+    Burst b(60000); // longer than the choke lets it ring
+    auto p = project();
+    auto& scene = p->scenes[0];
+    p->samples.push_back(model::SampleRef {"sha256:hit", "$Lib/Samples/hit.wav", "hit", {}});
+    scene.tracks[0].playback.sample = "sha256:hit";
+    scene.tracks[0].chokeGroup = scene.tracks[5].chokeGroup = 3;
+    for (int t = 1; t < base::kTracks; ++t)
+        if (t != 5 && t != 8)
+            scene.tracks[static_cast<std::size_t>(t)].type = model::TrackType::Midi; // tracks 6 and 9 are empty
+    for (int s = 0; s < 16; ++s)
+        scene.patterns[0].cells[0][static_cast<std::size_t>(s)].trig = s % 8 == 0 ? model::Trig::Full : model::Trig::Off;
+    scene.patterns[0].cells[5][2].trig = model::Trig::Full;
+    p->arrangement.sections.push_back({0, 0, 2, {}, {}});
+    edit::CommandBus bus(std::move(p));
+    Job job;
+    job.source = Source::Arrangement;
+    const auto play = [&](const model::Project& from) { // every track with a sample plays the burst
+        OfflineRender r(from, job, [&](int s, int t) {
+            const auto& track = from.scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)];
+            return RenderSample {track.playback.sample.empty() ? nullptr : b.buffer, 0.0f};
+        });
+        for (int guard = 0; r.step(256) && guard < 100000; ++guard)
+        {
+        }
+        REQUIRE(r.done());
+        return r.take();
+    };
+    const auto first = play(bus.project());
+    constexpr std::size_t kStep = 5512; // a sixteenth at 120 BPM
+    CHECK(peak(first.left, kStep, 2 * kStep) > 0.05f);
+    CHECK(peak(first.left, 3 * kStep, 7 * kStep) < 0.001f); // the silent step cut it off
+
+    CHECK(freeTracks(bus.project(), 0) == std::vector<int> {8});
+    const model::SampleRef song {"sha256:song", "$Lib/RenderedAudio/song_1.wav", "song_1", {}};
+    CHECK_FALSE(placeOnTracks(bus.project(), 0, {song, song}));
+    bus.execute(placeOnTracks(bus.project(), 0, {song}));
+    CHECK(bus.project().scenes[0].tracks[5].playback.sample.empty());
+    CHECK(bus.project().scenes[0].tracks[8].playback.sample == "sha256:song");
+    const auto second = play(bus.project());
+    CHECK(second.left == first.left);
+    CHECK(second.right == first.right);
 }
 
 TEST_CASE("render: STRETCH ENGINE applies to MASTER TEMPO, TWO BAND stays per track", "[stretch]")

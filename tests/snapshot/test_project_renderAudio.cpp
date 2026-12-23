@@ -129,6 +129,8 @@ public:
     }
     void cancel() override { end(); }
     const gui::screens::RenderStatus& status() const override { return status_; }
+    int free = 1;
+    int freeTracks(int) const override { return free; }
     std::string_view destinationName(bool external) const override
     {
         return external ? std::string_view("USB / RenderedAudio") : std::string_view("Library / RenderedAudio");
@@ -285,6 +287,21 @@ TEST_CASE("snapshot.project_renderAudio: a render says that it loads samples, an
     CHECK(page.shows("Scene 3, track 2: Hat"));
     CHECK_FALSE(page.shows("Scene 4, track 1: Snare"));
     CHECK(page.shows("and 2 more"));
+}
+
+TEST_CASE("snapshot.project_renderAudio: TO TRACK counts the tracks no step plays", "[snapshot][song]")
+{
+    RenderPage page;
+    page.renders.free = 0;
+    page.tap(1190, 436); // TO TRACK
+    CHECK(page.shows("Needs 1 empty track without steps, 0 free"));
+    page.render();
+    CHECK(page.renders.started.empty());
+    page.renders.free = 1;
+    page.tap(1190, 436);
+    CHECK(page.shows("1 file \xE2\x86\x92 empty tracks"));
+    // The longest one ends with the RENDER key, inside the page.
+    CHECK(snapshot::measure(gui::TextStyleId::Body, "Needs 20 empty tracks without steps, 15 free") <= 1264 - 808);
 }
 
 // A song does not loop, so there is no start to put its tail on.
