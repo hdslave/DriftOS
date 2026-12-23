@@ -342,32 +342,62 @@ void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, floa
     }
 }
 
+namespace
+{
+// hermiteBody's loop for two taps: one cursor, the destinations walked directly, no dispatch around it.
+template <int Channels>
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+APP_HOT APP_NOINLINE
+#endif
+void linearBody(const float* const* src, Fixed pos, Fixed step, float* const* dst, int groups) noexcept
+{
+    const float* s0 = src[0];
+    const float* s1 = Channels == 2 ? src[1] : nullptr;
+    float* d0 = dst[0];
+    float* d1 = Channels == 2 ? dst[1] : nullptr;
+    base::simd::FractionRamp fractions(static_cast<std::uint32_t>(pos), static_cast<std::uint32_t>(step));
+    using Phase = std::uint64_t; // wraps in either direction, as in hermiteBody
+    const auto fraction = [](Phase at) { return fractionOf(static_cast<Fixed>(at)); };
+    const auto index = [](Phase at) { return static_cast<std::ptrdiff_t>(indexOf(static_cast<Fixed>(at))); };
+    const Phase increment = static_cast<Phase>(step);
+    Phase p = static_cast<Phase>(pos);
+    const float* const end = d0 + groups * 4;
+    while (d0 != end)
+    {
+        const Phase p1 = p + increment, p2 = p1 + increment, p3 = p2 + increment;
+        const F32x4 x = fractions.next([&] {
+            return F32x4::set(fraction(p), fraction(p1), fraction(p2), fraction(p3));
+        });
+        const std::ptrdiff_t i[4] = {index(p), index(p1), index(p2), index(p3)};
+        p = p3 + increment;
+        base::simd::linearFrames(s0 + i[0], s0 + i[1], s0 + i[2], s0 + i[3], x).store(d0);
+        d0 += 4;
+        if constexpr (Channels == 2)
+        {
+            base::simd::linearFrames(s1 + i[0], s1 + i[1], s1 + i[2], s1 + i[3], x).store(d1);
+            d1 += 4;
+        }
+    }
+}
+} // namespace
+
 void linear(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept
 {
-    if (frames < 4)
+    const int groups = frames / 4;
+    if (groups <= 0)
         return scalar::linear(src, channels, pos, step, dst, frames);
-
-    base::simd::FractionRamp fractions(static_cast<std::uint32_t>(pos), static_cast<std::uint32_t>(step));
-    int i = 0;
-    for (; i < (frames & ~3); i += 4)
-    {
-        const Fixed p1 = pos + step, p2 = p1 + step, p3 = p2 + step;
-        const F32x4 x = fractions.next([&] {
-            return F32x4::set(fractionOf(pos), fractionOf(p1), fractionOf(p2), fractionOf(p3));
-        });
-        const auto render = [&](const float* s, float* d) {
-            base::simd::linearFrames(s + indexOf(pos), s + indexOf(p1), s + indexOf(p2), s + indexOf(p3), x)
-                .store(d + i);
-        };
-        render(src[0], dst[0]);
+    const auto body = [&](Fixed at, float* const* to, int count) {
         if (channels == 2)
-            render(src[1], dst[1]);
-        pos = p3 + step;
-    }
-    if (i < frames)
+            linearBody<2>(src, at, step, to, count);
+        else
+            linearBody<1>(src, at, step, to, count);
+    };
+    body(pos, dst, groups);
+    if (frames % 4 != 0) // ends on the last four frames, as hermite4 does
     {
-        float* tail[2] = {dst[0] + i, channels == 2 ? dst[1] + i : nullptr};
-        scalar::linear(src, channels, pos, step, tail, frames - i);
+        const int last = frames - 4;
+        float* tail[2] = {dst[0] + last, channels == 2 ? dst[1] + last : nullptr};
+        body(pos + last * step, tail, 1);
     }
 }
 } // namespace vector

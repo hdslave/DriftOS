@@ -1,6 +1,7 @@
 #include "engine/voice/TrackVoice.h"
 
 #include "base/IntMath.h"
+#include "base/NearMath.h"
 #include "base/SmallObject.h"
 #include "engine/notes/Strum.h"
 #include "model/Mode2000.h"
@@ -18,7 +19,7 @@ constexpr int kScratchFadeFrames = 32; // short de-click when switching between 
 
 int msToFrames(float ms, double rate) noexcept
 {
-    const long n = std::lround(static_cast<double>(ms) * 0.001 * rate);
+    const long n = base::lroundExact(static_cast<double>(ms) * 0.001 * rate);
     return n < 1 ? 1 : static_cast<int>(n);
 }
 

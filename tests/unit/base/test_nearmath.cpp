@@ -51,6 +51,30 @@ TEST_CASE("nearmath: lroundExact is std::lround for every float it is given", "[
     }
 }
 
+TEST_CASE("nearmath: lroundExact is std::lround for every double it is given", "[base][nearmath]")
+{
+    constexpr double most = 1e300;
+    for (int i = -3000; i <= 3000; ++i)
+        for (const double off : {0.0, 0.25, 0.5, 0.75, -0.25, -0.5, -0.75})
+        {
+            const double v = static_cast<double>(i) + off;
+            for (const double x : {v, std::nextafter(v, most), std::nextafter(v, -most)})
+                REQUIRE(base::lroundExact(x) == std::lround(x));
+        }
+    // Both sides of the range's ends, and the values std::lround gives a 32-bit long up to there.
+    for (const double end : {1073741824.0, 2147483000.0, 4194303.5, 1.0, 0.5, 0.0})
+        for (const double x : {end, -end, std::nextafter(end, most), std::nextafter(end, -most),
+                               -std::nextafter(end, most), -std::nextafter(end, -most)})
+            CHECK(base::lroundExact(x) == std::lround(x));
+    std::mt19937_64 rng(7);
+    std::uniform_real_distribution<double> unit(-1.0, 1.0);
+    for (int i = 0; i < 1000000; ++i)
+    {
+        const double x = std::ldexp(unit(rng), static_cast<int>(rng() % 60) - 28);
+        REQUIRE(base::lroundExact(x) == std::lround(x));
+    }
+}
+
 TEST_CASE("nearmath: fmodNear is std::fmod, bit for bit", "[base][nearmath]")
 {
     std::mt19937_64 rng(6);

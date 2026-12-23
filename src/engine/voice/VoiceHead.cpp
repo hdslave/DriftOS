@@ -3,6 +3,7 @@
 #include "base/Compiler.h"
 #include "base/IntMath.h"
 #include "base/simd/F32x4.h"
+#include "base/simd/Interpolation.h"
 #include "base/simd/Pcm.h"
 
 #include <algorithm>
@@ -16,6 +17,16 @@ namespace
 using kernels::kOne;
 
 int channelsOf(const Head& h) noexcept { return h.buf->channels >= 2 ? 2 : 1; }
+
+// std::fegetround() == FE_TONEAREST, asked several times a voice in every block: on the unit one instruction, not a call.
+bool usualRounding() noexcept
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    return base::simd::nearestRounding();
+#else
+    return std::fegetround() == FE_TONEAREST;
+#endif
+}
 
 // Frames until d reaches B (d < B), at most cap; 0 when d >= B. (boundary − d + step − 1) / step, held to cap: a
 // 64-bit division only in the block the range ends in (base/IntMath.h).
@@ -540,7 +551,7 @@ bool ReplayWindow::copy(const Head& h, float* const out[2], int count) const noe
 
 bool readReplayRange(Head& h, float* const out[2], int count, ReplayWindow& replay) noexcept
 {
-    if (std::fegetround() != FE_TONEAREST)
+    if (! usualRounding())
         return false;
     if (h.d == replay.start && replay.holds(h)) // played again
         replay.rewind();
@@ -562,7 +573,7 @@ bool readReplayRange(Head& h, float* const out[2], int count, ReplayWindow& repl
 
 bool copyReplayRange(Head& h, float* const out[2], int count, const ReplayWindow& replay) noexcept
 {
-    if (! replay.holds(h) || ! plainSpan(h, count) || std::fegetround() != FE_TONEAREST || ! replay.copy(h, out, count))
+    if (! replay.holds(h) || ! plainSpan(h, count) || ! usualRounding() || ! replay.copy(h, out, count))
         return false;
     h.d += count * h.step;
     return true;
@@ -589,7 +600,7 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
     else if (b.format == dsp::SampleFormat::Int16)
     {
         // Only packed reads under the usual rounding mode populate the window (plainSpan).
-        if (replay != nullptr && (replay->passed(h) || std::fegetround() != FE_TONEAREST))
+        if (replay != nullptr && (replay->passed(h) || ! usualRounding()))
             replay = nullptr;
         if (replay != nullptr && replay->read(h, out))
         {

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <optional>
 
 namespace engine::seq
 {
@@ -1096,7 +1097,10 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (gs != nullptr && gs->heard)
                 continue;
             static constexpr GenDecision kStored {};
-            const GenDecision d = gs != nullptr ? heardDecision(*gs, spec, stored, t) : kStored;
+            std::optional<GenDecision> generated; // filled in only where a generator plays
+            if (gs != nullptr)
+                generated = heardDecision(*gs, spec, stored, t);
+            const GenDecision& d = generated ? *generated : kStored;
             if (gs != nullptr)
                 dressStep(c, spec, d);
             const int own = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
@@ -1180,8 +1184,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 continue;
             if (clipEdge)
                 clipEdge->play = true;
-            static constexpr notes::NoteEvent kStep {};
-            notes::NoteEvent e = kStep; // copied whole: field by field GCC clears it with a call first
+            notes::NoteEvent e = blankStep_; // a constant GCC would clear with a call and fill in field by field
             e.track = static_cast<std::uint8_t>(t);
             e.velocity = c.velocity;
             e.semitones = 0;

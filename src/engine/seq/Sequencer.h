@@ -506,6 +506,7 @@ private:
     int playStep_ = 0, pushed_ = 0;
     std::uint64_t routerDropped_ = 0, offsForced_ = 0;
 
+    notes::NoteEvent blankStep_ {}; // what emit() starts each step's event from; never written
     std::array<PendingOff, kMaxPendingOffs> offs_ {};
     int numOffs_ = 0;
 

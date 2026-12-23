@@ -272,8 +272,13 @@ template <bool Write> void Mode2000AmpEnvelope::run(float* out, int n, const flo
                 gainOf(rate >= 0 ? min(ramp, stop) : max(ramp, stop)).store(dst + j);
                 ramp = ramp + step;
             }
-            for (; j < m; ++j)
-                dst[j] = static_cast<float>(levelAt(j + 1)) / kScale;
+            if (j < m) // the ramp already holds the frames that are left
+            {
+                alignas(16) float rest[4];
+                gainOf(rate >= 0 ? min(ramp, stop) : max(ramp, stop)).store(rest);
+                for (int k4 = 0; j < m; ++j, ++k4)
+                    dst[j] = rest[k4];
+            }
         }
         level = levelAt(m);
         levelEighths_ = level;

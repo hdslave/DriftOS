@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <optional>
 
 namespace engine::seq
 {
@@ -200,7 +201,11 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             GenStep* gs = generate ? &genStep(spec, stored, s - g.start, g.length, clock, t) : nullptr;
             if (gs != nullptr && gs->heard)
                 continue;
-            const GenDecision d = gs != nullptr ? heardDecision(*gs, spec, stored, t) : GenDecision {};
+            static constexpr GenDecision kStored {};
+            std::optional<GenDecision> generated;
+            if (gs != nullptr)
+                generated = heardDecision(*gs, spec, stored, t);
+            const GenDecision& d = generated ? *generated : kStored;
             if (gs != nullptr)
                 dressStep(c, spec, d);
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
