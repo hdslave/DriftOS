@@ -54,13 +54,27 @@ files together, since successive development builds can have the same filenames.
   receipt or matching hashes from existing official bundle documentation. Existing non-matching, untracked boot menus and bundled-file
   collisions are kept by default. Choose the replacement options only after
   reviewing the named files. Replaced files are backed up first.
-- Each transaction keeps replaced files both in the stick's
+- When a bundled plug-in has a new file name, Setup removes the old file and its
+  documents once the new files are installed and verified. It only removes a file
+  that is identical to a released version in the package's list, to what Setup
+  installed, or to the plug-in that `PLUGINS.txt` on the stick identifies by its
+  hash, and backs it up first. Any other file is kept, and so is an old file whose
+  replacement was not installed. The review names the files it removes and keeps.
+  An emptied documentation folder is removed too. Presets and samples are never
+  touched.
+- If an old file changes during the update, or the computer refuses to delete it,
+  Setup keeps it, finishes the update and names the file on the last page. The next
+  review offers to remove it again, unless it was changed.
+- Each transaction keeps replaced and removed files both in the stick's
   .driftos-setup/transactions/ folder and in **DriftOS Backups** in your home
   folder. Recovery verifies the original hashes before restoring files. It
-  refuses if a file has been independently changed. Only files created by the
-  interrupted transaction and still matching that transaction may be removed.
+  refuses if a file that the update writes has been independently changed. An old
+  file that the update only removes stays as it is if somebody changed it, and
+  Setup names it. Only files created by the interrupted transaction and still
+  matching that transaction may be removed.
 - If a write fails, do not run the SP-16 with a partly updated stick. Reinsert it
-  in your computer and choose **Recover update**. Keep an independent
+  in your computer and choose **Recover update**, in the Setup version that
+  started the update or a later one. Keep an independent
   backup of irreplaceable work. No installer can guarantee protection against
   physical drive failure, corrupted FAT metadata, or loss of power.
 - Recovery logs and backups are retained rather than automatically deleted.
@@ -71,7 +85,8 @@ Python 3.13, Tk, certifi for TLS roots, PyInstaller for distribution. The stdlib
 core is separate from the window and volume detection. No runtime changes and
 no duplicate package format. Current and future release ZIPs are the source of
 truth; if the package layout changes, update the explicit path allowlist and
-tests. Build on the target platform:
+tests. The package's `RETIRED.tsv` comes from [tools/retired-plugins.tsv](../retired-plugins.tsv).
+Build on the target platform:
 
     python -m pip install -r tools/driftos-setup/requirements-build.txt
     python tools/driftos-setup/test_setup.py -v
