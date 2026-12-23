@@ -777,7 +777,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   following tracks' scale roots together as one undoable edit.
 - **Amp decay and sustain** stay on AMP ENVELOPE with SHIFT held, knobs 3 and 4. AMP DECAY OFF keeps the original attack, hold,
   and release. The Playback REVERSE control changes direction while a sample plays in OFF, RESAMPLE or GRAIN
-  stretch mode; in MASTER TEMPO and TWO BAND it applies from the next trigger, and WAVE ignores REVERSE.
+  stretch mode; in MASTER TEMPO and TWO BAND it applies from the next trigger, and WAVE ignores REVERSE. A GRAIN
+  track saved with REVERSE on by an earlier DriftOS build now plays backwards; turn REVERSE off for the sound it had.
 - **Aftertouch mappings** in UTILITY › PADS & STRIP › AFTERTOUCH SETTING let you assign up to eight destinations
   with independent bottom and top values. Enable AT MAPPINGS in the sample track's LFO settings to use the mappings during play.
   Pressure fades back to the track's normal settings on release. Scene import keeps the destination project's

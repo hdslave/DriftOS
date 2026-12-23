@@ -626,7 +626,8 @@ TEST_CASE("engine.slice: a slice's PITCH is the track's PITCH in every TIME STRE
 TEST_CASE("engine.slice: REVERSE plays the slice from its end in the stretched modes too", "[engine][slice][slice-sound][stretch]")
 {
     using model::StretchMode;
-    const auto mode = GENERATE(StretchMode::Off, StretchMode::Resample, StretchMode::MasterTempo, StretchMode::TwoBand);
+    const auto mode = GENERATE(StretchMode::Off, StretchMode::Resample, StretchMode::MasterTempo, StretchMode::Grain,
+                               StretchMode::TwoBand);
     INFO("mode " << static_cast<int>(mode));
     SliceEngine s(mode);
     const auto early = [&] { const auto x = s.hit(1, 4096); render(*s.e, 32768, 64); return peak(x); };

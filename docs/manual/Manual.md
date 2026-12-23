@@ -593,6 +593,8 @@ A grain is a brief, windowed piece of audio. Overlap many grains and you can hol
 
 **Find a texture.** Start at SPEED 32 for normal travel. Reduce it to 0 to stay in place. Negative values travel backwards. PITCH still sets the speed inside each new grain.
 
+**Turn it around.** REVERSE starts at the end of the region and plays every grain backwards. With REVERSE off, a negative SPEED only changes the direction of travel, so each grain still plays forwards. With REVERSE on, SPEED 0 stays at the end of the region and a negative SPEED travels forwards.
+
 **Shape the cloud.** SIZE sets fragment duration. DENSITY changes how many overlap. JITTER varies the gaps between them. If you hear a regular buzz, introduce a little jitter before changing pitch.
 
 **Widen it.** SPRAY draws from nearby times, reaching up to three seconds away. SPREAD scatters pitch and stereo position. Bring these up separately on a voice. First the syllables get mixed up, then the singer becomes a crowd.
