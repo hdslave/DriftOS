@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <set>
 
 using namespace services::interop::sp16;
@@ -2538,7 +2539,7 @@ void saveAsStock(Node& node, int currentScene)
 std::unique_ptr<model::Project> projectStockRewrites()
 {
     using namespace model;
-    auto project = std::make_unique<Project>();
+    auto project = newProject();
     auto& scene = project->scenes[0];
     scene.afs.emplace();
     for (std::size_t t = 0; t < scene.tracks.size(); ++t)
@@ -2601,6 +2602,9 @@ TEST_CASE("stock project sidecar: a project stock firmware saved unedited gets e
 
     auto stock = exported;
     saveAsStock(stock, 0);
+    CHECK_FALSE(stockSaveId(sidecar.value()).empty());
+    CHECK(stockSaveId(exported).value() == stockSaveId(sidecar.value()));
+    CHECK(stockSaveId(stock).value() == stockSaveId(sidecar.value()));
     auto back = importOf(stock);
     CHECK(back->scenes[0].tracks[0].lfo.triggerOn == model::LfoTriggerOn::Step);
     CHECK(back->scenes[0].tracks[2].lfo.shape == model::LfoShape::Sine);
@@ -2626,18 +2630,16 @@ TEST_CASE("stock project sidecar: a project stock firmware saved unedited gets e
         CHECK(theirs.patterns[p].length == ours.patterns[p].length);
     CHECK(theirs.patterns[0].lock(0, 1, model::kNoteSlots.back()) != nullptr);
     CHECK(theirs.patterns[7] == ours.patterns[7]);
-    // The route may be a choice made on the unit, so the file's stays.
     REQUIRE(theirs.afs);
-    CHECK(theirs.afs->routeMode == model::AfsRouteMode::Master);
+    CHECK(theirs.afs->routeMode == model::AfsRouteMode::Off);
 
     REQUIRE(back->samples.size() == 1);
     CHECK(back->samples[0].path == "$Ext0/%Smp/[Imported]/Song/kick.wav"); // where stock put it
     CHECK(theirs.tracks[0].playback.sample == back->samples[0].id);
 
-    // Apart from that route, the sample's place and the knobs' precision, both files now give the same project.
+    // Apart from the sample's place and the knobs' precision, both files now give the same project.
     back->samples = fresh->samples;
     back->scenes[0].tracks[0].playback.sample = fresh->scenes[0].tracks[0].playback.sample;
-    back->scenes[0].afs->routeMode = fresh->scenes[0].afs->routeMode;
     for (std::size_t t = 0; t < ours.tracks.size(); ++t)
         for (std::size_t i = 0; i < 2; ++i)
             back->scenes[0].tracks[t].insertFx[i].params = fresh->scenes[0].tracks[t].insertFx[i].params;
@@ -2810,14 +2812,21 @@ TEST_CASE("stock project sidecar: another scene or pattern selected in stock fir
 TEST_CASE("stock project sidecar: values stock replaces are kept for the next import on their own",
           "[services][interop][sp16x][stock-save]")
 {
-    auto project = std::make_unique<model::Project>();
+    auto plain = packaged(*std::make_unique<model::Project>());
+    saveAsStock(plain, 0);
+    auto project = importOf(plain); // nothing in it is replaced
+    for (auto& scene : project->scenes)
+        scene.afs->routeMode = model::AfsRouteMode::Master;
     SECTION("a pattern length") { project->scenes[2].patterns[4].length = 3; }
     SECTION("an LFO trigger") { project->scenes[2].tracks[5].lfo.triggerOn = model::LfoTriggerOn::Pad; }
     SECTION("steps after LENGTH") { project->scenes[2].patterns[4].cells[1][20].trig = model::Trig::Full; }
+    SECTION("the analog filter's route") { project->scenes[2].afs->routeMode = model::AfsRouteMode::Off; }
+    project->origin.format = "sp16-prj"; // with the timing of a stock project, no other setting is kept
+    project->origin.sourceVersion = 3;
     auto stock = packaged(*project);
     const auto sidecar = makeProjectSidecar(*project, stock, -1, {}, true); // as a package holds it
     REQUIRE(sidecar);
-    saveAsStock(stock, 0);
+    saveAsStock(stock, 2);
     auto back = importOf(stock);
     REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *back));
     const auto kept = makeProjectSidecar(*back, stock);
@@ -2828,6 +2837,7 @@ TEST_CASE("stock project sidecar: values stock replaces are kept for the next im
     sameProject(*again, *back);
     CHECK(again->scenes[2].patterns[4] == project->scenes[2].patterns[4]);
     CHECK(again->scenes[2].tracks[5].lfo == project->scenes[2].tracks[5].lfo);
+    CHECK(again->scenes[2].afs == project->scenes[2].afs);
 }
 
 TEST_CASE("stock project sidecar: a delay's numeric second option is hashed as 0.0.7 did, or as 0",
@@ -2875,6 +2885,467 @@ TEST_CASE("stock project sidecar: a delay's numeric second option is hashed as 0
         CHECK(back->scenes[0].tracks[0].name == "KICK LAYER");
         CHECK(back->scenes[0].tracks[0].insertFx[0].type2 == 0); // it is not KILL INPUT
     }
+}
+
+namespace
+{
+// `project` as a package, opened in stock firmware, changed with `edit` there, saved, and opened here with the package's
+// settings. What stock shows must be what stock saved.
+std::unique_ptr<model::Project> editedInStock(const model::Project& project, const std::function<void(model::Project&)>& edit,
+                                              bool shownInStock = true)
+{
+    const auto package = packaged(project);
+    const auto settings = makeProjectSidecar(project, package, -1, {}, true);
+    REQUIRE(settings);
+    auto stock = package;
+    saveAsStock(stock, 0);
+    const auto changed = importOf(stock);
+    edit(*changed);
+    ExportOptions options;
+    options.sampleUrl = [](const model::SampleRef& ref) -> std::optional<std::string> { return ref.path; };
+    const auto saved = exportTree(*changed, nullptr, options);
+    REQUIRE(saved);
+    const auto merged = editedSidecar(settings.value(), package, saved->tree, {16, 0.5});
+    REQUIRE(merged);
+    auto back = importOf(saved->tree);
+    REQUIRE(restoreProjectSidecar(merged.value(), saved->tree, *back));
+
+    const auto shown = [&](const model::Project& p) {
+        const auto again = exportTree(p, nullptr, options);
+        REQUIRE(again);
+        auto read = importOf(again->tree);
+        asStockSaves(*read);
+        return read;
+    };
+    if (shownInStock)
+        sameProject(*shown(*back), *shown(*importOf(saved->tree)));
+    return back;
+}
+
+// Settings of DriftOS in the places that edits touch.
+std::unique_ptr<model::Project> projectToEdit()
+{
+    using namespace model;
+    auto project = projectStockRewrites();
+    auto& scene = project->scenes[0];
+    for (std::size_t t = 0; t < scene.tracks.size(); ++t)
+        project->scenes[5].tracks[t].type = scene.tracks[t].type;
+    scene.tracks[0].slices.gridCount = 32;
+    scene.tracks[0].slices.sounds = {{true, 100, -30, {}}};
+    scene.tracks[0].playback.sourceBpm = 93;
+    scene.tracks[1].midi.notes = {48, 3, 7, 10, 14, 17, 21, 24};
+    scene.sendFx.shiftParams.emplace()[0] = 0.4;
+    scene.tracks[6].insertFx[0].type = EffectType::VintagePitch; // OFF in stock
+    auto& pattern = scene.patterns[0];
+    pattern.length = 128;
+    pattern.cells[6][90].trig = Trig::Full; // nothing of this track is in the stock file
+    pattern.loops.length[1] = 7;
+    pattern.loops.length[3] = 9;
+    for (const int step : {0, 4, 70})
+        for (const std::size_t track : {1, 3})
+        {
+            pattern.cells[track][static_cast<std::size_t>(step)].trig = Trig::Full;
+            for (std::size_t n = 0; n < base::kMidiNotesPerStep; ++n)
+                pattern.setLock({static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(track), kNoteSlots[n],
+                                 n == 0 ? 48.0 : 2.0 * static_cast<double>(n)});
+        }
+    pattern.cells[3][8].trig = pattern.cells[3][12].trig = Trig::Full;
+    pattern.setLock({8, 3, LockSlot::Fx3P1, 0.5});
+    pattern.setLock({10, 3, LockSlot::Fx3P1, 0.5});
+    pattern.setLock({12, 3, LockSlot::Fx3P1, 0.5});
+    pattern.follow = {.action = FollowAction::Next, .count = 3};
+    scene.tracks[3].motion = {{.param = "volume", .pattern = 0, .points = {{.position = 1.0, .value = 5.0}}},
+                              {.param = "pan", .pattern = 0, .points = {{.position = 2.0, .value = 6.0}}}};
+    scene.tracks[4].motion = {{.param = "volume", .pattern = 2, .points = {{.position = 3.0, .value = 7.0}}}};
+    return project;
+}
+} // namespace
+
+TEST_CASE("stock project edits: what stock firmware did not touch keeps its DriftOS settings",
+          "[services][interop][sp16x][stock-save][stock-edits]")
+{
+    using namespace model;
+    const auto project = projectToEdit();
+    const auto& ours = project->scenes[0];
+    const auto open = [&](const auto& edit) { return editedInStock(*project, edit); };
+    const auto fifth = [](const Project& p, int step, int track) {
+        return p.scenes[0].patterns[0].lock(step, track, LockSlot::Note5) != nullptr;
+    };
+    const auto none = open([](Project&) {});
+    CHECK(none->scenes[0].tracks[4].name == "T4");
+    CHECK(none->scenes[0].tracks[0].slices.sounds == ours.tracks[0].slices.sounds);
+    CHECK(none->scenes[0].patterns[0] == ours.patterns[0]);
+    const auto sameElsewhere = [&](const Project& p, std::size_t track) { // settings of the other tracks
+        for (std::size_t t = 0; t < ours.tracks.size(); ++t)
+            if (t != track)
+            {
+                INFO("track " << t + 1);
+                CHECK(p.scenes[0].tracks[t] == none->scenes[0].tracks[t]);
+            }
+    };
+
+    SECTION("a knob")
+    {
+        const auto p = open([](Project& q) { q.scenes[0].tracks[4].volume = 7; });
+        CHECK(p->scenes[0].tracks[4].volume == 7);
+        CHECK(p->scenes[0].tracks[4].name == "T4");
+        CHECK(p->scenes[0].tracks[4].lfo == ours.tracks[4].lfo);
+        CHECK(p->scenes[0].patterns == none->scenes[0].patterns);
+        sameElsewhere(*p, 4);
+    }
+    SECTION("a setting that stock had replaced")
+    {
+        REQUIRE(ours.tracks[4].lfo.depth == 127);
+        const auto p = open([](Project& q) { q.scenes[0].tracks[4].lfo.depth = 12; });
+        CHECK(p->scenes[0].tracks[4].lfo.depth == 12);
+        CHECK(p->scenes[0].tracks[4].lfo.triggerOn == ours.tracks[4].lfo.triggerOn);
+        CHECK(p->scenes[0].tracks[9].lfo == ours.tracks[9].lfo);
+    }
+    SECTION("the analog filter")
+    {
+        const auto on = open([](Project& q) {
+            q.scenes[0].afs->enabled = true;
+            q.scenes[0].afs->routeMode = AfsRouteMode::Pre;
+        });
+        CHECK(on->scenes[0].afs->routeMode == AfsRouteMode::Pre);
+        const auto master = open([](Project& q) { q.scenes[0].afs->enabled = true; });
+        CHECK(master->scenes[0].afs->routeMode == AfsRouteMode::Master);
+        CHECK(none->scenes[0].afs->routeMode == AfsRouteMode::Off);
+    }
+    SECTION("the project's analog filter, in scenes without settings of their own")
+    {
+        const auto filtered = projectToEdit();
+        filtered->scenes[0].afs.reset();
+        filtered->settings.afs = {.enabled = true, .routeMode = AfsRouteMode::Off, .sendMode = 1, .sendTrack = 3};
+        SECTION("OFF") {}
+        SECTION("PRE") { filtered->settings.afs.routeMode = AfsRouteMode::Pre; }
+        const auto unedited = editedInStock(*filtered, [](Project&) {});
+        const auto edited = editedInStock(*filtered, [](Project& q) { q.scenes[0].tracks[4].volume = 7; });
+        const auto package = packaged(*filtered);
+        const auto settings = makeProjectSidecar(*filtered, package, -1, {}, true);
+        REQUIRE(settings);
+        const auto opened = importOf(package);
+        REQUIRE(restoreProjectSidecar(settings.value(), package, *opened));
+        for (const auto* p : {unedited.get(), edited.get(), opened.get()})
+            for (const auto& each : p->scenes)
+                CHECK(each.afs == filtered->settings.afs);
+        const auto scene = makeProjectSidecar(*filtered, package, 0);
+        REQUIRE(scene);
+        const auto alone = importOf(package);
+        REQUIRE(restoreProjectSidecar(scene.value(), package, *alone));
+        CHECK(alone->scenes[0].afs == filtered->settings.afs);
+    }
+    SECTION("a step")
+    {
+        const auto more = open([](Project& q) { q.scenes[0].patterns[0].cells[1][9].trig = Trig::Half; });
+        CHECK(more->scenes[0].patterns[0].cells[1][9].trig == Trig::Half);
+        CHECK(fifth(*more, 0, 1));
+        CHECK(fifth(*more, 70, 1));
+        const auto less = open([](Project& q) {
+            q.scenes[0].patterns[0].cells[1][4] = {};
+            std::erase_if(q.scenes[0].patterns[0].locks, [](const auto& l) { return l.step == 4 && l.track == 1; });
+        });
+        CHECK_FALSE(fifth(*less, 4, 1)); // or the notes would come back with a new trig there
+        CHECK(fifth(*less, 0, 1));
+        CHECK(fifth(*less, 70, 1));
+        CHECK(fifth(*less, 4, 3));
+        const auto both = open([](Project& q) {
+            q.scenes[0].patterns[0].cells[3][8] = {};
+            q.scenes[0].patterns[0].cells[3][10].trig = Trig::Full;
+        });
+        const auto locked = [](const Project& p, int step) {
+            return p.scenes[0].patterns[0].lock(step, 3, LockSlot::Fx3P1) != nullptr;
+        };
+        CHECK(locked(*none, 8));
+        CHECK(locked(*none, 10));
+        CHECK_FALSE(locked(*both, 8));
+        CHECK_FALSE(locked(*both, 10));
+        CHECK(locked(*both, 12));
+        const auto hidden = projectToEdit(); // the steps after LENGTH: stock keeps them once a track is muted
+        hidden->scenes[0].patterns[7].setLock({20, 2, LockSlot::Fx3P1, 0.5});
+        const auto muted = editedInStock(*hidden, [&](Project& q) {
+            q.scenes[0].patterns[7].cells = hidden->scenes[0].patterns[7].cells;
+            q.scenes[0].patterns[7].setLock({20, 2, LockSlot::Volume, 55});
+            q.scenes[0].patterns[7].trackMutes[5] = true;
+        });
+        CHECK(muted->scenes[0].patterns[7].lock(20, 2, LockSlot::Fx3P1) != nullptr);
+        const auto elsewhere = editedInStock(*hidden, [](Project& q) { q.scenes[0].tracks[4].volume = 7; });
+        CHECK(elsewhere->scenes[0].patterns[7] == hidden->scenes[0].patterns[7]);
+    }
+    SECTION("a chord")
+    {
+        const auto moved = open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiNote, 50}); });
+        CHECK(moved->scenes[0].patterns[0].lock(4, 1, LockSlot::MidiNote)->value == 50);
+        CHECK(fifth(*moved, 4, 1)); // the others are counted from NOTE
+        const auto other = open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::Note3, 5}); });
+        CHECK_FALSE(fifth(*other, 4, 1));
+        CHECK(fifth(*other, 0, 1));
+        const auto track = open([](Project& q) { q.scenes[0].tracks[1].midi.notes[2] = 8; });
+        CHECK(track->scenes[0].tracks[1].midi.notes == std::array {48, 3, 8, 10, 0, 0, 0, 0});
+        CHECK(track->scenes[0].tracks[1].name == "T1");
+        const auto root = open([](Project& q) { q.scenes[0].tracks[1].midi.notes[0] = 50; });
+        CHECK(root->scenes[0].tracks[1].midi.notes == std::array {50, 3, 7, 10, 14, 17, 21, 24});
+    }
+    SECTION("a cleared track")
+    {
+        const auto p = open([](Project& q) {
+            q.scenes[0].patterns[0].cells[1] = {};
+            std::erase_if(q.scenes[0].patterns[0].locks, [](const auto& l) { return l.track == 1; });
+        });
+        const auto& pattern = p->scenes[0].patterns[0];
+        CHECK(pattern.cells[1][70].empty());
+        CHECK(std::ranges::none_of(pattern.locks, [](const auto& l) { return l.track == 1; }));
+        CHECK(pattern.loops.length[1] == Pattern {}.loops.length[1]);
+        CHECK(pattern.loops.length[3] == 9);
+        CHECK_FALSE(pattern.cells[3][70].empty());
+        CHECK(fifth(*p, 70, 3));
+    }
+    SECTION("copied and moved patterns")
+    {
+        const auto copied = open([](Project& q) {
+            q.scenes[0].patterns[12] = q.scenes[0].patterns[0];
+            q.scenes[5].patterns[3] = q.scenes[0].patterns[0];
+        });
+        CHECK(copied->scenes[0].patterns[0] == ours.patterns[0]);
+        CHECK(copied->scenes[0].patterns[12] == ours.patterns[0]);
+        CHECK(copied->scenes[5].patterns[3] == ours.patterns[0]);
+        const auto moved = open([](Project& q) { std::swap(q.scenes[0].patterns[12], q.scenes[0].patterns[0]); });
+        CHECK(moved->scenes[0].patterns[12] == ours.patterns[0]);
+        CHECK(moved->scenes[0].patterns[0] == none->scenes[0].patterns[12]);
+        const auto varied = open([](Project& q) { // stock copies a pattern without its mutes
+            auto& pattern = q.scenes[0].patterns[12];
+            pattern = q.scenes[0].patterns[0];
+            pattern.trackMutes[2] = true;
+            pattern.cells[1][9].trig = Trig::Full;
+        });
+        CHECK(varied->scenes[0].patterns[0] == ours.patterns[0]);
+        CHECK(varied->scenes[0].patterns[12].trackMutes[2]);
+        CHECK_FALSE(varied->scenes[0].patterns[12].cells[1][9].empty());
+        CHECK_FALSE(varied->scenes[0].patterns[12].cells[1][70].empty());
+        CHECK(varied->scenes[0].patterns[12].loops.length[3] == 9);
+        const auto own = open([](Project& q) { // one step in common is no copy
+            for (const std::size_t step : {0, 9, 11, 13, 15})
+                q.scenes[0].patterns[12].cells[1][step].trig = Trig::Full;
+        });
+        CHECK(own->scenes[0].patterns[12].cells[1][70].empty());
+        const auto deleted = open([](Project& q) { q.scenes[0].patterns[0] = {}; });
+        CHECK(deleted->scenes[0].patterns[0] == Pattern {});
+        CHECK(deleted->scenes[0].tracks[3].motion.empty());
+        CHECK(deleted->scenes[0].tracks[4].motion == ours.tracks[4].motion);
+    }
+    SECTION("recorded motion")
+    {
+        CHECK(none->scenes[0].tracks[3].motion == ours.tracks[3].motion);
+        const auto lanes = [](const Project& p, std::size_t scene, std::size_t track) {
+            std::vector<int> all;
+            for (const auto& lane : p.scenes[scene].tracks[track].motion)
+                all.push_back(lane.pattern);
+            return all;
+        };
+        const auto moved = open([](Project& q) { std::swap(q.scenes[0].patterns[12], q.scenes[0].patterns[0]); });
+        CHECK(lanes(*moved, 0, 3) == std::vector {12, 12});
+        CHECK(lanes(*moved, 0, 4) == std::vector {2});
+        const auto copied = open([](Project& q) { q.scenes[5].patterns[3] = q.scenes[0].patterns[0]; });
+        CHECK(lanes(*copied, 0, 3) == std::vector {0, 0});
+        CHECK(lanes(*copied, 5, 3) == std::vector {3, 3});
+        const auto cleared = open([](Project& q) { q.scenes[0].patterns[0].cells[3] = {}; });
+        CHECK(lanes(*cleared, 0, 3).empty());
+        const auto type = open([](Project& q) { q.scenes[0].tracks[3].type = TrackType::Sample; });
+        CHECK(lanes(*type, 0, 3).empty());
+        CHECK(lanes(*type, 0, 4) == std::vector {2});
+    }
+    SECTION("patterns that are nearly alike")
+    {
+        const auto variants = projectToEdit();
+        auto& patterns = variants->scenes[0].patterns;
+        for (const std::size_t p : {10, 11})
+        {
+            patterns[p] = patterns[0];
+            patterns[p].cells[3][20 + p].trig = Trig::Full;
+            patterns[p].loops.length[3] = static_cast<int>(p);
+        }
+        const auto p = editedInStock(*variants, [](Project& q) {
+            auto& all = q.scenes[0].patterns;
+            all[14] = all[10];
+            for (const std::size_t each : {0, 10, 11, 14})
+                all[each].cells[1][9].trig = Trig::Full;
+        });
+        const auto loop = [&p](std::size_t at) { return p->scenes[0].patterns[at].loops.length[3]; };
+        CHECK(loop(0) == 9);
+        CHECK(loop(10) == 10);
+        CHECK(loop(11) == 11);
+        CHECK(loop(14) == 10);
+        const auto same = editedInStock(*variants, [](Project& q) { // edited until it is the same as another
+            q.scenes[0].patterns[0].cells[3][30].trig = Trig::Full;
+        });
+        CHECK(same->scenes[0].patterns[0].loops.length[3] == 9);
+    }
+    SECTION("copied, moved and cleared scenes")
+    {
+        const auto moved = open([](Project& q) {
+            std::swap(q.scenes[6], q.scenes[0]);
+            q.scenes[6].tracks[4].volume = 7;
+        });
+        CHECK(moved->scenes[6].tracks[4].volume == 7);
+        CHECK(moved->scenes[6].tracks[4].name == "T4");
+        CHECK(moved->scenes[6].patterns[0] == ours.patterns[0]);
+        CHECK(moved->scenes[0].tracks[4].name.empty());
+        CHECK(moved->scenes[0].patterns[0].cells[1][70].empty());
+        const auto cleared = open([](Project& q) {
+            q.scenes[6] = q.scenes[0];
+            q.scenes[0] = {};
+        });
+        CHECK(cleared->scenes[6].tracks[4].name == "T4");
+        CHECK(cleared->scenes[0].tracks[4].name.empty());
+        CHECK(cleared->scenes[0].patterns[0].cells[1][70].empty());
+        const auto sparse = projectToEdit(); // a blank scene has nothing in common with any other
+        sparse->scenes[3].tracks[2].type = TrackType::Midi;
+        sparse->scenes[3].tracks[2].name = "LEAD";
+        for (const std::size_t step : {0, 3, 6, 9, 12})
+            sparse->scenes[3].patterns[0].cells[2][step].trig = Trig::Full;
+        const auto fewer = editedInStock(*sparse, [](Project& q) {
+            for (const std::size_t step : {3, 6, 9, 12})
+                q.scenes[3].patterns[0].cells[2][step] = {};
+        });
+        CHECK(fewer->scenes[3].tracks[2].name == "LEAD");
+        const auto named = projectToEdit(); // stock sees nothing in this scene
+        named->scenes[3].tracks[2].name = "LEAD";
+        const auto started = editedInStock(*named, [](Project& q) { q.scenes[3].patterns[0].cells[2][0].trig = Trig::Full; });
+        CHECK(started->scenes[3].tracks[2].name == "LEAD");
+    }
+    SECTION("another kind of track")
+    {
+        const auto p = open([](Project& q) { q.scenes[0].tracks[1].type = TrackType::Sample; });
+        CHECK(p->scenes[0].tracks[1].type == TrackType::Sample);
+        CHECK(p->scenes[0].tracks[1].name.empty());
+        CHECK(p->scenes[0].patterns[0].cells[1][70].empty());
+        CHECK_FALSE(p->scenes[0].patterns[0].cells[3][70].empty());
+        sameElsewhere(*p, 1);
+    }
+    SECTION("another effect")
+    {
+        REQUIRE(none->scenes[0].sendFx.shiftParams);
+        const auto knob = open([](Project& q) { q.scenes[0].sendFx.params[1] = 0.6; });
+        CHECK(knob->scenes[0].sendFx.shiftParams == ours.sendFx.shiftParams);
+        const auto p = open([](Project& q) { q.scenes[0].sendFx.type = EffectType::Flanger; });
+        CHECK(p->scenes[0].sendFx.type == EffectType::Flanger);
+        CHECK_FALSE(p->scenes[0].sendFx.shiftParams);
+        CHECK(p->scenes[0].masterFx.lookAhead);
+        const auto hidden = editedInStock(*project, [](Project& q) { q.scenes[0].tracks[6].insertFx[0].params[1] = 0.9; }, false);
+        CHECK(hidden->scenes[0].tracks[6].insertFx[0] == ours.tracks[6].insertFx[0]);
+        const auto copied = open([](Project& q) { q.scenes[0].tracks[6].insertFx[0].params = {0.1, 0.2, 0.3}; }); // a track copied over it
+        CHECK(copied->scenes[0].tracks[6].insertFx[0].type == EffectType::Off);
+        const auto replaced = open([](Project& q) { q.scenes[0].tracks[6].insertFx[0].type = EffectType::Flanger; });
+        CHECK(replaced->scenes[0].tracks[6].insertFx[0].type == EffectType::Flanger);
+    }
+    SECTION("slices and another sample")
+    {
+        const auto scrolled = open([](Project& q) { q.scenes[0].tracks[0].slices.padOffset = 2; });
+        CHECK(scrolled->scenes[0].tracks[0].slices.padOffset == 2);
+        CHECK(scrolled->scenes[0].tracks[0].slices.sounds == ours.tracks[0].slices.sounds);
+        const auto cut = open([](Project& q) { q.scenes[0].tracks[0].slices.gridCount = 16; });
+        CHECK(cut->scenes[0].tracks[0].slices.sounds.empty());
+        CHECK(cut->scenes[0].tracks[0].playback.sourceBpm == 93);
+        const auto other = open([](Project& q) {
+            q.samples.push_back({"other", "$Ext0/%Smp/snare.wav", "snare.wav"});
+            q.scenes[0].tracks[0].playback.sample = "other";
+        });
+        CHECK(other->scenes[0].tracks[0].slices.sounds.empty());
+        CHECK(other->scenes[0].tracks[0].playback.sourceBpm == 0);
+        CHECK(other->scenes[0].tracks[0].name == "T0");
+    }
+}
+
+TEST_CASE("stock project edits: another project does not get the settings", "[services][interop][sp16x][stock-save][stock-edits]")
+{
+    ExportOptions options;
+    options.sampleUrl = [](const model::SampleRef& ref) -> std::optional<std::string> { return ref.path; };
+    const auto stock = [&](const model::Project& project) {
+        auto saved = exportTree(project, nullptr, options);
+        REQUIRE(saved);
+        return std::move(saved->tree);
+    };
+    const auto merge = [&](const model::Project& project, const model::Project& saved, const InCommon& least, InCommon& found) {
+        const auto package = packaged(project);
+        const auto settings = makeProjectSidecar(project, package, -1, {}, true);
+        REQUIRE(settings);
+        return editedSidecar(settings.value(), package, stock(saved), least, &found);
+    };
+    const auto project = projectToEdit();
+    InCommon found;
+    SECTION("one with other tracks and steps")
+    {
+        const auto other = model::newProject();
+        for (std::size_t t = 0; t < other->scenes[0].tracks.size(); ++t)
+        {
+            other->scenes[0].tracks[t].type = t % 3 == 0 ? model::TrackType::Midi : model::TrackType::Sample;
+            other->scenes[0].tracks[t].volume = 3;
+            other->scenes[0].patterns[1].cells[t][3].trig = model::Trig::Full;
+        }
+        const auto merged = merge(*project, *other, {16, 0.5}, found);
+        REQUIRE_FALSE(merged);
+        CHECK(merged.error().message == "The project has too little in common with its package");
+        CHECK(found.share < 0.5);
+        CHECK_FALSE(merge(*other, *project, {16, 0.5}, found));
+    }
+    SECTION("two that hold next to nothing")
+    {
+        const auto small = model::newProject(), blank = model::newProject();
+        small->scenes[0].tracks[0].name = "KICK";
+        small->scenes[0].tracks[0].volume = 90;
+        CHECK_FALSE(merge(*small, *blank, {1, 0.5}, found));
+        CHECK_FALSE(merge(*blank, *project, {1, 0.5}, found));
+        CHECK_FALSE(merge(*project, *blank, {1, 0.5}, found));
+        CHECK(found.values == 0);
+        CHECK(found.share == 0);
+        CHECK(merge(*small, *small, {1, 0.5}, found));
+        CHECK(found.values == 1);
+        CHECK(found.share == 1);
+        CHECK_FALSE(merge(*small, *small, {16, 0.5}, found));
+        CHECK(contentOf(*importOf(stock(*blank))) == 0);
+        CHECK(contentOf(*importOf(stock(*small))) == 1);
+        blank->samples.push_back({"kick", "$Int0/%Smp/kick.wav", "kick.wav"});
+        blank->scenes[0].tracks[0].playback.sample = "kick";
+        CHECK(contentOf(*importOf(stock(*blank))) == 0); // many projects use the same sounds
+    }
+    SECTION("but much deleted, or much added, is still the same project")
+    {
+        const auto part = importOf(packaged(*project));
+        for (std::size_t t = 4; t < 16; ++t)
+            part->scenes[0].tracks[t] = {};
+        for (std::size_t s = 1; s < part->scenes.size(); ++s)
+            part->scenes[s] = {};
+        CHECK(merge(*project, *part, {16, 0.75}, found));
+        CHECK(merge(*part, *project, {16, 0.75}, found));
+        CHECK(merge(*project, *importOf(packaged(*project)), {16, 0.95}, found));
+    }
+}
+
+TEST_CASE("stock project sidecar: an early export's insert REVERB is not taken for the plate after a save in stock",
+          "[services][interop][sp16x][stock-save]")
+{
+    const auto project = projectStockRewrites();
+    auto package = packaged(*project);
+    project->scenes[0].tracks[3].insertFx[1] = {.type = model::EffectType::Reverb, .params = {0.5}};
+    int track = 0;
+    const std::function<void(Node&)> name = [&](Node& node) { // as releases before the plate wrote it
+        const auto [base, suffix] = splitSuffix(node.type);
+        if (base == "InsertFx" && suffix == 1 && track++ == 3)
+            for (auto& [key, value] : node.props)
+                if (key == "effectType")
+                    value.s = "Reverb";
+        for (auto& child : node.children)
+            name(child);
+    };
+    name(package);
+    REQUIRE(importOf(package)->scenes[0].tracks[3].insertFx[1].type == model::EffectType::PlateReverb);
+    const auto settings = makeProjectSidecar(*project, package, -1, {}, true);
+    REQUIRE(settings);
+    auto saved = package;
+    saveAsStock(saved, 0);
+    auto back = importOf(saved);
+    REQUIRE(restoreProjectSidecar(settings.value(), saved, *back));
+    CHECK(back->scenes[0].tracks[3].insertFx[1].type == model::EffectType::Reverb);
 }
 
 TEST_CASE("stock project sidecar: a plain stock project still needs none", "[services][interop][sp16x][stock-save]")

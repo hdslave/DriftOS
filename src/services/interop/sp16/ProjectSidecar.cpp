@@ -4,6 +4,7 @@
 #include "model/LfoLaw.h"
 #include "model/MusicTime.h"
 #include "params/Params.h"
+#include "services/interop/sp16/StockEdits.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/store/Bundle.h"
@@ -73,16 +74,21 @@ bool cutToFourNotes(cbor::Value& project)
     return cut;
 }
 
-Result<cbor::Value> stockValue(const Node& tree, model::Project& project, bool legacySwing = false)
+// Both hashes keep the reading the earlier sidecars were written with: a track insert's "Reverb" as REVERB (the importer
+// now reads it as PLATE REVERB, and nothing else in a stock project becomes a plate).
+void asHashed(model::Project& project)
 {
     project.origin = {}; // importer version and the file name are not stock project fields
-    // The hash keeps the reading the earlier sidecars were written with: a track insert's "Reverb" as REVERB (the
-    // importer now reads it as PLATE REVERB, and nothing else in a stock project becomes a plate).
     for (auto& scene : project.scenes)
         for (auto& track : scene.tracks)
             for (std::size_t i = 0; i < ir::kStockInserts; ++i)
                 if (track.insertFx[i].type == EffectType::PlateReverb)
                     track.insertFx[i].type = EffectType::Reverb;
+}
+
+Result<cbor::Value> stockValue(const Node& tree, model::Project& project, bool legacySwing = false)
+{
+    asHashed(project);
     if (legacySwing)
     {
         MigrationReport report;
@@ -181,6 +187,16 @@ bool stockDropsSteps(const model::Pattern& p)
            });
 }
 
+// The analog filter's route is OFF in a scene that never used it. Stock makes it MASTER in every scene that is selected
+// in the first project after power-on.
+bool routeOff(const model::AfsSettings& afs) { return afs.routeMode == model::AfsRouteMode::Off; }
+
+// A scene without settings of its own is exported with the project's.
+const model::AfsSettings& afsOf(const model::Project& project, std::size_t scene)
+{
+    return project.scenes[scene].afs ? *project.scenes[scene].afs : project.settings.afs;
+}
+
 // Whether `stock`, the project as read from a stock file, has stock firmware's replacement for a value of `project`.
 bool replacedByStock(const model::Project& project, const model::Project& stock)
 {
@@ -189,49 +205,20 @@ bool replacedByStock(const model::Project& project, const model::Project& stock)
         found = found || a != b;
     });
     for (std::size_t s = 0; s < project.scenes.size() && ! found; ++s)
+        found = routeOff(afsOf(project, s)) && ! routeOff(afsOf(stock, s));
+    for (std::size_t s = 0; s < project.scenes.size() && ! found; ++s)
         for (std::size_t p = 0; p < project.scenes[s].patterns.size() && ! found; ++p)
             found = stockStepsEmpty(stock.scenes[s].patterns[p]) && ! stockStepsEmpty(project.scenes[s].patterns[p]);
     return found;
 }
 
 // A hash of the stock project that stays the same when stock firmware saves it without an edit. `read` is what the
-// importer reads from the file. Besides the settings above, stock keeps effect knobs in single precision, gives the
-// current scene of the first project after power-on the AS-1 route MASTER for OFF, and moves a package's samples from
-// the temporary folder to one of their own. The selected scene and pattern are no edit either.
+// importer reads from the file.
 std::string stockSavedFingerprint(const model::Project& read)
 {
     const auto project = std::make_unique<model::Project>(read);
-    forEachStockRewrite(*project, *project, [](auto& value, auto&, const auto& stock) { value = stock(value); });
-    const auto single = [](EffectSlot& slot) {
-        for (auto& v : slot.params)
-            v = static_cast<double>(static_cast<float>(v));
-    };
-    const auto leaf = [](std::string& url) {
-        if (url.find("/%Tmp/") != std::string::npos || url.find("/%Smp/[Imported]/") != std::string::npos)
-            url.erase(0, url.find_last_of('/') + 1);
-    };
-    project->settings.currentScene = project->settings.currentPattern = 0;
-    for (auto& sample : project->samples)
-    {
-        leaf(sample.id);
-        leaf(sample.path);
-    }
-    for (auto& scene : project->scenes)
-    {
-        for (auto& pattern : scene.patterns)
-            if (stockDropsSteps(pattern))
-                clearStockSteps(pattern);
-        single(scene.sendFx);
-        single(scene.masterFx);
-        if (scene.afs && scene.afs->routeMode == model::AfsRouteMode::Off)
-            scene.afs->routeMode = model::AfsRouteMode::Master;
-        for (auto& track : scene.tracks)
-        {
-            leaf(track.playback.sample);
-            for (std::size_t i = 0; i < ir::kStockInserts; ++i)
-                single(track.insertFx[i]);
-        }
-    }
+    asHashed(*project);
+    asStockSaves(*project);
     return fingerprintOf(store::toCbor(*project));
 }
 
@@ -244,7 +231,9 @@ bool needsNativeSlot(EffectType type, bool bus) noexcept
 
 void copyEffectExtras(const EffectSlot& from, EffectSlot& to, bool bus)
 {
-    if (needsNativeSlot(from.type, bus) && to.type == EffectType::Off)
+    // Releases that exported a track's REVERB by its stock name left a slot that now reads as PLATE REVERB.
+    if (needsNativeSlot(from.type, bus) &&
+        (to.type == EffectType::Off || (from.type == EffectType::Reverb && to.type == EffectType::PlateReverb)))
     {
         to = from;
         if (to.type == EffectType::Plugin)
@@ -522,6 +511,43 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
                                            model::Project& project, MigrationReport* notes, const char* source);
 } // namespace
 
+// Besides the settings above, stock keeps effect knobs in single precision and moves a package's samples from the
+// temporary folder to one of their own. The selected scene and pattern are no edit either.
+void asStockSaves(model::Project& project)
+{
+    forEachStockRewrite(project, project, [](auto& value, auto&, const auto& stock) { value = stock(value); });
+    const auto single = [](EffectSlot& slot) {
+        for (auto& v : slot.params)
+            v = static_cast<double>(static_cast<float>(v));
+    };
+    const auto leaf = [](std::string& url) {
+        if (url.find("/%Tmp/") != std::string::npos || url.find("/%Smp/[Imported]/") != std::string::npos)
+            url.erase(0, url.find_last_of('/') + 1);
+    };
+    project.settings.currentScene = project.settings.currentPattern = 0;
+    for (auto& sample : project.samples)
+    {
+        leaf(sample.id);
+        leaf(sample.path);
+    }
+    for (auto& scene : project.scenes)
+    {
+        for (auto& pattern : scene.patterns)
+            if (stockDropsSteps(pattern))
+                clearStockSteps(pattern);
+        single(scene.sendFx);
+        single(scene.masterFx);
+        if (scene.afs && routeOff(*scene.afs))
+            scene.afs->routeMode = model::AfsRouteMode::Master;
+        for (auto& track : scene.tracks)
+        {
+            leaf(track.playback.sample);
+            for (std::size_t i = 0; i < ir::kStockInserts; ++i)
+                single(track.insertFx[i]);
+        }
+    }
+}
+
 bool isDriftSidecar(std::span<const std::byte> bytes)
 {
     return sidecarKind(bytes) != SidecarKind::Foreign;
@@ -617,6 +643,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     {
         alone = std::make_unique<model::Project>();
         alone->scenes.front() = project.scenes[static_cast<std::size_t>(sourceScene)];
+        alone->settings.afs = project.settings.afs;
     }
     const auto& ours = alone ? *alone : project;
     if (! repacked && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
@@ -631,6 +658,9 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     auto own = std::make_unique<model::Project>();
     forEachStockRewrite(ours, *own, [](const auto& value, auto& kept, const auto&) { kept = value; });
     for (std::size_t s = 0; s < ours.scenes.size(); ++s)
+        if (routeOff(afsOf(ours, s)))
+            own->scenes[s].afs = afsOf(ours, s);
+    for (std::size_t s = 0; s < ours.scenes.size(); ++s)
         for (std::size_t p = 0; p < ours.scenes[s].patterns.size(); ++p)
             if (const auto& pattern = ours.scenes[s].patterns[p]; stockDropsSteps(pattern))
                 copyStockSteps(pattern, own->scenes[s].patterns[p]);
@@ -639,6 +669,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("stock", fingerprintOf(hashed.value()));
     value.set("stockSaved", stockSavedFingerprint(*read.value().project));
     value.set("own", store::toCbor(*own));
+    if (project.origin.format.empty() || ! project.origin.contentId.empty())
+        value.set("from", project.origin.contentId);
     value.set("extras", std::move(data));
     if (repacked)
         value.set("repacked", cbor::Value(true)); // stock may later strip the inline copy
@@ -701,6 +733,56 @@ Result<Bytes> packageSidecar(std::span<const std::byte> bytes, const Node& packa
     auto stock = package;
     asStockReads(stock);
     return makeProjectSidecar(*read->project, stock, -1, layout.value(), sidecarKind(bytes) == SidecarKind::Repacked);
+}
+
+Result<Bytes> editedSidecar(std::span<const std::byte> bytes, const Node& package, const Node& saved, const InCommon& least,
+                            InCommon* found)
+{
+    auto given = package;
+    asStockReads(given);
+    auto full = importTree(package), before = importTree(given), now = importTree(saved);
+    for (const auto* read : {&full, &before, &now})
+        if (! *read)
+            return read->error();
+    if (auto restored = restoreProjectSidecar(bytes, package, *full->project); ! restored)
+        return restored.error();
+    const auto packed = std::make_unique<const model::Project>(*before->project);
+    asStockSaves(*before->project);
+    asStockSaves(*now->project);
+    // Stock drops the steps of a pattern that looks unused. If they are there, it did not look so any more.
+    for (std::size_t s = 0; s < packed->scenes.size(); ++s)
+        for (std::size_t p = 0; p < packed->scenes[s].patterns.size(); ++p)
+            if (stockStepsEmpty(before->project->scenes[s].patterns[p]) && ! stockStepsEmpty(now->project->scenes[s].patterns[p]))
+                copyStockSteps(packed->scenes[s].patterns[p], before->project->scenes[s].patterns[p]);
+    const auto common = inCommon(*before->project, *now->project);
+    if (found != nullptr)
+        *found = common;
+    if (! common.atLeast(least))
+        return Result<Bytes>::failure("The project has too little in common with its package");
+    takeStockEdits(*full->project, *before->project, *now->project);
+    return makeProjectSidecar(*full->project, saved);
+}
+
+Result<std::string> stockSaveId(const Node& stock)
+{
+    const auto read = importTree(stock, {.layout = {.delayOption = true}});
+    if (! read)
+        return read.error();
+    return stockSavedFingerprint(*read->project);
+}
+
+std::string stockSaveId(std::span<const std::byte> sidecar)
+{
+    const auto decoded = cbor::decode(sidecar);
+    const auto* id = decoded ? decoded->find("stockSaved") : nullptr;
+    return id != nullptr && id->isText() ? id->asText() : std::string {};
+}
+
+std::optional<std::string> sidecarSource(std::span<const std::byte> sidecar)
+{
+    const auto decoded = cbor::decode(sidecar);
+    const auto* from = decoded ? decoded->find("from") : nullptr;
+    return from != nullptr && from->isText() ? std::optional(from->asText()) : std::nullopt;
 }
 
 Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock,
@@ -806,6 +888,9 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
             if (replaced(ours) != ours && value == replaced(ours))
                 value = ours;
         });
+        for (std::size_t s = 0; s < project.scenes.size(); ++s)
+            if (project.scenes[s].afs && own->scenes[s].afs)
+                project.scenes[s].afs = own->scenes[s].afs;
         for (std::size_t s = 0; s < project.scenes.size(); ++s) // an older package's falling saw, see asStockReads
             for (std::size_t t = 0; t < project.scenes[s].tracks.size(); ++t)
                 if (auto& shape = project.scenes[s].tracks[t].lfo.shape;

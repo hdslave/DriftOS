@@ -817,13 +817,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   available, its `.prj.sp16x` sidecar. DriftOS restores these settings only when the stock fingerprint matches.
   When you reopen a matching package, settings you switched off in DriftOS stay off even if the imported
   project still contains the other app's original values.
-  Stock firmware saves an opened package as a `.prj` without these settings. Keep the package under the same name,
-  beside the `.prj` or in `PIONEER DJ SAMPLER/Projects/` on the connected stick: DriftOS takes the settings from it
-  when you open the `.prj`, and puts back the LFO settings, pattern lengths under 4 steps and other values that stock
-  replaces when it saves. This works for packages from earlier releases too, as long as nothing was edited in stock.
-  Selecting another scene or pattern is no edit. Stock can also turn a scene's AS-1 route from OFF to MASTER when it
-  saves, and that one stays as stock left it. An edited project opens as stock saved it, without the DriftOS settings,
-  so **keep a native copy before editing in stock**.
+  Stock firmware saves an opened package as a `.prj` without these settings. Keep the package beside the `.prj` or in
+  `PIONEER DJ SAMPLER/Projects/` on the connected stick: DriftOS takes the settings from it when you open the `.prj`.
+  It also puts back the LFO settings, the analog filter's OFF route, pattern lengths under 4 steps and other values
+  that stock replaces when it saves. Packages from earlier releases work too.
   If another app owns the sidecar, the package keeps that file byte-for-byte. DriftOS then stores its extras only
   inside the package's project.
   After edits, the other app may reject its original sidecar if its fingerprint no longer matches. The shared
@@ -832,6 +829,13 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   bars of a package. Saving a package again in `v0.0.5-alpha` also drops per-pattern MIDI programs.
   Builds without TWO BAND open that mode in a package as MASTER TEMPO and skip its stretch locks.
   Re-saving a package in a build that predates GENERATE drops its generator settings.
+- **Projects edited in stock** keep the edits, and the DriftOS settings of everything the edits left alone. Copied
+  patterns and scenes bring their DriftOS settings along, recorded motion included. Where an edit contradicts them,
+  stock's version counts: changing notes 2–4 of a chord drops notes 5–8, clearing a track's steps drops its bars 5–8,
+  and another effect, track type or slice grid starts without the old one's DriftOS settings. After a save under a new
+  name, DriftOS looks for the package with the same contents among the 32 newest in those folders. If less than half
+  of a project is left (a quarter may differ after a new name), or there is next to nothing in it to compare, it opens
+  as stock saved it. The import report names the package. **Keep a native copy before editing in stock.**
 - **Opening a native project from a newer build.** If the file format is supported, you can keep editing.
   DriftOS uses defaults for unfamiliar settings and skips locks it cannot identify. SAVE tells you how many
   values it replaced in the parts it rewrote. Use SAVE AS with a new name to keep the original intact.

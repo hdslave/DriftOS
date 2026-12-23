@@ -3,9 +3,12 @@
 #pragma once
 
 #include "services/interop/sp16/Importer.h"
+#include "services/interop/sp16/StockEdits.h"
 #include "services/interop/sp16/ValueTreeCodec.h"
 
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -30,6 +33,19 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
 // A package's DriftOS settings as they apply to the .prj stock firmware saves from it. Releases up to 0.0.7 wrote them
 // without the values stock replaces in that save: those are worked out from the package's own project.
 Result<std::vector<std::byte>> packageSidecar(std::span<const std::byte> bytes, const Node& package);
+
+// The settings of `package` as they apply to `saved`, a project stock firmware saved from it with edits (StockEdits.h).
+// Fails when the two have less than `least` in common. `found`, when given, gets what they have.
+Result<std::vector<std::byte>> editedSidecar(std::span<const std::byte> bytes, const Node& package, const Node& saved,
+                                             const InCommon& least, InCommon* found = nullptr);
+
+// Makes the changes that a save in stock firmware brings without an edit.
+void asStockSaves(model::Project& project);
+// The same text for a stock project before and after such a save, and the one a sidecar was made for ("" = none).
+Result<std::string> stockSaveId(const Node& stock);
+std::string stockSaveId(std::span<const std::byte> sidecar);
+// The content id of the stock file a sidecar's project was imported from: "" = made in DriftOS, none = not known.
+std::optional<std::string> sidecarSource(std::span<const std::byte> sidecar);
 
 struct ProjectExtras
 {
