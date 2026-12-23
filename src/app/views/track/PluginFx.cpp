@@ -2,6 +2,7 @@
 
 #include "app/PluginHost.h"
 #include "app/UiRouter.h"
+#include "app/views/track/PluginParam.h"
 #include "app/views/track/TrackShared.h"
 
 #include "base/os/Time.h"
@@ -15,7 +16,6 @@
 #include "plugin/lv2/Metadata.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -42,12 +42,6 @@ const std::array<std::array<std::string, kControls>, base::kFxSlotCount>& keyNam
         return n;
     }(); // rt-ok: message-thread constant table, built at first use
     return names;
-}
-
-bool lessNoCase(const std::string& a, const std::string& b)
-{
-    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y)
-                                        { return std::tolower(x) < std::tolower(y); });
 }
 
 std::string_view pluginFormat(std::string_view id) noexcept
@@ -247,6 +241,33 @@ const gui::ColumnSpec* PluginFx::spec(std::string_view key) const
     return &s;
 }
 
+std::string_view PluginFx::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    int slot = 0, control = 0, scene = 0, track = 0;
+    if (! parse(key, slot, control))
+        return {};
+    const int unit = base::insertFxUnit(static_cast<base::FxSlot>(slot));
+    if (unit < 0)
+        return {}; // SEND and MASTER belong to no track
+    sceneTrackOf(scope, scene, track);
+    const auto l = live(slot, scene, track);
+    const auto* p = l.controls != nullptr ? l.controls->paramFor(encoderFor(control), control >= base::kKnobs) : nullptr;
+    if (! assignable(p))
+        return {};
+    auto it = keys_.find(key);
+    if (it == keys_.end())
+        it = keys_.emplace(std::string(key), Key{}).first;
+    auto& k = it->second;
+    if (k.motionOf != l.instance || k.motionGeneration != l.generation || k.motionId != p->id)
+    {
+        k.motionKey = track::motionKey(*l.instance, unit, p->id);
+        k.motionOf = l.instance;
+        k.motionGeneration = l.generation;
+        k.motionId = p->id;
+    }
+    return k.motionKey;
+}
+
 float PluginFx::get(std::string_view key, std::uint16_t scope) const
 {
     int slot = 0, control = 0, scene = 0, track = 0;
@@ -313,14 +334,15 @@ const gui::popups::FxPluginSelectView* PluginFx::fillSelect(bool scan)
                     if (std::any_of(owned_.begin(), owned_.end(), [&](const Owned& o) { return o.id == p.info.id; }))
                         continue; // the first binary that has it, as the scanner's plugin() lookup
                     owned_.push_back({p.info.id, p.info.name.empty() ? p.info.id : p.info.name, p.info.vendor,
-                                      p.info.id.starts_with(plugin::lv2::kIdPrefix) ? f.path : std::string {}});
+                                      p.info.id.starts_with(plugin::lv2::kIdPrefix) ? f.path : std::string {},
+                                      p.info.version});
                 }
             }
         std::stable_sort(owned_.begin(), owned_.end(),
-                         [](const Owned& a, const Owned& b) { return lessNoCase(a.name, b.name); });
+                         [](const Owned& a, const Owned& b) { return gui::pluginBefore(a.id, a.name, b.id, b.name); });
         choices_.clear();
         for (const auto& o : owned_)
-            choices_.push_back({o.id, o.name, o.vendor, pluginFormat(o.id)});
+            choices_.push_back({o.id, o.name, o.vendor, pluginFormat(o.id), o.version});
     }
     select_.plugins = choices_;
     select_.scanning = host->scanning();

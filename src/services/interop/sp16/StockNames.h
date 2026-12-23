@@ -111,7 +111,7 @@ inline constexpr Name<EffectType> kEffects[] = {
 };
 inline constexpr Name<model::LfoShape> kShapes[] = {
     {"Sine", model::LfoShape::Sine},       {"Triangle", model::LfoShape::Triangle}, {"SawUp", model::LfoShape::SawUp},
-    {"SawDown", model::LfoShape::SawDown}, {"Saw", model::LfoShape::SawDown},       {"Square", model::LfoShape::Square},
+    {"Saw", model::LfoShape::SawDown},     {"SawDown", model::LfoShape::SawDown},   {"Square", model::LfoShape::Square},
     {"Random", model::LfoShape::Random},   {"Pulse25", model::LfoShape::Pulse25},   {"Pulse12", model::LfoShape::Pulse12},
 };
 inline constexpr Name<model::LfoTriggerMode> kLfoTriggerModes[] = {{"Free", model::LfoTriggerMode::Free},

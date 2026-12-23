@@ -31,6 +31,7 @@ BOOT_IMAGE = "autoexec.bin"
 BOOT_SECTOR = 512
 PLUGIN_DOCS = "PluginDocs"
 PLUGIN_DOC_FILES = {"INSTALL.txt", "README.md", "THIRD_PARTY.md"}
+RETIRED_COLUMNS = ("old file", "replacement", "release", "sha256")
 MAX_RELEASE_BYTES = 200 * 1024 * 1024
 PROJECT = re.compile(r"^\s*project\(\s*([a-z][a-z0-9-]*)\s+VERSION\s+([0-9][0-9A-Za-z.+-]*)", re.M)
 ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
@@ -290,6 +291,22 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
     return "\n".join(lines)
 
 
+def retired_text(path: pathlib.Path, files: dict[str, tuple[bytes, int]]) -> bytes:
+    """The list of old file names and their replacements (RETIRED.tsv). DriftOS Setup removes an old file when the
+    package holds its replacement (tools/driftos-setup/setup_core.py, retired_files)."""
+    text = path.read_bytes()
+    for number, line in enumerate(text.decode("utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != len(RETIRED_COLUMNS):
+            raise Refused(f"{path}:{number}: expected {', '.join(RETIRED_COLUMNS)}")
+        old, replacement = fields[:2]
+        if old in files and replacement in files:
+            raise Refused(f"{old} is bundled beside its replacement {replacement}")
+    return text
+
+
 def read_bootmenu_pin(path: pathlib.Path) -> dict[str, str]:
     rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.lstrip().startswith("#")]
@@ -437,12 +454,13 @@ Back up your library separately. Never format a stick that contains your music.
 Select the stick in Setup. Choose the published release, or choose Use a downloaded ZIP and select
 {name}-{version}-stick.zip and {name}-{version}.sha256 from the same release or build. For a GitHub Actions
 build, extract the outer stick-package archive on your computer first. Keep the inner stick ZIP intact.
-The separate driftos-setup.sha256 file checks the installers.
+Setup installs the version it includes without an internet connection.
 
 Choose Review changes, then Install now or Update now and confirm. Setup backs up overwritten files on the
-computer and stick. Check any unknown boot menu or conflicting files it kept before starting the SP-16.
-Wait for verification and eject the stick safely. If a copy is interrupted, reconnect the stick and choose
-Recover update before booting the SP-16.
+computer and stick. When a bundled plug-in has a new file name, Setup backs up the old file and removes it once the
+new one is installed. It keeps and names an old file that it does not recognize or cannot remove. Check any
+unknown boot menu or conflicting files it kept before starting the SP-16. Wait for verification and eject the
+stick safely. If a copy is interrupted, reconnect the stick and choose Recover update before booting the SP-16.
 
 For manual installation on an empty, backed-up FAT32 USB stick, unzip this archive at its root. It installs the boot menu ({BOOT_IMAGE}), the {name}
 executable and the bundled CLAP plug-ins, so a blank stick needs nothing else. Keep both files named as they are.
@@ -464,6 +482,8 @@ the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later. Update bo
 For a manual update, back up the entire stick and extract the ZIP into a temporary folder on your computer.
 Merge files individually. Preserve custom plug-ins, settings and any edited MIDI/presets.tsv. On a Mac,
 Finder's Replace can delete a whole folder and its contents. Keep {name}-data/ and Plugins/ intact.
+RETIRED.tsv beside this file lists old file names and their replacements. If both files are on the stick, delete
+the old one. Projects and presets are not affected.
 
 The app saves new projects in Projects/ and new samples in Samples/ at the root of the boot stick.
 OPEN and BROWSE still find the earlier library under {name}-data/, which also holds the app settings.
@@ -515,6 +535,7 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
         raise Refused(f"{bank.name}: MIDI_CHORD_SETS must be a UTF-8 DriftOS Chords 1 bank of at most 1 MiB")
     files[f"{name}-data/{name}/Chords/MIDI.tsv"] = (data, 0o644)
     files[f"{docs}/PLUGINS.txt"] = (add_plugins(files, pins).encode(), 0o644)
+    files[f"{docs}/RETIRED.tsv"] = (retired_text(ROOT / "tools" / "retired-plugins.tsv", files), 0o644)
     bootmenu = add_bootmenu(files, docs, ident)
 
     when = stamp()

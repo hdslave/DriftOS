@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <optional>
 
 namespace engine::seq
 {
@@ -200,7 +201,11 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             GenStep* gs = generate ? &genStep(spec, stored, s - g.start, g.length, clock, t) : nullptr;
             if (gs != nullptr && gs->heard)
                 continue;
-            const GenDecision d = gs != nullptr ? heardDecision(*gs, spec, stored, t) : GenDecision {};
+            static constexpr GenDecision kStored {};
+            std::optional<GenDecision> generated;
+            if (gs != nullptr)
+                generated = heardDecision(*gs, spec, stored, t);
+            const GenDecision& d = generated ? *generated : kStored;
             if (gs != nullptr)
                 dressStep(c, spec, d);
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
@@ -324,10 +329,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)
-            {
-                const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);
-                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router, dry);
-            }
+                schedule({blockStart_ + frame + framesForGate(gate), e.noteId, e.track, dry, true, at + gatePpq(gate, 0.0)},
+                         router);
         }
     }
 }

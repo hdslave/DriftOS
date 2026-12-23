@@ -5,8 +5,10 @@
 #include "base/os/Cpu.h"
 #include "base/os/File.h"
 #include "base/os/Thread.h"
+#include "model/DrumPads.h"
 #include "model/MusicTime.h"
 #include "services/store/AtomicWriter.h"
+#include "services/store/Pace.h"
 
 #include <algorithm>
 #include <array>
@@ -72,6 +74,7 @@ bool mixerLock(const model::StepLock& lock, const model::Scene& kinds) noexcept
 bool holdsSteps(const model::Scene& scene) noexcept
 {
     return std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const model::Pattern& pattern) {
+        Pace::point(sizeof pattern);
         const auto stepped = [](const auto& track) {
             return std::any_of(track.begin(), track.end(), [](const auto& cell) { return cell != model::StepCell {}; });
         };
@@ -87,6 +90,19 @@ cbor::Value entryValue(const ChunkEntry& e)
     v.set(3, static_cast<unsigned long long>(e.size));
     v.set(4, static_cast<unsigned long long>(e.crc));
     return v;
+}
+
+// Frees a scene's tree piece by piece (down to one step lock or cell row): at once, it is one long run of frees.
+void release(cbor::Value& value, int depth = 4)
+{
+    if (depth > 0 && value.isMap())
+        for (auto& entry : value.map())
+            release(entry.second, depth - 1);
+    else if (depth > 0 && value.isArray())
+        for (auto& element : value.array())
+            release(element, depth - 1);
+    value = {};
+    Pace::step();
 }
 
 base::Result<Manifest> readManifest(const fs::path& bundle)
@@ -152,8 +168,14 @@ std::uint32_t crc32c(std::span<const std::byte> bytes) noexcept
         return t;
     }();
     std::uint32_t crc = 0xFFFFFFFFu;
-    for (const auto b : bytes)
-        crc = table[(crc ^ static_cast<std::uint32_t>(b)) & 0xFFu] ^ (crc >> 8);
+    constexpr std::size_t kPiece = 32 * 1024;
+    for (std::size_t from = 0; from < bytes.size(); from += kPiece)
+    {
+        const auto piece = bytes.subspan(from, std::min(kPiece, bytes.size() - from));
+        for (const auto b : piece)
+            crc = table[(crc ^ static_cast<std::uint32_t>(b)) & 0xFFu] ^ (crc >> 8);
+        Pace::point(piece.size());
+    }
     return crc ^ 0xFFFFFFFFu;
 }
 
@@ -208,6 +230,7 @@ bool holdsOffsets(const model::Scene& scene) noexcept
     };
     return std::any_of(scene.tracks.begin(), scene.tracks.end(), trackOffset) ||
            std::any_of(scene.patterns.begin(), scene.patterns.end(), [&](const model::Pattern& pattern) {
+               Pace::point(sizeof pattern + pattern.locks.size() * sizeof(model::StepLock));
                return std::any_of(pattern.locks.begin(), pattern.locks.end(),
                                   [](const model::StepLock& l) { return l.slot == model::LockSlot::Offset; }) ||
                       std::any_of(pattern.cells.begin(), pattern.cells.end(), [&](const auto& track) {
@@ -332,6 +355,7 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             const auto& scene = project.scenes[static_cast<std::size_t>(s)];
             // A four-bar scene keeps its original schema. Older builds open scenes with eight-bar data read-only.
             const bool extended = std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const auto& pattern) {
+                Pace::point(sizeof pattern + pattern.locks.size() * sizeof(model::StepLock));
                 constexpr int kFourBarSteps = 4 * base::kStepsPerBar;
                 return pattern.hasSequenceAfter(kFourBarSteps);
             });
@@ -351,6 +375,7 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             if (offsets)
                 value.set(kStockOffsetsTag, cbor::Value(true));
             chunks.push_back({sceneChunkName(s), extended ? kSceneSchema : 1, cbor::encode(value)});
+            release(value);
         }
 
     // A first save into a folder that does not exist yet (Projects/ on a new stick): create it, durably.
@@ -687,6 +712,11 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         if (! scene.stockOffsets)
             convertOffsetsFrom24ths(scene);
         scene.stockOffsets = false;
+        // A Foundry track from before its pad map, with SET SCALE untouched: a pad plays the drum the plug-in shows in
+        // its place. Its steps hold their pitches, so what they play does not change.
+        for (auto& track : scene.tracks)
+            if (model::drums::isFoundry(track) && track.midiScale == model::MidiScale {})
+                track.midiScale = model::drums::foundryPadMap();
     }
     for (auto& link : out.project->midiLearn) // a controller stays linked to a renamed parameter
         if (link.param == kAccentDepthKey)

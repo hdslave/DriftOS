@@ -9,6 +9,7 @@
 //   clearTriggers   the masked steps of a bar lose their trigger and their locks (v1 clearCell)
 //   quantizeOffsets the masked steps' micro timing (the cell's OFF SET and an OFF SET lock) back to the grid
 //   toggleStep      a step key in STEP entry: an empty step gets a trigger of the entry type, a set one is cleared
+//   setStepPitches  steps take the pitches of SCALE pads, stored as REC stores the same pads
 //
 // Steps are 0-based pattern steps; masks are per bar (bit n = step n of the bar). Message thread only.
 #pragma once
@@ -19,8 +20,10 @@
 #include "base/Types.h"
 #include "model/Enums.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace engine::seq
@@ -40,6 +43,7 @@ namespace model
 struct Project;
 struct Pattern;
 struct StepLock;
+struct Track;
 }
 
 namespace domain
@@ -85,8 +89,34 @@ int randomizeSlices(edit::CommandBus&, TrackPattern, base::StepMask steps, int s
 int setStepSlice(edit::CommandBus&, TrackPattern, base::StepMask steps, int slice);
 // Replace one cell and its locks as a single edit, including any locks on a previously unlit step.
 bool replaceStepTrigger(edit::CommandBus&, TrackPattern, int step, model::Trig);
-// STEP entry (v1 StepController): true when a trigger was set, false when one was cleared.
-bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
+
+// The pitches of SCALE pads on a track, in the order the pads were hit: semitones above the track's own pitch, as the
+// engine's note carries them.
+struct PadPitches
+{
+    std::array<int, base::kPads> semitones {};
+    std::size_t count = 0;
+    bool ownTranspose = false; // the track's plug-in adds TRANSPOSE to the pads as to the steps (recordedPitch)
+    void add(int pitch) noexcept
+    {
+        if (count < semitones.size())
+            semitones[count++] = pitch;
+    }
+};
+// What SCALE pad `pad` (0–15) plays on the track (SET SCALE, engine::notes::scalePadSemitones). None: a DRUM MAP pad
+// that is OFF, or a track whose steps hold no pitch (THRU, a frozen plug-in).
+std::optional<int> scalePadSemitones(const model::Track&, int pad) noexcept;
+// Put the pads' pitches on steps, as one undo step, stored as REC stores the same pads: on a MIDI or PLUGIN track the
+// pads are the step's chord, an AS-1 or SAMPLE track keeps the last one. An unlit step starts fresh with an `entry`
+// trigger (FULL or HALF), a PARAM step becomes one, any other keeps its trigger, velocity, timing and other locks. A
+// Foundry step in `overdub` keeps its drums and gets the pads' as well. The pads' notes play at the step's velocity and
+// LENGTH. Steps past the pattern's length are left alone. Returns the steps changed (0 also when no step can hold the
+// pitch).
+int setStepPitches(edit::CommandBus&, TrackPattern, base::StepMask steps, const PadPitches&, model::Trig entry,
+                   base::StepMask overdub = {});
+// STEP entry (v1 StepController): true when a trigger was set, false when one was cleared. A new FULL or HALF trigger
+// takes `pitches`.
+bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry, const PadPitches& pitches = {});
 
 // ROLL (sequence/Commands.md; the piano roll's edits of a note track's steps, NoteSteps.h): each edit is one undo
 // step on the CommandBus. Steps are 0-based pattern steps; slots are chord slots (0 = the root).

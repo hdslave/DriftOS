@@ -693,16 +693,35 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
 
 namespace
 {
-// Four consecutive strips routed to the same bus. Keep the partial sum in registers and preserve
-// the original left-to-right additions, including the first addition to the cleared bus.
-void addFour(float* dst, const float* a, const float* b, const float* c, const float* d) noexcept
+// One channel of `count` consecutive strips routed to the same bus (`src`: the first one's). Keep the partial sum in
+// registers and preserve the original left-to-right additions, including the first addition to the cleared bus.
+APP_NOINLINE void addStrips(float* dst, const float* src, int count) noexcept
 {
     using base::simd::F32x4;
-    static_assert(kN % 4 == 0);
-    for (int i = 0; i < kN; i += 4)
+    constexpr std::ptrdiff_t kStrideBytes = sizeof(StereoBlock);
+    static_assert(kN % 8 == 0 && kStrideBytes % sizeof(float) == 0);
+    for (int i = 0; i < kN; i += 8)
     {
-        const auto ab = F32x4::load(dst + i) + F32x4::load(a + i) + F32x4::load(b + i);
-        (ab + F32x4::load(c + i) + F32x4::load(d + i)).store(dst + i);
+        auto lo = F32x4::load(dst + i), hi = F32x4::load(dst + i + 4);
+        const float* p = src + i;
+        for (int n = count; n > 0; --n)
+        {
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+            // The step to the next strip belongs in the load. GCC does not combine them and spends two more
+            // instructions on every address.
+            float32x4x2_t x;
+            __asm__("vld1.32 %h0, [%1], %2" : "=w"(x), "+r"(p)
+                    : "r"(kStrideBytes), "m"(*reinterpret_cast<const float (*)[8]>(p)));
+            lo = lo + F32x4 {x.val[0]};
+            hi = hi + F32x4 {x.val[1]};
+#else
+            lo = lo + F32x4::load(p);
+            hi = hi + F32x4::load(p + 4);
+            p += kStrideBytes / static_cast<std::ptrdiff_t>(sizeof(float));
+#endif
+        }
+        lo.store(dst + i);
+        hi.store(dst + i + 4);
     }
 }
 } // namespace
@@ -727,25 +746,19 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
         float& g = mainGain_[ti];
         if (g == target)
         {
-            // Grouped strips still run their own sends and meters below.
+            // Strips summed with an earlier one still run their own sends and meters below.
             if (target != 0.0f && t >= summed)
             {
-                const auto steady = [&](std::size_t i) { return rt_[i].result.out && mainGain_[i] == 1.0f; };
-                if (t + 4 <= kTracks && ((mainExcluded_ | xyTracks_) & (15u << t)) == 0 &&
-                    steady(ti + 1) && steady(ti + 2) && steady(ti + 3))
-                {
-                    const auto& next = b.track[ti + 1];
-                    const auto& third = b.track[ti + 2];
-                    const auto& last = b.track[ti + 3];
-                    addFour(bus.l, blk.l, next.l, third.l, last.l);
-                    addFour(bus.r, blk.r, next.r, third.r, last.r);
-                    summed = t + 4;
-                }
-                else
-                {
-                    dsp::add(bus.l, blk.l, kN);
-                    dsp::add(bus.r, blk.r, kN);
-                }
+                const auto onBus = ((xyTracks_ >> t) & 1u) != 0 ? xyTracks_ : ~xyTracks_;
+                const auto joins = [&](int i) {
+                    const auto n = static_cast<std::size_t>(i);
+                    return ((onBus & ~mainExcluded_) >> i & 1u) != 0 && rt_[n].result.out && mainGain_[n] == 1.0f;
+                };
+                summed = t + 1;
+                while (summed < kTracks && joins(summed))
+                    ++summed;
+                addStrips(bus.l, blk.l, summed - t);
+                addStrips(bus.r, blk.r, summed - t);
             }
         }
         else // to or from a direct output: a linear ramp of kMainFadeFrames
@@ -813,8 +826,8 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
     // No return, monitor, click, preview, FX or gain changes: the cleared master meter already matches.
-    if (silentTracks_ && ! returnActive_ && monitorL_ == nullptr && ! b.auxActive && h.masterFx == nullptr &&
-        h.xyFx == nullptr && returnRoute_.idle() && masterRamp_.idle() && trimRamp_.idle())
+    if (silentTracks_ && ! returnActive_ && monitorL_ == nullptr && ! b.auxActive && ! b.masterAuxActive &&
+        h.masterFx == nullptr && h.xyFx == nullptr && returnRoute_.idle() && masterRamp_.idle() && trimRamp_.idle())
     {
         b.master.clear();
         return;
@@ -873,6 +886,11 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
     {
         dsp::add(m.l, b.aux.l, kN);
         dsp::add(m.r, b.aux.r, kN);
+    }
+    if (b.masterAuxActive) // the click with METRONOME MONITOR = MASTER
+    {
+        dsp::add(m.l, b.masterAux.l, kN);
+        dsp::add(m.r, b.masterAux.r, kN);
     }
     if (! stockPlayback_ && globals_[static_cast<std::size_t>(GlobalParam::MasterLimiter)] != 0)
         limiter_.process(m.l, m.r, kN);

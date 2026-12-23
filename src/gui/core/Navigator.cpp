@@ -77,7 +77,7 @@ bool Navigator::open(std::string_view id, int returnTrack)
         {
             dir = 0;
         }
-        else if (current_ != nullptr)
+        else if (current_ != nullptr && ! current_->transient)
         {
             if (historyCount_ == kMaxHistory)
             {
@@ -93,6 +93,8 @@ bool Navigator::open(std::string_view id, int returnTrack)
                     break;
                 }
         }
+        else if (returnTrack > 0 && historyCount_ > 0) // past a transient screen: its parent gets the track back
+            history_[historyCount_ - 1].returnTrack = returnTrack;
         if (presenter_ != nullptr)
             presenter_->dismissAll();
         setCurrent(s, dir);
@@ -155,7 +157,7 @@ void Navigator::home()
     const auto* root = resolve(kRoot);
     if (root != nullptr && root != current_)
     {
-        returnFromHome_ = current_;
+        returnFromHome_ = current_ != nullptr && current_->transient ? parentOf(current_) : current_;
         historyCount_ = 0;
         setCurrent(root, 0);
     }

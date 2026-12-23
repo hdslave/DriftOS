@@ -13,6 +13,8 @@
                `< 16`, `<= 16`, `[16]`, `== 16`, the same for 6.
   scope-pack   `(scene << 4) | track`-style packing or `& 15` (use base::Scope).
   ext-key      an "ext." or "native." string key outside hal/Controls.h.
+  setting      a value row of UTILITY (SettingsList.cpp) whose key nothing outside the UTILITY tables names: the user
+               can change it and nothing happens. UNREAD lists the known ones; one that is read by now must leave it.
 
 A line that needs one carries `// lint-ok: <reason>` (a reason is mandatory).
 """
@@ -50,6 +52,13 @@ SCOPE_PACK = re.compile(r"<<\s*4\s*\)\s*\||&\s*15\b|&\s*0x0?[fF]\b")
 EXT_KEY = re.compile(r'"(ext|native)\.[a-z]')
 OK = re.compile(r"//\s*lint-ok:\s*\S")
 
+UTILITY = "gui/screens/utility/"
+SETTINGS_TABLES = (UTILITY + "SettingsList.cpp", UTILITY + "SettingsColumns.cpp")
+VALUE_ROW = re.compile(r'\{\s*kValue\s*,\s*"[^"]*"\s*,\s*(?:"([^"]+)"|([\w:]+))')
+ROW_ALIAS = re.compile(r'\bbinds\s*==\s*(?:"([^"]+)"|(\w+))')  # resolve(): the row edits other keys than it names
+MIN_VALUE_ROWS = 80  # fewer: the rows are written another way now and this rule reads nothing
+UNREAD: dict[str, str] = {}  # key: why nothing reads it yet
+
 
 def os_folder(rel: str) -> bool:
     """base/os/<os>/ and platform/<target>/ (not platform/shared itself, which must stay OS-neutral)."""
@@ -63,8 +72,8 @@ def os_folder(rel: str) -> bool:
     return False
 
 
-def strip_code(line: str, state: dict) -> str:
-    """The line without comments and string literals (block-comment state carried across lines)."""
+def strip_code(line: str, state: dict, strings: bool = False) -> str:
+    """The line without comments and (unless `strings`) string literals (block-comment state carried across lines)."""
     out, i, n = [], 0, len(line)
     while i < n:
         if state.get("block"):
@@ -85,7 +94,7 @@ def strip_code(line: str, state: dict) -> str:
             j = i + 1
             while j < n and line[j] != c:
                 j += 2 if line[j] == "\\" else 1
-            out.append(c + c)
+            out.append(line[i:j + 1] if strings else c + c)
             i = j + 1
             continue
         out.append(c)
@@ -93,8 +102,48 @@ def strip_code(line: str, state: dict) -> str:
     return "".join(out)
 
 
+def code_lines(path: pathlib.Path) -> list:
+    state = {}
+    return [strip_code(line, state, strings=True) for line in path.read_text(errors="replace").splitlines()]
+
+
+def unread_settings() -> list:
+    """The `setting` rule: every UTILITY value row against the code outside the two UTILITY tables."""
+    code = {p.relative_to(SRC).as_posix(): code_lines(p) for p in sorted(SRC.rglob("*"))
+            if p.suffix in (".h", ".cpp", ".inc", ".def") and p.is_file()}
+    others = [line for rel, lines in code.items() if rel not in SETTINGS_TABLES for line in lines]
+    every = [line for lines in code.values() for line in lines]
+    rel, findings, rows, unread = SETTINGS_TABLES[0], [], 0, set()
+    aliases = {a or b for line in code[rel] for a, b in ROW_ALIAS.findall(line)}
+    for n, line in enumerate(code[rel], 1):
+        for m in VALUE_ROW.finditer(line):
+            rows += 1
+            key, name = m.group(1), (m.group(2) or "").split("::")[-1]
+            if (key or name) in aliases:
+                continue
+            users = others
+            if name:  # a named key: its value, and its uses beside the definition
+                defined = re.compile(r"\b" + re.escape(name) + r'\s*=\s*"([^"]+)"')
+                found = [d.group(1) for d in map(defined.search, every) if d]
+                if not found:
+                    findings.append(f"src/{rel}:{n}: setting: {name} has no value this rule can read")
+                    continue
+                key = found[0]
+                users = [u for u in others if not defined.search(u)]
+            named = re.compile(re.escape(f'"{key}"') + (r"|\b" + re.escape(name) + r"\b" if name else ""))
+            if not any(named.search(u) for u in users):
+                unread.add(key)
+                if key not in UNREAD:
+                    findings.append(f"src/{rel}:{n}: setting: nothing reads {key}")
+    if rows < MIN_VALUE_ROWS:
+        findings.append(f"src/{rel}:1: setting: {rows} value rows read, at least {MIN_VALUE_ROWS} expected")
+    findings += [f"tools/lint/lint-specifics.py:1: setting: {key} is read now, take it out of UNREAD"
+                 for key in sorted(set(UNREAD) - unread)]
+    return findings
+
+
 def main() -> int:
-    findings = []
+    findings = unread_settings()
     for path in sorted(SRC.rglob("*")):
         if path.suffix not in (".h", ".cpp", ".inc", ".def") or not path.is_file():
             continue

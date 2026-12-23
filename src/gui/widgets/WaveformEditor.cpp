@@ -432,17 +432,12 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
         if (b > a)
             dl.fill({a, y0, b - a, r.h - 8}, theme::withOpacity(col, 0.12f));
     }
-    if (points && m.slices > 0 && m.currentSlice > 0 && m.currentSlice < static_cast<int>(m.slicePoints.size()))
+    if (m.slices > 0 && m.currentSlice > 0 && m.currentSlice < static_cast<int>(m.slicePoints.size()))
     {
         const float a = clampX(xOf(m, plot, m.slicePoints[static_cast<std::size_t>(m.currentSlice - 1)]));
         const float b = clampX(xOf(m, plot, m.slicePoints[static_cast<std::size_t>(m.currentSlice)]));
         if (b > a)
             dl.fill({a, y0, b - a, r.h - 8}, p.accentWeak);
-    }
-    else if (m.slices > 0 && m.currentSlice > 0)
-    {
-        const float sw = plot.w / static_cast<float>(m.slices);
-        dl.fill({plot.x + sw * static_cast<float>(m.currentSlice - 1), y0, sw, r.h - 8}, p.accentWeak);
     }
     // Waveform band y+32 … h−32 (296 tall at 360), columns every 3 lpx, 1.8 wide (kit_track waveform()).
     const float bandTop = r.y + 32, bandH = r.h - 64, cy = bandTop + bandH / 2;
@@ -470,7 +465,7 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
         draw::hline(dl, plot.x, plot.right(), cy, p.border);
     }
 
-    if (m.slices > 0 && points) // SET SLICE: lines at every slice start, boxes for the AREA's 16
+    if (m.slices > 0) // CHOP: lines at every slice start, boxes for 16 of them
     {
         const int n = std::min(m.slices, static_cast<int>(m.slicePoints.size()) - 1);
         for (int k = 0; k < n; ++k)
@@ -482,46 +477,6 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
             vline(dl, sx, y0, y1, 1, theme::withOpacity(cur ? p.accent : col, 0.8f));
             if (k < m.firstBox || k >= m.firstBox + 16)
                 continue;
-            char num[12];
-            std::snprintf(num, sizeof num, "%d", k + 1);
-            const bool edited = k < 64 && ((m.slicesEdited >> k) & 1u) != 0;
-            const bool silent = k < 64 && ((m.slicesSilent >> k) & 1u) != 0; // 2000 MODE: too short to sound
-            const auto ink = silent ? p.warn : col;
-            if (cur)
-                dl.fill({sx + 2, r.y + 6, 24, 20}, p.accent, tk::radiusXs);
-            else
-            {
-                dl.fill({sx + 2, r.y + 6, 24, 20}, p.surface1, tk::radiusXs);
-                dl.stroke({sx + 2, r.y + 6, 24, 20}, ink, edited ? 2.0f : 1.0f, tk::radiusXs);
-            }
-            if (cur && edited)
-                dl.stroke({sx + 2, r.y + 6, 24, 20}, p.text1, 2, tk::radiusXs);
-            dl.text(sx + 14, CapMid{r.y + 16}, Align::Centre, TextStyleId::Caption, cur ? p.onAccent : ink, num);
-            dl.fill({sx + 2, r.bottom() - 26, 24, 20}, silent ? p.warn : cur ? p.accent : col, tk::radiusXs);
-            dl.text(sx + 14, CapMid{r.bottom() - 16}, Align::Centre, TextStyleId::Caption, p.onAccent, num);
-        }
-        if (m.positionBar >= 0)
-            if (const float px = xOf(m, plot, m.positionBar); px >= plot.x - 1 && px <= plot.right() + 1)
-            {
-                vline(dl, px, y0, y1, 3, p.play);
-                dl.fill({px - 8, y1 - 12, 16, 12}, p.play, tk::radiusXs); // its foot: a cut has none
-            }
-        if (m.play >= 0)
-        {
-            const float px = xOf(m, plot, m.play);
-            if (px >= plot.x && px <= plot.right())
-                vline(dl, px, y0, y1, 2, p.playhead);
-        }
-        return;
-    }
-    if (m.slices > 0)
-    {
-        const float sw = plot.w / static_cast<float>(m.slices);
-        for (int k = 0; k < m.slices; ++k)
-        {
-            const float sx = plot.x + sw * static_cast<float>(k);
-            const bool cur = k + 1 == m.currentSlice;
-            vline(dl, sx, y0, y1, 1, theme::withOpacity(cur ? p.accent : col, 0.8f));
             char num[12];
             std::snprintf(num, sizeof num, "%d", k + 1);
             if (cur)
@@ -625,15 +580,10 @@ void WaveformEditor::drawOverview(DrawList& dl, const UiContext& ctx, RectF r, c
                 (r.h - 12) / 2 * 0.85f, part ? m.start : 0, part ? m.end : m.frames,
                 p.classic ? p.accent : m.colour, WaveLook::of(ctx, 0.03f));
     draw::hline(dl, ix, ix + iw, r.y + r.h / 2, p.border);
-    if (m.slices > 0 && ! m.slicePoints.empty()) // a tick per slice start at its frame
-        for (int k = 0; k < m.slices && k + 1 < static_cast<int>(m.slicePoints.size()); ++k)
-            dl.fill({ix + iw * static_cast<float>(static_cast<double>(m.slicePoints[static_cast<std::size_t>(k)]) / frames) - 1,
-                     r.bottom() - 8, 3, 6},
-                    p.text1);
-    else if (m.slices > 0)
-        for (int k = 0; k < m.slices; ++k)
-            dl.fill({ix + iw * static_cast<float>(k) / static_cast<float>(m.slices) - 1, r.bottom() - 8, 3, 6},
-                    p.text1);
+    for (int k = 0; k < m.slices && k + 1 < static_cast<int>(m.slicePoints.size()); ++k) // a tick per slice start
+        dl.fill({ix + iw * static_cast<float>(static_cast<double>(m.slicePoints[static_cast<std::size_t>(k)]) / frames) - 1,
+                 r.bottom() - 8, 3, 6},
+                p.text1);
     const double ws = windowStart(m) / frames, we = (windowStart(m) + windowLength(m)) / frames;
     const float a = ix + iw * static_cast<float>(ws), b = ix + iw * static_cast<float>(we);
     dl.stroke({a, r.y + 2, b - a, r.h - 4}, p.text1, 2, tk::radiusXs);

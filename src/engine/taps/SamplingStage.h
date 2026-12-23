@@ -53,6 +53,7 @@
 
 #include <array>
 #include <cstdint>
+#include <initializer_list>
 
 namespace engine::seq
 {
@@ -65,11 +66,12 @@ namespace engine::taps
 using base::capture::CaptureHub;
 using base::capture::RecState;
 
-// SOURCE: a model/InputCodes.h code; kCodeSpecial = RESAMPLE.
+// SOURCE: a model/InputCodes.h code; kCodeSpecial = RESAMPLE, from kCodeTrackFirst one track after its fader.
 using Source = std::uint8_t;
 inline constexpr Source kSourceLineIn = model::input::kCodeLine;
 inline constexpr Source kSourceResample = model::input::kCodeSpecial;
 constexpr bool isResample(Source s) noexcept { return s == kSourceResample; }
+constexpr bool isInternal(Source s) noexcept { return model::input::internalSource(s); } // RESAMPLE or a track
 constexpr bool isMonoSource(Source s) noexcept { return ! isResample(s) && model::input::decode(s).mono; }
 // REC QUANTIZE: the wait of each index in beats (quarter notes); 0 = OFF.
 inline constexpr std::array<int, 6> kQuantizeBeats {0, 1, 2, 4, 8, 16}; // lint-ok: beat values
@@ -92,6 +94,14 @@ public:
     void setQuantize(int index) noexcept { quantize_ = clampi(index, 0, static_cast<int>(kQuantizeBeats.size()) - 1); }
     void setInputLatency(int frames) noexcept { inputLatency_ = clampi(frames, 0, kMaxInputLatency); }
     void setResampleLatency(int frames) noexcept { resampleLatency_ = clampi(frames, 0, kMaxInputLatency); } // block start
+    // Block start: how late a track SOURCE leaves its strip (its insert FX's look-ahead, the analog filter on it).
+    // delayOf(track) is asked only for the tracks this block's ring can hear: the one it holds and the one last sent.
+    template <class DelayOf> void updateTrackLatency(DelayOf&& delayOf) noexcept
+    {
+        for (const Source s : {ringSource_, sentSource_})
+            if (const int t = model::input::trackOf(s); t >= 0)
+                trackLatency_[static_cast<std::size_t>(t)] = clampi(delayOf(t), 0, kMaxInputLatency);
+    }
     void setScreenOpen(bool open) noexcept { screenOpen_ = open; } // SMP-008 (the MIDI stage reads it)
     void setLimiter(bool on) noexcept { input_.setLimiter(on); }
     void rec(bool on, int scene, int track) noexcept;
@@ -101,8 +111,8 @@ public:
     void setLiveLength(int index) noexcept;
     void setLiveLoopAfterRec(bool on) noexcept;
     void setLiveRetro(bool on) noexcept;
-    // One track's: its input (model/InputCodes.h; RESAMPLE = kCodeSpecial) for its next take; an arm (refused, with
-    // its echo, when another track's take is in flight on another input pair); a disarm (all: every track); NUDGE.
+    // One track's: its SOURCE (model/InputCodes.h; RESAMPLE = kCodeSpecial, a track) for its next take; an arm (refused,
+    // with its echo, when another track's take is in flight on another pair); a disarm (all: every track); NUDGE.
     void setLiveInput(int track, int code) noexcept;
     void liveArm(int scene, int track, std::uint32_t id, bool now) noexcept;
     void liveDisarm(int track, bool all) noexcept;
@@ -119,9 +129,10 @@ public:
     void input(BlockBuffers& b) noexcept;
     void schedule(const BlockContext& ctx, const BlockBuffers::Timing& timing, const seq::ScenePatternSwitcher& switcher,
                   notes::NoteRouter* router, const seq::Sequencer* sequencer = nullptr) noexcept;
-    // startFrame = the transport's start-edge frame (PLAY threshold); tapL/R = the resample tap (null = silent).
+    // startFrame = the transport's start-edge frame (PLAY threshold); tapL/R = the resample tap (null = silent);
+    // tracks: bit t = b.track[t] holds this block's output of track t + 1 (Mixer::stripOutputMask).
     void capture(const BlockContext& ctx, const BlockBuffers& b, const float* tapL, const float* tapR,
-                 int startFrame) noexcept;
+                 int startFrame, std::uint16_t tracks = 0) noexcept;
 
     // ---- inspection (tests, diagnostics) ----
     RecState state() const noexcept { return state_; }
@@ -142,7 +153,12 @@ public:
 
 private:
     static constexpr int clampi(int v, int lo, int hi) noexcept { return v < lo ? lo : (v > hi ? hi : v); }
-    int latencyFor(Source s) const noexcept { return isResample(s) ? resampleLatency_ : kBlockFrames + inputLatency_; }
+    int latencyFor(Source s) const noexcept
+    {
+        if (const int t = model::input::trackOf(s); t >= 0)
+            return trackLatency_[static_cast<std::size_t>(t)];
+        return isResample(s) ? resampleLatency_ : kBlockFrames + inputLatency_;
+    }
     bool busy() const noexcept { return state_ == RecState::Standby || state_ == RecState::Recording; }
     void publishTake() noexcept;
     void takeSentSource() noexcept;
@@ -173,6 +189,7 @@ private:
     int quantize_ = 0;
     int inputLatency_ = 0;
     int resampleLatency_ = 0; // the master path's delay (setResampleLatency)
+    std::array<int, base::kTracks> trackLatency_ {}; // each track's (updateTrackLatency)
     std::int64_t inputValidFrom_ = 0; // old project input can still be in the device pipeline
     int monitorL_ = model::input::kInLineL, monitorR_ = model::input::kInLineR;
     bool screenOpen_ = false;

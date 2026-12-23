@@ -249,6 +249,88 @@ TEST_CASE("peak carry: the engine's bars miss no peak between two UI frames", "[
     dsp::freeSampleBuffer(buf);
 }
 
+TEST_CASE("ui feed: a block in which half the rack starts a note leaves its feed to the next one, and loses nothing",
+          "[peakhold]")
+{
+    auto e = std::make_unique<engine::Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto b = std::make_unique<engine::bridge::EngineBridge>(*e);
+    auto* buf = dsp::allocateSampleBuffer(48, 2, 44100.0); // shorter than a block: only the first block sounds
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < 48; ++i)
+            dsp::writableChannel(buf, c)[i] = i == 20 ? 0.05f : 0.0f;
+    for (int t = 0; t < engine::kTracks; ++t)
+        b->installSample(0, t, buf);
+    std::vector<std::vector<float>> bufs(engine::Engine::kOutputs, std::vector<float>(4 * engine::kBlockFrames));
+    std::array<float*, engine::Engine::kOutputs> out {};
+    for (int c = 0; c < engine::Engine::kOutputs; ++c)
+        out[static_cast<std::size_t>(c)] = bufs[static_cast<std::size_t>(c)].data();
+    // One period of `frames` in which `notes` tracks start a note; its peak.
+    const auto period = [&](int notes, int frames = engine::kBlockFrames)
+    {
+        for (int t = 0; t < notes; ++t)
+        {
+            engine::notes::LiveNote n;
+            n.track = static_cast<std::uint8_t>(t);
+            n.velocity = 127;
+            b->postNote(n);
+        }
+        engine::AudioIO io;
+        io.out = out.data();
+        io.numOut = engine::Engine::kOutputs;
+        io.frames = frames;
+        {
+            base::rt::ScopedRealtimeThread rt;
+            e->process(io);
+        }
+        float peak = 0.0f;
+        for (int i = 0; i < frames; ++i)
+            peak = std::max(peak, std::abs(bufs[0][static_cast<std::size_t>(i)]));
+        return peak;
+    };
+    for (int i = 0; i < 4; ++i)
+        period(0);
+    const auto quiet = e->uiFeed();
+    e->peaksTaken(quiet);
+
+    const float loud = period(8);
+    REQUIRE(loud > 0.1f);
+    CHECK(e->uiFeed().publishes == quiet.publishes); // held
+    CHECK(e->uiFeed().blocks == quiet.blocks);
+    const float after = period(0);
+    REQUIRE(after < loud);
+    const auto both = e->uiFeed();
+    CHECK(both.publishes == quiet.publishes + 1);
+    CHECK(both.blocks == quiet.blocks + 2);
+    CHECK(both.peak[engine::mix::kMeterMaster][0] == Catch::Approx(loud).margin(1e-6f));
+    for (int t = 0; t < engine::kTracks; ++t)
+        CHECK(static_cast<std::uint16_t>(both.trackHits[static_cast<std::size_t>(t)] -
+                                         quiet.trackHits[static_cast<std::size_t>(t)]) == (t < 8 ? 1 : 0));
+
+    period(7); // not half the rack
+    CHECK(e->uiFeed().publishes == both.publishes + 1);
+    for (int i = 0; i < 6; ++i) // crowded blocks in a row: every other one publishes
+    {
+        const auto before = e->uiFeed().publishes;
+        period(engine::kTracks);
+        CHECK(e->uiFeed().publishes == before + (i % 2 == 0 ? 0u : 1u));
+    }
+    const auto longer = e->uiFeed().publishes;
+    period(engine::kTracks, 4 * engine::kBlockFrames); // a longer device period always publishes
+    CHECK(e->uiFeed().publishes == longer + 1);
+    // Half a block at a time: the call that renders the crowded block holds, the next one publishes without a block.
+    period(0, engine::kBlockFrames / 2);
+    period(0, engine::kBlockFrames / 2);
+    const auto half = e->uiFeed().publishes;
+    period(engine::kTracks, engine::kBlockFrames / 2);
+    CHECK(e->uiFeed().publishes == half);
+    period(0, engine::kBlockFrames / 2);
+    CHECK(e->uiFeed().publishes == half + 1);
+    b.reset();
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
 TEST_CASE("idle mixer ages the empty collection window before the first peak", "[peakhold][idle]")
 {
     engine::mix::PeakCarry<1> c;

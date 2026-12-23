@@ -59,6 +59,7 @@ struct StockProjectLayout
     StockTransportLayout transport = StockTransportLayout::Stock;
     bool legacyRetrig = false; // six rates, only to verify older project sidecars
     bool legacyCompressorOptions = false; // importers before 16 ignored the named options
+    bool delayOption = false; // read a delay's second option, as 0.0.7 did: only to write and verify the sidecar's hash
 };
 
 struct ImportOptions
@@ -113,6 +114,9 @@ struct LockRule
 std::span<const LockRule> sampleLockRules() noexcept; // SAMPLE and THRU tracks
 std::span<const LockRule> sampleLockRules(StockMixerLockLayout) noexcept; // Legacy: slot 13 SEND AMOUNT, 15 VOLUME
 std::span<const LockRule> midiLockRules() noexcept;   // MIDI and AS-1 tracks
+// The stock file has a word for this lock on this kind of track. The exporter writes these; the project sidecar keeps
+// every other lock.
+bool stockHoldsLock(model::TrackType type, model::LockSlot slot) noexcept;
 
 // Stock track destinations and FX1 / FX2 knob ids. A track parameter has effect Off.
 struct LfoTarget

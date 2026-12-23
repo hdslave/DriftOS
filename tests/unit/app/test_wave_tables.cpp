@@ -1,19 +1,26 @@
 // TIME STRETCH WAVE in the application's wiring (app/WaveTables.h): a WAVE track's sample region becomes a table on the
 // library's workers and reaches the engine through EngineBridge, so a pad plays it; FRAME SIZE and the region rebuild
-// it, tracks that play the same region share one, and a track that leaves WAVE drops its table.
+// it, tracks that play the same region share one, and a track that leaves WAVE drops its table. RENDER AUDIO plays the
+// same tables, builds those that are missing, and sounds the same.
 #include "app/EngineHost.h"
+#include "app/PluginHost.h"
 #include "app/SampleHost.h"
+#include "app/UiRouter.h"
 #include "app/WaveTables.h"
+#include "app/views/Areas.h"
 
 #include "base/threads/ThreadMap.h"
+#include "domain/Render.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "engine/Engine.h"
 #include "engine/voice/wave/WaveTable.h"
+#include "gui/screens/render/RenderHost.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -61,11 +68,10 @@ struct Rig
         bus.setApplyHook({});
         samples.detach();
     }
-    // Runs `periods` device periods; returns the peak of MAIN L.
-    float run(int periods)
+    // Runs `periods` device periods; returns MAIN L.
+    std::vector<float> record(int periods)
     {
-        float peak = 0;
-        std::vector<float> l(256), r(256);
+        std::vector<float> heard, l(256), r(256);
         float* outs[] = {l.data(), r.data()};
         hal::AudioIO io;
         io.outputs = std::span<float* const>(outs, 2);
@@ -75,9 +81,16 @@ struct Rig
             engine.process(io);
             engine.collect();
             samples.frame();
-            for (float v : l)
-                peak = std::max(peak, std::abs(v));
+            heard.insert(heard.end(), l.begin(), l.end());
         }
+        return heard;
+    }
+    // The peak of the same.
+    float run(int periods)
+    {
+        float peak = 0;
+        for (float v : record(periods))
+            peak = std::max(peak, std::abs(v));
         return peak;
     }
     // Pumps the sample workers until tracks 1 and 2 of scene 1 are installed (or a timeout).
@@ -95,6 +108,16 @@ struct Rig
                 return true;
         }
         return false;
+    }
+    // One UI frame starts the builds, the workers run them, the next engine block installs them.
+    void settle(app::WaveTables& waves, const model::Project& project)
+    {
+        for (int i = 0; i < 200 && (i < 3 || waves.building() != 0); ++i)
+        {
+            waves.frame(project);
+            samples.workers().drain();
+            run(1);
+        }
     }
     app::SampleHost samples; // before the engine: the pool outlives the engine's references
     app::EngineHost engine;
@@ -130,17 +153,7 @@ TEST_CASE("app: a WAVE track's table is built off the audio thread, installed, s
         CHECK(waves.building() == 0);
         CHECK(rig.engine.bridge().applied() == applied);
     }
-    // One UI frame starts the builds, the workers run them, the next engine block installs them.
-    const auto settle = [&] {
-        for (int i = 0; i < 200; ++i)
-        {
-            waves.frame(*project);
-            rig.samples.workers().drain();
-            rig.run(1);
-            if (waves.building() == 0 && i > 2)
-                break;
-        }
-    };
+    const auto settle = [&] { rig.settle(waves, *project); };
     settle();
     const auto* table = e.waveTable(0, 0);
     REQUIRE(table != nullptr);
@@ -198,4 +211,133 @@ TEST_CASE("app: a WAVE track's table is built off the audio thread, installed, s
     project->scenes[0].tracks[0].motion.clear();
     settle();
     CHECK(e.waveTable(0, 0) == nullptr);
+}
+
+TEST_CASE("app: RENDER AUDIO plays WAVE tracks as the live engine does", "[app][wave][render]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "wave-render";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeTone(lib / "Samples" / "tone.wav", 44100);
+
+    Rig rig(lib);
+    app::WaveTables waves(rig.samples.workers(), rig.samples.tracks(), rig.engine.bridge());
+    auto project = std::make_unique<model::Project>(rig.bus.project());
+    model::SampleRef ref {"sha256:tone", "$Lib/Samples/tone.wav", "tone", {}};
+    project->samples.push_back(ref);
+    auto& scene = project->scenes[0];
+    scene.patterns[0].length = 16;
+    for (std::size_t t = 0; t < 2; ++t)
+        scene.tracks[t].playback.sample = ref.id;
+    // Track 1 is a WAVE track with its own region and FRAME SIZE, track 2 plays WAVE on one locked step.
+    auto& wave = scene.tracks[0].playback;
+    wave.stretch = model::StretchMode::Wave;
+    wave.start = 5000;
+    wave.length = 20000;
+    wave.wave = {40, 20, 2, 90, 30, 100};
+    scene.patterns[0].cells[0][0].trig = model::Trig::Full;
+    scene.patterns[0].cells[1][6].trig = model::Trig::Full;
+    scene.patterns[0].setLock({6, 1, model::LockSlot::Stretch, static_cast<double>(model::StretchMode::Wave),
+                               model::LockChange::Revert});
+    rig.engine.sync().installProject(*project);
+    REQUIRE(rig.waitLoaded());
+    rig.settle(waves, *project);
+    REQUIRE(rig.engine.engine().waveTable(0, 1) != nullptr);
+    rig.engine.bridge().transport(engine::TransportCmd::Play);
+    const auto live = rig.record(300); // under one pass of the pattern (344 periods)
+
+    const auto render = [&](const domain::render::WaveLookup& tables, int missing) {
+        const auto samples = [&](int s, int t) {
+            const base::SceneIndex at(s);
+            const base::TrackIndex track(t);
+            return domain::render::RenderSample {rig.samples.tracks().current(at, track),
+                                                 rig.samples.sourceBpm(at, track)};
+        };
+        domain::render::OfflineRender r(*project, domain::render::Job {}, samples, {}, tables);
+        CHECK(r.waveTables() == missing);
+        while (r.step(64))
+        {
+        }
+        return r.take().left;
+    };
+    const auto file = render({}, 2);
+    // The tables the pads play: nothing to build, the same samples.
+    CHECK(render([&](const domain::wave::Source& source) { return waves.find(source); }, 0) == file);
+
+    // Both from their first sound on: the two engines start at different times after PLAY.
+    const auto onset = [](const std::vector<float>& v) {
+        return std::find_if(v.begin(), v.end(), [](float x) { return x != 0.0f; });
+    };
+    const auto a = onset(live), b = onset(file);
+    REQUIRE(a != live.end());
+    REQUIRE(b != file.end());
+    REQUIRE(file.end() - b >= live.end() - a);
+    CHECK(std::equal(a, live.end(), b));
+}
+
+TEST_CASE("app: the RENDER AUDIO screen plays the tables the live engine has", "[app][wave][render]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "wave-render-screen";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeTone(lib / "Samples" / "tone.wav", 44100);
+
+    plugin::clap::DsoRegistry libraries; // outlives the engine
+    Rig rig(lib);
+    app::WaveTables waves(rig.samples.workers(), rig.samples.tracks(), rig.engine.bridge());
+    auto project = model::newProject();
+    const model::SampleRef ref {"sha256:tone", "$Lib/Samples/tone.wav", "tone", {}};
+    project->samples.push_back(ref);
+    auto& scene = project->scenes[0];
+    scene.patterns[0].length = 16;
+    scene.patterns[0].cells[0][0].trig = model::Trig::Full;
+    for (std::size_t t = 0; t < 2; ++t)
+        scene.tracks[t].playback.sample = ref.id;
+    scene.tracks[0].playback.stretch = model::StretchMode::Wave;
+    rig.bus.replaceProject(std::move(project));
+    REQUIRE(rig.waitLoaded());
+    rig.settle(waves, rig.bus.project());
+
+    app::AppContext context;
+    context.bus = &rig.bus;
+    context.samples = &rig.samples;
+    context.waveTables = &waves;
+    std::unique_ptr<app::PluginHost> plugins;
+    SECTION("without a plug-in host") {}
+    SECTION("with one")
+    {
+        app::PluginHost::Options o;
+        o.scan.workDir = lib.string();
+        o.searchPaths.clear();
+        o.lv2Paths.clear();
+        o.background = false;
+        o.sessionFolder = (lib / "session").string();
+        plugins = std::make_unique<app::PluginHost>(
+            libraries, rig.engine.bridge(), 44100.0, rig.bus, [] { return fs::path {}; }, std::move(o));
+        context.plugins = plugins.get();
+    }
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& host = *static_cast<const gui::screens::RenderView*>(router.view("render"))->host;
+
+    const auto table = waves.find(domain::wave::sourceOf(
+        rig.bus.project().scenes[0].tracks[0].playback,
+        rig.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0})));
+    REQUIRE(table != nullptr);
+    const auto held = table.use_count();
+    gui::screens::RenderRequest req;
+    req.mix = true;
+    req.tracks = 1u;
+    REQUIRE(host.start(req));
+    bool shared = true; // by the mix and by the stem, from their first block to their last
+    for (int frame = 0; frame < 10000 && host.status().busy; ++frame)
+    {
+        shared = shared && table.use_count() == held + 1;
+        router.frame(frame);
+    }
+    CHECK(shared);
+    CHECK(table.use_count() == held); // each file lets go of it
+    CHECK_FALSE(host.status().failed);
+    CHECK(host.status().written == 2);
+    CHECK(host.status().peakDb > -30.0); // a silent file: -120
 }

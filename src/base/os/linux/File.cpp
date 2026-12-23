@@ -114,7 +114,7 @@ Result<std::vector<std::byte>> readFile(const std::string& path, std::size_t max
     return data;
 }
 
-Result<void> copyFile(const std::string& from, const std::string& to)
+Result<void> copyFile(const std::string& from, const std::string& to, void (*between)() noexcept)
 {
     const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
     if (in < 0)
@@ -137,6 +137,8 @@ Result<void> copyFile(const std::string& from, const std::string& to)
             result = ioError("Could not read a file", from);
         else if (r > 0 && ! writeAll(out, buf, static_cast<std::size_t>(r)))
             result = ioError("Could not write a file", to);
+        else if (r > 0 && between != nullptr)
+            between();
     }
     ::close(in);
     if (::close(out) != 0 && result)

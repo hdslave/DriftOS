@@ -4,6 +4,7 @@
 // document unsaved, so the next save carries the new id. SELECT PLUGIN and a preset load are the user's: undo steps.
 #pragma once
 
+#include "model/DrumPads.h"
 #include "model/Track.h"
 
 #include <string>
@@ -21,13 +22,9 @@ struct Project;
 
 namespace domain::plugins
 {
-inline constexpr std::string_view kFoundryId = "com.hdslave.foundry";
-inline constexpr int kFoundryPadRoot = 36;
-
-inline bool isFoundry(const model::Track& track) noexcept
-{
-    return track.type == model::TrackType::Plugin && track.plugin.id == kFoundryId;
-}
+using model::drums::isFoundry;
+using model::drums::kFoundryId;
+using model::drums::kFoundryPadRoot;
 
 // Removing a playable print requires the host to wake the original instrument, including during undo/redo.
 std::unique_ptr<edit::Command> setFrozenLoop(int scene, int track, std::optional<model::FrozenLoop> clip);
@@ -39,8 +36,12 @@ std::unique_ptr<edit::Command> relinkMissingLoop(const model::Project&, int scen
 // False when (scene, track) is out of range or already holds `stateId`.
 bool recordPluginState(edit::CommandBus& bus, int scene, int track, const std::string& stateId);
 // SELECT PLUGIN: the track's plug-in in that scene (id "" = none), starting from the plug-in's defaults; one undo step.
-// False when (scene, track) is out of range or already holds `id`.
+// Foundry puts its drums on the SCALE pads of a track whose SET SCALE was never touched, and the next plug-in takes them
+// away again if they are still as Foundry put them. False when (scene, track) is out of range or already holds `id`.
 bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::string& id, const std::string& name);
+// DRUM MAP chosen on a Foundry track that has no map of its own yet: its drums, not the General MIDI ones. Null on any
+// other track.
+std::unique_ptr<edit::Command> chooseDrumMap(const model::Project&, int scene, int track);
 // Pin a HOME encoder to a plug-in parameter, or pass an empty key to follow recent edits again.
 bool setHomePin(edit::CommandBus& bus, int scene, int track, int knob, std::string key);
 // PRESETS (app/PluginPresets): the track's plug-in got a preset, a user preset or INIT — the state it has now and

@@ -29,6 +29,7 @@ struct ListItem
     int value = 0;             // what selecting the row sets (enum index, …)
     bool enabled = true;
     std::string_view detail {}; // optional trailing value
+    bool stays = false;         // choosing it leaves the list open (a switch, a value with a dialog of its own)
 };
 
 // Fills `out` (cleared by the caller) for the spec's argument. Message thread.

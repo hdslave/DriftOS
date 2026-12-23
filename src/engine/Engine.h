@@ -176,13 +176,15 @@ struct UiFeed
         std::uint8_t track = 0, step = 0;
         std::int8_t semitones = 0;
         bool pitched = false;
+        bool ownTranspose = false; // the track's plug-in adds TRANSPOSE itself (EngineEvent::ownTranspose)
         float steps = 0.0f;
     };
     static constexpr int kMaxHeldNotes = 16;
     std::array<HeldNote, kMaxHeldNotes> heldNotes {};
     std::uint8_t numHeldNotes = 0;
-    std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007)
-    std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included
+    std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007; seq::RowState)
+    std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included (0 = no song plays)
+    std::uint8_t arrangerRepeats = 0;       // of its repeats
     bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)
     std::int8_t chainNext = -1;             // SHIFT + a pattern key: the pattern the chain plays next (−1 none)
     std::uint64_t blocks = 0;               // engine blocks since prepare
@@ -222,12 +224,14 @@ struct UiFeed
     std::array<int, 16> stripChord{};
     std::uint16_t stripLinkedChord = 0;
     std::optional<std::uint16_t> stripRootPads;
+    std::array<std::uint8_t, base::kPads> stripPadKeys {}; // LINK PADS (stripRootPads set): the pads' notes
     params::display::TouchArpMarks stripMarks{};
     int stripTrack = -1, stripBank = -1;
     std::array<float, model::kRibbonItems> stripValues{};
     int stripNotes = 0, stripStep = -1, stripPosition = -1;
     bool stripArmed = false;
     bool stripTaken = false;
+    std::uint16_t ownTranspose = 0;         // the PLUGIN tracks whose plug-in adds TRANSPOSE itself
     std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
     std::uint8_t scratchStripLeds = 0;      // the audible SCRATCH touch or HOLD position, after ownership changes
     // The closed meter and unchanged waveform marks can remain in the previous snapshot.
@@ -321,6 +325,10 @@ public:
     // (ControlId::PreviewPhones), from the next block.
     void setPreviewPhonesOnly(bool on) noexcept { previewPhonesOnly_ = on; }
     bool previewPhonesOnly() const noexcept { return previewPhonesOnly_; }
+    // METRONOME MONITOR (ControlId::MetronomeMonitor), from the next block. As Both where its choice would be silent:
+    // Phones without a headphone port, Master in 8CH (no output plays the master).
+    void setClickMonitor(mix::ClickMonitor m) noexcept { clickMonitor_ = m; }
+    mix::ClickMonitor clickMonitor() const noexcept { return clickMonitor_; }
     // FIRST PRESS CUTS LOOPS (UTILITY › PLAYBACK › STOP BUTTON; ControlId::StopCutsLoops): true (the default) = a
     // Stop(1) that leaves the transport stopped (StopAction::Loops: the STOP key, a FOLLOW ACTION's STOP, the song's
     // end, an Ableton Link stop, MIDI CLOCK LOSS = STOP) fades the looping sample voices, and a LOOP AFTER REC take
@@ -355,7 +363,7 @@ public:
     void setAnalogFilter(int scene, const afs::AfsConfig& config) noexcept;
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
-    void activateScene(int s) noexcept;
+    void activateScene(int s, std::uint16_t heard = 0xFFFF) noexcept; // heard: the outgoing scene's audible tracks
     void selectFrozenRegions() noexcept; // active pattern regions for pads and subsequent channel locks
     void leaveStripBend(int t, sources::InstrumentSource* old) noexcept;
     void returnStripBend(int t, sources::InstrumentSource* next) noexcept;
@@ -483,7 +491,9 @@ private:
     // scene image does not carry, and the live state of the current scene's lanes.
     void exchangeStageTracks(int s, int a, int b) noexcept;
     void accumulateFeed() noexcept; // end of every block
-    void publishFeed() noexcept;    // end of every process()
+    void publishFeed() noexcept;    // end of every process(), but for a held one
+    static constexpr int kFeedHoldStarts = 8; // tracks starting a note in one block: hold its feed for one block
+    bool feedHeld_ = false;                   // the last process() left its feed to this one (never two in a row)
     base::rt::SeqLock<UiFeed> feed_ {};
     UiFeed feedAcc_ {};
     mix::PeakHold peakHold_ {};
@@ -512,6 +522,8 @@ private:
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
     void midiFxPluginOut(const notes::mfx::Ev&) noexcept;
+    int midiFxPluginTranspose(int track) const noexcept;
+    void midiFxEndDue(int track, int frame) noexcept; // −1 = every track
     void midiFxEndPluginNotes(int track, int frame, bool heldOnly = false) noexcept; // −1 = every track
     void midiFxForgetChord(int track) noexcept;
     void stepModulation() noexcept;
@@ -581,6 +593,7 @@ private:
     taps::SamplingStage sampling_;
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
     bool previewPhonesOnly_ = false;
+    mix::ClickMonitor clickMonitor_ = mix::ClickMonitor::Both;
     bool stopCutsLoops_ = true, stopCutsRepeat_ = true;
     EventQueue events_;
     midi_rt::MidiStage midi_;

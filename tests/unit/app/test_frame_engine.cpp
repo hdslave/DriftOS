@@ -3,8 +3,10 @@
 // saved selection reaches the engine, the ARRANGER shows the row the song plays, nudge / metronome reach the engine.
 #include "app/EngineHost.h"
 #include "app/ModelParamSource.h"
+#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/UiSync.h"
+#include "app/UtilitySync.h"
 #include "app/views/Areas.h"
 
 #include "base/rt/RealtimeContract.h"
@@ -12,10 +14,14 @@
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "gui/core/Feeds.h"
+#include "gui/core/ScreenHost.h"
+#include "gui/core/ScreenSpec.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
+#include "gui/widgets/Message.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
 
@@ -57,21 +63,23 @@ struct Rig
         context.engine = &host;
         app::registerFrameArea(router, context);
     }
+    void block()
+    {
+        engine::AudioIO io;
+        io.in = in.data();
+        io.numIn = engine::Engine::kInputs;
+        io.out = out.data();
+        io.numOut = engine::Engine::kOutputs;
+        io.frames = engine::kBlockFrames;
+        base::rt::ScopedRealtimeThread rt;
+        host.engine().process(io);
+    }
     // `blocks` engine blocks, a UI frame (collect, flush, the router's frame hooks) every 16.
     void run(int blocks)
     {
         for (int k = 0; k < blocks; ++k)
         {
-            engine::AudioIO io;
-            io.in = in.data();
-            io.numIn = engine::Engine::kInputs;
-            io.out = out.data();
-            io.numOut = engine::Engine::kOutputs;
-            io.frames = engine::kBlockFrames;
-            {
-                base::rt::ScopedRealtimeThread rt;
-                host.engine().process(io);
-            }
+            block();
             if (k % 16 == 15)
                 frame();
         }
@@ -173,6 +181,293 @@ TEST_CASE("Frame area + engine: scene / pattern switches and the selection")
     CHECK(r.cmd("transport.nudge", 1));
     CHECK(r.cmd("transport.nudge", 0));
     CHECK(r.cmd("transport.metronome", 1));
+}
+
+namespace
+{
+// The shell as SCENE BPM ASK sees it: the questions it is shown (a closed one goes with the next frame, as in Shell).
+struct AskHost final : gui::ScreenHost
+{
+    using gui::ScreenHost::showToast;
+    gui::ScreenSpec page {};
+    gui::UiState ui;
+    gui::EngineFeeds feeds_;
+    gui::ParamSource* source = nullptr;
+    std::vector<std::unique_ptr<gui::PopupWidget>> popups;
+    int shown = 0;
+    bool open(std::string_view) override { return false; }
+    void back() override {}
+    void home() override {}
+    void selectTrack(int) override {}
+    void bindStrip(const gui::StripSpec*) override {}
+    void showToast(std::string_view) override {}
+    void dragColumn(int) override {}
+    bool command(const gui::UiCommand&) override { return false; }
+    const void* view(std::string_view) const override { return nullptr; }
+    gui::UiState& state() override { return ui; }
+    const gui::EngineFeeds& feeds() const override { return feeds_; }
+    gui::ParamSource& values() override { return *source; }
+    const gui::ScreenSpec& current() const override { return page; }
+    gui::PopupWidget* showPopup(std::unique_ptr<gui::PopupWidget> popup) override
+    {
+        ++shown;
+        popups.push_back(std::move(popup));
+        return popups.back().get();
+    }
+    int open()
+    {
+        std::erase_if(popups, [](const auto& p) { return p->closed; });
+        return static_cast<int>(popups.size());
+    }
+};
+constexpr int kCancel = 0, kKeep = 1, kUse = 2;
+
+// Scenes 1 (no tempo), 2 (90 BPM), 3 (no tempo) and 4 (150 BPM), one-step patterns, 120 BPM.
+struct TempoRig
+{
+    app::SettingsValues settings;
+    AskHost host;
+    Rig r;
+    app::UtilitySync sync;
+    explicit TempoRig(int policy)
+        : r([] {
+              auto p = model::newProject();
+              p->settings.tempo = 120.0;
+              for (auto& scene : p->scenes)
+                  for (auto& pattern : scene.patterns)
+                      pattern.length = 1;
+              p->scenes[1].bpm = 90.0;
+              p->scenes[3].bpm = 150.0;
+              return p;
+          }()),
+          sync(r.host.bridge(), settings, &r.bus)
+    {
+        settings.set("scene.bpmPolicy", 0, static_cast<float>(policy));
+        r.context.settings = &settings;
+        r.context.host = &host;
+        run(8);
+    }
+    void run(int blocks)
+    {
+        sync.frame();
+        r.run(blocks);
+    }
+    void play()
+    {
+        REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+        run(4);
+        REQUIRE(r.host.feed().playing);
+    }
+    void answer(int button)
+    {
+        REQUIRE(host.open() == 1);
+        static_cast<gui::Message&>(*host.popups.back()).press(button);
+        CHECK(host.open() == 0);
+        run(200); // past the pattern's end
+    }
+    // The engine and the project agree on the scene and the tempo.
+    void check(int scene, double tempo)
+    {
+        CHECK(r.host.feed().scene == scene);
+        CHECK(r.settings().currentScene == scene);
+        CHECK(static_cast<double>(r.host.feed().bpm) == tempo);
+        CHECK(r.settings().tempo == tempo);
+    }
+};
+} // namespace
+
+TEST_CASE("Frame area + engine: SCENE BPM APPLY takes a scene's tempo, IGNORE keeps the current one", "[scene-bpm]")
+{
+    app::SettingsValues fresh;
+    CHECK(app::sceneBpmPolicy(&fresh) == app::SceneBpmPolicy::Apply); // the default is what an unset program does
+    CHECK(app::sceneBpmPolicy(nullptr) == app::SceneBpmPolicy::Apply);
+    const bool playing = GENERATE(false, true);
+    const bool ignore = GENERATE(false, true);
+    CAPTURE(playing, ignore);
+    TempoRig t(ignore ? 2 : 0);
+    if (playing)
+        t.play();
+    REQUIRE(t.r.cmd("scene.queue", 1, 0));
+    t.run(200);
+    t.check(1, ignore ? 120.0 : 90.0);
+    REQUIRE(t.r.cmd("scene.queue", 2, 0)); // no tempo of its own
+    t.run(200);
+    t.check(2, ignore ? 120.0 : 90.0);
+    CHECK(t.host.shown == 0);
+}
+
+TEST_CASE("Frame area + engine: SCENE BPM ASK waits for the answer", "[scene-bpm]")
+{
+    const bool playing = GENERATE(false, true);
+    CAPTURE(playing);
+    TempoRig t(1);
+    if (playing)
+        t.play();
+    REQUIRE(t.r.cmd("scene.queue", 1, 2));
+    t.run(200);
+    t.check(0, 120.0); // nothing moved yet
+
+    SECTION("CANCEL stays")
+    {
+        t.answer(kCancel);
+        t.check(0, 120.0);
+    }
+    SECTION("KEEP switches at the current tempo")
+    {
+        t.answer(kKeep);
+        t.check(1, 120.0);
+        CHECK(t.r.settings().currentPattern == 2);
+        REQUIRE(t.r.cmd("scene.queue", 1, 0)); // a pattern of the same scene: nothing to ask
+        CHECK(t.host.shown == 1);
+        t.run(200);
+        t.check(1, 120.0);
+    }
+    SECTION("USE switches with the scene's tempo; the scene's other patterns and a scene without one do not ask")
+    {
+        t.answer(kUse);
+        t.check(1, 90.0);
+        CHECK(t.r.settings().currentPattern == 2);
+        REQUIRE(t.r.cmd("scene.queue", 1, 0));
+        t.run(200);
+        CHECK(t.r.settings().currentPattern == 0);
+        REQUIRE(t.r.cmd("scene.queue", 2, 0));
+        t.run(200);
+        t.check(2, 90.0);
+        REQUIRE(t.r.cmd("scene.queue", 1, 0)); // it plays at 90 already
+        t.run(200);
+        t.check(1, 90.0);
+        CHECK(t.host.shown == 1);
+    }
+    SECTION("USE reaches the engine with the switch, not a frame later")
+    {
+        static_cast<gui::Message&>(*t.host.popups.back()).press(kUse);
+        for (int k = 0; k < 400 && t.r.host.feed().scene != 1; ++k)
+            t.r.block(); // no frame: a playing project has not followed yet
+        REQUIRE(t.r.host.feed().scene == 1);
+        CHECK(static_cast<double>(t.r.host.feed().bpm) == 90.0);
+        t.run(8);
+        t.check(1, 90.0);
+    }
+    SECTION("another scene chosen meanwhile replaces the question")
+    {
+        REQUIRE(t.r.cmd("scene.queue", 3, 0));
+        CHECK(t.host.shown == 2);
+        t.answer(kUse);
+        t.check(3, 150.0);
+    }
+    SECTION("another scene that asks nothing closes the question")
+    {
+        CHECK_FALSE(t.r.cmd("scene.ask", 2, 0)); // the step keys' form
+        CHECK(t.host.open() == 0);
+        t.run(200);
+        t.check(0, 120.0);
+    }
+    SECTION("an answer does not reach another project")
+    {
+        t.r.bus.replaceProject(model::newProject());
+        t.run(8);
+        t.answer(kUse);
+        CHECK(t.r.settings().currentScene == 0);
+        CHECK(t.r.settings().tempo == model::newProject()->settings.tempo);
+    }
+    SECTION("the song owns the switches")
+    {
+        t.answer(kCancel);
+        model::Section row;
+        row.scene = 0;
+        auto song = std::make_unique<model::Project>(t.r.bus.project());
+        song->arrangement.sections = {row};
+        song->settings.playArrangement = true;
+        t.r.bus.replaceProject(std::move(song));
+        t.run(8);
+        CHECK_FALSE(t.r.cmd("scene.queue", 1, 0));
+        CHECK_FALSE(t.r.cmd("scene.ask", 1, 0));
+        CHECK(t.host.shown == 1);
+    }
+}
+
+TEST_CASE("Frame area + engine: a project opens at its saved tempo, whatever its scene's own is", "[scene-bpm]")
+{
+    const int policy = GENERATE(0, 1, 2);
+    CAPTURE(policy);
+    TempoRig t(policy);
+    auto p = std::make_unique<model::Project>(t.r.bus.project());
+    p->settings.currentScene = 1; // 90 BPM of its own; the tempo was turned to 100 before the save
+    p->settings.tempo = 100.0;
+    t.r.bus.replaceProject(std::move(p));
+    t.run(64);
+    t.check(1, 100.0);
+    t.play();
+    t.run(200);
+    t.check(1, 100.0);
+    if (policy == 1)
+        return;
+    REQUIRE(t.r.cmd("scene.queue", 3, 0)); // the next switch follows the setting again
+    t.run(200);
+    t.check(3, policy == 0 ? 150.0 : 100.0);
+    CHECK(t.host.shown == 0);
+}
+
+TEST_CASE("Frame area + engine: a UI frame before the open is announced leaves the project's selection alone",
+          "[scene-bpm]")
+{
+    const int policy = GENERATE(0, 1, 2);
+    const bool playing = GENERATE(false, true);
+    CAPTURE(policy, playing);
+    TempoRig t(policy);
+    const int stands = policy == 1 ? 2 : 3; // another scene and pattern: scene 4 has a tempo, for which ASK would ask
+    REQUIRE(t.r.cmd("scene.queue", stands, 6));
+    t.run(200);
+    REQUIRE(t.r.settings().currentScene == stands);
+    if (playing)
+    {
+        t.play();
+        REQUIRE(t.r.host.bridge().transport(engine::TransportCmd::HardStop)); // OPEN's
+    }
+    auto p = std::make_unique<model::Project>(t.r.bus.project());
+    p->settings.currentScene = 1;
+    p->settings.currentPattern = 4;
+    p->settings.tempo = 100.0;
+    t.r.bus.replaceProject(std::move(p));
+    for (int k = 0; k < 4; ++k) // as in the program: the load is installed after the tick's flush, then the GUI draws
+    {
+        t.r.block();
+        t.r.host.collect();
+        t.r.router.frame(t.r.now += 16);
+    }
+    CHECK(t.r.settings().currentScene == 1);
+    CHECK(t.r.settings().currentPattern == 4);
+    CHECK(t.r.settings().tempo == 100.0);
+    t.run(64);
+    t.check(1, 100.0);
+    CHECK(t.r.settings().currentPattern == 4);
+    CHECK(t.r.host.feed().pattern == 4);
+}
+
+TEST_CASE("Frame area + engine: a switch by hand that a key replaces or cancels does not hold the selection",
+          "[scene-bpm]")
+{
+    auto p = model::newProject();
+    p->scenes[0].patterns[0].length = 64;
+    Rig r(std::move(p));
+    r.run(8);
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+    r.run(8);
+    REQUIRE(r.cmd("scene.queue", 0, 5));
+    r.run(8);
+    REQUIRE(r.host.feed().pendingPattern == 5);
+    // The step keys post straight to the engine: pattern 1 again cancels it, then pattern 4, at once.
+    engine::bridge::SwitchMsg key;
+    REQUIRE(r.host.bridge().post(key));
+    r.run(64);
+    REQUIRE(r.host.feed().pendingPattern == -1);
+    REQUIRE(r.host.bridge().post(engine::bridge::SwitchMsg {engine::bridge::SwitchOp::Unit, 0, 0, false, 0.0f}));
+    key.pattern = 3;
+    REQUIRE(r.host.bridge().post(key));
+    r.run(64);
+    REQUIRE(r.host.feed().playing);
+    REQUIRE(r.host.feed().pattern == 3);
+    CHECK(r.settings().currentPattern == 3);
 }
 
 TEST_CASE("MASTER LEVEL PER SCENE follows the playing scene and keeps the project level", "[scene-master-level]")
@@ -323,6 +618,55 @@ TEST_CASE("Frame area + engine: the song owns tempo and pattern changes while it
     CHECK(feed.scene == 1);
     CHECK(feed.pattern == 3);
     CHECK(feed.bpm == bpm);
+    const double tempo = r.settings().tempo;
+    r.run(8); // the selection followed: scene 2's own tempo stays out of the song and of the project
+    REQUIRE(r.settings().currentScene == 1);
+    CHECK(r.host.feed().bpm == bpm);
+    CHECK(r.settings().tempo == tempo);
+    CHECK(tempo != 177.0);
+}
+
+TEST_CASE("Frame area + engine: a project that opens in song mode keeps its saved tempo", "[arranger][scene-bpm]")
+{
+    TempoRig t(0);
+    REQUIRE(t.r.cmd("scene.queue", 3, 0)); // the engine stands at a scene of 150 BPM
+    t.run(200);
+    auto p = std::make_unique<model::Project>(t.r.bus.project());
+    p->settings.currentScene = 2;
+    p->settings.tempo = 100.0;
+    p->arrangement.sections = {{1, 0, 2, {}}}; // row 1: a scene of 90 BPM, no tempo of the row
+    p->settings.playArrangement = true;
+    const bool queued = GENERATE(false, true); // a switch of the last project is still on its way
+    CAPTURE(queued);
+    if (queued)
+    {
+        t.play();
+        REQUIRE(t.r.cmd("scene.queue", 1, 0));
+        REQUIRE(t.r.host.bridge().transport(engine::TransportCmd::HardStop));
+    }
+    t.r.bus.replaceProject(std::move(p));
+    t.run(64);
+    CHECK(t.r.settings().tempo == 100.0);
+    CHECK(t.r.host.feed().bpm == Catch::Approx(100.0));
+}
+
+TEST_CASE("SCENE BPM: what is rendered or frozen for a scene takes the tempo it plays at", "[scene-bpm]")
+{
+    app::SettingsValues settings;
+    model::Project p;
+    p.settings.currentScene = 4;
+    const auto projects = [&](int policy, int scene)
+    {
+        settings.set("scene.bpmPolicy", 0, static_cast<float>(policy));
+        return app::playsAtProjectTempo(&settings, p, scene);
+    };
+    CHECK_FALSE(app::playsAtProjectTempo(nullptr, p, 4));
+    CHECK_FALSE(projects(0, 4)); // APPLY
+    CHECK_FALSE(projects(0, 5));
+    CHECK(projects(1, 4)); // ASK: KEEP or USE, the project has the tempo
+    CHECK_FALSE(projects(1, 5));
+    CHECK(projects(2, 4)); // IGNORE
+    CHECK(projects(2, 5));
 }
 
 TEST_CASE("EngineHost: the unit's codec group maps PHONES, FILTER SEND and the filter's return", "[app][engine]")

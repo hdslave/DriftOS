@@ -95,6 +95,7 @@ app_clap_fixture(clap_effect_fixture fixtures/clap/EffectFixture.cpp)
 app_clap_fixture(clap_behaviour_fixture fixtures/clap/BehaviourFixture.cpp)
 app_clap_fixture(clap_delay_fixture fixtures/clap/DelayFixture.cpp)
 app_clap_fixture(clap_screen1_fixture fixtures/clap/Screen1Fixture.cpp)
+app_clap_fixture(clap_pad_fixture fixtures/clap/PadFixture.cpp)
 app_clap_fixture(clap_crash_fixture fixtures/clap/BadFixture.cpp)
 target_compile_definitions(clap_crash_fixture PRIVATE FIXTURE_CRASH=1)
 app_clap_fixture(clap_hang_fixture fixtures/clap/BadFixture.cpp)
@@ -132,7 +133,7 @@ if(TARGET tests_plugin)
     add_dependencies(tests_plugin lv2_fixture_reindexed)
     target_compile_definitions(tests_plugin PRIVATE LV2_REINDEXED_DIR="${APP_LV2_REINDEXED_DIR}")
     add_dependencies(tests_plugin clap_effect_fixture clap_behaviour_fixture sp16_example_synth clap_crash_fixture
-                     clap_delay_fixture clap_hang_fixture clap_probe_tool clap_screen1_fixture)
+                     clap_delay_fixture clap_hang_fixture clap_pad_fixture clap_probe_tool clap_screen1_fixture)
     target_compile_definitions(tests_plugin PRIVATE CLAP_PROBE_TOOL="$<TARGET_FILE:clap_probe_tool>")
     target_include_directories(tests_plugin PRIVATE ${PROJECT_SOURCE_DIR}/sdk/sp16-clap/example)
     target_compile_definitions(tests_plugin PRIVATE CLAP_FIXTURE_DIR="${APP_CLAP_FIXTURE_DIR}")
@@ -162,7 +163,7 @@ if(TARGET tests_app AND TARGET clap_probe_tool)
     # app/PluginHost mounts the CLAP test plug-ins through the scanner's probe (an instrument, the effects; the SDK's
     # example synth: remote controls and a screen; the org.sixteen.screen/1 fixture: a knob bank; for the PLUGIN page).
     add_dependencies(tests_app clap_behaviour_fixture clap_effect_fixture sp16_example_synth clap_screen1_fixture
-                     clap_probe_tool)
+                     clap_pad_fixture clap_probe_tool)
     target_compile_definitions(tests_app PRIVATE CLAP_PROBE_TOOL="$<TARGET_FILE:clap_probe_tool>"
                                                  CLAP_FIXTURE_DIR="${APP_CLAP_FIXTURE_DIR}")
     target_include_directories(tests_app PRIVATE ${PROJECT_SOURCE_DIR}/sdk/sp16-clap/example)

@@ -106,11 +106,11 @@ base::Result<void> renderPaulStretch(dsp::stretch::PaulStretcher& dsp, dsp::stre
 }
 
 base::Result<void> renderAudio(double rate, int channels, Frame sourceFrames, double durationRatio,
-                               int semitones, Frame outputFrames, ReadAudio read, const EmitAudio& emit, Progress& progress)
+                               double semitones, Frame outputFrames, ReadAudio read, const EmitAudio& emit, Progress& progress)
 {
     // Each built-in stretch pass supports one octave and a fourfold duration change.
     // Split larger edits between two streaming passes, so no full intermediate clip is needed.
-    const double pitch = std::exp2(static_cast<double>(semitones) / 12.0);
+    const double pitch = std::exp2(semitones / 12.0);
     const int passes = durationRatio == 1.0 && semitones == 0 ? 0 :
         (durationRatio < 0.25 || durationRatio > 4.0 || std::abs(semitones) > 12 ? 2 : 1);
     const double d = passes == 2 ? std::sqrt(durationRatio) : durationRatio;

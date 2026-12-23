@@ -269,6 +269,17 @@ TEST_CASE("universal: which app wrote a bundle", "[universal][detect]")
             CHECK(noted(open(dir / "H2.sixteen", u::App::Freesp16).report, u::Severity::Info, "kept settings this app had saved"));
         }
     }
+    SECTION("slice sounds are such a member: kept, and said so, when freesp16 saved the scene since")
+    {
+        const auto slices = map({{tag<&model::SliceSettings::sounds>(), Value(cbor::Array {map({{2, Value(700)}})})}});
+        writeBundle(dir / "S.sixteen", Value(cbor::Map {}),
+                    {{0, withPattern(track(0, map({{tag<&model::Track::slices>(), slices}})), 0, freesp16Pattern(8))}});
+        const auto o = open(dir / "S.sixteen");
+        CHECK(o.report.source == u::App::Freesp16);
+        CHECK(noted(o.report, u::Severity::Info, "kept settings this app had saved before freesp16"));
+        REQUIRE(o.project->scenes[0].tracks[0].slices.sounds.size() == 1);
+        CHECK(o.project->scenes[0].tracks[0].slices.sounds[0].pitchCents == 700);
+    }
     SECTION("nothing shows: read as this app's; the folder's hint converts it")
     {
         const auto lfo = map({{tag<&model::Track::lfo>(), map({{tag<&model::Lfo::speed>(), Value(64.0)}})}});

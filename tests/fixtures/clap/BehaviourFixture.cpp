@@ -3,16 +3,22 @@
 //
 // Descriptors: test.synth.clap (note port: CLAP dialect), test.synth.midi (MIDI dialect only), test.synth.both
 // (CLAP + MIDI, CLAP preferred), test.synth.nonotes (no note port), test.synth.sequencer (CLAP notes, and a sequencer
-// of its own). One mono voice: while a note is held the output is velocity × 0.5 (L) and × 0.25 (R) from the note's
-// frame on (sample-accurate), after the note off half of that for releaseFrames, then silence and (sendNoteEnd) a
-// NOTE_END. Gain (id 1, 0–2) multiplies it. A note on also outputs the value of "Velocity" (id 5, read-only) as a
-// parameter event. Setting "Restart" (id 2) to 1 calls host->request_restart from process().
+// of its own), test.synth.transpose (the same, and org.sixteen.transpose/1). One mono voice: while a note is held the
+// output is velocity × 0.5 (L) and × 0.25 (R) from the note's frame on (sample-accurate), after the note off half of
+// that for releaseFrames, then silence and (sendNoteEnd) a NOTE_END. Gain (id 1, 0–2) multiplies it. A note on also
+// outputs the value of "Velocity" (id 5, read-only) as a parameter event. Setting "Restart" (id 2) to 1 calls
+// host->request_restart from process().
 //
 // test.synth.sequencer plays 16 sixteenths of its own while the host plays, no note needed: step k (0–15) at level
 // (k + 1) / 32 (× 0.5 L, × 0.25 R, × Gain; a held note plays over it). It counts them from PLAY, as a sequencer that
 // restarts at PLAY does, or from the song position (FixtureIntrospect::sequenceCount). Its "Seed" (id 6) is in its
 // state; with seedEveryBar it takes a new one at every bar line it plays past and reports it, as a generative
 // sequencer reports the seed it chose: derived (CLAP_EVENT_DONT_RECORD) or as an edit (seedDerived).
+//
+// test.synth.transpose adds the transpose it is given to each note's key (FixtureIntrospect::lastPitch; at a note on)
+// and to its sequencer's levels (step k at (k + 1 + transpose) / 32, from the block it is given in). activate() and
+// reset() drop it (0), and a process() before the next set_transpose counts as one it was not told for.
+// transposeFault offers a struct a host must refuse.
 //
 // Presets (preset-discovery + preset-load): a FILE location, $FIXTURE_PRESET_DIR, of "*.tsyp" text files with the
 // lines name=<name>, plugin=<id> (optional) and gain=<value>; loading one sets Gain.
@@ -23,6 +29,7 @@
 
 #include <clap/clap.h>
 #include <sixteen/audio-input.h>
+#include <sixteen/transpose.h>
 
 #include <algorithm>
 #include <cmath>
@@ -39,11 +46,11 @@ namespace
 FixtureIntrospect gInfo;
 
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr};
-enum Kind { ClapNotes, MidiNotes, BothNotes, NoNotes, Sequencer, LiveClap, LiveMidi, LiveNoNotes, Kinds };
+enum Kind { ClapNotes, MidiNotes, BothNotes, NoNotes, Sequencer, Transposer, LiveClap, LiveMidi, LiveNoNotes, Kinds };
 const char* const kLive[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
 const clap_plugin_descriptor_t kDesc[Kinds] = {
     {.clap_version = CLAP_VERSION, .id = "test.synth.clap", .name = "Synth (CLAP notes)", .vendor = "test",
-     .features = kFeatures},
+     .version = "1.2.3-sp16.4", .features = kFeatures},
     {.clap_version = CLAP_VERSION, .id = "test.synth.midi", .name = "Synth (MIDI notes)", .vendor = "test",
      .features = kFeatures},
     {.clap_version = CLAP_VERSION, .id = "test.synth.both", .name = "Synth (both)", .vendor = "test",
@@ -51,6 +58,8 @@ const clap_plugin_descriptor_t kDesc[Kinds] = {
     {.clap_version = CLAP_VERSION, .id = "test.synth.nonotes", .name = "Synth (no notes)", .vendor = "test",
      .features = kFeatures},
     {.clap_version = CLAP_VERSION, .id = "test.synth.sequencer", .name = "Synth (own sequencer)", .vendor = "test",
+     .features = kFeatures},
+    {.clap_version = CLAP_VERSION, .id = "test.synth.transpose", .name = "Synth (own transpose)", .vendor = "test",
      .features = kFeatures},
     {.clap_version = CLAP_VERSION, .id = "test.live.clap", .name = "Live stereo", .features = kLive},
     {.clap_version = CLAP_VERSION, .id = "test.live.midi", .name = "Live mono", .features = kFeatures},
@@ -82,6 +91,9 @@ struct Synth
     std::uint64_t played = 0; // frames since PLAY
     bool wasPlaying = false;
     std::int64_t bar = 0; // the bar its last frame played in
+    // test.synth.transpose
+    bool active = false, told = false; // told: set_transpose came since the last activate() or reset()
+    int transpose = 0;
 };
 std::atomic<float*> gScratch{nullptr}; // allocateInProcess's block (kept where the compiler cannot elide it)
 
@@ -174,6 +186,7 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
         s.noteId = id;
         s.release = 0;
         gInfo.lastKey = key;
+        gInfo.lastPitch = key + s.transpose;
         gInfo.lastNoteId = id;
         gInfo.lastChannel = ch;
         s.velocityOut = vel;
@@ -352,6 +365,7 @@ bool noteGet(const clap_plugin_t* p, std::uint32_t i, bool input, clap_note_port
     switch (self(p).kind)
     {
         case ClapNotes:
+        case Transposer:
         case Sequencer: info->supported_dialects = info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP; break;
         case LiveMidi:
         case MidiNotes: info->supported_dialects = info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI; break;
@@ -403,6 +417,26 @@ const void* getExtension(const clap_plugin_t* p, const char* id)
             }};
         return &input;
     }
+    if (self(p).kind == Transposer && std::strcmp(id, SIXTEEN_EXT_TRANSPOSE) == 0)
+    {
+        static const auto set = [](const clap_plugin_t* pl, std::int32_t semitones) {
+            auto& s = self(pl);
+            if (s.active)
+                expectAudio(s);
+            else
+                expectMain(s);
+            s.transpose = semitones;
+            s.told = true;
+            gInfo.transpose = semitones;
+            ++gInfo.transposeCalls;
+        };
+        constexpr auto size = static_cast<std::uint32_t>(sizeof(sixteen_plugin_transpose_t));
+        static const sixteen_plugin_transpose_t offered[] = {{size, SIXTEEN_TRANSPOSE_VERSION, set},
+                                                             {size, SIXTEEN_TRANSPOSE_VERSION + 1, set},
+                                                             {size - 1, SIXTEEN_TRANSPOSE_VERSION, set},
+                                                             {size, SIXTEEN_TRANSPOSE_VERSION, nullptr}};
+        return &offered[gInfo.transposeFault.load()];
+    }
     if (std::strcmp(id, CLAP_EXT_PRESET_LOAD) == 0)
         return &kPresetLoad;
     if (std::strcmp(id, CLAP_EXT_PARAMS) == 0)
@@ -436,6 +470,8 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
         ++gInfo.offlineFailures;
         return CLAP_PROCESS_ERROR;
     }
+    if (s.kind == Transposer && ! s.told)
+        ++gInfo.untoldBlocks;
     gInfo.lastFrames = pr->frames_count;
     gInfo.lastSteadyTime = pr->steady_time;
     // An edit of its own (as from its own screen), in a live instance (an offline render's leaves it).
@@ -487,7 +523,7 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
     s.playingBlocks = (playing || local) ? s.playingBlocks + 1 : 0;
     const bool pulse = rest > 0 && s.playingBlocks == static_cast<unsigned>(rest) + 1;
     // Its own sequencer: the sixteenth each frame is in, counted from PLAY or from the song position.
-    const bool sequence = s.kind == Sequencer && playing;
+    const bool sequence = (s.kind == Sequencer || s.kind == Transposer) && playing;
     const auto* tr = pr->transport;
     const double tempo =
         tr != nullptr && (tr->flags & CLAP_TRANSPORT_HAS_TEMPO) != 0 && tr->tempo > 0 ? tr->tempo : 120.0;
@@ -526,11 +562,11 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
             applyEvent(p, e, pr->out_events);
             ++next;
         }
-        float v = pulse ? 1.0f : 0.0f;
+        float v = pulse ? 1.0f : gInfo.drone.load();
         if (sequence)
         {
             const auto step = stepAt(i);
-            v = static_cast<float>((step % 16 + 16) % 16 + 1) / 32.0f;
+            v = static_cast<float>((step % 16 + 16) % 16 + 1 + s.transpose) / 32.0f;
             if (const auto bar = barOf(step); bar != s.bar)
             {
                 s.bar = bar;
@@ -637,11 +673,15 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                 ++gInfo.activates;
                 if (gInfo.refuseActivate)
                     return false;
+                self(pl).active = true;
+                self(pl).told = false;
+                self(pl).transpose = 0;
                 self(pl).host->request_callback(self(pl).host);
                 return true;
             };
             p->deactivate = [](const clap_plugin_t* pl) {
                 expectMain(self(pl));
+                self(pl).active = false;
                 ++gInfo.deactivates;
             };
             p->start_processing = [](const clap_plugin_t* pl) {
@@ -660,6 +700,8 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
             };
             p->reset = [](const clap_plugin_t* pl) {
                 expectAudio(self(pl));
+                self(pl).told = false;
+                self(pl).transpose = 0;
                 ++gInfo.resets;
             };
             p->process = process;

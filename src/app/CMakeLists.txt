@@ -1,5 +1,5 @@
 # app: start-up wiring, the UI loop and the executable.
-app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cpp Loop.cpp DevConsole.cpp EngineHost.cpp DriftNet.cpp DriftNetRoute.cpp FrameStats.cpp GuiHost.cpp
+app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cpp Loop.cpp DevConsole.cpp EngineHost.cpp DriftNet.cpp DriftNetRoute.cpp FramePacer.cpp FrameStats.cpp GuiHost.cpp
                       ModelParamSource.cpp SampleHost.cpp SettingsValues.cpp SurfaceHost.cpp UiRouter.cpp UiSync.cpp
                       MidiHost.cpp LinkSync.cpp LinkStatus.cpp AudioBeatSync.cpp ExtAudioHost.cpp UtilitySync.cpp PluginHost.cpp PluginPresets.cpp FxPresetSource.cpp
                       ControllerHost.cpp ControllerProfiles.cpp MidiMap.cpp
@@ -11,7 +11,7 @@ app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cp
                       views/frame/ProjectViews.cpp views/frame/RenderViews.cpp views/frame/XyFxViews.cpp views/frame/XfaderViews.cpp views/frame/MasterMeterViews.cpp
                       views/frame/ScopeViews.cpp
                       views/track/Shared.cpp views/track/Sequence.cpp views/track/Chords.cpp views/track/Effects.cpp views/track/FxKeys.cpp
-                      views/track/Browse.cpp views/track/Motion.cpp views/track/PluginClips.cpp views/track/Slices.cpp views/track/Lfo.cpp views/track/Routing.cpp
+                      views/track/Browse.cpp views/track/Motion.cpp views/track/PluginClips.cpp views/track/Slices.cpp views/track/SliceFiles.cpp views/track/Lfo.cpp views/track/Routing.cpp
                       views/track/TrackMisc.cpp views/track/MidiGuides.cpp views/track/SynthPresets.cpp views/track/Sampling.cpp views/track/SampleRender.cpp views/track/Plugins.cpp
                       views/track/PluginFreeze.cpp views/track/PluginPage.cpp views/track/PluginFx.cpp views/track/PluginXy.cpp views/track/MidiFx.cpp views/track/SendHint.cpp views/track/TrackLive.cpp
            DEPS app::platform app::services app::edit app::params app::domain app::surface app::gui app::engine

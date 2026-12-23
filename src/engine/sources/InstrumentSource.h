@@ -5,7 +5,8 @@
 // and given back to the bridge's retire queue when it is replaced (the destroy function runs on the message thread).
 // The engine keeps one per (scene, track); the current scene's are the track sources. At a scene switch the outgoing
 // scene's instrument gets an all-notes-off and keeps rendering until it is silent (voices fade instead of choking),
-// unless the incoming scene uses the same object.
+// unless the incoming scene uses the same object. One whose track was muted is dropped instead (drop()): what nobody
+// heard does not come out of the new scene's track.
 //
 // Every call below is on the audio thread (the fork-join helper for tracks of partition B): noexcept, no allocation,
 // no lock, no system call.
@@ -38,9 +39,15 @@ public:
     }
     // Still producing sound (held notes or a tail): the engine keeps rendering a fading instrument while true.
     virtual bool sounding() const noexcept = 0;
-    // The engine renders this instrument no more although it may still sound (a fade-out pushed out by newer ones):
-    // it lets go now, as in a last block (ctx: this block's context), ending what it holds. Default: nothing to end.
+    // The engine renders this instrument no more although it may still sound (a fade-out pushed out by newer ones, a
+    // muted track's at a scene switch): it lets go now, as in a last block (ctx: this block's context), ending what it
+    // holds. Default: nothing to end.
     virtual void drop(const BlockContext& ctx) noexcept { (void)ctx; }
+    // It adds the track's TRANSPOSE to every note it starts, one of its own sequence too: the router leaves it out of
+    // the notes, and the current instrument is given the playing scene's value before it renders (a fading one is not,
+    // so it keeps the one it had).
+    virtual bool takesTranspose() const noexcept { return false; }
+    virtual void setTranspose(int semitones) noexcept { (void)semitones; }
     // The code this instrument runs in: one key per loaded plug-in binary, the same for every instance of it (the
     // fork-join keeps the tracks of one binary on one thread in a block, engine/mix/TrackSlot). Null = not known: every
     // instrument with a null key is counted as one binary.

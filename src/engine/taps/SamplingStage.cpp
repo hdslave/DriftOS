@@ -35,7 +35,7 @@ void SamplingStage::prepare(double sampleRate) noexcept
 
 void SamplingStage::setSource(int code) noexcept
 {
-    sentSource_ = static_cast<Source>(model::input::clampCode(code));
+    sentSource_ = static_cast<Source>(model::input::clampSamplerCode(code));
     takeSentSource();
 }
 
@@ -99,7 +99,7 @@ void SamplingStage::switchRing(Source want) noexcept
 // The first take in flight sets the input: SOURCE (the monitor) and the ring take it now, before its boundary.
 void SamplingStage::takeInputOf(const LiveSampler& l) noexcept
 {
-    sentSource_ = source_ = static_cast<Source>(model::input::clampCode(l.input()));
+    sentSource_ = source_ = static_cast<Source>(model::input::clampSamplerCode(l.input()));
     switchRing(ringFor(source_));
 }
 
@@ -246,13 +246,14 @@ void SamplingStage::overdub(bool on, int scene, int track) noexcept
         l.setOverdub(false, scene, track);
         return;
     }
-    // Not of RESAMPLE (it would record the playing loop again), one at a time, and from the ring's pair: the ring takes
-    // the track's input when nothing else is in flight.
-    const auto input = static_cast<Source>(model::input::clampCode(l.input()));
+    // Not of RESAMPLE or the take's own track (it would record the playing loop again), one at a time, and from the
+    // ring's pair: the ring takes the track's input when nothing else is in flight.
+    const auto input = static_cast<Source>(model::input::clampSamplerCode(l.input()));
     bool other = false;
     for (const auto& o : lanes_)
         other |= &o != &l && o.capturingOverdub();
-    if (busy() || isResample(input) || other || otherPairInFlight(input, track))
+    if (busy() || isResample(input) || model::input::trackOf(input) == l.track() || other ||
+        otherPairInFlight(input, track))
         return;
     const bool alone = ! ringLocked();
     l.setOverdub(true, scene, track);
@@ -291,8 +292,8 @@ void SamplingStage::input(BlockBuffers& b) noexcept
 {
     input_.process(b);
     // The monitored input (INPUT MONITOR and BPM detection): the SOURCE's channels, the unit's LINE IN
-    // while it resamples. A mono SOURCE is heard on both sides; a missing channel = no input.
-    const auto c = model::input::decode(isResample(source_) ? kSourceLineIn : source_);
+    // while it resamples or records a track. A mono SOURCE is heard on both sides; a missing channel = no input.
+    const auto c = model::input::decode(isInternal(source_) ? kSourceLineIn : source_);
     monitorL_ = c.left;
     monitorR_ = c.right;
     b.inputL = b.inputs[static_cast<std::size_t>(c.left)];
@@ -382,17 +383,25 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
 }
 
 void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, const float* tapL, const float* tapR,
-                            int startFrame) noexcept
+                            int startFrame, std::uint16_t tracks) noexcept
 {
     selectRingSource(); // also handles capture without schedule (standalone SAMPLING/EDIT)
     if (hub_ == nullptr)
         return;
+    const bool internal = isInternal(ringSource_);
+    if (const int t = model::input::trackOf(ringSource_); t >= 0)
+    {
+        // The track in the master tap's place. One that gave nothing this block still holds an older one.
+        const auto& track = b.track[static_cast<std::size_t>(t)];
+        const bool plays = ((tracks >> t) & 1u) != 0;
+        tapL = plays ? track.l : nullptr;
+        tapR = plays ? track.r : nullptr;
+    }
     auto& status = hub_->status;
     const auto publishMeter = [&] {
-        const bool resampling = isResample(ringSource_);
         float peakL = input_.peak(monitorL_), peakR = input_.peak(monitorR_);
         bool clipped = input_.clipped(monitorL_) || input_.clipped(monitorR_);
-        if (resampling)
+        if (internal)
         {
             peakL = tapL != nullptr ? dsp::peakAbs(tapL, kBlockFrames) : 0.0f;
             peakR = tapR != nullptr && tapL != nullptr ? dsp::peakAbs(tapR, kBlockFrames) : peakL;
@@ -411,7 +420,7 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
     }
     const float* l = zeros_.data();
     const float* r = zeros_.data();
-    if (isResample(ringSource_))
+    if (internal)
     {
         if (tapL != nullptr)
         {
@@ -433,9 +442,9 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
     }
     const std::int64_t head = ring.head(); // ring index of this block's frame 0
     // The first input arriving after a project switch can still belong to the previous project.
-    // RESAMPLE has no input delay. Preserve the valid suffix of a partial block.
+    // RESAMPLE and a track have no input delay. Preserve the valid suffix of a partial block.
     std::array<float, kBlockFrames> cleanL, cleanR;
-    if (head < inputValidFrom_ && ! isResample(ringSource_))
+    if (head < inputValidFrom_ && ! internal)
     {
         const auto skip = static_cast<std::size_t>(std::min<std::int64_t>(inputValidFrom_ - head, kBlockFrames));
         std::fill_n(cleanL.data(), skip, 0.0f);

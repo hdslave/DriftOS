@@ -193,6 +193,14 @@ Result<WavDat> parseWavDat(std::span<const std::byte> bytes)
     return w;
 }
 
+std::vector<std::byte> encodeWavDat(const WavDat& w)
+{
+    Node n;
+    n.type = "SampleAdjunctData";
+    n.props = {{"bar", Var::ofDouble(w.bar)}, {"bpm", Var::ofDouble(w.bpm)}, {"sampleNum", Var::ofInt64(w.sampleNum)}};
+    return encodeTree(n);
+}
+
 fs::path inferDiskRoot(const fs::path& file)
 {
     fs::path backup;

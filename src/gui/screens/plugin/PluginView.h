@@ -24,6 +24,7 @@ struct PluginParamView
     bool stepped = false, bipolar = false;
     std::uint32_t id = UINT32_MAX; // stable CLAP parameter id of this slot
     bool pinned = false; // HOME keeps this parameter on the same encoder
+    std::string_view motionKey {}; // its MOTION RECORD lanes' key (ParamSource::motionLane), "" = none
 };
 
 struct PluginPageView

@@ -22,6 +22,7 @@
 #include "gui/screens/ampenvelope/Mode2000Controls.h"
 #include "gui/screens/motion/MotionLanesView.h"
 #include "gui/screens/motion/MotionView.h"
+#include "model/PluginMotion.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -252,7 +253,7 @@ struct MotionPart
     // MOTION: the rows of the selected track's lanes in the current pattern, rebuilt at each read (a few lanes
     // of at most 128 steps; message thread).
     static constexpr int kBuckets = 8; // curve samples per step
-    std::vector<std::array<char, 24>> laneNames;
+    std::vector<std::string> laneNames;
     std::vector<float> curves;
     std::vector<engine::mod::MotionPoint> scratch;
     std::vector<gui::screens::MotionLaneRow> laneRows;
@@ -260,8 +261,29 @@ struct MotionPart
     int focusLane = -1;
     std::uint32_t focusRequest = 0;
 
-    static void laneName(std::string_view key, std::array<char, 24>& out)
+    // A plug-in parameter's lane by its own name, an insert's behind its slot ("FX2 CUTOFF"); with the plug-in's name
+    // while the track holds another one there: the lane is kept, and plays when it is back.
+    static std::string pluginLaneName(const model::Track& track, const model::MotionLane& lane,
+                                      const model::pluginmotion::Address& at)
     {
+        std::string out;
+        if (at.insert >= 0)
+            out.append(base::effectSlotTab(base::insertFxSlot(at.insert))).append(" ");
+        out += lane.name.empty() ? std::string(at.parameter) : lane.name;
+        const auto* fx = at.insert >= 0 ? &track.insertFx[static_cast<std::size_t>(at.insert)] : nullptr;
+        const bool there = fx == nullptr ? track.type == model::TrackType::Plugin && track.plugin.id == at.plugin
+                                         : fx->type == model::EffectType::Plugin && fx->plugin.id == at.plugin;
+        if (! there)
+            out.append(" (").append(lane.device.empty() ? at.plugin : std::string_view(lane.device)).append(")");
+        return out;
+    }
+
+    static std::string laneName(const model::Track& track, const model::MotionLane& lane)
+    {
+        const std::string_view key = lane.param;
+        if (const auto plugin = model::pluginmotion::parse(key))
+            return pluginLaneName(track, lane, *plugin);
+        std::array<char, 24> out {};
         const auto* spec = params::find(key);
         if (spec == nullptr)
             std::snprintf(out.data(), out.size(), "%.*s", static_cast<int>(key.size()), key.data());
@@ -275,6 +297,7 @@ struct MotionPart
             std::snprintf(out.data(), out.size(), "CC%c P%c", key[7], key[10]);
         else
             std::snprintf(out.data(), out.size(), "%.*s", static_cast<int>(spec->label.size()), spec->label.data());
+        return out.data();
     }
 
     const gui::screens::MotionLanesView* fillLanes()
@@ -297,31 +320,39 @@ struct MotionPart
             const int slot = lockSlotOfParam(lane.param);
             if (lane.pattern != patternIx || noteData(slot))
                 continue;
-            laneName(lane.param, laneNames[i]);
+            laneNames[i] = laneName(track, lane);
             gui::screens::MotionLaneRow row;
             row.lane = static_cast<int>(i);
             const auto* column = mode2000 ? gui::screens::amp2000::column(lane.param, nullptr) : nullptr;
-            row.name = column ? column->label : std::string_view(laneNames[i].data());
+            row.name = column ? column->label : std::string_view(laneNames[i]);
             row.on = lane.enabled;
             row.recording = sh.ctx.motionMoving && sh.ctx.motionMoving(sceneIx, patternIx, t, lane.param);
             row.points = static_cast<int>(lane.points.size());
             row.lockSlot = slot;
-            // The playback's own line (engine::mod::buildMotion's normalising and order, motionValueAt between points).
-            if (const auto* spec = params::find(lane.param); spec != nullptr && ! lane.points.empty())
+            // The playback's own line (engine::mod::buildMotion's normalising and order, its value between points).
+            const auto* spec = params::find(lane.param);
+            const bool plugin = model::pluginmotion::parse(lane.param) && lane.low < lane.high;
+            if ((spec != nullptr || plugin) && ! lane.points.empty())
             {
+                const auto range = plugin ? model::pluginmotion::targetOf(lane) : model::pluginmotion::Target {};
+                const auto norm = [&](double v) {
+                    return spec != nullptr ? spec->normalised(spec->clamp(v))
+                                           : (range.clamp(v) - range.low) / (range.high - range.low);
+                };
                 scratch.clear();
                 for (const auto& point : lane.points)
                     if (std::isfinite(point.position) && std::isfinite(point.value))
-                        scratch.push_back({static_cast<float>(point.position),
-                                           static_cast<float>(spec->normalised(spec->clamp(point.value)))});
+                        scratch.push_back({static_cast<float>(point.position), static_cast<float>(norm(point.value))});
                 std::stable_sort(scratch.begin(), scratch.end(),
                                  [](const auto& a, const auto& b) { return a.step < b.step; });
                 engine::mod::MotionLaneData data;
-                data.stepped = spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool;
+                data.stepped = spec == nullptr ? lane.stepped
+                                               : spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool;
                 data.points = scratch;
                 float* curve = curves.data() + i * samples;
                 for (std::size_t k = 0; k < samples; ++k)
-                    curve[k] = engine::mod::motionValueAt(data, static_cast<double>(k) / kBuckets);
+                    curve[k] = plugin ? engine::mod::pluginMotionAt(data.points, data.stepped, static_cast<double>(k) / kBuckets)
+                                      : engine::mod::motionValueAt(data, static_cast<double>(k) / kBuckets);
                 // Recorded motion is normalised to the original catalogue range. Map the display
                 // after interpolation, just as the voice reads the value at the current position.
                 if (column == &gui::screens::amp2000::kDecayMode || column == &gui::screens::amp2000::kTune)
@@ -370,7 +401,7 @@ struct MotionPart
         const int scene = sh.scene();
         std::string key;
         int pattern = sh.pattern();
-        char what[64];
+        std::string what;
         if (lane >= 0)
         {
             const auto* l = laneAt(t, lane);
@@ -378,9 +409,9 @@ struct MotionPart
                 return false;
             key = l->param;
             pattern = l->pattern;
-            std::array<char, 24> name {};
-            laneName(key, name);
-            std::snprintf(what, sizeof what, "the recorded motion of %s", name.data());
+            const auto name = laneName(
+                sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(t)], *l);
+            what = "the recorded motion of " + name;
         }
         else
         {
@@ -388,7 +419,7 @@ struct MotionPart
             const auto n = std::count_if(lanes.begin(), lanes.end(), [&](const auto& l) { return l.pattern == pattern; });
             if (n == 0)
                 return false;
-            std::snprintf(what, sizeof what, "%d recorded lane%s", static_cast<int>(n), n == 1 ? "" : "s");
+            what = std::to_string(n) + " recorded lane" + (n == 1 ? "" : "s");
         }
         auto run = [this, scene, pattern, t, key] {
             sh.bus().execute(key.empty() ? domain::scenes::clearMotionLanes(sh.project(), scene, pattern, t)
@@ -403,9 +434,7 @@ struct MotionPart
         gui::MessageRequest m;
         m.icon = gui::glyph::Kind::Caution;
         m.title = "CLEAR RECORDED MOTION";
-        char line[128];
-        std::snprintf(line, sizeof line, "Clear %s on track %d, this pattern?", what, t + 1);
-        m.lines.emplace_back(line);
+        m.lines.push_back("Clear " + what + " on track " + std::to_string(t + 1) + ", this pattern?");
         m.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"CLEAR", gui::ButtonStyle::Destructive}};
         m.defaultButton = 0;
         const auto generation = sh.bus().generation();

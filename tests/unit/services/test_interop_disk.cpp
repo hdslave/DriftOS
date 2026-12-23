@@ -156,6 +156,9 @@ TEST_CASE("stock disk: the disk root of a project file; sidecars that are not on
     const auto w = parseWavDat(encodeTree(n));
     REQUIRE(w);
     CHECK(w.value() == WavDat {2.0, 120.5, 0});
+    const auto again = parseWavDat(encodeWavDat({3.5, 97.25, 1234567}));
+    REQUIRE(again);
+    CHECK(again.value() == WavDat {3.5, 97.25, 1234567});
     CHECK_FALSE(parseWavDat(std::vector<std::byte>(kMaxWavDatBytes + 1)));
 }
 

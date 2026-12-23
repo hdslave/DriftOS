@@ -222,7 +222,6 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "THEME", "ui.theme"},
     {kAction, "WEB DISPLAY", {}, "action:system.webDisplay", "web.code"},
     {kInfo, "BROWSER ADDRESS", {}, {}, "web.address"},
-    {kValue, "UI SCALE", "ui.scale"},
     {kValue, "AMP ENV AUTO ZOOM", "ui.envAutoZoom"},
     {kValue, "DSP USAGE", "ui.showDsp"},
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
@@ -269,7 +268,6 @@ constexpr SectionSpec kInfoPage[] = {{{}, kInformation}};
 constexpr RowSpec kAllPorts[] = {
     {kValue, "CLOCK LOSS", "midi.clockLoss"},
     {kValue, "CLOCK WHILE STOPPED", "midi.clockWhileStopped"},
-    {kValue, "OUTPUT LATENCY", "midi.outLatency"},
 };
 constexpr SectionSpec kMidiPorts[] = {{"ALL PORTS", kAllPorts}};
 

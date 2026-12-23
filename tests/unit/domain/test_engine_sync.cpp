@@ -2,6 +2,7 @@
 // parameter; an edit through the CommandBus reaches the engine as a parameter message or a rebuilt image; undo takes
 // the same path back.
 #include "domain/EngineSync.h"
+#include "domain/Arrangement.h"
 #include "domain/FrameOps.h"
 #include "domain/MidiFxEdits.h"
 #include "domain/ModelSlots.h"
@@ -258,6 +259,69 @@ TEST_CASE("domain.sync: a track switched from SAMPLE to PLUGIN plays its steps w
     CHECK(r.engine->sequencer().gateSteps(0, 2) == Catch::Approx(1.0));
 }
 
+TEST_CASE("domain.sync: a step switched off while its plug-in note sounds still ends at its LENGTH", "[domain]")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& pat = p->scenes[0].patterns[0];
+    pat.length = 16;
+    pat.cells[2][0].trig = model::Trig::Full;
+    pat.cells[2][0].velocity = 100;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    // The track was a SAMPLE track, whose notes have no Off, when the scene was installed.
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackType, trackScope(0, 2),
+                                                           static_cast<double>(model::TrackType::Plugin),
+                                                           edit::Coalesce::No)));
+    r.settle(8);
+    Played played(*r.engine);
+    r.engine->setInstrument(0, 2, &played);
+    r.engine->transport().setTempo(120.0);
+    r.engine->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    r.settle(8);
+    REQUIRE(played.notes.size() == 1);
+    CHECK_FALSE(played.allEnded());
+    CHECK_FALSE(domain::toggleStep(r.bus, {0, 0, 2}, 0, model::Trig::Full)); // it was lit: cleared
+    REQUIRE(r.bus.project().scenes[0].patterns[0].cells[2][0].trig == model::Trig::Off);
+    r.settle(static_cast<int>(std::ceil(0.25 * base::kEngineRate / engine::kBlockFrames)));
+    CHECK(played.allEnded()); // no STOP yet: the note does not wait for one
+    REQUIRE(played.notes.size() == 2);
+    CHECK(played.notes[1].at - played.notes[0].at == 5512); // the track's LENGTH: 1 step at 120 BPM
+    r.settle(static_cast<int>(std::ceil(2.0 * base::kEngineRate / engine::kBlockFrames)));
+    CHECK(played.notes.size() == 2); // the next pass has no step
+    r.engine->setInstrument(0, 2, nullptr);
+}
+
+TEST_CASE("domain.sync: a project open drops the switch still queued for the last project", "[domain][scene-bpm]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[3].bpm = 60.0;
+    r.bus.replaceProject(std::move(p));
+    r.settle(32);
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Play));
+    r.settle();
+    engine::bridge::SwitchMsg m;
+    m.op = engine::bridge::SwitchOp::Request;
+    m.scene = 3;
+    m.pattern = 2;
+    REQUIRE(r.bridge.post(m));
+    r.settle(1);
+    REQUIRE(r.engine->switcher().state().pendingScene == 3);
+
+    // OPEN: the stop, which lets a queued switch land at once, and the new project reach the engine in one block.
+    p = std::make_unique<model::Project>(r.bus.project());
+    p->settings.tempo = 137.5;
+    REQUIRE(r.bridge.transport(engine::TransportCmd::HardStop));
+    r.bus.replaceProject(std::move(p));
+    r.settle(32);
+    CHECK(r.sync.stats().failed == 0);
+    CHECK(r.engine->switcher().state().pendingScene == -1);
+    CHECK(r.engine->switcher().state().scene == 0);
+    CHECK(r.engine->switcher().state().pattern == 0);
+    CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
+}
+
 TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain][pluginfreeze]")
 {
     Rig r;
@@ -305,6 +369,64 @@ TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain]
     CHECK(pat.follow.on());
     CHECK(scene.tracks[5].mute);
     CHECK(p->settings.playArrangement);
+
+    // The switch to the pattern does not take the scene's own tempo: the print has the one it was given.
+    scene.bpm = 60.0;
+    r.sync.installPrintScene(*p, 3, 2, 5, 137.5);
+    engine::bridge::SwitchMsg m;
+    m.op = engine::bridge::SwitchOp::Request;
+    m.scene = 3;
+    m.pattern = 2;
+    REQUIRE(r.bridge.post(m));
+    r.settle();
+    CHECK(r.engine->switcher().state().scene == 3);
+    CHECK(r.engine->switcher().state().pattern == 2);
+    CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
+}
+
+TEST_CASE("domain.sync: an arrangement plan tells how the rows moved, also for a plan that was dropped", "[domain]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->arrangement.sections = {{0, 0, 1, {}, {}}, {0, 1, 1, {}, {}}, {0, 2, 1, {}, {}}};
+    r.bus.replaceProject(std::move(p));
+    r.settle(32);
+    const auto edits = [&] {
+        const auto* plan = r.engine->arranger().plan();
+        REQUIRE(plan != nullptr);
+        return plan->edits;
+    };
+    REQUIRE(edits().empty());
+    using domain::arrangement::deleteRow;
+    using domain::arrangement::moveRow;
+    REQUIRE(r.bus.execute(moveRow(r.bus.project(), 0, 2)));
+    r.settle();
+    CHECK(edits() == std::vector<model::RowEdit> {{0, 2}});
+
+    engine::bridge::SwitchMsg cancel;
+    cancel.op = engine::bridge::SwitchOp::Cancel;
+    while (r.bridge.post(cancel)) {} // the engine's queue is full
+    REQUIRE(r.bus.execute(moveRow(r.bus.project(), 1, 0)));
+    CHECK(r.sync.stats().failed == 1);
+    r.settle(64);
+    CHECK(edits() == std::vector<model::RowEdit> {{0, 2}});
+    REQUIRE(r.bus.execute(deleteRow(r.bus.project(), 1)));
+    r.settle();
+    const auto both = edits();
+    REQUIRE(both.size() == 2);
+    CHECK(both[0] == model::RowEdit {1, 0});
+    CHECK(both[1].from == 1);
+    CHECK(both[1].to == -1);
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(edits() == std::vector<model::RowEdit> {{-1, 1, both[1].deletion}});
+
+    while (r.bridge.post(cancel)) {}
+    REQUIRE(r.bus.execute(deleteRow(r.bus.project(), 0)));
+    r.settle(64);
+    r.bus.replaceProject(model::newProject()); // another document: its rows did not move
+    r.settle(32);
+    CHECK(edits().empty());
 }
 
 TEST_CASE("domain.sync: replacing a project recalls its active AS-1 even with scene programs held", "[as1-scene]")

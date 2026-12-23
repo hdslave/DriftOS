@@ -4,6 +4,7 @@
 #pragma once
 
 #include "base/BarSelection.h"
+#include "domain/ScalePads.h"
 #include "hal/Controls.h"
 
 #include <cstdint>
@@ -34,6 +35,9 @@ enum Capture : std::uint32_t
     // As kSharePads, but only while a pad is a track's (PLAY and TRACK modes): MUTE, SLICE and SCALE pads stay the
     // surface's alone (LIVE SAMPLING, whose pads record onto their tracks).
     kShareTrackPads = 1u << 6,
+    // The screen shows the selected track's slices (SLICE): the pads are in SLICE mode while it does.
+    kSliceMode = 1u << 7,
+    kSliceScreen = 1u << 8, // that screen is open, also while its track has no slices
 };
 
 class ShellPort
@@ -49,6 +53,11 @@ public:
     virtual base::BarSelection& barSelection() { return bars_; }
     virtual bool sequenceStepHeld() const { return false; }
     virtual int stepEntry() const { return 0; }
+    // The steps held now, for a pad that writes on them (`entered` is the caller's): their release leaves them as they
+    // are. None are returned when the scene, pattern or track changed under the hold; the app says so.
+    virtual domain::HeldSteps takeHeldSteps() { return {}; }
+    // A held step takes the pitch of the SCALE pads: REC leaves those hits alone.
+    virtual bool stepTakesPitch() const { return false; }
     // The slice (0-based) the selected track's SLICE pads played last, -1 = none.
     virtual int lastSlice() const { return -1; }
     // A held step takes the slices the pads play (the app writes them on slicePadHit): REC leaves those hits alone.
@@ -60,6 +69,9 @@ public:
     // A pad hit for the screen's track tiles (HOME's flash).
     virtual void trackHit(int /*track0*/, double /*nowMs*/) {}
     virtual void slicePadHit(int /*pad0*/) {}
+    // A key chose a pattern of another scene. True: the shell asks about the scene's tempo first (SCENE BPM ASK) and
+    // makes the switch itself.
+    virtual bool askSceneTempo(int /*scene0*/, int /*pattern0*/) { return false; }
     virtual bool showing(Destination) const = 0;
     virtual void open(Destination) = 0;
     virtual void back() = 0;

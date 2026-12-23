@@ -78,7 +78,10 @@ bool PluginInstrument::renderWithInput(const engine::BlockContext& ctx, engine::
 void PluginInstrument::drop(const engine::BlockContext& ctx) noexcept
 {
     if (! instance_->processingNow())
-        return;                // asleep or never started: the host detaches it at once
+    {
+        instance_->leaveTransport(); // asleep or never started: the host detaches it at once
+        return;
+    }
     if (! instance_->detach()) // Running -> DetachRequested
         instance_->process(ctx, nullptr, nullptr, unheardL_.data(), unheardR_.data()); // the block that lets go
 }

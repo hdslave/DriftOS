@@ -17,8 +17,9 @@
 // envelope keeps applying), so a choke or a hard stop is click-free too. Bypass (PLY-044) silences the track (2 ms
 // fade-out) and starts no new notes; the parameters are kept.
 //
-// Pitch (PLY-020/022): cents = note pitch (params, with locks) + start()'s modCents (pad scale / MIDI note) + the
-// setModCents sources; rate = 2^(cents/1200) · bufferRate/engineRate, recalculated when the pitch changes.
+// Pitch (PLY-020/022): cents = note pitch (params, with locks) + start()'s modCents (pad scale / MIDI note, a slice's
+// own PITCH) + the setModCents sources; rate = 2^(cents/1200) · bufferRate/engineRate, recalculated when the pitch
+// changes.
 //
 // TIME STRETCH (PLY-030…034; engine/voice/stretch/VoiceStretch.h), fixed per note: OFF as
 // above; RESAMPLE plays at projectBpm / sampleBpm (PITCH ignored, PLY-032); MASTER TEMPO reads the head at unity into
@@ -47,7 +48,7 @@ namespace engine::voice
 {
 enum class ModSource : std::uint8_t // PLY-022 contributions, added in cents
 {
-    Note,      // pad scale / MIDI note offset (start()'s modCents)
+    Note,      // pad scale / MIDI note offset + the slice's own PITCH (start()'s modCents)
     Transpose, // sequencer transpose
     Strip,     // touch strip in PITCH mode
     Lfo,       // LFO → pitch
@@ -75,8 +76,14 @@ public:
     // included (nothing is retained or released); each keeps its stretcher lane (StretcherBank::exchangeLanes).
     void exchange(TrackVoice& o) noexcept;
     // FULL trigger at `frame` (0–63): the sounding voice moves to the tail with gain `tailGain` and fades out over
-    // 2 ms; the main voice restarts at region.start (or the region end when reversed).
-    void start(const PlaybackParams&, float modCents, int frame, float tailGain, std::int32_t noteId = 0) noexcept;
+    // 2 ms; the main voice restarts at region.start (or the region end when reversed), at `level` (a slice's LEVEL).
+    // Returns the parameters the note will start with, which may still be changed until the next event or render.
+    PlaybackParams& start(const PlaybackParams&, float modCents, int frame, float tailGain, std::int32_t noteId = 0,
+                          float level = 1.0f) noexcept;
+    // Block start: a live edit of the slice the main note plays. Its level gets there over one block, its direction
+    // turns where it reads. (The pitch: setModCents.)
+    void setLevel(float level) noexcept { glideHead(main_, level); }
+    void turnAround() noexcept;
     void stop(int frame, float fadeMs = kFadeMs) noexcept; // choke, hard stop, mode change
     bool hasChord(std::int32_t noteId) const noexcept
     {
@@ -172,13 +179,15 @@ private:
         PlaybackParams params;
         int late; // output frames a deferred start waited past its frame (a printed phrase catches up by them)
         std::int32_t noteId = 0;
+        float level = 1.0f;
     };
 
-    void queue(const Event& e) noexcept;
+    Event& place(std::uint8_t frame) noexcept; // the queue's slot for an event at `frame`, after those before it
+    void queue(const Event& e) noexcept { place(e.frame) = e; }
     void apply(const Event& e) noexcept;
     void handOffToTail(float gainScale) noexcept;
     void renderRange(float* const dst[2], float* const tail[2], int from, int to, LayerRead* layer) noexcept;
-    Fixed stepFor(float noteCents) const noexcept;
+    Fixed stepFor(float noteCents) noexcept;
     Fixed stepForRate(double rate) const noexcept; // rate × bufferRate / engineRate
     bool usesStockPlayback(StretchMode mode) const noexcept;
     bool usesStockTempo(StretchMode mode) const noexcept;
@@ -195,6 +204,12 @@ private:
     float totalCents() const noexcept;
 
     double engineRate_ = 44100.0;
+    struct Step // what stepFor last worked out, at engineRate_
+    {
+        float cents = 0.0f;
+        double bufferRate = -1.0; // 0: no buffer, or none given; −1: nothing worked out yet
+        Fixed step = 0;
+    } lastStep_;
     int fadeFrames_ = 88;
     InterpolatorKind quality_ = InterpolatorKind::Hermite4;
     bool stockPlayback_ = false;
@@ -230,7 +245,7 @@ private:
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
     bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget
 
-    std::unique_ptr<HermiteWindow> window_;
+    std::unique_ptr<ReplayWindow> window_;
     Head main_;
     // Pitched samples use the same region, amp envelope, track processing and
     // choke as the main head. No extra stretch engines or sample copies.

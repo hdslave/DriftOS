@@ -37,6 +37,7 @@ struct EglTarget
     std::function<hal::Size()> size;
     bool wayland = false;
     bool rgb565 = false; // a 16-bit screen (the unit's frame buffer): ask for a 5/6/5 configuration
+    hal::Showing showing = hal::Showing::Unknown; // what eglSwapBuffers does with a frame, where that is known
 };
 base::Result<std::unique_ptr<hal::RenderSurface>> makeEglSurface(const EglTarget& target, const GlDriver& driver);
 

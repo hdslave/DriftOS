@@ -2,9 +2,9 @@
 
 #include "base/Compiler.h"
 #include "base/Limits.h"
-#include "base/simd/F32x4.h"
 #include "base/simd/Interpolation.h"
 #include "base/simd/Peak.h"
+#include "base/simd/Stream.h"
 
 #include <algorithm>
 #include <bit>
@@ -206,17 +206,17 @@ unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
     // Removing the sign orders IEEE-754 magnitudes as unsigned integers. This reduces to
     // vector shifts and maxima, with one test per stereo block and no writes on finite input.
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-    // A paired load feeds independent even/odd peak reductions on Cortex-A9.
+    // Each load of eight feeds two independent peak reductions on Cortex-A9.
     static_assert(base::kBlockFrames % 8 == 0);
     const auto peak = [](const float* src) {
-        auto even = vdupq_n_u32(0), odd = even;
+        auto first = vdupq_n_u32(0), second = first;
         for (int i = 0; i < base::kBlockFrames; i += 8)
         {
-            const auto pair = vld2q_f32(src + i);
-            even = vmaxq_u32(even, vshlq_n_u32(vreinterpretq_u32_f32(pair.val[0]), 1));
-            odd = vmaxq_u32(odd, vshlq_n_u32(vreinterpretq_u32_f32(pair.val[1]), 1));
+            const auto x = base::simd::loadNext(src).v;
+            first = vmaxq_u32(first, vshlq_n_u32(vreinterpretq_u32_f32(x.val[0]), 1));
+            second = vmaxq_u32(second, vshlq_n_u32(vreinterpretq_u32_f32(x.val[1]), 1));
         }
-        const auto bits = vmaxq_u32(even, odd);
+        const auto bits = vmaxq_u32(first, second);
         return vmax_u32(vget_low_u32(bits), vget_high_u32(bits));
     };
     const auto lr = vpmax_u32(peak(left), peak(right));

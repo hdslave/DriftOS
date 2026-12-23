@@ -5,13 +5,13 @@
 // The screen's track (live.track: the selected track on entry) is its own: pads, tile taps, the selector and the TRACK
 // knob choose it, and the selected track elsewhere stays (a pad outside TRACK mode never selects). REC, SOURCE,
 // NUDGE, UNLOAD, SAVE and the waveform view act on it. Each track has its own live take and its own input (SOURCE:
-// LINE IN, LINE IN L or R alone, a USB pair or channel, RESAMPLE), so tracks record at the same time from one input
-// pair: LINE IN L mono on track 12 and LINE IN R mono on track 13, both pads pressed, are two takes. Two views:
+// LINE IN, LINE IN L or R alone, a USB pair or channel, RESAMPLE, one track's output), so tracks record at the same
+// time from one input pair: LINE IN L mono on track 12 and LINE IN R mono on track 13, both pads pressed, are two takes. Two views:
 //   - TRACKS (on entry): the scene's 16 tracks as tiles in pad order: the number in the pad colour, a SAMPLE track's
 //     TIME STRETCH and playback glyph (another kind's type), and its sample's name, red while it is an unsaved take. An
 //     empty SAMPLE track is recordable: a red frame, and the REC LENGTH as a bar with a tick a beat (a bar above 4
 //     BEATS), or RECORDABLE for 1/4 and 1/2 BEAT and MANUAL. Each recording track's tile fills its bar red (RECORDING
-//     without a bar), and an armed one's bar blinks. The screen's track has a white frame. Under the tiles the
+//     without a bar), and an armed one's bar blinks, as does one ended by hand until its boundary (STOPPING). The screen's track has a white frame. Under the tiles the
 //     RingView (gui/widgets/RingView.h) in a strip: 6 bars back, 2 forward of NOW at 75 %, bar lines, the pending
 //     take region (RETRO: the REC LENGTH that ends at the boundary, with a RETRO tag) and the countdown chip, for the
 //     screen's track's take, else the first track's that is armed or records.
@@ -30,10 +30,11 @@
 //     asked: it is named already).
 //   - The pads, as on the stock unit's LIVE SAMPLING, in the PLAY and TRACK pad modes (the surface still plays them):
 //     a pad picks its track; an empty SAMPLE track's pad also starts a take there: at once while the transport is
-//     stopped for a forward take, at the next PATTERN QUANTIZE boundary while it plays. The pad of a track armed or recording disarms it
-//     or ends the take there (the shorter take is kept). While takes are armed or record, another empty track's pad
+//     stopped for a forward take, at the next PATTERN QUANTIZE boundary while it plays. The pad of a track armed or
+//     recording disarms it or ends the take on the next such boundary (the shorter take is kept; at once while
+//     stopped, or with PATTERN QUANTIZE OFF). While takes are armed or record, another empty track's pad
 //     arms it too: its take records beside them, if its input is of their pair (LINE IN, its L or R alone; a USB
-//     pair, its channels; RESAMPLE); another pair is refused with a toast.
+//     pair, its channels; RESAMPLE; the same track); another pair is refused with a toast.
 //   - Knobs TRACK (the screen's track; SHIFT + knob 1 = its SOURCE, as the sub-readout), REC LENGTH
 //     (1/4 BEAT … 32 BEATS, MANUAL; 4 BEATS first), LOOP AFTER REC (ON first), NUDGE (shown in ms, one 64-frame step
 //     per detent, one frame with SHIFT; the take window follows live, SMP-024), RETRO (live.retro: short takes grab the latest
@@ -171,6 +172,12 @@ public:
     {
         const auto* l = lane(t);
         return l != nullptr ? static_cast<LiveState>(l->liveState.load(std::memory_order_acquire)) : LiveState::Idle;
+    }
+    // Track t's take was ended by hand and records on to its PATTERN QUANTIZE boundary.
+    bool stopping(int t) const noexcept
+    {
+        const auto* l = lane(t);
+        return l != nullptr && l->liveStopping.load(std::memory_order_relaxed) != 0;
     }
     // A take armed on track t or recording there, in this scene.
     bool laneBusy(int t) const noexcept
@@ -379,8 +386,8 @@ public:
             return false;
         const auto ls = laneState(track0());
         smp::drawRecItem(dl, ctx, L::railItem(kRailRec, true),
-                         ls == LiveState::Recording ? smp::RecLed::Recording
-                         : ls == LiveState::Armed   ? smp::RecLed::Standby
+                         ls == LiveState::Recording && ! stopping(track0())  ? smp::RecLed::Recording
+                         : ls == LiveState::Armed || ls == LiveState::Recording ? smp::RecLed::Standby
                                                     : smp::RecLed::Off,
                          st.focused, ctx.nowMs);
         return true;
@@ -450,7 +457,7 @@ public:
                 {
                     const auto& source = smp::settingColumns()[kSmpSource];
                     const int t = track0();
-                    const float code = source.clamp(static_cast<float>(liveSourceOf(settings_, t) + detents));
+                    const float code = source.step(static_cast<float>(liveSourceOf(settings_, t)), detents, false);
                     host_->command({"live.source", t, static_cast<int>(std::lround(code)), 0});
                 }
                 return true;
@@ -589,16 +596,20 @@ private:
         {
             const auto& st = hb->status.lane(t);
             const float beats = st.liveBars.load(std::memory_order_relaxed) * 4.0f;
+            // Ended by hand: it blinks, as an armed one does, until its PATTERN QUANTIZE boundary.
+            const bool ending = stopping(t);
+            const auto ink = ending && ! blink ? theme::withOpacity(p.rec, 0.25f) : p.rec;
             if (beats >= 1.0f)
             {
                 const auto start = st.liveStart.load(std::memory_order_relaxed);
                 const auto length = st.liveLength.load(std::memory_order_relaxed);
                 const double done =
                     length > 0 ? static_cast<double>(hb->ring.head() - start) / static_cast<double>(length) : 0.0;
-                drawBar(dl, ctx, bar, beats, static_cast<float>(std::clamp(done, 0.0, 1.0)), p.rec);
+                drawBar(dl, ctx, bar, beats, static_cast<float>(std::clamp(done, 0.0, 1.0)), ink);
             }
             else
-                dl.text(r.x + 12, CapMid {textY}, Align::Left, TextStyleId::Title, p.rec, "RECORDING");
+                dl.text(r.x + 12, CapMid {textY}, Align::Left, TextStyleId::Title, ink,
+                        ending ? "STOPPING" : "RECORDING");
         }
         else if (empty)
         {

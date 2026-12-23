@@ -17,7 +17,8 @@
 //   choke         an On stops every other track of its choke group in the current scene with the voice's 2 ms fade
 //                 (TRK-020) — except that a muted track never chokes (MUTE MODE STOP SOUND and STOP STEPS, A p.23)
 //   mute          MUTE MODE STOP STEPS: a muted track's sequencer steps become lock-only events without locks
-//   transpose     seq.transpose adds to the semitones of the track's sequencer and retrigger notes
+//   transpose     seq.transpose adds to the semitones of the track's sequencer and retrigger notes, except on a PLUGIN
+//                 track whose plug-in adds it itself (setOwnTranspose)
 //   locks         the mixer's volume / pan / send / mute lock slots per note (Mixer::applyLocks, null = revert)
 //   ducks         On / Half from any source on an unmuted track (SEQ-027): duckMask() / duckFrame(t)
 //   live hits     On from pads, MIDI and REPEAT also go to the LiveHitSink (the sequencer records them, PAD-005);
@@ -65,6 +66,8 @@ struct LiveNote
     bool pressure = false; // velocity holds the pad pressure, including zero
     std::int8_t auditionScene = -1; // touchscreen audition: reject a press aimed at a different scene
     std::int8_t auditionSemitones = 0; // sample SCALE pitch, relative to the sample
+    std::int8_t auditionSlice = -1;    // ≥ 0: a SAMPLE track plays this slice, as a SLICE pad does
+    bool auditionHeld = false;         // the release ends it in ONE SHOT too: a loop would play on for good
 };
 
 // The tracks' sinks as the router drives them (engine/sources/SourceBank, test rigs).
@@ -144,11 +147,14 @@ public:
     // Parameter changes of the [scene][track] settings; type and input changes of the current scene reach the sinks.
     void setTrackParam(int scene, int track, TrackField, float value) noexcept;
     void setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept;
-    // slicesToStep: a held step takes the slices of the pads pressed from now on, so the live hit sink does not see
-    // those presses, nor their REPEAT hits (NoteEvent::toStep), however late they play.
-    void setPadMode(PadMode, bool suppressPresses = false, bool slicesToStep = false) noexcept;
+    // padsToStep: a held step takes what the SLICE or SCALE pads pressed from now on play, so the live hit sink does not
+    // see those presses, nor their REPEAT hits (NoteEvent::toStep), however late they play.
+    void setPadMode(PadMode, bool suppressPresses = false, bool padsToStep = false) noexcept;
     void setSelected(int track) noexcept { pads_.selected = static_cast<std::uint8_t>(track & (kTracks - 1)); }
     void setShift(bool held) noexcept { pads_.shift = held; }
+    // The PLUGIN tracks whose plug-in adds TRANSPOSE itself in this block (SourceBank::ownTranspose).
+    void setOwnTranspose(std::uint16_t tracks) noexcept { ownTranspose_ = tracks; }
+    std::uint16_t ownTranspose() const noexcept { return ownTranspose_; }
     void setScene(int scene) noexcept; // the same scene again (its image re-installed) keeps the TOGGLE latches
     // Track exchange (Engine::exchangeTracks): the scene's settings and choke groups of tracks a and b, and, when
     // `live`, what is held or pending on them: held pads and MIDI notes release the track they started, TOGGLE latches,
@@ -227,6 +233,7 @@ private:
     static constexpr std::size_t kHeldStepNotes = kTracks * 16; // the sequencer's pending Off capacity
     std::array<StepNote, kHeldStepNotes> stepNotes_{};
     std::size_t nextStepNote_ = 0, numStepNotes_ = 0;
+    std::uint16_t ownTranspose_ = 0;
 
     struct HeldMidi
     {
@@ -252,7 +259,7 @@ private:
     std::array<std::array<std::uint16_t, kChokeGroups>, kScenes> groups_ {}; // bit t = track t is in group g+1
     PadState pads_ {};
     bool suppressPadPresses_ = false;
-    bool slicesToStep_ = false;
+    bool padsToStep_ = false;
     struct HeldPad
     {
         std::int8_t track = -1; // −1: the pad has not started a note

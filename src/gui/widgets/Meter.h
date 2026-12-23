@@ -55,7 +55,8 @@ class Meter final : public Widget
 public:
     static constexpr float kOrangeDb = -6.0f, kRedDb = -1.0f;
     static std::uint32_t trackLevelColour(const tokens::Palette&, float db) noexcept;
-    // MIXER's peak readout (freesp16): the held peak in dB, one decimal, centred at (cx, cy) in caption — text-2, warn
+    // MIXER's peak readout (freesp16): the held peak in dB, one decimal, about (cx, cy) in caption, each figure in a
+    // place of its own so a changing value does not move sideways — text-2, warn
     // above −3 dB, at 0 dBFS or over "+x.x" on a rec-filled 16 lpx box (w wide), "-∞" in text-3 while nothing was
     // heard (≤ −60 dB); `dim` (a muted strip) draws the value in text-3.
     static void peakReadout(DrawList&, const UiContext&, float cx, float cy, float w, float holdDb, bool dim);

@@ -321,8 +321,8 @@ const library=[
 ];
 const gen=[2,3,4,5,6],parts=['BODY','ECHO','GHOST','HALF'],rhythms=['AUTO KIT',...library.map(r=>r.name),'EUCLID','RANDOM'];
 const shapes=['BODY','ANSWER','BREAK','FILL'],modes=['FIXED','REACT','EVOLVE'],pages=['PART','KIT','PHRASE','PATCH','JAM'];
-const rates=['1/16','1/8','1/4','1/2','1 BAR','2 BARS','4 BARS'];
-const hz=[.15,.33,.5,1,1.5,2,4];
+const rates=['1/16','1/8','1/4','1 BAR','2 BARS','4 BARS'];
+const hz=[.17,.33,.5,1,2,4];
 function mask(...steps){return steps.reduce((m,n)=>m|(1<<n),0)}
 const cells=[mask(0,6,8,10),mask(4,12),mask(7,14),mask(0,2,4,8,10,12),mask(6,14),mask(3,6,11,13),mask(1,5,9,13),mask(3,6,11,13,15)];
 const seq=(n,f)=>Array.from({length:n},(_,i)=>f(i));
@@ -339,7 +339,7 @@ function initial(){
  pocket:[0,0,7,2,0,9,-6,0][t],roll:[0,0,12,17,0,64,30,0][t],woggle:[0,0,19,29,20,45,36,0][t],rate:2,cap:4,respond:100,drift:0,seed:t===5?2:1,follow:7,way:0,free:0,smooth:35,disturb:30,stepped:0,hits:28,turn:0,accent:58}))};
 }
 function waveAt(m,t,pos){
- const l=m.lanes[t], period=l.free?m.bpm/15/hz[l.rate]:[1,2,4,8,16,32,64][l.rate];
+ const l=m.lanes[t], period=l.free?m.bpm/15/hz[l.rate]:[1,2,4,16,32,64][l.rate];
  const phase=pos/period,p=Math.floor(phase),f=phase-p;
  const v=x=>rand(l.seed,x,0,t,97)*2-1;
  const a=v(p-1),b=v(p),k=lim(f/(.03+l.smooth*.011),0,1);
@@ -517,7 +517,7 @@ function pocket(v){return !v?'GRID':(v>0?'+':'−')+Math.abs(v)+' ms'}
 function knobInfo(){
  const l=lane();
  return shift?[['ROTATE','rotate',-15,15,l.rotate>0?'+'+l.rotate:l.rotate],['MAX COUNT','cap',1,4,'×'+l.cap],['RESPONSE','respond',0,100,l.respond+'%'],['DRIFT','drift',0,100,l.drift+'%'],['SEED','seed',1,16,two(l.seed)],['CLOCK','free',0,1,l.free?'FREE':'SYNC']]:
- [['RHYTHM','rhythm',0,rhythms.length-1,l.rhythm?rhythms[l.rhythm]:'AUTO'],['FUNKY ROLL','roll',0,100,l.roll+'%'],['ACTIVITY','activity',0,100,l.activity+'%'],['POCKET','pocket',-24,24,pocket(l.pocket)],['WOGGLE','woggle',0,100,l.woggle+'%'],['RATE','rate',0,6,l.free?hz[l.rate]+' Hz':rates[l.rate]]];
+ [['CELL','rhythm',0,rhythms.length-1,l.rhythm?rhythms[l.rhythm]:'AUTO'],['FUNKY ROLL','roll',0,100,l.roll+'%'],['ACTIVITY','activity',0,100,l.activity+'%'],['POCKET','pocket',-24,24,pocket(l.pocket)],['WOGGLE','woggle',0,100,l.woggle+'%'],['RATE','rate',0,5,l.free?hz[l.rate]+' Hz':rates[l.rate]]];
 }
 function strip(){
  $('strip').innerHTML=knobInfo().map(([name,key,a,b,text])=>'<label><span>'+name+'</span><output>'+text+'</output>'+range(key,name,a,b,lane()[key])+'</label>').join('');
@@ -941,7 +941,7 @@ build();
 })();
 </script>
 <footer>
-<b>Quest listening lab</b> · A browser study with synthesized drums. The sounds and musical choices illustrate GENERATE. The sampler runs its own engine.
+<b>Quest listening lab</b> · A browser study with synthesized drums. The sounds and musical choices illustrate GENERATE. The sampler runs its own engine. There, SEED also has LINK, FREE has 24 rates from 0.05 to 20 Hz and icons replace HITS REPEAT and HITS CAN CHANGE on main.
 <details><summary>Try all 14 Zularic rhythms</summary>
 Choose PART, open AUTO KIT beside ZULARIC and pick a rhythm. FIXED keeps the generated pattern steady. At Activity 50%, a neutral balance and 100% chance, compare BODY with ECHO, GHOST and HALF. BEMBE and FUME-FUME use twelve pulses. The last four steps of this 16-step loop repeat pulses 1–4. EUCLID and RANDOM use five hits or five chances in sixteen here. The <a href="index.html#generate">single-track lab</a> also lets you change length and hit count.
 </details>

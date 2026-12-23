@@ -8,6 +8,7 @@
 
 #include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
+#include "gui/core/PluginLabel.h"
 #include "gui/core/Shell.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
@@ -552,6 +553,55 @@ TEST_CASE("fillUiState: a track's own name (freesp16) replaces its sample's on t
     CHECK(st.tracks[5].name == "BASS SYNTH");
     CHECK(st.tracks[0].name.empty()); // nothing named, no sample
     CHECK(st.tracks[0].ownName.empty());
+}
+
+TEST_CASE("fillUiState: a renamed plug-in shows its current name, whatever the project saved", "[plugin][names]")
+{
+    struct Row
+    {
+        std::string id, saved, shown;
+    };
+    const std::vector<Row> rows {
+        {"io.github.minitonic.minitonic", "Minitonic", "Fonic"},
+        {"com.hdslave.riptide", "hdslave Riptide", "Mist"},
+        {"com.hdslave.syllable", "Syllable", "Zilla"},
+        {"com.hdslave.tb-mpc-3-p-0", "hdslave TB-MPC-3-P-0", "Slink"},
+        {"com.hdslave.tb-mpc-3-p-0", "", "Slink"}, // saved without a name
+        {"com.hdslave.anvil", "hdslave Anvil", "Anvil"},
+        {"org.other.riptide", "Riptide", "Riptide"}, // somebody else's
+        {"org.other.unnamed", "", "org.other.unnamed"},
+    };
+    edit::CommandBus bus;
+    auto p = bus.project();
+    for (std::size_t i = 0; i < rows.size(); ++i)
+    {
+        auto& track = p.scenes[0].tracks[i];
+        track.type = model::TrackType::Plugin;
+        track.plugin.id = rows[i].id;
+        track.plugin.name = rows[i].saved;
+    }
+    gui::UiState st;
+    app::fillUiState(st, p, nullptr);
+    for (std::size_t i = 0; i < rows.size(); ++i)
+    {
+        INFO(rows[i].id << " saved as '" << rows[i].saved << "'");
+        CHECK(st.tracks[i].pluginName == rows[i].shown);
+    }
+}
+
+TEST_CASE("plug-in pickers: the order is A to Z by the names they show", "[plugin][names]")
+{
+    using Row = std::pair<std::string, std::string>;
+    std::vector<Row> rows {{"io.github.minitonic.minitonic", "Minitonic"}, {"org.b.bass", "bass"},
+                           {"com.hdslave.syllable", "Syllable"},           {"com.hdslave.anvil", "hdslave Anvil"},
+                           {"org.k.kerf", "Kerf"},                         {"com.hdslave.riptide", "hdslave Mist"}};
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return gui::pluginBefore(a.first, a.second, b.first, b.second);
+    });
+    std::string shown;
+    for (const auto& [id, name] : rows)
+        shown.append(gui::pluginName(id, name)).append(" ");
+    CHECK(shown == "Anvil bass Fonic Kerf Mist Zilla ");
 }
 
 TEST_CASE("ModelParamSource: the SP16 and 2000 project flags switch in one undo step",

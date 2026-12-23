@@ -24,8 +24,12 @@ struct BlockBuffers
     bool sendActive = false, auxActive = false;
     // What only the headphones play, at unity whatever their cue: the BROWSE preview with PREVIEW MONITOR = HEADPHONES
     // (Engine::setPreviewPhonesOnly). Not in the master, so MAIN, the outputs and resampling never hear it.
+    // The click joins it with METRONOME MONITOR = HEADPHONES (mix::ClickMonitor).
     StereoBlock phonesAux {};
     bool phonesAuxActive = false;
+    // As aux, but only in the master: the click with METRONOME MONITOR = MASTER.
+    StereoBlock masterAux {};
+    bool masterAuxActive = false;
     // Step 1: this block's engine input channels (model/InputCodes.h order, one block late; null = absent). The input
     // stage (engine/taps/InputStage) replaces a channel the soft limiter shapes with its post-limiter copy.
     std::array<const float*, model::input::kMaxInputs> inputs {};

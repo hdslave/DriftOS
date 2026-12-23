@@ -1,5 +1,6 @@
 // The slice view (model/SliceTable.h, engine/voice/SliceMap.h): pad → slice through the AREA window, region lookup,
-// GRID SNAP to the nearest slice point, and the default 16-slice grid of a sample without a table built for it.
+// GRID SNAP to the nearest slice point, the default 16-slice grid of a sample without a table built for it, and a
+// slice's own sound.
 #include "engine/voice/SliceMap.h"
 
 #include <catch_amalgamated.hpp>
@@ -51,4 +52,29 @@ TEST_CASE("slice map: the installed table for its buffer, else the default 16-sl
     CHECK_FALSE(engine::voice::sliceRegion(nullptr, 0, 0, r));
     CHECK_FALSE(engine::voice::sliceRegion(nullptr, 1600, -1, r));
     CHECK_FALSE(engine::voice::sliceRegion(nullptr, 8, 0, r)); // 8 frames: slice 0 would be empty
+}
+
+TEST_CASE("slice map: a slice's own sound, neutral without a table for this buffer", "[voice][slice][slice-sound]")
+{
+    auto t = table(64, 6400);
+    t.reversed = std::uint64_t {1} << 63 | 1u << 5;
+    t.cents[63] = -2400;
+    t.cents[5] = 50;
+    t.gain[63] = 0.25f;
+    const auto is = [&](int slice, bool reverse, float cents, float gain, const engine::voice::SliceMap* map = nullptr,
+                        std::int64_t frames = 6400)
+    {
+        const auto s = engine::voice::sliceSound(map != nullptr ? map : &t, frames, slice);
+        return s.reverse == reverse && s.cents == cents && s.gain == gain;
+    };
+    CHECK(is(63, true, -2400.0f, 0.25f));
+    CHECK(is(5, true, 50.0f, 1.0f));
+    CHECK(is(6, false, 0.0f, 1.0f));
+    CHECK(is(5, false, 0.0f, 1.0f, &t, 12800)); // the default grid plays: its slice 5 is another part of the sample
+    CHECK(is(-1, false, 0.0f, 1.0f));
+    CHECK(is(64, false, 0.0f, 1.0f));
+    t.slices = 5;
+    CHECK(is(5, false, 0.0f, 1.0f)); // past the last slice
+    const auto none = engine::voice::sliceSound(nullptr, 6400, 5);
+    CHECK((! none.reverse && none.cents == 0.0f && none.gain == 1.0f));
 }
