@@ -205,7 +205,7 @@ public:
     // rest. stripTrack is exactly beginStrip, Xfader::process, endStrip. Both halves of a track on one thread.
     struct StripPass
     {
-        kernels::Ramp4 lanes {};
+        kernels::Ramp4 lanes; // set, and read, only while busy: clearing it for every track costs more than filling it in
         MuteRamp::Kind mute = MuteRamp::Kind::Open;
         bool busy = false;
         bool metered = false;

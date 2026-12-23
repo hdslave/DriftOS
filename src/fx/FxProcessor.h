@@ -114,6 +114,8 @@ public:
         currentType = static_cast<std::int8_t>(cur_);
         pendingType = static_cast<std::int8_t>(pend_);
     }
+    // Set by whichever thread runs the slot when it releases an instance: its owner need not ask every slot, every block.
+    void bindReleases(std::atomic<bool>& released) noexcept { releasedCell_ = &released; }
     // Silent sleep (the units; off by default, so the goldens never see it): an Insert or Send slot whose input stayed
     // below kSleepInput and whose output below kSleepOutput for kSleepBlocks in a steady state (no type change, fade,
     // bypass ramp, kill or RING tail) stops calling its effect once the type's quiet window also elapses. A bypassed
@@ -228,6 +230,13 @@ private:
     bool* runningCell_ = nullptr;
     std::int8_t* typeCell_ = nullptr;
     std::int8_t* pendingCell_ = nullptr;
+    std::atomic<bool>* releasedCell_ = nullptr;
+    void putOut(std::unique_ptr<EffectBase>& e) noexcept // the outbox has room
+    {
+        out_[static_cast<std::size_t>(outCount_++)] = e.release();
+        if (releasedCell_ != nullptr)
+            releasedCell_->store(true, std::memory_order_relaxed);
+    }
     void setIdle(bool idle) noexcept
     {
         if (idle_ == idle)

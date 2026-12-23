@@ -72,12 +72,12 @@ private:
         return first | (rest & (0u - rest));
     }
 
-    // On i.MX6 the helper has its own core. Give it time to see the tracks after an early wake,
-    // and let the caller catch a short final track before sleeping. Both waits still fall back
-    // to the futex. These limits count relaxed loads, not clock cycles.
+    // On i.MX6 the helper has its own core. Give it time to see the tracks after an early wake (the earliest comes
+    // before the block's notes are routed), and let the caller catch a short final track before sleeping. Both waits
+    // still fall back to the futex. These limits count relaxed loads, not clock cycles.
 #if defined(APP_PLATFORM_imx6)
     static constexpr int kSpinLoads = 4096;
-    static constexpr int kEarlyLoads = 1024;
+    static constexpr int kEarlyLoads = 3072;
 #else
     static constexpr int kSpinLoads = 512;
     static constexpr int kEarlyLoads = 512;
