@@ -74,6 +74,9 @@ only these files:
 - `driftos-<version>.sha256` (checksums for every other file). Setup skips a release without it.
 - `driftos-<version>-source.tar.gz`. The sampler's Web Display and `INSTALL.txt` link to it.
 
+The boot menu's source archive is only in the boot menu's own release, which `BOOTMENU.txt` on every stick links to.
+Never delete a boot menu release that a published DriftOS stick has pinned in `tools/bundled-bootmenu.tsv`.
+
 The tag's CI builds and tests these downloads and blocks the draft release if any are missing. The standalone
 executable, its notices and the boot menu files stay in the run's **stick-package** artifact. Run the
 [installer tests](tools/driftos-setup/README.md#maintenance) when changing the installer or stick package layout.

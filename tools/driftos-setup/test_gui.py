@@ -10,7 +10,7 @@ from unittest.mock import patch
 import drives
 import setup_core as core
 from setup_app import App
-from test_setup import package, stick_zip
+from test_setup import package, program, stick_zip
 
 
 class GuiTests(unittest.TestCase):
@@ -261,6 +261,43 @@ class GuiTests(unittest.TestCase):
             self.app.apply_btn.invoke()
             self.wait_for_work()
         self.assertIn(b'0.0.7', (self.root / 'driftos').read_bytes())
+
+    def test_offline_setup_warns_before_it_replaces_a_newer_version(self):
+        (self.root / 'driftos').write_bytes(program('0.0.8'))
+        self.check_releases(self.p)
+        self.assertIn('DriftOS 0.0.8 is on this stick. The selected 0.0.6-alpha is older.',
+                      self.app.drive_hint.cget('text'))
+        self.app.install_btn.invoke()
+        self.wait_for_work()
+        self.assertIn('Replace DriftOS 0.0.8 with the older 0.0.6-alpha', self.app.review_summary.cget('text'))
+        self.assertIn('read-only', self.app.review_notice.cget('text'))
+        self.assertEqual(self.app.apply_btn.cget('text'), 'Install older version')
+        with patch('setup_app.messagebox.askyesno', return_value=False) as ask:
+            self.app.apply_btn.invoke()
+        self.assertIn('Replace DriftOS 0.0.8 with the older 0.0.6-alpha', ask.call_args.args[1])
+        self.assertEqual(ask.call_args.kwargs['default'], 'no')
+        self.assertEqual(core.program_version(self.root / 'driftos'), '0.0.8')
+        self.app.apply_btn.invoke()  # Going back on purpose still works.
+        self.wait_for_work()
+        self.assertEqual(core.program_version(self.root / 'driftos'), '0.0.6-alpha')
+
+    def test_older_published_version_warns_and_a_newer_one_updates(self):
+        (self.root / 'driftos').write_bytes(program('0.0.6'))
+        self.check_releases(None, ['v0.0.7', 'v0.0.5'])
+        self.assertIn('DriftOS 0.0.6 detected.', self.app.drive_hint.cget('text'))
+        self.app.version_box.current(1)
+        self.app.version_box.event_generate('<<ComboboxSelected>>')
+        self.window.update()
+        self.assertIn('The selected 0.0.5 is older.', self.app.drive_hint.cget('text'))
+        self.app.version_box.current(0)
+        self.app.version_box.event_generate('<<ComboboxSelected>>')
+        self.window.update()
+        self.assertIn('DriftOS 0.0.6 detected.', self.app.drive_hint.cget('text'))
+        with patch('setup_core.download', return_value=package('0.0.7')):
+            self.app.install_btn.invoke()
+            self.wait_for_work()
+        self.assertEqual(self.app.review_summary.cget('text'), 'Update DriftOS 0.0.7 on TEST USB')
+        self.assertEqual(self.app.apply_btn.cget('text'), 'Update now')
 
     def test_multiple_drives_require_selection(self):
         other = drives.Drive(self.root / 'other', 'fixture2', 'OTHER USB')

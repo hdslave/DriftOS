@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -15,10 +16,21 @@ import setup_core as core
 from setup_core import CHORD_BANK, Package, Refused, MIDI, META, plan, install, recover, target, sha, receipt, exclusive
 
 
+def program(version, owner=b"APPINFO\0", magic=b"AINF\x01\0"):
+    """A 32-bit ARM ELF header and the notes of a real build: the linker's build ID, then the app-info note."""
+    info = magic + struct.pack("<H", 132) + b"DriftOS".ljust(48, b"\0") + version.encode().ljust(24, b"\0") + bytes(48)
+    notes = (struct.pack("<3I", 4, 6, 3) + b"GNU\0" + b"abcdef\0\0"
+             + struct.pack("<3I", len(owner), len(info), 1) + owner + info)
+    head = bytearray(b"\x7fELF\x01\x01" + bytes(12) + b"\x28\x00" + bytes(32))
+    struct.pack_into("<I", head, 28, 52)
+    struct.pack_into("<HH", head, 42, 32, 2)
+    return (bytes(head) + struct.pack("<8I", 1, 0, 0, 0, 52, 52, 5, 4)
+            + struct.pack("<8I", 4, 116, 0, 0, len(notes), len(notes), 4, 4) + notes)
+
+
 def stick_zip(version="0.0.6-alpha", **changes):
     """A small stick package: its file name, ZIP and checksum file."""
-    elf = b"\x7fELF\x01\x01" + bytes(12) + b"\x28\x00" + bytes(32) + version.encode()
-    files = {"driftos": elf, "autoexec.bin": b"b" * 512,
+    files = {"driftos": program(version), "autoexec.bin": b"b" * 512,
              MIDI: b"default MIDI", "Plugins/Anvil.clap": b"official",
              "driftos-data/driftos-docs/INSTALL.txt": b"docs"}
     files.update(changes)
@@ -107,6 +119,30 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.get(CHORD_BANK), b"next MIDI bank")
         with self.assertRaisesRegex(Refused, "Unexpected package entry"):
             package(**{user: b"replacement"})
+
+    def test_the_version_on_the_stick_comes_from_its_program(self):
+        self.assertIsNone(plan(self.root, package()).installed)
+        for installed, downgrade in (("0.0.5", False), ("0.0.6-alpha", False), ("0.0.6", True), ("0.0.10", True)):
+            self.put("driftos", program(installed))
+            p = plan(self.root, package("0.0.6-alpha"))
+            self.assertEqual((p.installed, p.downgrade), (installed, downgrade))
+        # The receipt keeps the version Setup installed last. A program copied by hand afterwards counts.
+        p = package("0.0.7")
+        install(self.root, p, plan(self.root, p), self.backup)
+        self.assertEqual(receipt(self.root)["version"], "0.0.7")
+        self.put("driftos", program("0.0.8"))
+        self.assertTrue(plan(self.root, p).downgrade)
+
+    def test_a_program_without_a_readable_version_is_never_a_downgrade(self):
+        whole = program("9.9.9")
+        self.put("driftos", whole)
+        self.assertEqual(core.program_version(self.root / "driftos"), "9.9.9")
+        odd = [b"", b"plain text", whole[:-60], whole.replace(b"\x7fELF\x01", b"\x7fELF\x02"),
+               program("9.9.9", owner=b"OTHERAP\0"), program("9.9.9", magic=b"AINF\x02\0"), program("nine")]
+        for content in odd:
+            self.put("driftos", content)
+            p = plan(self.root, package())
+            self.assertEqual((p.installed, p.downgrade), (None, False), content[:80])
 
     def test_legacy_conflicts_are_preserved(self):
         self.put("autoexec.bin", b"custom menu")
@@ -293,6 +329,9 @@ class IncludedPackageTests(unittest.TestCase):
         self.assertEqual(listed(release("0.0.7"), have=have), ["v0.0.7"])
         # The installers and other files are optional. The stick ZIP and its checksum are not.
         self.assertEqual(listed(release("0.0.8", extra=[{"name": "DriftOS-Setup-Windows-x64.exe"}])), ["v0.0.8"])
+        # GitHub lists by date, so a fix for an older version can come first.
+        self.assertEqual(listed(release("0.0.7"), release("0.0.10"), release("0.0.10-alpha"), release("0.0.9")),
+                         ["v0.0.10", "v0.0.10-alpha", "v0.0.9", "v0.0.7"])
         incomplete = release("0.0.9")
         incomplete["assets"].pop()
         self.assertEqual(listed(incomplete), [])

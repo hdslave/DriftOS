@@ -42,6 +42,11 @@ it zipped. For an offline release install, download the same pair of files direc
    For the 0.0.7 development build these are `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256`.
 3. Check the version and destination, then continue from **Review changes** above.
 
+Setup reads which DriftOS is on the stick from the program itself. If the version you select is older, it says so
+before the review and asks again before it writes. An older DriftOS can open newer projects read-only, or lose their
+newer settings when it saves them. Development builds keep the number of the last release, so Setup cannot tell
+which of two builds with the same number is newer.
+
 Setup from a development run also includes that run's build. If a published release has the same version
 number, Setup selects the published one and lists its own as **included with Setup**.
 
