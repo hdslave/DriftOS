@@ -1153,6 +1153,14 @@ static bool kitGrooves(const model::Scene& scene) noexcept
                        [](const auto& t) { return t.seq.gen.enabled && t.seq.gen.feel > 0; });
 }
 
+// MY PARTS of the kit that grooves: its first track's, which is also what an untouched track takes over.
+static bool kitKeepsSteps(const model::Scene& scene) noexcept
+{
+    const auto first = std::find_if(scene.tracks.begin(), scene.tracks.end(),
+                                    [](const auto& t) { return t.seq.gen.enabled && t.seq.gen.feel > 0; });
+    return first != scene.tracks.end() && first->seq.gen.mine;
+}
+
 // KICK, the backbeat, the cymbals and the hand drums. Anything else is a part of its own.
 static int kitSection(const model::Project& project, const model::Track& track, int lane) noexcept
 {
@@ -1200,6 +1208,7 @@ KitBeatEdits kitBeatEdits(const model::Project& project, base::Scope track, para
     KitBeatEdits edits;
     edits.first = firstGenerateEdits(project, track);
     const bool fresh = ! edits.first.empty();
+    bool changes = false;
     for (int i = 0; i < base::kTracks; ++i)
     {
         const bool selected = i == track.track.value();
@@ -1207,23 +1216,27 @@ KitBeatEdits kitBeatEdits(const model::Project& project, base::Scope track, para
         if (! selected && (! inKit(g) || (part && section(i) != section(track.track.value()))))
             continue;
         const auto scope = base::Scope::ofTrack(track.scene, base::TrackIndex{i});
-        // A beat is heard through GROOVE.
-        if (id != Id::SeqGenMine && ! (selected && fresh) && g.style != model::kGenStyleOriginal && g.feel == 0 &&
-            (selected || ! grooves))
+        // A beat is heard through GROOVE. Switching AUTO MORPH off asks for none.
+        if (id != Id::SeqGenMine && (id != Id::SeqGenTravel || value != 0) && ! (selected && fresh) &&
+            g.style != model::kGenStyleOriginal && g.feel == 0 && (selected || ! grooves))
             edits.first.push_back({scope, Id::SeqGenFeel, model::kGenFeelStart});
         // MORPH by hand takes over from AUTO MORPH, also on a track that has just joined a kit on its way.
         if (id == Id::SeqGenMorph && (g.travel || (selected && fresh)))
             edits.first.push_back({scope, Id::SeqGenTravel, 0});
         edits.kit.push_back({scope, id, value});
+        changes = changes || params::get(project, id, scope) != static_cast<double>(value) ||
+                  (id == Id::SeqGenMorph && g.travel != 0);
     }
-    return edits;
+    // A knob at its end stop, or the key that is lit already, brings nothing else along either.
+    return changes ? edits : KitBeatEdits{};
 }
 
 std::vector<GenerateEdit> kitStyleEdits(const model::Project& project, base::Scope track, int style)
 {
     using Id = params::ParamId;
-    const auto& tracks = project.scenes[static_cast<std::size_t>(track.scene.value())].tracks;
-    const bool grooves = kitGrooves(project.scenes[static_cast<std::size_t>(track.scene.value())]);
+    const auto& scene = project.scenes[static_cast<std::size_t>(track.scene.value())];
+    const auto& tracks = scene.tracks;
+    const bool grooves = kitGrooves(scene);
     const bool original = style == model::kGenStyleOriginal;
     auto edits = original ? std::vector<GenerateEdit>{} : firstGenerateEdits(project, track);
     const bool fresh = ! edits.empty();
@@ -1252,9 +1265,10 @@ std::vector<GenerateEdit> kitStyleEdits(const model::Project& project, base::Sco
             edits.push_back({scope, Id::SeqGenFeel, model::kGenFeelStart});
             if (g.roll == 0 && g.burst == 0)
                 edits.push_back({scope, Id::SeqGenRoll, model::kGenRollStart});
-            // A kit that starts to groove takes the steps already written on its tracks as their parts.
-            if (! g.mine)
-                edits.push_back({scope, Id::SeqGenMine, 1});
+            // A kit that starts to groove takes the steps already written on its tracks as their parts. A track that
+            // joins one does as the kit does.
+            if (const bool mine = ! grooves || kitKeepsSteps(scene); g.mine != mine)
+                edits.push_back({scope, Id::SeqGenMine, mine});
         }
         if (started || g.style != style)
             edits.push_back({scope, Id::SeqGenStyle, style});

@@ -545,8 +545,20 @@ TEST_CASE("GENERATE hands its notes to a plug-in that was playing its own patter
     generate(false);
     CHECK(inst.value(kMode) == 1.0);
 
+    // UNDO past the steps gives it back all the same.
+    REQUIRE(rig.bus->undo());
+    settle();
+    CHECK(inst.value(kMode) == 1.0);
+    REQUIRE(rig.bus->undo()); // the step
+    settle();
+    CHECK(inst.value(kMode) == 1.0);
+    REQUIRE(rig.bus->undo()); // GENERATE on
+    settle();
+    CHECK(inst.value(kMode) == 0.0);
+
     // Notes chosen by hand before GENERATE stay chosen.
-    REQUIRE(page.command("seq.toggleStep", 0, 4));
+    REQUIRE(inst.setValue(kMode, 1.0));
+    rig.blocks();
     generate(true);
     generate(false);
     CHECK(inst.value(kMode) == 1.0);

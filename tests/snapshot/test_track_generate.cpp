@@ -868,9 +868,9 @@ TEST_CASE("GENERATE FEEL drags activity and pocket together, sets groove and rol
     openTab(fx, Beat);
     CHECK(shows(fx.dl, "STEADY AND STRAIGHT"));
     constexpr std::string_view kLines[] = {
-        "STEADY AND STRAIGHT", "OPEN HAT ANSWERS",     "STRAIGHT AND PUSHING", "SWUNG",
-        "BEHIND THE BEAT",     "BACKBEAT ON THREE",    "AROUND YOUR RHYTHM",   "HARD, IN TRIPLETS",
-        "ROLLING IN TWO",      "LATIN, LEANING AHEAD", "ONE DRUM AT A TIME",   "A MACHINE FOR BREAKERS"};
+        "STEADY AND STRAIGHT", "OPEN HAT ANSWERS",    "STRAIGHT AND PUSHING", "SWUNG",
+        "BEHIND THE BEAT",     "BACKBEAT ON THREE",   "AROUND YOUR RHYTHM",   "HARD, IN TRIPLETS",
+        "ROLLING IN TWO",      "LATIN KICK AND BELL", "ONE DRUM AT A TIME",   "A MACHINE FOR BREAKERS"};
     static_assert(std::size(kLines) == model::kGenStyles.size());
     for (int style = static_cast<int>(std::size(kLines)) - 1; style >= 0; --style)
     {

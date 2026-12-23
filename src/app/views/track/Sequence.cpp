@@ -903,8 +903,12 @@ void registerSequence(UiRouter& r, Shared& sh)
                 part->sh.project().scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(c.a)].seq.gen;
             using Id = params::ParamId;
             auto change = std::make_unique<edit::CommandGroup>("GENERATE");
+            bool changes = false;
             const auto add = [&](Id id, int value)
-            { change->add(std::make_unique<edit::SetParam>(id, scope, value, edit::Coalesce::No)); };
+            {
+                changes = changes || params::get(part->sh.project(), id, scope) != static_cast<double>(value);
+                change->add(std::make_unique<edit::SetParam>(id, scope, value, edit::Coalesce::No));
+            };
             for (const auto& first : domain::firstGenerateEdits(part->sh.project(), scope))
                 add(first.id, first.value);
             if (c.b == 0 && c.c >= 0 && c.c < model::kGenCells)
@@ -933,7 +937,7 @@ void registerSequence(UiRouter& r, Shared& sh)
             }
             else
                 return false;
-            return part->sh.bus().execute(std::move(change));
+            return ! changes || part->sh.bus().execute(std::move(change)); // the lit key leaves no undo step
         });
     r.addCommand("seq.toggleStep", [part](const gui::UiCommand& c) {
         const auto where = part->at(c.a);

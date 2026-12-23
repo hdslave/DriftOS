@@ -1803,6 +1803,15 @@ TEST_CASE_METHOD(GenerateArea, "Performance edits are reversible and leave progr
     REQUIRE(bus.undo());
     CHECK(gen.rests == 32768);
     CHECK(pat == original);
+    // The key that is lit already leaves no undo step, and REDO stays.
+    REQUIRE(bus.canRedo());
+    gen.phraseReact = true; // the first shape tapped on REACT turns the phrase on there
+    const auto before = gen;
+    REQUIRE(router.command({"seq.gen.edit", 0, 3, gen.phrase}));
+    REQUIRE(router.command({"seq.gen.edit", 0, 1, gen.fixed ? 0 : gen.groove ? 1 : 2}));
+    REQUIRE(router.command({"seq.gen.edit", 0, 0, gen.cell}));
+    CHECK(gen == before);
+    CHECK(bus.canRedo());
     CHECK_FALSE(router.command({"seq.gen.edit", -1, 2, 15}));
     CHECK_FALSE(router.command({"seq.gen.edit", 0, 2, 16}));
 }
@@ -1904,6 +1913,66 @@ TEST_CASE_METHOD(GenerateArea, "One turn or one hold of GENERATE's controls is o
         turn(key, {key == std::string_view("seq.gen.style") ? 11.0f : 0.0f});
     }
     oneStep(plain);
+
+    // Nor does it bring GROOVE up on a kit that has it at 0, and switching AUTO MORPH off asks for none.
+    const auto grooving = tracks;
+    for (std::size_t i = 0; i < std::size(roles); ++i)
+    {
+        tracks[i].seq.gen.feel = 0;
+        tracks[i].seq.gen.style = 11;
+        tracks[i].seq.gen.morph = 0;
+        tracks[i].seq.gen.travel = 0;
+    }
+    const auto silent = tracks;
+    for (const std::uint64_t hold : {0u, 8u})
+        for (const char* key : {"seq.gen.beat", "seq.gen.nextBeat", "seq.gen.morph", "seq.gen.travel", "seq.gen.mine"})
+        {
+            CAPTURE(key, hold);
+            now += 5000;
+            turn(key, {values.get(key, 0)}, hold);
+            CHECK(tracks == silent);
+            CHECK_FALSE(bus.canUndo());
+        }
+    for (std::size_t i = 0; i < std::size(roles); ++i)
+        tracks[i].seq.gen.travel = 2;
+    const auto travelling = tracks;
+    now += 5000;
+    turn("seq.gen.travel", {0});
+    CHECK(tracks == silent);
+    oneStep(travelling);
+    // MORPH takes over from AUTO MORPH also at the value it was left on.
+    turn("seq.gen.morph", {0});
+    CHECK(tracks[1].seq.gen.travel == 0);
+    oneStep(travelling);
+
+    // A track that joins a grooving kit keeps its steps only if the kit does.
+    for (const bool mine : {false, true})
+    {
+        CAPTURE(mine);
+        tracks = grooving;
+        for (std::size_t i = 0; i < std::size(roles); ++i)
+        {
+            tracks[i].seq.gen.feel = i == 0 ? 0 : 60;
+            tracks[i].seq.gen.style = 4;
+            tracks[i].seq.gen.mine = i == 0 ? ! mine : mine;
+        }
+        const auto joining = tracks;
+        now += 5000;
+        turn("seq.gen.style", {5});
+        CHECK(tracks[0].seq.gen.feel == model::kGenFeelStart);
+        CHECK(tracks[0].seq.gen.mine == mine);
+        CHECK(tracks[1].seq.gen.mine == mine);
+        oneStep(joining);
+    }
+    tracks = grooving;
+
+    // A BURST of an old project goes to 0 in one turn, although FUNKY ROLL is there already.
+    tracks[0].seq.gen.burst = 20;
+    const auto low = tracks;
+    turn("seq.gen.roll", {0}, 10);
+    CHECK(tracks[0].seq.gen.burst == 0);
+    CHECK(tracks[0].seq.gen.roll == 0);
+    oneStep(low);
 
     // A hold on FUNKY ROLL takes an old project's BURST off in the same step.
     tracks[0].seq.gen.burst = 40;

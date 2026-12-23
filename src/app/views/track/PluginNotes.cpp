@@ -75,12 +75,17 @@ void PluginNotes::changed(const edit::ChangeSet& c)
             continue;
         }
         auto& handed = handed_[static_cast<std::size_t>(s)][ti];
+        if (handed.empty())
+            continue;
         plugin::clap::OwnSequencer own;
-        auto* live = handed.empty() ? nullptr : plugin(s, t, own);
+        auto* live = plugin(s, t, own);
         const bool steps = std::ranges::any_of(
             scene.patterns, [ti](const model::Pattern& pattern)
             { return std::ranges::any_of(pattern.cells[ti], [](const auto& cell) { return ! cell.empty(); }); });
-        if (live != nullptr && live->info().id == handed && ! steps && live->value(own.param) == own.notes &&
+        // It plays the steps now. UNDO can still take them away, and then its own pattern is owed.
+        if (steps && live != nullptr && live->info().id == handed)
+            continue;
+        if (live != nullptr && live->info().id == handed && live->value(own.param) == own.notes &&
             live->setValue(own.param, own.pattern))
             sh_.toast(std::string(nameOf(*live)) + " plays its own pattern again");
         handed.clear();

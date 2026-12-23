@@ -131,9 +131,9 @@ constexpr const char* kRateNames[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "
 constexpr int kStyleRow = 6;
 constexpr RectF kStyleSegs[] = {{394, 250, 560, 44}, {394, 298, 560, 44}};
 constexpr std::string_view kStyleHints[] = {
-    "STEADY AND STRAIGHT", "OPEN HAT ANSWERS",     "STRAIGHT AND PUSHING", "SWUNG",
-    "BEHIND THE BEAT",     "BACKBEAT ON THREE",    "AROUND YOUR RHYTHM",   "HARD, IN TRIPLETS",
-    "ROLLING IN TWO",      "LATIN, LEANING AHEAD", "ONE DRUM AT A TIME",   "A MACHINE FOR BREAKERS"};
+    "STEADY AND STRAIGHT", "OPEN HAT ANSWERS",    "STRAIGHT AND PUSHING", "SWUNG",
+    "BEHIND THE BEAT",     "BACKBEAT ON THREE",   "AROUND YOUR RHYTHM",   "HARD, IN TRIPLETS",
+    "ROLLING IN TWO",      "LATIN KICK AND BELL", "ONE DRUM AT A TIME",   "A MACHINE FOR BREAKERS"};
 constexpr int kStyles = static_cast<int>(std::size(kStyleHints)); // the labels come from seq.gen.style
 constexpr int kOriginal = 0;                                      // it leaves GROOVE out
 static_assert(kStyles == kStyleRow * static_cast<int>(std::size(kStyleSegs)));
@@ -2142,8 +2142,7 @@ private:
                 grooves    ? text
                 : original ? "PICK A STYLE"
                            : "OFF");
-        drawPillBar(dl, ctx, kGrooveSeg, kQuarterNames, ! original && v.feel % 25 == 0 ? v.feel / 25 : -1, false,
-                    p.accent);
+        drawPillBar(dl, ctx, kGrooveSeg, kQuarterNames, ! original && v.feel % 25 == 0 ? v.feel / 25 : -1);
 
         caption(dl, ctx, kRollSeg.x, kRollSeg.y - 15, "FUNKY ROLL");
         if (v.burst == 0)

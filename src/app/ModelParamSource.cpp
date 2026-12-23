@@ -345,8 +345,7 @@ void ModelParamSource::setKit(const params::ParamSpec& p, base::Scope s, double 
                      : domain::kitBeatEdits(project, s, p.id, value, generatePart && generatePart());
     auto& all = edits.first;
     all.insert(all.end(), edits.kit.begin(), edits.kit.end());
-    if (std::all_of(all.begin(), all.end(), [&](const domain::GenerateEdit& e)
-                    { return params::get(project, e.id, e.track) == static_cast<double>(e.value); }))
+    if (all.empty())
         return; // an encoder at its end stop
     std::vector<std::unique_ptr<edit::Command>> change;
     change.reserve(all.size());
@@ -410,7 +409,10 @@ void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit>
             s = scopeOf(params::spec(id), scope);
             now = project.masterVolumeForScene(s.scene.value());
         }
-        if (now && *now == v)
+        // FUNKY ROLL shows an old project's BURST until its first edit, which takes it off, as in set().
+        const bool legacy = id == params::ParamId::SeqGenRoll &&
+                            params::get(project, params::ParamId::SeqGenBurst, s).value_or(0.0) > 0.0;
+        if (now && *now == v && ! legacy)
             continue;
         if (motionGesture && s.isTrack())
             motionGesture(e.key, s, v);
@@ -420,9 +422,7 @@ void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit>
             cmds.reserve(first.size() + edits.size() - i);
             addGenerateEdits(cmds, first, edit::Coalesce::Yes);
         }
-        // The first edit of FUNKY ROLL also takes an old project's BURST off, as in set().
-        if (id == params::ParamId::SeqGenRoll &&
-            params::get(project, params::ParamId::SeqGenBurst, s).value_or(0.0) > 0.0)
+        if (legacy)
             cmds.push_back(std::make_unique<edit::SetParam>(params::ParamId::SeqGenBurst, s, 0.0, edit::Coalesce::Yes));
         cmds.push_back(std::make_unique<edit::SetParam>(id, s, v, edit::Coalesce::Yes));
     }
