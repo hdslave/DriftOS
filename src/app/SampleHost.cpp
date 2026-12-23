@@ -41,6 +41,9 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
         std::filesystem::create_directories(folder, ec);
         if (ec)
             APP_LOG_WARN("samples", "USB Samples %s: %s", folder.string().c_str(), ec.message().c_str());
+        if (const auto data = bootUsbRoot_ / "driftos-data" / library_.filename();
+            std::filesystem::equivalent(data, library_, ec) && data != library_)
+            stickLibrary_ = data;
         // Keep $Lib on the old data directory so its existing references still resolve.
         browser_->addLocation({"$Ext:DriftOSBootSamples", folder, "USB SAMPLES", false, false});
     }
@@ -62,6 +65,28 @@ std::filesystem::path SampleHost::recordingsDirectory() const
 {
     const auto root = bootUsbRoot_.empty() ? library_ : samplesDirectory();
     return root.empty() ? root : root / "Recordings";
+}
+
+namespace
+{
+std::filesystem::path moved(const std::filesystem::path& file, const std::filesystem::path& from,
+                            const std::filesystem::path& to)
+{
+    if (from.empty() || to.empty())
+        return file;
+    const auto below = file.lexically_relative(from);
+    return below.empty() || *below.begin() == ".." ? file : to / below;
+}
+} // namespace
+
+std::filesystem::path SampleHost::pathOnStick(const std::filesystem::path& file) const
+{
+    return moved(file, library_, stickLibrary_);
+}
+
+std::filesystem::path SampleHost::pathInLibrary(const std::filesystem::path& file) const
+{
+    return moved(file, stickLibrary_, library_);
 }
 
 SampleHost::~SampleHost()

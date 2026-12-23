@@ -910,7 +910,8 @@ CLAP and LV2 add instruments and effects. Each platform needs builds made for it
 1. Place an SP-16 CLAP build or complete LV2 bundle under **Plugins/** at the stick root. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
 2. Set an empty track to **PLUGIN**. In TRACK MENU choose **SELECT PLUGIN**, pick an instrument, then strike its pad. An audio effect belongs under SELECT FX > PLUGIN instead.
 3. Open the **PLUGIN** card for its controls or canvas. Choose **SET SCALE** in TRACK MENU to set the pad register and starting note. SHIFT gives fine steps or parameters 7 and 8 where supported. LV2 uses the encoders.
-4. On HOME knobs **5 and 6** follow the last adjusted parameters. Tap a populated column to pin or unpin it. Pins save with the project. Adjust velocity on HOME, NOTE or TRACK SETTING.
+4. A plug-in that plays your own files can open **BROWSE** for them. Push the selector to load a file into the plug-in. Tap the on-screen BACK button to return to it. Files it cannot read are greyed out.
+5. On HOME knobs **5 and 6** follow the last adjusted parameters. Tap a populated column to pin or unpin it. Pins save with the project. Adjust velocity on HOME, NOTE or TRACK SETTING.
 
 Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16 soft-float ABI and supported libraries. LV2 requires a known unit ABI at this revision. Prefer the publisher's SP-16 build. Some LV2 external-file state and unsupported port or extension requirements cause the scanner to omit a bundle.
 

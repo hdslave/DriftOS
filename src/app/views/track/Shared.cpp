@@ -72,6 +72,16 @@ int Shared::playedSteps(int length) const noexcept
     return model::playedSteps(length, maxSteps());
 }
 
+void Shared::endPick()
+{
+    if (! pick)
+        return;
+    const auto closed = std::move(pick->closed);
+    pick.reset(); // first: what it calls may ask for another
+    if (closed)
+        closed();
+}
+
 void Shared::toast(std::string_view text) const
 {
     if (ctx.host != nullptr)

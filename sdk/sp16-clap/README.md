@@ -7,6 +7,7 @@ what a plug-in needs beyond the CLAP headers (`third_party/clap/include`):
 |---|---|
 | `include/sixteen/screen.h` | `org.sixteen.screen/2`: the plug-in's own picture on the track's body screen |
 | `include/sixteen/audio-input.h` | Optional `org.sixteen.audio-input/1` for instruments using live audio and notes |
+| `include/sixteen/sample-menu.h` | Optional `org.sixteen.sample-menu/1`: the host's BROWSE page, choosing a file for the plug-in |
 | `include/sixteen/screen-v1.h` | `org.sixteen.screen/1`, PR #16's version, frozen: for plug-ins built for it (new plug-ins use `/2`) |
 | `CMakeLists.txt` | `sp16_clap_plugin(<target> <sources>)`: a `.clap` module with the flags below, and the example |
 | `clap-entry.map` | version script: `clap_entry` is the only exported symbol |
@@ -62,6 +63,11 @@ What the host does with a plug-in:
   changed render is uploaded whole, the values the plug-in changes on its own screen are read back after each input,
   and while its `knobs()` offers a bank, that bank (its tab as the page name) is what the six encoders control. A
   plug-in that has both is hosted through `/2`. Without either, the host draws its own parameter page.
+- **Sample menu.** A plug-in that plays the player's files offers `sixteen_plugin_sample_menu_t` and calls `open` of
+  `SIXTEEN_EXT_SAMPLE_MENU_HOST` while its page is open. BROWSE replaces the page at the current file, with types the
+  plug-in does not read greyed out. Each file the player loads goes to `load` as an absolute path. BROWSE stays open for
+  another until the player leaves, which returns to the plug-in's page and calls `closed`. `open` answers false while
+  the page is closed or a menu is already open, so keep a way to choose files without it.
 - **State without `state`.** A plug-in without the `state` extension but with `params.flush` keeps its settings: the
   host stores its writable parameters as PR #16 did (`params-v1:` and a JSON array of `[id, value]`) and gives them
   back by `flush` before activating it.

@@ -56,6 +56,7 @@
 #include "engine/BlockContext.h"
 #include "engine/notes/NoteEvent.h"
 #include "plugin/clap/Events.h"
+#include "plugin/clap/SampleMenu.h"
 
 #include <clap/host.h>
 #include <clap/plugin.h>
@@ -290,6 +291,7 @@ public:
     clap_id suggestedPage() const noexcept { return suggestedPage_.load(std::memory_order_relaxed); }
     std::uint32_t pageSuggestionSerial() const noexcept { return pageSuggestionSerial_.load(std::memory_order_acquire); }
     bool takeRedrawRequest() noexcept { return redraw_.exchange(false, std::memory_order_acq_rel); }
+    SampleMenu& sampleMenu() noexcept { return sampleMenu_; } // the host's BROWSE, asked for by the plug-in
     bool takePresetLoaded() noexcept { return presetLoaded_.exchange(false, std::memory_order_acq_rel); }
     const std::string& presetError() const noexcept { return presetError_; }
 
@@ -475,6 +477,7 @@ private:
     std::vector<clap_id> clearedParamIds_;
     std::uint32_t paramsSerial_ = 0;
     RecentParams recent_;
+    SampleMenu sampleMenu_ {*this};
 
     struct Timer
     {
