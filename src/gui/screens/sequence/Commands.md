@@ -4,7 +4,7 @@
 - `seq.shift` — a = track 0–15, b = bar 0–7 (SHIFT AREA BAR) or −1 (ALL = the pattern), c = detents (±): rotates the track's triggers one step per detent, locks travel with the cells; consecutive detents one undo step (SEQ-036, v1 `core::perf::shiftSteps`).
 - `seq.confirmClear` — a = track, b = bar 0–7, c = step mask of the bar (bit n = step n + 1; the targets, else all 16), or b = −1 for every step of the pattern (all bars, SHIFT + CLEAR): asks the destructive message "CLEAR TRIGGERS" / "Clear N trigger(s) on track T, bar B?" (or "…, all bars?") with CANCEL (default) / CLEAR and, on CLEAR, clears those steps' triggers (undoable). Only sent when the steps hold at least one trigger (else the screen toasts "No triggers to clear").
 - `seq.quantize` — a = track, b = bar, c = step mask as above: zeroes the steps' OFF SET (strength 100 %, v1 `quantizeOffsets`), undoable, no question. The screen toasts "Quantized N trigger(s)".
-- `seq.quantizeNotes` — the ROLL's QUANTIZE dialog (note tracks): a = track, b = grid ticks | ((swing + 50) << 8), c = (bar << 16) | mask. Snaps each triggered step's micro timing inside its step to the grid (120 = 1/16, 60 = 1/32, 40 = 1/16T) and shifts odd grid lines by swing −50…+50 %; drops a moved step's OFF SET lock. Returns false when nothing moved (no undo step). The dialog toasts "Quantized notes" or "Nothing to quantize".
+- `seq.quantizeNotes` — the ROLL's QUANTIZE dialog (note tracks): a = track, b = grid | ((swing + 50) << 8), c = (bar << 16) | mask. `grid` counts 1/48 of a 1/16 step (48 = 1/16, 24 = 1/32, 32 = 1/16T) and its lines start with the track's loop. Each triggered step moves to the nearest line its OFF SET can reach (±47), the later of two as near, so straight sixteenths on 1/16T become a shuffle. Swing −50…+50 % shifts the odd lines. A moved step's OFF SET lock is dropped. Returns false when nothing moved (no undo step). The dialog toasts "Quantized notes" or "Nothing to quantize".
 - `seq.randomizeSlices` — a = track, b = bar, c = step mask as above. On a sample track this appears when the shown bar contains a FULL trigger with a playable slice lock. It picks a different playable slice for each masked slice lock on a FULL trigger, in one undo step. The trigger cells and all other locks stay as set.
 
 - `seq.loop` — a = track, b = the loop's first step 0–127, c = its steps 1–128 (POLYMETER, ported from tristantinus's SP-16 APP): the track plays steps [b, b + c) of the pattern and wraps on them; a loop that is the whole pattern is stored as "the pattern's LENGTH". Turns of one pattern coalesce into one undo step.
@@ -44,8 +44,8 @@ Columns 1–3, CLEAR and QUANTIZE target the selected step, even across bars. SH
 the selected step's gate or the track default. NOTE changes pitch by octaves or, in fine mode, semitones.
 Chord members store an offset from the root, so changing the root transposes the chord.
 
-While REC records a pad or MIDI key on a note track, its note's bar grows to the playhead until the pad or
-key is released. CLEAR with SHIFT held clears every bar of the pattern (`seq.confirmClear` b = −1).
+While REC records pads or MIDI keys on a note track, the note of each one held grows to the playhead until it
+is released. CLEAR with SHIFT held clears every bar of the pattern (`seq.confirmClear` b = −1).
 QUANTIZE opens the QUANTIZE dialog: GRID 1/16 · 1/32 · 1/16T, SWING −50…+50 % (odd grid lines early or late)
 and APPLY / CANCEL; APPLY sends `seq.quantizeNotes` for the selected step, the targets or the shown bar.
 

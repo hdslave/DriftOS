@@ -1123,3 +1123,33 @@ TEST_CASE("plugin clips round trip names, missing LV2 symbols, mute and long pat
     CHECK(clips.front().points.size() == 2);
     CHECK(clips.front().points.front().step == 64);
 }
+
+TEST_CASE("model codec: GENERATE from 0.0.7 keeps its accents: ACCENT DEPTH is VEL DEPTH and VEL is patched",
+          "[services][codec][generative]")
+{
+    // Tag 16 was TO SLIDE (written only when on), 18 SLIDE, 39 SLIDE DEPTH and 40 ACCENT DEPTH.
+    for (const bool toSlide : {false, true})
+    {
+        CAPTURE(toSlide);
+        cbor::Value old(cbor::Map{});
+        old.map().emplace_back(1, cbor::Value(true));
+        old.map().emplace_back(6, cbor::Value(70));
+        if (toSlide)
+        {
+            old.map().emplace_back(16, cbor::Value(true));
+            old.map().emplace_back(18, cbor::Value(1));
+            old.map().emplace_back(39, cbor::Value(25));
+        }
+        old.map().emplace_back(40, cbor::Value(35));
+        DecodeReport report;
+        model::GenerativeSettings gen;
+        fromCbor(old, gen, report);
+        CHECK(report.warnings.empty());
+        CHECK(gen.enabled);
+        CHECK(gen.woggle == 70);
+        CHECK(gen.toHits);
+        CHECK(gen.toRotate);
+        CHECK(gen.toVel);
+        CHECK(gen.velDepth == 35);
+    }
+}

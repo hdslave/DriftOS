@@ -566,13 +566,7 @@ private:
         m.playFraction = st.playing && v.playStep > 0
                              ? (static_cast<float>(v.playStep - 1 - m.firstStep) + v.playFraction) / m.lengthSteps
                              : -1.0f;
-        m.recStep = -1;
-        m.recLength = 0;
-        if (v.recStep >= 0 && v.recTrack == t - 1)
-        {
-            m.recStep = v.recStep;
-            m.recLength = static_cast<int>(std::lround(v.recHeldSteps * 120.0f));
-        }
+        m.held = v.held;
         // Fit the entire phrase so a bar change never shifts the keys. Leave two rows of space either side
         // and at least 16 rows even at MIDI 0 or 127.
         int lo = v.drumPadRoot >= 0 ? v.drumPadRoot : 127;

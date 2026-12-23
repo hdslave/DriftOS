@@ -185,13 +185,13 @@ TEST_CASE("track area: seq.quantizeNotes snaps the roll's notes and seq.confirmC
     auto& pat = a.edit().scenes[0].patterns[0];
     pat.length = 32;
     pat.cells[0][1].trig = model::Trig::Full;
-    pat.cells[0][1].offset = 18; // 45 ticks: 1/32 grid → 60 ticks = +24
+    pat.cells[0][1].offset = 18; // nearest 1/32 line: +24
     pat.cells[0][17].trig = model::Trig::Full;
-    // b = grid ticks | ((swing + 50) << 8), c = (bar << 16) | mask.
-    CHECK(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10));
+    // b = grid in 1/48 step | ((swing + 50) << 8), c = (bar << 16) | mask.
+    CHECK(a.cmd("seq.quantizeNotes", 0, 24 | (50 << 8), 0b10));
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].offset == 24);
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].offset == 0);
-    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10)); // already on the grid: no undo step
+    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 24 | (50 << 8), 0b10)); // already on the grid: no undo step
     CHECK(a.cmd("seq.confirmClear", 0, -1, 0)); // SHIFT + CLEAR: every bar of the track's pattern
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].empty());
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].empty());

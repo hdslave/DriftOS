@@ -76,6 +76,7 @@
 #include <initializer_list>
 #include <optional>
 #include <tuple>
+#include <utility>
 
 namespace gui::screens
 {
@@ -241,7 +242,7 @@ void liveDot(DrawList& dl, const tk::Palette& p, Dial dial, float pos, float liv
     live::dot(dl, p, dial.x + dial.radius() * t.c[i], dial.y + dial.radius() * t.s[i]);
 }
 
-class EffectPanel final : public Widget, public PresetOwner, public StripOwner
+class EffectPanel final : public Widget, public PresetOwner, public StripOwner, public HoldOwner
 {
 public:
     enum class Target : std::uint8_t
@@ -265,6 +266,7 @@ public:
         EffectIcon::warm();
         (void)arcTable();
     }
+    ~EffectPanel() override { releaseHold(); } // the screen was left with a momentary option still pressed
 
     RectF bounds() const noexcept override { return rack_ ? kRackPanel : kPanel; }
     void build(DrawList& dl, const UiContext& ctx) const override
@@ -433,13 +435,7 @@ public:
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            const int oi = focusedOption();
-            if (oi >= 0 && slot().options[static_cast<std::size_t>(oi)].momentary)
-            {
-                startHold(oi, e.timeNs);
-                return true;
-            }
-            activate(focus_ < 0 ? 0 : focus_);
+            pushStop(focus_ < 0 ? 0 : focus_, e.timeNs);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Release)
@@ -815,8 +811,18 @@ private:
         }
         return -1;
     }
-    // A momentary option's press: the option goes on at the engine instance at once (not stored); a tap's stored
-    // latch, read on release, decides what the release does.
+    // The selector's push on a stop: a momentary option is held until the release, any other stop acts at once.
+    void pushStop(int index, std::int64_t timeNs)
+    {
+        focus_ = index;
+        const int oi = focusedOption();
+        if (oi >= 0 && slot().options[static_cast<std::size_t>(oi)].momentary)
+            startHold(oi, timeNs);
+        else
+            activate(index);
+    }
+    // A momentary option's press: the option goes on at the engine instance at once (not stored). A short press
+    // toggles the stored latch on its release; every release leaves the engine at the latch.
     void startHold(int oi, std::int64_t timeNs)
     {
         if (heldOption_ >= 0 || oi < 0 || oi >= kKnobs)
@@ -835,25 +841,18 @@ private:
     {
         if (heldOption_ < 0)
             return;
-        const int oi = heldOption_;
-        const auto key = heldKey_;
-        const int slot = heldSlot_;
-        const auto scope = heldScope_;
-        const bool held = timeNs - heldSinceNs_ >= kMomentaryHoldNs;
-        heldOption_ = -1;
-        heldKey_ = {};
-        heldSlot_ = -1;
-        heldScope_ = 0;
-        auto& values = host_->values();
-        const float latch = values.get(key, scope);
-        if (held) // momentary: restore the stored latch
-        {
-            host_->command({"fx.optionLive", slot, static_cast<int>(scope), (oi << 1) | (latch >= 0.5f ? 1 : 0)});
+        if (timeNs - heldSinceNs_ < kMomentaryHoldNs) // a tap
+            host_->values().set(heldKey_, heldScope_, latched() ? 0.0f : 1.0f);
+        releaseHold();
+    }
+    bool latched() const { return host_->values().get(heldKey_, heldScope_) >= 0.5f; }
+    // HoldOwner: also when the release cannot come here (a popup took it, the screen was left).
+    void releaseHold() override
+    {
+        if (heldOption_ < 0)
             return;
-        }
-        const float next = latch >= 0.5f ? 0.0f : 1.0f; // tap: toggle the stored latch
-        values.set(key, scope, next);
-        host_->command({"fx.optionLive", slot, static_cast<int>(scope), (oi << 1) | (next >= 0.5f ? 1 : 0)});
+        const int oi = std::exchange(heldOption_, -1);
+        host_->command({"fx.optionLive", heldSlot_, static_cast<int>(heldScope_), (oi << 1) | (latched() ? 1 : 0)});
     }
     bool lockedValue(const ColumnSpec& s, std::string_view key, float& v) const
     {
@@ -1279,7 +1278,7 @@ private:
         else if (at < keys)
             activateRack(at, slots, host_->state().shift);
         else
-            activate(bodyStart + at - keys);
+            pushStop(bodyStart + at - keys, e.timeNs);
         return true;
     }
 
@@ -2503,12 +2502,12 @@ private:
     mutable float paintedSend_ = 0;
     mutable int focus_ = -1; // the rack keeps it on a stop it shows (refresh)
     // A momentary option button held down (touch or selector push); the cell paints on while `heldOption_ == oi`.
-    mutable int heldOption_ = -1;
+    int heldOption_ = -1;
     mutable int paintedHeld_ = -1;
-    mutable std::string_view heldKey_{};
-    mutable int heldSlot_ = -1;
-    mutable std::uint16_t heldScope_ = 0;
-    mutable std::int64_t heldSinceNs_ = 0;
+    std::string_view heldKey_{};
+    int heldSlot_ = -1;
+    std::uint16_t heldScope_ = 0;
+    std::int64_t heldSinceNs_ = 0;
     mutable Key key_{};
     mutable bool bound_ = false;
     mutable std::array<const ColumnSpec*, kKnobs> columns_ {}, shiftColumns_ {};

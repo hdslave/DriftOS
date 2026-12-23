@@ -52,8 +52,9 @@ std::string_view PianoRoll::noteName(int note) noexcept
 
 int PianoRollModel::displayLength(const RollNote& n) const noexcept
 {
-    if (recStep >= 0 && n.step == recStep && recLength > 0)
-        return std::max(kRecMinTicks, recLength);
+    for (const auto& h : held)
+        if (h.step == n.step)
+            return std::max(kMinHoldTicks, h.length);
     return n.length;
 }
 

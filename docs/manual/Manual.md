@@ -284,7 +284,7 @@ A hit can sit on step 13 in the score and still arrive slightly before beat four
 
 ### Repair a loose performance
 
-On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. On a note track's ROLL, QUANTIZE opens a dialog instead: choose the grid (1/16, 1/32 or 1/16T) and SWING, then tap APPLY. Hold SHIFT and tap CLEAR to clear every bar of the track's pattern. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
+On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. On a note track's ROLL, QUANTIZE opens a dialog instead: choose the grid (1/16, 1/32 or 1/16T) and SWING, then tap APPLY. 1/16T moves straight sixteenths onto the beat's triplets, a shuffle. Hold SHIFT and tap CLEAR to clear every bar of the track's pattern. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
 
 > For a roll that grows into the last beat, give the earlier hat two strokes and the next four faster strokes. Listen for the next kick. Too many repeats can obscure its attack.
 

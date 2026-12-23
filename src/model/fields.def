@@ -59,6 +59,8 @@ APP_FIELD(GenerativeSettings, seed,   12, "seq.gen.seed")
 APP_FIELD(GenerativeSettings, cell,   13, "seq.gen.cell")
 APP_FIELD(GenerativeSettings, toHits,   14, "seq.gen.toHits")
 APP_FIELD(GenerativeSettings, toRotate, 15, "seq.gen.toRotate")
+// 16 was TO SLIDE up to 0.0.7, where velocity always followed WOGGLE: a track saved with it on loads with VEL on, and
+// one without it takes VEL's default, on. 18 and 39 were SLIDE ON and SLIDE DEPTH: never reuse them.
 APP_FIELD(GenerativeSettings, toVel,    16, "seq.gen.toVel")
 APP_FIELD(GenerativeSettings, input,    17, "seq.gen.input")
 APP_FIELD(GenerativeSettings, drift,    19, "seq.gen.drift")
@@ -81,7 +83,7 @@ APP_FIELD(GenerativeSettings, pins,        35, "seq.gen.pins")
 APP_FIELD(GenerativeSettings, rests,       36, "seq.gen.rests")
 APP_FIELD(GenerativeSettings, hitDepth,    37, "seq.gen.hitDepth")
 APP_FIELD(GenerativeSettings, turnDepth,   38, "seq.gen.turnDepth")
-APP_FIELD(GenerativeSettings, velDepth,    40, "seq.gen.velDepth")
+APP_FIELD(GenerativeSettings, velDepth,    40, "seq.gen.velDepth") // ACCENT DEPTH up to 0.0.7
 APP_MODEL_END(GenerativeSettings)
 
 APP_MODEL_STRUCT(SequencerSettings)

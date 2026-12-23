@@ -134,6 +134,19 @@ void Navigator::back()
         setCurrent(parentOf(current_), -1);
 }
 
+void Navigator::backTo(std::string_view id)
+{
+    const auto* s = resolve(id);
+    if (s == nullptr)
+        return back();
+    lastReturnTrack_ = 0;
+    // Not visited: it takes the current screen's place, so its own BACK goes where this screen's would have gone.
+    for (std::size_t i = historyCount_; i-- > 0;)
+        if (history_[i].screen == s)
+            historyCount_ = i;
+    setCurrent(s, -1);
+}
+
 void Navigator::home()
 {
     lastReturnTrack_ = 0;

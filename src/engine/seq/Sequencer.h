@@ -85,6 +85,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace engine::mod
 {
@@ -100,10 +101,10 @@ struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitone
     std::int8_t slice = -1; // the slice a SLICE-mode pad played (EngineEvent::slice), −1 = none
 };
 
-// The recorded key or pad still held now (recNote()): the roll grows its rectangle while it is held.
-struct HeldRecNote
+// A step being recorded from a key or pad that is still held (heldNotes()): the roll grows its notes until the release.
+struct HeldNote
 {
-    int track = -1, step = -1, scene = -1, pattern = -1;
+    std::uint8_t track = 0, step = 0;
     double onPpq = 0.0;
 };
 
@@ -248,8 +249,9 @@ public:
 
     // ---- state (audio thread; tests after the block) ----
     int playStep() const noexcept { return playStep_; } // 0–127 of the current pattern at p0 (the playhead feed)
-    // The recorded key or pad held right now (the first in the hold table), or track −1.
-    HeldRecNote recNote() const noexcept;
+    // The steps of (scene, pattern) whose recorded keys or pads are still held, one entry a step (its longest hold);
+    // none unless REC is armed and the transport plays. Returns how many it wrote to `out`.
+    int heldNotes(int scene, int pattern, std::span<HeldNote> out) const noexcept;
     bool armed() const noexcept { return armed_; }
     double swingFraction() const noexcept { return swing_ / kStepPpq; } // 0–0.75 step
     float swing() const noexcept { return static_cast<float>(swingFraction()); }

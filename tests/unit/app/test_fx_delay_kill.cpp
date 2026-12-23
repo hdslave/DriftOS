@@ -1,6 +1,7 @@
 // DELAY's KILL INPUT (the model's type2, a momentary Bool option in cell 2): the option row, the panel's
-// press-and-hold (a hold cuts the delay's input on the engine instance at once; a tap toggles the saved latch) and
-// the engine's live-option path, with a running engine. The audio behaviour is in tests/unit/fx/test_fx_delay.cpp.
+// press-and-hold (a hold cuts the delay's input on the engine instance at once; a tap toggles the saved latch), its end
+// when the release cannot reach the panel, and the engine's live-option path, with a running engine.
+// The audio behaviour is in tests/unit/fx/test_fx_delay.cpp.
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/UiRouter.h"
@@ -17,6 +18,7 @@
 #include "fx/effects/InsertDelay.h"
 #include "gui/core/Shell.h"
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/sequence/QuantizePopup.h"
 #include "gui/theme/Skin.h"
 #include "model/Project.h"
 #include "platform/shared/display/MemorySurface.h"
@@ -70,7 +72,8 @@ struct Rig
         host.collect();
         host.takeFeed();
         bus.flush();
-        gui->router().frame(now + 16);
+        if (gui)
+            gui->router().frame(now + 16);
     }
     bool cmd(std::string_view id, int a = 0, int b = 0, int c = 0) { return gui->router().command({id, a, b, c}); }
     void touch(hal::TouchEvent::Kind kind, int x, int y, std::int64_t timeNs)
@@ -169,6 +172,84 @@ TEST_CASE("fx delay: KILL INPUT is a momentary option; hold cuts the engine inpu
     REQUIRE(domain::selectFxType(r.bus, 0, 0, 0, model::EffectType::Reverb));
     r.run(2);
     CHECK_FALSE(r.cmd("fx.optionLive", 0, 0, (2 << 1) | 1));
+}
+
+TEST_CASE("fx delay: KILL INPUT ends when its release cannot reach the panel", "[app][fx][delay]")
+{
+    // The release goes elsewhere once the screen is left or a popup is over it: the hold ends there and then, at the
+    // stored latch, and the release that follows edits nothing.
+    const bool latched = GENERATE(false, true);
+    const int how = GENERATE(0, 1, 2, 3, 4);
+    CAPTURE(latched, how);
+    Rig r;
+    REQUIRE(domain::selectFxType(r.bus, 0, 0, 0, model::EffectType::InsertDelay));
+    if (latched)
+        REQUIRE(domain::setFxOption(r.bus, 0, 0, 0, "type2", 1));
+    r.run(8);
+    auto* effect = r.delay();
+    REQUIRE(effect != nullptr);
+    CHECK(effect->killInput() == latched);
+    auto& shell = r.gui->shell();
+    shell.state().scene = 1;
+    shell.selectTrack(1);
+    shell.home();
+    REQUIRE(shell.open("track.fx1"));
+    (void) r.frame();
+    constexpr int kx = 335, ky = 175;
+    r.touch(hal::TouchEvent::Kind::Down, kx, ky, 1'000'000'000);
+    r.run(2);
+    REQUIRE(effect->killInput());
+    switch (how)
+    {
+        case 0: shell.home(); break;
+        case 1: REQUIRE(shell.open("mixer.meter")); break;
+        case 2: shell.back(); break;
+        case 3: r.gui.reset(); break; // the app closes
+        default: gui::screens::openQuantizePopup(shell, 0, 0, 1); break; // any popup over the panel
+    }
+    if (r.gui)
+        (void) r.frame();
+    r.run(2);
+    CHECK(effect->killInput() == latched);
+    if (! r.gui)
+        return;
+    r.touch(hal::TouchEvent::Kind::Up, kx, ky, 1'100'000'000); // as short as a tap
+    r.run(4);
+    CHECK(domain::fxSlotOf(r.bus.project(), 0, 0, 0).type2 == (latched ? 1 : 0));
+    CHECK(effect->killInput() == latched);
+}
+
+TEST_CASE("fx delay: KILL INPUT follows the selector's push in the device chain", "[app][fx][delay]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    Rig r;
+    REQUIRE(domain::selectFxType(r.bus, 0, 0, 0, model::EffectType::InsertDelay));
+    r.run(8);
+    auto* effect = r.delay();
+    REQUIRE(effect != nullptr);
+    auto& shell = r.gui->shell();
+    shell.state().scene = 1;
+    shell.selectTrack(1);
+    shell.state().rackSlot = base::FxSlot::Fx1;
+    shell.home();
+    REQUIRE(shell.open("track.rack"));
+    (void) r.frame();
+    const auto push = [&](Kind kind, std::int64_t timeNs) {
+        r.gui->control({.kind = kind, .control = hal::Control::SelectorPush, .timeNs = timeNs}, r.now += 1);
+        r.run(2);
+    };
+    r.gui->control({.kind = Kind::Turn, .control = hal::Control::Selector, .value = 40}, r.now += 1); // the last stop
+    (void) r.frame();
+    push(Kind::Press, 1'000'000'000);
+    CHECK(effect->killInput());
+    CHECK(domain::fxSlotOf(r.bus.project(), 0, 0, 0).type2 == 0);
+    push(Kind::Release, 1'600'000'000);
+    CHECK_FALSE(effect->killInput());
+    CHECK(domain::fxSlotOf(r.bus.project(), 0, 0, 0).type2 == 0);
+    push(Kind::Press, 2'000'000'000); // a short push latches it
+    push(Kind::Release, 2'100'000'000);
+    CHECK(effect->killInput());
+    CHECK(domain::fxSlotOf(r.bus.project(), 0, 0, 0).type2 == 1);
 }
 
 TEST_CASE("fx delay: KILL INPUT gallery frame (SP-16 CLASSIC)", "[.][delay-gallery]")

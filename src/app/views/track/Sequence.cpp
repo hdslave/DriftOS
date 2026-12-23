@@ -28,6 +28,7 @@
 #include "model/TrackLoop.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -87,6 +88,7 @@ struct SequencePart
     base::StepMask stepSpeeds; // explicit RETRIGGER SPEED locks
     base::StepMask stepCounts; // explicit counts from stored cells or RETRIGGER CNT locks
     std::vector<gui::RollNote> noteBuf; // the roll's notes of the selected track (view.notes spans it)
+    std::array<gui::RollHold, engine::UiFeed::kMaxHeldNotes> holdBuf {}; // ... and its held ones (view.held)
 
     int sliceCount(int t, const model::Track& track) const noexcept
     {
@@ -194,21 +196,7 @@ struct SequencePart
         }
         view.sliceCount = std::max(0, slices);
         view.playStep = sh.playStep(view.length, &view.playFraction);
-        view.recTrack = -1;
-        view.recStep = -1;
-        view.recHeldSteps = 0.0f;
-        if (sh.ctx.engine != nullptr)
-        {
-            const auto feed = sh.ctx.engine->feed();
-            if (feed.playing && feed.recTrack == t && feed.scene == static_cast<std::uint8_t>(sh.scene()) &&
-                feed.pattern == static_cast<std::uint8_t>(sh.pattern()))
-            {
-                view.recTrack = feed.recTrack;
-                view.recStep = feed.recStep;
-                view.recHeldSteps = feed.recHeldSteps;
-            }
-        }
-        fillPlayhead(pat, t);
+        fillFromFeed(pat, t);
         if (! pat.generatorFrozen(static_cast<std::size_t>(t)))
             paintGenerative(seq);
         fillRollNotes(pat, track, t);
@@ -702,15 +690,28 @@ struct SequencePart
         return &genView;
     }
 
-    // POLYMETER: the track's loop, RATE and RESET; an own-grid track's playhead walks its own loop.
-    void fillPlayhead(const model::Pattern& pat, int t)
+    // What only the engine knows while this pattern plays: the notes still held on a note track that records, and where
+    // a track with a POLYMETER loop or RATE of its own is in it.
+    void fillFromFeed(const model::Pattern& pat, int t)
     {
         namespace tl = model::trackloop;
         const auto i = static_cast<std::size_t>(t);
         const tl::Loop loop{view.loopStart, view.loopLength};
-        if (view.playStep <= 0 || sh.ctx.engine == nullptr || ! tl::ownGrid(view.length, loop, pat.loops.rate[i]))
+        const bool ownGrid = tl::ownGrid(view.length, loop, pat.loops.rate[i]);
+        view.held = {};
+        if (view.playStep <= 0 || sh.ctx.engine == nullptr || (! ownGrid && ! view.noteTrack))
             return;
         const auto feed = sh.ctx.engine->feed();
+        if (view.noteTrack && feed.scene == sh.scene() && feed.pattern == sh.pattern())
+        {
+            std::size_t n = 0;
+            for (std::size_t k = 0; k < feed.numHeldNotes; ++k)
+                if (const auto& h = feed.heldNotes[k]; h.track == t)
+                    holdBuf[n++] = {h.step, static_cast<int>(std::lround(h.steps * 120.0f))};
+            view.held = {holdBuf.data(), n};
+        }
+        if (! ownGrid)
+            return;
         const auto g = tl::gridOf(view.length, loop.start, loop.length, pat.loops.rate[i], pat.loops.reset);
         double fraction = 0;
         view.playStep = tl::stepAt(g, pat.loops.reset, feed.heardPpq, feed.phaseOriginPpq, feed.patternStartPpq,
@@ -904,15 +905,15 @@ void registerSequence(UiRouter& r, Shared& sh)
         domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, base::kBarsPerPattern - 1), mask));
         return true;
     });
-    // The ROLL's QUANTIZE dialog: a = track, b = grid ticks | ((swing + 50) << 8), c = (bar << 16) | mask.
+    // The ROLL's QUANTIZE dialog: a = track, b = grid (1/48 step) | ((swing + 50) << 8), c = (bar << 16) | mask.
     r.addCommand("seq.quantizeNotes", [part](const gui::UiCommand& c) {
         const int track = c.a & (base::kTracks - 1);
-        const int gridTicks = c.b & 0xFF;
+        const int grid = c.b & 0xFF;
         const int swing = ((c.b >> 8) & 0xFF) - 50;
         const int bar = (c.c >> 16) & (base::kBarsPerPattern - 1);
         const std::uint32_t mask = static_cast<std::uint32_t>(c.c) & 0xFFFFu;
-        return domain::quantizeNoteStarts(part->sh.bus(), part->at(track), domain::barSteps(bar, mask), gridTicks,
-                                          swing) > 0;
+        return domain::quantizeNoteStarts(part->sh.bus(), part->at(track), domain::barSteps(bar, mask), grid, swing) >
+               0;
     });
     r.addCommand("seq.rollAdd", [part](const gui::UiCommand& c) {
         const int entry = part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;

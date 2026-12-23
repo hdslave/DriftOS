@@ -2233,3 +2233,34 @@ TEST_CASE("stock export reports TRANCE GATE and the sidecar restores its pattern
     CHECK(restored.type1 == slot.type1);
     CHECK(restored.type2 == slot.type2);
 }
+
+TEST_CASE("stock delays: a second option in the file never turns KILL INPUT on, and KILL INPUT never reaches the file",
+          "[interop][delay]")
+{
+    const int second = GENERATE(0, 1);
+    CAPTURE(second);
+    const auto effect = [second](std::string name, const char* type) {
+        return Node {std::move(name),
+                     {{"effectType", Var::ofString(type)}, {"type1", Var::ofInt(1)}, {"type2", Var::ofInt(second)}},
+                     {}};
+    };
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {effect("InsertFx0", "FxType_InsertDelay"), effect("InsertFx1", "FxType_LoFi")}},
+        effect("SendFx", "FxType_SendDelay"),
+    }}}};
+    auto project = importOf(stock);
+    auto& scene = project->scenes[0];
+    auto& insert = scene.tracks[0].insertFx[0];
+    REQUIRE(insert.type == model::EffectType::InsertDelay);
+    REQUIRE(scene.sendFx.type == model::EffectType::SendDelay);
+    CHECK(insert.type1 == 1);
+    CHECK(insert.type2 == 0);
+    CHECK(scene.sendFx.type2 == 0);
+    CHECK(scene.tracks[0].insertFx[1].type2 == second); // LO-FI's own second option
+    CHECK(firstDiff(stock, exportOf(*project, &stock).tree).empty());
+
+    insert.type2 = 1;
+    const auto latched = exportOf(*project, &stock);
+    CHECK(firstDiff(stock, latched.tree).empty());
+    CHECK(latched.report.toText().find("KILL INPUT") != std::string::npos);
+}
