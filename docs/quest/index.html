@@ -779,13 +779,13 @@ footer p + p{margin-top:8px}
     <span class="lab">Try it · Prepare the stick</span>
     <ol>
       <li>Download <a href="https://github.com/hdslave/DriftOS/releases/download/v0.0.7/driftos-0.0.7-stick.zip">driftos-0.0.7-stick.zip</a> from the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.7">0.0.7 release</a>.</li>
-      <li>Format a USB flash drive as <b>FAT32</b>. This <b>erases the drive</b>, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32 and empty.<ul>
+      <li>Format a USB flash drive as <b>FAT32</b>. This <b>erases the drive</b>, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32: DriftOS goes beside what is on it.<ul>
         <li><b>Windows:</b> in <b>This PC</b>, right-click the stick, choose <b>Format</b>, set <b>File system</b> to <b>FAT32</b> and press <b>Start</b>.</li>
         <li><b>Mac:</b> in <b>Disk Utility</b> choose <b>View › Show All Devices</b>, select the stick's top line and click <b>Erase</b>. Choose <b>Master Boot Record</b> and <b>MS-DOS (FAT)</b>.</li>
         <li><b>Linux:</b> in <b>Disks</b> or the file manager, format the stick and pick the type <b>FAT</b>.</li>
       </ul></li>
       <li>Extract the ZIP on your computer. On Windows, right-click it and choose <b>Extract All…</b>. On a Mac, double-click it. On Linux, right-click it and choose <b>Extract</b>.</li>
-      <li>Open the extracted folder, select everything <em>inside</em> it and copy that to the stick. When you open the stick you must see <code>autoexec.bin</code>, <code>driftos</code>, <code>driftos-data</code>, <code>Plugins</code> and <code>PluginDocs</code> straight away, not one folder that holds them. Don't rename anything.</li>
+      <li>Open the extracted folder, select everything <em>inside</em> it and drag that onto the stick. When you open the stick you must see <code>autoexec.bin</code>, <code>driftos</code> and <code>driftos-system</code> straight away, not one folder that holds them. (A 0.0.7 ZIP has <code>driftos-data</code>, <code>Plugins</code> and <code>PluginDocs</code> instead of <code>driftos-system</code>.) Don't rename anything.</li>
       <li>Eject the stick on the computer, then pull it out.</li>
     </ol>
   </div>
@@ -807,17 +807,15 @@ footer p + p{margin-top:8px}
 ├── driftos.conf            optional launch settings, one key=value per line
 ├── Projects/               saved projects
 ├── Samples/                sample library and Recordings/
-├── driftos-data/
-│   ├── driftos/            your library
-│   │   ├── RenderedAudio/  what RENDER AUDIO writes
-│   │   ├── Chords/User.tsv optional chord sets for CHORD PADS
-│   │   ├── MIDI/Guides/    your own midi.guide files, one folder per maker
-│   │   ├── System/         settings and autosaves
-│   │   └── Scenes/, Profiles/
-│   └── driftos-docs/       documentation and licences
-├── Plugins/                CLAP plug-ins and LV2 bundles
-├── PluginDocs/             the bundled plug-ins' manuals and licences
-└── Presets/Plugins/        your plug-in presets</pre>
+├── Plugins/                CLAP plug-ins and LV2 bundles you add
+├── Presets/                your plug-in and effect presets
+├── driftos-data/driftos/   settings and your other files
+│   ├── RenderedAudio/      what RENDER AUDIO writes
+│   ├── Chords/User.tsv     optional chord sets for CHORD PADS
+│   ├── MIDI/Guides/        your own midi.guide files, one folder per maker
+│   ├── System/             settings and autosaves
+│   └── Scenes/, Profiles/
+└── driftos-system/         what comes with DriftOS. Updates replace it, so keep your files out</pre>
     <p>Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into <code>Samples/</code> and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a <code>PIONEER DJ SAMPLER/Samples</code> folder, DriftOS shows that folder. If not, it looks for <code>TORAIZ/Samples</code>, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to <code>Projects/</code> at the root of the stick you choose.</p>
   </div>
   <div class="also">
@@ -828,8 +826,8 @@ footer p + p{margin-top:8px}
       <li><b>A way back to the menu.</b> <small>Hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds, choose UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds. With unsaved changes, choose OK to return with a recovery copy or CANCEL to stay.</small></li>
       <li><b>Apps side by side.</b> <small>Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one stick.</small></li>
       <li><b>Coming from hdslaveOS-SP16.</b> <small>Back up the stick before updating. The bundled boot menu can reuse your old library and settings. See the <a href="https://github.com/hdslave/DriftOS#upgrade-an-hdslaveos-sp16-stick">upgrade guide</a>.</small></li>
-      <li><b>Updates.</b> <small>Back up the whole stick, then copy the new <code>autoexec.bin</code> and <code>driftos</code> together and the new files inside <code>Plugins/</code> and <code>PluginDocs/</code>. Never replace the whole <code>driftos-data</code> or <code>Plugins</code> folder, because Finder on a Mac deletes what was in it. Follow the <a href="https://github.com/hdslave/DriftOS#update-a-stick">update steps</a>.</small></li>
-      <li><b>Plug-ins on the stick.</b> <small>The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. Put additional ARM builds in <code>Plugins/</code> as <code>.clap</code> files or whole <code>.lv2</code> bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.</small></li>
+      <li><b>Updates.</b> <small>Back up the whole stick, then drag the new <code>autoexec.bin</code>, <code>driftos</code> and <code>driftos-system</code> onto it and choose Replace. That is safe on a Mac too, because nothing of yours is in those three. If the ZIP has no <code>driftos-system</code>, it is 0.0.7 or earlier: don't drag it onto a stick with your files. Follow the <a href="https://github.com/hdslave/DriftOS#update-a-stick">update steps</a>.</small></li>
+      <li><b>Plug-ins on the stick.</b> <small>The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. Put additional ARM builds in <code>Plugins/</code> as <code>.clap</code> files or whole <code>.lv2</code> bundles. If a plug-in's ZIP holds a <code>Plugins</code> folder, copy what is <em>inside</em> it: a Mac would replace your whole <code>Plugins/</code> with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.</small></li>
       <li><b>Stock work comes along.</b> <small>FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.</small></li>
       <li><b>No auto standby with the stick in.</b> <small>The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.</small></li>
       <li><b>Keep a spare.</b> <small>Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.</small></li>
@@ -1207,7 +1205,7 @@ footer p + p{margin-top:8px}
   </figure>
   <div class="also">
     <h3>Plug-ins on the stick</h3>
-    <p>The updated <b>0.0.7 stick</b> includes all fourteen below. Early 0.0.7 downloads have thirteen, without Mist. <b>0.0.6-alpha</b> includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check <code>driftos-data/driftos-docs/PLUGINS.txt</code> on your stick for exact versions and license paths. The <a href="https://github.com/hdslave/DriftOS#install-clap-plug-ins">release table</a> links to individual downloads.</p>
+    <p>The updated <b>0.0.7 stick</b> includes all fourteen below. Early 0.0.7 downloads have thirteen, without Mist. <b>0.0.6-alpha</b> includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check <code>PLUGINS.txt</code> in <code>driftos-system/docs/</code> on your stick (<code>driftos-data/driftos-docs/</code> up to 0.0.7) for exact versions and license paths. The <a href="https://github.com/hdslave/DriftOS#install-clap-plug-ins">release table</a> links to individual downloads.</p>
     <table class="plug">
       <thead><tr><th scope="col">Plug-in</th><th scope="col">What it is</th></tr></thead>
       <tbody>

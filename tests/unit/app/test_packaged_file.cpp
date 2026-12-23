@@ -1,0 +1,57 @@
+// The tables that come with DriftOS: the user's own copy, the ZIP's in driftos-system, and copies from earlier ZIPs.
+#include "app/PackagedFile.h"
+#include "unit/services/LibraryTestAudio.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <filesystem>
+#include <fstream>
+
+namespace fs = std::filesystem;
+
+TEST_CASE("a table in the library wins only when the user made or edited it", "[app][package]")
+{
+    libtest::TempDir temp("packaged-file");
+    const fs::path stick = temp / "stick";
+    const auto library = stick / "driftos-data" / "driftos";
+    const auto older = stick / "hdslaveos-sp16-data" / "hdslaveos-sp16";
+    const auto put = [](const fs::path& path, const fs::path& source, const char* extra = "") {
+        fs::create_directories(path.parent_path());
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (! source.empty())
+            out << std::ifstream(source, std::ios::binary).rdbuf();
+        out << extra;
+    };
+    const fs::path resources = APP_SOURCE_DIR "/resources";
+    // Both files are the ones that ZIPs up to 0.0.7 put in the library.
+    for (const auto& [name, source] : {std::pair {"MIDI/presets.tsv", resources / "midi-guide/presets.tsv"},
+                                       std::pair {"Chords/MIDI.tsv", resources / "chords/Reverie.tsv"}})
+    {
+        CAPTURE(name);
+        fs::remove_all(stick);
+        const auto packaged = stick / "driftos-system" / name;
+        CHECK(app::packagedFile(library, stick, name).empty());
+        CHECK(app::packagedFile({}, {}, name).empty());
+
+        // A stick of 0.0.7: its copy is read until there is a driftos-system, also beside an older app's library.
+        put(library / name, source);
+        CHECK(app::packagedFile(library, stick, name) == library / name);
+        CHECK(app::packagedFile(older, stick, name) == library / name);
+        put(packaged, {}, "newer table");
+        CHECK(app::packagedFile(library, stick, name) == packaged);
+        CHECK(app::packagedFile(older, stick, name) == packaged);
+
+        // Edited by the user: it stays in use, wherever it is.
+        put(library / name, source, "own line\n");
+        CHECK(app::packagedFile(library, stick, name) == library / name);
+        CHECK(app::packagedFile(older, stick, name) == library / name);
+        put(older / name, {}, "own table");
+        CHECK(app::packagedFile(older, stick, name) == older / name);
+
+        // Off the SP-16 there is only the library.
+        CHECK(app::packagedFile(library, {}, name) == library / name);
+        fs::remove_all(library);
+        CHECK(app::packagedFile(library, {}, name).empty());
+        CHECK(app::packagedFile(library, stick, name) == packaged);
+    }
+}

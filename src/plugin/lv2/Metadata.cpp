@@ -269,7 +269,7 @@ std::vector<std::string> findBundles(const std::vector<std::string>& paths, cons
         for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
              ! ec && it != end; it.increment(ec))
         {
-            if (it->path() == excludedFolder)
+            if (it->path() == excludedFolder || it->path().filename().native().starts_with('.'))
             {
                 it.disable_recursion_pending();
                 continue;

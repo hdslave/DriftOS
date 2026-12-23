@@ -1,9 +1,9 @@
 # DriftOS Setup
 
 > **No longer built or released.** New releases have the stick ZIP only. To install or update DriftOS, follow
-> [the steps in the README](../../README.md#run-on-the-sp-16). A copy of Setup you already have keeps working: it can
-> still install or update a stick from a release's ZIP and checksum, and recover an update that was interrupted. The
-> rest of this page describes Setup as it was when it shipped.
+> [the steps in the README](../../README.md#run-on-the-sp-16). A copy of Setup you already have can
+> still install or update a stick from the ZIP and checksum of 0.0.7 or earlier, and recover an update that was
+> interrupted. It refuses later ZIPs, whose files are in `driftos-system`, before it writes anything. The rest of this page describes Setup as it was when it shipped.
 
 DriftOS Setup installed or updated DriftOS on a FAT32 USB stick.
 The packaged application runs without a separate Python installation.
@@ -98,7 +98,7 @@ Python 3.13, Tk, certifi for TLS roots, PyInstaller for distribution. The stdlib
 core is separate from the window and volume detection. No runtime changes and
 no duplicate package format. Current and future release ZIPs are the source of
 truth; if the package layout changes, update the explicit path allowlist and
-tests. The package's `RETIRED.tsv` comes from [tools/retired-plugins.tsv](../retired-plugins.tsv).
+tests. The `RETIRED.tsv` of packages up to 0.0.7 is a copy of [tools/retired-plugins.tsv](../retired-plugins.tsv).
 Build on the target platform:
 
     python -m pip install -r tools/driftos-setup/requirements-build.txt

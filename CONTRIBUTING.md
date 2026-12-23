@@ -35,14 +35,13 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
    Verify the license file too. A separate notices file needs its own digest in the final column.
    If the release renames its `.clap` or its documentation folder, add each old file to
    [the list of retired files](tools/retired-plugins.tsv) with its replacement: one line for every released version
-   whose SHA-256 you can verify. People who update by hand use this list to find old files. Copies of DriftOS Setup
-   already installed read it too. Add the old `.clap` name to `kRetiredFiles` in `src/plugin/scan/Scanner.cpp`.
-   Check that the new ZIP contains every replacement you list.
+   whose SHA-256 you can verify. The packager refuses a ZIP that holds both, and copies of DriftOS Setup already
+   installed read the list from older ZIPs. Add the old `.clap` name to `kRetiredFiles` in `src/plugin/scan/Scanner.cpp`.
 3. Update the [release table](README.md#install-clap-plug-ins) and any affected license references.
    For roster changes, check chapters 01 and 05 and the summary table in [Quest](docs/quest/README.md)
    and the [web manual](docs/quest/index.html). Keep the release and development lists distinct.
 4. Run `python3 tests/unit/app/test_stick_package.py` and package a matching unit executable with
-   `scripts/stick-package.sh`. Check `driftos-data/driftos-docs/PLUGINS.txt` inside the stick ZIP
+   `scripts/stick-package.sh`. Check `driftos-system/docs/PLUGINS.txt` inside the stick ZIP
    against the downloaded binaries and notices.
 
 ## Before tagging a release
@@ -67,8 +66,12 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 Every new sampler release, including previews, has exactly three files. More files confused people.
 
 - `driftos-<version>-stick.zip`, the one file people need
+  It holds `driftos`, `autoexec.bin` and one folder, `driftos-system`. People update by dragging these onto a stick, and
+  Finder's Replace deletes a folder with everything in it. So never add a folder that can hold a user's files, and never
+  make DriftOS write to `driftos-system`. `scripts/stick-package.sh --check-zip <zip>` refuses anything else, in every
+  build and again before a release.
 - `driftos-<version>-source.tar.gz`. The sampler's Web Display and `INSTALL.txt` link to it.
-- `driftos-<version>.sha256`, the checksums of both. Copies of DriftOS Setup already installed skip a release without it.
+- `driftos-<version>.sha256`, the checksums of both.
 
 The boot menu's source archive is only in the boot menu's own release, which `BOOTMENU.txt` on every stick links to.
 Never delete a boot menu release that a published DriftOS stick has pinned in `tools/bundled-bootmenu.tsv`.

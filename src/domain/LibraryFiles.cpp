@@ -1,5 +1,6 @@
 #include "domain/LibraryFiles.h"
 
+#include "base/PackageFolder.h"
 #include "base/os/File.h"
 #include "domain/Projects.h"
 #include "model/Project.h"
@@ -347,6 +348,9 @@ Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path&
     }
     if (first == "autoexec.bin" || first == "apps" || first.starts_with("bootmenu"))
         return {WriteLock::Tree, "Boot menu files"};
+    if (first.ends_with("-system")) // a program's package folder (the sp16plugins stick layout), DriftOS's own included
+        return {WriteLock::Tree, first == base::kPackageFolder ? "Files that come with DriftOS"
+                                                               : "Files that come with a program"};
     if (first.ends_with("-data") || first.ends_with("-gui") || first.ends_with(".conf"))
         return {WriteLock::Tree, "Application settings or resources"};
     if (first == "system volume information" || first == "lost+found")

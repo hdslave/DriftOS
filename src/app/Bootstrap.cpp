@@ -9,6 +9,7 @@
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/FirstFrameReceipt.h"
+#include "app/PackagedFile.h"
 #include "app/PowerHost.h"
 #include "audio/bridge/MasterRateConverter.h"
 #include "app/GuiHost.h"
@@ -410,8 +411,11 @@ int run(hal::PlatformSettings settings)
             std::error_code ec;
             std::filesystem::create_directories(folder, ec);
             o.installFolder = folder.string();
-            o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
-            o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
+            // Then the plug-ins that came with each program on the stick: <id>-system/Plugins, DriftOS's own included.
+            // Of two copies of one plug-in the newer version is used (Scanner).
+            const auto shared = plugin::scan::sharedPluginFolders(root);
+            o.searchPaths.insert(o.searchPaths.begin(), shared.begin(), shared.end());
+            o.lv2Paths.insert(o.lv2Paths.begin(), shared.begin(), shared.end());
             o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
             o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
         }
@@ -581,15 +585,8 @@ int run(hal::PlatformSettings settings)
     {
         const auto atlas = atlasDirectory(settings);
         AppContext context;
-        const auto guide = std::filesystem::path("MIDI") / "presets.tsv";
-        const auto packagedPresets = std::filesystem::path(paths.data) / guide;
-        const auto upgradePresets = std::filesystem::path(bootStick) / "driftos-data" / "driftos" / guide;
-        std::error_code presetError;
-        if (! paths.data.empty() && std::filesystem::is_regular_file(packagedPresets, presetError))
-            context.synthPresetFile = packagedPresets;
-        else if (unit && ! bootStick.empty() && std::filesystem::is_regular_file(upgradePresets, presetError))
-            context.synthPresetFile = upgradePresets;
-        else
+        context.synthPresetFile = packagedFile(paths.data, unit ? bootStick : "", "MIDI/presets.tsv");
+        if (context.synthPresetFile.empty())
             context.synthPresetFile = std::filesystem::path(atlas).parent_path() / "midi-guide" / "presets.tsv";
         context.samples = &samples;
         context.waveTables = &waveTables;

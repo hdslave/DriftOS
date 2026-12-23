@@ -22,7 +22,13 @@ Run `scripts/stick-package.sh --identity` to print the app name and version. Aft
 `deliverables/package/`. The [README](../README.md#development-builds) explains
 how to use the `stick-package` CI artifact.
 
-The packager writes `INSTALL.txt`, `BOOTMENU.txt`, `PLUGINS.txt` and `RETIRED.tsv` under `driftos-data/driftos-docs/`.
+Beside `driftos` and `autoexec.bin` the ZIP holds one folder, `driftos-system`: `Plugins/`, `PluginDocs/`, `MIDI/`,
+`Chords/` and `docs/`. People update by dragging the three onto a stick, and Finder's Replace deletes a folder with
+everything in it, so nothing of the ZIP may be in a folder a user can have files in, and DriftOS never writes to
+`driftos-system`. The packager refuses any other path, and `scripts/stick-package.sh --check-zip <zip>` checks a finished
+ZIP; CI runs it again on the release.
+
+The packager writes `INSTALL.txt`, `BOOTMENU.txt` and `PLUGINS.txt` under `driftos-system/docs/`.
 Check the generated instructions against the [README](../README.md#run-on-the-sp-16) and
 [Quest](../docs/quest/README.md#chapter-01-start-from-a-stick). The interactive manual lives in the source tree.
 
@@ -33,21 +39,21 @@ matching source when configuring CMake or running `scripts/unit-build.sh`. Set t
 packaging. Use `scripts/stick-package.sh --source-url` to check the resolved link.
 
 The stick packager verifies the ZIP and CLAP SHA-256 pins, validates all paths against the sp16plugins stick rules,
-and installs the release's `PluginDocs/` contents.
+and installs the release's `Plugins/` and `PluginDocs/` contents in `driftos-system/`.
 For older releases, the optional `docs_folder` column identifies a separate `Plugins/<Name>-docs/` folder
-that the stick ZIP moves into the shared `PluginDocs/` at the stick root. It accepts the release's install,
+that the stick ZIP moves into `PluginDocs/`. It accepts the release's install,
 readme and third-party notices and its `licenses/` tree there. Leave the column empty for releases whose
 support files need to stay beside their plug-in. The verified download cache is in `build/plugins/`.
 Set `PLUGINS_FROM` to a folder containing the named release ZIPs, or set `OFFLINE=1` to build from local ZIPs and
-the cache. The stick includes Reverie’s [Chord Pads](../docs/chords.md) as `Chords/MIDI.tsv`.
+the cache. The stick includes Reverie’s [Chord Pads](../docs/chords.md) as `driftos-system/Chords/MIDI.tsv`.
 Set `MIDI_CHORD_SETS` to use a different bank in a custom build.
-An update replaces the bundled file. Personal sets in `Chords/User.tsv` stay with the library.
+An update replaces the bundled file. Personal sets in `Chords/User.tsv` are in the library, `driftos-data/driftos/`.
 
-`RETIRED.tsv` is a copy of `retired-plugins.tsv`: the old file names of plug-ins and their documents, with their
-replacements and the SHA-256 of the released versions. A package may still hold a file under its old name, but never
-beside its replacement. [Setup](driftos-setup/README.md#existing-libraries-and-recovery) removes an old file only when
-the package holds its replacement. The scanner ranks the same old plug-in names last (`kRetiredFiles` in
-`src/plugin/scan/Scanner.cpp`).
+`retired-plugins.tsv` lists the old file names of plug-ins and their documents, with their replacements and the SHA-256 of
+the released versions. A package may still hold a file under its old name, but never beside its replacement. Old copies
+that a ZIP up to 0.0.7 left in a stick's `Plugins/` can stay: of two copies of a plug-in, one of them in `driftos-system`,
+the scanner uses the newer version, and of two equal ones the one in `driftos-system`. In one folder it ranks the old names
+last (`kRetiredFiles` in `src/plugin/scan/Scanner.cpp`).
 
 The packager also installs the pinned VHS boot menu as `autoexec.bin` at the root of the stick ZIP
 (`bundled-bootmenu.tsv`, [how it is pinned](launch-transition/README.md#install-the-prebuilt-boot-menu)). It checks the

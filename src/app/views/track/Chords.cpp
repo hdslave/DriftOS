@@ -3,6 +3,7 @@
 
 #include "app/Document.h"
 #include "app/EngineHost.h"
+#include "app/PackagedFile.h"
 #include "domain/Chords.h"
 #include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
@@ -85,9 +86,7 @@ struct Editor
         {
             const auto& document = *sh.ctx.document;
             const auto folder = document.dataDir() / "Chords";
-            auto midi = readBank(folder / "MIDI.tsv");
-            if (midi.empty() && ! document.bootUsbRoot().empty())
-                midi = readBank(document.bootUsbRoot() / "driftos-data/driftos/Chords/MIDI.tsv");
+            const auto midi = readBank(packagedFile(document.dataDir(), document.bootUsbRoot(), "Chords/MIDI.tsv"));
             banks = ch::library(readBank(folder / "User.tsv"), midi);
         }
         else
