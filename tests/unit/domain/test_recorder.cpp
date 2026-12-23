@@ -12,6 +12,7 @@
 #include "engine/bridge/EngineBridge.h"
 #include "engine/notes/NoteRouter.h"
 #include "engine/notes/TrackSettings.h"
+#include "model/PluginMotion.h"
 #include "model/Scales.h"
 #include "model/Project.h"
 #include "params/Params.h"
@@ -23,6 +24,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1069,6 +1071,60 @@ TEST_CASE("Take-over: a move not recorded takes a playing lane over until the pa
     rec.takeOverFrame(nullptr); // STOP
     CHECK_FALSE(rec.takenOver(0, 1, 3, {}));
     CHECK(told.size() == 4);
+}
+
+TEST_CASE("MOTION RECORD: a plug-in's parameters record as the app's own, in one undo step", "[motion]")
+{
+    using model::pluginmotion::Target;
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    std::vector<std::pair<std::string, bool>> live;
+    rec.onLive = [&live](int, int track, std::string_view key, bool on) {
+        live.emplace_back(std::to_string(track) + " " + std::string(key), on);
+    };
+    const auto x = std::make_shared<const Target>(Target {"plugin:-1:test.pad:1", "Pad", "X", 0.0, 1.0, false});
+    const auto y = std::make_shared<const Target>(Target {"plugin:-1:test.pad:2", "Pad", "Y", 0.0, 10.0, false});
+    CHECK_FALSE(rec.motionMove(heard(2.0), 3, x->key, 0.5, 0, x)); // MOTION RECORD is off on the track
+    armMotion(bus, 3);
+    CHECK(rec.motionRecordable(0, 3, x->key));
+    CHECK_FALSE(rec.motionRecordable(0, 3, "plugin:-1:test.pad"));
+    CHECK_FALSE(rec.motionMove(heard(2.0), 3, x->key, 0.5, 0)); // nothing says what it is
+
+    // Both axes of a pad, a finger that rests (the same value each frame) and moves on.
+    double now = 0;
+    const std::tuple<double, double, double> reports[] = {
+        {2.0, 0.25, 4.0}, {2.5, 0.25, 4.0}, {3.0, 0.25, 4.0}, {3.5, 0.75, 20.0}};
+    for (const auto& [step, vx, vy] : reports)
+    {
+        REQUIRE(rec.motionMove(heard(step), 3, x->key, vx, now += 60, x));
+        REQUIRE(rec.motionMove(heard(step), 3, y->key, vy, now, y));
+        const auto clock = heard(step);
+        rec.motionFrame(&clock, now);
+    }
+    CHECK(rec.moving(0, 1, 3, x->key));
+    rec.motionFrame(nullptr, now); // STOP
+    CHECK_FALSE(rec.moving(0, 1, 3, {}));
+    using Told = std::vector<std::pair<std::string, bool>>;
+    CHECK((live == Told {{"3 " + x->key, true}, {"3 " + y->key, true}, {"3 " + y->key, false}, {"3 " + x->key, false}}));
+    CHECK(sorted(points(bus, 3, x->key)).front() == std::pair {2.0, 0.25});
+    CHECK(sorted(points(bus, 3, x->key)).back() == std::pair {3.5, 0.75});
+    CHECK(sorted(points(bus, 3, y->key)).back() == std::pair {3.5, 10.0}); // into the range
+    for (const auto& lane : bus.project().scenes[0].tracks[3].motion)
+        CHECK(model::pluginmotion::targetOf(lane) == (lane.param == x->key ? *x : *y));
+
+    // REC off: a move while the lane plays takes it over, with the same calls the app's own lanes get.
+    std::vector<std::string> taken;
+    rec.onTakeOver = [&taken](int, int, std::string_view key, bool on) {
+        taken.push_back(std::string(key) + (on ? " on" : " off"));
+    };
+    CHECK(rec.takeOver(heard(4.0), 3, x->key));
+    rec.takeOverFrame(nullptr);
+    CHECK(taken == std::vector<std::string> {x->key + " on", x->key + " off"});
+
+    rec.update(false, true);
+    CHECK(bus.undoLabel() == "RECORD");
+    REQUIRE(bus.undo());
+    CHECK(bus.project().scenes[0].tracks[3].motion.empty());
 }
 
 TEST_CASE("MOTION RECORD: a track exchange moves a move still recording and a take-over with their tracks",

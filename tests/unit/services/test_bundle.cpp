@@ -55,6 +55,7 @@ std::unique_ptr<model::Project> sampleProject()
     slices.gridStart = 120;
     slices.colours = {-1, 7};
     t.motion.push_back({"track.volume", 0, {{0.0, 10.0, {}}, {7.5, 120.0, {}}}, {}});
+    t.motion.push_back({"plugin:1:test.pad.fx:2", 0, {{0.0, 1.0, {}}, {7.5, 9.0, {}}}, {}, true, "Pad FX", "Y", 0.0, 10.0});
     auto& pat = p->scenes[2].patterns[1];
     pat.length = 32;
     pat.cells[4][0] = {model::Trig::Full, 90, 0, 0};

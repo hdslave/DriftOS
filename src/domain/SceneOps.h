@@ -11,6 +11,7 @@
 
 #include "base/Limits.h"
 #include "edit/Command.h"
+#include "model/PluginMotion.h"
 #include "model/Project.h"
 
 #include <cstdint>
@@ -146,9 +147,14 @@ std::unique_ptr<edit::Command> setXfadeGroup(const model::Project&, int scene, i
 // MOTION RECORD (one point of a lane): `value` at `step` (its 1/8 step) of the lane (track, key, pattern), made ON when
 // new. An existing lane that is OFF is turned ON with the point when `turnOn` (UTILITY's REC INTO OFF LANE: TURN ON),
 // else it stays OFF and keeps the point for when it is turned ON. Null = MOTION RECORD is off on the track, an unknown
-// key, or the point is there already.
+// key, or the point is there already. A plug-in parameter's lane (model/PluginMotion.h) comes with its `plugin`, which
+// the lane is described by; null too when the track has no room for one more of them in the pattern.
 std::unique_ptr<edit::Command> recordMotionPoint(const model::Project&, int scene, int pattern, int track,
-                                                std::string_view key, double step, double value, bool turnOn = true);
+                                                std::string_view key, double step, double value, bool turnOn = true,
+                                                std::shared_ptr<const model::pluginmotion::Target> plugin = {});
+// Whether plug-in parameter `key` has a lane on the track in the pattern, or there is room for it: at most
+// base::kPluginLanes play.
+bool roomForPluginLane(const model::Track&, int pattern, std::string_view key) noexcept;
 std::unique_ptr<edit::Command> setMotionLane(const model::Project&, int scene, int pattern, int track, std::string_view key,
                                             bool clear);
 // MOTION RECORD (one undo step with the pass): the points of the lane (track, key, pattern) at positions in [from, to)

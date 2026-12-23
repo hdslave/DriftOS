@@ -701,7 +701,8 @@ void repeatLane(model::MotionLane& lane, int length, int passes)
         return;
     std::stable_sort(src.begin(), src.end(), [](const auto& a, const auto& b) { return a.position < b.position; });
     const auto* spec = params::find(lane.param);
-    const bool stepped = spec != nullptr && (spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool);
+    const bool stepped = lane.stepped || // a plug-in parameter's lane says it itself
+                         (spec != nullptr && (spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool));
     const auto len = static_cast<double>(length);
     const auto past = std::find_if(src.begin(), src.end(), [len](const auto& pt) { return pt.position >= len; });
     const double start = src.front().value;
