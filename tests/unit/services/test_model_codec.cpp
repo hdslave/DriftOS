@@ -408,6 +408,32 @@ TEST_CASE("old native scenes keep their rack, send and master fields at their or
     CHECK(cbor::encode(toCbor(*scene)) == cbor::encode(saved));
 }
 
+TEST_CASE("model codec: SEND's and MASTER's device order (Scene tags 19 and 20), left out while it is the default",
+          "[services][codec][device-rack][bus-order]")
+{
+    auto p = model::newProject();
+    CHECK(toCbor(p->scenes[2]).find(19) == nullptr);
+    CHECK(toCbor(p->scenes[2]).find(20) == nullptr);
+    p->scenes[2].sendOrder = {2, 0, 1, 3};
+    p->scenes[2].masterOrder = {5, 4, 3, 2, 1, 0};
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    CHECK(report.warnings.empty());
+    CHECK(report.unknownFields == 0);
+    CHECK(back->scenes[2].sendOrder == p->scenes[2].sendOrder);
+    CHECK(back->scenes[2].masterOrder == p->scenes[2].masterOrder);
+    CHECK(*back == *p);
+    REQUIRE(toCbor(p->scenes[2]).find(19) != nullptr);
+    REQUIRE(toCbor(p->scenes[2]).find(20) != nullptr);
+
+    // A device named twice, or a place there is not: the chain runs in the default order.
+    CHECK(base::validOrder(base::SendOrder{0, 0, 1, 2}) == base::kDefaultSendOrder);
+    CHECK(base::validOrder(base::MasterOrder{0, 1, 2, 3, 4, 6}) == base::kDefaultMasterOrder);
+    CHECK(base::inOrder(base::kSendFxSlots, {0, 0, 1, 2}) == base::kSendFxSlots);
+    CHECK(base::inOrder(base::kSendFxSlots, {3, 0, 1, 2}) ==
+          std::array{base::FxSlot::Send4, base::FxSlot::Send, base::FxSlot::Send2, base::FxSlot::Send3});
+}
+
 TEST_CASE("model codec: a PLUGIN FX slot's preset reference round-trips (PluginFx tag 5), left out when empty",
           "[services][codec][plugin]")
 {
@@ -516,7 +542,7 @@ TEST_CASE("model enums: every named value is accepted, and no other number", "[s
     check(model::OutputAssign::Mono8, "OutputAssign");
     check(model::DirectOut::Ch8, "DirectOut");
     check(model::AfsRouteMode::Master, "AfsRouteMode");
-    check(model::LockSlot::Condition, "LockSlot");
+    check(model::LockSlot::NoteLen8, "LockSlot");
     check(model::TrackRate::Quarter, "TrackRate");
     check(model::PhaseReset::Bars16, "PhaseReset");
     check(model::FollowAction::Stop, "FollowAction");
@@ -731,6 +757,23 @@ TEST_CASE("model codec: a list entry is left out when the enum that says what it
     CHECK(got == want);
     CHECK(report.unknownValues == 6);
     CHECK(report.damaged == 0);
+}
+
+TEST_CASE("model codec: a chord note's own velocity and length come back exactly", "[services][codec][chord-notes]")
+{
+    auto p = model::newProject();
+    auto& pat = p->scenes[1].patterns[4];
+    pat.cells[3][0] = {model::Trig::Full, 120, 0, 0};
+    pat.setLock({0, 3, model::LockSlot::Note2, 7.0});
+    for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
+    {
+        pat.setLock({0, 3, model::kNoteVelSlots[i], static_cast<double>(i + 1) / 9.0});
+        pat.setLock({0, 3, model::kNoteLenSlots[i], 0.25 * static_cast<double>(i + 1)});
+    }
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    CHECK(back->scenes[1].patterns[4].locks == pat.locks);
+    CHECK(report.warnings.empty());
 }
 
 TEST_CASE("model codec: an entry is left out at the depth of the value that says what it is",

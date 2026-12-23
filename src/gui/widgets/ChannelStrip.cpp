@@ -165,7 +165,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     else if (m.showHold)
         Meter::peakReadout(dl, ctx, cx, readoutY, r.w - 6, m.holdDb, level.dim);
 
-    // A 32 × 24 panel-pixel face on the full 35 × 33 touch target.
+    // A 32 × 24 panel-pixel face; its touch target is the whole column under the meter (numberHit).
     const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 38.4f};
     if (p.noir)
     {

@@ -918,8 +918,11 @@ private:
                                     names.push_back(missing[k]);
                                 if (missing.size() > limit)
                                     names.push_back("and " + std::to_string(missing.size() - limit) + " more");
-                                message(shell, glyph::Kind::Caution, damaged ? "PROJECT RECOVERY" : "MISSING SAMPLES",
-                                        std::move(names), {{"OK", ButtonStyle::Primary}}, -1, {});
+                                const auto* title = "MISSING SAMPLES";
+                                if (damaged)
+                                    title = projectSource(&shell).hasFile() ? "PROJECT RECOVERY" : "PROJECT NOT SAVED";
+                                message(shell, glyph::Kind::Caution, title, std::move(names),
+                                        {{"OK", ButtonStyle::Primary}}, -1, {});
                             }
                         });
                 });

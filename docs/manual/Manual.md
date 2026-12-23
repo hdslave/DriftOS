@@ -222,7 +222,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 
 **A short list.** Hold MUTE and press each pad you want to solo. Repeat to remove a solo. SHIFT + MUTE + pad mutes the others. Repeat to unmute all. Outside MUTE, SHIFT + pad pauses a track, subject to TRACK MODE.
 
-**On MIXER.** Tap a track number to mute the track. Hold the number, or SHIFT + tap it, to solo.
+**On MIXER.** Touch a track number to mute the track at once. The selected track stays selected, so you can keep playing it in SCALE or SLICE. SHIFT + tap a number to solo.
 
 **What comes back?** UTILITY > PLAYBACK > SEQUENCE > MUTE / SOLO MEMORY stores new changes with the PATTERN by default. SCENE carries them across patterns. Unmuting in SCENE clears that track's pattern mutes in the scene too.
 
@@ -376,12 +376,12 @@ Use ROLL on a MIDI, External Synth or PLUGIN track. Time runs across the page an
 
 1. Open **TRACK MENU > SEQUENCE > ROLL**. Tap an empty cell to add a pitch. On the same step add two more, leaving a few rows between them. A step holds up to eight pitches. The AS-1 profile takes one.
 2. Tap a note for pitch, bar, step, velocity and length. Repeatedly press its step key to move through a chord. Knob 6 changes the selected pitch. Moving the root transposes the whole stack.
-3. Use knob 4 to move the step to an empty position. Knob 5 adjusts its gate, the time before release. Timing, length and velocity are shared by the step. Tap VEL to open AUTOMATION.
+3. Knob 4 moves the step to an empty position. Knob 5 adjusts the selected note's gate, the time before release. Drag up or down in the VEL lane to change its velocity, or on another chord's stem to change that whole chord. Each note keeps its own length and velocity; timing is the step's. For the whole chord's length, hold the step on NOTE and turn LENGTH.
 4. For a close view, choose **1 BAR** and the BAR keys. Drag vertically to pan. ZOOM + and - centre on the selection. FIT restores the pitch range. ALL restores the full pattern.
 
 **DONE** deselects. Double-tap a chord member or a single note to remove it. To clear the entire chord including the root, select the step and use CLEAR TRIGGERS. Hold **SHIFT** and tap CLEAR to clear every bar of the track's pattern.
 
-While **REC** records a pad or MIDI key on a note track, its note's bar grows in the roll until you let go; the held length becomes the step's LENGTH. On a note track **QUANTIZE** opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap **APPLY**. It snaps the selected step, the targets or the shown bar; CANCEL or BACK leaves the notes alone.
+While **REC** records a pad or MIDI key on a note track, its note's bar grows in the roll until you let go. Each note of a chord keeps the length you held it. On a note track **QUANTIZE** opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap **APPLY**. It snaps the selected step, the targets or the shown bar; CANCEL or BACK leaves the notes alone.
 
 ## Copy in Scene Manager {manage}
 
@@ -431,6 +431,8 @@ An arrangement is a set of instructions for visiting patterns. With two one-bar 
 ### Revise the form
 
 SHIFT + turn moves a row. COPY then PASTE inserts before the focus. SHIFT + COPY duplicates. DELETE removes a row. The list can hold 999 rows with up to 99 repeats each. Knobs 5 and 6 control headphones and master, so watch your level when reaching for BPM.
+
+You can edit the list while the song plays. The playing row keeps its pass count when you turn its REPEAT or when you insert, delete or move rows around it. If you delete the playing row, its pattern plays to the end and then the row now in its place starts. UNDO before that point lets the row play on. When no row follows, **SONG END** decides whether the song stops or loops. If you delete every row, the pattern keeps looping and UNDO starts the song from row 1 at the next pattern end.
 
 # Generate rhythms
 
@@ -776,7 +778,7 @@ With SCALE on, all sixteen pads address the selected track. Start by finding two
 
 ### Put a pad's pitch on a step
 
-With SCALE lit, open HOME, hit a pad, then press a step key. The step plays that pitch. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. On a PLUGIN or MIDI track hold several pads for a chord. The step holds what REC would store for the same pads. While REC runs, a pad hit under a held step goes to that step only.
+With SCALE lit, open HOME, hit a pad, then press a step key. The step plays that pitch. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. On a PLUGIN or MIDI track hold several pads for a chord. The step holds the notes REC would store for the same pads, all at the step's velocity. While REC runs, a pad hit under a held step goes to that step only.
 
 ### Map drum sounds
 
@@ -830,7 +832,7 @@ Up to 512 sets fit within a 1 MiB file. See the [format example at this revision
 
 ### Voice limits
 
-Plug-in polyphony depends on the instrument. AS-1 offers **Root**, **Bass** and **Arp** in MORE, with a 120 ms sweep for Arp if no strum is set. Sample chords share one amp envelope and use offsets within two octaves of the tuned sound. Save natively to preserve eight notes and strum. A stock step carries four note fields.
+Plug-in polyphony depends on the instrument. AS-1 offers **Root**, **Bass** and **Arp** in MORE, with a 120 ms sweep for Arp if no strum is set. Sample chords share one amp envelope and use offsets within two octaves of the tuned sound. Save natively to preserve eight notes, their own velocities and lengths, and strum. A stock step carries four note fields with one velocity and one length.
 
 ## Send MIDI notes {midi}
 
@@ -870,7 +872,7 @@ Enable the port in **UTILITY > MIDI > MIDI PORTS**. In **CONTROLLERS** choose **
 
 1. Enable **NOTE/CC** under MIDI IN. Set **CHANNEL MAPPING** for the target track. Initial channels follow track numbers. OFF disables that track's input. Check **TRACK n SENDS HERE** if there may be a return loop.
 2. For MIDI or External Synth, enable **MIDI IN TO MIDI TRACKS**. Incoming notes are relative to MIDI 60 and the track NOTE. They pass through MIDI FX and follow mute and solo. For PLUGIN, bend, sustain, pressure, CC and program changes go to the instrument too.
-3. Arm REC. Play a short chord, release, then disarm. Recorded pitches, the loudest strike and the held length belong to the step. QUANTIZE affects placement. SHIFT + REC undoes the pass.
+3. Arm REC. Play a short chord, release, then disarm. Each recorded note keeps its pitch, its velocity and the length you held it. QUANTIZE affects placement. SHIFT + REC undoes the pass.
 4. Use the controller page for a supported profile or **LEARN** to bind logical panel functions. Test transport and pads before assigning the rest.
 
 **Velocity.** For MIDI or External Synth, NOTE velocity of 100 gives an even strike. Set it to OFF to use played velocity. A step VELOCITY lock of OFF silences its notes. A PLUGIN track's velocity switch defaults on. Off sends 127 before MIDI FX, while recording retains your original dynamics.
@@ -1014,7 +1016,7 @@ In TRACK MENU, the DEVICE CHAIN is the order a sound meets its effects.
 
 1. Tap **+ ADD** and choose STOCK, NEW or PLUGIN. Pick the effect or open an existing device to edit it. A track takes six devices, SEND takes four and MASTER takes six. From the rack editor you can move among all three.
 2. Turn the selector through the devices. The focused effect gives its knobs to the bottom strip. Push or tap for the full editor. Swipe to reveal more devices.
-3. Drag a device by its grip or use its move arrows to change order. Locks, motion, modulation and MIDI address follow the device. Try distortion before a delay, then after it. In the second case each echo is also distorted.
+3. To change the order, drag a device along the rack editor's row, tap a MOVE key, or hold SHIFT and turn the selector to move the device it is on. With DYNAMIC EQ tap the device first, because the selector picks its bands. The dot at a device's right end turns BYPASS on or off, so drag a device by the rest of its tile. TRACK, SEND and MASTER all work this way. In TRACK MENU, drag a device by its grip. A SEND or MASTER chain that is playing dips for a few milliseconds as the order changes. Locks, motion, modulation and MIDI address follow the device. Try distortion before a delay, then after it. In the second case each echo is also distorted.
 4. SHIFT + tap a device to bypass it. Or enable the top BYPASS button, tap devices to bypass or re-enable them, then leave that mode. Saved older scene bus racks can still be present in a file, while the project bus chains play.
 
 A hosted panel may have outward arrows to expand, a plug icon to change effects and a remove button. Tap **XY PAD** for a two-parameter touch control saved with that device. Assign X PARAMETER and Y PARAMETER first. BACK from the full-size panel returns to its device.
@@ -1287,7 +1289,8 @@ A project saves the music and references to its audio. Copy the samples too when
 1. Tap the paper icon for **PROJECT**. **SAVE** names a new project or confirms an overwrite. **SAVE AS** creates another native copy. **SAVE TO USB** writes in **Projects/** at the selected stick’s root.
 2. **OPEN** scans storage in the background. Sort by NAME, SIZE, SCENES, LOCATION or TIME. SCENES counts populated scenes. Tap a heading again to reverse it. Drag to scroll. Tap once to select a project, again to open it. **ACTIONS** renames, duplicates or deletes.
 3. After changing a stick, tap **REFRESH**. CANCEL stops waiting. An import already writing can finish in the background while the current project stays open.
-4. After moving files, check **MISSING SAMPLES**. It lists files active Sample tracks still need across the project's scenes. A same-name duplicate may be ambiguous. Restore the original path or reassign the intended audio.
+4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit the project, but it has no file yet. Keep the DriftOS stick in, because removing it closes DriftOS and unsaved edits can be lost. Use SAVE once that stick can be written. SAVE TO USB helps if a second stick is connected at the same time.
+5. After moving files, check **MISSING SAMPLES**. It lists files active Sample tracks still need across the project's scenes. A same-name duplicate may be ambiguous. Restore the original path or reassign the intended audio.
 
 ### Recovery and undo
 
@@ -1313,11 +1316,15 @@ SYSTEM marks protected items. **LIBRARY LOCATIONS** adds folders to BROWSE.
 
 **Boot menu.** Use **UTILITY > SYSTEM > EXIT TO BOOTMENU**, hold SHIFT + BACK for two seconds or SHIFT + USB STOP for 1.5 seconds. Stop any take that is armed or recording first. If asked, OK exits with a recovery copy and CANCEL stays. Leave the boot stick inserted until shutdown.
 
+### The USB stick is read-only
+
+A stick can become read-only after a file-system error. DriftOS can still open its projects, but SAVE fails and says that the DriftOS stick is read-only. Keep that stick in: removing it closes DriftOS and loses unsaved work. If a second stick is connected at the same time, SAVE TO USB can keep the work there. Then switch the unit off, copy the files from the DriftOS stick to a computer and run a disk check on it.
+
 ## Exchange projects and scenes {interop}
 
 Keep a native **.sixteen** project as the working master. Export a package to move music to the original SP-16 software or another compatible tool.
 
-| OPEN stock | Reads stock projects, packages and supported sidecars. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
+| OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
 | SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to the root. Confirm replacements and wait for completion. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |
@@ -1335,11 +1342,11 @@ RENDER AUDIO works offline. Use it for a finished stereo mix, separate tracks or
 ![These settings send a 24-bit stereo mix of the pattern to the library.](images/render.png)
 
 1. Open **PROJECT > RENDER AUDIO**. Choose OUT1-2 MASTER or other routed stereo pairs. **INDIVIDUAL TRACKS** renders selected stems with their inserts.
-2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves the remainder to the front for looping and **LEAVE** retains the tail.
+2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves the remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
 3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. TO TRACK needs one empty track per file. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
 4. Press **RENDER**, wait for analysis and audition the result. Library renders appear under **RenderedAudio/**. The live mix is muted while rendering. CANCEL stops the operation.
 
-> Before delivering stems, line them up at the same start and compare with the mix. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
+> Before delivering stems, line them up at the same start and compare with the mix. Earlier builds rendered every sliced sample as 16 equal pieces and left TIME STRETCH WAVE tracks silent. If your cuts differ or a track uses WAVE, render the mix and its stems again together. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
 
 # Settings and diagnosis
 

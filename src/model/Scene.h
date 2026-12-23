@@ -44,6 +44,8 @@ struct Scene
     std::array<EffectSlot, base::kSendFxSlots.size() - 1> sendFxExtra {};
     std::array<EffectSlot, 4> sendBFx {}; // Retired send devices stored by older projects.
     std::array<EffectSlot, base::kMasterFxSlots.size() - 1> masterFxExtra {};
+    base::SendOrder sendOrder = base::kDefaultSendOrder; // the order each bus's devices run in, as Track::insertOrder
+    base::MasterOrder masterOrder = base::kDefaultMasterOrder;
     SceneRouting routing {};
     std::optional<AfsSettings> afs {}; // none = the project's
     std::optional<bool> stockEnvelopeTiming {}; // none = use the project origin

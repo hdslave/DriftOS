@@ -1266,7 +1266,7 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
         // recorded onto step 1 of the first pass, which starts at PPQ 0.
         const Where first {cur_.scene, cur_.pattern, 0.0, 0, true};
         const double hit = p0_ + (e.frame + e.recordFrames) * ppf_; // where it was heard
-        holdKey(e, record(track, e.velocity, hit, first, true, origin, pitch), first, hit, false);
+        holdKey(e, record(track, e.velocity, hit, first, true, origin, pitch), first, hit, false, pitch);
         return;
     }
     if (! playing_)
@@ -1281,12 +1281,12 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
             ownFirst_ = static_cast<std::uint16_t>(ownFirst_ | (1u << track));
             const int first = pd->grids[static_cast<std::size_t>(track)].start;
             push(EngineEvent::Kind::RecordedHit, track, first, e.velocity, 0, origin, pitch, cur_.scene, cur_.pattern);
-            holdKey(e, first, cur_, 0.0, true); // a MIDI key's length counts from the pass's start
+            holdKey(e, first, cur_, 0.0, true, pitch); // a MIDI key's length counts from the pass's start
             return;
         }
         suppress_[static_cast<std::size_t>(track)][0] = true;
         push(EngineEvent::Kind::RecordedHit, track, 0, e.velocity, 0, origin, pitch, cur_.scene, cur_.pattern);
-        holdKey(e, 0, cur_, 0.0, true);
+        holdKey(e, 0, cur_, 0.0, true, pitch);
         return;
     }
     // Where the hit was heard (a pad's recordFrames: the output latency back, Engine::heardOffset), not where the
@@ -1297,14 +1297,15 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
     if (! before && hasOlder_ && cur_.first && hit < cur_.start - kEpsPpq)
     {
         // heard before the switch
-        holdKey(e, record(track, e.velocity, hit, older_, false, origin, pitch), older_, hit, false);
+        holdKey(e, record(track, e.velocity, hit, older_, false, origin, pitch), older_, hit, false, pitch);
         return;
     }
     const Where& w = before ? prev_ : cur_;
-    holdKey(e, record(track, e.velocity, hit, w, ! before, origin, pitch), w, hit, false);
+    holdKey(e, record(track, e.velocity, hit, w, ! before, origin, pitch), w, hit, false, pitch);
 }
 
-void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart) noexcept
+void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart,
+                        RecordPitch pitch) noexcept
 {
     const bool pad = e.source == notes::NoteSource::Pad;
     if (step < 0 || (e.source != notes::NoteSource::Midi && ! pad) || e.noteId == notes::kNoNote ||
@@ -1320,7 +1321,8 @@ void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, dou
                          static_cast<std::int8_t>(w.scene),
                          static_cast<std::int8_t>(w.pattern),
                          waitsForStart,
-                         pad ? EngineEvent::kOriginLive : EngineEvent::kOriginMidi};
+                         pad ? EngineEvent::kOriginLive : EngineEvent::kOriginMidi,
+                         pitch};
             return;
         }
 }
@@ -1335,12 +1337,13 @@ int Sequencer::heldNotes(int scene, int pattern, std::span<HeldNote> out) const 
         if (k.noteId == notes::kNoNote || k.waitsForStart || k.scene != scene || k.pattern != pattern)
             continue;
         std::size_t i = 0;
-        while (i < n && (out[i].track != k.track || out[i].step != k.step))
+        while (i < n && (out[i].track != k.track || out[i].step != k.step || out[i].pitched != k.pitch.pitched ||
+                         out[i].semitones != k.pitch.semitones))
             ++i;
         if (i < n)
-            out[i].onPpq = std::min(out[i].onPpq, k.onPpq); // a chord
+            out[i].onPpq = std::min(out[i].onPpq, k.onPpq); // the same note from a pad and a key
         else if (n < out.size())
-            out[n++] = {k.track, k.step, k.onPpq};
+            out[n++] = {k.track, k.step, k.pitch.semitones, k.pitch.pitched, k.onPpq};
     }
     return static_cast<int>(n);
 }
@@ -1359,6 +1362,8 @@ void Sequencer::onLiveRelease(const notes::NoteEvent& e) noexcept
             ev.kind = EngineEvent::Kind::RecordedLength;
             ev.track = k.track;
             ev.step = k.step;
+            ev.semitones = k.pitch.semitones;
+            ev.pitched = k.pitch.pitched;
             ev.origin = k.origin; // a MIDI IN key's, or a pad's (the recorder sets the step's LENGTH from it)
             ev.scene = k.scene;
             ev.pattern = k.pattern;

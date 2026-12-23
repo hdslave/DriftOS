@@ -763,7 +763,11 @@ TEST_CASE("recording: MIDI IN keys on a MIDI track are recorded with their pitch
         CHECK(lengths[i].scene == 0);
         CHECK(lengths[i].pattern == 0);
         CHECK(lengths[i].amount == Catch::Approx(held[i]).margin(0.05));
+        CHECK(lengths[i].pitched); // each names its key
     }
+    std::sort(lengths.begin(), lengths.end(), [](const auto& a, const auto& b) { return a.semitones < b.semitones; });
+    for (std::size_t i = 0; i < lengths.size(); ++i)
+        CHECK(lengths[i].semitones == semis[i]);
 }
 
 TEST_CASE("recording: a MIDI IN key is recorded where it was heard, as a pad is (input latency + output lead back)",

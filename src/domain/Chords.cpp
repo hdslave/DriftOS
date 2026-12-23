@@ -426,7 +426,11 @@ bool write(edit::CommandBus& bus, TrackPattern at, int step, const Keys& keys, i
     const auto lock = [&](model::LockSlot slot, double value)
     { next.setLock({static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(at.track), slot, value}); };
     for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
+    {
         lock(model::kNoteSlots[i], i < keys.size() ? keys[i] - (i ? keys.front() : 0) : 0);
+        next.clearLock(step, at.track, model::kNoteVelSlots[i]); // written as one chord: VELOCITY and LENGTH for all
+        next.clearLock(step, at.track, model::kNoteLenSlots[i]);
+    }
     lock(model::LockSlot::Strum, keys.size() > 1 ? strum : 0);
     lock(model::LockSlot::MidiLength, length);
     if (track.type == model::TrackType::Midi || track.type == model::TrackType::As1)

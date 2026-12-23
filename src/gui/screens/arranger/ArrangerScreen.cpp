@@ -12,8 +12,9 @@
 //     tab reads `ROW nnn` / `END`.
 //   - COPY (SHIFT: duplicate), PASTE (before the focused row), DELETE (a Toast; SHIFT + DELETE asks first, UID-582);
 //     ext.copy / ext.paste / ext.clear / ext.undo / ext.redo do the same on this screen.
-//   - Playing: ▶ + play bar on the playing row, its REPEAT cell `pass / repeats` in `play` (UID-579); the view
-//     follows the playing row unless the focus moved in the last 4 s (UID-583); SCENE | PATTERN greyed (ARR-007).
+//   - Playing: ▶ + play bar on the playing row, its REPEAT cell `pass / repeats` in `play` (UID-579), on no row after
+//     the playing one was deleted until the next starts; the view follows the playing row unless the focus moved in the
+//     last 4 s (UID-583); SCENE | PATTERN greyed (ARR-007).
 #include "gui/screens/arranger/ArrangerColumns.h"
 #include "gui/screens/arranger/ArrangerView.h"
 
@@ -133,7 +134,7 @@ public:
         const auto m = model(ctx.nowMs);
         rebindTab(m.rows);
         if (host_ != nullptr)
-            host_->state().sceneLocked = m.playing >= 0; // ARR-007
+            host_->state().sceneLocked = songPlays(); // ARR-007
         DataTable::drawFrame(dl, ctx, m);
         const auto sections = rows();
         long start16 = 0;
@@ -165,14 +166,10 @@ public:
             dl.fill({rr.x + 558, rr.y + 19, 6, 6}, colour, 3);
             t[4].format("%02d", (sec.pattern & kLast) + 1);
             DataTable::cell(dl, m, pal, rr, 4, t[4].view(), 0, strong, 4);
-            const bool playing = r == m.playing;
+            const auto* v = view();
+            const bool playing = v != nullptr && r == m.playing;
             if (playing)
-            {
-                const auto* v = view(); // m.playing ≥ 0 only with a view
-                const int repeats = std::max(1, sec.repeats);
-                const int left = std::clamp(v != nullptr ? v->remaining : repeats, 1, repeats);
-                t[5].format("%d / %d", repeats - left + 1, repeats); // the pass that plays: 1 / 2, then 2 / 2
-            }
+                t[5].format("%d / %d", v->repeats - v->remaining + 1, v->repeats); // the pass that plays: 1 / 2, 2 / 2
             else
                 t[5].format("%d", sec.repeats);
             DataTable::cell(dl, m, pal, rr, 5, t[5].view(), playing ? pal.play : 0, strong);
@@ -185,7 +182,7 @@ public:
         }
     }
 
-    bool dirty(double) const override { return playingRow() >= 0; }
+    bool dirty(double) const override { return songPlays(); }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
@@ -371,6 +368,11 @@ private:
     {
         const auto* v = view();
         return v != nullptr && v->playing >= 0 && v->playing < rowCount() ? v->playing : -1;
+    }
+    bool songPlays() const noexcept
+    {
+        const auto* v = view();
+        return v != nullptr && v->remaining > 0;
     }
     bool playArrangement() const noexcept
     {

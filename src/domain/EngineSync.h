@@ -13,7 +13,7 @@
 //   Pattern / Cells / Locks          → that pattern's PatternData (whole edits also update length and masks)
 //   PatternMidiProgram               → that pattern's PatternData
 //   Motion                           → the scene's motion sets
-//   Arrangement                      → the ArrangementPlan
+//   Arrangement                      → the ArrangementPlan, with how its rows moved (model::RowEdit)
 //   TrackExchange (two tracks swapped) → one bundle: the scene's image, its 16 patterns and motion sets, which the
 //                                      engine applies in one block with the move of what it holds for the two tracks
 //                                      (EngineBridge::installTrackExchange); the exchange hooks move the hosts'
@@ -32,9 +32,11 @@
 
 #include "base/Limits.h"
 #include "edit/ChangeSet.h"
+#include "model/RowEdit.h"
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -92,7 +94,8 @@ public:
     void installPattern(const model::Project& project, int scene, int pattern, int printTrack = -1,
                         bool updateSettings = false);
     void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
-    void installArrangement(const model::Project& project);
+    // `edits`: how the rows moved since the last call, in order.
+    void installArrangement(const model::Project& project, std::span<const model::RowEdit> edits = {});
     // The bundle of an exchange (the project as it is after it). False = not posted (counted as failed).
     bool installExchange(const model::Project& project, const edit::TrackExchange& exchange);
     void sendParam(const model::Project& project, const edit::ParamChange& change);
@@ -124,6 +127,7 @@ private:
     };
     std::vector<Hook> exchangeHooks_;
     int nextHook_ = 0;
+    std::vector<model::RowEdit> rowEdits_; // of a plan that could not be posted: the next one carries them
     std::uint32_t quirkMask_ = 0;
     int maxSteps_ = base::kStepsPerPattern;
     Stats stats_ {};

@@ -82,7 +82,7 @@ std::vector<hal::Volume> unitVolumes(const std::vector<sys::MountEntry>& mounts,
         v.label = "INTERNAL";
         v.mountPoint = it->mountPoint;
         v.fileSystem = it->fileSystem;
-        v.readOnly = (',' + it->options + ',').find(",ro,") != std::string::npos;
+        v.readOnly = it->readOnly;
         out.push_back(std::move(v));
     }
     for (auto& v : sys::removableVolumes(mounts, {"/media/"}))

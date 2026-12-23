@@ -1,7 +1,7 @@
 // SEQUENCE (sequence/Commands.md): view "sequence" (the selected track's cells of the current pattern, the playing
 // step, and on note tracks the piano roll's notes) and the commands seq.triggerType, seq.shift, seq.confirmClear,
-// seq.quantize, seq.quantizeNotes, seq.randomizeSlices, the roll's seq.rollAdd, seq.rollMove, seq.rollDelete, and
-// POLYMETER's seq.loop, seq.rate, seq.reset over domain/StepEdits.
+// seq.quantize, seq.quantizeNotes, seq.randomizeSlices, the roll's seq.rollAdd, seq.rollMove, seq.rollDelete,
+// seq.rollVelocity, seq.rollLength, and POLYMETER's seq.loop, seq.rate, seq.reset over domain/StepEdits.
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
@@ -88,6 +88,7 @@ struct SequencePart
     gui::screens::GenerateKitView kitView;
     base::StepMask stepSpeeds; // explicit RETRIGGER SPEED locks
     base::StepMask stepCounts; // explicit counts from stored cells or RETRIGGER CNT locks
+    base::StepMask ownSteps;   // a chord's note has a velocity or length of its own
     std::vector<gui::RollNote> noteBuf; // the roll's notes of the selected track (view.notes spans it)
     std::array<gui::RollHold, engine::UiFeed::kMaxHeldNotes> holdBuf {}; // ... and its held ones (view.held)
 
@@ -144,6 +145,7 @@ struct SequencePart
         stepCounts.reset();
         stepSpeeds.reset();
         view.stepOffsets.reset();
+        ownSteps.reset();
         view.generative = false;
         view.retriggerSwing = p.settings.retriggerSwing
                                   ? std::clamp(p.settings.swing, 0, model::musictime::kMaxSwing) /
@@ -194,10 +196,12 @@ struct SequencePart
                     slices = sliceCount(t, track);
                 v.slice = domain::sequencedSlice(pat, l, slices);
             }
+            else if (model::ownNoteSlot(l.slot))
+                ownSteps.set(static_cast<std::size_t>(l.step & (base::kStepsPerPattern - 1)));
         }
         view.sliceCount = std::max(0, slices);
         view.playStep = sh.playStep(view.length, &view.playFraction);
-        fillFromFeed(pat, t);
+        fillFromFeed(pat, track, t);
         if (! pat.generatorFrozen(static_cast<std::size_t>(t)))
             paintGenerative(seq);
         fillRollNotes(pat, track, t);
@@ -223,11 +227,14 @@ struct SequencePart
                 continue;
             const int off = view.cells[static_cast<std::size_t>(s)].offset48;
             const int start = s * 120 + (off * 120 + (off >= 0 ? 24 : -24)) / 48;
-            const int vel = domain::stepNoteVelocity(pat, track, t, s);
-            const int len = domain::stepNoteLengthTicks(pat, track.midi, t, s);
+            const int stepVel = domain::stepNoteVelocity(pat, track, t, s);
+            const int stepLen = domain::stepNoteLengthTicks(pat, track.midi, t, s);
+            const bool own = ownSteps[static_cast<std::size_t>(s)];
             for (int k = 0; k < n; ++k)
             {
                 const auto& sn = sounding[static_cast<std::size_t>(k)];
+                const int vel = own ? domain::stepNoteVelocity(pat, track, t, s, sn.slot) : stepVel;
+                const int len = own ? domain::stepNoteLengthTicks(pat, track.midi, t, s, sn.slot) : stepLen;
                 noteBuf.push_back(gui::RollNote {static_cast<std::uint8_t>(sn.pitch), static_cast<std::uint8_t>(vel),
                                                  start, len, s, sn.slot});
             }
@@ -693,7 +700,7 @@ struct SequencePart
 
     // What only the engine knows while this pattern plays: the notes still held on a note track that records, and where
     // a track with a POLYMETER loop or RATE of its own is in it.
-    void fillFromFeed(const model::Pattern& pat, int t)
+    void fillFromFeed(const model::Pattern& pat, const model::Track& track, int t)
     {
         namespace tl = model::trackloop;
         const auto i = static_cast<std::size_t>(t);
@@ -708,7 +715,12 @@ struct SequencePart
             std::size_t n = 0;
             for (std::size_t k = 0; k < feed.numHeldNotes; ++k)
                 if (const auto& h = feed.heldNotes[k]; h.track == t)
-                    holdBuf[n++] = {h.step, static_cast<int>(std::lround(h.steps * 120.0f))};
+                {
+                    // A step without a NOTE2 lock plays the track's own chord, which its one pad sounded.
+                    const bool one = h.pitched && pat.lock(h.step, t, model::LockSlot::Note2) != nullptr;
+                    holdBuf[n++] = {h.step, static_cast<int>(std::lround(h.steps * 120.0f)),
+                                    one ? domain::recordedPitch(track, h.semitones) : -1};
+                }
             view.held = {holdBuf.data(), n};
         }
         if (! ownGrid)
@@ -928,6 +940,13 @@ void registerSequence(UiRouter& r, Shared& sh)
     });
     r.addCommand("seq.rollDelete", [part](const gui::UiCommand& c) {
         return domain::removeStepNote(part->sh.bus(), part->at(c.a), c.b, c.c);
+    });
+    // b = step | ((chord slot + 1) << 8), 0 for the slot = the whole chord (rollVelocity).
+    r.addCommand("seq.rollVelocity", [part](const gui::UiCommand& c) {
+        return domain::setNoteVelocity(part->sh.bus(), part->at(c.a), c.b & 0xFF, (c.b >> 8) - 1, c.c);
+    });
+    r.addCommand("seq.rollLength", [part](const gui::UiCommand& c) { // c = quarter steps
+        return domain::setNoteLength(part->sh.bus(), part->at(c.a), c.b & 0xFF, (c.b >> 8) - 1, c.c * 0.25);
     });
     // Only currently enabled sample generators join the kit. Manual choices survive a rescan.
     r.addCommand("seq.gen.linkKit", [part](const gui::UiCommand& c) {

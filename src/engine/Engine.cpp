@@ -167,6 +167,15 @@ void Engine::setInsertOrder(int s, int t, const base::InsertOrder& order) noexce
         fx_.setInsertOrder(t, stored);
 }
 
+void Engine::setBusOrder(int s, const base::SendOrder& send, const base::MasterOrder& master) noexcept
+{
+    auto& stored = fxScenes_[static_cast<std::size_t>(s)];
+    stored.sendOrder = send;
+    stored.masterOrder = master;
+    if (s == currentScene())
+        fx_.setBusOrder(send, master);
+}
+
 void Engine::setPluginKey(int s, int t, std::uint64_t key) noexcept
 {
     pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = key;
@@ -768,7 +777,7 @@ void Engine::publishFeed() noexcept
     std::array<seq::HeldNote, UiFeed::kMaxHeldNotes> held;
     const int numHeld = sequencer_.heldNotes(feedAcc_.scene, feedAcc_.pattern, held);
     for (std::size_t i = 0; i < static_cast<std::size_t>(numHeld); ++i)
-        feedAcc_.heldNotes[i] = {held[i].track, held[i].step,
+        feedAcc_.heldNotes[i] = {held[i].track, held[i].step, held[i].semitones, held[i].pitched,
                                  static_cast<float>(std::max(0.0, feedAcc_.heardPpq - held[i].onPpq) /
                                                     seq::Sequencer::kStepPpq)};
     feedAcc_.numHeldNotes = static_cast<std::uint8_t>(numHeld);
@@ -806,6 +815,7 @@ void Engine::publishFeed() noexcept
     const auto row = arranger_.playing();
     feedAcc_.arrangerRow = row.row;
     feedAcc_.arrangerRemaining = row.remaining;
+    feedAcc_.arrangerRepeats = row.repeats;
     feedAcc_.chainActive = chain_.active();
     feedAcc_.chainNext = static_cast<std::int8_t>(chain_.next());
     feedAcc_.blocks = ctx_.blockIndex;
@@ -1154,6 +1164,7 @@ std::uint16_t Engine::stepProducers() noexcept
             sources_.sample(t).chaseCarryTempo(ctx_.bpm); // UNFREEZE's print up to the top, as a frozen track's
     stepMidiFxBegin();
     sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
+    sources_.endOwnNotes(); // after the chase: a note it starts may end in this block
     sequencer_.collect(ctx_, b.timing, router_);
     const auto top = sequencer_.top();
     sources_.handOver(top.frame, top.ppq, top.wrap, top.midPass, ctx_); // UNFREEZE: from the print to the plug-in

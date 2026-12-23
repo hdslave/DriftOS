@@ -22,7 +22,9 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <vector>
 
 namespace engine::seq
 {
@@ -31,7 +33,9 @@ struct GenPosition;
 
 namespace edit
 {
+class Command;
 class CommandBus;
+struct StepAt;
 }
 
 namespace model
@@ -104,8 +108,9 @@ std::optional<int> scalePadSemitones(const model::Track&, int pad) noexcept;
 // Put the pads' pitches on steps, as one undo step, stored as REC stores the same pads: on a MIDI or PLUGIN track the
 // pads are the step's chord, an AS-1 or SAMPLE track keeps the last one. An unlit step starts fresh with an `entry`
 // trigger (FULL or HALF), a PARAM step becomes one, any other keeps its trigger, velocity, timing and other locks. A
-// Foundry step in `overdub` keeps its drums and gets the pads' as well. Steps past the pattern's length are left alone.
-// Returns the steps changed (0 also when no step can hold the pitch).
+// Foundry step in `overdub` keeps its drums and gets the pads' as well. The pads' notes play at the step's velocity and
+// LENGTH. Steps past the pattern's length are left alone. Returns the steps changed (0 also when no step can hold the
+// pitch).
 int setStepPitches(edit::CommandBus&, TrackPattern, base::StepMask steps, const PadPitches&, model::Trig entry,
                    base::StepMask overdub = {});
 // STEP entry (v1 StepController): true when a trigger was set, false when one was cleared. A new FULL or HALF trigger
@@ -127,6 +132,17 @@ bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry, co
 bool moveStep(edit::CommandBus&, TrackPattern, int from, int to);
 bool addStepNote(edit::CommandBus&, TrackPattern, int step, int pitch, model::Trig entry);
 bool removeStepNote(edit::CommandBus&, TrackPattern, int step, int slot);
+// One sounding note's own velocity (1–127) or length (0.25–64 steps); the others keep what they sound with. The step's
+// VELOCITY and LENGTH become its loudest and its longest note's (model::kNoteVelSlots), so on a step of one note they
+// are the note's. Velocity with slot −1: the whole chord, its balance kept. The changes of one knob turn or drag are
+// one undo step. False when nothing changed: the slot is silent, or every note of the track plays at 127 (a PLUGIN
+// track with TRACK SETTING VELOCITY OFF).
+bool setNoteVelocity(edit::CommandBus&, TrackPattern, int step, int slot, int velocity);
+bool setNoteLength(edit::CommandBus&, TrackPattern, int step, int slot, double steps);
+// LENGTH set on a step by hand: adds the edits that move the notes with a length of their own as far as the step's
+// LENGTH goes (0.25–64 steps), so a chord keeps its shape. None for a step whose notes are equal.
+void moveNoteLengths(const model::Project&, const edit::StepAt&, double length,
+                     std::vector<std::unique_ptr<edit::Command>>& edits);
 
 // MOTION (motion/Commands.md): one step's lock of a slot, a slot's every lock, or every lock of the track (no slot)
 // in the pattern. These operations and lockedSlots skip sequencer note data. Returns the number removed.

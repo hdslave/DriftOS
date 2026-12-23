@@ -38,15 +38,18 @@ struct StepNote
 // trigger, a MidiVelocity lock of 0 on a MIDI / AS-1 track). `out` takes up to kMidiNotesPerStep; returns the count.
 int stepNotes(const model::Pattern&, const model::MidiTrack&, model::TrackType, int track, int step,
               std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept;
+// The NOTE that replays a key or a SCALE pad as it was heard (EngineEvent::semitones): the track's NOTE + its
+// semitones, less the TRANSPOSE that playback adds to a step.
+int recordedPitch(const model::Track&, int semitones) noexcept;
 // The step's sounding velocity, 0 when it plays nothing. MIDI / AS-1: the MidiVelocity lock, the track's MIDI
 // VELOCITY, the cell's. PLUGIN: the cell's, or 127 with TRACK SETTING VELOCITY OFF (no MidiVelocity lock applies).
-int stepNoteVelocity(const model::Pattern&, const model::Track&, int track, int step) noexcept;
-// The step's gate in ticks (120 = one step) from the MidiLength lock or the track's LENGTH, ≥ 1.
-int stepNoteLengthTicks(const model::Pattern&, const model::MidiTrack&, int track, int step) noexcept;
-
-// The NOTE with which a step replays a pad or key heard `semitones` above the track's NOTE: a live note is not
-// transposed, so the TRANSPOSE that playback adds to steps is taken off. None when a step cannot hold it (0–119).
-std::optional<int> stepKeyOf(const model::Project&, base::Scope track, int semitones);
+// slot (a StepNote's): that note's own velocity, its share of the step's (model::kNoteVelSlots).
+int stepNoteVelocity(const model::Pattern&, const model::Track&, int track, int step, int slot = -1) noexcept;
+// The step's gate in ticks (120 = one step) from the MidiLength lock or the track's LENGTH, ≥ 1. slot: that note's own,
+// never longer than the step's (model::kNoteLenSlots).
+int stepNoteLengthTicks(const model::Pattern&, const model::MidiTrack&, int track, int step, int slot = -1) noexcept;
+// recordedPitch, or none when a step cannot hold it as its NOTE (0–119): the step would play another note.
+std::optional<int> stepKeyOf(const model::Track&, int semitones);
 // The PITCH with which a SAMPLE step replays a pad heard `semitones` above the track's PITCH (−24…+24).
 double stepPitchOf(const model::Project&, base::Scope track, int semitones);
 

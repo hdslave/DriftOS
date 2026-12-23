@@ -3,6 +3,7 @@
 #include "domain/Recorder.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "domain/NoteSteps.h"
 #include "domain/Performer.h"
 #include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1602,4 +1604,229 @@ TEST_CASE("end to end: a step entered after a SCALE pad holds what REC stores fo
         r.rec.update(true, false);
     }
     CHECK(recorded == c.recorded);
+}
+
+// ---- each note of a recorded chord keeps its own velocity and length ----
+namespace
+{
+// The release of the key or SCALE pad that played `semitones`.
+engine::EngineEvent keyUp(int track, int step, float steps, int semitones, bool pad = false)
+{
+    auto e = released(track, step, steps);
+    e.origin = pad ? engine::EngineEvent::kOriginLive : engine::EngineEvent::kOriginMidi;
+    e.pitched = true;
+    e.semitones = static_cast<std::int8_t>(semitones);
+    return e;
+}
+// A step's notes as the roll shows them: {pitch, velocity, length in steps}, lowest NOTE slot first.
+using Heard = std::vector<std::array<double, 3>>;
+Heard heardOn(const edit::CommandBus& bus, int t, int step)
+{
+    const auto& scene = bus.project().scenes[0];
+    const auto& trk = scene.tracks[static_cast<std::size_t>(t)];
+    std::array<domain::StepNote, base::kMidiNotesPerStep> notes {};
+    const int n = domain::stepNotes(scene.patterns[0], trk.midi, trk.type, t, step, notes);
+    Heard heard;
+    for (const auto& note : std::span(notes).first(static_cast<std::size_t>(n)))
+        heard.push_back({static_cast<double>(note.pitch),
+                         static_cast<double>(domain::stepNoteVelocity(scene.patterns[0], trk, t, step, note.slot)),
+                         domain::stepNoteLengthTicks(scene.patterns[0], trk.midi, t, step, note.slot) / 120.0});
+    return heard;
+}
+int ownLocks(const edit::CommandBus& bus, int t, int step)
+{
+    int n = 0;
+    for (const auto& l : bus.project().scenes[0].patterns[0].locks)
+        n += l.track == t && l.step == step && model::ownNoteSlot(l.slot) ? 1 : 0;
+    return n;
+}
+} // namespace
+
+TEST_CASE("Each key of a recorded chord keeps its own velocity and length", "[midi-in-tracks][chord-notes]")
+{
+    using model::LockSlot;
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::Plugin);
+    CAPTURE(static_cast<int>(type));
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[2].type = type;
+    scene.tracks[2].midi.length = 1.0;
+    scene.tracks[2].seq.transpose = 2;
+    auto& before = scene.patterns[0]; // an older chord with own values: the take replaces it
+    before.cells[2][4] = {model::Trig::Full, 60, 0, 0};
+    before.setLock({4, 2, LockSlot::Note2, 5.0});
+    before.setLock({4, 2, LockSlot::NoteVel1, 0.1});
+    before.setLock({4, 2, LockSlot::NoteLen2, 0.25});
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    domain::Performer perf(bus, nullptr);
+
+    REQUIRE(rec.onEvent(key(2, 4, 75, 7), 0, 0));
+    CHECK(ownLocks(bus, 2, 4) == 0);
+    REQUIRE(rec.onEvent(key(2, 4, 100, 0), 0, 0));
+    REQUIRE(rec.onEvent(key(2, 4, 33, 4), 0, 0));
+    CHECK(heardOn(bus, 2, 4) == Heard {{58, 100, 1}, {62, 33, 1}, {65, 75, 1}}); // no key is up: the track's LENGTH
+    REQUIRE(rec.onEvent(keyUp(2, 4, 0.9f, 4), 0, 0)); // the first one up: the others are still held
+    CHECK(heardOn(bus, 2, 4) == Heard {{58, 100, 1}, {62, 33, 1}, {65, 75, 1}});
+    REQUIRE(rec.onEvent(keyUp(2, 4, 3.1f, 0), 0, 0)); // the longest is the step's LENGTH
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiLength) == 3.0);
+    CHECK(heardOn(bus, 2, 4) == Heard {{58, 100, 3}, {62, 33, 1}, {65, 75, 3}});
+    REQUIRE(rec.onEvent(keyUp(2, 4, 2.0f, 7), 0, 0));
+    CHECK(heardOn(bus, 2, 4) == Heard {{58, 100, 3}, {62, 33, 1}, {65, 75, 2}});
+    // Another key below and louder: it is the step's NOTE and VELOCITY now, and every key keeps what it played.
+    REQUIRE(rec.onEvent(key(2, 4, 120, -5), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(2, 4, 0.5f, -5), 0, 0));
+    CHECK(heardOn(bus, 2, 4) == Heard {{53, 120, 0.5}, {58, 100, 3}, {62, 33, 1}, {65, 75, 2}});
+    CHECK(cell(bus, 0, 0, 2, 4).velocity == 120);
+    // A key played twice on the step: its louder and its longer time.
+    REQUIRE(rec.onEvent(key(2, 4, 90, 4), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(2, 4, 0.25f, 4), 0, 0));
+    CHECK(heardOn(bus, 2, 4) == Heard {{53, 120, 0.5}, {58, 100, 3}, {62, 90, 1}, {65, 75, 2}});
+    // One key alone is the step's: no value of its own.
+    REQUIRE(rec.onEvent(key(2, 8, 40, 0), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(2, 8, 0.5f, 0), 0, 0));
+    CHECK(ownLocks(bus, 2, 8) == 0);
+    CHECK(heardOn(bus, 2, 8) == Heard {{58, 40, 0.5}});
+
+    rec.update(true, false); // STOP
+    REQUIRE(perf.undoRecordingPass()); // SHIFT + REC: the step as it was
+    CHECK(lockValue(bus, 2, 4, LockSlot::NoteVel1) == 0.1);
+    CHECK(lockValue(bus, 2, 4, LockSlot::NoteLen2) == 0.25);
+    CHECK(ownLocks(bus, 2, 4) == 2);
+}
+
+TEST_CASE("SCALE pads record their own velocities where the track plays them, and always their lengths",
+          "[midi-in-tracks][scale-pads][chord-notes]")
+{
+    enum class Case
+    {
+        Plugin,
+        VelocityOff,
+        FixedVelocity
+    };
+    const auto c = GENERATE(Case::Plugin, Case::VelocityOff, Case::FixedVelocity);
+    CAPTURE(static_cast<int>(c));
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[3];
+    track.type = c == Case::Plugin ? model::TrackType::Plugin : model::TrackType::Midi;
+    track.midi.velocity = c == Case::FixedVelocity ? 80 : 0;
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    REQUIRE(rec.onEvent(scalePad(3, 0, 60, 7), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(3, 0, 120, 0), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(3, 0, 30, 3), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(3, 0, 2.0f, 0, true), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(3, 0, 0.5f, 3, true), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(3, 0, 1.0f, 7, true), 0, 0));
+    if (c == Case::FixedVelocity) // every pad sounded at the track's VELOCITY
+        CHECK(heardOn(bus, 3, 0) == Heard {{60, 80, 2}, {63, 80, 0.5}, {67, 80, 1}});
+    else
+        CHECK(heardOn(bus, 3, 0) == Heard {{60, 120, 2}, {63, 30, 0.5}, {67, 60, 1}});
+    if (c == Case::FixedVelocity)
+        return;
+    // A MIDI IN key joins the pads: one longest note and one loudest, whichever they came from.
+    REQUIRE(rec.onEvent(key(3, 0, 127, 12), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(3, 0, 1.0f, 12), 0, 0));
+    CHECK(heardOn(bus, 3, 0) == Heard {{60, 120, 2}, {63, 30, 0.5}, {67, 60, 1}, {72, 127, 1}});
+    REQUIRE(rec.onEvent(scalePad(3, 0, 64, -2), 0, 0));
+    CHECK(heardOn(bus, 3, 0) == Heard {{58, 64, 2}, {60, 120, 2}, {63, 30, 0.5}, {67, 60, 1}, {72, 127, 1}});
+}
+
+TEST_CASE("Recorded own values: a replaced key takes none, an AS-1 track has none, an exchanged track keeps its keys",
+          "[midi-in-tracks][chord-notes]")
+{
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[1].type = model::TrackType::As1;
+    scene.tracks[2].type = model::TrackType::Midi;
+    scene.patterns[0].cells[1][0] = {model::Trig::Full, 60, 0, 0};
+    scene.patterns[0].setLock({0, 1, model::LockSlot::NoteVel1, 0.5});
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    REQUIRE(rec.onEvent(key(1, 0, 90, 0), 0, 0));
+    REQUIRE(rec.onEvent(key(1, 0, 70, 5), 0, 0)); // the AS-1 plays the latest key
+    REQUIRE(rec.onEvent(keyUp(1, 0, 3.0f, 0), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(1, 0, 1.0f, 5), 0, 0));
+    CHECK(ownLocks(bus, 1, 0) == 0);
+    CHECK(heardOn(bus, 1, 0) == Heard {{65, 70, 3}});
+
+    for (int k = 0; k < 8; ++k)
+        REQUIRE(rec.onEvent(key(2, 4, 100 + k, k), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(2, 4, 0.5f, 0), 0, 0)); // the softest, up already
+    REQUIRE(rec.onEvent(keyUp(2, 4, 4.0f, 7), 0, 0));
+    CHECK(heardOn(bus, 2, 4)[0] == std::array<double, 3> {60, 100, 0.5});
+    REQUIRE(rec.onEvent(key(2, 4, 110, -1), 0, 0)); // a ninth, louder: it takes the softest's place, not its length
+    CHECK(heardOn(bus, 2, 4)[0] == std::array<double, 3> {59, 110, 4});
+
+    REQUIRE(bus.execute(domain::scenes::exchangeTracks(bus.project(), 0, 2, 9)));
+    rec.exchangeTracks(0, 2, 9);
+    REQUIRE(rec.onEvent(keyUp(9, 4, 1.0f, -1), 0, 0)); // (its event names the track as it is now)
+    CHECK(heardOn(bus, 9, 4)[0] == std::array<double, 3> {59, 110, 1});
+    CHECK(heardOn(bus, 9, 4)[1] == std::array<double, 3> {61, 101, 4});
+}
+
+TEST_CASE("Foundry overdubs keep the velocity and length of the hits already on the step",
+          "[foundry][midi-in-tracks][scale-pads][chord-notes]")
+{
+    auto project = model::newProject();
+    auto& foundry = project->scenes[0].tracks[2];
+    foundry.type = model::TrackType::Plugin;
+    foundry.plugin.id = "com.hdslave.foundry";
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    REQUIRE(rec.onEvent(scalePad(2, 4, 100, 36 - 60), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(2, 4, 40, 38 - 60), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(2, 4, 1.0f, 36 - 60, true), 0, 0));
+    REQUIRE(rec.onEvent(keyUp(2, 4, 0.5f, 38 - 60, true), 0, 0));
+    rec.update(true, false);
+    REQUIRE(rec.onEvent(scalePad(2, 4, 120, 42 - 60), 0, 0));
+    CHECK(heardOn(bus, 2, 4) == Heard {{36, 100, 1}, {38, 40, 0.5}, {42, 120, 1}});
+    REQUIRE(rec.onEvent(keyUp(2, 4, 2.0f, 42 - 60, true), 0, 0));
+    CHECK(heardOn(bus, 2, 4) == Heard {{36, 100, 1}, {38, 40, 0.5}, {42, 120, 2}});
+    rec.update(true, false);
+    REQUIRE(rec.onEvent(scalePad(2, 4, 50, 46 - 60), 0, 0)); // a short one does not shorten the others
+    REQUIRE(rec.onEvent(keyUp(2, 4, 0.25f, 46 - 60, true), 0, 0));
+    CHECK(heardOn(bus, 2, 4) == Heard {{36, 100, 1}, {38, 40, 0.5}, {42, 120, 2}, {46, 50, 0.25}});
+}
+
+TEST_CASE("end to end: three SCALE pads of one step record their own velocities and holds",
+          "[midi-in-tracks][scale-pads][chord-notes]")
+{
+    LiveRig r;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[3];
+    track.type = model::TrackType::Plugin;
+    r.eng->installScene(*engine::scene::buildSceneImage(*project, 0, r.eng->fx()));
+    r.bus.replaceProject(std::move(project));
+    r.eng->transport().setTempo(120.0);
+    r.perf.setSelected(3);
+    r.perf.setPadMode(domain::PadMode::Scale);
+    r.perf.toggleRecArm();
+    r.perf.play();
+    r.run(8);
+    const std::array<std::pair<int, int>, 3> pads {{{0, 50}, {4, 110}, {7, 80}}};
+    for (const auto& [pad, velocity] : pads)
+        r.perf.padPress(pad, velocity);
+    for (const auto& [pad, velocity] : pads) // one step (125 ms at 44.1 kHz) more for each
+    {
+        r.run(86);
+        r.perf.padRelease(pad);
+    }
+    r.run(4);
+    r.perf.stop();
+    r.run(1);
+    const auto first = [&] {
+        for (int s = 0; s < base::kStepsPerPattern; ++s)
+            if (cell(r.bus, 0, 0, 3, s).trig == model::Trig::Full)
+                return s;
+        return -1;
+    }();
+    REQUIRE(first >= 0);
+    const auto heard = heardOn(r.bus, 3, first);
+    REQUIRE(heard.size() == 3);
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        CHECK(heard[i][1] == pads[i].second);
+        CHECK(heard[i][2] == static_cast<double>(i + 1));
+    }
 }

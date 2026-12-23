@@ -307,9 +307,24 @@ TEST_CASE("domain: pads add to a Foundry step's drums only where asked", "[domai
     REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), hat, model::Trig::Full, base::stepBit(0)) == 1);
     CHECK(value(LockSlot::MidiNote) == 37.0);
     CHECK(value(LockSlot::Note2) == 2.0);
+    // The drums that stay keep their own velocity and length, also when a lower drum takes the first place.
+    p.setLock({0, 5, LockSlot::NoteLen1, 0.5});
+    p.setLock({0, 5, LockSlot::NoteVel2, 0.25});
+    domain::PadPitches bass;
+    bass.add(*domain::scalePadSemitones(track, 0));
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), bass, model::Trig::Full, base::stepBit(0)) == 1);
+    CHECK(value(LockSlot::MidiNote) == 36.0);
+    CHECK(value(LockSlot::Note2) == 1.0);
+    CHECK(value(LockSlot::Note3) == 3.0);
+    CHECK(value(LockSlot::NoteLen1) == -1.0);
+    CHECK(value(LockSlot::NoteLen2) == 0.5);
+    CHECK(value(LockSlot::NoteVel2) == -1.0);
+    CHECK(value(LockSlot::NoteVel3) == 0.25);
     REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), hat, model::Trig::Full) == 1);
     CHECK(value(LockSlot::MidiNote) == 39.0);
     CHECK(value(LockSlot::Note2) == 0.0);
+    CHECK(value(LockSlot::NoteLen2) == -1.0); // another note's
+    CHECK(value(LockSlot::NoteVel3) == -1.0);
 }
 
 TEST_CASE("domain: MOTION clears a step's lock, a lane, or every lane of the track", "[domain]")

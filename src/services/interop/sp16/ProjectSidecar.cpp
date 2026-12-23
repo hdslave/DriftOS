@@ -262,6 +262,8 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
     copyDevices(from.sendFxExtra, to.sendFxExtra);
     copyDevices(from.sendBFx, to.sendBFx);
     copyDevices(from.masterFxExtra, to.masterFxExtra);
+    to.sendOrder = base::validOrder(from.sendOrder);
+    to.masterOrder = base::validOrder(from.masterOrder);
     for (std::size_t i = 0; i < from.tracks.size(); ++i)
         copyTrackExtras(from.tracks[i], to.tracks[i], parts);
     for (std::size_t i = 0; i < from.patterns.size(); ++i)

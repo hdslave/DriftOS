@@ -285,12 +285,16 @@ struct EffectsPart
         const int scene = sh.scene(), track = sh.track();
         std::uint32_t h = 2166136261u;
         const auto& current = sh.project().scenes[static_cast<std::size_t>(scene)];
-        const auto order = base::validInsertOrder(current.tracks[static_cast<std::size_t>(track)].insertOrder);
-        for (std::size_t i = 0; i < order.size(); ++i)
-        {
-            slots.trackOrder[i] = base::insertFxSlot(order[i]);
-            h = (h ^ order[i]) * 16777619u;
-        }
+        slots.trackOrder = base::inOrder(base::kInsertFxSlots, current.tracks[static_cast<std::size_t>(track)].insertOrder);
+        slots.sendOrder = base::inOrder(base::kSendFxSlots, current.sendOrder);
+        slots.masterOrder = base::inOrder(base::kMasterFxSlots, current.masterOrder);
+        const auto hashOrder = [&h](const auto& chain) {
+            for (const auto slot : chain)
+                h = (h ^ static_cast<std::uint32_t>(slot)) * 16777619u;
+        };
+        hashOrder(slots.trackOrder);
+        hashOrder(slots.sendOrder);
+        hashOrder(slots.masterOrder);
         h = (h ^ static_cast<std::uint32_t>(current.routing.fxMode)) * 16777619u;
         for (int s = 0; s < kSlots; ++s)
         {
@@ -502,14 +506,13 @@ void registerEffects(UiRouter& r, Shared& sh)
         if (! base::validFxSlot(c.a) || ! base::validFxSlot(c.b))
             return false;
         return domain::placeFxDevice(part->sh.bus(), part->sh.scene(), part->sh.track(),
-                                     base::insertFxUnit(static_cast<base::FxSlot>(c.a)),
-                                     base::insertFxUnit(static_cast<base::FxSlot>(c.b)));
+                                     static_cast<base::FxSlot>(c.a), static_cast<base::FxSlot>(c.b));
     });
     r.addCommand("fx.moveDevice", [part](const gui::UiCommand& c) {
         if (! base::validFxSlot(c.a))
             return false;
         return domain::moveFxDevice(part->sh.bus(), part->sh.scene(), part->sh.track(),
-                                    base::insertFxUnit(static_cast<base::FxSlot>(c.a)), c.b);
+                                    static_cast<base::FxSlot>(c.a), c.b);
     });
     r.addCommand("fx.removeDevice", [part](const gui::UiCommand& c) {
         return base::validFxSlot(c.a) && part->selectType(c.a, part->sh.scene(), part->sh.track(), model::EffectType::Off);

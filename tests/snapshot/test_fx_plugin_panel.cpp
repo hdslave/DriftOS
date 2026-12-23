@@ -351,6 +351,41 @@ TEST_CASE("rack panel touch follows shared effects across a performance pad pres
     CHECK(p.last("fx.plugin.touch")->a == 2);
 }
 
+TEST_CASE("rack: a plug-in device whose panel is shown under the row still drags to another place",
+          "[snapshot][device-rack][bus-order]")
+{
+    const auto [slot, neighbour] =
+        GENERATE(table<base::FxSlot, base::FxSlot>({{base::FxSlot::Fx1, base::FxSlot::Fx2},
+                                                    {base::FxSlot::Master, base::FxSlot::Master2}}));
+    CAPTURE(static_cast<int>(slot));
+    Panel p;
+    p.fresh = true;
+    const auto index = static_cast<std::size_t>(slot);
+    p.slots.slots[index] = p.slots.slots[0];
+    p.slots.slots[static_cast<std::size_t>(neighbour)].effect = "chorus";
+    auto& plugin = p.plugin.slots[index];
+    plugin.loaded = plugin.screen = true;
+    static const std::uint32_t pixels[780 * 285]{};
+    p.plugin.pixels = pixels;
+    p.plugin.width = p.plugin.stride = 780;
+    p.plugin.height = 285;
+    p.plugin.image = {pixels, 780, 285, 780, 1, {}};
+    p.shell->state().rackSlot = neighbour;
+    REQUIRE(p.shell->open("track.rack"));
+    p.settle();
+    const auto editors = p.count("fx.plugin.editor");
+    p.touch(90, 244, gui::touch::kDown); // the plug-in: it is selected and its panel opens under the finger
+    REQUIRE(p.count("fx.plugin.editor") == editors + 1);
+    REQUIRE(p.image() != nullptr);
+    p.touch(190, 250, gui::touch::kDrag);
+    p.touch(300, 300, gui::touch::kDrag); // over the top of the panel
+    p.touch(300, 300, gui::touch::kUp);
+    CHECK(p.count("fx.plugin.touch") == 0);
+    REQUIRE(p.count("fx.placeDevice") == 1);
+    CHECK(p.last("fx.placeDevice")->a == static_cast<int>(slot));
+    CHECK(p.last("fx.placeDevice")->b == static_cast<int>(neighbour));
+}
+
 TEST_CASE("rack: an inactive Master plug-in's first stop under the row is USE MASTER", "[snapshot][device-rack]")
 {
     Panel p;

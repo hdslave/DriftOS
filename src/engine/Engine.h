@@ -169,18 +169,21 @@ struct UiFeed
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
     std::int8_t pendingScene = -1, pendingPattern = -1; // the switch the switcher has queued (−1 none)
     std::uint8_t patternStep = 0;           // the rendered step within the active pattern (0-based)
-    // The current pattern's steps being recorded from keys and pads still held (seq::Sequencer::heldNotes): track and
-    // step 0-based, how long so far in 1/16 steps. The roll grows their notes.
+    // The current pattern's notes being recorded from keys and pads still held (seq::Sequencer::heldNotes): track and
+    // step 0-based, which key, how long so far in 1/16 steps. The roll grows them.
     struct HeldNote
     {
         std::uint8_t track = 0, step = 0;
+        std::int8_t semitones = 0;
+        bool pitched = false;
         float steps = 0.0f;
     };
     static constexpr int kMaxHeldNotes = 16;
     std::array<HeldNote, kMaxHeldNotes> heldNotes {};
     std::uint8_t numHeldNotes = 0;
-    std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007)
-    std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included
+    std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007; seq::RowState)
+    std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included (0 = no song plays)
+    std::uint8_t arrangerRepeats = 0;       // of its repeats
     bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)
     std::int8_t chainNext = -1;             // SHIFT + a pattern key: the pattern the chain plays next (−1 none)
     std::uint64_t blocks = 0;               // engine blocks since prepare
@@ -349,6 +352,7 @@ public:
     void installScene(const scene::SceneImage& image) noexcept;
     void setMidiControls(int scene, int track, const scene::TrackImage& image) noexcept;
     void setInsertOrder(int scene, int track, const base::InsertOrder& order) noexcept;
+    void setBusOrder(int scene, const base::SendOrder& send, const base::MasterOrder& master) noexcept;
     void setPluginKey(int scene, int track, std::uint64_t key) noexcept;
     void setAnalogFilter(int scene, const afs::AfsConfig& config) noexcept;
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The

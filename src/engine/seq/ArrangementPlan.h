@@ -1,14 +1,15 @@
-// The arrangement the engine plays in song mode (ARR-001…008; ported from v1 core/util/arrangement): an immutable plain
-// value built on the message thread from the project (buildArrangementPlan) and installed with an ObjectSwap;
-// engine/seq/Arranger.h plays it (step 5). The song position (the playing row, its passes left, the cued row, the
-// sixteenth) is read from the Arranger by the playhead feed (v1's atomics on the plan are gone).
+// The arrangement the engine plays in song mode (ARR-001…008; ported from v1 core/util/arrangement): an immutable
+// value built on the message thread from the project (buildArrangementPlan) and installed through the EngineBridge's
+// queue, each one in turn; engine/seq/Arranger.h plays it (step 5). The song position (the playing row, its passes
+// left, the cued row, the sixteenth) is read from the Arranger by the playhead feed (v1's atomics on the plan are gone).
 #pragma once
 
 #include "base/Limits.h"
+#include "model/RowEdit.h"
 
 #include <array>
 #include <cstdint>
-#include <type_traits>
+#include <vector>
 
 namespace model
 {
@@ -34,6 +35,9 @@ struct ArrangementPlan
     // startPpq16[i] = the sixteenth at which row i starts (from the pattern lengths when this plan was built);
     // startPpq16[count] = the song length. A step is a sixteenth (SEQ-002), so a row lasts repeats × length.
     std::array<std::int64_t, kMaxRows + 1> startPpq16 {};
+    // How the rows moved since the plan before this one, in order (domain::EngineSync fills it in; the message thread
+    // frees it with the plan).
+    std::vector<model::RowEdit> edits {};
 
     // Row length of one pass, in sixteenths (the pattern length when this plan was built).
     std::int64_t passLength16(int row) const noexcept
@@ -60,11 +64,10 @@ struct ArrangementPlan
         return lo;
     }
 };
-static_assert(std::is_trivially_copyable_v<ArrangementPlan>, "the arrangement plan is a plain value");
 
 // Message thread: the plan of `project.arrangement` (rows past kMaxRows dropped; scene / pattern indices masked,
 // repeats clamped to 1…kMaxRepeats, the row BPM or "--", pattern lengths clamped to 1…maxSteps: BAR MODE's longest
-// pattern, model/BarMode.h). No allocation.
+// pattern, model/BarMode.h), without its edits. No allocation.
 void buildArrangementPlan(const model::Project& project, ArrangementPlan& out,
                           int maxSteps = base::kStepsPerPattern) noexcept;
 } // namespace engine::seq

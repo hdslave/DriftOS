@@ -6,11 +6,11 @@
 //             a negative SHIFT moves the sequencer's steps early (Sequencer::setEarlyShift); PLUGIN tracks that route
 //             have their notes held back from the instrument (SourceBank::setNoteDivert)
 //   inputs    (after the router, so live hits are recorded as played: REC never records MIDI FX output)
-//               MIDI / AS-1   per On / Half: the trigger's NOTE…NOTE8 with its VELOCITY and LENGTH in samples
+//               MIDI / AS-1   per On / Half: the trigger's NOTE…NOTE8, each with its VELOCITY and LENGTH in samples
 //                             (MidiStage::notePlay, as the direct path sends them); the router's Offs are not needed
 //                             (the LENGTH gate ends every note)
-//               PLUGIN        the sequencer's notes with their gate (Sequencer::gateFrames; their own Off is replaced
-//                             by the chain's), live notes held until their Off (by noteId)
+//               PLUGIN        the sequencer's notes with their gate (Sequencer::gateFrames, or the note's own length;
+//                             their own Off is replaced by the chain's), live notes held until their Off (by noteId)
 //               held          a live MIDI note on a MIDI / AS-1 track (NoteSource::Midi with the router's gate) enters
 //                             held, its Off by noteId: the hook for MIDI IN on note tracks (its NOTE alone)
 //               dry           a step of a pattern whose MIDI FX are OFF plays the direct path
@@ -224,15 +224,18 @@ void Engine::stepMidiFx() noexcept
                 // gets an id of its own, and one that is held is ended with the trigger's Off (mfxChord_).
                 const auto play = midi_.pluginPlay(e);
                 x.kind = mfx::On;
-                x.vel = static_cast<std::uint8_t>(std::clamp(play.velocity, 1, 127)); // lint-ok: MIDI velocity
                 const std::int64_t gate = fromSeq ? sequencer_.gateFrames(e) : 0;
-                x.len = gate > 0 ? static_cast<std::int32_t>(std::min<std::int64_t>(gate, INT32_MAX)) : -1;
                 bool first = ! e.chordMember;
-                for (const int key : play.keys)
+                for (std::size_t i = 0; i < play.keys.size(); ++i)
                 {
-                    if (key < 0)
+                    if (play.keys[i] < 0)
                         continue;
-                    x.key = static_cast<std::uint8_t>(key);
+                    x.key = static_cast<std::uint8_t>(play.keys[i]);
+                    x.vel = static_cast<std::uint8_t>(
+                        std::clamp(play.own.velocity(i, play.velocity), 1, 127)); // lint-ok: MIDI velocity
+                    x.len = gate > 0
+                                ? static_cast<std::int32_t>(std::min<std::int64_t>(play.own.length(i, gate), INT32_MAX))
+                                : -1;
                     if (first)
                     {
                         x.id = static_cast<std::uint32_t>(e.noteId);
@@ -310,13 +313,14 @@ void Engine::stepMidiFx() noexcept
                 mfx_.input(x);
                 continue;
             }
-            x.vel = static_cast<std::uint8_t>(std::clamp(play.velocity, 1, 127));
-            for (const int key : play.keys)
+            for (std::size_t i = 0; i < play.keys.size(); ++i)
             {
-                if (key < 0)
+                if (play.keys[i] < 0)
                     continue;
-                x.key = static_cast<std::uint8_t>(key);
-                x.len = static_cast<std::int32_t>(std::clamp<std::int64_t>(play.length, 1, INT32_MAX));
+                x.key = static_cast<std::uint8_t>(play.keys[i]);
+                x.vel = static_cast<std::uint8_t>(std::clamp(play.own.velocity(i, play.velocity), 1, 127));
+                x.len =
+                    static_cast<std::int32_t>(std::clamp<std::int64_t>(play.own.length(i, play.length), 1, INT32_MAX));
                 if (x.audition && mfxNumChord_ == kMidiFxChordNotes)
                     break; // leave room for the releases of the notes already sounding
                 x.id = mfx_.newId();

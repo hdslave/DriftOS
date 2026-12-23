@@ -455,6 +455,8 @@ APP_FIELD(Scene, masterFxExtra, 15, "")
 APP_FIELD(Scene, stockMixerLocks, 16, "")
 APP_FIELD(Scene, stockOffsets,  17, "")
 APP_FIELD(Scene, masterVolume,  18, "scene.masterVolume")
+APP_FIELD(Scene, sendOrder,     19, "")
+APP_FIELD(Scene, masterOrder,   20, "")
 APP_MODEL_END(Scene)
 
 APP_MODEL_STRUCT(ProjectSettings)

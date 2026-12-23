@@ -246,6 +246,9 @@ bool FxSlotBank::prepare(double sampleRate, int maxBlock)
         if (! o->prepare(sampleRate, maxBlock))
             return false;
     setFxMode(mode_);
+    dipSamples_ = dsp::muteFadeSamples(sampleRate);
+    setOrder(send_, send_.wanted);
+    setOrder(master_, master_.wanted);
     midiMask_ = 0;
     flashUntil_.fill(0);
     // Long enough to span multiple screen frames, with a dark interval between sixteenths at 120 BPM.
@@ -416,6 +419,8 @@ void FxSlotBank::setOption(int s, int type, int which, int v) noexcept
 void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
 {
     insertOrder_ = scene.insertOrder;
+    setOrder(send_, base::inOrder(base::kSendFxSlots, scene.sendOrder));
+    setOrder(master_, base::inOrder(base::kMasterFxSlots, scene.masterOrder));
     for (int s = 0; s < kFxSlots; ++s)
     {
         const auto& in = scene.slot[static_cast<std::size_t>(s)];

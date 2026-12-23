@@ -12,6 +12,7 @@ struct Error
 {
     std::string message;   // shown to the user
     std::string detail {}; // log only (errno text, path, …)
+    int code = 0;          // the errno behind it, if any (base::os::systemReason puts it in words)
 };
 
 template <typename T>

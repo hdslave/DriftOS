@@ -480,7 +480,8 @@ TEST_CASE("seq.record: heldNotes reports a held recorded key on a note track unt
     CHECK(count() == 0); // STOP ends the take's held keys
 }
 
-TEST_CASE("seq.record: heldNotes reports every held step once, a chord from its first key", "[seq][record]")
+TEST_CASE("seq.record: heldNotes reports every held key of a chord, each until its own release",
+          "[seq][record][chord-notes]")
 {
     Rig r;
     r.setPattern(0, 0, pattern(16, 0, {})); // lint-ok: steps
@@ -496,30 +497,54 @@ TEST_CASE("seq.record: heldNotes reports every held step once, a chord from its 
         e.track = static_cast<std::uint8_t>(track);
         e.velocity = 90;
         e.key = static_cast<std::uint8_t>(key);
+        e.semitones = static_cast<std::int8_t>(key - 60);
         e.noteId = id;
-        r.seq.onLiveHit(e, false);
+        r.seq.onLiveHit(e, true);
         return e;
     };
-    (void)press(0.10, 2, 60, 11);
+    auto first = press(0.10, 2, 60, 11);
     auto second = press(0.11, 2, 64, 12); // the same step: a chord
     (void)press(1.0, 3, 67, 13);          // another track, while the chord is held
     auto later = press(1.5, 2, 72, 14);   // the chord's track again, a later step
     std::array<engine::seq::HeldNote, 8> held;
-    REQUIRE(r.seq.heldNotes(0, 0, held) == 3);
+    REQUIRE(r.seq.heldNotes(0, 0, held) == 4);
     CHECK(held[0].track == 2);
     CHECK(held[0].step == 0);
+    CHECK(held[0].pitched);
+    CHECK(held[0].semitones == 0);
     CHECK(held[0].onPpq == Catch::Approx(0.10).margin(0.005));
-    CHECK(held[1].track == 3);
-    CHECK(held[1].step == 4);
-    CHECK(held[2].track == 2);
-    CHECK(held[2].step == 6);
+    CHECK(held[1].track == 2);
+    CHECK(held[1].step == 0);
+    CHECK(held[1].semitones == 4);
+    CHECK(held[1].onPpq == Catch::Approx(0.11).margin(0.005));
+    CHECK(held[2].track == 3);
+    CHECK(held[2].step == 4);
+    CHECK(held[3].track == 2);
+    CHECK(held[3].step == 6);
     CHECK(r.seq.heldNotes(0, 0, std::span(held).first(2)) == 2); // never past the caller's room
     for (auto* e : {&second, &later})
     {
         e->kind = NoteKind::Off;
         r.seq.onLiveRelease(*e);
     }
-    CHECK(r.seq.heldNotes(0, 0, held) == 2); // the chord's first key still holds its step
+    REQUIRE(r.seq.heldNotes(0, 0, held) == 2);
+    CHECK(held[0].semitones == 0); // the chord's first key goes on
+    const auto lengths = r.events.of(EngineEvent::Kind::RecordedLength); // each release names its key
+    REQUIRE(lengths.size() == 2);
+    CHECK(lengths[0].pitched);
+    CHECK(lengths[0].semitones == 4);
+    CHECK(lengths[1].semitones == 12);
+    // The same key again on the step, from another source: one note, from its first press.
+    first.noteId = 15;
+    first.source = NoteSource::Midi;
+    r.runUntilPpq(4.02);
+    r.seq.onLiveHit(first, true);
+    first.noteId = 16;
+    first.source = NoteSource::Pad;
+    r.runUntilPpq(4.04);
+    r.seq.onLiveHit(first, true);
+    REQUIRE(r.seq.heldNotes(0, 0, held) == 2);
+    CHECK(held[0].onPpq == Catch::Approx(0.10).margin(0.005));
 }
 
 TEST_CASE("seq.record: a SLICE-mode pad hit records the slice it played; other hits record none", "[seq][record]")

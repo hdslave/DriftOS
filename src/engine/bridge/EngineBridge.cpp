@@ -429,6 +429,11 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                     e.setInsertOrder(p.scene, p.track, p.order);
                 return true;
             },
+            [&](const BusOrderMsg& p) noexcept {
+                if (validScene(p.scene))
+                    e.setBusOrder(p.scene, p.send, p.master);
+                return true;
+            },
             [&](const PluginKeyMsg& p) noexcept {
                 if (validScene(p.scene) && p.track >= 0 && p.track < kTracks)
                     e.setPluginKey(p.scene, p.track, p.key);

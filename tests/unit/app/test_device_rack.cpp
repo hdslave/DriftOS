@@ -17,7 +17,9 @@
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
+#include <string>
 #include <utility>
+#include <vector>
 
 TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-rack]")
 {
@@ -976,4 +978,389 @@ TEST_CASE("an External Synth track's DEVICE CHAIN opens its own inserts", "[app]
     shell.back(); // BACK lands on the chain (and leaves no focus behind for the next Track Menu)
     draw();
     CHECK(shell.current().id == "track.menu");
+}
+
+namespace
+{
+// DEVICE CHAIN with three devices on track 1, on SEND and on MASTER, driven by touch and by the panel's controls.
+struct ChainBench
+{
+    using FxSlot = base::FxSlot;
+    using EffectType = model::EffectType;
+    using Kind = hal::ControlEvent::Kind;
+    using TouchKind = hal::TouchEvent::Kind;
+    static constexpr float kMoveEarlierX = 638, kMoveLaterX = 810, kRemoveX = 1160, kKeyY = 182, kDeviceY = 244;
+
+    edit::CommandBus bus;
+    app::GuiHost host{bus, nullptr, ""};
+    gui::DrawList dl;
+    double now = 1000;
+
+    ChainBench()
+    {
+        for (auto [slot, type] : {std::pair{FxSlot::Fx1, EffectType::Chorus}, std::pair{FxSlot::Fx2, EffectType::Compressor},
+                                  std::pair{FxSlot::Fx3, EffectType::Flanger}, std::pair{FxSlot::Send, EffectType::Reverb},
+                                  std::pair{FxSlot::Send2, EffectType::SendDelay}, std::pair{FxSlot::Send3, EffectType::Chorus},
+                                  std::pair{FxSlot::Master, EffectType::Compressor}, std::pair{FxSlot::Master2, EffectType::Distortion},
+                                  std::pair{FxSlot::Master3, EffectType::Limiter}})
+            REQUIRE(domain::selectFxType(bus, static_cast<int>(slot), 0, 0, type));
+    }
+    gui::Shell& shell() { return host.shell(); }
+    void draw() // as the app does: only what changed is painted again
+    {
+        now += 300;
+        if (! shell().dirty(now))
+            return;
+        dl.clear();
+        shell().frame(dl, now);
+    }
+    void open(FxSlot slot)
+    {
+        shell().state().rackSlot = slot;
+        REQUIRE(shell().open("track.rack"));
+        for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
+            draw();
+    }
+    // The places of `scope` that hold a device, in the order they run.
+    std::vector<FxSlot> chain(base::FxScope scope)
+    {
+        const auto* v = shell().viewAs<gui::screens::FxSlotsView>("fx.slots");
+        REQUIRE(v != nullptr);
+        std::vector<FxSlot> out;
+        for (const auto slot : gui::screens::deviceChain(v, scope))
+            if (! gui::screens::fxIsNone(gui::screens::fxSlotOf(v, slot).effect))
+                out.push_back(slot);
+        return out;
+    }
+    static float deviceX(int place) { return 28 + 206.0f * static_cast<float>(place) + 60; }
+    void touch(TouchKind kind, float x, float y)
+    {
+        host.touch({kind, static_cast<int>(std::lround(x / gui::touch::kToCanvas)),
+                    static_cast<int>(std::lround(y / gui::touch::kToCanvas))}, ++now);
+    }
+    void path(std::initializer_list<std::pair<float, float>> points)
+    {
+        touch(TouchKind::Down, points.begin()->first, points.begin()->second);
+        for (auto it = points.begin() + 1; it != points.end(); ++it)
+            touch(TouchKind::Move, it->first, it->second);
+        const auto last = *(points.end() - 1);
+        touch(TouchKind::Up, last.first, last.second);
+        draw();
+    }
+    void tap(float x, float y) { path({{x, y}}); }
+    void turn(int detents)
+    {
+        host.control({Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(detents)}, ++now);
+        draw();
+    }
+    void shiftTurn(int detents)
+    {
+        host.control({.kind = Kind::Press, .control = hal::Control::Shift}, ++now);
+        turn(detents);
+        host.control({.kind = Kind::Release, .control = hal::Control::Shift}, ++now);
+    }
+    bool drew(std::string_view label) const
+    {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label;
+        });
+    }
+    // The outline of the place a dragged device would take.
+    bool dropShownOn(int place)
+    {
+        const auto accent = gui::theme::palette(shell().state().skin).accent;
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Stroke && cmd.argb == accent && cmd.strokeWidth == 3 && cmd.rect.y == 216 &&
+                   cmd.rect.x == 28 + 206.0f * static_cast<float>(place) && cmd.rect.w == 194 && cmd.rect.h == 56;
+        });
+    }
+};
+using Chain = std::vector<base::FxSlot>;
+} // namespace
+
+TEST_CASE("MOVE re-orders SEND's and MASTER's devices as it does a track's, and the selection follows",
+          "[app][device-rack][bus-order]")
+{
+    using base::FxScope;
+    using base::FxSlot;
+    const auto [scope, first, second, third, name] =
+        GENERATE(table<FxScope, FxSlot, FxSlot, FxSlot, std::string>({
+            {FxScope::Track, FxSlot::Fx1, FxSlot::Fx2, FxSlot::Fx3, "TRACK 01"},
+            {FxScope::Send, FxSlot::Send, FxSlot::Send2, FxSlot::Send3, "SEND"},
+            {FxScope::Master, FxSlot::Master, FxSlot::Master2, FxSlot::Master3, "MASTER"}}));
+    CAPTURE(name);
+    ChainBench b;
+    b.open(first);
+    const auto before = b.bus.project();
+    const auto changes = [&] { return b.shell().viewAs<gui::screens::FxSlotsView>("fx.slots")->changes; };
+    const auto unmoved = changes();
+    REQUIRE(b.chain(scope) == Chain {first, second, third});
+    b.tap(b.kMoveLaterX, b.kKeyY);
+    CHECK(b.chain(scope) == Chain {second, first, third});
+    CHECK(changes() != unmoved); // the screen shows an order changed elsewhere too (an undo)
+    CHECK(b.shell().state().rackSlot == first);
+    CHECK(b.drew(name + "  \xC2\xB7  DEVICE 2"));
+    b.tap(b.kMoveLaterX, b.kKeyY);
+    CHECK(b.chain(scope) == Chain {second, third, first});
+    b.tap(b.kMoveLaterX, b.kKeyY); // last: the key is greyed, though a bus has empty places after it
+    CHECK(b.chain(scope) == Chain {second, third, first});
+    b.tap(b.kMoveEarlierX, b.kKeyY);
+    CHECK(b.chain(scope) == Chain {second, first, third});
+    // The row is drawn in the new order: its first device is the one that was second.
+    b.tap(b.deviceX(0), b.kDeviceY);
+    CHECK(b.shell().state().rackSlot == second);
+    for (int step = 0; step < 3; ++step)
+        REQUIRE(b.bus.undo());
+    CHECK(b.bus.project() == before);
+}
+
+TEST_CASE("a device dragged along the rack's row takes the place it is dropped on, as one undo step",
+          "[app][device-rack][bus-order]")
+{
+    using base::FxScope;
+    using base::FxSlot;
+    const auto [scope, first, second, third] =
+        GENERATE(table<FxScope, FxSlot, FxSlot, FxSlot>({
+            {FxScope::Track, FxSlot::Fx1, FxSlot::Fx2, FxSlot::Fx3},
+            {FxScope::Send, FxSlot::Send, FxSlot::Send2, FxSlot::Send3},
+            {FxScope::Master, FxSlot::Master, FxSlot::Master2, FxSlot::Master3}}));
+    CAPTURE(static_cast<int>(scope));
+    ChainBench b;
+    b.open(second);
+    const Chain start {first, second, third};
+    REQUIRE(b.chain(scope) == start);
+    const auto before = b.bus.project();
+    const float x = b.deviceX(0), y = b.kDeviceY;
+    using enum hal::TouchEvent::Kind;
+
+    SECTION("the drop place is outlined while the finger moves, and the lift moves the device there")
+    {
+        b.touch(Down, x, y);
+        b.draw();
+        CHECK(b.shell().state().rackSlot == first); // selected at the down, as a tap
+        CHECK_FALSE(b.dropShownOn(0));
+        b.touch(Move, x + 32, y); // still a tap
+        b.draw();
+        CHECK_FALSE(b.dropShownOn(0));
+        b.touch(Move, x + 48, y);
+        b.draw();
+        CHECK(b.dropShownOn(0));
+        b.touch(Move, x + 206, y);
+        b.draw();
+        CHECK(b.dropShownOn(1));
+        CHECK(b.chain(scope) == start); // nothing moves before the lift
+        b.touch(Move, x + 412, y);
+        b.draw();
+        CHECK(b.dropShownOn(2));
+        b.touch(Up, x + 412, y);
+        b.draw();
+        CHECK(b.chain(scope) == Chain {second, third, first});
+        CHECK(b.shell().state().rackSlot == first);
+        for (int place = 0; place < 3; ++place)
+            CHECK_FALSE(b.dropShownOn(place));
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project() == before);
+    }
+    SECTION("past the last device it takes the last place, and to the left the first")
+    {
+        b.path({{x, y}, {x + 300, y}, {1240, y}});
+        CHECK(b.chain(scope) == Chain {second, third, first});
+        b.path({{b.deviceX(2), y}, {200, y}, {4, y}});
+        CHECK(b.chain(scope) == start);
+    }
+    SECTION("a tap that wanders 30 px selects the device and moves nothing")
+    {
+        b.path({{x, y}, {x + 20, y + 10}, {x + 48, y - 48}});
+        CHECK(b.shell().state().rackSlot == first);
+        CHECK(b.bus.project() == before);
+    }
+    SECTION("the on / bypassed dot's end of the device only toggles BYPASS")
+    {
+        b.path({{212, y}, {212 + 206, y}});
+        CHECK(b.chain(scope) == start);
+        CHECK(domain::fxSlotOf(b.bus.project(), static_cast<int>(first), 0, 0).bypass);
+    }
+    SECTION("lifted well off the row, the device stays")
+    {
+        b.path({{x, y}, {x + 206, y}, {x + 206, y + 120}});
+        CHECK(b.chain(scope) == start);
+    }
+    SECTION("a popup, another track or another edit of the chain ends the drag")
+    {
+        b.touch(Down, x, y);
+        b.touch(Move, x + 206, y);
+        b.draw();
+        REQUIRE(b.dropShownOn(1));
+        SECTION("a popup opened and closed")
+        {
+            REQUIRE(b.shell().open("fx.select"));
+            b.shell().back();
+        }
+        SECTION("another track") { b.shell().selectTrack(2); }
+        SECTION("the device removed")
+        {
+            REQUIRE(domain::selectFxType(b.bus, static_cast<int>(first), 0, 0, model::EffectType::Off));
+        }
+        const auto kept = b.chain(scope);
+        b.draw();
+        CHECK_FALSE(b.dropShownOn(1));
+        b.touch(Move, x + 412, y);
+        b.touch(Up, x + 412, y);
+        b.draw();
+        CHECK(b.chain(scope) == kept);
+    }
+}
+
+TEST_CASE("SEND's amount still follows a drag along its rail beside the devices", "[app][device-rack][bus-order]")
+{
+    ChainBench b;
+    b.open(base::FxSlot::Send);
+    b.path({{1010, 244}, {1099, 244}});
+    CHECK(b.bus.project().scenes[0].tracks[0].send.amount == 64);
+    CHECK(b.chain(base::FxScope::Send) == Chain {base::FxSlot::Send, base::FxSlot::Send2, base::FxSlot::Send3});
+}
+
+TEST_CASE("SHIFT + turn moves the selected device one place per detent on every chain", "[app][device-rack][bus-order]")
+{
+    using base::FxScope;
+    using base::FxSlot;
+    const auto [scope, first, second, third] =
+        GENERATE(table<FxScope, FxSlot, FxSlot, FxSlot>({
+            {FxScope::Track, FxSlot::Fx1, FxSlot::Fx2, FxSlot::Fx3},
+            {FxScope::Send, FxSlot::Send, FxSlot::Send2, FxSlot::Send3},
+            {FxScope::Master, FxSlot::Master, FxSlot::Master2, FxSlot::Master3}}));
+    CAPTURE(static_cast<int>(scope));
+    ChainBench b;
+    const bool bands = GENERATE(false, true);
+    if (bands)
+        REQUIRE(domain::selectFxType(b.bus, static_cast<int>(first), 0, 0, model::EffectType::DynamicEq));
+    b.open(first);
+    const auto before = b.bus.project();
+    if (bands) // the turn picks a band of DYNAMIC EQ, on either page, until the device itself is tapped
+    {
+        b.shiftTurn(1);
+        CHECK(b.bus.project() == before);
+        b.tap(b.deviceX(0), b.kDeviceY);
+    }
+    b.shiftTurn(1);
+    CHECK(b.chain(scope) == Chain {second, first, third});
+    b.shiftTurn(-1);
+    CHECK(b.chain(scope) == Chain {first, second, third});
+    b.shiftTurn(5); // it stops at the last device
+    CHECK(b.chain(scope) == Chain {second, third, first});
+    CHECK(b.shell().state().rackSlot == first);
+    b.shiftTurn(1);
+    CHECK(b.chain(scope) == Chain {second, third, first});
+    REQUIRE(b.bus.undo()); // each turn is one step
+    CHECK(b.chain(scope) == Chain {first, second, third});
+    REQUIRE(b.bus.undo());
+    REQUIRE(b.bus.undo());
+    CHECK(b.bus.project() == before);
+    // A focused device takes the selector's focus with it: one detent and a push select the device before it.
+    b.tap(b.deviceX(0), b.kDeviceY);
+    b.shiftTurn(2);
+    REQUIRE(b.chain(scope) == Chain {second, third, first});
+    b.turn(-1);
+    b.host.control({ChainBench::Kind::Press, hal::Control::SelectorPush}, ++b.now);
+    b.host.control({ChainBench::Kind::Release, hal::Control::SelectorPush}, ++b.now);
+    CHECK(b.shell().state().rackSlot == third);
+}
+
+TEST_CASE("SHIFT + turn moves the device under the selector's ring, not the one still open", "[app][device-rack][bus-order]")
+{
+    using base::FxScope;
+    using base::FxSlot;
+    const auto [scope, first, second, third] =
+        GENERATE(table<FxScope, FxSlot, FxSlot, FxSlot>({
+            {FxScope::Track, FxSlot::Fx1, FxSlot::Fx2, FxSlot::Fx3},
+            {FxScope::Send, FxSlot::Send, FxSlot::Send2, FxSlot::Send3},
+            {FxScope::Master, FxSlot::Master, FxSlot::Master2, FxSlot::Master3}}));
+    CAPTURE(static_cast<int>(scope));
+    ChainBench b;
+    b.open(first);
+    const auto before = b.bus.project();
+    b.turn(1); // the ring is on the second device; the first is still open
+    REQUIRE(b.shell().state().rackSlot == first);
+
+    SECTION("it opens and moves, and the ring goes with it")
+    {
+        b.shiftTurn(1);
+        CHECK(b.chain(scope) == Chain {first, third, second});
+        CHECK(b.shell().state().rackSlot == second);
+        b.shiftTurn(-2);
+        CHECK(b.chain(scope) == Chain {second, first, third});
+        REQUIRE(b.bus.undo());
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project() == before);
+    }
+    SECTION("an empty place has nothing to move")
+    {
+        b.turn(2);
+        b.shiftTurn(-1);
+        b.shiftTurn(1);
+        CHECK(b.bus.project() == before);
+        CHECK(b.shell().state().rackSlot == first);
+    }
+    SECTION("with the ring on a rack key it is the open device that moves")
+    {
+        b.turn(-2);
+        b.shiftTurn(1);
+        CHECK(b.chain(scope) == Chain {second, first, third});
+        CHECK(b.shell().state().rackSlot == first);
+    }
+}
+
+TEST_CASE("a drag in the rack passes devices, not the empty place a removed one left", "[app][device-rack][bus-order]")
+{
+    using base::FxScope;
+    using base::FxSlot;
+    const auto [scope, first, second, third] =
+        GENERATE(table<FxScope, FxSlot, FxSlot, FxSlot>({
+            {FxScope::Send, FxSlot::Send, FxSlot::Send2, FxSlot::Send3},
+            {FxScope::Master, FxSlot::Master, FxSlot::Master2, FxSlot::Master3}}));
+    CAPTURE(static_cast<int>(scope));
+    ChainBench b;
+    b.open(second);
+    b.tap(b.kRemoveX, b.kKeyY);
+    REQUIRE(b.chain(scope) == Chain {first, third});
+    const auto before = b.bus.project();
+    const float y = b.kDeviceY;
+    using enum hal::TouchEvent::Kind;
+    // From either side: over the empty place the device keeps its own, and past it takes the other device's.
+    for (const auto& [from, step] : {std::pair {0, 1}, std::pair {2, -1}})
+    {
+        CAPTURE(from);
+        const float x = b.deviceX(from), place = 206.0f * static_cast<float>(step);
+        b.touch(Down, x, y);
+        b.touch(Move, x + place, y);
+        b.draw();
+        CHECK(b.dropShownOn(from));
+        CHECK_FALSE(b.dropShownOn(1));
+        b.touch(Up, x + place, y);
+        b.draw();
+        CHECK(b.bus.project() == before);
+        CHECK(b.bus.undoLabel() != "MOVE DEVICE");
+        b.touch(Down, x, y);
+        b.touch(Move, x + 2 * place, y);
+        b.draw();
+        CHECK(b.dropShownOn(from + 2 * step));
+        b.touch(Up, x + 2 * place, y);
+        b.draw();
+        CHECK(b.chain(scope) == Chain {third, first});
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project() == before);
+        b.draw();
+    }
+}
+
+TEST_CASE("a bus the FX mode leaves out is named as a whole, whichever device is open", "[app][device-rack][bus-order]")
+{
+    const bool send = GENERATE(true, false);
+    CAPTURE(send);
+    ChainBench b;
+    b.open(send ? base::FxSlot::Send3 : base::FxSlot::Master3);
+    b.tap(b.kMoveEarlierX, b.kKeyY); // it runs second now, though its address is still the third
+    REQUIRE(b.shell().command({"fx.setMode", 0, static_cast<int>(send ? model::FxMode::Master : model::FxMode::Send)}));
+    b.draw();
+    CHECK(b.drew(send ? "SEND FX is inactive in FX mode MASTER" : "MASTER FX is inactive in FX mode SEND"));
 }

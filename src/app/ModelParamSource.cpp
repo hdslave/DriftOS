@@ -9,6 +9,7 @@
 #include "domain/MuteMemory.h"
 #include "domain/PluginState.h"
 #include "domain/SceneOps.h"
+#include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
@@ -421,21 +422,8 @@ void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int st
             fallback_->setLock(key, scope, step, value);
         return;
     }
-    if (! p->lockSlot || pattern_ == nullptr || step < 1 || step > base::kStepsPerPattern)
-        return;
-    const auto s = scopeOf(*p, scope);
-    if (! s.isTrack())
-        return;
-    edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, step - 1};
-    edit::SetStepLock::Lock lock;
-    lock.value = p->clamp(static_cast<double>(value));
-    if (const auto* old = lockAt(*p, scope, step))
-    {
-        lock.change = old->change; // an edit keeps the lock's end mode
-        if (old->value == lock.value)
-            return;
-    }
-    bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock));
+    const LockEdit one {key, step, value};
+    setLocks(scope, {&one, 1});
 }
 
 void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture)
@@ -476,11 +464,13 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
         lock.value = p->clamp(static_cast<double>(e.value));
         if (const auto* old = lockAt(*p, scope, e.step))
         {
-            lock.change = old->change;
+            lock.change = old->change; // an edit keeps the lock's end mode
             if (old->value == lock.value)
                 continue;
         }
         cmds.push_back(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock, edit::Coalesce::Yes));
+        if (*p->lockSlot == model::LockSlot::MidiLength)
+            domain::moveNoteLengths(bus_.project(), at, lock.value, cmds);
     }
     bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
 }

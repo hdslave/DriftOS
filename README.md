@@ -173,8 +173,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   opening it, and a push opens it (or adds one on the empty place). Past the first or last device it moves on.
   To bypass a device, turn on **BYPASS** at the top of TRACK MENU and tap the device. Tap **BYPASS** again
   to return to editing. In the rack editor an empty device offers **ADD EFFECT**
-  and, where the track can take one, **ADD PLUG-IN**. A track holds six devices. The move arrows change
-  playback order while each device keeps its step locks, motion, modulation and MIDI address. A device moves past its
+  and, where the track can take one, **ADD PLUG-IN**. A track holds six devices. In the rack editor the MOVE keys, a
+  drag along the device row or SHIFT + a turn of the selector change the playback order on Track, Send and Master,
+  while each device keeps its step locks, motion, modulation and MIDI address. SHIFT + turn moves the device the
+  selector is on. The dot at a device's right end turns BYPASS on or off, so drag a device by the rest of its tile.
+  A playing Send or Master chain dips for a few milliseconds as the order changes, to avoid a click. A device moves past its
   neighbour and never into the empty places after the chain, so the devices stay together. An empty place between
   devices, from an imported project or an effect chosen on a later FX page, stays open to add a device until a
   device moves. Stock FX1 and FX2
@@ -186,7 +189,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   In SP-16 CLASSIC an effect's knobs sit above the encoders that turn them, on the editor and the effect pages.
   The rack editor offers Track, Send and Master. To adjust the selected track’s send, drag the fader beside the four Send slots or tap the amount for precise entry. Master has six slots.
   On **MIXER**, tap the **SEND** or **MASTER** row under **FX SETTING › TYPE** to open the same DEVICE CHAIN on that bus,
-  at its first device; BACK returns to MIXER. The row names the bus's first device, wherever it sits, and **+1**, **+2**…
+  at its first device; BACK returns to MIXER. The row names the device that runs first, wherever it sits, and **+1**, **+2**…
   for the devices after it.
   Older projects retain their separate scene rack settings when saved. Those devices are inactive during playback.
   Incoming channel and
@@ -318,9 +321,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Step pitches, velocity, length and strum stay in the sequencer when you clear automation.
 - **Piano roll**. On a MIDI, External Synth or PLUGIN track, open **TRACK MENU › SEQUENCE › ROLL**.
   Tap an empty cell to add a pitch. Tap a note to select it, or press a step key repeatedly to cycle through
-  the chord. Knob 4 moves the step to an empty position, knob 5 changes its length and knob 6 changes
-  the selected pitch. Moving the root transposes the whole chord. Double-tap a chord member to remove it.
-  Use **CLEAR TRIGGERS** on the selected step to remove the whole chord.
+  the chord. Knob 4 moves the step to an empty position, knob 5 changes the selected note's length and knob 6
+  its pitch. Drag up or down in the VEL lane to change its velocity. A drag on another chord's stem changes
+  that whole chord. Moving the root transposes the whole chord. Double-tap a chord member to remove it. Use
+  **CLEAR TRIGGERS** on the selected step to remove the whole chord.
   [Zoom, navigation and editing](docs/quest/README.md#edit-notes-in-the-piano-roll)
 - **Recorded motion** from tristantinus's EMBER16: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
@@ -465,8 +469,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **MIDI IN to MIDI and External Synth tracks** from tristantinus's EMBER16. A keyboard on
   a MIDI or External Synth track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
   from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE SETTING › MIDI IN
-  TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
-  length you held them, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
+  TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, each with its own velocity and the
+  length you held it, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
   SHIFT + REC undoes the take. Mutes, STOP SOUND and solo silence live keys too, and a key's note-off always reaches the
   note it started. A CC or key that a synth echoes straight back is ignored. A key you let go and play again at the same
   velocity plays, unless it comes within about 50 ms of the last press (longer at a large audio buffer) or MIDI FX held
@@ -491,13 +495,14 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Choose from the built-in sets, Reverie’s bundled pad sets, or your own. Hold a chord pad to sustain a plug-in preview.
   Save a native project to keep all eight notes and their timing.
 - **Notes on PLUGIN tracks.** Set NOTE, LENGTH and the first three intervals (NOTE2–4) on the **NOTE** card in
-  TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. NOTE defaults to 60 and sets the
+  TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. LENGTH there moves every note of
+  the step's chord. The piano roll sets one note's length. NOTE defaults to 60 and sets the
   root for steps, pads and keys. Pads play the chord and MIDI IN keys play individually. REC saves the chord you
-  play on each step with its loudest velocity and the length you held it. SCALE pads record their pitch too.
-  Steps imported from a MIDI file play the same way.
+  play on each step, each note with its own velocity and the length you held it. SCALE pads record their pitch too.
+  Steps imported from a MIDI file play the same way, a chord at its lowest note's velocity and length.
 - **Pitches on steps from the SCALE pads.** With SCALE lit, hit a pad and press a step key to put that pitch on the
   step, or hold a step key and hit the pad. Pads held together write a chord on a PLUGIN or MIDI track. It works on
-  SAMPLE, PLUGIN, MIDI and External Synth tracks, and the step holds what REC would store for the same pads.
+  SAMPLE, PLUGIN, MIDI and External Synth tracks, and the step holds the notes REC would store for the same pads.
 - **PLUGIN velocity** starts ON. Use knob 4 on HOME, knob 2 on TRACK MENU › NOTE or knob 1 on TRACK SETTING.
   OFF sends steps, pads and keys at 127 before MIDI FX. REC keeps the velocities you played either way, so turning
   VELOCITY back ON restores the dynamics.
@@ -846,6 +851,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   instead of guessing. All nine stock retrigger speeds, including 1/16, 1/12 and 2/3 of a step, carry through
   track settings and step locks. To recover speeds rounded or missed by an earlier import, reopen the original
   stock file. Keep a separate save of any edits first.
+- **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
+  copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
   modulation, key and MIDI extensions are restored from matching units after a stock edit.
 
@@ -948,8 +955,11 @@ On Home in DRIFTOS, DARK and LIGHT, filled track numbers mark loaded pads and ou
 
 DriftOS keeps saved theme selections and displays the former HDSLAVE theme as DRIFTOS.
 
-In any theme, tap a Mixer track number to mute it. Hold the number or tap it with
-**SHIFT** to solo it. Soloed channels are highlighted; other unmuted channels dim and their number chips are outlined.
+In any theme, the numbers along the bottom of the Mixer are live mute buttons. A track mutes as soon as you touch its
+number, and the selected track stays selected. Play one track in **SCALE** or **SLICE** on the pads while you mute the
+others here. Tap a number with **SHIFT** to solo its track. With **TOUCH BUTTON RESPONSE** set to **ON RELEASE**, the
+numbers wait for the lift. A small slip still counts, and a longer slide cancels. Soloed channels are highlighted; other
+unmuted channels dim and their number chips are outlined.
 
 Touch an unselected Mixer fader once to select its track. Once selected,
 touch and drag its fader to change the volume. The fader moves by how far you drag, from where it was, so a tap

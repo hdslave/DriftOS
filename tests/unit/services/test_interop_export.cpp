@@ -351,6 +351,29 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     CHECK_FALSE(again.report.exported);
 }
 
+TEST_CASE("export: a chord's own note velocities and lengths are one reported loss", "[services][interop][chord-notes]")
+{
+    auto p = model::newProject();
+    auto& scene = p->scenes[0];
+    scene.tracks[2].type = model::TrackType::Midi;
+    scene.tracks[3].type = model::TrackType::Plugin;
+    for (const std::uint8_t t : {std::uint8_t {2}, std::uint8_t {3}})
+    {
+        scene.patterns[0].cells[t][0] = {model::Trig::Full, 80, 0, 0};
+        scene.patterns[0].setLock({0, t, LockSlot::NoteVel2, 0.5});
+        scene.patterns[0].setLock({0, t, LockSlot::NoteLen1, 1.0});
+        scene.patterns[0].setLock({0, t, LockSlot::NoteLen8, 2.0});
+    }
+    const auto e = exportOf(*p, nullptr);
+    const auto text = e.report.toText();
+    INFO(text);
+    CHECK(text.find("6 chord-note velocities / lengths") != std::string::npos);
+    CHECK(text.find("a stock step has one velocity and one length") != std::string::npos);
+    CHECK(text.find("no stock slot for this parameter") == std::string::npos);
+    CHECK(e.report.counts.locks == 0);
+    CHECK(e.report.counts.droppedLocks == 6);
+}
+
 TEST_CASE("export: a native file's numbers its enums do not name export as their defaults",
           "[services][interop][enum-values]")
 {
@@ -1707,6 +1730,31 @@ TEST_CASE("stock sidecars preserve retired rack and send data separately from th
     CHECK(restored.sendBFx == scene.sendBFx);
     CHECK(restored.tracks[1].sendB == 91);
     CHECK(restored.masterFxExtra == scene.masterFxExtra);
+}
+
+TEST_CASE("stock sidecars keep SEND's and MASTER's device order, and the report names it",
+          "[services][sp16x][device-rack][bus-order]")
+{
+    auto source = model::newProject();
+    source->scenes[0].sendOrder = {1, 0, 2, 3};
+    source->scenes[3].masterOrder = {1, 2, 0, 3, 4, 5};
+    auto stock = exportOf(*source, nullptr);
+    const auto report = stock.report.toText();
+    const auto lines = [&](std::string_view text) {
+        int n = 0;
+        for (auto at = report.find(text); at != std::string::npos; at = report.find(text, at + 1))
+            ++n;
+        return n;
+    };
+    CHECK(lines("SEND device order") == 1);
+    CHECK(lines("MASTER device order") == 1);
+    auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    auto project = importOf(stock.tree);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    CHECK(project->scenes[0].sendOrder == source->scenes[0].sendOrder);
+    CHECK(project->scenes[0].masterOrder == base::kDefaultMasterOrder);
+    CHECK(project->scenes[3].masterOrder == source->scenes[3].masterOrder);
 }
 
 TEST_CASE("stock sidecars keep an External Synth track's AUDIO IN", "[services][sp16x][synthInput]")

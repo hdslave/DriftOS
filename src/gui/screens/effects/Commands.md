@@ -5,13 +5,23 @@ TRACK MENU opens `track.rack` on the stable address of the tapped device. MIXER'
 BACK returns to MIXER. Each chain has its own DEVICE PANEL and PLUGIN XY (`track.rack.editor` / `track.rack.xy`,
 `mixer.busFx.editor` / `mixer.busFx.xy`), so their BACK returns to it (gui/screens/effects/ChainScreens.h). Both effect
 pickers use that address.
-Dragging a grip in TRACK MENU sends `fx.placeDevice` with the source and destination addresses. After the move, empty
-places go behind the devices, so a drop on an empty place closes the gap.
-The TRACK row follows the track’s insert order, up to one empty place after the last device. An empty place between
-devices (an import, or an effect chosen on a later FX page) shows as a place to add until a device moves. `fx.moveDevice` takes
-the address and direction (−1 or +1). It swaps with the next device in that direction, skipping empty places, and
-refuses an empty address or a device with no device beyond it. When another track leaves the selection past the
-end of the chain, the rack selects that track’s last device, or its empty first place.
+`fx.placeDevice` takes the addresses of a device and of the place it moves to, both in the same chain: a track’s, SEND’s
+or MASTER’s. Dragging a grip in TRACK MENU sends it, and so do dragging a device along the rack’s row and SHIFT + a turn of
+the selector (one place per detent). After a move the empty places are behind the devices, so a grip dropped on an empty
+place in TRACK MENU closes the gap.
+SHIFT + turn opens and moves the device under the selector's ring. An empty place there moves nothing. With the ring on a
+rack key or in the body the open device moves, except that on DYNAMIC EQ the turn picks a band until the selector is on the
+device row, so tap the device first.
+A drag in the rack selects the device at the touch and is still a tap within 25 px. Past that it outlines the place the lift
+takes: that of the last device passed, or the device's own. An empty place between devices is passed over. A lift well off
+the row leaves the device where it was. The on / bypassed dot (the right 44 lpx) toggles BYPASS at the touch and starts no
+drag.
+Each row follows its chain’s order. The TRACK row shows up to one empty place after the last device, SEND and MASTER all
+four and six places. An empty place between devices (an import, an effect chosen on a later FX page, or a device removed
+from SEND or MASTER) shows as a place to add until a device moves. `fx.moveDevice` takes the address and direction (−1 or
++1), as the MOVE keys do. The device swaps with the next one in that direction, skipping empty places. An empty address or
+a device with no device beyond it is refused. When another track leaves the selection past the end of the chain, the rack
+selects that track’s last device, or its empty first place.
 `fx.removeDevice` clears the addressed effect in one undo step. The chain fits the plug-in’s touch panel beside its controls. The upper-right expand arrows open it at native size. XY PAD opens the selected device’s own pad. The X and Y selectors list its visible, writable parameters. Lifting a finger leaves the values in place. Assignments are saved with the project and follow the device when it moves. LV2 assignments use the control’s port symbol across plug-in updates. Playing another track pad keeps the current insert’s XY pad open.
 BACK returns to the same device. The plug icon opens the picker and × removes the selected plug-in.
 

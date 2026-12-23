@@ -2266,13 +2266,16 @@ TEST_CASE("a SCALE pad hit under a held step puts its pitch there, and the relea
     const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {2}, 3};
     REQUIRE(r.bus.execute(std::make_unique<edit::SetStepCell>(at, lit)));
     r.tap(Control::PadModeScale);
+    const auto value = [&](int step, LockSlot slot) {
+        const auto* lock = pat.lock(step, 2, slot);
+        return lock != nullptr ? lock->value : -1.0;
+    };
 
     r.press(Control::Step4); // lit
     r.tap(Control::Pad5);
-    CHECK(pat.lock(3, 2, LockSlot::MidiNote)->value == 64.0);
+    CHECK(value(3, LockSlot::MidiNote) == 64.0);
     r.release(Control::Step4);
     CHECK(pat.cells[2][3] == lit); // still lit, its own trigger, velocity and timing
-    REQUIRE(pat.lock(3, 2, LockSlot::MidiNote) != nullptr);
     CHECK(locksOf(pat, 3).size() == 1);
     REQUIRE(r.perf.undo());
     CHECK(pat.locks.empty());
@@ -2288,21 +2291,19 @@ TEST_CASE("a SCALE pad hit under a held step puts its pitch there, and the relea
     for (const int step : {5, 7})
     {
         CHECK(pat.cells[2][static_cast<std::size_t>(step)].trig == model::Trig::Full);
-        REQUIRE(pat.lock(step, 2, LockSlot::MidiNote) != nullptr);
-        CHECK(pat.lock(step, 2, LockSlot::MidiNote)->value == 60.0);
-        REQUIRE(pat.lock(step, 2, LockSlot::Note3) != nullptr);
-        CHECK(pat.lock(step, 2, LockSlot::Note2)->value == 4.0);
-        CHECK(pat.lock(step, 2, LockSlot::Note3)->value == 7.0);
-        CHECK(pat.lock(step, 2, LockSlot::Note4)->value == 0.0);
+        CHECK(value(step, LockSlot::MidiNote) == 60.0);
+        CHECK(value(step, LockSlot::Note2) == 4.0);
+        CHECK(value(step, LockSlot::Note3) == 7.0);
+        CHECK(value(step, LockSlot::Note4) == 0.0);
     }
     // The next hold starts over.
     r.press(Control::Step6);
     r.tap(Control::Pad3);
     r.release(Control::Step6);
     CHECK(pat.cells[2][5].trig == model::Trig::Full);
-    CHECK(pat.lock(5, 2, LockSlot::MidiNote)->value == 62.0);
-    CHECK(pat.lock(5, 2, LockSlot::Note2) == nullptr);
-    CHECK(pat.lock(7, 2, LockSlot::Note2)->value == 4.0);
+    CHECK(value(5, LockSlot::MidiNote) == 62.0);
+    CHECK(value(5, LockSlot::Note2) == -1.0);
+    CHECK(value(7, LockSlot::Note2) == 4.0);
 
     r.press(Control::Shift); // SHIFT + pad pauses the track: no note for the step
     const auto now = pat;

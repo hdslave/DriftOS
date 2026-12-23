@@ -4,12 +4,16 @@
 // (RELIABILITY_KILLS=<n>, default 40; the deep run is 1000).
 #include "services/store/AtomicWriter.h"
 
+#include "base/os/File.h"
+#include "unit/services/FileSizeLimit.h"
+
 #include <catch_amalgamated.hpp>
 
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -274,6 +278,67 @@ TEST_CASE("store: a writer that is not committed leaves nothing behind", "[servi
     stage(twice, 1);
     REQUIRE(twice.commit().ok());
     CHECK_FALSE(twice.commit().ok());
+}
+
+TEST_CASE("store: a staging folder that cannot be made is refused by name and reason, its path only for the log",
+          "[services][store]")
+{
+    const auto dir = scratch("no-staging");
+    const std::string name(240, 'a'); // fits, but not with the staging folder's suffix
+    AtomicWriter w(dir / (name + ".sixteen"));
+    for (const auto& r : {w.writeFile("project.cbor", "{}"), w.commit()})
+    {
+        REQUIRE_FALSE(r.ok());
+        INFO(r.error().message);
+        CHECK(r.error().message.starts_with("Could not save " + name + ": "));
+        CHECK(r.error().message.find(dir.string()) == std::string::npos);
+        CHECK(r.error().message.find(".tmp-") == std::string::npos);
+        CHECK(r.error().detail.find((dir / name).string() + ".sixteen.tmp-") != std::string::npos);
+        CHECK(r.error().code == ENAMETOOLONG);
+    }
+    CHECK(leftovers(dir, "-", true) == 0);
+
+    // The reason of a write that fails later can be told without its path too.
+    AtomicWriter later(dir / "Song.sixteen");
+    const auto r = later.writeFile(std::string(300, 'b'), "x");
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().code == ENAMETOOLONG);
+    CHECK(base::os::systemReason(EROFS) == "the disk is read-only");
+    CHECK(base::os::systemReason(ENOSPC) == "the disk is full");
+    CHECK(base::os::systemReason(ENOSPC, "the USB stick") == "the USB stick is full");
+    CHECK(base::os::systemReason(EIO, "the USB stick") == "the disk could not be read or written"); // perhaps another
+}
+
+TEST_CASE("store: a file that cannot be copied keeps the system's reason", "[services][store]")
+{
+    const auto dir = scratch("copy-reason");
+    const std::string sound(65536 + 100, 's');
+    writeText(dir / "from" / "samples" / "loop.wav", sound);
+    {
+        AtomicWriter w(dir / "Song.sixteen");
+        const auto full = [&] {
+            const FileSizeLimit limit(4096); // the disk fills part-way
+            return w.copyOver(dir / "from");
+        }();
+        REQUIRE_FALSE(full.ok());
+        CHECK(full.error().code == EFBIG);
+        const auto gone = w.linkIn("kick.wav", dir / "from" / "gone.wav");
+        REQUIRE_FALSE(gone.ok());
+        CHECK(gone.error().code == ENOENT);
+    }
+    AtomicWriter w(dir / "Song.sixteen");
+    REQUIRE(w.copyOver(dir / "from").ok());
+    CHECK(readText(w.stagingFolder() / "samples" / "loop.wav") == sound);
+    const auto twice = w.linkIn("samples/loop.wav", dir / "from" / "samples" / "loop.wav");
+    REQUIRE_FALSE(twice.ok());
+    CHECK(twice.error().code == EEXIST);
+    if (::geteuid() == 0)
+        return; // folder permissions do not stop root
+    fs::permissions(w.stagingFolder(), fs::perms::owner_read | fs::perms::owner_exec);
+    const auto noFolder = w.linkIn("source/original.prj", dir / "from" / "samples" / "loop.wav");
+    fs::permissions(w.stagingFolder(), fs::perms::owner_all);
+    REQUIRE_FALSE(noFolder.ok());
+    CHECK(noFolder.error().code == EACCES); // of the folder it needs, not of the file that is then not there
 }
 
 TEST_CASE("store: single files are replaced atomically and leftovers are recovered at start-up", "[services][store]")

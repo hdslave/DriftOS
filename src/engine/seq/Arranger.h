@@ -26,15 +26,21 @@
 //     playing → jump to it after the current row's repeats. STOP returns the cue to row 1.
 //   - locate16th(pos) (incoming SPP in song mode, ARR-008): the row and pass that contain pos are cued (stopped) or
 //     jumped to at the next pattern end (playing); the position snaps to that pass's start.
-//   - A new plan keeps the playing row index and its passes left (clamped to the new repeats); rows past the new end
-//     end the song at the next pattern end. While switching is blocked (SCN-023) a row that needs a switch holds.
+//   - A new plan keeps the playing row and the passes played: what is left follows from the row's new repeats, at least
+//     the current pass. Its edits say where the row went when others came, went or moved. A deleted playing row plays
+//     its pass to the end; then the row now in its place starts (none: the song ends), unless UNDO brought it back.
+//   - A cued or queued row is followed in the same way: once deleted, the row in its place is cued or queued (none: the
+//     top of the song is cued, nothing is queued), unless UNDO brings it back. The cue at the top stays at the top.
+//   - A plan without rows ends the song but not the transport: the pattern loops, and new rows start from row 1.
+//   - While switching is blocked (SCN-023) a row that needs a switch holds; those passes count as played.
 //   - Song end with stop: the transport stops at the block after the end boundary (≤ 63 frames of the wrapped pass).
 //
 // Song position (SPP out, ARR-008): startPpq16[row] + passes done × pass length + sixteenths into the pass, so at every
 // row start it equals the arrangement plan's start table entry.
 //
 // Real-time: noexcept, no allocation; per block O(1) (a few compares, one boundary computation while the song plays,
-// one request per row change). The row lookup of locate16th is a binary search (≤ 10 steps, only on a locate).
+// one request per row change). The row lookup of locate16th is a binary search (≤ 10 steps, only on a locate); a new
+// plan costs a few compares for each of its edits (one, or those of an UNDO that takes back several).
 #pragma once
 
 #include "engine/BlockBuffers.h"
@@ -49,8 +55,8 @@ namespace engine::seq
 {
 struct RowState
 {
-    std::int16_t row = -1;        // the playing row, −1 = the song does not play
-    std::uint8_t remaining = 0;   // passes left in it, the current one included
+    std::int16_t row = -1;        // the playing row, −1 = the song does not play or this row was deleted
+    std::uint8_t remaining = 0;   // passes left in it, the current one included; 0 = the song does not play
     std::uint8_t repeats = 0;
     std::int16_t cued = 0;        // the row PLAY starts from while the song does not play
 };
@@ -63,7 +69,7 @@ public:
 
     // ---- step 1 (the bridge drain) ----
     bool refusesSwitch(float queueValue) const noexcept;      // a manual switch request while song mode is on
-    void install(const ArrangementPlan*) noexcept;            // installed in kArrangementSlot (process() calls it)
+    void install(const ArrangementPlan*) noexcept;            // a new plan, once each: it follows the plan's edits
     void setSongMode(bool) noexcept;                          // project.playArrangement (ARR-004)
     void setLoop(bool) noexcept;                              // 0 stop / 1 loop at the end (preference, ARR-005)
     double startFrom(int row, bool playing) noexcept;          // returns the cued row's BPM (0 = keep tempo or jump queued)
@@ -105,21 +111,34 @@ public:
     std::uint32_t rowChanges() const noexcept { return rowChanges_; } // rows entered so far (diagnostics, tests)
 
 private:
+    // A row the song holds on to while the list is edited: the playing, the queued or the cued one.
+    struct HeldRow
+    {
+        int row = -1;               // −1 = none; deleted: the place it left, where the next row stands (or no row)
+        int done = 0;               // the passes played in it (may exceed its repeats)
+        bool deleted = false;
+        std::uint32_t deletion = 0; // by this deletion (RowEdit::deletion): its UNDO brings the row back
+        std::uint32_t above = 0;    // the later deletions that took a row above that place, a bit each (number % 32)
+
+        void follow(const model::RowEdit&) noexcept;
+        int passes() const noexcept { return deleted ? 0 : done; } // the row in its place starts with its first pass
+    };
     bool advance(const BlockContext& ctx, const BlockBuffers::Timing& timing, ScenePatternSwitcher& sw) noexcept;
     bool settle(const BlockContext& ctx, const BlockBuffers::Timing& timing, double tempoBefore,
                 double tempoNow, double& tempo) noexcept;
     void cue(ScenePatternSwitcher& sw) noexcept;              // stopped: the cued row's scene/pattern now
-    void enterRow(ScenePatternSwitcher& sw, int row, int remaining, double at) noexcept;
+    void enterRow(ScenePatternSwitcher& sw, int row, int done, double at) noexcept;
     bool needsSwitch(const ScenePatternSwitcher& sw, int row) const noexcept;
     int repeatsOf(int row) const noexcept;
-    void resetCue() noexcept;
+    int passAfter(const HeldRow&) const noexcept;             // the pass (0-based) that plays after those done
+    HeldRow cued() const noexcept;                            // the row and pass PLAY starts from
 
     const ArrangementPlan* plan_ = nullptr; // the installed plan last seen (owned by the swap table)
     bool songMode_ = false, loop_ = false, active_ = false;
     bool playing_ = false;                   // the transport played the last block (SPP: jump or cue)
-    int row_ = 0, remaining_ = 0;            // the playing row and its passes left (current included)
-    int cueRow_ = 0, cueRemaining_ = 0;      // what PLAY starts from (0 = the row's repeats)
-    int jumpRow_ = -1, jumpRemaining_ = 0;   // startFrom / locate while playing
+    HeldRow now_ {};                         // the playing row (while active_)
+    HeldRow jump_ {};                        // startFrom / locate while playing
+    HeldRow cue_ {};                         // startFrom / locate while stopped (none = the top of the song)
     bool jumpAtRowEnd_ = false;              // SHIFT + push waits for all repeats, SPP waits for the current pass
     double passStart_ = 0.0;                 // PPQ where the current pass of the row began
     double lastPpq_ = 0.0;                   // the next block's p0 (songPosition16th)
