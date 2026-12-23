@@ -9,28 +9,30 @@
 
 namespace dsp
 {
-namespace
+void RelationFinder::Correlation::begin() noexcept
 {
-// The correlation of x[at, at + n) with y[at + lag, …) for lags from −most to +most.
-void correlate(const float* x, const float* y, int at, int n, int most, float* out) noexcept
-{
-    const double ex = static_cast<double>(dot(x + at, x + at, n));
-    double ey = 0.0; // of y under the window, carried along
+    ex = static_cast<double>(dot(x + at, x + at, n));
+    ey = 0.0;
     for (int i = 0; i < n; ++i)
         ey += static_cast<double>(y[at - most + i]) * static_cast<double>(y[at - most + i]);
-    const auto record = [&](int lag, float xy) {
+    lag = -most;
+}
+
+bool RelationFinder::Correlation::run(int lags) noexcept
+{
+    const auto record = [this](int place, float xy) {
         const double all = ex * std::max(ey, 0.0);
-        out[lag + most] = all > 1e-20 ? static_cast<float>(static_cast<double>(xy) / std::sqrt(all)) : 0.0f;
-        if (lag < most)
+        out[place + most] = all > 1e-20 ? static_cast<float>(static_cast<double>(xy) / std::sqrt(all)) : 0.0f;
+        if (place < most)
         {
-            const auto gone = static_cast<double>(y[at + lag]), come = static_cast<double>(y[at + lag + n]);
+            const auto gone = static_cast<double>(y[at + place]), come = static_cast<double>(y[at + place + n]);
             ey += come * come - gone * gone;
         }
     };
     // Four neighbouring lags share the reference window. Each sum has dot()'s four lanes and reduction order.
     using base::simd::F32x4;
-    int lag = -most;
-    for (; lag + 3 <= most && n % 4 == 0; lag += 4)
+    const int end = std::min(lag + lags, most + 1);
+    for (; lag + 3 <= most && lag < end && n % 4 == 0; lag += 4)
     {
         auto a = F32x4::zero(), b = a, c = a, d = a;
         for (int i = 0; i < n; i += 4)
@@ -47,10 +49,10 @@ void correlate(const float* x, const float* y, int at, int n, int most, float* o
         record(lag + 2, horizontalSum(c));
         record(lag + 3, horizontalSum(d));
     }
-    for (; lag <= most; ++lag)
+    for (; lag < end; ++lag)
         record(lag, dot(x + at, y + at + lag, n));
+    return lag > most;
 }
-} // namespace
 
 void RelationFinder::prepare() // rt-ok: message thread
 {
@@ -79,48 +81,104 @@ void RelationFinder::prepare() // rt-ok: message thread
 
 SignalRelation RelationFinder::find(Span first, Span second, double sampleRate) noexcept
 {
+    begin(first, second, sampleRate);
+    while (working())
+        work();
+    return result_;
+}
+
+// Without the mean; gives the power.
+float RelationFinder::centre(Span x, std::array<float, kSamples>& out) noexcept
+{
+    double sum = 0.0;
+    for (const float v : x)
+        sum += static_cast<double>(v);
+    const auto mean = static_cast<float>(sum / kSamples);
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = x[i] - mean;
+    return dot(out.data(), out.data(), kSamples) / kSamples;
+}
+
+// Gives the power of what lies under the low-pass.
+float RelationFinder::thin(const std::array<float, kSamples>& x, std::array<float, kPoints>& out) const noexcept
+{
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = dot(x.data() + i * kThin, lowPass_.data(), kTaps);
+    return dot(out.data(), out.data(), kPoints) / kPoints;
+}
+
+void RelationFinder::begin(Span first, Span second, double sampleRate) noexcept
+{
+    result_ = {};
+    stage_ = Stage::Done;
     if (window_.empty())
-        return {};
+        return;
     // It takes both signals to measure a relation. A missing channel is commonly a ring of zeros.
     const auto silent = [](Span x) {
         return x.front() == 0.0f && std::all_of(x.begin(), x.end(), [](float sample) { return sample == 0.0f; });
     };
     if (silent(first) || silent(second))
-        return {};
-    // Without the mean; the power of all of it and of what lies under the low-pass.
-    const auto centred = [](Span x, std::array<float, kSamples>& out)
-    {
-        double sum = 0.0;
-        for (const float v : x)
-            sum += static_cast<double>(v);
-        const auto mean = static_cast<float>(sum / kSamples);
-        for (std::size_t i = 0; i < out.size(); ++i)
-            out[i] = x[i] - mean;
-        return dot(out.data(), out.data(), kSamples) / kSamples;
-    };
-    const auto thinned = [this](const std::array<float, kSamples>& x, std::array<float, kPoints>& out)
-    {
-        for (std::size_t i = 0; i < out.size(); ++i)
-            out[i] = dot(x.data() + i * kThin, lowPass_.data(), kTaps);
-        return dot(out.data(), out.data(), kPoints) / kPoints;
-    };
-    const float allA = centred(first, first_), lowA = thinned(first_, a_);
-    if (lowA < kFloor)
-        return {};
-    const float allB = centred(second, second_), lowB = thinned(second_, b_);
-    if (lowB < kFloor)
-        return {};
-    SignalRelation r {offset(sampleRate), {}};
-    if (lowA >= 4e-4f * allA && lowB >= 4e-4f * allB)
-        r.phase = phase(sampleRate);
-    return r;
+        return;
+    rate_ = sampleRate;
+    allFirst_ = centre(first, first_);
+    allSecond_ = centre(second, second_);
+    stage_ = Stage::ThinFirst;
 }
 
-RelationFinder::Peak RelationFinder::refine(int lag, float sign, int from, int count) const noexcept
+void RelationFinder::work() noexcept
+{
+    constexpr int kLags = 56; // of the coarse correlation: as much as a refinement
+    switch (stage_)
+    {
+    case Stage::ThinFirst:
+        lowFirst_ = thin(first_, a_);
+        stage_ = lowFirst_ < kFloor ? Stage::Done : Stage::ThinSecond;
+        break;
+    case Stage::ThinSecond:
+        lowSecond_ = thin(second_, b_);
+        stage_ = lowSecond_ < kFloor ? Stage::Done : Stage::Coarse;
+        if (stage_ == Stage::Coarse)
+            beginOffset();
+        break;
+    case Stage::Coarse:
+        if (correlation_.run(kLags))
+        {
+            choosePeaks();
+            stage_ = Stage::Up;
+        }
+        break;
+    case Stage::Up:
+        up_ = refine(upLag_, 1.0f);
+        stage_ = Stage::Down;
+        break;
+    case Stage::Down:
+        down_ = refine(downLag_, -1.0f);
+        choosePolarity();
+        break;
+    case Stage::Search:
+        search();
+        break;
+    case Stage::Spectra:
+        transform(half_++);
+        if (half_ == kHalves)
+            stage_ = Stage::Angle;
+        break;
+    case Stage::Angle:
+        result_.phase = phase();
+        stage_ = Stage::Done;
+        break;
+    case Stage::Done:
+        break;
+    }
+}
+
+RelationFinder::Peak RelationFinder::refine(int lag, float sign) const noexcept
 {
     std::array<float, 2 * kFine + 1> fine {};
     const int centre = lag * kThin;
-    correlate(first_.data(), second_.data() + centre, from, count, kFine, fine.data());
+    Correlation near {first_.data(), second_.data() + centre, from_, count_, kFine, 0, fine.data()};
+    near.begin();
+    near.run(2 * kFine + 1);
     int top = 1;
     for (int i = 1; i < 2 * kFine; ++i)
         if (sign * fine[static_cast<std::size_t>(i)] > sign * fine[static_cast<std::size_t>(top)])
@@ -133,79 +191,106 @@ RelationFinder::Peak RelationFinder::refine(int lag, float sign, int from, int c
     return {static_cast<double>(centre + top - kFine) + static_cast<double>(part), m - 0.25f * (l - h) * part};
 }
 
-SignalOffset RelationFinder::offset(double sampleRate) noexcept
+void RelationFinder::beginOffset() noexcept
 {
-    const int most = std::min(static_cast<int>(std::lround(0.02 * sampleRate / kThin)), kMostLag - 1);
+    most_ = std::min(static_cast<int>(std::lround(0.02 * rate_ / kThin)), kMostLag - 1);
     // One lag more on either side, so that a peak at the end is one.
-    const int reach = most + 1, n = (kPoints - 2 * reach - 1) / 4 * 4;
-    correlate(a_.data(), b_.data(), reach, n, reach, likeness_.data());
-    const auto at = [&](int lag) { return likeness_[static_cast<std::size_t>(lag + reach)]; };
+    const int reach = most_ + 1, n = (kPoints - 2 * reach - 1) / 4 * 4;
+    correlation_ = {a_.data(), b_.data(), reach, n, reach, 0, likeness_.data()};
+    correlation_.begin();
     // The samples themselves, over all that every lag of the refinement has.
-    const int from = (reach + 1) * kThin + kFine, count = (kSamples - 2 * from) / 4 * 4;
-    // The highest either way up, measured at the samples: a coarse peak can be far under its own height (a tone near
-    // 4 kHz has under 3 coarse points a turn), so neither the coarse heights nor their order are taken as they are.
-    int upLag = 0, downLag = 0;
-    for (int lag = -most; lag <= most; ++lag)
-    {
-        upLag = at(lag) > at(upLag) ? lag : upLag;
-        downLag = at(lag) < at(downLag) ? lag : downLag;
-    }
-    const auto up = refine(upLag, 1.0f, from, count), down = refine(downLag, -1.0f, from, count);
-    SignalOffset r;
-    r.inverted = down.height > 1.15f * up.height;
-    const float sign = r.inverted ? -1.0f : 1.0f;
-    auto best = r.inverted ? down : up;
-    if (best.height < kLikeness)
-        return {};
-    // Outward from 0: the smallest of those that fit as well. A coarse peak is a candidate down to 0.35 of the highest
-    // (what the grid shows of a 4 kHz peak at worst, 0.42). Measured, a candidate moves up to kFine samples, so the
-    // search goes on until no coarse lag further out can come nearer than the one found.
-    const float coarse = sign * at(r.inverted ? downLag : upLag);
-    int tries = 0;
-    auto chosen = best;
-    bool found = false;
-    for (int d = 0; d <= most && tries < kMostTries; ++d)
-    {
-        if (found && d * kThin - kFine > std::abs(chosen.samples))
-            break;
-        for (const int l : {d, -d})
-        {
-            const float v = sign * at(l);
-            if ((d == 0 && l != 0) || v < 0.35f * coarse || v < sign * at(l - 1) || v < sign * at(l + 1))
-                continue;
-            // The strongest coarse candidate was already refined to choose the polarity.
-            const auto p = l == (r.inverted ? downLag : upLag) ? (r.inverted ? down : up)
-                                                               : refine(l, sign, from, count);
-            ++tries;
-            best = p.height > best.height ? p : best;
-            if (p.height >= 0.97f * best.height && (! found || std::abs(p.samples) < std::abs(chosen.samples)))
-            {
-                chosen = p;
-                found = true;
-            }
-        }
-    }
-    if (! found || chosen.height < 0.97f * best.height)
-        chosen = best;
-    r.valid = true;
-    r.samples = chosen.samples;
-    r.likeness = std::min(chosen.height, 1.0f);
-    return r;
+    from_ = (reach + 1) * kThin + kFine;
+    count_ = (kSamples - 2 * from_) / 4 * 4;
 }
 
-PhaseAngle RelationFinder::phase(double sampleRate) noexcept
+// The highest either way up, to be measured at the samples: a coarse peak can be far under its own height (a tone near
+// 4 kHz has under 3 coarse points a turn), so neither the coarse heights nor their order are taken as they are.
+void RelationFinder::choosePeaks() noexcept
+{
+    upLag_ = downLag_ = 0;
+    for (int lag = -most_; lag <= most_; ++lag)
+    {
+        upLag_ = coarse(lag) > coarse(upLag_) ? lag : upLag_;
+        downLag_ = coarse(lag) < coarse(downLag_) ? lag : downLag_;
+    }
+}
+
+void RelationFinder::choosePolarity() noexcept
+{
+    result_.offset.inverted = down_.height > 1.15f * up_.height;
+    sign_ = result_.offset.inverted ? -1.0f : 1.0f;
+    best_ = chosen_ = result_.offset.inverted ? down_ : up_;
+    distance_ = tries_ = 0;
+    behind_ = found_ = false;
+    stage_ = Stage::Search;
+    if (best_.height < kLikeness)
+    {
+        result_.offset = {};
+        endOffset();
+    }
+}
+
+// Outward from 0: the smallest of those that fit as well. A coarse peak is a candidate down to 0.35 of the highest
+// (what the grid shows of a 4 kHz peak at worst, 0.42). Measured, a candidate moves up to kFine samples, so the
+// search goes on until no coarse lag further out can come nearer than the one found.
+void RelationFinder::search() noexcept
+{
+    const int strongest = result_.offset.inverted ? downLag_ : upLag_;
+    const float least = 0.35f * (sign_ * coarse(strongest));
+    bool measured = false; // one of them
+    while (! measured)
+    {
+        if (! behind_ && (distance_ > most_ || tries_ >= kMostTries ||
+                          (found_ && distance_ * kThin - kFine > std::abs(chosen_.samples))))
+        {
+            if (! found_ || chosen_.height < 0.97f * best_.height)
+                chosen_ = best_;
+            result_.offset.valid = true;
+            result_.offset.samples = chosen_.samples;
+            result_.offset.likeness = std::min(chosen_.height, 1.0f);
+            endOffset();
+            return;
+        }
+        const int lag = behind_ ? -distance_ : distance_;
+        const bool twice = behind_ && distance_ == 0; // 0 has no other side
+        distance_ += behind_ ? 1 : 0;
+        behind_ = ! behind_;
+        const float v = sign_ * coarse(lag);
+        if (twice || v < least || v < sign_ * coarse(lag - 1) || v < sign_ * coarse(lag + 1))
+            continue;
+        // The strongest coarse candidate was already refined to choose the polarity.
+        measured = lag != strongest;
+        const auto p = measured ? refine(lag, sign_) : result_.offset.inverted ? down_ : up_;
+        ++tries_;
+        best_ = p.height > best_.height ? p : best_;
+        if (p.height >= 0.97f * best_.height && (! found_ || std::abs(p.samples) < std::abs(chosen_.samples)))
+        {
+            chosen_ = p;
+            found_ = true;
+        }
+    }
+}
+
+void RelationFinder::endOffset() noexcept
+{
+    half_ = 0;
+    stage_ = lowFirst_ >= 4e-4f * allFirst_ && lowSecond_ >= 4e-4f * allSecond_ ? Stage::Spectra : Stage::Done;
+}
+
+void RelationFinder::transform(int half) noexcept
+{
+    auto &re = re_[static_cast<std::size_t>(half)], &im = im_[static_cast<std::size_t>(half)];
+    for (std::size_t i = 0; i < re.size(); ++i)
+    {
+        re[i] = a_[i + static_cast<std::size_t>(half * kStep)] * window_[i];
+        im[i] = b_[i + static_cast<std::size_t>(half * kStep)] * window_[i];
+    }
+    fft_.forward(re.data(), im.data());
+}
+
+PhaseAngle RelationFinder::phase() const noexcept
 {
     using Bin = std::complex<float>;
-    for (int h = 0; h < kHalves; ++h)
-    {
-        auto &re = re_[static_cast<std::size_t>(h)], &im = im_[static_cast<std::size_t>(h)];
-        for (std::size_t i = 0; i < re.size(); ++i)
-        {
-            re[i] = a_[i + static_cast<std::size_t>(h * kStep)] * window_[i];
-            im[i] = b_[i + static_cast<std::size_t>(h * kStep)] * window_[i];
-        }
-        fft_.forward(re.data(), im.data());
-    }
     // One transform holds both signals' spectra: the even part is the first's, the odd one i times the second's.
     const auto bins = [this](int h, int k)
     {
@@ -215,7 +300,7 @@ PhaseAngle RelationFinder::phase(double sampleRate) noexcept
         const Bin sum = z + y, difference = z - y;
         return std::pair {0.5f * sum, Bin {0.5f * difference.imag(), -0.5f * difference.real()}};
     };
-    const double perBin = sampleRate / kThin / kSize;
+    const double perBin = rate_ / kThin / kSize;
     const int low = std::max(static_cast<int>(std::ceil(20.0 / perBin)), 2),
               high = std::min(static_cast<int>(4000.0 / perBin), kSize / 2 - 2);
     int best = 0;
