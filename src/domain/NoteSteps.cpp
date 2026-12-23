@@ -124,7 +124,8 @@ std::optional<int> stepKeyOf(const model::Track& track, int semitones, bool ownT
 
 double stepPitchOf(const model::Project& project, base::Scope track, int semitones)
 {
-    return std::clamp(params::get(project, params::ParamId::PlaybackPitch, track).value_or(0.0) + semitones, -kMaxPitch,
+    const auto of = [&](params::ParamId id) { return params::get(project, id, track).value_or(0.0); };
+    return std::clamp(of(params::ParamId::PlaybackPitch) + semitones - of(params::ParamId::SeqTranspose), -kMaxPitch,
                       kMaxPitch);
 }
 
