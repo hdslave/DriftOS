@@ -869,7 +869,7 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 - The [single-track editor](index.html#generate) and [eight-track listening lab](generator.html) illustrate GENERATE in the browser. Use DriftOS to check the timing and sound of your project.
 - The stock comparison draws on DriftOS’s import and export code, Pioneer DJ’s operating instructions and the [firmware 1.60 addendum](https://www.bhphotovideo.com/lit_files/775211.pdf) (PDF hosted by B&H). See page 13 for sync sources.
 - Smaller changes: the same source code, and freesp16's list of what is [new compared to the stock software](https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx).
-- The screenshots come from DriftOS main at `6a7830e7`, drawn by the software renderer on Linux with test projects and generated test sounds. All but the theme pictures in chapter 02 use SP-16 CLASSIC. Chord Mode in chapter 07 (`78d37aff`) is an older picture that still matches. The SLICE screen in chapter 06 is newer and shows main.
+- The screenshots come from DriftOS main at `6a7830e7`, drawn by the software renderer on Linux with test projects and generated test sounds. All but the theme pictures in chapter 02 use SP-16 CLASSIC. Chord Mode in chapter 07 (`78d37aff`) is an older picture that still matches. The SLICE screen in chapter 06, TRACK MENU in chapter 04 and the GENERATE pictures are newer and show main.
 - DriftOS changes often. Where this page and the app disagree, the app is right.
 
 ## About these pictures
@@ -890,10 +890,11 @@ tools do not generate. `img/caustics.svg`, `img/wave.svg` and `img/wave-lime.svg
 
 `img/home-themes.gif` is a copy of `.github/screenshots/home-themes.gif`. The `img/shot-*.webp` files show SP-16 CLASSIC
 at 1280 × 768. They were captured with `GuiHost::writeScreenshot` on a Linux headless build of main at `6a7830e7`, and so
-were `img/generate-perform.png` and `img/generate-library.png` (800 × 480) and every frame of the theme animation. Two differ:
+was every frame of the theme animation. The three GENERATE pictures, `img/generate-*.png` (800 × 480), are software renders
+of the app's own screens with a test project, scaled down from 1280 × 768. Three more differ:
 `shot-chord-mode.webp` comes from `78d37aff`, on a new MIDI track after step 3 of the Am9 walkthrough, and was checked
 against the same build. `shot-track-slice.webp` is a software render of the SLICE screen in the test build that
-introduced it on main. TRACK MENU
+introduced it on main. `shot-track-menu.webp` was drawn the same way after GENERATE got its own card there. TRACK MENU
 has four effects on track 1 with LO-FI bypassed. To take the frames again on the desktop,
 choose SP-16 CLASSIC under UTILITY › DISPLAY › THEME and use a window scale of 1.6.
 
