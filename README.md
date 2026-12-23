@@ -1151,7 +1151,7 @@ where every kind of file goes and which program opens what.
 
 ### More about the boot menu and shutdown
 
-Other boot menus can launch DriftOS with their usual splash. The VHS transition uses the menu bundled with DriftOS, and
+Some other boot menus can launch DriftOS too, with their usual splash. The VHS transition uses the menu bundled with DriftOS, and
 rear **POWER** shutdown needs boot menu v1.3.0 or later. [Boot menu releases](https://github.com/freesp16/bootmenu/releases)
 
 The boot menu uses the executable's filename as the app ID, so `freesp16` and `driftos` can sit side by
@@ -1586,9 +1586,10 @@ the wrong cable. Try one cable at a time or use separate subnets.
 ## Install CLAP plug-ins
 
 All plug-ins are in `Plugins/` at the root of the stick. DriftOS comes with thirteen instruments and one dedicated
-effect, and puts them there when it starts. An update changes only the copies that DriftOS put there. A plug-in that you
-added or changed stays as it is. To get the one from the ZIP instead, delete yours and copy the ZIP again. A bundled
-plug-in that you only delete stays away until then.
+effect, and puts them there when it starts. An update replaces a plug-in only when the file is an unchanged version from
+an earlier DriftOS ZIP or release, and keeps the old one in `driftos-data/driftos/System/replaced-plugins/`, which you
+can delete. Any other plug-in stays as it is. To get the one from the ZIP instead, delete yours and copy the ZIP again. A
+bundled plug-in that you delete comes back with the next update.
 
 The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its ARM binary.
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
@@ -1616,9 +1617,9 @@ The stick ZIP puts each plug-in's documentation and licenses in its own folder u
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
 Fonic and Zilla include their own notices. The remaining eleven use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 `driftos-system/docs/PLUGINS.txt` lists the bundled versions and license paths.
-To add a plug-in made for the SP-16, extract its ZIP on the computer and drag what is *inside* its `Plugins` folder into
-`Plugins/` on the stick, not the folder itself: a Mac would replace your whole `Plugins/` with it. On Linux, install the
-CLAP build for your desktop architecture.
+To add a plug-in made for the SP-16, extract its ZIP on the computer. If there is a `Plugins` folder in it, open that. Drag
+what is inside into `Plugins/` on the stick. Never drag a `Plugins` folder itself onto the stick: a Mac would replace your
+whole `Plugins/` with it. On Linux, install the CLAP build for your desktop architecture.
 
 On the SP-16 and DJS-1000, DriftOS scans for CLAP and LV2 plug-ins before audio starts. Both pickers use
 the list in memory. Restart DriftOS to pick up changes to `Plugins/`. The first start after installing or

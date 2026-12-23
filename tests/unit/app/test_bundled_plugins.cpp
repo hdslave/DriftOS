@@ -125,11 +125,23 @@ TEST_CASE("bundled plug-ins: an update replaces only copies that an earlier ZIP 
         CHECK(text(stick.plugins / "Synth.clap") == "synth 3");
         CHECK(text(stick.replaced / "Old.clap") == "synth 1");
     }
-    SECTION("an empty file that a pulled stick left")
+    SECTION("two earlier versions with one name are both kept")
     {
-        write(stick.plugins / "Synth.clap", "");
+        write(stick.plugins / "A/Old.clap", "synth 1");
+        write(stick.plugins / "B/OLD.clap", "synth 2");
         CHECK(stick.start().updated == Names {"Synth.clap"});
-        CHECK(text(stick.plugins / "Synth.clap") == "synth 3");
+        CHECK(text(stick.plugins / "A/Synth.clap") == "synth 3");
+        CHECK(text(stick.replaced / "Old.clap") == "synth 1");
+        CHECK(text(stick.replaced / "OLD 2.clap") == "synth 2");
+    }
+    SECTION("a cut-off copy of the new version, and never a kept version for it")
+    {
+        const auto part = GENERATE("", "syn");
+        write(stick.plugins / "A/synth.clap", part);
+        write(stick.replaced / "Synth.clap", "synth 2");
+        CHECK(stick.start().updated == Names {"Synth.clap"});
+        CHECK(stick.files() == Files {{"Plugins/A/Synth.clap", "synth 3"}, {"Plugins/Drum.clap", "drum 3"},
+                                      {"driftos-data/driftos/System/replaced-plugins/Synth.clap", "synth 2"}});
     }
     CHECK_FALSE(fs::exists(stick.waiting));
 }
@@ -154,6 +166,94 @@ TEST_CASE("bundled plug-ins: a file of the user's stays, whatever its name", "[a
         CHECK(after.erase("Plugins/Drum.clap") == 1);
         CHECK(after == before);
     }
+}
+
+TEST_CASE("bundled plug-ins: a folder with a plug-in's name is the user's", "[app][package]")
+{
+    Stick stick;
+    stick.copyZip();
+    write(stick.plugins / "Synth.clap/readme.txt", "mine");
+    CHECK(stick.start().kept == Names {"Synth.clap"});
+    CHECK(stick.files() == Files {{"Plugins/Synth.clap/readme.txt", "mine"}, {"Plugins/Drum.clap", "drum 3"}});
+    CHECK_FALSE(fs::exists(stick.waiting));
+}
+
+TEST_CASE("bundled plug-ins: a cut-off plug-in stays, and the user learns which file to delete", "[app][package]")
+{
+    Stick stick;
+    stick.copyZip();
+    std::string elf(100, '\0'); // a 32-bit header that puts 2 sections of 40 bytes at 60
+    elf.replace(0, 6, std::string("\x7f" "ELF\1\1"));
+    elf[32] = 60, elf[46] = 40, elf[48] = 1;
+    write(stick.plugins / "Synth.clap", elf);
+    SECTION("a whole one is the user's")
+    {
+        CHECK(stick.start().kept == Names {"Synth.clap"});
+        CHECK_FALSE(fs::exists(stick.waiting));
+        return;
+    }
+    elf.resize(GENERATE(99, 30));
+    write(stick.plugins / "Synth.clap", elf);
+    for (int start = 0; start < 2; ++start)
+    {
+        const auto result = stick.start();
+        CHECK(result.cut == Names {"Synth.clap"});
+        CHECK(result.damaged.empty());
+        CHECK(app::pluginInstallNotice(result).size() == 2);
+        CHECK(text(stick.plugins / "Synth.clap") == elf);
+    }
+    fs::remove(stick.plugins / "Synth.clap");
+    fs::remove(stick.plugins / "Drum.clap"); // no longer on the list, so this is no copy that was cut off
+    const auto result = stick.start();
+    CHECK(result.installed == Names {"Synth.clap"});
+    CHECK(app::pluginInstallNotice(result).empty());
+    CHECK(stick.files() == Files {{"Plugins/Synth.clap", "synth 3"}});
+    CHECK_FALSE(fs::exists(stick.waiting));
+}
+
+TEST_CASE("bundled plug-ins: a file that someone put beside them stays there and changes nothing", "[app][package]")
+{
+    Stick stick;
+    stick.copyZip();
+    write(stick.waiting / "Mine.clap", "mine");
+    CHECK(stick.start().installed == Names {"Synth.clap", "Drum.clap"});
+    fs::remove(stick.plugins / "Drum.clap");
+    for (int start = 0; start < 2; ++start)
+    {
+        const auto result = stick.start();
+        CHECK(app::pluginInstallNotice(result).empty());
+        CHECK(stick.files() == Files {{"Plugins/Synth.clap", "synth 3"},
+                                      {"driftos-system/plug-ins-to-install/Mine.clap", "mine"},
+                                      {"driftos-system/plug-ins-to-install/list.tsv", "end\n"}});
+    }
+    stick.copyZip(); // the next ZIP
+    CHECK(stick.start().installed == Names {"Drum.clap"});
+}
+
+TEST_CASE("bundled plug-ins: replaced files can go to another file system", "[app][package]")
+{
+    // On the unit the boot menu mounts the data folder a second time, and a rename doesn't cross mounts.
+    const fs::path other = fs::path("/dev/shm") / ("bundled-plugins-" + std::to_string(::getpid()));
+    Stick stick;
+    std::error_code ec;
+    if (! fs::create_directories(other, ec))
+        SKIP("no second file system");
+    write(stick.root / "probe", "");
+    fs::rename(stick.root / "probe", other / "probe", ec);
+    fs::remove(stick.root / "probe");
+    if (ec != std::errc::cross_device_link)
+    {
+        fs::remove_all(other);
+        SKIP("no second file system");
+    }
+    stick.replaced = other / "replaced-plugins";
+    write(stick.plugins / "Synth.clap", "synth 2");
+    stick.copyZip();
+    CHECK(stick.start().updated == Names {"Synth.clap"});
+    CHECK(text(stick.replaced / "Synth.clap") == "synth 2");
+    CHECK_FALSE(fs::exists(stick.replaced / "Synth.clap.part"));
+    CHECK(stick.files() == Files {{"Plugins/Synth.clap", "synth 3"}, {"Plugins/Drum.clap", "drum 3"}});
+    fs::remove_all(other);
 }
 
 TEST_CASE("bundled plug-ins: a copy that was cut off installs what arrived and says so once", "[app][package]")

@@ -51,7 +51,7 @@ the cache. The stick includes Reverie’s [Chord Pads](../docs/chords.md) as `dr
 Set `MIDI_CHORD_SETS` to use a different bank in a custom build.
 An update replaces the bundled file. Personal sets in `Chords/User.tsv` are in the library, `driftos-data/driftos/`.
 
-DriftOS loads plug-ins from the stick's shared `Plugins/` and nowhere else, but the ZIP can't hold that folder. So at its
+Plug-ins belong in the stick's shared `Plugins/`, but the ZIP can't hold that folder. So at its
 next start DriftOS moves the `.clap` files in `plug-ins-to-install/` there (`src/app/BundledPlugins.cpp`). The packager
 writes `list.tsv` beside them: for each plug-in its file, SHA-256 and the earlier versions it may replace. These come from
 two lists.

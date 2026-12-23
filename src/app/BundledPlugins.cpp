@@ -6,7 +6,10 @@
 #include "base/os/File.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
+#include <cstdint>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <span>
@@ -28,6 +31,7 @@ struct Bundled
     std::string file, sha256;
     std::vector<std::string> names;   // the file names it has had, its own included, in lower case
     std::vector<std::string> shipped; // SHA-256 of the versions that ZIPs have brought
+    std::string lines;                // its part of the list
 };
 
 std::string lower(std::string s) // FAT32 file names are compared without ASCII case
@@ -57,6 +61,7 @@ std::optional<std::vector<Bundled>> readList(const fs::path& path)
         if (end == std::string_view::npos)
             return std::nullopt;
         const auto line = text.substr(0, end);
+        const auto whole = text.substr(0, end + 1);
         text.remove_prefix(end + 1);
         if (line == "end")
             return text.empty() ? std::optional(std::move(out)) : std::nullopt;
@@ -73,7 +78,7 @@ std::optional<std::vector<Bundled>> readList(const fs::path& path)
             if (split == std::string::npos || ! fileName(value.substr(0, split)))
                 return std::nullopt;
             const auto file = value.substr(0, split);
-            out.push_back({file, value.substr(split + 1), {lower(file)}, {}});
+            out.push_back({file, value.substr(split + 1), {lower(file)}, {}, {}});
         }
         else if (out.empty())
             return std::nullopt;
@@ -83,6 +88,7 @@ std::optional<std::vector<Bundled>> readList(const fs::path& path)
             out.back().shipped.push_back(value);
         else
             return std::nullopt;
+        out.back().lines += whole;
     }
     return std::nullopt;
 }
@@ -106,7 +112,48 @@ std::optional<std::string> sha256(const fs::path& path)
     return base::Sha256::hex(hash.finish());
 }
 
-// Every plug-in file below Plugins by its name in lower case, as deep as the plug-in scan looks.
+// Whether `part` holds the beginning of `whole` and nothing else: what is left when a copy of `whole` is cut off.
+bool beginningOf(const fs::path& part, const fs::path& whole)
+{
+    const auto a = base::os::InputFile::open(part.string()), b = base::os::InputFile::open(whole.string());
+    if (! a || ! b || a->size() >= b->size())
+        return false;
+    std::vector<std::byte> left(std::size_t {256} * 1024), right(left.size());
+    for (std::int64_t at = 0; at < a->size();)
+    {
+        const auto n = a->read(at, left.data(), left.size());
+        if (n == 0 || b->read(at, right.data(), n) != n || std::memcmp(left.data(), right.data(), n) != 0)
+            return false;
+        at += static_cast<std::int64_t>(n);
+    }
+    return true;
+}
+
+// Whether an ELF library ends before its section table, which linkers write last. It is then no complete plug-in.
+bool cutOff(const fs::path& path)
+{
+    const auto file = base::os::InputFile::open(path.string());
+    std::array<std::byte, 64> h {};
+    if (! file || file->read(0, h.data(), h.size()) == 0)
+        return false;
+    const auto number = [&h](std::size_t at, std::size_t bytes) {
+        std::uint64_t value = 0;
+        while (bytes-- > 0)
+            value = value << 8 | std::to_integer<std::uint64_t>(h[at + bytes]);
+        return value;
+    };
+    const auto type = number(4, 1);
+    if (number(0, 4) != 0x464C457F || (type != 1 && type != 2) || number(5, 1) != 1) // "\x7f" "ELF", little-endian
+        return false;
+    const auto size = static_cast<std::uint64_t>(file->size());
+    if (size < (type == 1 ? 52U : 64U))
+        return true;
+    const auto table = type == 1 ? number(32, 4) : number(40, 8);
+    const auto bytes = type == 1 ? number(46, 2) * number(48, 2) : number(58, 2) * number(60, 2);
+    return table > size || bytes > size - table;
+}
+
+// Every plug-in below Plugins by its name in lower case, as deep as the plug-in scan looks.
 std::multimap<std::string, fs::path> pluginFiles(const fs::path& folder)
 {
     std::multimap<std::string, fs::path> out;
@@ -117,8 +164,7 @@ std::multimap<std::string, fs::path> pluginFiles(const fs::path& folder)
         const auto name = it->path().filename().string();
         if (it.depth() >= 4 || name.starts_with('.') || fileName(name))
             it.disable_recursion_pending();
-        std::error_code status;
-        if (fileName(name) && it->is_regular_file(status))
+        if (fileName(name))
             out.emplace(lower(name), it->path());
     }
     return out;
@@ -126,9 +172,27 @@ std::multimap<std::string, fs::path> pluginFiles(const fs::path& folder)
 
 // A rename from one folder to another, on the stick in the order that is safe on FAT32: the old entry goes first. A stick
 // pulled in between has then lost a file that the ZIP can bring back, and never has two entries for the same clusters.
+// Between two mounts, which the unit can see one stick as, it is a copy, and the old file goes when that is complete.
 int moveFile(const fs::path& from, const fs::path& to)
 {
-    if (auto moved = base::os::replaceFile(from.string(), to.string()); ! moved)
+    auto moved = base::os::replaceFile(from.string(), to.string());
+    if (! moved && moved.error().code == EXDEV)
+    {
+        const auto part = to.string() + ".part";
+        std::error_code ec;
+        moved = base::os::copyFile(from.string(), part);
+        if (moved)
+            moved = base::os::syncFile(part);
+        if (moved)
+            moved = base::os::replaceFile(part, to.string());
+        if (moved)
+            moved = base::os::syncDirectory(to.parent_path().string());
+        if (! moved)
+            fs::remove(part, ec);
+        else if (! fs::remove(from, ec) && ec)
+            return ec.value();
+    }
+    if (! moved)
     {
         APP_LOG_WARN(kTag, "%s: not moved to %s (%s)", from.c_str(), to.c_str(), moved.error().detail.c_str());
         return moved.error().code != 0 ? moved.error().code : EIO;
@@ -138,7 +202,7 @@ int moveFile(const fs::path& from, const fs::path& to)
     return 0;
 }
 
-enum class Outcome { Installed, Updated, Current, Kept, Damaged, Waiting };
+enum class Outcome { Installed, Updated, Current, Kept, Cut, Damaged, Waiting };
 
 struct Folders
 {
@@ -149,59 +213,103 @@ Outcome install(const Bundled& plugin, const Folders& at, const std::multimap<st
 {
     const auto source = at.waiting / plugin.file;
     std::error_code ec;
-    const bool present = fs::is_regular_file(source, ec);
     const auto wait = [&](int code) {
         error = code;
         return Outcome::Waiting;
     };
+    const bool present = fs::is_regular_file(source, ec);
+    const auto arrived = present ? sha256(source) : std::nullopt;
+    if (present && ! arrived)
+        return wait(EIO);
+    const bool complete = arrived == plugin.sha256;
 
-    std::vector<fs::path> old;
-    bool current = false;
+    std::vector<fs::path> old, begun; // earlier versions, and copies of this one that were cut off
+    bool current = false, cut = false;
     for (const auto& name : plugin.names)
         for (auto [it, end] = files.equal_range(name); it != end; ++it)
         {
-            const auto hash = sha256(it->second);
+            const auto& file = it->second;
+            if (! fs::is_regular_file(file, ec))
+                return Outcome::Kept; // a folder with a plug-in's name
+            const auto hash = sha256(file);
             if (! hash)
                 return present ? wait(EIO) : Outcome::Current; // whose it is cannot be told, so nothing happens to it
             if (*hash == plugin.sha256)
                 current = true;
-            // An empty file is what a pulled stick leaves of a copy.
-            else if (std::ranges::find(plugin.shipped, *hash) != plugin.shipped.end() || fs::file_size(it->second, ec) == 0)
-                old.push_back(it->second);
+            else if (std::ranges::find(plugin.shipped, *hash) != plugin.shipped.end())
+                old.push_back(file);
+            else if (complete && beginningOf(file, source))
+                begun.push_back(file);
+            else if (cutOff(file) || fs::is_empty(file, ec))
+                cut = true;
             else
                 return Outcome::Kept;
         }
 
-    if (! present) // an earlier start moved it, else it never reached the stick
+    if (! complete) // an earlier start moved it, else it did not reach the stick whole
         return current ? Outcome::Current : Outcome::Damaged;
-    const auto hash = sha256(source);
-    if (! hash)
-        return wait(EIO);
-    if (*hash != plugin.sha256)
-        return Outcome::Damaged;
+    if (cut && ! current)
+        return Outcome::Cut;
 
+    std::ranges::sort(old); // the same one of several decides the folder each time
+    std::ranges::sort(begun);
     // The earlier versions first: of two files with one plug-in the scan could choose the older.
-    const auto target = current || old.empty() ? at.plugins / plugin.file : old.front().parent_path() / plugin.file;
-    fs::path first;
+    const auto folder = ! old.empty() ? old.front().parent_path() : ! begun.empty() ? begun.front().parent_path() : at.plugins;
+    const auto target = folder / plugin.file;
     if (! old.empty() && ! fs::create_directories(at.replaced, ec) && ec)
         return wait(ec.value());
+    std::map<std::string, std::pair<fs::path, fs::path>> kept; // where from and where to, by the new name in lower case
+    const auto putBack = [&](int code) {
+        for (const auto& [name, move] : kept)
+            (void) moveFile(move.second, move.first);
+        return wait(code);
+    };
     for (const auto& file : old)
     {
-        const auto copy = at.replaced / file.filename();
-        if (const int code = moveFile(file, copy); code != 0)
-            return wait(code);
-        if (first.empty())
-            first = copy;
+        auto name = file.filename().string();
+        for (int n = 2; kept.contains(lower(name)); ++n)
+            name = file.stem().string() + " " + std::to_string(n) + file.extension().string();
+        if (const int code = moveFile(file, at.replaced / name); code != 0)
+            return putBack(code);
+        kept.emplace(lower(name), std::pair(file, at.replaced / name));
     }
-    if (current)
-        return Outcome::Current;
-    if (const int code = fs::exists(target, ec) ? EEXIST : moveFile(source, target); code != 0)
+    if (! current)
     {
-        if (! old.empty())
-            (void) moveFile(first, old.front());
-        return wait(code);
+        const bool taken = fs::exists(target, ec) &&
+                           std::ranges::none_of(begun, [&](const auto& file) { return fs::equivalent(file, target, ec); });
+        if (const int code = taken ? EEXIST : moveFile(source, target); code != 0)
+            return putBack(code);
     }
-    return old.empty() ? Outcome::Installed : Outcome::Updated;
+    for (const auto& file : begun)
+        if (current || ! fs::equivalent(file, target, ec))
+            fs::remove(file, ec);
+    return current ? Outcome::Current : old.empty() && begun.empty() ? Outcome::Installed : Outcome::Updated;
+}
+
+// Leaves only the plug-ins that still wait on the list, so that a later start doesn't look for the others. When none
+// does, the folder goes too, unless it holds something that DriftOS did not put there.
+void shorten(const fs::path& folder, const std::string& lines)
+{
+    std::error_code ec;
+    bool others = false;
+    for (fs::directory_iterator it(folder, ec), end; ! ec && it != end; it.increment(ec))
+    {
+        const auto name = it->path().filename().string();
+        others = others || (name != kList && name != std::string("._") + kList && name != ".DS_Store" && name != "._.DS_Store");
+    }
+    const auto list = folder / kList;
+    if (lines.empty() && ! others && ! ec)
+    {
+        for (const auto* name : {".DS_Store", "._.DS_Store", "._list.tsv", kList})
+            fs::remove(folder / name, ec);
+        fs::remove(folder, ec);
+        return;
+    }
+    const auto text = lines + "end\n";
+    const auto part = list.string() + ".part";
+    if (! base::os::writeFileSynced(part, std::as_bytes(std::span(text))) || ! base::os::replaceFile(part, list.string()))
+        fs::remove(part, ec);
+    (void) base::os::syncDirectory(folder.string());
 }
 } // namespace
 
@@ -221,10 +329,8 @@ PluginInstall installBundledPlugins(const fs::path& shared, const fs::path& repl
     }
     fs::create_directories(at.plugins, ec);
     const auto files = pluginFiles(at.plugins);
-    const auto leaveOut = [&](const std::string& name) {
-        fs::remove(at.waiting / name, ec);
-        fs::remove(at.waiting / ("._" + name), ec); // macOS writes one beside each file it copies
-    };
+    std::string left;
+    std::size_t done = 0;
     for (const auto& plugin : *list)
     {
         switch (install(plugin, at, files, result.error))
@@ -234,17 +340,15 @@ PluginInstall installBundledPlugins(const fs::path& shared, const fs::path& repl
             case Outcome::Current: break;
             case Outcome::Kept: result.kept.push_back(plugin.file); break;
             case Outcome::Damaged: result.damaged.push_back(plugin.file); break;
-            case Outcome::Waiting: result.waiting.push_back(plugin.file); continue;
+            case Outcome::Cut: result.cut.push_back(plugin.file); left += plugin.lines; continue;
+            case Outcome::Waiting: result.waiting.push_back(plugin.file); left += plugin.lines; continue;
         }
-        leaveOut(plugin.file);
+        fs::remove(at.waiting / plugin.file, ec);
+        fs::remove(at.waiting / ("._" + plugin.file), ec); // macOS writes one beside each file it copies
+        ++done;
     }
-    if (result.waiting.empty())
-    {
-        leaveOut(kList);
-        fs::remove(at.waiting / ".DS_Store", ec);
-        fs::remove(at.waiting / "._.DS_Store", ec);
-        fs::remove(at.waiting, ec); // only when it is empty
-    }
+    if (done != 0)
+        shorten(at.waiting, left);
     const auto log = [](const char* what, const std::vector<std::string>& names) {
         for (const auto& name : names)
             APP_LOG_INFO(kTag, "%s: %s", name.c_str(), what);
@@ -252,6 +356,7 @@ PluginInstall installBundledPlugins(const fs::path& shared, const fs::path& repl
     log("installed in Plugins", result.installed);
     log("updated in Plugins", result.updated);
     log("not installed, Plugins has a copy that is not from a DriftOS ZIP", result.kept);
+    log("not installed, the copy in Plugins is cut off", result.cut);
     log("not copied to the stick completely", result.damaged);
     log("waits for the next start", result.waiting);
     return result;
@@ -262,6 +367,9 @@ std::vector<std::string> pluginInstallNotice(const PluginInstall& result)
     if (result.incomplete || ! result.damaged.empty())
         return {"Some plug-ins were not copied to the stick completely.",
                 "Drag everything in the DriftOS ZIP onto the stick again."};
+    if (! result.cut.empty())
+        return {result.cut.front() + (result.cut.size() > 1 ? " and others" : "") + " in Plugins: only a part was copied.",
+                "Delete it from the stick. DriftOS then installs its own."};
     if (! result.waiting.empty())
         return {"The new plug-ins are not installed: " + base::os::systemReason(result.error, "the stick") + ".",
                 "DriftOS tries again the next time it starts."};

@@ -1,4 +1,4 @@
-# Every plug-in version that a stick ZIP has brought, or that was pinned for one. When DriftOS installs the plug-ins of
+# Every plug-in version that a stick ZIP has brought or that was pinned for one, and other known releases of them. When DriftOS installs the plug-ins of
 # a new ZIP, it replaces a file on the stick only when its SHA-256 is in this list: any other file is the user's own.
 # tools/stick-package.py refuses a pin that is missing here. Never remove a line.
 # plug-in	version	sha256 of the .clap
@@ -38,11 +38,16 @@ Reverie	0.4.4-sp16.24	6e02dd761e53bd09173b35c8f77f9c094294e00eb3dea040cdd850c440
 Reverie	0.4.4-sp16.25	ab108348a031172122a9cd99e7ec15041c9dc153b850cee04680d72a8a19ef2e
 Reverie	0.4.4-sp16.29	c709565ba14be4410090e5bd5b84f3392781994c750b457cb2a66b4f11cf37f2
 Slink	0.9.11	ce12a714d1c0d56ea809006be9c3590c7667508d04ddae046d0390f6b555a6ed
+Slink	0.9.15	19b1db33ba41ad5406c1c2e0fb94c5b0d2d58470e52e5dbe8d719e9384cc5674
 Slink	0.9.16	4ae6307478addba9989328108cf28fba6bfcbc6e028b8bc000fe676e7dae58ce
+Slink	0.9.19	e9b792b55c39e08f6846bf3a455224211ccd30c567b0389e6bed3b34395af352
 Slink	0.9.20	0f85b55cc7117bf0784dbd850e85829305a628e0d661afbdbe151b56a3bdf436
 Slink	0.9.21	53a39e7ee2662a0dafff794702bfd2aa1e4e95e0164bc6b1d5aa8acfbb51b801
+Slink	0.9.22	0562edfefc443896e78e496ecb2e979bce5ce9afb825b9c866a352370de09f6e
 Slink	0.9.23	2f39429478516da6134524b8046cc1f920c652e81a3098bff396517f3d92b308
 Slink	0.9.25	2ea66e14f1afdab9f992f56060fe4581a8b1644b6046c4a5e3364f13e795cd6e
+Slink	0.9.26	42b2e166cacf4e977d5fba39645c0d861c791ae98df5f6c5215919868507e9b1
+Slink	0.9.27	93681dd278adaff7d0af4aaa0eea9f56415b56ba6d47925cf51af37b0a327598
 Slink	0.9.28	88a0ae981c8c6f7ec458eb8fa46531744b984b8aaae1c88f6f9d2b444a8d765a
 Slink	0.9.30	737ff90e13789bcc6af35e974320cfd5abe4aa478f7e115f41e667a901527fc5
 Slink	0.9.31	b9029c241a567399016bb1895aff1d8d2e29532f6355cc504f9ba522dc0f4d6c

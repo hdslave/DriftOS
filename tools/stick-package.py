@@ -258,8 +258,7 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
     cache = ROOT / "build" / "plugins"
     license_text = (ROOT / "LICENSE-hdslave-plugins.txt").read_bytes()
     used = {}
-    lines = [f"Bundled SP-16 CLAP releases. Plugins/ is at the top level of the stick, {BUNDLED_DOCS}/ in {PACKAGE_FOLDER}/.",
-             ""]
+    table, lines = [], []
     for pin in pins:
         name = pin["plugin"]
         docs_folder = pin["docs_folder"]
@@ -325,11 +324,14 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
             raise Refused(f"{name}: release must contain a CLAP binary and {required}")
         if relocate_legacy and (support_folder != docs_folder or clap.startswith(f"Plugins/{docs_folder}/")):
             raise Refused(f"{name}: expected a separate Plugins/{docs_folder}/ documentation folder")
-        lines += [f"{name} {pin['version']}",
+        table.append(f"{name:<15}{clap.rsplit('/', 1)[1]:<20}{pin['version']}")
+        lines += ["", f"{name} {pin['version']}",
                   f"https://github.com/{pin['repository']}/releases/tag/{pin['tag']}",
                   f"Plugins/{clap.rsplit('/', 1)[1]}  SHA-256 {pin['clap_sha256']}",
-                  f"{pin['asset']}  SHA-256 {pin['zip_sha256']}", bundled_docs_path(license_path, name), ""]
-    return "\n".join(lines)
+                  f"{pin['asset']}  SHA-256 {pin['zip_sha256']}", bundled_docs_path(license_path, name)]
+    head = [f"The plug-ins that come with DriftOS. It puts them in Plugins on the stick. Manuals: {PACKAGE_FOLDER}/{BUNDLED_DOCS}/",
+            "", f"{'Plug-in':<15}{'File':<20}Version", *table, "", "", "RELEASES, CHECKSUMS AND LICENSES"]
+    return "\n".join([*head, *lines, ""])
 
 
 def read_table(path: pathlib.Path, columns: tuple[str, ...]) -> list[list[str]]:
@@ -482,10 +484,10 @@ def bootmenu_text(pin: dict[str, str], ident: dict) -> str:
 software has reached its home screen. Selecting {display} plays the VHS transition: rolling tracking while {display}
 starts, then static and a fade into HOME once its first frame is ready. It needs no setting.
 
-This is the freesp16 boot menu (https://github.com/freesp16/bootmenu) with the {display} VHS transition. Another boot
-menu can start {display} too, without the transition. Copying the stick ZIP replaces it, so copy yours back afterwards
-if you prefer it. Switching off with rear POWER needs boot menu v1.3.0 or later. The menu checks POWER again before it
-switches the unit off, so letting go early can cancel that.
+This is the freesp16 boot menu (https://github.com/freesp16/bootmenu) with the {display} VHS transition. Some other boot
+menus can start {display} too, without the transition. Copying the stick ZIP replaces the one on the stick, so save
+yours first if you want to go back to it. Switching off with rear POWER needs boot menu v1.3.0 or later. The menu
+checks POWER again before it switches the unit off, so letting go early can cancel that.
 
 Optional settings go in {ident['NAME']}.conf beside {ident['NAME']}, one key=value on each line. The menu writes bootmenu.log and
 bootmenu.last (the program started last) to the stick, and keeps your choices in bootmenu.conf.
@@ -621,18 +623,19 @@ If you used another boot menu, {BOOT_IMAGE} replaces it.
 PLUG-INS
 
 {plugins}
-It puts them in Plugins when it starts, and updates only the ones it put there. A plug-in that you added or changed
-stays as it is: to get the one from the ZIP instead, delete yours and copy the ZIP again. One that you only delete stays
-away until then. The manuals are in {PACKAGE_FOLDER}/{BUNDLED_DOCS}. PLUGINS.txt, beside this file, lists versions,
-file names and licenses.
+It puts them in Plugins when it starts. An update replaces a plug-in only when the file is an unchanged earlier version.
+Any other plug-in stays as it is: to get the one from the ZIP instead, delete yours and copy the ZIP again. A plug-in
+from this list that you delete comes back with the next update. The manuals are in {PACKAGE_FOLDER}/{BUNDLED_DOCS}.
+PLUGINS.txt, beside this file, lists versions, file names and licenses.
 
-To add a plug-in, open its ZIP and drag what is inside its Plugins folder into Plugins on the stick, not the folder
-itself: a Mac would replace all your plug-ins with it.
+To add a plug-in, extract its ZIP on your computer. If there is a Plugins folder in it, open that. Drag what is inside
+into Plugins on the stick. Never drag a Plugins folder itself onto the stick: a Mac would replace all your plug-ins.
 
 
 TIDY AN OLD STICK (optional)
 
-{display} never tidies up on its own. On a stick from 0.0.7 or older you can delete two folders on your computer:
+{display} keeps the last versions that an update replaced in {name}-data/{name}/System/replaced-plugins. You can delete
+that folder. On a stick from 0.0.7 or older you can also delete two folders on your computer:
    {name}-data/{name}-docs   the old manuals. Keep everything else in {name}-data
    {PLUGIN_DOCS:<{len(name) * 2 + 10}}   the old plug-in manuals, if you added none yourself
 

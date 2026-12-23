@@ -970,7 +970,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-These fourteen plug-ins come with DriftOS, which puts them in **Plugins/** when it starts. An update changes only those copies, never a plug-in that you added or changed. On your stick, **driftos-system/docs/PLUGINS.txt** lists the versions, and **driftos-system/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+These fourteen plug-ins come with DriftOS, which puts them in **Plugins/** when it starts. An update replaces only unchanged copies of earlier versions. Any other plug-in stays as it is. On your stick, **driftos-system/docs/PLUGINS.txt** lists the versions, and **driftos-system/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
