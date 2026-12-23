@@ -87,6 +87,34 @@ public:
         return shell_.state().heldPatternStep() > 0 || shell_.state().sequenceStepTouched;
     }
     int stepEntry() const override { return shell_.state().stepEntry; }
+    domain::HeldSteps takeHeldSteps() override
+    {
+        auto& state = shell_.state();
+        const auto steps = state.heldPatternSteps();
+        if (steps.none())
+            return {};
+        state.markStepKeysEdited();
+        if (state.heldStepsMoved()) // the pattern changed under the hold
+        {
+            shell_.showToast("Release step to change target");
+            return {};
+        }
+        return {{state.scene - 1, state.pattern - 1, selectedTrack()}, steps, {}, state.stepHolds()};
+    }
+    // A step is held that a pad can write on: one of the shown pattern and not past its end.
+    bool stepTakesPads() const
+    {
+        const auto& state = shell_.state();
+        if (state.heldPatternStep() == 0 || state.heldStepsMoved())
+            return false;
+        // The shift drops the keys past the pattern's end: they hold no step.
+        const int length = perf_.patternLength(perf_.currentScene(), perf_.currentPattern());
+        return (state.heldPatternSteps() << static_cast<std::size_t>(base::kStepsPerPattern - length)).any();
+    }
+    bool stepTakesPitch() const override
+    {
+        return stepTakesPads() && perf_.stepsTakePitch(perf_.currentScene(), selectedTrack());
+    }
     int lastSlice() const override
     {
         const auto* v = shell_.viewAs<gui::screens::SliceView>("slices");
@@ -94,16 +122,9 @@ public:
     }
     bool stepTakesSlices() const override
     {
-        const auto& state = shell_.state();
-        if (state.heldPatternStep() == 0 || state.heldStepsMoved())
-            return false;
-        const int scene = perf_.currentScene();
-        const auto& track = perf_.bus().project().scenes[static_cast<std::size_t>(scene)]
-                                .tracks[static_cast<std::size_t>(selectedTrack())];
-        // The shift drops the keys past the pattern's end: they hold no step.
-        const int length = perf_.patternLength(scene, perf_.currentPattern());
-        return track.type == model::TrackType::Sample &&
-               (state.heldPatternSteps() << static_cast<std::size_t>(base::kStepsPerPattern - length)).any();
+        const auto& scene = perf_.bus().project().scenes[static_cast<std::size_t>(perf_.currentScene())];
+        return stepTakesPads() &&
+               scene.tracks[static_cast<std::size_t>(selectedTrack())].type == model::TrackType::Sample;
     }
     bool deferStepEntry() const override { return shell_.hasPluginStrip(); }
     bool stepKeyEdited(int key) const override
@@ -454,6 +475,8 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         perf_.observe(feed->playing, feed->scene, feed->pattern, feed->blocks);
         perf_.observeQueued(feed->pendingScene, feed->pendingPattern);
         perf_.observeChain(feed->chainActive, feed->chainNext);
+        perf_.observeLinkedPads(feed->stripRootPads ? feed->stripTrack : -1, feed->stripPadKeys);
+        perf_.observeOwnTranspose(feed->ownTranspose);
         if (port_->djs)
             port_->djs->frame(*feed, perf_.nudging() != 0);
     }

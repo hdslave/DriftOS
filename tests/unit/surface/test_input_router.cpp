@@ -11,6 +11,7 @@
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "model/BarMode.h"
+#include "model/DrumPads.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "surface/ShellPort.h"
@@ -19,6 +20,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using hal::Control;
@@ -35,22 +37,34 @@ struct FakeShell final : surface::ShellPort
     int backs = 0, ejects = 0, bootmenuExits = 0, selected = 0;
     bool allowBackExit = false;
     std::uint32_t capture = 0;
+    int entry = 0, last = -1; // FULL / HALF / PARAM, the slice a pad last played
+    bool deferEntry = false, takesPitch = false, takesSlices = false;
+    std::uint32_t holds = 0;
+    base::StepMask held; // the step keys held now, pattern 1 bar 1
     long long steps = 0;
     Destination showingNow = Destination::SetSlice;
     bool showingAny = false;
     std::vector<int> hits, slices;
-    int entry = 0, last = -1; // FULL / HALF / PARAM, the slice a pad last played
-    bool deferEntry = false, takesSlices = false;
 
-    void forward(const hal::ControlEvent& e, double) override { forwarded.push_back(e); }
+    void forward(const hal::ControlEvent& e, double) override
+    {
+        forwarded.push_back(e);
+        if (hal::isStep(e.control) && (e.kind == Kind::Press || e.kind == Kind::Release))
+        {
+            holds += e.kind == Kind::Press && held.none() ? 1 : 0;
+            held[static_cast<std::size_t>(hal::indexOf(e.control) - 1)] = e.kind == Kind::Press;
+        }
+    }
+    int stepEntry() const override { return entry; }
+    bool deferStepEntry() const override { return deferEntry; }
+    domain::HeldSteps takeHeldSteps() override { return {{0, 0, selected}, held, {}, holds}; }
+    bool stepTakesPitch() const override { return takesPitch; }
     int selectedTrack() const override { return selected; }
     void selectTrack(int t) override { selected = t; }
     void trackHit(int t, double) override { hits.push_back(t); }
     void slicePadHit(int pad) override { slices.push_back(pad); }
-    int stepEntry() const override { return entry; }
     int lastSlice() const override { return last; }
     bool stepTakesSlices() const override { return takesSlices; }
-    bool deferStepEntry() const override { return deferEntry; }
     bool showing(Destination d) const override { return showingAny && showingNow == d; }
     void open(Destination d) override
     {
@@ -2274,6 +2288,342 @@ TEST_CASE("SHIFT + step keeps a snapshot until SHIFT goes up or the project chan
     CHECK(r.perf.stepTrig(0, 0, 0, 2) == 0);
     r.tap(Control::Step3);
     CHECK(r.perf.stepTrig(0, 0, 0, 2) == 1);
+}
+
+namespace
+{
+// A track of the type with SCALE pads chromatic from its own pitch: pad n plays n − 1 semitones above it.
+void scaleTrack(Rig& r, int track, model::TrackType type)
+{
+    auto p = model::newProject();
+    auto& t = p->scenes[0].tracks[static_cast<std::size_t>(track)];
+    t.type = type;
+    t.midi.synthPreset = type == model::TrackType::As1 ? model::kAs1SynthPreset : "";
+    r.bus.replaceProject(std::move(p));
+    r.shell.selected = track;
+    r.router.frame(r.now);
+}
+std::vector<model::StepLock> locksOf(const model::Pattern& pat, int step)
+{
+    std::vector<model::StepLock> out;
+    for (const auto& l : pat.locks)
+        if (l.step == step)
+            out.push_back(l);
+    return out;
+}
+} // namespace
+
+TEST_CASE("step entry in SCALE mode puts the pitch of the pad hit last on the step, one undo step", "[step-scale]")
+{
+    using model::LockSlot;
+    using model::TrackType;
+    const auto type = GENERATE(TrackType::Sample, TrackType::Plugin, TrackType::Midi, TrackType::As1);
+    const bool defer = GENERATE(false, true); // a plug-in strip is open: entry waits for the release
+    const int entry = GENERATE(0, 1);         // FULL, HALF
+    CAPTURE(static_cast<int>(type), defer, entry);
+    Rig r;
+    scaleTrack(r, 2, type);
+    r.shell.deferEntry = defer;
+    r.shell.entry = entry;
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    r.tap(Control::Step1); // before any pad: the track's own pitch
+    CHECK(pat.locks.empty());
+    const auto before = pat;
+
+    r.tap(Control::PadModeScale);
+    REQUIRE(r.perf.padMode() == PadMode::Scale);
+    r.tap(Control::Pad8);
+    r.tap(Control::Pad5);
+    CHECK(pat == before); // the pad alone writes nothing
+    r.tap(Control::Step9);
+    CHECK(pat.cells[2][8].trig == (entry == 0 ? model::Trig::Full : model::Trig::Half));
+    const auto slot = type == TrackType::Sample ? LockSlot::Pitch : LockSlot::MidiNote;
+    REQUIRE(pat.lock(8, 2, slot) != nullptr);
+    CHECK(pat.lock(8, 2, slot)->value == (type == TrackType::Sample ? 4.0 : 64.0));
+    CHECK(pat.locks.size() == 1); // the pad's own note: the track's NOTE2–8 and STRUM are the track's
+    const auto entered = pat;
+    r.tap(Control::Step10); // the pad stays in hand
+    REQUIRE(pat.lock(9, 2, slot) != nullptr);
+    CHECK(pat.lock(9, 2, slot)->value == pat.lock(8, 2, slot)->value);
+    REQUIRE(r.perf.undo());
+    CHECK(pat == entered);
+    REQUIRE(r.perf.undo());
+    CHECK(pat == before); // the trigger and its pitch are one step
+    REQUIRE(r.perf.redo());
+    CHECK(pat == entered);
+
+    r.tap(Control::Step9); // a lit step still turns off, and its pitch goes with it
+    CHECK(pat == before);
+}
+
+TEST_CASE("step entry forgets the SCALE pad when the mode, the track, the scene or the project changes", "[step-scale]")
+{
+    Rig r;
+    scaleTrack(r, 2, model::TrackType::Plugin);
+    r.tap(Control::PadModeScale);
+    r.tap(Control::Pad5);
+    int scene = 0;
+    SECTION("the pad mode")
+    {
+        r.tap(Control::PadModeScale); // PLAY
+        r.tap(Control::PadModeScale);
+        REQUIRE(r.perf.padMode() == PadMode::Scale);
+    }
+    SECTION("the track")
+    {
+        r.shell.selected = 3;
+        r.router.frame(r.now);
+        r.shell.selected = 2;
+    }
+    SECTION("the scene, left and entered again")
+    {
+        r.perf.observe(false, 1, 0, 1);
+        r.perf.observe(false, 0, 0, 2);
+    }
+    SECTION("the scene")
+    {
+        scene = 1;
+        r.perf.observe(false, scene, 0, 1);
+    }
+    SECTION("the project")
+    {
+        auto p = std::make_unique<model::Project>(r.bus.project());
+        r.bus.replaceProject(std::move(p));
+    }
+    SECTION("PARAM entry places no note")
+    {
+        r.shell.entry = 2;
+    }
+    r.router.frame(r.now);
+    r.tap(Control::Step3);
+    const auto& pat = r.bus.project().scenes[static_cast<std::size_t>(scene)].patterns[0];
+    CHECK(pat.cells[2][2].trig == (r.shell.entry == 2 ? model::Trig::Param : model::Trig::Full));
+    CHECK(pat.locks.empty());
+}
+
+TEST_CASE("a SCALE pad hit under a held step puts its pitch there, and the release keeps the step", "[step-scale]")
+{
+    using model::LockSlot;
+    const bool defer = GENERATE(false, true);
+    CAPTURE(defer);
+    Rig r;
+    scaleTrack(r, 2, model::TrackType::Plugin);
+    r.shell.deferEntry = defer;
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    model::StepCell lit;
+    lit.trig = model::Trig::Half;
+    lit.velocity = 33;
+    lit.offset = 5;
+    const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {2}, 3};
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetStepCell>(at, lit)));
+    r.tap(Control::PadModeScale);
+    const auto value = [&](int step, LockSlot slot) {
+        const auto* lock = pat.lock(step, 2, slot);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+
+    r.press(Control::Step4); // lit
+    r.tap(Control::Pad5);
+    CHECK(value(3, LockSlot::MidiNote) == 64.0);
+    r.release(Control::Step4);
+    CHECK(pat.cells[2][3] == lit); // still lit, its own trigger, velocity and timing
+    CHECK(locksOf(pat, 3).size() == 1);
+    REQUIRE(r.perf.undo());
+    CHECK(pat.locks.empty());
+    CHECK(pat.cells[2][3] == lit);
+
+    // The pads hit under one hold are the step's chord, on every step held.
+    r.press(Control::Step6);
+    r.press(Control::Step8);
+    for (const auto pad : {Control::Pad8, Control::Pad1, Control::Pad5})
+        r.tap(pad);
+    r.release(Control::Step6);
+    r.release(Control::Step8);
+    for (const int step : {5, 7})
+    {
+        CHECK(pat.cells[2][static_cast<std::size_t>(step)].trig == model::Trig::Full);
+        CHECK(value(step, LockSlot::MidiNote) == 60.0);
+        CHECK(value(step, LockSlot::Note2) == 4.0);
+        CHECK(value(step, LockSlot::Note3) == 7.0);
+        CHECK(value(step, LockSlot::Note4) == 0.0);
+    }
+    // The next hold starts over.
+    r.press(Control::Step6);
+    r.tap(Control::Pad3);
+    r.release(Control::Step6);
+    CHECK(pat.cells[2][5].trig == model::Trig::Full);
+    CHECK(value(5, LockSlot::MidiNote) == 62.0);
+    CHECK(value(5, LockSlot::Note2) == -1.0);
+    CHECK(value(7, LockSlot::Note2) == 4.0);
+
+    r.press(Control::Shift); // SHIFT + pad pauses the track: no note for the step
+    const auto now = pat;
+    r.shell.held[5] = true;
+    r.tap(Control::Pad9);
+    r.shell.held[5] = false;
+    r.release(Control::Shift);
+    CHECK(pat == now);
+}
+
+TEST_CASE("SCALE pads held together put their chord on the next step; one after the other the last", "[step-scale]")
+{
+    using model::LockSlot;
+    using model::TrackType;
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1, TrackType::Sample);
+    CAPTURE(static_cast<int>(type));
+    Rig r;
+    scaleTrack(r, 2, type);
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    r.tap(Control::PadModeScale);
+    for (const auto pad : {Control::Pad8, Control::Pad5})
+        r.press(pad);
+    for (const auto pad : {Control::Pad8, Control::Pad5})
+        r.release(pad);
+    r.tap(Control::Step1);
+    r.press(Control::Pad8);
+    r.release(Control::Pad8);
+    r.tap(Control::Pad5);
+    r.tap(Control::Step2);
+    const auto value = [&](int step, LockSlot slot) {
+        const auto* lock = pat.lock(step, 2, slot);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+    if (type == TrackType::Sample)
+    {
+        CHECK(value(0, LockSlot::Pitch) == 4.0); // one voice: the pad hit last
+        CHECK(value(1, LockSlot::Pitch) == 4.0);
+        CHECK(pat.locks.size() == 2);
+        return;
+    }
+    CHECK(value(0, LockSlot::MidiNote) == 64.0);
+    CHECK(value(0, LockSlot::Note2) == (type == TrackType::Midi ? 3.0 : -1.0)); // the AS-1 plays one note
+    CHECK(value(1, LockSlot::MidiNote) == 64.0);
+    CHECK(locksOf(pat, 1).size() == 1);
+}
+
+TEST_CASE("steps of a DRUM MAP track take the pad's drum, and pad 1's before any pad", "[step-scale][foundry]")
+{
+    using model::LockSlot;
+    Rig r;
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[2];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = "com.hdslave.foundry";
+    track.midiScale = model::drums::foundryPadMap();
+    track.midiScale.drumNotes[8] = model::scales::kDrumOff;
+    r.bus.replaceProject(std::move(p));
+    r.shell.selected = 2;
+    r.router.frame(r.now);
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    const auto note = [&](int step) {
+        const auto* lock = pat.lock(step, 2, LockSlot::MidiNote);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+    const auto second = [&](int step) {
+        const auto* lock = pat.lock(step, 2, LockSlot::Note2);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+    r.tap(Control::Step1); // in PLAY mode too
+    CHECK(note(0) == 36.0);
+    CHECK(second(0) == 0.0); // a drum sounds alone
+    r.tap(Control::PadModeScale);
+    r.tap(Control::Step2);
+    CHECK(note(1) == 36.0);
+    // A PARAM step made a note: it gets the drum too, but a NOTE of its own stays until a pad is hit.
+    const auto param = [&](int step, std::optional<double> own) {
+        model::StepCell cell;
+        cell.trig = model::Trig::Param;
+        const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {2}, step};
+        REQUIRE(r.bus.execute(std::make_unique<edit::SetStepCell>(at, cell)));
+        const edit::SetStepLock::Lock key {own.value_or(0.0)};
+        if (own)
+            REQUIRE(r.bus.execute(std::make_unique<edit::SetStepLock>(at, LockSlot::MidiNote, key)));
+    };
+    param(5, std::nullopt);
+    param(6, 43.0);
+    param(7, 43.0);
+    r.tap(Control::Step6);
+    r.tap(Control::Step7);
+    CHECK(note(5) == 36.0);
+    CHECK(note(6) == 43.0);
+    CHECK(pat.cells[2][6].trig == model::Trig::Full);
+    r.tap(Control::Pad9); // OFF: silent, and no drum for the step
+    r.tap(Control::Step3);
+    CHECK(note(2) == 36.0);
+    r.tap(Control::Pad4);
+    r.tap(Control::Step4);
+    CHECK(note(3) == 39.0);
+    CHECK(second(3) == 0.0);
+    r.tap(Control::Step8);
+    CHECK(note(7) == 39.0);
+
+    // Under a hold: a drum the step had stays, as when a take is played over it; the default drum of a step this very
+    // hold entered makes way.
+    r.press(Control::Step4);
+    r.tap(Control::Pad1);
+    r.release(Control::Step4);
+    CHECK(note(3) == 36.0);
+    CHECK(second(3) == 3.0);
+    r.press(Control::Step5);
+    r.tap(Control::Pad2);
+    r.release(Control::Step5);
+    CHECK(note(4) == 37.0);
+    CHECK(second(4) == 0.0);
+    r.press(Control::Step5);
+    r.tap(Control::Pad9); // OFF
+    r.release(Control::Step5);
+    CHECK(note(4) == 37.0);
+    CHECK(pat.cells[2][4].trig == model::Trig::Full);
+}
+
+TEST_CASE("SCALE pads that a held step takes sound and stay out of the recording", "[step-scale]")
+{
+    const bool direct = GENERATE(false, true); // the panel's fast path plays the pads before the surface sees them
+    CAPTURE(direct);
+    Rig r;
+    domain::PadTriggers triggers(r.bridge);
+    r.router.setDirectPads(direct);
+    r.tap(Control::PadModeScale);
+    r.tap(Control::Rec);
+    r.tap(Control::Play);
+    runBlocks(*r.engine, 40);
+    struct Heard
+    {
+        int played = 0, recorded = 0;
+        bool operator==(const Heard&) const = default;
+    };
+    const auto pad = [&](int n) {
+        engine::EngineEvent ev;
+        while (r.engine->events().pop(ev)) {}
+        if (direct)
+            triggers.padHit(base::PadIndex::fromNumber(n), 100, 0);
+        r.ev(Kind::Press, hal::pad(n), 100, hal::kSourcePanel);
+        Heard heard {static_cast<int>(r.playedTracks().size())};
+        while (r.engine->events().pop(ev))
+            heard.recorded += ev.kind == engine::EngineEvent::Kind::RecordedHit ? 1 : 0;
+        if (direct)
+            triggers.padRelease(base::PadIndex::fromNumber(n), 0);
+        r.ev(Kind::Release, hal::pad(n), 0, hal::kSourcePanel);
+        runBlocks(*r.engine, 1);
+        return heard;
+    };
+    CHECK(pad(5) == Heard {1, 1});
+    r.shell.takesPitch = true;
+    r.press(Control::Step3);
+    runBlocks(*r.engine, 1);
+    CHECK(pad(6) == Heard {1, 0});
+    REQUIRE(r.bus.project().scenes[0].patterns[0].lock(2, 0, model::LockSlot::Pitch) != nullptr);
+    CHECK(r.bus.project().scenes[0].patterns[0].lock(2, 0, model::LockSlot::Pitch)->value == 5.0);
+    r.shell.takesPitch = false;
+    r.release(Control::Step3);
+    runBlocks(*r.engine, 1);
+    CHECK(pad(7) == Heard {1, 1});
+
+    r.shell.takesPitch = true;
+    r.tap(Control::PadModeScale); // PLAY: a pad that plays its own track is recorded as ever
+    r.press(Control::Step4);
+    runBlocks(*r.engine, 1);
+    CHECK(pad(8) == Heard {1, 1});
 }
 
 TEST_CASE("encoders: the panel's fast turns accelerate, capped by the column; other sources never")

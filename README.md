@@ -514,6 +514,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   root for steps, pads and keys. Pads play the chord and MIDI IN keys play individually. REC saves the chord you
   play on each step, each note with its own velocity and the length you held it. SCALE pads record their pitch too.
   Steps imported from a MIDI file play the same way, a chord at its lowest note's velocity and length.
+- **Pitches on steps from the SCALE pads.** With SCALE lit, hit a pad and press a step key to put that pitch on the
+  step, or hold a step key and hit the pad. Pads held together write a chord on a PLUGIN or MIDI track. It works on
+  SAMPLE, PLUGIN, MIDI and External Synth tracks, and the step holds the notes REC would store for the same pads.
 - **PLUGIN velocity** starts ON. Use knob 4 on HOME, knob 2 on TRACK MENU › NOTE or knob 1 on TRACK SETTING.
   OFF sends steps, pads and keys at 127 before MIDI FX. REC keeps the velocities you played either way, so turning
   VELOCITY back ON restores the dynamics.
@@ -846,9 +849,14 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   SHIFT or tap a focused card to configure it. INSTRUMENT GUIDE searches the bundled device profiles and assigns one
   control at a time. For custom [midi.guide](https://midi.guide) CSVs, choose LIBRARY / USB GUIDES and place the files in
   `MIDI/Guides/<Maker>/` in the app library or under `PIONEER DJ SAMPLER` on a stick.
-- **Drum Maps** are available in MIDI SET SCALE. MAP lists GM and device trigger CSVs in the MIDI guide folders.
+- **Drum Maps** are available in SET SCALE on MIDI, External Synth and PLUGIN tracks. MAP lists GM and device trigger
+  CSVs in the MIDI guide folders.
   The project keeps each pad's note and sound name. Choose a pad with encoder 1 or touch, then set its MIDI note
-  with encoder 3. In SCALE pad mode it plays the assigned note.
+  with encoder 3. In SCALE pad mode it plays the assigned note. A step key pressed before any pad enters pad 1's drum.
+- **Foundry's drums on the pads.** Choosing Foundry on a track whose SET SCALE is untouched gives it a drum map: pad 1
+  Bass Drum to pad 16 Conga, with the names on the pads. Another plug-in takes the map away again unless you changed
+  it. Projects from earlier versions get the map when they open, also only where SET SCALE is untouched. Their steps play
+  as before. **FOUNDRY PADS** in the MAP list loads it again.
 
 ### Library and import
 

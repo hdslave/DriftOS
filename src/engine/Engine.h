@@ -224,12 +224,14 @@ struct UiFeed
     std::array<int, 16> stripChord{};
     std::uint16_t stripLinkedChord = 0;
     std::optional<std::uint16_t> stripRootPads;
+    std::array<std::uint8_t, base::kPads> stripPadKeys {}; // LINK PADS (stripRootPads set): the pads' notes
     params::display::TouchArpMarks stripMarks{};
     int stripTrack = -1, stripBank = -1;
     std::array<float, model::kRibbonItems> stripValues{};
     int stripNotes = 0, stripStep = -1, stripPosition = -1;
     bool stripArmed = false;
     bool stripTaken = false;
+    std::uint16_t ownTranspose = 0;         // the PLUGIN tracks whose plug-in adds TRANSPOSE itself
     std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
     std::uint8_t scratchStripLeds = 0;      // the audible SCRATCH touch or HOLD position, after ownership changes
     // The closed meter and unchanged waveform marks can remain in the previous snapshot.

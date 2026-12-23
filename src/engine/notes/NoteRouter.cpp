@@ -234,7 +234,6 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
                     if (slice < 0)
                         return true; // the grid has no slice on this pad: silent
                     e.locks = slicePads_->lock(slice);
-                    e.toStep = slicesToStep_;
                 }
                 break;
             case PadMode::Scale:
@@ -257,6 +256,7 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             }
         }
         e.semitones = clampSemis(semis);
+        e.toStep = padsToStep_ && (pads_.mode == PadMode::Slice || pads_.mode == PadMode::Scale);
         return pushLiveNote(e, pad);
     }
     // Keyboard note (pad −1): MIDI in is relative to NOTE, the touchscreen sends an absolute pitch on note tracks.
@@ -492,11 +492,11 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
         sinks_->setSynthInput(t, ts.synthInput);
 }
 
-void NoteRouter::setPadMode(PadMode m, bool suppressPresses, bool slicesToStep) noexcept
+void NoteRouter::setPadMode(PadMode m, bool suppressPresses, bool padsToStep) noexcept
 {
     pads_.mode = m;
     suppressPadPresses_ = suppressPresses;
-    slicesToStep_ = slicesToStep;
+    padsToStep_ = padsToStep;
 }
 
 void NoteRouter::setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept
@@ -709,7 +709,7 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
         if (captured)
         {
             e.stripKey = true;
-            if (liveHits_ && e.kind == NoteKind::On)
+            if (liveHits_ && ! e.toStep && e.kind == NoteKind::On)
                 liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad || pads_.mode == PadMode::Scale);
             if (liveHits_ && e.kind == NoteKind::Off)
                 liveHits_->onLiveRelease(e);

@@ -5,6 +5,7 @@
 #include "base/os/Cpu.h"
 #include "base/os/File.h"
 #include "base/os/Thread.h"
+#include "model/DrumPads.h"
 #include "model/MusicTime.h"
 #include "services/store/AtomicWriter.h"
 
@@ -687,6 +688,11 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         if (! scene.stockOffsets)
             convertOffsetsFrom24ths(scene);
         scene.stockOffsets = false;
+        // A Foundry track from before its pad map, with SET SCALE untouched: a pad plays the drum the plug-in shows in
+        // its place. Its steps hold their pitches, so what they play does not change.
+        for (auto& track : scene.tracks)
+            if (model::drums::isFoundry(track) && track.midiScale == model::MidiScale {})
+                track.midiScale = model::drums::foundryPadMap();
     }
     for (auto& link : out.project->midiLearn) // a controller stays linked to a renamed parameter
         if (link.param == kAccentDepthKey)

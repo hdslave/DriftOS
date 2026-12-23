@@ -183,6 +183,7 @@ struct UiState
     }
     // The scene, pattern or track changed under the hold: the held steps are not the shown pattern's.
     bool heldStepsMoved() const noexcept { return heldScope_ != patternTrackScope(); }
+    std::uint32_t stepHolds() const noexcept { return stepHolds_; } // counts the holds, the present one included
     void setTouchStepHeld(int step) noexcept
     {
         if (step > 0 && step != touchStep_)
@@ -219,8 +220,11 @@ private:
     }
     void focusStep(int step) noexcept
     {
-        if (focusedStep_ == 0)
-            heldScope_ = patternTrackScope(); // a hold begins
+        if (focusedStep_ == 0) // a hold begins
+        {
+            heldScope_ = patternTrackScope();
+            ++stepHolds_;
+        }
         focusedStep_ = step;
         stepHeld = step > 0 ? (step - 1) % base::kPads + 1 : 0;
     }
@@ -229,5 +233,6 @@ private:
     int focusedStep_ = 0;
     int touchStep_ = 0;
     std::uint16_t heldScope_ = 0;
+    std::uint32_t stepHolds_ = 0;
 };
 } // namespace gui

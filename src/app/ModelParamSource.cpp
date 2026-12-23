@@ -7,6 +7,7 @@
 #include "domain/FrameOps.h"
 #include "domain/ModelSlots.h"
 #include "domain/MuteMemory.h"
+#include "domain/PluginState.h"
 #include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
@@ -199,6 +200,12 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
             bus_.execute(std::move(edit));
         return;
     }
+    if (p->id == params::ParamId::MidiScaleType && static_cast<int>(v) == model::scales::kDrumMap)
+        if (auto map = domain::plugins::chooseDrumMap(project, s.scene.value(), s.track.value()))
+        {
+            bus_.execute(std::move(map));
+            return;
+        }
     if (v >= 0.5 && (p->id == params::ParamId::ProjectMode2000 || p->id == params::ParamId::ProjectStockPlayback))
     {
         const auto other = p->id == params::ParamId::ProjectMode2000 ? params::ParamId::ProjectStockPlayback

@@ -6,6 +6,7 @@
 #include "domain/NoteSteps.h"
 #include "domain/Performer.h"
 #include "domain/SceneOps.h"
+#include "domain/StepEdits.h"
 #include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
@@ -14,9 +15,10 @@
 #include "engine/notes/NoteRouter.h"
 #include "engine/notes/TrackSettings.h"
 #include "engine/sources/InstrumentSource.h"
+#include "model/DrumPads.h"
 #include "model/PluginMotion.h"
-#include "model/Scales.h"
 #include "model/Project.h"
+#include "model/Scales.h"
 #include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
@@ -174,6 +176,7 @@ struct LiveRig
         bridge.collect();
         const auto f = eng->uiFeed();
         perf.observe(f.playing, f.scene, f.pattern, f.blocks);
+        perf.observeOwnTranspose(f.ownTranspose);
         engine::EngineEvent e;
         while (eng->events().pop(e))
             rec.onEvent(e, perf.currentScene(), perf.currentPattern());
@@ -1558,6 +1561,109 @@ TEST_CASE("end to end: a chord on three SCALE pads records all three on MIDI and
     CHECK(steps == 1);
 }
 
+TEST_CASE("end to end: a step entered after a SCALE pad holds what REC stores for the same pad", "[scale-pads][step-scale]")
+{
+    using model::LockSlot;
+    using model::TrackType;
+    struct Case
+    {
+        const char* name;
+        TrackType type;
+        std::array<int, 3> notes; // NOTE, NOTE2, NOTE3
+        int scale, area, degrees, root, transpose;
+        int recorded; // of the sixteen pads
+    };
+    constexpr int kDrums = model::scales::kDrumMap, kFoundry = -1;
+    const auto c = GENERATE_COPY(values<Case>({
+        {"SAMPLE", TrackType::Sample, {60, 0, 0}, 2, -1, 0, 3, 0, 16},
+        {"MIDI chromatic", TrackType::Midi, {60, 0, 0}, 0, 0, 0, 60, 0, 16},
+        {"MIDI past the notes a step holds", TrackType::Midi, {48, 0, 0}, 0, 1, 3, 90, -5, 6}, // 114–119, then none
+        {"MIDI DRUM MAP", TrackType::Midi, {60, 4, 7}, kDrums, 0, 0, 60, 0, 15}, // pad 6 is OFF
+        {"PLUGIN with a chord", TrackType::Plugin, {57, 3, 7}, 5, -1, 2, 62, 7, 16},
+        {"Foundry", TrackType::Plugin, {60, 0, 0}, kFoundry, 0, 0, 36, 0, 16},
+        {"AS-1", TrackType::As1, {50, 0, 0}, 4, 0, 0, 48, 2, 16},
+    }));
+    CAPTURE(c.name);
+    constexpr int kTrack = 3;
+    LiveRig r;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[kTrack];
+    track.type = c.type;
+    std::copy(c.notes.begin(), c.notes.end(), track.midi.notes.begin());
+    if (c.type == TrackType::As1)
+        track.midi.synthPreset = model::kAs1SynthPreset;
+    track.seq.transpose = c.transpose;
+    track.playback.pitchCents = 1000; // the upper pads reach the end of PITCH
+    if (c.scale == kFoundry)
+    {
+        track.plugin.id = model::drums::kFoundryId;
+        track.midiScale = model::drums::foundryPadMap();
+    }
+    else if (c.type == TrackType::Sample)
+    {
+        track.padScale.type = c.scale;
+        track.padScale.windowOffset = c.area;
+        track.padScale.keyShift = c.root;
+    }
+    else
+    {
+        track.midiScale.type = c.scale;
+        track.midiScale.position = c.area;
+        track.midiScale.degreeOffset = c.degrees;
+        track.midiScale.rootNote = c.root;
+        track.midiScale.drumNotes[5] = model::scales::kDrumOff;
+    }
+    r.eng->installScene(*engine::scene::buildSceneImage(*project, 0, r.eng->fx()));
+    edit::CommandBus entered(std::make_unique<model::Project>(*project));
+    r.bus.replaceProject(std::move(project));
+    const auto& image = r.bus.project().scenes[0].tracks[kTrack];
+    r.perf.setSelected(kTrack);
+    r.perf.setPadMode(domain::PadMode::Scale);
+    r.perf.toggleRecArm();
+    r.perf.play();
+    r.run(8);
+
+    const domain::TrackPattern at {0, 0, kTrack};
+    int recorded = 0;
+    for (int pad = 0; pad < base::kPads; ++pad)
+    {
+        CAPTURE(pad);
+        const auto pitch = domain::scalePadSemitones(image, pad);
+        if (pitch)
+            CHECK(*pitch == engine::notes::scalePadSemitones(r.eng->router().settings(0, kTrack), pad));
+        r.perf.padPress(pad, 100);
+        r.run(2);
+        r.perf.padRelease(pad);
+        r.run(2);
+        const auto& take = r.bus.project().scenes[0].patterns[0];
+        int step = -1;
+        for (int s = 0; s < base::kStepsPerPattern; ++s)
+            if (! take.cells[kTrack][static_cast<std::size_t>(s)].empty())
+                step = s;
+        domain::PadPitches pitches;
+        if (pitch)
+            pitches.add(*pitch);
+        const auto target = static_cast<std::size_t>(std::max(step, 0));
+        const int changed = domain::setStepPitches(entered, at, base::stepBit(static_cast<int>(target)), pitches,
+                                                   model::Trig::Full);
+        CHECK(changed == (step >= 0 ? 1 : 0));
+        const auto locks = [&](const edit::CommandBus& bus) {
+            std::vector<std::pair<LockSlot, double>> out;
+            for (const auto& l : bus.project().scenes[0].patterns[0].locks)
+                if (l.track == kTrack && l.slot != LockSlot::MidiLength) // the pad's hold
+                    out.emplace_back(l.slot, l.value);
+            return out;
+        };
+        CHECK(locks(r.bus) == locks(entered));
+        recorded += step >= 0 ? 1 : 0;
+        // The next pad on an empty track again, in a take of its own.
+        domain::clearTriggers(r.bus, at, ~base::StepMask {});
+        domain::clearTriggers(entered, at, ~base::StepMask {});
+        r.rec.update(true, false);
+    }
+    CHECK(recorded == c.recorded);
+}
+
 // ---- each note of a recorded chord keeps its own velocity and length ----
 namespace
 {
@@ -1847,4 +1953,47 @@ TEST_CASE("end to end: a plug-in that adds TRANSPOSE itself records its keys as 
         }
     CHECK(steps == 1);
     r.eng->setInstrument(0, 3, nullptr);
+}
+
+TEST_CASE("SCALE pads put on steps leave TRANSPOSE to a plug-in that adds it itself, as REC does",
+          "[step-scale][scale-pads][transpose]")
+{
+    using model::LockSlot;
+    const bool takes = GENERATE(true, false);
+    CAPTURE(takes);
+    LiveRig r;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[3];
+    track.type = model::TrackType::Plugin;
+    track.midi.notes[0] = 60;
+    track.seq.transpose = 5;
+    r.eng->installScene(*engine::scene::buildSceneImage(*project, 0, r.eng->fx()));
+    r.bus.replaceProject(std::move(project));
+    Synth synth(takes);
+    r.eng->setInstrument(0, 3, &synth);
+    r.perf.setSelected(3);
+    r.perf.setPadMode(domain::PadMode::Scale);
+    r.run(2);
+    const auto keyOf = [&](int pad) {
+        return engine::notes::midiScalePadNote(r.eng->router().settings(0, 3), pad) - (takes ? 0 : 5);
+    };
+    // Hit a pad, then a step key.
+    r.perf.padPress(4, 100);
+    r.run(1);
+    r.perf.padRelease(4);
+    REQUIRE(r.perf.toggleStep(0, 0, 3, 2));
+    CHECK(lockValue(r.bus, 3, 2, LockSlot::MidiNote) == keyOf(4));
+    // Hold a step and hit two pads: its chord.
+    const domain::HeldSteps held {{0, 0, 3}, base::stepBit(6), {}, 1};
+    REQUIRE(r.perf.padToSteps(6, held, static_cast<int>(model::Trig::Full)));
+    CHECK(lockValue(r.bus, 3, 6, LockSlot::MidiNote) == keyOf(6));
+    REQUIRE(r.perf.padToSteps(9, held, static_cast<int>(model::Trig::Full)));
+    CHECK(lockValue(r.bus, 3, 6, LockSlot::MidiNote) == keyOf(6));
+    CHECK(lockValue(r.bus, 3, 6, LockSlot::Note2) == keyOf(9) - keyOf(6));
+    // The plug-in goes: the next steps lose TRANSPOSE, which playback adds again.
+    r.eng->setInstrument(0, 3, nullptr);
+    r.run(2);
+    REQUIRE(r.perf.padToSteps(6, {{0, 0, 3}, base::stepBit(9), {}, 2}, static_cast<int>(model::Trig::Full)));
+    CHECK(lockValue(r.bus, 3, 9, LockSlot::MidiNote) ==
+          engine::notes::midiScalePadNote(r.eng->router().settings(0, 3), 6) - 5);
 }

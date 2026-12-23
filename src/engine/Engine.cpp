@@ -789,6 +789,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.xfadeProgress = xfader_.autoProgress();
     for (int t = 0; t < kTracks; ++t)
         feedAcc_.xfadeGain[static_cast<std::size_t>(t)] = xfader_.gain(t);
+    feedAcc_.ownTranspose = router_.ownTranspose();
     feedAcc_.ribbonTargets = ribbon_.targetTracks();
     feedAcc_.stripArmed = touchArp_.enabled();
     feedAcc_.stripTaken = xfader_.stripEnabled() || xyFx_.stripEnabled();
@@ -796,7 +797,11 @@ void Engine::publishFeed() noexcept
     feedAcc_.stripChord = touchArp_.chord();
     feedAcc_.stripLinkedChord = touchArp_.linkedChord();
     if (touchArp_.padScale())
+    {
         feedAcc_.stripRootPads = touchArp_.rootPads();
+        for (int pad = 0; pad < base::kPads; ++pad)
+            feedAcc_.stripPadKeys[static_cast<std::size_t>(pad)] = static_cast<std::uint8_t>(touchArp_.padKey(pad));
+    }
     else
         feedAcc_.stripRootPads.reset();
     feedAcc_.stripStep = touchArp_.playhead();

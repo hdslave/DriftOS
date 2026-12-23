@@ -32,8 +32,9 @@
 //              after, also when another track is selected and this one again
 //   MUTE       pad n toggles track n's mute (the MIXER's track.mute, undoable)
 //   SLICE      the pads play the selected track's slices   SCALE  the selected track at the pad's degree
-//              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity). The shell hears
-//              of each SLICE pad (slicePadHit): it is the slice for the next step entered, or for the steps held
+//              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity). The next step
+//              entered takes the slice or pitch of the pad, and so do the steps held at its hit (the shell writes the
+//              slices on slicePadHit, StepKeys the pitches)
 //   MUTE held  the pads toggle SOLO (freesp16); the pads never sound meanwhile; when a pad was used, the release
 //              restores the mode the press found, else the press works as a mode key press
 //   MUTE + TRACK mute latch (freesp16): hold MUTE, press and hold TRACK, tap pads (a tap again drops the pad), let go
@@ -71,8 +72,8 @@ public:
     bool silentTrack() const noexcept { return silent_; }
     // A pad-mode key press / release; true = consumed (always, for the four keys).
     bool modeKey(hal::Control key, bool pressed, double nowMs);
-    // A pad press (velocity raw) or release in the current mode.
-    void pad(int pad, int velocity, bool pressed, double nowMs);
+    // A pad press (velocity raw) or release in the current mode. True: a SCALE pad sounded.
+    bool pad(int pad, int velocity, bool pressed, double nowMs);
     // Chord actions on a pad press.
     void solo(int pad, double nowMs);
     void muteOthers(int pad, double nowMs);

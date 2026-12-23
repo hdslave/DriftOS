@@ -44,6 +44,7 @@
 // Message thread only.
 #pragma once
 
+#include "domain/ScalePads.h"
 #include "domain/VelocityCurve.h"
 #include "model/BarMode.h"
 #include "model/MuteLayers.h"
@@ -127,9 +128,10 @@ public:
     // Suppress new pad notes when the surface uses the pads for PATTERN or a screen captures them.
     void setPadsSilent(bool silent) noexcept;
     bool padsSilent() const noexcept { return silent_; }
-    // A held step takes the slices the pads play: they sound, and REC does not write them at the playhead as well.
-    // The engine decides when a pad is struck: on the fast path a press just before this call still has the old state.
-    void setSlicesToStep(bool on) noexcept;
+    // A held step takes what the SLICE or SCALE pads play: they sound, and REC does not write them at the playhead as
+    // well. The engine decides when a pad is struck: on the fast path a press just before this call still has the old
+    // state.
+    void setPadsToStep(bool on) noexcept;
     // The engine takes the pad mode and the silence in one message. While a hold is open, setPadMode and setPadsSilent
     // only note the change and the last release posts the pair once: the surface holds it while it works out both
     // for one event, so the engine never applies a new mode with the old silence (a TRACK mode that sounds on its way
@@ -137,6 +139,20 @@ public:
     void holdPadState() noexcept { ++padStateHolds_; }
     void releasePadState() noexcept;
     int selected() const noexcept { return selected_; }
+    // The SCALE pad hit last on the selected track (with the pads held at that moment: a chord) gives its pitch to the
+    // FULL or HALF steps entered there, until the pad mode, the track, the scene or the project changes. Without one, a
+    // step of a DRUM MAP track takes pad 1's drum: the track's NOTE need not be a drum of the map.
+    PadPitches entryPitches(int scene, int track) const;
+    // SCALE pad `pad` was hit while steps are held: they take its pitch, with those of the pads hit before it in the
+    // same hold (setStepPitches). False when no step changed.
+    bool padToSteps(int pad, const HeldSteps& held, int entry);
+    // The track's steps can hold the pitch of a SCALE pad (not THRU, not a frozen plug-in).
+    bool stepsTakePitch(int scene, int track) const noexcept;
+    // LINK PADS (the feed, once per UI frame): the notes the strip's arpeggiator gives the SCALE pads of a track in
+    // place of SET SCALE's; track −1 = none.
+    void observeLinkedPads(int track, const std::array<std::uint8_t, base::kPads>& keys) noexcept;
+    // The feed's tracks whose plug-in adds TRANSPOSE itself, in the playing scene (PadPitches::ownTranspose).
+    void observeOwnTranspose(std::uint16_t tracks) noexcept { ownTranspose_ = tracks; }
 
     // ---- transport ----
     // OPEN holds one PLAY until the replacement has reached the engine. STOP clears the request.
@@ -282,12 +298,23 @@ private:
     std::array<std::uint8_t, 128> pressureTable_ = identityPressure(); // shapePressure of 0–127 under pressureFeel_
     static std::array<std::uint8_t, 128> identityPressure() noexcept;
     PadMode mode_ = PadMode::Play;
-    bool direct_ = false, silent_ = false, slicesToStep_ = false;
+    bool direct_ = false, silent_ = false, padsToStep_ = false;
     int padStateHolds_ = 0;
     bool padStatePending_ = false; // a change made while held, posted by the last release
     void postPadState() noexcept;
     int selected_ = 0;
     bool shift_ = false;
+    std::optional<int> padPitch(int scene, int track, int pad) const noexcept; // semitones above the track's own
+    PadPitches playedPitches(int scene, int track) const; // entryPitches without a DRUM MAP's default
+    PadPitches noPitches(int scene, int track) const noexcept; // none yet, for the track's instrument
+    void forgetPads() noexcept { played_.clear(); }
+    PlayedPads played_, heldPlayed_; // SCALE pads: hit last, and during the step hold padHold_
+    int playedScene_ = 0;
+    std::uint64_t playedGeneration_ = 0;
+    std::uint32_t padHold_ = 0;
+    std::uint16_t ownTranspose_ = 0; // observeOwnTranspose
+    int linkedTrack_ = -1; // LINK PADS (−1 none)
+    std::array<std::uint8_t, base::kPads> linkedKeys_ {};
     std::unique_ptr<scenes::Clipboard> stepCopy_; // independent of the Scene Manager clipboard
     std::uint64_t stepCopyGeneration_ = 0;
     StepCopyStatus stepCopyStatus_ {};

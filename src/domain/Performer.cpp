@@ -155,13 +155,26 @@ int Performer::padPress(int pad, int rawVelocity) noexcept
     if (pad < 0 || pad >= base::kPads || bridge_ == nullptr)
         return 0;
     const int v = padVelocity(rawVelocity, feel_);
-    if (v <= 0 || direct_)
+    if (v <= 0)
         return v;
-    engine::notes::LiveNote n;
-    n.pad = static_cast<std::int8_t>(pad);
-    n.track = static_cast<std::uint8_t>(pad);
-    n.velocity = static_cast<std::uint8_t>(v);
-    return bridge_->postNote(n) ? v : 0;
+    if (! direct_)
+    {
+        engine::notes::LiveNote n;
+        n.pad = static_cast<std::int8_t>(pad);
+        n.track = static_cast<std::uint8_t>(pad);
+        n.velocity = static_cast<std::uint8_t>(v);
+        if (! bridge_->postNote(n))
+            return 0;
+    }
+    if (const int scene = currentScene(); mode_ == PadMode::Scale && ! shift_ && padPitch(scene, selected_, pad))
+    {
+        if (playedScene_ != scene || playedGeneration_ != bus_.generation())
+            forgetPads();
+        playedScene_ = scene;
+        playedGeneration_ = bus_.generation();
+        played_.hit(pad);
+    }
+    return v;
 }
 
 std::array<std::uint8_t, 128> Performer::identityPressure() noexcept
@@ -194,7 +207,10 @@ void Performer::padPressure(int pad, int pressure) noexcept
 
 void Performer::padRelease(int pad) noexcept
 {
-    if (pad < 0 || pad >= base::kPads || bridge_ == nullptr || direct_)
+    if (pad < 0 || pad >= base::kPads || bridge_ == nullptr)
+        return;
+    played_.release(pad);
+    if (direct_)
         return;
     engine::notes::LiveNote n;
     n.pad = static_cast<std::int8_t>(pad);
@@ -205,6 +221,8 @@ void Performer::padRelease(int pad) noexcept
 
 void Performer::setPadMode(PadMode m) noexcept
 {
+    if (m != mode_)
+        forgetPads();
     mode_ = m;
     postPadState();
 }
@@ -217,11 +235,11 @@ void Performer::setPadsSilent(bool silent) noexcept
     postPadState();
 }
 
-void Performer::setSlicesToStep(bool on) noexcept
+void Performer::setPadsToStep(bool on) noexcept
 {
-    if (on == slicesToStep_)
+    if (on == padsToStep_)
         return;
-    slicesToStep_ = on;
+    padsToStep_ = on;
     postPadState();
 }
 
@@ -233,7 +251,7 @@ void Performer::postPadState() noexcept
         return;
     }
     if (bridge_ != nullptr)
-        bridge_->control(ControlId::PadMode, static_cast<float>(mode_), silent_, slicesToStep_ ? 1 : 0);
+        bridge_->control(ControlId::PadMode, static_cast<float>(mode_), silent_, padsToStep_ ? 1 : 0);
 }
 
 void Performer::releasePadState() noexcept
@@ -246,9 +264,80 @@ void Performer::releasePadState() noexcept
 
 void Performer::setSelected(int track) noexcept
 {
+    if (wrap(track, base::kTracks) != selected_)
+        forgetPads();
     selected_ = wrap(track, base::kTracks);
     if (bridge_ != nullptr)
         bridge_->control(ControlId::SelectedTrack, 0.0f, false, selected_);
+}
+
+// ---- the pitch steps take from the SCALE pads ----
+
+bool Performer::stepsTakePitch(int scene, int track) const noexcept
+{
+    const auto& t = trackAt(bus_.project(), scene, track);
+    return t.type != model::TrackType::Thru && ! t.isFrozen();
+}
+
+void Performer::observeLinkedPads(int track, const std::array<std::uint8_t, base::kPads>& keys) noexcept
+{
+    linkedTrack_ = track;
+    if (track >= 0)
+        linkedKeys_ = keys;
+}
+
+std::optional<int> Performer::padPitch(int scene, int track, int pad) const noexcept
+{
+    const auto& t = trackAt(bus_.project(), scene, track);
+    if (track == linkedTrack_ && scene == currentScene() && stepsTakePitch(scene, track))
+        return linkedKeys_[static_cast<std::size_t>(pad)] - t.midi.notes[0];
+    return scalePadSemitones(t, pad);
+}
+
+PadPitches Performer::noPitches(int scene, int track) const noexcept
+{
+    PadPitches out;
+    out.ownTranspose = scene == currentScene() && (ownTranspose_ >> track & 1u) != 0;
+    return out;
+}
+
+PadPitches Performer::playedPitches(int scene, int track) const
+{
+    auto out = noPitches(scene, track);
+    if (track == selected_ && scene == playedScene_ && playedGeneration_ == bus_.generation())
+        for (const int pad : played_.pads())
+            if (const auto pitch = padPitch(scene, track, pad))
+                out.add(*pitch);
+    return out;
+}
+
+PadPitches Performer::entryPitches(int scene, int track) const
+{
+    scene = wrap(scene, base::kScenes);
+    track = wrap(track, base::kTracks);
+    auto out = playedPitches(scene, track);
+    const auto& t = trackAt(bus_.project(), scene, track);
+    if (out.count == 0 && engine::notes::isNoteTrack(t.type) && t.midiScale.type == model::scales::kDrumMap)
+        if (const auto pitch = scalePadSemitones(t, 0))
+            out.add(*pitch);
+    return out;
+}
+
+bool Performer::padToSteps(int pad, const HeldSteps& held, int entry)
+{
+    if (! padPitch(held.at.scene, held.at.track, pad))
+        return false; // a DRUM MAP pad that is OFF
+    const bool first = held.hold != padHold_;
+    if (first)
+        heldPlayed_.clear();
+    padHold_ = held.hold;
+    heldPlayed_.add(pad);
+    auto pitches = noPitches(held.at.scene, held.at.track);
+    for (const int p : heldPlayed_.pads())
+        if (const auto pitch = padPitch(held.at.scene, held.at.track, p))
+            pitches.add(*pitch);
+    return setStepPitches(bus_, held.at, held.steps, pitches, static_cast<model::Trig>(entry),
+                          first ? held.steps & ~held.entered : held.steps) > 0;
 }
 
 void Performer::setShift(bool held) noexcept
@@ -402,6 +491,8 @@ void Performer::observe(bool playing, int scene, int pattern, std::uint64_t bloc
     feedBlocks_ = blocks;
     if (blocks == 0)
         return; // no engine block yet: the model's current scene / pattern count
+    if (wrap(scene, base::kScenes) != currentScene())
+        forgetPads();
     feedScene_ = wrap(scene, base::kScenes);
     feedPattern_ = wrap(pattern, base::kPatterns);
     if (pendingPattern_ >= 0 && feedScene_ == pendingScene_ && feedPattern_ == pendingPattern_)
@@ -708,6 +799,15 @@ bool Performer::setStepTrigger(int scene, int pattern, int track, int step, bool
     if (on && static_cast<model::Trig>(entry) == model::Trig::Full &&
         setStepSlice(bus_, {scene, pattern, track}, base::stepBit(step), slice) > 0)
         return true;
+    // A PARAM step with a NOTE of its own keeps it unless a pad was hit.
+    const bool ownNote = cell.trig == model::Trig::Param &&
+                         src.lock(step, wrap(track, base::kTracks), model::LockSlot::MidiNote) != nullptr;
+    if (on && entry != static_cast<int>(model::Trig::Param) &&
+        setStepPitches(bus_, {scene, pattern, track}, base::stepBit(step),
+                       ownNote ? playedPitches(wrap(scene, base::kScenes), wrap(track, base::kTracks))
+                               : entryPitches(scene, track),
+                       static_cast<model::Trig>(entry)) > 0)
+        return true;
     if (cell.trig != model::Trig::Param)
         return replaceStepTrigger(bus_, {scene, pattern, track}, step,
                                   on ? static_cast<model::Trig>(entry) : model::Trig::Off);
@@ -870,6 +970,8 @@ bool Performer::scaleRoot(int scene, int track, int pad) const noexcept
     const auto& t = trackAt(bus_.project(), scene, track);
     const bool noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 ||
                            (t.type == model::TrackType::Plugin && ! t.isFrozen());
+    if (noteTrack && t.midiScale.type == model::scales::kDrumMap)
+        return false; // each pad is a drum of its own
     const auto mask = model::scales::scaleMask(noteTrack ? t.midiScale.type : t.padScale.type);
     const int window = noteTrack ? t.midiScale.position : t.padScale.windowOffset;
     const int degreeOffset = noteTrack ? t.midiScale.degreeOffset : 0;

@@ -11,7 +11,6 @@
 #include "model/PluginMotion.h"
 #include "model/Project.h"
 #include "model/RibbonLaw.h"
-#include "model/Scales.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -25,10 +24,8 @@ namespace domain
 namespace
 {
 constexpr int kMaxOffset = model::musictime::kMaxOffset; // StepCell::offset: −47…+47 of 1/48 step
-constexpr double kMaxPitch = 24.0;
 constexpr double kLengthStep = 0.25; // MIDI LENGTH resolution and minimum, steps
 constexpr double kMaxLength = 64.0;  // MIDI LENGTH maximum, steps
-constexpr auto& kChordSlots = model::kNoteSlots;
 
 constexpr double kCentsPerSemitone = 100.0;
 
@@ -198,8 +195,7 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         holds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f); // its release sets LENGTH
     if (e.pitched && track.type == model::TrackType::Sample)
     {
-        const auto base = params::get(bus_.project(), params::ParamId::PlaybackPitch, base::Scope::ofTrack(s, t));
-        const double v = std::clamp(base.value_or(0.0) + e.semitones, -kMaxPitch, kMaxPitch);
+        const double v = stepPitchOf(bus_.project(), base::Scope::ofTrack(s, t), e.semitones);
         bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Pitch, edit::SetStepLock::Lock {v}));
     }
     if (e.slice >= 0 && track.type == model::TrackType::Sample) // a SLICE-mode pad: the step replays that slice
@@ -220,10 +216,10 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     const auto& track = sc.tracks[static_cast<std::size_t>(t.value())];
     const auto type = track.type;
     const bool mono = track.usesAs1();
-    const int key = recordedPitch(track, e.semitones, e.ownTranspose);
-    const auto& note = params::spec(params::ParamId::MidiNote);
-    if (key < note.minValue || key > note.maxValue)
+    const auto replays = stepKeyOf(track, e.semitones, e.ownTranspose);
+    if (! replays)
         return; // a NOTE a step cannot hold (0–119): the key played live, but a step would play another
+    const int key = *replays;
     const int velocity = std::clamp<int>(e.value, 1, 127); // lint-ok: the MIDI velocity range
 
     const StepKey stepKey {scene, pattern, t.value(), step};
@@ -266,8 +262,6 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
             return; // eight keys at least as loud already: this one is not kept (the step stays)
         softest = {key, velocity, 0.0f};
     }
-    // Lowest first: the root, then the others as offsets above it.
-    const Chord sorted = c.sorted();
     const int loudest = std::ranges::max(c.keys, {}, &Key::velocity).velocity;
 
     model::StepCell cell;
@@ -285,18 +279,10 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
             l = edit::SetStepLock::Lock {*value};
         bus_.execute(std::make_unique<edit::SetStepLock>(at, slot, l));
     };
-    lock(kChordSlots[0], sorted.keys[0].note);
-    // One SCALE pad alone on the step sounded the track's own NOTE2–8 on top of its note (a MIDI IN key sounds alone):
-    // the step keeps no NOTE2–8 of its own, so that it plays them too. A DRUM MAP pad sounded its drum note alone.
-    const bool trackChord = pad && c.count == 1 && track.midiScale.type != model::scales::kDrumMap;
-    lock(model::LockSlot::Strum, trackChord ? std::optional<double>{} : 0.0);
-    for (std::size_t i = 1; ! mono && i < kChordSlots.size(); ++i)
-    {
-        std::optional<double> offset; // none: the track's own
-        if (! trackChord)
-            offset = static_cast<int>(i) < c.count ? sorted.keys[i].note - sorted.keys[0].note : 0; // 0 = OFF
-        lock(kChordSlots[i], offset);
-    }
+    std::array<int, base::kMidiNotesPerStep> notes {};
+    std::ranges::transform(c.keys, notes.begin(), &Key::note);
+    for (const auto& l : stepNoteLocks(track, {notes.data(), static_cast<std::size_t>(c.count)}, pad))
+        lock(l.slot, l.value);
     // A MIDI IN key played at its own velocity; a pad at the track's VELOCITY (its own when VELOCITY is OFF), as the
     // step does unlocked. A PLUGIN step plays at its own velocity (the cell's): no lock over it.
     c.locksVelocity |= ! pad && type != model::TrackType::Plugin;

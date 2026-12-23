@@ -889,7 +889,8 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
     const int scene = router.scene(), track = pads.selected;
     const auto& settings = router.settings(scene, track);
     const bool sample = settings.type == model::TrackType::Sample;
-    if (pads.mode != notes::PadMode::Scale || (! sample && ! isNoteOut(settings.type)))
+    const bool plugin = settings.type == model::TrackType::Plugin;
+    if (pads.mode != notes::PadMode::Scale || (! sample && ! plugin && ! isNoteOut(settings.type)))
     {
         if (scalePadHits_.track >= 0)
             scalePadHits_ = {};
@@ -923,7 +924,7 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         if (e.track != track || (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half) ||
             (e.source != notes::NoteSource::Sequencer && e.source != notes::NoteSource::Retrigger))
             continue;
-        if (lockOr(e, LockSlot::MidiVelocity, -1) == 0)
+        if (! plugin && lockOr(e, LockSlot::MidiVelocity, -1) == 0) // a plug-in's notes do not read this lock
             continue;
         for (const int note : pitchesOf(e, tx, tx.as1Profile && settings.type == model::TrackType::As1))
             if (note >= 0)

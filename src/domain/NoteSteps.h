@@ -1,17 +1,23 @@
 // The piano roll's notes of one step (SEQUENCE ROLL): what a note track's trigger sounds, as the engine sends it
 // (engine/midi_rt/MidiOutGen.cpp pitchesOf, stored pitches: semitones 0, no transpose). Stored here once, so the
-// SEQUENCE fill and the roll's edits agree on what sounds. Message thread only (reads the document).
+// SEQUENCE fill and the roll's edits agree on what sounds. Also the other way round: how a step stores the notes that
+// were played live, for REC (Recorder) and for SCALE pads put on steps (StepEdits setStepPitches). Message thread only
+// (reads the document).
 #pragma once
 
 #include "base/Limits.h"
+#include "base/Types.h"
 #include "model/Enums.h"
 
 #include <array>
+#include <optional>
+#include <span>
 
 namespace model
 {
 struct MidiTrack;
 struct Pattern;
+struct Project;
 struct Track;
 } // namespace model
 
@@ -43,4 +49,26 @@ int stepNoteVelocity(const model::Pattern&, const model::Track&, int track, int 
 // The step's gate in ticks (120 = one step) from the MidiLength lock or the track's LENGTH, ≥ 1. slot: that note's own,
 // never longer than the step's (model::kNoteLenSlots).
 int stepNoteLengthTicks(const model::Pattern&, const model::MidiTrack&, int track, int step, int slot = -1) noexcept;
+// recordedPitch, or none when a step cannot hold it as its NOTE (0–119): the step would play another note.
+std::optional<int> stepKeyOf(const model::Track&, int semitones, bool ownTranspose);
+// The PITCH with which a SAMPLE step replays a pad heard `semitones` above the track's PITCH (−24…+24).
+double stepPitchOf(const model::Project&, base::Scope track, int semitones);
+
+// NOTE, STRUM and NOTE2–8 of a step that replays `keys` (1–8 different stepKeyOf notes, any order): NOTE = the lowest,
+// NOTE2–8 = the others above it (0 = OFF); an AS-1 track has no NOTE2–8. No value = the step leaves it to the track:
+// one SCALE pad alone (`pads`) sounded the track's own NOTE2–8 on top of its note, but a DRUM MAP pad sounded its drum
+// alone and a MIDI IN key its note alone.
+struct NoteLock
+{
+    model::LockSlot slot {};
+    std::optional<double> value;
+};
+struct NoteLocks
+{
+    std::array<NoteLock, base::kMidiNotesPerStep + 1> locks {};
+    std::size_t count = 0;
+    const NoteLock* begin() const noexcept { return locks.data(); }
+    const NoteLock* end() const noexcept { return locks.data() + count; }
+};
+NoteLocks stepNoteLocks(const model::Track&, std::span<const int> keys, bool pads) noexcept;
 } // namespace domain

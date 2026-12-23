@@ -147,13 +147,14 @@ public:
     // Parameter changes of the [scene][track] settings; type and input changes of the current scene reach the sinks.
     void setTrackParam(int scene, int track, TrackField, float value) noexcept;
     void setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept;
-    // slicesToStep: a held step takes the slices of the pads pressed from now on, so the live hit sink does not see
-    // those presses, nor their REPEAT hits (NoteEvent::toStep), however late they play.
-    void setPadMode(PadMode, bool suppressPresses = false, bool slicesToStep = false) noexcept;
+    // padsToStep: a held step takes what the SLICE or SCALE pads pressed from now on play, so the live hit sink does not
+    // see those presses, nor their REPEAT hits (NoteEvent::toStep), however late they play.
+    void setPadMode(PadMode, bool suppressPresses = false, bool padsToStep = false) noexcept;
     void setSelected(int track) noexcept { pads_.selected = static_cast<std::uint8_t>(track & (kTracks - 1)); }
     void setShift(bool held) noexcept { pads_.shift = held; }
     // The PLUGIN tracks whose plug-in adds TRANSPOSE itself in this block (SourceBank::ownTranspose).
     void setOwnTranspose(std::uint16_t tracks) noexcept { ownTranspose_ = tracks; }
+    std::uint16_t ownTranspose() const noexcept { return ownTranspose_; }
     void setScene(int scene) noexcept; // the same scene again (its image re-installed) keeps the TOGGLE latches
     // Track exchange (Engine::exchangeTracks): the scene's settings and choke groups of tracks a and b, and, when
     // `live`, what is held or pending on them: held pads and MIDI notes release the track they started, TOGGLE latches,
@@ -258,7 +259,7 @@ private:
     std::array<std::array<std::uint16_t, kChokeGroups>, kScenes> groups_ {}; // bit t = track t is in group g+1
     PadState pads_ {};
     bool suppressPadPresses_ = false;
-    bool slicesToStep_ = false;
+    bool padsToStep_ = false;
     struct HeldPad
     {
         std::int8_t track = -1; // −1: the pad has not started a note
