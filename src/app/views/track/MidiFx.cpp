@@ -2,6 +2,7 @@
 // design): view "midiFx.slots" of the selected track in the current scene, and the commands that edit it through
 // domain/MidiFxEdits (one undo step each; turns of one slot's knobs coalesce) and run FREEZE TO PATTERN
 // (domain/MidiFxFreeze). Every command works on the UI's selection: the current scene, pattern and selected track.
+#include "app/SettingsValues.h"
 #include "app/views/track/TrackShared.h"
 
 #include "app/UiRouter.h"
@@ -91,7 +92,8 @@ struct MidiFxPart
             out.why = "MIDI / EXTERNAL SYNTH TRACKS ONLY";
             return false;
         }
-        auto f = mfx::freezeToPattern(sh.project(), sh.scene(), sh.pattern(), sh.track(), replace, sh.maxSteps());
+        auto f = mfx::freezeToPattern(sh.project(), sh.scene(), sh.pattern(), sh.track(), replace, sh.maxSteps(),
+                                      playsAtProjectTempo(sh.ctx.settings, sh.project(), sh.scene()));
         if (! f.command)
         {
             out.why = f.why;

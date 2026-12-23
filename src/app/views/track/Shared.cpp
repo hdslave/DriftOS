@@ -72,9 +72,57 @@ int Shared::playedSteps(int length) const noexcept
     return model::playedSteps(length, maxSteps());
 }
 
+void Shared::endPick()
+{
+    if (! pick)
+        return;
+    const auto closed = std::move(pick->closed);
+    pick.reset(); // first: what it calls may ask for another
+    if (closed)
+        closed();
+}
+
 void Shared::toast(std::string_view text) const
 {
     if (ctx.host != nullptr)
         ctx.host->showToast(text);
+}
+
+bool TouchNote::press(engine::notes::LiveNote note)
+{
+    const auto* state = sh_.ctx.state();
+    if (held_.velocity != 0 || state == nullptr || sh_.ctx.engine == nullptr)
+        return false;
+    note.track = static_cast<std::uint8_t>(sh_.track());
+    note.port = engine::notes::LiveNote::kAuditionPort;
+    note.auditionScene = static_cast<std::int8_t>(sh_.scene());
+    if (! sh_.ctx.engine->bridge().postNote(note))
+        return false;
+    held_ = note;
+    popupSerial_ = state->popupSerial;
+    screen_ = sh_.ctx.host != nullptr ? sh_.ctx.host->current().id : std::string_view {};
+    return true;
+}
+
+void TouchNote::release()
+{
+    if (held_.velocity == 0)
+        return;
+    auto off = held_;
+    off.velocity = 0;
+    releasePending_ = ! sh_.ctx.engine->bridge().postNote(off);
+    if (! releasePending_)
+        held_ = {};
+}
+
+void TouchNote::update()
+{
+    if (held_.velocity == 0)
+        return;
+    const auto* state = sh_.ctx.state();
+    if (releasePending_ || state == nullptr || state->popupSerial != popupSerial_ ||
+        sh_.scene() != held_.auditionScene || sh_.track() != held_.track ||
+        (sh_.ctx.host != nullptr && sh_.ctx.host->current().id != screen_))
+        release();
 }
 } // namespace app::track

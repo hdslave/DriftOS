@@ -469,7 +469,8 @@ int fxOptionValue(const model::EffectSlot& s, std::string_view key) noexcept
     return 0;
 }
 
-bool setFxOption(edit::CommandBus& bus, int slot, int scene, int track, std::string_view key, int value)
+bool setFxOption(edit::CommandBus& bus, int slot, int scene, int track, std::string_view key, int value,
+                 bool ignoreSceneBpm)
 {
     const auto& now = fxSlotOf(bus.project(), slot, scene, track);
     auto next = now;
@@ -485,7 +486,7 @@ bool setFxOption(edit::CommandBus& bus, int slot, int scene, int track, std::str
         if (next.sync != now.sync) // FX-073: the time / rate knobs move to the other grid
             if (const auto* set = fx::effectParams(idOf(now.type), fxSlotBit(slot)))
             {
-                const double bpm = tempoOf(bus.project(), scene);
+                const double bpm = ignoreSceneBpm ? bus.project().settings.tempo : tempoOf(bus.project(), scene);
                 for (const auto& d : set->params)
                     if (fx::hasSync(d.family) && d.k >= 0 && d.k < base::kKnobs)
                     {

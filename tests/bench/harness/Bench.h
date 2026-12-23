@@ -95,6 +95,21 @@ public:
         batch_ = batch;
     }
 
+    // Times `body` alone, one call a sample: `before` runs ahead of each, off the clock. For one block among many.
+    template <typename Before, typename Body> void runAfter(Before&& before, Body&& body)
+    {
+        const std::uint64_t start = nowNs();
+        count_ = 0;
+        batch_ = 1;
+        while (count_ < wanted_ && (count_ < 5 || static_cast<double>(nowNs() - start) <= maxNs_))
+        {
+            before();
+            const std::uint64_t t0 = nowNs();
+            body();
+            samples_[static_cast<std::size_t>(count_++)] = static_cast<double>(nowNs() - t0);
+        }
+    }
+
     Result result(const char* name, double budgetCycles) noexcept;
 
 private:

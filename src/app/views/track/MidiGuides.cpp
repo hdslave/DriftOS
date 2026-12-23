@@ -4,6 +4,7 @@
 #include "app/SampleHost.h"
 #include "base/os/File.h"
 #include "domain/ModelSlots.h"
+#include "domain/PluginState.h"
 #include "domain/Projects.h"
 #include "edit/CommandBus.h"
 #include "edit/SetValue.h"
@@ -142,6 +143,8 @@ const model::Track& target(const Shared& sh, int scene, int track)
 
 struct DrumMaps : std::enable_shared_from_this<DrumMaps>
 {
+    static constexpr int kFoundryPads = -1; // the list's entry of a Foundry track; 0 = General MIDI, then the files
+
     explicit DrumMaps(Shared& shared) : sh(shared) {}
     Shared& sh;
     gui::DrumMapView view;
@@ -151,14 +154,14 @@ struct DrumMaps : std::enable_shared_from_this<DrumMaps>
         if (sh.bus().generation() != generation || sh.scene() != scene || sh.track() != track)
             return false;
         const auto& t = target(sh, scene, track);
-        return (t.type == model::TrackType::Midi || t.type == model::TrackType::As1) &&
+        return (t.type == model::TrackType::Midi || t.type == model::TrackType::As1 ||
+                (t.type == model::TrackType::Plugin && ! t.isFrozen())) &&
                t.midiScale.type == model::scales::kDrumMap;
     }
 
     void apply(int scene, int track, std::string title, const std::vector<midi::DrumTrigger>* triggers)
     {
-        const auto& before = target(sh, scene, track).midiScale;
-        auto scale = before;
+        auto scale = target(sh, scene, track).midiScale;
         scale.drumMapName = std::move(title);
         scale.drumNames = {};
         scale.drumNotes = model::scales::kDefaultDrumNotes;
@@ -171,7 +174,19 @@ struct DrumMaps : std::enable_shared_from_this<DrumMaps>
                 scale.drumNames[i] = (*triggers)[i].name;
             }
         }
-        if (scale != before)
+        store(scene, track, std::move(scale));
+    }
+
+    void applyFoundry(int scene, int track)
+    {
+        auto scale = target(sh, scene, track).midiScale;
+        model::drums::setFoundryPads(scale);
+        store(scene, track, std::move(scale));
+    }
+
+    void store(int scene, int track, model::MidiScale scale)
+    {
+        if (scale != target(sh, scene, track).midiScale)
             sh.bus().execute(edit::makeSetValue("DRUM MAP", domain::midiScaleValue(scene, track),
                                                std::move(scale), edit::Coalesce::No));
     }
@@ -192,6 +207,8 @@ struct DrumMaps : std::enable_shared_from_this<DrumMaps>
                     return;
                 gui::ListRequest list;
                 list.title = "SELECT DRUM MAP";
+                if (domain::plugins::isFoundry(target(part->sh, scene, track)))
+                    list.items.push_back({"FOUNDRY PADS", {}, {}, kFoundryPads});
                 list.items.push_back({"GM (STANDARD)", {}, {}, 0});
                 list.grouped = true;
                 for (std::size_t i = 0; i < files->size(); ++i)
@@ -202,7 +219,9 @@ struct DrumMaps : std::enable_shared_from_this<DrumMaps>
                 list.onChoose = [weak, files, scene, track, generation](int, const gui::ListItem& item) {
                     if (const auto owner = weak.lock(); owner && owner->current(scene, track, generation))
                     {
-                        if (item.value == 0)
+                        if (item.value == kFoundryPads)
+                            owner->applyFoundry(scene, track);
+                        else if (item.value == 0)
                             owner->apply(scene, track, {}, nullptr);
                         else
                             owner->read((*files)[static_cast<std::size_t>(item.value - 1)], scene, track, generation);

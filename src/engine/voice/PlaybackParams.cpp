@@ -1,5 +1,7 @@
 #include "engine/voice/PlaybackParams.h"
 
+#include "base/SmallObject.h"
+
 #include <cmath>
 
 namespace engine::voice
@@ -152,25 +154,54 @@ void PlaybackLocks::resolveSlot(PlaybackParams& p, int slot, std::uint64_t locke
         setField(p, fieldOfSlot(slot), heldValue_[slot]);
 }
 
-PlaybackParams PlaybackLocks::resolve(const PlaybackParams& base, std::uint64_t mask, const float* values,
-                                      const std::uint8_t* change, std::uint64_t maskHi) noexcept
+namespace
 {
-    PlaybackParams p = base;
+constexpr int kWord = 64; // the slots of one mask word (LockSet::mask, then maskHi)
+struct SlotWords
+{
+    std::uint64_t lo = 0, hi = 0;
+    constexpr void add(int slot) noexcept { (slot < kWord ? lo : hi) |= std::uint64_t {1} << (slot % kWord); }
+};
+constexpr SlotWords kKnobSlots = [] {
+    SlotWords words;
+    for (int k = 0; k < kGrainKnobs; ++k)
+        words.add(lockslot::GrainFirst + k);
+    for (int k = 0; k < lockslot::kWaveSlots; ++k)
+        words.add(lockslot::WaveFirst + k);
+    return words;
+}();
+constexpr SlotWords kRegionSlots = [] {
+    SlotWords words;
+    for (const int slot : lockslot::kPlaybackSlots)
+        words.add(slot);
+    return words;
+}();
+static_assert(kRegionSlots.hi == 0, "resolve reads the region's slots from the first word");
+} // namespace
+
+void PlaybackLocks::resolveInto(PlaybackParams& p, const PlaybackParams& base, std::uint64_t mask, const float* values,
+                                const std::uint8_t* change, std::uint64_t maskHi) noexcept
+{
+    base::copySmall(p, base);
     if (values == nullptr)
         mask = maskHi = 0;
-    for (const int slot : lockslot::kPlaybackSlots)
-        resolveSlot(p, slot, mask, held_, std::uint64_t {1} << slot, values, change);
-    constexpr int kWord = 64; // the slots of one mask word (LockSet::mask, then maskHi)
+    // Most notes lock none of these and follow none that a HOLD keeps.
+    const auto lo = mask | held_, hi = maskHi | heldHi_;
+    if ((lo & kRegionSlots.lo) != 0)
+        for (const int slot : lockslot::kPlaybackSlots)
+            if (const auto bit = std::uint64_t {1} << slot; (lo & bit) != 0)
+                resolveSlot(p, slot, mask, held_, bit, values, change);
+    if (((lo & kKnobSlots.lo) | (hi & kKnobSlots.hi)) == 0)
+        return;
     const auto knobs = [&](int first, int count) {
         for (int slot = first; slot < first + count; ++slot)
         {
-            const bool hi = slot >= kWord;
-            resolveSlot(p, slot, hi ? maskHi : mask, hi ? heldHi_ : held_, std::uint64_t {1} << (slot % kWord), values,
-                        change);
+            const bool second = slot >= kWord;
+            resolveSlot(p, slot, second ? maskHi : mask, second ? heldHi_ : held_, std::uint64_t {1} << (slot % kWord),
+                        values, change);
         }
     };
     knobs(lockslot::GrainFirst, kGrainKnobs);        // the GRAIN knobs
     knobs(lockslot::WaveFirst, lockslot::kWaveSlots); // the WAVE knobs (no FRAME SIZE)
-    return p;
 }
 } // namespace engine::voice

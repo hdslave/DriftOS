@@ -1,5 +1,6 @@
 // The SOURCE picker (gui/popups/SourcePopup.cpp), reusable by any screen: one panel, the devices on the left (INTERNAL
-// LINE IN, the USB interface by name with its state), their channels on the right (STEREO pairs, MONO channels). A
+// LINE IN, the USB interface by name with its state, for the sampler also ONE TRACK), their channels on the right
+// (STEREO pairs, MONO channels, the tracks). A
 // request says who takes the input (SourceUse: what code 3 means and whether it is offered), the code in use, the
 // title and where the chosen code goes; choosing writes once and closes, BACK / ✕ change nothing.
 //

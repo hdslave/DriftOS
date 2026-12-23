@@ -68,7 +68,8 @@ void FxProcessor::build(SlotKind kind, std::span<const EffectDescriptor* const> 
         effects_.push_back(mode == Instances::AllTypes ? d->create() : nullptr); // rt-ok: message thread (FX-005, D7)
     shells_.clear();
     shells_.resize(types_.size()); // rt-ok: message thread, build()
-    setCurrent(pend_ = keep_ = -1);
+    setCurrent(keep_ = -1);
+    setPending(-1);
     while (auto* e = takeReleased())
         delete e; // rt-ok: message thread, build()
     spare_.reset(); // rt-ok: message thread, build() (RING instances of the old types)
@@ -134,7 +135,7 @@ void FxProcessor::trim() noexcept
         if (mode_ == Instances::OnDemand && i != cur_ && i != pend_ && i != keep_ && outCount_ < kOutbox)
         {
             shells_[t].attach(nullptr); // not running: a non-current shell has finished its stop fade
-            out_[static_cast<std::size_t>(outCount_++)] = e.release();
+            putOut(e);
             continue;
         }
         if (t < 64)
@@ -173,7 +174,8 @@ bool FxProcessor::prepare(double sampleRate, int maxBlock)
     kill_.prepare(nMute, false);
     byp_.prepare(nMute, false);
     killPhase_ = 0;
-    setCurrent(pend_ = keep_ = -1);
+    setCurrent(keep_ = -1);
+    setPending(-1);
     bypass_ = disabled_ = false;
     meters_ = {};
     spare_.reset(); // rt-ok: message thread, prepare() (RING instances prepared at the old rate)
@@ -248,13 +250,14 @@ void FxProcessor::requestType(int n) noexcept // set_fx_type (Master 0x1132e4 = 
     dropRing();
     if (cur_ == -1)
     {
-        setCurrent(pend_ = n);
+        setCurrent(n);
+        setPending(n);
         if (mode_ == Instances::OnDemand)
             trim();
         return;
     }
     shells_[static_cast<std::size_t>(cur_)].stop();
-    pend_ = n;
+    setPending(n);
     if (mode_ == Instances::OnDemand)
         trim();
 }
@@ -543,7 +546,7 @@ bool FxProcessor::release(std::unique_ptr<EffectBase>& e) noexcept
         return true;
     if (outCount_ >= kOutbox)
         return false;
-    out_[static_cast<std::size_t>(outCount_++)] = e.release();
+    putOut(e);
     return true;
 }
 

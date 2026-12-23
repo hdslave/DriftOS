@@ -43,6 +43,7 @@ enum class SwitchOp : std::uint8_t
 {
     Request,         // scene, pattern; flag = apply the scene BPM (SCN-004 ASK answered "yes")
     RequestAtPassEnd,
+    Restore,         // scene, pattern: an opened project's selection; its saved tempo stays, not the SCENE BPM
     Cancel,
     Queue,           // value = a scene.queue value
     Switchable,      // flag
@@ -50,6 +51,7 @@ enum class SwitchOp : std::uint8_t
     Continue,        // flag
     FollowSceneBpm,  // flag
     SongMode,        // flag (project.playArrangement)
+    SongLoop,        // flag = SONG END LOOP: row 1 again after the last row (else STOP)
     ArrangerStart,   // value = row; flag = start the transport when idle (SHIFT + push)
     ChainNext,       // scene, pattern: SHIFT + a pattern key, the pattern chain kept (seq::ChainPlayer::setNext)
 };
@@ -76,7 +78,7 @@ struct FxMsg
 enum class ControlId : std::uint8_t
 {
     PadMode,          // value = notes::PadMode, flag = suppress pad presses on the fast path,
-                      // a = 1: a held step takes the SLICE pads, so they are not recorded
+                      // a = 1: a held step takes the pads, so they are not recorded
     SelectedTrack,    // a = track
     Shift,            // flag
     Erase,            // a = track, flag = held (SEQ-046)
@@ -134,11 +136,12 @@ enum class ControlId : std::uint8_t
     MidiProjectPrograms, // flag = begin load; finish: a/b = saved selection, value = per-pattern mode
     PreviewGain,          // value = the BROWSE preview's linear gain (PREVIEW VOLUME)
     PreviewPhones,        // flag = PREVIEW MONITOR HEADPHONES (the preview plays only in the headphones)
+    MetronomeMonitor,     // value = mix::ClickMonitor (METRONOME MONITOR: master and headphones, or one of them)
     // Live sampling (engine/taps/LiveSampler, SMP-020…027)
     SamplingNewProject,   // invalidate capture history at the next audio block
     LiveMode,             // flag = LIVE SAMPLING open (off disarms armed tracks)
     LiveArm,              // a = scene, b = track, value = the arm's id (1 … 2^24 − 1, exact in a float), flag = now
-    LiveDisarm,           // a = track (flag = every track): Armed → Idle, Recording → stops now
+    LiveDisarm,           // a = track (flag = every track): Armed → Idle, Recording → ends on the next boundary
     LiveOverdub,          // flag = arm/cancel, a = scene, b = track
     LiveLength,           // value = LiveSampler length index (kLiveBeats, kLiveManual)
     LiveLoopAfterRec,     // flag

@@ -16,6 +16,8 @@
 //   *_forkjoin / *_adaptive    the same Drift playback cases with alternating or adaptive track dispatch
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
+//   engine_16_starts_*         the dearest block of a pattern, timed alone: all 16 tracks start a note over the last one
+//                              (_new_pitch: every step locks its own pitch, so no note repeats the one before it)
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
 //   sequencer_stock_midi_gates eight bars of swung MIDI triggers with stock note-off timing
 //   sequencer_zero_locks       sparse pattern with AMP ENVELOPE velocity zero on triggered steps
@@ -33,6 +35,7 @@
 //   sequencer_printed_generator  eight tracks with printed notes alongside eight live generators
 //   engine_mod_envelopes       16 retriggering attack, hold and decay envelopes routed to cutoff
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
+//   sequencer_gate_retime      256 held plug-in notes while the tempo moves in every block
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks and a preview, with new pad hits in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
@@ -683,6 +686,49 @@ BENCH(sequencer_gate_offs, 10000)
     });
 }
 
+BENCH(sequencer_gate_retime, 60000)
+{
+    model::Pattern pattern;
+    pattern.length = base::kStepsPerPattern;
+    for (int t = 0; t < base::kTracks; ++t)
+        for (int s = 0; s < pattern.length; s += 4)
+            pattern.cells[t][s].trig = model::Trig::Full;
+    const auto* data = engine::seq::buildPattern(pattern);
+    auto sequencer = std::make_unique<engine::seq::Sequencer>();
+    auto router = std::make_unique<engine::notes::NoteRouter>();
+    sequencer->prepare(base::kEngineRate);
+    sequencer->install(0, 0, data);
+    router->prepare();
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        router->setTrackParam(0, t, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+        sequencer->setGateSteps(0, t, 64.0f); // 16 notes held on each track
+    }
+    engine::BlockContext ctx {};
+    ctx.playing = ctx.startedThisBlock = true;
+    ctx.frames = N;
+    engine::BlockBuffers::Timing timing {};
+    constexpr double pass = base::kStepsPerPattern * model::musictime::kQuartersPerStep;
+    double nextPpq = 0.0;
+    const auto block = [&] {
+        ctx.bpm = (++ctx.blockIndex & 1) != 0 ? 160.0 : 160.1; // as a followed clock steers it
+        ctx.ppqStart = nextPpq;
+        ctx.ppqEnd = nextPpq += ctx.bpm * N / (60.0 * base::kEngineRate);
+        if (ctx.ppqStart >= timing.patternStartPpq + pass)
+            timing.patternStartPpq += pass;
+        sequencer->collect(ctx, timing, *router);
+        router->process();
+        ctx.startedThisBlock = false;
+    };
+    while (nextPpq < 20.0) // every track holds its 16 notes
+        block();
+    state.run([&] {
+        block();
+        bench::doNotOptimize(router->blockEvents().size());
+    });
+    engine::seq::destroyPattern(data);
+}
+
 BENCH(engine_lfo_sparse_routes, 12000)
 {
     auto stage = std::make_unique<engine::mod::LfoStage>();
@@ -1177,6 +1223,87 @@ BENCH(engine_16_pattern_int16_forkjoin, 111000)
 BENCH(engine_16_pattern_int16_adaptive, 111000)
 {
     patternVoices(state, HelperSplit::Adaptive);
+}
+
+// The block of each beat, in which every track starts a note over its last one's tail. The medians of the pattern rows
+// above hardly see such a block; the unit has to finish it in the same time. Always with the helper, as on the unit.
+static void startingVoices(bench::State& state, PlaybackMode mode, bool newPitch)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine16();
+    Io io;
+    {
+        PlaybackHelper helper(*e, HelperSplit::Adaptive);
+        engine::bridge::EngineBridge b(*e);
+        if (mode == PlaybackMode::Stock || mode == PlaybackMode::Mpc)
+            b.setParam(mode == PlaybackMode::Stock ? ParamId::ProjectStockPlayback : ParamId::ProjectMode2000,
+                       base::Scope::project(), 1.0f);
+        constexpr int kStepsPerBeat = 4;
+        model::Pattern p;
+        p.length = base::kStepsPerPattern;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            b.installSample(0, t, buf);
+            b.setParam(ParamId::PlaybackPitch, trackScope(t), static_cast<float>(t - 8));
+            for (int step = 0; step < p.length; step += kStepsPerBeat)
+            {
+                p.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+                if (newPitch)
+                    p.setLock({static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t), model::LockSlot::Pitch,
+                               static_cast<double>((5 * step + 3 * t) % 17 - 8)});
+            }
+        }
+        b.installRaw(engine::bridge::InstallKind::Pattern, 0, 0, engine::seq::buildPattern(p),
+                     &engine::seq::destroyPattern);
+        b.setParam(ParamId::ProjectTempo, base::Scope::project(), 120.0f);
+        b.transport(engine::TransportCmd::Play);
+        constexpr long long kBeatFrames = static_cast<long long>(base::kEngineRate) / 2; // at 120 BPM
+        long long block = 0, beat = 4; // the first bar warms up
+        state.runAfter(
+            [&] {
+                for (; block < beat * kBeatFrames / engine::kBlockFrames; ++block)
+                    e->process(io.io);
+            },
+            [&] {
+                e->process(io.io);
+                bench::doNotOptimize(io.bufs[0][3]);
+                ++block;
+                ++beat;
+            });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_starts_drift, 111000)
+{
+    startingVoices(state, PlaybackMode::Drift, false);
+}
+
+BENCH(engine_16_starts_drift_new_pitch, 111000)
+{
+    startingVoices(state, PlaybackMode::Drift, true);
+}
+
+BENCH(engine_16_starts_2000, 111000)
+{
+    startingVoices(state, PlaybackMode::Mpc, false);
+}
+
+BENCH(engine_16_starts_2000_new_pitch, 111000)
+{
+    startingVoices(state, PlaybackMode::Mpc, true);
+}
+
+BENCH(engine_16_starts_stock, 350000)
+{
+    startingVoices(state, PlaybackMode::Stock, false);
+}
+
+BENCH(engine_16_starts_stock_new_pitch, 350000)
+{
+    startingVoices(state, PlaybackMode::Stock, true);
 }
 
 BENCH(engine_16_scratch, 175000)

@@ -156,11 +156,11 @@ void LiveSampler::bind(int track, std::uint32_t* seqCounter, TempoHistory* tempo
     statusDirty_ = true;
 }
 
-void LiveSampler::setInput(int code) noexcept { input_ = model::input::clampCode(code); }
+void LiveSampler::setInput(int code) noexcept { input_ = model::input::clampSamplerCode(code); }
 
 int LiveSampler::channelsOf(int code) noexcept
 {
-    // RESAMPLE: the master's both sides; a mono input: its one channel.
+    // RESAMPLE and a track: both sides; a mono input: its one channel.
     return code != model::input::kCodeSpecial && model::input::decode(code).mono ? 1 : 2;
 }
 
@@ -179,7 +179,8 @@ void LiveSampler::reset() noexcept
     replaceAt_ = -1;
     pausedLoop_ = remainder_ = false;
     passAt_ = -1;
-    manual_ = retroTake_ = false;
+    retroTake_ = stopping_ = tempoMoved_ = false;
+    startPpq_ = -1.0;
     statusDirty_ = true;
 }
 
@@ -217,6 +218,7 @@ void LiveSampler::arm(int scene, int track, std::uint32_t id, bool now) noexcept
     take_.track = static_cast<std::uint8_t>(track & (kTracks - 1));
     takeInput_ = input_;
     now_ = now;
+    stopping_ = false;
     state_ = LiveState::Armed;
     pausedLoop_ = false;
     statusDirty_ = true;
@@ -227,11 +229,48 @@ void LiveSampler::disarm() noexcept
     if (state_ == LiveState::Armed)
         state_ = LiveState::Idle;
     else if (state_ == LiveState::Recording && ! retroTake_)
+        stopping_ = true; // schedule() ends it on the boundary
+    statusDirty_ = true;
+}
+
+void LiveSampler::endOnBoundary(const BlockContext& ctx, int frame, std::int64_t head, int latency,
+                                double gridPpq) noexcept
+{
+    if (! ctx.playing) // no bars to wait for
     {
         take_.length = -1; // afterWrite() ends it at the current head
-        beats_ = 0.0f;     // ended early: no REC LENGTH in its name
+        beats_ = 0.0f;     // off the grid: no beats in its name
+        stopping_ = false;
+        statusDirty_ = true;
+        return;
     }
+    if (frame < 0)
+        return;
+    std::int64_t length = head + frame + latency - take_.start;
+    if (length <= 0)
+        return; // the boundary it starts on
+    stopping_ = false;
     statusDirty_ = true;
+    if (length >= take_.length)
+        return; // REC LENGTH ends there or first
+    double beats = startPpq_ >= 0.0 && gridPpq > startPpq_ ? gridPpq - startPpq_ : 0.0;
+    if (beats > 0.0 && ! tempoMoved_)
+    {
+        // At one tempo the take lasts its beats, rounded once as REC LENGTH's: a loop of it stays on the bars.
+        const auto nominal = beatsToFrames(beats, bpm_, sampleRate_);
+        if (std::abs(nominal - length) < margin_)
+            length = std::min(nominal, take_.length);
+        else
+            beats = 0.0; // the song position jumped
+    }
+    else if (beats > 0.0) // across a tempo change: from line to line, at the tempo that makes them these beats
+        bpm_ = beats * kSecondsPerMinute * sampleRate_ / static_cast<double>(length);
+    take_.length = length;
+    if (beats <= 0.0)
+        beats = static_cast<double>(length) * bpm_ / (kSecondsPerMinute * sampleRate_);
+    bars_ = static_cast<float>(beats / mt::kQuartersPerBar);
+    const double whole = std::round(beats);
+    beats_ = whole >= 1.0 && std::abs(beats - whole) < 1e-6 ? static_cast<float>(whole) : 0.0f;
 }
 
 void LiveSampler::stopPlayback(bool paused) noexcept
@@ -413,6 +452,14 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
             frame = replaceAt_ < head + kBlockFrames ? static_cast<int>(replaceAt_ - head) : -1;
         }
     }
+    if (state_ == LiveState::Recording)
+    {
+        if (! ctx.playing || ctx.startedThisBlock || ctx.locatedThisBlock)
+            startPpq_ = -1.0;
+        tempoMoved_ = tempoMoved_ || stretches(ctx, bpm_);
+        if (stopping_)
+            endOnBoundary(ctx, frame, head, latency, gridPpq);
+    }
     const auto captureAt = rolling.at >= 0 ? rolling.at : frame >= 0 ? head + frame : -1;
     if (captureAt >= 0 && captureAt < head + kBlockFrames && state_ == LiveState::Armed && mode_)
     {
@@ -420,13 +467,15 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
         bpm_ = rolling.at >= 0 ? rolling.bpm : ! retro_ && forwardBpm > 0.0 ? forwardBpm : barTempoOf(ctx);
         cycleTake_ = trackCycleMode();
         double beats = takeBeats(bpm_, cycleBeats);
-        manual_ = beats <= 0.0;
+        const bool manual = beats <= 0.0;
         retroTake_ = retro_;
+        startPpq_ = retro_ ? -1.0 : gridPpq;
+        tempoMoved_ = stopping_ = false;
         const std::int64_t at = captureAt + latency;
         const double endPpq = rolling.at >= 0 ? rolling.ppq : gridPpq;
-        take_.length = manual_ ? maxFrames_ : windowFrames(beats, bpm_, endPpq, captureAt, cycleBeats);
+        take_.length = manual ? maxFrames_ : windowFrames(beats, bpm_, endPpq, captureAt, cycleBeats);
         bars_ = static_cast<float>(beats / model::musictime::kQuartersPerBar);
-        beats_ = manual_ ? 0.0f : static_cast<float>(beats);
+        beats_ = manual ? 0.0f : static_cast<float>(beats);
         take_.start = retro_ ? at - take_.length : at; // RETRO: may begin before the ring's first frame (< 0)
         take_.loopAfterRec = loopAfterRec_;
         margin_ = static_cast<std::int32_t>(kSecondsPerMinute / bpm_ * sampleRate_ + 0.5);
@@ -716,18 +765,16 @@ void LiveSampler::afterWrite(std::int64_t head, CaptureStatus* status) noexcept
     }
     if (state_ != LiveState::Recording)
         return;
-    if (take_.length < 0) // disarmed while recording: the take ends at the head (≥ 1 frame)
+    if (take_.length < 0) // disarmed with the transport stopped: the take ends at the head (≥ 1 frame)
     {
         take_.length = head > take_.start ? head - take_.start : 1;
-        if (manual_)
-        {
-            const double beats = static_cast<double>(take_.length) * bpm_ / (kSecondsPerMinute * sampleRate_);
-            bars_ = static_cast<float>(beats / model::musictime::kQuartersPerBar);
-        }
+        const double beats = static_cast<double>(take_.length) * bpm_ / (kSecondsPerMinute * sampleRate_);
+        bars_ = static_cast<float>(beats / model::musictime::kQuartersPerBar);
     }
     if (head >= take_.start + take_.length)
     {
         state_ = LiveState::Done;
+        stopping_ = false;
         if (status != nullptr) // the record the services build from: the next arm leaves it
             status->writeFinished({seq_, take_.start, take_.length, margin_, take_.track, scene_,
                                    channelsOf(takeInput_), status->sourceStart.load(std::memory_order_relaxed),
@@ -743,6 +790,7 @@ void LiveSampler::publish(CaptureStatus* status) const noexcept
     constexpr auto rx = std::memory_order_relaxed;
     auto* s = &status->lane(take_.track);
     s->liveInput.store(takeInput_, rx);
+    s->liveStopping.store(stopping_ ? 1 : 0, rx);
     s->liveStart.store(take_.start, rx);
     s->liveLength.store(take_.length, rx);
     s->liveTrack.store(take_.track, rx);

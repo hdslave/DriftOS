@@ -35,6 +35,11 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 2. Verify the ZIP and the single ARM `.clap` inside it. Record both SHA-256 digests, the version, tag,
    asset name and documentation folder in [the bundle manifest](tools/bundled-plugins.tsv).
    Verify the license file too. A separate notices file needs its own digest in the final column.
+   If the release renames its `.clap` or its documentation folder, add each old file to
+   [the list of retired files](tools/retired-plugins.tsv) with its replacement: one line for every released version
+   whose SHA-256 you can verify. Setup keeps an unlisted version unless it installed that file or `PLUGINS.txt` on the
+   stick identifies it. Add the old `.clap` name to `kRetiredFiles` in `src/plugin/scan/Scanner.cpp`. Check that the
+   new ZIP contains every replacement you list.
 3. Update the [release table](README.md#install-clap-plug-ins) and any affected license references.
    For roster changes, check chapters 01 and 05 and the summary table in [Quest](docs/quest/README.md)
    and the [web manual](docs/quest/index.html). Keep the release and development lists distinct.
@@ -66,11 +71,21 @@ Every new sampler release (including previews) must ship the desktop Setup appli
 - `DriftOS-Setup-macOS-universal.zip` (Intel and Apple Silicon in one app)
 - `DriftOS-Setup-Windows-x64.exe`
 - `DriftOS-Setup-Linux-x64.tar.gz`
-- `driftos-setup.sha256` (checksums for all three downloads)
 
-The tag's CI builds and smoke-tests these downloads and blocks the draft release if any are missing. Run the
+Each one carries the stick ZIP from the same run and must install it with no network. Beside them the release holds
+only these files:
+
+- `driftos-<version>-stick.zip`
+- `driftos-<version>.sha256` (checksums for every other file). Setup skips a release without it.
+- `driftos-<version>-source.tar.gz`. The sampler's Web Display and `INSTALL.txt` link to it.
+
+The boot menu's source archive is only in the boot menu's own release, which `BOOTMENU.txt` on every stick links to.
+Never delete a boot menu release that a published DriftOS stick has pinned in `tools/bundled-bootmenu.tsv`.
+
+The tag's CI builds and tests these downloads and blocks the draft release if any are missing. The standalone
+executable, its notices and the boot menu files stay in the run's **stick-package** artifact. Run the
 [installer tests](tools/driftos-setup/README.md#maintenance) when changing the installer or stick package layout.
-Before publishing, check the draft contains the four named assets, test fresh and populated disposable sticks,
+Before publishing, check the draft contains exactly those six files, test fresh and populated disposable sticks,
 verify interrupted-update recovery and boot on real SP-16 hardware, and document platform signing status.
 Keep the [Quest Markdown manual](docs/quest/README.md), [web manual](docs/quest/index.html), and generated stick
 `INSTALL.txt` aligned with the Setup workflow. Do not publish an incomplete asset set or silently fall back to

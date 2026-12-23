@@ -16,7 +16,10 @@
 //
 // SAVE and SAVE AS from the PROJECT screen run in the background (saveInBackground): the hook, the dirty chunks and a
 // snapshot of the project are taken on the UI thread, and a worker writes the bundle and the resume copy while the UI
-// keeps running (the SAVING popup, the POWER key). frame() finishes it: the bundle written becomes the document's file
+// keeps running (the SAVING popup, the POWER key). While music plays, both go easy on the audio thread: frame() first
+// takes the snapshot in pieces, one a frame, and the save begins, with the project as it is then, once they are
+// complete; the worker rests between short pieces of work (services/store/Pace.h) until the transport stops or someone
+// waits for the save. frame() finishes it: the bundle written becomes the document's file
 // (SAVE AS, the first SAVE; a failed save leaves the open one), the snapshot's state becomes the clean one (edits made
 // meanwhile stay unsaved), and the completion runs on the UI thread. Every other call that touches the files (open,
 // another save, create, shutdown, standby, a file operation) first waits for a save in flight.
@@ -42,6 +45,8 @@
 
 namespace app
 {
+struct AutosaveChoice; // app/SettingsValues.h
+
 class Document
 {
 public:
@@ -60,12 +65,15 @@ public:
 
     // Opens what the resume state says (or starts a new project). Returns what happened, for the log.
     std::vector<std::string> start(double nowMs);
+    // UTILITY's AUTOSAVE (UI thread): off stops the timed copies. Leaving still keeps the unsaved changes in one.
+    void setAutosave(const AutosaveChoice& choice) noexcept;
     // UI thread, once per frame: observers, autosave, the resume watch.
     void frame(double nowMs, bool playing);
     // Saves the changed chunks to the bundle (a new project: Projects/<name>.sixteen, a free name).
     base::Result<void> save();
     // save() (`bundle` empty) or saveAs(`bundle`) with the writing on a worker; `done` runs on the UI thread, at once
-    // when the save cannot start (read-only, the before-save hook failed), else from a later frame().
+    // when the save cannot start (read-only, the before-save hook failed), else from a later frame(). While music plays
+    // the save starts, and can fail to, in a later frame.
     using SaveDone = std::function<void(base::Result<void>)>;
     struct UsbVolume
     {
@@ -74,7 +82,7 @@ public:
     };
     void saveInBackground(const std::filesystem::path& bundle, SaveDone done,
                           std::optional<UsbVolume> volume = {});
-    bool saving() const noexcept { return job_ != nullptr; }
+    bool saving() const noexcept { return request_.has_value() || job_ != nullptr; }
     // A temporary recording may be referenced by a save (including SAVE AS) or recovery copy.
     std::uint64_t snapshotSerial() const noexcept { return saveSerial_ + static_cast<std::uint64_t>(autosave_.writes()); }
     bool snapshotPending() const noexcept { return saving() || autosave_.busy(); }
@@ -111,6 +119,8 @@ public:
     void shutdown();
     // The before-save hook (empty: none); `bundle` is the file the save writes (for SAVE AS, not yet bundle()). A
     // failure fails the save before the project is written (it would name what is not there), with the hook's reason.
+    // A SAVE made while music plays asks it twice: at first without a file, only for the edits it makes to the project,
+    // which is copied in pieces from then on.
     using BeforeSave = std::function<base::Result<void>(const std::filesystem::path& bundle)>;
     void setBeforeSave(BeforeSave hook) { beforeSave_ = std::move(hook); }
     // Before a standby (the POWER key, AUTO STANDBY; app/StandbyHandoff.h): the same writes, made here and each one
@@ -162,6 +172,14 @@ private:
     base::Result<void> prepareSave(const std::filesystem::path& bundle, bool as,
                                    std::optional<UsbVolume> volume = {});
     base::Result<void> finishSave(bool notify);
+    struct SaveRequest // of saveInBackground, until its snapshot is complete
+    {
+        std::filesystem::path bundle;
+        SaveDone done;
+        std::optional<UsbVolume> volume;
+    };
+    void startSave();                // the request: its UI-thread half, then the worker
+    void completeSave(bool notify);  // whatever is asked for or in flight, here
     void restored(std::filesystem::path copy); // the autosave copy unsaved changes came from ("" = none)
     // The project is an import never saved: `bundle`, in `folder`, has its name and its source files. The first save
     // takes them along, and the autosave copy holds them for the next start.
@@ -192,7 +210,9 @@ private:
     Companions companions_;
     double startedMs_ = 0;
     bool settled_ = false;
+    bool playing_ = false; // at the last frame
     std::uint64_t saveSerial_ = 0;
+    std::optional<SaveRequest> request_;
     std::unique_ptr<SaveJob> job_;
 };
 } // namespace app

@@ -62,12 +62,79 @@ TEST_CASE("domain: SELECT PLUGIN aligns Foundry pads on a fresh track in one und
     REQUIRE(select());
     CHECK(t.midiScale.rootNote == 60);
     CHECK(t.midiScale.degreeOffset == 8);
+    REQUIRE(domain::plugins::setTrackPlugin(bus, 1, 6, "org.example.synth", "Synth"));
+    CHECK(t.midiScale.degreeOffset == 8); // a scale the player changed stays, either way
+}
+
+TEST_CASE("domain: swapping instruments brings Foundry's pads and takes them away again", "[domain][plugin][foundry]")
+{
+    edit::CommandBus bus;
+    const auto& t = bus.project().scenes[1].tracks[6];
+    const auto choose = [&](const char* id) { return domain::plugins::setTrackPlugin(bus, 1, 6, id, "Name"); };
+    const auto map = model::drums::foundryPadMap();
+    CHECK(map.drumNames.front() == "Bass Drum");
+    CHECK(map.drumNames[8] == "Low Tom");
+    CHECK(map.drumNames.back() == "Conga");
+    REQUIRE(choose("org.example.synth"));
+    REQUIRE(choose("com.hdslave.foundry"));
+    CHECK(t.midiScale == map);
     REQUIRE(bus.undo());
-    REQUIRE(bus.undo()); // clear the custom area
-    REQUIRE(domain::plugins::setTrackPlugin(bus, 1, 6, "org.example.synth", "Foundry"));
-    CHECK(t.midiScale.rootNote == 60);
-    REQUIRE(select()); // swapping an instrument keeps the existing track's mapping
-    CHECK(t.midiScale.rootNote == 60);
+    CHECK(t.plugin.id == "org.example.synth");
+    CHECK(t.midiScale == model::MidiScale {});
+    REQUIRE(bus.redo());
+    const std::string next = GENERATE("org.example.synth", "");
+    CAPTURE(next);
+    SECTION("the map as Foundry gave it")
+    {
+        REQUIRE(choose(next.c_str()));
+        CHECK(t.midiScale == model::MidiScale {});
+        REQUIRE(bus.undo());
+        CHECK(t.plugin.id == "com.hdslave.foundry");
+        CHECK(t.midiScale == map);
+    }
+    SECTION("the map 0.0.7 gave, without the names")
+    {
+        auto old = map;
+        old.drumNames = {};
+        const_cast<model::Project&>(bus.project()).scenes[1].tracks[6].midiScale = old;
+        REQUIRE(choose(next.c_str()));
+        CHECK(t.midiScale == model::MidiScale {});
+    }
+    SECTION("a map the player changed")
+    {
+        const auto where = base::Scope::ofTrack(base::SceneIndex {1}, base::TrackIndex {6});
+        REQUIRE(bus.execute(std::make_unique<edit::SetParam>(params::ParamId::DrumNote1, where, 40)));
+        const auto changed = t.midiScale;
+        REQUIRE(choose(next.c_str()));
+        CHECK(t.midiScale == changed);
+    }
+}
+
+TEST_CASE("domain: DRUM MAP chosen on a Foundry track without a map loads its drums", "[domain][plugin][foundry]")
+{
+    edit::CommandBus bus;
+    auto& t = const_cast<model::Project&>(bus.project()).scenes[1].tracks[6];
+    const auto choose = [&] {
+        auto change = domain::plugins::chooseDrumMap(bus.project(), 1, 6);
+        return change && bus.execute(std::move(change));
+    };
+    t.type = model::TrackType::Midi;
+    CHECK_FALSE(choose());
+    t.type = model::TrackType::Plugin;
+    t.plugin.id = "org.example.synth";
+    CHECK_FALSE(choose());
+    t.plugin.id = "com.hdslave.foundry";
+    t.midiScale.type = 6;
+    t.midiScale.rootNote = 48;
+    REQUIRE(choose());
+    CHECK(t.midiScale.type == model::scales::kDrumMap);
+    CHECK(t.midiScale.drumNotes == model::drums::foundryPadMap().drumNotes);
+    CHECK(t.midiScale.drumNames == model::drums::foundryPadMap().drumNames);
+    CHECK(t.midiScale.rootNote == 48); // the player's, for the other scales
+    REQUIRE(bus.undo());
+    CHECK(t.midiScale.type == 6);
+    t.midiScale.drumNotes[3] = 50; // a map of the player's own comes back as it was
+    CHECK_FALSE(choose());
 }
 
 TEST_CASE("domain: a preset load names the new state and the preset in one undo step", "[domain][plugin][presets]")

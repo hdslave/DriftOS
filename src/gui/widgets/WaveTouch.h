@@ -1,4 +1,4 @@
-// The touch layer of the wave screens (PLAYBACK, CHOP on a track, SAMPLING/EDIT, CHOP on a file): one set of gestures,
+// The touch layer of the wave screens (PLAYBACK, SLICE, SAMPLING/EDIT, CHOP): one set of gestures,
 // so a line, the view and the overview answer the finger the same way on each of them.
 //
 //   WaveTouch      the waveform. A touch near a line takes hold of it after kHoldMs or kSlop of travel, so a tap (which
@@ -6,9 +6,10 @@
 //                  where it is until the finger has gone kSettle further, and follows from there; let go before
 //                  that, the touch was a slow tap; held by travel, it follows the finger from the touch point.
 //                  SHIFT (`fine`) moves it at an eighth of the finger's speed.
-//                  Elsewhere a sideways drag pans a zoomed view, and where the screen allows it a downward drag lifts
-//                  the slice off the waveform (CHOP's pad row). A lift without any of these is a tap at the touch
+//                  Elsewhere a sideways drag pans a zoomed view. A lift without any of these is a tap at the touch
 //                  point, a second one nearby within kDoubleMs a double tap.
+//                  A line with a grip (SLICE) is in hand from the touch on. It comes to the finger after kSlop of
+//                  travel; a touch that never went that far was a tap, however long it lasted.
 //   OverviewTouch  the overview strip: drag the window to move the view, drag one of its ends to zoom, tap to go there.
 //   WaveView       the part of the sample on screen, with the zoom and pan steps the gestures use.
 //   zeroNear / zeroNext / onZero   ZERO SNAP over the samples behind a WaveOverview (base/ZeroCrossing.h). Without
@@ -69,8 +70,6 @@ public:
         Move,     // `line` is in hand: its x
         Release,  // `line` was let go
         Pan,      // the view moves by dx
-        Lift,     // the slice under the touch point leaves the waveform: the finger's x, y
-        Drop,     // … and was let go there
         Tap,      // at the touch point x, y
         DoubleTap // the same
     };
@@ -81,7 +80,8 @@ public:
         float x = 0, y = 0, dx = 0;
     };
 
-    void down(float x, float y, double nowMs, std::span<const Line> lines, bool pans, bool lifts) noexcept;
+    void down(float x, float y, double nowMs, std::span<const Line> lines, bool pans) noexcept;
+    void grip(float x, float y, double nowMs, const Line&) noexcept; // the touch is on the line's grip
     Out drag(float x, float y, double nowMs, bool fine = false) noexcept; // fine: a held line at an eighth of the speed
     Out up(double nowMs) noexcept;
     void cancel() noexcept { state_ = State::Idle; }
@@ -94,18 +94,15 @@ public:
     float lineX() const noexcept { return lineX_; }
     // A line carried on towards the edge of the plot it is near (−1 left, 1 right), 0 = resting or moving inwards.
     int towardsEdge(RectF plot) const noexcept;
-    bool lifted() const noexcept { return state_ == State::Lifted; }
-    float x() const noexcept { return x_; }
-    float y() const noexcept { return y_; }
     float downX() const noexcept { return downX_; }
 
 private:
-    enum class State : std::uint8_t { Idle, Press, Line, Pan, Lifted };
+    enum class State : std::uint8_t { Idle, Press, Line, Pan };
     State state_ = State::Idle;
     Line line_ {};
     float downX_ = 0, downY_ = 0, x_ = 0, y_ = 0, lineX_ = 0, tapX_ = 0, restX_ = 0;
     double downMs_ = 0, tapMs_ = -1e9;
-    bool pans_ = false, lifts_ = false, moved_ = false; // moved_: the line in hand has left its place
+    bool pans_ = false, grip_ = false, moved_ = false; // moved_: the line in hand has left its place
 };
 
 class OverviewTouch

@@ -128,6 +128,7 @@ bool ResynthStage::render(Head& head, const PlaybackParams& note, float* const o
     b.sampleRate = rate_;
     b.interp = head.interp;
     b.loop = head.loop;
+    b.reverse = head.dir < 0;
     b.edge0 = edge0;
     b.edge1 = edge1;
     float g0 = 0.0f, g1 = 0.0f;

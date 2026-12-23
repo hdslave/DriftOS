@@ -24,6 +24,8 @@
 #include <fstream>
 #include <numbers>
 #include <optional>
+#include <random>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -470,7 +472,7 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
     REQUIRE(wait([&] { return displayed("WAVEFORM"); }));
     REQUIRE(shell.textKey(gui::TextKey::Return));
-    REQUIRE(displayed("CHOP WAVEFORM"));
+    REQUIRE(displayed("CHOP \xE2\x80\xBA WAVEFORM"));
     const auto audition = [&] { // LISTEN
         shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 486, 369}, ++now);
     };
@@ -492,6 +494,7 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     host.control({hal::ControlEvent::Kind::Release, hal::Control::Pad2}, ++now);
     CHECK(shell.state().selectedTrack == originalTrack);
     REQUIRE(displayed("EXPORT MARKED"));
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, -99}, ++now); // from slice 2's row
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 3}, ++now);
     REQUIRE(shell.textKey(gui::TextKey::Return));
     REQUIRE(shell.textKey(gui::TextKey::Return)); // accept the folder name
@@ -683,7 +686,7 @@ TEST_CASE("CHOP pitch and tempo have independent measured frequency and duration
         CHECK(floatsOf(clip, ch) == floatsOf(*saved->buffer, ch));
 }
 
-TEST_CASE("CHOP pad area reaches the last window and cannot address a slice past the end", "[chop]")
+TEST_CASE("CHOP's pads play sixteen slices at a time and cannot address one past the end", "[chop]")
 {
     auto plan = std::make_shared<app::chop::SlicePlan>();
     plan->frames = plan->end = 21;
@@ -700,11 +703,11 @@ TEST_CASE("CHOP pad area reaches the last window and cannot address a slice past
     REQUIRE(view->handle({hal::ControlEvent::Kind::Turn, hal::Control::Knob5, 99}, ctx));
     REQUIRE(view->handle({hal::ControlEvent::Kind::Press, hal::Control::Pad16, 90}, ctx));
     REQUIRE(view->handle({hal::ControlEvent::Kind::Press, hal::Control::Pad1, 95}, ctx));
-    CHECK(heard == std::vector<std::size_t> {20, 5});
+    CHECK(heard == std::vector<std::size_t> {16}); // slices 17 to 21: pad 16 has none
     plan->slices.resize(2);
     auto shortView = app::chop::waveformPopup(plan, actions);
     CHECK(shortView->handle({hal::ControlEvent::Kind::Press, hal::Control::Pad3, 95}, ctx));
-    CHECK(heard.size() == 2);
+    CHECK(heard.size() == 1);
 }
 
 TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the file editor", "[chop]")
@@ -730,12 +733,18 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
     };
     auto push = [&] { shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now); };
     auto back = [&] { shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now); };
-    auto visible = [&](std::string_view label) {
+    auto row = [&](int n) { turn(-99), turn(n); };
+    // Whether `label` is drawn, with `value` on its row.
+    auto visible = [&](std::string_view label, std::string_view value = {}) {
         gui::DrawList draw;
         host.router().frame(++now);
         shell.frame(draw, now);
         return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
-            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label &&
+                   (value.empty() || std::ranges::any_of(draw.commands(), [&](const auto& other) {
+                        return other.op == gui::DrawCmd::Op::Text && std::abs(other.rect.y - cmd.rect.y) < 20 &&
+                               draw.textOf(other) == value;
+                    }));
         });
     };
     auto wait = [&](auto ready) {
@@ -749,31 +758,30 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
     turn(1); push(); turn(-30); push(); // source is 30 BPM slower than the project
     turn(8); push();
     REQUIRE(wait([&] { return visible("WAVEFORM"); }));
-    turn(4); push(); // first slice (after WAVEFORM, CHOP IN PLACE, EXPORT ALL, AUTO SLICE)
-    REQUIRE(visible("EDIT SLICE"));
-    turn(4); push(); // PROCESS TARGET: THIS SLICE -> ALL (nothing marked)
-    turn(6); push(); // REVERSE
-    REQUIRE(visible("REVERSE   ON"));
-    turn(7); push(); // PITCH
+    row(5); push(); // first slice (after WAVEFORM, CHOP IN PLACE, EXPORT ALL, AFTER EXPORT, AUTO SLICE)
+    REQUIRE(visible("CHOP \xE2\x80\xBA EDIT SLICE 1"));
+    row(0); push(); // PROCESS TARGET: THIS SLICE -> ALL (nothing marked)
+    REQUIRE(visible("PROCESS TARGET", "ALL"));
+    row(1); push(); // REVERSE
+    REQUIRE(visible("REVERSE", "ON"));
+    row(2); push(); // PITCH
     REQUIRE(shell.typeText("12"));
     REQUIRE(shell.textKey(gui::TextKey::Return));
-    turn(8); push(); // TIME STRETCH
-    turn(13); push(); // PAUL STRETCH for the same targets
-    turn(6);
-    REQUIRE(visible("STRETCH   8 x"));
-    push();
+    row(3); push(); // TIME STRETCH
+    row(5); push(); // PAUL STRETCH for the same targets
+    REQUIRE(visible("STRETCH", "8 x"));
+    CHECK_FALSE(visible("REVERSE"));
+    row(1); push();
     REQUIRE(shell.typeText("1.5"));
     REQUIRE(shell.textKey(gui::TextKey::Return));
-    turn(6);
-    REQUIRE(visible("STRETCH   1.5 x"));
-    turn(6); push(); // turn PAUL STRETCH off and restore the original processing
-    turn(6);
-    REQUIRE(visible("REVERSE   ON"));
-    turn(6); push(); // TRIM SILENCE for both slices
-    turn(12); // the refreshed editor opens at its first row
-    REQUIRE(visible("TRIM SILENCE   ON"));
+    REQUIRE(visible("STRETCH", "1.5 x"));
+    row(3); push(); // turn PAUL STRETCH off and restore the original processing
+    row(1);
+    REQUIRE(visible("REVERSE", "ON"));
+    row(10); push(); // TRIM SILENCE for both slices
+    REQUIRE(visible("TRIM SILENCE", "ON"));
     back();
-    turn(2); push(); // EXPORT ALL
+    row(2); push(); // EXPORT ALL
     REQUIRE(shell.textKey(gui::TextKey::Return)); // accept the folder name
     const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
     REQUIRE(wait([&] { host.router().frame(++now); return fs::exists(dir / "Take 002.wav"); }));
@@ -1110,14 +1118,13 @@ TEST_CASE("CHOP loads a 48 kHz chain whose trimmed silent slices are shorter tha
     turn(10); push(); turn(1); push();  // AFTER EXPORT: LOAD TO TRACK
     turn(-1); push();                   // EDIT SLICES
     REQUIRE(wait([&] { return visible("WAVEFORM"); }));
-    turn(4); push();                    // first slice (after WAVEFORM, CHOP IN PLACE, EXPORT ALL, AUTO SLICE)
-    REQUIRE(visible("EDIT SLICE"));
-    turn(4); push();                    // PROCESS TARGET: ALL
-    turn(12); push();                   // TRIM SILENCE for every slice
-    turn(12);
-    REQUIRE(visible("TRIM SILENCE   ON"));
+    turn(5); push();                    // first slice (after WAVEFORM, CHOP IN PLACE, EXPORT ALL, AFTER EXPORT, AUTO SLICE)
+    REQUIRE(visible("CHOP \xE2\x80\xBA EDIT SLICE 1"));
+    turn(1); push();                    // PROCESS TARGET: ALL
+    turn(10); push();                   // TRIM SILENCE for every slice
     back();
-    turn(2); push();                    // EXPORT ALL
+    REQUIRE(visible("TRIM"));           // beside each slice
+    turn(-3); push();                   // EXPORT ALL
     push(); // accept the folder name
     REQUIRE(visible("LOAD TO TRACK"));
     turn(1); push();                    // confirm
@@ -1256,10 +1263,10 @@ TEST_CASE("CHOP in place, ZERO SNAP and TO PAD put a file's cuts on tracks witho
         return ready();
     };
     const auto& tracks = document.bus().project().scenes[0].tracks;
-    REQUIRE(host.context().openChopAt(recording.input, {0.0, 0.25, 0.5}));
+    REQUIRE(host.context().openChopAt(recording.input, std::vector {0.0, 0.25, 0.5}));
     REQUIRE(wait([&] { return visible("WAVEFORM"); }));
     push();
-    REQUIRE(visible("CHOP WAVEFORM"));
+    REQUIRE(visible("CHOP \xE2\x80\xBA WAVEFORM"));
     // Knob 1 to slice 2 (11025 frames in), knob 3 one coarse detent up: 344 frames on, then the crossing beside it.
     host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob1, 1}, ++now);
     host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 1}, ++now);
@@ -1290,10 +1297,10 @@ TEST_CASE("CHOP in place, ZERO SNAP and TO PAD put a file's cuts on tracks witho
     host.control({hal::ControlEvent::Kind::Press, hal::Control::Pad7, 100}, ++now);
     REQUIRE(wait([&] { return ! tracks[6].playback.sample.empty(); }));
     CHECK(tracks[6].playback.length == 22050 - 11400);
-    CHECK(visible("CHOP WAVEFORM"));
+    CHECK(visible("CHOP \xE2\x80\xBA WAVEFORM"));
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
     REQUIRE(visible("CHOP IN PLACE ON TRACK 3"));
-    turn(1); push();
+    turn(-99); turn(1); push(); // from slice 2's row
     turn(1); push(); // confirm
     REQUIRE(wait([&] { return ! tracks[2].playback.sample.empty(); }));
     CHECK(tracks[2].playback.length == 44100); // the file itself, no chain
@@ -1381,13 +1388,13 @@ TEST_CASE("CHOP AUTO SLICE in the slice editor keeps a moved slice 1 start", "[c
     turn(9); push(); // EDIT SLICES
     REQUIRE(wait([&] { return visible("WAVEFORM"); }));
     push(); // WAVEFORM
-    REQUIRE(visible("CHOP WAVEFORM"));
+    REQUIRE(visible("CHOP \xE2\x80\xBA WAVEFORM"));
     host.control({hal::ControlEvent::Kind::Press, hal::Control::Shift}, ++now);
     host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 37}, ++now); // slice 1 starts 37 frames in
     host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
     REQUIRE(visible(first(37, 2000)));
-    turn(3); push(); // AUTO SLICE (after WAVEFORM, CHOP IN PLACE, EXPORT ALL)
+    turn(-1); push(); // AUTO SLICE, the row before slice 1's
     REQUIRE(visible("AUTO SLICE"));
     turn(1); push(); // confirm
     // EQUAL 4 again over [37, 8000): 7963 frames, the first cut at 37 + 1990.
@@ -1478,4 +1485,266 @@ TEST_CASE("CHOP Paul Stretch matches its normalized audition, marked exports and
     CHECK(fs::exists(result->folder / "Take 003.wav"));
     options.folderStem = "../invalid";
     CHECK_FALSE(app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress));
+}
+
+TEST_CASE("CHOP finds a track's old cuts among the new ones", "[chop]")
+{
+    using app::chop::Cut;
+    const std::vector<Cut> before {{0, 1000, 7}, {1000, 2000, 8}, {2000, 3000}, {3000, 4000, 9}};
+    using Follow = std::vector<int>;
+    // By the slice they are of, wherever it is by now.
+    CHECK(app::chop::followCuts(before, std::vector<Cut> {{0, 1500, 7}, {1500, 1990, 8}, {1990, 2700}, {2700, 4000, 9}}, 50) ==
+          Follow {0, 1, 2, 3});
+    CHECK(app::chop::followCuts(before, std::vector<Cut> {{0, 1500, 8}, {1500, 2000, 7}, {2000, 4000}}, 50) == Follow {1, 0, 2, 2});
+    // Else by the cut beside them, else by the slice that plays them now.
+    CHECK(app::chop::followCuts(before, std::vector<Cut> {{0, 1040}, {1040, 2400}, {2400, 3500}}, 50) == Follow {0, 1, 1, 2});
+    CHECK(app::chop::followCuts(before, std::vector<Cut> {{0, 1040, 7}, {1040, 4000, 9}}, 50) == Follow {0, 0, 1, 1}); // … not one of another's
+    // One that is no longer there leads nowhere.
+    CHECK(app::chop::followCuts(before, std::vector<Cut> {{1000, 2000}, {3000, 4000}}, 50) == Follow {-1, 0, -1, 1});
+}
+
+TEST_CASE("CHOP pairs the cuts a track had with the ones it has", "[chop]")
+{
+    const auto pair = [](std::vector<std::int64_t> a, std::vector<std::int64_t> b) {
+        const auto cuts = [](const auto& starts) {
+            std::vector<app::chop::Cut> out;
+            for (const auto start : starts)
+                out.push_back({start, start + 1});
+            return out;
+        };
+        return app::chop::pairCuts(cuts(a), cuts(b), 50);
+    };
+    using Pairs = std::vector<int>;
+    CHECK(pair({0, 1000, 2000, 3000}, {0, 1000, 2000, 3000}) == Pairs {0, 1, 2, 3});
+    CHECK(pair({0, 1000, 2000, 3000}, {0, 1040, 1960, 3700}) == Pairs {0, 1, 2, 3}); // near, and one moved far
+    CHECK(pair({0, 1000, 2000, 3000}, {0, 1900, 2000, 3000}) == Pairs {0, 1, 2, 3}); // … up to the next
+    CHECK(pair({0, 1000, 2000, 3000}, {0, 2000, 3000}) == Pairs {0, -1, 1, 2});      // joined
+    CHECK(pair({0, 1000, 2000, 3000}, {0, 1000, 1500, 2000, 3000}) == Pairs {0, 1, 3, 4}); // added
+    CHECK(pair({0, 1000, 2000}, {0, 500, 1500, 1700}) == Pairs {0, -1, -1}); // which one is which cannot be told
+    CHECK(pair({0, 20, 40}, {0, 40}) == Pairs {0, -1, 1});                   // no cut is two
+    CHECK(pair({0, 40}, {0, 20, 40}) == Pairs {0, 2});
+    CHECK(pair({}, {0, 40}).empty());
+    CHECK(pair({0, 40}, {}) == Pairs {-1, -1});
+}
+
+TEST_CASE("CHOP's slices follow the track's, but for what was changed in CHOP", "[chop]")
+{
+    using app::chop::Cut;
+    app::chop::SlicePlan plan;
+    plan.frames = 4000;
+    plan.end = 3800; // the track plays the rest as a slice of its own
+    const std::vector<Cut> was {{0, 1000, 1}, {1000, 2000, 2, {.reverse = true}}, {2000, 3000, 3}, {3000, 3800, 4}, {3800, 4000, 5}};
+    int ids = 5;
+    for (const auto& cut : std::span(was).first(4))
+    {
+        auto& slice = plan.slices.emplace_back();
+        slice.start = cut.start;
+        slice.id = cut.id;
+        slice.take(cut.sound);
+    }
+    const auto starts = [&] {
+        std::vector<std::int64_t> out;
+        for (const auto& slice : plan.slices)
+            out.push_back(slice.start);
+        return out;
+    };
+    const auto idsOf = [](const auto& all) {
+        std::vector<int> out;
+        for (const auto& one : all)
+            out.push_back(one.id);
+        return out;
+    };
+    using Starts = std::vector<std::int64_t>;
+    using Ids = std::vector<int>;
+    SECTION("only a sound changed: the list stays as it is")
+    {
+        auto now = was;
+        now[1].sound = {.pitchCents = 300};
+        now[2].sound = {.levelTenths = -10};
+        plan.slices[2].gainDb = -3;
+        CHECK_FALSE(plan.catchUp(was, now, 50, ids));
+        CHECK(plan.slices[1].sound() == model::SliceSound {.pitchCents = 300});
+        CHECK(plan.slices[2].sound() == model::SliceSound {.levelTenths = -30}); // its own
+    }
+    SECTION("a cut moved there, another one here")
+    {
+        plan.slices[1].start = 1200;
+        std::vector<Cut> now {{0, 1100}, {1100, 2600}, {2600, 3000}, {3000, 3800}, {3800, 4000}};
+        CHECK(plan.catchUp(was, now, 50, ids));
+        CHECK(starts() == Starts {0, 1200, 2600, 3000});
+        CHECK(idsOf(plan.slices) == Ids {1, 2, 3, 4});
+        CHECK(idsOf(now) == Ids {1, 2, 3, 4, 5});
+    }
+    SECTION("cuts joined there: gone here too, unless something was changed in the slice")
+    {
+        plan.slices[2].gainDb = -3;
+        std::vector<Cut> now {{0, 3800}, {3800, 4000}};
+        CHECK(plan.catchUp(was, now, 50, ids));
+        CHECK(starts() == Starts {0, 2000});
+        CHECK(idsOf(now) == Ids {1, 5});
+    }
+    SECTION("cuts added there, one of them as here and one past the end")
+    {
+        REQUIRE(plan.split(0, 500));
+        std::vector<Cut> now {{0, 510}, {510, 1000}, {1000, 2000, 0, {.reverse = true}}, {2000, 2500},
+                              {2500, 3000, 0, {.pitchCents = 100}}, {3000, 3800}, {3800, 3900}, {3900, 4000}};
+        CHECK(plan.catchUp(was, now, 50, ids));
+        CHECK(starts() == Starts {0, 500, 1000, 2000, 2500, 3000});
+        CHECK(idsOf(plan.slices) == Ids {1, 6, 2, 3, 7, 4});
+        CHECK(idsOf(now) == Ids {1, 6, 2, 3, 7, 4, 5, 8});
+        CHECK(plan.slices[4].sound() == model::SliceSound {.pitchCents = 100});
+    }
+    SECTION("two cuts added there beside one made here: that is one of them")
+    {
+        REQUIRE(plan.split(0, 500));
+        std::vector<Cut> now {{0, 460}, {460, 540}, {540, 1000}, {1000, 2000, 0, {.reverse = true}}, {2000, 3000}, {3000, 3800}, {3800, 4000}};
+        CHECK(plan.catchUp(was, now, 50, ids));
+        CHECK(starts() == Starts {0, 500, 540, 1000, 2000, 3000});
+        CHECK(idsOf(plan.slices) == Ids {1, 6, 7, 2, 3, 4});
+        CHECK(idsOf(now) == Ids {1, 6, 7, 2, 3, 4, 5});
+    }
+    SECTION("cuts added there right beside another one and before the first")
+    {
+        auto from = was;
+        from[0].start = plan.slices[0].start = 200;
+        std::vector<Cut> now {{100, 200}, {200, 1000}, {1000, 1020, 0, {.reverse = true}}, {1020, 2000}, {2000, 3000}, {3000, 3800}, {3800, 4000}};
+        const bool moved = GENERATE(false, true); // slice 1's start was moved here: nothing comes before it
+        CAPTURE(moved);
+        if (moved)
+            plan.slices[0].start = 150;
+        CHECK(plan.catchUp(from, now, 50, ids));
+        CHECK(starts() == (moved ? Starts {150, 1000, 1020, 2000, 3000} : Starts {100, 200, 1000, 1020, 2000, 3000}));
+    }
+    SECTION("a slice joined here stays joined")
+    {
+        REQUIRE(plan.mergePrevious(2));
+        auto now = was;
+        now[0].sound = {.reverse = true};
+        CHECK_FALSE(plan.catchUp(was, now, 50, ids));
+        CHECK(starts() == Starts {0, 1000, 3000});
+        CHECK(plan.slices[0].reverse);
+    }
+}
+
+TEST_CASE("CHOP's slices keep to the track's and lose nothing, whatever was changed on both sides", "[chop]")
+{
+    using namespace app::chop;
+    using Frame = std::int64_t;
+    constexpr Frame kNear = 441;
+    std::mt19937 rng {7};
+    const auto any = [&](Frame n) { return n <= 0 ? Frame {0} : static_cast<Frame>(rng() % static_cast<std::uint32_t>(n)); };
+    const auto pick = [&](const auto& all) { return static_cast<std::size_t>(any(static_cast<Frame>(all.size()))); };
+    for (int run = 0; run < 20000; ++run)
+    {
+        SlicePlan plan;
+        plan.frames = plan.end = run % 2 == 0 ? 44100 : 9000;
+        plan.slices.emplace_back();
+        const auto change = [&](SlicePlan& p, int what) {
+            const auto i = pick(p.slices);
+            const Frame lo = p.boundary(i) + 1, hi = p.boundary(i + 1);
+            if (what == 0 && i > 0)
+                p.move(i, p.boundary(i - 1) + 1 + any(hi - p.boundary(i - 1) - 1));
+            else if (what == 1)
+                p.split(i, lo + any(hi - lo));
+            else if (what == 2)
+                p.mergePrevious(i);
+            else if (what == 3)
+                p.slices[i].take({.reverse = any(2) == 0, .pitchCents = static_cast<int>(any(4)) * 100});
+        };
+        for (Frame n = any(12); n > 0; --n)
+            change(plan, 1 + 2 * static_cast<int>(any(2)));
+        int ids = 0;
+        for (auto& slice : plan.slices)
+            slice.id = ++ids;
+        const auto was = plan.cuts();
+        SlicePlan track = plan;
+        for (Frame n = any(4); n > 0; --n)
+            change(track, static_cast<int>(any(4)));
+        auto now = track.cuts();
+        for (auto& cut : now)
+            cut.id = 0; // SLICE knows none
+        const auto here = run % 3 == 0 ? 0 : any(4);
+        for (Frame n = here; n > 0; --n)
+        {
+            change(plan, static_cast<int>(any(3)));
+            plan.slices[pick(plan.slices)].gainDb = -20 - static_cast<double>(any(9));
+        }
+        const auto before = plan;
+        const bool moved = plan.catchUp(was, now, kNear, ids);
+        CAPTURE(run, before.cuts().size(), now.size(), plan.cuts().size());
+        const auto same = [](const Cut& a, const Cut& b) { return a.start == b.start && a.end == b.end && a.sound == b.sound && a.id == b.id; };
+        if (here == 0) // nothing was changed here
+            REQUIRE(std::ranges::equal(plan.cuts(), now, same));
+        REQUIRE(moved == ! std::ranges::equal(before.slices, plan.slices, {}, &Slice::start, &Slice::start));
+        REQUIRE(std::ranges::adjacent_find(plan.slices, std::ranges::greater_equal {}, &Slice::start) == plan.slices.end());
+        for (const auto& slice : before.slices)
+        {
+            const auto old = std::ranges::find(was, slice.id, &Cut::id);
+            if (old == was.end() || old->start != slice.start) // a cut made or moved here
+                REQUIRE(std::ranges::find(plan.slices, slice.start, &Slice::start) != plan.slices.end());
+            if (slice.gainDb < 0) // a sound given here
+                REQUIRE(std::ranges::find(plan.slices, slice.gainDb, &Slice::gainDb) != plan.slices.end());
+        }
+        std::vector<int> each;
+        for (const auto& cut : now)
+            each.push_back(cut.id);
+        std::ranges::sort(each);
+        REQUIRE(each.front() > 0);
+        REQUIRE(std::ranges::adjacent_find(each) == each.end());
+        auto again = plan;
+        REQUIRE_FALSE(again.catchUp(now, now, kNear, ids));
+        REQUIRE(again.slices == plan.slices);
+    }
+}
+
+TEST_CASE("CHOP names a slice's edits in short", "[chop]")
+{
+    app::chop::Slice slice;
+    CHECK_FALSE(slice.edited());
+    CHECK(slice.edits().empty());
+    slice.start = 100; // a cut or a mark is no edit
+    slice.marked = true;
+    CHECK_FALSE(slice.edited());
+    slice.reverse = slice.mono = slice.trimSilence = true;
+    slice.semitones = -7.25;
+    slice.durationRatio = 0.75;
+    slice.gainDb = 1.5;
+    slice.fadeOutMs = 10;
+    CHECK(slice.edited());
+    CHECK(slice.edits() == "REV -7.25 TIME x0.75 +1.5 dB FADE TRIM MONO");
+    slice.paulStretch = true; // plays instead of the first three
+    CHECK(slice.edits() == "PAUL x8 +1.5 dB FADE TRIM MONO");
+}
+
+TEST_CASE("CHOP gives a joined file the tempo its slices keep, and reads it back", "[chop]")
+{
+    Recording recording;
+    app::chop::Options options;
+    options.parts = 2;
+    options.after = app::chop::AfterExport::LoadTrack;
+    options.bpm = 90.0;
+    app::chop::Progress progress;
+    auto generated = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(generated);
+    auto plan = std::make_shared<app::chop::SlicePlan>(std::move(generated.value()));
+    options.edited = plan;
+    const auto chain = [&] {
+        auto result = app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress);
+        REQUIRE(result);
+        CHECK(result->cuts.size() == 2);
+        CHECK(app::chop::fileTempo(result->trackFiles.front().path) == Catch::Approx(result->bpm));
+        return result->bpm;
+    };
+    CHECK(chain() == 0); // 90 is only where the project stands
+    options.bpmKnown = true;
+    CHECK(chain() == 90.0);
+    plan->slices[0].durationRatio = plan->slices[1].durationRatio = 0.75; // both to 120 BPM
+    CHECK(chain() == Catch::Approx(120.0));
+    plan->slices[1].durationRatio = 1.0; // two tempos in one file: none to tell
+    CHECK(chain() == 0);
+    plan->slices[1].paulStretch = true; // it has no tempo of its own: the other slice's is the file's
+    CHECK(chain() == Catch::Approx(120.0));
+    plan->slices[0].paulStretch = true;
+    CHECK(chain() == 0);
+    CHECK(app::chop::fileTempo(recording.input) == 0);
 }

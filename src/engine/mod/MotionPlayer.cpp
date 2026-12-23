@@ -3,6 +3,7 @@
 #include "engine/ExchangeBits.h"
 #include "model/BarMode.h"
 #include "model/MusicTime.h"
+#include "model/PluginMotion.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -19,8 +20,22 @@ namespace
 struct OwnedMotion final : MotionSet // rt-ok: built and destroyed on the message thread
 {
     std::vector<MotionLaneData> laneStore;              // rt-ok: message thread
+    std::vector<PluginMotionLane> pluginStore;          // rt-ok: message thread
     std::vector<std::vector<MotionPoint>> pointStore;   // rt-ok: message thread
 };
+
+// The points a lane plays, sorted by position; `value01` normalises a value into the parameter's range.
+template <typename Normalise>
+std::vector<MotionPoint> playedPoints(const model::MotionLane& lane, Normalise value01) // rt-ok: message thread
+{
+    std::vector<MotionPoint> pts; // rt-ok: message thread
+    pts.reserve(lane.points.size()); // rt-ok: message thread
+    for (const auto& p : lane.points)
+        if (std::isfinite(p.position) && std::isfinite(p.value))
+            pts.push_back({static_cast<float>(p.position), static_cast<float>(value01(p.value))}); // rt-ok: message thread
+    std::stable_sort(pts.begin(), pts.end(), [](const MotionPoint& a, const MotionPoint& b) { return a.step < b.step; });
+    return pts;
+}
 } // namespace
 
 const MotionSet* buildMotion(const model::Scene& scene, int pattern, int maxSteps) // rt-ok: message thread
@@ -30,21 +45,34 @@ const MotionSet* buildMotion(const model::Scene& scene, int pattern, int maxStep
     set->length = std::clamp(model::playedSteps(scene.patterns[static_cast<std::size_t>(pi)].length, maxSteps),
                              base::kMinPatternSteps, base::kStepsPerPattern);
     for (int t = 0; t < kTracks; ++t)
+    {
         for (const auto& lane : scene.tracks[static_cast<std::size_t>(t)].motion)
         {
             if (lane.pattern != pi || ! lane.enabled || lane.points.empty())
                 continue;
+            if (const auto plugin = model::pluginmotion::parse(lane.param))
+            {
+                const auto first = set->pluginFirst[static_cast<std::size_t>(t)];
+                if (! (lane.low < lane.high) || set->pluginStore.size() - first >= base::kPluginLanes)
+                    continue;
+                const auto range = model::pluginmotion::targetOf(lane);
+                auto pts = playedPoints(lane, [&](double v) { return (range.clamp(v) - lane.low) / (lane.high - lane.low); });
+                if (pts.empty())
+                    continue;
+                const auto id = plugin->id();
+                set->pointStore.push_back(std::move(pts)); // rt-ok: message thread
+                set->pluginStore.push_back({{base::routeToken(plugin->plugin), // rt-ok: message thread
+                                             id ? 0 : base::routeToken(plugin->parameter), id.value_or(UINT32_MAX),
+                                             plugin->insert, lane.low, lane.high},
+                                            lane.stepped, set->pointStore.back()});
+                continue;
+            }
             const params::ParamSpec* spec = params::find(lane.param);
             if (spec == nullptr)
                 continue; // a key this build does not know: kept in the model, not played
-            std::vector<MotionPoint> pts; // rt-ok: message thread
-            pts.reserve(lane.points.size()); // rt-ok: message thread
-            for (const auto& p : lane.points)
-                if (std::isfinite(p.position) && std::isfinite(p.value))
-                    pts.push_back({static_cast<float>(p.position), static_cast<float>(spec->normalised(spec->clamp(p.value)))}); // rt-ok: message thread
+            auto pts = playedPoints(lane, [spec](double v) { return spec->normalised(spec->clamp(v)); });
             if (pts.empty())
                 continue;
-            std::stable_sort(pts.begin(), pts.end(), [](const MotionPoint& a, const MotionPoint& b) { return a.step < b.step; });
             MotionLaneData d;
             d.track = static_cast<std::uint8_t>(t);
             d.dest = spec->id;
@@ -58,10 +86,13 @@ const MotionSet* buildMotion(const model::Scene& scene, int pattern, int maxStep
             d.points = set->pointStore.back();
             set->laneStore.push_back(d); // rt-ok: message thread
         }
-    if (set->laneStore.empty())
+        set->pluginFirst[static_cast<std::size_t>(t) + 1] = static_cast<std::uint16_t>(set->pluginStore.size());
+    }
+    if (set->laneStore.empty() && set->pluginStore.empty())
         return nullptr;
     // pointStore's inner vectors never move their buffers once filled (moved, not copied): the spans stay valid.
     set->lanes = set->laneStore;
+    set->plugins = set->pluginStore;
     return set.release();
 }
 
@@ -92,9 +123,8 @@ double seamIn(std::span<const MotionPoint> pts, double from, double to, double o
 }
 } // namespace
 
-float motionValueAt(const MotionLaneData& lane, double step) noexcept
+float motionValueAt(std::span<const MotionPoint> pts, bool stepped, double step) noexcept
 {
-    const auto& pts = lane.points;
     if (pts.empty())
         return 0.0f;
     const auto s = static_cast<float>(step);
@@ -111,10 +141,17 @@ float motionValueAt(const MotionLaneData& lane, double step) noexcept
     }
     const MotionPoint& a = pts[lo];
     const MotionPoint& b = pts[hi];
-    if (lane.stepped || b.step <= a.step)
+    if (stepped || b.step <= a.step)
         return a.value01;
     const float f = (s - a.step) / (b.step - a.step);
     return a.value01 + (b.value01 - a.value01) * f;
+}
+
+float pluginMotionAt(std::span<const MotionPoint> pts, bool stepped, double step) noexcept
+{
+    if (stepped && ! pts.empty() && static_cast<float>(step) < pts.front().step)
+        return pts.back().value01;
+    return motionValueAt(pts, stepped, step);
 }
 
 int midiMotionRow(params::ParamId id) noexcept
@@ -141,8 +178,37 @@ bool MotionPlayer::midiValue(int track, params::ParamId dest, int& value) const 
     return true;
 }
 
+std::span<const base::PluginMotion> MotionPlayer::pluginLanes(int track) const noexcept
+{
+    const auto t = static_cast<std::size_t>(track & (kTracks - 1));
+    if ((pluginTracks_ >> t & 1u) == 0)
+        return {};
+    return std::span<const base::PluginMotion>(pluginValues_).subspan(pluginFirst_[t],
+                                                                      std::size_t {pluginFirst_[t + 1]} - pluginFirst_[t]);
+}
+
+void MotionPlayer::playPlugins(const MotionSet* set, double steps) noexcept
+{
+    pluginBefore_ = std::exchange(pluginTracks_, 0u);
+    if (set == nullptr || set->plugins.empty())
+        return;
+    pluginFirst_ = set->pluginFirst;
+    for (std::size_t i = 0; i < set->plugins.size() && i < pluginValues_.size(); ++i)
+    {
+        const auto& lane = set->plugins[i];
+        const auto& range = lane.target;
+        const double v = range.low + static_cast<double>(pluginMotionAt(lane.points, lane.stepped, steps)) *
+                                         (range.high - range.low);
+        pluginValues_[i] = {range, lane.stepped ? std::round(v) : v, lane.stepped};
+    }
+    for (std::size_t t = 0; t < static_cast<std::size_t>(kTracks); ++t)
+        if (pluginFirst_[t] != pluginFirst_[t + 1])
+            pluginTracks_ |= 1u << t;
+}
+
 void MotionPlayer::releaseAll(ModMatrix& matrix) noexcept
 {
+    playPlugins(nullptr, 0.0);
     if (hasMidi_)
     {
         midiMask_.fill(0);
@@ -162,7 +228,7 @@ void MotionPlayer::releaseAll(ModMatrix& matrix) noexcept
 void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& timing, ModMatrix& matrix) noexcept
 {
     const MotionSet* set = ctx.playing && ! timing.preCount ? installed(timing.scene, timing.pattern) : nullptr;
-    if (set == nullptr && count_ == 0 && ! hasMidi_ && takenCount_ == 0)
+    if (set == nullptr && count_ == 0 && ! hasMidi_ && takenCount_ == 0 && pluginMask() == 0)
     {
         slot_ = -1;
         return;
@@ -176,7 +242,9 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
     slot_ = -1;
     if (takenCount_ > 0)
         endTakeOvers(set, ctx, timing);
-    if (set != nullptr)
+    if (set == nullptr)
+        playPlugins(nullptr, 0.0);
+    else
     {
         const double len = set->length > 0 ? set->length : 1;
         double steps = (ctx.ppqStart - timing.patternStartPpq) / model::musictime::kQuartersPerStep;
@@ -185,6 +253,7 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
             steps += len;
         playhead_ = steps;
         slot_ = static_cast<int>(std::floor(steps * kSlotsPerStep));
+        playPlugins(set, steps);
         // MIDI rows leave with the track's triggers (MidiStage): in a block that holds a pass start (the pattern's wrap,
         // or a switch's boundary ahead of the block start) they take the value at that start, so the step-1 trigger
         // sends the lane's first value, not the last one of the pass before. A seam inside the block (two points at one
@@ -375,6 +444,7 @@ void MotionPlayer::exchangeTracks(int scene, int a, int b, bool current) noexcep
     }
     std::swap(midi_[ia], midi_[ib]);
     std::swap(midiMask_[ia], midiMask_[ib]);
+    pluginTracks_ = exchangeBits(pluginTracks_, a & (kTracks - 1), b & (kTracks - 1));
     for (auto& t : taken_) // a take-over lasts its pass on the track it moved with (one not yet placed: any scene's)
         if (t.dest != kNoDest && (! t.placed || t.scene == (scene & (kScenes - 1))))
             t.track = static_cast<std::uint8_t>(exchangedTrack(t.track, a, b));

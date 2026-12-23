@@ -84,7 +84,9 @@ notes::OwnNotes ownNotes(const notes::NoteEvent& e, int velocity, double bpm, do
         if (e.locks->get(static_cast<int>(model::kNoteVelSlots[i]), v))
             own.velocities[i] = static_cast<std::uint8_t>(model::ownVelocity(velocity, v));
         if (e.locks->get(static_cast<int>(model::kNoteLenSlots[i]), v))
-            own.lengths[i] = static_cast<std::int32_t>(std::llround(static_cast<double>(v) * framesPerStep));
+            // Rounded down, as the step's own LENGTH is: it ends no later than a step that starts there.
+            own.lengths[i] =
+                std::max(1, static_cast<std::int32_t>(static_cast<double>(v) * framesPerStep + 1e-6));
     }
     return own;
 }
@@ -610,7 +612,8 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     const int vel = locked > 0 ? locked : strip.velocity >= 0 ? strip.velocity : s.velocity;
     r.velocity = e.memberVelocity > 0 ? e.memberVelocity : vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100);
     const float steps = lockOr(e, LockSlot::MidiLength, strip.length >= 0 ? strip.length : s.length);
-    r.length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
+    // Rounded down, as the steps' own frames are (Sequencer::framesForGate): one step's note never outlasts the step.
+    r.length = std::max<std::int64_t>(1, static_cast<std::int64_t>(static_cast<double>(steps) * framesPerStep + 1e-6));
     if (e.memberLength > 0)
         r.length = e.memberLength;
     r.keys = pitchesOf(e, s, mono);
@@ -618,11 +621,20 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     return r;
 }
 
-notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcept
+const TxTrack& MidiStage::playingTrack(const notes::NoteEvent& e) const noexcept
 {
     const int playing = engine_ != nullptr ? engine_->router().scene() : 0;
-    const auto& s = tracks_[static_cast<std::size_t>(playing & (base::kScenes - 1))]
-                           [static_cast<std::size_t>(e.track & kTracksMask)];
+    return tracks_[static_cast<std::size_t>(playing & (base::kScenes - 1))][static_cast<std::size_t>(e.track & kTracksMask)];
+}
+
+bool MidiStage::playsSampleChord(const notes::NoteEvent& e) const noexcept
+{
+    return playingTrack(e).sampleChord || (e.locks && e.locks->has(static_cast<int>(LockSlot::Strum)));
+}
+
+notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcept
+{
+    const auto& s = playingTrack(e);
     notes::PluginPlay r;
     // TRACK SETTING VELOCITY OFF: every note at full velocity, whatever the pad, step or key played (the recorded
     // step keeps what was played, so turning it back ON brings the dynamics back), as a SAMPLE track does.
@@ -635,7 +647,7 @@ notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcep
     if (e.memberLength > 0)
         r.own.lengths[0] = e.memberLength;
     r.strum = lockOr(e, LockSlot::Strum, s.strum);
-    r.sampleChord = s.sampleChord || (e.locks && e.locks->has(static_cast<int>(LockSlot::Strum)));
+    r.sampleChord = playsSampleChord(e);
     if (e.source == notes::NoteSource::Midi && e.gate) // a MIDI IN key: its own pitch, no chord
         std::fill(r.keys.begin() + 1, r.keys.end(), -1);
     return r;
@@ -877,7 +889,8 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
     const int scene = router.scene(), track = pads.selected;
     const auto& settings = router.settings(scene, track);
     const bool sample = settings.type == model::TrackType::Sample;
-    if (pads.mode != notes::PadMode::Scale || (! sample && ! isNoteOut(settings.type)))
+    const bool plugin = settings.type == model::TrackType::Plugin;
+    if (pads.mode != notes::PadMode::Scale || (! sample && ! plugin && ! isNoteOut(settings.type)))
     {
         if (scalePadHits_.track >= 0)
             scalePadHits_ = {};
@@ -911,7 +924,7 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         if (e.track != track || (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half) ||
             (e.source != notes::NoteSource::Sequencer && e.source != notes::NoteSource::Retrigger))
             continue;
-        if (lockOr(e, LockSlot::MidiVelocity, -1) == 0)
+        if (! plugin && lockOr(e, LockSlot::MidiVelocity, -1) == 0) // a plug-in's notes do not read this lock
             continue;
         for (const int note : pitchesOf(e, tx, tx.as1Profile && settings.type == model::TrackType::As1))
             if (note >= 0)

@@ -2,6 +2,8 @@
 // Converting on read also covers values from before the mode was selected.
 #pragma once
 
+#include "base/NearMath.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -14,7 +16,7 @@ inline constexpr int kMaxTune = 120;
 // Apply it to track pitch (including locks) before adding a note's own transposition.
 inline int tune(float cents) noexcept
 {
-    return static_cast<int>(std::round(std::clamp(cents, -1200.0f, 1200.0f) / 10.0f));
+    return static_cast<int>(base::lroundExact(std::clamp(cents, -1200.0f, 1200.0f) / 10.0f));
 }
 
 constexpr int value(int index) noexcept

@@ -31,9 +31,11 @@
 #include "base/Compiler.h"
 #include "engine/BlockBuffers.h"
 #include "engine/mix/Mixer.h"
+#include "engine/notes/NoteEvent.h"
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <utility>
 
 namespace engine::voice
@@ -79,8 +81,11 @@ public:
     void setForkJoin(parallel::ForkJoin* fj) noexcept { forkJoin_ = fj; }
     void setHelperSplit(HelperSplit split) noexcept { split_ = split; }
 
-    // Audio thread. Wake during block setup if the previous block had work for the helper.
+    // Audio thread. Wake during block setup if the previous block had work for the helper, or if the notes queued for
+    // this one will bring it some.
     void wakeHelper() noexcept;
+    // Earlier, from the notes just queued to be routed: enough of them to need the helper whatever the rest does.
+    void wakeForNotes(std::span<const notes::NoteEvent> pending) noexcept;
     void setSerialTracks(std::uint32_t mask) noexcept { serial_ = mask; }
 
     // ---- audio thread ----
@@ -107,6 +112,11 @@ public:
     // wake in a thousand takes longer than counted. When it starts on shared tracks. A unit changes thread only for a
     // block this much shorter.
     static constexpr unsigned kHelperStartUs = 50, kHandoffUs = 15, kPluginMoveUs = 100;
+    // What a note adds to its track in the block it starts in, and in the next, where the note it cut off still fades.
+    // A track's running cost only knows the blocks before: without this the helper stayed asleep through the dearest
+    // block of a pattern whose other blocks are cheap. Estimated from emulated blocks in which 16 tracks start (about
+    // 7 and 4 to 5 us a track), not measured on an SP-16.
+    static constexpr unsigned kNoteStartUs = 8, kNoteFadeUs = 4;
     struct UnitCost
     {
         unsigned us = 0;         // the sum of its tracks' peaks
@@ -131,6 +141,10 @@ public:
         return track >= 0 && track < kTracks ? track_[static_cast<std::size_t>(track)].peakNs : 0;
     }
     std::uint32_t helperHomes() const noexcept { return helperHome_; }
+    // Will the queued notes take the last block's work to a fork? (wakeHelper(); public for the tests)
+    bool startsNeedHelper() const noexcept;
+    // Are so many tracks about to start a note that their allowances alone are worth a fork? (wakeForNotes())
+    static bool notesNeedHelper(std::span<const notes::NoteEvent> pending) noexcept;
 
 private:
     static void job(void* self, std::uint32_t mask) noexcept;
@@ -173,6 +187,9 @@ private:
     // helper rendered (their home) in the last block.
     std::uint32_t measured_ = 0, hosted_ = 0, helperHome_ = 0;
     int nextMeasurement_ = 0;
+    std::uint32_t started_ = 0; // Adaptive: the tracks that started a note in the last block
+    std::uint32_t weighed_ = 0; // the tracks without a plug-in that rendered in it
+    unsigned steadyUs_ = 0;     // and its estimated work without its notes' allowances
     std::array<std::uint8_t, kTracks> itemTrack_ {}; // ForkJoin::share's bit i is track itemTrack_[i]
     HelperSplit split_ = HelperSplit::Fixed;
     bool pairTracks_ = true;

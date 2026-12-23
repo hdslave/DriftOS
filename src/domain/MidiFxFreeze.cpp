@@ -703,7 +703,8 @@ void repeatLane(model::MotionLane& lane, int length, int passes)
         return;
     std::stable_sort(src.begin(), src.end(), [](const auto& a, const auto& b) { return a.position < b.position; });
     const auto* spec = params::find(lane.param);
-    const bool stepped = spec != nullptr && (spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool);
+    const bool stepped = lane.stepped || // a plug-in parameter's lane says it itself
+                         (spec != nullptr && (spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool));
     const auto len = static_cast<double>(length);
     const auto past = std::find_if(src.begin(), src.end(), [len](const auto& pt) { return pt.position >= len; });
     const double start = src.front().value;
@@ -737,15 +738,20 @@ void repeatLane(model::MotionLane& lane, int length, int passes)
 }
 } // namespace
 
-Freeze freezeToPattern(const model::Project& project, int scene, int pattern, int track, bool replace, int maxSteps)
+Freeze freezeToPattern(const model::Project& project, int scene, int pattern, int track, bool replace, int maxSteps,
+                       bool ignoreSceneBpm)
 {
     // BAR MODE: what plays is what freezes, so a copy whose patterns are cut to the mode's length stands in for the
-    // project (the edits below are values: nothing refers to the copy once the command is made).
+    // project (the edits below are values: nothing refers to the copy once the command is made). So does one whose
+    // scenes have no tempo of their own when they do not play at it.
     std::unique_ptr<model::Project> capped;
-    if (maxSteps < base::kStepsPerPattern)
+    if (maxSteps < base::kStepsPerPattern || ignoreSceneBpm)
     {
         capped = std::make_unique<model::Project>(project);
         model::capLengths(*capped, maxSteps);
+        if (ignoreSceneBpm)
+            for (auto& s : capped->scenes)
+                s.bpm.reset();
     }
     const model::Project& p = capped ? *capped : project;
     Freeze f;

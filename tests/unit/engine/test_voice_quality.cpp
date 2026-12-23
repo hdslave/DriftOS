@@ -118,6 +118,37 @@ TEST_CASE("voice.pitch: a buffer at another rate plays at its own pitch", "[voic
     CHECK_THAT(static_cast<double>(frequency(out.mainL, 0, out.size())), WithinAbs(1000.0, 0.5));
 }
 
+TEST_CASE("voice.pitch: a note's rate is its own, whatever played before it", "[voice][pitch]")
+{
+    // A voice keeps the last rate it worked out for the next note at that pitch, on a sample of that rate.
+    const TestBuffer at44(sine(30000, 700.0)), at48(sine(30000, 700.0, 48000.0), {}, 48000.0);
+    const auto note = [](TrackVoice& v, const TestBuffer& b, float cents) {
+        v.setSample(b.get());
+        return run(v, 10, [&](int block) {
+            if (block == 0)
+                v.start(playback(0, engine::voice::kWholeSample, false, 0, false, cents), 0.0f, 0, 1.0f);
+        }).mainL;
+    };
+    TrackVoice v;
+    double engineRate = 0.0;
+    const struct
+    {
+        double engineRate;
+        const TestBuffer& buffer;
+        float cents;
+    } notes[] = {{kRate, at44, 300.0f}, {kRate, at44, 300.0f}, {kRate, at48, 300.0f},   {kRate, at48, -500.0f},
+                 {kRate, at44, 0.0f},   {48000.0, at44, 0.0f}, {48000.0, at48, 0.0f}, {kRate, at48, 0.0f}};
+    for (const auto& n : notes)
+    {
+        CAPTURE(n.engineRate, n.buffer.get()->sampleRate, n.cents);
+        if (n.engineRate != engineRate)
+            v.prepare(engineRate = n.engineRate, 64);
+        TrackVoice fresh;
+        fresh.prepare(n.engineRate, 64);
+        CHECK(note(v, n.buffer, n.cents) == note(fresh, n.buffer, n.cents));
+    }
+}
+
 TEST_CASE("voice.loop: a periodic loop seam on a sawtooth stays below -60 dBFS of discontinuity energy",
           "[voice][loop]")
 {
@@ -385,6 +416,38 @@ TEST_CASE("voice.stock: a held hit hands its phase to a retrigger, and forward u
     // 65 frames at 3/2 end on a half frame. The first unity read still uses that half frame.
     CHECK_THAT(out.mainL[65], WithinAbs(25.5 / 1024.0, 1e-6));
     CHECK(out.mainL[240] == b.at(0, 200));
+}
+
+TEST_CASE("voice.stock: a note that is cut off fades out as it was playing", "[voice][stock-playback]")
+{
+    // Its phase and tone filters go with it to the tail: the tail is the note that plays on, times the 2 ms fade.
+    const TestBuffer b(sine(20000, 3000.0), sine(20000, 5000.0));
+    for (const float cents : {0.0f, 700.0f, -900.0f})
+    {
+        const auto render = [&](bool again) {
+            TrackVoice v;
+            v.prepare(kRate, kBlockFrames);
+            v.setStockPlayback(true);
+            v.setSample(b.get());
+            return run(v, 6, [&](int block) {
+                if (block == 0 || (block == 2 && again))
+                    v.start(playback(0, engine::voice::kWholeSample, false, 0, false, cents), 0.0f, 0, 1.0f);
+            });
+        };
+        const auto on = render(false), cut = render(true);
+        constexpr int kFade = 88; // 2 ms
+        float most = 0.0f, loudest = 0.0f;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(kFade); ++i)
+        {
+            const auto at = 2 * static_cast<std::size_t>(kBlockFrames) + i;
+            const float gain = static_cast<float>(kFade - 1 - static_cast<int>(i)) / static_cast<float>(kFade);
+            most = std::max({most, std::abs(cut.tailL[at] - on.mainL[at] * gain), std::abs(cut.tailR[at] - on.mainR[at] * gain)});
+            loudest = std::max(loudest, std::abs(cut.tailL[at]));
+        }
+        CAPTURE(cents);
+        CHECK(most < 1.0e-6f);
+        CHECK(loudest > 0.5f);
+    }
 }
 
 TEST_CASE("voice.stock: MASTER TEMPO starts directly and leaves 2000 on its own backend", "[voice][stock-playback]")

@@ -1,9 +1,10 @@
-// ListPopup (components/controls.md "ListPopup"; popups-and-feedback.md; UID-902, UID-904, UI-004, UI-341): 640 wide,
-// title band 48 + rows of 44 (max 8 visible, then a Scrollbar), centred (UID-901). Opens with the current value focused
-// (accent + ✓); turn moves the focus one row (no wrap, skipping group headers and disabled rows, auto-scroll with one
-// row of context); SHIFT + turn jumps by group; push or a click on the focused row chooses and closes; BACK, ✕ or a
-// click outside closes without change. Keyboard: ↑ ↓ PgUp PgDn Home End, letters jump, Return, Esc. Rows may carry a
-// TrackChip before the label (ListRequest::chips, UID-842: the SOURCE list).
+// ListPopup (components/controls.md "ListPopup"; popups-and-feedback.md; UID-902, UID-904, UI-004, UI-341): 640 wide
+// (or ListRequest::width), title band 48 + rows of 44 (max 8 visible, then a Scrollbar), centred (UID-901). Opens with
+// the current value focused (accent + ✓); turn moves the focus one row (no wrap, skipping group headers and disabled
+// rows, auto-scroll with one row of context); SHIFT + turn jumps by group; push or a click on the focused row chooses
+// and closes; BACK, ✕ or a click outside closes without change. An editor's page (ListRequest::leave) stays open under
+// what its rows do (ListItem::stays) and lets the pads play (onPad). Keyboard: ↑ ↓ PgUp PgDn Home End, letters jump,
+// Return, Esc. Rows may carry a TrackChip before the label (ListRequest::chips, UID-842: the SOURCE list).
 // Group headers take one 44 lpx slot inside popups, as the spec's mockups draw them (lfo-destination); the
 // 36 lpx header of controls.md is used by inline lists.
 #pragma once
@@ -27,6 +28,7 @@ public:
     bool text(std::string_view utf8) override;
     bool coversStrip() const override;
     bool dirty(double) const override;
+    bool capturesPads() const override { return static_cast<bool>(req_.onPad); }
     void cancel() override;
     void back() override;
 
@@ -52,10 +54,12 @@ private:
     void moveFocus(int detents, bool byGroup);
     void scrollToFocus();
     void notifyFocus(int before);
+    void focusItem(int item);
     int rowAt(float x, float y) const noexcept;
     int visibleRows() const noexcept;
     float rowsTop() const noexcept;
     void buildBrowseRows();
+    float detailWidth(const UiContext&) const;
     void updateSearch();
     bool searchTouch(float x, float y, UiContext& ctx);
     void tapRow(float x, float y);
@@ -77,5 +81,6 @@ private:
     std::vector<Row> rows_;
     int browseFocus_ = -1, focus_ = -1, first_ = 0;
     bool chosen_ = false;
+    mutable float fittedDetail_ = 0; // fitDetail's column, measured once at the first build
 };
 } // namespace gui
