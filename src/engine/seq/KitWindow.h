@@ -86,10 +86,10 @@ public:
         return around_.idle;
     }
     // Call it before the others: other settings or another run make every point new. An unchanged `revision` of the
-    // caller's settings saves the comparison. The answer changes with the settings.
+    // caller's settings saves the comparison; 0 always compares. The answer changes with the settings.
     std::uint32_t follow(const GenSpec& g, std::uint64_t seed, std::uint64_t starts, std::uint32_t revision) noexcept
     {
-        const bool known = revision == std::exchange(revision_, revision);
+        const bool known = std::exchange(revision_, revision) == revision && revision != 0;
         if (seed == seed_ && starts == starts_ && (known || sameBytes(g, spec_)))
             return version_;
         spec_ = g;

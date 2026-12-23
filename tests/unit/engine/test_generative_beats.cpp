@@ -1237,3 +1237,18 @@ TEST_CASE("The first bar of a phrase comes back as the third in every kit", "[se
                     }
     CHECK(wrong == 0);
 }
+
+TEST_CASE("A caller that counts no changes has its settings compared", "[generative][performance]")
+{
+    KitMemory memory;
+    GenSpec a, b;
+    a.enabled = b.enabled = true;
+    a.hits = 3;
+    b.hits = 5;
+    const auto first = memory.follow(a, 0, 0, 0);
+    CHECK(memory.follow(a, 0, 0, 0) == first);
+    CHECK(memory.follow(b, 0, 0, 0) != first);
+    const auto counted = memory.follow(b, 0, 0, 7);
+    CHECK(memory.follow(a, 0, 0, 0) != counted);
+    CHECK(memory.follow(b, 0, 0, 7) != counted); // the count stood still, but another caller came between
+}
