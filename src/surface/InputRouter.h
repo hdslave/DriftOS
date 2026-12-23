@@ -153,7 +153,7 @@ private:
     bool shift_ = false;
     bool direct_ = false;
     std::optional<std::uint8_t> stripModeSource_;
-    // GATE PLAY: the devices holding STOP, and the one whose PLAY press started the gate (its release ends it).
+    // GATE PLAY: the devices holding STOP, and the one whose PLAY press started the gate. STOP up latches it.
     std::bitset<256> stopHeld_;
     std::optional<std::uint8_t> gateSource_;
     double stripModeDueMs_ = -1;   // a release before this is a tap (cycles the mode); −1 = no plain press down

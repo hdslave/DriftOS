@@ -66,7 +66,7 @@ int steadyLevel(const LampState& s, double nowMs) noexcept // every state but Fl
     case LampMode::Faint: return kFaintLevel;
     case LampMode::Level: return s.level;
     case LampMode::Pulse: return static_cast<int>(std::lround(s.level + (255 - s.level) * pulse(nowMs)));
-    case LampMode::BlinkSlow: return blinkOn(nowMs, s.sinceMs, kBlinkSlowHz) ? 255 : 0;
+    case LampMode::BlinkSlow: return blinkOn(nowMs, s.sinceMs, kBlinkSlowHz) ? 255 : (s.settle == LampMode::Dim ? kDimLevel : 0);
     case LampMode::BlinkFast: return blinkOn(nowMs, s.sinceMs, kBlinkFastHz) ? 255 : 0;
     case LampMode::Flash: break;
     }
@@ -134,10 +134,10 @@ void modeLamps(const ModeLamps& m, LampFrame& f) noexcept
         f[kModeKeys[i]] = lit(static_cast<int>(m.padMode) == i + 1, lampcolour::white);
     if (m.muteHeldSinceMs >= 0) // MUTE held: solo, the key blinks fast
         f[Control::PadModeMute] = {LampMode::BlinkFast, lampcolour::white, m.muteHeldSinceMs};
-    const LampState recBlink {LampMode::BlinkSlow, lampcolour::red, 0}, playBlink {LampMode::BlinkSlow, lampcolour::green, 0};
-    f[Control::Rec] = m.recWaiting ? recBlink : lit(m.recArmed, lampcolour::red);
+    const LampState recBlink {LampMode::BlinkSlow, lampcolour::red, 0, 255, LampMode::Dim}, playBlink {LampMode::BlinkSlow, lampcolour::green, 0};
+    f[Control::Rec] = m.recWaiting ? recBlink : m.recArmed ? on(lampcolour::red) : dim(lampcolour::red);
     f[Control::Play] = m.paused ? playBlink : lit(m.playing, lampcolour::green);
-    f[Control::Stop] = lit(! m.playing && ! m.paused && ! m.recWaiting, lampcolour::white); // stopped
+    f[Control::Stop] = m.playing || m.paused || m.recWaiting ? dim(lampcolour::white) : on(lampcolour::white); // stopped
     f[Control::Scene] = lit(m.sceneMode, lampcolour::white);
     f[Control::Pattern] = lit(m.patternMode, lampcolour::white);
     f[Control::StripHold] = lit(m.hold, lampcolour::white);

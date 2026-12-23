@@ -399,7 +399,14 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             stopHeld_.set(e.source);
         }
         else if (release)
+        {
             stopHeld_.reset(e.source);
+            if (gateSource_ == e.source)
+            {
+                gateSource_.reset();
+                perf_.latchGate();
+            }
+        }
         return;
     case Control::Rec:
         if ((cap & kCaptureRec) != 0)

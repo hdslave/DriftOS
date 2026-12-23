@@ -1376,7 +1376,7 @@ TEST_CASE("transport keys drive the performer; a screen that takes REC gets it")
     CHECK_FALSE(r.shell.forwardedControl(Control::Play));
 }
 
-TEST_CASE("GATE PLAY: PLAY pressed while the same device holds STOP plays until that PLAY is let go")
+TEST_CASE("GATE PLAY: releasing STOP first latches playback, releasing PLAY first cuts the cue")
 {
     Rig r;
     using domain::TransportState;
@@ -1387,15 +1387,14 @@ TEST_CASE("GATE PLAY: PLAY pressed while the same device holds STOP plays until 
     runBlocks(*r.engine, 2);
     REQUIRE(r.engine->transport().playing());
     CHECK_FALSE(r.engine->transport().hardStopThisBlock());
-    r.release(Control::Stop); // STOP may go first: PLAY holds the gate
-    CHECK(r.perf.transport() == TransportState::Playing);
-    r.release(Control::Play);
+    r.release(Control::Stop);
     CHECK_FALSE(r.perf.gating());
-    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.release(Control::Play);
+    CHECK(r.perf.transport() == TransportState::Playing);
     runBlocks(*r.engine, 1);
-    CHECK_FALSE(r.engine->transport().playing());
-    CHECK(r.engine->transport().hardStopThisBlock()); // the cue ends sharply: the second STOP's hard stop...
-    CHECK(r.engine->transport().transport().cueStopThisBlock()); // ...that leaves a held XY FX on
+    CHECK(r.engine->transport().playing());
+    CHECK_FALSE(r.engine->transport().hardStopThisBlock());
+    r.tap(Control::Stop);
 
     r.press(Control::Stop); // again, PLAY let go while STOP is still held
     r.press(Control::Play);

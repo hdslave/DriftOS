@@ -268,10 +268,10 @@ TEST_CASE("lamp frame: STOP lights white while stopped; PLAY blinks while paused
     {
         const auto f = r.frame();
         CHECK(f[Control::Play].mode == play);
-        CHECK(f[Control::Stop].mode == (stopLit ? LampMode::On : LampMode::Off));
+        CHECK(f[Control::Stop].mode == (stopLit ? LampMode::On : LampMode::Dim));
         apply(f, 0.0, LampBrightness::Normal, panel);
         REQUIRE(panel.lamps.count(Control::Stop) == 1);
-        CHECK(panel.lamps[Control::Stop].second == (stopLit ? 255 : 0));
+        CHECK(panel.lamps[Control::Stop].second == (stopLit ? 255 : kDimLevel));
     };
     check(true, LampMode::Off); // stopped at start
     r.tap(Control::Play);
@@ -540,4 +540,22 @@ TEST_CASE("apply reports timed lamp work until a flash settles")
     f[Control::Play].settle = LampMode::Pulse;
     f[Control::Play].level = kDimLevel;
     CHECK(active(start + kFlashMs));
+}
+
+TEST_CASE("REC and STOP have a dim floor, including the low phase of armed wait", "[lamps]")
+{
+    LampFrame frame {};
+    ModeLamps state {};
+    state.playing = true;
+    modeLamps(state, frame);
+    CHECK(resolve(frame[Control::Rec], 0).level == kDimLevel);
+    CHECK(resolve(frame[Control::Stop], 0).level == kDimLevel);
+    state.playing = false;
+    state.recWaiting = true;
+    modeLamps(state, frame);
+    for (int ms = 0; ms < 1000; ms += 100)
+    {
+        CHECK(resolve(frame[Control::Rec], ms).level >= kDimLevel);
+        CHECK(resolve(frame[Control::Stop], ms).level == kDimLevel);
+    }
 }
