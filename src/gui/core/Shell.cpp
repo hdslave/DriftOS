@@ -1206,6 +1206,15 @@ void Shell::interruptAnimations() noexcept
             p->openedMs = std::min(p->openedMs, nowMs_ - tk::motionBaseMs);
 }
 
+void Shell::uncovered(double nowMs)
+{
+    nowMs_ = nowMs;
+    interruptAnimations();
+    if (toast_)
+        toast_->restart(nowMs);
+    changedSinceFrame_ = true;
+}
+
 bool Shell::railAvailable(int i) const noexcept
 {
     return i >= 0 && i < static_cast<int>(rail_.size()) && ! isRailHole(*rail_[static_cast<std::size_t>(i)].spec());

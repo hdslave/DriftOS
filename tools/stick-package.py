@@ -500,6 +500,8 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
     for profile in sorted((ROOT / "docs/core3-ab").glob("*.conf")):
         files[f"{checks}/core3-ab/{profile.name}"] = (profile.read_bytes(), 0o644)
 
+    # In the docs folder, because released versions of DriftOS Setup refuse a package with folders they do not know.
+    files[f"{docs}/film/{name}-boot.film"] = ((ROOT / "resources/film/driftos-boot.film").read_bytes(), 0o644)
     files[f"{name}-data/{name}/MIDI/presets.tsv"] = ((ROOT / "resources/midi-guide/presets.tsv").read_bytes(), 0o644)
     bank = pathlib.Path(os.environ.get("MIDI_CHORD_SETS") or ROOT / "resources/chords/Reverie.tsv")
     limit = 1024 * 1024

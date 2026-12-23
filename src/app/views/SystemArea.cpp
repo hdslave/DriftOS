@@ -225,6 +225,7 @@ public:
             v.clockSyncing = clock_.syncing();
         }
         v.bootmenu = static_cast<bool>(ctx_.exitToBootmenu);
+        v.bootFilm = ctx_.bootFilm;
         v.files = ctx_.document != nullptr;
         fillLibrary(v, now);
         v.selectedLocation = selectedLocation_;

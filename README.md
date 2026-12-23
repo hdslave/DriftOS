@@ -1008,6 +1008,10 @@ Keep both `driftos-data/` and `Plugins/` intact. For a guided update, use Setup 
 1. Start the SP-16 without the stick and wait for the stock software to reach its home screen.
 2. Insert the stick. When the boot menu appears, turn **SELECT** to **DriftOS** and press it to launch.
 
+A film of six and a half seconds plays while DriftOS starts and ends in HOME. Press any button, turn a knob or touch the screen to
+skip it. That first operation does nothing else. To start straight in HOME every time, set **UTILITY › DISPLAY ›
+BOOT FILM** to **OFF**.
+
 The boot menu uses the executable's filename as the app ID, so `freesp16` and `driftos` can sit side by
 side on one stick and open separate projects and settings. It reads `driftos.conf` as `key=value` lines
 and passes those settings as `DRIFTOS_<KEY>` environment variables. The ELF note supplies the displayed
@@ -1664,6 +1668,7 @@ connections that use the old client name.
 | `window_scale` | `1` (800 × 480) or `1.6` (1280 × 768); by default the largest that fits the screen |
 | `render` | `soft` (default) or `gles2` (OpenGL ES 2 through EGL) |
 | `audio_device` | a device id from `--list_audio`, `jack`, or `file:<path.wav>` to record the output in real time |
+| `boot_film` | `1` plays the start-up film in an 800 × 480 window; `0` (default) starts in HOME |
 | `screenshot` | write the last frame (PPM) when the app quits |
 
 On the desktop, **Ctrl + mouse wheel** plays the touch strip (releasing Ctrl lifts the finger), **F11** is the strip's

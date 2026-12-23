@@ -21,6 +21,13 @@ public:
     void setProgress(float f) noexcept { req_.progress = f; }
     // Called every frame by the shell: measures the pill once and hides the toast when its time is up.
     void tick(double nowMs, const TextMeasure&);
+    // Its time on the screen starts again.
+    void restart(double nowMs) noexcept
+    {
+        openedMs = nowMs;
+        if (doneAtMs_ >= 0)
+            doneAtMs_ = nowMs;
+    }
     float opacity(double nowMs) const noexcept;
 
     // Caution chip (popups-and-feedback.md "Caution banner", UID-909): (text + 48) × 28 pill, surface-2, 1 lpx warn

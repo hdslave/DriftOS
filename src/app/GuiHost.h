@@ -18,13 +18,19 @@
 #include "hal/Display.h"
 #include "hal/Input.h"
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace edit
 {
 class CommandBus;
+}
+namespace gui::film
+{
+class Player;
 }
 
 namespace app
@@ -48,6 +54,10 @@ public:
     // Builds and, when something changed, draws and presents one frame. False: no frame was drawn.
     bool frame(hal::RenderSurface& surface, double nowMs);
     bool canIdle() const noexcept;
+    // The boot film (gui/film/Player.h) covers the screens until it is over or an operation ends it; that operation does
+    // nothing else, like the one that ends the screen saver. Everything behind it goes on. Before the first frame.
+    void playFilm(std::unique_ptr<gui::film::Player> film);
+    void endFilm(double nowMs);
     // Check again after draining input, before saving and leaving for the launcher.
     bool allowBootmenuExit();
 
@@ -69,8 +79,14 @@ public:
 
 private:
     bool ensureRenderer(hal::RenderSurface& surface, std::string& error);
-    // False when the event only ends the screen saver (it, and the rest of its press or touch, go nowhere).
+    // False when the event only ends the screen saver or the boot film (it, and the rest of its press or touch, go
+    // nowhere).
     bool admit(const hal::ControlEvent& e, double nowMs);
+    bool operation(double nowMs);
+    void render(double nowMs, std::int64_t startNs, bool tickBeforeDrew); // dl_, on the screen
+    // The film's part of a frame: whether it drew, or nothing when it is over and the screens are to be drawn.
+    std::optional<bool> filmFrame(hal::RenderSurface& surface, double nowMs, std::int64_t startNs, bool tickBeforeDrew);
+    void showFilmHome();
 
     edit::CommandBus& bus_;
     EngineHost* engine_;
@@ -107,5 +123,11 @@ private:
     std::unique_ptr<FrameStats> frameStats_; // only while diagnostics are on
     bool lastTickDrew_ = false;              // the previous frame() call drew (its start is lastDrawnMs_)
     double lastDrawnMs_ = 0;
+
+    std::unique_ptr<gui::film::Player> film_; // kept until its threads have ended
+    bool filmShowing_ = false;
+    double filmSinceMs_ = 0, filmHomeMs_ = 0;   // the screens' clock stands still behind the film
+    std::unique_ptr<gui::Renderer> filmHome_;   // draws HOME into memory, for the film's splash
+    gui::DrawList filmHomeList_;
 };
 } // namespace app

@@ -69,6 +69,9 @@ public:
     void frame(DrawList&, double nowMs, float textScale = 0.625f, std::optional<TextScrollTick> scrollTick = {});
     void dispatch(const hal::ControlEvent&, double nowMs);
     bool dirty(double nowMs, std::optional<TextScrollTick> scrollTick = {}) const;
+    // Something lay over the whole screen until now (the boot film): what is open is there at once, and a toast's time
+    // starts again.
+    void uncovered(double nowMs);
     bool textScrollPending() const noexcept { return animateTrackText_ && trackTextWakeStep_ != kNoTextWake; }
 
     Navigator& navigator() noexcept { return nav_; }

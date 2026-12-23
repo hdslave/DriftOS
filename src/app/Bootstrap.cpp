@@ -35,16 +35,19 @@
 #include "base/os/Time.h"
 #include "base/simd/F32x4.h"
 #include "base/threads/Spawn.h"
+#include "gui/film/Player.h"
 #include "plugin/clap/Instance.h"
 #include "plugin/lv2/Metadata.h"
 #include "services/store/FreezeFiles.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <cstdio>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace app
 {
@@ -136,6 +139,23 @@ std::string atlasDirectory(const hal::PlatformSettings& settings)
         }
     }
     return "resources/atlas";
+}
+
+// The boot film: in the package's folder beside the program's data (driftos-docs, which every version of DriftOS Setup
+// installs), on the boot menu's stick when the data is elsewhere, or among the resources. Empty: none.
+std::filesystem::path findBootFilm(const std::string& data, const std::string& bootStick, const std::string& atlas)
+{
+    namespace fs = std::filesystem;
+    const auto packaged = fs::path("driftos-docs") / "film" / "driftos-boot.film";
+    std::vector<fs::path> places;
+    if (! data.empty())
+        places.push_back(fs::path(data).parent_path() / packaged);
+    if (! bootStick.empty())
+        places.push_back(fs::path(bootStick) / "driftos-data" / packaged);
+    places.push_back(fs::path(atlas).parent_path() / "film" / "driftos-boot.film");
+    std::error_code ec;
+    const auto found = std::find_if(places.begin(), places.end(), [&ec](const auto& p) { return fs::is_regular_file(p, ec); });
+    return found == places.end() ? fs::path {} : *found;
 }
 } // namespace
 
@@ -247,6 +267,21 @@ int run(hal::PlatformSettings settings)
         text = nl == std::string_view::npos ? std::string_view {} : text.substr(nl + 1);
     }
     APP_LOG_DEBUG("tuning", "thread map: %s", map.describe().c_str());
+
+    // The boot film (gui/film/Player.h), read from now on so that it is ready with the first frame. By default only on the
+    // unit. A launcher that fades over to the first frame does so from static: the film's lasts until that is gone.
+    std::filesystem::path filmFile;
+    if (get(settings, "boot_film", unit ? "1" : "0") != "0" && get(settings, "gui", "1") != "0")
+        filmFile = findBootFilm(paths.data, unit ? bootStick : std::string {}, atlasDirectory(settings));
+    std::unique_ptr<gui::film::Player> film;
+    if (! filmFile.empty() && utility.get("ui.bootFilm", 0) >= 0.5f)
+    {
+        gui::film::Player::Options options;
+        options.sixteenBit = unit;
+        constexpr int kUnderLauncher = 20; // pictures: with the film's own static, 0.93 s
+        options.stillRepeats = base::os::environment(FirstFrameReceipt::kVariable).value_or("").empty() ? 0 : kUnderLauncher;
+        film = std::make_unique<gui::film::Player>(filmFile.string(), map, options);
+    }
 
     // Audio.
     hal::AudioRequest request;
@@ -591,6 +626,7 @@ int run(hal::PlatformSettings settings)
             context.synthPresetFile = upgradePresets;
         else
             context.synthPresetFile = std::filesystem::path(atlas).parent_path() / "midi-guide" / "presets.tsv";
+        context.bootFilm = ! filmFile.empty();
         context.samples = &samples;
         context.document = document.get();
         context.platform = &platform;
@@ -613,6 +649,7 @@ int run(hal::PlatformSettings settings)
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
+        gui->playFilm(std::move(film));
         if (const auto warning = document ? document->recoveryWarning() : std::string {}; ! warning.empty())
         {
             gui::MessageRequest notice;
@@ -675,6 +712,8 @@ int run(hal::PlatformSettings settings)
             if (powerKey && e.control == hal::Control::Power && e.kind == hal::ControlEvent::Kind::Press)
             {
                 APP_LOG_INFO("app", "POWER key: saving, then standby");
+                if (gui) // what the standby may have to say must be seen
+                    gui->endFilm(static_cast<double>(base::os::monotonicNs()) / 1e6);
                 standbyByKey = true;
                 standby.request();
                 return;

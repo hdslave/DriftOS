@@ -96,6 +96,7 @@ struct AppContext
     std::function<std::string()> driftnetStatus;
     WebDisplay* webDisplay = nullptr;
     std::function<void()> exitToBootmenu;
+    bool bootFilm = false; // a film to play at start-up is installed (UTILITY offers BOOT FILM)
     std::function<void(int)> stripMode;
     // STRIP QUICK MAP: while strip MODE is held, a control the user moves joins the strip's USER bank (SystemArea).
     // The surface fills these (GuiHost): armed while a plain MODE press is down, `hold` tells presses apart, `used`
