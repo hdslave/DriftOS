@@ -419,7 +419,7 @@ int run(hal::PlatformSettings settings)
         if (! settingsFile.empty())
             o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
         if (document) // the states the session writes, beside the document's autosave and resume state
-            o.sessionFolder = (document->systemDir() / "plugin-session").string();
+            o.sessionFolder = document->pluginSessionDir().string();
         plugins = std::make_unique<PluginHost>(
             clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
             [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
@@ -614,7 +614,10 @@ int run(hal::PlatformSettings settings)
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
-        if (const auto warning = document ? document->recoveryWarning() : std::string {}; ! warning.empty())
+        auto warning = document ? document->recoveryWarning() : std::string {};
+        if (document && warning.empty())
+            warning = document->startNotice();
+        if (! warning.empty())
         {
             gui::MessageRequest notice;
             notice.icon = gui::glyph::Kind::Caution;

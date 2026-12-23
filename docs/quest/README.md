@@ -729,7 +729,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 
 **Know before you export to stock**
 
-- **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. The `.tpkg` goes at the root of that stick and your original project stays open. Before opening it in the stock software, move it to `PIONEER DJ SAMPLER/Projects/` on the stick. Create those folders if they are missing.
+- **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. The `.tpkg` goes at the root of that stick and your original project stays open. On main, it also writes your unsaved changes to the recovery copy. With RESUME on, the project is open again when you put the stick back, even if you have never saved it. Before opening it in the stock software, move it to `PIONEER DJ SAMPLER/Projects/` on the stick. Create those folders if they are missing.
 - **Chords and strum.** The stock MIDI format has four note fields per step, with one velocity and one length. Save a native `.sixteen` project to keep all eight pitches and strum timing. On main, it also keeps each note’s own velocity and length.
 - **Stock plays the first four bars.** DriftOS keeps bars 5 to 8 in the package, including their steps and locks.
 - **TWO BAND becomes MASTER TEMPO.** DriftOS builds with TWO BAND can restore it when they reopen a matching package.

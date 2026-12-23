@@ -21,6 +21,7 @@ struct Autosave::Job
     std::unique_ptr<model::Project> snapshot;
     fs::path file;
     SaveOptions options;
+    std::function<Result<void>()> record; // Config::recordUntitled, for a project without a file
     edit::DirtyChunks taken;
     bool full = false;
     bool source = false;        // of an import never saved: its source files go along
@@ -39,6 +40,8 @@ struct Autosave::Job
             result = saveBundle(*snapshot, file, options);
             sourceLeftOut = result.ok();
         }
+        if (result && record)
+            result = record();
         done.store(true, std::memory_order_release);
     }
 };
@@ -145,7 +148,7 @@ void Autosave::tick(double nowMs, bool playing)
 {
     if (job_ && job_->done.load(std::memory_order_acquire))
         finish();
-    if (! enabled_ || job_)
+    if (job_)
         return;
     if (! bus_.dirty())
     {
@@ -164,7 +167,7 @@ void Autosave::tick(double nowMs, bool playing)
         pendingSinceMs_ = nowMs;
     const double interval = playing ? std::max(config_.playingIntervalMs, config_.idleIntervalMs)
                                     : config_.idleIntervalMs;
-    if (nowMs - *pendingSinceMs_ >= interval)
+    if (enabled_ && nowMs - *pendingSinceMs_ >= interval)
         writeNow();
 }
 
@@ -174,6 +177,8 @@ std::shared_ptr<Autosave::Job> Autosave::prepare()
     job->snapshot = std::make_unique<model::Project>(bus_.project());
     job->file = file();
     job->full = full_;
+    if (bundle_.empty())
+        job->record = config_.recordUntitled;
     job->taken = pending_;
     job->options.dirty = full_ ? Dirty::all() : Dirty {pending_.project, pending_.scenes};
     if (! recordingsFrom_.empty())

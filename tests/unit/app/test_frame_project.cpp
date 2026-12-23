@@ -943,6 +943,90 @@ struct ProjectDialogHost final : gui::ScreenHost
 };
 } // namespace
 
+TEST_CASE("Frame area: an export is done once the project it came from can come back", "[cut-off]")
+{
+    const auto dir = scratch("export-cut-off");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = GENERATE(true, false);
+    const bool scene = GENERATE(false, true), saved = GENERATE(false, true);
+    CAPTURE(config.autosave, scene, saved);
+    {
+        app::Document doc(config);
+        (void) doc.start(0);
+        app::SampleHost samples(base::threads::ThreadMap {}, dir / "Samples", [&] { return doc.bundle(); });
+        app::AppContext context;
+        context.bus = &doc.bus();
+        context.document = &doc;
+        context.samples = &samples;
+        app::UiRouter router;
+        ProjectDialogHost host(router);
+        context.host = &host;
+        app::registerFrameArea(router, context);
+        auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+        const auto edit = [&](double tempo) {
+            doc.bus().execute(
+                std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), tempo));
+        };
+        const auto exportIt = [&](std::function<void(bool, std::string)> done) {
+            scene ? src.exportScene("Beat", std::move(done)) : src.savePackage("Beat", std::move(done));
+        };
+        edit(101);
+        if (saved)
+            REQUIRE(doc.save());
+        edit(133);
+
+        // No room for the copy: the export is done, and a message to confirm says what is missing.
+        const auto folder = dir / "System" / "autosave";
+        fs::remove_all(folder);
+        fs::create_directories(folder.parent_path());
+        std::ofstream(folder) << "a file where the autosave folder goes";
+        std::string text;
+        bool ok = false;
+        const auto done = [&](bool k, std::string t) { ok = k, text = std::move(t); };
+        const auto frames = [&] {
+            for (int i = 0; i < 2000 && text.empty(); ++i)
+            {
+                doc.frame(100, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        };
+        exportIt(done);
+        samples.workers().drain();
+        CHECK(text.empty());
+        frames();
+        const std::string name = scene ? "Beat.scn" : "Beat.tpkg";
+        CHECK(ok);
+        CHECK(text == "Saved " + name);
+        CHECK(host.message.title == "PROJECT NOT BACKED UP");
+        REQUIRE(host.message.lines.size() == 2);
+        CHECK(host.message.lines[1] == "SAVE the project before you take the stick out.");
+        host.message = {};
+        REQUIRE(fs::remove(folder));
+
+        text.clear();
+        ok = false;
+        exportIt(done);
+        samples.workers().drain();
+        CHECK(text.empty()); // the copy is still being written
+        frames();
+        CHECK(ok);
+        CHECK(text == "Saved " + name);
+
+        text.clear();
+        exportIt(done); // nothing new to back up
+        samples.workers().drain();
+        CHECK(text == "Saved " + name);
+        CHECK(host.message.title.empty());
+        // The stick is taken out here.
+    }
+    app::Document doc(config);
+    (void) doc.start(0);
+    CHECK(doc.bundle().empty() != saved);
+    CHECK(doc.bus().project().settings.tempo == 133);
+    CHECK(doc.bus().dirty());
+}
+
 namespace
 {
 // A stock project on INTERNAL, "Hardcore House", and a projects folder nothing can be saved in: a file is where the

@@ -1347,7 +1347,7 @@ A project saves the music and references to its audio. Copy the samples too when
 
 RESUME can reopen the working session. AUTOSAVE makes recovery copies. SAVE updates the named file.
 
-Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back only after POWER or the exit to the boot menu, so SAVE it once.
+Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back from its recovery copy too. SAVE AS PACKAGE and EXPORT SCENE write that copy before they finish, so you can take the stick out then. If you pull the stick at any other time, the changes since the last recovery copy are lost. If DriftOS stops twice within a minute of starting, it opens a new project and says so. A project you had never saved is then in the project list as **Recovered**.
 
 **SHIFT + BACK** undoes up to four recent edits. SHIFT + HOME redoes. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
 
@@ -1376,7 +1376,7 @@ A stick can become read-only after a file-system error. DriftOS can still open i
 Keep a native **.sixteen** project as the working master. Export a package to move music to the original SP-16 software or another compatible tool.
 
 | OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
-| SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to the root. Move the package to PIONEER DJ SAMPLER/Projects/ before opening it in stock. Confirm replacements and wait for completion. FLAC and MP3 convert to WAV. |
+| SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to the root. Move the package to PIONEER DJ SAMPLER/Projects/ before opening it in stock. Confirm replacements and wait for completion. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |
 

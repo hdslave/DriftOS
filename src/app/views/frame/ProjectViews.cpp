@@ -541,11 +541,14 @@ public:
             }
             return saved;
         };
-        auto report = [done = std::move(done)](const base::Result<domain::packages::Saved>& result) {
-            done(result.ok(), result ? stockSaveMessage(result.value()) : result.error().message);
+        auto report = [done = std::move(done)](DocumentProjects& self,
+                                               const base::Result<domain::packages::Saved>& result) {
+            if (! result)
+                return done(false, result.error().message);
+            self.exported(done, stockSaveMessage(result.value()));
         };
         if (samples_ == nullptr)
-            return report(pack(doc_.bus().project()));
+            return report(*this, pack(doc_.bus().project()));
         auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
         auto result = std::make_shared<std::optional<base::Result<domain::packages::Saved>>>();
         samples_->workers().run([pack = std::move(pack), snapshot, result] { result->emplace(pack(*snapshot)); },
@@ -555,7 +558,7 @@ public:
                                         self->doc_.setFileEditInProgress(false);
                                         if (**result)
                                             ++self->revision_;
-                                        report(**result);
+                                        report(*self, **result);
                                     }
                                 });
     }
@@ -580,10 +583,10 @@ public:
                 [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
         };
         runFileJob<domain::packages::Saved>("Could not export the scene", std::move(pack),
-            [done = std::move(done)](DocumentProjects&, base::Result<domain::packages::Saved> report) {
+            [done = std::move(done)](DocumentProjects& self, base::Result<domain::packages::Saved> report) {
                 if (! report)
                     return done(false, report.error().message);
-                done(true, stockSaveMessage(report.value()));
+                self.exported(done, stockSaveMessage(report.value()));
             });
     }
     std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes()); }
@@ -1158,6 +1161,28 @@ private:
         if (doc_.fileEditInProgress())
             return "A file operation is still in progress";
         return doc_.saving() ? "Wait for SAVE to finish" : "";
+    }
+
+    // An export is often carried to a computer at once, on the stick this project is on too. So its unsaved changes are
+    // in the recovery copy before the screen says that the export is done.
+    void exported(std::function<void(bool, std::string)> done, std::string text)
+    {
+        if (samples_ == nullptr)
+            return done(true, std::move(text)); // offline: no frames to finish a write in the background
+        doc_.writeRecovery([weak = weak_from_this(), done = std::move(done),
+                            text = std::move(text)](const base::Result<void>& kept) {
+            done(true, text);
+            const auto self = weak.lock();
+            if (kept || ! self || self->context_.host == nullptr)
+                return;
+            gui::MessageRequest request;
+            request.icon = gui::glyph::Kind::Caution;
+            request.title = "PROJECT NOT BACKED UP";
+            request.lines = {"The export is done, but the open project's unsaved changes could not be backed up.",
+                             "SAVE the project before you take the stick out."};
+            request.buttons = {{"OK", gui::ButtonStyle::Primary}};
+            self->context_.host->showMessage(std::move(request));
+        });
     }
 
     // The scene the screens show (the context bar's), else the project's stored one.

@@ -1062,6 +1062,8 @@ name, version, and icon. The boot menu documentation covers multi-app setup and 
 
 Use rear **POWER** to shut down. DriftOS first writes unsaved changes to its recovery copy and notes the open project,
 so with RESUME on (the default) the next start reopens it as you left it. SAVE still updates the project file.
+SAVE AS PACKAGE and EXPORT SCENE write the recovery copy too, before they finish. You can then take the stick to a
+computer, and the project is open again at the next start, even if you have never saved it.
 Leave the stick connected while DriftOS writes and the boot menu unmounts it.
 The [bundled VHS menu](tools/launch-transition/README.md#the-sp-16-standby-handoff)
 keeps the panel link running and checks POWER again before requesting standby. Releasing POWER early can

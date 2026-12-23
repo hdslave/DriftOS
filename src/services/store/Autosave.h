@@ -43,6 +43,9 @@ public:
         std::filesystem::path folder; // <data>/System/autosave
         double idleIntervalMs = kIdleIntervalMs, playingIntervalMs = kPlayingIntervalMs;
         const base::threads::ThreadMap* threads = nullptr; // the Worker role's scheduling (null: inherited)
+        // Runs on the writing thread once a copy of a project without a file is on the disk. Nothing else leads back
+        // to that copy at the next start, so a failure here fails the write, which is then made again.
+        std::function<base::Result<void>()> recordUntitled {};
     };
 
     // A new snapshot gives defaulted chunks valid checksums again. Keep the restriction on
@@ -80,6 +83,8 @@ public:
     bool writeNow();                       // starts a write; false when nothing is unsaved or one runs
     base::Result<void> writeBlocking();    // waits for a write in flight, then writes on the caller if needed
     void waitForWrite();                    // finish the current write, keeping pending edits
+    // The project setTarget() was told of has these unsaved changes, in no copy yet.
+    void setUnsaved(const edit::DirtyChunks& changes) { pending_ = changes; }
     void refreshBase();                     // a maintenance edit changed the saved bundle
     // The user saved the bundle: the copy is stale. `since`: chunks edited after the save's snapshot (a background
     // save), still unsaved, so the next copy holds them.
@@ -91,6 +96,8 @@ public:
     bool busy() const noexcept { return job_ != nullptr; }
     int writes() const noexcept { return writes_; }
     std::filesystem::path file() const { return fileFor(config_.folder, name_, bundle_.empty()); }
+    // Where the copy of the project `name` is, `untitled` when it has no file.
+    static std::filesystem::path fileFor(const std::filesystem::path& folder, const std::string& name, bool untitled);
     std::function<void(const base::Result<void>&)> onWritten; // message thread, after each write
 
     static std::optional<Header> readHeader(const std::filesystem::path& copy);
@@ -102,7 +109,6 @@ public:
 
 private:
     struct Job;
-    static std::filesystem::path fileFor(const std::filesystem::path& folder, const std::string& name, bool untitled);
     bool unsaved() const noexcept;
     std::shared_ptr<Job> prepare();
     void finish();
