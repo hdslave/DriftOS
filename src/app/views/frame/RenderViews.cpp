@@ -139,7 +139,7 @@ public:
         if (jobs.empty())
             return refuse("Choose at least one target");
         if (toTrack && rd::freeTracks(p, proto.scene).size() < jobs.size())
-            return refuse("Not enough empty tracks");
+            return refuse("Not enough empty tracks without steps");
         const auto finished = status_.finished;
         status_ = {};
         status_.finished = finished;
@@ -163,6 +163,10 @@ public:
             job_->cancel();
     }
     const gui::screens::RenderStatus& status() const override { return status_; }
+    int freeTracks(int scene) const override
+    {
+        return static_cast<int>(rd::freeTracks(c_.bus->project(), scene).size());
+    }
     std::string_view destinationName(bool external) const override
     {
         if (external)
@@ -366,7 +370,7 @@ private:
         if (! cmd)
         {
             status_.failed = true;
-            status_.error = "Not enough empty tracks: the files are in the library";
+            status_.error = "Not enough empty tracks without steps: the files are in the library";
             return;
         }
         c_.bus->execute(std::move(cmd));

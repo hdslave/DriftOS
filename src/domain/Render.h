@@ -204,8 +204,9 @@ base::Result<void> writeWav(const std::filesystem::path& file, const Rendered&, 
 // "<project>_ARR_<n>.wav"; n = the first free number from 1.
 std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view project, const Job&);
 
-// REN-004 TO TRACK: the tracks of `scene` a rendered file may go to — SAMPLE tracks without a sample. The ones without
-// steps come first: steps left on a track would set off the file, and their locks play parts of it.
+// REN-004 TO TRACK: the tracks of `scene` a rendered file may go to — SAMPLE tracks without a sample that nothing
+// plays: no steps in any pattern, no GENERATE. Steps on a track without a sample have a use, they cut its CHOKE GROUP
+// off. With the file on that track they would play it into the song, and into every later render of the song.
 std::vector<int> freeTracks(const model::Project&, int scene);
 // The pool gains `refs` (an id it already lists is reused) and the free tracks of `scene` play them in that order,
 // one undo step ("RENDER TO TRACK"); null when `refs` is empty or there are fewer free tracks than refs.

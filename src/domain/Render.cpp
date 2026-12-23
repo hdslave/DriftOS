@@ -871,13 +871,12 @@ std::vector<int> freeTracks(const model::Project& p, int scene)
     for (int t = 0; t < base::kTracks; ++t)
     {
         const auto& tr = p.scenes[at(scene)].tracks[at(t)];
-        if (tr.type == model::TrackType::Sample && tr.playback.sample.empty())
+        const auto& patterns = p.scenes[at(scene)].patterns;
+        if (tr.type == model::TrackType::Sample && tr.playback.sample.empty() &&
+            ! (tr.seq.gen.enabled && tr.seq.gen.route != model::GenRoute::Gate) &&
+            std::none_of(patterns.begin(), patterns.end(), [&](const auto& pattern) { return hasSteps(pattern, t); }))
             out.push_back(t);
     }
-    std::ranges::stable_partition(out, [&](int t) {
-        const auto& patterns = p.scenes[at(scene)].patterns;
-        return std::none_of(patterns.begin(), patterns.end(), [&](const auto& pattern) { return hasSteps(pattern, t); });
-    });
     return out;
 }
 
