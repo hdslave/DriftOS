@@ -454,6 +454,8 @@ Use LIVE SAMPLING to record two instruments connected to the left and right side
 
 **SAMPLING/EDIT** draws the waveform as you record. With REC LENGTH in bars, it writes the tempo and actual duration beside the WAV. Keep the `.wav.dat` file with it.
 
+**Leave it recording.** Arm REC on track 4 and go anywhere: other tracks, pages or scenes. The take lands where you pressed REC. The top line shows **ARMED T04** or **REC T04**. Tap it to go back and stop the take. Once it is saved or discarded, BACK returns to the page and track you left.
+
 1. To keep a whole unsaved take, tap **SAVE CHANGES**. In **SAVE RECORDING**, keep the suggested name or name a new copy in `Recordings/`. If you leave the track first, choose **SAVE…**, **DISCARD** or **CANCEL**.
 2. To keep just a loop, drag across the waveform and tap **LOOP** to audition it. For a known two-bar phrase, open **EDIT** and set **BAR** to 2. Or enter the original **BPM**. The project saves that tempo for this track. **AUTO BPM** clears the correction.
 3. Use **PAD PLAYS SELECTION** to change what the pad plays without writing a file. To export the selection, choose **EDIT › SAVE SELECTION**. On an already saved sample, **SAVE CHANGES** opens this dialog too.

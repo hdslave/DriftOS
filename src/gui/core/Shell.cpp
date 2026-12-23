@@ -380,6 +380,22 @@ void Shell::selectTrack(int t)
     changedSinceFrame_ = true;
 }
 
+// The status row's take chip: SAMPLING/EDIT on the take's track. BACK returns to the page and the track it was tapped on.
+void Shell::openTake()
+{
+    constexpr std::string_view kScreen = "sampling.edit";
+    if (nav_.current().id == kScreen) // it may keep its track: an unsaved take there
+        return selectTrack(state_.take.track);
+    if (blocksNavigation() || (leaveGuard_ != nullptr && ! leaveGuard_->mayLeave(kScreen)))
+        return;
+    const int from = state_.selectedTrack;
+    selectionKeeper_ = nullptr; // the page is left: what it holds on to is its own
+    selectTrack(state_.take.track);
+    nav_.rememberFocus(focus_.focused);
+    nav_.forget(kScreen); // an earlier visit would take BACK to where that one came from
+    nav_.open(kScreen, from != state_.selectedTrack ? from : 0);
+}
+
 void Shell::bindStrip(const StripSpec* strip)
 {
     stripOverride_ = strip;
@@ -821,7 +837,9 @@ void Shell::updateFrameModels(double nowMs)
                     s.alignToPads,
                     {drawnStrip_.owners.data(), static_cast<std::size_t>(drawnStrip_.count)},
                     copySource_,
-                    copyDestination_});
+                    copyDestination_,
+                    state_.take,
+                    state_.scene});
     drawnPadMuteView_ = state_.padMuteView;
     drawnWallClock_.set(state_.wallClock.view());
     drawnCpuTemp_.set(state_.cpuTemp.view());
@@ -1553,6 +1571,12 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     if (y < L::statusH && cautionCount_ > 0 && x >= L::notifyX0 && x < L::notifyX1)
     {
         showCautions();
+        return;
+    }
+    if (y < L::statusH && state_.take.track != 0 && contains(hitArea(statusRow_.takeChip()), x, y))
+    {
+        log("INPUT take chip");
+        openTake();
         return;
     }
     if (y >= L::stripY)

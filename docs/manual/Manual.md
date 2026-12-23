@@ -618,6 +618,10 @@ Choose an unused Sample track and open TRACK MENU > SAMPLING/EDIT. This page rec
 4. Use **REC LENGTH** for a timed take of up to eight bars. To align the start instead of using threshold, choose REC QUANTIZE at 1, 2, 4, 8 or 16 beats. Arm REC ahead of the chosen boundary.
 5. Press **REC**. The waveform grows while recording. Press REC again to finish early or leave standby. Listen before choosing SAVE CHANGES. Keep the **.wav.dat** tempo file beside its WAV on bar-length takes.
 
+**Play while it records.** Once REC is armed or running you can go to other tracks and pages, and change scene. The take goes on and lands on the track and scene where you pressed REC. HOME marks the track, and the top line shows **ARMED T04** or **REC T04** on every page. Tap that label to return to the take, then press REC to finish it or choose DROP THE TAKE. Once a finished take is saved or discarded, BACK returns to the page and track you left. With REC LENGTH off a take ends by itself after 32 seconds. Only one of these takes runs at a time, and its SOURCE stays fixed until it ends. On other pages REC still records steps.
+
+> RESAMPLE takes the whole mix. The input you monitor and any sound you audition on another page are in it too. That input stays audible until the take ends, even with INPUT MONITOR off in LIVE SAMPLING. To keep auditions out, set **SETTING > PREVIEW MONITOR > HEADPHONES** in BROWSE.
+
 > For a clean resample, first mute anything you want to exclude. Record a short test and listen with the original parts muted so you hear the recording only once.
 
 ## Selection, pad or file? {selection}

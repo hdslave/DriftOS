@@ -165,6 +165,16 @@ void Navigator::home()
     }
 }
 
+void Navigator::forget(std::string_view id)
+{
+    const auto end = history_.begin() + static_cast<std::ptrdiff_t>(historyCount_);
+    const auto at = std::find_if(history_.begin(), end, [id](const HistoryEntry& e) { return e.screen->id == id; });
+    if (at == end)
+        return;
+    std::copy(at + 1, end, at);
+    --historyCount_;
+}
+
 const ScreenSpec* Navigator::backTarget() const noexcept
 {
     if (current_ == nullptr)

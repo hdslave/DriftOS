@@ -270,6 +270,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Recording a sample**. Check the input meters before REC in SAMPLING/EDIT or LIVE SAMPLING.
   SAMPLING/EDIT draws the waveform as you record. With REC LENGTH set in bars, it saves the recorded
   tempo and actual duration in a `.wav.dat` file beside the WAV. Keep the pair together when moving files.
+- **A take goes on when you leave SAMPLING/EDIT**, armed or recording, so you can play other tracks into it. It lands
+  on the track and scene where REC was pressed. **REC T04** (or **ARMED T04**) stays in the status row: tap it to go
+  back and stop the take. Once it is saved or discarded, BACK returns to the page and track you left. Until the take
+  ends no second take starts and SOURCE stays as it is.
 - **Naming recordings**. When leaving SAMPLING/EDIT with an unsaved take, choose SAVE… to name the recording
   or accept the suggested name.
   LIVE SAMPLING keeps recording without a name prompt. SAVE and SAVE ALL LIVE TAKES keep their automatic

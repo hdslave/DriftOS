@@ -158,6 +158,7 @@ private:
     void moveRailFocus(int detents);
     bool toggleRailFocus();
     bool jumpKey(hal::Control);
+    void openTake();
     void contextAction(ContextBar::Item);
     void handleTouch(const hal::ControlEvent&, UiContext&);
     void drawMidiMap(DrawList&, const UiContext&) const;

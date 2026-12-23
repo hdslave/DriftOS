@@ -79,6 +79,8 @@ TrackTileModel TrackGrid::model(int t, const UiContext& ctx) const noexcept
     m.levelDb = feeds.live() ? std::max(feeds.track(t).db[0], feeds.track(t).db[1]) : s.levelDb;
     m.loading = s.loading;
     m.colour = padColour(*host_, t);
+    if (state.take.track == t && state.take.scene == state.scene)
+        m.takeBadge = state.take.recording ? "RECORDING" : "ARMED";
     if (variant_ == TrackTileModel::Variant::Setting)
     {
         auto& vel = vel_[static_cast<std::size_t>((t - 1) & (kTracks - 1))];

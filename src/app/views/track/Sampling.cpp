@@ -8,6 +8,10 @@
 // (bpm<tempo>_<n>beat_<k>, liveName) and then reported to the LiveSampler (LiveTakeReady) so LOOP AFTER REC starts at
 // the next boundary. The input monitor is on while SAMPLING/EDIT is open, or LIVE SAMPLING with INPUT MONITOR ON.
 //
+// A SAMPLING/EDIT take goes on when its screen is left, armed or recording, and lands on the scene and track of its REC
+// (UiState::take shows it on every screen). Until it ends, another REC, a live arm or OVERDUB and a change of its SOURCE
+// are refused, and a RESAMPLE take keeps the input monitor on, which it records with the mix.
+//
 // LIVE SAMPLING is per track, as the engine's lanes (SamplingStage): each track has its input (live.source, sent as
 // LiveInput before each arm), its arm in flight (its id, echoed by its lane), its NUDGE and its live take (LiveSlot:
 // versions, OVERDUB layers, the track before the take), so takes on several tracks record and loop at once. A mono
@@ -174,6 +178,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     std::bitset<gui::screens::kSamplingSettings> pendingSettings;
     bool closePending = false, openPending = false;
     bool screenPending = false, monitorPending = false;
+    bool monitorSent = false; // the input monitor as the engine has it
     std::array<float, gui::screens::kSamplingSettings> settings = gui::screens::kSamplingDefaults;
     std::uint32_t builtSeq = 0;
     // Finished live takes, each noted once by its seq: takes on several tracks finish in any order (a short one on
@@ -237,6 +242,28 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     int targetOf(int a) const noexcept
     {
         return a > 0 ? (a - 1) & (base::kTracks - 1) : (newest >= 0 ? newest : screenTrack());
+    }
+    // SAMPLING/EDIT's take waits or records: what would start another or change its SOURCE is refused, with a toast.
+    bool takeBusy() const
+    {
+        const auto take = gui::screens::takeInFlight(hub);
+        if (take.track != 0)
+            sh.toast(gui::screens::takeBusyText(take, sh.scene() + 1).view());
+        return take.track != 0;
+    }
+    // That take has ended and the next frame builds it. A REC now would replace it before it is a file.
+    bool takeEnded() const noexcept
+    {
+        return hub != nullptr &&
+               static_cast<cap::RecState>(hub->status.state.load(std::memory_order_acquire)) == cap::RecState::Done &&
+               hub->status.takeSeq.load(std::memory_order_relaxed) != builtSeq;
+    }
+    // The input monitor. RESAMPLE records it with the mix, so a take of it keeps it on to its end.
+    bool monitorOn() const noexcept
+    {
+        return samplingOpen || (liveOpen && setting(gui::screens::kLiveMonitor) != 0) ||
+               (setting(gui::screens::kSmpSource) == model::input::kCodeSpecial &&
+                gui::screens::takeInFlight(hub).track != 0);
     }
     // The sampler's SOURCE as the engine follows it: LIVE SAMPLING's track's input while it is open, else
     // SAMPLING/EDIT's.
@@ -379,12 +406,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     return false;
                 disarmPending &= ~(1u << t);
             }
+        const bool monitor = monitorOn();
+        monitorPending |= monitor != monitorSent; // the take that kept it on ended
         if (! post(closePending, ControlId::LiveMode, false) ||
             ! post(openPending, ControlId::LiveMode, true) ||
             ! post(screenPending, ControlId::SamplingScreen, samplingOpen) ||
-            ! post(monitorPending, ControlId::Monitor,
-                   samplingOpen || (liveOpen && setting(gui::screens::kLiveMonitor) != 0)))
+            ! post(monitorPending, ControlId::Monitor, monitor))
             return false;
+        monitorSent = monitor;
         if (pendingSettings.any())
             for (std::size_t i = 0; i < pendingSettings.size(); ++i)
                 if (pendingSettings[i])
@@ -464,9 +493,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (hub == nullptr)
             return false;
         const auto& st = hub->status;
-        const auto rec = static_cast<cap::RecState>(st.state.load(std::memory_order_acquire));
-        if ((rec == cap::RecState::Standby || rec == cap::RecState::Recording ||
-             (rec == cap::RecState::Done && st.takeSeq.load(std::memory_order_relaxed) != builtSeq)) &&
+        if ((gui::screens::takeInFlight(hub).track != 0 || takeEnded()) &&
             matches(st.takeScene.load(std::memory_order_relaxed), st.takeTrack.load(std::memory_order_relaxed)))
             return true;
         for (const auto& f : finishedLive)
@@ -516,7 +543,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     hit = protects(scene, t);
             if (hit)
             {
-                sh.toast("Save the take on that track first");
+                const auto take = gui::screens::takeInFlight(hub);
+                const bool coming = take.scene == scene + 1 && (x.kind == edit::Structure::Scene ||
+                                                                x.scope.track.value() + 1 == take.track);
+                if (! coming || ! takeBusy())
+                    sh.toast("Save the take on that track first");
                 return true;
             }
         }
@@ -1011,6 +1042,16 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return ok;
     }
 
+    // SAMPLING/EDIT's take is on its track: said where the user does not see it.
+    void sayLanded(int scene, int track) const
+    {
+        const bool here = scene == sh.scene();
+        if (samplingOpen && here && track == sh.track())
+            return;
+        sh.toast("Take finished on " + (here ? std::string() : "scene " + std::to_string(scene + 1) + " ") + "track " +
+                 std::to_string(track + 1));
+    }
+
     // A file onto a track: decode on the workers, then the model edit (one undo step). live: the LiveSampler hears
     // that take `seq` is in the slot.
     void assignFile(int scene, int track, const fs::path& file, bool resetSlices, bool keepRegion,
@@ -1071,7 +1112,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     part->selectionScene = -1; // another sound: its selection is all of it
                 domain::assignSample(part->sh.bus(), s.value(), tr2.value(), load);
                 if (take != nullptr)
+                {
                     take->sample = load.ref.id;
+                    if (! live)
+                        part->sayLanded(s.value(), tr2.value());
+                }
                 if (ours)
                 {
                     slot.sample = load.ref.id;
@@ -1867,6 +1912,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             sh.toast("Select an input for OVERDUB. Resampling would record the playing take again.");
             return false;
         }
+        if (takeBusy())
+            return false;
         if (otherPairBusy(t, liveSources[static_cast<std::size_t>(t)]))
         {
             sh.toast(kOnePair);
@@ -2104,10 +2151,15 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         }
         if (auto* host = sh.ctx.host) // the tiles' UNSAVED TAKE badge, HOME's swap guard
         {
-            auto& tiles = host->state().tracks;
+            auto& state = host->state();
             const int scene = sh.scene();
             for (int t = 0; t < base::kTracks; ++t)
-                tiles[static_cast<std::size_t>(t)].unsavedTake = unsavedAt(scene, t);
+                state.tracks[static_cast<std::size_t>(t)].unsavedTake = unsavedAt(scene, t);
+            if (const auto take = gui::screens::takeInFlight(hub); take != state.take)
+            {
+                state.take = take;
+                host->requestRedraw();
+            }
         }
         if (hub == nullptr)
             return;
@@ -2404,7 +2456,7 @@ void registerSampling(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("sampling.record", [part](const gui::UiCommand& c) {
-        if (! part->ready())
+        if (part->takeBusy() || part->takeEnded() || ! part->ready())
             return false;
         if (part->sh.auditionTrack >= 0) // it would sound through the take, and into it with RESAMPLE
         {
@@ -2487,6 +2539,8 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("sampling.set", [part](const gui::UiCommand& c) {
         if (c.a < 0 || c.a >= gui::screens::kSamplingSettings)
             return false;
+        if (c.a == gui::screens::kSmpSource && part->takeBusy())
+            return false;
         if (c.a == gui::screens::kLiveNudge) // the screen's track's
         {
             part->nudgeLive(part->screenTrack(), c.b, edit::Coalesce::Yes);
@@ -2533,7 +2587,8 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("live.arm", [part](const gui::UiCommand& c) {
         const int scene = c.a & (base::kScenes - 1), track = c.b & (base::kTracks - 1);
         const auto t = static_cast<std::size_t>(track);
-        if (part->overdubActive(track) || (part->overdubBuilding && part->overdubTrack == track) || ! part->ready())
+        if (part->overdubActive(track) || (part->overdubBuilding && part->overdubTrack == track) || part->takeBusy() ||
+            ! part->ready())
             return false;
         const int input = part->liveSources[t];
         if (part->otherPairBusy(track, input))
