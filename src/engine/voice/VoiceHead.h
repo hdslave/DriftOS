@@ -164,15 +164,18 @@ struct ReplayWindow
     // The playing note's next `count` frames, or false: read them and append() them.
     bool read(const Head& h, float* const out[2], int count = kBlockFrames) noexcept;
     void append(const float* const out[2], int count = kBlockFrames) noexcept;
-    // `count` frames of the note that is fading out. The playing note keeps its place.
-    bool copy(const Head& h, float* const out[2], int count) const noexcept;
+    // Where `count` frames of the note that is fading out start, or −1. The playing note keeps its place.
+    int find(const Head& h, int count) const noexcept;
 };
 
 // `count` frames of the playing head through the window, whatever it then holds of them. False leaves the head and the
 // outputs untouched: the span needs renderHead (the note is past its run, or a boundary, a seam, another format,
 // reverse, stock playback).
 bool readReplayRange(Head& h, float* const out[2], int count, ReplayWindow& replay) noexcept;
-// The same for the head that is fading out, only if the window holds the whole span.
+// The same for the head that is fading out, only if the window holds the whole span: `out` then points at its frames,
+// which stay there until the playing head next reads through the window.
+bool findReplayRange(Head& h, const float* out[2], int count, const ReplayWindow& replay) noexcept;
+// The frames themselves, for a caller that changes them.
 bool copyReplayRange(Head& h, float* const out[2], int count, const ReplayWindow& replay) noexcept;
 
 // Read a full stereo Hermite block, including a single fade to silence and wrap on a prepared int16 loop.

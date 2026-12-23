@@ -2,6 +2,7 @@
 #include "engine/notes/Strum.h"
 
 #include "base/simd/Gain.h"
+#include "base/simd/Stream.h"
 #include "dsp/BlockOps.h"
 #include "model/Mode2000.h"
 
@@ -30,24 +31,31 @@ std::uint8_t clampFrame(int f) noexcept
 // Silences one block. In place: the call to memset would take as long as the stores.
 void clearBlock(float (&block)[kBlockFrames]) noexcept
 {
-    using base::simd::F32x4;
-    static_assert(kBlockFrames % 4 == 0);
-    const auto silence = F32x4::zero();
-    for (int i = 0; i < kBlockFrames; i += 4)
-        silence.store(block + i);
+    static_assert(kBlockFrames % 8 == 0);
+    const auto silence = base::simd::F32x8::splat(0.0f);
+    float* to = block;
+    for (int i = 0; i < kBlockFrames; i += 8)
+        base::simd::storeNext(to, silence);
 }
 
 // A new note gets its envelope before the previous note's tails are added.
 // Both channels use the same gains. Keep the multiply and add in their original order.
 void mixStart(float* l, float* r, const float* gain, const float* tailL, const float* tailR) noexcept
 {
-    using base::simd::F32x4;
-    static_assert(kBlockFrames % 4 == 0);
-    for (int i = 0; i < kBlockFrames; i += 4)
+    using base::simd::loadNext;
+    static_assert(kBlockFrames % 8 == 0);
+    const float *fromL = l, *fromR = r;
+    for (int i = 0; i < kBlockFrames; i += 8)
     {
-        const auto g = F32x4::load(gain + i);
-        (F32x4::load(l + i) * g + F32x4::load(tailL + i)).store(l + i);
-        (F32x4::load(r + i) * g + F32x4::load(tailR + i)).store(r + i);
+        const auto g = loadNext(gain);
+        const auto channel = [&g](float*& to, const float*& from, const float*& tail)
+        {
+            const auto x = loadNext(from), t = loadNext(tail);
+            base::simd::storeNext(to, x.lo() * g.lo() + t.lo());
+            base::simd::storeNext(to, x.hi() * g.hi() + t.hi());
+        };
+        channel(l, fromL, tailL);
+        channel(r, fromR, tailR);
     }
 }
 

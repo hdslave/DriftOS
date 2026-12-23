@@ -4,7 +4,7 @@
 
 #include "base/Compiler.h"
 #include "base/os/Time.h"
-#include "base/simd/F32x4.h"
+#include "base/simd/Stream.h"
 
 #include "dsp/BlockOps.h"
 #include "dsp/SampleBuffer.h"
@@ -344,6 +344,19 @@ void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer, bool kee
 
 namespace
 {
+// One block of a channel, silence without a source: each connected device channel needs all 64 frames every block.
+// The ARMv7 runtime's general copy and fill take longer.
+inline void moveBlock(float* dst, const float* src) noexcept
+{
+    static_assert(kBlockFrames % 8 == 0);
+    if (src != nullptr)
+        for (int i = 0; i < kBlockFrames; i += 8)
+            base::simd::storeNext(dst, base::simd::loadNext(src));
+    else
+        for (int i = 0; i < kBlockFrames; i += 8)
+            base::simd::storeNext(dst, base::simd::F32x8::splat(0.0f));
+}
+
 bool validFxSlot(int slot) noexcept { return slot >= 0 && slot < fxbank::kFxSlots; }
 } // namespace
 
@@ -656,7 +669,10 @@ void Engine::process(const AudioIO& io) noexcept
             auto& blk = (*inCollect_)[static_cast<std::size_t>(c)];
             if (src != nullptr)
             {
-                std::memcpy(blk.data() + inFill_, src + done, sizeof(float) * static_cast<std::size_t>(n));
+                if (n == kBlockFrames) // inFill_ is 0
+                    moveBlock(blk.data(), src + done);
+                else
+                    std::memcpy(blk.data() + inFill_, src + done, sizeof(float) * static_cast<std::size_t>(n));
                 inPresentCollect_[static_cast<std::size_t>(c)] = true;
             }
             else if (inPresentCollect_[static_cast<std::size_t>(c)])
@@ -673,7 +689,10 @@ void Engine::process(const AudioIO& io) noexcept
             inFill_ = 0;
         }
     }
-    publishFeed();
+    // The block in which most of the rack starts a note is the dearest of its pattern. The next one publishes for both.
+    feedHeld_ = ! feedHeld_ && io.frames <= kBlockFrames && std::popcount(router_.duckMask()) >= kFeedHoldStarts;
+    if (! feedHeld_)
+        publishFeed();
 }
 
 void Engine::accumulateFeed() noexcept
@@ -1172,6 +1191,7 @@ std::uint16_t Engine::stepProducers() noexcept
     sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
     sources_.endOwnNotes(); // after the chase: a note it starts may end in this block
     sequencer_.collect(ctx_, b.timing, router_);
+    slots_.wakeForNotes(router_.pendingEvents()); // many notes: the helper wakes while they are routed and prepared
     const auto top = sequencer_.top();
     sources_.handOver(top.frame, top.ppq, top.wrap, top.midPass, ctx_); // UNFREEZE: from the print to the plug-in
     for (const auto& print : sequencer_.printStarts())
@@ -1517,34 +1537,6 @@ mix::SignalScope::Stereo Engine::meterSignal(mix::MeterSource source) noexcept
     return {track.l, track.r};
 }
 
-namespace
-{
-// Each connected device channel needs all 64 frames every block, including silent ports.
-// Keep these small fixed transfers out of the ARMv7 runtime's general-purpose copy and fill loops.
-inline void writeOutputBlock(float* dst, const float* src) noexcept
-{
-#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-    using base::simd::F32x4;
-    static_assert(kBlockFrames % 4 == 0);
-    if (src != nullptr)
-    {
-        for (int i = 0; i < kBlockFrames; i += 4)
-            F32x4::load(src + i).store(dst + i);
-    }
-    else
-    {
-        for (int i = 0; i < kBlockFrames; i += 4)
-            F32x4::zero().store(dst + i);
-    }
-#else
-    if (src != nullptr)
-        std::memcpy(dst, src, sizeof(float) * kBlockFrames);
-    else
-        std::memset(dst, 0, sizeof(float) * kBlockFrames);
-#endif
-}
-} // namespace
-
 void Engine::stepTaps() noexcept
 {
     auto& b = *b_;
@@ -1579,9 +1571,9 @@ void Engine::stepTaps() noexcept
         outValid_[static_cast<std::size_t>(c)] = p != nullptr;
         float* direct = directOut_[static_cast<std::size_t>(c)];
         if (direct != nullptr)
-            writeOutputBlock(direct, p);
+            moveBlock(direct, p);
         else if (p != nullptr)
-            writeOutputBlock((*outBlock_)[static_cast<std::size_t>(c)].data(), p);
+            moveBlock((*outBlock_)[static_cast<std::size_t>(c)].data(), p);
     }
     sampling_.capture(ctx_, b, outputs_.resampleTap(0), outputs_.resampleTap(1), transport_.startFrame(),
                       mixer_.stripOutputMask());
