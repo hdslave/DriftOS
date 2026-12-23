@@ -971,6 +971,73 @@ TEST_CASE("A kit left to play sounds the same as one the sequencer checks again 
     }
 }
 
+TEST_CASE("Switching the last generators off lets every written step play", "[seq][generative][live]")
+{
+    // DRIFT, SWING and OFF SET can put a generated note later than the written step it stood for. The step loop then
+    // rests until that later time, and has to wake when no generator is left.
+    struct Setup
+    {
+        int tracks, drift, swing, offset, length;
+        model::GenRoute route;
+    };
+    constexpr Setup kSetups[] = {
+        {1, 100, 100, 0, 0, model::GenRoute::Play},  {1, 50, 60, 0, 0, model::GenRoute::Add},
+        {1, 50, 0, 10, 0, model::GenRoute::Add},     {8, 100, 100, 0, 0, model::GenRoute::Add},
+        {1, 100, 100, 0, 12, model::GenRoute::Play}, // on a grid of its own
+    };
+    const auto play = [](const Setup& setup, int block, bool afresh)
+    {
+        Rig r;
+        model::Pattern p;
+        p.length = 16;
+        for (std::size_t t = 0; t < static_cast<std::size_t>(setup.tracks); ++t)
+        {
+            for (std::size_t s = 0; s < 16; s += 2)
+                p.cells[t][s].trig = model::Trig::Full;
+            p.loops.length[t] = setup.length;
+        }
+        r.setPattern(0, 0, p);
+        r.seq.setSwing(setup.swing);
+        const auto generate = [&](bool on)
+        {
+            for (int t = 0; t < setup.tracks; ++t)
+            {
+                model::GenerativeSettings s;
+                s.enabled = on;
+                s.hits = 16;
+                s.drift = setup.drift;
+                s.seed = 8;
+                s.route = setup.route;
+                r.seq.setGenerative(0, t, engine::seq::specFrom(s));
+            }
+        };
+        for (int t = 0; t < setup.tracks; ++t)
+            r.seq.setTrackOffset(0, t, setup.offset); // now: setting it wakes the loop too
+        generate(true);
+        r.clock.play();
+        while (r.clock.ppqAt(r.clock.block) < 2.0)
+        {
+            if (r.clock.block == block)
+                generate(false);
+            if (afresh)
+                r.seq.setSwing(setup.swing);
+            r.step();
+        }
+        std::vector<std::array<std::int64_t, 3>> notes;
+        for (const auto& h : r.hits)
+            notes.push_back({h.frame, h.e.track, h.e.velocity});
+        return notes;
+    };
+    for (const auto& setup : kSetups)
+    {
+        CAPTURE(setup.tracks, setup.drift, setup.swing, setup.offset, setup.length);
+        int different = 0;
+        for (int block = 1; block < 600; block += 3)
+            different += play(setup, block, false) != play(setup, block, true);
+        CHECK(different == 0);
+    }
+}
+
 TEST_CASE("A GENERATE hit seen before its step is not kept while the track is off", "[seq][generative][live]")
 {
     int late = 0;

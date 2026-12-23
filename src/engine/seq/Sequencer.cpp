@@ -1206,15 +1206,13 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         performance_.reset();
     arrangeAround(w, *pd); // also without a generator, so another scene's kit never reads these steps
     if (recording)
-    {
         performance_.begin(w.scene, a - w.runStart, arrangedGenerators(w.scene), genBpm_);
-        followGenerators(w.scene);
-        if (performance_.held >= 0)
-        {
-            replayBar(w, a, b, router, frameEnd);
-            decidedValid_ = false;
-            return;
-        }
+    followGenerators(w.scene); // also when the last generator goes off: the steps written under it may be due sooner
+    if (recording && performance_.held >= 0)
+    {
+        replayBar(w, a, b, router, frameEnd);
+        decidedValid_ = false;
+        return;
     }
     const unsigned voiced = pd->tracksWithSteps | pd->clipTracks | gen;
     const unsigned ownTracks = pd->ownGridMask & voiced;
