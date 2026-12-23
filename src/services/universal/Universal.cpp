@@ -263,7 +263,7 @@ base::Result<Report> importBundle(const fs::path& source, const fs::path& dest, 
             fs::remove_all(dest, ec);
             fs::remove(store::AtomicWriter::journalOf(dest), ec);
         }
-        return R::failure(r.error().message, r.error().detail);
+        return r.error();
     }
     return report;
 }

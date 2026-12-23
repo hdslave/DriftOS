@@ -22,6 +22,7 @@ struct MountEntry
     std::string fileSystem;
     std::string source;     // "/dev/sdb1"
     int mountId = 0;        // mountinfo field 1, distinguishes remounts at the same path
+    bool readOnly = false;  // the mount, or its whole file system (as after an error on it)
 };
 
 // Pure (tested): the lines of /proc/self/mountinfo; the removable volumes among them.

@@ -1283,7 +1283,8 @@ A project saves the music and references to its audio. Copy the samples too when
 1. Tap the paper icon for **PROJECT**. **SAVE** names a new project or confirms an overwrite. **SAVE AS** creates another native copy. **SAVE TO USB** writes in **Projects/** at the selected stick’s root.
 2. **OPEN** scans storage in the background. Sort by NAME, SIZE, SCENES, LOCATION or TIME. SCENES counts populated scenes. Tap a heading again to reverse it. Drag to scroll. Tap once to select a project, again to open it. **ACTIONS** renames, duplicates or deletes.
 3. After changing a stick, tap **REFRESH**. CANCEL stops waiting. An import already writing can finish in the background while the current project stays open.
-4. After moving files, check **MISSING SAMPLES**. It lists files active Sample tracks still need across the project's scenes. A same-name duplicate may be ambiguous. Restore the original path or reassign the intended audio.
+4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit the project, but it has no file yet. Keep the DriftOS stick in, because removing it closes DriftOS and unsaved edits can be lost. Use SAVE once that stick can be written. SAVE TO USB helps if a second stick is connected at the same time.
+5. After moving files, check **MISSING SAMPLES**. It lists files active Sample tracks still need across the project's scenes. A same-name duplicate may be ambiguous. Restore the original path or reassign the intended audio.
 
 ### Recovery and undo
 
@@ -1309,11 +1310,15 @@ SYSTEM marks protected items. **LIBRARY LOCATIONS** adds folders to BROWSE.
 
 **Boot menu.** Use **UTILITY > SYSTEM > EXIT TO BOOTMENU**, hold SHIFT + BACK for two seconds or SHIFT + USB STOP for 1.5 seconds. Stop any take that is armed or recording first. If asked, OK exits with a recovery copy and CANCEL stays. Leave the boot stick inserted until shutdown.
 
+### The USB stick is read-only
+
+A stick can become read-only after a file-system error. DriftOS can still open its projects, but SAVE fails and says that the DriftOS stick is read-only. Keep that stick in: removing it closes DriftOS and loses unsaved work. If a second stick is connected at the same time, SAVE TO USB can keep the work there. Then switch the unit off, copy the files from the DriftOS stick to a computer and run a disk check on it.
+
 ## Exchange projects and scenes {interop}
 
 Keep a native **.sixteen** project as the working master. Export a package to move music to the original SP-16 software or another compatible tool.
 
-| OPEN stock | Reads stock projects, packages and supported sidecars. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
+| OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
 | SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to the root. Confirm replacements and wait for completion. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |

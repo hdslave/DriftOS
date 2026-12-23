@@ -362,11 +362,12 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
         std::error_code ec;
         fs::create_directories(parent, ec);
         if (ec)
-            return Result<void>::failure("Could not create " + parent.string(), ec.message());
+            return base::Error {"Could not save " + bundle.stem().string() + ": " + base::os::systemReason(ec.value()),
+                                "Cannot create " + parent.string() + ": " + ec.message(), ec.value()};
         // Each new directory's entry, from the deepest up to the one that existed.
         for (auto p = parent; p != existing && ! p.empty(); p = p.parent_path())
             if (auto synced = base::os::syncDirectory(p.parent_path().string()); ! synced)
-                return Result<void>::failure("Could not create " + parent.string(), synced.error().detail);
+                return base::Error {"Could not create " + parent.string(), synced.error().detail, synced.error().code};
     }
 
     // A scene chunk carried as it is that the project was not read from whole may name recordings and plug-in states

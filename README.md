@@ -841,6 +841,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   instead of guessing. All nine stock retrigger speeds, including 1/16, 1/12 and 2/3 of a step, carry through
   track settings and step locks. To recover speeds rounded or missed by an earlier import, reopen the original
   stock file. Keep a separate save of any edits first.
+- **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
+  copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
   modulation, key and MIDI extensions are restored from matching units after a stock edit.
 

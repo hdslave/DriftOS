@@ -4,7 +4,9 @@
 // one as a new project (its samples into Samples/[Imported]/<name>/), and the stock .prj / .tpkg files of the unit's
 // stock disk (INTERNAL), the removable volumes (a stick from the stock firmware) and the projects folder: OPEN imports
 // a .prj as a new project, its samples used where they are. A freesp16 v1 bundle (V1 badge) opens by importing its
-// stock source again. SAVE TO USB saves the bundle into <stick>/driftos-projects (the open file from then on), and OPEN
+// stock source again. When the copy of either cannot be saved (a full or read-only disk), the project opens unsaved,
+// with a notice; a package or another app's project is refused. SAVE TO USB saves the bundle into
+// <stick>/driftos-projects (the open file from then on), and OPEN
 // lists both current and older USB bundles with the stick's badge. SAVE, SAVE AS and SAVE AS PACKAGE write in the
 // background. OPEN reads and imports on a worker before replacing the current document. OPEN and CREATE NEW are
 // refused while a take is armed, recording or finishing (AppContext::projectChangeBlocked), and IMPORT SCENE while
@@ -35,6 +37,7 @@
 #include "base/Limits.h"
 #include "base/Log.h"
 #include "base/os/File.h"
+#include "base/os/Paths.h"
 #include "base/os/Process.h"
 
 #include <algorithm>
@@ -320,18 +323,22 @@ public:
             return done(false, "No project worker available", {});
         const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
         auto load = [entry, projectsDir, previous = doc_.previousProjectsDir(), disk = sampleDisk(),
+                     unsavedFolder = importFolder(), projectsDisk = projectsDisk(),
                      volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
                      roots = sampleRoots()]() mutable
             -> base::Result<LoadedProject> {
-            auto path = projectToRead(entry, projectsDir, volumes, roots, disk);
+            Unsaved unsaved {std::move(unsavedFolder), projectsDisk};
+            auto path = projectToRead(entry, projectsDir, volumes, roots, disk, unsaved);
             if (! path)
                 return path.error();
-            auto prepared = Document::readProject(path.value(), projectsDir, previous);
+            // The temporary folder counts as a projects folder: it is not a USB volume.
+            auto prepared = Document::readProject(path.value(), unsaved.owner ? unsaved.folder : projectsDir, previous);
             if (! prepared)
                 return prepared.error();
+            prepared->temporary = std::move(unsaved.owner);
             roots.bundle = path.value();
             auto missing = domain::libraryFiles::missingSamples(*prepared->opened.project, roots);
-            return LoadedProject {std::move(prepared).value(), std::move(missing)};
+            return LoadedProject {std::move(prepared).value(), std::move(missing), std::move(unsaved.notice)};
         };
         if (progress)
             progress(0.0f);
@@ -349,7 +356,17 @@ public:
                 done(false, std::move(why), {});
             };
             if (! loaded)
-                return fail(loaded.error().message);
+            {
+                const auto& error = loaded.error();
+                APP_LOG_WARN("project", "could not open %s: %s (%s)", entry.name.c_str(), error.message.c_str(),
+                             error.detail.c_str());
+                // An import that met a disk error: the project and the reason, not the file it was writing.
+                const bool imported = entry.foreign || entry.v1;
+                return fail(imported && error.code != 0
+                                ? "Could not import " + entry.name + ": " +
+                                      base::os::systemReason(error.code, self.projectsDisk())
+                                : error.message);
+            }
             if (self.context_.projectChangeBlocked)
                 if (auto why = self.context_.projectChangeBlocked(); ! why.empty())
                     return fail(std::move(why));
@@ -366,7 +383,8 @@ public:
                 return fail(r.error().message);
 
             self.preparing_.emplace(Preparing {bus.generation(), dropped, {}, {}, std::move(progress),
-                                                std::move(done), std::move(loaded->missing)});
+                                                std::move(done), std::move(loaded->missing),
+                                                std::move(loaded->notice)});
             if (! self.samples_ || ! engine || engine->bridge().engineBlock() == 0)
                 return self.finishOpen(false, false); // offline, no running audio callback
             if (self.preparing_->progress)
@@ -433,12 +451,21 @@ public:
         if (progress)
             progress(0.0f);
         doc_.saveInBackground(bundle,
-                              [this, progress = std::move(progress), done = std::move(done)](base::Result<void> r)
+                              [this, what = bundle.empty() ? doc_.name() : name,
+                               disk = diskOf(bundle.empty() ? doc_.bundle() : bundle), progress = std::move(progress),
+                               done = std::move(done)](base::Result<void> r)
                               {
                                   if (progress)
                                       progress(1.0f);
                                   ++revision_;
-                                  done(r.ok(), r ? replacedMessage(doc_.replacedByLastSave()) : r.error().message);
+                                  if (r)
+                                      return done(true, replacedMessage(doc_.replacedByLastSave()));
+                                  const auto& error = r.error();
+                                  APP_LOG_WARN("project", "could not save %s: %s (%s)", what.c_str(),
+                                               error.message.c_str(), error.detail.c_str());
+                                  done(false, error.code == 0 ? error.message
+                                                              : "Could not save " + what + ": " +
+                                                                    base::os::systemReason(error.code, disk));
                               },
                               std::move(volume));
     }
@@ -472,7 +499,8 @@ public:
         }
         if (samples_ != nullptr)
             doc_.setFileEditInProgress(true);
-        auto pack = [name, target, usb, folder = doc_.projectsDir(), bundle = doc_.bundle(), roots = sampleRoots()](
+        auto pack = [name, target, usb, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
+                     roots = sampleRoots()](
                         const model::Project& project) -> base::Result<domain::packages::Saved> {
             auto output = folder;
             std::optional<base::os::OpenDirectory> directory;
@@ -733,6 +761,17 @@ private:
         return roots.library.empty() ? doc_.dataDir() : roots.library;
     }
     fs::path scenesDir() const { return doc_.dataDir() / "Scenes"; }
+    // What messages call the disk with the projects folder, and the one `bundle` is saved to: more than one stick can
+    // be in, and a project opened from INTERNAL must not seem to blame INTERNAL.
+    static constexpr std::string_view kBootStick = "the DriftOS stick";
+    std::string_view projectsDisk() const { return doc_.bootUsbRoot().empty() ? "the disk" : kBootStick; }
+    std::string_view diskOf(const fs::path& bundle) const
+    {
+        const auto folder = bundle.parent_path().lexically_normal();
+        const bool own = folder == doc_.projectsDir().lexically_normal() ||
+                         folder == doc_.previousProjectsDir().lexically_normal();
+        return own ? projectsDisk() : "the USB stick";
+    }
     services::library::SampleRoots sampleRoots() const
     {
         services::library::SampleRoots roots;
@@ -962,11 +1001,28 @@ private:
     {
         Document::PreparedOpen prepared;
         std::vector<std::string> missing;
+        std::string notice;
     };
+
+    // Where a stock project goes when the projects folder cannot be written.
+    struct Unsaved
+    {
+        fs::path folder;
+        std::string_view disk;              // the one that refused, for the notice
+        Document::TemporaryFolder owner {}; // set when the import went there
+        std::string notice {};              // what the user should know about it
+    };
+    // Every open has its own temporary folder (in RAM on the unit): the project open now can still be in the last one.
+    fs::path importFolder()
+    {
+        const auto temp = context_.platform ? context_.platform->storage().paths().temp : base::os::tempDirectory();
+        return fs::path(temp) / ("import-" + std::to_string(base::os::processId()) + "-" + std::to_string(++imports_));
+    }
 
     static base::Result<fs::path> projectToRead(const ProjectEntry& entry, const fs::path& projectsDir,
                                                const std::vector<hal::Volume>& volumes,
-                                               const services::library::SampleRoots& roots, const fs::path& disk)
+                                               const services::library::SampleRoots& roots, const fs::path& disk,
+                                               Unsaved& unsaved)
     {
         fs::path path = entry.path.empty() ? pj::bundleFor(projectsDir, entry.name) : fs::path(entry.path);
         if (! entry.foreign && ! entry.v1)
@@ -983,7 +1039,7 @@ private:
             auto stock = v1Source(entry, projectsDir, volumes);
             if (! stock)
                 return stock.error();
-            return importStock(stock.value(), bundle, volumes);
+            return importStock(stock.value(), bundle, volumes, unsaved);
         }
         if (pj::extensionIs(path, sp::kPackageExtension))
         {
@@ -992,7 +1048,7 @@ private:
             return bundle;
         }
         if (pj::extensionIs(path, ".prj"))
-            return importStock(path, bundle, volumes);
+            return importStock(path, bundle, volumes, unsaved);
         if (pj::extensionIs(path, services::store::AtomicWriter::kBundleExtension))
         {
             services::universal::ImportOptions options;
@@ -1016,9 +1072,10 @@ private:
         return pj::bundleFor(projectsDir, name);
     }
 
-    // Stock projects keep using samples on the source volume.
+    // Stock projects keep using samples on the source volume. One that cannot be saved as `bundle` is imported into
+    // the temporary folder instead: opening it needs no copy.
     static base::Result<fs::path> importStock(const fs::path& path, const fs::path& bundle,
-                                             const std::vector<hal::Volume>& volumes)
+                                             const std::vector<hal::Volume>& volumes, Unsaved& unsaved)
     {
         sp::PrjBundleOptions options;
         const auto projectPath = path.lexically_normal();
@@ -1043,9 +1100,23 @@ private:
                             options.disk.volumes.push_back({name, std::move(root)});
                 }
         }
-        if (auto imported = sp::importPrjFile(path, bundle, options); ! imported)
+        const auto imported = sp::importPrjFile(path, bundle, options);
+        if (imported)
+            return bundle;
+        unsaved.owner.reset(new fs::path(unsaved.folder));
+        const auto temporary = unsaved.folder / bundle.filename();
+        if (! sp::importPrjFile(path, temporary, options))
             return imported.error();
-        return bundle;
+        const auto& error = imported.error();
+        APP_LOG_WARN("project", "opened %s unsaved: %s (%s)", path.c_str(), error.message.c_str(),
+                     error.detail.c_str());
+        // Taking the DriftOS stick out closes DriftOS, so "use another stick" would lose the project.
+        unsaved.notice = bundle.stem().string() + " is open, but DriftOS could not save its copy" +
+                         (error.code != 0 ? ": " + base::os::systemReason(error.code, unsaved.disk) : std::string()) +
+                         ". Edits can be lost when DriftOS closes, so " +
+                         (unsaved.disk == kBootStick ? "keep the stick in and " : "") +
+                         "use SAVE once it can be written.";
+        return temporary;
     }
 
     // A freesp16 v1 bundle must be re-imported from its stock project.
@@ -1108,6 +1179,7 @@ private:
         std::function<void(float)> progress;
         std::function<void(bool, std::string, std::vector<std::string>)> done;
         std::vector<std::string> missing;
+        std::string notice;
     };
 
     void finishOpen(bool replaced, bool incomplete)
@@ -1118,7 +1190,7 @@ private:
             doc_.setFileEditInProgress(false);
         if (job.progress)
             job.progress(1.0f);
-        std::string warning = doc_.recoveryWarning();
+        std::string warning = job.notice.empty() ? doc_.recoveryWarning() : std::move(job.notice);
         if (incomplete)
         {
             if (! warning.empty())
@@ -1134,6 +1206,7 @@ private:
 
     std::optional<Preparing> preparing_;
     bool openCancelled_ = false;
+    unsigned imports_ = 0;
     std::uint32_t revision_ = 1;
     std::vector<UsbProjects> usbChoices_;
     std::optional<UsbProjects> usbChoice_;
