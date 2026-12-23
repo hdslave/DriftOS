@@ -1896,10 +1896,13 @@ TEST_CASE_METHOD(GenerateArea, "One turn or one hold of GENERATE's controls is o
     // An encoder at its end stop leaves no step behind.
     const auto plain = tracks;
     turn("seq.gen.style", {11, 11, 11});
-    now += 5000;
-    turn("seq.gen.style", {11, 11});
-    now += 5000;
-    turn("seq.gen.beat", {0, 0});
+    // One click at a time: a second one in the same turn would take an empty step back out by itself.
+    for (const char* key : {"seq.gen.style", "seq.gen.beat", "seq.gen.morph"})
+    {
+        CAPTURE(key);
+        now += 5000;
+        turn(key, {key == std::string_view("seq.gen.style") ? 11.0f : 0.0f});
+    }
     oneStep(plain);
 
     // A hold on FUNKY ROLL takes an old project's BURST off in the same step.
