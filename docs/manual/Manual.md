@@ -18,7 +18,7 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 **Tap** the display. **Press** a physical button. **SHIFT + BACK** means hold SHIFT, press and release BACK, then release SHIFT. In a menu path like **PROJECT > SAVE**, choose the items in order. Number the six knobs below the screen from left to right.
 
-> **About this edition.** This guide covers DriftOS 0.0.7. The screenshots show SP-16 CLASSIC on development revision 4a1e4eec. Check **UTILITY > INFORMATION > Version No.** on your sampler.
+> **About this edition.** This guide covers DriftOS 0.0.7. The GENERATE chapter describes main, which is newer. The screenshots show SP-16 CLASSIC on development revision 4a1e4eec, and those of TRACK MENU, SEQUENCE and GENERATE are newer. Check **UTILITY > INFORMATION > Version No.** on your sampler.
 
 ## Prepare the stick {install}
 
@@ -451,7 +451,7 @@ Select an unused track with a short sound. Tap **GENERATE** on TRACK MENU, open 
 
 GENERATE knows 84 named rhythms from around the world. Each one shows its pulses, so you can read it before you hear it.
 
-1. On the **RHYTHM** tab tap **LIBRARY**. Pick one of the eight pages, then tap a rhythm. It plays at once.
+1. On the **RHYTHM** tab tap **LIBRARY**. Pick one of the eight pages, then tap a rhythm. With GEN on it plays at once.
 2. Turn knob 1 to run through all of them, page after page. With the selector, take hold of the library and turn.
 3. Tap BODY, ECHO, GHOST or HALF to hear another part of the same rhythm.
 
@@ -499,7 +499,7 @@ One choice sets how every linked part plays together. Try it on a kick, snare, c
 
 1. On **BEAT** tap a **KIT STYLE**. A new kit starts on ORIGINAL, the plain generator. Any other style brings GROOVE to 50% and FUNKY ROLL to 25%.
 2. On **FEEL** raise **GROOVE** with knob 1 for stronger accents, late notes between the beats and soft ghost strokes. Step 1 stays put.
-3. Choose REACT on MOTION. From GROOVE 40% the kit holds its bar and leans into the turn at the end of every fourth. DRIVE and CLAVE also answer in the second. FIXED repeats one bar.
+3. Choose REACT on MOTION. From GROOVE 40% the kit holds its bar and leans into the turn at the end of every fourth. BEAT 1 of DRIVE and CLAVE, and a few other beats, also answer in the second. FIXED repeats one bar.
 
 | HATS | An open hat in the closed hat's gaps over a tight kick and snare. |
 | DRIVE | Four on the floor. |
@@ -508,15 +508,15 @@ One choice sets how every linked part plays together. Try it on a kick, snare, c
 | CLAVE | Builds the kit around the named rhythm one of its tracks plays. |
 | NEW JACK | Hard triplet swing with a clap on the snare. |
 | TRAIN | Rolls in two on soft, accented snare strokes. |
-| BOOGALOO | Leans ahead with a Latin kick and bell. |
+| BOOGALOO | A Latin kick and bell. |
 | FUNK | One drum at a time, with ghost strokes all around the backbeat. |
 | ELECTRO | A drum machine for breakers: broken kick, clap, running hats and cowbell, dead on the grid. |
 
-A named rhythm keeps exactly its own strokes and gets their accents. A track you have not used GENERATE on joins the kit already playing.
+A named rhythm keeps all its strokes, with accents that follow its long and short gaps. From GROOVE 70% hats, percussion and toms add a soft stroke at the end of its longer gaps. A track you have not used GENERATE on joins the kit already playing.
 
 ## Change the beat and keep your own parts {beats}
 
-Every style has six named beats and 32 kit seeds, each with its own kick, backbeat, hats and percussion. Morph between any two, around anything you wrote yourself.
+Every style but ORIGINAL has six named beats and 32 kit seeds, each with its own kick, backbeat, hats and percussion. Morph between any two, around anything you wrote yourself.
 
 1. Open the **BEAT** tab and pick a KIT STYLE. ORIGINAL has no beats, so its tiles stay blank.
 2. Tap a tile for BEAT A. Set **TILES SET** to BEAT B and tap another.
@@ -527,9 +527,9 @@ Every style has six named beats and 32 kit seeds, each with its own kick, backbe
 
 ### Play with your own parts
 
-With **MY PARTS** on, tracks that have steps play them as you wrote them, and the generated parts fit around them. The clap joins your snare, the kick stays off it, the hats share the steps, and percussion answers in the gaps. GROOVE can add soft strokes around them and a turn at the end of every fourth bar. Turn GEN off on that track to keep it bare. The kit still listens. MORPH hands your tracks over to BEAT B and back. With MY PARTS off, PLAY uses the generated part in place of your steps. The steps stay in the pattern.
+With **MY PARTS** on, tracks that have steps play them as you wrote them, and the generated parts fit around them. The clap joins your snare, the kick stays off it (DRIVE keeps its four), the hats share the steps, and percussion answers in the gaps. GROOVE can add soft strokes around them and a turn at the end of every fourth bar. Turn GEN off on that track to keep it bare. The kit still listens. MORPH hands your tracks over to BEAT B and back. With MY PARTS off, PLAY uses the generated part in place of your steps. The steps stay in the pattern.
 
-| SNARE | Your snare on step 9 brings the clap to it and keeps the kick off it. |
+| SNARE | Your snare on step 9 brings the clap to it and keeps the kick off it, except in DRIVE. |
 | HATS | Closed hats, open hats and shakers share the steps you leave them. |
 | PERCUSSION | Toms and percussion answer in the gaps. |
 | ADD | Your steps stay and the generated part fills in around them. |
@@ -543,13 +543,13 @@ Make a four-bar conversation, rehearse a fill and decide which changes should su
 | JAM | Hold a gesture or LATCH it. Strip Back leaves the kick, the backbeat and an offbeat hat. Lay Back keeps the kick in place and drops the rest behind it. In Trade Hits the closed hat keeps time while the other parts answer the kick and snare. Turnaround runs into the next bar at the end of every bar. The strip adds temporary rolls. FILL queues one bar that builds through its second half. |
 | CATCH BAR | Repeats the last complete sequenced bar with its timing and rolls. Current sounds, locks and mutes still apply. RELEASE BAR, stop, changing patterns or leaving GENERATE ends the hold. You can still open TRACKS for its mutes. |
 
-**FUNKY ROLL** with GROOVE up puts rolls where a drummer would: hats into the backbeat, percussion in reply, and snares on their ghost strokes only. Swung kits roll in triplets. Every roll keeps strict time and lands on the next step. The kick and the open hat stay single. Higher settings add more places, then longer rolls. With GROOVE at zero it starts with doubles, triples become possible at 40% and four-stroke pickups at 75%. Busy neighbours shorten the space. GATE adds no rolls. A manual count takes priority. A manual speed edit evens out a printed roll.
+**FUNKY ROLL** with GROOVE up puts rolls where a drummer would: hats into the backbeat, percussion in reply, and snares on their ghost strokes only. Swung kits roll in triplets. Every roll keeps strict time, and one that builds lands on the next step. The kick and the open hat stay single. Higher settings add more places, then longer rolls. With GROOVE at zero it starts with doubles, triples become possible at 40% and four-stroke pickups at 75%. Busy neighbours shorten the space. GATE adds no rolls. A manual count takes priority. A manual speed edit evens out a printed roll.
 
 **WRITE STEPS** commits the current cycle inside the active loop and BAR MODE. Release temporary gestures first. Check the plus and minus counts. Removed notes lose locks. PRE LFO shows the result before live step modulation. Writing resets DRIFT and, on FIXED and REACT, WOGGLE. GROOVE stays on and leaves the written steps as they are. Switch GEN off to judge the stored steps. One undo reverses the write.
 
 ### Drive a plug-in that has its own sequencer
 
-Some PLUGIN instruments, Slink among them, play a pattern of their own. Turning GENERATE on hands the plug-in the track's notes. Turning it off gives the plug-in its pattern back, unless the track has steps for it to play. If the plug-in is set to its own pattern while GENERATE is on, the key above the wheel reads **PLAY SLINK BY NOTES**. Tap it.
+Some PLUGIN instruments, Slink among them, play a pattern of their own. Turning GENERATE on hands the plug-in the track's notes. Turning it off gives the plug-in its pattern back, unless the track has steps for it to play or the project was closed in between. If the plug-in is set to its own pattern while GENERATE is on, the key above the wheel reads **PLAY SLINK BY NOTES**. Tap it.
 
 # Sample playback
 
@@ -1590,7 +1590,7 @@ A row marked CONFIG is set at launch. Review **driftos.conf** before changing a 
 
 ## Edition and credits {edition}
 
-This edition describes the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7).
+This edition describes the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). The GENERATE chapter describes main, which is newer.
 
 ### The instrument
 
@@ -1598,7 +1598,7 @@ hdslave and the [DriftOS contributors](https://github.com/hdslave/DriftOS#contri
 
 ### How the examples were checked
 
-The screenshots use the SP-16 CLASSIC software renderer at revision 4a1e4eec with generated sounds. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
+The screenshots use the SP-16 CLASSIC software renderer at revision 4a1e4eec with generated sounds. Those of TRACK MENU, SEQUENCE and GENERATE are newer. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
 
 ### More listening practice
 
@@ -1655,7 +1655,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Files and Trash | [[storage]] |
 | Follow actions | [[chain]] |
 | Freeze | [[midifx]], [[freeze]] |
-| Generate | [[generate]], [[rhythms]], [[woggle]], [[kit]], [[kitstyle]], [[jam]] |
+| Generate | [[generate]], [[rhythms]], [[woggle]], [[kit]], [[kitstyle]], [[beats]], [[jam]] |
 | Glossary | [[glossary]] |
 | Grain | [[grain]] |
 | HOME | [[home]], [[track]] |

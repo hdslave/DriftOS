@@ -411,16 +411,16 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   This works on sample, THRU, MIDI, External Synth and PLUGIN tracks, and on a POLYMETER track's own steps. Every
   start rolls again. RENDER AUDIO rolls the same way on every render, so stems match the mix. Native projects and exported packages keep both values for DriftOS.
 - **GENERATE**, a rhythm generator for each track. Tap the **GENERATE card on TRACK MENU**, which also shows whether it
-  is on and what it plays, or GENERATE beside STEP or ROLL on SEQUENCE, or the knob strip tab there. SHIFT + strip HOLD
-  opens and closes it from any screen, and STEP or BACK returns. It starts as a Euclidean rhythm of four hits in 16
-  steps. Tap GEN OFF or the ring's centre to hear it, and drag the ring to turn it. PLAY uses the generated rhythm, GATE
-  plays only the stored steps it hits, and ADD fills the gaps between them. Seven tabs change the panel beside the wheel
-  and the knobs. Knobs 5 and 6 are WOGGLE and its RATE, with SEED and CLOCK on SHIFT, except on BEAT, FEEL and JAM,
-  which use them for the kit. A **green loop** in the top row means the same steps play even if rolls, accents or timing
-  vary. A **colour-shifting die** means the pattern can change between passes. Tap it to see why. The **selector**
-  reaches every control but the step cells on TRACKS: turn it to move, push to press a key or take hold of a value, turn
-  to set it, and push again or press BACK to let go. SHIFT + turn jumps from group to group, and sets a value in fine
-  steps while you hold it.
+  is on and what it plays (a THRU track has none), or GENERATE beside STEP or ROLL on SEQUENCE, or the knob strip tab
+  there. SHIFT + strip HOLD opens and closes it from any screen, and STEP or BACK returns. It starts as a Euclidean
+  rhythm of four hits in 16 steps. Tap GEN OFF or the ring's centre to hear it, and drag the ring to turn it. PLAY uses
+  the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between them. Seven tabs change
+  the panel beside the wheel and the knobs. Knobs 5 and 6 are WOGGLE and its RATE, with SEED and CLOCK on SHIFT, except
+  on BEAT, FEEL and JAM, which use them for the kit. A **green loop** in the top row means the same steps play even if
+  rolls, accents or timing vary. A **colour-shifting die** means the pattern can change between passes. Tap it to see
+  why. The **selector** reaches every control but the loop or die and the step cells on TRACKS: turn it to move, push to
+  press a key or take hold of a value, turn to set it, and push again or press BACK to let go. SHIFT + turn jumps from
+  group to group, and sets a value in fine steps while you hold it.
   - **RHYTHM** has 84 named rhythms from around the world. Tap **LIBRARY** for its eight pages: BASICS, AFRICA,
     CARIBBEAN, SOUTH AMERICA, MIDDLE EAST, EUROPE, SOUTH ASIA and EAST ASIA. BASICS also has EUCLID, and RANDOM, which
     gives each step a chance of HITS in LENGTH. Rhythms in 5, 7, 9 and other counts are here too. Set the pattern or the
@@ -441,34 +441,35 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   - **BEAT** picks what the whole kit plays. **KIT STYLE** sets how it grooves. ORIGINAL plays it as DriftOS did before
     styles, and new kits start there. The others are HATS (an open hat answering the closed hat over a tight kick and
     snare), DRIVE (four on the floor), SHUFFLE, LAZY, HALF TIME, CLAVE (built around the rhythm one of its tracks
-    plays), NEW JACK (hard triplet swing), TRAIN (rolling in two on soft snare strokes), BOOGALOO (Latin, leaning
-    ahead), FUNK (one drum at a time, with ghosts around the backbeat) and ELECTRO (a drum machine for breakers, dead on
-    the grid). Picking one brings GROOVE to 50% and a light FUNKY ROLL. Every style has **six beats** of its own, each
-    with its own kick, backbeat, hats and percussion. Tap a tile for BEAT A, then set TILES SET to BEAT B and tap
-    another. **MORPH** walks the kit from one to the other a step at a time, and every setting between them is a beat
-    that holds together. **AUTO MORPH** goes there and back by itself over 4 to 32 bars. **KIT SEED** gives every part
-    of the kit a new beat in one tap, 32 of them in every style, and MORPH works with those too. CHANGES says whether a
-    tap reaches the WHOLE KIT or only this track's part, so you can keep the drums and change the hats. With **MY
-    PARTS** on, steps you programmed, recorded or imported play as you wrote them and the rest of the kit fits around
-    them. The clap joins your snare, the kick stays off it, the hats share the steps, and percussion and toms answer in
-    the gaps. Tracks without a generator count too, and stay bare. With one, GROOVE can add soft strokes around your
-    steps and a turn at the end of every fourth bar. Morphing to BEAT B hands your tracks over a step at a time, and
-    turning it back returns them. With MY PARTS off, PLAY puts the generated part in place of your steps. Your steps
-    stay in the pattern either way. The first style you pick for a kit turns it on.
+    plays), NEW JACK (hard triplet swing), TRAIN (rolling in two on soft snare strokes), BOOGALOO (a Latin kick and
+    bell), FUNK (one drum at a time, with ghosts around the backbeat) and ELECTRO (a drum machine for breakers, dead on
+    the grid). Picking one brings GROOVE to 50% and a light FUNKY ROLL. Every style but ORIGINAL has **six beats** of
+    its own, each with its own kick, backbeat, hats and percussion. Tap a tile for BEAT A, then set TILES SET to BEAT B
+    and tap another. **MORPH** walks the kit from one to the other a step at a time, and every setting between them is a
+    beat that holds together. **AUTO MORPH** goes there and back by itself over 4 to 32 bars. **KIT SEED** gives every
+    part of the kit a new beat in one tap, 32 of them in every style, and MORPH works with those too. CHANGES says
+    whether a tap reaches the WHOLE KIT or only this track's part, so you can keep the drums and change the hats. With
+    **MY PARTS** on, steps you programmed, recorded or imported play as you wrote them and the rest of the kit fits
+    around them. The clap joins your snare, the kick stays off it (DRIVE keeps its four), the hats share the steps, and
+    percussion and toms answer in the gaps. Tracks without a generator count too, and stay bare. With one, GROOVE can
+    add soft strokes around your steps and a turn at the end of every fourth bar. Morphing to BEAT B hands your tracks
+    over a step at a time, and turning it back returns them. With MY PARTS off, PLAY puts the generated part in place of
+    your steps. Your steps stay in the pattern either way. The first style you pick for a kit turns it on.
   - **FEEL** is a pad: up for busier, down for thinner, left to push, right to lay back. **GROOVE** sets how much of the
     style you hear: accents, late weak sixteenths and soft ghost strokes. From 40% the kit holds its bar and leans into
-    the turn at the end of every fourth; FIXED repeats one. On a named rhythm it accents the rhythm's own strokes and
-    adds none. A track you have not used GENERATE on joins the style and amounts of the kit already playing. With GROOVE
-    up, **FUNKY ROLL** belongs to the hats, percussion and toms. Their rolls build into the next beat or die away after
-    a hit. Every roll keeps strict time and lands on the next step. A swung kit rolls in triplets, others may gallop or
-    drag. The snare rolls only its ghost strokes, and the kick and the open hat stay single. Turn it up for more places
-    over the four-bar phrase, then for longer rolls. Without GROOVE it adds quiet doubles at 25%, answers on offbeats at
-    45–65% and four-stroke pickups above 75%. The roll leaves the first pulse clear on multi-step cells. It reads nearby
-    programmed and generated hits. With a linked kit, even different rates and loop lengths contribute where their steps
-    line up. Otherwise the rates and lengths must match. Live mutes, solos, conditions and track or step probability
-    decide which hits count. The roll shortens around busy beats and swing. Muting the rolling track cancels pending
-    roll taps. Old BURST settings play as saved until you edit FUNKY ROLL. Tap a step below the pad to pin a hit, rest
-    it or let it go.
+    the turn at the end of every fourth; FIXED repeats one. A named rhythm keeps all its strokes, with accents that
+    follow its long and short gaps. From 70% hats, percussion and toms add a soft stroke at the end of its longer gaps.
+    A track you have not used GENERATE on joins the style and amounts of the kit already playing. With GROOVE up,
+    **FUNKY ROLL** belongs to the hats, percussion and toms. Their rolls build into the next beat or die away after a
+    hit. Every roll keeps strict time, and one that builds lands on the next step. SHUFFLE, NEW JACK and TRAIN roll in
+    triplets. HATS, LAZY and ELECTRO keep to even strokes, and the other styles may gallop or drag. The snare rolls only
+    its ghost strokes, and the kick and the open hat stay single. Turn it up for more places over the four-bar phrase,
+    then for longer rolls. Without GROOVE it adds quiet doubles at 25%, answers on offbeats at 45–65% and four-stroke
+    pickups above 75%. The roll leaves the first pulse clear on multi-step cells. It reads nearby programmed and
+    generated hits. With a linked kit, even different rates and loop lengths contribute where their steps line up.
+    Otherwise the rates and lengths must match. Live mutes, solos, conditions and track or step probability decide which
+    hits count. The roll shortens around busy beats and swing. Muting the rolling track cancels pending roll taps. Old
+    BURST settings play as saved until you edit FUNKY ROLL. Tap a step below the pad to pin a hit, rest it or let it go.
   - **KIT** lets generators play together. Enable GENERATE on several tracks and tap **LINK ACTIVE GEN**. AUTO assigns
     parts by sample name. Leave your programmed drums as they are, even with GENERATE off. A clap can catch a skipped
     snare, closed hats cover a muted open hat and percussion can move to a quieter subdivision. The first two drums with
@@ -492,8 +493,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   stays on after writing, so turn it off to hear the steps alone. Native projects and exported packages keep the
   generator for DriftOS.
   On a **PLUGIN track whose plug-in has its own sequencer**, turning GENERATE on hands the plug-in the track's notes,
-  and turning it off gives its own pattern back unless the track has steps to play. If the plug-in is playing its own
-  pattern while GENERATE is on, tap **PLAY … BY NOTES** above the wheel.
+  and turning it off gives its own pattern back unless the track has steps to play. After you close and reopen the
+  project, choose that pattern on the plug-in's own page. If the plug-in is playing its own pattern while GENERATE is
+  on, tap **PLAY … BY NOTES** above the wheel.
 - **Lock end modes** from tristantinus's EMBER16: hold a step and tap a locked
   column in the knob strip to change how the lock ends. STEP ends at the next step without a lock of that parameter.
   LATCH holds the value until the next lock of it, a transport start or stop, or another pattern or scene. On a rack

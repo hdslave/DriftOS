@@ -58,7 +58,7 @@ What the host does with a plug-in:
 - **Own sequencer.** An instrument that plays a pattern of its own hides the track's notes, GENERATE's included. Give it a
   stepped parameter with two values that read SEQUENCE (or SEQUENCER, PATTERN) and NOTES, or STOP and RUN in a module
   whose name ends in "Sequencer". The host then switches it to the notes when GENERATE is turned on, back when it is
-  turned off, and offers the same on GENERATE's screen. No extension is needed.
+  turned off (unless the track has steps), and offers the same on GENERATE's screen. No extension is needed.
 - **Encoders.** The six encoders follow `remote-controls`: slots 1–6 of the current page, 7–8 with SHIFT. Without
   the extension the host pages through the automatable, visible, writable parameters six at a time.
 - **Presets.** `preset-discovery` locations of kind PLUGIN and FILE (walked for the declared file types) are
