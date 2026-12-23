@@ -2,6 +2,7 @@
 // parameter; an edit through the CommandBus reaches the engine as a parameter message or a rebuilt image; undo takes
 // the same path back.
 #include "domain/EngineSync.h"
+#include "domain/Arrangement.h"
 #include "domain/FrameOps.h"
 #include "domain/MidiFxEdits.h"
 #include "domain/ModelSlots.h"
@@ -305,6 +306,51 @@ TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain]
     CHECK(pat.follow.on());
     CHECK(scene.tracks[5].mute);
     CHECK(p->settings.playArrangement);
+}
+
+TEST_CASE("domain.sync: an arrangement plan tells how the rows moved, also for a plan that was dropped", "[domain]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->arrangement.sections = {{0, 0, 1, {}, {}}, {0, 1, 1, {}, {}}, {0, 2, 1, {}, {}}};
+    r.bus.replaceProject(std::move(p));
+    r.settle(32);
+    const auto edits = [&] {
+        const auto* plan = r.engine->arranger().plan();
+        REQUIRE(plan != nullptr);
+        return plan->edits;
+    };
+    REQUIRE(edits().empty());
+    using domain::arrangement::deleteRow;
+    using domain::arrangement::moveRow;
+    REQUIRE(r.bus.execute(moveRow(r.bus.project(), 0, 2)));
+    r.settle();
+    CHECK(edits() == std::vector<model::RowEdit> {{0, 2}});
+
+    engine::bridge::SwitchMsg cancel;
+    cancel.op = engine::bridge::SwitchOp::Cancel;
+    while (r.bridge.post(cancel)) {} // the engine's queue is full
+    REQUIRE(r.bus.execute(moveRow(r.bus.project(), 1, 0)));
+    CHECK(r.sync.stats().failed == 1);
+    r.settle(64);
+    CHECK(edits() == std::vector<model::RowEdit> {{0, 2}});
+    REQUIRE(r.bus.execute(deleteRow(r.bus.project(), 1)));
+    r.settle();
+    const auto both = edits();
+    REQUIRE(both.size() == 2);
+    CHECK(both[0] == model::RowEdit {1, 0});
+    CHECK(both[1].from == 1);
+    CHECK(both[1].to == -1);
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(edits() == std::vector<model::RowEdit> {{-1, 1, both[1].deletion}});
+
+    while (r.bridge.post(cancel)) {}
+    REQUIRE(r.bus.execute(deleteRow(r.bus.project(), 0)));
+    r.settle(64);
+    r.bus.replaceProject(model::newProject()); // another document: its rows did not move
+    r.settle(32);
+    CHECK(edits().empty());
 }
 
 TEST_CASE("domain.sync: replacing a project recalls its active AS-1 even with scene programs held", "[as1-scene]")

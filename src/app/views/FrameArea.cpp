@@ -344,11 +344,10 @@ struct FrameState
         if (ctx.engine != nullptr && p.settings.playArrangement)
         {
             const auto feed = ctx.engine->feed();
-            if (feed.arrangerRow >= 0 && feed.arrangerRow < n)
-            {
+            arranger.remaining = feed.arrangerRemaining;
+            arranger.repeats = feed.arrangerRepeats;
+            if (feed.arrangerRow < n)
                 arranger.playing = feed.arrangerRow;
-                arranger.remaining = feed.arrangerRemaining;
-            }
         }
         arranger.clipboardHasRow = rows.hasRow();
         return &arranger;

@@ -432,6 +432,8 @@ An arrangement is a set of instructions for visiting patterns. With two one-bar 
 
 SHIFT + turn moves a row. COPY then PASTE inserts before the focus. SHIFT + COPY duplicates. DELETE removes a row. The list can hold 999 rows with up to 99 repeats each. Knobs 5 and 6 control headphones and master, so watch your level when reaching for BPM.
 
+You can edit the list while the song plays. The playing row keeps its pass count when you turn its REPEAT or when you insert, delete or move rows around it. If you delete the playing row, its pattern plays to the end and then the row now in its place starts. UNDO before that point lets the row play on. When no row follows, **SONG END** decides whether the song stops or loops. If you delete every row, the pattern keeps looping and UNDO starts the song from row 1 at the next pattern end.
+
 # Generate rhythms
 
 ## Preview a generated rhythm {generate}

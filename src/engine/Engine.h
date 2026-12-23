@@ -181,8 +181,9 @@ struct UiFeed
     static constexpr int kMaxHeldNotes = 16;
     std::array<HeldNote, kMaxHeldNotes> heldNotes {};
     std::uint8_t numHeldNotes = 0;
-    std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007)
-    std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included
+    std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007; seq::RowState)
+    std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included (0 = no song plays)
+    std::uint8_t arrangerRepeats = 0;       // of its repeats
     bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)
     std::int8_t chainNext = -1;             // SHIFT + a pattern key: the pattern the chain plays next (−1 none)
     std::uint64_t blocks = 0;               // engine blocks since prepare
