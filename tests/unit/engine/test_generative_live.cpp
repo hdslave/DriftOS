@@ -1089,3 +1089,50 @@ TEST_CASE("A GENERATE hit that sounded early does not sound again when the loop 
         CHECK(r.of(NoteKind::On, 0).size() == played);
     }
 }
+
+TEST_CASE("A GENERATE note ends where the next one starts under a followed clock, and the resting loop misses none",
+          "[seq][generative][live]")
+{
+    // The tempo is corrected in every block. `afresh`: the step loop looks again in every block instead of resting.
+    const bool own = GENERATE(false, true);
+    CAPTURE(own);
+    const auto play = [&](bool afresh)
+    {
+        Rig r;
+        auto p = pattern(16, 0, {});
+        if (own)
+            p.loops.length[0] = 12;
+        r.setPattern(0, 0, p);
+        r.seq.setGateSteps(0, 0, 4.0f); // as far as the next beat
+        r.seq.setGenerative(0, 0, fourOnFloor());
+        const std::array<double, 7> steer{0.3, -0.2, 0.45, 0.0, -0.4, 0.15, -0.3};
+        r.clock.play();
+        while (r.clock.ppqAt(r.clock.block) < 16.1)
+        {
+            const auto b = static_cast<std::size_t>(r.clock.block);
+            r.clock.setTempo(120.0 + 0.004 * static_cast<double>(b) + steer[b % steer.size()]);
+            if (afresh)
+                r.seq.setSwing(0);
+            r.step();
+        }
+        return std::pair{r.of(NoteKind::On, 0), r.of(NoteKind::Off, 0)};
+    };
+    const auto [ons, offs] = play(false);
+    const auto [allOns, allOffs] = play(true);
+    REQUIRE(ons.size() > 12);
+    REQUIRE(ons.size() == allOns.size());
+    REQUIRE(offs.size() == allOffs.size());
+    REQUIRE(offs.size() + 1 >= ons.size());
+    for (std::size_t i = 0; i < ons.size(); ++i)
+        CHECK(ons[i].frame == allOns[i].frame);
+    for (std::size_t i = 0; i < offs.size(); ++i)
+        CHECK(offs[i].frame == allOffs[i].frame);
+    for (std::size_t i = 0; i + 1 < ons.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(offs[i].e.noteId == ons[i].e.noteId);
+        const auto gap = ons[i + 1].frame - offs[i].frame;
+        CHECK(gap >= 0);
+        CHECK(gap <= 1); // the two roundings
+    }
+}
