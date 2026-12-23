@@ -125,6 +125,54 @@ public:
 private:
     const engine::Engine& e_;
 };
+
+struct Edge // a note's start or end as the instrument gets it: by frame, on one frame in the order sent
+{
+    std::int64_t frame;
+    bool on;
+};
+std::vector<Edge> edgesOf(const Recorder& rec)
+{
+    std::vector<Edge> v;
+    for (const auto& g : rec.got)
+        if (g.e.kind == NoteKind::On || g.e.kind == NoteKind::Off)
+            v.push_back({g.frame, g.e.kind == NoteKind::On});
+    std::stable_sort(v.begin(), v.end(), [](const Edge& a, const Edge& b) { return a.frame < b.frame; });
+    return v;
+}
+std::vector<Edge> edgesOf(const Rig& r) // on one of the ports the track plays to
+{
+    std::vector<Edge> v;
+    int port = -1;
+    for (const auto& m : r.out)
+        if (const int kind = m.bytes[0] & 0xF0; (kind == 0x90 || kind == 0x80) && (port < 0 || m.port == port))
+        {
+            port = m.port;
+            v.push_back({m.frame, kind == 0x90 && m.bytes[2] > 0});
+        }
+    return v;
+}
+// A line of notes that each end where the next starts: no note starts while another sounds, which a monophonic
+// instrument would slide to. Returns how many start on the very frame the last one ends.
+int joined(const std::vector<Edge>& edges)
+{
+    int sounding = 0, shared = 0;
+    std::int64_t ended = -1;
+    for (const auto& e : edges)
+    {
+        CAPTURE(e.frame, e.on);
+        if (e.on)
+        {
+            CHECK(sounding == 0);
+            shared += e.frame == ended;
+        }
+        else
+            ended = e.frame;
+        sounding += e.on ? 1 : -1;
+    }
+    CHECK(sounding == 0);
+    return shared;
+}
 } // namespace
 
 TEST_CASE("MIDI step velocity OFF silences the locked note before MIDI FX", "[midifx][midi][step-velocity]")
@@ -456,6 +504,60 @@ TEST_CASE("MIDI FX out: a PLUGIN track's held live note through ARP, released by
     const auto ons = rec.of(NoteKind::On), offs = rec.of(NoteKind::Off);
     CHECK(ons.size() == 4); // ticks 0, 1, 2, 3 while held, none after the release
     CHECK(offs.size() == ons.size());
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("notes that meet: a one-step line never overlaps on PLUGIN, MIDI and AS-1 tracks, with a chain or without",
+          "[midifx][midi][plugin][gate]")
+{
+    using fxp::Type;
+    const auto type = GENERATE(model::TrackType::Plugin, model::TrackType::Midi, model::TrackType::As1);
+    const auto chain = GENERATE(Type::None, Type::Pitch, Type::Gate);
+    CAPTURE(static_cast<int>(type), static_cast<int>(chain));
+    Fx f;
+    f.track().type = type;
+    if (chain == Type::Pitch)
+        f.slot(0, Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    if (chain == Type::Gate) // FIXED 1/16: a length of its own, not the step's
+        f.slot(0, Type::Gate, {{fxp::gate::Mode, 1}, {fxp::gate::Fixed, 3}});
+    for (int s = 0; s < 8; ++s)
+    {
+        f.step(s);
+        f.pattern().setLock({static_cast<std::uint8_t>(s), 0, model::LockSlot::MidiNote, 48.0 + s}); // no key twice
+    }
+    Recorder rec(*f.r.e);
+    f.install();
+    if (type == model::TrackType::Plugin)
+        f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(9.5 * kSps / engine::kBlockFrames));
+    const auto edges = type == model::TrackType::Plugin ? edgesOf(rec) : edgesOf(f.r);
+    CHECK(edges.size() == 16);
+    CHECK(joined(edges) >= 3); // 5512.5 frames a step: every other pair meets on one frame, its Off first
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("notes that meet: ARP at GATE 100 % ends each note before the next starts", "[midifx][midi][plugin][gate]")
+{
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.track().triggerMode = model::TriggerMode::Gate;
+    f.track().midi.notes[1] = 7;
+    f.slot(0, fxp::Type::Arp, {{fxp::arp::Gate, 100}});
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    engine::notes::LiveNote n;
+    n.pad = 0;
+    n.track = 0;
+    n.velocity = 100;
+    REQUIRE(f.r.e->router().pushLive(n));
+    f.r.blocks(static_cast<int>(7.5 * kSps / engine::kBlockFrames));
+    n.velocity = 0;
+    REQUIRE(f.r.e->router().pushLive(n));
+    f.r.blocks(static_cast<int>(2.0 * kSps / engine::kBlockFrames));
+    CHECK(rec.of(NoteKind::On).size() == 8);
+    CHECK(joined(edgesOf(rec)) >= 3);
     f.r.e->setInstrument(0, 0, nullptr);
 }
 
