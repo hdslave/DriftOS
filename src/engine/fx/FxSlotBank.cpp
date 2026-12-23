@@ -30,7 +30,7 @@ FxSlotBank::FxSlotBank()
         auto& o = owned_[static_cast<std::size_t>(i)];
         o = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
         const auto s = static_cast<std::size_t>(i);
-        o->bindActivity(running_[s], current_[s]);
+        o->bindActivity(running_[s], current_[s], pending_[s]);
         slots_[s].store(o.get(), std::memory_order_relaxed);
     }
     constexpr int buses[] {kSendSlot, kMasterSlot};
@@ -452,18 +452,10 @@ void FxSlotBank::applyStepLocks(int track, const FxStepLocks& locks) noexcept
     for (int u = 0; u < kInsertUnits; ++u)
     {
         const int s = insertSlot(track, u);
-        const int t = slot(s).pending();
-        auto& st = state_[static_cast<std::size_t>(s)];
+        const int t = pendingType(s);
         if (t < 0)
-        {
-            // Most units of most tracks are empty, and stay clear from step to step.
-            if ((st.lockMask | st.latchMask | st.ringMask | st.glideMask) != 0 || isGliding(s))
-            {
-                st.lockMask = st.latchMask = st.ringMask = 0;
-                stopGlides(s);
-            }
-            continue;
-        }
+            continue; // an empty slot plays no lock, and a new type starts without any (setType, applyScene)
+        auto& st = state_[static_cast<std::size_t>(s)];
         const bool same = locks.type[u] == t; // FX-080
         const std::uint8_t mask = same ? locks.mask[u] : 0;
         const auto hold = static_cast<std::uint8_t>(same ? locks.hold[u] & mask : 0);
@@ -584,8 +576,8 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
         const auto sa = static_cast<std::size_t>(insertSlot(a, u)), sb = static_cast<std::size_t>(insertSlot(b, u));
         auto* pa = slots_[sa].load(std::memory_order_relaxed);
         auto* pb = slots_[sb].load(std::memory_order_relaxed);
-        pb->bindActivity(running_[sa], current_[sa]);
-        pa->bindActivity(running_[sb], current_[sb]);
+        pb->bindActivity(running_[sa], current_[sa], pending_[sa]);
+        pa->bindActivity(running_[sb], current_[sb], pending_[sb]);
         slots_[sa].store(pb, std::memory_order_relaxed);
         slots_[sb].store(pa, std::memory_order_relaxed);
         std::swap(state_[sa], state_[sb]); // the vectors swap their buffers: nothing is allocated

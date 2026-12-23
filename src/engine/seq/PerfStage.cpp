@@ -154,7 +154,7 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
             retrig.cancel(t);
             continue;
         }
-        if (isStep(e) && ! router.stepAudible(t, e.locks) && e.rollShape != 0)
+        if (e.rollShape != 0 && isStep(e) && ! router.stepAudible(t, e.locks))
         {
             retrig.cancel(t);
             continue;
@@ -172,8 +172,11 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
         if (isStep(e))
         {
             emitted_ += retrig.emitUntil(t, e.frame, sink); // the previous step's repeats before this one
-            const std::int64_t gate = seq_ != nullptr && e.noteId != notes::kNoNote ? seq_->gateFrames(e) : 0;
-            const std::int64_t first = retrig.onStep(e, specOf(scene_, e), stepSamples, gate, swing);
+            const auto spec = specOf(scene_, e);
+            // Only repeats end on the gate: most steps play once.
+            const std::int64_t gate =
+                spec.count > 1 && seq_ != nullptr && e.noteId != notes::kNoNote ? seq_->gateFrames(e) : 0;
+            const std::int64_t first = retrig.onStep(e, spec, stepSamples, gate, swing);
             if (first >= 0 && gate > 0)
                 seq_->clampOff(e.noteId, first); // the step's own note ends at its first repeat at the latest
             armedAt_[static_cast<std::size_t>(t)] = static_cast<std::int8_t>(e.frame);

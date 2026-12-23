@@ -1,6 +1,7 @@
 #include "engine/voice/TrackVoice.h"
 
 #include "base/IntMath.h"
+#include "base/SmallObject.h"
 #include "engine/notes/Strum.h"
 #include "model/Mode2000.h"
 
@@ -46,11 +47,12 @@ TrackVoice::~TrackVoice()
 void TrackVoice::prepare(double sampleRate, int maxBlock)
 {
     if (! window_)
-        window_ = std::make_unique<HermiteWindow>(); // rt-ok: prepare, before audio starts
+        window_ = std::make_unique<ReplayWindow>(); // rt-ok: prepare, before audio starts
     window_->invalidate();
     (void) maxBlock; // the engine block is fixed at 64 frames
     engineRate_ = sampleRate > 0.0 ? sampleRate : 44100.0;
     fadeFrames_ = msToFrames(kFadeMs, engineRate_);
+    lastStep_ = {};
     endHarmony();
     endHead(main_);
     endHead(tail_.head);
@@ -93,6 +95,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
 {
     using std::swap;
     swap(engineRate_, o.engineRate_);
+    swap(lastStep_, o.lastStep_);
     swap(fadeFrames_, o.fadeFrames_);
     swap(quality_, o.quality_);
     swap(stockPlayback_, o.stockPlayback_);
@@ -128,8 +131,8 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     // scratchA_ / scratchB_: per-render scratch, nothing carries over
 }
 
-void TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain,
-                       std::int32_t noteId) noexcept
+PlaybackParams& TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain,
+                                  std::int32_t noteId) noexcept
 {
     const auto at = clampFrame(frame);
     auto& e = place(at); // filled in place: a full set of parameters is a long copy to make twice
@@ -138,9 +141,10 @@ void TrackVoice::start(const PlaybackParams& params, float modCents, int frame, 
     e.fadeFrames = 0;
     e.tailGain = tailGain;
     e.modCents = modCents;
-    e.params = params;
+    base::copySmall(e.params, params);
     e.late = 0;
     e.noteId = noteId;
+    return e.params;
 }
 
 void TrackVoice::stop(int frame, float fadeMs) noexcept
@@ -310,13 +314,17 @@ float TrackVoice::pitchForNote(float base, float transposition, bool printed) co
     return c < -kMaxTotalCents ? -kMaxTotalCents : (c > kMaxTotalCents ? kMaxTotalCents : c);
 }
 
-Fixed TrackVoice::stepFor(float cents) const noexcept
+Fixed TrackVoice::stepFor(float cents) noexcept
 {
     const SampleBuffer* b = main_.active ? main_.buf : sample_;
-    const double ratio = b != nullptr && b->sampleRate > 0.0 ? b->sampleRate / engineRate_ : 1.0;
+    const double bufferRate = b != nullptr && b->sampleRate > 0.0 ? b->sampleRate : 0.0;
+    if (cents == lastStep_.cents && bufferRate == lastStep_.bufferRate) // the last note's pitch again: no 2^x
+        return lastStep_.step;
+    const double ratio = bufferRate > 0.0 ? bufferRate / engineRate_ : 1.0;
     const double rate = static_cast<double>(std::exp2(cents * (1.0f / 1200.0f))) * ratio;
     const Fixed s = kernels::toFixed(rate);
-    return s < 1 ? 1 : s;
+    lastStep_ = {cents, bufferRate, s < 1 ? 1 : s};
+    return lastStep_.step;
 }
 
 Fixed TrackVoice::stepForRate(double rate) const noexcept
@@ -433,8 +441,8 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
         fadeHead(cut_.head, kSeamFrames);
     }
     const int left = main_.fadeLeft;
-    tail_.head = main_; // the buffer reference moves with the head
-    main_ = Head {};
+    tail_.head.take(main_); // the buffer reference moves with the head
+    main_.clear();
     tail_.head.padLastFrame = false; // only the playing head bridges a print to its next downbeat
     tail_.head.gain *= gainScale > 0.0f ? gainScale : 0.0f;
     tail_.head.fadeLeft = 0;
@@ -477,7 +485,7 @@ void TrackVoice::apply(const Event& e) noexcept
     lastMainSample_ = {};
     scratchFade_ = {};
     resumeStretch_ = false;
-    note_ = e.params;
+    base::copySmall(note_, e.params);
     mod_[static_cast<std::size_t>(ModSource::Note)] = e.modCents;
     ended_ = false;
     if (bypass_ || e.params.bypass || sample_ == nullptr)
@@ -676,8 +684,8 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
         {
             if (harmony_.count)
                 renderHarmony(d, m, scratchB);
-            else if (layer != nullptr || main_.buf != sample_ || ! window_ ||
-                     ! readHermiteRange(main_, d, m, *window_))
+            else if (layer != nullptr || main_.stock || main_.buf != sample_ || ! window_ ||
+                     ! readReplayRange(main_, d, m, *window_))
                 renderHead(main_, d, m, scratchB, layer); // a fade ending inside the range: applyGain zeroes the rest
             if (main_.stock && main_.buf == sample_)
                 stockCarry_ = main_.stockState;
@@ -723,7 +731,7 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
         const bool scratched = outgoing->scrubber.active();
         if (scratched)
             outgoing->scrubber.render(*h.buf, s[0], s[1], m);
-        else
+        else if (h.stock || ! window_ || ! copyReplayRange(h, s, m, *window_))
             renderHead(h, s, m, scratchB);
         outgoing->scratchFade.apply(s, m);
         const bool finished = ! scratched && h.finished;

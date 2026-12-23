@@ -8,7 +8,12 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
+#include <memory>
+#include <random>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace pb = model::playback;
 using engine::voice::PlaybackField;
@@ -105,6 +110,73 @@ TEST_CASE("voice.locks: locked values apply to one note and revert, Hold keeps t
     p = locks.resolve(base, 1ull << slot::Pitch, values, change);
     CHECK(p.pitchCents == 300.0f);
     CHECK(locks.resolve(base, 0, nullptr, nullptr).pitchCents == 100.0f);
+}
+
+TEST_CASE("voice.locks: any set of locks and holds resolves slot by slot", "[voice][locks]")
+{
+    using engine::voice::LockChange;
+    namespace slot = engine::voice::lockslot;
+    std::vector<std::pair<int, PlaybackField>> slots {
+        {slot::Start, PlaybackField::Start},   {slot::LoopStart, PlaybackField::LoopStart},
+        {slot::Length, PlaybackField::Length}, {slot::Pitch, PlaybackField::Pitch},
+        {slot::TimeStretch, PlaybackField::TimeStretch}, {slot::Loop, PlaybackField::Loop},
+        {slot::Reverse, PlaybackField::Reverse}};
+    const auto after = [](PlaybackField first, int k) { return static_cast<PlaybackField>(static_cast<int>(first) + k); };
+    for (int k = 0; k < engine::voice::kGrainKnobs; ++k)
+        slots.emplace_back(slot::GrainFirst + k, after(PlaybackField::GrainJitter, k));
+    for (int k = 0; k < slot::kWaveSlots; ++k)
+        slots.emplace_back(slot::WaveFirst + k, after(PlaybackField::WavePosition, slot::kWaveKnobOfSlot[k]));
+    std::mt19937 random(5);
+    const auto below = [&](int n) { return std::uniform_int_distribution<int>(0, n - 1)(random); };
+    engine::voice::PlaybackLocks locks;
+    std::array<bool, 128> held {};
+    std::array<float, 128> heldValue {}, values {};
+    std::array<std::uint8_t, 128> change {};
+    auto block = std::make_unique<engine::voice::PlaybackParamBlock>();
+    for (int note = 0; note < 4000; ++note)
+    {
+        // None, one or many of the slots, and always one that is no playback slot.
+        std::uint64_t mask = 1, maskHi = 0;
+        const int among = below(3) == 0 ? 1 : 2 + below(30);
+        for (const auto& [s, field] : slots)
+        {
+            values[static_cast<std::size_t>(s)] = static_cast<float>(below(60));
+            change[static_cast<std::size_t>(s)] = static_cast<std::uint8_t>(below(4) == 0 ? LockChange::Hold : LockChange::Revert);
+            if (note % 3 != 0 && below(among) == 0)
+                (s < 64 ? mask : maskHi) |= std::uint64_t {1} << (s % 64);
+        }
+        const bool any = note % 5 != 0;
+        block->set(PlaybackField::Pitch, 0, static_cast<float>(note % 24));
+        block->set(PlaybackField::GrainSize, 0, static_cast<float>(note % 100));
+        const auto base = block->at(0, 0);
+        const auto got = locks.resolve(base, mask, any ? values.data() : nullptr, change.data(), maskHi);
+        auto want = std::make_unique<engine::voice::PlaybackParamBlock>();
+        want->at(0, 0) = base;
+        for (const auto& [s, field] : slots)
+        {
+            const auto i = static_cast<std::size_t>(s);
+            if (any && ((s < 64 ? mask : maskHi) >> (s % 64) & 1) != 0)
+            {
+                held[i] = change[i] == static_cast<std::uint8_t>(LockChange::Hold);
+                heldValue[i] = values[i];
+                want->set(field, 0, values[i]);
+            }
+            else if (held[i])
+                want->set(field, 0, heldValue[i]);
+        }
+        const auto& w = want->at(0, 0);
+        CAPTURE(note, mask, maskHi, any);
+        CHECK(got.region.start == w.region.start);
+        CHECK(got.region.loopStart == w.region.loopStart);
+        CHECK(got.region.length == w.region.length);
+        CHECK(got.region.loop == w.region.loop);
+        CHECK(got.region.reverse == w.region.reverse);
+        CHECK(got.pitchCents == w.pitchCents);
+        CHECK(got.stretch == w.stretch);
+        CHECK(got.bypass == w.bypass);
+        CHECK(got.grain == w.grain);
+        CHECK(got.wave == w.wave);
+    }
 }
 
 TEST_CASE("voice.grid: grid positions and frames (PLY-004), coarse steps (PLY-002), CC mapping (PLY-003)",

@@ -75,8 +75,9 @@ public:
     // included (nothing is retained or released); each keeps its stretcher lane (StretcherBank::exchangeLanes).
     void exchange(TrackVoice& o) noexcept;
     // FULL trigger at `frame` (0–63): the sounding voice moves to the tail with gain `tailGain` and fades out over
-    // 2 ms; the main voice restarts at region.start (or the region end when reversed).
-    void start(const PlaybackParams&, float modCents, int frame, float tailGain, std::int32_t noteId = 0) noexcept;
+    // 2 ms; the main voice restarts at region.start (or the region end when reversed). Returns the parameters the note
+    // will start with, which may still be changed until the next event or render.
+    PlaybackParams& start(const PlaybackParams&, float modCents, int frame, float tailGain, std::int32_t noteId = 0) noexcept;
     void stop(int frame, float fadeMs = kFadeMs) noexcept; // choke, hard stop, mode change
     bool hasChord(std::int32_t noteId) const noexcept
     {
@@ -179,7 +180,7 @@ private:
     void apply(const Event& e) noexcept;
     void handOffToTail(float gainScale) noexcept;
     void renderRange(float* const dst[2], float* const tail[2], int from, int to, LayerRead* layer) noexcept;
-    Fixed stepFor(float noteCents) const noexcept;
+    Fixed stepFor(float noteCents) noexcept;
     Fixed stepForRate(double rate) const noexcept; // rate × bufferRate / engineRate
     bool usesStockPlayback(StretchMode mode) const noexcept;
     bool usesStockTempo(StretchMode mode) const noexcept;
@@ -196,6 +197,12 @@ private:
     float totalCents() const noexcept;
 
     double engineRate_ = 44100.0;
+    struct Step // what stepFor last worked out, at engineRate_
+    {
+        float cents = 0.0f;
+        double bufferRate = -1.0; // 0: no buffer, or none given; −1: nothing worked out yet
+        Fixed step = 0;
+    } lastStep_;
     int fadeFrames_ = 88;
     InterpolatorKind quality_ = InterpolatorKind::Hermite4;
     bool stockPlayback_ = false;
@@ -231,7 +238,7 @@ private:
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
     bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget
 
-    std::unique_ptr<HermiteWindow> window_;
+    std::unique_ptr<ReplayWindow> window_;
     Head main_;
     // Pitched samples use the same region, amp envelope, track processing and
     // choke as the main head. No extra stretch engines or sample copies.

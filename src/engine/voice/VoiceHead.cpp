@@ -304,7 +304,7 @@ void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed ste
                const StockPlayback* carried, bool stockLoop) noexcept
 {
     endHead(h);
-    h = Head {};
+    h.clear();
     if (buf == nullptr || buf->frames <= 0 || step <= 0)
         return;
     const Region r = region.clamp(buf->frames);
@@ -403,72 +403,172 @@ bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, floa
     return true;
 }
 
-bool HermiteWindow::read(const Head& h, float* const out[2], int count) noexcept
+namespace
 {
-    if (step != h.step || start != h.startD || buffer != h.buf || (h.d == h.startD && first != h.d))
+// The whole number of steps in `offset`, or −1. Up to 2^15 steps of at most 2^33 are exact in a double, so an exact
+// multiple divides to its integer (no 64-bit division, which is a library routine on the unit).
+int wholeSteps(Fixed offset, Fixed step) noexcept
+{
+    const auto n = static_cast<int>(base::toDouble(offset) / base::toDouble(step));
+    return n * step == offset ? n : -1;
+}
+
+// `count` frames of both channels. Spans between notes are short: a library call each would cost more than the copy.
+APP_ALWAYS_INLINE void copyFrames(const float* l, const float* r, float* toL, float* toR, int count) noexcept
+{
+    using base::simd::F32x4;
+    if (count < 4)
     {
-        buffer = h.buf;
-        start = h.startD;
-        // Capture an attack even when it lands partway through a block. At
-        // other positions wait for a contiguous read so pitch modulation
-        // does not keep copying audio that cannot be reused.
-        first = h.d == h.startD ? h.d : h.d + count * h.step;
-        step = h.step;
-        size = next = 0;
-        return false;
+        for (int i = 0; i < count; ++i)
+        {
+            toL[i] = l[i];
+            toR[i] = r[i];
+        }
+        return;
     }
-    if (size < count || h.d < first)
-        return false;
-    const Fixed offset = h.d - first;
-    if (offset > (size - count) * step)
-        return false;
-    if (offset == 0)
-        next = 0; // retrigger at the attack, even after a partial read
-    else if (next * step != offset)
+    const auto four = [](const float*& from, float*& to) {
+        F32x4::load(from).store(to);
+        from += 4;
+        to += 4;
+    };
+    const int rest = count & 3;
+    for (count >>= 2; count >= 4; count -= 4)
     {
-        // Only a discontinuity needs a division. Even one Q32 tick off this
-        // grid requires the ordinary interpolation, never a rounded index.
-        const auto frame = static_cast<int>(offset / step);
-        if (frame * step != offset)
-            return false;
-        next = frame;
+        four(l, toL), four(l, toL), four(l, toL), four(l, toL);
+        four(r, toR), four(r, toR), four(r, toR), four(r, toR);
     }
-    for (int c = 0; c < 2; ++c)
-        std::memcpy(out[c], data[c] + next, static_cast<std::size_t>(count) * sizeof(float));
+    for (; count > 0; --count)
+        four(l, toL), four(r, toR);
+    if (rest != 0) // the last four frames, some of them again
+    {
+        F32x4::load(l + rest - 4).store(toL + rest - 4);
+        F32x4::load(r + rest - 4).store(toR + rest - 4);
+    }
+}
+
+// Whether `h` reads its next `count` frames plainly, with one interpolator and no boundary or seam in them. The taps
+// are exact multiples of 2^−15 under the usual rounding mode, so no intermediate can be subnormal and a vector and a
+// scalar read agree.
+bool plainSpan(const Head& h, int count) noexcept
+{
+    if (! h.active || h.finished || h.stock || h.dir != 1 ||
+        (h.interp != InterpolatorKind::Hermite4 && h.interp != InterpolatorKind::Linear) || h.step <= 0 ||
+        h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr ||
+        h.buf->format != dsp::SampleFormat::Int16 || h.buf->channels != 2 || count <= 0 || count > kBlockFrames)
+        return false;
+    return (h.loop ? h.loopEndD - h.xfade : h.stopD) - h.d > count * h.step;
+}
+} // namespace
+
+void ReplayWindow::take(Head& h, float* const out[2], int count) noexcept
+{
+    copyFrames(data[0] + next, data[1] + next, out[0], out[1], count);
     next += count;
+    h.d = at += count * step;
+}
+
+bool ReplayWindow::read(const Head& h, float* const out[2], int count) noexcept
+{
+    if (h.d == h.startD) // an attack: the run starts over unless it is this note's
+    {
+        if (holds(h))
+            rewind();
+        else
+        {
+            buffer = h.buf;
+            at = start = h.startD;
+            step = h.step;
+            interp = h.interp;
+            size = next = 0;
+            left = unrepeated == kUnrepeated && ! h.loop; // a loop plays again by itself
+            unrepeated += unrepeated < kUnrepeated;
+        }
+    }
+    else if (left)
+        return false;
+    else if (! holds(h)) // the pitch moved during the note
+    {
+        left = true;
+        return false;
+    }
+    else if (h.d != at) // read elsewhere meanwhile, or a loop's wrap
+    {
+        const auto offset = h.d - start;
+        const int n = offset > 0 && offset <= size * step ? wholeSteps(offset, step) : -1;
+        if (n < 0)
+        {
+            left = true;
+            return false;
+        }
+        next = n;
+        at = h.d;
+    }
+    if (next + count > size)
+        return false;
+    copyFrames(data[0] + next, data[1] + next, out[0], out[1], count);
+    next += count;
+    at += count * step;
     return true;
 }
 
-void HermiteWindow::append(const Head& h, float* const out[2], int count) noexcept
+void ReplayWindow::append(const float* const out[2], int count) noexcept
 {
-    if (size > kFrames - count || h.d < first || h.d - first != size * step)
+    if (left)
         return;
-    for (int c = 0; c < 2; ++c)
-        std::memcpy(data[c] + size, out[c], static_cast<std::size_t>(count) * sizeof(float));
-    size += count;
+    if (next > kFrames - count)
+    {
+        left = true;
+        return;
+    }
+    copyFrames(out[0], out[1], data[0] + next, data[1] + next, count);
+    next += count;
+    at += count * step;
+    size = next; // read() had no more to give
 }
 
-bool readHermiteRange(Head& h, float* const out[2], int count, HermiteWindow& replay) noexcept
+bool ReplayWindow::copy(const Head& h, float* const out[2], int count) const noexcept
 {
-    if (h.loop || h.stock || ! h.active || h.finished || h.dir != 1 || h.interp != InterpolatorKind::Hermite4 ||
-        h.step <= 0 || h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr ||
-        h.buf->format != dsp::SampleFormat::Int16 || h.buf->channels != 2 ||
-        count <= 0 || count > kBlockFrames || std::fegetround() != FE_TONEAREST)
+    const auto offset = h.d - start;
+    if (! holds(h) || size < count || offset < 0 || offset > (size - count) * step)
         return false;
-    const auto advance = count * h.step;
-    if (h.d >= h.stopD || h.stopD - h.d <= advance)
+    const int from = wholeSteps(offset, step);
+    if (from < 0)
         return false;
+    copyFrames(data[0] + from, data[1] + from, out[0], out[1], count);
+    return true;
+}
 
+bool readReplayRange(Head& h, float* const out[2], int count, ReplayWindow& replay) noexcept
+{
+    if (std::fegetround() != FE_TONEAREST)
+        return false;
+    if (h.d == replay.start && replay.holds(h)) // played again
+        replay.rewind();
+    if (replay.ready(h, count))
+    {
+        replay.take(h, out, count);
+        return true;
+    }
+    if (replay.passed(h) || ! plainSpan(h, count))
+        return false;
     if (! replay.read(h, out, count))
     {
         readFrames(h.buf, h.d, h.step, h.interp, out, count);
-        replay.append(h, out, count);
+        replay.append(out, count);
     }
-    h.d += advance;
+    h.d += count * h.step;
     return true;
 }
 
-bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle, HermiteWindow* replay) noexcept
+bool copyReplayRange(Head& h, float* const out[2], int count, const ReplayWindow& replay) noexcept
+{
+    if (! replay.holds(h) || ! plainSpan(h, count) || std::fegetround() != FE_TONEAREST || ! replay.copy(h, out, count))
+        return false;
+    h.d += count * h.step;
+    return true;
+}
+
+bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle, ReplayWindow* replay) noexcept
 {
     if (! h.active || h.finished || h.stock || h.interp != InterpolatorKind::Hermite4 || h.dir != 1 ||
         h.step <= 0 || h.step == kOne || h.step > 2 * kOne || h.d < 0 || h.buf == nullptr || h.buf->channels != 2)
@@ -488,9 +588,8 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
     }
     else if (b.format == dsp::SampleFormat::Int16)
     {
-        // Only one-shot packed reads under the usual rounding mode populate the window.
-        // Their taps are exact multiples of 2^-15 and no intermediate can be subnormal.
-        if (replay != nullptr && (h.loop || std::fegetround() != FE_TONEAREST))
+        // Only packed reads under the usual rounding mode populate the window (plainSpan).
+        if (replay != nullptr && (replay->passed(h) || std::fegetround() != FE_TONEAREST))
             replay = nullptr;
         if (replay != nullptr && replay->read(h, out))
         {
@@ -502,7 +601,7 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
             const float* src[2] = {view, view + dsp::viewStride(b.frames)};
             kernels::vector::hermiteBlock(src, h.d, h.step, out, kBlockFrames, cycle);
             if (replay != nullptr)
-                replay->append(h, out);
+                replay->append(out);
             h.d += advance;
             return true;
         }
@@ -522,7 +621,7 @@ bool readHermiteBlock(Head& h, float* const out[2], kernels::HermiteCycle* cycle
         const float* src[2] = {window[0], window[1]};
         kernels::vector::hermiteBlock(src, h.d - first * kOne, h.step, out, kBlockFrames, cycle);
         if (replay != nullptr)
-            replay->append(h, out);
+            replay->append(out);
     }
     else
         return false;

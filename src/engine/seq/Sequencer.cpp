@@ -1143,7 +1143,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             GenStep* gs = generate ? &genStep(spec, stored, s, len, clock, t) : nullptr;
             if (gs != nullptr && gs->heard)
                 continue;
-            const GenDecision d = gs != nullptr ? heardDecision(*gs, spec, stored, t) : GenDecision {};
+            static constexpr GenDecision kStored {};
+            const GenDecision d = gs != nullptr ? heardDecision(*gs, spec, stored, t) : kStored;
             if (gs != nullptr)
                 dressStep(c, spec, d);
             const int own = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
@@ -1227,7 +1228,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 continue;
             if (clipEdge)
                 clipEdge->play = true;
-            notes::NoteEvent e {};
+            static constexpr notes::NoteEvent kStep {};
+            notes::NoteEvent e = kStep; // copied whole: field by field GCC clears it with a call first
             e.track = static_cast<std::uint8_t>(t);
             e.velocity = c.velocity;
             e.semitones = 0;

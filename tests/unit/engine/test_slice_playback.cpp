@@ -11,6 +11,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
 #include <algorithm>
 #include <cmath>
 
@@ -111,6 +112,65 @@ TEST_CASE("slice.playback: 16 pads in SLICE mode play the sample's equal sixteen
     for (int t = 0; t < kTracks; ++t)
         if (t != 3)
             CHECK(s.r->src(t).voice().active() == false); // only the selected track
+}
+
+TEST_CASE("slice.playback: a step on a slice the grid does not have leaves a full block of notes alone", "[slice]")
+{
+    // Eight notes fill what a block can start; the ninth's slice does not exist.
+    constexpr int track = 3;
+    const TestBuffer buf(noise(kFrames));
+    std::array<float, model::kLockSlotCount> values {};
+    values[static_cast<std::size_t>(model::LockSlot::Slice)] = 63.0f;
+    const engine::notes::LockSet missing {std::uint64_t {1} << static_cast<int>(model::LockSlot::Slice), values.data(),
+                                          nullptr};
+    const auto play = [&](bool ninth) {
+        SliceRig s(track);
+        s.r->src(track).setSample(buf.get());
+        s.install(track, Grid {}, kFrames);
+        for (int i = 0; i < engine::sources::SampleInstrument::kMaxStarts; ++i)
+            REQUIRE(s.r->router.push(Rig::event(track, NoteKind::On, 6 * i)));
+        if (ninth)
+        {
+            auto e = Rig::event(track, NoteKind::On, 60);
+            e.locks = &missing;
+            REQUIRE(s.r->router.push(e));
+        }
+        s.r->blocks(4);
+        return s.r->history[track];
+    };
+    const auto eight = play(false);
+    CHECK(play(true) == eight);
+    CHECK(*std::max_element(eight.begin() + 64, eight.end()) > 0.0f);
+}
+
+TEST_CASE("slice.playback: a note without frame locks follows the knobs, whatever the note before it locked", "[slice]")
+{
+    constexpr int track = 3;
+    const TestBuffer buf(noise(kFrames));
+    std::array<float, model::kLockSlotCount> values {};
+    values[static_cast<std::size_t>(model::LockSlot::Length)] = static_cast<float>(kFrames / 2);
+    const engine::notes::LockSet locked {std::uint64_t {1} << static_cast<int>(model::LockSlot::Length), values.data(),
+                                         nullptr};
+    const auto play = [&](bool lockFirst) {
+        SliceRig s(track);
+        s.r->src(track).setSample(buf.get());
+        auto first = Rig::event(track, NoteKind::On, 0);
+        first.locks = lockFirst ? &locked : nullptr;
+        REQUIRE(s.r->router.push(first));
+        s.r->blocks(4);
+        REQUIRE(s.r->router.push(Rig::event(track, NoteKind::On, 0)));
+        s.r->blocks(4); // the first note has faded out
+        engine::voice::PlaybackParams shorter;
+        shorter.region.length = 6 * kBlockFrames;
+        s.r->src(track).setPlayback(shorter);
+        s.r->blocks(6);
+        const auto& out = s.r->history[track];
+        return std::vector<float>(out.begin() + 7 * kBlockFrames, out.end());
+    };
+    const auto plain = play(false);
+    CHECK(plain[kBlockFrames - 1] != 0.0f);
+    CHECK(std::all_of(plain.begin() + 4 * kBlockFrames, plain.end(), [](float x) { return x == 0.0f; }));
+    CHECK(play(true) == plain);
 }
 
 TEST_CASE("slice.playback: LFO START and LENGTH stay inside the triggered slice", "[slice][sample-region-lfo]")

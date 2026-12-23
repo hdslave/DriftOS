@@ -79,6 +79,16 @@ public:
     void setOption(int slot, int type, int which, int v) noexcept; // the descriptor's options[which]
     void applyScene(const FxSlotState& scene) noexcept;            // FX-004/045, at the switch block
     void applyStepLocks(int track, const FxStepLocks&) noexcept;   // FX-079: locked, latched or stored value, every k
+    // Whether applyStepLocks could do anything on the track: an insert slot is loaded (an empty one holds no lock state).
+    // Most tracks play without effects, and every note asks.
+    bool takesStepLocks(int track) const noexcept
+    {
+        int all = -1; // negative while every slot is
+        for (int u = 0; u < kInsertUnits; ++u)
+            all &= pendingType(insertSlot(track, u));
+        return all >= 0;
+    }
+    int pendingType(int s) const noexcept { return pending_[static_cast<std::size_t>(s)]; } // slot(s).pending()
     void releaseLatches() noexcept;                                // every LATCH lock ends (gliding back)
     void setModulation(int track, int unit, int type, int k, float amount) noexcept; // FX-084
     void setFxMode(::fx::FxMode) noexcept;                                           // FX-008/009
@@ -271,7 +281,7 @@ private:
 
     // Contiguous slot status for the mixer and UI. Reads occur outside the parallel render.
     std::array<bool, kFxSlots> running_ {};
-    std::array<std::int8_t, kFxSlots> current_ {};
+    std::array<std::int8_t, kFxSlots> current_ {}, pending_ {};
     std::array<std::unique_ptr<::fx::FxProcessor>, kFxSlots> owned_{}; // fixed: the processors live as long as the bank
     std::array<std::atomic<::fx::FxProcessor*>, kFxSlots> slots_{};     // which one each slot runs (exchangeInserts)
     static constexpr int kBusHooks = 2; // SEND and MASTER
