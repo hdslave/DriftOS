@@ -9,13 +9,17 @@
 #include "app/views/Areas.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "domain/Performer.h"
 #include "edit/CommandBus.h"
 #include "engine/BlockContext.h"
 #include "engine/Engine.h"
+#include "engine/notes/TrackSettings.h"
+#include "gui/screens/sequence/SequenceView.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <vector>
@@ -167,4 +171,60 @@ TEST_CASE("track live: no engine, no live values", "[app][track-live]")
     app::registerTrackArea(router, ctx);
     float v = 0;
     CHECK_FALSE(router.values().liveOf("track.volume", 0, v));
+}
+
+TEST_CASE("track live: the roll grows each held key of a recorded chord until its own release",
+          "[app][track-live][chord-notes]")
+{
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[0].type = model::TrackType::Plugin;
+    scene.tracks[0].midi.notes[0] = 48;
+    scene.tracks[0].seq.transpose = 2; // playback adds it again: a step stores the key without it
+    Rig r(std::move(project));
+    domain::Performer perf {r.bus, &r.host.bridge()};
+    r.settle();
+    perf.setSelected(0);
+    perf.setPadMode(domain::PadMode::Scale);
+    perf.toggleRecArm();
+    perf.play();
+    r.run(8);
+    const auto note = [&](int pad) { // what a SCALE pad plays, as a step stores it
+        return engine::notes::midiScalePadNote(r.host.engine().router().settings(0, 0), pad) - 2;
+    };
+    const auto held = [&] {
+        const auto* v = static_cast<const gui::screens::SequenceView*>(r.router.view("sequence"));
+        std::vector<gui::RollHold> holds(v->held.begin(), v->held.end());
+        std::sort(holds.begin(), holds.end(), [](const auto& a, const auto& b) { return a.pitch < b.pitch; });
+        return holds;
+    };
+    CHECK(held().empty());
+    perf.padPress(1, 100);
+    r.run(4);
+    auto holds = held();
+    REQUIRE(holds.size() == 1);
+    CHECK(holds[0].pitch == -1); // a SCALE pad alone sounds the track's chord: the step's every note
+    const int step = holds[0].step;
+    // The step as the recorder writes it once a second pad joins.
+    auto& pat = const_cast<model::Project&>(r.bus.project()).scenes[0].patterns[0];
+    pat.setLock({static_cast<std::uint8_t>(step), 0, model::LockSlot::Note2, 7.0});
+    perf.padPress(5, 100);
+    r.run(4);
+    holds = held();
+    REQUIRE(holds.size() == 2);
+    CHECK(holds[0].pitch == note(1));
+    CHECK(holds[1].pitch == note(5));
+    CHECK(holds[0].length > holds[1].length);
+    perf.padRelease(1);
+    r.run(4);
+    holds = held();
+    REQUIRE(holds.size() == 1);
+    CHECK(holds[0].pitch == note(5));
+    perf.padRelease(5);
+    perf.setPadMode(domain::PadMode::Play);
+    perf.padPress(0, 100); // not pitched: the step's every note
+    r.run(4);
+    holds = held();
+    REQUIRE(holds.size() == 1);
+    CHECK(holds[0].pitch == -1);
 }

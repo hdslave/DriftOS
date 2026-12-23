@@ -734,7 +734,7 @@ TEST_CASE("DriftNet route follows Utility only without an explicit launch settin
         prefs.set("driftnet.transport", 0, 0);
         route->frame(prefs, std::nullopt);
         // The IP is unchanged. Only a fresh RTP packet proves the new
-        // sender is ready after the manual route's settling interval.
+        // sender is ready.
         REQUIRE(type(98, true) == 98);
         CHECK(reaches(route, "127.0.0.1") == "127.0.0.1");
     }
@@ -759,6 +759,34 @@ TEST_CASE("DriftNet route follows Utility only without an explicit launch settin
     std::array<engine::StereoBlock, base::kTracks> tracks {};
     bad->tap.capture(tracks, 0xffff, nullptr);
     CHECK_FALSE(bad->tap.consume([](const auto&) {}));
+}
+
+TEST_CASE("DriftNet starts a manual route at once when it is chosen", "[driftnet]")
+{
+    // The menu writes a choice on the push only, so no intermediate one has to be waited out.
+    app::SettingsValues prefs;
+    prefs.set("driftnet.mode", 0, 0);
+    prefs.set("driftnet.ip1", 0, 127);
+    prefs.set("driftnet.ip4", 0, 1);
+    Route route(64, base::threads::ThreadMap {}, "", "", true);
+    route.frame(prefs, std::nullopt);
+    auto fastest = std::numeric_limits<std::int64_t>::max();
+    // A busy machine can delay one start, but not each of ten.
+    for (int i = 0; i < 10 && fastest >= 250'000'000; ++i)
+    {
+        prefs.set("driftnet.mode", 0, 1);
+        const auto chosen = base::os::monotonicNs();
+        route.frame(prefs, std::nullopt);
+        while (route.status() != "127.0.0.1" && base::os::monotonicNs() - chosen < 2'000'000'000)
+            base::os::sleepForNs(1'000'000);
+        fastest = std::min(fastest, base::os::monotonicNs() - chosen);
+        prefs.set("driftnet.mode", 0, 0);
+        route.frame(prefs, std::nullopt);
+        while (route.status() != "OFF" && base::os::monotonicNs() - chosen < 4'000'000'000)
+            base::os::sleepForNs(1'000'000);
+        REQUIRE(route.status() == "OFF");
+    }
+    CHECK(fastest < 250'000'000);
 }
 
 TEST_CASE("DriftNet keeps Utility settings saved under the older keys", "[driftnet]")

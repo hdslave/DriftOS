@@ -75,7 +75,8 @@ struct FxMsg
 
 enum class ControlId : std::uint8_t
 {
-    PadMode,          // value = notes::PadMode, flag = suppress pad presses on the fast path
+    PadMode,          // value = notes::PadMode, flag = suppress pad presses on the fast path,
+                      // a = 1: a held step takes the SLICE pads, so they are not recorded
     SelectedTrack,    // a = track
     Shift,            // flag
     Erase,            // a = track, flag = held (SEQ-046)
@@ -222,6 +223,12 @@ struct InsertOrderMsg
     int scene, track;
     base::InsertOrder order;
 };
+struct BusOrderMsg // the order SEND's and MASTER's devices run in
+{
+    int scene;
+    base::SendOrder send;
+    base::MasterOrder master;
+};
 struct PluginKeyMsg
 {
     int scene, track;
@@ -236,6 +243,7 @@ struct AnalogFilterMsg
 };
 
 using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg,
-                               MuteArmMsg, notes::Preview, InsertOrderMsg, PluginKeyMsg, AnalogFilterMsg>;
+                               MuteArmMsg, notes::Preview, InsertOrderMsg, BusOrderMsg, PluginKeyMsg,
+                               AnalogFilterMsg>;
 static_assert(std::is_trivially_copyable_v<EngineMsg>);
 } // namespace engine::bridge

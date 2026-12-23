@@ -12,6 +12,7 @@
 #include "app/views/frame/FrameParts.h"
 #include "domain/Arrangement.h"
 #include "domain/FrameOps.h"
+#include "domain/FxEdits.h"
 #include "domain/InputBpm.h"
 #include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
@@ -343,11 +344,10 @@ struct FrameState
         if (ctx.engine != nullptr && p.settings.playArrangement)
         {
             const auto feed = ctx.engine->feed();
-            if (feed.arrangerRow >= 0 && feed.arrangerRow < n)
-            {
+            arranger.remaining = feed.arrangerRemaining;
+            arranger.repeats = feed.arrangerRepeats;
+            if (feed.arrangerRow < n)
                 arranger.playing = feed.arrangerRow;
-                arranger.remaining = feed.arrangerRemaining;
-            }
         }
         arranger.clipboardHasRow = rows.hasRow();
         return &arranger;
@@ -478,21 +478,18 @@ struct FrameState
     const gui::screens::MixerView* mixerView()
     {
         const auto& scene = project().scenes[at(current().first)];
-        // Each bus chain by its first device, wherever it sits, and how many it holds (DEVICE CHAIN's SEND and
-        // MASTER places).
-        const auto chain = [](const model::EffectSlot& first, const auto& rest, std::string_view& name, int& devices) {
+        // Each bus chain by the device that runs first, wherever it sits, and how many it holds (DEVICE CHAIN's SEND
+        // and MASTER places).
+        const auto chain = [this](const auto& order, std::string_view& name, int& devices) {
             name = "NONE";
             devices = 0;
-            const auto count = [&](const model::EffectSlot& slot) {
-                if (slot.type != model::EffectType::Off && devices++ == 0)
-                    name = domain::frame::effectName(slot.type);
-            };
-            count(first);
-            for (const auto& slot : rest)
-                count(slot);
+            for (const auto slot : order)
+                if (const auto type = domain::fxSlotOf(project(), static_cast<int>(slot), current().first, 0).type;
+                    type != model::EffectType::Off && devices++ == 0)
+                    name = domain::frame::effectName(type);
         };
-        chain(scene.sendFx, scene.sendFxExtra, mixer.sendFx, mixer.sendDevices);
-        chain(scene.masterFx, scene.masterFxExtra, mixer.masterFx, mixer.masterDevices);
+        chain(base::inOrder(base::kSendFxSlots, scene.sendOrder), mixer.sendFx, mixer.sendDevices);
+        chain(base::inOrder(base::kMasterFxSlots, scene.masterOrder), mixer.masterFx, mixer.masterDevices);
         mixer.busPage = busPage;
         mixer.cue = ctx.engine != nullptr ? ctx.engine->engine().cueSelection() : base::CueSelection{};
         return &mixer;

@@ -82,6 +82,17 @@ public:
     virtual void chooseUsbTarget(int index) { (void)index; }
     // PRJ-004 (UTF-8 in): empty = valid, else the reason in UI wording.
     virtual std::string validateName(std::string_view utf8) const = 0;
+    // Why the open project may not be replaced now (CREATE NEW, OPEN): a take still armed, recording or finishing.
+    // Empty = it may. The screens ask before their question; create() and open() check again.
+    virtual std::string blocked() const { return {}; }
+    // The same for IMPORT SCENE into one scene (-1 = the current one): an unsaved take there, or one on its way there.
+    virtual std::string importBlocked(int scene = -1) const
+    {
+        (void) scene;
+        return {};
+    }
+    // The project has takes not saved yet. Replacing it leaves their files in Recordings/.
+    virtual bool unsavedTakes() const { return false; }
     virtual void create(const std::string& name, std::function<void(bool ok, std::string error)> done) = 0;
     virtual void open(const ProjectEntry&, std::function<void(float)> progress,
                       std::function<void(bool ok, std::string message, std::vector<std::string> missing)> done) = 0;

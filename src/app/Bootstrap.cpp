@@ -592,6 +592,7 @@ int run(hal::PlatformSettings settings)
         else
             context.synthPresetFile = std::filesystem::path(atlas).parent_path() / "midi-guide" / "presets.tsv";
         context.samples = &samples;
+        context.waveTables = &waveTables;
         context.document = document.get();
         context.platform = &platform;
         context.settings = &utility;

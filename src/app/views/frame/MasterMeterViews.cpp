@@ -6,7 +6,7 @@
 //                      and MEASURE reach the engine (MasterMeterField::HoldSeconds, PlayingOnly)
 //   meter.output       the signal they measure (MasterMeterField::Source); DRIFTNET is taken where NETWORK MASTER
 //                      (driftnet.master, POST DSI or PRE DSI) takes it. Not kept: a start measures MAIN OUT
-//   meter.source, meter.field, meter.zoom, meter.trail
+//   meter.source, meter.field, meter.zoom, meter.trail, meter.fieldView
 //                      STEREO IMAGE's own; SOURCE reaches the engine (ImageSource)
 //   meter.keepAlive    (command) the page is open (it sends one every 250 ms): the engine measures while they keep
 //                      coming and stops a second after the last (MasterMeterField::Active; the program values stay)

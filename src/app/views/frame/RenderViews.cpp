@@ -13,6 +13,7 @@
 #include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
+#include "app/WaveTables.h"
 #include "app/views/frame/FrameParts.h"
 #include "base/Log.h"
 #include "domain/Render.h"
@@ -216,15 +217,18 @@ private:
                 const base::TrackIndex track {t};
                 return rd::RenderSample {samples->tracks().current(scene, track), samples->sourceBpm(scene, track)};
             };
+        rd::WaveLookup waves; // the tables the pads play: building one here would hold the screen up
+        if (c_.waveTables != nullptr)
+            waves = [live = c_.waveTables](const domain::wave::Source& source) { return live->find(source); };
         const auto& job = queue_[static_cast<std::size_t>(status_.index)];
         if (c_.plugins == nullptr)
         {
-            job_ = std::make_unique<rd::OfflineRender>(c_.bus->project(), job, lookup);
+            job_ = std::make_unique<rd::OfflineRender>(c_.bus->project(), job, lookup, rd::Plugins {}, waves);
             return;
         }
         const auto copy = std::make_unique<model::Project>(c_.bus->project()); // with the PLUGIN slots' states of now
         const auto plugins = c_.plugins->forRender(*copy);
-        job_ = std::make_unique<rd::OfflineRender>(*copy, job, lookup, plugins);
+        job_ = std::make_unique<rd::OfflineRender>(*copy, job, lookup, plugins, waves);
     }
     // The whole batch onto the free tracks (a cancelled or failed batch stays in the library only).
     void place()

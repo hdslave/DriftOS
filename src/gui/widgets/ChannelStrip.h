@@ -90,6 +90,14 @@ public:
         const auto layout = mixerLayout(t, true, hold);
         return {layout.strip.x + 1.6f, layout.meter.y, 51.2f, layout.meter.h};
     }
+    // The number's touch target: the strip's whole column under the meter, up to the next one's, so no pixel around a
+    // number belongs to the strip (which selects its track). Its edges lie half a panel pixel out, between two pixels.
+    static constexpr RectF numberHit(int t) noexcept
+    {
+        const auto l = mixerLayout(t, true, true);
+        const float top = l.meter.y + l.meter.h - 0.8f;
+        return {l.strip.x - 0.8f, top, l.strip.w + 1.6f, l.strip.y + l.strip.h - top};
+    }
     static constexpr RectF classicPanTrack(RectF well) noexcept
     {
         return {well.x + 3.2f, 224, well.w - 6.4f, 3.2f};

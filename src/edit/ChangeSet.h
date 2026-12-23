@@ -6,6 +6,7 @@
 
 #include "base/Limits.h"
 #include "base/Types.h"
+#include "model/RowEdit.h"
 #include "params/Params.h"
 
 #include <bitset>
@@ -48,7 +49,7 @@ enum class Structure : std::uint8_t
     SamplePoolAppend, // new library entries used only by the accompanying track assignments
     Slices,       // only the selected track's slice map
     MidiFx,       // MIDI effect chain on one track
-    InsertOrder,  // one track's insert processing order
+    InsertOrder,  // the order one track's inserts run in; without a track, the scene's SEND and MASTER devices
     AnalogFilter, // routing of the analog slot for this scene
     PluginState,  // instrument, state or preset identity
     PluginHome,   // the two HOME knob assignments, stored without reinstalling the audio scene
@@ -101,17 +102,26 @@ public:
     void add(ParamChange c) { params_.push_back(c); }
     void add(StructuralChange c) { structural_.push_back(c); }
     void add(TrackExchange x) { exchanges_.push_back(x); }
+    void add(model::RowEdit e) { rowEdits_.push_back(e); }
     void merge(const ChangeSet& other);
     void clear() noexcept;
-    bool empty() const noexcept { return params_.empty() && structural_.empty() && exchanges_.empty(); }
-    std::size_t size() const noexcept { return params_.size() + structural_.size() + exchanges_.size(); }
+    bool empty() const noexcept
+    {
+        return params_.empty() && structural_.empty() && exchanges_.empty() && rowEdits_.empty();
+    }
+    std::size_t size() const noexcept
+    {
+        return params_.size() + structural_.size() + exchanges_.size() + rowEdits_.size();
+    }
     // Sorted, each change once. The exchanges keep their order and their repeats (two exchanges compose in order; the
-    // same one twice is none).
+    // same one twice is none), and so do the row edits.
     void normalise();
 
     std::span<const ParamChange> params() const noexcept { return params_; }
     std::span<const StructuralChange> structural() const noexcept { return structural_; }
     std::span<const TrackExchange> exchanges() const noexcept { return exchanges_; }
+    // The arrangement's rows that came, went or moved (besides Structure::Arrangement), in order.
+    std::span<const model::RowEdit> rowEdits() const noexcept { return rowEdits_; }
 
     bool touches(params::ParamId id) const noexcept;
     bool touches(Structure kind) const noexcept;
@@ -121,5 +131,6 @@ private:
     std::vector<ParamChange> params_;
     std::vector<StructuralChange> structural_;
     std::vector<TrackExchange> exchanges_;
+    std::vector<model::RowEdit> rowEdits_;
 };
 } // namespace edit

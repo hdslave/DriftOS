@@ -9,7 +9,9 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <map>
+#include <span>
 
 using namespace seqtest;
 using engine::EngineEvent;
@@ -424,13 +426,15 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     CHECK(r.events.events.empty());
 }
 
-TEST_CASE("seq.record: recNote reports the held recorded key on a note track until its release", "[seq][record]")
+TEST_CASE("seq.record: heldNotes reports a held recorded key on a note track until its release", "[seq][record]")
 {
     Rig r;
     r.setPattern(0, 0, pattern(16, 0, {})); // lint-ok: steps
     r.seq.setGateSteps(0, 2, 1.0f);         // track 2 is a note track (a sample track has no gate)
     r.seq.setRecordArmed(true);
-    CHECK(r.seq.recNote().track == -1); // nothing held yet
+    std::array<engine::seq::HeldNote, 4> held;
+    const auto count = [&] { return r.seq.heldNotes(0, 0, held); };
+    CHECK(count() == 0);
     r.clock.play();
     r.runUntilPpq(0.1);
     NoteEvent pad {};
@@ -441,18 +445,17 @@ TEST_CASE("seq.record: recNote reports the held recorded key on a note track unt
     pad.key = 64;
     pad.noteId = 11;
     r.seq.onLiveHit(pad, false);
-    auto held = r.seq.recNote();
-    CHECK(held.track == 2);
-    CHECK(held.step == 0);
-    CHECK(held.scene == 0);
-    CHECK(held.pattern == 0);
-    CHECK(held.onPpq == Catch::Approx(0.1).margin(0.02));
+    REQUIRE(count() == 1);
+    CHECK(held[0].track == 2);
+    CHECK(held[0].step == 0);
+    CHECK(held[0].onPpq == Catch::Approx(0.1).margin(0.02));
+    CHECK(r.seq.heldNotes(0, 1, held) == 0); // another pattern's roll shows nothing
     r.runUntilPpq(0.5);
-    CHECK(r.seq.recNote().track == 2); // still held across blocks
+    CHECK(count() == 1); // still held across blocks
     pad.kind = NoteKind::Off;
     pad.velocity = 0;
     r.seq.onLiveRelease(pad);
-    CHECK(r.seq.recNote().track == -1); // the release ends the growing note and records its length
+    CHECK(count() == 0); // the release ends the growing note and records its length
     CHECK(r.events.of(EngineEvent::Kind::RecordedLength).size() == 1);
 
     // A sample track (no gate) never holds a recorded key for the roll; REC off and STOP clear a held one too.
@@ -462,19 +465,86 @@ TEST_CASE("seq.record: recNote reports the held recorded key on a note track unt
     sample.track = 0;
     sample.noteId = 12;
     r.seq.onLiveHit(sample, false);
-    CHECK(r.seq.recNote().track == -1);
+    CHECK(count() == 0);
     sample.track = 2;
     sample.noteId = 13;
     r.seq.onLiveHit(sample, false);
-    REQUIRE(r.seq.recNote().track == 2);
+    REQUIRE(count() == 1);
     r.seq.setRecordArmed(false);
-    CHECK(r.seq.recNote().track == -1);
+    CHECK(count() == 0);
     r.seq.setRecordArmed(true);
     r.seq.onLiveHit(sample, false);
-    REQUIRE(r.seq.recNote().track == 2);
+    REQUIRE(count() == 1);
     r.clock.stop();
     r.run(1);
-    CHECK(r.seq.recNote().track == -1); // STOP ends the take's held keys
+    CHECK(count() == 0); // STOP ends the take's held keys
+}
+
+TEST_CASE("seq.record: heldNotes reports every held key of a chord, each until its own release",
+          "[seq][record][chord-notes]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {})); // lint-ok: steps
+    r.seq.setGateSteps(0, 2, 1.0f);
+    r.seq.setGateSteps(0, 3, 1.0f);
+    r.seq.setRecordArmed(true);
+    r.clock.play();
+    const auto press = [&](double ppq, int track, int key, int id) {
+        r.runUntilPpq(ppq);
+        NoteEvent e {};
+        e.kind = NoteKind::On;
+        e.source = NoteSource::Pad;
+        e.track = static_cast<std::uint8_t>(track);
+        e.velocity = 90;
+        e.key = static_cast<std::uint8_t>(key);
+        e.semitones = static_cast<std::int8_t>(key - 60);
+        e.noteId = id;
+        r.seq.onLiveHit(e, true);
+        return e;
+    };
+    auto first = press(0.10, 2, 60, 11);
+    auto second = press(0.11, 2, 64, 12); // the same step: a chord
+    (void)press(1.0, 3, 67, 13);          // another track, while the chord is held
+    auto later = press(1.5, 2, 72, 14);   // the chord's track again, a later step
+    std::array<engine::seq::HeldNote, 8> held;
+    REQUIRE(r.seq.heldNotes(0, 0, held) == 4);
+    CHECK(held[0].track == 2);
+    CHECK(held[0].step == 0);
+    CHECK(held[0].pitched);
+    CHECK(held[0].semitones == 0);
+    CHECK(held[0].onPpq == Catch::Approx(0.10).margin(0.005));
+    CHECK(held[1].track == 2);
+    CHECK(held[1].step == 0);
+    CHECK(held[1].semitones == 4);
+    CHECK(held[1].onPpq == Catch::Approx(0.11).margin(0.005));
+    CHECK(held[2].track == 3);
+    CHECK(held[2].step == 4);
+    CHECK(held[3].track == 2);
+    CHECK(held[3].step == 6);
+    CHECK(r.seq.heldNotes(0, 0, std::span(held).first(2)) == 2); // never past the caller's room
+    for (auto* e : {&second, &later})
+    {
+        e->kind = NoteKind::Off;
+        r.seq.onLiveRelease(*e);
+    }
+    REQUIRE(r.seq.heldNotes(0, 0, held) == 2);
+    CHECK(held[0].semitones == 0); // the chord's first key goes on
+    const auto lengths = r.events.of(EngineEvent::Kind::RecordedLength); // each release names its key
+    REQUIRE(lengths.size() == 2);
+    CHECK(lengths[0].pitched);
+    CHECK(lengths[0].semitones == 4);
+    CHECK(lengths[1].semitones == 12);
+    // The same key again on the step, from another source: one note, from its first press.
+    first.noteId = 15;
+    first.source = NoteSource::Midi;
+    r.runUntilPpq(4.02);
+    r.seq.onLiveHit(first, true);
+    first.noteId = 16;
+    first.source = NoteSource::Pad;
+    r.runUntilPpq(4.04);
+    r.seq.onLiveHit(first, true);
+    REQUIRE(r.seq.heldNotes(0, 0, held) == 2);
+    CHECK(held[0].onPpq == Catch::Approx(0.10).margin(0.005));
 }
 
 TEST_CASE("seq.record: a SLICE-mode pad hit records the slice it played; other hits record none", "[seq][record]")

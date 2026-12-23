@@ -119,16 +119,20 @@ public:
     virtual ~LeaveGuard() = default;
     // Asked before the screen is left for `target` (empty = BACK): false = stay (the guard shows its own question).
     virtual bool mayLeave(std::string_view target) = 0;
-    // Asked before the context bar's BACK button (slot A, on screen) leaves the screen for `target` (never empty).
-    // A guard whose BACK acts inside its screen first (BROWSE's folder up) overrides this so the button leaves at
-    // once; the default is the BACK key's answer.
-    virtual bool mayLeaveFromBackButton(std::string_view target)
-    {
-        (void)target;
-        return mayLeave({});
-    }
+    // Where the context bar's BACK button (slot A) goes at once, without asking mayLeave: for a screen whose BACK key
+    // acts inside it first (BROWSE's folder up). Empty = the button does what the BACK key does.
+    virtual std::string_view backButtonTarget() const { return {}; }
     // Called before project undo/redo so uncommitted inline edits or key captures do not linger on screen.
     virtual void cancelInlineEdit() {}
+};
+
+// A body with a control that acts for as long as it is pressed (an effect's KILL INPUT).
+class HoldOwner
+{
+public:
+    virtual ~HoldOwner() = default;
+    // A popup opened over the body and takes the release: end the hold now, without the edit a short press makes.
+    virtual void releaseHold() = 0;
 };
 
 // A body that holds on to the selected track: a pad of a track it does not take still plays, but the selection (and so

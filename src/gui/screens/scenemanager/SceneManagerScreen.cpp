@@ -1116,6 +1116,8 @@ private:
 
     void importScene(ProjectSource& source, int scene)
     {
+        if (const auto why = source.importBlocked(scene); ! why.empty()) // before the list and its question
+            return toast(*shell_, why);
         auto cancelled = std::make_shared<bool>(false);
         auto* progress = shell_->showProgress({"FINDING SCENES", {}, true, [cancelled] { *cancelled = true; }});
         if (progress)

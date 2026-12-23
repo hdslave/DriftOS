@@ -536,7 +536,7 @@ TEST_CASE("source popup: UTILITY › SYNC › AUDIO IN SOURCE picks the input ta
     CHECK(fx.drewText("USB 5/6 \xC2\xB7 Scarlett 8i6 USB (NOT CONNECTED)"));
 }
 
-TEST_CASE("SAMPLING/EDIT keeps a running take's track selected; with no take the selection moves", "[gui][sampling]")
+TEST_CASE("SAMPLING/EDIT lets the selection move from a running take, not from one being finished", "[gui][sampling]")
 {
     auto hub = std::make_unique<base::capture::CaptureHub>(); // outlives the screen, which reads it as it closes
     SamplingFixture fx;
@@ -552,14 +552,15 @@ TEST_CASE("SAMPLING/EDIT keeps a running take's track selected; with no take the
     {
         st.state = static_cast<std::int32_t>(busy);
         fx.shell->selectTrack(6); // TRACK + pad, or any other selection
+        CHECK(fx.shell->state().selectedTrack == 6);
+        fx.shell->selectTrack(3); // and back
         CHECK(fx.shell->state().selectedTrack == 3);
     }
-    st.takeScene = st.takeScene + 1; // a take in another scene is not this screen's
-    fx.shell->selectTrack(6);
-    CHECK(fx.shell->state().selectedTrack == 6);
-    fx.shell->selectTrack(3);
-    st.takeScene = st.takeScene - 1;
     st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
+    fx.sampling.finishingTrack = 2;
+    fx.shell->selectTrack(6);
+    CHECK(fx.shell->state().selectedTrack == 3);
+    fx.sampling.finishingTrack = -1;
     fx.shell->selectTrack(6);
     CHECK(fx.shell->state().selectedTrack == 6);
     fx.sampling.hub = nullptr;

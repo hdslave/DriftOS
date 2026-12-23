@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 using engine::Engine;
@@ -537,6 +538,301 @@ TEST_CASE("instrument: UNFREEZE plays on what the live track would still be soun
         case Case::Dry: CHECK(live.held() == std::vector<int> {5}); break;
         default: CHECK(live.held().empty()); break;
     }
+}
+
+namespace
+{
+// The keys 60, 64 and 67 for every trigger, with a length of their own for the first and the last.
+struct ShortNotes final : engine::notes::PluginPlaySource
+{
+    engine::notes::PluginPlay pluginPlay(const engine::notes::NoteEvent& on) const noexcept override
+    {
+        engine::notes::PluginPlay play;
+        play.velocity = on.velocity;
+        play.keys = {60 + on.semitones, 64 + on.semitones, 67 + on.semitones, -1, -1, -1, -1, -1};
+        play.own.any = true;
+        play.own.lengths = {100, 0, 700};
+        play.own.velocities = {20, 0, 0};
+        return play;
+    }
+};
+// Everything a plug-in is sent, in the order it is sent.
+class Sent final : public engine::sources::InstrumentSource
+{
+public:
+    void push(const engine::notes::NoteEvent& e) noexcept override { events.push_back(e); }
+    void allNotesOff(int) noexcept override { ++allOffs; }
+    bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+    bool sounding() const noexcept override { return false; }
+    std::vector<engine::notes::NoteEvent> events;
+    int allOffs = 0;
+};
+} // namespace
+
+TEST_CASE("instrument: a chord note with a length of its own ends before its trigger, once",
+          "[engine][plugin][chord-notes]")
+{
+    using engine::notes::NoteEvent;
+    using engine::notes::NoteKind;
+    using engine::notes::TrackType;
+    constexpr int kTrack = 3, kOther = 9;
+    ShortNotes chord;
+    engine::sources::SourceBank bank;
+    bank.prepare(48000.0, engine::kBlockFrames);
+    bank.setPluginPlay(&chord);
+    engine::BlockContext ctx;
+    bank.setContext(&ctx);
+    Sent plugin, other;
+    bank.setType(kTrack, TrackType::Plugin);
+    bank.setInstrument(kTrack, &plugin, false);
+    const auto note = [&](NoteKind kind, std::int32_t id, int frame, int semitones = 0, std::int32_t gate = 1000) {
+        NoteEvent e {};
+        e.kind = kind;
+        e.track = kTrack;
+        e.noteId = id;
+        e.velocity = kind == NoteKind::On ? 90 : 0;
+        e.semitones = static_cast<std::int8_t>(semitones);
+        e.frame = static_cast<std::uint8_t>(frame);
+        e.source = engine::notes::NoteSource::Sequencer;
+        e.gateFrames = kind == NoteKind::On ? gate : 0;
+        return e;
+    };
+    // The next block's start: its short notes end first, as Engine::stepProducers runs them.
+    const auto block = [&] {
+        ++ctx.blockIndex;
+        plugin.events.clear();
+        bank.endOwnNotes();
+    };
+    const auto keys = [](const std::vector<NoteEvent>& events, NoteKind kind) {
+        std::vector<int> k;
+        for (const auto& e : events)
+            if (e.kind == kind)
+                k.push_back(60 + e.semitones);
+        return k;
+    };
+    ctx.blockIndex = 50; // (a clock that has run)
+    bank.push(note(NoteKind::On, 1, 10));
+    REQUIRE(plugin.events.size() == 3);
+    CHECK(plugin.events[0].velocity == 20);
+    CHECK(plugin.events[1].velocity == 90);
+    const auto first = plugin.events[0].noteId, last = plugin.events[2].noteId;
+    CHECK(bank.pluginNotesHeld() == 3);
+    block(); // frames 64–127 after the chord's block
+    SECTION("on its frame, the trigger's Off ends the rest")
+    {
+        REQUIRE(plugin.events.size() == 1);
+        CHECK(plugin.events[0].kind == NoteKind::Off);
+        CHECK(plugin.events[0].noteId == first);
+        CHECK(plugin.events[0].semitones == 0);
+        CHECK(plugin.events[0].frame == 10 + 100 - 64);
+        CHECK(plugin.events[0].track == kTrack);
+        for (int b = 2; b <= 10; ++b)
+        {
+            block();
+            CHECK(plugin.events.empty());
+        }
+        block();
+        REQUIRE(plugin.events.size() == 1);
+        CHECK(plugin.events[0].noteId == last);
+        CHECK(plugin.events[0].semitones == 7);
+        CHECK(plugin.events[0].frame == 10 + 700 - 11 * 64);
+        bank.push(note(NoteKind::Off, 1, 0));
+        CHECK(keys(plugin.events, NoteKind::Off) == std::vector<int> {67, 64}); // 67 by itself, then the trigger's Off
+        CHECK(bank.pluginNotesHeld() == 0);
+    }
+    SECTION("a key played again on that frame starts after its Off")
+    {
+        bank.push(note(NoteKind::On, 2, 46));
+        REQUIRE(plugin.events.size() == 4);
+        CHECK(plugin.events[0].kind == NoteKind::Off);
+        CHECK(plugin.events[0].frame == 46);
+        CHECK(plugin.events[1].kind == NoteKind::On);
+        CHECK(plugin.events[1].frame == 46);
+        CHECK(plugin.events[1].semitones == 0);
+    }
+    SECTION("a trigger that ends sooner (a repeat) takes every note with it")
+    {
+        block();
+        bank.push(note(NoteKind::On, 2, 0, 12, 50));
+        bank.push(note(NoteKind::Off, 2, 50));
+        CHECK_THAT(keys(plugin.events, NoteKind::Off), Catch::Matchers::UnorderedEquals(std::vector<int> {72, 76, 79}));
+        block();
+        block();
+        CHECK(plugin.events.empty());
+        CHECK(bank.pluginNotesHeld() == 2);
+    }
+    SECTION("nothing of it comes after a choke, ALL OFF, another plug-in, a track type or a MIDI FX chain")
+    {
+        const int how = GENERATE(0, 1, 2, 3, 4);
+        CAPTURE(how);
+        if (how == 0)
+            bank.push(note(NoteKind::Choke, engine::notes::kNoNote, 0));
+        else if (how == 1)
+            bank.push(note(NoteKind::AllOff, engine::notes::kNoNote, 0));
+        else if (how == 2)
+            bank.setInstrument(kTrack, &other, false);
+        else if (how == 3)
+            bank.setType(kTrack, TrackType::Sample);
+        else
+            bank.setNoteDivert(1u << kTrack);
+        if (how == 4)
+            CHECK_THAT(keys(plugin.events, NoteKind::Off), Catch::Matchers::UnorderedEquals(std::vector<int> {60, 64, 67}));
+        CHECK(bank.pluginNotesHeld() == 0);
+        for (int b = 0; b < 12; ++b)
+        {
+            block();
+            CHECK(plugin.events.empty());
+        }
+        CHECK(other.events.empty());
+    }
+    SECTION("the track exchanged: on its plug-in, on the other lane")
+    {
+        bank.setType(kOther, TrackType::Plugin);
+        bank.setInstrument(kOther, &other, false);
+        bank.exchangeTracks(kTrack, kOther);
+        for (int b = 2; b <= 11; ++b)
+            block();
+        REQUIRE(plugin.events.size() == 1);
+        CHECK(plugin.events[0].noteId == last);
+        CHECK(plugin.events[0].track == kOther);
+        CHECK(other.events.empty());
+    }
+    SECTION("a full track ends its oldest trigger, own lengths or not")
+    {
+        for (int k = 0; k < 11; ++k)
+            bank.push(note(NoteKind::On, 10 + k, 0, k - 40));
+        CHECK(bank.pluginNotesHeld() <= engine::sources::SourceBank::kPluginNotesPerTrack);
+        std::vector<std::int32_t> open;
+        const auto count = [&] {
+            for (const auto& e : plugin.events)
+                if (e.kind == NoteKind::On)
+                    open.push_back(e.noteId);
+                else if (e.noteId != first && e.noteId != last) // (started before)
+                {
+                    const auto it = std::find(open.begin(), open.end(), e.noteId);
+                    if (it != open.end())
+                        open.erase(it);
+                    else
+                        CHECK(e.semitones == 4); // the first chord's middle note
+                }
+        };
+        count();
+        for (int b = 0; b < 12; ++b)
+        {
+            block();
+            count();
+        }
+        CHECK(open.size() == static_cast<std::size_t>(bank.pluginNotesHeld())); // the middle notes
+        for (int k = 0; k < 11; ++k)
+            bank.push(note(NoteKind::Off, 10 + k, 0));
+        CHECK(bank.pluginNotesHeld() == 0);
+    }
+}
+
+TEST_CASE("instrument: UNFREEZE leaves out a chord's notes whose own length is over and ends the others on time",
+          "[engine][plugin][pluginfreeze][chord-notes]")
+{
+    using engine::notes::NoteEvent;
+    using engine::notes::NoteKind;
+    using engine::notes::TrackType;
+    constexpr int kTrack = 3;
+    ShortNotes chord;
+    engine::sources::SourceBank bank;
+    bank.prepare(48000.0, engine::kBlockFrames);
+    bank.setPluginPlay(&chord);
+    engine::BlockContext ctx;
+    ctx.playing = true;
+    ctx.blockIndex = 20;
+    bank.setContext(&ctx);
+    Sent plugin;
+    bank.setInstrument(kTrack, &plugin, false);
+    bank.freezeState(0, kTrack, true, false, 1);
+    NoteEvent on {};
+    on.track = kTrack;
+    on.noteId = 7;
+    on.velocity = 90;
+    on.frame = 10;
+    on.source = engine::notes::NoteSource::Sequencer;
+    on.gateFrames = 1000;
+    bank.push(on);
+    on.noteId = 8; // a second chord two blocks later, all of it still to be heard
+    on.semitones = 12;
+    ctx.blockIndex = 22;
+    bank.push(on);
+    CHECK(plugin.events.empty());
+    ctx.blockIndex = 23; // 182 frames into the first chord, 54 into the second
+    bank.setType(kTrack, TrackType::Plugin);
+    bank.freezeState(0, kTrack, false, true, 1);
+    bank.chaseThaws(true);
+    std::vector<int> keys;
+    for (const auto& e : plugin.events)
+        keys.push_back(60 + e.semitones);
+    CHECK(keys == std::vector<int> {64, 67, 72, 76, 79}); // not the first chord's lowest
+    std::vector<int> ended;
+    std::vector<std::int64_t> at; // frames from the first chord
+    for (int b = 0; b < 16; ++b)
+    {
+        plugin.events.clear();
+        bank.endOwnNotes();
+        for (const auto& e : plugin.events)
+        {
+            ended.push_back(60 + e.semitones);
+            at.push_back(static_cast<std::int64_t>(ctx.blockIndex - 20) * 64 + e.frame - 10);
+        }
+        ++ctx.blockIndex;
+    }
+    CHECK(ended == std::vector<int> {72, 67, 79});
+    CHECK(at == std::vector<std::int64_t> {228, 700, 828});
+    CHECK(bank.pluginNotesHeld() == 2);
+}
+
+TEST_CASE("instrument: a chord note's own length counts from its trigger through a second UNFREEZE",
+          "[engine][plugin][pluginfreeze][chord-notes]")
+{
+    using engine::notes::TrackType;
+    constexpr int kTrack = 3;
+    ShortNotes chord; // 60 for 100 frames, 64 as long as the trigger, 67 for 700 frames
+    engine::sources::SourceBank bank;
+    bank.prepare(48000.0, engine::kBlockFrames);
+    bank.setPluginPlay(&chord);
+    engine::BlockContext ctx;
+    ctx.playing = true;
+    ctx.blockIndex = 20;
+    bank.setContext(&ctx);
+    Sent plugin;
+    bank.setInstrument(kTrack, &plugin, false);
+    const auto freeze = [&](bool frozen) {
+        bank.setType(kTrack, frozen ? TrackType::Sample : TrackType::Plugin);
+        bank.freezeState(0, kTrack, frozen, ! frozen, 1);
+        bank.chaseThaws(true);
+    };
+    freeze(true);
+    engine::notes::NoteEvent on {};
+    on.track = kTrack;
+    on.noteId = 7;
+    on.velocity = 90;
+    on.frame = 10;
+    on.source = engine::notes::NoteSource::Sequencer;
+    on.gateFrames = 1000;
+    bank.push(on);
+    std::vector<std::pair<int, std::int64_t>> started, ended; // the key, its frame from the trigger
+    for (; ctx.blockIndex < 36; ++ctx.blockIndex)
+    {
+        if (ctx.blockIndex == 23 || ctx.blockIndex == 28)
+            freeze(false);
+        else if (ctx.blockIndex == 26)
+            freeze(true);
+        bank.endOwnNotes();
+        for (const auto& e : plugin.events)
+            if (e.kind == engine::notes::NoteKind::On || e.kind == engine::notes::NoteKind::Off)
+                (e.kind == engine::notes::NoteKind::On ? started : ended)
+                    .push_back({60 + e.semitones, static_cast<std::int64_t>(ctx.blockIndex - 20) * 64 + e.frame - 10});
+        plugin.events.clear();
+    }
+    CHECK(started == std::vector<std::pair<int, std::int64_t>> {{64, 182}, {67, 182}, {64, 502}, {67, 502}});
+    REQUIRE_FALSE(ended.empty());
+    CHECK(ended.back().first == 67);
+    CHECK(ended.back().second == 700);
 }
 
 namespace

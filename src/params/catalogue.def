@@ -775,3 +775,18 @@ APP_PARAM(ProjectMasterVolumePerScene, APP_ON(Project, ProjectSettings, masterVo
 APP_PARAM(ProjectRetriggerSwing, APP_ON(Project, ProjectSettings, retriggerSwing, settings.retriggerSwing),
     .key = "project.retriggerSwing", .label = "RETRIGGER SWING", .shortLabel = "RTRG SW", .group = "TRANSPORT",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
+
+// A chord note's own values on a step (model::kNoteVelSlots, kNoteLenSlots): note data, on no parameter page.
+#define APP_CHORD_NOTE(n)                                                                                                \
+    APP_PARAM(Note##n##Velocity, APP_LOCK_ONLY,                                                                          \
+        .key = "midi.note" #n ".velocity", .label = "NOTE" #n " VELOCITY", .shortLabel = "N" #n " VELO",                 \
+        .group = "MIDI NOTE", .type = ParamType::Continuous, .minValue = 0, .maxValue = 1, .defaultValue = 1,            \
+        .flags = kLockable | kLockOnly, .scope = ParamScope::Track, .lockSlot = model::LockSlot::NoteVel##n)             \
+    APP_PARAM(Note##n##Length, APP_LOCK_ONLY,                                                                            \
+        .key = "midi.note" #n ".length", .label = "NOTE" #n " LENGTH", .shortLabel = "N" #n " LEN",                      \
+        .group = "MIDI NOTE", .type = ParamType::Continuous, .minValue = 0.25, .maxValue = 64, .defaultValue = 64,       \
+        .coarseStep = 0.25, .fineStep = 0.25, .unit = "STEP", .flags = kLockable | kLockOnly,                            \
+        .scope = ParamScope::Track, .lockSlot = model::LockSlot::NoteLen##n)
+APP_CHORD_NOTE(1) APP_CHORD_NOTE(2) APP_CHORD_NOTE(3) APP_CHORD_NOTE(4)
+APP_CHORD_NOTE(5) APP_CHORD_NOTE(6) APP_CHORD_NOTE(7) APP_CHORD_NOTE(8)
+#undef APP_CHORD_NOTE

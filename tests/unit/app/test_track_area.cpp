@@ -51,6 +51,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -185,19 +186,57 @@ TEST_CASE("track area: seq.quantizeNotes snaps the roll's notes and seq.confirmC
     auto& pat = a.edit().scenes[0].patterns[0];
     pat.length = 32;
     pat.cells[0][1].trig = model::Trig::Full;
-    pat.cells[0][1].offset = 18; // 45 ticks: 1/32 grid → 60 ticks = +24
+    pat.cells[0][1].offset = 18; // nearest 1/32 line: +24
     pat.cells[0][17].trig = model::Trig::Full;
-    // b = grid ticks | ((swing + 50) << 8), c = (bar << 16) | mask.
-    CHECK(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10));
+    // b = grid in 1/48 step | ((swing + 50) << 8), c = (bar << 16) | mask.
+    CHECK(a.cmd("seq.quantizeNotes", 0, 24 | (50 << 8), 0b10));
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].offset == 24);
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].offset == 0);
-    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10)); // already on the grid: no undo step
+    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 24 | (50 << 8), 0b10)); // already on the grid: no undo step
     CHECK(a.cmd("seq.confirmClear", 0, -1, 0)); // SHIFT + CLEAR: every bar of the track's pattern
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].empty());
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].empty());
     CHECK_FALSE(a.cmd("seq.confirmClear", 0, -1, 0)); // nothing left to clear
     REQUIRE(a.bus.undo()); // the all-bars clear was one undo step
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].trig == model::Trig::Full);
+}
+
+TEST_CASE("track area: the roll shows and edits each chord note's own velocity and length", "[app][track][chord-notes]")
+{
+    using model::LockSlot;
+    Area a;
+    auto& scene = a.edit().scenes[0];
+    scene.tracks[0].type = model::TrackType::Plugin;
+    auto& pat = scene.patterns[0];
+    pat.cells[0][4] = {model::Trig::Full, 100, 0, 0};
+    pat.setLock({4, 0, LockSlot::Note2, 4.0});
+    pat.setLock({4, 0, LockSlot::Note3, 7.0});
+    pat.setLock({4, 0, LockSlot::MidiLength, 4.0});
+    pat.setLock({4, 0, LockSlot::NoteVel2, 0.5});
+    pat.setLock({4, 0, LockSlot::NoteLen3, 1.5});
+    using Shown = std::vector<std::array<int, 3>>; // slot, velocity, ticks
+    const auto shown = [&] {
+        Shown notes;
+        for (const auto& n : a.view<gui::screens::SequenceView>("sequence")->notes)
+            notes.push_back({n.slot, n.velocity, n.length});
+        return notes;
+    };
+    CHECK(shown() == Shown {{0, 100, 480}, {1, 50, 480}, {2, 100, 180}});
+    // b = the step | (the chord slot + 1) << 8, without a slot the whole chord; c = the velocity, or quarter steps.
+    CHECK(a.cmd("seq.rollVelocity", 0, 4 | 3 << 8, 20));
+    CHECK(shown() == Shown {{0, 100, 480}, {1, 50, 480}, {2, 20, 180}});
+    CHECK(a.cmd("seq.rollVelocity", 0, 4 | 3 << 8, 30));
+    CHECK(a.cmd("seq.rollLength", 0, 4 | 1 << 8, 3));
+    CHECK(shown() == Shown {{0, 100, 90}, {1, 50, 480}, {2, 30, 180}});
+    CHECK(a.cmd("seq.rollVelocity", 0, 4, 50)); // the whole chord, its balance kept
+    CHECK(shown() == Shown {{0, 50, 90}, {1, 25, 480}, {2, 15, 180}});
+    CHECK_FALSE(a.cmd("seq.rollVelocity", 0, 4 | 5 << 8, 50)); // no note there
+    CHECK_FALSE(a.cmd("seq.rollLength", 0, 4, 8));             // a length is one note's
+    REQUIRE(a.bus.undo());
+    REQUIRE(a.bus.undo());
+    REQUIRE(a.bus.undo()); // both turns of the third note's velocity are one step
+    CHECK(shown() == Shown {{0, 100, 480}, {1, 50, 480}, {2, 100, 180}});
+    CHECK_FALSE(a.bus.canUndo());
 }
 
 TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app][track][midi-guide]")

@@ -419,15 +419,15 @@ Result<void> writeSamples(const StockPackage& package, const fs::path& folder)
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (ec)
-        return Result<void>::failure("Could not create the folder " + folder.filename().string(), ec.message());
+        return base::Error {"Could not create the folder " + folder.filename().string(), ec.message(), ec.value()};
     for (const auto& f : package.files)
         if (auto w = base::os::writeFileSynced((folder / f.name).string(), f.data); ! w)
-            return Result<void>::failure("Could not write " + f.name, w.error().detail);
+            return base::Error {"Could not write " + f.name, w.error().detail, w.error().code};
     if (package.scenePack)
         if (auto w = base::os::writeFileSynced((folder / std::string(kScenePackIdEntry)).string(),
                                                writeContainer(*package.scenePack));
             ! w)
-            return Result<void>::failure("Could not write the scene package's id", w.error().detail);
+            return base::Error {"Could not write the scene package's id", w.error().detail, w.error().code};
     return {};
 }
 

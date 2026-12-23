@@ -110,12 +110,16 @@ PickRef pickFor(ScreenHost& h, FxSlot slot)
     const int track = h.state().selectedTrack;
     char note[48];
     const auto tab = slotTab(slot);
-    if (screens::isDeviceChain(h.current().id) && isInsert(slot))
+    if (screens::isDeviceChain(h.current().id))
     {
         // The device's place in the playback order, as the chain numbers it.
-        const auto chain = screens::deviceChain(h.viewAs<screens::FxSlotsView>("fx.slots"), base::FxScope::Track);
-        const auto at = std::find(chain.begin(), chain.end(), slot) - chain.begin();
-        std::snprintf(note, sizeof note, "DEVICE %d · TRACK %d", static_cast<int>(at) + 1, track);
+        const auto scope = base::effectScope(slot);
+        const auto chain = screens::deviceChain(h.viewAs<screens::FxSlotsView>("fx.slots"), scope);
+        const int place = static_cast<int>(std::find(chain.begin(), chain.end(), slot) - chain.begin()) + 1;
+        if (scope == base::FxScope::Track)
+            std::snprintf(note, sizeof note, "DEVICE %d · TRACK %d", place, track);
+        else
+            std::snprintf(note, sizeof note, "DEVICE %d · %s", place, scope == base::FxScope::Send ? "SEND" : "MASTER");
     }
     else if (isInsert(slot))
         std::snprintf(note, sizeof note, "%.*s \xC2\xB7 TRACK %d", static_cast<int>(tab.size()), tab.data(), track);

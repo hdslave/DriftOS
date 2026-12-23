@@ -13,6 +13,7 @@
 #include "app/views/system/Chop.h"
 #include "domain/SampleEdits.h"
 #include "domain/SliceEdits.h"
+#include "domain/StepEdits.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "gui/screens/setslice/SliceView.h"
@@ -36,7 +37,13 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
     std::array<std::int64_t, domain::slice::kMaxSlices> starts {};
     model::SliceSettings viewedSettings;
     std::int64_t viewedFrames = -1;
-    int hitScene = -1, hitTrack = -1, hitSlice = -1;
+    // The slice each track's pads played last, for the open project (hitGeneration).
+    struct Hit
+    {
+        std::uint64_t serial = 0; // 0 = none
+        int slice = -1;
+    };
+    std::array<std::array<Hit, base::kTracks>, base::kScenes> hits {};
     std::uint64_t hitSerial = 0, hitGeneration = 0;
     int sensitivity = 50;
     bool detecting = false;
@@ -54,15 +61,24 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
         return b != nullptr ? b->frames : 0;
     }
 
+    Hit& hitOf(int scene, int track) noexcept
+    {
+        if (hitGeneration != sh.bus().generation())
+        {
+            hits = {};
+            hitGeneration = sh.bus().generation();
+        }
+        return hits[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)];
+    }
+
     const gui::screens::SliceView* fill()
     {
         const int t = sh.track();
         const auto& s = settings(t);
         const auto n = frames(t);
-        const auto hit = hitScene == sh.scene() && hitTrack == t && hitGeneration == sh.bus().generation()
-                             ? hitSerial : 0;
+        const auto hit = hitOf(sh.scene(), t);
         // SET SLICE and the panel lamps share this view. Leave a steady grid alone between frames.
-        if (viewedFrames == n && view.hitSerial == hit && viewedSettings == s)
+        if (viewedFrames == n && view.hitSerial == hit.serial && viewedSettings == s)
             return &view;
         viewedFrames = n;
         viewedSettings = s;
@@ -70,9 +86,9 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
         view = {};
         view.gridCount = domain::slice::gridCountOf(s);
         view.customPoints = s.gridStart != 0;
-        view.hitSerial = hit;
-        if (hit != 0 && hitSlice < pts.count)
-            view.lastPadSlice = hitSlice;
+        view.hitSerial = hit.serial;
+        if (hit.slice < pts.count)
+            view.lastPadSlice = hit.slice;
         for (int i = 0; i < pts.count; ++i)
         {
             const auto& p = pts.point[static_cast<std::size_t>(i)];
@@ -102,13 +118,30 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
         const auto* v = fill();
         const int index = v->area * v->areaStride + pad;
         if (static_cast<std::size_t>(index) >= v->starts.size())
+        {
+            if (sh.ctx.host != nullptr) // no slice on this pad: the held steps stay as they are
+                sh.ctx.host->state().markStepKeysEdited();
             return false;
-        hitScene = sh.scene();
-        hitTrack = sh.track();
-        hitSlice = index;
-        hitGeneration = sh.bus().generation();
-        ++hitSerial;
+        }
+        hitOf(sh.scene(), sh.track()) = {++hitSerial, index};
+        giveToHeldSteps(index);
         return true;
+    }
+
+    // A pad hit under held steps puts its slice on them, and their release no longer toggles them.
+    void giveToHeldSteps(int slice)
+    {
+        if (sh.ctx.host == nullptr)
+            return;
+        auto& state = sh.ctx.host->state();
+        const auto steps = state.heldPatternSteps();
+        if (steps.none())
+            return;
+        state.markStepKeysEdited();
+        if (state.heldStepsMoved()) // the pattern changed under the hold
+            sh.toast("Release step to change target");
+        else
+            domain::setStepSlice(sh.bus(), {sh.scene(), sh.pattern(), sh.track()}, steps, slice);
     }
 
     bool move(const gui::UiCommand& c)

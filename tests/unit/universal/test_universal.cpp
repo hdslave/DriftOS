@@ -262,6 +262,12 @@ TEST_CASE("universal: which app wrote a bundle", "[universal][detect]")
         CHECK(o.report.source == u::App::DriftOs);
         CHECK_FALSE(o.report.converted());
         CHECK(o.project->scenes[0].tracks[0].lfo.speed == 64.0);
+        // Converted by its folder, the report says that such a member (here a bus's device order) was kept.
+        for (const int member : {tag<&model::Scene::sendOrder>(), tag<&model::Scene::masterOrder>()})
+        {
+            writeBundle(dir / "H2.sixteen", Value(cbor::Map {}), {{0, map({{member, ints({1, 0})}})}});
+            CHECK(noted(open(dir / "H2.sixteen", u::App::Freesp16).report, u::Severity::Info, "kept settings this app had saved"));
+        }
     }
     SECTION("nothing shows: read as this app's; the folder's hint converts it")
     {

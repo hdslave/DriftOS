@@ -1,6 +1,7 @@
 // Offline render (REN-001…021; v1 services/render ported onto the v2 engine): a private Engine, its bridge and its own
-// EngineSync are fed a copy of the project and the document's decoded samples, then run block by block as fast as the
-// caller lets them — the live engine's code, never a device, nothing shared with the live audio thread.
+// EngineSync are fed a copy of the project, the document's decoded samples, the slices the tracks cut them into and the
+// tables TIME STRETCH WAVE plays them from, then run block by block as fast as the caller lets them — the live engine's
+// code, never a device, nothing shared with the live audio thread but the samples and tables, which both only read.
 //
 //   Pattern      scene / pattern for repeats × its length (tempo: the scene's BPM, else the project's)
 //   Track        the same with only that track audible, through its insert FX, without the send / master FX
@@ -17,9 +18,14 @@
 // done between blocks, all released once the job ends or is cancelled. One that cannot be loaded renders as missing,
 // as live (Rendered::missing, and the log, say which).
 //
+// TIME STRETCH WAVE: the job plays the tables the live host has built for the tracks and scenes it plays
+// (domain/WaveSource.h) and builds only those that are missing, one for all the tracks that play the same region of the
+// same sample. It lets go of them when it ends. A job without WAVE needs none.
+//
 // Message thread: step() runs a bounded number of blocks so a UI frame stays responsive (the RENDER screen's
-// progress); deterministic for a given project, samples and job. The thread that constructs the render and steps it
-// is its plug-ins' main thread and, inside the engine's blocks (marked real-time), their audio thread.
+// progress); a missing table is built in a call of its own, which can take longer than a UI frame. Deterministic for a
+// given project, samples and job. The thread that constructs the render and steps it is its plug-ins' main thread and,
+// inside the engine's blocks (marked real-time), their audio thread.
 #pragma once
 
 #include "base/Limits.h"
@@ -40,6 +46,14 @@
 namespace dsp
 {
 struct SampleBuffer;
+}
+namespace engine::voice::wave
+{
+struct WaveTable;
+}
+namespace domain::wave
+{
+struct Source;
 }
 namespace plugin::clap
 {
@@ -118,6 +132,11 @@ struct Plugins
     std::function<base::Result<std::vector<std::byte>>(const std::string& stateId)> state; // a state's bytes
 };
 
+// The TIME STRETCH WAVE table the live host has already built from a source, null when it has none
+// (app/WaveTables::find). A table never changes, so the render plays the same one. Called while the render is
+// constructed, never later.
+using WaveLookup = std::function<std::shared_ptr<const engine::voice::wave::WaveTable>(const wave::Source&)>;
+
 // The same rounded, bounded BPM the pattern transport plays, for both the print and its loop metadata.
 double printTempo(const model::Project& project, int scene) noexcept;
 
@@ -127,22 +146,26 @@ public:
     static constexpr double kMaxSeconds = 30.0 * 60.0; // an arrangement that never stops (looping rows) ends here
     static constexpr double kMaxTailSeconds = 10.0;
 
-    OfflineRender(const model::Project&, const Job&, const SampleLookup& samples, const Plugins& plugins = {});
+    OfflineRender(const model::Project&, const Job&, const SampleLookup& samples, const Plugins& plugins = {},
+                  const WaveLookup& waves = {});
     ~OfflineRender();
     OfflineRender(const OfflineRender&) = delete;
     OfflineRender& operator= (const OfflineRender&) = delete;
 
-    // Runs up to `blocks` engine blocks; false once the render is complete (or cancelled): the engine and its plug-ins
-    // are released then.
+    // Runs up to `blocks` engine blocks, or first builds the next missing WAVE table; false once the render is
+    // complete (or cancelled): the engine, its plug-ins and its tables are released then.
     bool step(int blocks);
     void cancel() noexcept { cancelled_ = true; }
     bool done() const noexcept { return done_; }
     float fraction() const noexcept;
+    int waveTables() const noexcept; // WAVE tables still to build (tests)
     // The result (once done()).
     Rendered take();
 
 private:
     struct Rig;
+    void listWaves(const model::Project& project, const SampleLookup& samples, const WaveLookup& live);
+    void buildWave();
     void hostPlugins(const model::Project& project, const Plugins& plugins);
     void finish();
 

@@ -13,7 +13,9 @@
 #include "base/threads/ThreadMap.h"
 #include "domain/SystemSettings.h"
 #include "domain/FxEdits.h"
+#include "gui/core/Touch.h"
 #include "gui/screens/effects/FxView.h"
+#include "gui/widgets/ChannelStrip.h"
 #include "edit/CommandBus.h"
 #include "engine/midi_rt/MidiStage.h"
 #include "model/Project.h"
@@ -582,6 +584,19 @@ TEST_CASE("Touch-n-Turn: panel, touchscreen and real MIDI readers", "[midi-map]"
         CHECK(map.mark("project.sendVolume", 0).state == Mark::Waiting);
         touch(773, 252);
         CHECK(map.mark("project.masterVolume", 0).state == Mark::Waiting);
+    }
+    SECTION("a mixer number links its track's MUTE and keeps the selected track")
+    {
+        REQUIRE(shell.open("mixer"));
+        shift();
+        draw();
+        const auto five = gui::ChannelStrip::numberHit(5);
+        const int x = static_cast<int>((five.x + five.w / 2) / gui::touch::kToCanvas);
+        const int y = static_cast<int>((five.y + five.h / 2) / gui::touch::kToCanvas);
+        touch(x, y);
+        CHECK(map.mark("track.mute", 4).state == Mark::Waiting);
+        CHECK(shell.values().get("track.mute", 4) == 0);
+        CHECK(shell.state().selectedTrack == 1);
     }
     SECTION("a popup hides learn and cannot capture a stray controller")
     {

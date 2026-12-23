@@ -21,7 +21,7 @@ using engine::seq::kGenDriftUnits;
 namespace
 {
 // A hash of every decision and chaos value over a fixed sweep of settings, seeds and clocks, DRIFT left at 0.
-// `patch` also sweeps WOGGLE's patch (destinations, INPUT, SLIDE).
+// `patch` also sweeps WOGGLE's patch (destinations, INPUT).
 std::uint64_t sweepHash(bool patch)
 {
     std::uint64_t h = 1469598103934665603ull, rs = 0x1234567;
@@ -58,7 +58,6 @@ std::uint64_t sweepHash(bool patch)
         {
             s.dest = static_cast<std::uint8_t>(rnd(8));
             s.input = static_cast<std::uint8_t>(rnd(2));
-            s.slide = static_cast<std::uint8_t>(rnd(2));
         }
         const int span = 1 + static_cast<int>(rnd(32));
         const std::uint64_t seed = rnd(4) * 0x9E3779B97F4A7C15ull, starts = rnd(3);
@@ -69,10 +68,11 @@ std::uint64_t sweepHash(bool patch)
         {
             const engine::seq::GenClock clock {tick + static_cast<long long>(phase) * stride, stride};
             const auto d = engine::seq::decide(s, rnd(3) == 0, phase, span, clock, seed, starts, &half);
-            for (const int v : {int {d.play}, int {d.bare}, int {d.hit}, d.velocity, d.ratchet, d.burst, d.offset})
+            // The two zeros are where SLIDE's values were: the first constant below still comes from before it went.
+            for (const int v : {int {d.play}, int {d.bare}, int {d.hit}, d.velocity, d.ratchet, d.burst, 0})
                 mix(v);
             const auto c = engine::seq::woggleAt(s, s.length == 0 ? 16 : s.length, clock.sixteenth(), seed, starts);
-            for (const int v : {c.stepped, c.woggled, c.hitDelta, c.rotDelta, c.slide, c.velocity, c.burstRatchet})
+            for (const int v : {c.stepped, c.woggled, c.hitDelta, c.rotDelta, 0, c.velocity, c.burstRatchet})
                 mix(v);
         }
     }
@@ -114,13 +114,13 @@ void sameWithin(std::vector<std::int64_t> played, std::vector<std::int64_t> expe
 }
 } // namespace
 
-// The constants are what the same sweep gives at 7fe8d98, before the woggle glide of PR 32 (which gives
-// 0xe41f231053402589 and 0x73775f0b798fd808): with DRIFT at 0, GENERATE makes the patterns it made then. After VEL
-// became a patch destination (velocity scales with WOGGLE and needs VEL patched), the same sweep gives the values below.
+// The first constant is what the same sweep gives at 7fe8d98, before the woggle glide of PR 32 (which gives
+// 0xe41f231053402589): with DRIFT at 0, GENERATE makes the patterns it made then. The second is from when VEL took
+// SLIDE's place in the patch: the last build with both gives it for the same HITS, ROTATE and VEL.
 TEST_CASE("GENERATE at DRIFT 0 decides every step as it did before the woggle glide", "[seq][generative][drift]")
 {
     CHECK(sweepHash(false) == 0x70dd72d4c6131e82ull);
-    CHECK(sweepHash(true) == 0x7db88301706c4f66ull);
+    CHECK(sweepHash(true) == 0x881f90f0f425d5a3ull);
 }
 
 TEST_CASE("GENERATE DRIFT moves only the timing, by its woggle voltage, up to half a step", "[seq][generative][drift]")
@@ -208,7 +208,7 @@ TEST_CASE("GENERATE DRIFT plays each note off its step, programmed steps too, on
         }
 }
 
-TEST_CASE("GENERATE DRIFT adds to OFF SET and FREE SLIDE within OFF SET's range", "[seq][generative][drift]")
+TEST_CASE("GENERATE DRIFT adds to OFF SET within OFF SET's range", "[seq][generative][drift]")
 {
     for (const int trackOffset : {0, 40, -40})
     {
@@ -216,9 +216,6 @@ TEST_CASE("GENERATE DRIFT adds to OFF SET and FREE SLIDE within OFF SET's range"
         Rig r;
         r.setPattern(0, 0, pattern(16, 0, {}));
         auto g = drifting(16, 16, 100); // every step a hit
-        g.woggle = 100;
-        g.dest = engine::seq::kGenToSlide;
-        g.slide = 1; // FREE
         r.seq.setGenerative(0, 0, g);
         r.seq.setTrackOffset(0, 0, trackOffset);
         r.clock.play();
@@ -227,8 +224,7 @@ TEST_CASE("GENERATE DRIFT adds to OFF SET and FREE SLIDE within OFF SET's range"
         for (int k = 0; k < 16; ++k)
         {
             const auto d = decide(g, false, k, 16, GenClock::at(k * 0.25), 0, 0);
-            const double off = std::clamp(trackOffset + d.offset + static_cast<double>(d.drift) * 48 / kGenDriftUnits,
-                                          -47.0, 47.0);
+            const double off = std::clamp(trackOffset + static_cast<double>(d.drift) * 48 / kGenDriftUnits, -47.0, 47.0);
             if (const double q = (k + off / 48.0) * 0.25; d.play && q >= 0.0 && q < 3.0)
                 expected.push_back(frameOf(q));
         }

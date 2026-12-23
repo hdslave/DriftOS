@@ -8,6 +8,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <filesystem>
+#include <fstream>
 #include <map>
 
 using namespace services::store;
@@ -246,4 +247,38 @@ TEST_CASE("autosave: recovery flags belong only to their target", "[services][au
     REQUIRE(ordinary);
     CHECK(ordinary->protection.damagedChunks.none());
     CHECK_FALSE(ordinary->protection.readOnly);
+}
+
+TEST_CASE("autosave: an import never saved has its name and its source files in the copy", "[services][autosave]")
+{
+    const auto dir = scratch("import");
+    const auto source = dir / "import" / "Song.sixteen" / "source";
+    fs::create_directories(source);
+    std::ofstream(source / "original.prj") << "the stock file";
+    edit::CommandBus bus;
+    Autosave autosave(bus, {.folder = dir / "autosave"});
+    const auto copied = [&] { return fs::exists(autosave.file() / "source" / "original.prj"); };
+    const auto title = [&] {
+        const auto header = Autosave::readHeader(autosave.file());
+        return header ? header->title : std::string("no header");
+    };
+    autosave.setTarget({}, {});
+    autosave.setImport("Song", dir / "import" / "Song.sixteen");
+    for (const double v : {3.0, 5.0}) // whole, then the changes only
+    {
+        volume(bus, 0, 0, v);
+        REQUIRE(autosave.writeBlocking());
+        CHECK(title() == "Song");
+        CHECK(copied());
+    }
+    autosave.setTarget({}, {}); // a new project: the same file, nothing of the import's
+    volume(bus, 0, 0, 7);
+    REQUIRE(autosave.writeBlocking());
+    CHECK(title().empty());
+    CHECK_FALSE(copied());
+
+    autosave.setImport("../Song", {}); // it becomes a file name: a stick can hold anything
+    volume(bus, 0, 0, 9);
+    REQUIRE(autosave.writeBlocking());
+    CHECK(title().empty());
 }

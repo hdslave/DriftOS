@@ -7,10 +7,14 @@
 #include "domain/Arrangement.h"
 #include "domain/EngineSync.h"
 #include "domain/FxEdits.h"
+#include "domain/SliceEdits.h"
+#include "domain/WaveSource.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/voice/wave/WaveTable.h"
 #include "model/BarMode.h"
 #include "model/MusicTime.h"
 #include "plugin/host/OfflinePlugins.h"
@@ -25,6 +29,7 @@
 #include <cstdio>
 #include <cstring>
 #include <system_error>
+#include <utility>
 
 namespace domain::render
 {
@@ -179,12 +184,19 @@ double printTempo(const model::Project& project, int scene) noexcept
 
 struct OfflineRender::Rig
 {
+    struct Wave
+    {
+        wave::Source source;
+        std::vector<std::pair<int, int>> tracks; // the scenes and tracks that share the table
+    };
+
     plugin::host::PrintCapture instrument{};
     std::unique_ptr<Engine> engine;
     std::unique_ptr<eb::EngineBridge> bridge;
     std::unique_ptr<EngineSync> sync;
     std::unique_ptr<plugin::host::OfflinePlugins> plugins; // the job's CLAP instances (null = none hosted)
     std::unique_ptr<model::Project> project;
+    std::vector<Wave> waves; // TIME STRETCH WAVE's tables still to build
     std::vector<std::vector<float>> bufs;
     std::array<float*, engine::kDirectFirst> out{};
     std::array<const float*, Engine::kInputs> in {};
@@ -199,6 +211,13 @@ struct OfflineRender::Rig
         bridge.reset();  // the engine is not running: frees what it holds (its plug-in references too)
         plugins.reset(); // the last references: each instance is stopped (if processing), deactivated, destroyed here
         engine.reset();
+    }
+
+    void install(const Wave& w, const std::shared_ptr<const engine::voice::wave::WaveTable>& table)
+    {
+        using engine::voice::wave::WaveTableRef;
+        for (const auto& [s, t] : w.tracks)
+            bridge->install(eb::InstallKind::WaveTable, s, t, std::make_unique<WaveTableRef>(WaveTableRef {table}));
     }
 
     void block()
@@ -218,7 +237,7 @@ struct OfflineRender::Rig
 };
 
 OfflineRender::OfflineRender(const model::Project& project, const Job& job, const SampleLookup& samples,
-                             const Plugins& plugins)
+                             const Plugins& plugins, const WaveLookup& waves)
     : rig_(std::make_unique<Rig>()), job_(job)
 {
     auto& r = *rig_;
@@ -257,9 +276,15 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
         r.io.frames = engine::kBlockFrames;
     }
     if (samples)
-        r.sync->setSampleHook([&r, samples](const model::Project&, int s, int t) {
+        r.sync->setSampleHook([&r, samples](const model::Project& from, int s, int t) {
             const auto sample = samples(s, t);
             r.bridge->installSample(s, t, sample.buffer, false, sample.bpm);
+            if (sample.buffer == nullptr)
+                return;
+            // Without its own table a track plays 16 equal slices, whatever the pads play.
+            const auto& slices = from.scenes[at(s)].tracks[at(t)].slices;
+            r.bridge->install(eb::InstallKind::SliceMap, s, t, std::make_unique<model::slice::SliceTable>(
+                                                                   slice::buildTable(slices, sample.buffer->frames)));
         });
     // A dry print only reads its source during construction. No second project snapshot per pattern.
     const auto& p = r.dryPrint ? project : *r.project;
@@ -273,6 +298,8 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     }
     else
         r.sync->installProject(p);
+    if (samples)
+        listWaves(p, samples, waves);
     hostPlugins(p, plugins);
     if (printing && (r.sync->stats().failed || ! out_.missing.empty()))
     {
@@ -319,6 +346,52 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
 }
 
 OfflineRender::~OfflineRender() = default;
+
+void OfflineRender::listWaves(const model::Project& p, const SampleLookup& samples, const WaveLookup& live)
+{
+    auto& waves = rig_->waves;
+    std::uint32_t scenes = scenesOf(p, job_);
+    if (job_.source != Source::Arrangement && job_.repeats > 1 &&
+        p.scenes[at(job_.scene & (base::kScenes - 1))].follow.on())
+        scenes = UINT32_MAX; // from the second pass on the scene's FOLLOW ACTION may play any other
+    for (int s = 0; s < base::kScenes; ++s)
+    {
+        if (((scenes >> s) & 1u) == 0)
+            continue;
+        const auto& scene = p.scenes[at(s)];
+        unsigned tracks = wave::tracksOf(scene);
+        if (job_.source == Source::Track)
+            tracks &= 1u << (job_.track & (base::kTracks - 1));
+        for (; tracks != 0; tracks &= tracks - 1)
+        {
+            const int t = std::countr_zero(tracks);
+            const auto source = wave::sourceOf(scene.tracks[at(t)].playback, samples(s, t).buffer);
+            if (source.buffer == nullptr)
+                continue;
+            auto it = std::find_if(waves.begin(), waves.end(), [&](const auto& w) { return w.source == source; });
+            if (it == waves.end())
+                it = waves.insert(it, {source, {}});
+            it->tracks.emplace_back(s, t);
+        }
+    }
+    if (! live)
+        return;
+    std::erase_if(waves, [&](const Rig::Wave& w) {
+        const auto table = live(w.source);
+        if (table != nullptr)
+            rig_->install(w, table);
+        return table != nullptr;
+    });
+}
+
+void OfflineRender::buildWave()
+{
+    auto& r = *rig_;
+    const auto next = std::move(r.waves.back());
+    r.waves.pop_back();
+    const auto& from = next.source; // the engine holds a reference to its buffer
+    r.install(next, engine::voice::wave::build(from.buffer, from.start, from.length, from.size));
+}
 
 void OfflineRender::hostPlugins(const model::Project& p, const Plugins& with)
 {
@@ -408,6 +481,11 @@ bool OfflineRender::step(int blocks)
     if (done_ || ! rig_)
         return false;
     auto& r = *rig_;
+    if (! r.waves.empty() && ! cancelled_)
+    {
+        buildWave(); // one a call, before the first block: a table can take longer than a UI frame
+        return true;
+    }
     for (int k = 0; k < blocks && ! done_; ++k)
     {
         if (cancelled_)
@@ -531,6 +609,11 @@ void OfflineRender::finish()
         L.resize(end);
         R.resize(end);
     }
+}
+
+int OfflineRender::waveTables() const noexcept
+{
+    return rig_ ? static_cast<int>(rig_->waves.size()) : 0;
 }
 
 float OfflineRender::fraction() const noexcept

@@ -15,11 +15,15 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace ::fx;
 using namespace engine::fxbank;
@@ -994,4 +998,292 @@ TEST_CASE("fx.bank: the activity feed follows direct requests, rack swaps, disab
         verify();
     }
     CHECK(bank.insertIdle(15));
+}
+
+namespace
+{
+// A scene whose SEND and MASTER hold the given devices in their first places.
+FxSlotState busScene(const FxSlotBank& bank, std::initializer_list<model::EffectSlot> devices)
+{
+    FxSlotState st;
+    std::size_t place = 0;
+    for (const auto& d : devices)
+    {
+        st.slot[static_cast<std::size_t>(busSlot(base::kSendFxSlots[place]))] =
+            settingsOf(d, SlotKind::Send, bank.types(SlotKind::Send));
+        st.slot[static_cast<std::size_t>(busSlot(base::kMasterFxSlots[place]))] =
+            settingsOf(d, SlotKind::Master, bank.types(SlotKind::Master));
+        ++place;
+    }
+    return st;
+}
+// Gain into a clipper is not the clipper into gain.
+model::EffectSlot louder()
+{
+    model::EffectSlot s;
+    s.type = model::EffectType::ChannelEq;
+    s.params = {0.0, 0.5, 0.5, 0.5, 0.5, 1.0};
+    return s;
+}
+model::EffectSlot distortion()
+{
+    model::EffectSlot s;
+    s.type = model::EffectType::Distortion;
+    s.params = {0.8, 0.5, 0.5, 0.5, 0.0, 1.0}; // DYNAMICS off: that gain keeps some of what the last order played
+    return s;
+}
+// One bus of a bank fed a steady sine, a block at a time, as the engine runs it.
+struct BusRun
+{
+    FxSlotBank bank;
+    bool send = false;
+    int at = 0;
+    std::vector<float> out;
+    void blocks(int n, float gain = 0.4f)
+    {
+        out.reserve(out.size() + static_cast<std::size_t>(n * N));
+        for (int k = 0; k < n; ++k)
+        {
+            Block b;
+            for (int i = 0; i < N; ++i, ++at)
+                b.l[i] = b.r[i] = gain * std::sin(0.03f * static_cast<float>(at));
+            engine::mix::Hooks hooks;
+            {
+                base::rt::ScopedRealtimeThread rt;
+                bank.beginBlock(banktest::context(), false);
+                bank.fillHooks(hooks);
+                if (auto* hook = send ? hooks.sendFx : hooks.masterFx)
+                    hook->process(b.l, b.r);
+            }
+            out.insert(out.end(), b.l, b.l + N);
+        }
+    }
+    void order(const base::SendOrder& s, const base::MasterOrder& m)
+    {
+        base::rt::ScopedRealtimeThread rt;
+        bank.setBusOrder(s, m);
+    }
+};
+float peakOf(const std::vector<float>& v, std::size_t from, std::size_t to)
+{
+    float m = 0;
+    for (auto i = from; i < std::min(to, v.size()); ++i)
+        m = std::max(m, std::fabs(v[i]));
+    return m;
+}
+constexpr base::SendOrder kSendSwapped {1, 0, 2, 3};
+constexpr base::MasterOrder kMasterSwapped {1, 0, 2, 3, 4, 5};
+} // namespace
+
+TEST_CASE("fx.bank: SEND and MASTER run their devices in the order set, as if the scene had been built that way",
+          "[fx][bank][bus-order]")
+{
+    const bool send = GENERATE(true, false);
+    CAPTURE(send);
+    // Three banks: never moved, moved while it plays, and opened with the other order.
+    std::array<BusRun, 3> run;
+    for (std::size_t i = 0; i < run.size(); ++i)
+    {
+        run[i].send = send;
+        banktest::build(run[i].bank);
+        auto scene = busScene(run[i].bank, {louder(), distortion()});
+        if (i == 2)
+        {
+            scene.sendOrder = kSendSwapped;
+            scene.masterOrder = kMasterSwapped;
+        }
+        run[i].bank.applyScene(scene);
+        run[i].blocks(100);
+    }
+    auto& [still, moved, built] = run;
+    // How far apart two of them are over their last 20 blocks.
+    const auto apart = [](const BusRun& a, const BusRun& b) {
+        float m = 0;
+        for (std::size_t i = a.out.size() - 20 * N; i < a.out.size(); ++i)
+            m = std::max(m, std::fabs(a.out[i] - b.out[i]));
+        return m;
+    };
+    CHECK(apart(still, moved) == 0.0f);
+    CHECK(apart(still, built) > 0.05f);
+    moved.order(kSendSwapped, kMasterSwapped);
+    for (auto& r : run)
+        r.blocks(400);
+    CHECK(apart(moved, built) < 1e-4f);
+    CHECK(apart(moved, still) > 0.05f);
+    // Back again: the first order's sound.
+    moved.order(base::kDefaultSendOrder, base::kDefaultMasterOrder);
+    for (auto& r : run)
+        r.blocks(400);
+    CHECK(apart(moved, still) < 1e-4f);
+}
+
+TEST_CASE("fx.bank: a move on a sounding bus fades out, changes over and fades in; it adds no step",
+          "[fx][bank][bus-order]")
+{
+    const bool send = GENERATE(true, false);
+    CAPTURE(send);
+    BusRun run;
+    run.send = send;
+    banktest::build(run.bank);
+    run.bank.applyScene(busScene(run.bank, {louder(), distortion()}));
+    run.blocks(100);
+    const auto steepest = [&](std::size_t from, std::size_t to) {
+        float m = 0;
+        for (auto i = from; i < to; ++i)
+            m = std::max(m, std::fabs(run.out[i] - run.out[i - 1]));
+        return m;
+    };
+    const auto move = run.out.size();
+    // The next block starts near the peak of the wave, where a change of order alone would step.
+    run.order(kSendSwapped, kMasterSwapped);
+    run.blocks(20);
+    const float level = peakOf(run.out, move - 10 * N, move);
+    const auto fade = static_cast<std::size_t>(dsp::muteFadeSamples(44100.0));
+    CHECK(peakOf(run.out, move + fade, move + 3 * N) == 0.0f); // closed until the block ends, then open again
+    CHECK(peakOf(run.out, move + 3 * N + fade, move + 20 * N) > 0.2f * level);
+    run.blocks(100);
+    // No sample steps further from the last than the louder of the two orders does on its own.
+    const float before = steepest(move - 50 * N, move), after = steepest(run.out.size() - 50 * N, run.out.size());
+    CAPTURE(before, after);
+    CHECK(steepest(move, move + 20 * N) < 1.1f * std::max(before, after));
+
+    // Moved back before the fade has closed: nothing changes over and the sound returns.
+    const auto undo = run.out.size();
+    run.order(base::kDefaultSendOrder, base::kDefaultMasterOrder);
+    run.blocks(1);
+    run.order(kSendSwapped, kMasterSwapped);
+    run.blocks(20);
+    CHECK(peakOf(run.out, undo, undo + 4 * N) > 0.2f * level);
+    int silentFrames = 0;
+    for (auto i = undo; i < undo + 4 * N; ++i)
+        silentFrames += run.out[i] == 0.0f && run.out[i - 1] == 0.0f;
+    CHECK(silentFrames == 0);
+}
+
+TEST_CASE("fx.bank: a delay does not play the change of order back in its echo", "[fx][bank][bus-order]")
+{
+    const bool send = GENERATE(true, false);
+    CAPTURE(send);
+    model::EffectSlot delay;
+    delay.type = model::EffectType::PingPong;
+    delay.params = {0.4, 0.5, 0.5, 0.5, 0.5, 0.5};
+    BusRun run;
+    run.send = send;
+    banktest::build(run.bank);
+    // The move puts the gain before the delay: its input jumps, and no echo it already holds gets louder.
+    run.bank.applyScene(busScene(run.bank, {delay, louder()}));
+    run.blocks(3000);
+    const auto steepest = [&](std::size_t from, std::size_t to) {
+        float m = 0;
+        for (auto i = from; i < to; ++i)
+            m = std::max(m, std::fabs(run.out[i] - run.out[i - 1]));
+        return m;
+    };
+    const auto move = run.out.size();
+    run.order(kSendSwapped, kMasterSwapped);
+    run.blocks(3000);
+    // The bus is open again long before the first echo: only a fade of what the delay recorded can hide the step.
+    const float before = steepest(move - 50 * N, move), after = steepest(run.out.size() - 50 * N, run.out.size());
+    const float echoes = steepest(move + 20 * N, run.out.size());
+    CAPTURE(before, after, echoes);
+    CHECK(echoes < 1.5f * std::max(before, after));
+}
+
+TEST_CASE("fx.bank: a full chain's fade is no steeper than one device's", "[fx][bank][bus-order]")
+{
+    // The effect that passes its input, in every place: the output is the sine and the fades alone.
+    BusRun run;
+    banktest::build(run.bank);
+    const int none = typeIndexOf(run.bank.types(SlotKind::Master), "none");
+    for (const auto address : base::kMasterFxSlots)
+        run.bank.setType(busSlot(address), none);
+    run.blocks(100);
+    const auto move = run.out.size();
+    run.order(base::kDefaultSendOrder, kMasterSwapped);
+    run.blocks(20);
+    const auto fade = static_cast<std::size_t>(dsp::muteFadeSamples(44100.0));
+    REQUIRE(peakOf(run.out, move + fade, move + 3 * N) == 0.0f);
+    // How sharply the wave bends from one sample to the next. A straight fade starts with a bend of level / fade, and
+    // one for each input and the output would start with seven times that.
+    float bend = 0;
+    for (auto i = move; i < run.out.size(); ++i)
+        bend = std::max(bend, std::fabs(run.out[i] - 2 * run.out[i - 1] + run.out[i - 2]));
+    const float level = peakOf(run.out, move - 10 * N, move);
+    CAPTURE(bend, level);
+    CHECK(bend < level / static_cast<float>(fade));
+}
+
+TEST_CASE("fx.bank: a delay's tail rings on across a move", "[fx][bank][bus-order]")
+{
+    model::EffectSlot delay;
+    delay.type = model::EffectType::PingPong;
+    delay.params = {0.4, 0.7, 0.5, 0.5, 0.5, 1.0};
+    BusRun moved, still;
+    for (auto* r : {&moved, &still})
+    {
+        banktest::build(r->bank);
+        r->bank.applyScene(busScene(r->bank, {delay, louder()}));
+        r->blocks(200);
+        r->blocks(1, 0.0f);
+    }
+    const auto from = moved.out.size();
+    moved.order(kSendSwapped, kMasterSwapped);
+    moved.blocks(600, 0.0f);
+    still.blocks(600, 0.0f);
+    const float tail = peakOf(still.out, from + 200 * N, from + 600 * N);
+    REQUIRE(tail > 0.001f);
+    CHECK(peakOf(moved.out, from + 200 * N, from + 600 * N) > 0.1f * tail);
+}
+
+TEST_CASE("fx.bank: an idle bus changes over at once, and one that stops in mid-move is not left closed",
+          "[fx][bank][bus-order]")
+{
+    BusRun run;
+    banktest::build(run.bank);
+    const int master = busSlot(base::FxSlot::Master);
+    const int none = typeIndexOf(run.bank.types(SlotKind::Master), "none"); // an effect that passes its input
+    const auto silentFrames = [&](std::size_t from) {
+        int n = 0;
+        for (auto i = from; i < run.out.size(); ++i)
+            n += run.out[i] == 0.0f && run.out[i - 1] == 0.0f;
+        return n;
+    };
+    run.blocks(4);
+    run.order(kSendSwapped, kMasterSwapped);
+    run.blocks(4);
+    run.bank.setType(master, none); // the first device: no dip is left over from the move
+    run.blocks(20);
+    CHECK(silentFrames(4 * N) == 0);
+    REQUIRE_FALSE(run.bank.masterIdle());
+
+    run.order(base::kDefaultSendOrder, base::kDefaultMasterOrder);
+    run.blocks(1); // the fade is still closing
+    run.bank.setType(master, -1);
+    run.blocks(60);
+    run.bank.setType(master, none);
+    run.blocks(20);
+    CHECK(peakOf(run.out, run.out.size() - 10 * N, run.out.size()) > 0.1f);
+    CHECK(silentFrames(run.out.size() - 10 * N) == 0);
+}
+
+TEST_CASE("fx.bank: a scene brings its bus orders; a damaged one runs in the default order", "[fx][bank][bus-order]")
+{
+    auto project = model::newProject();
+    auto& scene = project->scenes[1];
+    scene.masterFx = louder();
+    scene.masterFxExtra[0] = distortion();
+    const auto hear = [&](const base::MasterOrder& order) {
+        scene.masterOrder = order;
+        BusRun run;
+        banktest::build(run.bank);
+        run.bank.applyScene(sceneState(*project, 0, run.bank, 0));
+        run.blocks(10);
+        run.bank.applyScene(sceneState(*project, 1, run.bank, 0)); // a scene switch
+        run.blocks(100);
+        return std::vector<float>(run.out.end() - 20 * N, run.out.end());
+    };
+    const auto standard = hear(base::kDefaultMasterOrder);
+    CHECK(hear(kMasterSwapped) != standard);
+    CHECK(hear({1, 1, 2, 3, 4, 5}) == standard);
+    CHECK(hear({1, 0, 2, 3, 4, 9}) == standard);
 }

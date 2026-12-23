@@ -81,6 +81,12 @@ public:
     // Finishes a save in flight here (its completion runs).
     void waitForSave();
     base::Result<void> open(const std::filesystem::path& bundle);
+    // A folder that is removed, with everything in it, by its last owner.
+    struct RemoveFolder
+    {
+        void operator()(const std::filesystem::path* folder) const;
+    };
+    using TemporaryFolder = std::unique_ptr<const std::filesystem::path, RemoveFolder>;
     // Read on a worker, then apply on the UI thread. The existing project stays open until both steps succeed.
     struct PreparedOpen
     {
@@ -88,6 +94,7 @@ public:
         services::store::OpenedProject opened;
         std::optional<UsbVolume> volume;
         std::string manifest;
+        TemporaryFolder temporary {}; // holds `bundle`, a stock import that could not be saved: it opens as unsaved
     };
     static base::Result<PreparedOpen> readProject(const std::filesystem::path& bundle,
                                                  const std::filesystem::path& projectsDir,
@@ -121,6 +128,8 @@ public:
 
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
+    // Where the open project's source files are: bundle(), or an unsaved import's temporary one.
+    const std::filesystem::path& sourceBundle() const noexcept { return imported_ ? importedBundle_ : bundle_; }
     bool isCurrentBundle(const std::filesystem::path& bundle) const;
     // The autosave copy a restore of unsaved changes came from, until the next SAVE: a recording frozen since the
     // last one may be there alone (a rename since moves where copies are written, not that copy). Otherwise where this
@@ -154,10 +163,16 @@ private:
                                    std::optional<UsbVolume> volume = {});
     base::Result<void> finishSave(bool notify);
     void restored(std::filesystem::path copy); // the autosave copy unsaved changes came from ("" = none)
+    // The project is an import never saved: `bundle`, in `folder`, has its name and its source files. The first save
+    // takes them along, and the autosave copy holds them for the next start.
+    void imported(TemporaryFolder folder, std::filesystem::path bundle);
 
     Config config_;
     edit::CommandBus bus_;
     services::store::Resume resume_;
+    // An import not saved yet, until it is or another project is open. It outlives the autosave, which reads it.
+    TemporaryFolder imported_;
+    std::filesystem::path importedBundle_;
     services::store::Autosave autosave_;
     std::filesystem::path bundle_;
     std::optional<UsbVolume> usbVolume_;

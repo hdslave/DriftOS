@@ -49,6 +49,10 @@ public:
     virtual base::BarSelection& barSelection() { return bars_; }
     virtual bool sequenceStepHeld() const { return false; }
     virtual int stepEntry() const { return 0; }
+    // The slice (0-based) the selected track's SLICE pads played last, -1 = none.
+    virtual int lastSlice() const { return -1; }
+    // A held step takes the slices the pads play (the app writes them on slicePadHit): REC leaves those hits alone.
+    virtual bool stepTakesSlices() const { return false; }
     // A clip may belong to a rest. Wait for release to distinguish entering a note from writing a clip.
     virtual bool deferStepEntry() const { return false; }
     // True while the held physical step key `key` (1–16) was used for a touch-screen edit (lock, lock-end).

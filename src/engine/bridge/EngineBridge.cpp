@@ -429,6 +429,11 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                     e.setInsertOrder(p.scene, p.track, p.order);
                 return true;
             },
+            [&](const BusOrderMsg& p) noexcept {
+                if (validScene(p.scene))
+                    e.setBusOrder(p.scene, p.send, p.master);
+                return true;
+            },
             [&](const PluginKeyMsg& p) noexcept {
                 if (validScene(p.scene) && p.track >= 0 && p.track < kTracks)
                     e.setPluginKey(p.scene, p.track, p.key);
@@ -768,7 +773,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
     auto& smp = e.sampling();
     switch (m.id)
     {
-        case ControlId::PadMode: e.router().setPadMode(static_cast<notes::PadMode>(v), m.flag); break;
+        case ControlId::PadMode: e.router().setPadMode(static_cast<notes::PadMode>(v), m.flag, m.a != 0); break;
         case ControlId::SelectedTrack: e.router().setSelected(m.a); break;
         case ControlId::Shift:
             e.router().setShift(m.flag);

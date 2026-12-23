@@ -5,6 +5,7 @@
 
 #include "base/Limits.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/notes/OwnNotes.h"
 
 #include <array>
 
@@ -16,6 +17,7 @@ struct PluginPlay
     int velocity = 100;
     int strum = 0;
     bool sampleChord = false;
+    OwnNotes own {}; // the keys that are softer or end sooner than the trigger (a SAMPLE chord is one voice: not read)
 };
 
 class PluginPlaySource

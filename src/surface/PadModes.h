@@ -29,7 +29,8 @@
 //              SLICE and SCALE work as on any screen. TRACK mode stays off when the screen closes
 //   MUTE       pad n toggles track n's mute (the MIXER's track.mute, undoable)
 //   SLICE      the pads play the selected track's slices   SCALE  the selected track at the pad's degree
-//              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity)
+//              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity). The shell hears
+//              of each SLICE pad (slicePadHit): it is the slice for the next step entered, or for the steps held
 //   MUTE held  the pads toggle SOLO (freesp16); the pads never sound meanwhile; when a pad was used, the release
 //              restores the mode the press found, else the press works as a mode key press
 //   MUTE + TRACK mute latch (freesp16): hold MUTE, press and hold TRACK, tap pads (a tap again drops the pad), let go
