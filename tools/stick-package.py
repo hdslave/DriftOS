@@ -560,7 +560,7 @@ projects open, and then delete these on the computer:
 - {PLUGIN_DOCS}/, if you added nothing to it.
 - empty folders in {name}-data/{name}/.
 - in Plugins/, only the plug-ins that are also in {PACKAGE_FOLDER}/Plugins/. Keep the ones you added, and any you put
-  there in a newer version.
+  there in a newer version. If you use EMBER16 on the same stick, keep them all: version 1.1.3 only looks in Plugins/.
 Keep everything else in {name}-data/: it has your settings, recovery copies and the library of older versions.
 
 If it does not start

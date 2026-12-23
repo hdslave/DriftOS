@@ -1108,7 +1108,7 @@ projects open, you can delete these on the computer:
 - `PluginDocs/`, if you added nothing to it.
 - Empty folders in `driftos-data/driftos/`.
 - In `Plugins/`, only the plug-ins that are also in `driftos-system/Plugins/`. Keep the ones you added, and any you put
-  there in a newer version.
+  there in a newer version. If you use EMBER16 on the same stick, keep them all: version 1.1.3 only looks in `Plugins/`.
 
 Keep everything else in `driftos-data/`. It has your settings, recovery copies and the library of older versions.
 
