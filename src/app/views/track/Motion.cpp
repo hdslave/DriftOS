@@ -329,7 +329,7 @@ struct MotionPart
             row.recording = sh.ctx.motionMoving && sh.ctx.motionMoving(sceneIx, patternIx, t, lane.param);
             row.points = static_cast<int>(lane.points.size());
             row.lockSlot = slot;
-            // The playback's own line (engine::mod::buildMotion's normalising and order, motionValueAt between points).
+            // The playback's own line (engine::mod::buildMotion's normalising and order, its value between points).
             const auto* spec = params::find(lane.param);
             const bool plugin = model::pluginmotion::parse(lane.param) && lane.low < lane.high;
             if ((spec != nullptr || plugin) && ! lane.points.empty())
@@ -351,7 +351,8 @@ struct MotionPart
                 data.points = scratch;
                 float* curve = curves.data() + i * samples;
                 for (std::size_t k = 0; k < samples; ++k)
-                    curve[k] = engine::mod::motionValueAt(data, static_cast<double>(k) / kBuckets);
+                    curve[k] = plugin ? engine::mod::pluginMotionAt(data.points, data.stepped, static_cast<double>(k) / kBuckets)
+                                      : engine::mod::motionValueAt(data, static_cast<double>(k) / kBuckets);
                 // Recorded motion is normalised to the original catalogue range. Map the display
                 // after interpolation, just as the voice reads the value at the current position.
                 if (column == &gui::screens::amp2000::kDecayMode || column == &gui::screens::amp2000::kTune)

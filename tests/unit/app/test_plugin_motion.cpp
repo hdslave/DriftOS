@@ -487,6 +487,37 @@ TEST_CASE("MOTION RECORD in the app: the PLUGIN page's and HOME's encoders and a
     CHECK(rig.pad().count[PadIntrospect::X] == 0); // the instrument's own X has no lane
 }
 
+TEST_CASE("MOTION RECORD in the app: a button of a plug-in plays at the steps it was pressed on, once each",
+          "[app][plugin][motion]")
+{
+    constexpr auto kButton = PadIntrospect::Mode;
+    Rig rig;
+    rig.pad().springs = kButton;
+    rig.rec();
+    rig.play();
+    std::vector<double> pressed;
+    for (const double at : {1.0, 2.5})
+    {
+        rig.runTo(at);
+        REQUIRE(rig.instrument().setValue(PadIntrospect::id(kButton), 1.0));
+        pressed.push_back(rig.beat());
+    }
+    rig.runTo(kPass - 0.1);
+    REQUIRE(rig.lane("plugin:-1:test.pad:3") != nullptr);
+    CHECK(rig.lane("plugin:-1:test.pad:3")->points.size() >= 4);
+    CHECK(rig.instrument().value(PadIntrospect::id(kButton)) == 0.0);
+    rig.pad().forget();
+    rig.runTo(3 * kPass - 0.1);
+    std::vector<double> heard; // the presses of two passes
+    const auto& pad = rig.pad();
+    for (std::size_t i = 0; i < pad.count[kButton]; ++i)
+        if (pad.heard[kButton][i].value != 0.0)
+            heard.push_back(pad.heard[kButton][i].beats);
+    REQUIRE(heard.size() == 4);
+    for (std::size_t i = 0; i < heard.size(); ++i)
+        CHECK(std::fabs(heard[i] - static_cast<double>(1 + i / 2) * kPass - pressed[i % 2]) < 0.1);
+}
+
 TEST_CASE("MOTION RECORD in the app: a track full of plug-in lanes records those it has, and a toast says so",
           "[app][plugin][motion]")
 {

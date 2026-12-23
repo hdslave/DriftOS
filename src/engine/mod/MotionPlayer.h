@@ -8,7 +8,8 @@
 //   playback   at each block start while the transport plays: the playhead in steps of the current pattern
 //              ((p0 − timing.patternStartPpq) / 0.25, wrapped to the pattern's length) evaluates every lane — linear
 //              between points (our choice), held before the first and after the last point; Enum / Bool destinations
-//              step (no interpolation). Block rate, like the LFO; the destination ramps where it is continuous.
+//              step (no interpolation; a plug-in's: pluginMotionAt). Block rate, like the LFO; the destination ramps
+//              where it is continuous.
 //   priority   Motion Overrides sit under the strip's (ModSource order): touching the strip beats the recording.
 //   release    transport stopped or paused, another pattern or scene, a lane removed: its contribution is cleared
 //              and the destination returns to its stored or locked value (our choice: motion plays only while the
@@ -84,6 +85,9 @@ const MotionSet* buildMotion(const model::Scene& scene, int pattern, int maxStep
 void destroyMotion(const MotionSet* set) noexcept;
 // A lane's value at `step` (exposed for the tests and the MOTION screen's preview).
 float motionValueAt(std::span<const MotionPoint> points, bool stepped, double step) noexcept;
+// The same for a lane of a plug-in's parameter: a stepped one holds its last value until its first point, as the pass
+// before left it. A button of the plug-in that springs back so plays where it was pressed, not at the pattern's start.
+float pluginMotionAt(std::span<const MotionPoint> points, bool stepped, double step) noexcept;
 inline float motionValueAt(const MotionLaneData& lane, double step) noexcept
 {
     return motionValueAt(lane.points, lane.stepped, step);

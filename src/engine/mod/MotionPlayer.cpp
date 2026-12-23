@@ -147,6 +147,13 @@ float motionValueAt(std::span<const MotionPoint> pts, bool stepped, double step)
     return a.value01 + (b.value01 - a.value01) * f;
 }
 
+float pluginMotionAt(std::span<const MotionPoint> pts, bool stepped, double step) noexcept
+{
+    if (stepped && ! pts.empty() && static_cast<float>(step) < pts.front().step)
+        return pts.back().value01;
+    return motionValueAt(pts, stepped, step);
+}
+
 int midiMotionRow(params::ParamId id) noexcept
 {
     using params::ParamId;
@@ -190,7 +197,7 @@ void MotionPlayer::playPlugins(const MotionSet* set, double steps) noexcept
     {
         const auto& lane = set->plugins[i];
         const auto& range = lane.target;
-        const double v = range.low + static_cast<double>(motionValueAt(lane.points, lane.stepped, steps)) *
+        const double v = range.low + static_cast<double>(pluginMotionAt(lane.points, lane.stepped, steps)) *
                                          (range.high - range.low);
         pluginValues_[i] = {range, lane.stepped ? std::round(v) : v, lane.stepped};
     }

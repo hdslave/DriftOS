@@ -108,6 +108,12 @@ void exchange(Plugin& pl, const clap_input_events_t* in, const clap_output_event
             ++pad.whileTouched;
         if (pad.echo && out != nullptr)
             send(out, k, CLAP_EVENT_PARAM_VALUE, v->value);
+        if (k == pad.springs && v->value != 0.0)
+        {
+            pad.values[n] = 0.0;
+            if (out != nullptr)
+                send(out, k, CLAP_EVENT_PARAM_VALUE, 0.0);
+        }
     }
     if (processing)
         pad.mostInBlock = std::max(pad.mostInBlock.load(), *std::max_element(got.begin(), got.end()));

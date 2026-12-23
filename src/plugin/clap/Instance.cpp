@@ -771,15 +771,20 @@ void Instance::trackTouches()
     }
 }
 
-void Instance::noteMoved(std::size_t index)
+void Instance::noteMoved(std::size_t index, double before)
 {
     if (! params_[index].assignable())
         return;
-    const ParamValue now {params_[index].id, values_[index]};
-    if (const auto it = std::ranges::find(moved_, now.id, &ParamValue::id); it != moved_.end())
-        it->value = now.value;
-    else
-        moved_.push_back(now);
+    const double now = values_[index];
+    const auto it = std::ranges::find(moved_, params_[index].id, &Moved::id);
+    if (it == moved_.end())
+    {
+        moved_.push_back({params_[index].id, now, before, {}});
+        return;
+    }
+    if (params_[index].stepped() && now == it->from && it->value != now)
+        it->press = it->value;
+    it->value = now;
 }
 
 void Instance::holdMoved(clap_id id)
@@ -790,7 +795,13 @@ void Instance::holdMoved(clap_id id)
 
 void Instance::takeMoved(std::vector<ParamValue>& out)
 {
-    out.assign(moved_.begin(), moved_.end());
+    out.clear();
+    for (const auto& m : moved_)
+    {
+        if (m.press && m.value == m.from)
+            out.push_back({m.id, *m.press});
+        out.push_back({m.id, m.value});
+    }
     moved_.clear();
     const auto rests = [&](clap_id id) {
         if (const auto* p = param(id);
@@ -827,7 +838,8 @@ void Instance::drainFromAudio()
         if (p.kind == OutputEvents::Param::Value && std::isfinite(p.value))
             if (auto it = paramIndex_.find(p.id); it != paramIndex_.end())
             {
-                const bool changed = ! params_[it->second].readOnly() && values_[it->second] != p.value;
+                const double before = values_[it->second];
+                const bool changed = ! params_[it->second].readOnly() && before != p.value;
                 own = own || changed;
                 if (changed && ! p.derived)
                 {
@@ -839,7 +851,7 @@ void Instance::drainFromAudio()
                 const auto touch = std::ranges::find(touches_, p.id, &Touch::id);
                 if (! p.derived && (changed || touch != touches_.end()))
                 {
-                    noteMoved(it->second); // in a gesture also where it already was: the finger holds it there
+                    noteMoved(it->second, before); // in a gesture also where it already was: the finger holds it there
                     if (touch != touches_.end())
                         touch->moved = true;
                 }
@@ -970,7 +982,7 @@ int Instance::adoptPluginValues(std::span<const double> before, bool held)
             ++paramsSerial_;
             noteStateChange();
         }
-        noteMoved(k);
+        noteMoved(k, before[k]);
         if (held)
             holdMoved(params_[k].id);
     }
@@ -1057,7 +1069,7 @@ bool Instance::edit(clap_id id, double v) noexcept
         return false;
     if (value(id) != before)
         recent_.remember(*param(id));
-    noteMoved(paramIndex_.find(id)->second);
+    noteMoved(paramIndex_.find(id)->second, before);
     return true;
 }
 

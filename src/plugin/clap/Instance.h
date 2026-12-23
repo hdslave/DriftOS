@@ -77,6 +77,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -222,8 +223,9 @@ public:
     std::uint32_t paramsChanged() const noexcept { return paramsSerial_; } // bumps on rescans and value changes
     // MOTION RECORD (the UI frame, after idle()): the parameters the player moved since the last call, each with its
     // latest value, whatever moved it: a host edit (edit(): the encoders, HOME, a mapped controller, the XY surface) or
-    // the plug-in itself (its screen). One a finger rests on is in every call. Not what it reported with
-    // CLAP_EVENT_DONT_RECORD, nor what a preset or a state set.
+    // the plug-in itself (its screen). One a finger rests on is in every call. A stepped one that has come back to where
+    // it was is in it twice, where it went first: a button that springs back was pressed. Not what the plug-in reported
+    // with CLAP_EVENT_DONT_RECORD, nor what a preset or a state set.
     void takeMoved(std::vector<ParamValue>& out);
     // A finger rests on (left) a control of `id` that is not the plug-in's own gesture: the host's XY surface, a /1
     // screen. releaseHolds: it left them all.
@@ -494,7 +496,7 @@ private:
     void drainFromAudio();
     void trackTouches();                    // the start of drainFromAudio()
     void settleTouches() noexcept;          // every gesture ends here, now
-    void noteMoved(std::size_t index);      // for takeMoved()
+    void noteMoved(std::size_t index, double before); // for takeMoved(): it held `before` until now
     // Around the load of a state or preset: what the plug-in holds before it (empty: nothing is automated), and after
     // it, before refreshParams(), the own values it brought.
     std::vector<double> valuesUnderAutomation() const;
@@ -567,7 +569,13 @@ private:
         bool moved = false;        // it reported a value
     };
     std::vector<Touch> touches_;
-    std::vector<ParamValue> moved_;
+    struct Moved
+    {
+        clap_id id = CLAP_INVALID_ID;
+        double value = 0.0, from = 0.0; // now, and when takeMoved() was last called
+        std::optional<double> press;    // where a stepped one was before it came back to `from`
+    };
+    std::vector<Moved> moved_;
     std::vector<clap_id> holds_;
     int touchDrains_ = 0;
     std::uint32_t gesturesSeen_ = 0;

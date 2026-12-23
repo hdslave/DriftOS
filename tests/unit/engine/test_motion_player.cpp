@@ -217,6 +217,41 @@ TEST_CASE("motion.plugins: a plug-in parameter's lane plays in its own units, be
     player.install(0, 0, nullptr);
 }
 
+TEST_CASE("motion.plugins: a stepped lane holds its last value until its first point", "[engine][motion]")
+{
+    // A button pressed at step 5 that sprang back: nothing at the pattern's start, a press at step 5.
+    const std::array<engine::mod::MotionPoint, 2> press {{{5.0f, 1.0f}, {5.125f, 0.0f}}};
+    CHECK(engine::mod::pluginMotionAt(press, true, 0.0) == 0.0f);
+    CHECK(engine::mod::pluginMotionAt(press, true, 4.99) == 0.0f);
+    CHECK(engine::mod::pluginMotionAt(press, true, 5.0) == 1.0f);
+    CHECK(engine::mod::pluginMotionAt(press, true, 5.2) == 0.0f);
+    CHECK(engine::mod::pluginMotionAt(press, true, 15.9) == 0.0f);
+    CHECK(engine::mod::pluginMotionAt(press, false, 0.0) == 1.0f); // a knob: its first value, as every other lane
+    CHECK(engine::mod::pluginMotionAt({}, true, 1.0) == 0.0f);
+
+    auto scene = std::make_unique<model::Scene>();
+    scene->patterns[0].length = 16; // lint-ok: a 16-step pattern
+    auto l = lane("plugin:-1:test.pad:3", 0, {{5.0, 1.0, {}}, {5.125, 0.0, {}}});
+    l.low = 0.0;
+    l.high = 3.0;
+    l.stepped = true;
+    scene->tracks[2].motion.push_back(l);
+    SetPtr set {buildMotion(*scene, 0)};
+    REQUIRE(set != nullptr);
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    for (const auto& [ppq, value] : {std::pair {0.0, 0.0}, {1.26, 1.0}, {1.5, 0.0}, {4.0, 0.0}, {5.26, 1.0}})
+    {
+        CAPTURE(ppq);
+        player.process(playingAt(ppq), timing, matrix);
+        REQUIRE(player.pluginLanes(2).size() == 1);
+        CHECK(player.pluginLanes(2)[0].value == value);
+    }
+    player.install(0, 0, nullptr);
+}
+
 TEST_CASE("motion.plugins: a track plays as many plug-in lanes as it records, and no more", "[engine][motion]")
 {
     model::Scene scene;

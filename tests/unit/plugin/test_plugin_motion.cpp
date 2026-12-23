@@ -245,6 +245,39 @@ TEST_CASE("plug-in motion: takeMoved gives what the player moved, a resting fing
     CHECK(h.own(X) == 0.5);
 }
 
+TEST_CASE("plug-in motion: takeMoved keeps the press of a button that springs back in the same frame", "[plugin][motion]")
+{
+    using Moves = std::vector<plugin::clap::ParamValue>;
+    constexpr clap_id kMode = PadIntrospect::id(PadRig::Mode);
+    PadRig h;
+    const auto values = [](const Moves& moves) {
+        std::vector<double> out;
+        for (const auto& m : moves)
+            out.push_back(m.id == kMode ? m.value : -1.0);
+        return out;
+    };
+    h.pad.springs = PadRig::Mode;
+    REQUIRE(h.inst->setValue(kMode, 1.0));
+    h.run();
+    CHECK(h.own(PadRig::Mode) == 0.0);
+    CHECK(values(h.moved()) == std::vector<double> {1.0, 0.0});
+    CHECK(h.moved().empty());
+    // Pressed in one frame, back in the next.
+    REQUIRE(h.inst->setValue(kMode, 1.0));
+    CHECK(values(h.moved()) == std::vector<double> {1.0});
+    h.run();
+    CHECK(values(h.moved()) == std::vector<double> {0.0});
+    // A choice that goes on, and a continuous parameter that comes back: the latest value alone.
+    h.pad.springs = -1;
+    for (const double v : {1.0, 2.0, 3.0})
+        REQUIRE(h.inst->setValue(kMode, v));
+    CHECK(values(h.moved()) == std::vector<double> {3.0});
+    const double x = h.own(X);
+    REQUIRE(h.inst->setValue(kX, 0.9));
+    REQUIRE(h.inst->setValue(kX, x));
+    CHECK(h.moved().size() == 1);
+}
+
 TEST_CASE("plug-in motion: a gesture whose END never comes ends with the screen, a restart or a loaded state",
           "[plugin][motion][touch]")
 {

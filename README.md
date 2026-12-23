@@ -1548,6 +1548,10 @@ plug-in. While your finger or hand is on a control the lane stays silent and the
 on a pad keeps recording the place it rests on. Record over a lane by moving the control again. SHIFT + REC undoes
 the take. With REC off a control you touch keeps your value until the pattern starts again.
 
+A button that springs back, such as Slink's Regen, plays at the step you pressed it on. That counts for a press from HOME
+or a mapped MIDI control. Slink, Anvil and MoonBass do not tell DriftOS about a button pressed on their own screen, so
+those presses are not recorded. A control with steps holds its last value until its first point, as the pass before left it.
+
 The knobs and the plug-in's saved sound keep the value you set yourself. It comes back when the lane is OFF or cleared,
 the pattern changes or playback stops. A step lock on the same control gives way to its lane; matrix modulation adds to it.
 

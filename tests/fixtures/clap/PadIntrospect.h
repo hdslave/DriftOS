@@ -38,6 +38,7 @@ struct PadIntrospect
     // Knobs for the tests.
     std::atomic<bool> loseEnds {false};  // a touch's UP sends no PARAM_GESTURE_END
     std::atomic<bool> echo {false};      // reports every value the host sends
+    std::atomic<int> springs {-1};       // a button: this parameter goes back to 0 once the host has set it, and says so
     std::atomic<int> report {-1};        // the next process() sets this parameter to reportValue and reports it
     std::atomic<double> reportValue {0.0};
     std::atomic<std::uint32_t> reportFlags {0}; // CLAP_EVENT_DONT_RECORD …
