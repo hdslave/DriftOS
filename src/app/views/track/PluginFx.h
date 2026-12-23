@@ -72,6 +72,7 @@ public:
     float get(std::string_view key, std::uint16_t scope) const override;
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool reset(std::string_view key, std::uint16_t scope) override;
+    std::string_view motionKey(std::string_view key, std::uint16_t scope) const override; // an insert's parameter
 
     struct Key // one knob key's column (stable address: the format context)
     {
@@ -79,6 +80,10 @@ public:
         std::string label;
         const PluginFx* owner = nullptr;
         int slot = 0, control = 0;
+        std::string motionKey; // of parameter `motionId` of the instance `motionOf`
+        std::uint32_t motionId = UINT32_MAX;
+        const plugin::clap::Instance* motionOf = nullptr;
+        std::uint64_t motionGeneration = 0;
     };
 
 private:

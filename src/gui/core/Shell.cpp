@@ -1579,6 +1579,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
                 contains(ParamColumn::motionBadge(static_cast<int>(n), ctx.palette), x, y))
             {
                 dragColumn_ = -1;
+                stripTap_ = {}; // the badge's tap, not the column's
                 log("INPUT motion badge %d", c.motionLane);
                 command({"motion.open", state_.selectedTrack - 1, c.motionLane, state_.shift ? 1 : 0});
                 break;

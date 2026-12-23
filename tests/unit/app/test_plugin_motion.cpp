@@ -2,7 +2,7 @@
 // app parts (GuiHost, PluginHost, the engine and its sync). A finger on the plug-in's own screen records both axes and
 // the pattern's next passes play them back to the plug-in; saved and opened they still do, and RENDER AUDIO plays them
 // too. The page's and HOME's encoders and an insert's plug-in record the same way; a hand on a control has it to
-// itself; REC off takes a lane over until the pass ends; one lane too many says so.
+// itself; REC off takes a lane over until the pass ends; one lane too many says so; MOTION names, badges and clears.
 #if defined(CLAP_FIXTURE_DIR) && defined(CLAP_PROBE_TOOL)
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
@@ -18,7 +18,9 @@
 #include "engine/bridge/EngineBridge.h"
 #include "engine/fx/FxSlotState.h"
 #include "gui/core/Shell.h"
+#include "gui/screens/motion/MotionLanesView.h"
 #include "gui/screens/plugin/PluginView.h"
+#include "gui/widgets/Message.h"
 #include "model/PluginMotion.h"
 #include "model/Project.h"
 #include "platform/shared/display/MemorySurface.h"
@@ -180,6 +182,12 @@ struct Rig
     {
         const auto it = std::ranges::find(track().motion, key, &model::MotionLane::param);
         return it != track().motion.end() ? &*it : nullptr;
+    }
+    const gui::screens::MotionLanesView& motion()
+    {
+        const auto* v = static_cast<const gui::screens::MotionLanesView*>(gui->router().view("motion.lanes"));
+        REQUIRE(v != nullptr);
+        return *v;
     }
     bool shown(std::string_view text) // drawn now
     {
@@ -474,6 +482,59 @@ TEST_CASE("MOTION RECORD in the app: a track full of plug-in lanes records those
     CHECK(rig.lane(kX) == nullptr);
     CHECK(rig.lane(kY)->points.size() > 1);
     CHECK(rig.track().motion.size() == static_cast<std::size_t>(base::kPluginLanes));
+}
+
+TEST_CASE("MOTION in the app: plug-in lanes have the parameter's name, their badge, ON / OFF and CLEAR",
+          "[app][plugin][motion]")
+{
+    auto project = song("test.pad.fx");
+    const auto add = [&](const char* key, const char* device, const char* name, double high, double value) {
+        model::MotionLane l;
+        l.param = key;
+        l.points = {{0.0, value, {}}};
+        l.device = device;
+        l.name = name;
+        l.high = high;
+        project->scenes[0].tracks[0].motion.push_back(l);
+    };
+    add(kX, "Pad", "X", 1.0, 0.25);
+    add("plugin:1:test.pad.fx:2", "Pad FX", "Y", 10.0, 7.5);
+    add("plugin:-1:gone.synth:9", "Gone", "CUTOFF", 1.0, 0.5); // the track holds another plug-in now
+    Rig rig(std::move(project));
+    const auto& v = rig.motion();
+    REQUIRE(v.rows.size() == 3);
+    CHECK(v.rows[0].name == "X");
+    CHECK(v.rows[1].name == "FX2 Y");
+    CHECK(v.rows[2].name == "CUTOFF (Gone)");
+    REQUIRE_FALSE(v.rows[1].curve.empty());
+    CHECK(v.rows[1].curve[0] == Catch::Approx(0.75f)); // of its range
+
+    // The encoder that moves X carries the badge; the others none.
+    rig.openPage();
+    CHECK(rig.shown("Mode")); // its knobs
+    const auto& columns = rig.gui->shell().strip().model().columns;
+    CHECK(columns[0].motion == 1);
+    CHECK(columns[0].motionLane == 0);
+    CHECK(columns[1].motion == 0);
+
+    // OFF: kept, not played.
+    rig.play();
+    rig.runTo(0.5);
+    CHECK(rig.pad().values[PadIntrospect::X] == 0.25);
+    CHECK(rig.command("motion.lanes.toggle", 0, 0));
+    rig.frames(3);
+    CHECK_FALSE(rig.track().motion[0].enabled);
+    CHECK(rig.pad().values[PadIntrospect::X] == 0.5); // its own value again
+    REQUIRE(rig.bus.undo());
+    rig.frames(3);
+    CHECK(rig.pad().values[PadIntrospect::X] == 0.25);
+    CHECK(rig.command("motion.lanes.clear", 0, 1)); // asks first
+    CHECK(rig.track().motion.size() == 3);
+    auto* message = dynamic_cast<gui::Message*>(rig.gui->shell().topPopup());
+    REQUIRE(message != nullptr);
+    message->press(1); // CLEAR
+    CHECK(rig.track().motion.size() == 2);
+    CHECK(rig.lane("plugin:1:test.pad.fx:2") == nullptr);
 }
 
 TEST_CASE("RENDER AUDIO: a plug-in's MOTION RECORD lane plays as it does live", "[app][plugin][motion][render]")
