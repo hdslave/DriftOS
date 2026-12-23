@@ -5,6 +5,7 @@
 
 #include "model/Project.h"
 #include "services/interop/sp16/Exporter.h"
+#include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StockPackage.h"
 #include "services/interop/sp16/StockZip.h"
 
@@ -247,6 +248,93 @@ TEST_CASE("package: opening a .tpkg puts its samples in Samples/[Imported]/<name
     REQUIRE(base::os::writeFileSynced(tpkg.string(), writePackage(other.value()).value()));
     REQUIRE(openPackageFile(tpkg, disk, disk / "bundle3"));
     CHECK(fs::is_regular_file(disk / "Samples" / "[Imported]" / "Song (1)" / "kick.wav"));
+}
+
+TEST_CASE("package: a project stock firmware saved from it finds the settings in the package",
+          "[services][interop][project-io][stock-save]")
+{
+    const fs::path disk = interop_test::runDir() / "pkg-stock-save", projects = disk / "Projects";
+    fs::create_directories(projects);
+    auto project = std::make_unique<model::Project>();
+    project->scenes[0].tracks[0].name = "KICK LAYER";
+    auto exported = exportTree(*project, nullptr);
+    REQUIRE(exported);
+    auto package = packTree(exported->tree, "Song", {});
+    REQUIRE(package);
+    auto settings = makeProjectSidecar(*project, package->project);
+    REQUIRE(settings);
+    const auto write = [&](const char* name, bool foreign) {
+        auto p = package.value();
+        p.projectSidecar = foreign ? bytes("another app's settings") : settings.value();
+        p.project.props.emplace_back(kInlineExtras, Var::ofBinary(settings.value()));
+        auto file = writePackage(p);
+        REQUIRE(file);
+        REQUIRE(base::os::writeFileSynced((projects / name).string(), file.value()));
+    };
+    // Stock saves "<name>.prj" next to the package, without the settings.
+    REQUIRE(base::os::writeFileSynced((projects / "Song.prj").string(), writeContainer(package->project)));
+    const auto nameOf = [&](const char* bundle) {
+        auto opened = importPrjFile(projects / "Song.prj", disk / bundle);
+        REQUIRE(opened);
+        return opened->project->scenes[0].tracks[0].name;
+    };
+    CHECK(nameOf("none").empty());
+    write("Other.tpkg", false);
+    CHECK(nameOf("other").empty());
+    write("SONG.TPKG", false); // sticks ignore case
+    CHECK(nameOf("found") == "KICK LAYER");
+    fs::remove(projects / "SONG.TPKG");
+    write("Song.tpkg", true);
+    CHECK(nameOf("foreign") == "KICK LAYER");
+
+    // Stock's SAVE puts the project on the unit's own disk, away from the stick with the package.
+    const fs::path stick = disk / "stick" / "PIONEER DJ SAMPLER";
+    fs::create_directories(stick / "Projects");
+    fs::rename(projects / "Song.tpkg", stick / "Projects" / "Song.tpkg");
+    CHECK(nameOf("apart").empty());
+    PrjBundleOptions options;
+    options.disk.volumes = {{"$Int0", disk}, {"$Ext0", stick}};
+    auto opened = importPrjFile(projects / "Song.prj", disk / "both", options);
+    REQUIRE(opened);
+    CHECK(opened->project->scenes[0].tracks[0].name == "KICK LAYER");
+
+    // An older package or sidecar with the same name does not hide the one that matches.
+    auto older = std::make_unique<model::Project>();
+    older->scenes[0].tracks[0].name = "OLD";
+    older->scenes[0].tracks[0].volume = 3;
+    auto olderTree = exportTree(*older, nullptr);
+    REQUIRE(olderTree);
+    auto olderPackage = packTree(olderTree->tree, "Song", {});
+    REQUIRE(olderPackage);
+    auto olderSettings = makeProjectSidecar(*older, olderPackage->project);
+    REQUIRE(olderSettings);
+    olderPackage->project.props.emplace_back(kInlineExtras, Var::ofBinary(olderSettings.value()));
+    auto olderFile = writePackage(olderPackage.value());
+    REQUIRE(olderFile);
+    REQUIRE(base::os::writeFileSynced((projects / "Song.tpkg").string(), olderFile.value()));
+    opened = importPrjFile(projects / "Song.prj", disk / "two", options);
+    REQUIRE(opened);
+    CHECK(opened->project->scenes[0].tracks[0].name == "KICK LAYER");
+    fs::remove(projects / "Song.tpkg");
+    const auto beside = projects / "Song.prj.sp16x";
+    REQUIRE(base::os::writeFileSynced(beside.string(), olderSettings.value()));
+    opened = importPrjFile(projects / "Song.prj", disk / "stale", options);
+    REQUIRE(opened);
+    CHECK(opened->project->scenes[0].tracks[0].name == "KICK LAYER");
+    CHECK(nameOf("stale alone").empty());
+    fs::remove(beside);
+
+    // Damaged packages and packages of another project change nothing.
+    REQUIRE(base::os::writeFileSynced((projects / "Song.tpkg").string(), noise(500, 3)));
+    CHECK(nameOf("damaged").empty());
+    write("Song.tpkg", false);
+    auto edited = importTree(package->project);
+    REQUIRE(edited);
+    edited->project->scenes[0].tracks[0].volume = 3;
+    auto changed = exportTree(*edited->project, nullptr);
+    REQUIRE(changed);
+    REQUIRE(base::os::writeFileSynced((projects / "Song.prj").string(), writeContainer(changed->tree)));
+    CHECK(nameOf("edited").empty());
 }
 
 TEST_CASE("package: sample names match case-insensitively and missing tracks keep their references", "[interop]")

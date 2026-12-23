@@ -3,10 +3,13 @@
 #include "base/Sha256.h"
 #include "base/os/File.h"
 #include "services/interop/sp16/ProjectSidecar.h"
+#include "services/interop/sp16/StockPackage.h"
 #include "services/store/ModelCodec.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace services::interop::sp16
@@ -29,6 +32,54 @@ Result<std::vector<std::byte>> readOptionalSidecar(const fs::path& file)
     if (! bytes)
         return Result<std::vector<std::byte>>::failure("Could not read " + file.filename().string(), bytes.error().detail);
     return bytes;
+}
+
+// The DriftOS settings a package holds, or nothing.
+std::vector<std::byte> packageSettings(const fs::path& file)
+{
+    std::error_code ec;
+    if (file.empty() || ! fs::is_regular_file(fs::symlink_status(file, ec)))
+        return {};
+    auto mapped = base::os::MappedFile::open(file.string());
+    if (! mapped)
+        return {};
+    // The project's own copy: the package's ".prj.sp16x" can be another app's.
+    auto entries = readZipEntries(mapped->bytes(), kMaxPrjBytes, ".prj");
+    if (! entries || entries->size() != 1)
+        return {};
+    auto tree = readContainer(entries->front().data);
+    const auto* settings = tree ? tree->prop(kInlineExtras) : nullptr;
+    if (settings == nullptr || settings->t != Var::T::Binary || ! isDriftSidecar(settings->bin))
+        return {};
+    auto current = packageSidecar(settings->bin, tree.value());
+    return current ? std::move(current.value()) : std::vector<std::byte> {};
+}
+
+// Stock firmware opens "<name>.tpkg" and saves it as "<name>.prj", in the same folder or on the other disk, without the
+// settings that only the package has. `own` is the project's own sidecar, or empty. Older files can have the same name,
+// so with more than one to choose from, the first that matches the project is taken.
+std::vector<std::byte> settingsFor(const fs::path& prj, std::span<const std::byte> bytes, std::vector<std::byte> own,
+                                   const std::vector<StockVolume>& volumes)
+{
+    std::vector<std::vector<std::byte>> found;
+    const auto add = [&found](std::vector<std::byte> settings) {
+        if (! settings.empty() && std::ranges::find(found, settings) == found.end())
+            found.push_back(std::move(settings));
+    };
+    add(std::move(own));
+    const auto name = fs::path(prj.filename()).replace_extension(kPackageExtension);
+    add(packageSettings(stockChild(prj.parent_path() / name)));
+    for (const auto& volume : volumes)
+        if (const auto folder = stockChild(volume.root / "Projects"); ! folder.empty())
+            add(packageSettings(stockChild(folder / name)));
+    if (found.empty())
+        return {};
+    if (found.size() > 1)
+        if (const auto tree = readContainer(bytes))
+            for (auto& settings : found)
+                if (auto read = importTree(tree.value()); read && restoreProjectSidecar(settings, tree.value(), *read->project))
+                    return std::move(settings);
+    return std::move(found.front()); // the import reports why it does not apply
 }
 
 std::vector<std::byte> bytesOf(std::string_view s)
@@ -110,6 +161,8 @@ Result<PrjBundleImport> importPrjFile(const fs::path& prj, const fs::path& bundl
                                                             : readOptionalSidecar(extra);
     if (! sidecar)
         return sidecar.error();
+    if (sidecar->empty() || isDriftSidecar(sidecar.value())) // another app's sidecar stays with its project
+        sidecar = settingsFor(prj, bytes.value(), std::move(sidecar.value()), o.disk.volumes);
     return importPrjBytes(bytes.value(), prj.filename().string(), bundle, o, sidecar.value());
 }
 

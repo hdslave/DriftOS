@@ -137,8 +137,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `Projects/` at the root of the
   chosen stick. When booted from USB, new projects go there by default and new samples go to `Samples/`. OPEN
   still lists projects in the old library and in earlier USB export folders.
-  **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` at the root of the stick.
-  Move it to `PIONEER DJ SAMPLER/Projects/` on the stick before opening it in the stock software.
+  **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/` on the
+  stick, where the stock software saves and lists its own.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
   Undo restores the previous scene in one step. The clipboard stays intact.
@@ -817,8 +817,15 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   available, its `.prj.sp16x` sidecar. DriftOS restores these settings only when the stock fingerprint matches.
   When you reopen a matching package, settings you switched off in DriftOS stay off even if the imported
   project still contains the other app's original values.
+  Stock firmware saves an opened package as a `.prj` without these settings. Keep the package under the same name,
+  beside the `.prj` or in `PIONEER DJ SAMPLER/Projects/` on the connected stick: DriftOS takes the settings from it
+  when you open the `.prj`, and puts back the LFO settings, pattern lengths under 4 steps and other values that stock
+  replaces when it saves. This works for packages from earlier releases too, as long as nothing was edited in stock.
+  Selecting another scene or pattern is no edit. Stock can also turn a scene's AS-1 route from OFF to MASTER when it
+  saves, and that one stays as stock left it. An edited project opens as stock saved it, without the DriftOS settings,
+  so **keep a native copy before editing in stock**.
   If another app owns the sidecar, the package keeps that file byte-for-byte. DriftOS then stores its extras only
-  inside the project. **Keep a native copy before saving in stock**, which can strip those inline settings.
+  inside the package's project.
   After edits, the other app may reject its original sidecar if its fingerprint no longer matches. The shared
   multi-app sidecar format is still open for agreement.
   **Keep a native `.sixteen` copy when moving between DriftOS versions.** Older builds read only the first four

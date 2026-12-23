@@ -27,6 +27,10 @@ Result<std::vector<std::byte>> makeProjectSidecar(const model::Project& project,
 Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock,
                                                  model::Project& project, MigrationReport* report = nullptr);
 
+// A package's DriftOS settings as they apply to the .prj stock firmware saves from it. Releases up to 0.0.7 wrote them
+// without the values stock replaces in that save: those are worked out from the package's own project.
+Result<std::vector<std::byte>> packageSidecar(std::span<const std::byte> bytes, const Node& package);
+
 struct ProjectExtras
 {
     StockProjectLayout layout;

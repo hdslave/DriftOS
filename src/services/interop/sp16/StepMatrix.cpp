@@ -104,6 +104,12 @@ std::vector<std::byte> encodeSteps(std::span<const StepRecord> records)
     return deflateZlib(encodeStepsRaw(records), kInnerLevel);
 }
 
+const std::vector<std::byte>& emptySteps()
+{
+    static const auto steps = encodeSteps({});
+    return steps;
+}
+
 const StepLayout* stepLayout(int versionNo) noexcept
 {
     for (const auto& l : kStepLayouts)
