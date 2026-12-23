@@ -947,8 +947,11 @@ On Home in DRIFTOS, DARK and LIGHT, filled track numbers mark loaded pads and ou
 
 DriftOS keeps saved theme selections and displays the former HDSLAVE theme as DRIFTOS.
 
-In any theme, tap a Mixer track number to mute it. Hold the number or tap it with
-**SHIFT** to solo it. Soloed channels are highlighted; other unmuted channels dim and their number chips are outlined.
+In any theme, the numbers along the bottom of the Mixer are live mute buttons. A track mutes as soon as you touch its
+number, and the selected track stays selected. Play one track in **SCALE** or **SLICE** on the pads while you mute the
+others here. Tap a number with **SHIFT** to solo its track. With **TOUCH BUTTON RESPONSE** set to **ON RELEASE**, the
+numbers wait for the lift. A small slip still counts, and a longer slide cancels. Soloed channels are highlighted; other
+unmuted channels dim and their number chips are outlined.
 
 Touch an unselected Mixer fader once to select its track. Once selected,
 touch and drag its fader to change the volume. The fader moves by how far you drag, from where it was, so a tap

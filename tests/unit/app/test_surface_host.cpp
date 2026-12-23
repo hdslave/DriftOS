@@ -18,6 +18,7 @@
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "gui/theme/Theme.h"
+#include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/Progress.h"
 #include "gui/widgets/PianoKeyboard.h"
 #include "gui/widgets/ScaleMap.h"
@@ -1848,6 +1849,100 @@ TEST_CASE("surface in the app: STOP BUTTON's FIRST PRESS CUTS ALL is OFF by defa
     r.frame();
     CHECK(r.gui.surface().router().options().stopCutsAll);
     CHECK(r.gui.surface().router().performer().stopCutsAll());
+}
+
+TEST_CASE("surface in the app: MIXER's numbers mute other tracks while SCALE plays the selected one", "[mutes][scale]")
+{
+    const bool direct = GENERATE(false, true);
+    CAPTURE(direct);
+    edit::CommandBus bus;
+    app::EngineHost engine(2, 0, 44100.0);
+    engine.sync().installProject(bus.project());
+    app::GuiHost gui(bus, &engine, {});
+    auto& shell = gui.shell();
+    auto& audio = engine.engine();
+    double now = 1000.0;
+    const auto frame = [&]
+    {
+        audio.processBlock();
+        engine.collect();
+        const auto feed = engine.feed();
+        gui.surface().frame(now += 20, &feed);
+        gui.surface().router().setDirectPads(direct);
+    };
+    const auto send = [&](Kind kind, Control c, std::int16_t value = 0)
+    { gui.control({.kind = kind, .control = c, .value = value, .source = hal::kSourcePanel}, now += 5); };
+    const auto tap = [&](Control c)
+    {
+        send(Kind::Press, c, 100);
+        send(Kind::Release, c);
+    };
+    // The notes the next block starts or ends on a track: pad on / off, by the engine's own events.
+    struct Notes { int on = 0, off = 0, elsewhere = 0; };
+    const auto block = [&]
+    {
+        audio.processBlock();
+        Notes n;
+        for (const auto& e : audio.router().blockEvents())
+            if (e.track != 2)
+                ++n.elsewhere;
+            else
+                (e.kind == engine::notes::NoteKind::On ? n.on : n.off) += 1;
+        return n;
+    };
+    const auto pad = [&](int number, bool down)
+    {
+        const auto index = base::PadIndex::fromNumber(number);
+        if (direct && down)
+            engine.triggers().padHit(index, 110, 0);
+        else if (direct)
+            engine.triggers().padRelease(index, 0);
+        send(down ? Kind::Press : Kind::Release, hal::pad(number), down ? 110 : 0);
+        return block();
+    };
+    const auto number = [&](int t)
+    {
+        const auto r = gui::ChannelStrip::numberHit(t);
+        hal::ControlEvent e {.kind = Kind::Touch, .control = Control::Screen, .value = gui::touch::kDown};
+        e.x = static_cast<std::int16_t>((r.x + r.w / 2) / gui::touch::kToCanvas);
+        e.y = static_cast<std::int16_t>((r.y + r.h / 2) / gui::touch::kToCanvas);
+        gui.control(e, now += 5);
+        const auto n = block();
+        e.value = gui::touch::kUp;
+        gui.control(e, now += 5);
+        return n;
+    };
+    const auto muted = [&](int t) { return shell.values().get("track.mute", shell.state().trackScope(t)) >= 0.5f; };
+
+    frame();
+    shell.selectTrack(3);
+    tap(Control::PadModeScale);
+    REQUIRE(shell.open("mixer"));
+    frame();
+    REQUIRE(gui.surface().router().pads().mode() == domain::PadMode::Scale);
+
+    CHECK(pad(6, true).on == 1); // held through the mutes below
+    for (const int t : {5, 1, 16})
+    {
+        CAPTURE(t);
+        const auto during = number(t);
+        CHECK(muted(t));
+        CHECK(during.off == 0); // the held SCALE note goes on
+        frame();
+        CHECK(shell.state().selectedTrack == 3);
+        CHECK(gui.surface().router().pads().mode() == domain::PadMode::Scale);
+    }
+    CHECK_FALSE(muted(3));
+    pad(6, false);
+    const auto next = pad(9, true);
+    CHECK(next.on == 1); // still track 3, at the pad's degree
+    CHECK(next.elsewhere == 0);
+    pad(9, false);
+    number(5);
+    CHECK_FALSE(muted(5));
+    CHECK(muted(1));
+    CHECK(shell.current().id == "mixer");
+    CHECK(shell.state().selectedTrack == 3);
 }
 
 TEST_CASE("surface in the app: MUTE / SOLO MEMORY is PATTERN by default and SCENE from UTILITY", "[mutes]")
