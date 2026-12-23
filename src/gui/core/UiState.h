@@ -112,8 +112,8 @@ struct UiState
     // The sampler records / waits (SAMPLING/EDIT, LIVE SAMPLING: UID-777) — the status-row REC shows it too;
     // set by the body each frame (blinking in standby), cleared on every screen entry.
     bool samplerRec = false;
-    // The pads' MUTE key, for the status row's MUTE / SOLO badge: Mute = MUTE pad mode (pads toggle mutes), Solo = the
-    // MUTE key held (pads toggle solos); Latch = the mute latch's MUTE + TRACK gesture is open, Armed = tracks are
+    // Mute covers both MUTE pad mode and a held MUTE key.
+    // Latch = the mute latch's MUTE + TRACK gesture is open, Armed = tracks are
     // armed to change at the pattern end (freesp16). Set by the composition root every frame from the pad controller.
     int stripMode = 0;
     bool stripHold = false;

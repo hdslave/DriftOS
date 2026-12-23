@@ -30,7 +30,7 @@
 //   MUTE       pad n toggles track n's mute (the MIXER's track.mute, undoable)
 //   SLICE      the pads play the selected track's slices   SCALE  the selected track at the pad's degree
 //              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity)
-//   MUTE held  the pads toggle SOLO (freesp16); the pads never sound meanwhile; when a pad was used, the release
+//   MUTE held  the pads toggle track mutes; the pads never sound meanwhile; when a pad was used, the release
 //              restores the mode the press found, else the press works as a mode key press
 //   MUTE + TRACK mute latch (freesp16): hold MUTE, press and hold TRACK, tap pads (a tap again drops the pad), let go
 //              of both: while the sequencer plays, the picked tracks are armed — a muted one to unmute, the others to
@@ -38,7 +38,7 @@
 //              armMutes); stopped, they change at once. The gesture starts from what is armed, so it also edits an
 //              armed set; picking no pad disarms all. The pads never sound meanwhile (MUTE to the engine)
 //
-// The chords (SHIFT + pad, MUTE + SHIFT + pad, PATTERN + pad, TRACK + pad) are KeyChords rows; InputRouter calls solo /
+// The chords (SHIFT + pad, MUTE + SHIFT + pad, PATTERN + pad, TRACK + pad) are KeyChords rows; InputRouter calls muteTrack /
 // muteOthers / pause / selectSilent for them. Releases always go to the engine (it releases the note the press
 // started). Message thread.
 #pragma once
@@ -69,7 +69,7 @@ public:
     // A pad press (velocity raw) or release in the current mode.
     void pad(int pad, int velocity, bool pressed, double nowMs);
     // Chord actions on a pad press.
-    void solo(int pad, double nowMs);
+    void muteTrack(int pad);
     void muteOthers(int pad, double nowMs);
     void pause(int pad, int velocity, double nowMs); // SHIFT + pad: the engine pauses that track
     void selectSilent(int pad);                      // TRACK + pad: select that track; no note, no pad flash
@@ -78,9 +78,9 @@ public:
     void padWhileTrackHeld();
     void keyWhileTrackHeld() noexcept;
     // The screen has no TRACK mode (kNoTrackMode: SAMPLING/EDIT): TRACK mode or a TRACK hold ends, and neither MUTE,
-    // SLICE or SCALE turned off later nor a solo gesture's end brings it back. The other modes stay.
+    // SLICE or SCALE turned off later nor a mute gesture's end brings it back. The other modes stay.
     void leaveTrack();
-    void usedWhileHeld() noexcept { soloUsed_ = true; } // a chord used a pad while MUTE was held
+    void usedWhileHeld() noexcept { muteUsed_ = true; } // a chord used a pad while MUTE was held
     // Once per UI frame: the held mode key's hold time; the selection made elsewhere (rotary, HOME) to the engine.
     void tick(double nowMs);
     void sync();
@@ -130,7 +130,7 @@ private:
     double holdMs_ = 0;
     domain::PadMode heldMode_ = domain::PadMode::Play; // the key held under OVER 1sec (Play = none)
     double heldSinceMs_ = -1;
-    bool muteDown_ = false, soloUsed_ = false;
+    bool muteDown_ = false, muteUsed_ = false;
     domain::PadMode modeBeforeMute_ = domain::PadMode::Play;
     double muteDownMs_ = 0;
     bool latching_ = false, trackDown_ = false; // mute latch: the gesture is open; TRACK is held in it

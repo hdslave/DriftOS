@@ -133,11 +133,11 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         trace("SURFACE chord pattern+pad%d -> clear triggers of track %d", pad + 1, track + 1);
         return true;
     }
-    case ChordAction::Solo:
+    case ChordAction::MuteTrack:
         if (padsCaptured)
             return false;
-        pads_.solo(pad, nowMs);
-        trace("SURFACE chord mute+pad%d -> solo", pad + 1);
+        pads_.muteTrack(pad);
+        trace("SURFACE chord mute+pad%d -> toggle mute", pad + 1);
         return true;
     case ChordAction::MuteOthers:
         if (padsCaptured)
@@ -276,7 +276,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         return;
     }
     const std::uint32_t cap = shell_.captures();
-    if (press && ! (hal::isPad(c) && pads_.latching())) // the mute latch picks pads: no MUTE + pad solo chord
+    if (press && ! (hal::isPad(c) && pads_.latching())) // the mute latch picks pads: no immediate mute
     {
         ChordContext ctx;
         ctx.held = static_cast<std::uint8_t>((shift_ ? kHeldShift : 0) | (steps_.patternHeld() ? kHeldPattern : 0) |

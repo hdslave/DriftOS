@@ -225,7 +225,7 @@ void PadModes::onMuteKey(bool pressed, double nowMs)
         if (muteDown_)
             return; // a repeated press without its release
         muteDown_ = true;
-        soloUsed_ = false;
+        muteUsed_ = false;
         muteDownMs_ = nowMs;
         modeBeforeMute_ = mode_;
         if (holdMs_ > 0)
@@ -245,8 +245,8 @@ void PadModes::onMuteKey(bool pressed, double nowMs)
         endLatch(nowMs);
     if (heldMode_ == PadMode::Mute)
         heldMode_ = PadMode::Play;
-    if (soloUsed_)
-        setMode(modeBeforeMute_); // a solo gesture, not a mode change
+    if (muteUsed_)
+        setMode(modeBeforeMute_); // return to the mode active before the gesture
     post();
 }
 
@@ -268,7 +268,7 @@ void PadModes::onTrackKeyWhileMute(bool pressed, double nowMs)
     if (latching_)
         return; // TRACK again within the same gesture (MUTE still held)
     latching_ = true;
-    soloUsed_ = true;          // the MUTE release restores the mode the press found
+    muteUsed_ = true;          // the MUTE release restores the mode the press found
     heldMode_ = PadMode::Play; // OVER 1sec: the held MUTE key no longer switches the mode
     latchPick_ = static_cast<std::uint16_t>(perf_.armedToMute() | perf_.armedToUnmute()); // edit what is armed
     latchSinceMs_ = nowMs;
@@ -322,7 +322,7 @@ void PadModes::pad(int pad, int velocity, bool pressed, double nowMs)
     }
     if (muteDown_)
     {
-        solo(pad, nowMs);
+        muteTrack(pad);
         return;
     }
     switch (mode_)
@@ -351,13 +351,12 @@ void PadModes::pad(int pad, int velocity, bool pressed, double nowMs)
     }
 }
 
-void PadModes::solo(int pad, double nowMs)
+void PadModes::muteTrack(int pad)
 {
-    (void) nowMs;
-    soloUsed_ = true;
+    muteUsed_ = true;
     if (heldMode_ == PadMode::Mute)
         heldMode_ = PadMode::Play; // OVER 1sec: the held key no longer switches the mode
-    perf_.toggleSolo(perf_.currentScene(), pad);
+    perf_.toggleMute(perf_.currentScene(), pad);
 }
 
 void PadModes::muteOthers(int pad, double nowMs)
@@ -365,7 +364,7 @@ void PadModes::muteOthers(int pad, double nowMs)
     (void) nowMs;
     if (muteDown_)
     {
-        soloUsed_ = true;
+        muteUsed_ = true;
         if (heldMode_ == PadMode::Mute)
             heldMode_ = PadMode::Play;
     }

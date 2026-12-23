@@ -15,7 +15,7 @@ namespace
 LampPadMode lampMode(domain::PadMode m, bool muteHeld) noexcept
 {
     if (muteHeld)
-        return LampPadMode::Solo;
+        return LampPadMode::Mute;
     switch (m)
     {
     case domain::PadMode::Play: return LampPadMode::Play;
@@ -32,7 +32,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
 {
     (void) nowMs; // the states carry their own times; resolve() reads the clock
     ModeLamps m;
-    m.padMode = lampMode(pads_.mode(), false); // the mode keys show the mode; MUTE held blinks the MUTE key (solo)
+    m.padMode = lampMode(pads_.mode(), false); // the mode keys show the mode; MUTE held blinks the MUTE key
     m.muteHeldSinceMs = pads_.muteHeldSinceMs();
     const auto t = perf_.transport();
     m.recArmed = perf_.recArmed();

@@ -361,7 +361,7 @@ TEST_CASE("key chords: the first matching row in its context")
     CHECK(find(Control::Rec, surface::kHeldShift, PadMode::Play, surface::kCaptureRec) == -1);
     CHECK(find(Control::Pad3, surface::kHeldShift) == int(ChordAction::PauseTrack));
     CHECK(find(Control::Pad3, surface::kHeldShift, PadMode::Mute) == int(ChordAction::MuteOthers));
-    CHECK(find(Control::Pad3, surface::kHeldMute) == int(ChordAction::Solo));
+    CHECK(find(Control::Pad3, surface::kHeldMute) == int(ChordAction::MuteTrack));
     CHECK(find(Control::Pad3, surface::kHeldMute | surface::kHeldShift) == int(ChordAction::MuteOthers));
     CHECK(find(Control::Pad3, surface::kHeldPattern) == int(ChordAction::ClearTriggers));
     CHECK(find(Control::Pad3, surface::kHeldTrack) == int(ChordAction::SelectTrack));
@@ -370,7 +370,7 @@ TEST_CASE("key chords: the first matching row in its context")
           int(ChordAction::SelectTrack));
     CHECK(find(Control::Pad3, surface::kHeldTrack | surface::kHeldShift) == int(ChordAction::SelectTrack));
     CHECK(find(Control::Pad3, surface::kHeldTrack | surface::kHeldPattern) == int(ChordAction::ClearTriggers));
-    CHECK(find(Control::Pad3, surface::kHeldTrack | surface::kHeldMute) == int(ChordAction::Solo));
+    CHECK(find(Control::Pad3, surface::kHeldTrack | surface::kHeldMute) == int(ChordAction::MuteTrack));
     CHECK(find(Control::Step3, surface::kHeldTrack) == -1); // TRACK modifies the pads only
     CHECK(find(Control::Step3, surface::kHeldShift) == int(ChordAction::CopyPasteStep));
     CHECK(find(Control::Step3, surface::kHeldNone) == -1);
@@ -468,14 +468,21 @@ TEST_CASE("TRACK mode plays and selects; MUTE toggles mutes; the lit key turns i
     CHECK(r.engine->router().padState().mode == engine::notes::PadMode::Play);
 }
 
-TEST_CASE("MUTE held: the pads toggle solos and the release restores the mode the press found")
+TEST_CASE("MUTE held: the pads toggle individual mutes and the release restores the mode the press found")
 {
     Rig r;
     r.tap(Control::PadModeTrack);
     r.press(Control::PadModeMute);
     CHECK(r.router.pads().muteHeld());
     r.tap(Control::Pad4);
-    CHECK(r.track(3).solo);
+    CHECK(r.track(3).mute);
+    CHECK_FALSE(r.track(3).solo);
+    CHECK_FALSE(r.track(4).mute);
+    r.tap(Control::Pad5);
+    r.tap(Control::Pad4);
+    CHECK_FALSE(r.track(3).mute);
+    CHECK(r.track(4).mute);
+    CHECK_FALSE(r.perf.anySolo(0));
     CHECK(r.playedTracks().empty());
     r.release(Control::PadModeMute);
     CHECK(r.router.pads().mode() == PadMode::Track);
@@ -648,12 +655,13 @@ TEST_CASE("TRACK + pad: SHIFT, PATTERN and MUTE held with it; SLICE still ends o
 
     r.press(Control::PadModeTrack);
     r.press(Control::PadModeMute);
-    r.tap(Control::Pad5); // MUTE held: the pad solos (the MUTE row comes first)
+    r.tap(Control::Pad5); // MUTE held: the pad mutes (the MUTE row comes first)
     r.release(Control::PadModeMute);
     r.release(Control::PadModeTrack);
-    CHECK(r.track(4).solo);
+    CHECK(r.track(4).mute);
+    CHECK_FALSE(r.track(4).solo);
     CHECK(r.shell.selected == 3);
-    CHECK(r.router.pads().mode() == PadMode::Play); // the solo gesture puts back the mode; TRACK's release is no tap
+    CHECK(r.router.pads().mode() == PadMode::Play); // the mute gesture puts back the mode; TRACK's release is no tap
 
     r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
                                                    base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {8}), 2.0));
@@ -879,14 +887,15 @@ TEST_CASE("a screen without TRACK mode: nothing begun before it brings TRACK bac
         r.release(Control::PadModeMute);
         CHECK(mode() == PadMode::Mute);
     }
-    SECTION("MUTE held since TRACK mode: a solo gesture's end returns to PLAY")
+    SECTION("MUTE held since TRACK mode: a mute gesture's end returns to PLAY")
     {
         r.tap(Control::PadModeTrack);
         r.press(Control::PadModeMute);
         enter();
         r.tap(Control::Pad3);
         r.release(Control::PadModeMute);
-        CHECK(r.track(2).solo);
+        CHECK(r.track(2).mute);
+        CHECK_FALSE(r.track(2).solo);
         CHECK(mode() == PadMode::Play);
         CHECK(r.perf.padMode() == PadMode::Play);
     }
@@ -1092,7 +1101,7 @@ TEST_CASE("TRACK MODE SHIFT+PAD with the pads' fast path: SHIFT + pad picks the 
     r.release(Control::Shift);
 }
 
-TEST_CASE("TRACK MODE SILENT: TRACK mode's pads only select; SHIFT + pad still pauses; MUTE held still solos",
+TEST_CASE("TRACK MODE SILENT: TRACK mode's pads only select; SHIFT + pad still pauses; MUTE held still mutes",
           "[track-select]")
 {
     Rig r;
@@ -1122,11 +1131,13 @@ TEST_CASE("TRACK MODE SILENT: TRACK mode's pads only select; SHIFT + pad still p
     r.press(Control::PadModeMute);
     r.tap(Control::Pad5);
     r.release(Control::PadModeMute);
-    CHECK(r.track(4).solo);
+    CHECK(r.track(4).mute);
+    CHECK_FALSE(r.track(4).solo);
     CHECK(r.router.pads().mode() == PadMode::Track);
     r.press(Control::PadModeMute);
-    r.tap(Control::Pad5); // the solo off again
+    r.tap(Control::Pad5); // unmute again
     r.release(Control::PadModeMute);
+    REQUIRE_FALSE(r.track(4).mute);
     REQUIRE_FALSE(r.track(4).solo);
 
     r.tap(Control::PadModeTrack); // TRACK off: PLAY plays again
@@ -1279,10 +1290,10 @@ TEST_CASE("TRACK MODE SILENT: a mode switch reaches the engine with its silence 
     REQUIRE(r.router.pads().mode() == PadMode::Track);
     REQUIRE(r.perf.padsSilent());
 
-    SECTION("MUTE released after a solo returns to TRACK mode, silent")
+    SECTION("MUTE released after a mute returns to TRACK mode, silent")
     {
         r.press(Control::PadModeMute);
-        pad(6, true); // a solo: the release restores the mode the press found
+        pad(6, true); // a mute: the release restores the mode the press found
         pad(6, false);
         CHECK_FALSE(r.perf.padsSilent());
         const auto dropped = leaveOnePlace();
@@ -2394,7 +2405,7 @@ TEST_CASE("mute latch: MUTE + TRACK picks pads without sound or solo; stopped, t
     r.tap(Control::Pad5); // a tap again drops the pad
     CHECK(r.router.pads().latchPicked() == (1u << 2));
     CHECK(r.playedTracks().empty());
-    CHECK_FALSE(r.track(2).solo); // not the MUTE + pad solo chord
+    CHECK_FALSE(r.track(2).solo); // no solo during latch
     CHECK_FALSE(r.track(2).mute);
     // Lamps: MUTE and TRACK blink fast, the picked pad blinks fast.
     surface::LampFrame f;

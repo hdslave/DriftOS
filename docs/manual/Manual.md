@@ -218,7 +218,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 
 **One part.** In MUTE mode press a pad. STOP SOUND silences its sound. STOP STEPS suppresses its sequenced hits, useful when you still want to play the pad. Set this per track in TRACK SETTING.
 
-**A short list.** Hold MUTE and press each pad you want to solo. Repeat to remove a solo. SHIFT + MUTE + pad mutes the others. Repeat to unmute all. Outside MUTE, SHIFT + pad pauses a track, subject to TRACK MODE.
+**A short list.** Hold MUTE and tap a pad to mute its track. Tap again to unmute. Release MUTE to return to the previous pad mode. Use the mixer for solo. SHIFT + MUTE + pad mutes the others. Repeat to unmute all. Outside MUTE, SHIFT + pad pauses a track, subject to TRACK MODE.
 
 **What comes back?** UTILITY > PLAYBACK > SEQUENCE > MUTE / SOLO MEMORY stores new changes with the PATTERN by default. SCENE carries them across patterns. Unmuting in SCENE clears that track's pattern mutes in the scene too.
 
@@ -1419,7 +1419,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / Chop. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |
-| Hold MUTE + pad | Toggle solo. Add SHIFT to mute the others. |
+| Hold MUTE + pad | Toggle the track mute. Add SHIFT to mute the others. |
 | Hold STOP and press PLAY | Gate Play from step one. |
 | Hold SHIFT + BACK two seconds | Exit to boot menu where available. |
 

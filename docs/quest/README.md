@@ -727,7 +727,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 **Sequence and play**
 
 - **Lock many steps at once.** Hold several step keys and turn a knob. Every held step takes the lock.
-- **Solo from the pads.** Hold MUTE and hit a pad to solo that track.
+- **Mute from the pads.** Hold MUTE and hit a pad to toggle that track’s mute.
 - **MUTE MODE.** Per track, a mute either stops the sound or stops the steps.
 - **MUTE / SOLO MEMORY.** Mutes and solos stay with each pattern, or with the whole scene.
 - **Copy a scene.** Choose PROJECT › COPY CURRENT SCENE TO. Pick the destination and confirm which scene to replace. Undo restores it in one step. The clipboard stays available.

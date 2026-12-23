@@ -20,7 +20,7 @@ enum Held : std::uint8_t
     kHeldNone = 0,
     kHeldShift = 1u << 0,
     kHeldPattern = 1u << 1, // the PATTERN key
-    kHeldMute = 1u << 2,    // the MUTE pad-mode key (SOLO while held)
+    kHeldMute = 1u << 2,    // the MUTE pad-mode key
     kHeldTrack = 1u << 3,   // the TRACK pad-mode key on its own, TRACK MODE SILENT only (after MUTE: the mute latch)
 };
 
@@ -45,7 +45,7 @@ enum class ChordAction : std::uint8_t
     PatternLength,     // pattern-length mode on the step keys
     CopyPasteStep,     // SHIFT + step, unless a SCENE, PATTERN or length mode owns the keys
     ClearTriggers,     // clear that pad's track's triggers in the current pattern (SLICE / SCALE: the selected track)
-    Solo,              // toggle that pad's track's solo
+    MuteTrack,         // toggle the pad's track mute
     MuteOthers,        // mute every other track; the same again unmutes all
     PauseTrack,        // that pad's track pauses (the engine: SHIFT + pad)
     SelectTrack,       // select that pad's track with no sound; the screen and the pad mode stay
@@ -77,7 +77,7 @@ using hal::Control;
 // clang-format off
 inline constexpr Chord kChords[] = {
     {kHeldMute | kHeldShift, Target::AnyPad,  Control::Count,          When::Always,      ChordAction::MuteOthers,        "A p.89"},
-    {kHeldMute,              Target::AnyPad,  Control::Count,          When::Always,      ChordAction::Solo,              "freesp16"},
+    {kHeldMute,              Target::AnyPad,  Control::Count,          When::Always,      ChordAction::MuteTrack,         "DriftOS"},
     {kHeldPattern,           Target::AnyPad,  Control::Count,          When::Always,      ChordAction::ClearTriggers,     "A p.23"},
     {kHeldTrack,             Target::AnyPad,  Control::Count,          When::Always,      ChordAction::SelectTrack,       "DriftOS"}, // SHIFT after TRACK too (SHIFT first: LIVE SAMPLING)
     {kHeldShift,             Target::AnyPad,  Control::Count,          When::MuteMode,    ChordAction::MuteOthers,        "A p.89"},

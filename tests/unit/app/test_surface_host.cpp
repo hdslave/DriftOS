@@ -1890,6 +1890,8 @@ TEST_CASE("surface in the app: the mute latch's MUTE + TRACK gesture shows MUTE 
     Rig r;
     using View = gui::UiState::PadMuteView;
     r.ev(Kind::Press, Control::PadModeMute);
+    r.frame();
+    CHECK(r.gui.shell().state().padMuteView == View::Mute);
     r.ev(Kind::Press, Control::PadModeTrack);
     r.frame();
     CHECK(r.gui.shell().state().padMuteView == View::Latch);

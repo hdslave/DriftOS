@@ -455,7 +455,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     router_.frame(nowMs);
     if (engine_)
         engine_->triggers().setSilent(perf_.padsSilent());
-    // The status row: REC armed, the pads' MUTE / SOLO badge.
+    // The status row: REC armed, the pads' MUTE badge.
     auto& st = shell_.state();
     const auto copy = perf_.stepCopyStatus();
     shell_.setStepCopy(copy.source, copy.destination);
@@ -465,7 +465,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     st.stripScratch = perf_.stripScratch();
     using View = gui::UiState::PadMuteView;
     st.padMuteView = router_.pads().latching()                        ? View::Latch // mute latch: MUTE + TRACK held
-                     : router_.pads().muteHeld()                      ? View::Solo
+                     : router_.pads().muteHeld()                      ? View::Mute
                      : perf_.muteArmed()                              ? View::Armed // waiting for the pattern end
                      : router_.pads().mode() == domain::PadMode::Mute ? View::Mute
                                                                       : View::None;
