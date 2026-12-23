@@ -8,6 +8,9 @@
 // writeBlocking() writes at once on the caller (the POWER key, a termination signal, a lost device). A user save makes
 // the copy stale: onSaved() removes it.
 //
+// An import that has no saved bundle yet (setImport) has its name and its source files in the copy too. When they do
+// not fit on the disk, the copy is written without them, and again whole after the next interval.
+//
 // The copy's autosave.cbor names the project and the bundle state the edits started from (the CRC of the bundle's
 // manifest), so newerThan() needs no clock — the unit's clock restarts at 2016 on every boot.
 // Cost on the message thread: one copy of the model into the snapshot (≈ 1.2 MB).
@@ -56,6 +59,7 @@ public:
         std::filesystem::path project; // the bundle the copy belongs to ("" for a project never saved)
         std::uint32_t base = 0;        // stampOf(project) when the edits started
         Protection protection {};
+        std::string title {};          // an import never saved: the name it was opened with (a file name)
     };
 
     Autosave(edit::CommandBus& bus, Config config);
@@ -69,6 +73,8 @@ public:
     // The project being edited (after new / open / save as / rename). The next copy is complete.
     void setTarget(std::string name, std::filesystem::path bundle);
     void setProtection(Protection protection) noexcept { protection_ = protection; }
+    // The project is an import never saved, called `title`, its source files in `folder`. Until the next setTarget.
+    void setImport(std::string title, std::filesystem::path folder);
 
     void tick(double nowMs, bool playing); // message thread
     bool writeNow();                       // starts a write; false when nothing is unsaved or one runs
@@ -111,6 +117,8 @@ private:
     std::string name_ = "untitled";
     std::filesystem::path bundle_;
     std::filesystem::path recordingsFrom_;
+    std::string importTitle_;
+    std::filesystem::path importFolder_;
     std::uint32_t base_ = 0;
     Protection protection_ {};
     std::shared_ptr<Job> job_;

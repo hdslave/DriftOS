@@ -32,6 +32,15 @@ struct BrowseRig
     std::vector<int> previews; // the rows of every "browse.preview" sent
     std::vector<int> toggles;  // the rows of every "browse.toggle" sent
 
+    void tapBackButton()
+    {
+        const auto slotA = gui::layout::slotA;
+        const auto x = static_cast<std::int16_t>((slotA.x + slotA.w / 2) / gui::touch::kToCanvas);
+        const auto y = static_cast<std::int16_t>((slotA.y + slotA.h / 2) / gui::touch::kToCanvas);
+        for (const std::int16_t phase : {gui::touch::kDown, gui::touch::kUp})
+            shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0, x, y}, ++now);
+        settle();
+    }
     BrowseRig()
     {
         gui::screens::registerAll(screens, bodies);
@@ -155,15 +164,7 @@ TEST_CASE("browse: the context bar's BACK leaves to the TRACK MENU while the BAC
     CHECK(r.toggles.back() == 0); // the Drums folder row
 
     // The context bar's BACK button (slot A, top left) leaves for the TRACK MENU without closing the folder.
-    const auto at = [&](std::int16_t phase, std::int16_t x, std::int16_t y) {
-        r.shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0, x, y}, ++r.now);
-    };
-    const auto slotA = gui::layout::slotA;
-    const auto ax = static_cast<std::int16_t>((slotA.x + slotA.w / 2) / gui::touch::kToCanvas);
-    const auto ay = static_cast<std::int16_t>((slotA.y + slotA.h / 2) / gui::touch::kToCanvas);
-    at(gui::touch::kDown, ax, ay);
-    at(gui::touch::kUp, ax, ay);
-    r.settle();
+    r.tapBackButton();
     CHECK(r.shell->current().id == "track.menu");
     CHECK(r.toggles.size() == 1);
 
@@ -178,4 +179,37 @@ TEST_CASE("browse: the context bar's BACK leaves to the TRACK MENU while the BAC
     r.settle();
     CHECK(r.shell->current().id == "track.menu");
     CHECK(r.toggles.size() == 1);
+}
+
+TEST_CASE("browse: the BACK button opens the TRACK MENU however BROWSE was reached", "[browse][nav]")
+{
+    BrowseRig r;
+    r.list({"kick.wav", "snare.wav"}, 1);
+    const auto back = [&] {
+        r.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++r.now);
+        r.settle();
+    };
+    SECTION("from HOME: the TRACK MENU's own BACK is then HOME")
+    {
+        r.shell->home();
+        REQUIRE(r.shell->open("track.browse"));
+        r.settle();
+        r.tapBackButton();
+        CHECK(r.shell->current().id == "track.menu");
+        CHECK(r.toggles.empty());
+        back();
+        CHECK(r.shell->current().id == "home");
+    }
+    SECTION("from a screen past the TRACK MENU: back to that visit, not a second one")
+    {
+        r.shell->home();
+        REQUIRE(r.shell->open("track.menu"));
+        REQUIRE(r.shell->open("track.sequence"));
+        REQUIRE(r.shell->open("track.browse"));
+        r.settle();
+        r.tapBackButton();
+        CHECK(r.shell->current().id == "track.menu");
+        back();
+        CHECK(r.shell->current().id == "home");
+    }
 }

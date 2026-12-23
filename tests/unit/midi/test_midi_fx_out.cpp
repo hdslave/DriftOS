@@ -18,6 +18,8 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <random>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -2278,4 +2280,534 @@ TEST_CASE("Releasing a chord audition stops its MIDI notes and pending attacks",
             CHECK(offs[1].bytes[1] == (fx ? 61 : 60));
             CHECK(offs[1].frame > cancel);
         }
+}
+
+// ---- a chord note's own velocity and length (model::kNoteVelSlots, kNoteLenSlots)
+namespace
+{
+using model::LockSlot;
+struct Note // one note as it reached the MIDI out or the instrument
+{
+    int key, velocity;
+    double at, steps; // from PLAY; steps −1 = never ended
+};
+// The MIDI out's notes in the order they started, each with the Off of its key.
+std::vector<Note> notesOut(const Fx& f)
+{
+    std::vector<Note> notes;
+    std::vector<std::size_t> open;
+    for (const auto& s : f.r.out)
+    {
+        const int status = s.bytes[0] & 0xF0;
+        if (s.port != 0 || (status != 0x90 && status != 0x80))
+            continue;
+        const int key = s.bytes[1];
+        const double at = s.at - static_cast<double>(f.start);
+        if (status == 0x90 && s.bytes[2] > 0)
+        {
+            open.push_back(notes.size());
+            notes.push_back({key, s.bytes[2], at / kSps, -1.0});
+            continue;
+        }
+        const auto on = std::find_if(open.begin(), open.end(), [&](std::size_t i) { return notes[i].key == key; });
+        REQUIRE(on != open.end()); // no Off without its On
+        notes[*on].steps = at / kSps - notes[*on].at;
+        open.erase(on);
+    }
+    return notes;
+}
+// An instrument's notes, each with the Off of its noteId (exactly one, on the same key).
+std::vector<Note> notesOut(const Recorder& rec, std::int64_t start)
+{
+    std::vector<Note> notes;
+    std::vector<std::pair<std::int32_t, std::size_t>> open;
+    for (const auto& g : rec.got)
+    {
+        const double at = static_cast<double>(g.frame - start) / kSps;
+        if (g.e.kind == NoteKind::On)
+        {
+            open.push_back({g.e.noteId, notes.size()});
+            notes.push_back({60 + g.e.semitones, g.e.velocity, at, -1.0});
+        }
+        else if (g.e.kind == NoteKind::Off)
+        {
+            const auto on = std::find_if(open.begin(), open.end(), [&](const auto& o) { return o.first == g.e.noteId; });
+            REQUIRE(on != open.end());
+            CHECK(notes[on->second].key == 60 + g.e.semitones);
+            notes[on->second].steps = at - notes[on->second].at;
+            open.erase(on);
+        }
+        else if (g.e.kind == NoteKind::AllOff || g.e.kind == NoteKind::Choke)
+        {
+            for (const auto& [id, i] : open)
+                notes[i].steps = at - notes[i].at;
+            open.clear();
+        }
+    }
+    return notes;
+}
+const Note& noteOn(const std::vector<Note>& notes, int key, double from = 0.0)
+{
+    const auto n = std::find_if(notes.begin(), notes.end(), [&](const Note& x) { return x.key == key && x.at >= from - 0.01; });
+    REQUIRE(n != notes.end());
+    return *n;
+}
+// A chord on step 1 at velocity 100 for four steps: C at half of it for one step, E as the step, G softer and
+// shorter, the C below at 80 for half a step.
+void ownChord(Fx& f, std::uint8_t step = 0)
+{
+    f.step(step);
+    auto& p = f.pattern();
+    p.setLock({step, 0, LockSlot::MidiNote, 60.0});
+    p.setLock({step, 0, LockSlot::Note2, 4.0});
+    p.setLock({step, 0, LockSlot::Note3, 7.0});
+    p.setLock({step, 0, LockSlot::Note4, -12.0});
+    p.setLock({step, 0, LockSlot::MidiLength, 4.0});
+    p.setLock({step, 0, LockSlot::NoteVel1, 0.5});
+    p.setLock({step, 0, LockSlot::NoteVel3, 0.25});
+    p.setLock({step, 0, LockSlot::NoteVel4, 0.8});
+    p.setLock({step, 0, LockSlot::NoteLen1, 1.0});
+    p.setLock({step, 0, LockSlot::NoteLen3, 2.5});
+    p.setLock({step, 0, LockSlot::NoteLen4, 0.5});
+}
+struct Route
+{
+    model::TrackType type;
+    bool chain;
+    int shift() const { return chain ? 1 : 0; }
+};
+// The chord's track on every way a step's notes leave it: MIDI out and a plug-in, straight and through MIDI FX.
+Route route(Fx& f)
+{
+    const Route r {GENERATE(model::TrackType::Midi, model::TrackType::As1, model::TrackType::Plugin), GENERATE(false, true)};
+    CAPTURE(static_cast<int>(r.type), r.chain);
+    f.track().type = r.type;
+    if (r.type == model::TrackType::As1)
+        f.track().midi.synthPreset = "generic"; // the AS-1 profile plays one note
+    if (r.chain)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 1}});
+    return r;
+}
+} // namespace
+
+TEST_CASE("Each note of a chord plays at its own velocity for its own length", "[midi][plugin][chord-notes]")
+{
+    Fx f;
+    const auto r = route(f);
+    ownChord(f);
+    f.step(6); // a plain step: the track's NOTE at the step's velocity for its LENGTH
+    f.pattern().setLock({6, 0, LockSlot::Note2, 4.0});
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(8.5 * kSps / engine::kBlockFrames));
+    const auto notes = r.type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f);
+    f.r.e->setInstrument(0, 0, nullptr);
+    REQUIRE(notes.size() == 6);
+    const auto check = [&](int key, int velocity, double steps, double at) {
+        const auto& n = noteOn(notes, key + r.shift(), at);
+        CAPTURE(key);
+        CHECK(n.velocity == velocity);
+        CHECK(n.steps == Catch::Approx(steps).margin(0.001));
+        CHECK(n.at == Catch::Approx(at).margin(0.001));
+    };
+    check(60, 50, 1.0, 0.0);
+    check(64, 100, 4.0, 0.0);
+    check(67, 25, 2.5, 0.0);
+    check(48, 80, 0.5, 0.0);
+    check(60, 100, 1.0, 6.0);
+    check(64, 100, 1.0, 6.0);
+}
+
+TEST_CASE("A strummed chord's notes keep their own velocity and length, up and down", "[midi][plugin][chord-notes]")
+{
+    const int ticks = GENERATE(40, -40);
+    Fx f;
+    const auto r = route(f);
+    CAPTURE(ticks);
+    ownChord(f);
+    f.pattern().setLock({0, 0, LockSlot::Strum, static_cast<double>(ticks)});
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(8.5 * kSps / engine::kBlockFrames));
+    const bool plugin = r.type == model::TrackType::Plugin;
+    const auto notes = plugin ? notesOut(rec, f.start) : notesOut(f);
+    f.r.e->setInstrument(0, 0, nullptr);
+    REQUIRE(notes.size() == 4);
+    const std::array<int, 4> rising {48, 60, 64, 67};
+    for (std::size_t i = 0; i < 4; ++i)
+        CHECK(notes[i].key == rising[ticks > 0 ? i : 3 - i] + r.shift());
+    // Each length counts from the note's own attack. A plug-in's note of the step's LENGTH ends with the step.
+    CHECK(noteOn(notes, 60 + r.shift()).velocity == 50);
+    CHECK(noteOn(notes, 60 + r.shift()).steps == Catch::Approx(1.0).margin(0.001));
+    CHECK(noteOn(notes, 64 + r.shift()).velocity == 100);
+    if (plugin)
+        CHECK(noteOn(notes, 64 + r.shift()).at + noteOn(notes, 64 + r.shift()).steps ==
+              Catch::Approx(4.0 + 0.2 * 44100 / kSps).margin(0.001));
+    else
+        CHECK(noteOn(notes, 64 + r.shift()).steps == Catch::Approx(4.0).margin(0.001));
+    CHECK(noteOn(notes, 67 + r.shift()).velocity == 25);
+    CHECK(noteOn(notes, 67 + r.shift()).steps == Catch::Approx(2.5).margin(0.001));
+    CHECK(noteOn(notes, 48 + r.shift()).velocity == 80);
+    CHECK(noteOn(notes, 48 + r.shift()).steps == Catch::Approx(0.5).margin(0.001));
+}
+
+TEST_CASE("A chord note never outlasts its step, and VELOCITY OFF plays every note of a plug-in full",
+          "[midi][plugin][chord-notes]")
+{
+    Fx f;
+    const auto r = route(f);
+    ownChord(f);
+    f.pattern().setLock({0, 0, LockSlot::MidiLength, 0.75}); // the step's LENGTH turned down below its notes' own
+    f.track().ampEnv.velocitySensitive = false;
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(3.5 * kSps / engine::kBlockFrames));
+    const bool plugin = r.type == model::TrackType::Plugin;
+    const auto notes = plugin ? notesOut(rec, f.start) : notesOut(f);
+    f.r.e->setInstrument(0, 0, nullptr);
+    REQUIRE(notes.size() == 4);
+    for (const int key : {60, 64, 67})
+        CHECK(noteOn(notes, key + r.shift()).steps == Catch::Approx(0.75).margin(0.001));
+    CHECK(noteOn(notes, 48 + r.shift()).steps == Catch::Approx(0.5).margin(0.001));
+    CHECK(noteOn(notes, 67 + r.shift()).velocity == (plugin ? 127 : 25));
+    CHECK(noteOn(notes, 60 + r.shift()).velocity == (plugin ? 127 : 50));
+}
+
+TEST_CASE("A chord's repeats keep each note's own velocity and length", "[midi][plugin][chord-notes]")
+{
+    Fx f;
+    const auto r = route(f);
+    ownChord(f);
+    f.pattern().setLock({0, 0, LockSlot::NoteLen4, 0.25}); // shorter than the gap between the repeats
+    f.pattern().setLock({0, 0, LockSlot::RetriggerCount, 3.0});
+    f.track().seq.retriggerSpeed = 4; // 1/2 step apart (base::retrig::kRates)
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(7.5 * kSps / engine::kBlockFrames));
+    const bool plugin = r.type == model::TrackType::Plugin;
+    const auto notes = plugin ? notesOut(rec, f.start) : std::vector<Note> {};
+    const auto sent = f.ons();
+    f.r.e->setInstrument(0, 0, nullptr);
+    std::vector<std::pair<int, int>> heard; // (key, velocity)
+    if (plugin)
+        for (const auto& n : notes)
+        {
+            CHECK(n.steps > 0.0);
+            if (n.key == 48 + r.shift())
+                CHECK(n.steps == Catch::Approx(0.25).margin(0.001));
+            heard.push_back({n.key, n.velocity});
+        }
+    else
+        for (const auto& s : sent)
+            heard.push_back({s.bytes[1], s.bytes[2]});
+    REQUIRE(heard.size() == 12);
+    const auto of = [&](int key) {
+        std::vector<int> v;
+        for (const auto& [k, velocity] : heard)
+            if (k == key + r.shift())
+                v.push_back(velocity);
+        return v;
+    };
+    REQUIRE(of(64).size() == 3);
+    for (std::size_t i = 0; i < 3; ++i) // the balance, whatever a repeat's own level is
+    {
+        const int top = of(64)[i];
+        CHECK(of(60)[i] == model::ownVelocity(top, 0.5f));
+        CHECK(of(67)[i] == model::ownVelocity(top, 0.25f));
+        CHECK(of(48)[i] == model::ownVelocity(top, 0.8f));
+    }
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+}
+
+TEST_CASE("Own values equal to the step's change nothing a random project sends", "[midi][plugin][midifx][chord-notes]")
+{
+    // The same project with and without own values that say what the step says: the same MIDI bytes and the same
+    // instrument notes, frame for frame, over strums, repeats, loops, MIDI FX, live notes, chokes and a STOP.
+    const auto seed = GENERATE(range(1u, 13u));
+    std::array<std::vector<std::string>, 2> streams;
+    for (int own = 0; own < 2; ++own)
+    {
+        std::mt19937 rng(seed);
+        const auto pick = [&](int lo, int hi) { return lo + static_cast<int>(rng() % static_cast<unsigned>(hi - lo + 1)); };
+        Fx f;
+        std::vector<std::unique_ptr<Recorder>> recorders;
+        for (int t = 0; t < 6; ++t)
+        {
+            auto& trk = f.track(t);
+            trk.type = t % 2 ? model::TrackType::Midi : model::TrackType::Plugin;
+            trk.midi.length = 0.25 * pick(1, 10);
+            trk.midi.velocity = pick(0, 1) ? 0 : 96;
+            trk.seq.retriggerSpeed = pick(0, 5);
+            if (t >= 3)
+                f.slot(0, static_cast<fxp::Type>(pick(1, 7)), {}, t);
+            f.pattern().loops.rate[static_cast<std::size_t>(t)] =
+                t == 2 ? model::TrackRate::EighthTriplet : model::TrackRate::Sixteenth;
+            for (int i = 0; i < 16; ++i)
+            {
+                if (pick(0, 9) > 4)
+                    continue;
+                f.step(i, t);
+                const auto lock = [&](LockSlot slot, double v) {
+                    f.pattern().setLock({static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(t), slot, v});
+                };
+                f.pattern().cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(i)].velocity =
+                    static_cast<std::uint8_t>(pick(1, 127));
+                lock(LockSlot::MidiNote, pick(36, 84));
+                for (std::size_t k = 1; k < model::kNoteSlots.size(); ++k)
+                    if (pick(0, 2) == 0)
+                        lock(model::kNoteSlots[k], pick(-12, 24));
+                if (pick(0, 2) == 0)
+                    lock(LockSlot::MidiLength, 0.25 * pick(1, 20));
+                if (pick(0, 3) == 0)
+                    lock(LockSlot::Strum, pick(-40, 40));
+                if (pick(0, 4) == 0)
+                    lock(LockSlot::RetriggerCount, pick(2, 5));
+                for (std::size_t k = 0; own != 0 && k < model::kNoteSlots.size(); ++k)
+                {
+                    lock(model::kNoteVelSlots[k], 1.0);
+                    lock(model::kNoteLenSlots[k], 64.0);
+                }
+            }
+        }
+        f.install();
+        for (int t = 0; t < 6; t += 2)
+        {
+            recorders.push_back(std::make_unique<Recorder>(*f.r.e));
+            f.r.e->setInstrument(0, t, recorders.back().get());
+        }
+        f.play();
+        for (int b = 0; b < 60; ++b)
+        {
+            f.r.blocks(20);
+            if (pick(0, 7) == 0)
+                f.r.press(pick(0, 5), pick(0, 63), pick(1, 127));
+            if (pick(0, 9) == 0)
+                f.r.press(pick(0, 5), pick(0, 63), 0, engine::notes::NoteSource::Pad, NoteKind::Choke);
+        }
+        f.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 0.0});
+        f.r.blocks(40);
+        auto& lines = streams[static_cast<std::size_t>(own)];
+        for (const auto& s : f.r.out)
+        {
+            lines.push_back(std::to_string(s.at));
+            for (const auto byte : s.bytes)
+                lines.back() += " " + std::to_string(byte);
+        }
+        for (const auto& rec : recorders)
+            for (const auto& g : rec->got)
+                lines.push_back(std::to_string(g.frame) + " " + std::to_string(static_cast<int>(g.e.kind)) + " " +
+                                std::to_string(g.e.noteId) + " " + std::to_string(g.e.semitones) + " " +
+                                std::to_string(g.e.velocity));
+        for (int t = 0; t < 6; t += 2)
+            f.r.e->setInstrument(0, t, nullptr);
+    }
+    REQUIRE(streams[0].size() > 200);
+    CHECK(streams[0] == streams[1]);
+}
+
+namespace
+{
+// An instrument that keeps its open notes: each On has an id of its own, each Off ends one of them.
+class Ledger final : public engine::sources::InstrumentSource
+{
+public:
+    void push(const engine::notes::NoteEvent& e) noexcept override
+    {
+        const auto it = std::find(open.begin(), open.end(), e.noteId);
+        if (e.kind == NoteKind::On)
+        {
+            doubled += it != open.end() ? 1 : 0;
+            open.push_back(e.noteId);
+            ++started;
+        }
+        else if (e.kind == NoteKind::Off || (e.kind == NoteKind::Choke && e.noteId != engine::notes::kNoNote))
+        {
+            if (it != open.end())
+                open.erase(it);
+            else
+                ++strays;
+        }
+        else if (e.kind == NoteKind::AllOff || e.kind == NoteKind::Choke)
+            open.clear();
+    }
+    void allNotesOff(int) noexcept override { open.clear(); }
+    bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+    bool sounding() const noexcept override { return ! open.empty(); }
+    std::vector<std::int32_t> open;
+    int started = 0, strays = 0, doubled = 0;
+};
+} // namespace
+
+TEST_CASE("No note of a chord with own lengths hangs or ends twice, whatever cuts it short",
+          "[midi][plugin][midifx][chord-notes]")
+{
+    // Random chords with own values on PLUGIN and MIDI tracks, straight, through MIDI FX, strummed, repeated and on
+    // their own grid, under pads, chokes, STOP, PLAY, locates, tempo changes, pattern and scene switches, track
+    // exchanges and replaced plug-ins.
+    const auto seed = GENERATE(range(1u, 25u));
+    const bool chains = seed % 2 == 0;
+    CAPTURE(seed);
+    std::mt19937 rng(seed);
+    const auto pick = [&](int lo, int hi) { return lo + static_cast<int>(rng() % static_cast<unsigned>(hi - lo + 1)); };
+    constexpr int kUsed = 6;
+    Fx f;
+    for (int s = 0; s < 2; ++s)
+    {
+        auto& scene = f.p->scenes[static_cast<std::size_t>(s)];
+        for (int t = 0; t < kUsed; ++t)
+        {
+            auto& trk = scene.tracks[static_cast<std::size_t>(t)];
+            trk.type = t < 4 ? model::TrackType::Plugin : model::TrackType::Midi;
+            trk.midi.length = 0.25 * pick(1, 24);
+            trk.seq.retriggerSpeed = pick(0, 5);
+            if (chains && pick(0, 1) == 0)
+            {
+                auto& slot = trk.midiFx[0];
+                const auto type = static_cast<fxp::Type>(pick(1, 7));
+                slot.type = static_cast<int>(type);
+                const auto d = fxp::defaults(type);
+                std::copy(d.begin(), d.begin() + fxp::kValues, slot.values.begin());
+            }
+            for (int q = 0; q < 2; ++q)
+            {
+                auto& pat = scene.patterns[static_cast<std::size_t>(q)];
+                if (pick(0, 3) == 0)
+                    pat.loops.rate[static_cast<std::size_t>(t)] = model::TrackRate::EighthTriplet;
+                for (int i = 0; i < 16; ++i)
+                {
+                    if (pick(0, 2) == 0)
+                        continue;
+                    pat.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(i)].trig = model::Trig::Full;
+                    const auto lock = [&](LockSlot slot, double v) {
+                        pat.setLock({static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(t), slot, v});
+                    };
+                    for (std::size_t k = 1; k < model::kNoteSlots.size(); ++k)
+                        if (pick(0, 1) == 0)
+                            lock(model::kNoteSlots[k], pick(-12, 12));
+                    if (pick(0, 3) == 0)
+                        lock(LockSlot::Strum, pick(-40, 40));
+                    if (pick(0, 3) == 0)
+                        lock(LockSlot::RetriggerCount, pick(2, 6));
+                    for (std::size_t k = 0; k < model::kNoteSlots.size(); ++k)
+                    {
+                        if (pick(0, 1) == 0)
+                            lock(model::kNoteLenSlots[k], 0.25 * pick(1, 12));
+                        if (pick(0, 1) == 0)
+                            lock(model::kNoteVelSlots[k], 0.01 * pick(1, 100));
+                    }
+                }
+            }
+        }
+    }
+    std::vector<const engine::seq::PatternData*> built;
+    for (int s = 0; s < 2; ++s)
+    {
+        f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, s, f.r.e->fx()));
+        for (int q = 0; q < 2; ++q)
+        {
+            built.push_back(
+                engine::seq::buildPattern(f.p->scenes[static_cast<std::size_t>(s)].patterns[static_cast<std::size_t>(q)]));
+            f.r.e->sequencer().install(s, q, built.back());
+        }
+    }
+    std::vector<std::unique_ptr<Ledger>> plugins, gone;
+    for (int s = 0; s < 2; ++s)
+        for (int t = 0; t < 4; ++t)
+        {
+            plugins.push_back(std::make_unique<Ledger>());
+            f.r.e->setInstrument(s, t, plugins.back().get());
+        }
+    f.r.e->switcher().setUnit(model::QuantizeUnit::Beat);
+    const auto command = [&](engine::TransportCmd::Kind kind, double value) {
+        f.r.e->transport().command(engine::TransportCmd {kind, value});
+    };
+    f.r.play(150.0);
+    int held = -1;
+    const auto lift = [&] {
+        engine::notes::LiveNote n;
+        n.track = n.pad = static_cast<std::uint8_t>(held);
+        if (held >= 0)
+            f.r.e->router().pushLive(n);
+        held = -1;
+    };
+    for (int b = 0; b < 400; ++b)
+    {
+        f.r.blocks(pick(1, 16));
+        switch (pick(0, 23))
+        {
+            case 0: command(engine::TransportCmd::Stop, 0.0); break;
+            case 1:
+            case 2: command(engine::TransportCmd::Play, 0.0); break;
+            case 3: command(engine::TransportCmd::Locate, 0.25 * pick(0, 15)); break;
+            case 4: command(engine::TransportCmd::SetTempo, pick(60, 240)); break;
+            case 5: f.r.e->switcher().request(pick(0, 1), pick(0, 1)); break;
+            case 6:
+                f.r.press(pick(0, kUsed - 1), pick(0, 63), 0, engine::notes::NoteSource::Pad, NoteKind::Choke);
+                break;
+            case 7:
+                if (held >= 0)
+                    lift();
+                else
+                {
+                    held = pick(0, kUsed - 1);
+                    engine::notes::LiveNote n;
+                    n.track = n.pad = static_cast<std::uint8_t>(held);
+                    n.velocity = 90;
+                    f.r.e->router().pushLive(n);
+                }
+                break;
+            case 8:
+                if (held < 0)
+                    f.r.e->exchangeTracks(f.r.e->currentScene(), pick(0, 1), pick(2, 3));
+                break;
+            case 9:
+            {
+                gone.push_back(std::make_unique<Ledger>());
+                auto* old = f.r.e->sources().instrument(1);
+                for (auto& plugin : plugins)
+                    if (plugin.get() == old)
+                    {
+                        std::swap(plugin, gone.back());
+                        f.r.e->setInstrument(f.r.e->currentScene(), 1, plugin.get());
+                        break;
+                    }
+                break;
+            }
+            default: break;
+        }
+    }
+    lift();
+    command(engine::TransportCmd::Stop, 0.0);
+    f.r.blocks(2);
+    command(engine::TransportCmd::HardStop, 0.0);
+    f.r.blocks(1500); // past every note's length on the MIDI out
+    int started = 0;
+    for (const auto& plugin : plugins)
+    {
+        started += plugin->started;
+        CHECK(plugin->open.empty());
+        CHECK(plugin->doubled == 0);
+        if (! chains) // (a chain's Off may come after a switch or another plug-in has ended the note)
+            CHECK(plugin->strays == 0);
+    }
+    CHECK(started > 100);
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+    CHECK(f.r.midi().out().soundingCount() == 0);
+    for (int s = 0; s < 2; ++s)
+    {
+        for (int t = 0; t < 4; ++t)
+            f.r.e->setInstrument(s, t, nullptr);
+        for (int q = 0; q < 2; ++q)
+            f.r.e->sequencer().install(s, q, nullptr);
+    }
+    for (const auto* d : built)
+        engine::seq::destroyPattern(d);
 }

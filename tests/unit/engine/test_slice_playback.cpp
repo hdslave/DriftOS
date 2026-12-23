@@ -347,6 +347,42 @@ TEST_CASE("slice.playback: the live hit carries the slice lock the recorder sees
         REQUIRE(s.r->history[3][from + static_cast<std::size_t>(i)] == s.r->history[3][static_cast<std::size_t>(i)]);
 }
 
+TEST_CASE("slice.playback: a pad whose slice goes to a held step sounds and is not recorded", "[slice]")
+{
+    struct Sink final : LiveHitSink
+    {
+        int hits = 0;
+        void onLiveHit(const NoteEvent&, bool) noexcept override { ++hits; }
+    } sink;
+    TestBuffer buf(dc(kFrames, 0.5f));
+    SliceRig s;
+    s.r->router.setLiveHitSink(&sink);
+    s.r->src(3).setSample(buf.get());
+    s.install(3, Grid {}, kFrames);
+    s.r->router.setPadMode(PadMode::Slice, false, true);
+    s.hitPad(4);
+    s.r->block();
+    CHECK(s.r->src(3).playingSlice() == 4);
+    auto roll = Rig::event(3, NoteKind::On, 0, NoteSource::Repeat);
+    roll.toStep = true; // REPEAT of that pad (Ribbon keeps the mark)
+    REQUIRE(s.r->router.push(roll));
+    s.r->block();
+    CHECK(sink.hits == 0);
+    REQUIRE(s.r->router.push(Rig::event(3, NoteKind::On, 0, NoteSource::Midi)));   // a MIDI key brings no slice
+    REQUIRE(s.r->router.push(Rig::event(3, NoteKind::On, 0, NoteSource::Repeat))); // a roll from before the hold
+    s.r->block();
+    CHECK(sink.hits == 2);
+    s.hitPad(6); // struck while the step was held, heard after it was let go
+    s.r->router.setPadMode(PadMode::Slice);
+    REQUIRE(s.r->router.push(roll)); // the first pad's roll goes on
+    s.r->block();
+    CHECK(sink.hits == 2);
+    s.hitPad(5);
+    s.r->router.setPadMode(PadMode::Slice, false, true); // a step goes down after the strike
+    s.r->block();
+    CHECK(sink.hits == 3);
+}
+
 TEST_CASE("slice.playback: a retrigger inside a slice hands the old slice to the 2 ms tail (PLY-042)", "[slice]")
 {
     TestBuffer buf(dc(kFrames, 0.5f));

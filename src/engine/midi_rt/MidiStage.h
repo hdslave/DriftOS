@@ -150,6 +150,7 @@ public:
         std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1, -1, -1, -1, -1};
         int velocity = 100;
         std::int64_t length = 0;
+        notes::OwnNotes own {}; // of the keys
     };
     NotePlay notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept;
     // A PLUGIN track's trigger as its instrument plays it (notes::PluginPlaySource): the same NOTE … NOTE8 with the

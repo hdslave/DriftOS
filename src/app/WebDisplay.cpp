@@ -109,6 +109,28 @@ std::optional<Event> parseInput(std::string_view input, std::int64_t now)
 }
 } // namespace
 
+bool web::ownHost(std::string_view host) noexcept
+{
+    const auto number = [&](unsigned most)
+    {
+        unsigned v = 0;
+        const auto end = std::from_chars(host.data(), host.data() + host.size(), v);
+        host.remove_prefix(static_cast<std::size_t>(end.ptr - host.data()));
+        return end.ec == std::errc{} && v <= most;
+    };
+    const auto skip = [&](std::string_view text)
+    {
+        const bool found = host.starts_with(text);
+        if (found)
+            host.remove_prefix(text.size());
+        return found;
+    };
+    if (! skip("localhost") &&
+        ! (number(255) && skip(".") && number(255) && skip(".") && number(255) && skip(".") && number(255)))
+        return false;
+    return host.empty() || (skip(":") && number(65535) && host.empty());
+}
+
 void web::CaptureCadence::observe(std::int64_t now, float load, std::uint64_t xruns, std::uint32_t dropped) noexcept
 {
     // Use the plug-in redraw threshold. Counts sampled before a viewer connects or a long pause are just a baseline.
@@ -272,6 +294,9 @@ struct WebDisplay::Session
 
     std::optional<std::string> handle(const HttpServer::Request& request)
     {
+        if (! web::ownHost(request.header("Host")))
+            return reply("421 Misdirected Request", "Open the BROWSER ADDRESS shown on the sampler.",
+                         "Content-Type: text/plain; charset=utf-8\r\n");
         if (request.method == "GET" && request.path == "/")
             return reply("200 OK", kWebDisplayPage,
                          "Content-Type: text/html; charset=utf-8\r\n"

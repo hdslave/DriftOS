@@ -2,6 +2,7 @@
 // or live lock bank may survive the block that supplied the trigger.
 #pragma once
 #include "engine/notes/NoteEvent.h"
+#include "engine/notes/OwnNotes.h"
 #include "model/Enums.h"
 
 #include <algorithm>
@@ -48,6 +49,7 @@ struct Attack
     int strum = 0;
     int velocity = 0;
     int length = 0;
+    OwnNotes own {}; // by the place in keys
 };
 
 class AttackSource
@@ -87,6 +89,7 @@ public:
     {
         if (! a.strum || size_ == kGroups)
             return;
+        const auto slots = a.keys;
         const auto end = orderedKeys(a.keys);
         const auto count = static_cast<int>(end - a.keys.begin());
         if (count < 2)
@@ -99,9 +102,19 @@ public:
         g.event.pad = -1;
         g.event.chordMember = true;
         g.event.velocity = static_cast<std::uint8_t>(a.velocity);
-        g.event.memberLength = a.length;
-        e.memberLength = a.length;
         g.keys = a.keys;
+        g.velocities.fill(g.event.velocity);
+        g.lengths.fill(a.length);
+        for (int i = 0; a.own.any && i < count; ++i) // a note's own values go with its key
+        {
+            const auto slot =
+                static_cast<std::size_t>(std::find(slots.begin(), slots.end(), g.keys[index(i)]) - slots.begin());
+            g.velocities[index(i)] = static_cast<std::uint8_t>(a.own.velocity(slot, a.velocity));
+            if (const int own = a.own.lengths[slot]; own != 0 && (a.length == 0 || own < a.length))
+                g.lengths[index(i)] = own;
+        }
+        e.memberVelocity = g.velocities[0];
+        e.memberLength = g.lengths[0];
         g.next = 1;
         g.count = count;
         g.start = e.frame;
@@ -132,6 +145,8 @@ public:
             auto e = g.event;
             e.frame = static_cast<std::uint8_t>(at);
             e.absoluteNote = static_cast<std::int8_t>(g.keys[index(g.next)]);
+            e.velocity = g.velocities[index(g.next)];
+            e.memberLength = g.lengths[index(g.next)];
             if (e.gateFrames > 0)
                 e.gateFrames = std::max(1, e.gateFrames - g.delay[index(g.next)]);
             send(e);
@@ -150,7 +165,8 @@ private:
     struct Group
     {
         NoteEvent event;
-        std::array<int, base::kMidiNotesPerStep> keys{}, delay{};
+        std::array<int, base::kMidiNotesPerStep> keys{}, delay{}, lengths{};
+        std::array<std::uint8_t, base::kMidiNotesPerStep> velocities{};
         int start = 0, next = 0, count = 0;
     };
     static constexpr std::size_t index(int i) noexcept { return static_cast<std::size_t>(i); }

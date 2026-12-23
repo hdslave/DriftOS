@@ -1,6 +1,8 @@
 #include "app/Document.h"
 
 #include "base/Log.h"
+#include "base/os/Paths.h"
+#include "base/os/Process.h"
 #include "base/os/Thread.h"
 #include "base/threads/Spawn.h"
 #include "model/Project.h"
@@ -138,6 +140,13 @@ struct Document::SaveJob
     }
 };
 
+void Document::RemoveFolder::operator()(const fs::path* folder) const
+{
+    std::error_code ec;
+    fs::remove_all(*folder, ec);
+    delete folder;
+}
+
 Document::~Document()
 {
     if (job_)
@@ -158,6 +167,15 @@ void Document::target(fs::path bundle, std::optional<UsbVolume> volume, std::str
     name_ = bundle_.empty() ? std::string("Untitled") : bundle_.stem().string();
     autosave_.setTarget(name_, bundle_);
     autosave_.setProtection(protection_);
+    imported_.reset(); // the autosave no longer reads it
+}
+
+void Document::imported(TemporaryFolder folder, fs::path bundle)
+{
+    name_ = bundle.stem().string();
+    imported_ = std::move(folder);
+    importedBundle_ = std::move(bundle);
+    autosave_.setImport(name_, importedBundle_);
 }
 
 std::optional<Document::UsbVolume> Document::externalVolume(const fs::path& bundle, bool available) const
@@ -308,6 +326,20 @@ std::vector<std::string> Document::start(double nowMs)
         {
             protection_.damagedChunks |= header->protection.damagedChunks;
             protection_.readOnly |= header->protection.readOnly;
+            if (d.identity.empty() && ! header->title.empty())
+            {
+                // Its source files, out of the copy: on a full disk the next one may be written without them.
+                const auto folder = fs::path(base::os::tempDirectory()) /
+                                    ("driftos-import-" + std::to_string(base::os::processId()));
+                const auto bundle = folder / (header->title + ".sixteen");
+                TemporaryFolder owner(new fs::path(folder));
+                fs::create_directories(bundle, ec);
+                fs::copy(restoredCopy / "source", bundle / "source",
+                         fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+                if (ec)
+                    log.push_back("the import's original could not be restored: " + ec.message());
+                imported(std::move(owner), bundle);
+            }
         }
         autosave_.setProtection(protection_);
     }
@@ -385,10 +417,19 @@ base::Result<void> Document::applyOpen(PreparedOpen prepared)
     unreadFiles_ = std::move(opened.unreadFiles);
     restored({});
     unknownValues_ = opened.unknownValues;
-    target(std::move(prepared.bundle), std::move(prepared.volume), std::move(prepared.manifest));
+    if (prepared.temporary) // opens as never saved
+    {
+        target({});
+        imported(std::move(prepared.temporary), std::move(prepared.bundle));
+    }
+    else
+        target(std::move(prepared.bundle), std::move(prepared.volume), std::move(prepared.manifest));
     bus_.replaceProject(std::move(opened.project));
     selection_ = {};
-    (void) resume_.markLoaded(bundle_, selection_, {}, usbManifest_);
+    if (imported_)
+        bus_.markModified(edit::DirtyChunks::all());
+    else
+        (void) resume_.markLoaded(bundle_, selection_, {}, usbManifest_);
     return {};
 }
 
@@ -411,7 +452,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     }
     job->volume = as ? std::move(volume) : usbVolume_;
     job->writeBundle = job->bundle;
-    job->openBundle = bundle_;
+    job->openBundle = sourceBundle();
     if (usbVolume_)
     {
         auto directory = openUsbProject();
@@ -442,13 +483,15 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
         if (auto r = beforeSave_(job->writeBundle); ! r) // while bundle() is still the open file
         {
             dropFresh(job->fresh, job->writeBundle);
-            return r; // the project would name what is not there: nothing written, still to save
+            // The project would name what is not there: nothing written, still to save. The hook's words, without the
+            // code: it wrote to DriftOS's own folder, which need not be on the disk the save goes to.
+            return base::Result<void>::failure(r.error().message, r.error().detail);
         }
     bus_.flush();
     job->chunks = bus_.takeDirtyChunks();
     if (! as) // SAVE AS: every chunk, a new file
         job->options.dirty = {job->chunks.project, job->chunks.scenes};
-    else if (bundle_.lexically_normal() != bundle.lexically_normal())
+    if (imported_ || (as && bundle_.lexically_normal() != bundle.lexically_normal()))
         job->options.copyAssetsFrom = job->openBundle; // keep the open file's samples and source files
     // The chunks not written are carried over as they are, with any value this build does not name.
     for (std::size_t i = 0; i < unknownValues_.size(); ++i)

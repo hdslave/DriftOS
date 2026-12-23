@@ -67,6 +67,8 @@ struct FxSlotState
         order.fill(base::kDefaultInsertOrder);
         return order;
     }();
+    base::SendOrder sendOrder = base::kDefaultSendOrder;
+    base::MasterOrder masterOrder = base::kDefaultMasterOrder;
 };
 
 // The FX p-locks of one step of one track (FX-078…080): bit k of mask = k locked; the

@@ -48,7 +48,7 @@ enum class Structure : std::uint8_t
     SamplePoolAppend, // new library entries used only by the accompanying track assignments
     Slices,       // only the selected track's slice map
     MidiFx,       // MIDI effect chain on one track
-    InsertOrder,  // one track's insert processing order
+    InsertOrder,  // the order one track's inserts run in; without a track, the scene's SEND and MASTER devices
     AnalogFilter, // routing of the analog slot for this scene
     PluginState,  // instrument, state or preset identity
     PluginHome,   // the two HOME knob assignments, stored without reinstalling the audio scene

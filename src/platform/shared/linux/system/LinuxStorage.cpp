@@ -135,6 +135,8 @@ std::vector<MountEntry> parseMountInfo(std::string_view text)
         e.options = std::string(f[5]);
         e.fileSystem = std::string(dash[1]);
         e.source = unescape(dash[2]);
+        // A file system that turned read-only after an error says so in its own options: the mount's still say rw.
+        e.readOnly = hasOption(e.options, "ro") || (f.end() - dash > 3 && hasOption(dash[3], "ro"));
         out.push_back(std::move(e));
     }
     return out;
@@ -158,7 +160,7 @@ std::vector<hal::Volume> removableVolumes(const std::vector<MountEntry>& mounts,
         v.mountPoint = m.mountPoint;
         v.fileSystem = m.fileSystem;
         v.removable = true;
-        v.readOnly = hasOption(m.options, "ro");
+        v.readOnly = m.readOnly;
         out.push_back(std::move(v));
     }
     return out;

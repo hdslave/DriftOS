@@ -1,5 +1,5 @@
-// OSCILLOSCOPE (STEREO IMAGE's vectorscope opens it): the samples of two signals, handed to the message thread while the
-// page is open. Nothing is measured here: the page's side draws and measures (app/views/frame/ScopeViews.cpp).
+// OSCILLOSCOPE and its small picture on STEREO IMAGE: the samples of two signals, handed to the message thread while
+// either page is open. Nothing is measured here: the page's side draws and measures (app/views/frame/ScopeViews.cpp).
 //
 //   First, Second   what INPUT 1 and INPUT 2 name, as MASTER METER's METER does (MeterSource); Second may be off
 //   the two traces  with Second off: First's left and right. With both: one of each, as Channel says: half the sum of

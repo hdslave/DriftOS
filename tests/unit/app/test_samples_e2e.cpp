@@ -5,9 +5,13 @@
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/SampleHost.h"
+#include "app/SurfaceHost.h"
 #include "app/UiRouter.h"
+#include "app/UiSync.h"
 #include "app/views/Areas.h"
+#include "gui/core/Shell.h"
 #include "gui/screens/browse/BrowseView.h"
+#include "gui/screens/sequence/SequenceView.h"
 #include "gui/screens/setslice/SliceView.h"
 #include "gui/screens/project/ProjectSource.h"
 #include "app/views/track/SampleRender.h"
@@ -23,10 +27,13 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -106,6 +113,97 @@ struct Rig
     app::SampleHost samples; // before the engine: the pool outlives the engine's references
     app::EngineHost engine;
     edit::CommandBus bus;
+};
+
+// Track 1 plays a one-second sample cut into 16 slices, and the pads are in SLICE mode: the panel, the shell and the
+// engine together.
+struct SliceRig
+{
+    using Control = hal::Control;
+    using Kind = hal::ControlEvent::Kind;
+
+    explicit SliceRig(const char* dir) : rig(folder(dir))
+    {
+        auto project = std::make_unique<model::Project>(rig.bus.project());
+        project->samples.push_back({"tone", "$Lib/Samples/tone.wav", "tone", {}});
+        project->scenes[0].tracks[0].playback.sample = "tone";
+        rig.bus.replaceProject(std::move(project));
+        REQUIRE(rig.waitLoaded());
+        app::AppContext ctx;
+        ctx.samples = &rig.samples;
+        gui = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, ctx);
+        frames(8);
+        tap(Control::PadModeSlice);
+        REQUIRE(gui->surface().performer().padMode() == domain::PadMode::Slice);
+    }
+    static fs::path folder(const char* dir)
+    {
+        const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / dir;
+        fs::remove_all(lib);
+        fs::create_directories(lib / "Samples");
+        writeTone(lib / "Samples" / "tone.wav", 44100);
+        return lib;
+    }
+    // UI frames, each after two device periods.
+    void frames(int n)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            rig.run(2);
+            const auto feed = rig.engine.feed();
+            app::fillUiState(gui->shell().state(), rig.bus.project(), &feed);
+            gui->surface().frame(now += 12, &feed);
+        }
+    }
+    void ev(Kind k, Control c, int v)
+    {
+        gui->control({.kind = k, .control = c, .value = static_cast<std::int16_t>(v), .source = hal::kSourceKeyboard},
+                     now += 5);
+        frames(1);
+    }
+    void press(Control c) { ev(Kind::Press, c, 100); }
+    void release(Control c) { ev(Kind::Release, c, 0); }
+    void tap(Control c)
+    {
+        press(c);
+        release(c);
+    }
+    const model::Pattern& pattern(int n = 0) const
+    {
+        return rig.bus.project().scenes[0].patterns[static_cast<std::size_t>(n)];
+    }
+    // The slice lock of a step (0-based) of track 1, -1 = none.
+    int slice(int step, int track = 0) const
+    {
+        const auto* l = pattern().lock(step, track, model::LockSlot::Slice);
+        return l != nullptr ? static_cast<int>(l->value) : -1;
+    }
+    // Steps 1-16 of a track: a letter for the slice a FULL step plays (a = slice 1), x for one without a slice.
+    std::string row(int track = 0, int n = 0) const
+    {
+        std::string out(base::kStepsPerBar, '.');
+        for (int s = 0; s < base::kStepsPerBar; ++s)
+        {
+            const auto i = static_cast<std::size_t>(s);
+            if (pattern(n).cells[static_cast<std::size_t>(track)][i].trig != model::Trig::Full)
+                continue;
+            const auto* l = pattern(n).lock(s, track, model::LockSlot::Slice);
+            out[i] = l != nullptr ? static_cast<char>('a' + static_cast<int>(l->value)) : 'x';
+        }
+        return out;
+    }
+    void record()
+    {
+        tap(Control::Rec);
+        tap(Control::Play);
+        frames(4);
+        REQUIRE(gui->surface().performer().recArmed());
+        REQUIRE(gui->surface().performer().playing());
+    }
+
+    Rig rig;
+    std::unique_ptr<app::GuiHost> gui;
+    double now = 1000.0;
 };
 } // namespace
 
@@ -555,4 +653,328 @@ TEST_CASE("app: a manual source BPM follows project tempo on the original loop",
     REQUIRE(rig.waitLoaded());
     CHECK(playback().sourceBpm == 0.0);
     CHECK(engine.playback(0, 0).sourceBpm == 0.0f);
+}
+
+TEST_CASE("app: a slice pad and then a step key put that slice on the step", "[step-slice]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-slice-tap");
+    r.tap(Control::Pad5);
+    r.tap(Control::Step3);
+    CHECK(r.pattern().cells[0][2].trig == model::Trig::Full);
+    CHECK(r.slice(2) == 4);
+    const auto* v = static_cast<const gui::screens::SequenceView*>(r.gui->router().view("sequence"));
+    CHECK(v->cells[2].slice == 4);
+
+    r.tap(Control::Pad16); // the last slice of 16
+    r.tap(Control::Step4);
+    CHECK(r.slice(3) == 15);
+
+    auto& shell = r.gui->shell();
+    REQUIRE(shell.command({"slice.setCount", 0, base::kSlices}));
+    REQUIRE(shell.command({"slice.area", 0, 3}));
+    r.tap(Control::Pad16); // the last slice of 64
+    r.tap(Control::Step5);
+    CHECK(r.slice(4) == base::kSlices - 1);
+
+    shell.selectTrack(2); // its pads have played no slice
+    r.frames(1);
+    r.tap(Control::Step6);
+    CHECK(r.pattern().cells[1][5].trig == model::Trig::Full);
+    CHECK(r.slice(5, 1) == -1);
+}
+
+TEST_CASE("app: a slice pad hit while a step is held gives that step the slice", "[step-slice]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-slice-hold");
+    const bool sequence = GENERATE(false, true); // HOME enters steps, SEQUENCE selects them
+    CAPTURE(sequence);
+    {
+        auto project = std::make_unique<model::Project>(r.rig.bus.project());
+        auto& pat = project->scenes[0].patterns[0];
+        pat.cells[0][2] = {model::Trig::Full, 90, 5, 2};
+        pat.setLock({2, 0, model::LockSlot::Volume, 40.0, model::LockChange::Hold});
+        r.rig.bus.replaceProject(std::move(project));
+        REQUIRE(r.rig.waitLoaded());
+    }
+    REQUIRE(r.gui->shell().open(sequence ? "track.sequence" : "home"));
+    r.frames(4);
+    const auto before = r.pattern();
+
+    r.press(Control::Step3);
+    r.tap(Control::Pad7);
+    CHECK(r.slice(2) == 6);
+    r.release(Control::Step3);
+    CHECK(r.pattern().cells[0][2] == before.cells[0][2]); // still there, with its velocity, timing and repeats
+    CHECK(r.slice(2) == 6);
+    CHECK(r.pattern().locks.size() == 2);
+    r.ev(hal::ControlEvent::Kind::Turn, Control::Knob1, 2); // no step was selected: the knob writes no step lock
+    CHECK(r.pattern().locks.size() == 2);
+    REQUIRE(r.rig.bus.undo());
+    REQUIRE(r.rig.bus.undo());
+    CHECK(r.pattern() == before);
+}
+
+TEST_CASE("app: a pad without a slice leaves the held step as it is", "[step-slice]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-slice-no-slice");
+    const bool sequence = GENERATE(false, true);
+    CAPTURE(sequence);
+    auto& shell = r.gui->shell();
+    REQUIRE(shell.command({"slice.setCount", 0, 8}));
+    r.frames(2);
+    r.tap(Control::Pad5);
+    r.tap(Control::Step3);
+    const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, 2};
+    REQUIRE(r.rig.bus.execute(
+        std::make_unique<edit::SetStepLock>(at, model::LockSlot::Volume, edit::SetStepLock::Lock {40.0})));
+    shell.selectTrack(2); // no sample: none of its pads has a slice
+    r.frames(1);
+    r.tap(Control::Step4);
+    const auto before = r.pattern();
+    REQUIRE(r.row(0) == "..e.............");
+    REQUIRE(r.row(1) == "...x............");
+
+    REQUIRE(shell.open(sequence ? "track.sequence" : "home"));
+    r.frames(2);
+    r.press(Control::Step4);
+    r.tap(Control::Pad1);
+    r.release(Control::Step4);
+    CHECK(r.pattern() == before);
+    shell.selectTrack(1);
+    r.frames(1);
+    r.press(Control::Step3);
+    r.tap(Control::Pad9); // the ninth pad of eight slices
+    r.release(Control::Step3);
+    CHECK(r.pattern() == before);
+    r.press(Control::Step3); // a slice, then one pad too far
+    r.tap(Control::Pad2);
+    r.tap(Control::Pad9);
+    r.release(Control::Step3);
+    CHECK(r.row(0) == "..b.............");
+}
+
+TEST_CASE("app: every track keeps the slice its own pads played last", "[step-slice]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-slice-tracks");
+    auto project = std::make_unique<model::Project>(r.rig.bus.project());
+    for (const std::size_t t : {1u, 2u})
+        project->scenes[0].tracks[t].playback.sample = "tone";
+    r.rig.bus.replaceProject(std::move(project));
+    REQUIRE(r.rig.waitLoaded());
+    r.frames(8);
+    auto& shell = r.gui->shell();
+    const auto select = [&](int track) {
+        shell.selectTrack(track);
+        r.frames(1);
+    };
+    select(1);
+    r.tap(Control::Pad5);
+    r.tap(Control::Step1);
+    select(2);
+    r.tap(Control::Pad3);
+    r.tap(Control::Step1);
+    select(3); // same sample and slices, but its pads have played nothing
+    r.tap(Control::Step1);
+    select(1);
+    r.tap(Control::Step3);
+    select(2);
+    r.tap(Control::Step3);
+    CHECK(r.row(0) == "e.e.............");
+    CHECK(r.row(1) == "c.c.............");
+    CHECK(r.row(2) == "x...............");
+
+    r.rig.bus.replaceProject(std::make_unique<model::Project>(r.rig.bus.project()));
+    REQUIRE(r.rig.waitLoaded());
+    r.frames(8);
+    select(1);
+    r.tap(Control::Step5); // another project was opened: the slices played in the last one are forgotten
+    CHECK(r.row(0) == "e.e.x...........");
+}
+
+TEST_CASE("app: a slice pad leaves the next pattern alone when the pattern changed under a held step", "[step-slice]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-slice-switch");
+    r.tap(Control::Step3);
+    const auto first = r.pattern(0), second = r.pattern(1);
+    r.press(Control::Step3);
+    r.gui->surface().performer().requestPattern(0, 1);
+    r.frames(80);
+    REQUIRE(r.gui->shell().state().pattern == 2);
+    r.tap(Control::Pad7);
+    CHECK(r.pattern(1) == second);
+    r.press(Control::Step5); // a key pressed in the new pattern does not bring the held one with it
+    r.tap(Control::Pad8);
+    CHECK(r.pattern(1).cells[0][2].empty());
+    r.release(Control::Step5);
+    r.release(Control::Step3);
+    CHECK(r.pattern(0) == first); // nor does the release take the step away
+}
+
+TEST_CASE("app: REC gives a slice hit to the held step alone", "[step-slice]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-slice-rec");
+    const auto triggers = [&] {
+        return std::ranges::count(r.pattern().cells[0], model::Trig::Full, &model::StepCell::trig);
+    };
+    r.tap(Control::Step3);
+    r.tap(Control::Rec);
+    r.tap(Control::Play);
+    r.frames(8);
+    REQUIRE(r.gui->surface().performer().recArmed());
+    REQUIRE(r.gui->surface().performer().playing());
+    r.press(Control::Step3);
+    r.tap(Control::Pad7);
+    r.frames(8);
+    CHECK(r.slice(2) == 6);
+    CHECK(triggers() == 1); // nothing at the playhead
+    r.release(Control::Step3);
+    r.frames(8);
+    r.tap(Control::Pad8); // the step is up: recorded where it was played
+    r.frames(8);
+    CHECK(triggers() == 2);
+    CHECK(r.slice(2) == 6);
+
+    // A THRU track has no slices for its steps: the hit is recorded as without the hold, and the step is kept.
+    const auto track = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+    REQUIRE(r.rig.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType, track,
+                                                               static_cast<int>(model::TrackType::Thru))));
+    r.press(Control::Step3);
+    r.tap(Control::Pad9);
+    r.frames(8);
+    r.release(Control::Step3);
+    CHECK(triggers() == 3);
+    CHECK(r.slice(2) == 6);
+}
+
+TEST_CASE("app: REC keeps a REPEAT roll whole when a step key goes down during it", "[step-slice]")
+{
+    using Control = hal::Control;
+    const auto roll = [](bool step) {
+        SliceRig r(step ? "step-slice-roll-step" : "step-slice-roll");
+        r.gui->surface().performer().setStripMode(1); // REPEAT
+        r.record();
+        r.ev(hal::ControlEvent::Kind::Touch, Control::Strip, 100);
+        r.press(Control::Pad5);
+        r.frames(30);
+        if (step)
+            r.press(Control::Step16);
+        else
+            r.frames(1);
+        r.frames(12);
+        if (step)
+            r.release(Control::Step16);
+        else
+            r.frames(1);
+        r.frames(30);
+        r.release(Control::Pad5);
+        r.frames(8);
+        return r.row();
+    };
+    const auto whole = roll(false), pressed = roll(true);
+    CHECK(std::ranges::count(whole, 'e') >= 5);
+    CHECK(pressed.substr(0, 15) == whole.substr(0, 15));
+    CHECK(pressed.back() == 'e'); // the step takes the slice of the roll
+}
+
+TEST_CASE("app: REC leaves a REPEAT roll that a held step took out to its end", "[step-slice]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-slice-roll-out");
+    r.gui->surface().performer().setStripMode(1); // REPEAT
+    r.record();
+    r.ev(hal::ControlEvent::Kind::Touch, Control::Strip, 100);
+    r.press(Control::Step16);
+    r.press(Control::Pad7);
+    r.frames(10);
+    r.release(Control::Step16);
+    r.frames(30);
+    r.release(Control::Pad7);
+    r.frames(8);
+    CHECK(r.row() == "...............g");
+    r.press(Control::Pad8); // the next roll is played, not given
+    r.frames(20);
+    r.release(Control::Pad8);
+    r.frames(8);
+    CHECK(std::ranges::count(r.row(), 'h') > 0);
+}
+
+TEST_CASE("app: REC and LIVE QNT: a slice hit goes where it went when it was struck", "[step-slice]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-slice-live-quant");
+    const int wait = GENERATE(2, 6, 10); // the grid lines are about 22 frames apart
+    CAPTURE(wait);
+    r.rig.engine.bridge().control(engine::bridge::ControlId::LiveQuant, 5.0f, true); // 1/8
+    r.frames(2);
+    r.record();
+    r.frames(16 + wait);
+    SECTION("a hit given to a step is not recorded on its line, though the step is up by then")
+    {
+        r.press(Control::Step16);
+        r.tap(Control::Pad7);
+        r.release(Control::Step16);
+        r.frames(40);
+        CHECK(r.row() == "...............g");
+    }
+    SECTION("a played hit is recorded on its line, though a step is held by then")
+    {
+        r.tap(Control::Pad5);
+        r.press(Control::Step16);
+        r.frames(20);
+        r.release(Control::Step16);
+        r.frames(20);
+        CHECK(std::ranges::count(r.row().substr(0, 15), 'e') == 1);
+        CHECK(r.row().back() == 'e');
+    }
+}
+
+TEST_CASE("app: REC records a slice hit that no held step can take", "[step-slice]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-slice-rec-past");
+    auto& perf = r.gui->surface().performer();
+    SECTION("the held key is past the pattern's end")
+    {
+        REQUIRE(perf.setPatternLength(0, 0, 12));
+        r.record();
+        r.press(Control::Step14);
+        for (const auto pad : {Control::Pad2, Control::Pad3, Control::Pad4})
+        {
+            r.tap(pad);
+            r.frames(14);
+        }
+        r.release(Control::Step14);
+        r.frames(6);
+        CHECK(std::ranges::count_if(r.row(), [](char c) { return c >= 'b' && c <= 'd'; }) == 3);
+        CHECK(r.row().substr(12) == "....");
+        r.press(Control::Step14); // with a step it can go to, a hit goes there alone
+        r.press(Control::Step12);
+        r.tap(Control::Pad9);
+        r.frames(14);
+        r.release(Control::Step12);
+        r.release(Control::Step14);
+        r.frames(6);
+        CHECK(std::ranges::count(r.row(), 'i') == 1);
+        CHECK(r.row()[11] == 'i');
+    }
+    SECTION("the pattern changed under the hold")
+    {
+        r.tap(Control::Step3);
+        r.record();
+        r.press(Control::Step3);
+        perf.requestPattern(0, 1);
+        r.frames(200);
+        REQUIRE(r.gui->shell().state().pattern == 2);
+        r.tap(Control::Pad7);
+        r.frames(8);
+        r.release(Control::Step3);
+        CHECK(r.row(0, 0) == "..x.............");
+        CHECK(std::ranges::count(r.row(0, 1), 'g') == 1);
+    }
 }

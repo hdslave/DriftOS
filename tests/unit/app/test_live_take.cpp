@@ -1,7 +1,8 @@
 // Takes keep their track (app/views/track/Sampling.cpp): an edit that would replace a slot holding an unsaved take, or
 // one a take is on its way to, is refused — the Frame area's swaps, pastes and deletes, and the undo or redo of one;
 // a take whose track plays another sample since is no longer that track's; LIVE SAMPLING's UNLOAD puts back the
-// track's sample from before the take; OPEN / CREATE NEW wait for the live take, and a new project forgets the takes.
+// track's sample from before the take; OPEN / CREATE NEW wait for a take still armed, recording or finishing, and a new
+// project forgets the takes that have landed (their files stay in Recordings/).
 // No engine: the tests publish the capture hub's status as the SamplingStage and the LiveSampler would.
 #include "app/Document.h"
 #include "app/EngineHost.h"
@@ -35,8 +36,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -351,14 +354,14 @@ TEST_CASE("live take: with the sample host on an engine, takes built in one fram
     r.router.frame(0);
     REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5}));
     CHECK((r.view().unsaved >> 5 & 1u) == 1u); // on its way
+    CHECK_FALSE(r.ctx.projectChangeBlocked().empty());
     REQUIRE(r.load(0, 5, "other"));
     REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5})); // other.wav now
     CHECK((r.view().unsaved >> 5 & 1u) == 0u);
+    CHECK(r.ctx.projectChangeBlocked().empty()); // the two takes that landed do not hold it either
     r.settle();
     CHECK(r.track(0, 5).playback.sample == "other");
     CHECK((r.view().unsaved >> 5 & 1u) == 0u);
-    REQUIRE(r.cmd("live.saveAll")); // the two takes that landed
-    CHECK(r.ctx.projectChangeBlocked().empty());
 }
 
 TEST_CASE("live take: a take lands on its track looped, with TIME STRETCH on (the track's own, else MASTER TEMPO) and "
@@ -638,51 +641,260 @@ TEST_CASE("live take: a take whose track plays another sample since is not unsav
     CHECK(r.cmd("track.delete", 0, 1, 0)); // not held
 }
 
-TEST_CASE("live take: OPEN and CREATE NEW wait for the live take; a new project forgets the takes")
+// A project on disk with its PROJECT source, over the takes' rig.
+struct ProjectRig
 {
-    const auto dir = scratch("project");
-    app::Document::Config dc;
-    dc.dataDir = dir;
-    dc.autosave = false;
-    app::Document doc(dc);
-    (void) doc.start(0);
-    Rig r(dir, &doc.bus(), &doc);
-    const auto* pv = static_cast<const gui::screens::ProjectView*>(r.router.view("project"));
-    REQUIRE(pv != nullptr);
-    REQUIRE(pv->source != nullptr);
-    auto& src = *pv->source;
-    bool ok = false;
+    explicit ProjectRig(const std::string& name) : dir(scratch(name)), doc(config(dir))
+    {
+        (void) doc.start(0);
+        r.emplace(dir, &doc.bus(), &doc);
+        const auto* view = static_cast<const gui::screens::ProjectView*>(r->router.view("project"));
+        REQUIRE(view != nullptr);
+        REQUIRE(view->source != nullptr);
+        src = view->source;
+        REQUIRE(create("First"));
+        doc.bus().flush();
+    }
+    static app::Document::Config config(const fs::path& dir)
+    {
+        app::Document::Config c;
+        c.dataDir = dir;
+        c.autosave = false;
+        return c;
+    }
+    bool create(const std::string& name)
+    {
+        bool ok = false;
+        src->create(name, [&](bool k, std::string e) { ok = k, error = std::move(e); });
+        return ok;
+    }
+    // OPEN's read is on the workers: `reading` runs before it is taken in.
+    template <class Reading> bool open(const std::string& name, Reading reading)
+    {
+        gui::screens::ProjectEntry entry;
+        entry.name = name;
+        std::optional<bool> ok;
+        src->open(entry, {}, [&](bool k, std::string e, std::vector<std::string>) { ok = k, error = std::move(e); });
+        if (! ok)
+            reading();
+        r->samples.workers().drain();
+        r->samples.frame();
+        r->router.frame(0);
+        REQUIRE(ok);
+        return *ok;
+    }
+    bool open(const std::string& name)
+    {
+        return open(name, [] {});
+    }
+    bool importScene(int scene, const std::function<void()>& reading = {})
+    {
+        const auto packs = src->scenePacks();
+        REQUIRE(packs.size() == 1);
+        std::optional<bool> ok;
+        src->importScene(packs.front(), [&](bool k, std::string e) { ok = k, error = std::move(e); }, scene);
+        if (reading)
+            reading();
+        r->samples.workers().drain();
+        REQUIRE(ok);
+        return *ok;
+    }
+
+    fs::path dir;
+    app::Document doc;
+    std::optional<Rig> r;
+    gui::screens::ProjectSource* src = nullptr;
     std::string error;
-    src.create("First", [&](bool k, std::string e) { ok = k, error = std::move(e); });
-    REQUIRE(ok);
+};
+constexpr const char* kTakeRunning = "A take is armed or recording. Stop or finish it first";
 
-    r.arm(0, 3); // on its way
-    src.create("Second", [&](bool k, std::string e) { ok = k, error = std::move(e); });
-    CHECK_FALSE(ok);
-    CHECK(error == "Save or unload the live take before changing projects");
-    r.finishLive(); // unsaved
+TEST_CASE("live take: CREATE NEW waits only for a take still armed, recording or finishing; one that has landed stays "
+          "in Recordings/ and the new project forgets it",
+          "[take-project]")
+{
+    ProjectRig p("project");
+    auto& r = *p.r;
+    const auto refused = [&] {
+        CHECK(p.src->blocked() == kTakeRunning); // what the screens ask before their question
+        CHECK_FALSE(p.create("Second"));
+        CHECK(p.error == kTakeRunning);
+        CHECK(p.src->currentName() == "First");
+    };
+    CHECK(p.src->blocked().empty());
+    r.arm(0, 3);
+    refused();
+    r.lane(3).liveState = static_cast<std::int32_t>(cap::LiveState::Recording);
+    refused();
+    r.finished(2000, 4000, 3, 2); // its trailing beat is in the ring, no frame has built it yet
+    refused();
+    r.router.frame(0); // written, and being read onto its track
+    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {3}));
+    refused();
+    r.settle();
+    const auto file = p.dir / "Recordings" / "bpm120_0.wav";
     REQUIRE(r.view().liveUnsaved);
-    src.create("Second", [&](bool k, std::string e) { ok = k, error = std::move(e); });
-    CHECK_FALSE(ok);
-    gui::screens::ProjectEntry first;
-    first.name = "First";
-    src.open(first, {}, [&](bool k, std::string e, std::vector<std::string>) { ok = k, error = std::move(e); });
-    CHECK_FALSE(ok);
-    CHECK(error == "Save or unload the live take before changing projects");
-    CHECK(src.currentName() == "First");
+    REQUIRE(fs::exists(file));
+    CHECK(p.src->unsavedTakes());
+    CHECK(p.src->blocked().empty());
 
-    // A SAMPLING take (unsaved, not live) does not hold the project; the new one forgets it and the saved live take.
-    REQUIRE(r.cmd("live.save", 0));
+    // An OVERDUB pass of the landed take that has ended and is not mixed yet is a take still finishing.
+    r.lane(3).overdubSeq = 1;
+    r.lane(3).overdubState = static_cast<std::int32_t>(cap::OverdubState::Done);
+    refused();
+    r.router.frame(0);
+    CHECK(p.src->blocked().empty());
+
+    REQUIRE(p.create("Second"));
+    r.settle();
+    CHECK(fs::exists(file));
+    CHECK(fs::exists(p.dir / "Recordings" / "bpm120_0.wav.dat"));
+    CHECK_FALSE(p.src->unsavedTakes());
+    CHECK(r.view().unsaved == 0);
+    CHECK(r.view().liveTrack == -1);
+    CHECK(r.view().liveTakes == 0);
+    CHECK_FALSE(r.cmd("live.saveAll"));
+    CHECK(r.cmd("scene.swap", 0, 2)); // nothing holds the new project's track
+
+    // A SAMPLING/EDIT take: the same rule.
     REQUIRE(r.cmd("sampling.screen", 1));
     r.sampleTake(0, 1);
     REQUIRE((r.view().unsaved >> 1 & 1u) == 1u);
-    src.create("Second", [&](bool k, std::string e) { ok = k, error = std::move(e); });
-    REQUIRE(ok);
-    doc.bus().flush();
+    CHECK(p.src->unsavedTakes());
+    REQUIRE(p.create("Third"));
+    r.settle();
+    CHECK(fs::exists(p.dir / "Recordings" / "REC S01 T02 001.wav"));
     CHECK(r.view().unsaved == 0);
-    CHECK(r.view().liveTrack == -1);
     CHECK_FALSE(r.cmd("sampling.discard", 1, 0));
-    CHECK(r.cmd("scene.swap", 0, 2));
+}
+
+TEST_CASE("live take: OPEN goes ahead over a landed take, whose saved project plays it when it is opened again",
+          "[take-project]")
+{
+    ProjectRig p("project-open");
+    auto& r = *p.r;
+    REQUIRE(p.create("Second"));
+    p.doc.bus().flush();
+    r.arm(0, 3);
+    r.finishLive();
+    REQUIRE(r.view().liveUnsaved);
+    const auto take = r.track(0, 3).playback.sample;
+    REQUIRE_FALSE(take.empty());
+    REQUIRE(p.doc.save());
+    REQUIRE(p.src->unsavedTakes()); // SAVE of the project leaves the take's own mark
+    REQUIRE(p.open("First"));
+    CHECK(p.src->currentName() == "First");
+    CHECK_FALSE(p.src->unsavedTakes());
+    CHECK(r.track(0, 3).playback.sample.empty());
+    CHECK(fs::exists(p.dir / "Recordings" / "bpm120_0.wav"));
+
+    REQUIRE(p.open("Second"));
+    CHECK(r.track(0, 3).playback.sample == take);
+    CHECK(r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3}) != nullptr);
+}
+
+TEST_CASE("live take: a take that starts, or finishes, while OPEN reads keeps its project open", "[take-project]")
+{
+    ProjectRig p("project-open-race");
+    auto& r = *p.r;
+    REQUIRE(p.create("Second"));
+    p.doc.bus().flush();
+    SECTION("armed")
+    {
+        CHECK_FALSE(p.open("First", [&] { r.arm(0, 3); }));
+        CHECK(p.error == kTakeRunning);
+        CHECK(p.src->currentName() == "Second");
+        CHECK(p.src->blocked() == kTakeRunning);
+    }
+    SECTION("a SAMPLING/EDIT take written, and being read onto its track")
+    {
+        CHECK_FALSE(p.open("First", [&] {
+            REQUIRE(r.cmd("sampling.record", 1, 0));
+            r.fillRing();
+            auto& st = r.status();
+            st.takeStart = 100;
+            st.takeEnd = 10100;
+            st.takeTrack = 1;
+            st.takeScene = 0;
+            st.takeSeq = st.takeSeq + 1;
+            st.state = static_cast<std::int32_t>(cap::RecState::Done);
+            r.router.frame(0);
+            REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {1}));
+            CHECK(r.ctx.projectChangeBlocked() == kTakeRunning); // OPEN's read can end before the take's
+        }));
+        CHECK(p.src->currentName() == "Second");
+        r.settle();
+        CHECK((r.view().unsaved >> 1 & 1u) == 1u); // on its track, in the project it was recorded in
+        CHECK(fs::exists(p.dir / "Recordings" / "REC S01 T02 001.wav"));
+    }
+}
+
+TEST_CASE("live take: IMPORT SCENE waits only for a take in its scene, and says which", "[take-project]")
+{
+    ProjectRig p("project-import");
+    auto& r = *p.r;
+    bool exported = false;
+    p.src->exportScene("Intro", [&](bool k, std::string e) { exported = k, p.error = std::move(e); });
+    r.samples.workers().drain();
+    INFO(p.error);
+    REQUIRE(exported);
+
+    r.arm(0, 3);
+    constexpr const char* kArmed = "Stop or finish the take in SCENE 1 first";
+    CHECK(p.src->importBlocked(0) == kArmed);
+    CHECK(p.src->importBlocked() == kArmed); // the scene on screen
+    CHECK_FALSE(p.importScene(0));
+    CHECK(p.error == kArmed);
+    CHECK(p.importScene(2)); // another scene: the take is not in its way
+    r.finishLive();
+    REQUIRE(r.view().liveUnsaved);
+    const auto take = r.track(0, 3).playback.sample;
+    constexpr const char* kUnsaved = "Save or unload the take in SCENE 1 first";
+    CHECK(p.src->importBlocked(0) == kUnsaved);
+    CHECK_FALSE(p.importScene(0));
+    CHECK(p.error == kUnsaved);
+    CHECK(r.track(0, 3).playback.sample == take);
+    CHECK(p.src->importBlocked(4).empty());
+    CHECK(p.importScene(4));
+
+    REQUIRE(r.cmd("live.save"));
+    CHECK_FALSE(p.importScene(0, [&] { r.arm(0, 5); })); // armed while the file was read
+    CHECK(p.error == kArmed);
+    REQUIRE(r.cmd("live.disarm", 0, 5));
+    r.lane(5).liveState = static_cast<std::int32_t>(cap::LiveState::Idle);
+    r.router.frame(0);
+    CHECK(p.importScene(0));
+    CHECK(r.track(0, 3).playback.sample != take);
+    CHECK(fs::exists(p.dir / "Recordings" / "bpm120_0.wav"));
+}
+
+TEST_CASE("live take: leaving to the boot menu waits for a take on its way; a landed one gets the recovery copy's "
+          "question",
+          "[take-project]")
+{
+    int exits = 0;
+    app::AppContext launcher;
+    launcher.exitToBootmenu = [&] { ++exits; };
+    Rig r(scratch("bootmenu"));
+    app::GuiHost ui(r.bus(), nullptr, "", {}, launcher);
+    ui.context().projectChangeBlocked = r.ctx.projectChangeBlocked; // this rig's takes
+    const auto leave = [&] { ui.context().exitToBootmenu(); };
+    r.arm(0, 3);
+    leave();
+    CHECK_FALSE(ui.shell().popupOpen());
+    CHECK(exits == 0);
+    r.finishLive();
+    REQUIRE(r.view().liveUnsaved);
+    REQUIRE(r.bus().dirty());
+    leave();
+    REQUIRE(ui.shell().popupOpen());
+    CHECK(exits == 0);
+    REQUIRE(ui.shell().textKey(gui::TextKey::Right)); // CANCEL → OK
+    REQUIRE(ui.shell().textKey(gui::TextKey::Return));
+    CHECK(exits == 1);
+    r.bus().checkpoint(); // the project saved with the take on its track: nothing to ask
+    leave();
+    CHECK_FALSE(ui.shell().popupOpen());
+    CHECK(exits == 2);
 }
 
 TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be undone")
@@ -1938,26 +2150,20 @@ TEST_CASE("live take: CREATE NEW invalidates RETRO audio including both WAV marg
     std::int64_t frames = 0;
     CHECK(misplaced(r, -kBarFrames - kBeatFrames, 0, frames) == 0);
     CHECK(frames == 2 * kBarFrames + 2 * kBeatFrames);
+    // The landed take loops, unsaved. A new project goes ahead and stops its loop; the file stays.
+    while (frame < 3 * kBarFrames)
+        runMarked(host, frame);
+    REQUIRE(r.lane(3).liveState.load() == static_cast<int>(cap::LiveState::Looping));
+    create("Third");
+    CHECK(r.lane(3).liveState.load() == static_cast<int>(cap::LiveState::Idle));
+    CHECK(r.view().liveTakes == 0);
+    CHECK(fs::exists(dir / "Recordings" / "bpm120_8beat_0.wav"));
     r.bus().setApplyHook({});
 }
 
-TEST_CASE("live take: saving the last pad leaves earlier takes guarded until SAVE ALL LIVE TAKES", "[retro]")
+TEST_CASE("live take: saving the last pad leaves earlier takes unsaved until SAVE ALL LIVE TAKES", "[retro]")
 {
-    const auto dir = scratch("retro-many");
-    app::Document::Config dc;
-    dc.dataDir = dir;
-    dc.autosave = false;
-    app::Document doc(dc);
-    (void) doc.start(0);
-    Rig r(dir, &doc.bus(), &doc);
-    const auto* pv = static_cast<const gui::screens::ProjectView*>(r.router.view("project"));
-    REQUIRE(pv != nullptr);
-    REQUIRE(pv->source != nullptr);
-    auto& src = *pv->source;
-    bool ok = false;
-    src.create("First", [&](bool k, std::string) { ok = k; });
-    REQUIRE(ok);
-    doc.bus().flush();
+    Rig r(scratch("retro-many"));
     REQUIRE(r.cmd("sampling.screen", 1));
     r.sampleTake(0, 1);
     REQUIRE(r.cmd("sampling.set", gui::screens::kLiveRetro, 1));
@@ -1971,15 +2177,10 @@ TEST_CASE("live take: saving the last pad leaves earlier takes guarded until SAV
     CHECK_FALSE(r.view().liveUnsaved);
     CHECK(r.view().otherLiveUnsaved);
     CHECK(r.view().unsaved == ((1u << 1) | (1u << 3)));
-    src.create("Second", [&](bool k, std::string) { ok = k; });
-    REQUIRE_FALSE(ok);
-    CHECK(src.currentName() == "First");
     REQUIRE(r.cmd("live.saveAll"));
     CHECK_FALSE(r.view().otherLiveUnsaved);
     CHECK(r.view().unsaved == (1u << 1)); // SAMPLING/EDIT is independent
     CHECK_FALSE(r.cmd("live.saveAll"));
-    src.create("Second", [&](bool k, std::string) { ok = k; });
-    CHECK(ok);
 }
 
 TEST_CASE("Recordings can be named without breaking project links or interrupting live takes", "[file-workflows]")

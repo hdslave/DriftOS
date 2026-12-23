@@ -167,6 +167,15 @@ void Engine::setInsertOrder(int s, int t, const base::InsertOrder& order) noexce
         fx_.setInsertOrder(t, stored);
 }
 
+void Engine::setBusOrder(int s, const base::SendOrder& send, const base::MasterOrder& master) noexcept
+{
+    auto& stored = fxScenes_[static_cast<std::size_t>(s)];
+    stored.sendOrder = send;
+    stored.masterOrder = master;
+    if (s == currentScene())
+        fx_.setBusOrder(send, master);
+}
+
 void Engine::setPluginKey(int s, int t, std::uint64_t key) noexcept
 {
     pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = key;
@@ -765,17 +774,13 @@ void Engine::publishFeed() noexcept
     feedAcc_.scene = b_->timing.scene;
     feedAcc_.pattern = b_->timing.pattern;
     feedAcc_.patternStep = feedAcc_.ppq > 0.0 ? static_cast<std::uint8_t>(switcher_.stepAt(feedAcc_.ppq)) : 0;
-    feedAcc_.recTrack = -1;
-    feedAcc_.recStep = -1;
-    feedAcc_.recHeldSteps = 0.0f;
-    if (const auto held = sequencer_.recNote();
-        held.track >= 0 && held.scene == feedAcc_.scene && held.pattern == feedAcc_.pattern)
-    {
-        feedAcc_.recTrack = static_cast<std::int8_t>(held.track);
-        feedAcc_.recStep = static_cast<std::int16_t>(held.step);
-        feedAcc_.recHeldSteps = static_cast<float>(
-            std::max(0.0, (feedAcc_.heardPpq - held.onPpq) / seq::Sequencer::kStepPpq));
-    }
+    std::array<seq::HeldNote, UiFeed::kMaxHeldNotes> held;
+    const int numHeld = sequencer_.heldNotes(feedAcc_.scene, feedAcc_.pattern, held);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(numHeld); ++i)
+        feedAcc_.heldNotes[i] = {held[i].track, held[i].step, held[i].semitones, held[i].pitched,
+                                 static_cast<float>(std::max(0.0, feedAcc_.heardPpq - held[i].onPpq) /
+                                                    seq::Sequencer::kStepPpq)};
+    feedAcc_.numHeldNotes = static_cast<std::uint8_t>(numHeld);
     feedAcc_.xfadePos = xfader_.position();
     feedAcc_.xfadeAuto = xfader_.autoRunning();
     feedAcc_.xfadeEngaged = xfader_.engaged();
@@ -1154,6 +1159,7 @@ std::uint16_t Engine::stepProducers() noexcept
             sources_.sample(t).chaseCarryTempo(ctx_.bpm); // UNFREEZE's print up to the top, as a frozen track's
     stepMidiFxBegin();
     sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
+    sources_.endOwnNotes(); // after the chase: a note it starts may end in this block
     sequencer_.collect(ctx_, b.timing, router_);
     const auto top = sequencer_.top();
     sources_.handOver(top.frame, top.ppq, top.wrap, top.midPass, ctx_); // UNFREEZE: from the print to the plug-in

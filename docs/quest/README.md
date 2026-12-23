@@ -175,9 +175,9 @@ On a MIDI, External Synth or PLUGIN track, open TRACK MENU › SEQUENCE and tap 
 
 On longer patterns, tap <kbd>1 BAR</kbd> to expand the selected note’s bar. Use the BAR buttons to move through the pattern and <kbd>ALL</kbd> to see it all again. Drag the grid up or down to scroll through pitches. <kbd>ZOOM +</kbd> and <kbd>ZOOM -</kbd> centre on the selected pitch. Tap <kbd>FIT</kbd> to bring the full pitch range back into view.
 
-Turn knob 4 to move the whole step to an empty position, knob 5 to change its gate length and knob 6 to change the selected pitch. Changing the root transposes the chord. Tap VEL to open AUTOMATION. Tap <kbd>DONE</kbd> to deselect. Double-tap a chord member or a lone note to remove it. To remove a chord including its root, select the step and use <kbd>CLEAR TRIGGERS</kbd>; hold <kbd>SHIFT</kbd> to clear every bar of the pattern.
+Turn knob 4 to move the whole step to an empty position, knob 5 to change the selected note’s gate length and knob 6 to change its pitch. Changing the root transposes the chord. Drag up or down in the VEL lane to change the selected note’s velocity. A drag on another chord’s stem deselects the note and changes that whole chord. To change the length of a whole chord, open NOTE, hold the step and turn LENGTH. Tap <kbd>DONE</kbd> to deselect. Double-tap a chord member or a lone note to remove it. To remove a chord including its root, select the step and use <kbd>CLEAR TRIGGERS</kbd>; hold <kbd>SHIFT</kbd> to clear every bar of the pattern.
 
-While <kbd>REC</kbd> records a pad or MIDI key on a note track, its note’s bar grows in the roll until you let go, and the held length becomes the step’s LENGTH. <kbd>QUANTIZE</kbd> opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap <kbd>APPLY</kbd>. It snaps the selected step, the targets or the shown bar; <kbd>CANCEL</kbd> or BACK leaves the notes alone.
+While <kbd>REC</kbd> records a pad or MIDI key on a note track, its note’s bar grows in the roll until you let go. Each note of a chord keeps the length you held it. <kbd>QUANTIZE</kbd> opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap <kbd>APPLY</kbd>. It snaps the selected step, the targets or the shown bar; <kbd>CANCEL</kbd> or BACK leaves the notes alone.
 
 ### Polymeter, conditions and probability
 
@@ -283,6 +283,8 @@ With Woggle alone, knobs 1, 2 and 4 become HITS, LENGTH and FUNKY ROLL. With Zul
 
 **Try it.** On TRACK MENU, tap a device to edit it or drag its grip to move it. Or turn the selector onto the chain: each device it stops on puts its settings on the six knobs, and a push opens it. Tap <kbd>+ ADD</kbd> to choose an effect. To bypass a device, tap <kbd>BYPASS</kbd> at the top of the screen, then tap the device. Tap <kbd>BYPASS</kbd> again to return to editing.
 
+In the rack editor, drag a device along its row, tap a <kbd>MOVE</kbd> key, or hold <kbd>SHIFT</kbd> and turn the selector to move the device it is on. The dot at a device's right end turns BYPASS on or off, so drag a device by the rest of its tile. SEND and MASTER devices move the same way.
+
 <img src="img/shot-track-menu.webp" alt="TRACK MENU for the Drums track. DEVICE CHAIN shows four of six slots in use. TAPE ECHO, LO-FI, PLATE REVERB and LIMITER each have a grip at the top left. LO-FI is dimmed with an amber outline." width="100%">
 
 *Screenshot.* The DEVICE CHAIN on TRACK MENU. The dimmed name and amber outline show that LO-FI is bypassed.
@@ -319,7 +321,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 - **XY FX on chosen tracks.** In XY FX › TRACKS, tap pads to put a group of tracks through the effect, then press DONE. LIMIT, ON by default, keeps the effect's wet signal under −0.3 dBFS.
 - **ANALOG FILTER CTRL.** Puts the SP-16's analog filter on a track's LFO and step locks: HP CUTOFF, DRIVE and ACTIVE.
 - **An XY pad for plug-ins.** On a plug-in device, XY PAD opens a touch pad. Assign one control to X and one to Y.
-- **Reset or bypass.** Hold SHIFT and tap an editable knob or readout to restore the displayed parameter’s default. Dragging still edits the value. In TRACK MENU, hold SHIFT and tap a device to toggle bypass.
+- **Reset or bypass.** Hold SHIFT and tap an editable knob or readout to restore the displayed parameter’s default. A small slip of the finger still counts as a tap. A longer drag edits the value. In TRACK MENU, hold SHIFT and tap a device to toggle bypass.
 - **Edit a bus from MIXER.** Tap the SEND or MASTER FX row to open its DEVICE CHAIN. SEND has four slots and a send fader. MASTER has six slots. A label like REVERB +1 means one more device is in use. BACK returns to MIXER.
 - **Save a master level per scene.** Turn on UTILITY › AUDIO › MASTER LEVEL PER SCENE and adjust MASTER in MIXER for each scene. A scene uses the project level until you give it its own. Turning the setting off restores the shared project level and keeps your scene levels for later.
 - **ADD EFFECT or ADD PLUG-IN.** In the rack editor an empty device offers ADD EFFECT and, where the track can take one, ADD PLUG-IN.
@@ -327,7 +329,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 
 ### Check pitch and frequency
 
-- **Compare two signals.** Tap the MASTER meter on HOME or MIXER. Hold SHIFT and turn knob 5 (METER) to choose the signal. Tap PHASE for STEREO IMAGE. Tap the vectorscope to open OSCILLOSCOPE. Choose INPUT 1 and INPUT 2 and turn VIEW to PHASE to compare them. For oscilloscope art, set INPUT 2 to OFF and turn VIEW one more click to XY. The left channel moves the beam horizontally and the right channel moves it vertically. Both axes share one gain. Tap FLIP X to mirror the picture left to right or FLIP Y to turn upside-down artwork upright. You can also hold SHIFT and turn knob 1 for X or knob 2 for Y. Both settings start off, work during HOLD and stay saved for XY. They leave the audio and PHASE readings unchanged. Turn knob 4 (TRAIL) from 80 ms to 40 or 20 ms, or to 1 FRAME (one screen refresh, about 17 ms), for less afterglow. Tap the picture to freeze or resume it.
+- **Compare two signals.** Tap the MASTER meter on HOME or MIXER. Hold SHIFT and turn knob 5 (METER) to choose the signal. Tap PHASE for STEREO IMAGE. Tap STEREO FIELD to switch the large panel to GONIOMETER and tap again to go back. The small OSCILLOSCOPE panel shows the wave of that signal. Tap it to open OSCILLOSCOPE. Choose INPUT 1 and INPUT 2 and turn VIEW to PHASE to compare them. For oscilloscope art, set INPUT 2 to OFF and turn VIEW one more click to XY. The left channel moves the beam horizontally and the right channel moves it vertically. Both axes share one gain. Tap FLIP X to mirror the picture left to right or FLIP Y to turn upside-down artwork upright. You can also hold SHIFT and turn knob 1 for X or knob 2 for Y. Both settings start off, work during HOLD and stay saved for XY. They leave the audio and PHASE readings unchanged. Turn knob 4 (TRAIL) from 80 ms to 40 or 20 ms, or to 1 FRAME (one screen refresh, about 17 ms), for less afterglow. Tap the picture to freeze or resume it.
 - **Tune a sample or instrument.** Open the MASTER meter on HOME or MIXER and tap TUNER. Turn knob 1 (METER) to choose MAIN OUT, DRIFTNET, a track or EXT IN 1-2. Play one note at a time. Set CHANNEL to isolate the left or right input if needed. A4 defaults to 440 Hz and adjusts from 400 to 480 Hz. Reduce SPAN for a closer look around zero. Knob 6 (LOCK) sets how close to the target the note must be to turn green. Choose 0.1 to 5 cents. The default is 1 cent. The trace below shows recent pitch drift.
 - **Fine-tune with the strobe.** Tap STROBE or turn VIEW on knob 5. The stripes move left when flat and right when sharp. Adjust the pitch until they stand still. You can still see fine drift inside the green zone. Tap NEEDLE to return.
 - **Inspect a mix.** Tap SPECTRUM for a logarithmic view from 20 Hz to 20 kHz. The top row shows the strongest peak. Drag across the plot to read a frequency band, its nearest note and its level in dBFS. Turn knob 6 (CURSOR) to step one band at a time. Tap PEAK to follow the loudest frequency again without erasing the peak trace. STEREO averages channel power, so opposite polarities stay visible. RANGE sets the depth of the plot. PEAK HOLD sets how long the upper trace stays.
@@ -454,16 +456,20 @@ Use LIVE SAMPLING to record two instruments connected to the left and right side
 
 **SAMPLING/EDIT** draws the waveform as you record. With REC LENGTH in bars, it writes the tempo and actual duration beside the WAV. Keep the `.wav.dat` file with it.
 
+**Leave it recording.** Arm REC on track 4 and go anywhere: other tracks, pages or scenes. The take lands where you pressed REC. The top line shows **ARMED T04** or **REC T04**. Tap it to go back and stop the take. Once it is saved or discarded, BACK returns to the page and track you left.
+
 1. To keep a whole unsaved take, tap **SAVE CHANGES**. In **SAVE RECORDING**, keep the suggested name or name a new copy in `Recordings/`. If you leave the track first, choose **SAVE…**, **DISCARD** or **CANCEL**.
 2. To keep just a loop, drag across the waveform and tap **LOOP** to audition it. For a known two-bar phrase, open **EDIT** and set **BAR** to 2. Or enter the original **BPM**. The project saves that tempo for this track. **AUTO BPM** clears the correction.
 3. Use **PAD PLAYS SELECTION** to change what the pad plays without writing a file. To export the selection, choose **EDIT › SAVE SELECTION**. On an already saved sample, **SAVE CHANGES** opens this dialog too.
 4. Choose **SAVE** to write the selection under `Samples/Saved/<project>/` and leave the pad alone. **SAVE & REPLACE** loads the new file on the pad.
 
+**Changing projects.** Every finished take is already a file in `Recordings/`. OPEN and CREATE NEW keep those files and drop only unsaved project changes, including which pad plays the take. A take that is armed or recording has to stop first, as it does before the exit to the boot menu.
+
 **Renaming later.** Connect the sticks containing projects that use the sound. In **BROWSE › SAMPLE ACTIONS › RENAME FILE**, review the links before tapping **APPLY**. DriftOS renames the tempo file too. Updating the open project clears its undo history. A stock project or recovery copy that uses the sample blocks the rename.
 
 ### Chop
 
-**Play a loop right away.** Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. A normal reload of the same sound keeps your edits. Choose **LOAD TO SLICES** to reset the grid.
+**Play a loop right away.** Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. On HOME, hit a pad, then press a step key to put that slice on the step. A normal reload of the same sound keeps your edits. Choose **LOAD TO SLICES** to reset the grid.
 
 BROWSE enables MASTER TEMPO for tempo-tagged loops and recognises full-file loop markers and the words LOOP, LOOPS or BPM in the file or folder name. For an untagged loop, **LOAD TO SLICES** also enables sync. DriftOS estimates the tempo from the length when no tempo data is available. Check BAR and BPM in SAMPLING if it guesses the wrong beat count. An existing stretch mode stays selected.
 
@@ -498,7 +504,7 @@ Once slices are on the steps, one button deals them again.
 **Try it**
 
 1. Put triggers on the steps you want. FULL triggers are the ones that count here.
-2. Give those steps a slice: <kbd>TRACK MENU</kbd> › <kbd>AUTOMATION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played.
+2. Give those steps a slice. In SLICE pad mode, hold a step key and hit the pad. Or open <kbd>TRACK MENU</kbd> › <kbd>AUTOMATION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played. While REC runs, a pad hit under a held step goes to that step only.
 3. Open SEQUENCE. Each of those steps shows its slice number, and <kbd>RANDOMIZE SLICES</kbd> joins the bottom row. Tap it, or turn <kbd>SELECT</kbd> to it and press.
 4. To change only some steps, select them with the step keys first. Each press is one undo step.
 
@@ -589,7 +595,7 @@ For your own sets, create a `Chords` folder beside `Projects` in your library. S
 
 - **Eight MIDI FX.** GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH, in three slots on MIDI, External Synth and PLUGIN tracks. On MIDI and External Synth tracks, FREEZE TO PATTERN writes what they play into the next empty pattern. If none is free, or you hold SHIFT, it asks before replacing the current pattern. The report shows notes that had to be moved or dropped to fit the step grid. Freeze keeps 1ST and !1ST notes on their intended passes. A 4:4 fill still plays on the fourth pass. Other tracks keep counting their original passes. Freeze leaves the pattern unchanged if the loop, conditions or first-pass echoes need more bars than BAR MODE allows, or if first and later chords conflict on one step. When Freeze captures GENERATE, the frozen track plays the written rhythm until you tap PATTERN OFF again.
 - **Play it from a keyboard.** In UTILITY › MIDI › PROJECT SETTING (MIDI IN), use CHANNEL MAPPING to set the track's input channel. Send notes on that channel. For MIDI and External Synth tracks, MIDI IN TO MIDI TRACKS under MACHINE SETTING must be on. It is on by default. Arm REC to record the notes.
-- **Record chords from the pads.** In SCALE pad mode on a MIDI, External Synth or PLUGIN track, arm REC and press several pads together. A step keeps up to eight distinct pitches, with the lowest as NOTE. If you play more, it keeps the eight loudest. The AS-1 profile keeps only the last key.
+- **Record chords from the pads.** In SCALE pad mode on a MIDI, External Synth or PLUGIN track, arm REC and press several pads together. A step keeps up to eight distinct pitches, with the lowest as NOTE. Each note keeps the length you held it and its own velocity. On a MIDI or External Synth track that needs VELOCITY at OFF, because a fixed VELOCITY plays every pad the same. If you play more, it keeps the eight loudest. The AS-1 profile keeps only the last key.
 - **MIDI and External Synth velocity.** Pads and steps default to 100. Set the track's NOTE velocity to OFF to use the played velocity. An OFF lock on a step silences its notes.
 - **Hear an external synth.** Connect its outputs to INPUT 1-2. In TRACK MENU on the External Synth track, set AUDIO to IN 1-2 for stereo, or IN 1 or IN 2 for mono. Use DEVICE CHAIN for the incoming sound. MIXER still sends MIDI controls.
 - **A MIDI mixer.** On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send as CC 7, 10 and 91 by default.
@@ -665,11 +671,11 @@ For a live arpeggio, select a MIDI, External Synth or PLUGIN track. Hold the str
 
 Use a trusted wired network. Network audio is unencrypted, and the dry input can stay live even when the mix is muted.
 
-1. Connect the SP-16 and Mac with one Ethernet cable or on the same wired network. On the sampler, open **UTILITY › AUDIO › NETWORK AUDIO**. Leave **SEND 16 TRACKS** at **AUTO**. **PROTOCOL** reads **FROM MAC**.
-2. In [DriftNet for Mac 0.6.4 or later](https://github.com/hdslave/DriftNet/releases/latest), leave **DriftNet** selected under **SP-16 Input** (or choose **VBAN / Emberline**). Under **Auto**, DriftNet opens the only compatible SP-16 and starts the stream itself. To switch protocols, stop routing and choose the new protocol; DriftNet connects the sampler again. On a direct cable with no router, DriftNet supplies a temporary 169.254.x.x address to the SP-16 while the Mac Ethernet port is on **Using DHCP**.
+1. Connect the SP-16 and Mac with one Ethernet cable or on the same wired network. On the sampler, open **UTILITY › AUDIO › NETWORK AUDIO**. Leave **CONNECTION** at **AUTO** (**SEND 16 TRACKS** in DriftOS 0.0.7). **PROTOCOL** reads **FROM MAC**.
+2. In [DriftNet for Mac 0.6.4 or later](https://github.com/hdslave/DriftNet/releases/latest), leave **DriftNet** selected under **SP-16 Input** (or choose **VBAN / Emberline**). Under **Auto**, DriftNet opens the only compatible SP-16 and starts the stream itself. To switch protocols, stop routing and choose the new protocol; DriftNet connects the sampler again. On a direct cable with no router, DriftNet newer than 0.6.5 supplies a temporary 169.254.x.x address to the SP-16 while the Mac Ethernet port is on **Using DHCP**.
 3. In the DAW, choose **DriftNet SP-16** as the 48 kHz input. With the full stereo layout, tracks 1–16 use pairs 1–2 through 31–32. The next four pairs carry master, send return, headphones and dry input.
 
-**Manual routing.** For another VBAN receiver, set **SEND 16 TRACKS** to **OFF** first. Choose **VBAN / EMBERLINE**, enter the receiver’s address under **MAC IP 1–4**, then select **MAC IP**. See [network audio setup](../../README.md#driftnet-network-audio-to-a-mac) for stream names and older receivers.
+**Manual routing.** For another VBAN receiver, set **CONNECTION** to **OFF** first. Choose **VBAN / EMBERLINE**, enter the receiver’s address under **MAC IP 1–4**, then select **MAC IP**. See [network audio setup](../../README.md#driftnet-network-audio-to-a-mac) for stream names and older receivers.
 
 **Also new**
 
@@ -679,7 +685,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **RENDER AUDIO.** PROJECT › RENDER AUDIO exports selected stereo outputs, OUT1-2 to OUT7-8, and individual tracks. Output pairs use the scene routing, and individual tracks include their own inserts.
 - **A desktop build.** On Linux x86-64 the app opens in an 800 × 480 or 1280 × 768 window, the larger one when it fits the screen. Use the [keyboard layout](../../README.md#run-on-the-linux-desktop) for the panel and the mouse for the touch screen.
 - **Yours to read and change.** The app is AGPL-3.0-only. DriftOS's SP-16 CLAP SDK is MIT.
-- **Web Display.** UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it. Open that address and the page connects straight away. Click to tap, drag to touch, use the wheel to turn the selector and right-click to press it. It starts off at every launch, and it works while DriftNet sends all 16 tracks.
+- **Web Display.** UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it. Open that address and the page connects straight away; DriftOS 0.0.7 and earlier ask for the 8-digit code shown on the sampler first. Click to tap, drag to touch, use the wheel to turn the selector and right-click to press it. It starts off at every launch, and it works while DriftNet sends all 16 tracks.
 - **Link over a cable.** Ableton Link works over the SP-16's Ethernet port, through a switch or straight to the computer. With `log_file=1` the log lists Link's peers and interfaces.
 
 <img src="img/divider.svg" alt="" width="100%">
@@ -696,14 +702,14 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 | --- | --- |
 | DriftOS opens the projects and samples you made with the stock software. Arranger rows come across too. | SAVE AS PACKAGE carries forward unfamiliar fields from the imported project. DriftOS restores supported extras when the saved data still matches the stock project. |
 
-**Try it.** <kbd>PROJECT</kbd> › <kbd>OPEN</kbd> lists stock projects and supported freesp16 v2 and LiveSP16 projects. OPEN makes a converted copy in DriftOS's Projects folder and leaves the source project in place. For freesp16 v1, use the original stock project or export a stock .prj from v1. <kbd>PROJECT</kbd> › <kbd>SAVE AS PACKAGE</kbd> writes a package the stock software can open, and reports what the stock format could not hold. If a sample that a track plays is missing from its folder, OPEN lists it under MISSING SAMPLES. Samples the project no longer plays are left out of that list.
+**Try it.** <kbd>PROJECT</kbd> › <kbd>OPEN</kbd> lists stock projects and supported freesp16 v2 and LiveSP16 projects. OPEN makes a converted copy in DriftOS's Projects folder and leaves the source project in place. If that copy cannot be saved, for example on a full or read-only stick, a stock project opens unsaved until you use SAVE. For freesp16 v1, use the original stock project or export a stock .prj from v1. <kbd>PROJECT</kbd> › <kbd>SAVE AS PACKAGE</kbd> writes a package the stock software can open, and reports what the stock format could not hold. If a sample that a track plays is missing from its folder, OPEN lists it under MISSING SAMPLES. Samples the project no longer plays are left out of that list.
 
 **Start playback after opening.** During OPEN, pressing PLAY once queues the start. DriftOS waits for samples, plug-ins and the audio engine to finish setup. Press STOP to clear a queued start. CANCEL is available until the old project is replaced. If OPEN reports missing samples or a recovery warning, review it before starting playback manually.
 
 **Know before you export to stock**
 
 - **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. The `.tpkg` goes at the root of that stick and your original project stays open.
-- **Chords and strum.** The stock MIDI format has four note fields per step. Save a native `.sixteen` project to keep all eight pitches and strum timing.
+- **Chords and strum.** The stock MIDI format has four note fields per step with one velocity and one length. Save a native `.sixteen` project to keep all eight pitches, each note’s velocity and length, and strum timing.
 - **Stock plays the first four bars.** DriftOS keeps bars 5 to 8 in the package, including their steps and locks.
 - **TWO BAND becomes MASTER TEMPO.** DriftOS builds with TWO BAND can restore it when they reopen a matching package.
 - **GRAIN and WAVE switch off.** The stock software plays those tracks as TIME STRETCH OFF.

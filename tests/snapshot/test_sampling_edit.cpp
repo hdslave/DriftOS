@@ -434,6 +434,72 @@ TEST_CASE("snapshot.sampling_edit: while a take runs two keys keep it or drop it
     e.session.hub = nullptr;
 }
 
+TEST_CASE("snapshot.sampling_edit: an armed or running take goes on when the screen or its track is left", "[snapshot][sampling]")
+{
+    using base::capture::RecState;
+    const auto state = GENERATE(RecState::Standby, RecState::Recording);
+    Edit e;
+    e.session.hub = e.hub.get();
+    auto& st = e.hub->status;
+    st.takeTrack = 0;
+    st.takeScene = 0;
+    st.takeStart = state == RecState::Recording ? 0 : -1;
+    st.state = static_cast<std::int32_t>(state);
+    e.fx.settle();
+    e.sent.clear();
+
+    // Another track, whose sample can be worked on; the take's settings stay as they are.
+    e.samples.tracks[1] = {&e.overview, kFrames};
+    e.fx.shell->selectTrack(2);
+    e.fx.settle();
+    CHECK(e.fx.shell->state().selectedTrack == 2);
+    CHECK_FALSE(e.drew("STOP AND KEEP"));
+    CHECK_FALSE(e.drew("CANCEL"));
+    const auto& columns = e.fx.shell->strip().model().columns;
+    for (int i = 0; i < 6; ++i)
+        CHECK(columns[static_cast<std::size_t>(i)].disabled == (i < 3)); // SOURCE, REC THRESHOLD, REC LENGTH
+    e.sent.clear();
+    for (const auto knob : {hal::Control::Knob1, hal::Control::Knob2, hal::Control::Knob3})
+        e.key(knob, Kind::Turn, 3);
+    CHECK(e.sent.empty());
+    e.key(hal::Control::Knob4, Kind::Turn, 1); // but the selection moves
+    CHECK(e.sent.size() == 1);
+    e.sent.clear();
+    e.tap(1200, 170); // the SOURCE chip
+    e.fx.settle();
+    CHECK_FALSE(e.fx.shell->popupOpen());
+    CHECK(e.drew(state == RecState::Recording ? "Track 1 is recording. Stop it first" : "Track 1 is armed. Stop it first"));
+
+    // The screen left, from the take's track and by the way the user came.
+    e.fx.shell->selectTrack(1);
+    e.fx.settle();
+    e.sent.clear();
+    e.key(GENERATE(hal::Control::Home, hal::Control::Back), Kind::Press);
+    e.fx.settle();
+    CHECK(e.fx.shell->current().id != "sampling.edit");
+    CHECK_FALSE(e.fx.shell->popupOpen());
+    CHECK(e.sent == std::vector<std::string> {"wave.stop 0 0 0", "sampling.screen 0 0 0"});
+    e.session.hub = nullptr;
+}
+
+TEST_CASE("snapshot.sampling_edit: a take of another scene's track is stopped and dropped here", "[snapshot][sampling]")
+{
+    Edit e;
+    e.session.hub = e.hub.get();
+    auto& st = e.hub->status;
+    st.takeTrack = 0;
+    st.takeScene = 4;
+    st.takeStart = 0;
+    st.state = static_cast<std::int32_t>(base::capture::RecState::Recording);
+    e.fx.settle();
+    e.sent.clear();
+    CHECK(e.drew("DROP THE TAKE"));
+    e.key(hal::Control::Rec, Kind::Press);
+    e.tap(1100, 590);
+    CHECK(e.sent == std::vector<std::string> {"sampling.stop 0 0 0", "sampling.drop 0 4 0"}); // a drop names the take
+    e.session.hub = nullptr;
+}
+
 namespace
 {
 constexpr gui::RectF kEditNavRow {328, 480, 936, 60}; // SAMPLING/EDIT's WaveNav row: overview, − / +, UNDO

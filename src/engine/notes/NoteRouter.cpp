@@ -234,6 +234,7 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
                     if (slice < 0)
                         return true; // the grid has no slice on this pad: silent
                     e.locks = slicePads_->lock(slice);
+                    e.toStep = slicesToStep_;
                 }
                 break;
             case PadMode::Scale:
@@ -486,10 +487,11 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
         sinks_->setSynthInput(t, ts.synthInput);
 }
 
-void NoteRouter::setPadMode(PadMode m, bool suppressPresses) noexcept
+void NoteRouter::setPadMode(PadMode m, bool suppressPresses, bool slicesToStep) noexcept
 {
     pads_.mode = m;
     suppressPadPresses_ = suppressPresses;
+    slicesToStep_ = slicesToStep;
 }
 
 void NoteRouter::setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept
@@ -816,7 +818,7 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
         }
         else
             send(e);
-        if (liveHits_ != nullptr && ! audition && e.kind == NoteKind::On
+        if (liveHits_ != nullptr && ! audition && ! e.toStep && e.kind == NoteKind::On
             && (e.source == NoteSource::Pad || e.source == NoteSource::Midi || e.source == NoteSource::Repeat))
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad
                                         || ((e.source == NoteSource::Pad || e.source == NoteSource::Repeat)

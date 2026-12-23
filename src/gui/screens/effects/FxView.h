@@ -1,5 +1,5 @@
 // Device chain and effect editor view for the selected track and scene. Slot addresses own their
-// parameter keys and presets. The track order gives their positions in the serial signal path.
+// parameter keys and presets. Each chain's order gives their positions in the serial signal path.
 #pragma once
 
 #include "base/DynamicEq.h"
@@ -108,7 +108,10 @@ struct FxSlotView
 struct FxSlotsView
 {
     std::array<FxSlotView, base::kFxSlotCount> slots {}; // by FxSlot
-    std::array<FxSlot, base::kInsertsPerTrack> trackOrder = base::kInsertFxSlots;
+    // Each chain's slots in the order its devices run: the selected track's, SEND's and MASTER's.
+    std::array<FxSlot, base::kInsertFxSlots.size()> trackOrder = base::kInsertFxSlots;
+    std::array<FxSlot, base::kSendFxSlots.size()> sendOrder = base::kSendFxSlots;
+    std::array<FxSlot, base::kMasterFxSlots.size()> masterOrder = base::kMasterFxSlots;
     FxMode mode = FxMode::Both;         // the current scene's FX mode (the bus page)
     std::uint32_t changes = 0;          // bumps on every change (strips rebind)
 };
@@ -117,8 +120,8 @@ inline std::span<const FxSlot> deviceChain(const FxSlotsView* view, base::FxScop
 {
     switch (scope)
     {
-    case base::FxScope::Send: return base::kSendFxSlots;
-    case base::FxScope::Master: return base::kMasterFxSlots;
+    case base::FxScope::Send: return view ? view->sendOrder : base::kSendFxSlots;
+    case base::FxScope::Master: return view ? view->masterOrder : base::kMasterFxSlots;
     case base::FxScope::Track: break;
     }
     return view ? view->trackOrder : base::kInsertFxSlots;

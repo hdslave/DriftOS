@@ -169,11 +169,18 @@ struct UiFeed
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
     std::int8_t pendingScene = -1, pendingPattern = -1; // the switch the switcher has queued (−1 none)
     std::uint8_t patternStep = 0;           // the rendered step within the active pattern (0-based)
-    // The recorded note held right now (the roll grows its rectangle while a pad or key is held, REC armed):
-    // recTrack 0–15 and recStep 0-based, −1 = none; recHeldSteps = how long it has been held, in steps.
-    std::int8_t recTrack = -1;
-    std::int16_t recStep = -1;
-    float recHeldSteps = 0.0f;
+    // The current pattern's notes being recorded from keys and pads still held (seq::Sequencer::heldNotes): track and
+    // step 0-based, which key, how long so far in 1/16 steps. The roll grows them.
+    struct HeldNote
+    {
+        std::uint8_t track = 0, step = 0;
+        std::int8_t semitones = 0;
+        bool pitched = false;
+        float steps = 0.0f;
+    };
+    static constexpr int kMaxHeldNotes = 16;
+    std::array<HeldNote, kMaxHeldNotes> heldNotes {};
+    std::uint8_t numHeldNotes = 0;
     std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007)
     std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included
     bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)
@@ -343,6 +350,7 @@ public:
     void installScene(const scene::SceneImage& image) noexcept;
     void setMidiControls(int scene, int track, const scene::TrackImage& image) noexcept;
     void setInsertOrder(int scene, int track, const base::InsertOrder& order) noexcept;
+    void setBusOrder(int scene, const base::SendOrder& send, const base::MasterOrder& master) noexcept;
     void setPluginKey(int scene, int track, std::uint64_t key) noexcept;
     void setAnalogFilter(int scene, const afs::AfsConfig& config) noexcept;
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The

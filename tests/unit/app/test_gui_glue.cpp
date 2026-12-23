@@ -6,6 +6,7 @@
 #include "app/SettingsValues.h"
 #include "app/UiSync.h"
 
+#include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Shell.h"
 #include "gui/core/UiState.h"
@@ -17,6 +18,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 
@@ -288,6 +290,98 @@ TEST_CASE("ModelParamSource: catalogue values through the bus, settings through 
     src.set("audio.bufferSize", 0, 0.0f);
     CHECK(settings.get("audio.bufferSize", 0) == 0.0f);
     CHECK(src.get("audio.bufferSize", 0) == 0.0f);
+}
+
+TEST_CASE("ModelParamSource: LENGTH on held steps keeps the shape of a chord whose notes have their own length",
+          "[chord-notes]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[0].type = model::TrackType::Midi;
+    scene.tracks[0].midi.length = 1.0;
+    auto& pat = scene.patterns[0];
+    const auto lock = [&](int step, LockSlot slot, double v) {
+        pat.setLock({static_cast<std::uint8_t>(step), 0, slot, v, model::LockChange::Revert});
+    };
+    for (const int step : {4, 8, 12})
+    {
+        pat.cells[0][static_cast<std::size_t>(step)] = {model::Trig::Full, 100, 0, 0};
+        lock(step, LockSlot::Note2, 4);
+        lock(step, LockSlot::Note3, 7);
+    }
+    // Step 5: a chord recorded with its keys let go one after the other. Step 9 takes the track's LENGTH, its root
+    // is short. Step 13's notes are equal.
+    lock(4, LockSlot::MidiLength, 2);
+    lock(4, LockSlot::NoteLen2, 1.75);
+    lock(4, LockSlot::NoteLen3, 1.5);
+    lock(8, LockSlot::NoteLen1, 0.25);
+    edit::CommandBus bus(std::move(project));
+    int pattern = 0;
+    app::ModelParamSource src(bus, &pattern);
+    const auto lengths = [&](int step) {
+        const auto& s = bus.project().scenes[0];
+        std::array<double, 3> at {};
+        for (int slot = 0; slot < 3; ++slot)
+            at[static_cast<std::size_t>(slot)] =
+                domain::stepNoteLengthTicks(s.patterns[0], s.tracks[0].midi, 0, step, slot) / 120.0;
+        return at;
+    };
+    const auto own = [&](int step) { // notes of the step with a value of their own
+        const auto& locks = bus.project().scenes[0].patterns[0].locks;
+        return std::ranges::count_if(locks,
+                                     [&](const auto& l) { return l.step == step && model::ownNoteSlot(l.slot); });
+    };
+    using Lengths = std::array<double, 3>;
+    REQUIRE(lengths(4) == Lengths {2, 1.75, 1.5});
+    REQUIRE(lengths(8) == Lengths {0.25, 1, 1});
+    const auto before = bus.project();
+
+    SECTION("one step, longer and shorter, the ends held")
+    {
+        src.setLock("midi.length", 0, 5, 4.0f);
+        CHECK(lengths(4) == Lengths {4, 3.75, 3.5});
+        src.setLock("midi.length", 0, 5, 1.0f);
+        CHECK(lengths(4) == Lengths {1, 0.75, 0.5});
+        src.setLock("midi.length", 0, 5, 64.0f);
+        CHECK(lengths(4) == Lengths {64, 63.75, 63.5});
+        src.setLock("midi.length", 0, 5, 0.25f);
+        CHECK(lengths(4) == Lengths {0.25, 0.25, 0.25});
+        CHECK(own(4) == 0); // equal notes again
+        CHECK(lengths(8) == Lengths {0.25, 1, 1}); // another step
+        src.setLock("midi.length", 0, 9, 3.0f);
+        CHECK(lengths(8) == Lengths {2.25, 3, 3});
+    }
+    SECTION("two held steps: a turn of the knob is one undo step")
+    {
+        base::StepMask held;
+        held.set(4).set(8);
+        const auto* spec = src.spec("midi.length");
+        REQUIRE(spec != nullptr);
+        for (int tick = 0; tick < 3; ++tick)
+            src.turnStepLocks("midi.length", 0, held, *spec, 1, false);
+        const double by = 3 * static_cast<double>(spec->coarseStep);
+        CHECK(lengths(4) == Lengths {2 + by, 1.75 + by, 1.5 + by});
+        CHECK(lengths(8) == Lengths {0.25 + by, 1 + by, 1 + by});
+        REQUIRE(bus.undo());
+        CHECK(bus.project() == before);
+        CHECK_FALSE(bus.canUndo());
+    }
+    SECTION("turned past the shortest note's end and back, still one undo step")
+    {
+        for (const float to : {0.75f, 1.0f, 1.25f})
+            src.setLock("midi.length", 0, 9, to);
+        CHECK(lengths(8) == Lengths {0.75, 1.25, 1.25});
+        REQUIRE(bus.undo());
+        CHECK(bus.project() == before);
+        CHECK_FALSE(bus.canUndo());
+    }
+    SECTION("equal notes stay equal")
+    {
+        src.setLock("midi.length", 0, 13, 4.0f);
+        CHECK(lengths(12) == Lengths {4, 4, 4});
+        CHECK(own(12) == 0);
+    }
 }
 
 TEST_CASE("ModelParamSource: setting a sample track to LOOP turns its VELOCITY OFF, back to one-shot ON",

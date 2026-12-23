@@ -34,6 +34,7 @@
 #pragma once
 
 #include "base/rt/CaptureHub.h"
+#include "dsp/Ramps.h"
 #include "engine/BlockBuffers.h"
 #include "engine/fx/FxSlotState.h"
 #include "engine/mix/Mixer.h"
@@ -198,14 +199,16 @@ public:
             }
         }
     }
-    bool processSend(float* l, float* r) noexcept
+    // SEND's and MASTER's devices run in these orders. A step there would be in the whole mix, so a bus that sounds
+    // fades out, changes over and fades in again (about 3 ms each way); an idle one changes at once. Each device's
+    // input fades with it: a delay or reverb would record the step and play it back in its echo.
+    void setBusOrder(const base::SendOrder& send, const base::MasterOrder& master) noexcept
     {
-        return processBus(base::kSendFxSlots, l, r);
+        reorder(send_, base::inOrder(base::kSendFxSlots, send));
+        reorder(master_, base::inOrder(base::kMasterFxSlots, master));
     }
-    void processMaster(float* l, float* r) noexcept
-    {
-        processBus(base::kMasterFxSlots, l, r);
-    }
+    bool processSend(float* l, float* r) noexcept { return processBus(send_, l, r); }
+    void processMaster(float* l, float* r) noexcept { processBus(master_, l, r); }
     // Only the metered dynamic EQ writes this ring. Readers take a short window on the UI thread.
     const base::capture::CaptureRing& eqInput() const noexcept { return eqInput_; }
     void publish(FxMeterFeed&) noexcept;
@@ -301,22 +304,84 @@ private:
                 frames += p.latencySamples();
         return frames;
     }
-    bool processBus(std::span<const base::FxSlot> addresses, float* l, float* r) noexcept
+    // A bus's slots in the order they run and in the order asked for. The two differ only while the dip closes: every
+    // device runs once per block, so two orders cannot be crossfaded.
+    template <std::size_t N>
+    struct BusChain
+    {
+        std::array<base::FxSlot, N> running, wanted;
+        dsp::MuteSmoother dip;
+        std::array<float, base::kBlockFrames> gain; // of the dip over this block
+    };
+    template <std::size_t N>
+    void setOrder(BusChain<N>& bus, const std::array<base::FxSlot, N>& order) noexcept // at once, without the dip
+    {
+        bus.running = bus.wanted = order;
+        bus.dip.prepare(dipSamples_, false);
+    }
+    template <std::size_t N>
+    void reorder(BusChain<N>& bus, const std::array<base::FxSlot, N>& order) noexcept
+    {
+        if (busIdle(order))
+        {
+            setOrder(bus, order);
+            return;
+        }
+        bus.wanted = order;
+        bus.dip.setMuted(bus.wanted != bus.running);
+    }
+    // The dip's next block of gains, flat where the fade starts and ends: the fades of the devices' inputs multiply
+    // along the chain, and straight ones would add up to a steep one that clicks itself.
+    template <std::size_t N>
+    static void advanceDip(BusChain<N>& bus) noexcept
+    {
+        bus.gain.fill(1.0f);
+        auto right = bus.gain;
+        bus.dip.process(bus.gain.data(), right.data(), base::kBlockFrames);
+        for (auto& g : bus.gain)
+            g *= g * (3.0f - 2.0f * g);
+    }
+    template <std::size_t N>
+    bool processBus(BusChain<N>& bus, float* l, float* r) noexcept
     {
         bool active = false;
-        for (const auto address : addresses)
+        const bool dipping = bus.dip.state() != dsp::MuteSmoother::Open;
+        if (dipping)
+            advanceDip(bus);
+        const auto fade = [&bus, l, r]() noexcept {
+            for (std::size_t i = 0; i < bus.gain.size(); ++i)
+            {
+                l[i] *= bus.gain[i];
+                r[i] *= bus.gain[i];
+            }
+        };
+        for (const auto address : bus.running)
         {
             const int s = busSlot(address);
             auto& p = slot(s);
             if (! p.idle())
             {
+                if (dipping)
+                    fade();
                 if (s == metered_)
                     captureEq(p, l, r);
                 active |= p.process(l, r, ctx_);
             }
         }
+        if (dipping)
+        {
+            fade();
+            if (bus.dip.state() == dsp::MuteSmoother::Closed)
+            {
+                bus.running = bus.wanted;
+                bus.dip.setMuted(false);
+            }
+        }
         return active;
     }
+    int dipSamples_ = 1;
+    BusChain<base::kSendFxSlots.size()> send_ {base::kSendFxSlots, base::kSendFxSlots, {}, {}};
+    BusChain<base::kMasterFxSlots.size()> master_ {base::kMasterFxSlots, base::kMasterFxSlots, {}, {}};
     ::fx::ProcessContext ctx_{44100.0, 120.0, false, 0u, {}, 0};
     std::array<SlotParams, kFxSlots> state_{};
     std::array<::fx::HostedEffect*, kFxSlots> plugins_{};

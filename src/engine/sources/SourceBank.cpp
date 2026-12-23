@@ -20,6 +20,7 @@ void SourceBank::prepare(double sampleRate, int maxBlock)
 {
     envelopes_.prepare(sampleRate);
     numPluginNotes_ = 0;
+    nextOwnEnd_ = kWithTrigger;
     pluginNotesOf_.fill(0);
     carry_.fill(false);
     pendingCarry_ = 0;
@@ -45,6 +46,7 @@ void SourceBank::HeldPrint::erase(int i) noexcept
         notes[static_cast<std::size_t>(k - 1)] = notes[static_cast<std::size_t>(k)];
         plays[static_cast<std::size_t>(k - 1)] = plays[static_cast<std::size_t>(k)];
         keys[static_cast<std::size_t>(k - 1)] = keys[static_cast<std::size_t>(k)];
+        starts[static_cast<std::size_t>(k - 1)] = starts[static_cast<std::size_t>(k)];
     }
     --count;
 }
@@ -85,6 +87,7 @@ const notes::PluginPlay* SourceBank::HeldPrint::observe(const notes::NoteEvent& 
         auto& kept = plays[static_cast<std::size_t>(count)];
         kept = play;
         keys[static_cast<std::size_t>(count)] = static_cast<std::uint8_t>(n);
+        starts[static_cast<std::size_t>(count)] = bank.frameOf(e.frame);
         keysHeld += n;
         auto& on = notes[static_cast<std::size_t>(count++)];
         on = e;
@@ -178,7 +181,18 @@ void SourceBank::chase(int track) noexcept
         auto on = h.notes[static_cast<std::size_t>(i)];
         on.track = static_cast<std::uint8_t>(track);
         on.frame = static_cast<std::uint8_t>(split_[t] > 0 ? split_[t] : 0);
-        playPlugin(on, *instruments_[t], &h.plays[static_cast<std::size_t>(i)]);
+        auto play = h.plays[static_cast<std::size_t>(i)]; // a copy: another UNFREEZE counts from the trigger too
+        for (std::size_t k = 0; k < play.keys.size(); ++k)
+            if (auto& length = play.own.lengths[k]; length != 0)
+            {
+                // What is left of a note shorter than its trigger; one that is over does not start again.
+                const auto left = h.starts[static_cast<std::size_t>(i)] + length - frameOf(on.frame);
+                if (left <= 0)
+                    play.keys[k] = -1;
+                else
+                    length = static_cast<std::int32_t>(std::min<std::int64_t>(left, length));
+            }
+        playPlugin(on, *instruments_[t], &play);
     }
     h.thawing = false;
 }
@@ -252,6 +266,42 @@ void SourceBank::handOverNow(int track) noexcept
     sample_[idx(track)].endCarry(split_[idx(track)]); // (none: a switch ended it)
     chase(track); // before the top's own notes: as the live track, the held notes started before them
     heldBack_[idx(track)].chased = heldBack_[idx(track)].count;
+}
+
+std::int64_t SourceBank::frameOf(int frame) const noexcept
+{
+    return ctx_ != nullptr ? static_cast<std::int64_t>(ctx_->blockIndex) * kBlockFrames + frame : frame;
+}
+
+void SourceBank::endOwnNotes() noexcept
+{
+    const auto start = frameOf(0);
+    if (nextOwnEnd_ >= start + kBlockFrames)
+        return;
+    nextOwnEnd_ = kWithTrigger;
+    for (int i = 0; i < numPluginNotes_;)
+    {
+        const PluginNote n = pluginNotes_[static_cast<std::size_t>(i)];
+        if (n.endsAt >= start + kBlockFrames)
+        {
+            nextOwnEnd_ = std::min(nextOwnEnd_, n.endsAt);
+            ++i;
+            continue;
+        }
+        pluginNotes_[static_cast<std::size_t>(i)] = pluginNotes_[static_cast<std::size_t>(--numPluginNotes_)];
+        --pluginNotesOf_[idx(n.track)];
+        auto* inst = instruments_[idx(n.track)];
+        if (inst == nullptr)
+            continue;
+        notes::NoteEvent off {};
+        off.kind = notes::NoteKind::Off;
+        off.frame = static_cast<std::uint8_t>(std::max<std::int64_t>(n.endsAt - start, 0));
+        off.track = n.track;
+        off.channel = n.channel;
+        off.noteId = n.id;
+        off.semitones = n.semitones;
+        toInstrument(n.track, *inst, off);
+    }
 }
 
 void SourceBank::finishHandovers() noexcept
@@ -354,9 +404,10 @@ notes::PluginPlay SourceBank::resolvePlugin(const notes::NoteEvent& e) const noe
 }
 
 // A PLUGIN track's full and half triggers play the track's notes (PluginPlaySource): NOTE with the event's
-// own noteId, NOTE2–8 with ids of their own, each remembered with its pitch. The trigger's Off (or the choke of that
-// one note) then ends every note it started, each on the key it sounds: the Off itself names only the trigger. A
-// track-wide AllOff / Choke forgets the track's notes. The other kinds pass as they are.
+// own noteId, NOTE2–8 with ids of their own, each remembered with its pitch. A note shorter than its trigger ends by
+// itself (endOwnNotes). The trigger's Off (or the choke of that one note) then ends every other note it started, each
+// on the key it sounds: the Off itself names only the trigger. A track-wide AllOff / Choke forgets the track's notes.
+// The other kinds pass as they are.
 void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, const notes::PluginPlay* resolved) noexcept
 {
     using notes::NoteKind;
@@ -386,19 +437,25 @@ void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, c
         }
         const auto order = pluginOrder_++;
         bool first = ! e.chordMember;
-        for (const int key : play.keys)
+        for (std::size_t k = 0; k < play.keys.size(); ++k)
         {
-            if (key < 0)
+            if (play.keys[k] < 0)
                 continue;
             notes::NoteEvent on = e;
             on.kind = NoteKind::On;
-            on.semitones = static_cast<std::int8_t>(key - 60);
-            on.velocity = static_cast<std::uint8_t>(std::clamp(play.velocity, 1, 127)); // lint-ok: MIDI velocity range
+            on.semitones = static_cast<std::int8_t>(play.keys[k] - 60);
+            on.velocity = static_cast<std::uint8_t>(
+                std::clamp(play.own.velocity(k, play.velocity), 1, 127)); // lint-ok: MIDI velocity range
             if (! first)
                 on.noteId = static_cast<std::int32_t>(0x60000000u | (pluginNoteSeq_++ & 0x1FFFFFFFu));
             first = false;
             auto& note = pluginNotes_[static_cast<std::size_t>(numPluginNotes_++)];
-            note = {e.noteId, on.noteId, order, on.semitones, e.track, e.channel};
+            note = {kWithTrigger, e.noteId, on.noteId, order, on.semitones, e.track, e.channel};
+            if (const auto length = play.own.lengths[k]; length != 0 && (e.gateFrames <= 0 || length < e.gateFrames))
+            {
+                note.endsAt = frameOf(e.frame) + length;
+                nextOwnEnd_ = std::min(nextOwnEnd_, note.endsAt);
+            }
             ++held;
             toInstrument(e.track, inst, on);
         }

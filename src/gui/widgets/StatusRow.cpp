@@ -76,7 +76,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     const int n = model_.copySource ? 0 : layout(model_.breadcrumb, ctx.measure, idx);
     dl.fill(layout::statusRow, p.noir ? p.surface2 : p.surface1);
     const float margin = model_.alignToPads ? layout::padSlotA.x : layout::breadcrumbX;
-    float x = margin;
+    float x = margin, crumbsEnd = 0;
     if (! p.noir)
     {
         dl.fill({x - 12, cy - 9, 4, 18}, p.accent, 2);
@@ -104,12 +104,14 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
                               : model_.breadcrumb[static_cast<std::size_t>(idx[static_cast<std::size_t>(i)])];
         const float room = layout::breadcrumbX + layout::breadcrumbMaxW - x;
         const auto style = p.noir && ! last ? TextStyleId::Body : kCrumb;
-        dl.text(x, CapMid{cy}, Align::Left, style, last ? p.text1 : p.text2, text,
-                last ? noir::tracking(ctx, style, text, room, 5.6f) : 0.0f);
+        const float tracking = last ? noir::tracking(ctx, style, text, room, 5.6f) : 0.0f;
+        dl.text(x, CapMid{cy}, Align::Left, style, last ? p.text1 : p.text2, text, tracking);
+        x += ctx.measure ? ctx.measure(style, text) : 0;
+        crumbsEnd = x + tracking * static_cast<float>(text.size());
         if (last)
             break;
         const auto divider = p.noir ? std::string_view("/") : kChevron;
-        x += (ctx.measure ? ctx.measure(style, text) : 0) + kGap;
+        x += kGap;
         dl.text(x, cy, Align::Left, kCrumb, p.text3, divider);
         x += (ctx.measure ? ctx.measure(kCrumb, divider) : 5.0f) + kGap;
     }
@@ -122,7 +124,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text1, model_.wallClock);
         ix -= width(model_.wallClock.size() > 5 ? "12:00 PM" : "00:00") + tk::space[4];
     }
-    // Indicators, right to left: PLAY, REC, OUT, IN, then SYNC.
+    // Indicators, right to left: PLAY, REC, OUT, IN, the take's chip, then SYNC.
     const auto idle = p.noir ? p.border : p.text3;
     const double now = ctx.nowMs;
     dl.text(ix, cy, Align::Right, TextStyleId::Label, model_.playing ? p.play : idle, "\xE2\x96\xB6"); // ▶
@@ -137,6 +139,28 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Label,
             now - model_.midiInAtMs < timing::midiActivityMs ? p.accent : p.text3, "IN");
     ix -= layout::indicatorPitch;
+    // In Label, so the badges read well beside the screen's name.
+    const auto labelW = [&ctx](std::string_view s)
+    { return ctx.measure ? ctx.measure(TextStyleId::Label, s) : 9.0f * static_cast<float>(s.size()); };
+    takeChip_ = {};
+    if (const auto& take = model_.take; take.track != 0) // filled while it records; steady, so it costs no frames
+    {
+        FixedText<20> text;
+        const char* state = take.recording ? "REC" : "ARMED";
+        if (take.scene == model_.scene)
+            text.format("%s T%02d", state, take.track);
+        else
+            text.format("%s S%02d T%02d", state, take.scene, take.track);
+        const float w = labelW(text.view()) + 2 * static_cast<float>(tk::space[3]), h = 30;
+        takeChip_ = {ix - w, cy - h / 2, w, h};
+        if (take.recording)
+            dl.fill(takeChip_, p.rec, tk::radiusXs);
+        else
+            dl.stroke(takeChip_, p.rec, 2, tk::radiusXs);
+        dl.text(ix - w / 2, CapMid{cy}, Align::Centre, TextStyleId::Label,
+                take.recording && ! p.noir ? p.onAccent : p.text1, text.view());
+        ix -= w + static_cast<float>(tk::space[5]);
+    }
     if (! model_.syncBadge.empty())
     {
         dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Caption, model_.syncLost ? p.warn : p.text2,
@@ -170,16 +194,15 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
                                        : view == View::Latch ? "MUTE LATCH"
                                                              : "MUTE";
         const auto detail = view == View::Mute ? model_.muteMode : std::string_view{};
-        // In Label, so the badge reads well beside the screen's name.
-        const auto labelW = [&ctx](std::string_view s)
-        { return ctx.measure ? ctx.measure(TextStyleId::Label, s) : 9.0f * static_cast<float>(s.size()); };
+        const float w = labelW(label) + 2 * static_cast<float>(tk::space[4]), h = 30;
         float right = ix;
-        if (! detail.empty())
+        // With every readout on, a take's chip can leave no room for the detail: the page's name comes first.
+        if (const float room = labelW(detail) + static_cast<float>(tk::space[3]);
+            ! detail.empty() && right - room - w >= crumbsEnd + kGap)
         {
             dl.text(right, CapMid{cy}, Align::Right, TextStyleId::Label, p.text1, detail);
-            right -= labelW(detail) + static_cast<float>(tk::space[3]);
+            right -= room;
         }
-        const float w = labelW(label) + 2 * static_cast<float>(tk::space[4]), h = 30;
         dl.fill({right - w, cy - h / 2, w, h}, solo || armed ? p.warn : p.accent, tk::radiusXs);
         dl.text(right - w / 2, CapMid{cy}, Align::Centre, TextStyleId::Label, p.onAccent, label);
         ix = right - w - static_cast<float>(tk::space[5]);

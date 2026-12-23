@@ -24,6 +24,7 @@
 // Scenes and tracks 0-based. Message thread only.
 #pragma once
 
+#include "base/FxSlot.h"
 #include "model/Enums.h"
 
 #include <cstdint>
@@ -50,8 +51,11 @@ struct Project;
 
 namespace domain
 {
-bool placeFxDevice(edit::CommandBus&, int scene, int track, int unit, int destinationUnit);
-bool moveFxDevice(edit::CommandBus&, int scene, int track, int unit, int direction);
+// Re-order the devices of one chain, a track's inserts, SEND's or MASTER's: the device in `slot` takes the place of
+// `destination` in the same chain, or passes the device next to it (direction -1 = earlier, 1 = later). Its slot, and
+// so its settings, locks and links, stay. One undo step; false when nothing moves.
+bool placeFxDevice(edit::CommandBus&, int scene, int track, base::FxSlot slot, base::FxSlot destination);
+bool moveFxDevice(edit::CommandBus&, int scene, int track, base::FxSlot slot, int direction);
 // The fx::kSlot* bit of a slot (FxSlot order).
 std::uint8_t fxSlotBit(int slot) noexcept;
 const model::EffectSlot& fxSlotOf(const model::Project&, int slot, int scene, int track) noexcept;

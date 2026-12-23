@@ -1,4 +1,5 @@
-// OSCILLOSCOPE (screen `mixer.scope`, opened by a touch on STEREO IMAGE's vectorscope; its back arrow goes back there).
+// OSCILLOSCOPE (screen `mixer.scope`, opened by a touch on its small picture on STEREO IMAGE; its back arrow goes back
+// there).
 // Template Full, context bar menu. Knob strip OSCILLOSCOPE: INPUT 1 (METER's own choice), INPUT 2, VIEW, TIME, GAIN,
 // TRIGGER, with CHANNEL on its SHIFT page; in PHASE and XY, where a time and a trigger mean nothing, TRAIL and CHANNEL stand
 // in their places. XY adds FLIP X and FLIP Y on SHIFT. Reads "meter.scope" (ScopeView.h); while open it sends
@@ -28,6 +29,7 @@
 #include "gui/screens/mixer/ScopeRing.h"
 #include "gui/screens/mixer/ScopeTrace.h"
 #include "gui/screens/mixer/ScopeView.h"
+#include "gui/screens/mixer/ScopeWave.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/Button.h"
@@ -37,7 +39,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 namespace gui::screens
@@ -52,9 +53,8 @@ constexpr RectF kPanel {16, 152, 1248, 480};
 // levels' names stand to its right.
 constexpr RectF kPlot {28.8f, 184, 1200, 400};
 constexpr float kEdge = 1256; // the right-hand readings' edge
-constexpr float kHeadRow = 168, kTimeRow = 604, kLine = 3.2f; // a trace is two pixels on the panel
+constexpr float kHeadRow = 168, kTimeRow = 604;
 constexpr int kDivisions = 10;
-constexpr float kAutoReach = 0.85f, kLeastGainDb = -12.0f, kMostGainDb = 36.0f; // AUTO turns down louder ones too
 // PHASE
 constexpr RectF kRing {40, 168, ScopeRing::kSide, ScopeRing::kSide};
 constexpr RectF kFlipX {944, 552, 144, 60}, kFlipY {1104, 552, 144, 60};
@@ -188,28 +188,7 @@ private:
     static std::uint32_t gridAlpha(const tokens::Palette& p) noexcept { return p.outlined ? 0x34u : 0x58u; }
     std::uint32_t traceInk(const tokens::Palette& p, const View& v, int trace) const
     {
-        const auto own = [&](int t) -> std::uint32_t
-        {
-            const auto& s = v.traces[static_cast<std::size_t>(t)];
-            if (s.signal != MeterSignal::Track)
-                return 0u;
-            const auto ink = signalInk(host_, p, s.signal, s.track);
-            // On a light panel deeper, or a yellow track's line would be lost.
-            return p.outlined ? (ink & 0xFF000000u) | (theme::mix(ink, p.text1, 0.35f) & 0x00FFFFFFu) : ink;
-        };
-        const auto first = own(0) != 0 ? own(0) : p.accent;
-        if (trace == 0)
-            return first;
-        const auto second = v.paired ? own(1) : 0u;
-        return second != 0 && apart(first, second) ? second : p.text1;
-    }
-    // Two inks that are told apart where their lines cross: not neighbours as red and orange are.
-    static bool apart(std::uint32_t a, std::uint32_t b) noexcept
-    {
-        int sum = 0;
-        for (const int shift : {0, 8, 16})
-            sum += std::abs(static_cast<int>(a >> shift & 255u) - static_cast<int>(b >> shift & 255u));
-        return sum > 140;
+        return scopeInk(host_, p, v, trace);
     }
     // "1  TRACK 3 · L", or the one input's "MAIN OUT · L".
     static void traceName(char* buf, std::size_t n, const View& v, int trace)
@@ -224,26 +203,10 @@ private:
         else
             std::snprintf(buf, n, "%.*s%s", static_cast<int>(name.size()), name.data(), side);
     }
-    struct Gain
-    {
-        float db = 0.0f, reach = 0.0f;
-        float linear() const noexcept { return std::pow(10.0f, db / 20.0f); }
-    };
-    // A gain on its way: to GAIN, or AUTO: the peaks reach `full` of the way to the edge; back at once from a louder
-    // one, forward slowly.
+    using Gain = ScopeGain;
     void glideGain(Gain& g, const Settings& s, float peak, float full, float seconds, bool snap) const
     {
-        if (s.gainDb != kZoomAuto)
-        {
-            g.db = snap ? s.gainDb : g.db + (s.gainDb - g.db) * (1.0f - std::exp(-12.0f * seconds));
-            moving_ = moving_ || std::abs(s.gainDb - g.db) > 0.02f;
-            return;
-        }
-        if (peak <= 0.0f)
-            return;
-        g.reach = snap ? peak : std::max(peak, g.reach * std::exp(-0.6f * seconds));
-        const float aim = std::clamp(20.0f * std::log10(full / std::max(g.reach, 1e-4f)), kLeastGainDb, kMostGainDb);
-        g.db = snap || aim < g.db ? aim : g.db + (aim - g.db) * (1.0f - std::exp(-3.0f * seconds));
+        moving_ = g.glide(s.gainDb, peak, full, seconds, snap) || moving_;
     }
     static void gainText(char* buf, std::size_t n, float db)
     {
@@ -361,30 +324,7 @@ private:
 
     void curve(DrawList& dl, RectF lane, int trace, std::uint32_t ink, float gain, float px, float column) const
     {
-        const float mid = lane.y + lane.h / 2, scale = gain * lane.h / 2;
-        const auto y = [&](float x) { return std::clamp(mid - x * scale, lane.y, lane.bottom()); };
-        for (int c = trace_.begin(); c < trace_.end();)
-        {
-            const auto& k = trace_.at(trace, c);
-            const float x = lane.x + column * static_cast<float>(c);
-            const float from = y(k.from), to = y(k.to), top = y(k.high), bottom = y(k.low);
-            if (bottom - top < 0.04f * px) // level for a while: one rectangle
-            {
-                int next = c + 1;
-                while (next < trace_.end() && std::abs(y(trace_.at(trace, next).high) - top) < 0.04f * px &&
-                       std::abs(y(trace_.at(trace, next).low) - top) < 0.04f * px)
-                    ++next;
-                dl.fill({x, top - kLine / 2, column * static_cast<float>(next - c), kLine}, ink);
-                c = next;
-                continue;
-            }
-            // A slope is a slanted line; a column with a peak in it is all that it passed through.
-            if (std::min(from, to) - top < 0.5f * px && bottom - std::max(from, to) < 0.5f * px)
-                lineColumn(dl, px, x, column, from, to, kLine, lane.y, lane.bottom(), ink);
-            else
-                dl.fill({x, top - kLine / 2, column, bottom - top + kLine}, ink);
-            ++c;
-        }
+        scopeCurve(dl, trace_, trace, lane, ink, gain, px, column);
     }
 
     // ---- PHASE -------------------------------------------------------------------------------------------------

@@ -120,7 +120,7 @@ TEST_CASE("a later send device opens from MIXER's chain and its effect list edit
     b.shell().state().rackSlot = FxSlot::Send2; // as a tap on the device does (test_device_rack covers the taps)
     REQUIRE(b.shell().open("fx.select"));
     b.draw();
-    CHECK(b.drew("SEND 2")); // the picker is for SEND 2, not the bus's first place
+    CHECK(b.drew("DEVICE 2 \xC2\xB7 SEND")); // the picker is for SEND's second device, not the bus's first place
 }
 
 TEST_CASE("a device chain opened from MIXER keeps its place after a pop back from the effect list",
@@ -148,6 +148,30 @@ TEST_CASE("MIXER's TYPE rows name a bus chain whose first place is empty", "[app
     REQUIRE(v != nullptr);
     CHECK(v->sendFx != "NONE"); // SEND 2's delay still runs on the send bus
     CHECK(v->masterFx != "NONE");
+}
+
+TEST_CASE("MIXER's TYPE rows name and open the device that runs first after a move", "[app][mixer-chain][bus-order]")
+{
+    const auto [first, second, rowY] = GENERATE(table<FxSlot, FxSlot, float>(
+        {{FxSlot::Send, FxSlot::Send2, kSendRowY}, {FxSlot::Master, FxSlot::Master3, kMasterRowY}}));
+    CAPTURE(static_cast<int>(first));
+    Bench b;
+    b.openMixer();
+    const auto row = [&] {
+        const auto* v = b.shell().viewAs<gui::screens::MixerView>("mixer");
+        REQUIRE(v != nullptr);
+        return std::string(base::isFxSend(first) ? v->sendFx : v->masterFx);
+    };
+    REQUIRE(row() == b.nameOf(first));
+    REQUIRE(b.host.router().command({"fx.moveDevice", static_cast<int>(first), 1}));
+    b.draw();
+    CHECK(row() == b.nameOf(second));
+    b.tap(kTypeX, rowY);
+    REQUIRE(b.shell().current().id == "mixer.busFx");
+    CHECK(b.shell().state().rackSlot == second);
+    REQUIRE(b.shell().open("fx.select"));
+    b.draw();
+    CHECK(b.drew(base::isFxSend(first) ? "DEVICE 1 \xC2\xB7 SEND" : "DEVICE 1 \xC2\xB7 MASTER"));
 }
 
 // For a person to judge (hidden: `tests_app '[mixer-chain-gallery]'`): MIXER's SEND and MASTER chains in each skin,

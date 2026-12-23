@@ -371,7 +371,7 @@ constexpr Setting kSettings[] = {
     choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
     choice("driftnet.transport", "PROTOCOL", lNetTransport, 0),
-    choice("driftnet.mode", "SEND 16 TRACKS", lDriftNet, 3),
+    choice("driftnet.mode", "CONNECTION", lDriftNet, 3),
     choice("driftnet.buses", "STEREO BUSES", lNetworkBuses, 0),
     choice("driftnet.stereo", "STEREO TRACKS", lNetworkBuses, 0),
     choice("driftnet.master", "NETWORK MASTER", lNetworkMaster, 0),

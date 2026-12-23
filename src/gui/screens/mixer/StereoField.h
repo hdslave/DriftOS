@@ -38,7 +38,7 @@ public:
     float levelDb(float degrees) const noexcept { return at(level_, degrees); }
     float heldDb(float degrees) const noexcept { return at(held_, degrees); }
     // The points the last step() took, oldest first in two runs of the ring, and the largest |MID| or |SIDE| among them
-    // (1 = the vectorscope's edge).
+    // (1 = the goniometer's edge).
     std::span<const Point> fresh(int run) const noexcept { return fresh_[static_cast<std::size_t>(run)]; }
     float reach() const noexcept { return reach_; }
     bool moving() const noexcept { return moving_; }

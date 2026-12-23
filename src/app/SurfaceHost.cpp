@@ -85,6 +85,24 @@ public:
         return shell_.state().heldPatternStep() > 0 || shell_.state().sequenceStepTouched;
     }
     int stepEntry() const override { return shell_.state().stepEntry; }
+    int lastSlice() const override
+    {
+        const auto* v = shell_.viewAs<gui::screens::SliceView>("slices");
+        return v != nullptr ? v->lastPadSlice : -1;
+    }
+    bool stepTakesSlices() const override
+    {
+        const auto& state = shell_.state();
+        if (state.heldPatternStep() == 0 || state.heldStepsMoved())
+            return false;
+        const int scene = perf_.currentScene();
+        const auto& track = perf_.bus().project().scenes[static_cast<std::size_t>(scene)]
+                                .tracks[static_cast<std::size_t>(selectedTrack())];
+        // The shift drops the keys past the pattern's end: they hold no step.
+        const int length = perf_.patternLength(scene, perf_.currentPattern());
+        return track.type == model::TrackType::Sample &&
+               (state.heldPatternSteps() << static_cast<std::size_t>(base::kStepsPerPattern - length)).any();
+    }
     bool deferStepEntry() const override { return shell_.hasPluginStrip(); }
     bool stepKeyEdited(int key) const override
     {

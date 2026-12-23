@@ -406,6 +406,8 @@ void mapEffect(Ctx& c, const ir::Effect& in, model::EffectSlot& out, const std::
         c.integer(in.type1, out.type1, 0, 255, path + ".type1", As);
     if (! option(in.option2, 2, out.type2))
         c.integer(in.type2, out.type2, 0, 255, path + ".type2", As);
+    if (out.type == EffectType::InsertDelay || out.type == EffectType::SendDelay)
+        out.type2 = 0; // KILL INPUT here; the stock delays have no second option, so a number is another effect's
 }
 
 model::TrackType trackType(Ctx& c, const ir::Track& t, const std::string& path)

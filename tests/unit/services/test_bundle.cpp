@@ -742,3 +742,22 @@ TEST_CASE("bundle: invalid track and step numbers cannot redirect a lock to anot
     CHECK(locks.front() == pattern.locks.front());
     CHECK(locks.back() == pattern.locks[3]);
 }
+
+TEST_CASE("bundle: a controller linked to GENERATE's ACCENT DEPTH stays linked under its new name",
+          "[services][bundle][midi]")
+{
+    const auto bundle = scratch("renamed-param") / "Song.sixteen";
+    auto p = sampleProject();
+    p->midiLearn.clear();
+    p->midiLearn.push_back({.channel = 1, .controller = 20, .param = "seq.gen.accentDepth", .track = 3});
+    p->midiLearn.push_back({.channel = 1, .controller = 21, .param = "seq.gen.woggle", .track = 3});
+    REQUIRE(saveBundle(*p, bundle).ok());
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    const auto& links = opened.value().project->midiLearn;
+    REQUIRE(links.size() == 2);
+    CHECK(links[0].param == "seq.gen.velDepth");
+    CHECK(links[0].controller == 20);
+    CHECK(links[0].track == 3);
+    CHECK(links[1].param == "seq.gen.woggle");
+}

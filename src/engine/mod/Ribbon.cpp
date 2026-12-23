@@ -69,6 +69,7 @@ std::size_t Ribbon::rememberPress(const notes::NoteEvent& e) noexcept
     note.velocity = e.velocity;
     note.semitones = e.semitones;
     note.absoluteNote = e.absoluteNote;
+    note.toStep = e.toStep;
     note.pressure = -1;
     note.pressFrame = blockStart_ + e.frame;
     return index;
@@ -549,6 +550,7 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
             e.velocity = static_cast<std::uint8_t>(std::max(1, velocity));
             e.semitones = note.semitones;
             e.absoluteNote = note.absoluteNote;
+            e.toStep = note.toStep;
             if (! pad && (sliceMask_ & bit))
                 e.locks = &sliceLock_[e.track];
         }

@@ -16,7 +16,7 @@ For single notes, turn **Chord Lock** off and use **SCALE** pad mode. **TRACK ME
 4. Tap **Write**. The cursor advances one step. Turn **Transpose** to +2 for Bm9, then **Invert** to +1 for Bm9/D. Reset returns to the played pitches.
 5. Tap a step, press its step key or turn the selector to choose a target. An empty step keeps the draft. A filled step loads its sounding notes and resets the pitch controls. The current page stays open. Tap **BUILD CHORD** to edit the selected notes. For automatic switching, turn on **MORE → AUTO BUILD**. This starts off each session and applies across tracks. **Replace** commits that edit. **Undo** reverses the last chord edit while it is still at the top of the project history.
 
-The step sequencer keeps the pitches, velocity, length and strum together. They stay out of **AUTOMATION** and survive **CLEAR ALL MOTION**.
+The step sequencer keeps the pitches, velocity, length and strum together. They stay out of **AUTOMATION** and survive **CLEAR ALL MOTION**. **Write** and **Replace** give every note of the chord the same velocity and length. To set them note by note, use the [piano roll](quest/README.md#edit-notes-in-the-piano-roll).
 
 The bar arrows select the edit page. **PLAY** uses the project transport. Under **MORE**, change the strike, length and advance. Choose +4 to write steps 1, 5, 9 and 13. **Copy notes** and **Paste notes** transfer a voicing and strum between tracks. **Set track default** sets what triggers without their own notes play. Its lowest note can be at most B9 (119). An explicit step carries every note slot including the empty ones, so a later default cannot add extra notes.
 

@@ -25,7 +25,7 @@ constexpr double kEps = 1e-9;
 constexpr int kMaxOwnPoints = 16;   // lint-ok: grid points per segment per block (≥ the window at 1/32 and 999 BPM)
 // Segments one block window can touch: it reaches `late` ≤ SWING 0.75 × a 1/4 grid step + one 1/16 = 1 quarter back
 // and `early` ≤ two 1/16s = 0.5 quarter ahead, so a 1-step pattern's passes (0.25 quarter, RESET PATTERN) give
-// (1 + 0.5 + a block) / 0.25 → 7 boundaries, 8 segments. FREE SLIDE and DRIFT widen it by up to one track step
+// (1 + 0.5 + a block) / 0.25 → 7 boundaries, 8 segments. DRIFT and GROOVE widen it by up to one track step
 // (1 quarter at 1/4) each way: (3 + 0.5 + a block) / 0.25 → 15 boundaries, 16 segments.
 constexpr int kMaxOwnSegments = 16; // lint-ok: see above
 constexpr double kOffsetPpq = model::musictime::kQuartersPerStep / kOffsetsPerStep; // OFF SET unit: 1/48 of a 1/16
@@ -153,17 +153,17 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     const double shift = dry ? 0.0 : early_[ti]; // MIDI FX SHIFT (≤ 0): not for a pattern whose MIDI FX are OFF
     const bool moved = (segMoved_ & track) != 0;
     const double offset = offsets[ti] != 0 || ((pd.stepOffsetTracks | segMoved_) & track) != 0 ? kStepPpq : kEps;
-    // Reserve room for GROOVE or FREE SLIDE plus DRIFT, in the track's own steps, on top of OFF SET.
-    // A track with a point seen ahead that has not sounded keeps a step either way: a knob that turns FREE SLIDE or
+    // Reserve room for GROOVE plus DRIFT, in the track's own steps, on top of OFF SET.
+    // A track with a point seen ahead that has not sounded keeps a step either way: a knob that turns GROOVE or
     // DRIFT off can move that note back before this block, to be played late, not lost (Sequencer.h GenStep).
     const bool offGrid = performance_.gesture == 2 || (genOffGrid_[static_cast<std::size_t>(w.scene)] & track) != 0;
     const auto& timing = playingGenerators(w.scene)[ti];
-    const double slideRoom =
+    const double timingRoom =
         (genPending_ & track) != 0
             ? g.step
             : offGrid ? timingReach(timing) * g.step : 0.0;
     const double swingRoom = g.swings || moved ? swingFraction * g.step : 0.0;
-    const double early = offset + slideRoom - shift, late = swingRoom + offset + slideRoom;
+    const double early = offset + timingRoom - shift, late = swingRoom + offset + timingRoom;
     long long jLo = 0, jHi = 0;
     if (period > 0.0)
     {
@@ -195,7 +195,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const auto& spec = playingGenerators(w.scene)[static_cast<std::size_t>(t)];
             const bool generate = spec.enabled && (pd.frozenGenerators & track) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart, g.step);
-            // GENERATE decides the point before the block places it (FREE SLIDE and DRIFT time the note off its step,
+            // GENERATE decides the point before the block places it (DRIFT and GROOVE time the note off its step,
             // in the track's own step) and keeps that decision until the point's time comes: Sequencer.h GenStep.
             GenStep* gs = generate ? &genStep(spec, stored, s - g.start, g.length, clock, t) : nullptr;
             if (gs != nullptr && gs->heard)
@@ -205,8 +205,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 dressStep(c, spec, d);
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
             // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
-            const double u = swung + off * kOffsetPpq + d.offset * g.step / kOffsetsPerStep +
-                             static_cast<double>(d.drift) * g.step / kGenDriftUnits;
+            const double u = swung + off * kOffsetPpq + static_cast<double>(d.drift) * g.step / kGenDriftUnits;
             double at = u + shift;
             const bool future = at >= hi;
             if (gs != nullptr && future)
@@ -399,7 +398,7 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const int off = offset48 != 0 ? offset48 : offsets[ti];
     const double plays = swung + off * kOffsetPpq;
-    // FREE SLIDE and DRIFT can play it up to a track step later than that (half a step each): treat it as to come.
+    // DRIFT and GROOVE can play it later than that (timingReach, in track steps): treat it as to come.
     const auto& gen = generative(w.scene, track);
     const double moves = (genOffGrid_[static_cast<std::size_t>(w.scene)] >> track & 1u) == 0 ? 0.0
                          : timingReach(gen) * g.step;

@@ -146,16 +146,18 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Touch shortcuts**. On NOTE, drag the overview to change octaves. Tap a key to set and hear the root.
   Lift your finger or leave the screen to release it. In SET SCALE, drag the map to move AREA and tap a pad
   to hear its pitch. Hold SHIFT and tap an editable knob or readout to restore its displayed default.
+  A small slip of the finger still counts as a tap. A longer drag edits the value.
   Hold SHIFT and tap a device in TRACK MENU to toggle bypass.
 - **BPM/QUANTIZE › COUNT IN** sits beside LIVE QNT. Choose OFF, 1 BAR or 2 BARS.
 
 ### Meters and device racks
 
 - **MIXER** opens the SEND or MASTER device chain from the corresponding FX row. BACK returns to MIXER.
-  Tap the MASTER meter on HOME or MIXER to open MASTER METER. Tap PHASE for STEREO IMAGE, then
-  tap the vectorscope to open OSCILLOSCOPE and compare two inputs. The **TUNER** and **SPECTRUM** tabs
-  share the same audio. On LEVELS or STEREO IMAGE, hold SHIFT and turn knob 5 to choose **METER**.
-  On TUNER and SPECTRUM use knob 1. Choose MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
+  Tap the MASTER meter on HOME or MIXER to open MASTER METER. Tap PHASE for STEREO IMAGE. Tap
+  STEREO FIELD to switch it to GONIOMETER and back. Tap the small OSCILLOSCOPE panel to open the full
+  page and compare two inputs. The **TUNER** and **SPECTRUM** tabs share the same audio. On LEVELS or
+  STEREO IMAGE, hold SHIFT and turn knob 5 to choose **METER**. On TUNER and SPECTRUM use knob 1.
+  Choose MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
   Tune a single note against an adjustable A4 with the needle or strobe. Drag across the spectrum to read
   frequency, note and level. **HOLD** freezes both analysis pages so you can switch between them.
   For oscilloscope art, turn **VIEW** to **XY**. Leave **INPUT 2** off to plot left across and right up.
@@ -171,8 +173,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   opening it, and a push opens it (or adds one on the empty place). Past the first or last device it moves on.
   To bypass a device, turn on **BYPASS** at the top of TRACK MENU and tap the device. Tap **BYPASS** again
   to return to editing. In the rack editor an empty device offers **ADD EFFECT**
-  and, where the track can take one, **ADD PLUG-IN**. A track holds six devices. The move arrows change
-  playback order while each device keeps its step locks, motion, modulation and MIDI address. A device moves past its
+  and, where the track can take one, **ADD PLUG-IN**. A track holds six devices. In the rack editor the MOVE keys, a
+  drag along the device row or SHIFT + a turn of the selector change the playback order on Track, Send and Master,
+  while each device keeps its step locks, motion, modulation and MIDI address. SHIFT + turn moves the device the
+  selector is on. The dot at a device's right end turns BYPASS on or off, so drag a device by the rest of its tile.
+  A playing Send or Master chain dips for a few milliseconds as the order changes, to avoid a click. A device moves past its
   neighbour and never into the empty places after the chain, so the devices stay together. An empty place between
   devices, from an imported project or an effect chosen on a later FX page, stays open to add a device until a
   device moves. Stock FX1 and FX2
@@ -184,7 +189,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   In SP-16 CLASSIC an effect's knobs sit above the encoders that turn them, on the editor and the effect pages.
   The rack editor offers Track, Send and Master. To adjust the selected track’s send, drag the fader beside the four Send slots or tap the amount for precise entry. Master has six slots.
   On **MIXER**, tap the **SEND** or **MASTER** row under **FX SETTING › TYPE** to open the same DEVICE CHAIN on that bus,
-  at its first device; BACK returns to MIXER. The row names the bus's first device, wherever it sits, and **+1**, **+2**…
+  at its first device; BACK returns to MIXER. The row names the device that runs first, wherever it sits, and **+1**, **+2**…
   for the devices after it.
   Older projects retain their separate scene rack settings when saved. Those devices are inactive during playback.
   Incoming channel and
@@ -228,7 +233,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   stays where you touched, and knob 2 moves it: **ADD SLICE** cuts there, or on a slice's start at the playhead, else in
   half. With **TAP CUTS** lit, each tap cuts. DELETE SLICE joins a slice to the one before. GRID SLICE and AUTO SLICE
   (transients) cut the whole sample. START and END move the slice's two ends. Slice steps in the patterns follow their
-  cuts to the new numbers. Push the rotary to hear the current slice, SHIFT + push to reach the buttons with it.
+  cuts to the new numbers. Push the rotary to hear the current slice, SHIFT + push to reach the buttons with it. On
+  HOME in SLICE pad mode, hit a pad, then a step key to put that slice on the step, or hold the step and hit the pad.
 - **Slice to pad**: drag a slice down onto one of the sixteen pads under the waveform, or press **TO PAD** and hit the
   pad. That track plays the slice with the source's pitch, direction and TIME STRETCH, through its own effects. Both
   share one sample in memory. MORE › SLICES ACROSS THE PADS spreads them from the current slice on. UNDO brings the
@@ -268,6 +274,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Recording a sample**. Check the input meters before REC in SAMPLING/EDIT or LIVE SAMPLING.
   SAMPLING/EDIT draws the waveform as you record. With REC LENGTH set in bars, it saves the recorded
   tempo and actual duration in a `.wav.dat` file beside the WAV. Keep the pair together when moving files.
+- **A take goes on when you leave SAMPLING/EDIT**, armed or recording, so you can play other tracks into it. It lands
+  on the track and scene where REC was pressed. **REC T04** (or **ARMED T04**) stays in the status row: tap it to go
+  back and stop the take. Once it is saved or discarded, BACK returns to the page and track you left. Until the take
+  ends no second take starts and SOURCE stays as it is.
 - **Naming recordings**. When leaving SAMPLING/EDIT with an unsaved take, choose SAVE… to name the recording
   or accept the suggested name.
   LIVE SAMPLING keeps recording without a name prompt. SAVE and SAVE ALL LIVE TAKES keep their automatic
@@ -311,9 +321,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Step pitches, velocity, length and strum stay in the sequencer when you clear automation.
 - **Piano roll**. On a MIDI, External Synth or PLUGIN track, open **TRACK MENU › SEQUENCE › ROLL**.
   Tap an empty cell to add a pitch. Tap a note to select it, or press a step key repeatedly to cycle through
-  the chord. Knob 4 moves the step to an empty position, knob 5 changes its length and knob 6 changes
-  the selected pitch. Moving the root transposes the whole chord. Double-tap a chord member to remove it.
-  Use **CLEAR TRIGGERS** on the selected step to remove the whole chord.
+  the chord. Knob 4 moves the step to an empty position, knob 5 changes the selected note's length and knob 6
+  its pitch. Drag up or down in the VEL lane to change its velocity. A drag on another chord's stem changes
+  that whole chord. Moving the root transposes the whole chord. Double-tap a chord member to remove it. Use
+  **CLEAR TRIGGERS** on the selected step to remove the whole chord.
   [Zoom, navigation and editing](docs/quest/README.md#edit-notes-in-the-piano-roll)
 - **Recorded motion** from tristantinus's EMBER16: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
@@ -458,8 +469,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **MIDI IN to MIDI and External Synth tracks** from tristantinus's EMBER16. A keyboard on
   a MIDI or External Synth track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
   from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE SETTING › MIDI IN
-  TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
-  length you held them, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
+  TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, each with its own velocity and the
+  length you held it, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
   SHIFT + REC undoes the take. Mutes, STOP SOUND and solo silence live keys too, and a key's note-off always reaches the
   note it started. A CC or key that a synth echoes straight back is ignored. A key you let go and play again at the same
   velocity plays, unless it comes within about 50 ms of the last press (longer at a large audio buffer) or MIDI FX held
@@ -484,10 +495,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Choose from the built-in sets, Reverie’s bundled pad sets, or your own. Hold a chord pad to sustain a plug-in preview.
   Save a native project to keep all eight notes and their timing.
 - **Notes on PLUGIN tracks.** Set NOTE, LENGTH and the first three intervals (NOTE2–4) on the **NOTE** card in
-  TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. NOTE defaults to 60 and sets the
+  TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. LENGTH there moves every note of
+  the step's chord. The piano roll sets one note's length. NOTE defaults to 60 and sets the
   root for steps, pads and keys. Pads play the chord and MIDI IN keys play individually. REC saves the chord you
-  play on each step with its loudest velocity and the length you held it. SCALE pads record their pitch too.
-  Steps imported from a MIDI file play the same way.
+  play on each step, each note with its own velocity and the length you held it. SCALE pads record their pitch too.
+  Steps imported from a MIDI file play the same way, a chord at its lowest note's velocity and length.
 - **PLUGIN velocity** starts ON. Use knob 4 on HOME, knob 2 on TRACK MENU › NOTE or knob 1 on TRACK SETTING.
   OFF sends steps, pads and keys at 127 before MIDI FX. REC keeps the velocities you played either way, so turning
   VELOCITY back ON restores the dynamics.
@@ -604,8 +616,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Switching input pairs, opening a project or creating one starts fresh history. Missing audio is silent and the take
   still ends on the selected beat. The WAV in `Recordings/` keeps a beat on either side for NUDGE. Pads and saved
   projects use the selected window. LOOP AFTER REC is canceled if its track is in another scene.
-  Before changing projects, save or unload pending live takes. SAVE keeps the chosen track's take, and SAVE ALL
-  LIVE TAKES in the waveform view keeps outstanding live takes across scenes.
+  SAVE keeps the chosen track's take, and SAVE ALL LIVE TAKES in the waveform view keeps outstanding live takes across
+  scenes. An unsaved take does not hold up OPEN or CREATE NEW. Its WAV stays in `Recordings/`, and the question about
+  unsaved changes says so. A take that is armed or recording has to stop first.
 
 ### Touch strip and pads
 
@@ -830,6 +843,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   instead of guessing. All nine stock retrigger speeds, including 1/16, 1/12 and 2/3 of a step, carry through
   track settings and step locks. To recover speeds rounded or missed by an earlier import, reopen the original
   stock file. Keep a separate save of any edits first.
+- **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
+  copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
   modulation, key and MIDI extensions are restored from matching units after a stock edit.
 
@@ -895,8 +910,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   NETWORK TIME. SYNC NOW requests the time once, even when automatic sync is off.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
 - **TRACK MENU**: the envelope thumbnail keeps each knob on its own scale, so it no longer jumps while you turn.
-- **Live takes**: an edit, undo, swap or OPEN that would replace the track of an unsaved take or one still recording
-  is refused, with a message, and UNLOAD puts back the track's sample from before the take.
+- **Live takes**: an edit, undo, swap or IMPORT SCENE that would replace the track of an unsaved take or one still
+  recording is refused, with a message, and UNLOAD puts back the track's sample from before the take. OPEN, CREATE NEW
+  and the exit to the boot menu are refused only while a take is armed, recording or finishing.
 - **MIDI**: the clock follower (technopop47's, from freesp16 PR 13) keeps the clock's tempo through late, lost and
   catch-up ticks and pauses in the clock; a MIDI port that stops taking data no longer plays its queued notes all at
   once when it comes back, and its Stop and Note-Offs still go out.
@@ -1008,7 +1024,7 @@ USB device, so **AUTO STANDBY** is inhibited while the stick is inserted.
 To return to the boot menu, hold **SHIFT + BACK** together for **2 seconds**. You can also choose
 **UTILITY › SYSTEM › EXIT TO BOOTMENU** or hold **SHIFT + USB STOP** for 1.5 seconds.
 If the project has unsaved changes, choose **OK** to return with a recovery copy or **CANCEL** to stay.
-Use **SAVE** first to update the project file. Save or unload any pending live take before leaving.
+Use **SAVE** first to update the project file. A take that is armed or recording has to stop before you can leave.
 
 The **USB CONNECT** light stays on while a stick is mounted. It blinks during sample and preview reads, project
 saves and the **USB STOP** hold. A blinking light can also mean DriftOS cannot verify the USB mounts.
@@ -1168,7 +1184,8 @@ comparison.
 1. Connect the sampler and computer to the same trusted IPv4 network. On the sampler,
    open **UTILITY › DISPLAY**, select **WEB DISPLAY** and press the selector to turn it on.
 2. Open the **BROWSER ADDRESS** shown below it, including `http://` and port `8080`.
-   The page connects to the sampler straight away. The page comes from DriftOS and
+   The page connects to the sampler straight away. DriftOS 0.0.7 and earlier ask
+   for the 8-digit code shown on the sampler first. The page comes from DriftOS and
    needs no internet connection or desktop software.
 3. Use the live screen in the browser window or choose **Full screen**.
 
@@ -1186,10 +1203,13 @@ It opens the matching release source archive or the exact commit for a developme
 
 One browser tab controls the screen at a time. The physical touch panel takes priority.
 **Disconnect** closes the viewer. To stop serving the page, turn **WEB DISPLAY** off
-on the sampler. It starts off each launch. Older DriftNet builds open the page too.
+on the sampler. It starts off each launch. A second tab says that another one is
+connected and waits for it. Older DriftNet builds open the page too.
 The display and input travel over plain HTTP.
 Use a trusted LAN and keep the port off the internet. Anyone on that network can open
-the address while WEB DISPLAY is on.
+the address while WEB DISPLAY is on. Open the page by the address shown, or
+through a port forward as `localhost`. DriftOS refuses any other host name, so another website
+cannot read or control the screen through your browser.
 
 The browser shows the same 800 × 480 screen, including the screen saver. The first
 action on a sleeping display wakes it. While a browser shows the screen, the sampler's
@@ -1218,7 +1238,8 @@ the page is local to the computer unless you select an interface with `network_i
 ### DriftNet network audio to a Mac
 
 Connect the SP-16 and Mac by one Ethernet cable or on the same wired network.
-Leave **UTILITY › AUDIO › NETWORK AUDIO › SEND 16 TRACKS** on **AUTO**.
+Leave **UTILITY › AUDIO › NETWORK AUDIO › CONNECTION** on **AUTO**
+(**SEND 16 TRACKS** in DriftOS 0.0.7).
 In DriftNet on the Mac, leave **DriftNet** selected under **SP-16 Input**
 (choose **VBAN / Emberline** to use VBAN). DriftNet selects the only
 compatible SP-16 and starts the stream automatically. The sampler shows
@@ -1235,8 +1256,8 @@ the FX return, headphones and dry input in that order. **NETWORK MASTER**
 still selects the side of the analog filter. This layout always sends all
 six streams, so the individual stereo options are hidden.
 
-For another VBAN receiver, set **SEND 16 TRACKS** to **OFF**, set **PROTOCOL** to **VBAN /
-EMBERLINE**, enter its IPv4 address in **MAC IP 1–4** and choose **MAC IP**.
+For another VBAN receiver, set **CONNECTION** to **OFF**, set **PROTOCOL** to **VBAN /
+EMBERLINE**, enter its IPv4 address in **MAC IP 1–4** and set **CONNECTION** to **MAC IP**.
 **MULTICAST** uses 239.16.0.16. Selecting a VBAN Auto connection requires a
 VBAN-capable DriftNet app. VBAN has no repair packets. The following
 setup and repair options describe the default DriftNet protocol.
@@ -1255,8 +1276,8 @@ Use a trusted network. Any local Mac can request a connection and audio is unenc
    DriftNet finds the SP-16 and starts the stream itself; no addresses or
    router setup are needed. If several SP-16s appear, choose yours. On a
    direct cable with no router, leave the Mac's Ethernet port on **Using
-   DHCP**: macOS assigns a 169.254.x.x address and DriftNet answers the
-   SP-16's DHCP request with a temporary address.
+   DHCP**: macOS assigns a 169.254.x.x address and DriftNet newer than 0.6.5
+   answers the SP-16's DHCP request with a temporary address.
 3. Choose **DriftNet SP-16** as the DAW input at 48 kHz. Add a stereo DAW track
    for each pair: SP-16 track 1 on channels 1–2, track 2 on 3–4, up to track 16
    on 31–32. Keep the DAW output on the monitoring interface.
@@ -1302,7 +1323,7 @@ leaves XY routing, the physical outputs and the filter assignment alone.
 When the master insert is bypassed, or in 8CH, where the filter sits on OUT 1–2, the two taps carry the same mix.
 The headphone feed is tapped before the hardware output trim.
 
-**UTILITY › AUDIO › NETWORK AUDIO › SEND 16 TRACKS** defaults to **AUTO**. While available,
+**UTILITY › AUDIO › NETWORK AUDIO › CONNECTION** defaults to **AUTO**. While available,
 the SP-16 sends a short discovery broadcast once a second to UDP 52167.
 The sender starts only after the selected Mac returns the unicast challenge.
 Stopping the app releases the stream. Four seconds without renewals also
@@ -1314,16 +1335,18 @@ Auto uses the system address on `eth0`. With no usable address after five
 seconds, a unit with BusyBox `udhcpc` can request a temporary DHCP address
 on `eth0:driftnet`. This leaves the link-local address, default route and DNS
 alone. Exiting Auto removes that lease address. On a direct cable with no
-router, DriftNet for Mac 0.6.1 or newer answers this request automatically
-while the Mac port has a link-local address. Without a DHCP client or
+router, DriftNet for Mac newer than 0.6.5 answers this request automatically
+while the Mac port has a link-local address (0.6.1 to 0.6.5 do not answer it). Without a DHCP client or
 server the two devices need addresses on the same subnet.
 
 If your network blocks broadcast discovery, choose **OFF** and enter the
 Mac's Ethernet address in **MAC IP 1–4**. Select **MAC IP** for a
-single receiver or **MULTICAST** on both ends for 239.16.0.16. Manual routes
-start after the selector settles. **OFF** stops immediately. An explicit
+single receiver or **MULTICAST** on both ends for 239.16.0.16. A choice takes
+effect when you press the selector. **OFF** stops immediately. Changing **MAC IP 1–4**
+while **MAC IP** is on also turns it **OFF**, so audio never goes to a half-entered
+address. Choose **MAC IP** again to start. An explicit
 `driftnet=auto`, `driftnet=off` or `driftnet=<receiver IPv4>` in `driftos.conf` or
-the launch options locks the menu. Remove it to return control to UTILITY.
+the launch options locks the menu, and **CONNECTION** shows **CONFIG**. Remove it to return control to UTILITY.
 Set `driftnet_interface=<name>` to select a preconfigured interface. Launch
 keys and menu settings saved by earlier builds carry over.
 

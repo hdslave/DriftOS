@@ -44,6 +44,14 @@ struct TrackSummary
     std::uint8_t motion = 0;
 };
 
+// SAMPLING/EDIT's take waiting for its start (armed) or recording: it goes on wherever the user is.
+struct TakeInFlight
+{
+    int scene = 0, track = 0; // 1–16; 0 = none
+    bool recording = false;
+    bool operator==(const TakeInFlight&) const = default;
+};
+
 // A short fixed text (BPM "120.0", position "001:01:01"): set with printf-style formatting, read as a view.
 template <std::size_t N> struct FixedText
 {
@@ -112,6 +120,8 @@ struct UiState
     // The sampler records / waits (SAMPLING/EDIT, LIVE SAMPLING: UID-777) — the status-row REC shows it too;
     // set by the body each frame (blinking in standby), cleared on every screen entry.
     bool samplerRec = false;
+    // The status row's take chip and the tile's RECORDING / ARMED badge; set by the app's sampling session.
+    TakeInFlight take{};
     // The pads' MUTE key, for the status row's MUTE / SOLO badge: Mute = MUTE pad mode (pads toggle mutes), Solo = the
     // MUTE key held (pads toggle solos); Latch = the mute latch's MUTE + TRACK gesture is open, Armed = tracks are
     // armed to change at the pattern end (freesp16). Set by the composition root every frame from the pad controller.
@@ -158,6 +168,8 @@ struct UiState
             if (hold.step > 0)
                 hold.edited = true;
     }
+    // The scene, pattern or track changed under the hold: the held steps are not the shown pattern's.
+    bool heldStepsMoved() const noexcept { return heldScope_ != patternTrackScope(); }
     void setTouchStepHeld(int step) noexcept
     {
         if (step > 0 && step != touchStep_)
@@ -194,6 +206,8 @@ private:
     }
     void focusStep(int step) noexcept
     {
+        if (focusedStep_ == 0)
+            heldScope_ = patternTrackScope(); // a hold begins
         focusedStep_ = step;
         stepHeld = step > 0 ? (step - 1) % base::kPads + 1 : 0;
     }
@@ -201,5 +215,6 @@ private:
     std::array<StepKeyHold, base::kPads> stepKeys_{};
     int focusedStep_ = 0;
     int touchStep_ = 0;
+    std::uint16_t heldScope_ = 0;
 };
 } // namespace gui

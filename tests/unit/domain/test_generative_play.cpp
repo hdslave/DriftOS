@@ -529,45 +529,45 @@ TEST_CASE("GENERATE TO STEPS bakes DRIFT into each step's OFF SET, to the neares
     for (const bool own : {false, true})
     {
         CAPTURE(own);
-            edit::CommandBus bus;
-            auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
-            auto& p = scene.patterns[0];
-            p.length = 16;
-            if (own)
-                p.loops.length[0] = 8; // its own grid, at 1/16
-            p.cells[0][3].trig = model::Trig::Full; // a programmed step drifts too
-            auto& gen = scene.tracks[0].seq.gen;
-            gen.enabled = true;
-            gen.hits = 5;
-            gen.length = 0;
-            gen.route = model::GenRoute::Add;
-            gen.drift = 100;
-            const auto spec = engine::seq::specFrom(gen);
-            const double end = (own ? 8 : 16) * 0.25 - 0.26;
-            const auto live = heard(p, spec, end);
-            REQUIRE(live.size() >= 3);
-            REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
-            const auto baked = heard(p, GenSpec {}, end);
-            REQUIRE(baked.size() == live.size());
-            // OFF SET holds 1/48 of a step: DRIFT's finer timing rounds to the nearest.
-            const auto half48 = frameOf(0.25 / 96.0) + 1;
-            for (std::size_t i = 0; i < live.size(); ++i)
-            {
-                CHECK(std::llabs(std::get<0>(baked[i]) - std::get<0>(live[i])) <= half48);
-                CHECK(std::get<1>(baked[i]) == std::get<1>(live[i]));
-            }
-            CHECK(std::any_of(p.cells[0].begin(), p.cells[0].end(), [](const auto& c) { return c.offset != 0; }));
-            // The steps now hold DRIFT, so DRIFT turns off in the same undo step: it never moves them twice.
-            const auto driftNow = [&bus] { return bus.project().scenes[0].tracks[0].seq.gen.drift; };
-            CHECK(driftNow() == 0);
-            REQUIRE(bus.undo());
-            CHECK(driftNow() == 100);
-            const auto& undone = bus.project().scenes[0].patterns[0].cells[0];
-            CHECK(std::all_of(undone.begin(), undone.end(), [](const auto& c) { return c.offset == 0; }));
-            REQUIRE(bus.redo());
-            CHECK(driftNow() == 0);
-            CHECK(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 0);
+        edit::CommandBus bus;
+        auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+        auto& p = scene.patterns[0];
+        p.length = 16;
+        if (own)
+            p.loops.length[0] = 8; // its own grid, at 1/16
+        p.cells[0][3].trig = model::Trig::Full; // a programmed step drifts too
+        auto& gen = scene.tracks[0].seq.gen;
+        gen.enabled = true;
+        gen.hits = 5;
+        gen.length = 0;
+        gen.route = model::GenRoute::Add;
+        gen.drift = 100;
+        const auto spec = engine::seq::specFrom(gen);
+        const double end = (own ? 8 : 16) * 0.25 - 0.26;
+        const auto live = heard(p, spec, end);
+        REQUIRE(live.size() >= 3);
+        REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
+        const auto baked = heard(p, GenSpec {}, end);
+        REQUIRE(baked.size() == live.size());
+        // OFF SET holds 1/48 of a step: DRIFT's finer timing rounds to the nearest.
+        const auto half48 = frameOf(0.25 / 96.0) + 1;
+        for (std::size_t i = 0; i < live.size(); ++i)
+        {
+            CHECK(std::llabs(std::get<0>(baked[i]) - std::get<0>(live[i])) <= half48);
+            CHECK(std::get<1>(baked[i]) == std::get<1>(live[i]));
         }
+        CHECK(std::any_of(p.cells[0].begin(), p.cells[0].end(), [](const auto& c) { return c.offset != 0; }));
+        // The steps now hold DRIFT, so DRIFT turns off in the same undo step: it never moves them twice.
+        const auto driftNow = [&bus] { return bus.project().scenes[0].tracks[0].seq.gen.drift; };
+        CHECK(driftNow() == 0);
+        REQUIRE(bus.undo());
+        CHECK(driftNow() == 100);
+        const auto& undone = bus.project().scenes[0].patterns[0].cells[0];
+        CHECK(std::all_of(undone.begin(), undone.end(), [](const auto& c) { return c.offset == 0; }));
+        REQUIRE(bus.redo());
+        CHECK(driftNow() == 0);
+        CHECK(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 0);
+    }
 }
 
 TEST_CASE("GROOVE prints one cycle at the live FREE tempo with no second timing shift", "[domain][generative][groove]")
