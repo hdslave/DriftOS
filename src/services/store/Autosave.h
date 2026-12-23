@@ -1,6 +1,7 @@
 // Autosave (plan §11.1; v1 PRJ-030/031 ported to bundles): a copy of the edited project in
 // <system>/autosave/<name>.sixteen — never the user's bundle — written on a worker from a snapshot, rewriting only the
-// chunks changed since the last copy (the rest is hard-linked by the bundle writer).
+// chunks changed since the last copy (the rest is hard-linked by the bundle writer). The worker rests between short
+// pieces of work (Pace.h), so a copy made while music plays leaves the audio thread its share of the memory bus.
 // A project without a saved bundle uses <system>/autosave/untitled/<name>.sixteen.
 //
 // When: tick() (once per UI-loop iteration, after the bus's flush) writes when the project has unsaved changes not in
@@ -13,13 +14,14 @@
 //
 // The copy's autosave.cbor names the project and the bundle state the edits started from (the CRC of the bundle's
 // manifest), so newerThan() needs no clock — the unit's clock restarts at 2016 on every boot.
-// Cost on the message thread: one copy of the model into the snapshot (≈ 1.2 MB).
+// Cost on the message thread: one copy of the model into the snapshot (≈ 4 MB).
 #pragma once
 
 #include "base/Limits.h"
 #include "base/Result.h"
 #include "base/threads/ThreadMap.h"
 #include "edit/CommandBus.h"
+#include "services/store/Pace.h"
 
 #include <bitset>
 #include <cstdint>
@@ -43,6 +45,7 @@ public:
         std::filesystem::path folder; // <data>/System/autosave
         double idleIntervalMs = kIdleIntervalMs, playingIntervalMs = kPlayingIntervalMs;
         const base::threads::ThreadMap* threads = nullptr; // the Worker role's scheduling (null: inherited)
+        Pace::Rate pace {};                                // of a write in the background
     };
 
     // A new snapshot gives defaulted chunks valid checksums again. Keep the restriction on

@@ -775,7 +775,8 @@ int run(hal::PlatformSettings settings)
     loop.setFrameHook(
         [&]
         {
-            if (const bool playing = engine->feed().playing; playing != idleInhibited)
+            const bool playing = engine->feed().playing;
+            if (playing != idleInhibited)
             {
                 idleInhibited = playing;
                 platform.power().inhibitIdle(playing);
@@ -784,7 +785,7 @@ int run(hal::PlatformSettings settings)
                 console.poll();
             const bool saving = document && document->saving();
             if (document)
-                document->frame(static_cast<double>(base::os::monotonicNs()) / 1e6, false);
+                document->frame(static_cast<double>(base::os::monotonicNs()) / 1e6, playing);
             if (saving && ! document->saving())
             {
                 auto roots = samples.tracks().roots();

@@ -1,5 +1,6 @@
 #include "services/store/AtomicWriter.h"
 #include "services/store/InstallFile.h"
+#include "services/store/Pace.h"
 
 #include "base/os/File.h"
 #include "base/os/Process.h"
@@ -74,7 +75,7 @@ Result<void> makeFolders(const fs::path& folder)
 // Copies contents, including on mounts without hard links.
 Result<void> copyFile(const fs::path& from, const fs::path& to)
 {
-    if (auto r = base::os::copyFile(str(from), str(to)); ! r)
+    if (auto r = base::os::copyFile(str(from), str(to), &Pace::point); ! r)
         return failure("copy", r.error());
     return {};
 }
@@ -332,6 +333,7 @@ Result<void> AtomicWriter::writeFile(const Path& relativePath, std::span<const s
     if (auto r = base::os::writeFileSynced(str(f), bytes); ! r)
         return failure("write", r.error());
     synced_.push_back(f);
+    Pace::point();
     return {};
 }
 
@@ -388,6 +390,7 @@ Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, cons
             return r;
         if (auto r = allowLinks ? linkOrCopyFile(it->path(), dst) : copyFile(it->path(), dst); ! r)
             return r;
+        Pace::point();
     }
     if (ec)
         return failure("read", from, ec);
@@ -422,6 +425,7 @@ Result<void> AtomicWriter::syncTree(const Path& folder)
             continue;
         if (auto r = base::os::syncFile(str(it->path())); ! r)
             return failure("flush", r.error());
+        Pace::point();
     }
     if (ec)
         return failure("read", folder, ec);

@@ -12,6 +12,7 @@ app_module(services
         store/FreezeFiles.cpp
         store/Cbor.cpp
         store/JsonDump.cpp
+        store/Pace.cpp
         store/Resume.cpp
         library/AudioFile.cpp
         library/CompressedAudio.cpp

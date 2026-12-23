@@ -837,6 +837,30 @@ TEST_CASE("document: standby resumes the current untitled project", "[app][docum
 }
 
 
+TEST_CASE("document: a recovery copy waits longer while music plays, and is made once it stops", "[app][document]")
+{
+    const auto dir = scratch("autosave-playing");
+    app::Document d(config(dir));
+    d.start(0);
+    setTempo(d, 101);
+    d.frame(1000, true);
+    d.frame(1000 + 61'000, true);
+    CHECK_FALSE(d.snapshotPending());
+    d.frame(1000 + 62'000, false); // stopped: the edit is over a minute old
+    CHECK(d.snapshotPending());
+    d.shutdown();
+
+    app::Document playing(config(scratch("autosave-playing-on")));
+    playing.start(0);
+    setTempo(playing, 101);
+    playing.frame(1000, true);
+    playing.frame(1000 + 299'000, true);
+    CHECK_FALSE(playing.snapshotPending());
+    playing.frame(1000 + 300'000, true);
+    CHECK(playing.snapshotPending());
+    playing.shutdown();
+}
+
 TEST_CASE("document: file operations pause recovery writes and refresh the saved base before resuming",
           "[app][document]")
 {
