@@ -437,7 +437,7 @@ Back up your library separately. Never format a stick that contains your music.
 Select the stick in Setup. Choose the published release, or choose Use a downloaded ZIP and select
 {name}-{version}-stick.zip and {name}-{version}.sha256 from the same release or build. For a GitHub Actions
 build, extract the outer stick-package archive on your computer first. Keep the inner stick ZIP intact.
-The separate driftos-setup.sha256 file checks the installers.
+Setup installs the version it includes without an internet connection.
 
 Choose Review changes, then Install now or Update now and confirm. Setup backs up overwritten files on the
 computer and stick. Check any unknown boot menu or conflicting files it kept before starting the SP-16.

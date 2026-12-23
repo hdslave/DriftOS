@@ -26,6 +26,7 @@ class App:
         self.disks = []
         self.pending = False
         self.package = None
+        self.included = None
         self.reviewed = None
         self.status = tk.StringVar(value="Connect your USB stick to begin.")
         self.boot = tk.BooleanVar(value=False)
@@ -397,27 +398,63 @@ class App:
         if self.page == 0:
             self.show_page(0)
 
+    def included_label(self):
+        return f"{self.included.version} (included with Setup)" if self.included else ""
+
     def clear_package(self):
         self.package = None
         self.invalidate_review()
-        self.release_hint.set("Selected official release will be checked before installation.")
+        if self.included and self.version_value.get() == self.included_label():
+            self.use_included("Included with Setup. No internet connection is needed.")
+        else:
+            self.release_hint.set("Selected official release will be checked before installation.")
+
+    def use_included(self, hint):
+        self.package = self.included
+        self.version_value.set(self.included_label())
+        self.release_hint.set(hint)
 
     def get_releases(self):
         self.invalidate_review()
-        def done(tags):
+        def check():
+            # The included package goes through the same checks as a download. Setup can still go online without it.
+            included, problem = self.included, ""
+            if included is None:
+                try:
+                    included = core.included()
+                except Exception:
+                    problem = "The DriftOS files included with this copy of Setup are damaged. "
+            try:
+                return included, problem, core.releases(included)
+            except Exception:
+                return included, problem, None
+        def done(result):
+            self.included, problem, tags = result
+            if tags is None:
+                failed(problem)
+                return
             self.package = None
             self.version_value.set("")
-            self.version_box.configure(values=tags)
-            if tags:
-                self.version_box.current(0)
-                self.release_hint.set("Latest published release selected." + (" This is a preview build." if "-" in tags[0] else ""))
+            self.version_box.configure(values=[self.included_label(), *tags] if self.included else tags)
+            # A published copy of the same version replaces a different included one, such as a development build.
+            if self.included and (not tags or core.version_key(tags[0]) < core.version_key(self.included.version)):
+                self.use_included("Included with Setup, and nothing newer is published.")
+            elif tags:
+                self.version_value.set(tags[0])
+                self.release_hint.set(problem + "Latest published release selected." + (" This is a preview build." if "-" in tags[0] else ""))
             else:
-                self.release_hint.set("No compatible release found. You can use a downloaded ZIP.")
+                self.release_hint.set(problem + "No compatible release found. You can use a downloaded ZIP.")
             self.describe()
-        def failed(msg):
-            self.release_hint.set("Could not contact GitHub. Try Refresh or use a downloaded ZIP.")
+        def failed(problem):
+            local = self.version_value.get().startswith("Local: ")
+            if self.included and not local:
+                self.version_box.configure(values=[self.included_label()])
+                self.use_included("Could not contact GitHub. Setup will install the included version.")
+            else:
+                self.release_hint.set(problem + "Could not contact GitHub. Try Refresh or use a downloaded ZIP.")
+            self.describe()
             self.status.set("Your USB stick has not been changed.")
-        self.work(core.releases, done, "Checking for the latest release…", failed)
+        self.work(check, done, "Checking for the latest release…")
 
     def local_package(self):
         name = filedialog.askopenfilename(title="Select official DriftOS stick ZIP", filetypes=[("ZIP", "*.zip")], parent=self.w)
@@ -526,6 +563,9 @@ class App:
 
 
 if __name__ == "__main__":
+    if "--offline-test" in sys.argv:
+        import offline_test
+        sys.exit(offline_test.run(Path(sys.argv[sys.argv.index("--offline-test") + 1])))
     window = tk.Tk()
     if "--smoke-test" in sys.argv:
         window.withdraw()

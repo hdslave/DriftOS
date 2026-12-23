@@ -12,17 +12,18 @@ Setup from 0.0.6-alpha rejects stick packages that include the bundled MIDI chor
 | Windows (x64) | `DriftOS-Setup-Windows-x64.exe` | Double-click the executable |
 | Linux (x64, Ubuntu 22.04-class or newer compatible desktop) | `DriftOS-Setup-Linux-x64.tar.gz` | Extract, then launch DriftOS Setup |
 
-The guided window is identical across platforms. An internet connection is needed
-to check for releases; the local ZIP option works offline.
+The guided window is identical across platforms. Setup from releases after 0.0.7 includes that version of
+DriftOS and installs it without an internet connection. Online, it also offers newer releases.
+The 0.0.7 Setup needs a connection, or [a downloaded ZIP](#install-a-downloaded-build).
 
 ## For new users
 
 1. Back up your library and insert a FAT32 USB stick. Setup only offers mounted external USB/FAT32 volumes
    that it can identify. It never formats a disk.
-2. Open DriftOS Setup, select the correct volume. The latest published release
-   is selected automatically; preview builds are labelled.
-3. Select Review changes, then Install now or Update now after confirming. Setup downloads the official ZIP
-   and SHA-256 file, verifies it, and writes individual files, not folders.
+2. Open DriftOS Setup, select the correct volume. Setup selects the version it includes, or the latest
+   published release if that is newer; preview builds are labelled.
+3. Select Review changes, then Install now or Update now after confirming. Setup verifies the included ZIP, or
+   the official ZIP it downloads, against its SHA-256 file and writes individual files, not folders.
 4. Once verification finishes, eject the stick normally. Start the SP-16 without
    the stick, wait for the stock home screen, then insert it and select DriftOS.
 
@@ -39,8 +40,10 @@ it zipped. For an offline release install, download the same pair of files direc
 1. Choose **Use a downloaded ZIP…** in Setup.
 2. Select `driftos-<version>-stick.zip`, then `driftos-<version>.sha256` from that same build.
    For the 0.0.7 development build these are `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256`.
-   The separate `driftos-setup.sha256` file covers the three desktop installers.
 3. Check the version and destination, then continue from **Review changes** above.
+
+Setup from a development run also includes that run's build. If a published release has the same version
+number, Setup selects the published one and lists its own as **included with Setup**.
 
 A local checksum verifies consistency. Use files from the official repository and keep each build’s
 files together, since successive development builds can have the same filenames.
@@ -79,9 +82,14 @@ tests. Build on the target platform:
     python tools/driftos-setup/build.py  # Windows or Linux; native Mac if desired
     python tools/driftos-setup/build.py --universal-mac  # macOS; needs universal2 Python
 
-Every new version tag requires all three Setup downloads and `driftos-setup.sha256`.
+Add `--stick-package FOLDER` to include the stick ZIP and `.sha256` in that folder, as CI does with the
+**stick-package** from the same run. A build without it needs internet or a downloaded ZIP. `offline_check.py`
+cuts a finished download's network and installs its included package into a temporary folder. On Windows it
+adds a firewall rule for the test, which needs an administrator, and turns on the Windows firewall.
+
+Every new version tag requires all three Setup downloads.
 CI blocks the draft if a build or smoke test fails. Pull requests, main, version tags and manual runs
-build the native installers and run window tests and a packaged GUI smoke test. The Mac download contains both CPU slices and the exact same artifact is launched on a separate Intel runner.
+build the native installers and run window tests, a packaged GUI smoke test and an offline install. The Mac download contains both CPU slices and the exact same artifact is launched on a separate Intel runner.
 For Linux the build smoke uses xvfb-run. macOS builds are not Developer ID
 notarized; before promoting them as a frictionless public download, configure
 Developer ID signing/notarization. Windows executables also need a publisher

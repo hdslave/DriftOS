@@ -951,8 +951,8 @@ Its backups cover replaced files only. Use an existing FAT32 stick. Setup never 
 | [Published 0.0.7](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7) | Get the matching [DriftOS Setup](tools/driftos-setup/README.md) for Mac, Windows or Linux. Open Setup and select the release and stick. |
 | [Development builds](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) | Sign in to GitHub, choose a successful `main` run and download **stick-package**. Extract the outer archive on your computer. In Setup choose **Use a downloaded ZIP…**, then select `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256` from that same run. |
 
-For an offline install of a published version, use the matching pair of files from that release.
-`driftos-setup.sha256` checks the installers. The versioned checksum checks the stick ZIP.
+Setup from releases after 0.0.7 includes that version and installs it without internet. For an offline install
+with the 0.0.7 Setup, download the stick ZIP and its `.sha256` file from the release and choose **Use a downloaded ZIP…**.
 
 Choose **Review changes**, check the listed files, then **Install now** or **Update now** and confirm.
 Check any custom boot menu or plug-ins Setup kept. Once verification finishes, eject the stick safely.
@@ -1611,11 +1611,11 @@ debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, a Linux Release
-build, an SDK build, and the unit package. A matching version tag creates a draft release with the stick package, the executable,
-the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
+build, an SDK build, and the unit package. A matching version tag creates a draft release with the stick ZIP,
+DriftOS Setup, the exact tagged source archive, and SHA-256 checksums.
 **Every versioned release must include DriftOS Setup:** `DriftOS-Setup-macOS-universal.zip`,
-`DriftOS-Setup-Windows-x64.exe`, `DriftOS-Setup-Linux-x64.tar.gz`, and `driftos-setup.sha256`.
-CI requires all three platform builds and their smoke tests, including the same Mac app on Intel,
+`DriftOS-Setup-Windows-x64.exe` and `DriftOS-Setup-Linux-x64.tar.gz`, each carrying the stick ZIP.
+CI requires all three platform builds, their smoke tests and an install with no network, including the same Mac app on Intel,
 before creating the draft. Keep both versions of the [Quest manual](docs/quest/README.md) current.
 Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
 the tag's version. To reproduce an alpha package locally, check out its tag and export

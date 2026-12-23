@@ -24,7 +24,7 @@ corresponding `driftos-vhs-bootmenu-source.tar.gz`.
 [The pin](../bundled-bootmenu.tsv) names the published release that holds both files, their SHA-256 digests, the
 digest of `autoexec.bin` and the app the menu was built for. The packager downloads the two files, checks all three
 digests, writes `BOOTMENU.txt` with the source link into the stick ZIP's documentation, and copies both files beside
-the stick ZIP so each release carries them. To update the menu, publish the new ZIP and its source archive in a
+the stick ZIP in the build's package folder. Sampler releases leave them out and link to the boot menu's release. To update the menu, publish the new ZIP and its source archive in a
 release of this repository, then change every field of the pin together.
 
 ## Build the VHS boot menu

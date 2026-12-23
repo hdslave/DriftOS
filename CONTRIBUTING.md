@@ -66,11 +66,18 @@ Every new sampler release (including previews) must ship the desktop Setup appli
 - `DriftOS-Setup-macOS-universal.zip` (Intel and Apple Silicon in one app)
 - `DriftOS-Setup-Windows-x64.exe`
 - `DriftOS-Setup-Linux-x64.tar.gz`
-- `driftos-setup.sha256` (checksums for all three downloads)
 
-The tag's CI builds and smoke-tests these downloads and blocks the draft release if any are missing. Run the
+Each one carries the stick ZIP from the same run and must install it with no network. Beside them the release holds
+only these files:
+
+- `driftos-<version>-stick.zip`
+- `driftos-<version>.sha256` (checksums for every other file). Setup skips a release without it.
+- `driftos-<version>-source.tar.gz`. The sampler's Web Display and `INSTALL.txt` link to it.
+
+The tag's CI builds and tests these downloads and blocks the draft release if any are missing. The standalone
+executable, its notices and the boot menu files stay in the run's **stick-package** artifact. Run the
 [installer tests](tools/driftos-setup/README.md#maintenance) when changing the installer or stick package layout.
-Before publishing, check the draft contains the four named assets, test fresh and populated disposable sticks,
+Before publishing, check the draft contains exactly those six files, test fresh and populated disposable sticks,
 verify interrupted-update recovery and boot on real SP-16 hardware, and document platform signing status.
 Keep the [Quest Markdown manual](docs/quest/README.md), [web manual](docs/quest/index.html), and generated stick
 `INSTALL.txt` aligned with the Setup workflow. Do not publish an incomplete asset set or silently fall back to

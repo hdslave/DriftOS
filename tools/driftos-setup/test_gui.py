@@ -10,7 +10,7 @@ from unittest.mock import patch
 import drives
 import setup_core as core
 from setup_app import App
-from test_setup import package
+from test_setup import package, stick_zip
 
 
 class GuiTests(unittest.TestCase):
@@ -181,6 +181,86 @@ class GuiTests(unittest.TestCase):
             self.wait_for_work()
         self.assertIn('Could not contact GitHub', self.app.release_hint.get())
         self.assertFalse((self.root / 'driftos').exists())
+
+    def check_releases(self, included=None, tags=None):
+        included = patch('setup_core.included', side_effect=included) if isinstance(included, Exception) else \
+            patch('setup_core.included', return_value=included)
+        published = patch('setup_core.releases', side_effect=OSError('offline')) if tags is None else \
+            patch('setup_core.releases', return_value=tags)
+        self.app.included = None
+        self.app.refresh_btn.invoke()
+        self.wait_for_work()
+        with included, published:
+            self.app.online_btn.invoke()
+            self.wait_for_work()
+
+    def test_included_package_installs_offline(self):
+        with patch('setup_core.fetch', side_effect=OSError('offline')) as fetch:
+            self.check_releases(self.p)
+            self.assertEqual(self.app.version_value.get(), '0.0.6-alpha (included with Setup)')
+            self.assertIn('Could not contact GitHub', self.app.release_hint.get())
+            self.app.install_btn.invoke()
+            self.wait_for_work()
+            self.app.apply_btn.invoke()
+            self.wait_for_work()
+        fetch.assert_not_called()
+        self.assertEqual((self.root / 'driftos').read_bytes(), self.p.files['driftos'])
+        self.assertEqual(self.saved.read_bytes(), b'precious project')
+        self.assertIn('verified', self.app.status.get())
+
+    def test_newer_release_is_selected_and_included_version_stays_available(self):
+        self.check_releases(self.p, ['v0.0.7', 'v0.0.5'])
+        self.assertEqual(self.app.version_value.get(), 'v0.0.7')
+        self.assertIsNone(self.app.package)
+        self.assertEqual(self.app.version_box.cget('values'), ('0.0.6-alpha (included with Setup)', 'v0.0.7', 'v0.0.5'))
+        self.app.version_box.current(0)
+        self.app.version_box.event_generate('<<ComboboxSelected>>')
+        self.window.update()
+        self.assertIs(self.app.package, self.p)
+        self.app.version_box.current(2)
+        self.app.version_box.event_generate('<<ComboboxSelected>>')
+        self.window.update()
+        self.assertIsNone(self.app.package)
+
+    def test_included_version_is_selected_unless_a_different_copy_is_published(self):
+        for tags in ([], ['v0.0.5']):
+            self.check_releases(self.p, tags)
+            self.assertIs(self.app.package, self.p)
+            self.assertIn('nothing newer', self.app.release_hint.get())
+        # setup_core.releases leaves out an identical copy, so this one differs.
+        self.check_releases(self.p, ['v0.0.6-alpha'])
+        self.assertEqual(self.app.version_value.get(), 'v0.0.6-alpha')
+        self.assertIsNone(self.app.package)
+
+    def test_damaged_included_package_is_reported_and_never_offered(self):
+        damaged = core.Refused('Download checksum or package name is invalid.')
+        self.check_releases(damaged)
+        self.assertIn('damaged', self.app.release_hint.get())
+        self.assertEqual(str(self.app.install_btn.cget('state')), 'disabled')
+        self.check_releases(damaged, ['v0.0.6-alpha'])
+        self.assertIn('damaged', self.app.release_hint.get())
+        self.assertEqual(self.app.version_box.cget('values'), ('v0.0.6-alpha',))
+
+    def test_downloaded_zip_works_offline_beside_an_included_package(self):
+        name, archive, checksums = stick_zip('0.0.7')
+        folder = Path(self.tmp.name)
+        (folder / name).write_bytes(archive)
+        (folder / 'driftos-0.0.7.sha256').write_bytes(checksums)
+        with patch('setup_core.fetch', side_effect=OSError('offline')):
+            self.check_releases(self.p)
+            with patch('setup_app.filedialog.askopenfilename',
+                       side_effect=[str(folder / name), str(folder / 'driftos-0.0.7.sha256')]):
+                self.app.local_btn.invoke()
+                self.wait_for_work()
+            with patch('setup_core.releases', side_effect=OSError('offline')):
+                self.app.online_btn.invoke()
+                self.wait_for_work()
+            self.assertEqual(self.app.version_value.get(), 'Local: 0.0.7')
+            self.app.install_btn.invoke()
+            self.wait_for_work()
+            self.app.apply_btn.invoke()
+            self.wait_for_work()
+        self.assertIn(b'0.0.7', (self.root / 'driftos').read_bytes())
 
     def test_multiple_drives_require_selection(self):
         other = drives.Drive(self.root / 'other', 'fixture2', 'OTHER USB')

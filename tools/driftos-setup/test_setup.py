@@ -11,10 +11,12 @@ from pathlib import Path
 import zipfile
 
 import drives
+import setup_core as core
 from setup_core import CHORD_BANK, Package, Refused, MIDI, META, plan, install, recover, target, sha, receipt, exclusive
 
 
-def package(version="0.0.6-alpha", **changes):
+def stick_zip(version="0.0.6-alpha", **changes):
+    """A small stick package: its file name, ZIP and checksum file."""
     elf = b"\x7fELF\x01\x01" + bytes(12) + b"\x28\x00" + bytes(32) + version.encode()
     files = {"driftos": elf, "autoexec.bin": b"b" * 512,
              MIDI: b"default MIDI", "Plugins/Anvil.clap": b"official",
@@ -25,7 +27,12 @@ def package(version="0.0.6-alpha", **changes):
         for k, v in files.items():
             z.writestr(k, v)
     name = f"driftos-{version}-stick.zip"
-    return Package.read(buf.getvalue(), f"{sha(buf.getvalue())}  {name}\n".encode(), name)
+    return name, buf.getvalue(), f"{sha(buf.getvalue())}  {name}\n".encode()
+
+
+def package(version="0.0.6-alpha", **changes):
+    name, archive, checksums = stick_zip(version, **changes)
+    return Package.read(archive, checksums, name)
 
 
 class WindowsDriveDiscoveryTests(unittest.TestCase):
@@ -241,6 +248,66 @@ class InstallerTests(unittest.TestCase):
             plan(self.root, package())
         self.assertEqual(list(outside.iterdir()), [])
 
+
+class IncludedPackageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder = Path(self.tmp.name) / "included"
+        self.folder.mkdir()
+
+    def put(self, version="0.0.7", **changes):
+        name, archive, checksums = stick_zip(version, **changes)
+        (self.folder / name).write_bytes(archive)
+        (self.folder / f"driftos-{version}.sha256").write_bytes(checksums)
+        return self.folder / name
+
+    def test_included_package_is_checked_like_a_download(self):
+        self.assertIsNone(core.package_in(self.folder / "missing"))
+        self.assertIsNone(core.package_in(self.folder))
+        archive = self.put()
+        with patch("setup_core.INCLUDED", self.folder), patch("setup_core.fetch") as fetch:
+            self.assertEqual(core.included(), package("0.0.7"))
+        fetch.assert_not_called()
+        archive.write_bytes(archive.read_bytes() + b"x")
+        with self.assertRaisesRegex(Refused, "checksum"):
+            core.package_in(self.folder)
+        self.put("0.0.8")
+        with self.assertRaisesRegex(Refused, "one DriftOS stick ZIP"):
+            core.package_in(self.folder)
+
+    def test_release_list_leaves_out_only_the_identical_included_version(self):
+        have = package("0.0.7")
+        def release(version, digest=None, extra=()):
+            stem = "driftos-" + version
+            return {"tag_name": "v" + version, "assets": [
+                {"name": stem + "-stick.zip", "digest": digest}, {"name": stem + ".sha256"}, *extra]}
+        def listed(*items, **kwargs):
+            with patch("setup_core.fetch", return_value=json.dumps(items).encode()):
+                return core.releases(**kwargs)
+        same = release("0.0.7", "sha256:" + have.digest)
+        self.assertEqual(listed(same, release("0.0.6-alpha")), ["v0.0.7", "v0.0.6-alpha"])
+        self.assertEqual(listed(same, release("0.0.6-alpha"), have=have), ["v0.0.6-alpha"])
+        # A replaced ZIP, or a release GitHub gives no digest for, stays on offer.
+        self.assertEqual(listed(release("0.0.7", "sha256:" + "0" * 64), have=have), ["v0.0.7"])
+        self.assertEqual(listed(release("0.0.7"), have=have), ["v0.0.7"])
+        # The installers and other files are optional. The stick ZIP and its checksum are not.
+        self.assertEqual(listed(release("0.0.8", extra=[{"name": "DriftOS-Setup-Windows-x64.exe"}])), ["v0.0.8"])
+        incomplete = release("0.0.9")
+        incomplete["assets"].pop()
+        self.assertEqual(listed(incomplete), [])
+
+    def test_download_accepts_a_checksum_file_that_also_lists_the_installers(self):
+        name, archive, checksums = stick_zip("0.0.8")
+        checksums += b"0" * 64 + b"  DriftOS-Setup-Windows-x64.exe\n"
+        with patch("setup_core.fetch", side_effect=[checksums, archive]):
+            self.assertEqual(core.download("v0.0.8").version, "0.0.8")
+
+    def test_version_order(self):
+        ordered = ["0.0.6-alpha", "0.0.6-alpha.2", "0.0.6-alpha.10", "0.0.6-experimental", "0.0.6", "v0.0.7-alpha",
+                   "0.0.7", "v0.0.10", "0.1.0"]
+        self.assertEqual(sorted(reversed(ordered), key=core.version_key), ordered)
+        self.assertEqual(core.version_key("v0.0.7"), core.version_key("0.0.7"))
 
 
 class DriveDiscoveryTests(unittest.TestCase):
