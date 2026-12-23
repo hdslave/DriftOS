@@ -65,6 +65,7 @@ std::size_t Ribbon::rememberPress(const notes::NoteEvent& e) noexcept
     notes_[t].velocity = e.velocity;
     auto& note = notes_[index];
     note.track = t;
+    note.pad = e.pad;
     note.pressId = e.noteId;
     note.velocity = e.velocity;
     note.semitones = e.semitones;
@@ -457,6 +458,12 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
             }
     const auto targets = engaged ? repeatVoices(repeatTargets(held_)) & ~stoppedRepeats_ : 0u;
     activePads_ = static_cast<std::uint16_t>(targets >> kTracks);
+    for (auto mask = targets & held_; mask; mask &= mask - 1)
+    {
+        const int pad = notes_[static_cast<std::size_t>(std::countr_zero(mask))].pad;
+        if (pad >= 0 && pad < base::kPads)
+            activePads_ |= static_cast<std::uint16_t>(1u << pad);
+    }
     const auto fire = targets | deferred_;
     if (fire == 0)
     {
@@ -503,7 +510,7 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
 
     auto heldAtHit = held_;
     auto padsAtHit = heldPads_;
-    if ((hold_ || heldPads_) && hitFrame >= 0 && heldAtHit != 0 && ! pending.empty())
+    if (hitFrame >= 0 && heldAtHit != 0 && ! pending.empty())
     {
         auto remaining = heldCount_;
         // The router applies lifts later in this block. At the repeat frame, count only pads still held.
@@ -530,7 +537,7 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
         const bool pad = index >= kTracks;
         const bool first = (deferred_ & bit) != 0, late = hitFrame < 0;
         const bool isHeld = ((pad ? padsAtHit : heldAtHit) & bit) != 0;
-        if ((pad || hold_) && ! first && ! isHeld)
+        if ((pad || hold_ || (held_ & bit)) && ! first && ! isHeld)
             continue;
         // The original pad strike counts as the first hit. Guard it independently on each key.
         if (! first && isHeld && blockStart_ + hitFrame - note.pressFrame < 0.5 * interval)
@@ -540,6 +547,11 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
         e.track = pad ? note.track : static_cast<std::uint8_t>(index);
         if (pad)
             e.pad = static_cast<std::int8_t>(index - kTracks);
+        else if (isHeld)
+        {
+            e.pad = note.pad;
+            e.gate = true;
+        }
         if (isHeld || first)
         {
             // A quantised press's first note is its strike; later repeats take the pad's current pressure, unless
@@ -645,6 +657,8 @@ void Ribbon::observe(std::span<const notes::NoteEvent> events, const notes::PadS
     for (int t = 0; t < kTracks; ++t)
         if (heldCount_[static_cast<std::size_t>(t)] > 0)
             held = static_cast<std::uint16_t>(held | (1u << t));
+    if (mode_ == Mode::Repeat && effectivePosition() >= 0)
+        stoppedRepeats_ |= static_cast<unsigned>(held_ & ~held);
     held_ = held;
     setSelectedTrack(pads.selected);
 

@@ -1829,3 +1829,25 @@ TEST_CASE("ribbon.repeat: in the engine, VELOCITY ON repeats follow the pad's pr
         CHECK(hard == Catch::Approx(strike).epsilon(0.02));
     }
 }
+
+TEST_CASE("Releasing an ordinary pad cuts its generated REPEAT voice", "[ribbon][roll]")
+{
+    TrackRoll kit;
+    kit.pad(0, 100);
+    kit.ribbon.onStrip(127, true);
+    int id = 0;
+    for (long n = 0; n < 60; ++n)
+        for (const auto& event : kit.step(n, false))
+        {
+            CHECK(event.gate);
+            id = event.noteId;
+        }
+    REQUIRE(id != 0);
+    kit.pad(0, 0);
+    kit.step(60, false);
+    CHECK(std::ranges::any_of(kit.router.blockEvents(), [id](const auto& e) {
+        return e.kind == NoteKind::Off && e.source == NoteSource::Repeat && e.noteId == id;
+    }));
+    for (long n = 61; n < 150; ++n)
+        CHECK(kit.step(n, false).empty());
+}

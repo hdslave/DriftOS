@@ -406,6 +406,8 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                     pad = {};
             continue;
         }
+        if (e.source == notes::NoteSource::Repeat && e.kind == notes::NoteKind::Off && e.noteId)
+            outSched_.endAudition(e.noteId, at);
         auto* pad = e.source == notes::NoteSource::Pad && e.pad >= 0 && e.pad < base::kPads
                         ? &padOutput_[static_cast<std::size_t>(e.pad)] : nullptr;
         if (e.source == notes::NoteSource::Midi) // a MIDI IN key (MIDI IN TO MIDI TRACKS)
@@ -456,7 +458,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             if (e.noteId != activeAudition_)
                 continue;
         }
-        const std::int32_t audition = preview ? e.noteId : 0;
+        const std::int32_t audition = (preview || (e.source == notes::NoteSource::Repeat && e.pad >= 0)) ? e.noteId : 0;
         if (e.chordMember)
         {
             if (! fx.routes(t) || e.dry)

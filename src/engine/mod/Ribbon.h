@@ -300,6 +300,7 @@ private:
     struct RepeatNote
     {
         double pressFrame = -1e9, catchUpPpq = 0.0;
+        std::int8_t pad = -1;
         std::int32_t pressId = notes::kNoNote;
         std::uint8_t track = 0, velocity = 0;
         std::int8_t semitones = 0, absoluteNote = -1;
