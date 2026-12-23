@@ -307,6 +307,27 @@ APP_ALWAYS_INLINE F32x4 swapHalves(F32x4 a) noexcept
 APP_ALWAYS_INLINE F32x4 operator* (F32x4 a, float s) noexcept { return mul(a, F32x4::splat(s)); }
 
 // ---- comparisons (ordinary values: NaN handling is not relied upon anywhere) ----
+#if APP_SIMD_NEON && APP_SPLITS_FLOAT_COMPARES // the instructions themselves: the same masks
+namespace neon32
+{
+APP_ALWAYS_INLINE uint32x4_t greater(float32x4_t a, float32x4_t b) noexcept
+{
+    uint32x4_t m;
+    __asm__("vcgt.f32 %q0, %q1, %q2" : "=w"(m) : "w"(a), "w"(b));
+    return m;
+}
+APP_ALWAYS_INLINE uint32x4_t greaterOrEqual(float32x4_t a, float32x4_t b) noexcept
+{
+    uint32x4_t m;
+    __asm__("vcge.f32 %q0, %q1, %q2" : "=w"(m) : "w"(a), "w"(b));
+    return m;
+}
+} // namespace neon32
+APP_ALWAYS_INLINE M32x4 lessThan(F32x4 a, F32x4 b) noexcept { return {neon32::greater(b.v, a.v)}; }
+APP_ALWAYS_INLINE M32x4 lessEqual(F32x4 a, F32x4 b) noexcept { return {neon32::greaterOrEqual(b.v, a.v)}; }
+APP_ALWAYS_INLINE M32x4 greaterThan(F32x4 a, F32x4 b) noexcept { return {neon32::greater(a.v, b.v)}; }
+APP_ALWAYS_INLINE M32x4 greaterEqual(F32x4 a, F32x4 b) noexcept { return {neon32::greaterOrEqual(a.v, b.v)}; }
+#else
 #if APP_SIMD_NEON
  #define APP_SIMD_CMP(name, neon, sse, op)                                                                           \
      APP_ALWAYS_INLINE M32x4 name(F32x4 a, F32x4 b) noexcept { return {neon(a.v, b.v)}; }
@@ -328,6 +349,7 @@ APP_SIMD_CMP(lessEqual, vcleq_f32, _mm_cmple_ps, <=)
 APP_SIMD_CMP(greaterThan, vcgtq_f32, _mm_cmpgt_ps, >)
 APP_SIMD_CMP(greaterEqual, vcgeq_f32, _mm_cmpge_ps, >=)
 #undef APP_SIMD_CMP
+#endif
 
 // m ? a : b per lane (vbslq with a full mask).
 APP_ALWAYS_INLINE F32x4 select(M32x4 m, F32x4 a, F32x4 b) noexcept
