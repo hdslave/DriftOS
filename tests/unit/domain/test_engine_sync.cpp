@@ -254,6 +254,39 @@ TEST_CASE("domain.sync: a track switched from SAMPLE to PLUGIN plays its steps w
     CHECK(r.engine->sequencer().gateSteps(0, 2) == Catch::Approx(1.0));
 }
 
+TEST_CASE("domain.sync: a step switched off while its plug-in note sounds still ends at its LENGTH", "[domain]")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& pat = p->scenes[0].patterns[0];
+    pat.length = 16;
+    pat.cells[2][0].trig = model::Trig::Full;
+    pat.cells[2][0].velocity = 100;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    // The track was a SAMPLE track, whose notes have no Off, when the scene was installed.
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackType, trackScope(0, 2),
+                                                           static_cast<double>(model::TrackType::Plugin),
+                                                           edit::Coalesce::No)));
+    r.settle(8);
+    Played played(*r.engine);
+    r.engine->setInstrument(0, 2, &played);
+    r.engine->transport().setTempo(120.0);
+    r.engine->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    r.settle(8);
+    REQUIRE(played.notes.size() == 1);
+    CHECK_FALSE(played.allEnded());
+    CHECK_FALSE(domain::toggleStep(r.bus, {0, 0, 2}, 0, model::Trig::Full)); // it was lit: cleared
+    REQUIRE(r.bus.project().scenes[0].patterns[0].cells[2][0].trig == model::Trig::Off);
+    r.settle(static_cast<int>(std::ceil(0.25 * base::kEngineRate / engine::kBlockFrames)));
+    CHECK(played.allEnded()); // no STOP yet: the note does not wait for one
+    REQUIRE(played.notes.size() == 2);
+    CHECK(played.notes[1].at - played.notes[0].at == 5512); // the track's LENGTH: 1 step at 120 BPM
+    r.settle(static_cast<int>(std::ceil(2.0 * base::kEngineRate / engine::kBlockFrames)));
+    CHECK(played.notes.size() == 2); // the next pass has no step
+    r.engine->setInstrument(0, 2, nullptr);
+}
+
 TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain][pluginfreeze]")
 {
     Rig r;
