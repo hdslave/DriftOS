@@ -104,7 +104,7 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
         if (slot == heldMidi_.end())
             return e.port == LiveNote::kAuditionPort; // consume the preview; a deferred press could block note-offs
         e.noteId = newNoteId();
-        e.gate = noteTrack || settings.triggerMode != TriggerMode::OneShot;
+        e.gate = e.gate || noteTrack || settings.triggerMode != TriggerMode::OneShot;
         if (! push(e))
             return false;
         *slot = HeldMidi {e.noteId, e.port, e.channel, e.key, e.track, e.semitones};
@@ -272,7 +272,12 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             if (isNoteTrack(settings_[scene_][e.track].type))
                 e.absoluteNote = static_cast<std::int8_t>(t.key);
             else
+            {
                 e.semitones = t.auditionSemitones;
+                e.gate = t.auditionHeld;
+                if (t.auditionSlice >= 0 && slicePads_ != nullptr)
+                    e.locks = slicePads_->lock(t.auditionSlice);
+            }
         }
         return pushLiveNote(e, -1);
     }
@@ -651,7 +656,10 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
 {
     collectPreview(bpm);
     // Stable counting sort by frame into applied_ (≤ 64 events × 64 frames: O(n + 64), no compares).
-    if (numEvents_ > 1)
+    bool ordered = true; // the sequencer's steps mostly arrive in frame order: nothing to sort
+    for (int i = 1; i < numEvents_; ++i)
+        ordered &= events_[static_cast<std::size_t>(i - 1)].frame <= events_[static_cast<std::size_t>(i)].frame;
+    if (! ordered)
     {
         std::array<std::uint8_t, kBlockFrames + 1> start {};
         for (int i = 0; i < numEvents_; ++i)
@@ -664,8 +672,8 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             applied_[start[e.frame]++] = e;
         }
     }
-    else if (numEvents_ == 1)
-        applied_[0] = events_[0];
+    else
+        std::copy_n(events_.begin(), numEvents_, applied_.begin());
 
     const auto& groups = groups_[static_cast<std::size_t>(scene_)];
     chokedAt_.fill(-1);
@@ -807,10 +815,14 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             strum_.cancel(t, e.kind == NoteKind::AllOff ? kNoNote : e.noteId);
         if (e.kind == NoteKind::Off && e.noteId != kNoNote)
             strum_.cancel(t, e.noteId);
-        auto output = e;
         if (hit && attacks_ && isNoteTrack(ts.type))
+        {
+            auto output = e;
             strum_.begin(output, attacks_->attack(e, scene_, ts.type, bpm), rate_);
-        send(output);
+            send(output);
+        }
+        else
+            send(e);
         if (liveHits_ != nullptr && ! audition && ! e.toStep && e.kind == NoteKind::On
             && (e.source == NoteSource::Pad || e.source == NoteSource::Midi || e.source == NoteSource::Repeat))
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad

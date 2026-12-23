@@ -23,4 +23,13 @@ constexpr int kLockSlotSlice = 22; // ParamIndex 22, "slice.number" (sequencer.m
 // buffer, else the default grid of 16 equal slices (a table not yet rebuilt for a new sample, or none).
 // False when the slice does not exist (no sound).
 bool sliceRegion(const SliceMap* map, std::int64_t frames, int slice, SliceRegion& out) noexcept;
+
+// What a slice adds to the note that plays it: `reverse` turns the direction the note would have had, `cents` add to
+// its pitch, `gain` scales it. Neutral unless the installed table was built for this buffer.
+struct SliceSound
+{
+    bool reverse = false;
+    float cents = 0.0f, gain = 1.0f;
+};
+SliceSound sliceSound(const SliceMap* map, std::int64_t frames, int slice) noexcept;
 } // namespace engine::voice

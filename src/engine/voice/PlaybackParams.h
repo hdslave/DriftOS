@@ -143,7 +143,15 @@ public:
     // mask: bit s = slot s locked; maskHi: bit s − 64 = slot s ≥ 64 locked (GRAIN, WAVE knobs); values / change
     // indexed by slot (LockSet layout); null pointers = no locks.
     PlaybackParams resolve(const PlaybackParams& base, std::uint64_t mask, const float* values,
-                           const std::uint8_t* change, std::uint64_t maskHi = 0) noexcept;
+                           const std::uint8_t* change, std::uint64_t maskHi = 0) noexcept
+    {
+        PlaybackParams p;
+        resolveInto(p, base, mask, values, change, maskHi);
+        return p;
+    }
+    // The same where the note keeps them: a full set is a long copy to make twice.
+    void resolveInto(PlaybackParams& p, const PlaybackParams& base, std::uint64_t mask, const float* values,
+                     const std::uint8_t* change, std::uint64_t maskHi = 0) noexcept;
     void reset() noexcept { held_ = heldHi_ = 0; }
     std::uint64_t heldMask() const noexcept { return held_; }
     std::uint64_t heldMaskHi() const noexcept { return heldHi_; }

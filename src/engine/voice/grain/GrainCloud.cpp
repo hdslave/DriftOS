@@ -33,6 +33,15 @@ inline double wrap(double p, double lo, double length) noexcept
     return lo + r;
 }
 
+// True when a grain may read from `pos` to `last` at `step`: not past the region's edge it moves towards, nor outside
+// the sample behind it.
+inline bool readable(const GrainCloud::Block& b, Fixed pos, Fixed last, Fixed step) noexcept
+{
+    if (step > 0)
+        return kernels::indexOf(pos) >= 0 && kernels::indexOf(last) <= b.end;
+    return kernels::indexOf(pos) <= b.buf->frames && kernels::indexOf(last) >= b.start - 1;
+}
+
 // out += src · window · pan for m frames from the grain's frame `age`. Window w(x) = c1·x − c2·x² (= 4a(1 − a)),
 // exact for the first four frames, then stepped four frames at a time by its first and (constant) second difference.
 void mixWindow(float* oL, float* oR, const float* sL, const float* sR, int m, int age, float inv, float gl,
@@ -116,6 +125,11 @@ void GrainCloud::spawn(Grain& g, const Knobs& k, const Block& b, double head, do
     const bool unity = inc == 1.0f; // the sample's own rate: whole frames, a plain copy
     g.pos = unity ? static_cast<Fixed>(std::floor(p)) * kOne : kernels::toFixed(p);
     g.step = unity ? kOne : kernels::toFixed(static_cast<double>(inc));
+    if (b.reverse) // the same place counted from the region's end
+    {
+        g.pos = (b.start + b.end - 1) * kOne - g.pos;
+        g.step = -g.step;
+    }
     g.age = 0;
     g.len = static_cast<int>(len) + (len > static_cast<float>(static_cast<int>(len)) ? 1 : 0);
     g.inv = 1.0f / len;
@@ -123,6 +137,20 @@ void GrainCloud::spawn(Grain& g, const Knobs& k, const Block& b, double head, do
     g.gr = pan < 0.0f ? 1.0f + pan : 1.0f;
     g.delay = delay;
     g.on = true;
+}
+
+// REVERSE moved under a sounding note: the cloud keeps its place in the sample, and so does every grain that can read
+// the rest of its window the other way.
+void GrainCloud::turn(const Block& b, double length) noexcept
+{
+    const double rest = length - 1.0 - wrap(scanOff_, 0.0, length);
+    scanOff_ = rest > 0.0 ? rest : 0.0;
+    for (auto& g : g_)
+    {
+        const Fixed back = -g.step;
+        if (g.on && (back < 0) == b.reverse && readable(b, g.pos, g.pos + back * (g.len - g.age - 1), back))
+            g.step = back;
+    }
 }
 
 bool GrainCloud::render(const Knobs& k, const Block& b, float* const out[2], int n, float& g0, float& g1) noexcept
@@ -182,7 +210,10 @@ bool GrainCloud::render(const Knobs& k, const Block& b, float* const out[2], int
         level = normScattered_ + (normCoherent_ - normScattered_) * coh;
     }
 
-    if (! playing_) // a new note: the cloud starts at the region's start on the note's frame
+    const bool turned = playing_ && b.reverse != reverse_;
+    if (turned)
+        turn(b, length);
+    else if (! playing_) // a new note: the cloud starts at the region's start on the note's frame
     {
         for (auto& g : g_)
             g.on = false;
@@ -192,6 +223,7 @@ bool GrainCloud::render(const Knobs& k, const Block& b, float* const out[2], int
         jit_ = 0.0f;
     }
     playing_ = true;
+    reverse_ = b.reverse;
 
     const double head = wrap(lo + scanOff_, lo, length);
     const double headRate = static_cast<double>(k[Speed]) * (1.0 / 32.0);
@@ -264,7 +296,7 @@ bool GrainCloud::render(const Knobs& k, const Block& b, float* const out[2], int
             if (m > g->len - g->age)
                 m = g->len - g->age;
             const Fixed last = g->pos + g->step * (m - 1);
-            if (kernels::indexOf(g->pos) < 0 || kernels::indexOf(last) > b.end) // never read outside the region
+            if (! readable(b, g->pos, last, g->step))
             {
                 g->age = g->len;
                 break;
@@ -298,6 +330,7 @@ bool GrainCloud::render(const Knobs& k, const Block& b, float* const out[2], int
         }
     }
     norm_ = g1;
+    float fade0 = 1.0f, fade1 = 1.0f;
     if (! b.loop)
     {
         const double adv = b.edge0 - b.edge1;
@@ -308,12 +341,20 @@ bool GrainCloud::render(const Knobs& k, const Block& b, float* const out[2], int
             if (d1 < span)
             {
                 const float is = 1.0f / span;
-                g0 *= clampf(d0 * is, 0.0f, 1.0f);
-                g1 *= clampf(d1 * is, 0.0f, 1.0f);
+                fade0 = clampf(d0 * is, 0.0f, 1.0f);
+                fade1 = clampf(d1 * is, 0.0f, 1.0f);
             }
         }
     }
+    g0 *= turned ? edgeFade_ : fade0; // turned: the other edge's level is reached over this block
+    g1 *= fade1;
+    edgeFade_ = fade1;
     headPos_ = wrap(lo + scanOff_, lo, length);
+    if (b.reverse)
+    {
+        headPos_ = lo + base::toDouble(b.end) - 1.0 - headPos_;
+        headPos_ = headPos_ > lo ? headPos_ : lo; // a cloud between its last frame and the region's edge
+    }
     return any;
 }
 

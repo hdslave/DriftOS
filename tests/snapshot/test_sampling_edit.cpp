@@ -82,7 +82,7 @@ struct Edit
         touch(gui::touch::kDrag, to, y);
         touch(gui::touch::kUp, to, y);
     }
-    // PLAY, LOOP | CHOP, TO PAD | TRIM, PAD PLAYS SELECTION
+    // PLAY, LOOP | SLICE, TO PAD | TRIM, PAD PLAYS SELECTION
     void action(int i)
     {
         const auto r = gui::waveKeyCell({328, 548, 936, 84}, i, 6, 1u << 2 | 1u << 4);
@@ -321,7 +321,7 @@ TEST_CASE("snapshot.sampling_edit: an end turned towards the other stops on the 
     CHECK(e.session.selection.end == 1300);
 }
 
-TEST_CASE("snapshot.sampling_edit: the actions, CHOP and back, even with a take not saved yet", "[snapshot][sampling]")
+TEST_CASE("snapshot.sampling_edit: the actions, SLICE and back, even with a take not saved yet", "[snapshot][sampling]")
 {
     Edit e;
     e.action(4); // TRIM: the selection is all of it

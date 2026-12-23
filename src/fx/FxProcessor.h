@@ -104,13 +104,15 @@ public:
     bool process(float* left, float* right, const ProcessContext& ctx) noexcept;
     bool idle() const noexcept { return idle_; }
     // Optional bank-owned status cells. Bind before rendering or between blocks at a track exchange.
-    // Each processor is the sole writer of its two cells, including when different tracks run in parallel.
-    void bindActivity(bool& running, std::int8_t& currentType) noexcept
+    // Each processor is the sole writer of its three cells, including when different tracks run in parallel.
+    void bindActivity(bool& running, std::int8_t& currentType, std::int8_t& pendingType) noexcept
     {
         runningCell_ = &running;
         typeCell_ = &currentType;
+        pendingCell_ = &pendingType;
         running = ! idle_;
         currentType = static_cast<std::int8_t>(cur_);
+        pendingType = static_cast<std::int8_t>(pend_);
     }
     // Silent sleep (the units; off by default, so the goldens never see it): an Insert or Send slot whose input stayed
     // below kSleepInput and whose output below kSleepOutput for kSleepBlocks in a steady state (no type change, fade,
@@ -225,6 +227,7 @@ private:
     double fs_ = 44100.0;
     bool* runningCell_ = nullptr;
     std::int8_t* typeCell_ = nullptr;
+    std::int8_t* pendingCell_ = nullptr;
     void setIdle(bool idle) noexcept
     {
         if (idle_ == idle)
@@ -238,6 +241,12 @@ private:
         cur_ = type;
         if (typeCell_ != nullptr)
             *typeCell_ = static_cast<std::int8_t>(type);
+    }
+    void setPending(int type) noexcept
+    {
+        pend_ = type;
+        if (pendingCell_ != nullptr)
+            *pendingCell_ = static_cast<std::int8_t>(type);
     }
     int cur_ = -1, pend_ = -1;
     bool bypass_ = false, disabled_ = false, idle_ = true, metered_ = false;

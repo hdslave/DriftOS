@@ -54,6 +54,7 @@ std::unique_ptr<model::Project> sampleProject()
     slices.padOffset = 5;
     slices.gridStart = 120;
     slices.colours = {-1, 7};
+    slices.sounds = {{.reverse = true, .pitchCents = -700, .levelTenths = -60}, {}, {.levelTenths = 25}};
     t.motion.push_back({"track.volume", 0, {{0.0, 10.0, {}}, {7.5, 120.0, {}}}, {}});
     auto& pat = p->scenes[2].patterns[1];
     pat.length = 32;

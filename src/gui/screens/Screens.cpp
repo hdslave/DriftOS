@@ -55,6 +55,7 @@ void registerPopups(PopupRegistry& popups)
     popups::registerPitchRange(popups);
     popups::registerSourcePopup(popups);
     popups::registerTrackScreenPopups(popups);
+    popups::registerSlicePopups(popups);
     popups::registerUtilityPopups(popups);
     registerPluginPresets(popups);
 }

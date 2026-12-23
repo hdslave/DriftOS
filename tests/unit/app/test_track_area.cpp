@@ -1627,8 +1627,7 @@ TEST_CASE("track area: SET SLICE over the loaded sample, the samples view and SE
     CHECK(a.view<gui::screens::SliceView>("slices")->starts.size() == 32);
     CHECK(a.cmd("slice.area", 0, 1));
     CHECK(a.view<gui::screens::SliceView>("slices")->area == 1);
-    REQUIRE(a.bus.undo());
-    REQUIRE(a.bus.undo());
+    REQUIRE(a.bus.undo()); // the 32 slices: where the pads are is no undo step
     CHECK(a.view<gui::screens::SliceView>("slices")->gridCount == 16);
 
     const auto* ch = a.view<gui::popups::MidiChannelsView>("midi.outChannels");
@@ -2608,7 +2607,7 @@ TEST_CASE("MIDI meter holds a sounding note, warns while stopped and decays afte
     CHECK(poll(9500).velocity == 120);
 }
 
-TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLICE keeps it", "[app][track][slice1]")
+TEST_CASE("track area: SLICE's knob 3 START moves slice 1's start; GRID SLICE keeps it", "[app][track][slice1]")
 {
     const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-slice-start";
     fs::remove_all(lib);
@@ -2644,6 +2643,7 @@ TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLIC
     gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &a.router.values(),
                       .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
                       .views = [&](std::string_view key) { return a.router.view(key); }});
+    shell.state().slicePlaces[0].page = 1; // CUTS
     REQUIRE(shell.open("track.playback.setSlice"));
     gui::DrawList draw;
     shell.frame(draw, 1000);
@@ -2706,7 +2706,7 @@ TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLIC
     }
 }
 
-TEST_CASE("track area: CHOP cuts a track's sample by touch and drops slices on pads", "[app][track][chop]")
+TEST_CASE("track area: a track's cuts go to CHOP's file editor, and each onto a zero crossing", "[app][track][chop]")
 {
     const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-chop";
     fs::remove_all(lib);
@@ -2729,311 +2729,43 @@ TEST_CASE("track area: CHOP cuts a track's sample by touch and drops slices on p
     samples.frame();
     samples.workers().drain();
     samples.frame();
-    gui::ScreenRegistry screens;
-    gui::BodyRegistry bodies;
-    gui::PopupRegistry popups;
-    gui::screens::registerAll(screens, bodies);
-    gui::screens::registerPopups(popups);
-    gui::Shell shell({.screens = &screens, .bodies = &bodies, .popups = &popups, .values = &a.router.values(),
-                      .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
-                      .views = [&](std::string_view key) { return a.router.view(key); }});
-    a.ctx.host = &shell;
-    REQUIRE(shell.open("track.playback.setSlice"));
-    double now = 1000;
-    const auto frame = [&] {
-        gui::DrawList draw;
-        shell.frame(draw, now);
-    };
-    frame();
-    const auto touch = [&](std::int16_t phase, float x, float y) {
-        hal::ControlEvent e;
-        e.kind = hal::ControlEvent::Kind::Touch;
-        e.control = hal::Control::Screen;
-        e.value = phase;
-        e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
-        e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
-        shell.dispatch(e, now += 10);
-    };
-    const auto tap = [&](float x, float y) {
-        touch(gui::touch::kDown, x, y);
-        touch(gui::touch::kUp, x, y);
-        now += 1000;
-        frame();
-    };
-    // TAP CUTS, ADD, DELETE | GRID, AUTO | ZERO SNAP, LISTEN | TO PAD, MORE
-    const auto tool = [&](int n) {
-        const auto r = gui::waveKeyCell({16, 476, 1248, 72}, n, 9, 1u << 3 | 1u << 5 | 1u << 7);
-        tap(r.x + r.w / 2, r.y + r.h / 2);
-    };
-    const auto xOf = [](std::int64_t f) { return 24.0f + static_cast<float>(f) * 1232.0f / 16000.0f; };
     const auto starts = [&] {
         const auto v = a.view<gui::screens::SliceView>("slices")->starts;
         return std::vector<std::int64_t>(v.begin(), v.end());
     };
     const auto* overview = a.view<gui::screens::SampleViews>("samples")->tracks[0].overview;
-    std::int64_t heard = 0; // the length of the stretch the preview voice was last given
-    samples.preview().onAudition = [&](const dsp::SampleBuffer* b, std::int64_t first, std::int64_t last, bool loop, bool restart) {
-        CHECK(b == samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0})); // the sample itself, no copy
-        CHECK_FALSE(loop);
-        CHECK(restart);
-        heard = last - first;
-        return true;
-    };
     const auto grid = starts();
     REQUIRE(grid.size() == 16);
 
-    // A drifting tap on slice 2's line leaves it; a rested finger drags it onto a zero crossing, one undo step.
-    touch(gui::touch::kDown, xOf(1000) + 6, 280);
-    touch(gui::touch::kDrag, xOf(1000) + 34, 270);
-    touch(gui::touch::kUp, xOf(1000) + 34, 270);
-    CHECK(starts() == grid);
-    now += 1000;
-    touch(gui::touch::kDown, xOf(1000), 280);
-    now += 200;
-    frame(); // the hold completes
-    CHECK(starts() == grid);
-    for (int i = 1; i <= 5; ++i)
-        touch(gui::touch::kDrag, xOf(1000) + 8 * static_cast<float>(i), 280);
-    CHECK(starts() == grid); // committed when it is let go
-    touch(gui::touch::kUp, xOf(1000) + 40, 280);
-    CHECK(std::abs(starts()[1] - 1363) <= 60); // 28 of the 40 lpx: a rested finger settles for 12 first
-    CHECK(gui::onZero(overview, starts()[1]));
-    REQUIRE(a.bus.undo());
-    CHECK(starts() == grid);
-
-    // A slow tap beside a cut, drifting: it picks the slice under the finger, and the cut stays.
-    now += 1000;
-    touch(gui::touch::kDown, xOf(1000) - 12, 280);
-    now += 300;
-    frame();
-    touch(gui::touch::kDrag, xOf(1000) - 3, 280);
-    frame();
-    touch(gui::touch::kUp, xOf(1000) - 3, 280);
-    CHECK(starts() == grid);
-    CHECK(heard == 1000);
-    frame();
-    CHECK(shell.strip().model().columns[0].valueText == "1");
-
-    // A popup opening under the finger takes the lift: the line goes back.
-    now += 1000;
-    touch(gui::touch::kDown, xOf(1000), 280);
-    touch(gui::touch::kDrag, xOf(1600), 280);
-    REQUIRE(shell.open("slice.grid"));
-    frame();
-    touch(gui::touch::kUp, xOf(1600), 280);
-    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
-    frame();
-    touch(gui::touch::kUp, xOf(1600), 280); // the lift of the tap that closed it
-    CHECK(starts() == grid);
-    now += 1000;
-
-    // TAP CUTS: a tap cuts there, on a crossing; DELETE SLICE takes the cut out again.
-    tool(0);
-    tap(xOf(5500), 280);
-    REQUIRE(starts().size() == 17);
-    CHECK(std::abs(starts()[6] - 5500) <= 60);
-    CHECK(gui::onZero(overview, starts()[6]));
-    now += 1000;
-    tap(xOf(5500), 280); // again on the same spot: no sliver beside it
-    CHECK(starts().size() == 17);
-    tool(0);
-    tool(2);
-    CHECK(starts() == grid);
-
-    // LISTEN: a tap on a slice plays it.
-    tap(xOf(2500), 280);
-    CHECK(heard == 1000); // at once: nothing to decode or copy
-
-    // A slice dragged down onto pad 7's cell plays from the same sample in memory.
-    const auto& tracks = a.bus.project().scenes[0].tracks;
-    touch(gui::touch::kDown, xOf(2500), 250);
-    touch(gui::touch::kDrag, xOf(2520), 320);
-    touch(gui::touch::kDrag, 500, 500);
-    frame();
-    touch(gui::touch::kDrag, 16 + 78.25f * 6 + 37, 590);
-    touch(gui::touch::kUp, 16 + 78.25f * 6 + 37, 590);
-    CHECK(tracks[6].playback.sample == tracks[0].playback.sample);
-    CHECK(tracks[6].playback.start == 2000);
-    CHECK(tracks[6].playback.length == 1000);
-    touch(gui::touch::kDown, xOf(2500), 250); // dropped back on the waveform: nothing
-    touch(gui::touch::kDrag, xOf(2520), 320);
-    touch(gui::touch::kUp, xOf(2520), 320);
-    CHECK(tracks[7].playback.sample.empty());
-
-    // Zoomed in, the slice under the touch is the one that goes, though its start is off the screen.
-    a.router.values().set("wave.zeroSnap", 0, 0.0f);
-    const auto wheel = [&](int detents) {
-        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(detents)}, ++now);
-        frame();
-    };
-    const auto look = [&](std::int64_t centre) { // a tap on the overview, off its window: the view goes there
-        tap(40 + static_cast<float>(centre) * 960.0f / 16000.0f, 442);
-    };
-    tap(xOf(500), 280); // slice 1 selected
-    wheel(6);           // × 8: 2000 frames over the 1232 lpx of the plot
-    look(6500);
-    const auto zoomX = [&](std::int64_t f, std::int64_t from) { return 24.0f + static_cast<float>(f - from) * 1232.0f / 2000.0f; };
-    touch(gui::touch::kDown, zoomX(5750, 5500), 250); // in slice 6, its start off the left end
-    for (int y = 300; y <= 590; y += 30)
-    {
-        touch(gui::touch::kDrag, zoomX(5750, 5500), static_cast<float>(y));
-        frame();
-    }
-    touch(gui::touch::kDrag, 16 + 78.25f * 13 + 37, 590);
-    touch(gui::touch::kUp, 16 + 78.25f * 13 + 37, 590);
-    CHECK(tracks[13].playback.start == 5000);
-    now += 1000;
-
-    // A cut in the last 32 lpx of the zoomed view: resting on it leaves it alone; carrying it on brings more in.
-    look(1000); // a tap inside the window would only take hold of it
-    look(6030);
-    const auto near7000 = zoomX(7000, 5030);
-    REQUIRE(near7000 > 1256 - gui::WaveTouch::kEdge);
-    const auto atEdge = [&](float carry) {
-        touch(gui::touch::kDown, near7000, 280);
-        now += 200;
-        for (int i = 0; i < 20; ++i)
-            frame();
-        if (carry > 0)
-        {
-            touch(gui::touch::kDrag, near7000 + carry, 280);
-            for (int i = 0; i < 20; ++i)
-                frame();
-        }
-        touch(gui::touch::kUp, near7000 + carry, 280);
-        now += 1000;
-        frame();
-    };
-    atEdge(0);
-    CHECK(starts() == grid);
-    atEdge(30);
-    CHECK(starts()[7] > 7200); // past the 7030 the view ended at
-    REQUIRE(a.bus.undo());
-    CHECK(starts() == grid);
-
-    // UNDO under the finger: the line in hand is another cut's number now, so letting go moves nothing.
-    wheel(-8);
-    tool(0);
-    tap(xOf(500), 280);
-    tool(0);
-    REQUIRE(starts().size() == 17);
-    touch(gui::touch::kDown, xOf(3000), 280); // cut 5 of 17
-    now += 200;
-    frame();
-    touch(gui::touch::kDrag, xOf(3200), 280);
-    REQUIRE(a.bus.undo());
-    touch(gui::touch::kUp, xOf(3200), 280);
-    CHECK(starts() == grid);
-    now += 1000;
-
-    // At 64 slices CUT can still be put out, and a tap selects while it is lit.
-    tool(0);
-    REQUIRE(a.cmd("slice.setCount", 0, 64));
-    frame();
-    tap(xOf(8000) + 8, 280);
-    CHECK(starts().size() == 64);
-    CHECK(shell.strip().model().columns[0].valueText == "33");
-    tool(0);
-    REQUIRE(a.bus.undo());
-    tap(xOf(2500), 280); // not a cut any more
-    CHECK(starts() == grid);
-
-    // A turn that reaches past the next cut stops at the last crossing before it.
-    a.router.values().set("wave.zeroSnap", 0, 1.0f);
-    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 100}, ++now);
-    CHECK(starts()[2] > 2900);
-    CHECK(starts()[2] < 3000);
-    CHECK(gui::onZero(overview, starts()[2]));
-    REQUIRE(a.bus.undo());
-    CHECK(starts() == grid);
-
-    // POSITION moves the bar only, and the slice it stands in becomes the current one; ADD SLICE cuts there.
-    const auto turn = [&](hal::Control knob, int detents) {
-        shell.dispatch({hal::ControlEvent::Kind::Turn, knob, static_cast<std::int16_t>(detents)}, ++now);
-        frame();
-    };
-    const auto slice = [&] { return std::string(shell.strip().model().columns[0].valueText); };
-    a.router.values().set("wave.zeroSnap", 0, 0.0f);
-    turn(hal::Control::Knob1, -20); // slice 1
-    CHECK(slice() == "1");
-    turn(hal::Control::Knob2, 20); // 16000 / 128 = 125 a detent
-    CHECK(starts() == grid);
-    CHECK(slice() == "3");
-    tool(1);
-    REQUIRE(starts().size() == 17);
-    CHECK(starts()[3] == 2500);
-    CHECK(slice() == "4");
-    tool(2); // DELETE SLICE
-    CHECK(starts() == grid);
-    tool(1); // the bar stands on slice 3's start: in half
-    REQUIRE(starts().size() == 17);
-    CHECK(starts()[3] == 2500);
-    tool(2);
-    tap(xOf(2200), 280); // a tap leaves the bar where the finger was
-    tool(1);
-    REQUIRE(starts().size() == 17);
-    CHECK(std::abs(starts()[3] - 2200) <= 13); // a panel pixel is 20 frames here
-    tool(2);
-    CHECK(starts() == grid);
-
-    // END moves the current slice's end; the last one ends with the sample.
-    turn(hal::Control::Knob4, 2);
-    CHECK(slice() == "3");
-    CHECK(starts()[2] == 2000);
-    CHECK(starts()[3] == 3250);
-    REQUIRE(a.bus.undo());
-    CHECK(starts() == grid);
-    turn(hal::Control::Knob1, 20);
-    CHECK(slice() == "16");
-    CHECK(shell.strip().model().columns[3].readOnly);
-    turn(hal::Control::Knob4, -2);
-    CHECK(starts() == grid);
-    turn(hal::Control::Knob1, -13); // slice 3 again
-    a.router.values().set("wave.zeroSnap", 0, 1.0f);
-    now += 1000;
-
-    // TO PAD, then the pad itself.
-    tool(7);
-    REQUIRE(shell.popupOpen());
-    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Pad1, 100}, ++now); // its own pad refuses
-    CHECK(shell.popupOpen());
-    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Pad9, 100}, ++now);
-    CHECK_FALSE(shell.popupOpen());
-    CHECK(tracks[8].playback.start == 2000);
-    CHECK(shell.state().selectedTrack == 1);
-
-    // Every slice across the pads, asked first, in one undo step.
-    REQUIRE(a.cmd("slice.toPads", 0, 14, 10));
-    REQUIRE(shell.popupOpen());
-    shell.textKey(gui::TextKey::Return); // SEND is the default
-    CHECK(tracks[10].playback.start == 14000);
-    CHECK(tracks[11].playback.start == 15000);
-    CHECK(tracks[12].playback.sample.empty());
-    REQUIRE(a.bus.undo());
-    CHECK(tracks[10].playback.sample.empty());
-    CHECK(tracks[11].playback.sample.empty());
-
-    // PROCESS OR EXPORT: CHOP's file editor gets the file itself, not its library alias, with the track's cuts.
+    // The file itself, not its library alias, with the track's cuts.
     fs::path opened;
-    std::vector<double> cuts;
-    a.ctx.openChopAt = [&](const fs::path& file, std::vector<double> at) {
+    app::AppContext::ChopCuts given({});
+    const auto& cuts = given.starts;
+    a.ctx.openChopAt = [&](const fs::path& file, app::AppContext::ChopCuts at) {
         opened = file;
-        cuts = std::move(at);
+        given = std::move(at);
         return true;
     };
-    REQUIRE(a.cmd("slice.process", 0));
+    REQUIRE(a.cmd("slice.setReverse", 0, 5, 1));
+    REQUIRE(a.cmd("slice.setPitch", 0, 5, -150));
+    REQUIRE(a.cmd("slice.setLevel", 0, 5, 25));
+    REQUIRE(a.cmd("slice.process", 0, 5));
+    CHECK(given.selected == 5);
+    REQUIRE(given.sounds.size() == 16);
+    CHECK(given.sounds[5] == model::SliceSound {.reverse = true, .pitchCents = -150, .levelTenths = 25});
+    CHECK(given.sounds[4] == model::SliceSound {});
     CHECK(fs::exists(opened));
     CHECK(opened.filename() == "loop.wav");
     REQUIRE(cuts.size() == 16);
     CHECK(cuts[4] == Catch::Approx(0.25));
 
-    // Every cut on a crossing, in one undo step.
+    // One undo step.
     REQUIRE(a.cmd("slice.snapAll", 0));
+    CHECK(starts() != grid);
     for (const auto f : starts())
         CHECK(gui::onZero(overview, f));
     REQUIRE(a.bus.undo());
     CHECK(starts() == grid);
-    samples.preview().onAudition = {};
 }
 
 TEST_CASE("track area: SAMPLING/EDIT silences the selection and sends it to a pad", "[app][track][chop]")

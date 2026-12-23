@@ -102,6 +102,8 @@ struct ListRequest
     std::string_view title;
     std::vector<ListItem> items; // group headers: items with an empty label and a group name are inserted
     int current = -1;            // index of the current value (accent + ✓, focused on open, UID-902)
+    int focus = -1;              // the item focused on open when it is not the current one (−1: the current)
+    float detailW = 160;         // the detail column's width
     bool grouped = false;        // insert group header rows from ListItem::group
     std::function<void(int index, const ListItem&)> onChoose;
     std::function<void()> onCancel;
@@ -112,6 +114,11 @@ struct ListRequest
     // Optional live search. The provider returns indices into items in display order.
     std::function<void(std::string_view, std::vector<int>&)> search {};
     bool touchScroll = false;
+    // An editor's page: asked before BACK and ✕ close it, and false keeps it open. ✕ goes where BACK goes, and a touch
+    // beside the page does nothing.
+    std::function<bool()> leave {};
+    // The pads play in the list: a press of pad 1–16 gives the item to focus (−1: the focus stays).
+    std::function<int(int pad)> onPad {};
 };
 
 struct SettingRow
@@ -133,6 +140,8 @@ struct SettingRequest
     std::string_view title;
     std::vector<SettingRow> rows;
     std::function<void(int row, int option, float value)> onCommit; // push on the value side confirms (UID-903)
+    std::function<void()> onCancel {}; // it closed without an action: BACK, ✕, HOME or a touch outside
+    int focus = 0;                     // the row focused on open
 };
 
 struct MessageButton

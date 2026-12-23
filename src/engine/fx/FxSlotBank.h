@@ -80,6 +80,16 @@ public:
     void setOption(int slot, int type, int which, int v) noexcept; // the descriptor's options[which]
     void applyScene(const FxSlotState& scene) noexcept;            // FX-004/045, at the switch block
     void applyStepLocks(int track, const FxStepLocks&) noexcept;   // FX-079: locked, latched or stored value, every k
+    // Whether applyStepLocks could do anything on the track: an insert slot is loaded (an empty one holds no lock state).
+    // Most tracks play without effects, and every note asks.
+    bool takesStepLocks(int track) const noexcept
+    {
+        int all = -1; // negative while every slot is
+        for (int u = 0; u < kInsertUnits; ++u)
+            all &= pendingType(insertSlot(track, u));
+        return all >= 0;
+    }
+    int pendingType(int s) const noexcept { return pending_[static_cast<std::size_t>(s)]; } // slot(s).pending()
     void releaseLatches() noexcept;                                // every LATCH lock ends (gliding back)
     void setModulation(int track, int unit, int type, int k, float amount) noexcept; // FX-084
     void setFxMode(::fx::FxMode) noexcept;                                           // FX-008/009
@@ -166,6 +176,15 @@ public:
     // The MASTER FX's own delay in frames (a look-ahead: COMPRESSOR's LOOK AHEAD, a plug-in's reported latency): every
     // running, unbypassed master slot's, summed. Audio thread (SamplingStage's RESAMPLE latency).
     int masterLatency() const noexcept { return busLatency(base::kMasterFxSlots); }
+    // The same of a track's insert FX (SamplingStage's track SOURCE).
+    int insertLatency(int track) const noexcept
+    {
+        int frames = 0;
+        for (int unit = 0; unit < kInsertUnits; ++unit)
+            if (const auto& p = slot(insertSlot(track, unit)); ! p.idle() && ! p.bypassed())
+                frames += p.latencySamples();
+        return frames;
+    }
     void skipSilentInserts(int track) noexcept
     {
         for (int unit = 0; unit < kInsertUnits; ++unit)
@@ -274,7 +293,7 @@ private:
 
     // Contiguous slot status for the mixer and UI. Reads occur outside the parallel render.
     std::array<bool, kFxSlots> running_ {};
-    std::array<std::int8_t, kFxSlots> current_ {};
+    std::array<std::int8_t, kFxSlots> current_ {}, pending_ {};
     std::array<std::unique_ptr<::fx::FxProcessor>, kFxSlots> owned_{}; // fixed: the processors live as long as the bank
     std::array<std::atomic<::fx::FxProcessor*>, kFxSlots> slots_{};     // which one each slot runs (exchangeInserts)
     static constexpr int kBusHooks = 2; // SEND and MASTER

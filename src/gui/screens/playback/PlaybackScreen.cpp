@@ -1,6 +1,6 @@
 // PLAYBACK (07-ui-design/screens/playback.md; UI-235…239, UI-344, UID-700…714; v1 ui/screens/playback). Template
 // rail+content, context bar trackContext (BACK + track box). WaveformEditor + WaveNav (overview, zoom, UNDO) of the
-// selected track's sample; rail CHOP · SET SCALE · REVERSE · GRID SNAP · ZERO SNAP; strip PITCH, START, LOOP START, LENGTH,
+// selected track's sample; rail SLICE · SET SCALE · REVERSE · GRID SNAP · ZERO SNAP; strip PITCH, START, LOOP START, LENGTH,
 // LOOP, TRIGGER MODE (the voice parameters).
 //   - TIME STRETCH GRAIN: SHIFT shows the GRAIN page (JITTER, SPEED, SIZE, DENSITY, SPRAY, SPREAD; lockable while a
 //     step is held, like the other columns), and the waveform shows the sounding note's grains (amber, by their
@@ -50,7 +50,7 @@ namespace
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 constexpr std::string_view kCursorIds[] = {"playback.start", "playback.loopStart", "playback.length"};
-constexpr int kMaxSlices = base::kSlices; // SET SLICE: up to 64 slices (SLC-001)
+constexpr int kMaxSlices = base::kSlices; // SLICE: up to 64 slices (SLC-001)
 constexpr float kV1FrameSpan = 16777215.0f;         // 2^24 − 1
 constexpr RectF kPlot {232, 152, 1024, 360};
 constexpr float kStretchGrain = 3.0f;                // playback.stretch: GRAIN
@@ -415,7 +415,7 @@ private:
                 return host_->mapParameter(kCursorIds[nearest->id], host_->state().trackScope());
             }
             touchTrack_ = host_->state().selectedTrack;
-            touch_.down(x, y, nowMs, std::span(lines).first(n), zoom_.zoomed(), false);
+            touch_.down(x, y, nowMs, std::span(lines).first(n), zoom_.zoomed());
             return true;
         }
         if (nav_.held())
@@ -526,7 +526,7 @@ std::unique_ptr<Widget> makeWaveformEditor(const ScreenSpec&, const BodyArgs& a)
 {
     return std::make_unique<PlaybackBody>(a);
 }
-constexpr RailItemSpec kPlaybackRail[] = {{RailItemSpec::Kind::Button, "CHOP", "track.playback.setSlice"},
+constexpr RailItemSpec kPlaybackRail[] = {{RailItemSpec::Kind::Button, "SLICE", "track.playback.setSlice"},
                                           {RailItemSpec::Kind::Button, "SET SCALE", "track.playback.setScale"},
                                           {RailItemSpec::Kind::Toggle, "REVERSE", {}, "playback.reverse"},
                                           {RailItemSpec::Kind::Toggle, "GRID SNAP", {}, "playback.gridSnap"},

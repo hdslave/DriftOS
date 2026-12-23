@@ -6,11 +6,12 @@
 // that beat cannot lose one) is copied out of the ring, written to <library>/Recordings/ as a 16-bit WAV, decoded onto
 // its track and assigned through domain/SampleEdits (one undo step). A live take is named as the stock unit names it
 // (bpm<tempo>_<n>beat_<k>, liveName) and then reported to the LiveSampler (LiveTakeReady) so LOOP AFTER REC starts at
-// the next boundary. The input monitor is on while SAMPLING/EDIT is open, or LIVE SAMPLING with INPUT MONITOR ON.
+// the next boundary. The input monitor is on while SAMPLING/EDIT is open with an input as its SOURCE, or LIVE SAMPLING
+// with INPUT MONITOR ON.
 //
 // A SAMPLING/EDIT take goes on when its screen is left, armed or recording, and lands on the scene and track of its REC
 // (UiState::take shows it on every screen). Until it ends, another REC, a live arm or OVERDUB and a change of its SOURCE
-// are refused, and a RESAMPLE take keeps the input monitor on, which it records with the mix.
+// are refused, and a RESAMPLE take keeps the input monitor off: the master it records would have the input in it.
 //
 // LIVE SAMPLING is per track, as the engine's lanes (SamplingStage): each track has its input (live.source, sent as
 // LiveInput before each arm), its arm in flight (its id, echoed by its lane), its NUDGE and its live take (LiveSlot:
@@ -97,7 +98,7 @@ using gui::screens::SamplingSetting;
 
 constexpr int kChunk = 4096;
 // The toast of an arm or OVERDUB refused because another track records from another input pair.
-constexpr const char* kOnePair = "Tracks recording at once must share one input pair";
+constexpr const char* kOnePair = "Tracks recording at once must share one input pair, or one track";
 // Take sequence numbers only grow: a is newer than b (wrap-safe).
 bool newer(std::uint32_t a, std::uint32_t b) noexcept { return static_cast<std::int32_t>(a - b) > 0; }
 // Ring length: the longest take plus room for PRE-ROLL, the input latency, a live take's margins (a beat either side:
@@ -219,7 +220,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     std::vector<std::string> selectionSamples;          // that sample's id, and those of the edits made from it
     bool selectionTouched = false;                      // START, END, BAR or BPM was set by hand
     double knownBpm = 0; // the sample's own tempo, from its sidecar or set here; 0 = BAR and BPM are a guess
-    bool keepSelection = false; // SAMPLING/EDIT was left for CHOP, whose BACK returns to it
+    bool keepSelection = false; // SAMPLING/EDIT was left for SLICE, whose BACK returns to it
     edit::Subscription opened; // the bus: a new project
     edit::ChangeSet exchanged; // the guard's scratch
 
@@ -259,18 +260,22 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                static_cast<cap::RecState>(hub->status.state.load(std::memory_order_acquire)) == cap::RecState::Done &&
                hub->status.takeSeq.load(std::memory_order_relaxed) != builtSeq;
     }
-    // The input monitor. RESAMPLE records it with the mix, so a take of it keeps it on to its end.
-    bool monitorOn() const noexcept
-    {
-        return samplingOpen || (liveOpen && setting(gui::screens::kLiveMonitor) != 0) ||
-               (setting(gui::screens::kSmpSource) == model::input::kCodeSpecial &&
-                gui::screens::takeInFlight(hub).track != 0);
-    }
     // The sampler's SOURCE as the engine follows it: LIVE SAMPLING's track's input while it is open, else
     // SAMPLING/EDIT's.
     int currentSource() const noexcept
     {
         return liveOpen ? liveSources[static_cast<std::size_t>(screenTrack())] : setting(gui::screens::kSmpSource);
+    }
+    // The input monitor. SAMPLING/EDIT plays the input it records (MONITOR LEVEL), so nothing with RESAMPLE or a track;
+    // LIVE SAMPLING when INPUT MONITOR says so. Its sound goes into the master, so SAMPLING/EDIT's RESAMPLE take keeps
+    // it off to its end, whichever screen is open.
+    bool monitorOn() const noexcept
+    {
+        const int source = setting(gui::screens::kSmpSource);
+        if (samplingOpen)
+            return ! model::input::internalSource(source);
+        return liveOpen && setting(gui::screens::kLiveMonitor) != 0 &&
+               (source != model::input::kCodeSpecial || gui::screens::takeInFlight(hub).track == 0);
     }
     const cap::LiveLaneStatus* lane(int track) const noexcept
     {
@@ -408,7 +413,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 disarmPending &= ~(1u << t);
             }
         const bool monitor = monitorOn();
-        monitorPending |= monitor != monitorSent; // the take that kept it on ended
+        monitorPending |= monitor != monitorSent; // the take that kept it off ended
         if (! post(closePending, ControlId::LiveMode, false) ||
             ! post(openPending, ControlId::LiveMode, true) ||
             ! post(screenPending, ControlId::SamplingScreen, samplingOpen) ||
@@ -1932,9 +1937,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         }
         if (! canOverdub(t))
             return false;
-        if (engine::taps::isResample(static_cast<engine::taps::Source>(liveSources[static_cast<std::size_t>(t)])))
+        if (const int source = liveSources[static_cast<std::size_t>(t)];
+            source == model::input::kCodeSpecial || model::input::trackOf(source) == t)
         {
-            sh.toast("Select an input for OVERDUB. Resampling would record the playing take again.");
+            sh.toast("Select another SOURCE for OVERDUB. This one would record the playing take again.");
             return false;
         }
         if (takeBusy())
@@ -2413,7 +2419,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         std::erase_if(takes, [&](const Take& o) { return o.scene == take.scene && o.track == take.track; });
         domain::restoreSample(sh.bus(), take.scene, take.track, take.playback, take.slices, "DISCARD RECORDING");
         // A save or recovery snapshot may already name the take. Restore the pad in
-        // that case but keep the file, just as when CHOP assigned it to another pad.
+        // that case but keep the file, just as when SLICE copied it to another pad.
         const auto* doc = sh.ctx.document;
         const bool protectedTake = doc && (doc->snapshotPending() || doc->fileEditInProgress() ||
                                            take.snapshot != doc->snapshotSerial());
@@ -2590,7 +2596,8 @@ void registerSampling(UiRouter& r, Shared& sh)
             if (part->liveOpen)
                 part->send(gui::screens::kSmpSource);
         }
-        if (c.a == gui::screens::kLiveMonitor) // INPUT MONITOR: the monitor follows it while LIVE SAMPLING is open
+        // INPUT MONITOR: the monitor follows it while LIVE SAMPLING is open, and SOURCE while SAMPLING/EDIT is.
+        if (c.a == gui::screens::kLiveMonitor || c.a == gui::screens::kSmpSource)
         {
             part->monitorPending = true;
             part->flushControls();
@@ -2638,7 +2645,8 @@ void registerSampling(UiRouter& r, Shared& sh)
         part->armScenes[t] = scene;
         return true;
     });
-    // a = scene, b = track: its take disarmed, or ended now (the shorter take is kept).
+    // a = scene, b = track: its take disarmed, or ended on the next PATTERN QUANTIZE boundary (the shorter take is
+    // kept).
     r.addCommand("live.disarm", [part](const gui::UiCommand& c) {
         const int track = c.b & (base::kTracks - 1);
         part->disarmPending |= 1u << track;
@@ -2653,14 +2661,14 @@ void registerSampling(UiRouter& r, Shared& sh)
         part->nudgeLive(part->targetOf(c.b), c.a, edit::Coalesce::No);
         return true;
     });
-    // a = track, b = its input for its live takes (model/InputCodes.h; 3 = RESAMPLE): fixed while a take of the
-    // track is armed, records or overdubs.
+    // a = track, b = its SOURCE for its live takes (model/InputCodes.h; 3 = RESAMPLE, 52 … a track): fixed while a take
+    // of the track is armed, records or overdubs.
     r.addCommand("live.source", [part](const gui::UiCommand& c) {
         const int track = c.a & (base::kTracks - 1);
         const auto t = static_cast<std::size_t>(track);
         if (part->laneBusy(track) || part->overdubActive(track) || part->armIds[t] != 0)
             return false;
-        part->liveSources[t] = model::input::clampCode(c.b);
+        part->liveSources[t] = model::input::clampSamplerCode(c.b);
         part->control(ControlId::LiveInput, static_cast<float>(part->liveSources[t]), false, track);
         if (part->liveOpen && track == part->screenTrack())
             part->send(gui::screens::kSmpSource);
