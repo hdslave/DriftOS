@@ -8,6 +8,7 @@
 // - MIDI: v2 shows "000" where v1 showed "---".
 // - TRACK TYPE lists v1's four types and PLUGIN (a CLAP instrument, freesp16 PR #16) last; the rows are also checked
 //   by name.
+#include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/popups/PluginSelectView.h"
@@ -274,6 +275,7 @@ TEST_CASE("snapshot.popup plugin.select and fx.pluginSelect: every version shows
         REQUIRE(fx.shell->open(id));
         const auto& dl = fx.settle();
         const auto box = fx.shell->topPopup()->bounds();
+        CHECK(box.w == gui::layout::pluginPopupW); // both pickers alike, wider than the other lists
         const auto find = [&](std::string_view text) {
             const gui::DrawCmd* found = nullptr; // HOME behind the popup comes first
             for (const auto& c : dl.commands())

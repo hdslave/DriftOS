@@ -161,7 +161,7 @@ RectF ListPopup::bounds() const noexcept
     if (search_)
         return place({kSearchPanelX, kSearchPanelY, kSearchPanelW, rowsTop() + L::rowH * static_cast<float>(visibleRows())});
     const int n = std::min(rowCount(), visibleRows());
-    return place(L::centred(L::popupW, rowsTop() + L::rowH * static_cast<float>(n)));
+    return place(L::centred(req_.width > 0 ? req_.width : L::popupW, rowsTop() + L::rowH * static_cast<float>(n)));
 }
 
 void ListPopup::scrollToFocus()
@@ -530,7 +530,7 @@ float ListPopup::detailWidth(const UiContext& ctx) const
         for (const auto& it : req_.items)
             if (! it.detail.empty())
                 fittedDetail_ = std::max(fittedDetail_, std::ceil(ctx.measure(TextStyleId::Body, it.detail)) + 48);
-        fittedDetail_ = std::min(fittedDetail_, L::popupW / 2);
+        fittedDetail_ = std::min(fittedDetail_, bounds().w / 2);
     }
     return fittedDetail_;
 }

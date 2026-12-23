@@ -103,6 +103,7 @@ struct ListRequest
     std::vector<ListItem> items; // group headers: items with an empty label and a group name are inserted
     int current = -1;            // index of the current value (accent + ✓, focused on open, UID-902)
     int focus = -1;              // the item focused on open when it is not the current one (−1: the current)
+    float width = 0;             // the list's width (0: layout::popupW); the search panel keeps its own
     float detailW = 160;         // the detail column's width
     bool fitDetail = false;      // the column widens from detailW until every item's detail shows in full (at most half)
     bool grouped = false;        // insert group header rows from ListItem::group

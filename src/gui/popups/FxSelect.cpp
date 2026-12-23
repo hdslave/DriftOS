@@ -325,6 +325,7 @@ ListRequest selectFxPluginList(ScreenHost& h, FxSlot slot, int scope, const std:
     }
     ListRequest req;
     req.title = "SELECT EFFECT PLUGIN";
+    req.width = layout::pluginPopupW;
     req.fitDetail = true;
     req.items.push_back({"NONE", {}, {}, -1});
     for (std::size_t i = 0; i < n; ++i)
