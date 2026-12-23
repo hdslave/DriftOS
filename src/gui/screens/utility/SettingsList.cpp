@@ -309,16 +309,16 @@ constexpr RowSpec kInternalAudio[] = {
 };
 constexpr SectionSpec kInternalSection {"SP-16 AUDIO (AFTER RELAUNCH)", kInternalAudio, true};
 constexpr RowSpec kDriftNet[] = {
-    {kValue, "PROTOCOL", "driftnet.transport"},
-    {kValue, "SEND 16 TRACKS", "driftnet.mode"},
+    {kValue, "CONNECTION", "driftnet.mode"},
     {kInfo, "DESTINATION", {}, {}, "driftnet.status"},
-    {kValue, "STEREO BUSES", "driftnet.buses"},
-    {kValue, "STEREO TRACKS", "driftnet.stereo"},
-    {kValue, "NETWORK MASTER", "driftnet.master"},
     {kValue, "MAC IP 1", "driftnet.ip1"},
     {kValue, "MAC IP 2", "driftnet.ip2"},
     {kValue, "MAC IP 3", "driftnet.ip3"},
     {kValue, "MAC IP 4", "driftnet.ip4"},
+    {kValue, "PROTOCOL", "driftnet.transport"},
+    {kValue, "STEREO BUSES", "driftnet.buses"},
+    {kValue, "STEREO TRACKS", "driftnet.stereo"},
+    {kValue, "NETWORK MASTER", "driftnet.master"},
 };
 constexpr SectionSpec kNetworkAudio[] = {{{}, kDriftNet, true}};
 constexpr SectionSpec kInternalPage[] = {kInternalSection};
@@ -539,8 +539,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 (networkAuto || values.get("driftnet.transport", 0) >= 0.5f))
                 continue; // Auto uses the Mac's layout, and VBAN always carries all streams.
             if (startsWith(spec.binds, "driftnet.ip") && view != nullptr &&
-                (view->audioOverrides.contains("driftnet.mode") || values.get("driftnet.mode", 0) >= 0.5f))
-                continue; // edit a complete destination only while the route is off
+                (view->audioOverrides.contains("driftnet.mode") || values.get("driftnet.mode", 0) >= 1.5f))
+                continue; // only OFF and MAC IP use this address
             if (startsWith(spec.info, "web.") && (view == nullptr || view->webCode.empty()))
                 continue;
             if (spec.info == "needs:desktop" && view && view->unitAudio)
@@ -580,7 +580,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 {
                     r.kind = SettingsRow::Kind::Info;
                     const auto& value = it->second;
-                    r.info = "=CONFIG " + (value == "1" ? "ON" : value == "0" ? "OFF" : value);
+                    r.info = "=CONFIG " + (value == "1" ? "ON" : value == "0" ? "OFF" : value == "auto" ? "AUTO"
+                                           : value == "off" ? "OFF" : value);
                     rows.push_back(std::move(r));
                     continue;
                 }
@@ -1403,6 +1404,9 @@ private:
                     if (&other != &row && currentValue(other) == v)
                         values().set(other.bind.key, other.bind.scope, previous);
             }
+            // Never send to a half-entered address: an edit turns MAC IP off, and choosing MAC IP again starts it.
+            if (startsWith(b.key, "driftnet.ip") && std::lround(values().get("driftnet.mode", 0)) == 1)
+                values().set("driftnet.mode", 0, 0);
             values().set(b.key, b.scope, b.spec->clamp(v));
             if (b.key == "driftnet.mode" || b.key == "driftnet.transport")
             {
@@ -1459,8 +1463,10 @@ private:
     // Shown only while turning, written on commit (project values: one undo step; AUDIO INTERFACE: one switch).
     bool commitOnly(const SettingsRow& row) const noexcept
     {
+        // A network route too: turning past MULTICAST, or through an address, must not send there.
         return page_ == "utility.outputMap" || row.bind.store == Binding::Store::Interface ||
-               row.bind.store == Binding::Store::Pitch || projectStored(row.bind.key);
+               row.bind.store == Binding::Store::Pitch || projectStored(row.bind.key) ||
+               startsWith(row.bind.key, "driftnet.");
     }
 
     // ---- editing ----
@@ -1602,6 +1608,12 @@ private:
                 break;
             ++first_;
         }
+        // Rows can leave the list (a network choice hides some): do not stay scrolled above an empty space.
+        float end = kListY;
+        for (int i = first_; i < static_cast<int>(rows_.size()); ++i)
+            end += heightOf(i);
+        while (first_ > 0 && (end += heightOf(first_ - 1)) <= kListBottom + 0.5f)
+            --first_;
     }
     int rowAt(float y) const
     {

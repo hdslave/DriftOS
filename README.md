@@ -1168,7 +1168,8 @@ comparison.
 1. Connect the sampler and computer to the same trusted IPv4 network. On the sampler,
    open **UTILITY › DISPLAY**, select **WEB DISPLAY** and press the selector to turn it on.
 2. Open the **BROWSER ADDRESS** shown below it, including `http://` and port `8080`.
-   The page connects to the sampler straight away. The page comes from DriftOS and
+   The page connects to the sampler straight away. DriftOS 0.0.7 and earlier ask
+   for the 8-digit code shown on the sampler first. The page comes from DriftOS and
    needs no internet connection or desktop software.
 3. Use the live screen in the browser window or choose **Full screen**.
 
@@ -1186,10 +1187,13 @@ It opens the matching release source archive or the exact commit for a developme
 
 One browser tab controls the screen at a time. The physical touch panel takes priority.
 **Disconnect** closes the viewer. To stop serving the page, turn **WEB DISPLAY** off
-on the sampler. It starts off each launch. Older DriftNet builds open the page too.
+on the sampler. It starts off each launch. A second tab says that another one is
+connected and waits for it. Older DriftNet builds open the page too.
 The display and input travel over plain HTTP.
 Use a trusted LAN and keep the port off the internet. Anyone on that network can open
-the address while WEB DISPLAY is on.
+the address while WEB DISPLAY is on. Open the page by the address shown, or
+through a port forward as `localhost`. DriftOS refuses any other host name, so another website
+cannot read or control the screen through your browser.
 
 The browser shows the same 800 × 480 screen, including the screen saver. The first
 action on a sleeping display wakes it. While a browser shows the screen, the sampler's
@@ -1218,7 +1222,8 @@ the page is local to the computer unless you select an interface with `network_i
 ### DriftNet network audio to a Mac
 
 Connect the SP-16 and Mac by one Ethernet cable or on the same wired network.
-Leave **UTILITY › AUDIO › NETWORK AUDIO › SEND 16 TRACKS** on **AUTO**.
+Leave **UTILITY › AUDIO › NETWORK AUDIO › CONNECTION** on **AUTO**
+(**SEND 16 TRACKS** in DriftOS 0.0.7).
 In DriftNet on the Mac, leave **DriftNet** selected under **SP-16 Input**
 (choose **VBAN / Emberline** to use VBAN). DriftNet selects the only
 compatible SP-16 and starts the stream automatically. The sampler shows
@@ -1235,8 +1240,8 @@ the FX return, headphones and dry input in that order. **NETWORK MASTER**
 still selects the side of the analog filter. This layout always sends all
 six streams, so the individual stereo options are hidden.
 
-For another VBAN receiver, set **SEND 16 TRACKS** to **OFF**, set **PROTOCOL** to **VBAN /
-EMBERLINE**, enter its IPv4 address in **MAC IP 1–4** and choose **MAC IP**.
+For another VBAN receiver, set **CONNECTION** to **OFF**, set **PROTOCOL** to **VBAN /
+EMBERLINE**, enter its IPv4 address in **MAC IP 1–4** and set **CONNECTION** to **MAC IP**.
 **MULTICAST** uses 239.16.0.16. Selecting a VBAN Auto connection requires a
 VBAN-capable DriftNet app. VBAN has no repair packets. The following
 setup and repair options describe the default DriftNet protocol.
@@ -1255,8 +1260,8 @@ Use a trusted network. Any local Mac can request a connection and audio is unenc
    DriftNet finds the SP-16 and starts the stream itself; no addresses or
    router setup are needed. If several SP-16s appear, choose yours. On a
    direct cable with no router, leave the Mac's Ethernet port on **Using
-   DHCP**: macOS assigns a 169.254.x.x address and DriftNet answers the
-   SP-16's DHCP request with a temporary address.
+   DHCP**: macOS assigns a 169.254.x.x address and DriftNet newer than 0.6.5
+   answers the SP-16's DHCP request with a temporary address.
 3. Choose **DriftNet SP-16** as the DAW input at 48 kHz. Add a stereo DAW track
    for each pair: SP-16 track 1 on channels 1–2, track 2 on 3–4, up to track 16
    on 31–32. Keep the DAW output on the monitoring interface.
@@ -1302,7 +1307,7 @@ leaves XY routing, the physical outputs and the filter assignment alone.
 When the master insert is bypassed, or in 8CH, where the filter sits on OUT 1–2, the two taps carry the same mix.
 The headphone feed is tapped before the hardware output trim.
 
-**UTILITY › AUDIO › NETWORK AUDIO › SEND 16 TRACKS** defaults to **AUTO**. While available,
+**UTILITY › AUDIO › NETWORK AUDIO › CONNECTION** defaults to **AUTO**. While available,
 the SP-16 sends a short discovery broadcast once a second to UDP 52167.
 The sender starts only after the selected Mac returns the unicast challenge.
 Stopping the app releases the stream. Four seconds without renewals also
@@ -1314,16 +1319,18 @@ Auto uses the system address on `eth0`. With no usable address after five
 seconds, a unit with BusyBox `udhcpc` can request a temporary DHCP address
 on `eth0:driftnet`. This leaves the link-local address, default route and DNS
 alone. Exiting Auto removes that lease address. On a direct cable with no
-router, DriftNet for Mac 0.6.1 or newer answers this request automatically
-while the Mac port has a link-local address. Without a DHCP client or
+router, DriftNet for Mac newer than 0.6.5 answers this request automatically
+while the Mac port has a link-local address (0.6.1 to 0.6.5 do not answer it). Without a DHCP client or
 server the two devices need addresses on the same subnet.
 
 If your network blocks broadcast discovery, choose **OFF** and enter the
 Mac's Ethernet address in **MAC IP 1–4**. Select **MAC IP** for a
-single receiver or **MULTICAST** on both ends for 239.16.0.16. Manual routes
-start after the selector settles. **OFF** stops immediately. An explicit
+single receiver or **MULTICAST** on both ends for 239.16.0.16. A choice takes
+effect when you press the selector. **OFF** stops immediately. Changing **MAC IP 1–4**
+while **MAC IP** is on also turns it **OFF**, so audio never goes to a half-entered
+address. Choose **MAC IP** again to start. An explicit
 `driftnet=auto`, `driftnet=off` or `driftnet=<receiver IPv4>` in `driftos.conf` or
-the launch options locks the menu. Remove it to return control to UTILITY.
+the launch options locks the menu, and **CONNECTION** shows **CONFIG**. Remove it to return control to UTILITY.
 Set `driftnet_interface=<name>` to select a preconfigured interface. Launch
 keys and menu settings saved by earlier builds carry over.
 

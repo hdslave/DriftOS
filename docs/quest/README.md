@@ -665,11 +665,11 @@ For a live arpeggio, select a MIDI, External Synth or PLUGIN track. Hold the str
 
 Use a trusted wired network. Network audio is unencrypted, and the dry input can stay live even when the mix is muted.
 
-1. Connect the SP-16 and Mac with one Ethernet cable or on the same wired network. On the sampler, open **UTILITY › AUDIO › NETWORK AUDIO**. Leave **SEND 16 TRACKS** at **AUTO**. **PROTOCOL** reads **FROM MAC**.
-2. In [DriftNet for Mac 0.6.4 or later](https://github.com/hdslave/DriftNet/releases/latest), leave **DriftNet** selected under **SP-16 Input** (or choose **VBAN / Emberline**). Under **Auto**, DriftNet opens the only compatible SP-16 and starts the stream itself. To switch protocols, stop routing and choose the new protocol; DriftNet connects the sampler again. On a direct cable with no router, DriftNet supplies a temporary 169.254.x.x address to the SP-16 while the Mac Ethernet port is on **Using DHCP**.
+1. Connect the SP-16 and Mac with one Ethernet cable or on the same wired network. On the sampler, open **UTILITY › AUDIO › NETWORK AUDIO**. Leave **CONNECTION** at **AUTO** (**SEND 16 TRACKS** in DriftOS 0.0.7). **PROTOCOL** reads **FROM MAC**.
+2. In [DriftNet for Mac 0.6.4 or later](https://github.com/hdslave/DriftNet/releases/latest), leave **DriftNet** selected under **SP-16 Input** (or choose **VBAN / Emberline**). Under **Auto**, DriftNet opens the only compatible SP-16 and starts the stream itself. To switch protocols, stop routing and choose the new protocol; DriftNet connects the sampler again. On a direct cable with no router, DriftNet newer than 0.6.5 supplies a temporary 169.254.x.x address to the SP-16 while the Mac Ethernet port is on **Using DHCP**.
 3. In the DAW, choose **DriftNet SP-16** as the 48 kHz input. With the full stereo layout, tracks 1–16 use pairs 1–2 through 31–32. The next four pairs carry master, send return, headphones and dry input.
 
-**Manual routing.** For another VBAN receiver, set **SEND 16 TRACKS** to **OFF** first. Choose **VBAN / EMBERLINE**, enter the receiver’s address under **MAC IP 1–4**, then select **MAC IP**. See [network audio setup](../../README.md#driftnet-network-audio-to-a-mac) for stream names and older receivers.
+**Manual routing.** For another VBAN receiver, set **CONNECTION** to **OFF** first. Choose **VBAN / EMBERLINE**, enter the receiver’s address under **MAC IP 1–4**, then select **MAC IP**. See [network audio setup](../../README.md#driftnet-network-audio-to-a-mac) for stream names and older receivers.
 
 **Also new**
 
@@ -679,7 +679,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **RENDER AUDIO.** PROJECT › RENDER AUDIO exports selected stereo outputs, OUT1-2 to OUT7-8, and individual tracks. Output pairs use the scene routing, and individual tracks include their own inserts.
 - **A desktop build.** On Linux x86-64 the app opens in an 800 × 480 or 1280 × 768 window, the larger one when it fits the screen. Use the [keyboard layout](../../README.md#run-on-the-linux-desktop) for the panel and the mouse for the touch screen.
 - **Yours to read and change.** The app is AGPL-3.0-only. DriftOS's SP-16 CLAP SDK is MIT.
-- **Web Display.** UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it. Open that address and the page connects straight away. Click to tap, drag to touch, use the wheel to turn the selector and right-click to press it. It starts off at every launch, and it works while DriftNet sends all 16 tracks.
+- **Web Display.** UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it. Open that address and the page connects straight away; DriftOS 0.0.7 and earlier ask for the 8-digit code shown on the sampler first. Click to tap, drag to touch, use the wheel to turn the selector and right-click to press it. It starts off at every launch, and it works while DriftNet sends all 16 tracks.
 - **Link over a cable.** Ableton Link works over the SP-16's Ethernet port, through a switch or straight to the computer. With `log_file=1` the log lists Link's peers and interfaces.
 
 <img src="img/divider.svg" alt="" width="100%">

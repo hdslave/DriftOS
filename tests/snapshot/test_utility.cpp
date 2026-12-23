@@ -314,7 +314,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
          {"Sound Mode", "MASTER LEVEL PER SCENE", "INPUT LATENCY", "STRETCH ENGINE", "AUDIO DEVICE", "NETWORK AUDIO",
           "SP-16 AUDIO"}},
         {"utility.audioDevice", {"AUDIO INTERFACE", "MASTER DEVICE", "RATE / BUFFER", "INPUT CHANNELS", "FILTER"}},
-        {"utility.networkAudio", {"PROTOCOL", "SEND 16 TRACKS", "DESTINATION", "NETWORK MASTER"}},
+        {"utility.networkAudio", {"CONNECTION", "DESTINATION", "PROTOCOL", "NETWORK MASTER"}},
         {"utility.internalAudio",
          {"FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER",
           "AUDIO DIAGNOSTICS"}},
@@ -506,12 +506,38 @@ TEST_CASE("snapshot.utility: AUDIO hides setup until opened, BACK returns to the
     push(fx);
     REQUIRE(fx.shell->current().id == "utility.networkAudio");
     CHECK(drewText(fx, "FROM MAC"));
-    turn(fx, 1);
+    push(fx); // CONNECTION comes first
+    turn(fx, -2); // MAC IP shows its address fields on this page
     push(fx);
-    turn(fx, -3); // OFF reveals IP editing without leaving this page
-    push(fx);
+    REQUIRE(fx.values.get("driftnet.mode", 0) == 1);
     CHECK(drewText(fx, "MAC IP 1"));
     CHECK_FALSE(drewText(fx, "FROM MAC"));
+    turn(fx, 2); // past DESTINATION
+    push(fx);
+    turn(fx, 10);
+    CHECK(fx.values.get("driftnet.ip1", 0) == 0); // nothing changes before the push
+    CHECK(fx.values.get("driftnet.mode", 0) == 1);
+    back(fx);
+    CHECK(fx.values.get("driftnet.ip1", 0) == 0);
+    CHECK(fx.values.get("driftnet.mode", 0) == 1);
+    push(fx);
+    turn(fx, 10);
+    push(fx);
+    CHECK(fx.values.get("driftnet.ip1", 0) == 10);
+    CHECK(fx.values.get("driftnet.mode", 0) == 0); // an incomplete address is never sent to
+    fx.values.set("driftnet.mode", 0, 1);
+    push(fx);
+    push(fx);
+    CHECK(fx.values.get("driftnet.mode", 0) == 1); // the same number again changes nothing
+    turn(fx, -2);
+    push(fx);
+    turn(fx, 1);
+    CHECK(fx.values.get("driftnet.mode", 0) == 1); // passing MULTICAST does not send to it
+    turn(fx, 1);
+    push(fx);
+    CHECK(fx.values.get("driftnet.mode", 0) == 3);
+    CHECK(drewText(fx, "FROM MAC"));
+    CHECK_FALSE(drewText(fx, "MAC IP 1"));
 }
 
 TEST_CASE("snapshot.utility: project values are written on commit only", "[snapshot]")

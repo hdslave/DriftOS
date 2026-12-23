@@ -5,8 +5,9 @@ Values go through the ParamSource by key (gui/screens/utility/SettingsColumns.h)
 - SYSTEM › DATE & TIME opens `utility.dateTime`. CLOCK DISPLAY and CLOCK STATUS are common to both platforms.
   With a settable clock, SYNC NOW (`clock.syncNow`) requests network time once, even with NETWORK TIME off.
   SET DATE & TIME (`clock.set`) takes a local 24-hour time using the selected UTC OFFSET.
-- AUDIO › NETWORK AUDIO shows PROTOCOL as FROM MAC when SEND 16 TRACKS is AUTO. The receiver selects the
-  transport and layout. OFF exposes MAC IP 1–4 for editing. Manual DriftNet routes offer STEREO TRACKS and
+- AUDIO › NETWORK AUDIO shows PROTOCOL as FROM MAC when CONNECTION is AUTO. The receiver selects the
+  transport and layout. OFF and MAC IP show MAC IP 1–4. Editing them under MAC IP sets CONNECTION to OFF, so
+  audio never goes to a half-entered address. Manual DriftNet routes offer STEREO TRACKS and
   STEREO BUSES. VBAN / EMBERLINE always sends the full layout. An explicit launch route locks the destination.
 - `system.webDisplay` toggles the Ethernet browser display for this session.
 - AUDIO › AUDIO DEVICE shows the running master and its actual rate and buffer. AUDIO INTERFACE chooses a

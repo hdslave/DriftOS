@@ -1245,7 +1245,7 @@ Enable Link on the other machine and choose it as SYNC SOURCE. Look for peers or
 
 ### Use Web Display
 
-1. Open **UTILITY > DISPLAY** and turn on **WEB DISPLAY**. Enter the displayed **BROWSER ADDRESS** in your browser, including port 8080. The page connects straight away. One browser at a time can control the screen. The hardware panel has priority.
+1. Open **UTILITY > DISPLAY** and turn on **WEB DISPLAY**. Enter the displayed **BROWSER ADDRESS** in your browser, including port 8080. The page connects straight away; DriftOS 0.0.7 and earlier ask for the 8-digit code shown on the sampler first. One browser at a time can control the screen. The hardware panel has priority.
 2. Click to tap and drag to move a finger. Scroll to turn the selector and right-click to press it. Disconnect or turn the service off at the sampler.
 
 Below the connected screen, **Source code for this build** opens the exact development revision or the source archive for a release.
@@ -1257,11 +1257,11 @@ Below the connected screen, **Source code for this build** opens the exact devel
 DriftNet carries audio over Ethernet. It can record many of the sampler's parts simultaneously.
 
 1. Install **DriftNet for Mac 0.6.4 or newer** with its CoreAudio device. Connect both machines with one Ethernet cable or on the same wired network and allow local network access. [Downloads](https://github.com/hdslave/DriftNet/releases)
-2. On the sampler set **UTILITY > AUDIO > NETWORK AUDIO > SEND 16 TRACKS** to **AUTO**. In DriftNet leave **DriftNet** selected (or choose **VBAN / Emberline** to use VBAN); it finds the only compatible SP-16 and starts the stream automatically. The display reads **FROM MAC** for PROTOCOL. On a direct cable with no router, leave the Mac's Ethernet port on **Using DHCP**: macOS assigns a 169.254.x.x address and DriftNet answers the SP-16's DHCP request with a temporary address.
+2. On the sampler set **UTILITY > AUDIO > NETWORK AUDIO > CONNECTION** (SEND 16 TRACKS in 0.0.7) to **AUTO**. In DriftNet leave **DriftNet** selected (or choose **VBAN / Emberline** to use VBAN); it finds the only compatible SP-16 and starts the stream automatically. The display reads **FROM MAC** for PROTOCOL. On a direct cable with no router, leave the Mac's Ethernet port on **Using DHCP**: macOS assigns a 169.254.x.x address and DriftNet newer than 0.6.5 gives the SP-16 a temporary address.
 3. In the recording app choose **DriftNet SP-16** at 48 kHz. Assign track 1 to input 1-2, track 2 to 3-4, through track 16 on 31-32. Keep output on your listening interface.
 4. Test one panned sound before recording all tracks. To change protocol, stop the Mac route and choose the protocol; DriftNet connects the sampler again. OFF on the sampler stops streaming.
 
-**Manual routing.** With SEND 16 TRACKS off, set PROTOCOL and the four MAC IP fields, then choose MAC IP or MULTICAST. DriftNet's **STEREO TRACKS** and **STEREO BUSES** are independent. Full stereo provides 32 track channels and four bus pairs. **NETWORK MASTER** selects the side of the analog filter. Global mute leaves dry input live.
+**Manual routing.** With CONNECTION on OFF, set PROTOCOL and the four MAC IP fields, then choose MAC IP or MULTICAST. Changing an address later turns CONNECTION off until you choose MAC IP again. DriftNet's **STEREO TRACKS** and **STEREO BUSES** are independent. Full stereo provides 32 track channels and four bus pairs. **NETWORK MASTER** selects the side of the analog filter. Global mute leaves dry input live.
 
 VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and the others carry master and buses. Local peers can request unencrypted audio. Use a trusted LAN. See the [network reference for repair and older layouts](https://github.com/hdslave/DriftOS/blob/v0.0.7/README.md#driftnet-network-audio-to-a-mac).
 
