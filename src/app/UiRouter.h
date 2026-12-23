@@ -60,6 +60,7 @@ class PluginHost;
 class PowerHost;
 class SampleHost;
 class SettingsValues;
+class WaveTables;
 class WebDisplay;
 struct StripLive;
 
@@ -70,6 +71,7 @@ struct AppContext
     edit::CommandBus* bus = nullptr; // never null once the GUI runs
     EngineHost* engine = nullptr;
     SampleHost* samples = nullptr;
+    WaveTables* waveTables = nullptr;      // TIME STRETCH WAVE's tables (null: tests)
     Document* document = nullptr;
     SettingsValues* settings = nullptr;
     hal::Platform* platform = nullptr;
