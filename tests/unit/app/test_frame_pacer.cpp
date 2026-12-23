@@ -354,6 +354,40 @@ TEST_CASE("frame pacer: a few rows are shown when they are complete", "[app][pac
     CHECK(waited <= b.panel.looks - looks); // but for one that has seen a refresh begin
 }
 
+// SCROLL NAMES moves a name by a pixel every second frame and draws nothing between. The eye follows it, so a step seen
+// for one refresh or for three among those seen for two is a hitch.
+TEST_CASE("frame pacer: every step of a scrolling name is seen for two refreshes", "[app][pacer]")
+{
+    const bool follows = GENERATE(true, false);
+    const auto cpuNs = GENERATE(2, 5) * kMs;
+    CAPTURE(follows, cpuNs);
+    Bench b(59.5);
+    if (! follows)
+        b.panel.answer = Panel::Answer::No; // the timer alone
+    const hal::Rect names[] = {{20, 60, 90, 20}, {620, 400, 90, 20}};
+    constexpr int kSteps = 1200, kFirstStep = 100; // forty seconds
+    int uneven[2] = {0, 0};
+    std::int64_t before[2] = {0, 0};
+    for (int step = 0; step < kSteps; ++step)
+    {
+        const auto shown = b.frame(cpuNs, 3 * kMs, names);
+        b.still();
+        for (int n = 0; n < 2; ++n)
+        {
+            const auto seen = b.seenIn(shown, names[n].y + names[n].height / 2);
+            uneven[n] += step > kFirstStep && seen - before[n] != 2 ? 1 : 0;
+            before[n] = seen;
+        }
+    }
+    for (const int hitches : uneven)
+    {
+        if (follows)
+            CHECK(hitches == 0);
+        else
+            CHECK(hitches >= 15); // one every other second
+    }
+}
+
 TEST_CASE("frame pacer: after a change of the whole screen, all of it is seen in time for a while", "[app][pacer]")
 {
     Bench b(59.5);
