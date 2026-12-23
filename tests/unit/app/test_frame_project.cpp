@@ -763,7 +763,9 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     INFO(why);
     REQUIRE(ok);
     CHECK(rig.doc->bundle() == current);
-    CHECK(fs::is_regular_file(stick / "My Set.tpkg"));
+    // Where the stock software opens it from, and nothing loose at the root of the stick.
+    CHECK(fs::is_regular_file(stick / "PIONEER DJ SAMPLER" / "Projects" / "My Set.tpkg"));
+    CHECK_FALSE(fs::exists(stick / "My Set.tpkg"));
     CHECK_FALSE(fs::exists(rig.doc->projectsDir() / "My Set.tpkg"));
     CHECK(rig.src->wouldReplaceUsbPackage("My Set"));
 
@@ -771,6 +773,36 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     CHECK_FALSE(ok);
     rig.src->savePackage("My Set", done, PackageTarget::ReplaceUsb);
     CHECK(ok);
+}
+
+TEST_CASE("Frame area: SAVE AS PACKAGE uses the stick's own stock folder, whatever its case, and keeps what is in it")
+{
+    using gui::screens::PackageTarget;
+    const auto stick = scratch("usb-stock-package-case");
+    const auto projects = stick / "Pioneer DJ Sampler" / "PROJECTS";
+    fs::create_directories(projects);
+    std::ofstream(projects / "Theirs.prj") << "a stock project";
+    std::ofstream(stick / "Set.tpkg") << "an earlier export";
+    UsbRig rig("save-stock-package-case", {stick});
+    std::string why;
+    REQUIRE(rig.src->usbTargets(why).size() == 1);
+    rig.src->chooseUsbTarget(0);
+    CHECK_FALSE(rig.src->wouldReplaceUsbPackage("Set"));
+    bool ok = false;
+    rig.src->savePackage(
+        "Set",
+        [&](bool saved, std::string message)
+        {
+            ok = saved;
+            why = std::move(message);
+        },
+        PackageTarget::Usb);
+    INFO(why);
+    REQUIRE(ok);
+    CHECK(fs::is_regular_file(projects / "Set.tpkg"));
+    CHECK(fs::file_size(projects / "Theirs.prj") == 15);
+    CHECK(fs::file_size(stick / "Set.tpkg") == 17);
+    CHECK_FALSE(fs::exists(stick / "PIONEER DJ SAMPLER"));
 }
 
 TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB destination")
@@ -786,6 +818,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB desti
             why = std::move(message);
         }, PackageTarget::ReplaceUsb);
         CHECK_FALSE(fs::exists(stick / "Show.tpkg"));
+        CHECK_FALSE(fs::exists(stick / "PIONEER DJ SAMPLER"));
     };
     SECTION("a different stick was mounted at the same path after confirmation")
     {

@@ -970,7 +970,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-These fourteen plug-ins come with the updated 0.0.7 USB package. On your stick, **driftos-system/docs/PLUGINS.txt** lists the installed versions, and **driftos-system/PluginDocs/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+These fourteen plug-ins come with the updated 0.0.7 USB package. On your stick, **driftos-system/docs/PLUGINS.txt** lists the installed versions, and **driftos-system/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
@@ -1375,7 +1375,7 @@ A stick can become read-only after a file-system error. DriftOS can still open i
 Keep a native **.sixteen** project as the working master. Export a package to move music to the original SP-16 software or another compatible tool.
 
 | OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
-| SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to the root. Move the package to PIONEER DJ SAMPLER/Projects/ before opening it in stock. Confirm replacements and wait for completion. FLAC and MP3 convert to WAV. |
+| SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to PIONEER DJ SAMPLER/Projects/, where stock opens it. Confirm replacements and wait for completion. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |
 
@@ -1394,7 +1394,7 @@ RENDER AUDIO works offline. Use it for a finished stereo mix, separate tracks or
 1. Open **PROJECT > RENDER AUDIO**. Choose OUT1-2 MASTER or other routed stereo pairs. **INDIVIDUAL TRACKS** renders selected stems with their inserts.
 2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves the remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
 3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. TO TRACK needs one empty track per file. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
-4. Press **RENDER**, wait for analysis and audition the result. Library renders appear under **RenderedAudio/**. The live mix is muted while rendering. CANCEL stops the operation.
+4. Press **RENDER**, wait for analysis and audition the result. Library renders appear under **Samples/RenderedAudio/** on the boot stick. The live mix is muted while rendering. CANCEL stops the operation.
 
 > Before delivering stems, line them up at the same start and compare with the mix. Earlier builds rendered every sliced sample as 16 equal pieces and left TIME STRETCH WAVE tracks silent. If your cuts differ or a track uses WAVE, render the mix and its stems again together. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
 

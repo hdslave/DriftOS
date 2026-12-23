@@ -806,15 +806,14 @@ footer p + p{margin-top:8px}
 ├── driftos                 the DriftOS app
 ├── driftos.conf            optional launch settings, one key=value per line
 ├── Projects/               saved projects
-├── Samples/                sample library and Recordings/
+├── Samples/                sample library, with Recordings/ and RenderedAudio/
 ├── Plugins/                CLAP plug-ins and LV2 bundles you add
 ├── Presets/                your plug-in and effect presets
 ├── driftos-data/driftos/   settings and your other files
-│   ├── RenderedAudio/      what RENDER AUDIO writes
 │   ├── Chords/User.tsv     optional chord sets for CHORD PADS
 │   ├── MIDI/Guides/        your own midi.guide files, one folder per maker
-│   ├── System/             settings and autosaves
-│   └── Scenes/, Profiles/
+│   ├── Scenes/             scenes you export
+│   └── System/             settings and autosaves
 └── driftos-system/         what comes with DriftOS. Updates replace it, so keep your files out</pre>
     <p>Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into <code>Samples/</code> and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a <code>PIONEER DJ SAMPLER/Samples</code> folder, DriftOS shows that folder. If not, it looks for <code>TORAIZ/Samples</code>, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to <code>Projects/</code> at the root of the stick you choose.</p>
   </div>
@@ -1617,7 +1616,7 @@ footer p + p{margin-top:8px}
   <div class="also">
     <h3>Know before you export to stock</h3>
     <ul>
-      <li><b>Export to stock software.</b> <small>Choose PROJECT › SAVE AS PACKAGE, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. The <code>.tpkg</code> goes at the root of that stick and your original project stays open. Before opening it in the stock software, move it to <code>PIONEER DJ SAMPLER/Projects/</code> on the stick. Create those folders if they are missing.</small></li>
+      <li><b>Export to stock software.</b> <small>Choose PROJECT › SAVE AS PACKAGE, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. The <code>.tpkg</code> goes in <code>PIONEER DJ SAMPLER/Projects/</code> on that stick, where the stock software opens it, and your original project stays open.</small></li>
       <li><b>Chords and strum.</b> <small>The stock MIDI format has four note fields per step, with one velocity and one length. Save a native <code>.sixteen</code> project to keep all eight pitches and strum timing. On main, it also keeps each note’s own velocity and length.</small></li>
       <li><b>Stock plays the first four bars.</b> <small>DriftOS keeps bars 5 to 8 in the package, including their steps and locks.</small></li>
       <li><b>TWO BAND becomes MASTER TEMPO.</b> <small>DriftOS builds with TWO BAND can restore it when they reopen a matching package.</small></li>

@@ -36,7 +36,8 @@ PLUGIN_DOC_FILES = {"INSTALL.txt", "README.md", "THIRD_PARTY.md"}
 # driftos-data and any other. check_layout() refuses them.
 PACKAGE_FOLDER = "driftos-system"
 PACKAGE_NOTE = "DO-NOT-PUT-YOUR-FILES-HERE.txt"
-PACKAGE_CONTENTS = ("Plugins", PLUGIN_DOCS, "MIDI", "Chords", "docs")
+PACKAGE_CONTENTS = ("Plugins", "MIDI", "Chords", "docs")
+BUNDLED_DOCS = "docs/plug-ins"  # in PACKAGE_FOLDER, one folder per plug-in: its manual and licenses
 RETIRED_COLUMNS = ("old file", "replacement", "release", "sha256")
 MAX_RELEASE_BYTES = 200 * 1024 * 1024
 PROJECT = re.compile(r"^\s*project\(\s*([a-z][a-z0-9-]*)\s+VERSION\s+([0-9][0-9A-Za-z.+-]*)", re.M)
@@ -228,6 +229,15 @@ def check_plugin_path(info: zipfile.ZipInfo, used: dict[str, tuple[str, bool]], 
     return parts
 
 
+def bundled_docs_path(path: str, plugin: str) -> str | None:
+    """Where a plug-in's document goes in PACKAGE_FOLDER: docs/plug-ins/<plug-in>/, None for one that is left out. An
+    INSTALL.txt says how to add the plug-in to a stick, which is done here, and to another place."""
+    parts = path.split("/")
+    if parts[0] != PLUGIN_DOCS:
+        return path
+    return None if parts[2:] == ["INSTALL.txt"] else "/".join([BUNDLED_DOCS, plugin, *parts[2:]])
+
+
 def reserve_plugin_path(parts: list[str], directory: bool, used: dict[str, tuple[str, bool]], name: str) -> None:
     for level in range(1, len(parts) + 1):
         prefix = "/".join(parts[:level])
@@ -303,7 +313,8 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
                     license_path = path
                 elif not licenses_sha and license_path is None and parts[-1] == "LICENSE.txt" and body == license_text:
                     license_path = path
-                files[path] = (body, 0o755 if path == clap else 0o644)
+                if target := bundled_docs_path(path, name):
+                    files[target] = (body, 0o755 if path == clap else 0o644)
         if clap is None or license_path is None:
             raise Refused(f"{name}: release must contain a CLAP binary and {required}")
         if relocate_legacy and (support_folder != docs_folder or clap.startswith(f"Plugins/{docs_folder}/")):
@@ -311,7 +322,7 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
         lines += [f"{name} {pin['version']}",
                   f"https://github.com/{pin['repository']}/releases/tag/{pin['tag']}",
                   f"{clap}  SHA-256 {pin['clap_sha256']}",
-                  f"{pin['asset']}  SHA-256 {pin['zip_sha256']}", license_path, ""]
+                  f"{pin['asset']}  SHA-256 {pin['zip_sha256']}", bundled_docs_path(license_path, name), ""]
     return "\n".join(lines)
 
 
@@ -538,9 +549,19 @@ Replacing is safe on Windows, Mac and Linux. The ZIP holds only these three, and
 Projects, Samples, Presets, Plugins, {name}-data and everything else on the stick stay as they are.
 Do not put your own files in {PACKAGE_FOLDER}: every update replaces that folder.
 
-Releases up to 0.0.7 also put files in Plugins/, {PLUGIN_DOCS}/ and {name}-data/. They can stay. {display} uses the newer
-copy of each plug-in, and your projects and presets find it by its ID. Do not drag the ZIP of 0.0.7 or an earlier
-release onto a stick with your files: it holds folders that a Mac would replace together with your files.
+Do not drag the ZIP of 0.0.7 or an earlier release onto a stick with your files: it holds folders that a Mac would
+replace together with your files.
+
+Tidy a stick from 0.0.7 or earlier (optional)
+Older releases also put files in Plugins/, {PLUGIN_DOCS}/ and {name}-data/. They can stay: {display} uses the newer copy of
+each plug-in and never deletes anything on its own. If you want a tidier stick, start {display} once, check that your
+projects open, and then delete these on the computer:
+- {name}-data/{name}-docs/, the old documentation.
+- {PLUGIN_DOCS}/, if you added nothing to it.
+- empty folders in {name}-data/{name}/.
+- in Plugins/, only the plug-ins that are also in {PACKAGE_FOLDER}/Plugins/. Keep the ones you added, and any you put
+  there in a newer version.
+Keep everything else in {name}-data/: it has your settings, recovery copies and the library of older versions.
 
 If it does not start
 If the stock software stays on the screen, check that the stick is FAT32 and {BOOT_IMAGE} is at its top level.
@@ -556,12 +577,12 @@ configuration when {name}.conf is absent.
 The {display} VHS transition needs the bundled boot menu, and rear POWER shutdown needs Boot menu v1.3.0 or later. Update
 both {name} and {BOOT_IMAGE} together to keep the SP-16 panel link running through USB unmount.
 
-The app saves new projects in Projects/ and new samples in Samples/ at the root of the boot stick.
+The app saves new projects in Projects/ and new samples, recordings and renders in Samples/ at the root of the boot stick.
 OPEN and BROWSE still find the earlier library under {name}-data/, which also holds the app settings.
 For optional boot-menu settings, put key=value lines in {name}.conf.
 
 The package brings {plugins}.
-They are in {PACKAGE_FOLDER}/Plugins/, with their documentation and licenses in {PACKAGE_FOLDER}/{PLUGIN_DOCS}/.
+They are in {PACKAGE_FOLDER}/Plugins/, with their documentation and licenses in {PACKAGE_FOLDER}/{BUNDLED_DOCS}/.
 PLUGINS.txt lists the bundled versions and license paths. Put plug-ins you add in Plugins/ at the root of the stick.
 If a plug-in's ZIP holds a Plugins folder, copy what is inside it: a Mac would replace your whole Plugins/ with it.
 For audio troubleshooting, see audio-check/core3-ab.md beside this file.

@@ -580,16 +580,19 @@ class PackageTest(unittest.TestCase):
             self.assertFalse(any(name.startswith("Presets/") for name in archive.namelist()))
 
     def test_moves_documentation_out_of_the_search_root(self):
-        self.set_release(extra=[("PluginDocs/Test-docs/", b"")], docs_folder="Test-docs")
+        self.set_release(extra=[("PluginDocs/Test-docs/", b""), ("Plugins/Test-docs/INSTALL.txt", b"Unzip at the root")],
+                         docs_folder="Test-docs")
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
             paths = [path for path in archive.namelist() if path.startswith(f"{SYSTEM}/Plugins/")]
             self.assertEqual(paths, [f"{SYSTEM}/Plugins/Test.clap"])
             self.assertEqual(archive.read(paths[0]), self.clap)
-            self.assertEqual(archive.read(f"{SYSTEM}/PluginDocs/Test-docs/README.md"), b"Plug-in instructions")
-            self.assertFalse(any(path.startswith(f"{DOCS}/Test-docs/") for path in archive.namelist()))
-            license_path = f"PluginDocs/{self.license_path.split('/', 1)[1]}"
+            self.assertEqual(archive.read(f"{DOCS}/plug-ins/Test/README.md"), b"Plug-in instructions")
+            self.assertFalse(any("Test-docs" in path or path.startswith(f"{SYSTEM}/PluginDocs") for path in archive.namelist()))
+            # Its steps are for a plug-in that is not on the stick yet, and end in another folder.
+            self.assertNotIn(f"{DOCS}/plug-ins/Test/INSTALL.txt", archive.namelist())
+            license_path = f"docs/plug-ins/Test/{self.license_path.split('/', 2)[2]}"
             self.assertEqual(archive.read(f"{SYSTEM}/{license_path}"), self.license_text)
             self.assertIn(license_path, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
 
@@ -619,8 +622,8 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
             self.assertEqual(archive.read(f"{SYSTEM}/{data}"), b"factory data")
-            self.assertEqual(archive.read(f"{SYSTEM}/PluginDocs/Test-docs/README.md"), b"Plug-in instructions")
-            shared_license = "PluginDocs" + self.license_path[len("Plugins"):]
+            self.assertEqual(archive.read(f"{DOCS}/plug-ins/Test/README.md"), b"Plug-in instructions")
+            shared_license = "docs/plug-ins/Test" + self.license_path[len("Plugins/Test-docs"):]
             self.assertEqual(archive.read(f"{SYSTEM}/{shared_license}"), self.license_text)
             self.assertIn(shared_license, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
 
@@ -633,6 +636,7 @@ class PackageTest(unittest.TestCase):
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            path = "docs/plug-ins/Test/LICENSES.txt"
             self.assertEqual(archive.read(f"{SYSTEM}/{path}"), notices)
             self.assertIn(path, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
             self.assertIn("The package brings Test.", archive.read(f"{DOCS}/INSTALL.txt").decode())
@@ -672,9 +676,9 @@ class PackageTest(unittest.TestCase):
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
             self.assertEqual(archive.read(f"{SYSTEM}/Plugins/Test.clap"), self.clap)
             self.assertEqual(archive.read(f"{SYSTEM}/Plugins/Test/waves/saw.bin"), b"factory data")
-            self.assertEqual(archive.read(f"{SYSTEM}/PluginDocs/Test-docs/README.md"), b"Plug-in instructions")
+            self.assertEqual(archive.read(f"{DOCS}/plug-ins/Test/README.md"), b"Plug-in instructions")
             self.assertFalse(any("/Test/docs/" in name for name in archive.namelist()))
-            self.assertIn("PluginDocs/Test-docs/LICENSES.txt", archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+            self.assertIn("docs/plug-ins/Test/LICENSES.txt", archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
 
     def test_refuses_an_invalid_release_to_drag_into_plugins(self):
         for label, kwargs, message in [
@@ -751,8 +755,9 @@ class PackageTest(unittest.TestCase):
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            self.assertEqual(archive.read(f"{SYSTEM}/{root_license}"), self.license_text)
-            self.assertIn(root_license, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+            root_path = "docs/plug-ins/Test/LICENSE.txt"
+            self.assertEqual(archive.read(f"{SYSTEM}/{root_path}"), self.license_text)
+            self.assertIn(root_path, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
 
         self.set_release(extra=[(root_license, self.license_text), (named_license, self.license_text)],
                          license=False, docs_folder="Test-docs", docs_root="PluginDocs")
@@ -760,8 +765,8 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
             plugins_txt = archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines()
-            self.assertIn(named_license, plugins_txt)
-            self.assertNotIn(root_license, plugins_txt)
+            self.assertIn("docs/plug-ins/Test/licenses/LICENSE-hdslave-plugin.txt", plugins_txt)
+            self.assertNotIn("docs/plug-ins/Test/LICENSE.txt", plugins_txt)
 
 
 if __name__ == "__main__":

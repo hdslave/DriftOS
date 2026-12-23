@@ -137,7 +137,10 @@ public:
     const gui::screens::RenderStatus& status() const override { return status_; }
     std::string_view destinationName(bool external) const override
     {
-        return external ? std::string_view("the chosen folder") : std::string_view("Library / RenderedAudio");
+        if (external)
+            return "the chosen folder";
+        const bool stick = c_.document != nullptr && ! c_.document->bootUsbRoot().empty();
+        return stick ? "Samples / RenderedAudio" : "Library / RenderedAudio";
     }
 
     // Once per UI frame: renders for about `budgetMs`, then writes a finished job's file and starts the next one.
@@ -253,8 +256,8 @@ private:
     }
     fs::path folder() const
     {
-        if (c_.samples != nullptr && ! c_.samples->tracks().roots().library.empty())
-            return c_.samples->tracks().roots().library / "RenderedAudio";
+        if (c_.samples != nullptr && ! c_.samples->rendersDirectory().empty())
+            return c_.samples->rendersDirectory();
         if (c_.document != nullptr)
             return c_.document->dataDir() / "RenderedAudio";
         return {};

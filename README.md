@@ -137,8 +137,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `Projects/` at the root of the
   chosen stick. When booted from USB, new projects go there by default and new samples go to `Samples/`. OPEN
   still lists projects in the old library and in earlier USB export folders.
-  **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` at the root of the stick.
-  Move it to `PIONEER DJ SAMPLER/Projects/` on the stick before opening it in the stock software.
+  **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/`
+  on the stick, where the stock software opens it.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
   Undo restores the previous scene in one step. The clipboard stays intact.
@@ -1101,6 +1101,17 @@ Releases up to 0.0.7 put plug-ins, documentation and two tables in `Plugins/`, `
 files can stay. DriftOS uses the newer copy of each plug-in, and your projects and presets find it by its ID. If you use
 your own boot menu, replacing `autoexec.bin` removes it.
 
+**A tidier stick, if you want one.** DriftOS never deletes old files on its own. Once DriftOS has started and your
+projects open, you can delete these on the computer:
+
+- `driftos-data/driftos-docs/`, the old documentation.
+- `PluginDocs/`, if you added nothing to it.
+- Empty folders in `driftos-data/driftos/`.
+- In `Plugins/`, only the plug-ins that are also in `driftos-system/Plugins/`. Keep the ones you added, and any you put
+  there in a newer version.
+
+Keep everything else in `driftos-data/`. It has your settings, recovery copies and the library of older versions.
+
 ### If DriftOS doesn't start
 
 | What you see | What to check |
@@ -1135,11 +1146,14 @@ USB stick/
 ├── driftos.conf               optional boot-menu settings
 ├── driftos-system/            what comes with DriftOS: plug-ins, their manuals, documentation. Updates replace it
 ├── Projects/                  your projects
-├── Samples/                   your samples and recordings
+├── Samples/                   your samples, with your recordings and renders
 ├── Plugins/                   CLAP and LV2 plug-ins you add
 ├── Presets/                   your plug-in and effect presets
 └── driftos-data/driftos/      settings, recovery copies and the library of earlier versions
 ```
+
+DriftOS keeps the top of the stick to these names. The boot menu can add `bootmenu.conf` and `bootmenu.log`, and packages
+for the stock software go in `PIONEER DJ SAMPLER/Projects/`, the folder it reads.
 
 The [SP-16 stick layout](https://github.com/hdslave/sp16plugins/blob/main/STICK.md) gives projects, samples, plug-ins
 and programs one place each, so DriftOS, EMBER16 and the stock software can share a stick. EMBER16 and the stock software
@@ -1601,7 +1615,7 @@ Use the individual release links below to add or update a plug-in on an existing
 | Zilla | [0.4.5-cf8a547](https://github.com/hdslave/Zilla/releases/tag/sp16-v0.4.5-vocalist-preview) | Vocal harmony instrument and vocoder effect |
 
 The stick ZIP puts each plug-in's documentation and licenses in its own folder under
-`driftos-system/PluginDocs/`.
+`driftos-system/docs/plug-ins/`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
 Fonic and Zilla include their own notices. The remaining eleven use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 `driftos-system/docs/PLUGINS.txt` lists the bundled versions and license paths.

@@ -22,8 +22,8 @@ Run `scripts/stick-package.sh --identity` to print the app name and version. Aft
 `deliverables/package/`. The [README](../README.md#development-builds) explains
 how to use the `stick-package` CI artifact.
 
-Beside `driftos` and `autoexec.bin` the ZIP holds one folder, `driftos-system`: `Plugins/`, `PluginDocs/`, `MIDI/`,
-`Chords/` and `docs/`. People update by dragging the three onto a stick, and Finder's Replace deletes a folder with
+Beside `driftos` and `autoexec.bin` the ZIP holds one folder, `driftos-system`: `Plugins/`, `MIDI/`, `Chords/`
+and `docs/`. People update by dragging the three onto a stick, and Finder's Replace deletes a folder with
 everything in it, so nothing of the ZIP may be in a folder a user can have files in, and DriftOS never writes to
 `driftos-system`. The packager refuses any other path, and `scripts/stick-package.sh --check-zip <zip>` checks a finished
 ZIP; CI runs it again on the release.
@@ -39,9 +39,11 @@ matching source when configuring CMake or running `scripts/unit-build.sh`. Set t
 packaging. Use `scripts/stick-package.sh --source-url` to check the resolved link.
 
 The stick packager verifies the ZIP and CLAP SHA-256 pins, validates all paths against the sp16plugins stick rules,
-and installs the release's `Plugins/` and `PluginDocs/` contents in `driftos-system/`.
+and installs the release's `Plugins/` contents in `driftos-system/Plugins/` and its documents in
+`driftos-system/docs/plug-ins/<plug-in>/`. It leaves out a plug-in's own `INSTALL.txt`, which is about adding the plug-in by
+hand.
 For older releases, the optional `docs_folder` column identifies a separate `Plugins/<Name>-docs/` folder
-that the stick ZIP moves into `PluginDocs/`. It accepts the release's install,
+with the documents. It accepts the release's install,
 readme and third-party notices and its `licenses/` tree there. Leave the column empty for releases whose
 support files need to stay beside their plug-in. The verified download cache is in `build/plugins/`.
 Set `PLUGINS_FROM` to a folder containing the named release ZIPs, or set `OFFLINE=1` to build from local ZIPs and

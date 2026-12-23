@@ -1,7 +1,8 @@
 // PROJECT / OPEN / DELETE (PRJ-001…061): the screens' ProjectSource over app::Document (the open document: open,
 // save, save as, create) and domain::projects (the projects folder: list, rename, duplicate, delete into the trash).
-// SAVE AS PACKAGE writes <name>.tpkg next to the bundles (domain/Packages); OPEN lists those packages too and imports
-// one as a new project (its samples into Samples/[Imported]/<name>/), and the stock .prj / .tpkg files of the unit's
+// SAVE AS PACKAGE writes <name>.tpkg next to the bundles, or on a stick in the stock software's own projects folder
+// (domain/Packages); OPEN lists those packages too and imports one as a new project (its samples into
+// Samples/[Imported]/<name>/), and the stock .prj / .tpkg files of the unit's
 // stock disk (INTERNAL), the removable volumes (a stick from the stock firmware) and the projects folder: OPEN imports
 // a .prj as a new project, its samples used where they are. A freesp16 v1 bundle (V1 badge) opens by importing its
 // stock source again. When the copy of either cannot be saved (a full or read-only disk), the project opens unsaved,
@@ -475,7 +476,9 @@ public:
         if (const auto usb = usbTarget())
         {
             std::error_code ec;
-            return fs::exists(usb->folder.parent_path() / (std::string(name) + std::string(sp::kPackageExtension)), ec);
+            return fs::exists(packageFolder(usb->folder.parent_path()) /
+                                  (std::string(name) + std::string(sp::kPackageExtension)),
+                              ec);
         }
         return false;
     }
@@ -510,7 +513,12 @@ public:
                 auto mounted = base::os::OpenDirectory::open(usb->folder.parent_path().string());
                 if (! mounted || mounted->identity() != usb->identity)
                     return base::Result<domain::packages::Saved>::failure("The selected USB stick is no longer available");
-                output = mounted->path();
+                output = packageFolder(mounted->path());
+                std::error_code folderError;
+                fs::create_directories(output, folderError);
+                if (folderError)
+                    return base::Result<domain::packages::Saved>::failure(
+                        "Cannot create PIONEER DJ SAMPLER/Projects on the stick", folderError.message());
                 directory = std::move(mounted).value(); // the write stays on this mount if the path changes
                 // Serialize writers that share the same staging name. Check after taking the lock.
                 auto acquired = base::os::FolderLock::acquire(output.string());
@@ -533,8 +541,10 @@ public:
             if (saved && usb)
             {
                 // The package data has been synced. Persist the rename before reporting that it is safe to leave.
-                if (auto synced = base::os::syncDirectory(output.string()); ! synced)
-                    return synced.error();
+                // Its folders may be new too.
+                for (const auto& changed : {output, output.parent_path(), output.parent_path().parent_path()})
+                    if (auto synced = base::os::syncDirectory(changed.string()); ! synced)
+                        return synced.error();
                 const auto mounted = base::os::OpenDirectory::open(usb->folder.parent_path().string());
                 if (! mounted || mounted->identity() != usb->identity)
                     return base::Result<domain::packages::Saved>::failure("The selected USB stick is no longer available");
@@ -743,6 +753,17 @@ public:
     std::uint32_t revision() const override { return revision_; }
 
 private:
+    // Where SAVE AS PACKAGE puts a package on a stick: the one place the stock software opens it from, found whatever
+    // its case. Loose packages at the root of the stick would need moving there by hand.
+    static fs::path packageFolder(const fs::path& mount)
+    {
+        const auto child = [](const fs::path& path)
+        {
+            const auto found = sp::stockChild(path);
+            return found.empty() ? path : found;
+        };
+        return child(child(mount / "PIONEER DJ SAMPLER") / "Projects");
+    }
     // The .tpkg files in the projects folder (manual A p.74: packages are listed with the projects), and the stock .prj
     // files copied there.
     static std::vector<ProjectEntry> packages(const fs::path& folder)
