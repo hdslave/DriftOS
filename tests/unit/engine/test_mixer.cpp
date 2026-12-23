@@ -11,6 +11,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -772,5 +773,69 @@ TEST_CASE("mixer: groups of unity strips add in track order across gaps and send
         CHECK(std::memcmp(expected, rig.b->mainBus.r, sizeof(expected)) == 0);
         CHECK(rig.m().stripOutputMask() == mask);
         CHECK(rig.m().sendBusUsed());
+    }
+}
+
+TEST_CASE("mixer: each bus adds its strips in track order, whatever run of neighbours shares it", "[engine][mixer]")
+{
+    struct Capture final : engine::mix::BusInsert
+    {
+        engine::StereoBlock in {};
+        void process(float* l, float* r) noexcept override
+        {
+            std::copy_n(l, kN, in.l);
+            std::copy_n(r, kN, in.r);
+            std::fill_n(l, kN, 0.0f); // leaves the main bus as its own strips made it
+            std::fill_n(r, kN, 0.0f);
+        }
+    } xy;
+    struct Routing
+    {
+        std::uint32_t active, direct;
+        std::uint16_t xy;
+    };
+    mixertest::Rig rig;
+    rig.hooks.xyFx = &xy;
+    rig.m().prepare(44100.0, kN);
+    mixertest::Noise noise;
+    std::array<engine::StereoBlock, engine::kTracks> dry {};
+    for (const Routing& route : {Routing {0xffff, 0, 0}, Routing {0xffff, 0, 0x00f0}, Routing {0xffff, 0x0400, 0x8001},
+                                 Routing {0xefff, 0x0100, 0x5555}, Routing {0x7ffe, 0x4002, 0xfe00},
+                                 Routing {0x8001, 0, 0x8000}, Routing {0xffff, 0, 0xffff}, Routing {0xffff, 0xffff, 0}})
+    {
+        CAPTURE(route.active, route.direct, route.xy);
+        rig.m().setMainExcluded(route.direct);
+        rig.m().setXyTracks(route.xy);
+        for (int block = 0; block < 6; ++block) // the fades to and from a direct output end first
+        {
+            for (std::size_t t = 0; t < dry.size(); ++t)
+                for (int i = 0; i < kN; ++i)
+                {
+                    dry[t].l[i] = noise.next(0.5f);
+                    dry[t].r[i] = noise.next(0.5f);
+                }
+            rig.b->track = dry;
+            rig.b->activeTracks = route.active;
+            rig.m().process(*rig.b, rig.hooks);
+        }
+        engine::StereoBlock main {}, assigned {};
+        for (std::size_t t = 0; t < dry.size(); ++t)
+        {
+            if (((route.active & ~route.direct) >> t & 1u) == 0)
+                continue;
+            auto& bus = (route.xy >> t & 1u) != 0 ? assigned : main;
+            for (int i = 0; i < kN; ++i)
+            {
+                bus.l[i] += dry[t].l[i];
+                bus.r[i] += dry[t].r[i];
+            }
+        }
+        CHECK(std::memcmp(main.l, rig.b->mainBus.l, sizeof main.l) == 0);
+        CHECK(std::memcmp(main.r, rig.b->mainBus.r, sizeof main.r) == 0);
+        if (route.xy != 0)
+        {
+            CHECK(std::memcmp(assigned.l, xy.in.l, sizeof assigned.l) == 0);
+            CHECK(std::memcmp(assigned.r, xy.in.r, sizeof assigned.r) == 0);
+        }
     }
 }

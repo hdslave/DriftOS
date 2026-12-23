@@ -688,8 +688,7 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                 }
                 case M2k:
                 {
-                    l.m2k.render(g, m, m2kShutdown_.data(), m2kShutdownFrames_);
-                    scale(g, m, l.a); // the velocity knob
+                    l.m2k.render(g, m, m2kShutdown_.data(), m2kShutdownFrames_, l.a); // the velocity knob
                     if (l.m2kFade > 0) // from m2kFrom into the envelope, linearly over m2kFadeLen frames
                     {
                         const int f = std::min(m, static_cast<int>(l.m2kFade));

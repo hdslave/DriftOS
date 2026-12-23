@@ -598,7 +598,12 @@ struct Replayed
         const auto pos = tail.d;
         const int size = window->size, next = window->next;
         float* dst[] {actual.l, actual.r};
+        auto again = tail; // the same frames where they lie
+        const float* found[2] {};
+        const bool inPlace = engine::voice::findReplayRange(again, found, count, *window);
         const bool copied = engine::voice::copyReplayRange(tail, dst, count, *window);
+        CHECK(inPlace == copied);
+        CHECK(again.d == tail.d);
         CHECK(window->size == size);
         CHECK(window->next == next); // the playing note keeps its place
         CHECK(tail.d == (copied ? pos + count * tail.step : pos));
@@ -606,6 +611,9 @@ struct Replayed
         {
             reference(pair, pos, count);
             compare(count);
+            const auto bytes = static_cast<std::size_t>(count) * sizeof(float);
+            CHECK(std::memcmp(found[0], actual.l, bytes) == 0);
+            CHECK(std::memcmp(found[1], actual.r, bytes) == 0);
         }
         return copied;
     }

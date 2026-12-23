@@ -135,7 +135,7 @@ void FxProcessor::trim() noexcept
         if (mode_ == Instances::OnDemand && i != cur_ && i != pend_ && i != keep_ && outCount_ < kOutbox)
         {
             shells_[t].attach(nullptr); // not running: a non-current shell has finished its stop fade
-            out_[static_cast<std::size_t>(outCount_++)] = e.release();
+            putOut(e);
             continue;
         }
         if (t < 64)
@@ -546,7 +546,7 @@ bool FxProcessor::release(std::unique_ptr<EffectBase>& e) noexcept
         return true;
     if (outCount_ >= kOutbox)
         return false;
-    out_[static_cast<std::size_t>(outCount_++)] = e.release();
+    putOut(e);
     return true;
 }
 

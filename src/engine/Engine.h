@@ -491,7 +491,9 @@ private:
     // scene image does not carry, and the live state of the current scene's lanes.
     void exchangeStageTracks(int s, int a, int b) noexcept;
     void accumulateFeed() noexcept; // end of every block
-    void publishFeed() noexcept;    // end of every process()
+    void publishFeed() noexcept;    // end of every process(), but for a held one
+    static constexpr int kFeedHoldStarts = 8; // tracks starting a note in one block: hold its feed for one block
+    bool feedHeld_ = false;                   // the last process() left its feed to this one (never two in a row)
     base::rt::SeqLock<UiFeed> feed_ {};
     UiFeed feedAcc_ {};
     mix::PeakHold peakHold_ {};
