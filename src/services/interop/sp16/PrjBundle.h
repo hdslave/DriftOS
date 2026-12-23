@@ -36,6 +36,7 @@ struct PrjBundleOptions
 {
     StockDiskOptions disk;  // diskRoot empty: the .prj's disk (inferDiskRoot); for a re-import, only the pool's files
     std::string appVersion = "2";
+    std::string settingsNote {}; // for the report: where the sidecar's settings come from (importPrjFile sets it)
 };
 
 struct PrjBundleImport

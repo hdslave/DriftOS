@@ -97,6 +97,7 @@ Result<std::vector<StepRecord>> decodeSteps(std::span<const std::byte> zlibBlob)
 Result<std::vector<StepRecord>> decodeStepsRaw(std::span<const std::byte> inflated); // the 155,648 bytes
 std::vector<std::byte> encodeStepsRaw(std::span<const StepRecord>);                  // 155,648 bytes
 std::vector<std::byte> encodeSteps(std::span<const StepRecord>);                     // zlib level 6
+const std::vector<std::byte>& emptySteps(); // encodeSteps of an empty pattern, made once: most of a project's are empty
 
 // One StepData layout of the registry.
 struct StepLayout
