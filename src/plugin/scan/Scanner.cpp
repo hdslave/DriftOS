@@ -286,6 +286,7 @@ void Scanner::scanLv2(const std::vector<std::string>& dirs)
                 p.info.id = desc.id();
                 p.info.name = desc.name;
                 p.info.vendor = "LV2";
+                p.info.version = desc.version;
                 p.info.path = path;
                 p.info.instrument = desc.instrument;
                 p.info.effect = desc.effect;

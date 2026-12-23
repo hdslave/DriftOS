@@ -197,9 +197,11 @@ TEST_CASE("probe: every plug-in of a binary with its ports and roles", "[plugin]
     // The line format round-trips, escapes included.
     ScannedPlugin p = *synth;
     p.info.name = "tab\there\nnew \\ line";
+    p.info.version = "0.4.4-sp16.29";
     ScannedPlugin back;
     REQUIRE(parsePluginLine(splitFields(pluginLine(p)), back));
     CHECK(back.info.name == p.info.name);
+    CHECK(back.info.version == p.info.version);
     CHECK(back.info.features == p.info.features);
     CHECK(back.outChannels == 2);
 }
