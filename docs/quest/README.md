@@ -794,7 +794,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **Draw motion with a finger.** On AUTOMATION, turn the selector to scroll through the four visible lanes. Tap a name to select a lane or drag across its graph to draw step locks. Push the selector to zoom a lockable lane. ADD PARAMETER opens a lane for a parameter that has no motion yet.
 - **CPU TEMP and DSP USAGE.** Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.
 - **MUTE LED BRIGHTNESS.** A muted track's pad can stay lit, at a level you choose.
-- **SLICE PAD COLOR.** In UTILITY › PADS & STRIP, TRACK COLOR lights every SLICE pad in the track's colour. PER SLICE, the default, shows each slice's own colour.
+- **SLICE PAD COLOR.** In UTILITY › PADS & STRIP, TRACK COLOR lights the SLICE pads in the track's colour and PER SLICE gives each slice a different one. PER SLICE is the default in 0.0.7. On main the default is TRACK COLOR, as in stock, and a slice you gave a PAD COLOR keeps it.
 - **PAD TRIG FLASH.** In UTILITY › PADS & STRIP, ON flashes a track's pad each time it plays, from a step or a MIDI note as well as a press. It starts ON.
 - **TRACK TRIG FLASH.** In UTILITY › DISPLAY, OFF keeps the track tiles on HOME and TRACK SETTING still when a track plays. It starts ON.
 - **MOTION STEP LEDS.** Turn this on in UTILITY › PADS & STRIP to see dim white lights for recorded motion, PARAM steps and locks on steps without notes. It starts off. The playhead stays bright white either way.

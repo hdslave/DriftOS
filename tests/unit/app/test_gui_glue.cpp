@@ -54,7 +54,7 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
         CHECK(s.get("lamps.motionSteps", 0) == 0);
         s.set("lamps.motionSteps", 0, 1);
         CHECK(s.get("sequence.follow", 0) == 0); // AUTO on older settings files
-        CHECK(s.get("lamps.slicePadColour", 0) == 0); // SLICE PAD COLOR: PER SLICE on older settings files
+        CHECK(s.get("lamps.slicePadColour", 0) == 1); // SLICE PAD COLOR: TRACK COLOR unless PER SLICE was saved
         CHECK(s.get("lamps.trigFlash", 0) == 1);      // PAD TRIG FLASH: ON unless explicitly saved
         CHECK(s.get("ui.trackTrigFlash", 0) == 1);    // TRACK TRIG FLASH: ON on older settings files
         s.set("sequence.follow", 0, 2); // ON

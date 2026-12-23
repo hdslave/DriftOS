@@ -600,11 +600,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   packages keep it for DriftOS. In CHOP's **EDIT SLICES → WAVEFORM**, knob 1 selects a slice and knobs 3
   START and 4 END move its lines (1/128 of the view a detent, SHIFT one frame). **AUTO SLICE** in EDIT SLICES cuts again with the CHOP settings between slice 1's start
   and the end.
-- **Slice pad colors** from LiveSP16. In SLICE mode each pad shows its slice color. In SLICE › CUTS, select a slice
-  with knob 1 or hit its pad, then turn knob 6 for PAD COLOR. AUTO cycles the palette in slice order.
-  Colors are saved in the project and follow the slice when cuts are moved. To light every SLICE pad in the track's
-  color instead, set **SLICE PAD COLOR** in UTILITY › PADS & STRIP to TRACK COLOR. The default is PER SLICE. The
-  setting is kept on the machine, and the slices' saved colors stay in the project.
+- **Slice pad colors.** In SLICE mode the pads light in the track's color, as in the stock software. To give a slice a
+  color of its own (from LiveSP16), select it in SLICE › CUTS with knob 1 or hit its pad, then turn knob 6 for PAD COLOR.
+  AUTO takes it off again. Colors are saved in the project and follow the slice when cuts are moved. To give every slice
+  a different color in slice order, set **SLICE PAD COLOR** in UTILITY › PADS & STRIP to PER SLICE. The default is TRACK
+  COLOR. The setting is kept on the machine.
 - **AUTO SLICE** finds the hits from the current first slice to the end. It shows the cuts before APPLY
   makes them, and slice step locks follow in one undo. In SAMPLING/EDIT, **AUTO TRIM** removes quiet ends from the
   selection and **REVERSE SELECTION** renders it backwards to a new file. Every edit in EDIT keeps the sample's

@@ -308,10 +308,10 @@ constexpr Setting kSettings[] = {
     // like every lamp (surface::mutedPadLevel; app/SurfaceHost).
     choice("lamps.mutedBrightness", "MUTE LED BRIGHTNESS", lMutedBrightness, 0),
     choice("lamps.motionSteps", "MOTION STEP LEDS", lOffOn, 0, Kind::Bool),
-    // SLICE PAD COLOR (own, requested: "some users dont like the colored slices"): in SLICE pad mode each pad lights in
-    // its slice's colour (PER SLICE, the default and what older settings files get) or all in the track's colour
-    // (TRACK COLOR). The slices' saved colours stay in the project either way (surface::LampModel; app/SurfaceHost).
-    choice("lamps.slicePadColour", "SLICE PAD COLOR", lSlicePadColour, 0),
+    // SLICE PAD COLOR (own): in SLICE pad mode each pad lights in the track's colour (TRACK COLOR, the default: as
+    // stock, and a palette of sixteen would look like TRACK mode's pads) or in its slice's (PER SLICE). A slice given a
+    // PAD COLOR of its own shows it either way (surface::LampModel; app/SurfaceHost).
+    choice("lamps.slicePadColour", "SLICE PAD COLOR", lSlicePadColour, 1),
     // Flash on steps and MIDI notes as well as presses in PLAY, TRACK and MUTE (surface::LampModel).
     choice("lamps.trigFlash", "PAD TRIG FLASH", lOffOn, 1, Kind::Bool),
     // ---- the display and power (manual p.43–44; app/PowerHost, domain/PowerPolicy)

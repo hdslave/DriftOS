@@ -1,6 +1,7 @@
 // A platform with USB sticks, for the tests of what the app writes to them.
 #pragma once
 
+#include "hal/Input.h"
 #include "hal/Platform.h"
 
 #include <filesystem>
@@ -27,10 +28,13 @@ public:
     hal::AudioSystem& audio() noexcept override { return base_->audio(); }
     hal::MidiSystem& midi() noexcept override { return base_->midi(); }
     hal::Storage& storage() noexcept override { return storage_; }
+    hal::Panel* panel() noexcept override { return attached; }
     hal::Power& power() noexcept override { return base_->power(); }
     hal::Sensors& sensors() noexcept override { return base_->sensors(); }
     hal::SystemTuning& tuning() noexcept override { return base_->tuning(); }
     base::threads::ThreadMap& threadMap() noexcept override { return base_->threadMap(); }
+
+    hal::Panel* attached = nullptr; // the test's own keys and lamps
 
 private:
     class Storage final : public hal::Storage

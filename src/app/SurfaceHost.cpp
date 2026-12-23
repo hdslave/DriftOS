@@ -672,6 +672,7 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
             const auto first = static_cast<std::size_t>(v->area * v->areaStride);
             for (std::size_t pad = 0; pad < lf.sliceColours.size() && first + pad < v->starts.size(); ++pad)
                 lf.sliceColours[pad] = v->colours[first + pad];
+            lf.sliceColoursPicked = static_cast<std::uint16_t>(v->colourOverrides >> first);
         }
     lf.afsActive = shell_.values().spec("afs.active") != nullptr && shell_.values().get("afs.active", 0) >= 0.5f;
     surface::LampFrame f;

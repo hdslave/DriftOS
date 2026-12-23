@@ -734,7 +734,7 @@ Open **CUTS**. A tap on the waveform never moves a cut.
 2. **GRID SLICE** divides what remains into equal pieces. If you have moved cuts, or set pad colors or slice sounds, it names what the new grid replaces and asks first. SNAP CUTS TO ZERO moves each cut to the nearest zero crossing. Slice steps follow their audio to the new slices.
 3. **AUTO SLICE** finds attacks and skips leading silence. Turn SENSITIVITY until the cuts you see are right, then tap APPLY.
 4. To cut by hand, tap the place and check the green line. Knob 2 refines it. **CUT HERE** cuts there. With **TAP TO CUT** lit, each tap cuts. **JOIN** adds the selected slice to the one before it.
-5. Drag the START and END grips of the selected slice, or turn knobs 3 and 4. For a small move use the knobs, SHIFT or the selector's zoom. Knob 6 sets PAD COLOR.
+5. Drag the START and END grips of the selected slice, or turn knobs 3 and 4. SHIFT and the selector's zoom make small moves. Knob 6 sets PAD COLOR (AUTO: the track's).
 
 ## Slice sounds and steps {slicesound}
 

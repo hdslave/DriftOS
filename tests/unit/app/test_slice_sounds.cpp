@@ -1,8 +1,12 @@
 // A slice's own sound in the application's wiring: the commands and the view "slices", the one table an edit installs in
 // the engine, a slice played under a finger (slice.play), as a key is (note.audition), and its copies on the pads.
 #include "unit/app/SliceRig.h"
+#include "unit/app/StickPlatform.h"
 
 #include "engine/voice/SliceMap.h"
+#include "surface/LampRules.h"
+
+#include <map>
 
 using slice_test::Rig;
 
@@ -295,4 +299,66 @@ TEST_CASE("app: a slice copied to a pad says so, and what is left to do", "[slic
     REQUIRE(r.bus.undo());
     CHECK(r.track(11) == before);
     CHECK(r.track(12).playback.sample.empty());
+}
+
+namespace
+{
+struct Lamps final : hal::Panel
+{
+    std::map<hal::Control, hal::Rgb> lit;
+    hal::PanelCaps caps() const noexcept override
+    {
+        hal::PanelCaps c;
+        c.lamps = true;
+        return c;
+    }
+    base::Result<void> start(hal::TriggerSink*) override { return {}; }
+    void stop() override {}
+    bool pop(hal::ControlEvent&) noexcept override { return false; }
+    void setLamp(hal::Control c, hal::Rgb rgb, std::uint8_t) noexcept override { lit[c] = rgb; }
+    void commitLamps() noexcept override {}
+};
+} // namespace
+
+// As on stock, whose slices have no colours: the pads are the track's colour, not those of sixteen tracks.
+TEST_CASE("app: SLICE mode lights the pads in the track's colour, a slice with its own PAD COLOR in that", "[slice][colour]")
+{
+    Lamps lamps;
+    auto native = hal::createPlatform({{"data_root", (slice_test::fs::path(APP_ARTIFACT_DIR) / "app" / "slice-lamps-root").string()}});
+    REQUIRE(native.ok());
+    StickPlatform platform(std::move(native.value()), {}, false, {});
+    platform.attached = &lamps;
+    Rig r("slice-lamps", &platform);
+    const auto pads = [&] {
+        r.now += 1000;
+        r.gui->surface().frame(r.now, nullptr);
+        std::vector<hal::Rgb> out;
+        for (int pad = 0; pad < base::kPads; ++pad)
+            out.push_back(lamps.lit[static_cast<hal::Control>(static_cast<int>(hal::Control::Pad1) + pad)]);
+        return out;
+    };
+    const auto colour = [](int index) {
+        const auto rgb = surface::ledColour(index);
+        return hal::Rgb {static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
+                         static_cast<std::uint8_t>(rgb)};
+    };
+    r.set(params::ParamId::TrackColour, 9);
+    r.press(hal::Control::PadModeSlice);
+    const auto one = pads();
+    CHECK(one == std::vector<hal::Rgb>(base::kPads, colour(9)));
+
+    REQUIRE(r.cmd("slice.setCount", 0, 32));
+    REQUIRE(r.cmd("slice.setColour", 0, 18, 3));
+    r.blocks(4);
+    CHECK(pads() == one); // slice 19 is not among the first sixteen
+    REQUIRE(r.cmd("slice.area", 0, 1));
+    r.blocks(4);
+    auto second = one;
+    second[2] = colour(3);
+    REQUIRE(second[2] != one[2]);
+    CHECK(pads() == second);
+
+    REQUIRE(r.cmd("slice.setColour", 0, 18, -1));
+    r.blocks(4);
+    CHECK(pads() == one); // AUTO again
 }
