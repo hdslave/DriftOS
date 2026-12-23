@@ -22,21 +22,20 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 ## Prepare the stick {install}
 
-DriftOS runs from a USB stick. Back up the entire stick before you start. It may hold the only copy of a project or recording.
+DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 
-### Install with DriftOS Setup
+### Format and fill a new stick
 
-1. Use a FAT32 stick with free space. Download **DriftOS Setup** for Mac, Windows or Linux from the [0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). Use the installer from this release when upgrading. Setup keeps the existing format and backs up the files it replaces.
-2. Open Setup and select the stick and **0.0.7**.
-3. For an offline install, download **driftos-0.0.7-stick.zip** and **driftos-0.0.7.sha256** from the same release. Select both through **Use a downloaded ZIP** in Setup.
-4. Select **Review changes**. Check the destination, retained menu and plug-ins. Choose **Install now** or **Update now**, confirm and wait for verification. After an interruption, reconnect the stick to the computer and choose **Recover update** before using it.
-5. Copy your three sounds to **Samples/First Beat/** at the stick root. Create the folders if necessary. Eject the stick from the computer.
+1. On your computer, open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and download the file that ends in **-stick.zip**.
+2. Format the stick as **FAT32**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick, then **Erase** with **Master Boot Record** and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest.
+3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin** and **driftos** side by side at the top level, beside the folder **driftos-system** (**driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names.
+4. Copy your three sounds to **Samples/First Beat/** on the stick. Create the folders if necessary. Eject the stick from the computer.
 
-### Install by hand
+### Update a stick
 
-On an empty, backed-up stick, extract the stick ZIP at the root. Look for **autoexec.bin** and **driftos** side by side. Copy your sounds as in step 5.
+Copy the whole stick to your computer first. Extract the new ZIP there. Drag **autoexec.bin**, **driftos** and **driftos-system** onto the stick, always all three, and choose **Replace**. Nothing of yours is in them, so this is safe on a Mac too. Keep your own files out of **driftos-system**.
 
-> **Updating an existing library?** Unpack into a temporary folder and merge the files individually. Replacing a whole folder can erase its contents. Keep your settings, custom plug-ins, edited MIDI presets and a copy of your menu.
+> **No driftos-system in the ZIP?** Then it is 0.0.7 or earlier. Don't drag it onto a stick with your files, because Finder on a Mac would replace your **driftos-data** and **Plugins** folders. For every step and help with a stick that won't start, see the [project guide](https://github.com/hdslave/DriftOS#run-on-the-sp-16).
 
 ## Start up and create a project {boot}
 
@@ -908,7 +907,7 @@ Choose **EXTERNAL SYNTH** if you want a profile for the instrument and a return 
 3. Play a note. Use the AUDIO knobs for volume, pan, send and OUT ASSIGN. Insert effects process the return. The MIXER still shows the MIDI mixer for this track.
 4. If pitch changes work and knobs do nothing, inspect the hardware synth's CC receive setting. Access Virus profiles, for example, expect controller data on LoPage or Page A according to model.
 
-A missing profile after an update can mean Setup preserved a customized **MIDI/presets.tsv**. Compare it with the matching package before replacing it. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
+A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **driftos-data/driftos/**. Compare it with the one in **driftos-system/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
 
 ## Play from a MIDI keyboard {keyboard}
 
@@ -959,7 +958,7 @@ In TRACK MENU tap a slot once for its knobs and again to open the page. Choose *
 
 CLAP and LV2 add instruments and effects. Each platform needs builds made for its architecture and operating system.
 
-1. Place an SP-16 CLAP build or complete LV2 bundle under **Plugins/** at the stick root. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
+1. Place an SP-16 CLAP build or complete LV2 bundle under **Plugins/** at the stick root. If the ZIP holds a **Plugins** folder, copy only what is inside it, because a Mac would replace your whole folder. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
 2. Set an empty track to **PLUGIN**. In TRACK MENU choose **SELECT PLUGIN**, pick an instrument, then strike its pad. An audio effect belongs under SELECT FX > PLUGIN instead.
 3. Open the **PLUGIN** card for its controls or canvas. Choose **SET SCALE** in TRACK MENU to set the pad register and starting note. SHIFT gives fine steps or parameters 7 and 8 where supported. LV2 uses the encoders.
 4. A plug-in that plays your own files can open **BROWSE** for them. Push the selector to load a file into the plug-in. Tap the on-screen BACK button to return to it. Files it cannot read are greyed out.
@@ -971,7 +970,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-These fourteen plug-ins come with the updated 0.0.7 USB package. Check **driftos-data/driftos-docs/PLUGINS.txt** on your stick for installed versions. Find manuals and notices in **PluginDocs/**.
+These fourteen plug-ins come with the updated 0.0.7 USB package. On your stick, **driftos-system/docs/PLUGINS.txt** lists the installed versions, and **driftos-system/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
@@ -1376,7 +1375,7 @@ A stick can become read-only after a file-system error. DriftOS can still open i
 Keep a native **.sixteen** project as the working master. Export a package to move music to the original SP-16 software or another compatible tool.
 
 | OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
-| SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to the root. Move the package to PIONEER DJ SAMPLER/Projects/ before opening it in stock. Confirm replacements and wait for completion. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
+| SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to PIONEER DJ SAMPLER/Projects/, where stock opens it. Confirm replacements and wait for completion. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |
 
@@ -1394,8 +1393,8 @@ RENDER AUDIO works offline. Use it for a finished stereo mix, separate tracks or
 
 1. Open **PROJECT > RENDER AUDIO**. Choose OUT1-2 MASTER or other routed stereo pairs. **INDIVIDUAL TRACKS** renders selected stems with their inserts.
 2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves a pattern's remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
-3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. EXTERNAL writes to **RenderedAudio/** at the root of a USB stick, and RENDER asks which one if several are connected. TO TRACK needs one empty track per file. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
-4. Press **RENDER**, wait for analysis and audition the result. RENDER waits for samples that are still loading, and names those that are missing. Library renders appear under **RenderedAudio/** in the DriftOS data folder. Wait for the result before taking a stick out. The live mix is muted while rendering. CANCEL stops the operation.
+3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. EXTERNAL writes to **Samples/RenderedAudio/** on a USB stick, and RENDER asks which one if several are connected. TO TRACK needs one empty track per file. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
+4. Press **RENDER**, wait for analysis and audition the result. RENDER waits for samples that are still loading, and names those that are missing. Library renders appear under **Samples/RenderedAudio/** on the boot stick. Wait for the result before taking a stick out. The live mix is muted while rendering. CANCEL stops the operation.
 
 > Before delivering stems, line them up at the same start and compare with the mix. Earlier builds rendered every sliced sample as 16 equal pieces and left TIME STRETCH WAVE tracks silent. If your cuts differ or a track uses WAVE, render the mix and its stems again together. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
 
@@ -1544,7 +1543,7 @@ For interactive listening exercises and comparisons with the original SP-16 soft
 
 ### Credits and licence
 
-The stick includes LV2 and Serd notices in **driftos-data/driftos-docs/licenses/**. The standalone executable comes with a separate notices file.
+The stick includes LV2 and Serd notices in **driftos-system/docs/licenses/**. The standalone executable comes with a separate notices file.
 
 This manual and the DriftOS imagery follow the repository's AGPL-3.0-only license. Inter and JetBrains Mono are distributed under the SIL Open Font License.
 

@@ -213,10 +213,12 @@ void sortEntries(std::vector<Entry>& entries, SortOrder sort)
     });
 }
 
-base::Result<void> SampleLibrary::setRoot(const fs::path& root)
+base::Result<void> SampleLibrary::setRoot(const fs::path& root, bool userFoldersElsewhere)
 {
-    for (const char* sub : kLayout)
+    for (const std::string_view sub : kLayout)
     {
+        if (userFoldersElsewhere && sub != "System")
+            continue;
         std::error_code ec;
         fs::create_directories(root / sub, ec);
         if (! isDir(root / sub))
@@ -352,7 +354,12 @@ std::vector<Entry> SampleLibrary::listIn(const std::vector<Location>& locations,
     if (aliasPath.empty())
     {
         for (const auto& l : locations) // locations keep their order: library first
+        {
+            // On a boot stick the library only has folders that an earlier version filled (setRoot).
+            if (l.alias == kLibPrefix && locations.size() > 1 && countChildren(l.root, true) == 0)
+                continue;
             out.push_back(folderEntry(displayName(l), l.root, l.alias, l.removable));
+        }
         return out;
     }
     const auto split = splitAlias(aliasPath);

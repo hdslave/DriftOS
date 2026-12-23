@@ -363,12 +363,12 @@ TEST_CASE("Frame area: RENDER AUDIO to EXTERNAL writes the files on the USB stic
         CHECK(s.written == 2);
         // The second batch keeps the first one's files.
         const auto number = std::to_string(batch);
-        const auto stem = rig.stick() / "RenderedAudio" / ("Untitled_01_01_T03_" + number + ".wav");
-        CHECK(fs::file_size(rig.stick() / "RenderedAudio" / ("Untitled_01_01_" + number + ".wav")) == 44 + 88200 * 6);
+        const auto stem = rig.stick() / "Samples" / "RenderedAudio" / ("Untitled_01_01_T03_" + number + ".wav");
+        CHECK(fs::file_size(rig.stick() / "Samples" / "RenderedAudio" / ("Untitled_01_01_" + number + ".wav")) == 44 + 88200 * 6);
         CHECK(fs::file_size(stem) == 44 + 88200 * 6); // 24-bit stereo, 1 bar
         CHECK(s.lastFile == stem.string());
     }
-    CHECK(std::distance(fs::directory_iterator(rig.stick() / "RenderedAudio"), {}) == 4); // nothing half-written
+    CHECK(std::distance(fs::directory_iterator(rig.stick() / "Samples" / "RenderedAudio"), {}) == 4); // nothing half-written
     CHECK_FALSE(fs::exists(rig.dir / "data" / "RenderedAudio"));
 
     rig.request.destination = 0; // LIBRARY is where it was
@@ -421,18 +421,19 @@ TEST_CASE("Frame area: RENDER AUDIO to EXTERNAL says why it cannot", "[render][e
         CHECK(s.written == 1);
         CHECK(s.error == "The selected USB stick is no longer available");
         CHECK(fs::is_empty(rig.stick()));
-        CHECK(fs::exists(rig.dir / "first" / "RenderedAudio" / "Untitled_01_01_1.wav"));
+        CHECK(fs::exists(rig.dir / "first" / "Samples" / "RenderedAudio" / "Untitled_01_01_1.wav"));
     }
     SECTION("the folder cannot be made")
     {
         StickRig rig("external-blocked");
-        std::ofstream(rig.stick() / "RenderedAudio") << "a file with the folder's name";
+        fs::create_directories(rig.stick() / "Samples");
+        std::ofstream(rig.stick() / "Samples" / "RenderedAudio") << "a file with the folder's name";
         rig.choose();
         REQUIRE(rig.host->start(rig.request));
         rig.run(99);
         CHECK(rig.host->status().failed);
         CHECK(rig.host->status().written == 0);
-        CHECK(rig.host->status().error == "The USB stick has a file named RenderedAudio where the folder goes");
+        CHECK(rig.host->status().error == "The USB stick has a file where the folder Samples/RenderedAudio goes");
         CHECK_FALSE(rig.host->status().busy);
     }
 }

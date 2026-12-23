@@ -1,8 +1,8 @@
 // RENDER AUDIO (REN-001…021): the screen's RenderHost over domain::render. A batch is one job per target (MIX first,
 // then the tracks in number order), each rendered on its own offline engine from a copy of the project and the
 // document's decoded samples, a few milliseconds of blocks per UI frame (the frame hook), then written as WAV into
-// <library>/RenderedAudio through the store's atomic writer, or with EXTERNAL (REN-003) into RenderedAudio at the root
-// of the USB stick chosen. The batch holds that stick's folder open: no other stick can take its device number, so one
+// <library>/RenderedAudio through the store's atomic writer, or with EXTERNAL (REN-003) into Samples/RenderedAudio on
+// the USB stick chosen. The batch holds that stick's folder open: no other stick can take its device number, so one
 // swapped in meanwhile is always told apart, and nothing is written to it.
 // TO TRACK (REN-004) then puts the batch's files on the current scene's free SAMPLE tracks in one undo step (the pool
 // gains them; the sample hook loads them). A batch that wrote files ends once the open project's recovery copy is
@@ -47,6 +47,7 @@ namespace rd = domain::render;
 namespace fs = std::filesystem;
 
 constexpr const char* kFolder = "RenderedAudio";
+constexpr const char* kStickFolder = "Samples/RenderedAudio"; // EXTERNAL: where the boot stick has its renders too
 
 class RenderValues final : public gui::ParamSource
 {
@@ -94,7 +95,7 @@ public:
             stick = choice_;
             held.emplace(std::move(there.value()));
         }
-        const auto dir = stick ? stick->root / kFolder : folder();
+        const auto dir = stick ? stick->root / kStickFolder : folder();
         if (dir.empty())
             return refuse("The library is not available");
         const auto& p = c_.bus->project();
@@ -163,7 +164,10 @@ public:
     const gui::screens::RenderStatus& status() const override { return status_; }
     std::string_view destinationName(bool external) const override
     {
-        return external ? std::string_view("USB / RenderedAudio") : std::string_view("Library / RenderedAudio");
+        if (external)
+            return "USB / Samples / RenderedAudio";
+        const bool stick = c_.document != nullptr && ! c_.document->bootUsbRoot().empty();
+        return stick ? "Samples / RenderedAudio" : "Library / RenderedAudio";
     }
     std::vector<std::string> usbTargets(std::string& why) override
     {
@@ -270,15 +274,17 @@ private:
             return there.error();
         const auto root = fs::path(held_->path());
         std::error_code ec;
-        fs::create_directories(root / kFolder, ec);
+        const auto folder = root / kStickFolder;
+        fs::create_directories(folder, ec);
         if (ec)
-            return base::Error {"The USB stick has a file named RenderedAudio where the folder goes", ec.message(),
+            return base::Error {"The USB stick has a file where the folder Samples/RenderedAudio goes", ec.message(),
                                 ec == std::errc::file_exists || ec == std::errc::not_a_directory ? 0 : ec.value()};
-        const auto file = rd::fileFor(root / kFolder, projectName(), job);
+        const auto file = rd::fileFor(folder, projectName(), job);
         if (auto w = rd::writeWav(file, r, job.bitDepth, job.normalize, peakDb); ! w)
             return w.error();
-        if (auto synced = base::os::syncDirectory(root.string()); ! synced)
-            return synced.error();
+        for (const auto& changed : {folder.parent_path(), root}) // the folders may be new
+            if (auto synced = base::os::syncDirectory(changed.string()); ! synced)
+                return synced.error();
         if (const auto still = openStick(*stick_); ! still)
             return still.error();
         return dir_ / file.filename();
@@ -389,8 +395,8 @@ private:
     }
     fs::path folder() const
     {
-        if (c_.samples != nullptr && ! c_.samples->tracks().roots().library.empty())
-            return c_.samples->tracks().roots().library / kFolder;
+        if (c_.samples != nullptr && ! c_.samples->rendersDirectory().empty())
+            return c_.samples->rendersDirectory();
         if (c_.document != nullptr)
             return c_.document->dataDir() / kFolder;
         return {};

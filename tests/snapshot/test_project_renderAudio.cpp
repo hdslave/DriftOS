@@ -131,7 +131,7 @@ public:
     const gui::screens::RenderStatus& status() const override { return status_; }
     std::string_view destinationName(bool external) const override
     {
-        return external ? std::string_view("USB / RenderedAudio") : std::string_view("Library / RenderedAudio");
+        return external ? std::string_view("USB / Samples / RenderedAudio") : std::string_view("Library / RenderedAudio");
     }
     std::vector<std::string> usbTargets(std::string& why) override
     {
@@ -225,7 +225,7 @@ TEST_CASE("snapshot.project_renderAudio: EXTERNAL renders to a USB stick", "[sna
     CHECK(page.renders.chosen == -1);
     page.end();
     page.external();
-    CHECK(page.shows("1 file \xE2\x86\x92 USB / RenderedAudio"));
+    CHECK(page.shows("1 file \xE2\x86\x92 USB / Samples / RenderedAudio"));
 
     page.render();
     CHECK(page.shows("No USB stick: insert one to render to it"));

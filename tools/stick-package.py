@@ -31,6 +31,13 @@ BOOT_IMAGE = "autoexec.bin"
 BOOT_SECTOR = 512
 PLUGIN_DOCS = "PluginDocs"
 PLUGIN_DOC_FILES = {"INSTALL.txt", "README.md", "THIRD_PARTY.md"}
+# The one folder of the ZIP (src/base/PackageFolder.h). Finder's Replace deletes the old folder with everything in it,
+# so a folder of the ZIP must never be one a user can have files in: Projects, Samples, Presets, Plugins, PluginDocs,
+# driftos-data and any other. check_layout() refuses them.
+PACKAGE_FOLDER = "driftos-system"
+PACKAGE_NOTE = "DO-NOT-PUT-YOUR-FILES-HERE.txt"
+PACKAGE_CONTENTS = ("Plugins", "MIDI", "Chords", "docs")
+BUNDLED_DOCS = "docs/plug-ins"  # in PACKAGE_FOLDER, one folder per plug-in: its manual and licenses
 RETIRED_COLUMNS = ("old file", "replacement", "release", "sha256")
 MAX_RELEASE_BYTES = 200 * 1024 * 1024
 PROJECT = re.compile(r"^\s*project\(\s*([a-z][a-z0-9-]*)\s+VERSION\s+([0-9][0-9A-Za-z.+-]*)", re.M)
@@ -191,10 +198,24 @@ def fetch_release(pin: dict[str, str], local: pathlib.Path | None, cache: pathli
     return data
 
 
-def check_plugin_path(info: zipfile.ZipInfo, used: dict[str, tuple[str, bool]], name: str) -> list[str]:
+def is_dragged_form(archive: zipfile.ZipFile) -> bool:
+    """Whether a release ZIP holds what the user drags into Plugins/: <File>.clap and at most one folder (sp16plugins
+    SPEC 2.5). Releases made before that rule unzip at the root of the stick, under Plugins/ and PluginDocs/."""
+    return not {info.orig_filename.split("/")[0] for info in archive.infolist()} & {"Plugins", PLUGIN_DOCS}
+
+
+def check_plugin_path(info: zipfile.ZipInfo, used: dict[str, tuple[str, bool]], name: str,
+                      dragged: bool = False) -> list[str]:
+    """The member's place under Plugins/ or PluginDocs/. In the dragged form <Folder>/docs/ becomes
+    PluginDocs/<Folder>-docs/."""
     path = info.orig_filename
     directory = info.is_dir()
     parts = (path[:-1] if directory else path).split("/")
+    if dragged:
+        if len(parts) > (1 if directory else 2) and parts[1] == "docs":
+            parts = [PLUGIN_DOCS, f"{parts[0]}-docs", *parts[2:]]
+        else:
+            parts = ["Plugins", *parts]
     mode = stat.S_IFMT(info.external_attr >> 16) if info.create_system in (3, 19) else 0
     parents = parts if directory else parts[:-1]
     if (parts[0] not in ("Plugins", PLUGIN_DOCS) or (not directory and len(parts) < 2)
@@ -206,6 +227,15 @@ def check_plugin_path(info: zipfile.ZipInfo, used: dict[str, tuple[str, bool]], 
         raise Refused(f"{name}: invalid release path {path!r}")
     reserve_plugin_path(parts, directory, used, name)
     return parts
+
+
+def bundled_docs_path(path: str, plugin: str) -> str | None:
+    """Where a plug-in's document goes in PACKAGE_FOLDER: docs/plug-ins/<plug-in>/, None for one that is left out. An
+    INSTALL.txt says how to add the plug-in to a stick, which is done here, and to another place."""
+    parts = path.split("/")
+    if parts[0] != PLUGIN_DOCS:
+        return path
+    return None if parts[2:] == ["INSTALL.txt"] else "/".join([BUNDLED_DOCS, plugin, *parts[2:]])
 
 
 def reserve_plugin_path(parts: list[str], directory: bool, used: dict[str, tuple[str, bool]], name: str) -> None:
@@ -223,7 +253,7 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
     cache = ROOT / "build" / "plugins"
     license_text = (ROOT / "LICENSE-hdslave-plugins.txt").read_bytes()
     used = {}
-    lines = ["Bundled SP-16 CLAP releases", ""]
+    lines = [f"Bundled SP-16 CLAP releases. The paths are inside {PACKAGE_FOLDER}/.", ""]
     for pin in pins:
         name = pin["plugin"]
         docs_folder = pin["docs_folder"]
@@ -236,8 +266,12 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
         shared_docs_folder = None
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             members = []
+            dragged = is_dragged_form(archive)
+            tops = {info.orig_filename.split("/")[0] for info in archive.infolist() if "/" in info.orig_filename}
+            if dragged and len(tops) > 1:
+                raise Refused(f"{name}: other files must be under one folder, not {', '.join(sorted(tops))}")
             for info in archive.infolist():
-                parts = check_plugin_path(info, used, name)
+                parts = check_plugin_path(info, used, name, dragged)
                 if parts[0] == PLUGIN_DOCS and (len(parts) > 1 or not info.is_dir()):
                     if (len(parts) < (2 if info.is_dir() else 3)
                             or len(parts[1]) <= 5 or not parts[1].endswith("-docs")
@@ -250,11 +284,11 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
 
             relocate_legacy = docs_folder and not any(parts[0] == PLUGIN_DOCS for _, parts in members)
             for info, parts in members:
-                path = info.filename
+                path = "/".join(parts)
                 body = archive.read(info)
                 if parts[0] == "Plugins":
                     if path.translate(ASCII_LOWER).endswith(".clap"):
-                        if len(parts) not in (2, 3) or clap is not None:
+                        if len(parts) not in ((2,) if dragged else (2, 3)) or clap is not None:
                             raise Refused(f"{name}: expected one .clap in Plugins/ or one level below")
                         check_arm(body, path, (3,))
                         if hashlib.sha256(body).hexdigest() != pin["clap_sha256"]:
@@ -279,7 +313,8 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
                     license_path = path
                 elif not licenses_sha and license_path is None and parts[-1] == "LICENSE.txt" and body == license_text:
                     license_path = path
-                files[path] = (body, 0o755 if path == clap else 0o644)
+                if target := bundled_docs_path(path, name):
+                    files[target] = (body, 0o755 if path == clap else 0o644)
         if clap is None or license_path is None:
             raise Refused(f"{name}: release must contain a CLAP binary and {required}")
         if relocate_legacy and (support_folder != docs_folder or clap.startswith(f"Plugins/{docs_folder}/")):
@@ -287,15 +322,13 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
         lines += [f"{name} {pin['version']}",
                   f"https://github.com/{pin['repository']}/releases/tag/{pin['tag']}",
                   f"{clap}  SHA-256 {pin['clap_sha256']}",
-                  f"{pin['asset']}  SHA-256 {pin['zip_sha256']}", license_path, ""]
+                  f"{pin['asset']}  SHA-256 {pin['zip_sha256']}", bundled_docs_path(license_path, name), ""]
     return "\n".join(lines)
 
 
-def retired_text(path: pathlib.Path, files: dict[str, tuple[bytes, int]]) -> bytes:
-    """The list of old file names and their replacements (RETIRED.tsv). DriftOS Setup removes an old file when the
-    package holds its replacement (tools/driftos-setup/setup_core.py, retired_files)."""
-    text = path.read_bytes()
-    for number, line in enumerate(text.decode("utf-8").splitlines(), 1):
+def check_retired(path: pathlib.Path, files: dict[str, tuple[bytes, int]]) -> None:
+    """A plug-in with a new file name must not be bundled under both names (retired-plugins.tsv)."""
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
         fields = line.split("\t")
@@ -304,7 +337,45 @@ def retired_text(path: pathlib.Path, files: dict[str, tuple[bytes, int]]) -> byt
         old, replacement = fields[:2]
         if old in files and replacement in files:
             raise Refused(f"{old} is bundled beside its replacement {replacement}")
-    return text
+
+
+def check_layout(names: list[str], app: str) -> None:
+    """Dragging the ZIP's contents onto a stick must be safe even where the computer replaces whole folders: beside the
+    app and the boot menu there is only PACKAGE_FOLDER, with nothing in it but what DriftOS brings."""
+    seen = set()
+    for path in names:
+        parts = path.removesuffix("/").split("/")
+        if (any(part in ("", ".", "..") or part.endswith((" ", ".")) or not part.isprintable()
+                or any(ch in INVALID_PATH_CHARS for ch in part) for part in parts)):
+            raise Refused(f"stick ZIP: invalid path {path!r}")
+        if path.casefold() in seen:
+            raise Refused(f"stick ZIP: {path} appears twice")
+        seen.add(path.casefold())
+        if path in (app, BOOT_IMAGE):
+            continue
+        if parts[0] != PACKAGE_FOLDER:
+            raise Refused(f"stick ZIP: {path} is outside {PACKAGE_FOLDER}/. Replacing {parts[0]} on a stick could delete "
+                          "a user's files")
+        if len(parts) == 1 and path.endswith("/") or path == f"{PACKAGE_FOLDER}/{PACKAGE_NOTE}":
+            continue
+        if len(parts) < 2 or parts[1] not in PACKAGE_CONTENTS or (len(parts) == 2 and not path.endswith("/")):
+            raise Refused(f"stick ZIP: unexpected {path}. {PACKAGE_FOLDER}/ holds only {', '.join(PACKAGE_CONTENTS)}")
+    for path in (app, BOOT_IMAGE, f"{PACKAGE_FOLDER}/{PACKAGE_NOTE}", f"{PACKAGE_FOLDER}/docs/INSTALL.txt"):
+        if path.casefold() not in seen:
+            raise Refused(f"stick ZIP: {path} is missing")
+
+
+def note_text(display: str) -> str:
+    return f"""Do not put your own files in this folder.
+
+{PACKAGE_FOLDER} holds the files that come with {display}. Every update replaces the whole folder, and whatever else is
+in it can be deleted.
+
+Your files belong at the top level of the stick, where an update leaves them alone:
+Projects/   Samples/   Presets/   Plugins/ (plug-ins you add)   driftos-data/ (settings)
+
+How to install, update and start {display}: docs/INSTALL.txt
+"""
 
 
 def read_bootmenu_pin(path: pathlib.Path) -> dict[str, str]:
@@ -447,55 +518,77 @@ def install_text(ident: dict, pins: list[dict[str, str]]) -> str:
     source = source_url(ident) or repo
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
-Use DriftOS Setup for guided installation and file-level updates on a FAT32 USB stick. Choose the Mac universal
-ZIP (Intel or Apple Silicon), Windows x64 EXE or Linux x64 archive from {repo}/releases.
-Back up your library separately. Never format a stick that contains your music.
+Install on a new stick
+1. Use a USB flash drive formatted as FAT32. If yours already is, skip this step: DriftOS goes beside what is on it.
+   Formatting erases the drive, so copy off anything you need first. A drive of 32 GB or less is easiest.
+   Windows: right-click the drive in This PC, choose Format and set File system to FAT32.
+   Mac: in Disk Utility choose View > Show All Devices, select the stick, then Erase with Master Boot Record and
+   MS-DOS (FAT).
+   Linux: format it as FAT in Disks or the file manager.
+2. Extract {name}-{version}-stick.zip on your computer. Drag everything inside the extracted folder onto the stick:
+   {BOOT_IMAGE} (the boot menu), {name} and the folder {PACKAGE_FOLDER}. All three must be at the top level of the
+   stick, with exactly those names.
+3. Eject the stick on the computer.
 
-Select the stick in Setup. Choose the published release, or choose Use a downloaded ZIP and select
-{name}-{version}-stick.zip and {name}-{version}.sha256 from the same release or build. For a GitHub Actions
-build, extract the outer stick-package archive on your computer first. Keep the inner stick ZIP intact.
-Setup installs the version it includes without an internet connection.
+Boot into {display}
+1. Start the SP-16 without the stick and wait for the stock application to reach its home screen.
+2. Insert the stick. In the boot menu turn SELECT to {display} and press it.
+3. Check UTILITY > INFORMATION > Version No. for {version}.
+4. To switch off, hold rear POWER until the unit is off. Leave the stick in place until then.
+Nothing is installed on the SP-16. Without the stick it starts the stock software. SHIFT + BACK held for 2 seconds
+returns from {display} to the boot menu, where BACK twice starts the stock software.
 
-Choose Review changes, then Install now or Update now and confirm. Setup backs up overwritten files on the
-computer and stick. When a bundled plug-in has a new file name, Setup backs up the old file and removes it once the
-new one is installed. It keeps and names an old file that it does not recognize or cannot remove. Check any
-unknown boot menu or conflicting files it kept before starting the SP-16. Wait for verification and eject the
-stick safely. If a copy is interrupted, reconnect the stick and choose Recover update before booting the SP-16.
+Update a stick
+1. Never format a stick that contains your music. Copy the stick to your computer first: a stick can fail.
+2. Extract the new ZIP on the computer. Drag {BOOT_IMAGE}, {name} and {PACKAGE_FOLDER} onto the stick, always
+   all three, and choose Replace. On Windows choose Replace the files in the destination.
+3. Eject the stick on the computer and wait until it says the stick can be removed.
+If the copy is interrupted, copy all three again.
 
-For manual installation on an empty, backed-up FAT32 USB stick, unzip this archive at its root. It installs the boot menu ({BOOT_IMAGE}), the {name}
-executable and the bundled CLAP plug-ins, so a blank stick needs nothing else. Keep both files named as they are.
-Start the SP-16 without the stick, wait for the stock application to reach its home screen, then insert the
-stick and select {display}. The boot menu plays the VHS transition while the sampler starts and handles
-rear POWER shutdown. Check UTILITY > INFORMATION > Version No. for {version}. Leave the boot stick in place
-until the SP-16 has powered off. BOOTMENU.txt beside this file gives the menu version, source and license.
+Replacing is safe on Windows, Mac and Linux. The ZIP holds only these three, and none of them holds your files.
+Projects, Samples, Presets, Plugins, {name}-data and everything else on the stick stay as they are.
+Do not put your own files in {PACKAGE_FOLDER}: every update replaces that folder.
+
+Do not drag the ZIP of 0.0.7 or an earlier release onto a stick with your files: it holds folders that a Mac would
+replace together with your files.
+
+Tidy a stick from 0.0.7 or earlier (optional)
+Older releases also put files in Plugins/, {PLUGIN_DOCS}/ and {name}-data/. They can stay: {display} uses the newer copy of
+each plug-in and never deletes anything on its own. If you want a tidier stick, start {display} once, check that your
+projects open, and then delete these on the computer:
+- {name}-data/{name}-docs/, the old documentation.
+- {PLUGIN_DOCS}/, if you added nothing to it.
+- empty folders in {name}-data/{name}/.
+- in Plugins/, only the plug-ins that are also in {PACKAGE_FOLDER}/Plugins/. Keep the ones you added, and any you put
+  there in a newer version. If you use EMBER16 on the same stick, keep them all: version 1.1.3 only looks in Plugins/.
+Keep everything else in {name}-data/: it has your settings, recovery copies and the library of older versions.
+
+If it does not start
+If the stock software stays on the screen, check that the stick is FAT32 and {BOOT_IMAGE} is at its top level.
+If the menu has no {display} row, {name} is missing beside {BOOT_IMAGE}. Copy it and press HOME in the menu.
+Attach bootmenu.log from the stick to a report at {repo}/issues.
+BOOTMENU.txt beside this file gives the menu version, source and license.
 
 Back up your stick before upgrading from hdslaveOS-SP16. Move the old hdslaveos-sp16 executable off the stick
 so the boot menu shows one sampler entry. Leave hdslaveos-sp16-data/ and hdslaveos-sp16.conf in place. The
 bundled boot menu uses that data until you set up a separate {name}-data/{name}/ library, and reads the old
 configuration when {name}.conf is absent.
 
-Unzipping over a stick that already has a boot menu replaces its {BOOT_IMAGE}. If you keep an earlier boot
-menu, see the project README for keeping your existing data and settings. The {display} VHS transition needs
-the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later. Update both {name} and
-{BOOT_IMAGE} together to keep the SP-16 panel link running through USB unmount.
+The {display} VHS transition needs the bundled boot menu, and rear POWER shutdown needs Boot menu v1.3.0 or later. Update
+both {name} and {BOOT_IMAGE} together to keep the SP-16 panel link running through USB unmount.
 
-For a manual update, back up the entire stick and extract the ZIP into a temporary folder on your computer.
-Merge files individually. Preserve custom plug-ins, settings and any edited MIDI/presets.tsv. On a Mac,
-Finder's Replace can delete a whole folder and its contents. Keep {name}-data/ and Plugins/ intact.
-RETIRED.tsv beside this file lists old file names and their replacements. If both files are on the stick, delete
-the old one. Projects and presets are not affected.
-
-The app saves new projects in Projects/ and new samples in Samples/ at the root of the boot stick.
+The app saves new projects in Projects/ and new samples, recordings and renders in Samples/ at the root of the boot stick.
 OPEN and BROWSE still find the earlier library under {name}-data/, which also holds the app settings.
 For optional boot-menu settings, put key=value lines in {name}.conf.
 
-The package installs {plugins} in Plugins/.
-Their documentation and licenses are in {PLUGIN_DOCS}/ at the root of the stick.
-PLUGINS.txt lists the bundled versions and license paths.
+The package brings {plugins}.
+They are in {PACKAGE_FOLDER}/Plugins/, with their documentation and licenses in {PACKAGE_FOLDER}/{BUNDLED_DOCS}/.
+PLUGINS.txt lists the bundled versions and license paths. Put plug-ins you add in Plugins/ at the root of the stick.
+If a plug-in's ZIP holds a Plugins folder, copy what is inside it: a Mac would replace your whole Plugins/ with it.
 For audio troubleshooting, see audio-check/core3-ab.md beside this file.
 Plug-in user presets are stored in Presets/Plugins/.
 
-Read the Quest manual and setup instructions in docs/quest/README.md and README.md in the matching source.
+Read the Quest manual and stick instructions in docs/quest/README.md and README.md in the matching source.
 For the interactive manual, open docs/quest/index.html from that source folder in a browser.
 
 Find the source code at
@@ -508,9 +601,10 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
     check_arm(app, str(app_path), (2, 3))
     check_app_info(app_path, ident)
     name = ident["NAME"]
-    docs = f"{name}-data/{name}-docs"
+    docs = f"{PACKAGE_FOLDER}/docs"
     pins = read_pins(pathlib.Path(os.environ.get("PINS") or ROOT / "tools" / "bundled-plugins.tsv"))
-    files = {name: (app, 0o755), f"{docs}/INSTALL.txt": (install_text(ident, pins).encode(), 0o644)}
+    files = {name: (app, 0o755), f"{docs}/INSTALL.txt": (install_text(ident, pins).encode(), 0o644),
+             f"{PACKAGE_FOLDER}/{PACKAGE_NOTE}": (note_text(ident["DISPLAY_NAME"]).encode(), 0o644)}
     for path, source in NOTICES.items():
         files[f"{docs}/{path}"] = ((ROOT / source).read_bytes(), 0o644)
 
@@ -520,7 +614,7 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
     for profile in sorted((ROOT / "docs/core3-ab").glob("*.conf")):
         files[f"{checks}/core3-ab/{profile.name}"] = (profile.read_bytes(), 0o644)
 
-    files[f"{name}-data/{name}/MIDI/presets.tsv"] = ((ROOT / "resources/midi-guide/presets.tsv").read_bytes(), 0o644)
+    files[f"{PACKAGE_FOLDER}/MIDI/presets.tsv"] = ((ROOT / "resources/midi-guide/presets.tsv").read_bytes(), 0o644)
     bank = pathlib.Path(os.environ.get("MIDI_CHORD_SETS") or ROOT / "resources/chords/Reverie.tsv")
     limit = 1024 * 1024
     with bank.open("rb") as source:
@@ -531,10 +625,13 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
         header = []
     if len(data) > limit or header != ["DriftOS Chords 1"]:
         raise Refused(f"{bank.name}: MIDI_CHORD_SETS must be a UTF-8 DriftOS Chords 1 bank of at most 1 MiB")
-    files[f"{name}-data/{name}/Chords/MIDI.tsv"] = (data, 0o644)
-    files[f"{docs}/PLUGINS.txt"] = (add_plugins(files, pins).encode(), 0o644)
-    files[f"{docs}/RETIRED.tsv"] = (retired_text(ROOT / "tools" / "retired-plugins.tsv", files), 0o644)
+    files[f"{PACKAGE_FOLDER}/Chords/MIDI.tsv"] = (data, 0o644)
+    plugins = {}
+    files[f"{docs}/PLUGINS.txt"] = (add_plugins(plugins, pins).encode(), 0o644)
+    check_retired(ROOT / "tools" / "retired-plugins.tsv", plugins)
+    files.update((f"{PACKAGE_FOLDER}/{path}", entry) for path, entry in plugins.items())
     bootmenu = add_bootmenu(files, docs, ident)
+    check_layout(sorted(files), name)
 
     when = stamp()
     stem = f"{name}-{ident['VERSION']}"
@@ -576,9 +673,16 @@ def main() -> int:
     parser.add_argument("program", nargs="?", type=pathlib.Path, help="unit build of the app")
     parser.add_argument("--identity", action="store_true", help="print the app's executable name and version")
     parser.add_argument("--source-url", action="store_true", help="print the corresponding source URL when available")
+    parser.add_argument("--check-zip", type=pathlib.Path, metavar="ZIP",
+                        help="check that copying a stick ZIP onto a stick cannot replace a folder with a user's files")
     args = parser.parse_args()
     try:
         ident = identity()
+        if args.check_zip:
+            with zipfile.ZipFile(args.check_zip) as archive:
+                check_layout([info.orig_filename for info in archive.infolist()], ident["NAME"])
+            print(f"{args.check_zip}: safe to copy onto a stick")
+            return 0
         if args.identity:
             print(ident["NAME"], ident["VERSION"])
             return 0
