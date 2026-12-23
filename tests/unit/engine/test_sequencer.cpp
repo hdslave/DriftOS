@@ -634,7 +634,7 @@ TEST_CASE("seq.gate: a gated track pairs every On with an Off of its noteId LENG
     const auto offs = r.of(NoteKind::Off, 4);
     REQUIRE(ons.size() == 3);
     REQUIRE(offs.size() == 3);
-    const auto gate = static_cast<std::int64_t>(std::llround(0.25 / r.clock.ppqPerFrame()));
+    const auto gate = frameOf(0.25); // a step's frames, rounded down as its start is
     for (std::size_t i = 0; i < ons.size(); ++i)
     {
         INFO("note " << i);
@@ -647,12 +647,128 @@ TEST_CASE("seq.gate: a gated track pairs every On with an Off of its noteId LENG
     const auto it3 = std::find_if(r.hits.begin(), r.hits.end(), [&](const Hit& h) { return h.e.noteId == ons[1].e.noteId && h.e.kind == NoteKind::Off; });
     const auto it4 = std::find_if(r.hits.begin(), r.hits.end(), [&](const Hit& h) { return h.e.noteId == ons[2].e.noteId; });
     CHECK(it3 < it4);
+    CHECK(it3->frame == it4->frame);
     CHECK(r.seq.pendingOffs() == 0);
     CHECK(r.seq.gateSteps(0, 4) == 1.0f);
     r.seq.setGateSteps(0, 4, 500.0f);
     CHECK(r.seq.gateSteps(0, 4) == 64.0f);
     r.seq.setGateSteps(0, 4, 0.1f);
     CHECK(r.seq.gateSteps(0, 4) == 0.25f);
+}
+
+TEST_CASE("seq.gate: a one-step note ends no later than the next step starts, at every tempo and on either grid",
+          "[seq][gate]")
+{
+    // A monophonic plug-in slides from a note that is still held. A step is 5512.5 frames at 120 BPM: rounded to the
+    // nearest frame, the gate ended a frame after every other step's note there.
+    const bool own = GENERATE(false, true);
+    std::vector<double> tempos {110.0, 120.0, 124.0, 127.0, 174.0};
+    for (double bpm = 40.0; bpm <= 300.0; bpm += 2.3)
+        tempos.push_back(bpm);
+    for (const double bpm : tempos)
+    {
+        CAPTURE(own, bpm);
+        Rig r;
+        auto p = pattern(16, 0, {0, 1, 2, 3, 4}); // lint-ok: steps
+        if (own)
+            p.loops.length[0] = 8; // lint-ok: the loop's steps (engine/seq/SequencerOwnGrid.cpp)
+        r.setPattern(0, 0, p);
+        r.seq.setGateSteps(0, 0, 1.0f);
+        r.clock.bpm = bpm;
+        r.clock.play();
+        r.runUntilPpq(1.3);
+        const auto ons = r.of(NoteKind::On, 0), offs = r.of(NoteKind::Off, 0);
+        REQUIRE(ons.size() == 5);
+        REQUIRE(offs.size() == 5);
+        for (std::size_t i = 0; i + 1 < ons.size(); ++i)
+        {
+            CAPTURE(i);
+            CHECK(offs[i].e.noteId == ons[i].e.noteId);
+            const auto gap = ons[i + 1].frame - offs[i].frame;
+            CHECK(gap >= 0);
+            CHECK(gap <= 1); // the two roundings: never more than a frame early
+        }
+    }
+}
+
+TEST_CASE("seq.gate: a one-step note still ends where the next step starts as the tempo moves", "[seq][gate]")
+{
+    const bool own = GENERATE(false, true);
+    // A followed clock's small corrections, a slow rise, jumps up and down, block by block.
+    enum class Tempo
+    {
+        Follow,
+        Ramp,
+        Jumps
+    };
+    const auto kind = GENERATE(Tempo::Follow, Tempo::Ramp, Tempo::Jumps);
+    CAPTURE(own, static_cast<int>(kind));
+    Rig r;
+    auto p = pattern(16, 0, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}); // lint-ok: steps
+    if (own)
+        p.loops.length[0] = 8; // lint-ok: the loop's steps (engine/seq/SequencerOwnGrid.cpp)
+    r.setPattern(0, 0, p);
+    r.seq.setGateSteps(0, 0, 1.0f);
+    r.clock.play();
+    const std::array<double, 7> steer {0.3, -0.2, 0.45, 0.0, -0.4, 0.15, -0.3};
+    while (r.clock.ppqAt(r.clock.block) < 8.1)
+    {
+        const auto b = r.clock.block;
+        if (kind == Tempo::Follow)
+            r.clock.setTempo(120.0 + steer[static_cast<std::size_t>(b) % steer.size()]);
+        if (kind == Tempo::Ramp)
+            r.clock.setTempo(90.0 + static_cast<double>(b) * 0.05);
+        if (kind == Tempo::Jumps && b % 200 == 50) // in the middle of notes
+            r.clock.setTempo(b % 400 == 50 ? 170.0 : 100.0);
+        r.step();
+    }
+    const auto ons = r.of(NoteKind::On, 0), offs = r.of(NoteKind::Off, 0);
+    REQUIRE(ons.size() == 33);
+    REQUIRE(offs.size() >= 32);
+    for (std::size_t i = 0; i + 1 < ons.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(offs[i].e.noteId == ons[i].e.noteId);
+        const auto gap = ons[i + 1].frame - offs[i].frame;
+        CHECK(gap >= 0);
+        CHECK(gap <= 1);
+    }
+}
+
+TEST_CASE("seq.gate: a locate leaves a sounding note the length it had", "[seq][gate]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {0})); // lint-ok: steps
+    r.seq.setGateSteps(0, 0, 4.0f);
+    r.clock.play();
+    r.runUntilPpq(0.5);
+    r.clock.locate(8.5); // past the beat its LENGTH ends on
+    r.run(4);
+    CHECK(r.of(NoteKind::Off, 0).empty());
+    r.clock.setTempo(150.0);
+    r.run(800);
+    const auto offs = r.of(NoteKind::Off, 0);
+    REQUIRE(offs.size() == 1);
+    CHECK(offs[0].frame == frameOf(1.0));
+    CHECK(r.seq.pendingOffs() == 0);
+}
+
+TEST_CASE("seq.gate: a note a ratchet cuts short keeps the frame it is cut at as the tempo moves", "[seq][gate]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {0})); // lint-ok: steps
+    r.seq.setGateSteps(0, 0, 4.0f);
+    r.clock.play();
+    r.run(1);
+    const auto ons = r.of(NoteKind::On, 0);
+    REQUIRE(ons.size() == 1);
+    r.seq.clampOff(ons[0].e.noteId, 3000);
+    r.run(10);
+    r.clock.setTempo(90.0);
+    r.run(100);
+    const auto offs = r.of(NoteKind::Off, 0);
+    REQUIRE(offs.size() == 1);
+    CHECK(offs[0].frame == 3000);
 }
 
 TEST_CASE("seq.gate: a step's LENGTH lock overrides the track's; overlapping notes keep their own Offs", "[seq][gate]")

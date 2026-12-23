@@ -578,7 +578,8 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     const int vel = locked > 0 ? locked : strip.velocity >= 0 ? strip.velocity : s.velocity;
     r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100);
     const float steps = lockOr(e, LockSlot::MidiLength, strip.length >= 0 ? strip.length : s.length);
-    r.length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
+    // Rounded down, as the steps' own frames are (Sequencer::framesForGate): one step's note never outlasts the step.
+    r.length = std::max<std::int64_t>(1, static_cast<std::int64_t>(static_cast<double>(steps) * framesPerStep + 1e-6));
     if (e.memberLength > 0)
         r.length = e.memberLength;
     r.keys = pitchesOf(e, s, mono);
