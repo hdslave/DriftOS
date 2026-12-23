@@ -3,10 +3,16 @@
 #include "base/Sha256.h"
 #include "base/os/File.h"
 #include "services/interop/sp16/ProjectSidecar.h"
+#include "services/interop/sp16/StockEdits.h"
+#include "services/interop/sp16/StockPackage.h"
+#include "services/interop/sp16/StockZip.h"
 #include "services/store/ModelCodec.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
+#include <span>
 #include <vector>
 
 namespace services::interop::sp16
@@ -29,6 +35,231 @@ Result<std::vector<std::byte>> readOptionalSidecar(const fs::path& file)
     if (! bytes)
         return Result<std::vector<std::byte>>::failure("Could not read " + file.filename().string(), bytes.error().detail);
     return bytes;
+}
+
+using Bytes = std::vector<std::byte>;
+
+// A package's stock project and the DriftOS settings in it.
+struct Package
+{
+    fs::path file;
+    Node tree;
+    Bytes settings;
+};
+
+struct SampleUrls
+{
+    std::set<std::string> files;   // names without their folder
+    std::set<std::string> folders; // of Samples/[Imported]
+};
+
+// With `samples`, only a package that holds one of those files.
+std::optional<Package> readSettingsOf(const fs::path& file, const std::set<std::string>* samples = nullptr)
+{
+    std::error_code ec;
+    if (file.empty() || ! fs::is_regular_file(fs::symlink_status(file, ec)))
+        return {};
+    auto mapped = base::os::MappedFile::open(file.string());
+    if (! mapped)
+        return {};
+    if (samples != nullptr && std::ranges::none_of(zipNames(mapped->bytes()), [&](const auto& n) { return samples->contains(n); }))
+        return {};
+    // The project's own copy: the package's ".prj.sp16x" can be another app's.
+    auto entries = readZipEntries(mapped->bytes(), kMaxPrjBytes, ".prj");
+    if (! entries || entries->size() != 1)
+        return {};
+    auto tree = readContainer(entries->front().data);
+    const auto* settings = tree ? tree->prop(kInlineExtras) : nullptr;
+    if (settings == nullptr || settings->t != Var::T::Binary || ! isDriftSidecar(settings->bin))
+        return {};
+    auto bytes = settings->bin;
+    return Package {file, std::move(tree.value()), std::move(bytes)};
+}
+
+void sampleUrls(const Node& node, SampleUrls& out)
+{
+    if (const auto* url = node.prop("audioSourceUrl"); url != nullptr && url->t == Var::T::String && ! url->s.empty())
+    {
+        const auto slash = url->s.rfind('/');
+        out.files.insert(url->s.substr(slash + 1)); // npos + 1 = 0
+        const auto mark = "/" + std::string(kImportedFolder) + "/";
+        if (const auto at = url->s.find(mark); at != std::string::npos && at + mark.size() < slash)
+            out.folders.insert(url->s.substr(at + mark.size(), slash - at - mark.size()));
+    }
+    for (const auto& child : node.children)
+        sampleUrls(child, out);
+}
+
+// How many of a package's values a project has too, to pick the likeliest of many packages.
+std::size_t countEqual(const Node& package, const Node& saved)
+{
+    std::size_t same = 0;
+    if (package.props.size() > 256) // no stock node has so many
+        return same;
+    for (const auto& [name, value] : package.props)
+    {
+        if (name == kInlineExtras || name == "audioSourceUrl")
+            continue;
+        const auto* there = saved.prop(name);
+        same += there != nullptr && *there == value;
+    }
+    for (std::size_t i = 0; i < package.children.size(); ++i)
+        if (i < saved.children.size() && saved.children[i].type == package.children[i].type)
+            same += countEqual(package.children[i], saved.children[i]);
+    return same;
+}
+
+// Where stock firmware may have opened the package a project was saved from.
+std::vector<fs::path> packageFolders(const fs::path& prj, const std::vector<StockVolume>& volumes)
+{
+    std::vector<fs::path> folders {prj.parent_path()};
+    std::error_code ec;
+    for (const auto& volume : volumes)
+        if (auto folder = stockChild(volume.root / "Projects");
+            ! folder.empty() && std::ranges::none_of(folders, [&](const auto& f) { return fs::equivalent(f, folder, ec); }))
+            folders.push_back(std::move(folder));
+    return folders;
+}
+
+// The packages in `folders`, the newest first. A search by content reads each of them.
+std::vector<fs::path> newestPackages(const std::vector<fs::path>& folders)
+{
+    constexpr std::size_t kMost = 32;
+    std::vector<std::pair<fs::file_time_type, fs::path>> found;
+    for (const auto& folder : folders)
+    {
+        std::error_code ec;
+        for (fs::directory_iterator it(folder, ec), end; ! ec && it != end; it.increment(ec))
+        {
+            const auto name = it->path().filename().string();
+            const auto extension = it->path().extension().string();
+            std::error_code timeError;
+            if (! name.starts_with('.') && extension.size() == kPackageExtension.size() &&
+                std::ranges::equal(extension, kPackageExtension, {}, [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; }))
+                found.emplace_back(fs::last_write_time(it->path(), timeError), it->path());
+        }
+    }
+    std::ranges::sort(found, [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    if (found.size() > kMost)
+        found.resize(kMost);
+    std::vector<fs::path> files;
+    for (auto& [time, file] : found)
+        files.push_back(std::move(file));
+    return files;
+}
+
+struct Settings
+{
+    Bytes bytes;
+    std::string note; // for the import report, when they come from a package
+};
+
+// Stock firmware opens a package and saves it as a .prj without the settings that only the package has. They come from
+// the package with the .prj's name, or the one its samples were unpacked from. After a save under a new name both say
+// the new name, and the package is found by its content. `own` is the project's own sidecar, or empty.
+Settings settingsFor(const fs::path& prj, std::span<const std::byte> bytes, Bytes own, const std::vector<StockVolume>& volumes)
+{
+    const auto folders = packageFolders(prj, volumes);
+    const auto tree = readContainer(bytes);
+    if (! tree || tree->prop(kInlineExtras) != nullptr) // stock would have removed those
+        return {std::move(own), {}};
+    // The stock file that a DriftOS project was imported from stays as it is: not every later setting is its own.
+    const auto content = base::Sha256::contentId(bytes);
+    const auto read = [&](const fs::path& file, const std::set<std::string>* samples = nullptr) {
+        auto package = readSettingsOf(file, samples);
+        if (package && sidecarSource(package->settings) == content)
+            package.reset();
+        return package;
+    };
+    std::vector<Package> named;
+    const auto add = [&](const std::string& stem) {
+        for (const auto& folder : folders)
+            if (auto package = read(stockChild(folder / (stem + std::string(kPackageExtension)))))
+                named.push_back(std::move(*package));
+    };
+    const auto stem = prj.stem().string();
+    add(stem);
+    SampleUrls urls;
+    sampleUrls(tree.value(), urls);
+    for (const auto& folder : urls.folders)
+        if (folder != stem && isPlainEntryName(folder))
+            add(folder);
+    if (named.empty() && urls.folders.empty() && ! urls.files.empty()) // its samples never were in a package
+        return {std::move(own), {}};
+    const auto saved = importTree(tree.value());
+    if (! saved)
+        return {std::move(own), {}};
+    constexpr std::size_t kFewest = 16; // values that tell a project from any other
+    const bool renamed = named.empty() && contentOf(*saved->project) >= kFewest;
+    if (named.empty() && ! renamed)
+        return {std::move(own), {}};
+
+    // Saved without an edit: the settings apply as they are.
+    const auto id = stockSaveId(tree.value());
+    if (! id)
+        return {std::move(own), {}};
+    const auto project = std::make_unique<model::Project>(*saved->project);
+    if (! own.empty() && restoreProjectSidecar(own, tree.value(), *project))
+        return {std::move(own), {}};
+    const auto from = [](const Package& package) { return "from the package " + package.file.filename().string(); };
+    const auto unedited = [&](const Package& package) -> std::optional<Settings> {
+        auto settings = packageSidecar(package.settings, package.tree);
+        if (settings && stockSaveId(settings.value()) == id.value())
+            return Settings {std::move(settings.value()), from(package)};
+        return {};
+    };
+    for (const auto& package : named)
+        if (auto settings = unedited(package))
+            return std::move(*settings);
+
+    // Saved with edits: they are merged with the settings of the package that is most like the project.
+    Settings best;
+    double most = 0.0;
+    const auto edited = [&](const Package& package, const InCommon& least) {
+        // Its samples would be in a folder of stock's. Without samples, an earlier release's package does not tell
+        // whether this is the stock file it was made from.
+        if (urls.files.empty() ? ! sidecarSource(package.settings).has_value() : urls.folders.empty())
+            return false;
+        InCommon found;
+        auto settings = editedSidecar(package.settings, package.tree, tree.value(), least, &found);
+        if (! settings || settings->empty())
+            return false;
+        if (found.share > most)
+        {
+            most = found.share;
+            best = {std::move(settings.value()), from(package) + ", with the changes made in the stock software"};
+        }
+        return true;
+    };
+    for (const auto& package : named)
+        edited(package, {kFewest, 0.5});
+    if (renamed)
+    {
+        constexpr std::size_t kTried = 3;
+        std::vector<std::pair<std::size_t, Package>> likeliest; // the most alike first, and of two the newer
+        for (const auto& file : newestPackages(folders))
+            if (auto package = read(file, urls.files.empty() ? nullptr : &urls.files))
+            {
+                const auto same = countEqual(package->tree, tree.value());
+                const auto at = std::ranges::find_if(likeliest, [same](const auto& other) { return other.first < same; });
+                likeliest.emplace(at, same, std::move(*package));
+                if (likeliest.size() > kTried)
+                    likeliest.pop_back();
+            }
+        for (const auto& [same, package] : likeliest)
+            if (auto settings = unedited(package))
+                return std::move(*settings);
+        // Without the name of a sample, much more must be the same: sketches with MIDI tracks are often alike.
+        const InCommon least {urls.files.empty() ? 4 * kFewest : kFewest, 0.75};
+        for (const auto& [same, package] : likeliest)
+            if (edited(package, least))
+                break;
+    }
+    if (! best.bytes.empty())
+        return best;
+    if (own.empty() && ! named.empty()) // the import reports why they do not apply
+        return {std::move(named.front().settings), {}};
+    return {std::move(own), {}};
 }
 
 std::vector<std::byte> bytesOf(std::string_view s)
@@ -110,6 +341,12 @@ Result<PrjBundleImport> importPrjFile(const fs::path& prj, const fs::path& bundl
                                                             : readOptionalSidecar(extra);
     if (! sidecar)
         return sidecar.error();
+    if (sidecar->empty() || isDriftSidecar(sidecar.value())) // another app's sidecar stays with its project
+    {
+        auto settings = settingsFor(prj, bytes.value(), std::move(sidecar.value()), o.disk.volumes);
+        sidecar = std::move(settings.bytes);
+        o.settingsNote = std::move(settings.note);
+    }
     return importPrjBytes(bytes.value(), prj.filename().string(), bundle, o, sidecar.value());
 }
 
@@ -135,6 +372,9 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
     std::vector<std::byte> extra;
     if (extensions.restored)
     {
+        if (! options.settingsNote.empty())
+            im.value().report.add(Severity::Info, "DriftOS settings", "not in the stock file", "restored", options.settingsNote,
+                                  Evidence::Observed);
         auto rebased = makeProjectSidecar(p, tree.value(), -1, extensions.layout);
         if (! rebased)
             return rebased.error();

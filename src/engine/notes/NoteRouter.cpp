@@ -1,6 +1,7 @@
 #include "engine/notes/NoteRouter.h"
 #include "engine/notes/TouchArp.h"
 
+#include "base/SmallObject.h"
 #include "engine/ExchangeBits.h"
 #include "engine/mix/Mixer.h"
 #include "engine/voice/SlicePadLocks.h"
@@ -686,7 +687,7 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             --remaining;
         if (e.chordMember && performanceCount_ >= performance_.size() - remaining)
             return; // reserve room for every original event, particularly releases
-        performance_[performanceCount_++] = e;
+        base::copySmall(performance_[performanceCount_++], e);
         if (sinks_ != nullptr && (e.kind != NoteKind::Pressure || e.pad < 0))
             sinks_->push(e);
     };

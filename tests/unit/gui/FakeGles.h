@@ -148,16 +148,19 @@ public:
     bool makeCurrent() noexcept override { return true; }
     const hal::Gles2Api* gles() const noexcept override { return &api_; }
     hal::Gles2Api& table() noexcept { return api_; } // to swap a stub before a renderer is made
-    void present(std::span<const hal::Rect>) override
+    void present(std::span<const hal::Rect> damage) override
     {
+        damage_.assign(damage.begin(), damage.end());
         ++presents_;
         ++record().presents;
     }
     int presents() const noexcept { return presents_; }
+    const std::vector<hal::Rect>& damage() const noexcept { return damage_; } // of the last one
 
 private:
     hal::Size size_;
     hal::Gles2Api api_;
+    std::vector<hal::Rect> damage_;
     int presents_ = 0;
 };
 } // namespace fakegles

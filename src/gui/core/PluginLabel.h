@@ -42,6 +42,16 @@ inline std::string pluginLabel(std::string_view id, std::string_view name, std::
     return label;
 }
 
+// The pickers' detail column: the version exactly as the plug-in reports it, then what else the picker shows there.
+// Either may be empty.
+inline std::string pluginDetail(std::string_view version, std::string_view format)
+{
+    std::string detail(version);
+    if (! version.empty() && ! format.empty())
+        detail.append(" \xC2\xB7 ");
+    return detail.append(format);
+}
+
 // The pickers' order: A to Z by the name they show, upper and lower case alike.
 inline bool pluginBefore(std::string_view idA, std::string_view nameA, std::string_view idB, std::string_view nameB)
 {

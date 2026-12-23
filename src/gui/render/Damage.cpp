@@ -417,6 +417,7 @@ FrameDamage::Kind FrameDamage::compute(const DrawList& list, int width, int heig
         h_ = height;
     }
     const bool forcedFull = ! enabled_ || list.invalidatedAll();
+    most_ = false;
     const auto noBackdropDamage = diff_.diff(list, tracker_, ! forcedFull && hasBackdrop) ? Kind::Marquees : Kind::None;
     sceneUnchanged_ = ! forcedFull && list.invalidated().empty() && diff_.sceneUnchanged();
     if (forcedFull)
@@ -439,6 +440,8 @@ FrameDamage::Kind FrameDamage::compute(const DrawList& list, int width, int heig
             return noBackdropDamage;
         if (static_cast<float>(pixels_) <= kFullShare * static_cast<float>(total))
             return Kind::Partial;
+        most_ = true;
+        changed_.swap(rects_);
     }
     rects_.assign(1, IRect{0, 0, width, height});
     pixels_ = total;

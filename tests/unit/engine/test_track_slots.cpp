@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstring>
 #include <thread>
+#include <vector>
 
 #if defined(__linux__)
 #include <csignal>
@@ -579,6 +580,48 @@ TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across activ
     CHECK(instrument.onCaller);
     CHECK(instrument.calls == 128);
     CHECK(fj.forks() > 0);
+}
+
+TEST_CASE("forkjoin.wake: only a crowd of tracks about to start a note wakes the helper before they are routed",
+          "[engine][forkjoin]")
+{
+    using engine::notes::NoteKind;
+    std::vector<engine::notes::NoteEvent> pending;
+    const auto add = [&](int track, NoteKind kind)
+    { pending.push_back(Rig::event(track, kind, 0, engine::notes::NoteSource::Sequencer, 0)); };
+    constexpr int kEnough = 70 / static_cast<int>(TrackSlots::kNoteStartUs) + 1;
+    static_assert(kEnough <= engine::kTracks);
+    CHECK_FALSE(TrackSlots::notesNeedHelper(pending));
+    for (int t = 0; t < kEnough - 1; ++t)
+        add(t, NoteKind::On);
+    CHECK_FALSE(TrackSlots::notesNeedHelper(pending));
+    for (int i = 0; i < 8; ++i)
+        add(0, NoteKind::On); // the same track again: a stutter, not a crowd
+    for (int t = kEnough; t < engine::kTracks; ++t)
+        add(t, NoteKind::LockOnly);
+    CHECK_FALSE(TrackSlots::notesNeedHelper(pending));
+    add(engine::kTracks - 1, NoteKind::On);
+    CHECK(TrackSlots::notesNeedHelper(pending));
+
+    // Without a helper, or with another split, nothing is woken.
+    voicetest::TestBuffer buf(noise(4096, 7u), noise(4096, 13u));
+    Side side(buf);
+    side.slots.wakeForNotes(pending);
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    side.slots.setForkJoin(&fj);
+    side.slots.setHelperSplit(TrackSlots::HelperSplit::Fixed);
+    side.slots.wakeForNotes(pending);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    side.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
+    side.slots.wakeForNotes(pending);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    fj.stop();
+    helper.join();
+    CHECK(fj.idleWakes() >= 1);
+    CHECK(fj.idleWakes() <= 2); // the crowd's and stop()'s
 }
 
 TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, though the blocks before needed none",

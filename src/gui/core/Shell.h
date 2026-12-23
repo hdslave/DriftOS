@@ -67,6 +67,7 @@ public:
     Shell& operator=(const Shell&) = delete;
 
     void frame(DrawList&, double nowMs, float textScale = 0.625f, std::optional<TextScrollTick> scrollTick = {});
+    void setRefresh(double ms) noexcept { refreshMs_ = ms; } // UiContext::refreshMs for the frames to come
     void dispatch(const hal::ControlEvent&, double nowMs);
     bool dirty(double nowMs, std::optional<TextScrollTick> scrollTick = {}) const;
     bool textScrollPending() const noexcept { return animateTrackText_ && trackTextWakeStep_ != kNoTextWake; }
@@ -200,6 +201,7 @@ private:
     std::string presetCaption_, presetName_; // what the card's views point at
 
     std::uint32_t seenChanges_ = 0;
+    double refreshMs_ = 0.0;
     double nowMs_ = 0, screenSinceMs_ = -1e9, pressedAtMs_ = -1e9;
     static constexpr auto kNoTextWake = std::numeric_limits<std::uint64_t>::max();
     std::uint64_t trackTextStep_ = 0, trackTextLastTick_ = 0, trackTextWakeStep_ = kNoTextWake;

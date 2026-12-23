@@ -738,13 +738,16 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
             continue;
         const int m = h.fadeLeft > 0 && h.fadeLeft < n ? h.fadeLeft : n;
         const bool scratched = outgoing->scrubber.active();
+        const float* read[2] = {s[0], s[1]};
         if (scratched)
             outgoing->scrubber.render(*h.buf, s[0], s[1], m);
-        else if (h.stock || ! window_ || ! copyReplayRange(h, s, m, *window_))
+        else if (h.stock || ! window_ ||
+                 ! (outgoing->scratchFade.remaining > 0 ? copyReplayRange(h, s, m, *window_)
+                                                        : findReplayRange(h, read, m, *window_)))
             renderHead(h, s, m, scratchB);
-        outgoing->scratchFade.apply(s, m);
+        outgoing->scratchFade.apply(s, m); // changes only a copy: with nothing left to blend it does nothing
         const bool finished = ! scratched && h.finished;
-        addWithGain(h, t, s, m);
+        addWithGain(h, t, read, m);
         if (h.active && finished)
             endHead(h);
     }

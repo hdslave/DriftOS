@@ -1330,6 +1330,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         auto* suppress = ! current ? nullptr
                          : pass == supBase_ ? &suppress_
                          : pass == supBase_ + 1 ? &suppressNext_ : nullptr;
+        GenDecision rest; // for heardDecision, which fills it in first (one a track would be cleared for each)
         for (; tracks != 0; tracks &= tracks - 1)
         {
             const int t = std::countr_zero(tracks);
@@ -1359,7 +1360,6 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 seen.done |= done;
                 continue;
             }
-            GenDecision rest;
             const auto& d = gs != nullptr ? heardDecision(*gs, spec, stored, t, rest) : kNoDecision;
             if (gs != nullptr)
                 dressStep(c, spec, d);
