@@ -217,6 +217,14 @@ void Performer::setPadsSilent(bool silent) noexcept
     postPadState();
 }
 
+void Performer::setSlicesToStep(bool on) noexcept
+{
+    if (on == slicesToStep_)
+        return;
+    slicesToStep_ = on;
+    postPadState();
+}
+
 void Performer::postPadState() noexcept
 {
     if (padStateHolds_ > 0)
@@ -225,7 +233,7 @@ void Performer::postPadState() noexcept
         return;
     }
     if (bridge_ != nullptr)
-        bridge_->control(ControlId::PadMode, static_cast<float>(mode_), silent_);
+        bridge_->control(ControlId::PadMode, static_cast<float>(mode_), silent_, slicesToStep_ ? 1 : 0);
 }
 
 void Performer::releasePadState() noexcept
@@ -688,7 +696,7 @@ bool Performer::toggleStep(int scene, int pattern, int track, int step)
     return setStepTrigger(scene, pattern, track, step, ! set, stepTrig_);
 }
 
-bool Performer::setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry)
+bool Performer::setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry, int slice)
 {
     if (step < 0 || step >= base::kStepsPerPattern || entry < 1 || entry > 3)
         return false;
@@ -697,6 +705,9 @@ bool Performer::setStepTrigger(int scene, int pattern, int track, int step, bool
     const bool set = cell.trig == model::Trig::Full || cell.trig == model::Trig::Half;
     if (on == set || (on && cell.trig == static_cast<model::Trig>(entry)))
         return false;
+    if (on && static_cast<model::Trig>(entry) == model::Trig::Full &&
+        setStepSlice(bus_, {scene, pattern, track}, base::stepBit(step), slice) > 0)
+        return true;
     if (cell.trig != model::Trig::Param)
         return replaceStepTrigger(bus_, {scene, pattern, track}, step,
                                   on ? static_cast<model::Trig>(entry) : model::Trig::Off);

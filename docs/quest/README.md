@@ -463,7 +463,7 @@ Use LIVE SAMPLING to record two instruments connected to the left and right side
 
 ### Chop
 
-**Play a loop right away.** Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. A normal reload of the same sound keeps your edits. Choose **LOAD TO SLICES** to reset the grid.
+**Play a loop right away.** Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. On HOME, hit a pad, then press a step key to put that slice on the step. A normal reload of the same sound keeps your edits. Choose **LOAD TO SLICES** to reset the grid.
 
 BROWSE enables MASTER TEMPO for tempo-tagged loops and recognises full-file loop markers and the words LOOP, LOOPS or BPM in the file or folder name. For an untagged loop, **LOAD TO SLICES** also enables sync. DriftOS estimates the tempo from the length when no tempo data is available. Check BAR and BPM in SAMPLING if it guesses the wrong beat count. An existing stretch mode stays selected.
 
@@ -498,7 +498,7 @@ Once slices are on the steps, one button deals them again.
 **Try it**
 
 1. Put triggers on the steps you want. FULL triggers are the ones that count here.
-2. Give those steps a slice: <kbd>TRACK MENU</kbd> › <kbd>AUTOMATION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played.
+2. Give those steps a slice. In SLICE pad mode, hold a step key and hit the pad. Or open <kbd>TRACK MENU</kbd> › <kbd>AUTOMATION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played. While REC runs, a pad hit under a held step goes to that step only.
 3. Open SEQUENCE. Each of those steps shows its slice number, and <kbd>RANDOMIZE SLICES</kbd> joins the bottom row. Tap it, or turn <kbd>SELECT</kbd> to it and press.
 4. To change only some steps, select them with the step keys first. Each press is one undo step.
 

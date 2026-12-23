@@ -158,6 +158,8 @@ struct UiState
             if (hold.step > 0)
                 hold.edited = true;
     }
+    // The scene, pattern or track changed under the hold: the held steps are not the shown pattern's.
+    bool heldStepsMoved() const noexcept { return heldScope_ != patternTrackScope(); }
     void setTouchStepHeld(int step) noexcept
     {
         if (step > 0 && step != touchStep_)
@@ -194,6 +196,8 @@ private:
     }
     void focusStep(int step) noexcept
     {
+        if (focusedStep_ == 0)
+            heldScope_ = patternTrackScope(); // a hold begins
         focusedStep_ = step;
         stepHeld = step > 0 ? (step - 1) % base::kPads + 1 : 0;
     }
@@ -201,5 +205,6 @@ private:
     std::array<StepKeyHold, base::kPads> stepKeys_{};
     int focusedStep_ = 0;
     int touchStep_ = 0;
+    std::uint16_t heldScope_ = 0;
 };
 } // namespace gui

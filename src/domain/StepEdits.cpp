@@ -497,6 +497,47 @@ int randomizeSlices(edit::CommandBus& bus, TrackPattern at, base::StepMask steps
     return n > 0 && bus.execute(std::move(command)) ? n : 0;
 }
 
+int setStepSlice(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, int slice)
+{
+    const auto t = static_cast<std::uint8_t>(at.track & (base::kTracks - 1));
+    edit::StepAt where {base::SceneIndex {at.scene & (base::kScenes - 1)},
+                        base::PatternIndex {at.pattern & (base::kPatterns - 1)}, base::TrackIndex {t}, 0};
+    const auto& scene = bus.project().scenes[static_cast<std::size_t>(where.scene.value())];
+    if (slice < 0 || slice >= base::kSlices || scene.tracks[t].type != model::TrackType::Sample)
+        return 0;
+    const auto& now = patternOf(bus.project(), at);
+    auto command = std::make_unique<edit::CommandGroup>("STEP");
+    int n = 0;
+    for (int step = 0; step < std::min(now.length, base::kStepsPerPattern); ++step)
+    {
+        if (! steps[static_cast<std::size_t>(step)])
+            continue;
+        where.step = step;
+        auto cell = now.cells[t][static_cast<std::size_t>(step)];
+        const auto* old = now.lock(step, t, model::LockSlot::Slice);
+        if (cell.empty())
+        {
+            cell = {};
+            old = nullptr;
+            for (const auto& l : now.locks) // left on an unlit step by an older pattern
+                if (l.step == step && l.track == t && l.slot != model::LockSlot::Slice)
+                    command->add(std::make_unique<edit::SetStepLock>(where, l.slot, std::nullopt, edit::Coalesce::No));
+        }
+        else if (cell.trig == model::Trig::Full && old != nullptr && old->value == slice)
+            continue;
+        if (cell.trig != model::Trig::Full)
+        {
+            cell.trig = model::Trig::Full;
+            command->add(std::make_unique<edit::SetStepCell>(where, cell, edit::Coalesce::No));
+        }
+        const edit::SetStepLock::Lock lock {static_cast<double>(slice),
+                                            old != nullptr ? old->change : model::LockChange::Revert};
+        command->add(std::make_unique<edit::SetStepLock>(where, model::LockSlot::Slice, lock, edit::Coalesce::No));
+        ++n;
+    }
+    return n > 0 && bus.execute(std::move(command)) ? n : 0;
+}
+
 int clearLocks(edit::CommandBus& bus, TrackPattern at, int slot, int step)
 {
     const auto& now = patternOf(bus.project(), at);

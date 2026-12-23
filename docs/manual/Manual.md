@@ -704,6 +704,7 @@ A newly loaded sample starts with an equal 16-slice grid. Press SLICE to play it
 2. Tap to hear a slice and place POSITION. Knob 2 refines that point. ADD SLICE cuts there. TAP CUTS makes successive taps cut. DELETE SLICE joins to the previous piece.
 3. Knob 1 chooses the slice. Knobs 3 and 4 refine START and END. Knob 5 moves AREA through groups of pads. Knob 6 sets PAD COLOR. AUTO follows slice order.
 4. Play in SLICE mode. Use the selector push to audition in CHOP, or SHIFT + push to reach tools. The cuts are ready to sequence immediately.
+5. To put a slice on a step, stay in SLICE mode and open HOME. Hit the slice's pad, then press a step key. Or hold a step key and hit the pad, which also changes the slice of a lit step. While REC runs, a pad hit under a held step goes to that step only.
 
 ## Spread slices across pads {kitcut}
 
@@ -744,7 +745,7 @@ Keep the timing of a good performance and change only which pieces of the record
 
 In this example, leave the first hit alone and select the other three. Each selected hit can change slice without moving in time. The SLICE lane counts from zero, so a value of 15 chooses slice 16.
 
-1. In SLICE mode arm REC and play several slices. Each recorded hit stores the slice it used. Alternatively create FULL hits and open AUTOMATION > ADD PARAMETER > SLICE. Give each hit a slice value.
+1. In SLICE mode hit a pad and press a step key to put its slice there. Do this for several steps. You can also arm REC and play the slices. Each recorded hit stores the slice it used. Alternatively create FULL hits and open AUTOMATION > ADD PARAMETER > SLICE. Give each hit a slice value.
 2. Go to SEQUENCE. Look for slice numbers above the events. Select just the hits you want to change, or leave the whole displayed bar available.
 3. Tap **RANDOMIZE SLICES**. Each eligible FULL trigger with a valid slice lock receives a different playable slice. The hit positions and other locks stay put. Each press has its own undo.
 
@@ -1416,6 +1417,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | SHIFT + BAR 1-4 | Reach bars 5-8 in eight-bar mode. |
 | SHIFT then step | Copy a step, then paste to following keys while SHIFT remains held. |
 | Held step then knob | Set a lock. Add SHIFT after the step for the alternate strip. |
+| SLICE: held step then pad | Put that slice on the step. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / Chop. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |

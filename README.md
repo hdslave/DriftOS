@@ -228,7 +228,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   stays where you touched, and knob 2 moves it: **ADD SLICE** cuts there, or on a slice's start at the playhead, else in
   half. With **TAP CUTS** lit, each tap cuts. DELETE SLICE joins a slice to the one before. GRID SLICE and AUTO SLICE
   (transients) cut the whole sample. START and END move the slice's two ends. Slice steps in the patterns follow their
-  cuts to the new numbers. Push the rotary to hear the current slice, SHIFT + push to reach the buttons with it.
+  cuts to the new numbers. Push the rotary to hear the current slice, SHIFT + push to reach the buttons with it. On
+  HOME in SLICE pad mode, hit a pad, then a step key to put that slice on the step, or hold the step and hit the pad.
 - **Slice to pad**: drag a slice down onto one of the sixteen pads under the waveform, or press **TO PAD** and hit the
   pad. That track plays the slice with the source's pitch, direction and TIME STRETCH, through its own effects. Both
   share one sample in memory. MORE › SLICES ACROSS THE PADS spreads them from the current slice on. UNDO brings the
