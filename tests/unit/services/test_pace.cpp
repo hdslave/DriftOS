@@ -271,7 +271,7 @@ TEST_CASE("autosave: whoever waits for a background copy does not wait for its r
     CHECK(copied() == value);
     edit();
     autosave->hurry(true); // told to be quick, it is done without anyone standing still for it
-    while (autosave->busy() && base::os::monotonicNs() - began < kRest)
+    while (autosave->busy() && static_cast<double>(base::os::monotonicNs() - began) / 1e6 < kLongMs)
     {
         base::os::sleepForNs(1'000'000);
         autosave->tick(0, false);
