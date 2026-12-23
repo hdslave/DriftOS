@@ -57,37 +57,6 @@ bool retiredFile(const fs::path& path)
     return std::ranges::any_of(kRetiredFiles, [&](std::string_view old) { return sameName(name, old); });
 }
 
-// Whether plug-in version `a` is newer than `b`: number by number ("0.10.0" after "0.9.31"), and a longer one is newer
-// than its start ("0.4.4-sp16.29" after "0.4.4").
-bool newerVersion(std::string_view a, std::string_view b)
-{
-    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
-    const auto number = [&](std::string_view& s) {
-        const auto end = std::ranges::find_if_not(s, digit);
-        auto run = s.substr(0, static_cast<std::size_t>(end - s.begin()));
-        s.remove_prefix(run.size());
-        run.remove_prefix(std::min(run.find_first_not_of('0'), run.size()));
-        return run;
-    };
-    while (! a.empty() && ! b.empty())
-    {
-        if (digit(a.front()) && digit(b.front()))
-        {
-            const auto x = number(a), y = number(b);
-            if (x != y)
-                return x.size() != y.size() ? x.size() > y.size() : x > y;
-        }
-        else if (a.front() != b.front())
-            return a.front() > b.front();
-        else
-        {
-            a.remove_prefix(1);
-            b.remove_prefix(1);
-        }
-    }
-    return ! a.empty();
-}
-
 bool fileStamp(const std::string& path, std::uint64_t& size, std::int64_t& mtime)
 {
     std::error_code ec;
@@ -122,26 +91,6 @@ std::vector<std::string> lines(const std::vector<std::byte>& bytes)
 }
 
 } // namespace
-
-std::vector<std::string> sharedPluginFolders(const fs::path& shared)
-{
-    std::vector<fs::path> programs;
-    std::error_code ec;
-    constexpr std::string_view ending = "-system";
-    for (fs::directory_iterator it(shared, ec), end; ! ec && it != end; it.increment(ec))
-    {
-        const auto name = it->path().filename().string();
-        std::error_code status;
-        if (name.size() > ending.size() && name.front() != '.' && sameName(name.substr(name.size() - ending.size()), ending) &&
-            fs::is_directory(it->path() / "Plugins", status))
-            programs.push_back(it->path() / "Plugins");
-    }
-    std::sort(programs.begin(), programs.end(), [](const fs::path& a, const fs::path& b) { return a.native() < b.native(); });
-    std::vector<std::string> out {(shared / "Plugins").string()};
-    for (const auto& folder : programs)
-        out.push_back(folder.string());
-    return out;
-}
 
 Scanner::Scanner(ScanOptions options) : opt_(std::move(options))
 {
@@ -292,11 +241,7 @@ void Scanner::scanAll(const std::vector<std::string>& dirs)
     files_.clear();
     const auto paths = findBinaries(dirs, opt_.documentationFolder);
     files_.reserve(paths.size());
-    struct Winner
-    {
-        std::size_t file, plugin;
-    };
-    std::unordered_map<std::string, Winner> winners;
+    std::unordered_map<std::string, std::string> winners;
     for (const auto& path : paths)
     {
         if (auto found = cached.find(path); found != cached.end())
@@ -305,31 +250,20 @@ void Scanner::scanAll(const std::vector<std::string>& dirs)
         auto& file = files_.back();
         if (! file.blocked.empty())
             continue;
-        const auto here = files_.size() - 1;
-        for (std::size_t i = 0; i < file.plugins.size(); ++i)
+        for (auto& p : file.plugins)
         {
-            auto& p = file.plugins[i];
             p.shadowedBy.clear();
             if (! p.usable())
                 continue;
-            const auto [winner, first] = winners.try_emplace(p.info.id, Winner {here, i});
-            const auto& used = files_[winner->second.file].plugins[winner->second.plugin];
-            // An old copy must not hide an update, whether the user added it or a program brought it.
-            if (! first && newerVersion(p.info.version, used.info.version))
-                winner->second = {here, i};
+            const auto [winner, first] = winners.emplace(p.info.id, path);
+            if (! first)
+            {
+                p.shadowedBy = winner->second;
+                APP_LOG_WARN(kTag, "%s: ignoring duplicate plug-in %s (using %s)", path.c_str(), p.info.id.c_str(),
+                             p.shadowedBy.c_str());
+            }
         }
     }
-    for (std::size_t f = 0; f < files_.size(); ++f)
-        for (std::size_t i = 0; i < files_[f].plugins.size(); ++i)
-        {
-            auto& p = files_[f].plugins[i];
-            const auto winner = files_[f].blocked.empty() && p.usable() ? winners.find(p.info.id) : winners.end();
-            if (winner == winners.end() || (winner->second.file == f && winner->second.plugin == i))
-                continue;
-            p.shadowedBy = files_[winner->second.file].path;
-            APP_LOG_WARN(kTag, "%s: ignoring duplicate plug-in %s %s (using %s)", files_[f].path.c_str(), p.info.id.c_str(),
-                         p.info.version.c_str(), p.shadowedBy.c_str());
-        }
 }
 
 void Scanner::scanLv2(const std::vector<std::string>& dirs)

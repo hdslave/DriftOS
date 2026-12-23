@@ -33,6 +33,8 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 2. Verify the ZIP and the single ARM `.clap` inside it. Record both SHA-256 digests, the version, tag,
    asset name and documentation folder in [the bundle manifest](tools/bundled-plugins.tsv).
    Verify the license file too. A separate notices file needs its own digest in the final column.
+   Add the version and the `.clap` digest to [the list of shipped versions](tools/shipped-plugins.tsv) and never remove a
+   line from it: DriftOS uses it to tell its own copies on a stick from the user's.
    If the release renames its `.clap` or its documentation folder, add each old file to
    [the list of retired files](tools/retired-plugins.tsv) with its replacement: one line for every released version
    whose SHA-256 you can verify. The packager refuses a ZIP that holds both, and copies of DriftOS Setup already

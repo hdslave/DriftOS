@@ -2,6 +2,7 @@
 
 #include "app/AnalogFilterCv.h"
 
+#include "app/BundledPlugins.h"
 #include "app/ControllerHost.h"
 #include "app/DevConsole.h"
 #include "app/Document.h"
@@ -383,6 +384,7 @@ int run(hal::PlatformSettings settings)
     // Finish USB discovery on the unit before audio starts. Even a worker's directory walks, probe processes
     // and cache sync can disrupt playback. The pickers and project recall share this scan for the session.
     std::unique_ptr<PluginHost> plugins;
+    std::vector<std::string> pluginNotice;
     if (get(settings, "plugins", "1") != "0")
     {
         PluginHost::Options o;
@@ -418,11 +420,11 @@ int run(hal::PlatformSettings settings)
             std::error_code ec;
             std::filesystem::create_directories(folder, ec);
             o.installFolder = folder.string();
-            // Then the plug-ins that came with each program on the stick: <id>-system/Plugins, DriftOS's own included.
-            // Of two copies of one plug-in the newer version is used (Scanner).
-            const auto shared = plugin::scan::sharedPluginFolders(root);
-            o.searchPaths.insert(o.searchPaths.begin(), shared.begin(), shared.end());
-            o.lv2Paths.insert(o.lv2Paths.begin(), shared.begin(), shared.end());
+            pluginNotice = pluginInstallNotice(installBundledPlugins(
+                paths.shared, paths.data.empty() ? std::filesystem::path {}
+                                                 : std::filesystem::path(paths.data) / "System" / "replaced-plugins"));
+            o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
+            o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
             o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
             o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
         }
@@ -618,15 +620,18 @@ int run(hal::PlatformSettings settings)
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
-        if (const auto warning = document ? document->recoveryWarning() : std::string {}; ! warning.empty())
-        {
+        const auto caution = [&gui](const char* title, std::vector<std::string> lines) {
             gui::MessageRequest notice;
             notice.icon = gui::glyph::Kind::Caution;
-            notice.title = "PROJECT RECOVERY";
-            notice.lines = {warning};
+            notice.title = title;
+            notice.lines = std::move(lines);
             notice.buttons = {{"OK", gui::ButtonStyle::Primary}};
             gui->shell().showMessage(std::move(notice));
-        }
+        };
+        if (! pluginNotice.empty())
+            caution("PLUG-INS", std::move(pluginNotice));
+        if (const auto warning = document ? document->recoveryWarning() : std::string {}; ! warning.empty())
+            caution("PROJECT RECOVERY", {warning});
         gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)

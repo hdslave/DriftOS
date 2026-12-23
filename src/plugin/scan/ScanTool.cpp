@@ -28,10 +28,7 @@ int scanMain(std::span<const char* const> args, const std::filesystem::path& uni
     {
         dirs = Scanner::defaultSearchPaths();
         if (opt.abi.unit)
-        {
-            const auto shared = sharedPluginFolders(unitRoot);
-            dirs.insert(dirs.begin(), shared.begin(), shared.end());
-        }
+            dirs.insert(dirs.begin(), (unitRoot / "Plugins").string());
     }
     Scanner s(opt);
     (void) s.loadCache();

@@ -52,6 +52,7 @@ The stick ZIP keeps Kerf's [original notices](https://github.com/hdslave/kerf/bl
 in `driftos-system/docs/plug-ins/Kerf/LICENSES.txt`. Fonic and Zilla ship their original notices in
 the `Minitonic-docs` and `Zilla-docs` folders beside it.
 
-Each plug-in runs as a separate CLAP module. The original binaries go in `driftos-system/Plugins/` and their manuals and
-licenses go in `driftos-system/docs/plug-ins/`. The release assets and their SHA-256 pins are in
+Each plug-in runs as a separate CLAP module. The stick ZIP brings the original binaries in
+`driftos-system/plug-ins-to-install/`, from where DriftOS moves them to `Plugins/`, and their manuals and licenses in
+`driftos-system/docs/plug-ins/`. The release assets and their SHA-256 pins are in
 [tools/bundled-plugins.tsv](tools/bundled-plugins.tsv).

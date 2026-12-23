@@ -37,10 +37,6 @@ struct ScanOptions
     std::filesystem::path documentationFolder;             // the shared PluginDocs excluded from discovery
 };
 
-// Where a stick has plug-ins (the sp16plugins stick layout): <shared>/Plugins, the user's own, then the ones that came
-// with each program, <shared>/<id>-system/Plugins, in byte order. Only folders that exist, besides the first.
-std::vector<std::string> sharedPluginFolders(const std::filesystem::path& shared);
-
 class Scanner
 {
 public:
@@ -55,7 +51,6 @@ public:
                                                  const std::filesystem::path& excludedFolder = {});
 
     const ScannedFile& scan(const std::string& path);
-    // Of a plug-in in more than one file the newest version is used, and of equal ones the first in search order.
     void scanAll(const std::vector<std::string>& dirs);
     void scanLv2(const std::vector<std::string>& dirs);
     void unblock(const std::string& path); // probe it again next time

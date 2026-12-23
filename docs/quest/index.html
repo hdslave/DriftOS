@@ -802,19 +802,20 @@ footer p + p{margin-top:8px}
   <div class="tree">
     <span class="lab">The stick, folder by folder</span>
 <pre>USB stick/
-├── autoexec.bin            the boot menu, with the VHS launch
-├── driftos                 the DriftOS app
-├── driftos.conf            optional launch settings, one key=value per line
-├── Projects/               saved projects
-├── Samples/                sample library, with Recordings/ and RenderedAudio/
-├── Plugins/                CLAP plug-ins and LV2 bundles you add
+├── autoexec.bin            the boot menu, with the VHS launch   ┐
+├── driftos                 the DriftOS app                      ├ the ZIP. Updates replace these three
+├── driftos-system/         what comes with DriftOS              ┘
+│
+├── Projects/               your projects
+├── Samples/                your samples, with Recordings/ and RenderedAudio/
+├── Plugins/                all plug-ins, yours and those that came with DriftOS
 ├── Presets/                your plug-in and effect presets
-├── driftos-data/driftos/   settings and your other files
-│   ├── Chords/User.tsv     optional chord sets for CHORD PADS
-│   ├── MIDI/Guides/        your own midi.guide files, one folder per maker
-│   ├── Scenes/             scenes you export
-│   └── System/             settings and autosaves
-└── driftos-system/         what comes with DriftOS. Updates replace it, so keep your files out</pre>
+├── driftos.conf            optional launch settings, one key=value per line
+└── driftos-data/driftos/   your settings and other files
+    ├── Chords/User.tsv     optional chord sets for CHORD PADS
+    ├── MIDI/Guides/        your own midi.guide files, one folder per maker
+    ├── Scenes/             scenes you export
+    └── System/             settings and autosaves</pre>
     <p>Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into <code>Samples/</code> and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a <code>PIONEER DJ SAMPLER/Samples</code> folder, DriftOS shows that folder. If not, it looks for <code>TORAIZ/Samples</code>, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to <code>Projects/</code> at the root of the stick you choose.</p>
   </div>
   <div class="also">
@@ -825,8 +826,8 @@ footer p + p{margin-top:8px}
       <li><b>A way back to the menu.</b> <small>Hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds, choose UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds. With unsaved changes, choose OK to return with a recovery copy or CANCEL to stay.</small></li>
       <li><b>Apps side by side.</b> <small>Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one stick.</small></li>
       <li><b>Coming from hdslaveOS-SP16.</b> <small>Back up the stick before updating. The bundled boot menu can reuse your old library and settings. See the <a href="https://github.com/hdslave/DriftOS#upgrade-an-hdslaveos-sp16-stick">upgrade guide</a>.</small></li>
-      <li><b>Updates.</b> <small>Back up the whole stick, then drag the new <code>autoexec.bin</code>, <code>driftos</code> and <code>driftos-system</code> onto it and choose Replace. That is safe on a Mac too, because nothing of yours is in those three. If the ZIP has no <code>driftos-system</code>, it is 0.0.7 or earlier: don't drag it onto a stick with your files. Follow the <a href="https://github.com/hdslave/DriftOS#update-a-stick">update steps</a>.</small></li>
-      <li><b>Plug-ins on the stick.</b> <small>The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. Put additional ARM builds in <code>Plugins/</code> as <code>.clap</code> files or whole <code>.lv2</code> bundles. If a plug-in's ZIP holds a <code>Plugins</code> folder, copy what is <em>inside</em> it: a Mac would replace your whole <code>Plugins/</code> with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.</small></li>
+      <li><b>Updates.</b> <small>Back up the whole stick, then drag the new <code>autoexec.bin</code>, <code>driftos</code> and <code>driftos-system</code> onto it and choose Replace or Merge, not Keep Both. That is safe on a Mac too, because nothing of yours is in those three. If the ZIP has no <code>driftos-system</code>, it is 0.0.7 or earlier: don't drag it onto a stick with your files. Follow the <a href="https://github.com/hdslave/DriftOS#update-a-stick">update steps</a>.</small></li>
+      <li><b>Plug-ins on the stick.</b> <small>The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. They are in <code>Plugins/</code> with the ones you add. After an update DriftOS brings its own copies up to date when it starts, and leaves yours alone. Add ARM builds as <code>.clap</code> files or whole <code>.lv2</code> bundles. If a plug-in's ZIP holds a <code>Plugins</code> folder, copy what is <em>inside</em> it: a Mac would replace your whole <code>Plugins/</code> with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.</small></li>
       <li><b>Stock work comes along.</b> <small>FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.</small></li>
       <li><b>No auto standby with the stick in.</b> <small>The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.</small></li>
       <li><b>Keep a spare.</b> <small>Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.</small></li>

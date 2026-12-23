@@ -33,7 +33,7 @@ DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 
 ### Update a stick
 
-Copy the whole stick to your computer first. Extract the new ZIP there. Drag **autoexec.bin**, **driftos** and **driftos-system** onto the stick, always all three, and choose **Replace**. Nothing of yours is in them, so this is safe on a Mac too. Keep your own files out of **driftos-system**.
+Copy the whole stick to your computer first. Extract the new ZIP there. Drag **autoexec.bin**, **driftos** and **driftos-system** onto the stick, always all three, and choose **Replace** or **Merge**, not **Keep Both**. Nothing of yours is in them, so this is safe on a Mac too. Keep your own files out of **driftos-system**. The next start takes a little longer, because DriftOS updates its plug-ins in **Plugins/**.
 
 > **No driftos-system in the ZIP?** Then it is 0.0.7 or earlier. Don't drag it onto a stick with your files, because Finder on a Mac would replace your **driftos-data** and **Plugins** folders. For every step and help with a stick that won't start, see the [project guide](https://github.com/hdslave/DriftOS#run-on-the-sp-16).
 
@@ -970,7 +970,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-These fourteen plug-ins come with the updated 0.0.7 USB package. On your stick, **driftos-system/docs/PLUGINS.txt** lists the installed versions, and **driftos-system/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+These fourteen plug-ins come with DriftOS, which puts them in **Plugins/** when it starts. An update changes only those copies, never a plug-in that you added or changed. On your stick, **driftos-system/docs/PLUGINS.txt** lists the versions, and **driftos-system/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
