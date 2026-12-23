@@ -64,6 +64,15 @@ struct SequencerSettings // SequencerData
     friend bool operator== (const SequencerSettings&, const SequencerSettings&) = default;
 };
 
+struct SliceSound // one slice's own sound, on top of the track's (ranges: base/Limits.h kSlicePitchCents, kSliceLevelMin)
+{
+    bool reverse = false; // turns the track's REVERSE around
+    int pitchCents = 0;   // added to the track's PITCH
+    int levelTenths = 0;  // tenths of a dB
+    Unknown unknown {};
+    friend bool operator== (const SliceSound&, const SliceSound&) = default;
+};
+
 struct SliceSettings // SliceData
 {
     std::vector<std::int64_t> grids {}; // user-moved slice points (frames)
@@ -71,6 +80,7 @@ struct SliceSettings // SliceData
     int windowOffset = 0;              // native AREA, in pages of 16 pads
     std::optional<int> padOffset {};   // stock AREA, in slices
     std::vector<std::int64_t> colours {}; // per-slice overrides (−1 = automatic palette)
+    std::vector<SliceSound> sounds {};    // by slice number; the slices past its end have no sound of their own
     std::int64_t gridStart = 0;        // grid origin after re-slicing from a moved first cut
     Unknown unknown {};
     friend bool operator== (const SliceSettings&, const SliceSettings&) = default;

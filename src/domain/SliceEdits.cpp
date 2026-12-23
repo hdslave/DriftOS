@@ -34,6 +34,27 @@ bool commit(edit::CommandBus& bus, int scene, int track, model::SliceSettings ne
                                           std::move(next), c, subkey));
 }
 
+// Which slices the pads play says where the user is, not what they made: it is saved with the scene, but UNDO passes
+// it over.
+class ShowSlices final : public edit::Command
+{
+public:
+    ShowSlices(int scene, int track, model::SliceSettings next)
+        : Command(edit::CommandKind::Other),
+          slot_(sliceValue(scene & (base::kScenes - 1), track & (base::kTracks - 1))), next_(std::move(next))
+    {
+    }
+    std::string_view label() const override { return "PADS"; }
+    void apply(model::Project& p) override { slot_.get(p, slot_.where) = next_; }
+    std::unique_ptr<edit::Command> inverse(const model::Project&) const override { return nullptr; } // no undo step
+    void collectChanges(edit::ChangeSet& changes) const override { changes.add(slot_.where); }
+    std::size_t sizeBytes() const override { return sizeof(*this) + edit::heapBytes(next_); }
+
+private:
+    edit::ExchangeSlot<model::SliceSettings> slot_;
+    model::SliceSettings next_;
+};
+
 // The stored (tag, frame) pair of a point (its index in pairs), −1 for an unmoved grid point.
 int storedPair(const model::SliceSettings& s, const SlicePoint& pt) noexcept
 {
@@ -59,6 +80,12 @@ void trimColours(model::SliceSettings& s)
         s.colours.pop_back();
 }
 
+void trimSounds(model::SliceSettings& s)
+{
+    while (! s.sounds.empty() && s.sounds.back() == model::SliceSound {})
+        s.sounds.pop_back();
+}
+
 void updateArea(model::SliceSettings& s, int area, int slices) noexcept
 {
     auto& position = s.padOffset ? *s.padOffset : s.windowOffset;
@@ -76,11 +103,11 @@ std::int64_t frameOnGrid(const model::SliceSettings& s, int g, int count, std::i
     return origin + gridFrame(g, count, frames - origin);
 }
 
-// Which new slice an old one is, for its step locks and its colour. Without a rule it is the slice its start falls in.
+// Which new slice an old one is, for its step locks, colour and sound. Without a rule it is the slice its start falls in.
 struct Follow
 {
     std::int64_t reach = 0; // a cut found again up to this many frames away is the same cut (AUTO on ZERO SNAP)
-    bool byNumber = false;  // the same cuts, each moved a little (SNAP SLICES)
+    bool byNumber = false;  // the same cuts, each moved a little (SNAP CUTS TO ZERO)
 };
 int follow(const SlicePoints& old, std::span<const std::int64_t> starts, int slice, Follow how)
 {
@@ -120,7 +147,8 @@ bool validStarts(std::span<const std::int64_t> starts, std::int64_t frames)
            std::adjacent_find(starts.begin(), starts.end(), std::greater_equal<>{}) == starts.end();
 }
 
-// `before` with its slices starting at `starts`: a grid of that many with moved points; colours stay on their cuts.
+// `before` with its slices starting at `starts`: a grid of that many with moved points; colours and sounds stay on
+// their cuts.
 model::SliceSettings settingsFor(const model::SliceSettings& before, std::span<const std::int64_t> starts,
                                  std::int64_t frames, Follow how = {})
 {
@@ -130,6 +158,7 @@ model::SliceSettings settingsFor(const model::SliceSettings& before, std::span<c
     next.gridCount = static_cast<int>(starts.size());
     next.grids.clear();
     next.colours.assign(starts.size(), -1);
+    next.sounds.assign(starts.size(), {});
     for (int i = 0; i < next.gridCount; ++i)
     {
         const auto frame = starts[static_cast<std::size_t>(i)];
@@ -137,13 +166,17 @@ model::SliceSettings settingsFor(const model::SliceSettings& before, std::span<c
             next.grids.insert(next.grids.end(), {static_cast<std::int64_t>(i), frame});
     }
     for (int i = 0; i < old.count; ++i)
+    {
+        const auto at = static_cast<std::size_t>(follow(old, starts, i, how));
+        if (! how.byNumber && std::abs(starts[at] - old.start(i)) > how.reach)
+            continue; // a cut that is gone takes its colour and sound along
         if (const int colour = colourOverride(before, i); colour >= 0)
-        {
-            const auto at = static_cast<std::size_t>(follow(old, starts, i, how));
-            if (how.byNumber || std::abs(starts[at] - old.start(i)) <= how.reach) // a cut that is gone takes its colour along
-                next.colours[at] = colour;
-        }
+            next.colours[at] = colour;
+        if (static_cast<std::size_t>(i) < before.sounds.size() && before.sounds[static_cast<std::size_t>(i)] != model::SliceSound {})
+            next.sounds[at] = before.sounds[static_cast<std::size_t>(i)];
+    }
     trimColours(next);
+    trimSounds(next);
     updateArea(next, next.padOffset.value_or(next.windowOffset), next.gridCount);
     return next;
 }
@@ -176,6 +209,25 @@ std::vector<std::int64_t> startsOf(const SlicePoints& pts)
         starts.push_back(pts.start(i));
     return starts;
 }
+
+// One slice's sound with `change` applied to what is stored (its unknown fields stay). False: nothing changed.
+template <class Change>
+bool editSound(edit::CommandBus& bus, int scene, int track, int slice, std::int64_t frames, std::string_view label,
+               edit::Coalesce c, std::uint64_t subkey, Change change)
+{
+    const auto& cur = settingsOf(bus.project(), scene, track);
+    if (slice < 0 || slice >= slicePoints(cur, frames).count)
+        return false;
+    auto next = cur;
+    const auto at = static_cast<std::size_t>(slice);
+    if (at >= next.sounds.size())
+        next.sounds.resize(at + 1);
+    change(next.sounds[at]);
+    trimSounds(next);
+    return next != cur && commit(bus, scene, track, std::move(next), label, c, subkey);
+}
+// What consecutive turns merge on, beside movePoint's (1 … 64) and AREA's: one slice's one value.
+constexpr std::uint64_t kPitchTurns = 0x2000, kLevelTurns = 0x3000;
 } // namespace
 
 int validCount(int count) noexcept
@@ -263,6 +315,14 @@ model::slice::SliceTable buildTable(const model::SliceSettings& s, std::int64_t 
     t.frames = pts.frames;
     for (int i = 0; i < pts.count; ++i)
         t.points[static_cast<std::size_t>(i)] = pts.start(i);
+    for (int i = 0; i < std::min(pts.count, static_cast<int>(s.sounds.size())); ++i)
+    {
+        const auto sound = sliceSound(s, i);
+        const auto at = static_cast<std::size_t>(i);
+        t.reversed |= std::uint64_t {sound.reverse} << i;
+        t.cents[at] = static_cast<std::int16_t>(sound.pitchCents);
+        t.gain[at] = levelGain(sound.levelTenths);
+    }
     t.points[static_cast<std::size_t>(pts.count)] = pts.frames;
     return t;
 }
@@ -303,16 +363,19 @@ bool setCount(edit::CommandBus& bus, int scene, int track, int count, std::int64
     const auto points = slicePoints(now, frames);
     model::SliceSettings s = now;
     s.gridCount = validCount(count);
-    if (points.count > 0)
+    if (s.gridCount == 1)
+        s.gridStart = 0; // WHOLE SAMPLE
+    else if (points.count > 0)
         s.gridStart = points.start(0);
     s.grids.clear();
-    updateArea(s, s.padOffset.value_or(s.windowOffset), slicePoints(s, frames).count);
-    if (s.gridCount != now.gridCount || s.grids != now.grids)
+    const auto grid = slicePoints(s, frames);
+    updateArea(s, s.padOffset.value_or(s.windowOffset), grid.count);
+    if (s.gridCount != now.gridCount || s.gridStart != now.gridStart || s.grids != now.grids)
+    {
         s.colours.clear(); // a new grid assigns new slices
-    if (s == now)
-        return false;
-    commit(bus, scene, track, std::move(s), "GRID SLICE", edit::Coalesce::No);
-    return true;
+        s.sounds.clear();
+    }
+    return s != now && commitStarts(bus, scene, track, std::move(s), startsOf(grid), frames, "GRID SLICE");
 }
 
 bool movePoint(edit::CommandBus& bus, int scene, int track, int slice, std::int64_t frame, std::int64_t frames)
@@ -357,10 +420,14 @@ bool addPoint(edit::CommandBus& bus, int scene, int track, std::int64_t frame, s
     model::SliceSettings s = cur;
     if (static_cast<std::size_t>(index) < s.colours.size())
         s.colours.insert(s.colours.begin() + index, -1);
+    if (index > 0 && static_cast<std::size_t>(index) <= s.sounds.size()) // both halves keep the slice's sound
+        s.sounds.insert(s.sounds.begin() + index, model::SliceSound(s.sounds[static_cast<std::size_t>(index - 1)]));
+    else if (index == 0 && ! s.sounds.empty())
+        s.sounds.insert(s.sounds.begin(), model::SliceSound {}); // the part before slice 1 had none
     s.grids.insert(s.grids.end(), {kAddedTag, frame});
     auto starts = startsOf(pts);
     starts.insert(starts.begin() + index, frame);
-    return commitStarts(bus, scene, track, std::move(s), starts, frames, "ADD SLICE");
+    return commitStarts(bus, scene, track, std::move(s), starts, frames, "CUT SLICE");
 }
 
 bool deletePoint(edit::CommandBus& bus, int scene, int track, int slice, std::int64_t frames)
@@ -373,7 +440,7 @@ bool deletePoint(edit::CommandBus& bus, int scene, int track, int slice, std::in
     starts.erase(starts.begin() + slice);
     const auto& point = pts.point[static_cast<std::size_t>(slice)];
     if (point.grid >= 0) // a grid of one fewer, its other cuts where they are
-        return commitStarts(bus, scene, track, settingsFor(cur, starts, frames), starts, frames, "MERGE SLICES");
+        return commitStarts(bus, scene, track, settingsFor(cur, starts, frames), starts, frames, "JOIN SLICES");
     model::SliceSettings s = cur;
     const int pair = storedPair(s, point);
     if (pair < 0)
@@ -384,8 +451,13 @@ bool deletePoint(edit::CommandBus& bus, int scene, int track, int slice, std::in
         s.colours.erase(s.colours.begin() + slice);
         trimColours(s);
     }
+    if (static_cast<std::size_t>(slice) < s.sounds.size())
+    {
+        s.sounds.erase(s.sounds.begin() + slice);
+        trimSounds(s);
+    }
     updateArea(s, s.padOffset.value_or(s.windowOffset), pts.count - 1);
-    return commitStarts(bus, scene, track, std::move(s), starts, frames, "MERGE SLICES");
+    return commitStarts(bus, scene, track, std::move(s), starts, frames, "JOIN SLICES");
 }
 
 bool setArea(edit::CommandBus& bus, int scene, int track, int area, std::int64_t frames)
@@ -396,8 +468,7 @@ bool setArea(edit::CommandBus& bus, int scene, int track, int area, std::int64_t
     updateArea(s, area, count);
     if (s == cur)
         return false;
-    commit(bus, scene, track, std::move(s), "AREA", edit::Coalesce::Yes, 0x1000ULL);
-    return true;
+    return bus.execute(std::make_unique<ShowSlices>(scene, track, std::move(s)));
 }
 
 int colourOverride(const model::SliceSettings& s, int slice) noexcept
@@ -428,13 +499,58 @@ bool setSliceColour(edit::CommandBus& bus, int scene, int track, int slice, int 
     return commit(bus, scene, track, std::move(next), "SLICE COLOR", edit::Coalesce::No);
 }
 
-int changedSliceLocks(const model::Project& project, int scene, int track, std::span<const std::int64_t> starts,
-                      std::int64_t frames, std::int64_t reach)
+model::SliceSound sliceSound(const model::SliceSettings& s, int slice) noexcept
 {
-    int count = 0;
-    remappedLocks(project, scene, track, slicePoints(settingsOf(project, scene, track), frames), starts, {.reach = reach},
-                  [&](int, const model::StepLock&, double) { ++count; });
-    return count;
+    if (slice < 0 || static_cast<std::size_t>(slice) >= s.sounds.size())
+        return {};
+    const auto& sound = s.sounds[static_cast<std::size_t>(slice)];
+    return {.reverse = sound.reverse,
+            .pitchCents = std::clamp(sound.pitchCents, -base::kSlicePitchCents, base::kSlicePitchCents),
+            .levelTenths = std::clamp(sound.levelTenths, base::kSliceLevelMin, base::kSliceLevelMax)};
+}
+
+float levelGain(int levelTenths) noexcept
+{
+    return levelTenths == 0 ? 1.0f : static_cast<float>(std::pow(10.0, levelTenths / 200.0));
+}
+
+bool setSliceReverse(edit::CommandBus& bus, int scene, int track, int slice, bool reverse, std::int64_t frames)
+{
+    return editSound(bus, scene, track, slice, frames, "SLICE REVERSE", edit::Coalesce::No, 0,
+                     [reverse](model::SliceSound& s) { s.reverse = reverse; });
+}
+
+bool setSlicePitch(edit::CommandBus& bus, int scene, int track, int slice, int cents, std::int64_t frames)
+{
+    cents = std::clamp(cents, -base::kSlicePitchCents, base::kSlicePitchCents);
+    return editSound(bus, scene, track, slice, frames, "SLICE PITCH", edit::Coalesce::Yes,
+                     kPitchTurns + static_cast<std::uint64_t>(slice), [cents](model::SliceSound& s) { s.pitchCents = cents; });
+}
+
+bool setSliceLevel(edit::CommandBus& bus, int scene, int track, int slice, int tenths, std::int64_t frames)
+{
+    tenths = std::clamp(tenths, base::kSliceLevelMin, base::kSliceLevelMax);
+    return editSound(bus, scene, track, slice, frames, "SLICE LEVEL", edit::Coalesce::Yes,
+                     kLevelTurns + static_cast<std::uint64_t>(slice), [tenths](model::SliceSound& s) { s.levelTenths = tenths; });
+}
+
+bool resetSliceSound(edit::CommandBus& bus, int scene, int track, int slice, std::int64_t frames)
+{
+    return editSound(bus, scene, track, slice, frames, "RESET SLICE", edit::Coalesce::No, 0,
+                     [](model::SliceSound& s) { s = {}; });
+}
+
+bool soundToAllSlices(edit::CommandBus& bus, int scene, int track, int slice, std::int64_t frames)
+{
+    const auto& cur = settingsOf(bus.project(), scene, track);
+    const int count = slicePoints(cur, frames).count;
+    if (slice < 0 || slice >= count)
+        return false;
+    auto next = cur;
+    const auto at = static_cast<std::size_t>(slice);
+    next.sounds.assign(static_cast<std::size_t>(count), at < cur.sounds.size() ? cur.sounds[at] : model::SliceSound {});
+    trimSounds(next);
+    return next != cur && commit(bus, scene, track, std::move(next), "USE FOR ALL", edit::Coalesce::No);
 }
 
 bool applyGrid(edit::CommandBus& bus, int scene, int track, std::span<const std::int64_t> starts, std::int64_t frames,
@@ -464,6 +580,6 @@ bool snapToZero(edit::CommandBus& bus, int scene, int track, const dsp::SampleBu
         return false;
     auto next = settingsFor(before, starts, buffer.frames, {.byNumber = true});
     return next != before &&
-           commitStarts(bus, scene, track, std::move(next), starts, buffer.frames, "SNAP SLICES", {.byNumber = true});
+           commitStarts(bus, scene, track, std::move(next), starts, buffer.frames, "SNAP CUTS TO ZERO", {.byNumber = true});
 }
 } // namespace domain::slice

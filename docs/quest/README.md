@@ -477,7 +477,7 @@ You record the track after its FX and fader, without the other tracks or the SEN
 
 **Renaming later.** Connect the sticks containing projects that use the sound. In **BROWSE › SAMPLE ACTIONS › RENAME FILE**, review the links before tapping **APPLY**. DriftOS renames the tempo file too. Updating the open project clears its undo history. A stock project or recovery copy that uses the sample blocks the rename.
 
-### Chop
+### Slice and chop
 
 **Play a loop right away.** Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. On HOME, hit a pad, then press a step key to put that slice on the step. A normal reload of the same sound keeps your edits. Choose **LOAD TO SLICES** to reset the grid.
 
@@ -493,11 +493,11 @@ BROWSE enables MASTER TEMPO for tempo-tagged loops and recognises full-file loop
 
 *Screenshot.* BROWSE › SAMPLE ACTIONS › OPEN IN CHOP, with 16 equal slices ready to put on a track or export.
 
-**On a track.** Hold <kbd>SHIFT</kbd> and press <kbd>SLICE</kbd> to open <kbd>CHOP</kbd> on the loaded sample. With <kbd>LISTEN</kbd> on, tap the waveform to hear a slice. Move the green POSITION bar with knob 2 and tap <kbd>ADD SLICE</kbd>, or turn on <kbd>TAP CUTS</kbd> to cut wherever you tap. Drag a cut line to move it. <kbd>ZERO SNAP</kbd> places cuts at nearby zero crossings. Hold <kbd>SHIFT</kbd> to place a cut freely. Use <kbd>TO PAD</kbd> to put the selected slice on another track. To play the slices on the original track, use <kbd>SLICE</kbd> pad mode.
+**On a track.** Hold <kbd>SHIFT</kbd> and press the lit <kbd>SLICE</kbd> key to open <kbd>SLICE</kbd> on the loaded sample. The pads play the slices while it is open. On <kbd>SOUND</kbd>, tap a slice and give it its own <kbd>REVERSE</kbd>, <kbd>PITCH</kbd> and <kbd>LEVEL</kbd>. On <kbd>CUTS</kbd>, drag the <kbd>START</kbd> or <kbd>END</kbd> grip to move a cut. Tap to put the green line and use <kbd>CUT HERE</kbd>, or turn on <kbd>TAP TO CUT</kbd> to cut wherever you tap. <kbd>ZERO SNAP</kbd> places cuts at nearby zero crossings. Hold <kbd>SHIFT</kbd> to place a cut freely. On <kbd>COPY / SAVE</kbd>, tap a pad to put the selected slice on its track, or save the slices as WAV files. To play the slices after you leave the screen, use <kbd>SLICE</kbd> pad mode.
 
-<img src="img/shot-track-chop.webp" alt="A two-bar drum break in the full-width CHOP editor, split into sixteen numbered slices. Slice 1 is selected. The overview, cutting tools and destination pads sit under the waveform." width="100%">
+<img src="img/shot-track-slice.webp" alt="A drum break on the CUTS page of the SLICE screen, split into sixteen numbered slices. Slice 5 is selected, with START and END grips on its edges. CUT HERE, TAP TO CUT, JOIN, GRID SLICE and AUTO SLICE are under the waveform." width="100%">
 
-*Screenshot.* CHOP on a track. Slice numbers 1–16 match the numbers shown on sequenced steps.
+*Screenshot.* The slices of a track on CUTS. Slice numbers 1–16 match the numbers shown on sequenced steps.
 
 ### Randomize slices
 
@@ -529,8 +529,9 @@ Once slices are on the steps, one button deals them again.
 **Also new**
 
 - **Four ways to CHOP.** Equal parts, a BPM grid, transients, or slices you place by hand.
-- **Edit each slice.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.
-- **AUTO SLICE.** Detects attacks in either channel and skips leading silence. Quiet gaps and the silent tail stay with the preceding hit. If the entire selection is below −60 dBFS, your grid stays in place. CHOP asks you to confirm the slice count before replacing the grid.
+- **A sound for each slice.** In SLICE › SOUND, one slice can play reversed, tuned or at its own level, on top of the track's settings.
+- **Edit each slice of a file.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.
+- **AUTO SLICE.** Detects attacks in either channel and skips leading silence. Quiet gaps and the silent tail stay with the preceding hit. If the entire selection is below −60 dBFS, your grid stays in place. You see the cuts and set SENSITIVITY before APPLY replaces the grid.
 - **RANDOMIZE SLICES.** Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.
 - **RETRO sampling.** With RETRO ON in LIVE SAMPLING, REC grabs the latest completed window shown on screen. Short windows advance each beat, and 1-, 2- and 4-bar windows advance each bar. An 8-bar window ends at the next PATTERN QUANTIZE boundary. Audio is recoverable once the live sampler is buffering that source.
 - **OVERDUB.** At the take’s original tempo, arm OVERDUB on the looping take. The next pass starts at the loop boundary. UNDO LAYER steps back through up to eight versions.
@@ -759,7 +760,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 
 **Samples and files**
 
-- **Slice 1 can start later.** In CHOP on the track, move slice 1's START past silence or a count-in.
+- **Slice 1 can start later.** In SLICE › CUTS, move slice 1's START past silence or a count-in.
 - **AUTO TRIM and REVERSE SELECTION.** In SAMPLING/EDIT, cut the quiet ends off a selection or render it backwards to a new file.
 - **PAUL STRETCH.** In SAMPLING/EDIT, select audio and choose EDIT › PAUL STRETCH. Set 1× to 16×, choose WINDOW and check NORMALIZE. Larger windows soften attacks. RENDER shows duration, memory and file size. Name the copy in `Recordings/`. The track loads it with playback stretch off. Undo restores the track and keeps the file.
 - **Preview in the headphones only.** With PREVIEW MONITOR at HEADPHONES, a preview on the SP-16 never reaches MAIN or a resample.
@@ -872,7 +873,8 @@ tools do not generate. `img/caustics.svg`, `img/wave.svg` and `img/wave-lime.svg
 at 1280 × 768. TRACK MENU was captured with `GuiHost::writeScreenshot` on a Linux headless build at `5d607b45` with
 four effects on track 1 and LO-FI bypassed. Chord Mode used the same capture method at `78d37aff` on a new MIDI
 track after step 3 of the Am9 walkthrough. Both SELECT FX screens, SEQUENCE, RANDOMIZE SLICES and TRACK TYPE come
-from the Linux desktop build at `8935218`. The two CHOP frames use the Linux desktop preview based on `3fdafc97`.
+from the Linux desktop build at `8935218`. The CHOP frame uses the Linux desktop preview based on `3fdafc97`. The SLICE frame is a software render of the
+screen in the test build that introduced it.
 The other frames come from `9604b5a`. To take them again on the desktop,
 choose SP-16 CLASSIC under UTILITY › DISPLAY › THEME and use a window scale of 1.6.
 

@@ -186,7 +186,7 @@ An unlit mode bank means ordinary PLAY. If the pads start selecting, silencing o
 | PLAY | Strike a pad to play the corresponding track. The editing outline stays put. |
 | TRACK | Choose the track to edit with the pads. For the quiet selection options, see below. |
 | MUTE | Press a pad to toggle its track's mute. The light goes dark or dims. Tap the same pad again to bring the part back. |
-| SLICE | Play different regions of the selected sample. With SLICE lit, SHIFT + SLICE opens SET SLICE. See [[slices]]. |
+| SLICE | Play different regions of the selected sample. With SLICE lit, SHIFT + SLICE opens the SLICE screen. See [[slices]]. |
 | SCALE | Play different pitches of the selected sound. With SCALE lit, SHIFT + SCALE opens SET SCALE. See [[scale]]. |
 
 ### Select quietly during a show
@@ -583,7 +583,7 @@ OFF and RESAMPLE mimic the instrument's playback behaviour. Downward pitch shift
 
 Sample playback uses linear repitching and a different amp envelope. LEVEL, ATTACK and DECAY run from 0 to 100. START places decay after the attack. END times it near the sample's end. SETTING adjusts velocity influence on attack and level. TUNE runs from -120 to +120 in approximately ten-cent increments. The same stored controls can sound different when you switch modes.
 
-> A one-shot with 30 ms or less left at its playing pitch can be silent in 2000. Lengthen it, tune down or switch mode. Check the warning in PLAYBACK, CHOP or AMP ENVELOPE.
+> A one-shot with 30 ms or less left at its playing pitch can be silent in 2000. Lengthen it, tune down or switch mode. Check the warning in PLAYBACK, SLICE or AMP ENVELOPE.
 
 ## Granular playback {grain}
 
@@ -718,15 +718,39 @@ A LOOP AFTER REC take plays naturally at its recorded tempo. When tempo changes 
 
 ## Cut a sample in place {slices}
 
-A newly loaded sample starts with an equal 16-slice grid. Press SLICE to play it right away. To edit the cuts while keeping the file intact, open CHOP from PLAYBACK or press SHIFT + SLICE.
+A newly loaded sample starts with an equal 16-slice grid. Press SLICE to play it right away. To change the slices, open the SLICE screen: press SHIFT + SLICE while SLICE is lit, or tap SLICE in PLAYBACK or SAMPLING/EDIT. The file on the drive stays as it is. What you see is what the pads play.
 
-![The vertical lines divide one recording. Select a slice, then compare its start with the green position bar.](images/chop.png)
+![Slice 5 plays backwards. The keys of slices 7, 8 and 9 show their own sound.](images/slice.png)
 
-1. Drag the first line past any count-in. GRID SLICE divides what remains into equal pieces. AUTO SLICE finds attacks and skips leading silence. Gaps and tails stay with the preceding slice. Confirm the proposed grid to remap existing slice steps.
-2. Tap to hear a slice and place POSITION. Knob 2 refines that point. ADD SLICE cuts there. TAP CUTS makes successive taps cut. DELETE SLICE joins to the previous piece.
-3. Knob 1 chooses the slice. Knobs 3 and 4 refine START and END. Knob 5 moves AREA through groups of pads. Knob 6 sets PAD COLOR. AUTO follows slice order.
-4. Play in SLICE mode. Use the selector push to audition in CHOP, or SHIFT + push to reach tools. The cuts are ready to sequence immediately.
-5. To put a slice on a step, stay in SLICE mode and open HOME. Hit the slice's pad, then press a step key. Or hold a step key and hit the pad, which also changes the slice of a lit step. While REC runs, a pad hit under a held step goes to that step only.
+While the screen is open the pads play the slices. Tap a slice, or hit its pad, to select and hear it. PADS steps through the slices in sixteens. Hold PLAY or push the selector to hear the selected slice.
+
+### Set the cuts
+
+Open **CUTS**. A tap on the waveform never moves a cut.
+
+1. To skip a count-in, select slice 1 and drag its START grip to the first hit.
+2. **GRID SLICE** divides what remains into equal pieces. If you have moved cuts, or set pad colors or slice sounds, it names what the new grid replaces and asks first. SNAP CUTS TO ZERO moves each cut to the nearest zero crossing. Slice steps follow their audio to the new slices.
+3. **AUTO SLICE** finds attacks and skips leading silence. Turn SENSITIVITY until the cuts you see are right, then tap APPLY.
+4. To cut by hand, tap the place and check the green line. Knob 2 refines it. **CUT HERE** cuts there. With **TAP TO CUT** lit, each tap cuts. **JOIN** adds the selected slice to the one before it.
+5. Drag the START and END grips of the selected slice, or turn knobs 3 and 4. For a small move use the knobs, SHIFT or the selector's zoom. Knob 6 sets PAD COLOR.
+
+## Slice sounds and steps {slicesound}
+
+One slice can play backwards, tuned or at its own level while the others stay as they are. Its settings come on top of the track's and are saved with the project.
+
+### Give a slice its own sound
+
+Open **SLICE > SOUND** and select a slice.
+
+1. **REVERSE** plays that slice backwards. If the whole track is reversed already, it plays forwards.
+2. **PITCH** tunes it up to 24 semitones either way on top of the track's PITCH. **LEVEL** runs from -60 to +12 dB. With SHIFT held, their knobs move in cents and tenths of a dB.
+3. The key of each changed slice shows what is different, such as REV or +3. **RESET SLICE** takes that slice's own settings off. **USE FOR ALL** gives its settings to every slice.
+
+> **No change to hear?** PITCH does nothing while the track's TIME STRETCH is RESAMPLE, and REVERSE does nothing while it is WAVE. The card then says so. With **LISTEN** on, a change plays the slice while the pattern is stopped.
+
+### Put a slice on a step
+
+Press SLICE and open HOME. Hit the slice's pad, then press a step key. Or hold a step key and hit the pad, which also changes the slice of a lit step. While REC runs, a pad hit under a held step goes to that step only.
 
 ## Spread slices across pads {kitcut}
 
@@ -734,17 +758,21 @@ Several pads can share one recording. Export individual files when you want to t
 
 ### Give each slice its own pad
 
-1. Open **CHOP** on the source track. Drag a slice down to its destination. You can also choose **TO PAD** and strike the destination pad.
-2. Play the new pad. It keeps the pitch, direction and stretch of the source and uses the destination track’s effects.
-3. For several slices, choose **MORE > SLICES ACROSS THE PADS**. The spread begins with the current slice. Undo restores the previous assignments.
+1. Open **SLICE > COPY / SAVE** on the source track. Select the slice, then tap the pad on the screen that should play it. A pad that has a sample asks before it is replaced.
+2. Play the new pad. It is a copy, so later changes to the cuts leave it alone. It keeps the pitch, direction, stretch and AMP ENVELOPE VELOCITY of the source and uses the destination track’s effects.
+3. For several slices, choose **AND UP** and tap the first pad. The spread begins with the selected slice and passes over tracks that are not SAMPLE tracks. Undo restores the previous assignments.
+
+> A copy keeps the slice's LEVEL when its VELOCITY has room for it. If not, the message asks you to set LEVEL on that track.
 
 ### Save a separate file for each slice
 
-From **FILES** or **BROWSE**, open **CHOP**. Choose equal, BPM grid, transient or manual cuts. Turn **ZERO SNAP** off for exact grid durations.
+**SLICE > COPY / SAVE** writes the slices of a track to Samples. **SAVE SLICE** makes one WAV, and **SAVE ALL** makes a folder with one for each slice. The files have each slice's own sound and the track's PITCH, REVERSE and TIME STRETCH, but no envelope or effects. The pads do not change.
+
+To cut a file that is on no track, open **CHOP** from **FILES** or **BROWSE**. Choose equal, BPM grid, transient or manual cuts. Turn **ZERO SNAP** off for exact grid durations.
 
 **CHOP IN PLACE** plays up to 64 slices directly. **EXPORT TO SAMPLES** writes the individual files. MP3 cuts become 24-bit WAV.
 
-> **Already made the cuts?** In track CHOP, choose **MORE > PROCESS OR EXPORT SLICES** to carry them into the file editor. See [[exportcuts]].
+> **Already made the cuts?** In SLICE, choose **COPY / SAVE > OPEN IN CHOP** to carry them into the file editor. See [[exportcuts]].
 
 ## Process a batch of slices {exportcuts}
 
@@ -1448,7 +1476,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | Held step then knob | Set a lock. Add SHIFT after the step for the alternate strip. |
 | SLICE: held step then pad | Put that slice on the step. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
-| SHIFT + lit SCALE / SLICE | Set Scale / Chop. |
+| SHIFT + lit SCALE / SLICE | Set Scale / SLICE screen. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |
 | Hold MUTE + pad | Toggle solo. Add SHIFT to mute the others. |
 | SHIFT + tap a MIXER track number | Toggle solo. |
@@ -1527,7 +1555,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Chain, devices | [[rack]] |
 | Chain, patterns | [[chain]] |
 | Choke groups | [[setting]] |
-| Chop and slicing | [[slices]], [[kitcut]], [[exportcuts]] |
+| CHOP and slices | [[slices]], [[slicesound]], [[kitcut]], [[exportcuts]] |
 | Chord pads | [[chords]], [[voicing]], [[chordpads]] |
 | CLAP | [[plugin]], [[bundle]] |
 | Clock | [[tempo]], [[sync]], [[timing]] |

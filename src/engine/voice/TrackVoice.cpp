@@ -133,7 +133,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
 }
 
 PlaybackParams& TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain,
-                                  std::int32_t noteId) noexcept
+                                  std::int32_t noteId, float level) noexcept
 {
     const auto at = clampFrame(frame);
     auto& e = place(at); // filled in place: a full set of parameters is a long copy to make twice
@@ -145,7 +145,14 @@ PlaybackParams& TrackVoice::start(const PlaybackParams& params, float modCents, 
     base::copySmall(e.params, params);
     e.late = 0;
     e.noteId = noteId;
+    e.level = level;
     return e.params;
+}
+
+void TrackVoice::turnAround() noexcept
+{
+    note_.region.reverse = ! note_.region.reverse;
+    setHeadRegion(main_, note_.region);
 }
 
 void TrackVoice::stop(int frame, float fadeMs) noexcept
@@ -536,6 +543,7 @@ void TrackVoice::apply(const Event& e) noexcept
     // 2000 MODE reads SAMPLE notes linearly; a frozen PLUGIN track's print reads as it does without it.
     const auto kind = note_.printed && quality_ == InterpolatorKind::Linear ? InterpolatorKind::Hermite4 : quality_;
     beginHead(main_, sample_, note_.region, step, kind, stock ? &stockCarry_ : nullptr, stock && playMode_ == StretchMode::Off);
+    main_.gain = e.level;
     if (playMode_ == StretchMode::Off && main_.active && note_.chord.count)
     {
         auto& h = harmony_;
@@ -779,12 +787,14 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR, La
         // sample for a scratch transition. Events, tails and unsupported boundaries go through renderRange.
         if (numEvents_ == 0 && harmony_.count == 0 && layer == nullptr &&
             main_.interp == InterpolatorKind::Hermite4 &&
-            ! main_.stock && ! main_.fading() && main_.gain == 1.0f && ! scrubber_.active() &&
+            ! main_.stock && ! main_.fading() && ! scrubber_.active() &&
             scratchFade_.remaining == 0 && ! stretch_.active() && ! resynth_.active() && ! tailsActive() &&
             readHermiteBlock(main_, dst, playMode_ == StretchMode::Resample ? &cycle_ : nullptr,
                              main_.buf == sample_ ? window_.get() : nullptr))
         {
             lastMainSample_ = {dstL[kBlockFrames - 1], dstR[kBlockFrames - 1]};
+            if (main_.gain != 1.0f || main_.glideLeft > 0)
+                applyGain(main_, dst, kBlockFrames); // a slice's LEVEL
             return;
         }
     }

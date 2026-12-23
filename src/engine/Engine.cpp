@@ -491,7 +491,7 @@ void Engine::setSliceMap(int s, int t, const voice::SliceMap* map) noexcept
     sliceMaps_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = map;
     if (s == currentScene())
     {
-        sources_.sample(t).setSliceMap(map);
+        sources_.sample(t).setSliceMap(map, true);
         slicePads_.setMap(t, map);
     }
 }

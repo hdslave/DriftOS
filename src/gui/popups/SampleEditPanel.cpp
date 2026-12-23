@@ -36,7 +36,7 @@ constexpr std::array<EditKey, 13> kEdits {{{"TRIM TO", "SELECTION", "sampling.tr
                                            {"REVERSE", {}, "sampling.reverse"},
                                            {"SNAP ENDS", "TO ZERO", "sampling.zeroSnap"},
                                            {"PAUL STRETCH", {}, "sampling.paulStretch"},
-                                           {"CHOP", {}, {}},
+                                           {"SLICE", {}, {}},
                                            {"SELECTION", "TO PAD", {}},
                                            {"SAVE", "SELECTION", {}}}};
 constexpr int kBar = 0, kBpm = 1, kFirstEdit = 2, kAuto = kFirstEdit + static_cast<int>(kEdits.size());

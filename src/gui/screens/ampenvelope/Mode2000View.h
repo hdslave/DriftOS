@@ -6,8 +6,8 @@
 // sample end); the graph is what a hit on the track's pad plays (full velocity, the track's PITCH, its region's length
 // when it plays once). A note's own pitch and its velocity are not known here. The 30 ms rule (a one-shot with 30 ms or
 // less to play is silent, model/Mode2000Envelope.h tooShort) is shown where a region or a slice is drawn: AMP
-// ENVELOPE's graph and the TRACK MENU thumbnail, PLAYBACK's region and SET SLICE's slices (silentSlices below, at the
-// track's PITCH).
+// ENVELOPE's graph and the TRACK MENU thumbnail, PLAYBACK's region and SLICE's slices (silentSlices below, at the
+// track's PITCH and each slice's own).
 #pragma once
 
 #include "gui/core/ScreenHost.h"
@@ -60,9 +60,15 @@ template <typename Get> bool playsOnce(Get get, const SampleView& sample)
            std::lround(get("playback.stretch", 0)) == 0;
 }
 
+// The track's TUNE in cents: tenths of a semitone, ±120.
+template <typename Get> float tunedCents(Get get)
+{
+    return static_cast<float>(controls::tune(get("playback.pitch", 0) * 100.0f) * 10);
+}
+
 // The note a hit on the track's pad plays, as the engine's SAMPLE track makes it (SampleInstrument::mode2000Note):
-// TUNE (tenths of a semitone, ±120) as its pitch step, and when it plays once its region's length (START and LENGTH clamped to the
-// sample; LENGTH 0 is the whole sample) in the 2000's frames.
+// TUNE as its pitch step, and when it plays once its region's length (START and LENGTH clamped to the sample; LENGTH 0
+// is the whole sample) in the 2000's frames.
 template <typename Get> m2k::Note noteOf(Get get, const SampleView& sample)
 {
     m2k::Note n;
@@ -71,7 +77,7 @@ template <typename Get> m2k::Note noteOf(Get get, const SampleView& sample)
         n.pitchStep = m2k::pitchStepForRate(sample.resampleRate);
         return n;
     }
-    n.pitchStep = m2k::pitchStep(static_cast<float>(controls::tune(get("playback.pitch", 0) * 100.0f) * 10));
+    n.pitchStep = m2k::pitchStep(tunedCents(get));
     if (! playsOnce(get, sample))
         return n;
     const auto frames = [&](std::string_view id, float fallback)
@@ -87,28 +93,32 @@ template <typename Get> m2k::Note noteOf(Get get, const SampleView& sample)
     return n;
 }
 
-// The 30 ms rule on SET SLICE: bit k = slice k (from starts[k] to the next start, the last to the sample's end) is
-// silent when a pad hit plays it once at the track's PITCH, as the engine plays a SLICE note (voice::sliceRegion). 0
-// when a hit loops; the first 64 slices.
+// The 30 ms rule on SLICE: bit k = slice k (from starts[k] to the next start, the last to the sample's end) is
+// silent when a pad hit plays it once at the track's PITCH plus its own (`cents`: SliceView::pitchCents), as the engine
+// plays a SLICE note (voice::sliceRegion, sliceSound). 0 when a hit loops; the first 64 slices.
 template <typename Get>
-std::uint64_t silentSlices(Get get, const SampleView& sample, std::span<const std::int64_t> starts)
+std::uint64_t silentSlices(Get get, const SampleView& sample, std::span<const std::int64_t> starts,
+                           std::span<const std::int16_t> cents)
 {
     if (! playsOnce(get, sample))
         return 0;
     m2k::Note n = noteOf(get, sample);
+    const auto trackStep = n.pitchStep;
     std::uint64_t bits = 0;
     const std::size_t count = std::min<std::size_t>(starts.size(), 64);
     for (std::size_t k = 0; k < count; ++k)
     {
         const std::int64_t end = k + 1 < starts.size() ? starts[k + 1] : sample.frames;
         n.frames44 = m2k::frames44(end - starts[k], sample.sampleRate);
+        const int own = k < cents.size() ? cents[k] : 0;
+        n.pitchStep = own == 0 ? trackStep : m2k::pitchStep(tunedCents(get) + static_cast<float>(own));
         if (m2k::tooShort(n))
             bits |= std::uint64_t {1} << k;
     }
     return bits;
 }
 
-// The words the screens show for a silent note: the graphs and PLAYBACK's region, and SET SLICE's SLICE No. column.
+// The words the screens show for a silent note: the graphs and PLAYBACK's region, and SLICE's SLICE No. column.
 inline constexpr std::string_view kTooShort = "TOO SHORT \xC2\xB7 SILENT IN 2000 MODE";
 inline constexpr std::string_view kTooShortColumn = "TOO SHORT";
 

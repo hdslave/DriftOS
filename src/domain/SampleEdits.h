@@ -57,8 +57,15 @@ struct RegionSend
 {
     int track = 0;
     std::int64_t start = 0, length = 0;
+    // A slice's own sound (none: a plain selection). REVERSE and PITCH go into the track's PLAYBACK, and AMP ENVELOPE
+    // VELOCITY makes it as loud as the slice is on `from`, whatever an earlier slice left there.
+    std::optional<model::SliceSound> sound {};
 };
+// True when they play them, also if they did already.
 bool sendRegions(edit::CommandBus&, int scene, int from, std::span<const RegionSend>, std::string_view label);
+// Whether a slice with this LEVEL is as loud on track `to` as on `from`. Not when it plays louder than full velocity, or
+// when the envelope of `to` is bypassed and the slice is not at full level: sendRegions leaves the LEVEL out then.
+bool levelFits(const model::Project&, int scene, int from, int to, int levelTenths) noexcept;
 // Project the source selection into the stretched copy, including its loop, slice map and step locks.
 bool assignStretchedSample(edit::CommandBus&, int scene, int track, const SampleLoad&, std::int64_t start,
                            std::int64_t length, std::int64_t sourceFrames);
