@@ -169,7 +169,7 @@ std::unique_ptr<edit::Command> clearMotionLanes(const model::Project&, int scene
 std::unique_ptr<edit::Command> changeTrackType(const model::Project&, int scene, int track, double type, int& dropped);
 // The selection the project keeps (ProjectSettings::currentScene / currentPattern, saved with it and read when no
 // engine runs): not an undo step and not an edit the engine hears (the engine made the switch).
-std::unique_ptr<edit::Command> setCurrent(const model::Project&, int scene, int pattern);
+std::unique_ptr<edit::Command> setCurrent(const model::Project&, int scene, int pattern, bool sceneTempo = true);
 // FOLLOW ACTIONS (ported from tristantinus's SP-16 APP; one undo step, turns of one field coalesce): one field of the
 // scene's rule (`track` kSceneRule), the pattern's (kPatternRule) or a track's of the pattern. Values are clamped
 // (COUNT 1–64, CHANCE 1–100, GOTO 0–15); a track has no STOP and only the scene's COUNT may be in bars (UNIT 1).

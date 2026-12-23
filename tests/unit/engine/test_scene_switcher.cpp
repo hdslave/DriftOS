@@ -96,6 +96,7 @@ TEST_CASE("scene.switch.continue: CONTINUE keeps the step position modulo the ne
     // The boundary is step 12 of the old pattern (index 11); modulo 8 → index 3 of the new one.
     CHECK(r.timing.boundary.ppq == Catch::Approx(4.0 + 11 * 0.25).margin(1e-12));
     CHECK(r.sw.stepAt(r.timing.boundary.ppq) == 3);
+    CHECK(r.timing.patternStartPpq == Catch::Approx(4.0 + 8 * 0.25).margin(1e-12)); // the pass that holds the switch
 
     // PATTERN unit + CONTINUE: the pass end is position 0, so the new pattern still starts at step 1.
     Rig p;
@@ -107,6 +108,35 @@ TEST_CASE("scene.switch.continue: CONTINUE keeps the step position modulo the ne
     REQUIRE(p.runUntilSwitch());
     CHECK(p.sw.stepAt(4.0) == 0);
     CHECK(p.timing.patternStartPpq == Catch::Approx(4.0).margin(1e-12));
+}
+
+TEST_CASE("scene.switch.continue: a pass that began off the grid still ends on step 1 of the next pattern", "[scene]")
+{
+    // QUANTIZE OFF with RESTART starts a pattern anywhere; then CONTINUE is chosen and a chain or song switches at the
+    // pass end. Rounding must not make that end the last moment of the old pass.
+    int wrong = 0, rounded = 0;
+    for (int k = 0; k < 400; ++k)
+    {
+        Rig r;
+        r.clock.bpm = 61.7 + 0.31 * k;
+        const int length = 1 + k % 61;
+        r.sw.setPatternLength(0, 1, length);
+        r.sw.setPatternLength(0, 2, 128);
+        r.sw.setUnit(SwitchUnit::Off);
+        r.clock.play();
+        for (int i = 0; i < 40 + 3 * k; ++i)
+            r.step();
+        r.sw.request(0, 1);
+        REQUIRE(r.runUntilSwitch());
+        const double start = r.timing.patternStartPpq, quarters = length * 0.25;
+        rounded += start + quarters - start < quarters ? 1 : 0;
+        r.sw.setContinue(true);
+        r.sw.requestAtPassEnd(0, 2);
+        REQUIRE(r.runUntilSwitch());
+        wrong += r.sw.stepAt(r.timing.boundary.ppq) != 0 ? 1 : 0;
+    }
+    CHECK(rounded > 0); // the case exists in this set
+    CHECK(wrong == 0);
 }
 
 TEST_CASE("scene.switch.cancel: cancel, or the current pattern again, before the boundary leaves the pattern", "[scene]")
@@ -211,6 +241,17 @@ TEST_CASE("scene.switch.bpm: a scene with BPM 90 sets the tempo at the boundary 
     REQUIRE(r.runUntilSwitch());
     REQUIRE(r.transport.commands.size() == 3);
     CHECK(r.transport.commands[2].value == Catch::Approx(90.0));
+    // An opened project's selection keeps its saved tempo, unless another request replaces it before it lands.
+    r.sw.restore(1, 0);
+    CHECK(r.sw.queuedSceneBpm() == 0.0f);
+    REQUIRE(r.runUntilSwitch());
+    CHECK(r.transport.commands.size() == 3);
+    r.sw.restore(1, 5);
+    r.sw.request(1, 4);
+    CHECK(r.sw.queuedSceneBpm() == 90.0f);
+    REQUIRE(r.runUntilSwitch());
+    REQUIRE(r.transport.commands.size() == 4);
+    CHECK(r.transport.commands[3].value == Catch::Approx(90.0));
 }
 
 TEST_CASE("scene.switch.masks: the new pattern's mute/solo masks reach the mixer at the switch frame", "[scene]")
