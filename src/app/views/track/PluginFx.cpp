@@ -16,7 +16,6 @@
 #include "plugin/lv2/Metadata.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -43,12 +42,6 @@ const std::array<std::array<std::string, kControls>, base::kFxSlotCount>& keyNam
         return n;
     }(); // rt-ok: message-thread constant table, built at first use
     return names;
-}
-
-bool lessNoCase(const std::string& a, const std::string& b)
-{
-    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y)
-                                        { return std::tolower(x) < std::tolower(y); });
 }
 
 std::string_view pluginFormat(std::string_view id) noexcept
@@ -345,7 +338,7 @@ const gui::popups::FxPluginSelectView* PluginFx::fillSelect(bool scan)
                 }
             }
         std::stable_sort(owned_.begin(), owned_.end(),
-                         [](const Owned& a, const Owned& b) { return lessNoCase(a.name, b.name); });
+                         [](const Owned& a, const Owned& b) { return gui::pluginBefore(a.id, a.name, b.id, b.name); });
         choices_.clear();
         for (const auto& o : owned_)
             choices_.push_back({o.id, o.name, o.vendor, pluginFormat(o.id)});
