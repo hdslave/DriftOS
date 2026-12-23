@@ -8,6 +8,7 @@
 //   - Name entry is the shell's Dialog (864 × 320 + SoftwareKeyboard over the strip, UID-854) with a live
 //     validateProjectName (PRJ-004; primary + DONE disabled while invalid, UID-855): SAVE (first save), SAVE AS
 //     (CANCEL · SAVE · SAVE TO USB), CREATE NEW (warns first when dirty, UID-856), SAVE AS PACKAGE, RENAME.
+//   - CREATE NEW, OPEN and IMPORT SCENE are refused before their question while a take is in the way (blocked()).
 //   - SAVE of a saved project asks OVERWRITE?, then a blocking Progress and a Toast; the list stays (UID-857). SAVE AS
 //     onto an existing name asks REPLACE (destructive).
 //   - OPEN PROJECT / DELETE PROJECT: a table NAME · TIME · SIZE · SCENES · LOCATION (USB badge for external projects, the
@@ -251,8 +252,21 @@ void saveAs(ScreenHost& shell, std::string proposal)
                });
 }
 
+// What replacing the open project loses: its unsaved changes, never the files of the takes recorded into it.
+void addUnsaved(std::vector<std::string>& lines, const ProjectSource& src)
+{
+    if (! src.dirty())
+        return;
+    lines.push_back("Unsaved changes to " + src.currentName() + " will be lost.");
+    if (src.unsavedTakes())
+        lines.emplace_back("Its recordings stay in the Recordings folder.");
+}
+
 void createNew(ScreenHost& shell)
 {
+    auto& src = projectSource(&shell);
+    if (auto why = src.blocked(); ! why.empty()) // before a question that could not be carried out
+        return error(shell, std::move(why));
     auto ask = [&shell]
     {
         nameDialog(shell, "CREATE NEW", "Name of the new project:", newProjectName(projectSource(&shell)),
@@ -273,14 +287,14 @@ void createNew(ScreenHost& shell)
                                                        });
                    });
     };
-    auto& src = projectSource(&shell);
     if (! src.dirty())
     {
         ask();
         return;
     }
-    message(shell, glyph::Kind::Caution, "CREATE NEW",
-            {"Create a new project?", "Unsaved changes to " + src.currentName() + " will be lost."},
+    std::vector<std::string> lines {"Create a new project?"};
+    addUnsaved(lines, src);
+    message(shell, glyph::Kind::Caution, "CREATE NEW", std::move(lines),
             {{"CANCEL", ButtonStyle::Plain}, {"OK", ButtonStyle::Primary}}, -1,
             [ask](int b)
             {
@@ -823,6 +837,8 @@ private:
     void askImport(const ProjectEntry& entry)
     {
         auto& shell = *shell_;
+        if (auto why = projectSource(shell_).importBlocked(); ! why.empty())
+            return toast(shell, why);
         message(shell, glyph::Kind::Caution, "IMPORT SCENE",
                 {"Import " + entry.name + " into the current SCENE?", "It replaces the scene (UNDO brings it back)."},
                 {{"CANCEL", ButtonStyle::Plain}, {"IMPORT", ButtonStyle::Primary}}, -1,
@@ -837,6 +853,8 @@ private:
     {
         auto& shell = *shell_;
         auto& src = projectSource(shell_);
+        if (auto why = src.blocked(); ! why.empty())
+            return error(shell, std::move(why));
         std::vector<std::string> lines;
         if (entry.v1)
             lines = {entry.name + " was saved by freesp16 v1.", "Import its stock project again as a new project?",
@@ -844,8 +862,7 @@ private:
         else
             lines = {entry.foreign ? "Import " + entry.name + " from " + entry.location + " as a new project?"
                                    : "Open " + entry.name + "?"};
-        if (src.dirty())
-            lines.push_back("Unsaved changes to " + src.currentName() + " will be lost.");
+        addUnsaved(lines, src);
         message(shell, src.dirty() ? glyph::Kind::Caution : glyph::Kind::Info, "OPEN", std::move(lines),
                 {{"CANCEL", ButtonStyle::Plain}, {"OPEN", ButtonStyle::Primary}}, -1,
                 [&shell, entry](int b)

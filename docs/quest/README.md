@@ -461,6 +461,8 @@ Use LIVE SAMPLING to record two instruments connected to the left and right side
 3. Use **PAD PLAYS SELECTION** to change what the pad plays without writing a file. To export the selection, choose **EDIT › SAVE SELECTION**. On an already saved sample, **SAVE CHANGES** opens this dialog too.
 4. Choose **SAVE** to write the selection under `Samples/Saved/<project>/` and leave the pad alone. **SAVE & REPLACE** loads the new file on the pad.
 
+**Changing projects.** Every finished take is already a file in `Recordings/`. OPEN and CREATE NEW keep those files and drop only unsaved project changes, including which pad plays the take. A take that is armed or recording has to stop first, as it does before the exit to the boot menu.
+
 **Renaming later.** Connect the sticks containing projects that use the sound. In **BROWSE › SAMPLE ACTIONS › RENAME FILE**, review the links before tapping **APPLY**. DriftOS renames the tempo file too. Updating the open project clears its undo history. A stock project or recovery copy that uses the sample blocks the rename.
 
 ### Chop

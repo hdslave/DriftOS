@@ -32,8 +32,9 @@
 //   - UNLOAD (LIVE SAMPLING) takes the live take off its own slot: the track's sample before the take comes back (the
 //     take's file stays in Recordings/); a sample that has replaced the take since stays where it is. On another track
 //     (live.unloadTrack) the track's sample leaves it, with any unsaved take there.
-//   - OPEN / CREATE NEW wait for all unsaved live takes and pending recordings;
-//     a new project forgets the other takes (they are in Recordings/ already) and the live take.
+//   - OPEN, CREATE NEW and leaving to the boot menu wait for a take armed, recording or finishing, until it is on its
+//     track. An unsaved take does not hold them: a new project forgets it, and its file is in Recordings/ already.
+//     IMPORT SCENE waits only for a take in the scene it replaces, which the bus guard protects.
 #include "app/views/track/TrackShared.h"
 
 #include "app/Document.h"
@@ -474,8 +475,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto* t = takeOf(scene, track);
         return t != nullptr && unsaved(*t);
     }
-    // A take is on its way to (scene, track): SAMPLING in standby or recording, a live take armed or recording, or a
-    // finished take not built yet.
+    // A take is on its way to (scene, track): SAMPLING in standby or recording, a live take armed or recording, an
+    // OVERDUB pass until it is mixed, or a finished take not built yet.
     // A project change checks all slots in one pass over the audio thread's finished takes.
     bool pendingAt(int scene, int track) const
     {
@@ -483,7 +484,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto i = static_cast<std::size_t>(t);
-            if ((overdubActive(t) || (overdubBuilding && overdubTrack == t)) && matches(liveSlots[i].scene, t))
+            if ((overdubActive(t) || overdubEnded(t) || (overdubBuilding && overdubTrack == t)) &&
+                matches(liveSlots[i].scene, t))
                 return true;
             if (armIds[i] != 0 && matches(armScenes[i], t))
                 return true;
@@ -523,7 +525,6 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return false;
     }
     bool protects(int scene, int track) const { return unsavedAt(scene, track) || pendingAt(scene, track); }
-    bool pendingAny() const { return pendingAt(-1, -1); }
 
     // The bus guard: an edit that replaces a protected slot's track or scene whole is refused (the header).
     bool refuses(const edit::Command& c)
@@ -553,14 +554,30 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         }
         return false;
     }
-    // Why the project may not change now ("" = it may).
+    // Why the project may not change now ("" = it may): a take on its way, or its file still being read onto its track.
     std::string projectChangeBlocked() const
     {
-        const bool live = std::any_of(takes.begin(), takes.end(), [this](const Take& t) {
-            return t.live && unsaved(t);
+        const bool landing = std::any_of(takes.begin(), takes.end(), [this](const Take& t) {
+            return t.sample.empty() && unsaved(t);
         });
-        return live || pendingAny() ? std::string("Save or unload the live take before changing projects")
-                                    : std::string();
+        return landing || pendingAt(-1, -1) ? "A take is armed or recording. Stop or finish it first" : "";
+    }
+    // Why IMPORT SCENE may not replace `scene` now ("" = it may): the takes the bus guard protects there.
+    std::string sceneImportBlocked(int scene) const
+    {
+        const auto there = " the take in SCENE " + std::to_string(scene + 1) + " first";
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            if (pendingAt(scene, t))
+                return "Stop or finish" + there;
+            if (unsavedAt(scene, t))
+                return "Save or unload" + there;
+        }
+        return {};
+    }
+    bool anyUnsaved() const
+    {
+        return std::any_of(takes.begin(), takes.end(), [this](const Take& t) { return unsaved(t); });
     }
     // A new project: nothing recorded into the old one belongs to it.
     void projectReplaced()
@@ -1878,6 +1895,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto state = static_cast<cap::OverdubState>(l->overdubState.load(std::memory_order_acquire));
         return state == cap::OverdubState::Armed || state == cap::OverdubState::Recording;
     }
+    // An OVERDUB pass has ended and the next frame builds it.
+    bool overdubEnded(int track) const noexcept
+    {
+        const auto* l = lane(track);
+        return l != nullptr &&
+               static_cast<cap::OverdubState>(l->overdubState.load(std::memory_order_acquire)) == cap::OverdubState::Done &&
+               l->overdubSeq.load(std::memory_order_relaxed) != builtOverdubSeq[static_cast<std::size_t>(track)];
+    }
     int overdubbing() const noexcept // the track an OVERDUB is armed or recording on, −1 = none
     {
         for (int t = 0; t < base::kTracks; ++t)
@@ -2442,6 +2467,14 @@ void registerSampling(UiRouter& r, Shared& sh)
     sh.ctx.projectChangeBlocked = [self] {
         const auto p = self.lock();
         return p ? p->projectChangeBlocked() : std::string();
+    };
+    sh.ctx.sceneImportBlocked = [self](int scene) {
+        const auto p = self.lock();
+        return p ? p->sceneImportBlocked(scene) : std::string();
+    };
+    sh.ctx.unsavedTakes = [self] {
+        const auto p = self.lock();
+        return p && p->anyUnsaved();
     };
     r.addCommand("sampling.screen", [part](const gui::UiCommand& c) {
         part->samplingOpen = c.a != 0;

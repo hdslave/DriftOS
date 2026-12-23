@@ -610,8 +610,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Switching input pairs, opening a project or creating one starts fresh history. Missing audio is silent and the take
   still ends on the selected beat. The WAV in `Recordings/` keeps a beat on either side for NUDGE. Pads and saved
   projects use the selected window. LOOP AFTER REC is canceled if its track is in another scene.
-  Before changing projects, save or unload pending live takes. SAVE keeps the chosen track's take, and SAVE ALL
-  LIVE TAKES in the waveform view keeps outstanding live takes across scenes.
+  SAVE keeps the chosen track's take, and SAVE ALL LIVE TAKES in the waveform view keeps outstanding live takes across
+  scenes. An unsaved take does not hold up OPEN or CREATE NEW. Its WAV stays in `Recordings/`, and the question about
+  unsaved changes says so. A take that is armed or recording has to stop first.
 
 ### Touch strip and pads
 
@@ -901,8 +902,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   NETWORK TIME. SYNC NOW requests the time once, even when automatic sync is off.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
 - **TRACK MENU**: the envelope thumbnail keeps each knob on its own scale, so it no longer jumps while you turn.
-- **Live takes**: an edit, undo, swap or OPEN that would replace the track of an unsaved take or one still recording
-  is refused, with a message, and UNLOAD puts back the track's sample from before the take.
+- **Live takes**: an edit, undo, swap or IMPORT SCENE that would replace the track of an unsaved take or one still
+  recording is refused, with a message, and UNLOAD puts back the track's sample from before the take. OPEN, CREATE NEW
+  and the exit to the boot menu are refused only while a take is armed, recording or finishing.
 - **MIDI**: the clock follower (technopop47's, from freesp16 PR 13) keeps the clock's tempo through late, lost and
   catch-up ticks and pauses in the clock; a MIDI port that stops taking data no longer plays its queued notes all at
   once when it comes back, and its Stop and Note-Offs still go out.
@@ -1014,7 +1016,7 @@ USB device, so **AUTO STANDBY** is inhibited while the stick is inserted.
 To return to the boot menu, hold **SHIFT + BACK** together for **2 seconds**. You can also choose
 **UTILITY › SYSTEM › EXIT TO BOOTMENU** or hold **SHIFT + USB STOP** for 1.5 seconds.
 If the project has unsaved changes, choose **OK** to return with a recovery copy or **CANCEL** to stay.
-Use **SAVE** first to update the project file. Save or unload any pending live take before leaving.
+Use **SAVE** first to update the project file. A take that is armed or recording has to stop before you can leave.
 
 The **USB CONNECT** light stays on while a stick is mounted. It blinks during sample and preview reads, project
 saves and the **USB STOP** hold. A blinking light can also mean DriftOS cannot verify the USB mounts.

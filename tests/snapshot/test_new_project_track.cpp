@@ -1,5 +1,6 @@
 // CREATE NEW and the selected track: a new project starts on track 1 (bug report: "when creating a new project on
 // drift 0.6, it defaults to track 11 instead of 1"). The name dialog's CREATE button sits over HOME's track 11 tile.
+// What CREATE NEW, OPEN and IMPORT SCENE ask or refuse when takes are unsaved or on their way.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
@@ -28,6 +29,11 @@ public:
         auto rows = entries;
         scr::sortProjects(rows, order);
         return rows;
+    }
+    std::vector<scr::ProjectEntry> scenePacks() override
+    {
+        ++scans;
+        return entries;
     }
     const std::string& currentName() const override { return name_; }
     bool hasFile() const override { return saved; }
@@ -61,8 +67,19 @@ public:
     void open(const scr::ProjectEntry&, std::function<void(float)>,
               std::function<void(bool, std::string, std::vector<std::string>)> done) override
     {
+        ++opened;
         done(true, {}, {});
     }
+    std::string blocked() const override { return running; }
+    std::string importBlocked(int scene) const override
+    {
+        askedScene = scene;
+        return running;
+    }
+    bool unsavedTakes() const override { return takes; }
+    std::string running;         // why the project may not change
+    mutable int askedScene = -2; // importBlocked's last scene
+    bool takes = false;
     void save(scr::SaveTarget target, const std::string& name, std::function<void(float)>,
               std::function<void(bool, std::string)> done) override
     {
@@ -74,7 +91,7 @@ public:
     bool rename(const scr::ProjectEntry&, const std::string&, std::string&) override { return true; }
     bool duplicate(const scr::ProjectEntry&, std::string&) override { return true; }
 
-    int created = 0;
+    int created = 0, opened = 0;
     bool unsaved = false, refuse = false;
 
 private:
@@ -101,6 +118,16 @@ void push(snapshot::ShellFixture& fx)
     fx.now += 10;
     fx.shell->dispatch(e, fx.now);
     e.kind = hal::ControlEvent::Kind::Release;
+    fx.now += 10;
+    fx.shell->dispatch(e, fx.now);
+}
+
+void turn(snapshot::ShellFixture& fx, std::int16_t detents)
+{
+    hal::ControlEvent e;
+    e.kind = hal::ControlEvent::Kind::Turn;
+    e.control = hal::Control::Selector;
+    e.value = detents;
     fx.now += 10;
     fx.shell->dispatch(e, fx.now);
 }
@@ -187,6 +214,110 @@ TEST_CASE("new project: a CREATE NEW that fails keeps the selected track", "[sna
     CHECK(source.created == 0);
     CHECK(fx.shell->current().id == "project");
     CHECK(fx.shell->state().selectedTrack == 7);
+}
+
+namespace
+{
+bool shows(const snapshot::ShellFixture& fx, std::string_view text)
+{
+    for (const auto& cmd : fx.dl.commands())
+        if (cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd).find(text) != std::string_view::npos)
+            return true;
+    return false;
+}
+constexpr std::string_view kLost = "Unsaved changes to Groove will be lost.";
+constexpr std::string_view kKept = "Its recordings stay in the Recordings folder.";
+} // namespace
+
+TEST_CASE("CREATE NEW and OPEN say once what is lost, and that unsaved recordings keep their files",
+          "[snapshot][newproject][take-project]")
+{
+    const bool changed = GENERATE(false, true), takes = GENERATE(false, true);
+    CAPTURE(changed, takes);
+    FakeSource source;
+    source.unsaved = changed;
+    source.takes = takes;
+    source.entries.push_back({"Next", {}, 1, 1, false, {}, "/next"});
+    scr::ProjectView view {&source};
+    snapshot::ShellFixture fx;
+    fx.views["project"] = &view;
+    REQUIRE(fx.shell->open("project.open"));
+    fx.settle();
+    push(fx); // OPEN: always a question
+    fx.settle();
+    CHECK(shows(fx, "Open Next?"));
+    CHECK(shows(fx, kLost) == changed);
+    CHECK(shows(fx, kKept) == (changed && takes));
+    push(fx); // OPEN, the one answer it needs
+    fx.settle();
+    CHECK(source.opened == 1);
+
+    REQUIRE(fx.shell->open("project"));
+    fx.settle();
+    push(fx); // CREATE NEW: the question only with unsaved changes, else the name dialog
+    fx.settle();
+    CHECK(shows(fx, "Create a new project?") == changed);
+    CHECK(shows(fx, kLost) == changed);
+    CHECK(shows(fx, kKept) == (changed && takes));
+    CHECK(shows(fx, "Name of the new project:") == ! changed);
+}
+
+TEST_CASE("A take on its way refuses CREATE NEW, OPEN and IMPORT SCENE before their question",
+          "[snapshot][newproject][take-project]")
+{
+    FakeSource source;
+    source.unsaved = source.takes = true;
+    source.running = "Stop the take";
+    source.entries.push_back({"Next", {}, 1, 1, false, {}, "/next"});
+    scr::ProjectView view {&source};
+    snapshot::ShellFixture fx;
+    fx.views["project"] = &view;
+    const auto refused = [&] {
+        fx.settle();
+        CHECK(shows(fx, "Stop the take"));
+        CHECK_FALSE(shows(fx, kLost));
+        CHECK_FALSE(shows(fx, "Name of the new project:"));
+        CHECK_FALSE(shows(fx, "Import Next"));
+    };
+    REQUIRE(fx.shell->open("project"));
+    fx.settle();
+    push(fx); // CREATE NEW
+    refused();
+    push(fx); // OK
+    fx.settle();
+    CHECK(fx.shell->popupDepth() == 0);
+    CHECK(source.created == 0);
+
+    REQUIRE(fx.shell->open("project.open"));
+    fx.settle();
+    push(fx);
+    refused();
+    push(fx); // OK
+    fx.settle();
+    CHECK(fx.shell->popupDepth() == 0);
+    CHECK(source.opened == 0);
+
+    REQUIRE(fx.shell->open("project.importScene"));
+    fx.settle();
+    push(fx);
+    refused();
+    CHECK(fx.shell->popupDepth() == 0); // a toast, as IMPORT SCENE's results
+    CHECK(source.askedScene == -1);     // the current scene
+
+    fx.now += 10000; // the toast has gone
+    REQUIRE(fx.shell->open("sceneManager"));
+    fx.settle();
+    touch(fx, 1168, 568, gui::touch::kDown); // FILE
+    touch(fx, 1168, 568, gui::touch::kUp);
+    fx.settle();
+    REQUIRE(fx.shell->popupDepth() == 1);
+    source.scans = 0;
+    turn(fx, 1); // IMPORT SCENE
+    push(fx);
+    refused();
+    CHECK(fx.shell->popupDepth() == 0); // no list of scene files
+    CHECK(source.scans == 0);
+    CHECK(source.askedScene == fx.shell->state().scene - 1);
 }
 
 // A second tap on CREATE (the screen still showed the dialog while the project was written, so the tap waited in the

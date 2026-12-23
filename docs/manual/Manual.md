@@ -85,6 +85,8 @@ HOME shows the 16 tracks in one scene. Use it to select a sound, check levels or
 
 **Along the bottom.** Here the sample controls are volume, stereo position, pitch, time stretch, looping and trigger mode. Change tracks and watch the labels change with you.
 
+**Reading the pads.** SAMPLING/EDIT names a take by scene, track and number, such as REC S01 T04 001. LIVE SAMPLING names it by tempo and length, such as bpm120_32beat_1. The label after SMPL on a HOME pad is that track's TIME STRETCH setting. A live take turns it from OFF to MASTER TEMPO (M.TMP). A SAMPLING/EDIT take leaves it as it was.
+
 ## Load your first sounds {load}
 
 The easiest first test is one kick. It should play once, at the same pitch each time, whenever you strike pad 1.
@@ -667,7 +669,7 @@ SHIFT + TRACK opens LIVE SAMPLING on the current scene. Empty Sample tracks have
 
 ### Choose when to begin
 
-From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An outstanding take can block an edit, swap, undo or project change. Save it or unload it before leaving.
+From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
 
 ## Two inputs and an overdub {overdub}
 
@@ -1285,6 +1287,8 @@ A project saves the music and references to its audio. Copy the samples too when
 
 RESUME can reopen the working session. AUTOSAVE makes recovery copies. SAVE updates the named file.
 
+Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back only after POWER or the exit to the boot menu, so SAVE it once.
+
 **SHIFT + BACK** undoes up to four recent edits. SHIFT + HOME redoes. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
 
 ## Library and USB storage {storage}
@@ -1301,7 +1305,7 @@ SYSTEM marks protected items. **LIBRARY LOCATIONS** adds folders to BROWSE.
 
 **Other media.** Hold **USB STOP** for two seconds and wait for confirmation. If reads or writes are busy, wait and retry. USB CONNECT can blink during reads, saves, eject or unverified mounts.
 
-**Boot menu.** Use **UTILITY > SYSTEM > EXIT TO BOOTMENU**, hold SHIFT + BACK for two seconds or SHIFT + USB STOP for 1.5 seconds. Save or unload live takes first. If asked, OK exits with a recovery copy and CANCEL stays. Leave the boot stick inserted until shutdown.
+**Boot menu.** Use **UTILITY > SYSTEM > EXIT TO BOOTMENU**, hold SHIFT + BACK for two seconds or SHIFT + USB STOP for 1.5 seconds. Stop any take that is armed or recording first. If asked, OK exits with a recovery copy and CANCEL stays. Leave the boot stick inserted until shutdown.
 
 ## Exchange projects and scenes {interop}
 
