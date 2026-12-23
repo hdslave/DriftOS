@@ -28,6 +28,7 @@ constexpr std::string_view kZooms[] = {"AUTO", "0 dB", "+6 dB", "+12 dB", "+18 d
 constexpr float kZoomDb[] = {kZoomAuto, 0, 6, 12, 18, 24};
 constexpr std::string_view kTrails[] = {"0.2 S", "0.5 S", "1 S", "2 S"};
 constexpr float kTrailSeconds[] = {0.2f, 0.5f, 1.0f, 2.0f};
+constexpr std::string_view kFieldViews[] = {"FIELD", "GONIOMETER"};
 constexpr std::string_view kAnalysisChannels[] = {"STEREO", "LEFT", "RIGHT"};
 constexpr std::string_view kTunerViews[] = {"NEEDLE", "STROBE"};
 constexpr std::string_view kSpans[] = {"50 ct", "25 ct", "10 ct", "5 ct"};
@@ -116,6 +117,10 @@ int formatFlip(const void*, float v, char* buf, int n) noexcept
 int formatChannel(const void*, float v, char* buf, int n) noexcept
 {
     return formatLabel(kScopeChannels, v, buf, n);
+}
+int formatFieldView(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kFieldViews, v, buf, n);
 }
 int formatAnalysisChannel(const void*, float v, char* buf, int n) noexcept
 {
@@ -215,6 +220,7 @@ const MeterParam kParams[] = {
     {"meter.field", enumColumn("RANGE", std::size(kRanges), &formatRange), 2},
     {"meter.zoom", enumColumn("ZOOM", std::size(kZooms), &formatZoom), 0},
     {"meter.trail", enumColumn("TRAIL", std::size(kTrails), &formatTrail), 1},
+    {"meter.fieldView", enumColumn("VIEW", std::size(kFieldViews), &formatFieldView), 0},
     {"meter.analysisChannel", enumColumn("CHANNEL", std::size(kAnalysisChannels), &formatAnalysisChannel), 0},
     {"meter.reference", intColumn("A4", 400, 480, &formatReference), 440},
     {"meter.tunerView", enumColumn("VIEW", std::size(kTunerViews), &formatTunerView), 0},

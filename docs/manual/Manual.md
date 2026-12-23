@@ -1088,7 +1088,7 @@ Tap **MASTER** on HOME or MIXER. A peak meter catches brief hits. Integrated lou
 @meters
 
 1. Open **LEVELS**, RESET the history and play the loudest section. Read peak, integrated loudness, range and overs. PAUSE holds the programme statistics while live levels continue. Use the target, ceiling, time and range knobs to frame the comparison.
-2. Tap **PHASE** for STEREO IMAGE. A mono source keeps the trace near the centre. Compare a wide part with mono playback. Tap the vectorscope for **OSCILLOSCOPE**. For stereo oscilloscope art, set INPUT 2 to OFF and choose **XY**. Use **FLIP X**, **FLIP Y** and **TRAIL** to orient the drawing and sharpen its trace.
+2. Tap **PHASE** for STEREO IMAGE. A mono source keeps the picture near the centre. Compare a wide part with mono playback. Tap **STEREO FIELD** to see the same signal as a **GONIOMETER** and tap again to go back. Knobs 2 and 3 belong to the picture you see. The small panel shows the wave of the signal chosen with **METER**. **SOURCE** does not change it. Set it with **TIME** and **GAIN** and tap it for the full **OSCILLOSCOPE**. For stereo oscilloscope art, set INPUT 2 to OFF and choose **XY**. Use **FLIP X**, **FLIP Y** and **TRAIL** to orient the drawing and sharpen its trace.
 3. Choose **METER** with SHIFT + knob 5 on LEVELS or STEREO IMAGE, or knob 1 on TUNER and SPECTRUM. Select MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
 4. For **TUNER** play a single sustained note. Choose needle or strobe, set A4, channel, span and tolerance. In **SPECTRUM** drag across the graph for frequency, note and level. HOLD freezes both analysis views.
 

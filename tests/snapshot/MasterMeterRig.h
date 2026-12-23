@@ -40,6 +40,7 @@ struct Rig
     snapshot::LocalSource values {table, &meterLocal};
     std::map<std::string, const void*, std::less<>> views;
     std::vector<std::string> sent; // command ids
+    std::map<std::string, int, std::less<>> last; // the `a` each came with last
     std::unique_ptr<gui::Shell> shell;
     gui::DrawList dl;
     double now = 10000;
@@ -62,6 +63,7 @@ struct Rig
         cfg.commands = [this](const gui::UiCommand& c)
         {
             sent.push_back(std::string(c.id));
+            last[std::string(c.id)] = c.a;
             return true;
         };
         cfg.views = [this](std::string_view n) -> const void*

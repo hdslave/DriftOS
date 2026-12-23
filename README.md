@@ -152,10 +152,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 ### Meters and device racks
 
 - **MIXER** opens the SEND or MASTER device chain from the corresponding FX row. BACK returns to MIXER.
-  Tap the MASTER meter on HOME or MIXER to open MASTER METER. Tap PHASE for STEREO IMAGE, then
-  tap the vectorscope to open OSCILLOSCOPE and compare two inputs. The **TUNER** and **SPECTRUM** tabs
-  share the same audio. On LEVELS or STEREO IMAGE, hold SHIFT and turn knob 5 to choose **METER**.
-  On TUNER and SPECTRUM use knob 1. Choose MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
+  Tap the MASTER meter on HOME or MIXER to open MASTER METER. Tap PHASE for STEREO IMAGE. Tap
+  STEREO FIELD to switch it to GONIOMETER and back. Tap the small OSCILLOSCOPE panel to open the full
+  page and compare two inputs. The **TUNER** and **SPECTRUM** tabs share the same audio. On LEVELS or
+  STEREO IMAGE, hold SHIFT and turn knob 5 to choose **METER**. On TUNER and SPECTRUM use knob 1.
+  Choose MAIN OUT, DRIFTNET, a track or EXT IN 1-2.
   Tune a single note against an adjustable A4 with the needle or strobe. Drag across the spectrum to read
   frequency, note and level. **HOLD** freezes both analysis pages so you can switch between them.
   For oscilloscope art, turn **VIEW** to **XY**. Leave **INPUT 2** off to plot left across and right up.
