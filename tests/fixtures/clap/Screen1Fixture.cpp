@@ -7,10 +7,11 @@
 // PARAM_VALUE (process, flush) and, on the main thread, by the screen, which tells the host nothing (as PR #16's
 // plug-ins could): a touch down / move sets Cutoff = x / 779 and Meter = y / 284; a selector push steps Mode; a
 // selector turn steps the tab: 0 "FILTER" (knobs Cutoff … Pan), 1 "FX" (Delay, two empty knobs, an unknown id),
-// 2 none (knobs() returns false: the host's own pages).
+// 2 none (knobs() returns false: the host's own pages). Both take files from the host's sample menu (askMenu).
 #include "Screen1Introspect.h"
 
 #include <clap/clap.h>
+#include <sixteen/sample-menu.h>
 #include <sixteen/screen-v1.h>
 #include <sixteen/screen.h>
 
@@ -21,6 +22,7 @@
 namespace
 {
 Screen1Introspect gInfo;
+const clap_host_t* gHost = nullptr; // the newest instance's
 
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, nullptr};
 const clap_plugin_descriptor_t kDesc[] = {
@@ -198,6 +200,32 @@ const sixteen_plugin_screen_t kScreen2{sizeof(sixteen_plugin_screen_t),
                                        nullptr,
                                        nullptr};
 
+// ---- org.sixteen.sample-menu/1 ----
+bool askMenu(std::uint32_t target, const char* label, const char* current, const char* types)
+{
+    const auto* menu = static_cast<const sixteen_host_sample_menu_t*>(
+        gHost->get_extension(gHost, SIXTEEN_EXT_SAMPLE_MENU_HOST));
+    const sixteen_sample_request_t request{
+        sizeof(sixteen_sample_request_t), SIXTEEN_SAMPLE_MENU_VERSION, target, label, current, types};
+    return menu != nullptr && menu->open(gHost, &request);
+}
+bool menuLoad(const clap_plugin_t*, std::uint32_t target, const char* path, char* reason, std::uint32_t size)
+{
+    ++gInfo.menuLoads;
+    gInfo.menuTarget = target;
+    std::snprintf(gInfo.menuPath, sizeof gInfo.menuPath, "%s", path);
+    if (gInfo.menuRefuses)
+        std::snprintf(reason, size, "Too long");
+    return ! gInfo.menuRefuses;
+}
+void menuClosed(const clap_plugin_t*, std::uint32_t target)
+{
+    ++gInfo.menuCloses;
+    gInfo.menuTarget = target;
+}
+const sixteen_plugin_sample_menu_t kSampleMenu{sizeof(sixteen_plugin_sample_menu_t), SIXTEEN_SAMPLE_MENU_VERSION,
+                                               menuLoad, menuClosed};
+
 // ---- ports ----
 std::uint32_t audioCount(const clap_plugin_t*, bool input)
 {
@@ -225,18 +253,22 @@ const void* getExtension(const clap_plugin_t* p, const char* id)
         return &kScreen1;
     if (std::strcmp(id, SIXTEEN_EXT_SCREEN) == 0 && static_cast<Plugin*>(p->plugin_data)->both)
         return &kScreen2;
+    if (std::strcmp(id, SIXTEEN_EXT_SAMPLE_MENU) == 0)
+        return &kSampleMenu;
     if (std::strcmp(id, SCREEN1_EXT_INTROSPECT) == 0)
         return &gInfo;
     return nullptr; // no clap.state: the host keeps the parameters (params-v1)
 }
 
-const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t*, const char* id)
+const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* host, const char* id)
 {
     for (const auto& d : kDesc)
         if (std::strcmp(id, d.id) == 0)
         {
             auto* pl = new Plugin();
             pl->both = &d == &kDesc[1];
+            gHost = host;
+            gInfo.askMenu = askMenu;
             auto* p = new clap_plugin_t();
             p->desc = &d;
             p->plugin_data = pl;

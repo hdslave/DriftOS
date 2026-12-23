@@ -1326,6 +1326,79 @@ TEST_CASE("surface in the app: MIDI SCALE AREA moves by four degrees and keeps t
     CHECK(scale.degreeOffset == 0);
 }
 
+TEST_CASE("surface in the app: SCALE pads give steps their pitch on HOME, on SEQUENCE and from the touch screen",
+          "[step-scale]")
+{
+    edit::CommandBus bus;
+    app::EngineHost host(2, 0, 44100.0);
+    app::GuiHost gui(bus, &host, {});
+    bus.setApplyHook([&](const edit::ChangeSet& changes, const model::Project& p) { host.sync().apply(changes, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Midi;
+    bus.replaceProject(std::move(project));
+    host.sync().installProject(bus.project());
+    auto& shell = gui.shell();
+    double now = 1000.0;
+    const auto ev = [&](Kind kind, Control c) {
+        gui.control({.kind = kind, .control = c, .value = 100, .source = hal::kSourcePanel}, now += 10);
+    };
+    const auto tap = [&](Control c) {
+        ev(Kind::Press, c);
+        ev(Kind::Release, c);
+    };
+    const auto& pat = bus.project().scenes[0].patterns[0];
+    const auto note = [&](int step) {
+        const auto* lock = pat.lock(step, 0, model::LockSlot::MidiNote);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+    tap(Control::Step1);
+    tap(Control::PadModeScale);
+    tap(Control::Pad5);
+    tap(Control::Step9);
+    CHECK(note(0) == -1.0);
+    CHECK(note(8) == 64.0);
+    ev(Kind::Press, Control::Step1); // lit: a pad under the hold gives it the pitch, and it stays lit
+    tap(Control::Pad3);
+    ev(Kind::Release, Control::Step1);
+    CHECK(note(0) == 62.0);
+    CHECK(pat.cells[0][0].trig == model::Trig::Full);
+
+    REQUIRE(shell.open("track.sequence"));
+    gui::DrawList dl;
+    shell.frame(dl, now);
+    ev(Kind::Press, Control::Step5); // the screen's key: it selects the step, and the pad writes on it
+    tap(Control::Pad8);
+    ev(Kind::Release, Control::Step5);
+    CHECK(note(4) == 67.0);
+    CHECK(pat.cells[0][4].trig == model::Trig::Full);
+    REQUIRE(shell.command({"seq.toggleStep", 0, 7})); // a tap on GENERATE's strip of steps
+    CHECK(note(7) == 67.0);
+
+    // Nothing is written on a pattern the hold did not begin on.
+    ev(Kind::Press, Control::Step6);
+    shell.state().pattern = 2;
+    const auto before = bus.project().scenes[0];
+    tap(Control::Pad1);
+    ev(Kind::Release, Control::Step6);
+    CHECK(bus.project().scenes[0] == before);
+}
+
+TEST_CASE("surface in the app: a DRUM MAP's SCALE pads have no root colour", "[foundry]")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[0];
+    track.type = GENERATE(model::TrackType::Plugin, model::TrackType::Midi);
+    track.midiScale.type = model::scales::kDrumMap;
+    r.bus.replaceProject(std::move(p));
+    const auto& performer = r.gui.surface().performer();
+    for (int pad = 0; pad < base::kPads; ++pad)
+        CHECK_FALSE(performer.scaleRoot(0, 0, pad));
+    r.gui.shell().values().set("midi.scale.type", r.gui.shell().state().trackScope(), 0);
+    CHECK(performer.scaleRoot(0, 0, 0));
+    CHECK(performer.scaleRoot(0, 0, 12));
+}
+
 TEST_CASE("NOTE overview drags independently and the next Pot 1 edit follows its note", "[note-touch]")
 {
     Rig r;
@@ -2431,6 +2504,10 @@ TEST_CASE("surface in the app: SCALE and pad notes stay live while editing the t
     CHECK(audio.touchArp().hit().key == 67);
     CHECK(audio.touchArp().playhead() == 3);
     CHECK(audio.uiFeed().stripRootPads == 0x8421u); // degrees 1, 6, 11 and 16
+    // A step entered now takes the note the linked pad plays, not SET SCALE's.
+    tap(Control::Step1);
+    REQUIRE(bus.project().scenes[0].patterns[0].lock(0, 0, model::LockSlot::MidiNote) != nullptr);
+    CHECK(bus.project().scenes[0].patterns[0].lock(0, 0, model::LockSlot::MidiNote)->value == 67.0);
     CHECK(bus.project().scenes[0].tracks[0].midiScale.type == 6);
     CHECK(bus.project().scenes[0].tracks[0].midiScale.rootNote == 60);
     CHECK(shell.current().id == "utility.touchStrip.live");

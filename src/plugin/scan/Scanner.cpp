@@ -11,6 +11,7 @@
 #include "base/os/Process.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <system_error>
@@ -33,12 +34,27 @@ std::string cacheHeader(const AbiPolicy& abi)
            std::to_string(abi.maxGlibcMajor) + "." + std::to_string(abi.maxGlibcMinor);
 }
 
-bool clapExtension(const fs::path& path)
+// File names from before a plug-in's release was renamed, in lower case (tools/retired-plugins.tsv).
+constexpr std::array<std::string_view, 4> kRetiredFiles {"minitonic.clap", "riptide.clap", "syllable.clap",
+                                                         "tb-mpc-3-p-0.clap"};
+
+// FAT32 file names, compared without ASCII case. `lower` is in lower case.
+bool sameName(const std::string& name, std::string_view lower)
 {
-    const auto ext = path.extension().string();
-    return std::ranges::equal(ext, std::string_view(".clap"), [](char a, char b) {
+    return std::ranges::equal(name, lower, [](char a, char b) {
         return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b;
     });
+}
+
+bool clapExtension(const fs::path& path)
+{
+    return sameName(path.extension().string(), ".clap");
+}
+
+bool retiredFile(const fs::path& path)
+{
+    const auto name = path.filename().string();
+    return std::ranges::any_of(kRetiredFiles, [&](std::string_view old) { return sameName(name, old); });
 }
 
 bool fileStamp(const std::string& path, std::uint64_t& size, std::int64_t& mtime)
@@ -146,8 +162,10 @@ std::vector<std::string> Scanner::findBinaries(const std::vector<std::string>& d
             if (clap && it->is_regular_file(status))
                 binaries.push_back(it->path());
         }
+        // An old copy left beside its renamed release comes last, so the release wins.
         std::sort(binaries.begin(), binaries.end(), [](const fs::path& a, const fs::path& b) {
-            return a.native() < b.native();
+            const bool oldA = retiredFile(a), oldB = retiredFile(b);
+            return oldA != oldB ? oldB : a.native() < b.native();
         });
         for (const auto& binary : binaries)
         {

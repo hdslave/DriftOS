@@ -116,6 +116,9 @@ TEST_CASE("scenes: a pattern's motion lanes move with it")
     auto& t3 = proj->scenes[0].tracks[2];
     t3.motion.push_back(model::MotionLane {"filter.cutoff", 0, {{0.0, 0.25}, {8.0, 0.75}}, {}});
     t3.motion.push_back(model::MotionLane {"pan", 3, {{2.0, -10.0}}, {}});
+    // A plug-in parameter's, which describes the parameter itself.
+    const model::MotionLane plugin {"plugin:-1:test.pad:2", 0, {{4.0, 7.5}}, {}, false, "Pad", "Y", 0.0, 10.0, true};
+    t3.motion.push_back(plugin);
     edit::CommandBus bus(std::move(proj));
     const auto original = bus.project();
     const auto lanes = [&](int s, int t) -> const std::vector<model::MotionLane>& {
@@ -125,10 +128,17 @@ TEST_CASE("scenes: a pattern's motion lanes move with it")
         return std::count_if(lanes(s, t).begin(), lanes(s, t).end(), [&](const auto& l) { return l.pattern == pat; });
     };
 
-    // Swap in one scene: pattern 1's lane goes to 2, pattern 4's lane stays.
+    const auto pluginIn = [&](int s, int t, int pat) {
+        auto expected = plugin;
+        expected.pattern = pat;
+        return std::ranges::count(lanes(s, t), expected) == 1; // its description too
+    };
+
+    // Swap in one scene: pattern 1's lanes go to 2, pattern 4's lane stays.
     REQUIRE(run(bus, swapPatterns(bus.project(), 0, 0, 0, 1)));
     CHECK(count(0, 2, 0) == 0);
-    CHECK(count(0, 2, 1) == 1);
+    CHECK(count(0, 2, 1) == 2);
+    CHECK(pluginIn(0, 2, 1));
     CHECK(count(0, 2, 3) == 1);
     REQUIRE(bus.undo());
     CHECK(bus.project() == original);
@@ -136,8 +146,9 @@ TEST_CASE("scenes: a pattern's motion lanes move with it")
     // Swap across scenes: the lane goes to the other scene's track.
     REQUIRE(run(bus, swapPatterns(bus.project(), 0, 0, 1, 5)));
     CHECK(count(0, 2, 0) == 0);
-    REQUIRE(count(1, 2, 5) == 1);
-    CHECK(lanes(1, 2).back().points.size() == 2);
+    REQUIRE(count(1, 2, 5) == 2);
+    CHECK(lanes(1, 2).front().points.size() == 2);
+    CHECK(pluginIn(1, 2, 5));
     REQUIRE(bus.undo());
     CHECK(bus.project() == original);
 
@@ -145,12 +156,13 @@ TEST_CASE("scenes: a pattern's motion lanes move with it")
     Clipboard clip;
     REQUIRE(clip.copyPattern(bus.project(), 0, 0));
     REQUIRE(run(bus, clip.pastePattern(bus.project(), 0, 7)));
-    CHECK(count(0, 2, 0) == 1);
-    CHECK(count(0, 2, 7) == 1);
+    CHECK(count(0, 2, 0) == 2);
+    CHECK(count(0, 2, 7) == 2);
+    CHECK(pluginIn(0, 2, 7));
     CHECK_FALSE(clip.pastePattern(bus.project(), 0, 7)); // nothing left to change
     REQUIRE(run(bus, resetPattern(bus.project(), 0, 0)));
     CHECK(count(0, 2, 0) == 0);
-    CHECK(count(0, 2, 7) == 1);
+    CHECK(count(0, 2, 7) == 2);
     REQUIRE(bus.undo());
     REQUIRE(bus.undo());
     CHECK(bus.project() == original);
@@ -159,6 +171,58 @@ TEST_CASE("scenes: a pattern's motion lanes move with it")
     REQUIRE(run(bus, swapPatterns(bus.project(), 0, 3, 0, 4)));
     CHECK(count(0, 2, 4) == 1);
     CHECK_FALSE(swapPatterns(bus.project(), 0, 5, 0, 6)); // both empty
+}
+
+TEST_CASE("scenes: a recorded point of a plug-in parameter describes its lane; a track has room for so many",
+          "[motion]")
+{
+    using model::pluginmotion::Target;
+    auto proj = model::newProject();
+    proj->scenes[0].tracks[2].motionRec = true;
+    edit::CommandBus bus(std::move(proj));
+    const auto original = bus.project();
+    const auto& motion = bus.project().scenes[0].tracks[2].motion;
+    const auto at = [](std::uint32_t id, double high = 10.0, bool stepped = false) {
+        return std::make_shared<const Target>(
+            Target {model::pluginmotion::key(-1, "test.pad", id), "Pad", "Y", 0.0, high, stepped});
+    };
+    const auto record = [&](const std::shared_ptr<const Target>& to, double step, double value, int pattern = 0) {
+        return run(bus, recordMotionPoint(bus.project(), 0, pattern, 2, to->key, step, value, true, to));
+    };
+    REQUIRE(record(at(2), 1.0, 7.5));
+    REQUIRE(motion.size() == 1);
+    CHECK(motion[0] == model::MotionLane {at(2)->key, 0, {{1.0, 7.5}}, {}, true, "Pad", "Y", 0.0, 10.0, false});
+    CHECK_FALSE(record(at(2), 1.0, 7.5)); // there already
+    REQUIRE(record(at(2), 2.0, 99.0));    // into the range
+
+    // Another version of the plug-in gave the parameter another range: the lane says so; UNDO takes that back too.
+    const auto before = motion[0];
+    REQUIRE(record(at(2, 3.0, true), 3.0, 2.4));
+    CHECK(motion[0].high == 3.0);
+    CHECK(motion[0].stepped);
+    CHECK(motion[0].points.back().value == 2.0);
+    REQUIRE(bus.undo());
+    CHECK(motion[0] == before);
+    REQUIRE(bus.redo());
+    CHECK(motion[0].high == 3.0);
+    while (bus.undo()) {}
+    CHECK(bus.project() == original);
+
+    // Without a description, with another lane's, or with a damaged key nothing is written.
+    CHECK_FALSE(recordMotionPoint(bus.project(), 0, 0, 2, at(2)->key, 0.0, 1.0));
+    CHECK_FALSE(recordMotionPoint(bus.project(), 0, 0, 2, at(3)->key, 0.0, 1.0, true, at(2)));
+    const auto damaged = std::make_shared<const Target>(Target {"plugin:9:test.pad:2", "", "", 0.0, 1.0, false});
+    CHECK_FALSE(record(damaged, 0.0, 1.0));
+
+    // As many lanes as play (base::kPluginLanes): one more is refused, in this pattern of this track.
+    for (std::uint32_t id = 0; id < 32; ++id)
+        REQUIRE(record(at(id), 0.0, 1.0));
+    CHECK_FALSE(roomForPluginLane(bus.project().scenes[0].tracks[2], 0, at(32)->key));
+    CHECK_FALSE(record(at(32), 0.0, 1.0));
+    CHECK(roomForPluginLane(bus.project().scenes[0].tracks[2], 0, at(31)->key));
+    CHECK(record(at(31), 1.0, 2.0)); // those there go on
+    CHECK(record(at(32), 0.0, 1.0, 1));
+    CHECK(motion.size() == 33);
 }
 
 TEST_CASE("clip-only step ranges wrap, merge with a destination and undo", "[plugin-clips]")

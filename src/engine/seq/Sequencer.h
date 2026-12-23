@@ -23,10 +23,13 @@
 //              installed PatternData, alive ≥ 2 blocks after a swap).
 //   gate       (new in v2) a track with a gate (setGateSteps: MIDI / AS-1 / PLUGIN tracks get LENGTH 0.25–64 steps, a
 //              step's MidiLength lock overrides it; 0 = none, the sample tracks' default) gets every On / Half paired
-//              with an Off of the same noteId, at the tempo of the step. On stock MIDI / AS-1 tracks the gate's end
-//              stays on the straight grid as swing delays the onset. Pending Offs wait in a fixed min-heap of absolute
-//              frames; a refused push is retried at the next block start; a full heap sends its earliest Off at once. When the
-//              transport stops or pauses every pending Off goes out at frame 0 of that block: no stuck notes.
+//              with an Off of the same noteId, at the tempo of the step. Its frames are rounded down, as a step's are,
+//              so a note that ends where the next begins ends no later than that one starts (on one frame its Off goes
+//              first). A tempo that moves while it sounds (a knob, a followed clock) moves its end with the steps. On
+//              stock MIDI / AS-1 tracks the gate's end stays on the straight grid as swing delays the onset. Pending
+//              Offs wait in a fixed min-heap of absolute frames; a refused push is retried at the next block start; a
+//              full heap sends its earliest Off at once. When the transport stops or pauses every pending Off goes out
+//              at frame 0 of that block: no stuck notes.
 //   generate   (GENERATE, model/Generative.h, engine/seq/Generative.h) a track with it on takes its triggers from a
 //              Euclidean cell instead of, or together with, the stored steps (PLAY / GATE / ADD). The cell and the
 //              chaos that moves it are a pure function of the transport clock, so a render repeats. A stored step
@@ -99,6 +102,7 @@ struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitone
     bool pitched = false;
     std::int8_t semitones = 0;
     std::int8_t slice = -1; // the slice a SLICE-mode pad played (EngineEvent::slice), −1 = none
+    bool ownTranspose = false; // the track's plug-in adds TRANSPOSE to it (EngineEvent::ownTranspose)
 };
 
 // A key or pad being recorded that is still held (heldNotes()): the roll grows its note until the release.
@@ -107,6 +111,7 @@ struct HeldNote
     std::uint8_t track = 0, step = 0;
     std::int8_t semitones = 0; // which key (EngineEvent::semitones); an unpitched pad: the step's every note
     bool pitched = false;
+    bool ownTranspose = false; // (EngineEvent::ownTranspose)
     double onPpq = 0.0;
 };
 
@@ -321,6 +326,8 @@ private:
         std::int32_t noteId = notes::kNoNote;
         std::uint8_t track = 0;
         bool dry = false; // NoteEvent::dry
+        bool onGrid = false; // its LENGTH ends at `until`: `at` follows the tempo (retimeOffs)
+        double until = 0.0;  // PPQ
     };
 
     static double playbackBegin(const BlockContext& ctx) noexcept;
@@ -411,13 +418,16 @@ private:
     GenDecision heardDecision(const GenStep& m, const GenSpec& spec, bool stored, int track) const noexcept;
     static void dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
-    std::int32_t framesForGate(float steps, double swingDelay = 0.0) const noexcept;
+    static double gatePpq(float steps, double swingDelay) noexcept; // a gate from its swung start, in quarter notes
+    std::int32_t framesForGate(float steps, double swingDelay = 0.0) const noexcept; // rounded down, at least 1
     bool conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept;
     bool stepWins(int scene, int track, const PatternData& pattern, const notes::LockSet* locks,
                   double gridPpq, double gridUnit) const noexcept;
     // Pending Offs (min-heap on `at`).
     void flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept;
     bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router, bool dry) noexcept;
+    void schedule(PendingOff, notes::NoteRouter& router) noexcept;
+    void retimeOffs(double p0, bool located) noexcept;
     void heapPush(const PendingOff&) noexcept;
     PendingOff heapPop() noexcept;
 
@@ -509,6 +519,7 @@ private:
     notes::NoteEvent blankStep_ {}; // what emit() starts each step's event from; never written
     std::array<PendingOff, kMaxPendingOffs> offs_ {};
     int numOffs_ = 0;
+    double offsPpf_ = 0.0, offsPpq_ = 0.0; // the tempo their frames are at, and where the next block starts by it
 
     // Recorded MIDI IN keys still held (key length), at most as many as the router pairs.
     struct HeldKey

@@ -94,7 +94,7 @@ struct AppContext
     // The same for IMPORT SCENE into one scene (0-based): an unsaved take there, or one on its way there.
     std::function<std::string(int scene)> sceneImportBlocked;
     std::function<bool()> unsavedTakes; // some scene has a take not saved yet
-    domain::Performer* performer = nullptr; // panel transport, for a PLAY requested during OPEN
+    domain::Performer* performer = nullptr; // panel transport, for a PLAY requested during OPEN; what a new step takes
     std::map<std::string, std::string, std::less<>> audioOverrides;
     std::function<std::string()> driftnetStatus;
     WebDisplay* webDisplay = nullptr;

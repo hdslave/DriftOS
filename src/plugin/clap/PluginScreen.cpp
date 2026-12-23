@@ -44,6 +44,7 @@ bool PluginScreen::open(std::uint16_t maxWidth, std::uint16_t maxHeight)
         (v1_ == nullptr || maxWidth < SIXTEEN_SCREEN_V1_WIDTH || maxHeight < SIXTEEN_SCREEN_V1_HEIGHT))
         return false;
     close();
+    inst_.startTouches();
     std::uint16_t w = maxWidth, h = maxHeight;
     if (v1_ != nullptr)
     {
@@ -98,6 +99,7 @@ void PluginScreen::close()
     }
     else if (ext_->on_close != nullptr)
         ext_->on_close(inst_.plugin());
+    inst_.endTouches();
 }
 
 std::span<const sixteen_screen_rect_t> PluginScreen::frameV1(std::uint32_t nowMs, bool audioLoadHigh)
@@ -121,13 +123,13 @@ std::span<const sixteen_screen_rect_t> PluginScreen::frameV1(std::uint32_t nowMs
     return {dirty_.data(), 1};
 }
 
-template <typename Fn> bool PluginScreen::inputV1(Fn&& call)
+template <typename Fn> bool PluginScreen::inputV1(Fn&& call, bool held)
 {
     // PR #16's beforeScreenInput / afterScreenInput: what the plug-in changed in its own values meanwhile is taken
     // in (and supersedes an edit still queued for the same parameter).
     inst_.pluginValues(before_);
     const bool used = call();
-    inst_.adoptPluginValues(before_);
+    inst_.adoptPluginValues(before_, held);
     pending_ = pending_ || used;
     return used;
 }
@@ -198,7 +200,13 @@ void PluginScreen::releaseTouch()
 bool PluginScreen::sendTouch(std::int32_t phase, std::int32_t x, std::int32_t y)
 {
     if (v1_ != nullptr)
-        return v1_->touch != nullptr && inputV1([&] { return v1_->touch(inst_.plugin(), phase, x, y); });
+    {
+        const bool used =
+            v1_->touch != nullptr && inputV1([&] { return v1_->touch(inst_.plugin(), phase, x, y); }, touchHeld_);
+        if (! touchHeld_)
+            inst_.releaseHolds();
+        return used;
+    }
     if (ext_->struct_size < offsetof(sixteen_plugin_screen_t, touch) + sizeof(ext_->touch) ||
         ext_->touch == nullptr)
         return false;

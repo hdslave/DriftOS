@@ -259,6 +259,7 @@ public:
     // Predict the gate at a new trigger. A previous REVERT mute ends on this note.
     bool stepAudible(int track, int muteLock = -1) const noexcept;
     bool stepsMuted(int t) const noexcept { return t >= 0 && t < kTracks && ((stepMuted_ >> t) & 1u) != 0; }
+    std::uint16_t stepsMutedMask() const noexcept { return stepMuted_; }
     std::uint16_t audibleMask() const noexcept { return audible_; } // MIX-003 rule result (tests, UI)
     // bit t = track t's block in BlockBuffers::track holds its post-fader, post-pan signal this block
     // (the assign feed of the output router; a silent or fully muted track is not set). Valid after processTracks.

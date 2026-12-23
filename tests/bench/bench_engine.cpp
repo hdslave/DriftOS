@@ -35,6 +35,7 @@
 //   sequencer_printed_generator  eight tracks with printed notes alongside eight live generators
 //   engine_mod_envelopes       16 retriggering attack, hold and decay envelopes routed to cutoff
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
+//   sequencer_gate_retime      256 held plug-in notes while the tempo moves in every block
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks and a preview, with new pad hits in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
@@ -683,6 +684,49 @@ BENCH(sequencer_gate_offs, 10000)
         router->process();
         bench::doNotOptimize(router->blockEvents().size());
     });
+}
+
+BENCH(sequencer_gate_retime, 60000)
+{
+    model::Pattern pattern;
+    pattern.length = base::kStepsPerPattern;
+    for (int t = 0; t < base::kTracks; ++t)
+        for (int s = 0; s < pattern.length; s += 4)
+            pattern.cells[t][s].trig = model::Trig::Full;
+    const auto* data = engine::seq::buildPattern(pattern);
+    auto sequencer = std::make_unique<engine::seq::Sequencer>();
+    auto router = std::make_unique<engine::notes::NoteRouter>();
+    sequencer->prepare(base::kEngineRate);
+    sequencer->install(0, 0, data);
+    router->prepare();
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        router->setTrackParam(0, t, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+        sequencer->setGateSteps(0, t, 64.0f); // 16 notes held on each track
+    }
+    engine::BlockContext ctx {};
+    ctx.playing = ctx.startedThisBlock = true;
+    ctx.frames = N;
+    engine::BlockBuffers::Timing timing {};
+    constexpr double pass = base::kStepsPerPattern * model::musictime::kQuartersPerStep;
+    double nextPpq = 0.0;
+    const auto block = [&] {
+        ctx.bpm = (++ctx.blockIndex & 1) != 0 ? 160.0 : 160.1; // as a followed clock steers it
+        ctx.ppqStart = nextPpq;
+        ctx.ppqEnd = nextPpq += ctx.bpm * N / (60.0 * base::kEngineRate);
+        if (ctx.ppqStart >= timing.patternStartPpq + pass)
+            timing.patternStartPpq += pass;
+        sequencer->collect(ctx, timing, *router);
+        router->process();
+        ctx.startedThisBlock = false;
+    };
+    while (nextPpq < 20.0) // every track holds its 16 notes
+        block();
+    state.run([&] {
+        block();
+        bench::doNotOptimize(router->blockEvents().size());
+    });
+    engine::seq::destroyPattern(data);
 }
 
 BENCH(engine_lfo_sparse_routes, 12000)

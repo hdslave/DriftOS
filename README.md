@@ -348,7 +348,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   [Zoom, navigation and editing](docs/quest/README.md#edit-notes-in-the-piano-roll)
 - **Recorded motion** from tristantinus's EMBER16: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
-  record as lanes. WAVE FRAME SIZE is excluded. On a MIDI or External Synth track, PITCH BEND, AFTER TOUCH and
+  record as lanes. WAVE FRAME SIZE is excluded. So do the parameters of a track's plug-ins, the instrument and those in
+  its rack ([below](#motion-record-with-plug-ins)). On a MIDI or External Synth track, PITCH BEND, AFTER TOUCH and
   CC1–CC4 rows record while ACTIVE. The touch strip records too: PITCH
   writes PITCH (PITCH BEND on a MIDI track), USER1 and USER2 write their items' parameters, HOLD included, and on
   release the lane returns to the parameter's own value. Each 1/8 step keeps the first value of a move, and the lane
@@ -500,6 +501,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   extension receive LINE IN L/R alongside pad, sequencer and MIDI notes. Choose the input channel in the
   instrument. A separate THRU track can double the dry signal. As a chain effect the same plug-in receives
   the track audio. Other instruments keep silent inputs.
+- **TRANSPOSE on PLUGIN tracks.** An instrument that supports the optional `org.sixteen.transpose/1` extension
+  adds the track's TRANSPOSE itself: to the steps, to the notes you play live and, while it runs, to a sequence of
+  its own. Any other instrument gets the steps' keys transposed.
+- **Muting PLUGIN tracks.** In STOP SOUND mode a mute silences everything the instrument plays, held notes, drones
+  and a sequence of its own included. In STOP STEPS mode the instrument's own sequence stops with the track's steps
+  and comes back in time.
 - **MIDI IN to PLUGIN tracks.** A keyboard on a PLUGIN track's MIDI IN channel plays its instrument: keys 0–127,
   pitch bend, sustain and the other CCs, channel and poly pressure, and program changes, with the
   transport stopped or playing. Enable the keyboard's input in **MIDI PORTS** and give it the **INSTRUMENT** role
@@ -520,6 +527,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   root for steps, pads and keys. Pads play the chord and MIDI IN keys play individually. REC saves the chord you
   play on each step, each note with its own velocity and the length you held it. SCALE pads record their pitch too.
   Steps imported from a MIDI file play the same way, a chord at its lowest note's velocity and length.
+- **Pitches on steps from the SCALE pads.** With SCALE lit, hit a pad and press a step key to put that pitch on the
+  step, or hold a step key and hit the pad. Pads held together write a chord on a PLUGIN or MIDI track. It works on
+  SAMPLE, PLUGIN, MIDI and External Synth tracks, and the step holds the notes REC would store for the same pads.
 - **PLUGIN velocity** starts ON. Use knob 4 on HOME, knob 2 on TRACK MENU › NOTE or knob 1 on TRACK SETTING.
   OFF sends steps, pads and keys at 127 before MIDI FX. REC keeps the velocities you played either way, so turning
   VELOCITY back ON restores the dynamics.
@@ -853,9 +863,16 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   SHIFT or tap a focused card to configure it. INSTRUMENT GUIDE searches the bundled device profiles and assigns one
   control at a time. For custom [midi.guide](https://midi.guide) CSVs, choose LIBRARY / USB GUIDES and place the files in
   `MIDI/Guides/<Maker>/` in the app library or under `PIONEER DJ SAMPLER` on a stick.
-- **Drum Maps** are available in MIDI SET SCALE. MAP lists GM and device trigger CSVs in the MIDI guide folders.
+- **Drum Maps** are available in SET SCALE on MIDI, External Synth and PLUGIN tracks. MAP lists GM and device trigger
+  CSVs in the MIDI guide folders.
   The project keeps each pad's note and sound name. Choose a pad with encoder 1 or touch, then set its MIDI note
-  with encoder 3. In SCALE pad mode it plays the assigned note.
+  with encoder 3. In SCALE pad mode it plays the assigned note. A step key pressed before any pad enters the track's
+  NOTE when that is one of the map's drums, otherwise pad 1's drum.
+- **Foundry's drums on the pads.** Choosing Foundry on a track whose SET SCALE is untouched gives it a drum map: pad 1
+  Bass Drum to pad 16 Conga, with the names on the pads. Another plug-in takes the map away again unless you changed
+  it. Projects from earlier versions get the map when they open, also only where SET SCALE is untouched. Their steps play
+  as before. **FOUNDRY PADS** in the MAP list loads it again. To play a Keys Voice sound such as 808 Bass Keys from the
+  SCALE pads, choose another scale in SET SCALE.
 
 ### Library and import
 
@@ -991,7 +1008,7 @@ The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 ## Run on the SP-16
 
 **Back up the whole stick first.** DriftOS Setup updates individual release files and keeps your library.
-Its backups cover replaced files only. Use an existing FAT32 stick. Setup never formats a drive.
+Its backups cover replaced and removed files only. Use an existing FAT32 stick. Setup never formats a drive.
 
 | Which build? | What to download |
 | --- | --- |
@@ -1537,6 +1554,30 @@ stick, beside `Plugins/`. Neither folder is named after an app, so any app on th
 same way finds the same plug-ins and presets; copy `Presets/Plugins/` to another stick, with the matching plug-ins,
 to take the library along. A project keeps its own copy of its plug-ins' settings when it is saved, so changing a
 preset later leaves saved projects as they were.
+
+## MOTION RECORD with plug-ins
+
+With MOTION RECORD on, REC armed and the pattern playing, a PLUGIN track records what you move on its instrument and on
+the plug-ins in its rack, however you move it: on the plug-in's own screen (an XY pad writes one lane per axis), with the
+encoders of its page, with HOME knobs 5 and 6 or with a mapped MIDI control. The next passes play the movement back to the
+plug-in. While your finger or hand is on a control the lane stays silent and the control is yours; a finger that rests
+on a pad keeps recording the place it rests on. Record over a lane by moving the control again. SHIFT + REC undoes
+the take. With REC off a control you touch keeps your value until the pattern starts again.
+
+A button that springs back, such as Slink's Regen, plays at the step you pressed it on. That counts for a press from HOME
+or a mapped MIDI control. Slink, Anvil and MoonBass do not tell DriftOS about a button pressed on their own screen, so
+those presses are not recorded. A control with steps holds its last value until its first point, as the pass before left it.
+
+The knobs and the plug-in's saved sound keep the value you set yourself. It comes back when the lane is OFF or cleared,
+the pattern changes or playback stops. A step lock on the same control gives way to its lane; matrix modulation adds to it.
+
+**MOTION** lists each lane under the parameter's name, those of a rack device behind its slot (FX2 CUTOFF), with ON / OFF,
+CLEAR and CLEAR ALL. Lanes are copied, moved and undone with their pattern and track, and FREEZE and RENDER AUDIO play
+them. A lane belongs to the plug-in it was recorded on: choose another one and the lane rests, named with its plug-in, until
+that plug-in is back in the same place. A track plays up to 32 plug-in lanes in a pattern; NO MORE PLUG-IN MOTION LANES ON
+THIS TRACK shows when a movement finds no room. Plug-ins in SEND and MASTER belong to no track and do not record.
+
+Earlier releases open a project with these lanes, keep them when they save and do not play them.
 
 ## Freeze a plug-in track
 

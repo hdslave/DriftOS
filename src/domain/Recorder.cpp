@@ -8,9 +8,9 @@
 #include "engine/EngineEvent.h"
 #include "model/BarMode.h"
 #include "model/MusicTime.h"
+#include "model/PluginMotion.h"
 #include "model/Project.h"
 #include "model/RibbonLaw.h"
-#include "model/Scales.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -24,10 +24,8 @@ namespace domain
 namespace
 {
 constexpr int kMaxOffset = model::musictime::kMaxOffset; // StepCell::offset: −47…+47 of 1/48 step
-constexpr double kMaxPitch = 24.0;
 constexpr double kLengthStep = 0.25; // MIDI LENGTH resolution and minimum, steps
 constexpr double kMaxLength = 64.0;  // MIDI LENGTH maximum, steps
-constexpr auto& kChordSlots = model::kNoteSlots;
 
 constexpr double kCentsPerSemitone = 100.0;
 
@@ -197,8 +195,7 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         holds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f); // its release sets LENGTH
     if (e.pitched && track.type == model::TrackType::Sample)
     {
-        const auto base = params::get(bus_.project(), params::ParamId::PlaybackPitch, base::Scope::ofTrack(s, t));
-        const double v = std::clamp(base.value_or(0.0) + e.semitones, -kMaxPitch, kMaxPitch);
+        const double v = stepPitchOf(bus_.project(), base::Scope::ofTrack(s, t), e.semitones);
         bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Pitch, edit::SetStepLock::Lock {v}));
     }
     if (e.slice >= 0 && track.type == model::TrackType::Sample) // a SLICE-mode pad: the step replays that slice
@@ -219,10 +216,10 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     const auto& track = sc.tracks[static_cast<std::size_t>(t.value())];
     const auto type = track.type;
     const bool mono = track.usesAs1();
-    const int key = recordedPitch(track, e.semitones);
-    const auto& note = params::spec(params::ParamId::MidiNote);
-    if (key < note.minValue || key > note.maxValue)
+    const auto replays = stepKeyOf(track, e.semitones, e.ownTranspose);
+    if (! replays)
         return; // a NOTE a step cannot hold (0–119): the key played live, but a step would play another
+    const int key = *replays;
     const int velocity = std::clamp<int>(e.value, 1, 127); // lint-ok: the MIDI velocity range
 
     const StepKey stepKey {scene, pattern, t.value(), step};
@@ -230,6 +227,13 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     Chord& c = it->second;
     auto& longest = holds_.try_emplace(stepKey, 0.0f).first->second; // its release sets the step's LENGTH
     const auto& pat = sc.patterns[static_cast<std::size_t>(pattern)];
+    if (! fresh && ! c.isOn(pat, step, t.value(), mono))
+    {
+        // Edited since (a pad on the held step, a NOTE turn, the step cleared): this key meets the step as it is now.
+        c = {};
+        longest = 0.0f;
+        fresh = true;
+    }
     const auto& stored = pat.cells[static_cast<std::size_t>(t.value())][static_cast<std::size_t>(step)];
     if (fresh && plugins::isFoundry(track))
     {
@@ -265,8 +269,6 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
             return; // eight keys at least as loud already: this one is not kept (the step stays)
         softest = {key, velocity, 0.0f};
     }
-    // Lowest first: the root, then the others as offsets above it.
-    const Chord sorted = c.sorted();
     const int loudest = std::ranges::max(c.keys, {}, &Key::velocity).velocity;
 
     model::StepCell cell;
@@ -284,18 +286,10 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
             l = edit::SetStepLock::Lock {*value};
         bus_.execute(std::make_unique<edit::SetStepLock>(at, slot, l));
     };
-    lock(kChordSlots[0], sorted.keys[0].note);
-    // One SCALE pad alone on the step sounded the track's own NOTE2–8 on top of its note (a MIDI IN key sounds alone):
-    // the step keeps no NOTE2–8 of its own, so that it plays them too. A DRUM MAP pad sounded its drum note alone.
-    const bool trackChord = pad && c.count == 1 && track.midiScale.type != model::scales::kDrumMap;
-    lock(model::LockSlot::Strum, trackChord ? std::optional<double>{} : 0.0);
-    for (std::size_t i = 1; ! mono && i < kChordSlots.size(); ++i)
-    {
-        std::optional<double> offset; // none: the track's own
-        if (! trackChord)
-            offset = static_cast<int>(i) < c.count ? sorted.keys[i].note - sorted.keys[0].note : 0; // 0 = OFF
-        lock(kChordSlots[i], offset);
-    }
+    std::array<int, base::kMidiNotesPerStep> notes {};
+    std::ranges::transform(c.keys, notes.begin(), &Key::note);
+    for (const auto& l : stepNoteLocks(track, {notes.data(), static_cast<std::size_t>(c.count)}, pad))
+        lock(l.slot, l.value);
     // A MIDI IN key played at its own velocity; a pad at the track's VELOCITY (its own when VELOCITY is OFF), as the
     // step does unlocked. A PLUGIN step plays at its own velocity (the cell's): no lock over it.
     c.locksVelocity |= ! pad && type != model::TrackType::Plugin;
@@ -314,6 +308,23 @@ Recorder::Chord Recorder::Chord::sorted() const
     Chord c = *this;
     std::ranges::sort(std::span(c.keys).first(static_cast<std::size_t>(count)), {}, &Key::note);
     return c;
+}
+
+bool Recorder::Chord::isOn(const model::Pattern& pat, int step, int track, bool mono) const
+{
+    if (count == 0 || pat.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)].empty())
+        return false;
+    const Chord c = sorted();
+    const int root = c.keys[0].note;
+    const auto holds = [&](std::size_t i, int value) {
+        const auto slot = model::kNoteSlots[i];
+        const auto* lock = pat.lock(step, track, slot);
+        return lock != nullptr ? lock->value == params::forLock(slot)->clamp(value) : i > 0 && value == 0; // 0 = OFF
+    };
+    for (std::size_t i = 1; ! mono && i < model::kNoteSlots.size(); ++i)
+        if (! holds(i, i < static_cast<std::size_t>(count) ? c.keys[i].note - root : 0))
+            return false;
+    return holds(0, root);
 }
 
 // The softer keys' velocities and the shorter keys' lengths, over what the step's notes had before.
@@ -413,7 +424,7 @@ bool Recorder::recordLength(const engine::EngineEvent& e)
     {
         auto& chord = it->second;
         const auto& sc = bus_.project().scenes[static_cast<std::size_t>(e.scene)];
-        const int note = recordedPitch(sc.tracks[static_cast<std::size_t>(track)], e.semitones);
+        const int note = recordedPitch(sc.tracks[static_cast<std::size_t>(track)], e.semitones, e.ownTranspose);
         const auto keys = std::span(chord.keys).first(static_cast<std::size_t>(chord.count));
         if (const auto k = std::ranges::find(keys, note, &Key::note); k != keys.end())
             k->length = std::max(k->length, e.amount);
@@ -426,6 +437,8 @@ bool motionRecordable(const model::Project& p, int scene, int track, std::string
 {
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return false;
+    if (model::pluginmotion::isKey(key))
+        return model::pluginmotion::parse(key).has_value();
     const auto* spec = params::find(key);
     if (spec == nullptr)
         return false;
@@ -468,11 +481,13 @@ bool Recorder::motionRecordable(int scene, int track, std::string_view key) cons
     return domain::motionRecordable(bus_.project(), scene, track, key);
 }
 
-bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value)
+bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value,
+                            const PluginTarget& plugin)
 {
     if (key.starts_with("midi.") && ! domain::motionRecordable(bus_.project(), scene, track, key))
         return false; // a move or strip hold of a MIDI row that goes on after a new TRACK TYPE (or the row's ACTIVE off)
-    auto command = scenes::recordMotionPoint(bus_.project(), scene, pattern, track, key, step, value, offLaneOn_);
+    auto command =
+        scenes::recordMotionPoint(bus_.project(), scene, pattern, track, key, step, value, offLaneOn_, plugin);
     if (! command)
         return false;
     begin();
@@ -532,7 +547,7 @@ void Recorder::put(Move& m, long long abs, int rel, double value, double nowMs, 
     const long long gap = abs - m.lastAbs;
     if (gap > 1 && (still || (gap <= kMotionJoinBuckets && nowMs - m.sampleMs < kMotionJoinMs)))
         eraseBuckets(m, m.lastRel + 1, gap - 1);
-    recordMotion(m.scene, m.pattern, m.track, m.key, static_cast<double>(rel) / kMotionBuckets, value);
+    recordMotion(m.scene, m.pattern, m.track, m.key, static_cast<double>(rel) / kMotionBuckets, value, m.plugin);
     m.lastAbs = abs;
     m.lastRel = rel;
     m.written = value;
@@ -564,7 +579,8 @@ void Recorder::sample(Move& m, const Where& w, double nowMs)
     put(m, w.abs, w.rel, m.value, nowMs, false);
 }
 
-bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key, double value, double nowMs)
+bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key, double value, double nowMs,
+                          const PluginTarget& plugin)
 {
     Where w;
     const auto same = [&](const Waiting& o) {
@@ -579,7 +595,7 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
         {
             const auto it = std::find_if(waiting_.begin(), waiting_.end(), same);
             if (it == waiting_.end())
-                waiting_.push_back({c.scene, c.pattern, track, std::string(key), value, nowMs});
+                waiting_.push_back({c.scene, c.pattern, track, std::string(key), plugin, value, nowMs});
             else
             {
                 it->value = value;
@@ -592,9 +608,11 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
     if (track < 0 || track >= base::kTracks || ! std::isfinite(value) || ! where(c, w))
         return false;
     const auto* spec = params::find(key);
-    if (spec == nullptr || ! bus_.project().scenes[static_cast<std::size_t>(c.scene)].tracks[static_cast<std::size_t>(track)].motionRec)
+    const auto& moved = bus_.project().scenes[static_cast<std::size_t>(c.scene)].tracks[static_cast<std::size_t>(track)];
+    if ((plugin == nullptr && spec == nullptr) || ! moved.motionRec ||
+        (plugin != nullptr && ! scenes::roomForPluginLane(moved, c.pattern, key)))
         return false;
-    value = spec->clamp(value);
+    value = plugin != nullptr ? plugin->clamp(value) : spec->clamp(value);
     const auto it = std::find_if(moves_.begin(), moves_.end(), [&](const Move& m) {
         return m.scene == c.scene && m.pattern == c.pattern && m.track == track && m.key == key;
     });
@@ -605,6 +623,7 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
         m.pattern = c.pattern;
         m.track = track;
         m.key = std::string(key);
+        m.plugin = plugin;
         m.buckets = w.buckets;
         m.lastAbs = w.abs;
         m.lastRel = w.rel;
@@ -613,7 +632,7 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
         moves_.push_back(std::move(m));
         if (onLive)
             onLive(c.scene, track, key, true);
-        recordMotion(c.scene, c.pattern, track, key, static_cast<double>(w.rel) / kMotionBuckets, value);
+        recordMotion(c.scene, c.pattern, track, key, static_cast<double>(w.rel) / kMotionBuckets, value, plugin);
         return true;
     }
     Move& m = *it;
@@ -652,7 +671,7 @@ void Recorder::startWaiting(const MotionClock* c, double nowMs)
             c != nullptr && w.scene == c->scene && w.pattern == c->pattern && nowMs - w.seenMs < kMotionHoldMs;
         if (here && c->beforeRun())
             waiting_.push_back(std::move(w)); // not heard yet
-        else if (here && motionMove(*c, w.track, w.key, w.value, nowMs)) // else another pattern, stopped, or held out
+        else if (here && motionMove(*c, w.track, w.key, w.value, nowMs, w.plugin)) // else: elsewhere, stopped, held out
             for (auto& m : moves_)
                 if (m.scene == w.scene && m.pattern == w.pattern && m.track == w.track && m.key == w.key)
                     m.seenMs = w.seenMs; // its hold counts from the report

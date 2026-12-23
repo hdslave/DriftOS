@@ -1,6 +1,6 @@
 // The host side of every instance: clap_host_t and the host extensions (plan §10.2): log, thread-check, params,
-// state, latency, audio-ports, note-ports, tail, timer-support, preset-load, remote-controls, the screen host
-// extension. Each callback checks the thread CLAP gives it and counts a plug-in calling on the wrong one.
+// state, latency, audio-ports, note-ports, tail, timer-support, preset-load, remote-controls, the screen and sample
+// menu host extensions. Each callback checks the thread CLAP gives it and counts a plug-in calling on the wrong one.
 #include "plugin/clap/HostImpl.h"
 
 #include "base/Log.h"
@@ -257,6 +257,20 @@ struct HostCallbacks
             i->redraw_.store(true, std::memory_order_release);
     }
 
+    // ---- org.sixteen.sample-menu-host/1 ----
+    static bool openSampleMenu(const clap_host_t* h, const sixteen_sample_request_t* request) noexcept
+    {
+        try
+        {
+            auto* i = main(h, "sample_menu.open");
+            return i != nullptr && i->sampleMenu_.open(request);
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
     static const void* extension(const clap_host_t*, const char* id) noexcept
     {
         static const clap_host_log_t kLog {&log};
@@ -272,6 +286,8 @@ struct HostCallbacks
         static const clap_host_remote_controls_t kRemote {&remoteChanged, &suggestPage};
         static const sixteen_host_screen_t kScreen {sizeof(sixteen_host_screen_t), SIXTEEN_SCREEN_VERSION,
                                                     &requestRedraw};
+        static const sixteen_host_sample_menu_t kSampleMenu {sizeof(sixteen_host_sample_menu_t),
+                                                             SIXTEEN_SAMPLE_MENU_VERSION, &openSampleMenu};
         if (id == nullptr)
             return nullptr;
         const auto is = [id](const char* x) { return std::strcmp(id, x) == 0; };
@@ -299,6 +315,8 @@ struct HostCallbacks
             return &kRemote;
         if (is(SIXTEEN_EXT_SCREEN_HOST))
             return &kScreen;
+        if (is(SIXTEEN_EXT_SAMPLE_MENU_HOST))
+            return &kSampleMenu;
         return nullptr;
     }
 };

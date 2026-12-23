@@ -12,6 +12,7 @@
 // selected track's plug-in in the current scene; a list binds what follows (a load, a save) to the plug-in it listed.
 #include "app/PluginHost.h"
 #include "app/PluginPresets.h"
+#include "app/SampleHost.h"
 #include "app/views/track/PluginParam.h"
 #include "app/views/track/TrackShared.h"
 
@@ -25,8 +26,10 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app::track
@@ -56,7 +59,7 @@ struct Page
     bool textsValid = false;
     std::uint64_t serial = 0, changes = 1;
     std::vector<gui::ImageRect> dirty;
-    std::array<std::string, kSlots + 2> names, values;
+    std::array<std::string, kSlots + 2> names, values, motionKeys;
     std::array<std::string, 2> pinsSeen;
     std::string name, vendor, pageName;
     PluginPageView view;
@@ -73,10 +76,40 @@ struct Page
         return live && live->instance().info().id == t.plugin.id ? live : nullptr;
     }
 
+    // The plug-in asked for a file: BROWSE opens for it. The choice belongs to this instance and ends with it.
+    void openSampleMenu()
+    {
+        auto request = node->instance().sampleMenu().take();
+        if (! request)
+            return;
+        sh.endPick();
+        SamplePick pick;
+        pick.label = std::move(request->label);
+        const auto* samples = sh.ctx.samples;
+        const std::filesystem::path current(std::move(request->current));
+        pick.current = samples != nullptr ? samples->pathInLibrary(current) : current;
+        pick.types = std::move(request->types);
+        pick.load = [this, samples](const std::filesystem::path& file, std::string& why)
+        {
+            const auto kept = samples != nullptr ? samples->pathOnStick(file) : file;
+            return node != nullptr && node->instance().sampleMenu().load(kept.string(), why);
+        };
+        pick.closed = [this]
+        {
+            if (node != nullptr)
+                node->instance().sampleMenu().close();
+        };
+        sh.pick = std::move(pick);
+        if (sh.ctx.host == nullptr || ! sh.ctx.host->open("plugin.browse"))
+            sh.endPick();
+    }
+
     void drop()
     {
         if (node == nullptr)
             return;
+        node->instance().sampleMenu().offer(false);
+        node->instance().sampleMenu().close(); // (the router may outlive `sh`: a pick is ended in follow())
         screen.reset();   // closes the canvas while the instance is whole
         controls.reset(); // ends open gestures
         node->release();
@@ -92,6 +125,8 @@ struct Page
         auto* now = liveNode();
         if (now == node)
             return;
+        if (node != nullptr)
+            sh.endPick(); // the plug-in it was for goes
         drop();
         if (now == nullptr)
             return;
@@ -101,6 +136,7 @@ struct Page
         controls = std::make_unique<plugin::clap::RemoteControls>(inst);
         screen = std::make_unique<plugin::clap::PluginScreen>(inst);
         restarts = inst.restarts();
+        inst.sampleMenu().offer(shown); // first: opening its page may ask
         if (shown)
             screen->open();
         ++changes;
@@ -118,6 +154,7 @@ struct Page
             controls->refresh();
             textsValid = false;
         }
+        openSampleMenu();
         controls->idle(nowMs); // gestures that paused end; the plug-in's page changes
         if (! screen->isOpen() || sh.screenBlank()) // (blanked: what it asks for renders when the screen wakes)
             return;
@@ -147,6 +184,8 @@ struct Page
         slot.id = id;
         slot.stepped = p->stepped();
         slot.bipolar = p->minValue < 0 && p->maxValue > 0;
+        motionKeys[i] = motionKey(inst, -1, id);
+        slot.motionKey = motionKeys[i];
         return slot;
     }
 
@@ -311,6 +350,8 @@ struct Page
         if (c.id == "plugin.screen")
         {
             shown = c.a != 0;
+            if (node != nullptr)
+                node->instance().sampleMenu().offer(shown);
             if (screen != nullptr && shown && ! screen->isOpen())
                 screen->open();
             else if (screen != nullptr && ! shown)

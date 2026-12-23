@@ -466,12 +466,19 @@ float Sequencer::gateOf(float trackGate, const notes::LockSet* locks) noexcept
     return trackGate;
 }
 
-std::int32_t Sequencer::framesForGate(float steps, double swingDelay) const noexcept
+double Sequencer::gatePpq(float steps, double swingDelay) noexcept
 {
     const double length = static_cast<double>(steps) * kStepPpq;
     // A very short gate can end before its swung note starts. Keep its programmed duration in that case.
-    const double duration = length > swingDelay ? length - swingDelay : length;
-    return static_cast<std::int32_t>(std::llround(std::clamp(duration / ppf_, 1.0, static_cast<double>(INT32_MAX))));
+    return length > swingDelay ? length - swingDelay : length;
+}
+
+std::int32_t Sequencer::framesForGate(float steps, double swingDelay) const noexcept
+{
+    // Rounded down, as frameAt rounds the steps: rounded to the nearest frame, the Off of a one-step note came a frame
+    // after the next step's note at every other step of 120 BPM, and a monophonic plug-in slid instead of striking.
+    const double frames = gatePpq(steps, swingDelay) / ppf_ + 1e-6;
+    return static_cast<std::int32_t>(std::clamp(frames, 1.0, static_cast<double>(INT32_MAX)));
 }
 
 std::int64_t Sequencer::gateFrames(const notes::NoteEvent& step) const noexcept
@@ -498,6 +505,7 @@ void Sequencer::clampOff(std::int32_t noteId, std::int64_t at) noexcept
         if (o.at > at)
         {
             o.at = at < clock_ ? clock_ : at;
+            o.onGrid = false;
             std::make_heap(offs_.begin(), offs_.begin() + numOffs_, laterOff<PendingOff, PendingOff>);
         }
         return;
@@ -535,6 +543,7 @@ void Sequencer::push(EngineEvent::Kind kind, int track, int step, int value, int
     e.semitones = pitch.semitones;
     e.pitched = pitch.pitched;
     e.slice = pitch.slice;
+    e.ownTranspose = pitch.ownTranspose;
     e.scene = static_cast<std::int8_t>(scene);
     e.pattern = static_cast<std::int8_t>(pattern);
     events_->pushEvent(e); // a full queue counts the drop
@@ -574,10 +583,15 @@ bool Sequencer::pushOff(int track, std::int32_t noteId, int frame, notes::NoteRo
 
 void Sequencer::scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router, bool dry) noexcept
 {
-    if (at < clock_ && pushOff(track, noteId, static_cast<int>(at - blockStart_), router, dry))
+    schedule({at, noteId, static_cast<std::uint8_t>(track & kTrackMask), dry}, router);
+}
+
+void Sequencer::schedule(PendingOff o, notes::NoteRouter& router) noexcept
+{
+    if (o.at < clock_ && pushOff(o.track, o.noteId, static_cast<int>(o.at - blockStart_), router, o.dry))
         return; // inside this block
-    if (at < clock_)
-        at = clock_; // refused: retried at the next block start
+    if (o.at < clock_)
+        o.at = clock_; // refused: retried at the next block start
     if (numOffs_ == kMaxPendingOffs)
     {
         const PendingOff first = heapPop(); // the earliest one goes now: never lose an Off
@@ -586,11 +600,35 @@ void Sequencer::scheduleOff(int track, std::int32_t noteId, std::int64_t at, not
             heapPush(first); // the router is full too: this one waits (the new one replaces nothing)
         if (numOffs_ == kMaxPendingOffs)
         {
-            pushOff(track, noteId, kBlockFrames - 1, router, dry); // no room at all: end it with this block
+            pushOff(o.track, o.noteId, kBlockFrames - 1, router, o.dry); // no room at all: end it with this block
             return;
         }
     }
-    heapPush({at, noteId, static_cast<std::uint8_t>(track & kTrackMask), dry});
+    heapPush(o);
+}
+
+// The steps' frames follow the tempo from block to block. So does the end of a note that still sounds, or the next
+// step's note would start before it as the tempo rises, by a few frames at every step under a followed clock. Past a
+// locate there is no step to end at: the notes keep the frames they had.
+void Sequencer::retimeOffs(double p0, bool located) noexcept
+{
+    const bool moved = located || std::abs(p0 - offsPpq_) > kEpsPpq ||
+                       std::abs(ppf_ - offsPpf_) > offsPpf_ * 1e-9; // (rounding: far below a frame in any gate)
+    if (numOffs_ > 0 && moved)
+    {
+        for (int i = 0; i < numOffs_; ++i)
+        {
+            auto& o = offs_[static_cast<std::size_t>(i)];
+            if (located)
+                o.onGrid = false;
+            if (o.onGrid)
+                o.at = blockStart_ + framesUntil(o.until, p0, ppf_);
+        }
+        std::make_heap(offs_.begin(), offs_.begin() + numOffs_, laterOff<PendingOff, PendingOff>);
+    }
+    if (numOffs_ == 0 || moved)
+        offsPpf_ = ppf_;
+    offsPpq_ = p1_;
 }
 
 void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept
@@ -726,6 +764,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
             clearSuppress(); // stop ends the pass (the count-in keeps a hit recorded onto step 1)
         return;
     }
+    retimeOffs(p0, ctx.startedThisBlock || ctx.locatedThisBlock);
     flushOffs(router, clock_, false);
 
     if (const auto* pd = installed(cur_.scene, cur_.pattern))
@@ -936,7 +975,8 @@ void Sequencer::replayBar(const Where& w, double a, double b, notes::NoteRouter&
             }
             ++pushed_;
             if (e.gateFrames > 0)
-                scheduleOff(h.track, e.noteId, blockStart_ + frame + e.gateFrames, router, e.dry);
+                schedule({blockStart_ + frame + e.gateFrames, e.noteId, h.track, e.dry, true,
+                          base + h.time + gatePpq(h.gate, 0.0)}, router);
         }
     }
 }
@@ -1200,6 +1240,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             // The step's gate: its LENGTH lock, else the track's; a gated note carries its own id for the Off.
             const auto trackType = router.settings(w.scene, t).type;
             float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
+            double heard = 0.0; // quarter notes it sounds for, not rounded to this tempo's frames
             if (e.kind == notes::NoteKind::On && trackType == model::TrackType::Sample && locks &&
                 locks->has(static_cast<int>(model::LockSlot::Strum)) &&
                 locks->get(static_cast<int>(model::LockSlot::MidiLength), gate))
@@ -1213,7 +1254,10 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 const auto type = stockMidiGateTiming && ! generate ? trackType
                                                                    : model::TrackType::Sample;
                 const bool stockMidi = type == model::TrackType::Midi || type == model::TrackType::As1;
-                e.gateFrames = framesForGate(gate, stockMidi ? swingDelay : 0.0) + router.strumFrames(w.scene, e);
+                const double gateDelay = stockMidi ? swingDelay : 0.0;
+                const int strum = router.strumFrames(w.scene, e);
+                e.gateFrames = framesForGate(gate, gateDelay) + strum;
+                heard = gatePpq(gate, gateDelay) + strum * ppf_;
             }
             if (! router.push(e))
             {
@@ -1222,14 +1266,12 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             }
             ++pushed_;
             if (recording && ! zeroVelocity && router.stepAudible(t, e.locks))
-            {
-                const auto duration = static_cast<float>(static_cast<double>(e.gateFrames) * ppf_ / kStepPpq);
-                performance_.remember(at - w.runStart, e, s, duration);
-            }
+                performance_.remember(at - w.runStart, e, s, static_cast<float>(heard / kStepPpq));
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (e.gateFrames > 0)
-                scheduleOff(t, e.noteId, blockStart_ + frame + e.gateFrames, router, dry);
+                schedule({blockStart_ + frame + e.gateFrames, e.noteId, static_cast<std::uint8_t>(t), dry, true, at + heard},
+                         router);
         }
     }
     if ((ownTracks | sources) != 0)
@@ -1252,6 +1294,7 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
     const int track = e.track & kTrackMask;
     // A pitched hit (a MIDI note, a SCALE pad or the touch strip's REPEAT of a held SCALE pad) keeps its semitones.
     RecordPitch pitch {pitched, pitched ? e.semitones : std::int8_t {0}};
+    pitch.ownTranspose = e.ownTranspose;
     // A SLICE-mode pad carries its slice as a slice-number lock (voice/SlicePadLocks.h): the step records it, so that
     // it replays the slice that was heard.
     if (float slice = 0.0f;
@@ -1348,7 +1391,7 @@ int Sequencer::heldNotes(int scene, int pattern, std::span<HeldNote> out) const 
         if (i < n)
             out[i].onPpq = std::min(out[i].onPpq, k.onPpq); // the same note from a pad and a key
         else if (n < out.size())
-            out[n++] = {k.track, k.step, k.pitch.semitones, k.pitch.pitched, k.onPpq};
+            out[n++] = {k.track, k.step, k.pitch.semitones, k.pitch.pitched, k.pitch.ownTranspose, k.onPpq};
     }
     return static_cast<int>(n);
 }
@@ -1369,6 +1412,7 @@ void Sequencer::onLiveRelease(const notes::NoteEvent& e) noexcept
             ev.step = k.step;
             ev.semitones = k.pitch.semitones;
             ev.pitched = k.pitch.pitched;
+            ev.ownTranspose = k.pitch.ownTranspose;
             ev.origin = k.origin; // a MIDI IN key's, or a pad's (the recorder sets the step's LENGTH from it)
             ev.scene = k.scene;
             ev.pattern = k.pattern;
