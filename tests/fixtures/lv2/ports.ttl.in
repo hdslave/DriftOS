@@ -9,6 +9,7 @@
 
 <urn:hdslave:test:gain>
     a lv2:AmplifierPlugin ; doap:name "LV2 Gain" ;
+    lv2:minorVersion 2 ; lv2:microVersion 4 ;
     lv2:requiredFeature urid:map, worker:schedule ;
     lv2:extensionData worker:interface, state:interface ;
     lv2:port

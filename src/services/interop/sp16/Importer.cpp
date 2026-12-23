@@ -406,7 +406,7 @@ void mapEffect(Ctx& c, const ir::Effect& in, model::EffectSlot& out, const std::
         c.integer(in.type1, out.type1, 0, 255, path + ".type1", As);
     if (! option(in.option2, 2, out.type2))
         c.integer(in.type2, out.type2, 0, 255, path + ".type2", As);
-    if (out.type == EffectType::InsertDelay || out.type == EffectType::SendDelay)
+    if (! c.layout.delayOption && (out.type == EffectType::InsertDelay || out.type == EffectType::SendDelay))
         out.type2 = 0; // KILL INPUT here; the stock delays have no second option, so a number is another effect's
 }
 
@@ -850,7 +850,7 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
     };
     bools(in.mutes, out.trackMutes, "TrackMutes");
     bools(in.solos, out.trackSolos, "TrackSolos");
-    if (! in.steps)
+    if (! in.steps || (versionNo == 3 && in.steps->bin == emptySteps()))
         return;
     StepReadInfo info;
     auto records = readSteps(in.steps->bin, versionNo, &info);
@@ -1173,6 +1173,14 @@ std::span<const LockRule> sampleLockRules(StockMixerLockLayout mixer) noexcept
     return kSample;
 }
 std::span<const LockRule> midiLockRules() noexcept { return kMidi; }
+
+bool stockHoldsLock(model::TrackType type, model::LockSlot slot) noexcept
+{
+    if (const int unit = model::fxLockUnit(slot); unit >= 0)
+        return unit < static_cast<int>(ir::kStockInserts);
+    const auto rules = isMidi(type) ? midiLockRules() : sampleLockRules();
+    return std::any_of(rules.begin(), rules.end(), [&](const LockRule& r) { return r.target == slot; });
+}
 
 std::optional<LfoTarget> lfoTarget(std::int64_t id)
 {
