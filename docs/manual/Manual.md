@@ -218,7 +218,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 
 ![Check MUTE and SOLO on each strip. The last two meters show the send return and master.](images/mixer.png)
 
-**One part.** In MUTE mode press a pad. STOP SOUND silences its sound. STOP STEPS suppresses its sequenced hits, useful when you still want to play the pad. Set this per track in TRACK SETTING.
+**One part.** In MUTE mode press a pad. **MUTE MODE** in TRACK MENU sets what that does, track by track. STOP SOUND silences everything the track plays. A plug-in's held notes, drones and own sequence go quiet too and are heard again when you unmute. STOP STEPS suppresses only the sequenced hits, useful when you still want to play the pad. A plug-in's own sequence stops with them and returns in time. Notes that are already ringing carry on.
 
 **A short list.** Hold MUTE and press each pad you want to solo. Repeat to remove a solo. SHIFT + MUTE + pad mutes the others. Repeat to unmute all. Outside MUTE, SHIFT + pad pauses a track, subject to TRACK MODE.
 
@@ -284,7 +284,7 @@ A hit can sit on step 13 in the score and still arrive slightly before beat four
 | Knob 2 | RETRIGGER CNT sets the hit count from 1 to 16. Start at 2. A count of 1 gives the original stroke alone. |
 | Knob 3 | RETRIGGER SPD sets the distance between strokes. At 1/32, two strokes fit a 1/16 step. Try 1/48 for three. A smaller note value means faster repeats. |
 | Knobs 4 and 5 | Set SHIFT AREA to BAR or ALL. Turn the on-screen SHIFT control one click to rotate the track a step. Locks travel with their triggers. The physical SHIFT key opens other controls. |
-| Knob 6 | TRANSPOSE moves pitches on applicable parts. Check the lowest and highest notes after moving a phrase. |
+| Knob 6 | TRANSPOSE moves the pitches of the track's steps, as knob 3 does on HOME. An instrument plug-in made for it also moves its own running sequence and the notes you play live. Check the lowest and highest notes after moving a phrase. |
 
 ### Repair a loose performance
 

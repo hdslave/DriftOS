@@ -10,6 +10,7 @@
 #include <clap/ext/params.h>
 #include <clap/ext/tail.h>
 #include <clap/process.h>
+#include <sixteen/transpose.h>
 
 #include <algorithm>
 #include <bit>
@@ -562,6 +563,7 @@ bool Instance::warmUp(int blocks)
     if (startProcessing())
     {
         ran = true;
+        sendTranspose();
         const std::uint32_t frames = maxFrames_;
         for (int k = 0; k < blocks; ++k)
         {
@@ -616,6 +618,17 @@ void Instance::replayGestureBegins(std::uint32_t room) noexcept
 {
     while (gestureReplayAt_ < gestureReplaySize_ && events_.size() < room)
         events_.paramGesture(CLAP_EVENT_PARAM_GESTURE_BEGIN, 0, gestureReplay_[gestureReplayAt_++]);
+}
+
+void Instance::sendTranspose() noexcept
+{
+    const auto* ext = transposeExt_.load(std::memory_order_acquire);
+    if (ext == nullptr || (! transposeUnsent_ && transposeSent_ == transpose_))
+        return;
+    checkAudio("set_transpose");
+    call(offline_, [this, ext] { ext->set_transpose(plugin_, transpose_); });
+    transposeSent_ = transpose_;
+    transposeUnsent_ = false;
 }
 
 void Instance::flushInstead() noexcept
@@ -698,6 +711,7 @@ void Instance::resetNow() noexcept
         return;
     checkAudio("reset");
     call(offline_, [this] { plugin_->reset(plugin_); });
+    transposeUnsent_ = true;
 }
 
 void Instance::stopNow() noexcept
@@ -823,6 +837,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     else
         processRequested_.store(false, std::memory_order_relaxed);
 
+    sendTranspose(); // before this block's notes and the plug-in's own steps, whatever woke it
     // Host edits at frame 0 (before this block's notes, which are at ≥ 0: the list stays sorted), as many as the list
     // has room for (reserve detach's choke events); the rest stay queued for the next block, which they keep awake.
     OutputEvents::Param p {};

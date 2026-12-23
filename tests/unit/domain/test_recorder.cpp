@@ -13,6 +13,7 @@
 #include "engine/bridge/EngineBridge.h"
 #include "engine/notes/NoteRouter.h"
 #include "engine/notes/TrackSettings.h"
+#include "engine/sources/InstrumentSource.h"
 #include "model/PluginMotion.h"
 #include "model/Scales.h"
 #include "model/Project.h"
@@ -1560,6 +1561,17 @@ TEST_CASE("end to end: a chord on three SCALE pads records all three on MIDI and
 // ---- each note of a recorded chord keeps its own velocity and length ----
 namespace
 {
+// A silent instrument that adds TRANSPOSE itself, or does not.
+struct Synth final : engine::sources::InstrumentSource
+{
+    explicit Synth(bool t) : takes(t) {}
+    void push(const engine::notes::NoteEvent&) noexcept override {}
+    void allNotesOff(int) noexcept override {}
+    bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+    bool sounding() const noexcept override { return false; }
+    bool takesTranspose() const noexcept override { return takes; }
+    const bool takes;
+};
 // The release of the key or SCALE pad that played `semitones`.
 engine::EngineEvent keyUp(int track, int step, float steps, int semitones, bool pad = false)
 {
@@ -1743,12 +1755,17 @@ TEST_CASE("Foundry overdubs keep the velocity and length of the hits already on 
 TEST_CASE("end to end: three SCALE pads of one step record their own velocities and holds",
           "[midi-in-tracks][scale-pads][chord-notes]")
 {
+    const bool takes = GENERATE(false, true); // the plug-in adds TRANSPOSE itself
+    CAPTURE(takes);
     LiveRig r;
     auto project = model::newProject();
     auto& track = project->scenes[0].tracks[3];
     track.type = model::TrackType::Plugin;
+    track.seq.transpose = 5;
     r.eng->installScene(*engine::scene::buildSceneImage(*project, 0, r.eng->fx()));
     r.bus.replaceProject(std::move(project));
+    Synth synth(takes);
+    r.eng->setInstrument(0, 3, &synth);
     r.eng->transport().setTempo(120.0);
     r.perf.setSelected(3);
     r.perf.setPadMode(domain::PadMode::Scale);
@@ -1779,5 +1796,55 @@ TEST_CASE("end to end: three SCALE pads of one step record their own velocities 
     {
         CHECK(heard[i][1] == pads[i].second);
         CHECK(heard[i][2] == static_cast<double>(i + 1));
+        CHECK(heard[i][0] ==
+              engine::notes::midiScalePadNote(r.eng->router().settings(0, 3), pads[i].first) - (takes ? 0 : 5));
     }
+    r.eng->setInstrument(0, 3, nullptr);
+}
+
+TEST_CASE("end to end: a plug-in that adds TRANSPOSE itself records its keys as played, any other less TRANSPOSE",
+          "[midi-in-tracks][scale-pads][transpose]")
+{
+    using model::LockSlot;
+    const bool takes = GENERATE(true, false);
+    const bool midi = GENERATE(true, false); // a MIDI IN key, or a SCALE pad
+    CAPTURE(takes, midi);
+    LiveRig r;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[3];
+    track.type = model::TrackType::Plugin;
+    track.midi.notes[0] = 60;
+    track.seq.transpose = 5;
+    r.eng->installScene(*engine::scene::buildSceneImage(*project, 0, r.eng->fx()));
+    r.bus.replaceProject(std::move(project));
+    Synth synth(takes);
+    r.eng->setInstrument(0, 3, &synth);
+    r.eng->transport().setTempo(120.0);
+    r.perf.setSelected(3);
+    r.perf.setPadMode(domain::PadMode::Scale);
+    r.perf.toggleRecArm();
+    r.perf.play();
+    r.run(8);
+    int played = 67;
+    if (midi)
+        REQUIRE(r.eng->router().pushMidi(3, 0, 67, 0, 0, 100, 7));
+    else
+    {
+        r.perf.padPress(4, 100);
+        played = engine::notes::midiScalePadNote(r.eng->router().settings(0, 3), 4);
+    }
+    r.run(4);
+    r.perf.stop();
+    r.run(1);
+    REQUIRE(r.rec.recorded() == 1);
+    int steps = 0;
+    for (int s = 0; s < base::kStepsPerPattern; ++s)
+        if (cell(r.bus, 0, 0, 3, s).trig == model::Trig::Full)
+        {
+            ++steps;
+            // What the step sends: its NOTE, and TRANSPOSE too unless the plug-in adds it to this note as it did live.
+            CHECK(lockValue(r.bus, 3, s, LockSlot::MidiNote) == played - (takes ? 0 : 5));
+        }
+    CHECK(steps == 1);
+    r.eng->setInstrument(0, 3, nullptr);
 }

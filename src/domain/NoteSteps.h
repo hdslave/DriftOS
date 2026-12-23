@@ -33,8 +33,9 @@ struct StepNote
 int stepNotes(const model::Pattern&, const model::MidiTrack&, model::TrackType, int track, int step,
               std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept;
 // The NOTE that replays a key or a SCALE pad as it was heard (EngineEvent::semitones): the track's NOTE + its
-// semitones, less the TRANSPOSE that playback adds to a step.
-int recordedPitch(const model::Track&, int semitones) noexcept;
+// semitones, less the TRANSPOSE that playback adds to steps only (ownTranspose: the track's plug-in adds it itself, to
+// live notes too, so nothing comes off).
+int recordedPitch(const model::Track&, int semitones, bool ownTranspose) noexcept;
 // The step's sounding velocity, 0 when it plays nothing. MIDI / AS-1: the MidiVelocity lock, the track's MIDI
 // VELOCITY, the cell's. PLUGIN: the cell's, or 127 with TRACK SETTING VELOCITY OFF (no MidiVelocity lock applies).
 // slot (a StepNote's): that note's own velocity, its share of the step's (model::kNoteVelSlots).

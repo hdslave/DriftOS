@@ -336,12 +336,18 @@ void Engine::stepMidiFx() noexcept
     }
     // Before the note ends below, so a Touch Arp note that ends in the block it starts gets its Off in that block.
     renderTouchArp();
+    midiFxEndDue(-1, kBlockFrames - 1);
+    mfx_.endBlock();
+}
+
+// The chain's PLUGIN notes whose length is over by `frame` of this block.
+void Engine::midiFxEndDue(int track, int frame) noexcept
+{
     const std::int64_t t0 = static_cast<std::int64_t>(ctx_.blockIndex) * kBlockFrames;
-    // The chain's PLUGIN notes whose length ends in this block.
     for (int i = mfxNumNotes_ - 1; i >= 0; --i)
     {
         const auto n = mfxNotes_[static_cast<std::size_t>(i)];
-        if (n.at >= t0 + kBlockFrames)
+        if (n.at > t0 + frame || (track >= 0 && n.track != track))
             continue;
         mfxNotes_[static_cast<std::size_t>(i)] = mfxNotes_[static_cast<std::size_t>(--mfxNumNotes_)];
         notes::NoteEvent off {};
@@ -352,7 +358,6 @@ void Engine::stepMidiFx() noexcept
         off.frame = static_cast<std::uint8_t>(std::clamp<std::int64_t>(n.at - t0, 0, kBlockFrames - 1));
         sources_.pushGenerated(off);
     }
-    mfx_.endBlock();
 }
 
 void Engine::midiFxPluginOut(const notes::mfx::Ev& ev) noexcept
@@ -378,6 +383,7 @@ void Engine::midiFxPluginOut(const notes::mfx::Ev& ev) noexcept
         // was over) is not sent: its key is not one a note of this trigger sounds on.
         return;
     }
+    midiFxEndDue(ev.track, e.frame); // a note that ends where this one starts ends first (mfx/Core.h's order)
     if (mfxNumNotes_ >= kMidiFxPluginNotes)
         return; // no room to end it: not played (never stuck)
     e.kind = notes::NoteKind::On;

@@ -7,6 +7,7 @@ what a plug-in needs beyond the CLAP headers (`third_party/clap/include`):
 |---|---|
 | `include/sixteen/screen.h` | `org.sixteen.screen/2`: the plug-in's own picture on the track's body screen |
 | `include/sixteen/audio-input.h` | Optional `org.sixteen.audio-input/1` for instruments using live audio and notes |
+| `include/sixteen/transpose.h` | Optional `org.sixteen.transpose/1` for instruments whose keys pick a chord, a step or a sound, or that play a sequence of their own |
 | `include/sixteen/screen-v1.h` | `org.sixteen.screen/1`, PR #16's version, frozen: for plug-ins built for it (new plug-ins use `/2`) |
 | `CMakeLists.txt` | `sp16_clap_plugin(<target> <sources>)`: a `.clap` module with the flags below, and the example |
 | `clap-entry.map` | version script: `clap_entry` is the only exported symbol |
@@ -43,6 +44,11 @@ What the host does with a plug-in:
   Read the main input and note events from the same process block. A mono port gets the stereo average.
   Missing capture, additional ports and ordinary instruments get silence. A live signal wakes the instrument.
   Store channel preferences in the plug-in and keep the instance route out of saved state.
+- **Track transpose.** The keys of a track's steps have its TRANSPOSE added. An instrument that returns a valid
+  `sixteen_plugin_transpose_t` for `SIXTEEN_EXT_TRANSPOSE` gets every key as it was written or played instead, and
+  adds the value it is given to the pitch of each note it starts: its steps, live notes and its own sequence. The host
+  calls `set_transpose` on the audio thread before the first `process` after an activation, a `reset` or a change. The
+  value is not a parameter, so keep it out of saved state.
 - **BYPASS.** A bypassed instrument is not heard and gets no notes; the first block under BYPASS chokes what it
   holds, so nothing is left sounding when BYPASS ends. Leaving the audio thread (a restart, an unmount) chokes held
   notes the same way.

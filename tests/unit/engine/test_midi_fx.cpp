@@ -190,7 +190,7 @@ TEST_CASE("MIDI FX GATE: SCALE scales a note's length, FIXED sets it, a held not
     f.off(3000, 7);
     f.steps(1.0);
     REQUIRE(f.ons().size() == 1);
-    CHECK(f.ons()[0].e.len == static_cast<int>(std::lround(f.sps())));
+    CHECK(f.ons()[0].e.len == static_cast<int>(f.sps())); // rounded down: it ends no later than the next step starts
     CHECK(f.out.size() == 1); // the release swallowed
 
     Rig h;

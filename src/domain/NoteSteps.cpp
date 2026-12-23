@@ -70,9 +70,9 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
     return n;
 }
 
-int recordedPitch(const model::Track& trk, int semitones) noexcept
+int recordedPitch(const model::Track& trk, int semitones, bool ownTranspose) noexcept
 {
-    return trk.midi.notes[0] + semitones - trk.seq.transpose;
+    return trk.midi.notes[0] + semitones - (ownTranspose ? 0 : trk.seq.transpose);
 }
 
 int stepNoteVelocity(const model::Pattern& pat, const model::Track& trk, int track, int step, int slot) noexcept

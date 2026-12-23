@@ -481,6 +481,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   extension receive LINE IN L/R alongside pad, sequencer and MIDI notes. Choose the input channel in the
   instrument. A separate THRU track can double the dry signal. As a chain effect the same plug-in receives
   the track audio. Other instruments keep silent inputs.
+- **TRANSPOSE on PLUGIN tracks.** An instrument that supports the optional `org.sixteen.transpose/1` extension
+  adds the track's TRANSPOSE itself: to the steps, to the notes you play live and, while it runs, to a sequence of
+  its own. Any other instrument gets the steps' keys transposed.
+- **Muting PLUGIN tracks.** In STOP SOUND mode a mute silences everything the instrument plays, held notes, drones
+  and a sequence of its own included. In STOP STEPS mode the instrument's own sequence stops with the track's steps
+  and comes back in time.
 - **MIDI IN to PLUGIN tracks.** A keyboard on a PLUGIN track's MIDI IN channel plays its instrument: keys 0–127,
   pitch bend, sustain and the other CCs, channel and poly pressure, and program changes, with the
   transport stopped or playing. Enable the keyboard's input in **MIDI PORTS** and give it the **INSTRUMENT** role

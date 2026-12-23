@@ -718,7 +718,7 @@ struct SequencePart
                     // A step without a NOTE2 lock plays the track's own chord, which its one pad sounded.
                     const bool one = h.pitched && pat.lock(h.step, t, model::LockSlot::Note2) != nullptr;
                     holdBuf[n++] = {h.step, static_cast<int>(std::lround(h.steps * 120.0f)),
-                                    one ? domain::recordedPitch(track, h.semitones) : -1};
+                                    one ? domain::recordedPitch(track, h.semitones, h.ownTranspose) : -1};
                 }
             view.held = {holdBuf.data(), n};
         }

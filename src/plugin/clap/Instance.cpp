@@ -23,6 +23,7 @@
 #include <clap/ext/timer-support.h>
 #include <clap/plugin-features.h>
 #include <sixteen/audio-input.h>
+#include <sixteen/transpose.h>
 
 #include <algorithm>
 #include <cmath>
@@ -258,6 +259,14 @@ void Instance::queryExtensions()
         portsExt_ = nullptr;
     if (notePortsExt_ != nullptr && (notePortsExt_->count == nullptr || notePortsExt_->get == nullptr))
         notePortsExt_ = nullptr;
+    // A track has a TRANSPOSE for its instrument only. One that does not hold to the contract gets transposed keys.
+    const auto* transpose = role_ == Role::Instrument
+                                ? static_cast<const sixteen_plugin_transpose_t*>(extension(SIXTEEN_EXT_TRANSPOSE))
+                                : nullptr;
+    if (transpose != nullptr && (transpose->struct_size < sizeof(*transpose) ||
+                                 transpose->version != SIXTEEN_TRANSPOSE_VERSION || transpose->set_transpose == nullptr))
+        transpose = nullptr;
+    transposeExt_.store(transpose, std::memory_order_release);
 }
 
 base::Result<void> Instance::queryPorts()
@@ -558,6 +567,7 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     latencyChanged_.store(false, std::memory_order_release);
     tailChanged_.store(true, std::memory_order_release);
     transportPlaying_ = false;
+    transposeUnsent_ = true;
     audio_.store(Idle, std::memory_order_release);
     return {};
 }

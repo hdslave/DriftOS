@@ -176,6 +176,7 @@ struct UiFeed
         std::uint8_t track = 0, step = 0;
         std::int8_t semitones = 0;
         bool pitched = false;
+        bool ownTranspose = false; // the track's plug-in adds TRANSPOSE itself (EngineEvent::ownTranspose)
         float steps = 0.0f;
     };
     static constexpr int kMaxHeldNotes = 16;
@@ -355,7 +356,7 @@ public:
     void setAnalogFilter(int scene, const afs::AfsConfig& config) noexcept;
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
-    void activateScene(int s) noexcept;
+    void activateScene(int s, std::uint16_t heard = 0xFFFF) noexcept; // heard: the outgoing scene's audible tracks
     void selectFrozenRegions() noexcept; // active pattern regions for pads and subsequent channel locks
     void leaveStripBend(int t, sources::InstrumentSource* old) noexcept;
     void returnStripBend(int t, sources::InstrumentSource* next) noexcept;
@@ -512,6 +513,7 @@ private:
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
     void midiFxPluginOut(const notes::mfx::Ev&) noexcept;
+    void midiFxEndDue(int track, int frame) noexcept; // −1 = every track
     void midiFxEndPluginNotes(int track, int frame, bool heldOnly = false) noexcept; // −1 = every track
     void midiFxForgetChord(int track) noexcept;
     void stepModulation() noexcept;

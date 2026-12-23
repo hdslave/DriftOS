@@ -220,7 +220,7 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     const auto& track = sc.tracks[static_cast<std::size_t>(t.value())];
     const auto type = track.type;
     const bool mono = track.usesAs1();
-    const int key = recordedPitch(track, e.semitones);
+    const int key = recordedPitch(track, e.semitones, e.ownTranspose);
     const auto& note = params::spec(params::ParamId::MidiNote);
     if (key < note.minValue || key > note.maxValue)
         return; // a NOTE a step cannot hold (0–119): the key played live, but a step would play another
@@ -414,7 +414,7 @@ bool Recorder::recordLength(const engine::EngineEvent& e)
     {
         auto& chord = it->second;
         const auto& sc = bus_.project().scenes[static_cast<std::size_t>(e.scene)];
-        const int note = recordedPitch(sc.tracks[static_cast<std::size_t>(track)], e.semitones);
+        const int note = recordedPitch(sc.tracks[static_cast<std::size_t>(track)], e.semitones, e.ownTranspose);
         const auto keys = std::span(chord.keys).first(static_cast<std::size_t>(chord.count));
         if (const auto k = std::ranges::find(keys, note, &Key::note); k != keys.end())
             k->length = std::max(k->length, e.amount);
