@@ -12,7 +12,7 @@
 //     tab reads `ROW nnn` / `END`.
 //   - COPY (SHIFT: duplicate), PASTE (before the focused row), DELETE (a Toast; SHIFT + DELETE asks first, UID-582);
 //     ext.copy / ext.paste / ext.clear / ext.undo / ext.redo do the same on this screen.
-//   - Playing: ▶ + play bar on the playing row, its REPEAT cell `remaining / repeats` in `play` (UID-579); the view
+//   - Playing: ▶ + play bar on the playing row, its REPEAT cell `pass / repeats` in `play` (UID-579); the view
 //     follows the playing row unless the focus moved in the last 4 s (UID-583); SCENE | PATTERN greyed (ARR-007).
 #include "gui/screens/arranger/ArrangerColumns.h"
 #include "gui/screens/arranger/ArrangerView.h"
@@ -169,7 +169,9 @@ public:
             if (playing)
             {
                 const auto* v = view(); // m.playing ≥ 0 only with a view
-                t[5].format("%d / %d", std::clamp(v != nullptr ? v->remaining : 1, 1, sec.repeats), sec.repeats);
+                const int repeats = std::max(1, sec.repeats);
+                const int left = std::clamp(v != nullptr ? v->remaining : repeats, 1, repeats);
+                t[5].format("%d / %d", repeats - left + 1, repeats); // the pass that plays: 1 / 2, then 2 / 2
             }
             else
                 t[5].format("%d", sec.repeats);

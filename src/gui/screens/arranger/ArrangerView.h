@@ -17,7 +17,7 @@ struct ArrangerView
 {
     std::span<const ArrangerRow> rows {};
     int playing = -1;           // the row the song plays (−1 = none)
-    int remaining = 0;          // repeats left on the playing row
+    int remaining = 0;          // passes left on the playing row, the current one included
     bool clipboardHasRow = false;
 };
 } // namespace gui::screens

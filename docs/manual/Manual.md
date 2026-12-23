@@ -421,7 +421,7 @@ An arrangement is a set of instructions for visiting patterns. With two one-bar 
 
 1. Tap the musical note on HOME to open **ARRANGER**. Turn the selector to **END OF ARRANGEMENT**. Push to insert the current scene and pattern or turn a row knob to append.
 2. Use knobs 1 through 4 for **SCENE, PATTERN, REPEAT and BPM**. Set the first row to scene 1, pattern 1, four repeats. Keep the tempo inherited. Add pattern 2 twice, then pattern 1 twice. Read POSITION and LENGTH to check the result. Rows with an explicit BPM set the tempo when entered.
-3. Turn **ARRANGEMENT** on. Press PLAY from the start or use **SHIFT + selector push** on a row to rehearse from there. Watch the remaining repeat count. Set **SONG END** under UTILITY > PLAYBACK for stopping or looping.
+3. Turn **ARRANGEMENT** on. Press PLAY from the start or use **SHIFT + selector push** on a row to rehearse from there. REPEAT on the playing row counts its passes, from 1 / 4 to 4 / 4. Set **SONG END** under UTILITY > PLAYBACK for stopping or looping.
 4. Turn ARRANGEMENT off to resume manual pattern changes. Save the project. To make an audio file of the song see [[render]].
 
 ### Revise the form
