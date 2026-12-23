@@ -112,6 +112,10 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources,
         const int t = std::countr_zero(tracks);
         const auto ti = static_cast<std::size_t>(t);
         const unsigned track = 1u << t;
+        auto& until = lull_.ownUntil[ti];
+        if (lull_.goesOn && b - kEps <= until)
+            continue;
+        until = a;
         if ((sources & track) != 0)
         {
             // FOLLOW ACTIONS: the source pattern's steps and loop for this track, the playing pattern's RESET.
@@ -123,25 +127,25 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources,
             g.period = tl::resetQuarters(pd.reset, pd.length);
             g.points = tl::pointsIn(g.period, g.step);
             const double from = srcOrigin_[ti];
-            emitGrid(w, *sp, t, g, pd.reset == model::PhaseReset::Pattern ? w.start : from, g.period, from, a, b,
-                     false, mfxOff(w.scene, src_[ti] - 1, t), router, frameEnd);
+            until = emitGrid(w, *sp, t, g, pd.reset == model::PhaseReset::Pattern ? w.start : from, g.period, from, a,
+                             b, false, mfxOff(w.scene, src_[ti] - 1, t), router, frameEnd);
             continue;
         }
         const auto& g = pd.grids[ti];
         const auto seg = segmentsOf(g, pd.reset, w.start, w.origin);
-        emitGrid(w, pd, t, g, seg.base, seg.period, w.origin, a, b, current, mfxOff(w.scene, w.pattern, t), router,
-                 frameEnd);
+        until = emitGrid(w, pd, t, g, seg.base, seg.period, w.origin, a, b, current, mfxOff(w.scene, w.pattern, t),
+                         router, frameEnd);
     }
 }
 
-void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const model::trackloop::Grid& g, double base,
-                         double period, double firstAt, double a, double b, bool live, bool dry,
-                         notes::NoteRouter& router, int frameEnd) noexcept
+double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const model::trackloop::Grid& g, double base,
+                           double period, double firstAt, double a, double b, bool live, bool dry,
+                           notes::NoteRouter& router, int frameEnd) noexcept
 {
     const auto ti = static_cast<std::size_t>(t);
     const unsigned track = 1u << t;
     if (g.step <= 0.0 || g.length < 1)
-        return;
+        return a;
     const double lo = a - kEps, hi = b - kEps;
     const double scanHi = zeroLockScanEnd(b, kEps, (pd.zeroVelocityTracks & track) != 0);
     const double swingFraction = swing_ / kStepPpq; // 0–0.75 of a step
@@ -164,6 +168,9 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             : offGrid ? timingReach(timing) * g.step : 0.0;
     const double swingRoom = g.swings || moved ? swingFraction * g.step : 0.0;
     const double early = offset + timingRoom - shift, late = swingRoom + offset + timingRoom;
+    double until = std::numeric_limits<double>::infinity();
+    bool whole = lull_.holds && scanHi == hi; // every point the block could reach was looked at
+    const auto comesIntoView = [&](double at) { until = std::min(until, at - early - kEps); };
     long long jLo = 0, jHi = 0;
     if (period > 0.0)
     {
@@ -172,7 +179,9 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
         // Never a segment before the run's origin (or the take-over).
         const auto jMin = ceilToLong((firstAt - base) / period - 1e-6);
         jLo = std::max(jLo, jMin);
+        whole = whole && jHi <= jLo + kMaxOwnSegments - 1;
         jHi = std::min(jHi, jLo + kMaxOwnSegments - 1);
+        comesIntoView(base + static_cast<double>(std::max(jHi + 1, jLo)) * period);
     }
     for (auto j = jLo; j <= jHi; ++j)
     {
@@ -181,7 +190,10 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
         auto kHi = ceilToLong((scanHi + early - origin) / g.step); // exclusive
         if (g.points > 0)
             kHi = std::min(kHi, g.points);
+        whole = whole && kHi <= kLo + kMaxOwnPoints;
         kHi = std::min(kHi, kLo + kMaxOwnPoints);
+        if (g.points == 0 || kHi < g.points)
+            comesIntoView(origin + static_cast<double>(std::max(kHi, 0LL)) * g.step);
         if (kLo >= kHi)
             continue;
         const int last = g.start + g.length - 1;
@@ -200,7 +212,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             GenStep* gs = generate ? &genStep(spec, stored, s - g.start, g.length, clock, t) : nullptr;
             if (gs != nullptr && gs->heard)
                 continue;
-            const GenDecision d = gs != nullptr ? heardDecision(*gs, spec, stored, t) : GenDecision {};
+            GenDecision rest;
+            const auto& d = gs != nullptr ? heardDecision(*gs, spec, stored, t, rest) : kNoDecision;
             if (gs != nullptr)
                 dressStep(c, spec, d);
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
@@ -210,6 +223,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const bool future = at >= hi;
             if (gs != nullptr && future && gridAt < hi)
                 markAhead(*gs, d, t, at);
+            if (future)
+                until = std::min(until, gridAt < hi ? at : std::min(at, gridAt));
             if (future && (! c.zeroVelocity() || at >= scanHi))
                 continue;
             if (! moved)
@@ -228,7 +243,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             else
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
             if (gs != nullptr && ! future)
-                markHeard(*gs, d, t);
+                markHeard(*gs, spec, d, t);
             // Advance STEP even on a rest. Never synthesize a trigger, which would also fire dormant native locks.
             base::ClipBlock::Edge* clipEdge = nullptr;
             if (! future && (&pd == installed(cur_.scene, cur_.pattern) || (srcMask_ & track) != 0) && (clipTracks_ & (1u << t)))
@@ -330,6 +345,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             }
         }
     }
+    return whole ? until : a;
 }
 
 int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w, const PatternData& pd, bool current,

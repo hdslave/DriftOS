@@ -34,12 +34,14 @@ struct GenPerformance
     long long fill = -1, bar = -1, held = -1;
     bool dirty = false, active = false, filling = false;
     std::uint32_t ended = 0; // counts reset(): the gestures held before it are over
+    std::uint32_t revision = 0; // counts the times `live` or a gesture may have changed what plays
 
     static long long barOf(double ppq) noexcept { return static_cast<long long>(std::floor((ppq + 1e-9) / 4)); }
     Bar& bank(long long n) noexcept { return history[static_cast<std::size_t>(n & 1)]; }
     void reset() noexcept
     {
         ++ended;
+        ++revision;
         gesture = ribbon = 0;
         fill = held = bar = scene = -1;
         active = filling = dirty = false;
@@ -114,6 +116,7 @@ struct GenPerformance
             return;
         scene = s;
         dirty = false;
+        ++revision;
         filling = fill >= 0 && fill == bar;
         active = gesture || ribbon || filling;
         if (! active)

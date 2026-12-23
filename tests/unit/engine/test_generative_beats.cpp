@@ -966,6 +966,7 @@ TEST_CASE("What playback remembers of a voice is what it plays", "[generative][p
         }
         arrangeKit(kit, write({{kKick, steps({0, 6})}, {kSnare, steps({4, 12, 15})}}));
         std::array<KitMemory, kVoices> memories;
+        std::uint32_t turns = 0;
         KitMemory turned; // one voice whose knobs all move between two looks at the same step
         for (const int at : {0, 1, 1, 2, 3, 4, 3, 5, 6, 47, 48, 49, 50, 113, 2, 3, 4, 63, 64, 65})
         {
@@ -974,11 +975,19 @@ TEST_CASE("What playback remembers of a voice is what it plays", "[generative][p
             for (std::size_t i = 0; i < kVoices; ++i)
             {
                 const auto& g = kit[i];
-                memories[i].follow(g, kSeed, kStarts);
+                memories[i].follow(g, kSeed, kStarts, 1);
                 const auto point = memories[i].at(g, phase, kBar, clock, kSeed, kStarts, nullptr);
-                turned.follow(g, kSeed, kStarts);
+                turned.follow(g, kSeed, kStarts, ++turns);
                 const auto fresh = turned.at(g, phase, kBar, clock, kSeed, kStarts, nullptr);
                 wrong += fresh.hit != point.hit || fresh.kept != point.kept || fresh.option != point.option;
+                bool idle = true;
+                for (const int by : {-1, 0, 1})
+                    idle = idle &&
+                           KitPoint::of(g, (phase + by + kBar) % kBar, kBar, clock.advance(by), kSeed, kStarts, nullptr)
+                               .idle;
+                wrong += memories[i].idleAround(g, phase, kBar, clock, kSeed, kStarts, nullptr) != idle;
+                wrong += memories[i].rolls(g, phase, kBar, clock, kSeed, kStarts, nullptr) !=
+                         KitPoint::rolls(g, phase, kBar, clock, kSeed, kStarts);
                 const auto empty = decide(g, false, phase, kBar, clock, kSeed, kStarts, nullptr, {.defer = true});
                 const auto written = decide(g, true, phase, kBar, clock, kSeed, kStarts, nullptr, {.defer = true});
                 const bool silent = ! empty.hit && ! empty.play && ! empty.option;

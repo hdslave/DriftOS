@@ -702,6 +702,14 @@ constexpr double timingReach(const GenSpec& spec) noexcept
            (spec.drift != 0 || spec.pocket != 0 ? 0.5 : 0.0);
 }
 
+// The most a track on the pattern's own grid can play ahead of a step, in OFF SET units: DRIFT, POCKET and GROOVE can
+// all pull a note forward, KIT GROOVE only holds one back.
+constexpr int mostEarly(const GenSpec& spec) noexcept
+{
+    const int units = (grooves(spec) ? kGenGrooveReach : 0) +
+                      (spec.drift != 0 ? kGenDriftReach : std::clamp<int>(-spec.pocketUnits, 0, kGenDriftReach));
+    return (units + kGenDriftPerOffset - 1) / kGenDriftPerOffset;
+}
 constexpr bool timesOffGrid(const GenSpec& spec) noexcept
 {
     return spec.enabled && timingReach(spec) != 0.0;
@@ -729,6 +737,15 @@ struct GenClock
     }
 
     GenClock advance(int steps) const noexcept { return {tick + static_cast<long long>(steps) * stride, stride}; }
+    // Which step of its own grid it is, counted from the start of the run.
+    long long index() const noexcept
+    {
+        constexpr long long kWord = 0xffffffffLL; // the unit divides 32 bits, and by a constant, much faster than 64
+        if (tick < 0 || tick > kWord || stride < 1)
+            return base::floorDivNear(tick, static_cast<std::int64_t>(std::max(1, stride)));
+        const auto at = static_cast<std::uint32_t>(tick);
+        return stride == kTicks ? at / static_cast<std::uint32_t>(kTicks) : at / static_cast<std::uint32_t>(stride);
+    }
     long long sixteenth() const noexcept { return (tick + (tick < 0 ? -kTicks / 2 : kTicks / 2)) / kTicks; }
 };
 

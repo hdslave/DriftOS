@@ -9,6 +9,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -887,4 +888,56 @@ TEST_CASE("A GENERATE step that SWING passed over never comes back later", "[seq
     turn(100, 0, 1); // the track is watched off its grid again
     r.runUntilPpq(2.2);
     CHECK(notes() == 1);
+}
+
+TEST_CASE("A kit left to play sounds the same as one the sequencer checks again in every block",
+          "[seq][generative][live]")
+{
+    // Between notes the step loop rests until the next one is due, and works the coming step out ahead. SWING set
+    // again, to what it is, makes it look at every step afresh.
+    const auto playKit = [](int style, bool afresh)
+    {
+        Rig r;
+        auto p = pattern(16, 2, {3, 6, 12});
+        p.loops.rate[5] = model::TrackRate::SixteenthTriplet;
+        p.loops.rate[6] = model::TrackRate::Eighth;
+        p.loops.reset = model::PhaseReset::Pattern;
+        r.setPattern(0, 0, p);
+        constexpr int kSwing = 40;
+        r.seq.setSwing(kSwing);
+        for (int t = 0; t < engine::kTracks; ++t)
+        {
+            model::GenerativeSettings s;
+            s.enabled = t != 3;
+            s.groove = true;
+            s.kitRole = t % model::kit::Count;
+            s.style = style;
+            s.beat = t < 8 ? 20 : 4;
+            s.nextBeat = 9;
+            s.morph = 50;
+            s.feel = t == 9 ? 0 : 60;
+            s.roll = 70;
+            s.pocket = t == 1 ? -20 : t == 4 ? 15 : 0;
+            s.route = t == 2 ? model::GenRoute::Add : model::GenRoute::Play;
+            r.seq.setGenerative(0, t, engine::seq::specFrom(s));
+        }
+        r.clock.play();
+        while (r.clock.ppqAt(r.clock.block) < 16.0)
+        {
+            if (afresh)
+                r.seq.setSwing(kSwing);
+            r.step();
+        }
+        std::vector<std::array<std::int64_t, 6>> notes;
+        for (const auto& h : r.hits)
+            notes.push_back({h.frame, h.e.track, h.e.velocity, h.e.ratchet, h.e.ratchetSpeed, h.e.rollShape});
+        return notes;
+    };
+    for (int style = 0; style < static_cast<int>(model::kGenStyles.size()); ++style)
+    {
+        CAPTURE(style);
+        const auto rested = playKit(style, false);
+        CHECK(rested.size() > 100);
+        CHECK(rested == playKit(style, true));
+    }
 }

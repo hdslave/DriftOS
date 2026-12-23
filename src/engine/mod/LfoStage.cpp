@@ -177,12 +177,18 @@ void LfoStage::configureWave(Lfo& l, float& last, const Locks& lk, const LfoPara
     l.setOneShot(p.mode == model::LfoTriggerMode::OneShot);
 }
 
+bool LfoStage::movesSteps(int scene, int track) const noexcept
+{
+    const auto& p = params(scene, track);
+    return ! p.bypass && hasStepRoute(p);
+}
+
 int LfoStage::stepChance(int scene, int track, int chance, double blockPpq, double gridPpq,
                          double ppqPerFrame, bool start) const noexcept
 {
-    const auto& p = params(scene, track);
-    if (p.bypass || ! hasStepRoute(p))
+    if (! movesSteps(scene, track))
         return chance;
+    const auto& p = params(scene, track);
 
     const auto evaluate = [&](const Lfo& wave) {
         const auto depth = [&](ParamId id) {
