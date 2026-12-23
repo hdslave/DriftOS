@@ -138,6 +138,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   chosen stick. When booted from USB, new projects go there by default and new samples go to `Samples/`. OPEN
   still lists projects in the old library and in earlier USB export folders.
   **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` at the root of the stick.
+  Move it to `PIONEER DJ SAMPLER/Projects/` on the stick before opening it in the stock software.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
   Undo restores the previous scene in one step. The clipboard stays intact.

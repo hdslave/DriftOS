@@ -157,7 +157,7 @@ def roundtrip() -> str:
 .back{{animation:back {D}s cubic-bezier(.5,0,.3,1) infinite}}
 @keyframes back{{0%,50%{{transform:translateX(0);opacity:0}}54%{{opacity:1}}90%{{transform:translateX(-{ax1 - ax0 - 60}px);opacity:1}}95%,100%{{transform:translateX(-{ax1 - ax0 - 60}px);opacity:0}}}}
 """
-    rows = [("First four bars of each pattern", "bars 5 to 8 stay in the DriftOS project"),
+    rows = [("First four bars of each pattern", "bars 5 to 8 stay in the package for DriftOS"),
             ("GRAIN and WAVE", "play as TIME STRETCH OFF"),
             ("FLAC and MP3 samples", "are converted to WAV"),
             ("Effects with no stock twin", "are written as Off")]
