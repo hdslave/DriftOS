@@ -137,8 +137,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `Projects/` at the root of the
   chosen stick. When booted from USB, new projects go there by default and new samples go to `Samples/`. OPEN
   still lists projects in the old library and in earlier USB export folders.
-  **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/`
-  on the stick, where the stock software opens it.
+  **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/` on the
+  stick, where the stock software saves and lists its own.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
   **RENDER AUDIO** with DESTINATION **EXTERNAL** writes its WAV files to `Samples/RenderedAudio/` on the stick.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
@@ -818,14 +818,25 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   available, its `.prj.sp16x` sidecar. DriftOS restores these settings only when the stock fingerprint matches.
   When you reopen a matching package, settings you switched off in DriftOS stay off even if the imported
   project still contains the other app's original values.
+  Stock firmware saves an opened package as a `.prj` without these settings. Keep the package beside the `.prj` or in
+  `PIONEER DJ SAMPLER/Projects/` on the connected stick: DriftOS takes the settings from it when you open the `.prj`.
+  It also puts back the LFO settings, the analog filter's OFF route, pattern lengths under 4 steps and other values
+  that stock replaces when it saves. Packages from earlier releases work too.
   If another app owns the sidecar, the package keeps that file byte-for-byte. DriftOS then stores its extras only
-  inside the project. **Keep a native copy before saving in stock**, which can strip those inline settings.
+  inside the package's project.
   After edits, the other app may reject its original sidecar if its fingerprint no longer matches. The shared
   multi-app sidecar format is still open for agreement.
   **Keep a native `.sixteen` copy when moving between DriftOS versions.** Older builds read only the first four
   bars of a package. Saving a package again in `v0.0.5-alpha` also drops per-pattern MIDI programs.
   Builds without TWO BAND open that mode in a package as MASTER TEMPO and skip its stretch locks.
   Re-saving a package in a build that predates GENERATE drops its generator settings.
+- **Projects edited in stock** keep the edits, and the DriftOS settings of everything the edits left alone. Copied
+  patterns and scenes bring their DriftOS settings along, recorded motion included. Where an edit contradicts them,
+  stock's version counts: changing notes 2–4 of a chord drops notes 5–8, clearing a track's steps drops its bars 5–8,
+  and another effect, track type or slice grid starts without the old one's DriftOS settings. After a save under a new
+  name, DriftOS looks for the package with the same contents among the 32 newest in those folders. If less than half
+  of a project is left (a quarter may differ after a new name), or there is next to nothing in it to compare, it opens
+  as stock saved it. The import report names the package. **Keep a native copy before editing in stock.**
 - **Opening a native project from a newer build.** If the file format is supported, you can keep editing.
   DriftOS uses defaults for unfamiliar settings and skips locks it cannot identify. SAVE tells you how many
   values it replaced in the parts it rewrote. Use SAVE AS with a new name to keep the original intact.
@@ -1648,6 +1659,10 @@ Choose **PLUGIN** as the track type, use **TRACK MENU › SELECT PLUGIN**, then 
 to edit the instrument. **SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
 **Chord Lock** on to play the selected chord set while editing the instrument.
 For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
+
+Both pickers show each plug-in's version on the right, exactly as the plug-in reports it. An LV2 bundle's is its
+`lv2:minorVersion` and `lv2:microVersion`. No number there means the plug-in reports none. Include the version when you
+report a problem with a plug-in.
 
 ### Install LV2 plug-ins
 

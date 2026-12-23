@@ -198,9 +198,11 @@ TEST_CASE("probe: every plug-in of a binary with its ports and roles", "[plugin]
     // The line format round-trips, escapes included.
     ScannedPlugin p = *synth;
     p.info.name = "tab\there\nnew \\ line";
+    p.info.version = "0.4.4-sp16.29";
     ScannedPlugin back;
     REQUIRE(parsePluginLine(splitFields(pluginLine(p)), back));
     CHECK(back.info.name == p.info.name);
+    CHECK(back.info.version == p.info.version);
     CHECK(back.info.features == p.info.features);
     CHECK(back.outChannels == 2);
 }
@@ -227,13 +229,22 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
 
     const auto* crash = s.find(fs::weakly_canonical(plugintest::fixture("clap_crash_fixture.clap")).string());
     REQUIRE(crash != nullptr);
-    CHECK(crash->crashed);
+    CHECK(crash->failures == 1);
     CHECK(crash->blocked == "The plug-in crashes while loading");
     const auto* hang = s.find(fs::weakly_canonical(plugintest::fixture("clap_hang_fixture.clap")).string());
     REQUIRE(hang != nullptr);
-    CHECK(hang->crashed);
+    CHECK(hang->failures == 1);
     CHECK(hang->blocked == "The plug-in hangs while loading");
     REQUIRE(s.saveCache());
+
+    // The next start repeats the two checks that did not finish, and nothing else.
+    {
+        Scanner again(options(t));
+        REQUIRE(again.loadCache());
+        again.scanAll({dir});
+        CHECK(again.probesRun() == 2);
+        REQUIRE(again.saveCache());
+    }
 
     // From the cache: nothing is probed again, the blocklist included.
     Scanner c(options(t));
@@ -274,6 +285,45 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
     REQUIRE(base::os::writeFileSynced(t.path + "/cache.txt",
                                       {reinterpret_cast<const std::byte*>(previousCache), sizeof previousCache - 1}));
     CHECK_FALSE(d.loadCache());
+}
+
+// A slow stick or a moment without memory ends a check as a broken plug-in does. That one failure used to keep a good
+// plug-in out of the list for as long as its file did not change.
+TEST_CASE("scanner: a check that did not finish is repeated once at the next start", "[plugin][scan]")
+{
+    TempDir t;
+    const std::string folder = t.path + "/Plugins", file = folder + "/synth.clap", trouble = t.path + "/trouble";
+    fs::create_directories(folder);
+    fs::copy_file(plugintest::exampleSynth(), file);
+    auto o = options(t);
+    o.probeExe = "/bin/sh"; // the probe, unless there is trouble
+    o.probeArgs = {"-c", "[ ! -e '" + trouble + "' ] || kill -SEGV $$; exec '" + CLAP_PROBE_TOOL + "' " + kProbeFlag + " \"$@\"",
+                   "probe"};
+    const auto start = [&](std::size_t probes) { // an app start; true: the plug-in can be used
+        Scanner s(o);
+        (void) s.loadCache(); // none before the first start
+        s.scanAll({folder});
+        CHECK(s.probesRun() == probes);
+        REQUIRE(s.saveCache());
+        return s.plugin("org.freesp16.example-synth") != nullptr;
+    };
+    const auto touch = [&] { fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(5)); };
+
+    std::ofstream(trouble).put('1');
+    CHECK_FALSE(start(1));
+    fs::remove(trouble);
+    CHECK(start(1));
+    CHECK(start(0));
+
+    // Failed twice: not tried at every start, a plug-in that hangs would hold each one up. A new file is.
+    touch();
+    std::ofstream(trouble).put('1');
+    CHECK_FALSE(start(1));
+    CHECK_FALSE(start(1));
+    fs::remove(trouble);
+    CHECK_FALSE(start(0));
+    touch();
+    CHECK(start(1));
 }
 
 TEST_CASE("scanner: the search path", "[plugin][scan]")

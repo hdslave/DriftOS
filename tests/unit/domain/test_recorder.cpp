@@ -1557,6 +1557,15 @@ TEST_CASE("Foundry drum overdubs keep the hits of previous recording passes", "[
     REQUIRE(rec.onEvent(key(track, 4, 80, 42 - 60), 0, 0));
     CHECK(lockValue(bus, track, 4, LockSlot::MidiNote) == 42.0);
     CHECK(lockValue(bus, track, 4, LockSlot::Note2) == 0.0);
+
+    // A PITCH the step had moved its drums: they stay where they sounded, and the new one lands where it was played.
+    const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {track}, 4};
+    REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(at, LockSlot::Pitch, edit::SetStepLock::Lock {2.0})));
+    rec.update(true, false);
+    REQUIRE(rec.onEvent(key(track, 4, 80, 48 - 60), 0, 0));
+    CHECK(lockValue(bus, track, 4, LockSlot::MidiNote) == 44.0);
+    CHECK(lockValue(bus, track, 4, LockSlot::Note2) == 4.0);
+    CHECK(lockOf(bus, track, 4, LockSlot::Pitch) == nullptr);
 }
 
 TEST_CASE("end to end: a chord on three SCALE pads records all three on MIDI and PLUGIN tracks",

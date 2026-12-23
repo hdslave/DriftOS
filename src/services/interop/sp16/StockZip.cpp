@@ -113,9 +113,17 @@ R<std::vector<ZipEntry>> readZip(std::span<const std::byte> b, std::size_t maxEn
     return readZipEntries(b, maxEntryBytes, {});
 }
 
-R<std::vector<ZipEntry>> readZipEntries(std::span<const std::byte> b, std::size_t maxEntryBytes, std::string_view suffix)
+namespace
 {
-    using Out = R<std::vector<ZipEntry>>;
+struct Directory
+{
+    std::size_t at = 0, end = 0;
+    int count = 0;
+};
+
+R<Directory> findDirectory(std::span<const std::byte> b)
+{
+    using Out = R<Directory>;
     const auto damaged = [](std::string detail) { return Out::failure("The package is damaged", std::move(detail)); };
     if (b.size() < kEndSize)
         return damaged("shorter than an end record");
@@ -140,9 +148,40 @@ R<std::vector<ZipEntry>> readZipEntries(std::span<const std::byte> b, std::size_
         return Out::failure("The package has too many files");
     if (static_cast<std::uint64_t>(dirAt) + dirSize > end)
         return damaged("central directory out of range");
+    return Directory {dirAt, end, count};
+}
+} // namespace
+
+std::vector<std::string> zipNames(std::span<const std::byte> b)
+{
+    const auto directory = findDirectory(b);
+    std::vector<std::string> names;
+    if (! directory)
+        return names;
+    auto at = directory->at;
+    for (int k = 0; k < directory->count; ++k)
+    {
+        if (at + kCentralSize > directory->end || get32(b, at) != kCentralSig)
+            return {};
+        const std::size_t name = get16(b, at + 28), rest = get16(b, at + 30) + get16(b, at + 32); // lint-ok: field offsets
+        if (at + kCentralSize + name + rest > directory->end)
+            return {};
+        names.emplace_back(reinterpret_cast<const char*>(b.data() + at + kCentralSize), name);
+        at += kCentralSize + name + rest;
+    }
+    return names;
+}
+
+R<std::vector<ZipEntry>> readZipEntries(std::span<const std::byte> b, std::size_t maxEntryBytes, std::string_view suffix)
+{
+    using Out = R<std::vector<ZipEntry>>;
+    const auto damaged = [](std::string detail) { return Out::failure("The package is damaged", std::move(detail)); };
+    const auto directory = findDirectory(b);
+    if (! directory)
+        return directory.error();
+    auto [at, end, count] = directory.value();
     std::vector<ZipEntry> entries;
-    entries.reserve(count);
-    std::size_t at = dirAt;
+    entries.reserve(static_cast<std::size_t>(count));
     for (int k = 0; k < count; ++k)
     {
         if (at + kCentralSize > end || get32(b, at) != kCentralSig)

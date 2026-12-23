@@ -705,9 +705,10 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     INFO(why);
     REQUIRE(ok);
     CHECK(rig.doc->bundle() == current);
-    // Where the stock software opens it from, and nothing loose at the root of the stick.
-    CHECK(fs::is_regular_file(stick / "PIONEER DJ SAMPLER" / "Projects" / "My Set.tpkg"));
+    CHECK(fs::is_regular_file(stick / "PIONEER DJ SAMPLER" / "Projects" / "My Set.tpkg")); // where stock lists it
     CHECK_FALSE(fs::exists(stick / "My Set.tpkg"));
+    const auto listed = rig.src->list(gui::screens::ProjectSort::Name);
+    CHECK(std::ranges::count(listed, "My Set", &gui::screens::ProjectEntry::name) == 1); // and DriftOS's OPEN too
     CHECK_FALSE(fs::exists(rig.doc->projectsDir() / "My Set.tpkg"));
     CHECK(rig.src->wouldReplaceUsbPackage("My Set"));
 

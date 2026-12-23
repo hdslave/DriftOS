@@ -476,11 +476,16 @@ TEST_CASE("PluginHost: both pickers reuse the completed boot scan with the searc
         const auto* instruments = static_cast<const gui::popups::PluginSelectView*>(router.view("plugin.select"));
         REQUIRE(instruments != nullptr);
         CHECK_FALSE(instruments->scanning);
-        CHECK(std::ranges::any_of(instruments->plugins, [](auto p) { return p.id == "test.synth.clap"; }));
+        CHECK(std::ranges::any_of(instruments->plugins,
+                                  [](auto p) { return p.id == "test.synth.clap" && p.version == "1.2.3-sp16.4"; }));
+        CHECK(std::ranges::any_of(instruments->plugins,
+                                  [](auto p) { return p.id == "test.synth.midi" && p.version.empty(); }));
         const auto* effects = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect"));
         REQUIRE(effects != nullptr);
         CHECK_FALSE(effects->scanning);
-        CHECK(std::ranges::any_of(effects->plugins, [](auto p) { return p.id == "lv2:urn:hdslave:test:gain"; }));
+        CHECK(std::ranges::any_of(effects->plugins, [](auto p) {
+            return p.id == "lv2:urn:hdslave:test:gain" && p.version == "2.4" && p.format == "LV2";
+        }));
         host.frame(16, 0, -1);
         CHECK_FALSE(host.scanning());
         CHECK(host.scanGeneration() == 1);

@@ -33,6 +33,7 @@ public:
 
     hal::DisplayMode mode() const noexcept override { return {size_, 60.0, 1.0}; }
     base::Result<std::unique_ptr<hal::RenderSurface>> createSurface(hal::RenderBackend backend) override;
+    bool waitForRefresh() noexcept override;
     void setBacklight(float level01) override; // LCD BRIGHTNESS (kept while dimmed, applied on wake)
     // AUTO STANDBY's dimmed screen: a tenth of the brightness, back to it when off.
     void setDimmed(bool on);

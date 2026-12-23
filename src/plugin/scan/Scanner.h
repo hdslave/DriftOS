@@ -1,7 +1,9 @@
 // Finds and probes the CLAP plug-ins on the search path (plan §10.2). Each binary is checked as a file first
 // (ElfCheck), then loaded in a probe process (Probe) with a timeout, so one that crashes or hangs is blocklisted with
 // the reason instead of taking the app down. Results are cached by (path, size, modification time), blocklist
-// included: a binary is probed again only once it changed (or after unblock()). Main / worker thread; not real-time.
+// included: a binary is probed again only once it changed (or after unblock()). A check that did not finish (a crash, no
+// answer, a file that could not be read) may have been bad luck, a slow stick or no memory left, so the next start
+// repeats it once before the blocklist keeps it. Main / worker thread; not real-time.
 #pragma once
 
 #include "plugin/scan/ElfCheck.h"
@@ -22,9 +24,11 @@ struct ScannedFile
     std::vector<ScannedPlugin> plugins;
     std::string blocked;        // why the binary is not used (empty = usable); user-facing
     std::string detail;         // log detail of `blocked`
-    bool crashed = false;       // the probe crashed or hung (the blocklist proper)
+    int failures = 0;           // starts in a row whose check did not finish; at kFailures it is not repeated
     bool fromCache = false;
 };
+
+inline constexpr int kFailures = 2;
 
 struct ScanOptions
 {

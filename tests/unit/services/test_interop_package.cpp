@@ -5,8 +5,10 @@
 
 #include "model/Project.h"
 #include "services/interop/sp16/Exporter.h"
+#include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StockPackage.h"
 #include "services/interop/sp16/StockZip.h"
+#include "services/store/Cbor.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -247,6 +249,372 @@ TEST_CASE("package: opening a .tpkg puts its samples in Samples/[Imported]/<name
     REQUIRE(base::os::writeFileSynced(tpkg.string(), writePackage(other.value()).value()));
     REQUIRE(openPackageFile(tpkg, disk, disk / "bundle3"));
     CHECK(fs::is_regular_file(disk / "Samples" / "[Imported]" / "Song (1)" / "kick.wav"));
+}
+
+TEST_CASE("package: a project stock firmware saved from it finds the settings in the package",
+          "[services][interop][project-io][stock-save]")
+{
+    const fs::path disk = interop_test::runDir() / "pkg-stock-save", projects = disk / "Projects";
+    fs::create_directories(projects);
+    auto project = std::make_unique<model::Project>();
+    project->scenes[0].tracks[0].name = "KICK LAYER";
+    auto exported = exportTree(*project, nullptr);
+    REQUIRE(exported);
+    auto package = packTree(exported->tree, "Song", {});
+    REQUIRE(package);
+    auto settings = makeProjectSidecar(*project, package->project);
+    REQUIRE(settings);
+    const auto write = [&](const char* name, bool foreign) {
+        auto p = package.value();
+        p.projectSidecar = foreign ? bytes("another app's settings") : settings.value();
+        p.project.props.emplace_back(kInlineExtras, Var::ofBinary(settings.value()));
+        auto file = writePackage(p);
+        REQUIRE(file);
+        REQUIRE(base::os::writeFileSynced((projects / name).string(), file.value()));
+    };
+    // Stock saves "<name>.prj" next to the package, without the settings.
+    REQUIRE(base::os::writeFileSynced((projects / "Song.prj").string(), writeContainer(package->project)));
+    const auto nameOf = [&](const char* bundle) {
+        auto opened = importPrjFile(projects / "Song.prj", disk / bundle);
+        REQUIRE(opened);
+        return opened->project->scenes[0].tracks[0].name;
+    };
+    CHECK(nameOf("none").empty());
+    write("Other.tpkg", false);
+    CHECK(nameOf("other").empty());
+    // Sticks ignore case. In a folder of its own: a shared folder that does too may still know the name after its removal.
+    const fs::path upper = disk / "upper" / "Projects";
+    fs::create_directories(upper);
+    REQUIRE(base::os::writeFileSynced((upper / "Song.prj").string(), writeContainer(package->project)));
+    write((upper / "SONG.TPKG").c_str(), false);
+    const auto found = importPrjFile(upper / "Song.prj", disk / "found");
+    REQUIRE(found);
+    CHECK(found->project->scenes[0].tracks[0].name == "KICK LAYER");
+    write("Song.tpkg", true);
+    CHECK(nameOf("foreign") == "KICK LAYER");
+
+    // Stock's SAVE puts the project on the unit's own disk, away from the stick with the package.
+    const fs::path stick = disk / "stick" / "PIONEER DJ SAMPLER";
+    fs::create_directories(stick / "Projects");
+    fs::rename(projects / "Song.tpkg", stick / "Projects" / "Song.tpkg");
+    CHECK(nameOf("apart").empty());
+    PrjBundleOptions options;
+    options.disk.volumes = {{"$Int0", disk}, {"$Ext0", stick}};
+    auto opened = importPrjFile(projects / "Song.prj", disk / "both", options);
+    REQUIRE(opened);
+    CHECK(opened->project->scenes[0].tracks[0].name == "KICK LAYER");
+
+    // An older package or sidecar with the same name does not hide the one that matches.
+    auto older = std::make_unique<model::Project>();
+    older->scenes[0].tracks[0].name = "OLD";
+    older->scenes[0].tracks[0].volume = 3;
+    auto olderTree = exportTree(*older, nullptr);
+    REQUIRE(olderTree);
+    auto olderPackage = packTree(olderTree->tree, "Song", {});
+    REQUIRE(olderPackage);
+    auto olderSettings = makeProjectSidecar(*older, olderPackage->project);
+    REQUIRE(olderSettings);
+    olderPackage->project.props.emplace_back(kInlineExtras, Var::ofBinary(olderSettings.value()));
+    auto olderFile = writePackage(olderPackage.value());
+    REQUIRE(olderFile);
+    REQUIRE(base::os::writeFileSynced((projects / "Song.tpkg").string(), olderFile.value()));
+    opened = importPrjFile(projects / "Song.prj", disk / "two", options);
+    REQUIRE(opened);
+    CHECK(opened->project->scenes[0].tracks[0].name == "KICK LAYER");
+    fs::remove(projects / "Song.tpkg");
+    const auto beside = projects / "Song.prj.sp16x";
+    REQUIRE(base::os::writeFileSynced(beside.string(), olderSettings.value()));
+    opened = importPrjFile(projects / "Song.prj", disk / "stale", options);
+    REQUIRE(opened);
+    CHECK(opened->project->scenes[0].tracks[0].name == "KICK LAYER");
+    CHECK(nameOf("stale alone").empty());
+    fs::remove(beside);
+
+    // Damaged packages and packages of another project change nothing.
+    REQUIRE(base::os::writeFileSynced((projects / "Song.tpkg").string(), noise(500, 3)));
+    CHECK(nameOf("damaged").empty());
+    write("Song.tpkg", false);
+    auto edited = importTree(package->project);
+    REQUIRE(edited);
+    edited->project->scenes[0].tracks[0].volume = 3;
+    auto changed = exportTree(*edited->project, nullptr);
+    REQUIRE(changed);
+    REQUIRE(base::os::writeFileSynced((projects / "Song.prj").string(), writeContainer(changed->tree)));
+    auto merged = importPrjFile(projects / "Song.prj", disk / "edited");
+    REQUIRE(merged);
+    CHECK(merged->project->scenes[0].tracks[0].name.empty()); // too little in the package to tell whose it is
+    CHECK(merged->project->scenes[0].tracks[0].volume == 3);  // stock's edit
+}
+
+TEST_CASE("package: a project edited or renamed in stock firmware finds its package",
+          "[services][interop][project-io][stock-save][stock-edits]")
+{
+    const fs::path disk = interop_test::runDir() / "pkg-stock-edits", projects = disk / "Projects";
+    fs::remove_all(disk); // a package of another section would be found too
+    fs::create_directories(projects);
+    const auto url = [](const std::string& folder) {
+        ExportOptions options;
+        options.sampleUrl = [folder](const model::SampleRef& ref) -> std::optional<std::string> { return folder + ref.name; };
+        return options;
+    };
+    const auto make = [](const std::string& name, const std::string& sample, int seed) {
+        auto project = model::newProject();
+        for (std::size_t t = 0; t < 16; ++t)
+        {
+            project->scenes[0].tracks[t].volume = 20 + static_cast<int>(t) * seed;
+            project->scenes[0].tracks[t].name = name;
+            project->scenes[0].patterns[0].cells[t][(t * static_cast<std::size_t>(seed)) % 64].trig = model::Trig::Full;
+        }
+        if (! sample.empty())
+        {
+            project->samples.push_back({"s", "$Lib/" + sample, sample});
+            project->scenes[0].tracks[0].playback.sample = "s";
+        }
+        return project;
+    };
+    const auto pack = [&](const model::Project& project, const std::string& name, bool firstRelease = false,
+                          const fs::path& folder = {}) {
+        auto exported = exportTree(project, nullptr, url("$Int0/%Smp/"));
+        REQUIRE(exported);
+        auto package = packTree(exported->tree, name, [](const std::string&) { return PackSample {noise(100, 1), std::nullopt}; });
+        REQUIRE(package);
+        auto settings = makeProjectSidecar(project, package->project);
+        REQUIRE(settings);
+        if (firstRelease)
+        {
+            const auto all = services::store::cbor::decode(settings.value());
+            REQUIRE(all);
+            services::store::cbor::Value first(services::store::cbor::Map {});
+            for (const auto& [key, value] : all->asMap())
+                if (key.asText() != "stockSaved" && key.asText() != "own" && key.asText() != "from")
+                    first.set(key.asText(), value);
+            settings = services::store::cbor::encode(first);
+        }
+        package->project.props.emplace_back(kInlineExtras, Var::ofBinary(settings.value()));
+        auto file = writePackage(package.value());
+        REQUIRE(file);
+        REQUIRE(base::os::writeFileSynced(((folder.empty() ? projects : folder) / (name + ".tpkg")).string(), file.value()));
+    };
+    // What stock saves as `name`: no settings, the samples in a folder with the new name.
+    const auto save = [&](const model::Project& project, const std::string& name, const std::string& folder) {
+        auto exported = exportTree(project, nullptr, url("$Int0/%Smp/" + folder));
+        REQUIRE(exported);
+        REQUIRE(base::os::writeFileSynced((projects / (name + ".prj")).string(), writeContainer(exported->tree)));
+    };
+    int bundles = 0;
+    PrjBundleOptions volumes;
+    const auto open = [&](const std::string& name) {
+        auto opened = importPrjFile(projects / (name + ".prj"), disk / ("bundle" + std::to_string(++bundles)), volumes);
+        REQUIRE(opened);
+        return std::move(opened.value());
+    };
+    const auto nameIn = [](const PrjBundleImport& opened) { return opened.project->scenes[0].tracks[5].name; };
+
+    const auto song = make("SONG", "kick.wav", 3), other = make("OTHER", "kick.wav", 5), plain = make("PLAIN", "", 2);
+    pack(*song, "Song");
+    pack(*other, "Other");
+    auto edited = std::make_unique<model::Project>(*song);
+    edited->scenes[0].tracks[2].volume = 99;
+
+    SECTION("under the package's name")
+    {
+        save(*edited, "Song", "[Imported]/Song/");
+        const auto opened = open("Song");
+        CHECK(nameIn(opened) == "SONG");
+        CHECK(opened.project->scenes[0].tracks[2].volume == 99);
+        const auto& items = opened.report.items();
+        CHECK(std::ranges::any_of(items, [](const auto& i) {
+            return i.rule == "from the package Song.tpkg, with the changes made in the stock software";
+        }));
+    }
+    SECTION("in a package of the first releases")
+    {
+        pack(*song, "Song", true);
+        for (const std::string name : {"Song", "New"})
+        {
+            save(*song, name, "[Imported]/" + name + "/");
+            const auto opened = open(name);
+            CHECK(nameIn(opened) == "SONG");
+            CHECK(std::ranges::any_of(opened.report.items(), [](const auto& i) { return i.rule == "from the package Song.tpkg"; }));
+        }
+        save(*edited, "Song", "[Imported]/Song/");
+        const auto opened = open("Song");
+        CHECK(nameIn(opened) == "SONG");
+        CHECK(opened.project->scenes[0].tracks[2].volume == 99);
+    }
+    SECTION("with a package of that name on both disks")
+    {
+        const fs::path stick = disk / "stick";
+        fs::create_directories(stick / "Projects");
+        volumes.disk.volumes = {{"$Int0", disk}, {"$Ext0", stick}};
+        auto older = std::make_unique<model::Project>(*song);
+        for (std::size_t t = 6; t < 11; ++t)
+            older->scenes[0].tracks[t].volume = 1;
+        for (auto& track : older->scenes[0].tracks)
+            track.name = "OLDER";
+        save(*edited, "Song", "[Imported]/Song/");
+        pack(*older, "Song", false, stick / "Projects");
+        CHECK(nameIn(open("Song")) == "SONG");
+        pack(*song, "Song", false, stick / "Projects");
+        pack(*older, "Song");
+        CHECK(nameIn(open("Song")) == "SONG");
+        fs::remove(stick / "Projects" / "Song.tpkg");
+        CHECK(nameIn(open("Song")) == "OLDER");
+    }
+    SECTION("under a new name")
+    {
+        save(*song, "New", "[Imported]/New/");
+        auto opened = open("New");
+        CHECK(nameIn(opened) == "SONG");
+        CHECK(std::ranges::any_of(opened.report.items(), [](const auto& i) { return i.rule == "from the package Song.tpkg"; }));
+        save(*edited, "New", "[Imported]/New/");
+        opened = open("New");
+        CHECK(nameIn(opened) == "SONG");
+        CHECK(opened.project->scenes[0].tracks[2].volume == 99);
+        save(*other, "New", "[Imported]/New/");
+        CHECK(nameIn(open("New")) == "OTHER");
+        save(*edited, "New", "[Imported]/Song/"); // renamed in a later save: the samples stay where they are
+        CHECK(nameIn(open("New")) == "SONG");
+        for (std::size_t t = 6; t < 15; ++t)
+            edited->scenes[0].tracks[t].volume = 1;
+        save(*edited, "New", "[Imported]/Song/"); // the name of the folder is proof enough for many edits
+        CHECK(nameIn(open("New")) == "SONG");
+        save(*edited, "New", "[Imported]/New/");
+        CHECK(nameIn(open("New")).empty());
+    }
+    SECTION("without samples")
+    {
+        save(*plain, "New", "");
+        CHECK(nameIn(open("New")).empty());
+        pack(*plain, "Plain");
+        CHECK(nameIn(open("New")) == "PLAIN");
+        plain->scenes[0].tracks[2].volume = 99;
+        save(*plain, "New", "");
+        CHECK(nameIn(open("New")).empty()); // too few values are the same: sketches are often alike
+        save(*plain, "Plain", "");
+        CHECK(nameIn(open("Plain")) == "PLAIN");
+        for (auto& cell : plain->scenes[0].patterns[3].cells[1])
+            cell.trig = model::Trig::Half;
+        for (auto& track : plain->scenes[0].tracks)
+            track.name = "LONG";
+        pack(*plain, "Plain");
+        plain->scenes[0].tracks[2].volume = 98;
+        save(*plain, "New", "");
+        CHECK(nameIn(open("New")) == "LONG");
+    }
+    SECTION("a small or blank project beside a package")
+    {
+        for (const std::string name : {"New", "Song"})
+        {
+            save(*model::newProject(), name, "");
+            CHECK(nameIn(open(name)).empty());
+            auto few = model::newProject();
+            for (std::size_t t = 0; t < 5; ++t)
+                few->scenes[0].tracks[t].volume = song->scenes[0].tracks[t].volume;
+            save(*few, name, "");
+            CHECK(nameIn(open(name)).empty());
+        }
+        auto small = model::newProject(); // ten values: not enough to tell a project by, even with the package's name
+        for (std::size_t t = 0; t < 10; ++t)
+            small->scenes[0].tracks[t].volume = 60 + static_cast<int>(t);
+        for (auto& track : small->scenes[0].tracks)
+            track.name = "SMALL";
+        pack(*small, "Small");
+        save(*small, "Small", "");
+        CHECK(nameIn(open("Small")) == "SMALL"); // unedited
+        small->scenes[0].tracks[0].volume = 1;
+        save(*small, "Small", "");
+        CHECK(nameIn(open("Small")).empty());
+    }
+    SECTION("most of it edited")
+    {
+        auto big = std::make_unique<model::Project>(*song);
+        for (std::size_t t = 0; t < 16; ++t)
+        {
+            big->scenes[0].tracks[t].pan = 5;
+            big->scenes[0].patterns[1].cells[t][t].trig = model::Trig::Full;
+        }
+        pack(*big, "Song");
+        const auto rework = [&](std::size_t pans) {
+            auto reworked = std::make_unique<model::Project>(*big);
+            for (std::size_t t = 0; t < 16; ++t)
+            {
+                reworked->scenes[0].tracks[t].volume = 3;
+                reworked->scenes[0].tracks[t].pan = t < pans ? -5 : 5;
+                reworked->scenes[0].patterns[1].cells[t][t].trig = model::Trig::Half;
+            }
+            save(*reworked, "Song", "[Imported]/Song/");
+            return nameIn(open("Song"));
+        };
+        CHECK(rework(8).empty()); // 24 of 64 values are left
+        for (auto& cell : big->scenes[0].patterns[0].cells)
+            cell[40].trig = model::Trig::Full;
+        pack(*big, "Song");
+        CHECK(rework(8) == "SONG"); // 40 of 80
+        CHECK(rework(9).empty());
+    }
+    SECTION("more alike packages than are tried")
+    {
+        fs::remove(projects / "Song.tpkg");
+        fs::remove(projects / "Other.tpkg");
+        for (const int changed : {3, 4, 1, 4, 2})
+        {
+            auto version = std::make_unique<model::Project>(*song);
+            for (std::size_t t = 0; t < 16; ++t)
+            {
+                version->scenes[0].tracks[t].name = "V" + std::to_string(changed);
+                if (static_cast<int>(t) < changed)
+                    version->scenes[0].tracks[t].volume = 90 + changed;
+            }
+            pack(*version, "V" + std::to_string(changed));
+        }
+        save(*edited, "New", "[Imported]/New/");
+        CHECK(nameIn(open("New")) == "V1");
+    }
+    SECTION("with settings of its own")
+    {
+        pack(*edited, "Mine");
+        auto file = base::os::readFile((projects / "Mine.tpkg").string(), kMaxPrjBytes);
+        REQUIRE(file);
+        for (auto& track : edited->scenes[0].tracks)
+            track.name = "LATER";
+        pack(*edited, "Song");
+        const auto mine = readPackage(file.value());
+        REQUIRE(mine);
+        REQUIRE(base::os::writeFileSynced((projects / "Song.prj").string(), writeContainer(mine->project)));
+        CHECK(nameIn(open("Song")) == "SONG");
+    }
+    SECTION("projects that never were in a package, or in another one")
+    {
+        save(*edited, "New", ""); // the sample is in the user's own folder
+        CHECK(nameIn(open("New")).empty());
+        save(*edited, "Song", "");
+        CHECK(nameIn(open("Song")).empty());
+        save(*make("", "kick.wav", 1), "Song", "[Imported]/Song/"); // most is different
+        const auto opened = open("Song");
+        CHECK(nameIn(opened).empty());
+        CHECK(std::ranges::none_of(opened.report.items(), [](const auto& i) { return i.path == "DriftOS settings"; }));
+        save(*make("", "snare.wav", 3), "New", "[Imported]/New/"); // no package has this sample
+        CHECK(nameIn(open("New")).empty());
+    }
+    SECTION("the stock project that DriftOS imported stays as it is")
+    {
+        save(*edited, "Song", "[Imported]/Song/");
+        fs::remove(projects / "Song.tpkg");
+        fs::remove(projects / "Other.tpkg");
+        auto opened = open("Song");
+        for (auto& track : opened.project->scenes[0].tracks)
+            track.name = "LATER";
+        pack(*opened.project, "Song");
+        CHECK(nameIn(open("Song")).empty());
+        opened.project->scenes[0].tracks[2].volume = 98;
+        pack(*opened.project, "Song");
+        CHECK(nameIn(open("Song")).empty());
+        fs::rename(projects / "Song.tpkg", projects / "Later.tpkg");
+        CHECK(nameIn(open("Song")).empty());
+        save(*opened.project, "Song", "[Imported]/Song/"); // saved over the original in stock
+        CHECK(nameIn(open("Song")) == "LATER");
+    }
 }
 
 TEST_CASE("package: sample names match case-insensitively and missing tracks keep their references", "[interop]")

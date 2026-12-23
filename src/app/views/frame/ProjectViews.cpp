@@ -513,12 +513,12 @@ public:
                 if (! mounted)
                     return mounted.error();
                 output = packageFolder(mounted->path());
-                std::error_code folderError;
-                fs::create_directories(output, folderError);
-                if (folderError)
-                    return base::Result<domain::packages::Saved>::failure(
-                        "Cannot create PIONEER DJ SAMPLER/Projects on the stick", folderError.message());
                 directory = std::move(mounted).value(); // the write stays on this mount if the path changes
+                std::error_code made;
+                fs::create_directories(output, made);
+                if (made)
+                    return base::Result<domain::packages::Saved>::failure("Could not make the stock projects folder on the stick",
+                                                                          made.message());
                 // Serialize writers that share the same staging name. Check after taking the lock.
                 auto acquired = base::os::FolderLock::acquire(output.string());
                 if (! acquired)
@@ -540,9 +540,8 @@ public:
             if (saved && usb)
             {
                 // The package data has been synced. Persist the rename before reporting that it is safe to leave.
-                // Its folders may be new too.
-                for (const auto& changed : {output, output.parent_path(), output.parent_path().parent_path()})
-                    if (auto synced = base::os::syncDirectory(changed.string()); ! synced)
+                for (const auto& made : {output, output.parent_path(), output.parent_path().parent_path()})
+                    if (auto synced = base::os::syncDirectory(made.string()); ! synced)
                         return synced.error();
                 if (const auto mounted = openStick(*usb); ! mounted)
                     return mounted.error();
@@ -758,12 +757,14 @@ private:
     // its case. Loose packages at the root of the stick would need moving there by hand.
     static fs::path packageFolder(const fs::path& mount)
     {
-        const auto child = [](const fs::path& path)
+        auto folder = mount;
+        for (const auto& name : fs::path(sp::kStockProjectsFolder))
         {
-            const auto found = sp::stockChild(path);
-            return found.empty() ? path : found;
-        };
-        return child(child(mount / "PIONEER DJ SAMPLER") / "Projects");
+            folder /= name;
+            if (auto found = sp::stockChild(folder); ! found.empty())
+                folder = std::move(found);
+        }
+        return folder;
     }
     // The .tpkg files in the projects folder (manual A p.74: packages are listed with the projects), and the stock .prj
     // files copied there.

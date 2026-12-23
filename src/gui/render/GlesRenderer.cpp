@@ -223,7 +223,8 @@ public:
         t.textureBytes = 0;
         t.textureAllocs = 0;
         t.vertexBytes = 0;
-        const auto kind = damage_.compute(list, w_, h_, backing_ == Backing::Backdrop);
+        const bool namesApart = backing_ == Backing::Backdrop;
+        const auto kind = damage_.compute(list, w_, h_, namesApart);
         if (kind == FrameDamage::Kind::None)
         {
             // An off-screen command can move the name commands in the list without changing the window.
@@ -308,8 +309,26 @@ public:
             readBackBuffer(*xrgb);
         else if (raw != nullptr && ! afterShow)
             readBands(*raw, false);
+        // All of the window is copied, but the rest of it is as it was.
+        std::array<hal::Rect, DamageTracker::kMaxRects + kMaxMarqueesOnTop> changed;
+        std::size_t changes = 0;
+        const auto change = [&](const IRect& r)
+        {
+            if (changes < changed.size())
+                changed[changes] = {r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0};
+            ++changes;
+        };
+        if (sameBg && (includeNames || (! namesApart && kind != FrameDamage::Kind::Marquees)))
+        {
+            for (const auto& r : damage_.changed())
+                change(r);
+            for (std::size_t i = 0; includeNames && i < marqueeCount_; ++i)
+                change(nameArea(i));
+            if (changes > changed.size())
+                changes = 0; // all of it
+        }
         const double b = nowMs();
-        surface_.present({}); // waits for vsync where the platform does
+        surface_.present({changed.data(), changes}); // waits for vsync where the platform does
         t.rasterMs = b - a;
         t.presentMs = nowMs() - b;
         if (afterShow)
@@ -434,11 +453,16 @@ private:
             mark(r.y0, r.y1);
         if (includeNames)
             for (std::size_t i = 0; i < marqueeCount_; ++i)
-            {
-                const auto& r = damage_.commandBounds()[marqueeIndices_[i]];
-                mark(static_cast<int>(std::floor(r.y * atlas_.scale())) - 1,
-                     static_cast<int>(std::ceil(r.bottom() * atlas_.scale())) + 1);
-            }
+                mark(nameArea(i).y0, nameArea(i).y1);
+    }
+
+    // Where a name drawn over the backdrop can have ink, with a pixel around it.
+    IRect nameArea(std::size_t i) const noexcept
+    {
+        const auto& r = damage_.commandBounds()[marqueeIndices_[i]];
+        const float s = atlas_.scale();
+        return {static_cast<int>(std::floor(r.x * s)) - 1, static_cast<int>(std::floor(r.y * s)) - 1,
+                static_cast<int>(std::ceil(r.right() * s)) + 1, static_cast<int>(std::ceil(r.bottom() * s)) + 1};
     }
 
     bool drawnSince(std::uint64_t serial) const noexcept
