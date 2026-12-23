@@ -1,6 +1,7 @@
 // Offline render (REN-001…021; v1 services/render ported onto the v2 engine): a private Engine, its bridge and its own
-// EngineSync are fed a copy of the project and the document's decoded samples, then run block by block as fast as the
-// caller lets them — the live engine's code, never a device, nothing shared with the live audio thread.
+// EngineSync are fed a copy of the project, the document's decoded samples and the slices the tracks cut them into, then
+// run block by block as fast as the caller lets them — the live engine's code, never a device, nothing shared with the
+// live audio thread.
 //
 //   Pattern      scene / pattern for repeats × its length (tempo: the scene's BPM, else the project's)
 //   Track        the same with only that track audible, through its insert FX, without the send / master FX

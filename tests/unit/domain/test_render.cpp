@@ -1,8 +1,9 @@
 // domain::render: the offline render on a private engine — a pattern's length × repeats at the scene tempo, a stem
-// with only its track audible, the arrangement until the song stops, the REMAINDER modes, the WAV encoding and the
-// file names; the same job twice gives the same samples.
+// with only its track audible, the arrangement until the song stops, the REMAINDER modes, the slices the tracks have,
+// the WAV encoding and the file names; the same job twice gives the same samples.
 #include "domain/Render.h"
 
+#include "domain/SliceEdits.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "model/LfoLaw.h"
@@ -129,6 +130,78 @@ TEST_CASE("render: a muted track's stem repeats the same step LFO decisions", "[
     const auto again = run(*p, job, b);
     CHECK(a.left == again.left);
     CHECK(a.right == again.right);
+}
+
+TEST_CASE("render: a step plays the slice its track has, as the pads do", "[slice]")
+{
+    // The level of every frame tells where in the sample it was read.
+    constexpr int kFrames = 16000;
+    const auto levelAt = [](std::int64_t frame) { return 0.1f + 0.8f * static_cast<float>(frame) / kFrames; };
+    Burst b(kFrames);
+    auto* samples = dsp::writableChannel(b.buffer, 0);
+    for (int i = 0; i < kFrames; ++i)
+        samples[i] = levelAt(i);
+    auto p = model::newProject();
+    p->settings.tempo = 120.0;
+    auto& scene = p->scenes[0];
+    scene.patterns[0].length = 16;
+    scene.patterns[0].cells[0][0].trig = model::Trig::Full;
+    auto& slices = scene.tracks[0].slices;
+    // The pads' table is the reference (SampleHost installs the same one). The step starts on `from`.
+    const auto check = [&](const Rendered& r, const model::SliceSettings& s, int slice, std::size_t from) {
+        const auto region = domain::slice::buildTable(s, kFrames).region(slice);
+        const auto length = static_cast<std::size_t>(region.end - region.start);
+        REQUIRE(length > 200);
+        REQUIRE(r.left.size() > from + length + 1000);
+        CHECK(r.left[from + 100] == Catch::Approx(levelAt(region.start + 100)).margin(1e-5));
+        CHECK(r.left[from + length - 100] == Catch::Approx(levelAt(region.end - 100)).margin(1e-5));
+        CHECK(peak(r.left, from + length, from + length + 1000) < 1e-4f);
+    };
+    const auto lock = [](model::Pattern& pattern, int slice, std::uint8_t track = 0) {
+        pattern.setLock({0, track, model::LockSlot::Slice, static_cast<double>(slice), model::LockChange::Revert});
+    };
+    Job job;
+
+    SECTION("a grid of 4")
+    {
+        slices.gridCount = 4;
+        lock(scene.patterns[0], 2);
+        check(run(*p, job, b), slices, 2, 0);
+        job.source = Source::Track; // a stem takes the same slices
+        check(run(*p, job, b), slices, 2, 0);
+    }
+    SECTION("a slice past the sixteenth")
+    {
+        slices.gridCount = 32;
+        lock(scene.patterns[0], 19);
+        check(run(*p, job, b), slices, 19, 0);
+    }
+    SECTION("a moved cut and an added one")
+    {
+        slices.grids = {2, 3000, domain::slice::kAddedTag, 3700}; // slice 3 = 3000 … 3700
+        lock(scene.patterns[0], 2);
+        check(run(*p, job, b), slices, 2, 0);
+    }
+    SECTION("the song: every scene and track plays its own cuts")
+    {
+        slices.gridCount = 4;
+        lock(scene.patterns[0], 1);
+        auto& second = p->scenes[1]; // plays on track 6
+        second.patterns[0].length = 16;
+        second.patterns[0].cells[5][0].trig = model::Trig::Full;
+        second.tracks[5].slices.gridCount = 8;
+        lock(second.patterns[0], 1, 5);
+        p->arrangement.sections.push_back({0, 0, 1, {}, {}});
+        p->arrangement.sections.push_back({1, 0, 1, {}, {}});
+        job.source = Source::Arrangement;
+        OfflineRender r(*p, job, [&](int, int) { return RenderSample {b.buffer}; });
+        while (r.step(256))
+        {
+        }
+        const auto song = r.take();
+        check(song, slices, 1, 0);
+        check(song, second.tracks[5].slices, 1, 88200);
+    }
 }
 
 TEST_CASE("render: a physical output stem follows the scene's routing")

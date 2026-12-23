@@ -7,6 +7,8 @@
 #include "domain/Arrangement.h"
 #include "domain/EngineSync.h"
 #include "domain/FxEdits.h"
+#include "domain/SliceEdits.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
@@ -257,9 +259,15 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
         r.io.frames = engine::kBlockFrames;
     }
     if (samples)
-        r.sync->setSampleHook([&r, samples](const model::Project&, int s, int t) {
+        r.sync->setSampleHook([&r, samples](const model::Project& from, int s, int t) {
             const auto sample = samples(s, t);
             r.bridge->installSample(s, t, sample.buffer, false, sample.bpm);
+            if (sample.buffer == nullptr)
+                return;
+            // Without its own table a track plays 16 equal slices, whatever the pads play.
+            const auto& slices = from.scenes[at(s)].tracks[at(t)].slices;
+            r.bridge->install(eb::InstallKind::SliceMap, s, t, std::make_unique<model::slice::SliceTable>(
+                                                                   slice::buildTable(slices, sample.buffer->frames)));
         });
     // A dry print only reads its source during construction. No second project snapshot per pattern.
     const auto& p = r.dryPrint ? project : *r.project;
