@@ -12,9 +12,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <random>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -920,6 +922,307 @@ TEST_CASE("GlowPicture: a mirrored picture is the same light the other way round
             p.mirror(flipX, flipY);
             CHECK(lights() == before);
         }
+    }
+}
+
+namespace
+{
+// What the graphics processor holds of a picture: all of it, or the parts that changed when it has the one before (as
+// GlesRenderer::upload does).
+struct Screen
+{
+    std::vector<std::uint32_t> px;
+    std::uint64_t serial = 0;
+    long taken = 0; // pixels, the last time
+    std::size_t parts = 0;
+
+    void show(const gui::Image& im)
+    {
+        taken = 0;
+        parts = 0;
+        if (im.serial == serial)
+            return;
+        const gui::ImageRect all {0, 0, im.width, im.height};
+        const bool next = im.serial == serial + 1 && ! im.dirty.empty();
+        px.resize(static_cast<std::size_t>(im.width) * im.height);
+        for (const auto& r : next ? im.dirty : std::span<const gui::ImageRect>(&all, 1))
+        {
+            REQUIRE((r.w > 0 && r.h > 0 && r.x + r.w <= im.width && r.y + r.h <= im.height));
+            for (int y = r.y; y < r.y + r.h; ++y)
+                std::copy_n(im.pixels + y * im.stride + r.x, r.w, px.data() + y * im.width + r.x);
+            taken += long {r.w} * r.h;
+            ++parts;
+        }
+        serial = im.serial;
+    }
+    bool shows(const gui::Image& im) const
+    {
+        return px.size() == static_cast<std::size_t>(im.width) * im.height &&
+               std::equal(px.begin(), px.end(), im.pixels);
+    }
+};
+void ground(GlowPicture& p, int side, std::uint32_t face)
+{
+    p.level(face);
+    for (int n = 0; n < side; ++n)
+        p.ground(n, side / 2) = p.ground(side / 2, n) = 0xFF303030u; // a grid: not every tile is bare
+}
+} // namespace
+
+TEST_CASE("GlowPicture: a screen that takes only the parts that changed shows the picture, whatever is done with it",
+          "[gui][scope]")
+{
+    const int side = GENERATE(300, 260, 61);
+    const bool uniform = GENERATE(true, false);
+    CAPTURE(side, uniform);
+    GlowPicture p, other; // the other one takes numbers in between now and then
+    for (auto* q : {&p, &other})
+    {
+        q->resize(side, uniform);
+        ground(*q, side, kFace);
+        for (int y = 0; ! uniform && y < side; ++y)
+            for (int x = 0; x < side; ++x)
+                q->ink(x, y) = 0xFF4080C0u + static_cast<std::uint32_t>(x);
+        q->settle(false, kFace, kBeam);
+    }
+    Screen screen;
+    std::mt19937 rng(static_cast<std::uint32_t>(side));
+    const auto at = [&] { return static_cast<float>(rng() % 4096) / 4096.0f * static_cast<float>(side - 1); };
+    std::size_t most = 0;
+    long partly = 0;
+    for (int frame = 0; frame < 700; ++frame)
+    {
+        CAPTURE(frame);
+        const auto what = rng() % 40;
+        if (what == 0)
+            p.clear();
+        else if (what == 1)
+            p.mirror(rng() % 2 != 0, rng() % 2 != 0);
+        else if (what == 2) // other colours
+        {
+            const auto face = 0xFF000000u | (rng() % 3) * 0x080808u;
+            ground(p, side, face);
+            p.settle(rng() % 2 != 0, face, 0xFF00FF80u);
+        }
+        else if (what == 3)
+            other.render();
+        else if (what == 4)
+        {
+            other.add(5.0f, 5.0f, 9000.0f);
+            other.render();
+        }
+        if (frame / 60 % 3 != 2) // a while without any light
+        {
+            const float x = at(), y = at();
+            for (auto n = rng() % 4; n > 0; --n)
+                p.strokeLine(x, y, at(), at());
+            p.add(at(), at(), static_cast<float>(rng() % 60000));
+            p.dot(at(), at());
+        }
+        p.fade(1.0f / 60, rng() % 20 == 0 ? 1e-4f : 0.05f);
+        p.render();
+        if (rng() % 9 == 0)
+            continue; // a frame that is not shown
+        screen.show(p.image());
+        REQUIRE(screen.shows(p.image()));
+        most = std::max(most, screen.parts);
+        partly += screen.taken > 0 && screen.taken < long {side} * side ? 1 : 0;
+    }
+    CHECK(most <= 4);
+    CHECK(partly > 100);
+}
+
+TEST_CASE("GlowPicture: a small light is a small part to take, and none when nothing changes", "[gui][scope]")
+{
+    constexpr int kSide = 300;
+    GlowPicture p;
+    p.resize(kSide, true);
+    ground(p, kSide, kFace);
+    p.settle(false, kFace, kBeam);
+    Screen screen;
+    const auto frame = [&](float seconds) {
+        p.fade(seconds, 0.05f);
+        p.render();
+        screen.show(p.image());
+        REQUIRE(screen.shows(p.image()));
+    };
+    frame(0.0f);
+    CHECK(screen.taken == kSide * kSide); // the first
+    const auto dark = p.image().serial;
+    for (int n = 0; n < 5; ++n)
+        frame(1.0f / 60);
+    CHECK(p.image().serial == dark); // silence: the same picture, so nothing is redrawn or sent
+    p.dot(20.0f, 30.0f);
+    frame(0.0f);
+    CHECK(screen.taken == 64);
+    p.dot(280.0f, 285.0f); // the other corner: two parts, not all that is between them
+    frame(0.0f);
+    CHECK(screen.parts == 2);
+    CHECK(screen.taken == 2 * 64);
+    for (int n = 0; n < 60; ++n)
+    {
+        frame(1.0f / 60);
+        CHECK(screen.taken <= 2 * 64); // nor when they go out
+    }
+    CHECK(screen.taken == 0);
+    // Rows that lie over one another are one part. Of more than four, those are one that waste least.
+    const auto only = [&](std::initializer_list<std::pair<int, int>> tiles) {
+        for (int n = 0; n < 3; ++n) // what was there goes
+        {
+            p.fade(1.0f, 1e-4f);
+            p.render();
+            screen.show(p.image());
+        }
+        for (const auto& [row, column] : tiles)
+            p.dot(8.0f * static_cast<float>(column) + 3.5f, 8.0f * static_cast<float>(row) + 1.5f);
+        p.render();
+        screen.show(p.image());
+        REQUIRE(screen.shows(p.image()));
+    };
+    only({{3, 10}, {4, 10}, {5, 11}, {6, 11}, {7, 12}});
+    CHECK(screen.parts == 1);
+    CHECK(screen.taken == 5 * 3 * 64);
+    only({{0, 0}, {12, 30}, {14, 0}, {26, 30}, {36, 0}});
+    CHECK(screen.parts == 4);
+    CHECK(screen.taken == (3 + 3 * 31) * 64);
+    // Nearly whole rows are whole ones: those need no copying together.
+    only({{20, 2}, {20, 35}});
+    CHECK(screen.parts == 1);
+    CHECK(screen.taken == 8 * kSide);
+    only({{20, 3}, {20, 34}});
+    CHECK(screen.taken == 32 * 64);
+    // A beam at rest is the same picture again: nothing to send, until it goes elsewhere or something else happens.
+    const auto rest = [&](float x) {
+        p.fade(1.0f, 1e-4f);
+        p.dot(x, 100.0f);
+        p.render();
+        screen.show(p.image());
+        REQUIRE(screen.shows(p.image()));
+        return screen.taken;
+    };
+    CHECK(rest(100.0f) > 0);
+    CHECK(rest(100.0f) > 0); // (the lights before are gone from the tiles that may have changed)
+    CHECK(rest(100.0f) == 0);
+    CHECK(rest(100.0f) == 0);
+    CHECK(rest(100.25f) > 0);
+    CHECK(rest(108.25f) > 0); // the same in the next tile
+    CHECK(rest(108.25f) > 0);
+    CHECK(rest(108.25f) == 0);
+    p.clear();
+    CHECK(rest(108.25f) > 0);
+    CHECK(rest(108.25f) == 0);
+    p.clear();
+    screen.show(p.image()); // dark, and seen so
+    REQUIRE(screen.shows(p.image()));
+    CHECK(rest(108.25f) > 0);
+    CHECK(rest(108.25f) == 0);
+    // The same again after another picture than that was shown: a stroke over many tiles, and the beam brighter.
+    p.strokeLine(20.0f, 100.0f, 280.0f, 100.0f);
+    p.render();
+    screen.show(p.image());
+    p.fade(1.0f, 1e-4f);
+    p.strokeLine(107.0f, 100.0f, 110.0f, 101.0f);
+    p.render(); // the others go out
+    screen.show(p.image());
+    REQUIRE(screen.shows(p.image()));
+    CHECK(rest(108.25f) > 0);
+    p.settle(false, kFace, 0xFF00FF80u);
+    CHECK(rest(108.25f) > 0);
+    CHECK(rest(108.25f) == 0);
+    // Until the last of the light has gone the screen follows, then nothing goes to it any more.
+    for (int n = 0; n < 60; ++n)
+        frame(1.0f / 60);
+    CHECK(std::ranges::all_of(screen.px, [](std::uint32_t c) { return c == kFace || c == 0xFF303030u; }));
+    CHECK(screen.taken == 0);
+}
+
+TEST_CASE("GlowPicture: light too faint to show is no change, whether it comes or goes", "[gui][scope]")
+{
+    constexpr int kSide = 300;
+    GlowPicture p;
+    p.resize(kSide, true);
+    p.level(kFace);
+    p.settle(false, kFace, kBeam);
+    p.render();
+    const auto dark = [&p] {
+        const auto& im = p.image();
+        return std::all_of(im.pixels, im.pixels + kSide * kSide, [](std::uint32_t c) { return c == kFace; });
+    };
+    auto serial = p.image().serial;
+    p.add(50.0f, 60.0f, 90.0f);
+    p.render();
+    CHECK(p.image().serial == serial);
+    p.strokeLine(5.0f, 5.0f, 290.0f, 250.0f);
+    p.render();
+    CHECK(p.image().serial != serial);
+    REQUIRE_FALSE(dark());
+    int faint = 0;
+    for (int n = 0; n < 200; ++n)
+    {
+        const bool gone = dark();
+        serial = p.image().serial;
+        p.fade(1.0f / 60, 0.05f);
+        p.render();
+        faint += gone ? 1 : 0;
+        if (gone)
+            REQUIRE(p.image().serial == serial);
+    }
+    CHECK(dark());
+    CHECK(faint > 3);
+    // After clear() too, where there had been more.
+    p.strokeLine(5.0f, 5.0f, 290.0f, 250.0f);
+    p.render();
+    p.clear();
+    serial = p.image().serial;
+    p.add(50.0f, 5.0f + 45.0f * 245.0f / 285.0f, 90.0f);
+    p.render();
+    CHECK(p.image().serial == serial);
+    CHECK(dark());
+}
+
+TEST_CASE("GlowPicture: a picture that was cleared is taken as a whole", "[gui][scope]")
+{
+    constexpr int kSide = 260;
+    GlowPicture p;
+    p.resize(kSide, true);
+    ground(p, kSide, kFace);
+    p.settle(false, kFace, kBeam);
+    Screen screen;
+    p.strokeLine(10.0f, 10.0f, 250.0f, 240.0f);
+    p.render();
+    screen.show(p.image());
+    p.dot(200.0f, 20.0f); // the last change is a part of it all
+    p.render();
+    screen.show(p.image());
+    p.clear();
+    p.render(); // nothing to do
+    screen.show(p.image());
+    CHECK(screen.shows(p.image()));
+    CHECK(screen.taken == kSide * kSide);
+}
+
+TEST_CASE("ScopeRing: PHASE's grid is an edge, the axes and a circle, the same on all four sides", "[gui][scope]")
+{
+    for (const float scale : {0.25f, 0.4f, 0.625f, 0.8125f, 1.0f, 0.3f})
+    {
+        CAPTURE(scale);
+        ScopeRing ring;
+        ring.setup({0xFF000000u, 0xFF0000FFu, 0xFFFFFFFFu, false, false}, scale);
+        const auto& im = ring.image();
+        const int side = im.width;
+        const double c = 0.5 * side, radius = static_cast<double>(ScopeRing::kReach) * c;
+        int wrong = 0;
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x)
+            {
+                const double dx = std::abs(x + 0.5 - c), dy = std::abs(y + 0.5 - c);
+                const auto cover = [](double d) { return std::clamp(1.0 - std::abs(d), 0.0, 1.0); };
+                const double grid =
+                    std::max({0.55 * cover(std::max(dx, dy) - (c - 0.5)), 0.45 * cover(std::min(dx, dy)),
+                              0.45 * cover(std::hypot(dx, dy) - radius)});
+                wrong += std::abs(level(im, x, y) - 255.0 * grid) > 1.6 ? 1 : 0;
+            }
+        CHECK(wrong == 0);
     }
 }
 

@@ -6,6 +6,8 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <tuple>
 
 namespace gui::screens
 {
@@ -73,12 +75,16 @@ void GlowPicture::resize(int side, bool uniformBeam)
     glow_.assign(square + kPast, 0);
     lit_.assign(static_cast<std::size_t>(tiles_) * static_cast<std::size_t>(tiles_), 0);
     bare_.assign(lit_.size(), 0);
+    shown_.assign(lit_.size(), 0);
+    changed_.assign(static_cast<std::size_t>(tiles_), {});
+    few_ = 0;
     glowing_ = false;
 }
 
 void GlowPicture::settle(bool light, std::uint32_t face, std::uint32_t beam)
 {
     light_ = light;
+    few_ = 0;
     pixels_ = ground_;
     if (ink_.empty())
     {
@@ -89,9 +95,13 @@ void GlowPicture::settle(bool light, std::uint32_t face, std::uint32_t beam)
             palette_[g] = shade(face_, beam_, light ? 0xFF000000u : 0xFFFFFFFFu, g);
         std::fill(bare_.begin(), bare_.end(), std::uint8_t {1});
         for (int y = 0; y < side_; ++y)
-            for (int x = 0; x < side_; ++x)
-                if (ground_[index(x, y)] != face_)
-                    bare_[static_cast<std::size_t>(y / kTile * tiles_ + x / kTile)] = 0;
+        {
+            auto* bare = bare_.data() + y / kTile * tiles_;
+            const auto* ground = ground_.data() + index(0, y);
+            for (int x = 0; x < side_; x += kTile, ++bare)
+                if (std::any_of(ground + x, ground + std::min(x + kTile, side_), [this](auto g) { return g != face_; }))
+                    *bare = 0;
+        }
     }
     const auto side = static_cast<std::uint16_t>(side_);
     image_ = {pixels_.data(), side, side, side, nextPictureSerial(), {}};
@@ -101,9 +111,12 @@ void GlowPicture::clear() noexcept
 {
     std::fill(glow_.begin(), glow_.end(), std::uint16_t {0});
     std::fill(lit_.begin(), lit_.end(), std::uint8_t {0});
+    std::fill(shown_.begin(), shown_.end(), std::uint8_t {0});
+    few_ = 0;
     glowing_ = false;
     pixels_ = ground_;
     image_.serial = nextPictureSerial();
+    image_.dirty = {}; // all of it
 }
 
 void GlowPicture::mirror(bool x, bool y) noexcept
@@ -915,6 +928,7 @@ void GlowPicture::fade(float seconds, float trailSeconds) noexcept
 namespace
 {
 constexpr std::uint32_t kShown = 0xFF00FF00u; // of two pixels' light: what a screen can show
+constexpr int kPartTiles = 64;                // as many as a rectangle more is worth: 16 KB
 } // namespace
 
 // The rows of a tile that is all face, with one beam for all of it. Gives its light or-ed, two pixels to a word.
@@ -955,11 +969,95 @@ std::uint32_t GlowPicture::renderBare(std::size_t at, int rows) noexcept
     return most;
 }
 
+// Few rectangles over the changed tiles: rows of them are put together while that takes in fewer pixels than another
+// rectangle costs, which goes to the graphics processor by itself.
+void GlowPicture::changedParts() noexcept
+{
+    struct Part
+    {
+        int top, bottom, from, to; // in tiles
+        int area() const noexcept { return (bottom - top) * (to - from); }
+    };
+    const auto both = [](const Part& a, const Part& b)
+    { return Part {a.top, b.bottom, std::min(a.from, b.from), std::max(a.to, b.to)}; };
+    std::array<Part, std::tuple_size_v<decltype(parts_)> + 1> parts {};
+    std::size_t count = 0;
+    for (int row = 0; row < tiles_; ++row)
+    {
+        const auto& c = changed_[static_cast<std::size_t>(row)];
+        if (c.from == c.to)
+            continue;
+        parts[count++] = {row, row + 1, c.from, c.to};
+        // The two that waste least together, when it is little or there are too many.
+        while (count > 1)
+        {
+            std::size_t best = 0;
+            int least = std::numeric_limits<int>::max();
+            for (std::size_t i = 0; i + 1 < count; ++i)
+                if (const int waste = both(parts[i], parts[i + 1]).area() - parts[i].area() - parts[i + 1].area();
+                    waste < least)
+                {
+                    least = waste;
+                    best = i;
+                }
+            if (least > kPartTiles && count < parts.size())
+                break;
+            parts[best] = both(parts[best], parts[best + 1]);
+            --count;
+            for (std::size_t i = best + 1; i < count; ++i)
+                parts[i] = parts[i + 1];
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        auto& p = parts[i];
+        if (8 * (p.to - p.from) >= 7 * tiles_) // whole rows go as they lie, others are copied together first
+            p = {p.top, p.bottom, 0, tiles_};
+        const int x = p.from * kTile, y = p.top * kTile;
+        parts_[i] = {static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y),
+                     static_cast<std::uint16_t>(std::min(p.to * kTile, side_) - x),
+                     static_cast<std::uint16_t>(std::min(p.bottom * kTile, side_) - y)};
+    }
+    if (count == 0)
+        return; // the picture is as it was
+    image_.serial = nextPictureSerial();
+    image_.dirty = {parts_.data(), count};
+}
+
+// Are the only tiles that may have changed, `count` of them in tilesNow_, the last time's with the same pixels?
+bool GlowPicture::sameFew(std::size_t count) noexcept
+{
+    if (count > kFew)
+    {
+        few_ = 0;
+        return false;
+    }
+    bool same = count == few_;
+    for (std::size_t n = 0; n < count; ++n)
+    {
+        const int tile = static_cast<int>(tilesNow_[n]), x = tile % tiles_ * kTile, y = tile / tiles_ * kTile;
+        same = same && fewTiles_[n] == tilesNow_[n];
+        auto* held = fewPixels_.data() + n * kTile * kTile;
+        for (int row = y; row < std::min(y + kTile, side_); ++row, held += kTile)
+        {
+            const auto* now = pixels_.data() + index(x, row);
+            const auto* end = now + std::min(kTile, side_ - x);
+            same = same && std::equal(now, end, held);
+            std::copy(now, end, held);
+        }
+    }
+    fewTiles_ = tilesNow_;
+    few_ = count;
+    return same;
+}
+
 void GlowPicture::render() noexcept
 {
     const std::uint32_t core = light_ ? 0xFF000000u : 0xFFFFFFFFu;
     const bool uniform = ink_.empty();
     glowing_ = false;
+    std::fill(changed_.begin(), changed_.end(), Changed {});
+    std::size_t count = 0; // of tiles that may have changed
     eachLit([&](std::size_t tile, int tx, int ty) {
         const int from = tx * kTile, wide = std::min(kTile, side_ - from);
         const int top = ty * kTile, bottom = std::min(top + kTile, side_);
@@ -995,9 +1093,22 @@ void GlowPicture::render() noexcept
                         pixels[x] = g == 0 ? ground[x] : shade(ground[x], ink, core, g);
                     }
             }
-        glowing_ = glowing_ || (most & kShown) != 0;
+        const bool shows = (most & kShown) != 0;
+        glowing_ = glowing_ || shows;
         lit_[tile] = most != 0 ? 1 : 0; // light too faint to show stays: on a long trail more of it adds up
+        if (shows || shown_[tile] != 0)
+        {
+            auto& row = changed_[static_cast<std::size_t>(ty)];
+            if (row.from == row.to)
+                row.from = tx;
+            row.to = tx + 1; // they come from left to right
+            if (count < kFew)
+                tilesNow_[count] = tile;
+            ++count;
+        }
+        shown_[tile] = shows ? 1 : 0;
     });
-    image_.serial = nextPictureSerial();
+    if (! sameFew(count))
+        changedParts();
 }
 } // namespace gui::screens

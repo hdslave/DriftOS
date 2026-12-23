@@ -1,6 +1,8 @@
 // OSCILLOSCOPE (mixer.scope): the way in and back, HOME's way to MASTER METER, the traces' columns (a standing picture
 // on the trigger, a rolling one), what the page writes, and the page in every skin (written as
 // <artifacts>/oscilloscope-<skin>.ppm for a person to look at).
+#include "gui/render/GlesRenderer.h"
+#include "gui/render/Renderer.h"
 #include "gui/screens/mixer/GlowPicture.h"
 #include "gui/screens/mixer/ScopeCurve.h"
 #include "gui/screens/mixer/ScopeRing.h"
@@ -8,6 +10,8 @@
 #include "gui/screens/mixer/ScopeView.h"
 #include "snapshot/MasterMeterRig.h"
 #include "snapshot/StereoDemo.h"
+#include "unit/gui/FakeGles.h"
+#include "unit/gui/RenderFixtures.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -16,6 +20,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -728,6 +733,9 @@ TEST_CASE("snapshot.oscilloscope: on HOLD a view shows the same however late it 
         for (const auto& cmd : rig.dl.commands())
         {
             out.insert(out.end(), {cmd.rect.x, cmd.rect.y, cmd.rect.w, cmd.rect.h});
+            if (cmd.op == gui::DrawCmd::Op::Fills) // the traces
+                for (const auto& bar : rig.dl.barsOf(cmd))
+                    out.insert(out.end(), {bar.rect.x, bar.rect.y, bar.rect.w, bar.rect.h});
             if (cmd.op == gui::DrawCmd::Op::Image && cmd.image != nullptr && cmd.image->width == cmd.image->height)
                 for (int y = 0; y < cmd.image->height; ++y)
                     for (int x = 0; x < cmd.image->width; ++x)
@@ -1189,4 +1197,166 @@ TEST_CASE("snapshot.oscilloscope.ring: peaks stop at the last fresh sample acros
             CHECK(peaks.x == 0.5f);
             CHECK(peaks.y == 0.75f);
         }
+}
+
+namespace
+{
+// The page as the unit draws it, on a GPU that only counts.
+struct GpuRig : ScopeRig
+{
+    fakegles::Surface surface {{800, 480}};
+    std::unique_ptr<gui::Renderer> renderer;
+    gui::FrameTiming timing;
+    GpuRig()
+    {
+        scale = 0.625f;
+        std::string error;
+        renderer = gui::makeGlesRenderer(surface, rendertest::atlas(0.625f), error);
+        INFO(error);
+        REQUIRE(renderer);
+    }
+    // One frame more of the page, with so many more samples.
+    void frame(int samples)
+    {
+        if (samples > 0)
+            signal.play(samples);
+        now += 1000.0 / 60;
+        dl.clear();
+        shell->frame(dl, now, scale);
+        timing = {};
+        REQUIRE(renderer->render(dl, timing));
+    }
+};
+// The worst there is for each view: high tones, jumps, everything at once.
+std::array<std::function<float(double)>, 2> loud(int which)
+{
+    const auto tone = [](double hz, double turn)
+    { return [=](double n) { return static_cast<float>(0.8 * std::sin(kPi2 * (hz * n / kRate + turn))); }; };
+    if (which == 0)
+        return {tone(1000.0, 0.0), tone(1000.0, 0.25)};
+    if (which == 1)
+        return {tone(9000.0, 0.0), tone(7300.0, 0.25)};
+    if (which == 2)
+        return {[](double n) { return std::fmod(n * 220.7 / kRate, 1.0) < 0.5 ? 0.8f : -0.8f; },
+                [](double n) { return std::fmod(n * 330.1 / kRate, 1.0) < 0.5 ? 0.8f : -0.8f; }};
+    const auto noise = [](double seed)
+    {
+        return [seed](double n)
+        {
+            const double z = std::sin((n + seed) * 12.9898) * 43758.5453;
+            return static_cast<float>(1.6 * (z - std::floor(z)) - 0.8);
+        };
+    };
+    return {noise(0.0), noise(7919.0)};
+}
+} // namespace
+
+TEST_CASE("snapshot.oscilloscope: what a frame hands to the graphics processor stays small, whatever comes in",
+          "[snapshot][scope]")
+{
+    const int view = GENERATE(0, 1, 2, 3), which = GENERATE(0, 1, 2, 3), length = GENERATE(0, 2, 5, 7);
+    CAPTURE(view, which, length);
+    GpuRig rig;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.values.set("meter.scopeView", 0, static_cast<float>(view));
+    rig.values.set("meter.scopeTime", 0, static_cast<float>(length));
+    rig.values.set("meter.scopeTrail", 0, static_cast<float>(length));
+    rig.signal.a = loud(which)[0];
+    rig.signal.b = loud(which)[1];
+    for (int f = 0; f < 30; ++f) // the page has come in
+        rig.frame(735);
+    std::size_t commands = 0, vertices = 0, pixels = 0;
+    int remade = 0;
+    long redrawn = 0;
+    for (int f = 0; f < 30; ++f)
+    {
+        rig.frame(735);
+        commands = std::max(commands, rig.dl.commands().size());
+        vertices = std::max(vertices, rig.timing.vertexBytes);
+        pixels = std::max(pixels, rig.timing.textureBytes);
+        redrawn = std::max(redrawn, rig.timing.damagedPixels);
+        remade += rig.timing.textureAllocs;
+    }
+    CHECK(commands < 420);                                       // a trace is one, however many columns it has
+    CHECK(vertices < 900000);                                    // three rectangles a column of both at the very most
+    CHECK(pixels <= (view < 2 ? 0u : view == 2 ? 260u * 260 * 4 : 300u * 300 * 4)); // the light picture, once
+    CHECK(remade == 0);
+    CHECK(redrawn < 800L * 480 * 3 / 4); // the panel and what it says, not the page around it
+}
+
+TEST_CASE("snapshot.oscilloscope: silence and HOLD hand the graphics processor nothing", "[snapshot][scope]")
+{
+    const int view = GENERATE(0, 1, 2, 3);
+    const bool hold = GENERATE(false, true);
+    CAPTURE(view, hold);
+    GpuRig rig;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.values.set("meter.scopeView", 0, static_cast<float>(view));
+    rig.values.set("meter.scopeGain", 0, 1); // 0 dB: AUTO goes on turning up
+    for (int f = 0; f < 40; ++f)
+        rig.frame(735);
+    if (hold)
+        rig.signal.view.held = true;
+    else
+        rig.signal.a = rig.signal.b = [](double) { return 0.0f; };
+    for (int f = 0; f < 400; ++f) // until the last light is gone
+        rig.frame(hold ? 0 : 735);
+    const int shown = rig.surface.presents();
+    for (int f = 0; f < 60; ++f)
+    {
+        rig.frame(hold ? 0 : 735);
+        REQUIRE(rig.timing.vertexBytes == 0);
+        REQUIRE(rig.timing.textureBytes == 0);
+    }
+    CHECK(rig.surface.presents() == shown);
+}
+
+TEST_CASE("snapshot.oscilloscope: the traces come in with their page", "[snapshot][scope]")
+{
+    ScopeRig rig;
+    rig.scale = 0.625f;
+    REQUIRE(rig.shell->open("mixer.image"));
+    rig.play(1.0);
+    rig.signal.view.held = true;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    std::vector<std::vector<gui::Bar>> frames; // the traces' rectangles, and where a line under them is
+    std::vector<float> places;
+    for (int f = 0; f < 40; ++f)
+    {
+        rig.now += 1000.0 / 60;
+        rig.dl.clear();
+        rig.shell->frame(rig.dl, rig.now, rig.scale);
+        auto& bars = frames.emplace_back();
+        float place = -1.0f;
+        for (const auto& cmd : rig.dl.commands())
+        {
+            if (cmd.op == gui::DrawCmd::Op::Fills)
+                bars.insert(bars.end(), rig.dl.barsOf(cmd).begin(), rig.dl.barsOf(cmd).end());
+            const auto& r = cmd.rect;
+            if (place < 0 && cmd.op == gui::DrawCmd::Op::Fill && r.w > 1100 && r.h < 2 && r.y > 200)
+                place = cmd.rect.x; // the line in the middle of the first one's lane
+        }
+        places.push_back(place);
+    }
+    REQUIRE(frames.back().size() > 700);
+    REQUIRE(places.back() > 0);
+    int moved = 0;
+    for (std::size_t f = 0; f < frames.size(); ++f)
+    {
+        CAPTURE(f);
+        const float by = places[f] - places.back();
+        moved += std::abs(by) > 0.5f ? 1 : 0;
+        if (f == 0 && frames[f].empty())
+            continue; // it comes out of nothing
+        REQUIRE(frames[f].size() == frames.back().size());
+        float off = 0.0f;
+        for (std::size_t i = 0; i < frames[f].size(); ++i)
+        {
+            const auto &a = frames[f][i].rect, &b = frames.back()[i].rect;
+            off = std::max({off, std::abs(a.x - by - b.x), std::abs(a.y - b.y), std::abs(a.w - b.w),
+                            std::abs(a.h - b.h)});
+        }
+        CHECK(off < 0.01f);
+    }
+    CHECK(moved > 3);
 }

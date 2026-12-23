@@ -57,6 +57,7 @@ private:
     static constexpr int kMostArtSides = 640, kDenseSides = 240, kMostSides = 30;
     static constexpr int kRepeat = 16; // steps of a figure that is there already: so many at a time
 
+    void drawGrid(std::uint32_t face) noexcept;
     int follow(const ScopeView&, Peaks gain, const GlowPicture::Beam&) noexcept; // gives what it took of those pixels
     template <class Draw> int turn(int step, int first, ScopeCurve::Way&, Draw) noexcept;
     float lightAt(int corner) const noexcept;

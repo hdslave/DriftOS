@@ -41,23 +41,33 @@ void ScopeRing::setup(const Inks& inks, float scale)
     scale_ = scale;
     inks_ = inks;
     curve_.within(inks.xy ? kArtFlat : kFlat);
+    const std::uint32_t face = inks_.face | 0xFF000000u;
+    glow_.level(face);
+    if (! inks.xy)
+        drawGrid(face);
+    glow_.settle(inks_.light, face, inks_.beam | 0xFF000000u);
+}
+
+// PHASE's: an edge, the axes and the circle. A quarter is worked out, from the middle outward; the others mirror it.
+void ScopeRing::drawGrid(std::uint32_t face) noexcept
+{
     const int side = glow_.side();
     const float c = 0.5f * static_cast<float>(side), radius = kReach * c;
-    for (int y = 0; y < side; ++y)
-        for (int x = 0; x < side; ++x)
+    const float inside = (radius - 1.5f) * (radius - 1.5f), outside = (radius + 1.5f) * (radius + 1.5f);
+    for (int y = side / 2; y < side; ++y)
+        for (int x = side / 2; x < side; ++x)
         {
-            if (inks.xy)
-            {
-                glow_.ground(x, y) = inks_.face | 0xFF000000u;
-                continue;
-            }
             const float dx = static_cast<float>(x) + 0.5f - c, dy = static_cast<float>(y) + 0.5f - c;
-            const float out = std::max(std::abs(dx), std::abs(dy));
-            const float axis = std::min(std::abs(dx), std::abs(dy)), circle = std::sqrt(dx * dx + dy * dy) - radius;
+            const float out = std::max(dx, dy), axis = std::min(dx, dy), square = dx * dx + dy * dy;
+            const bool onCircle = square > inside && square < outside;
+            if (! onCircle && axis >= 1.0f && out < c - 1.5f) // most of it
+                continue;
+            const float circle = onCircle ? std::sqrt(square) - radius : 1.0f;
             const float grid = std::max({0.55f * cover(out - (c - 0.5f)), 0.45f * cover(axis), 0.45f * cover(circle)});
-            glow_.ground(x, y) = blendedPixel(inks_.face | 0xFF000000u, inks_.grid, part(grid));
+            const auto ink = blendedPixel(face, inks_.grid, part(grid));
+            const int left = side - 1 - x, top = side - 1 - y;
+            glow_.ground(x, y) = glow_.ground(left, y) = glow_.ground(x, top) = glow_.ground(left, top) = ink;
         }
-    glow_.settle(inks_.light, inks_.face | 0xFF000000u, inks_.beam | 0xFF000000u);
 }
 
 ScopeRing::Peaks ScopeRing::take(const ScopeView& v, float trailSeconds) noexcept

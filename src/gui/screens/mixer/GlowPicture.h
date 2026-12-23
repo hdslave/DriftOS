@@ -48,6 +48,7 @@ public:
     // The parts that stay, to fill after resize() or when the colours change; then settle().
     std::uint32_t& ground(int x, int y) noexcept { return ground_[index(x, y)]; }
     std::uint32_t& ink(int x, int y) noexcept { return ink_[index(x, y)]; }
+    void level(std::uint32_t ground) noexcept { std::fill(ground_.begin(), ground_.end(), ground); } // all of it
     // With a uniform beam, supply the panel and beam colours here instead of setting ink() per pixel.
     void settle(bool light, std::uint32_t face = 0, std::uint32_t beam = 0);
     void clear() noexcept;
@@ -157,6 +158,22 @@ private:
     static constexpr int kPast = 8;   // light is written eight pixels at a time: there are as many past the last one
     std::vector<std::uint16_t> glow_; // the square, and those
     std::vector<std::uint8_t> lit_, bare_; // a tile each: has light; is all face, with one beam for all of it
+    // What render() changed, for a screen that holds the picture before: in each row of tiles from one tile to another,
+    // and of these the rectangles. A tile that shows no light and showed none has not changed.
+    struct Changed
+    {
+        int from = 0, to = 0; // to: one past the last; none when they are equal
+    };
+    void changedParts() noexcept;
+    bool sameFew(std::size_t count) noexcept;
+    std::vector<std::uint8_t> shown_; // a tile each: its pixels show light
+    std::vector<Changed> changed_;
+    std::array<ImageRect, 4> parts_ {};
+    // A few tiles, as the last render() left them: a beam at rest (nothing plays) is the same picture again and again.
+    static constexpr std::size_t kFew = 4;
+    std::array<std::size_t, kFew> tilesNow_ {}, fewTiles_ {};
+    std::array<std::uint32_t, kFew * kTile * kTile> fewPixels_ {};
+    std::size_t few_ = 0; // so many; 0: other pictures than these have been shown since
     // The pieces strokeSteps() is at: where each begins, the last one's end, their middles, and how long one is for all of
     // its light.
     static constexpr std::size_t kMostPoints = static_cast<std::size_t>(kMostSteps) * kMostPieces + 8;
