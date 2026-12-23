@@ -281,6 +281,25 @@ class GuiTests(unittest.TestCase):
         self.wait_for_work()
         self.assertEqual(core.program_version(self.root / 'driftos'), '0.0.6-alpha')
 
+    def test_another_build_of_the_same_version_says_so(self):
+        (self.root / 'driftos').write_bytes(program('0.0.6-alpha') + b'a later build')
+        self.check_releases(self.p)
+        self.app.install_btn.invoke()
+        self.wait_for_work()
+        self.assertIn('cannot tell which one is newer', self.app.review_notice.cget('text'))
+        self.assertEqual(self.app.apply_btn.cget('text'), 'Replace now')
+        with patch('setup_app.messagebox.askyesno', return_value=False) as ask:
+            self.app.apply_btn.invoke()
+        self.assertIn('cannot tell which one is newer', ask.call_args.args[1])
+
+    def test_an_unreadable_program_name_still_shows_the_stick(self):
+        (self.root / 'driftos').write_bytes(self.p.files['driftos'])
+        self.app.refresh_btn.invoke()
+        self.wait_for_work()
+        with patch('setup_app.core.target', side_effect=[self.root / 'none', core.Refused('case')]):
+            self.app.describe()
+        self.assertIn('DriftOS detected.', self.app.drive_hint.cget('text'))
+
     def test_older_published_version_warns_and_a_newer_one_updates(self):
         (self.root / 'driftos').write_bytes(program('0.0.6'))
         self.check_releases(None, ['v0.0.7', 'v0.0.5'])

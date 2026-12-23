@@ -11,7 +11,8 @@ from tkinter import ttk, messagebox, filedialog
 import drives
 import setup_core as core
 
-OLDER = "An older DriftOS can open newer projects read-only, or lose their newer settings when it saves them."
+OLDER = "An older DriftOS can open newer projects read-only, or lose newer settings when it saves."
+OTHER_BUILD = "The stick has a different build with the same number. Setup cannot tell which one is newer."
 
 
 class App:
@@ -388,7 +389,7 @@ class App:
                 self.interrupted = True
                 desc = "An earlier update was interrupted. Recover it before continuing."
             elif (d.root / "driftos").exists():
-                installed = core.program_version(core.target(d.root, "driftos"))
+                installed = self.installed_version(d)
                 version = self.chosen_version()
                 if version and core.older(version, installed):
                     desc = (f"DriftOS {installed} is on this stick. The selected {version} is older. "
@@ -405,6 +406,12 @@ class App:
         self.status.set("Nothing is written until you confirm." if self.disks else "Setup never formats a drive.")
         if self.page == 0:
             self.show_page(0)
+
+    def installed_version(self, d):
+        try:
+            return core.program_version(core.target(d.root, "driftos"))
+        except core.Refused:  # Such as DRIFTOS. The review names the problem.
+            return None
 
     def included_label(self):
         return f"{self.included.version} (included with Setup)" if self.included else ""
@@ -449,11 +456,12 @@ class App:
             self.version_value.set("")
             self.version_box.configure(values=[self.included_label(), *tags] if self.included else tags)
             # A published copy of the same version replaces a different included one, such as a development build.
-            if self.included and (not tags or core.version_key(tags[0]) < core.version_key(self.included.version)):
+            latest = core.latest(tags) if tags else None
+            if self.included and (not tags or core.version_key(latest) < core.version_key(self.included.version)):
                 self.use_included("Included with Setup, and nothing newer is published.")
             elif tags:
-                self.version_value.set(tags[0])
-                self.release_hint.set(problem + "Latest published release selected." + (" This is a preview build." if "-" in tags[0] else ""))
+                self.version_value.set(latest)
+                self.release_hint.set(problem + "Latest published release selected." + (" This is a preview build." if "-" in latest else ""))
             else:
                 self.release_hint.set(problem + "No compatible release found. You can use a downloaded ZIP.")
             self.describe()
@@ -512,6 +520,10 @@ class App:
             if plan.downgrade:
                 summary = f"Replace DriftOS {plan.installed} with the older {p.version} on {d.label}"
                 notice = f"{OLDER} {notice}"
+            elif plan.other_build:
+                verb = "Replace"
+                summary = f"Replace DriftOS {p.version} with another build of it on {d.label}"
+                notice = f"{OTHER_BUILD} {notice}"
             self.review_summary.configure(text=summary)
             self.review_notice.configure(text=notice)
             new = sum(c["old"] is None for c in plan.changes)
@@ -552,6 +564,9 @@ class App:
         if plan.downgrade:
             verb, options = "older version", {"icon": "warning", "default": "no"}
             question = f"Replace DriftOS {plan.installed} with the older {p.version} on {d.label} ({d.root})?\n\n{OLDER}"
+        elif plan.other_build:
+            verb, options = "another build", {"icon": "warning"}
+            question = f"Replace DriftOS {p.version} on {d.label} ({d.root}) with another build of it?\n\n{OTHER_BUILD}"
         if messagebox.askyesno("Confirm " + verb, question + "\n\nAll overwritten files are backed up. No folders are replaced.",
                                parent=self.w, **options):
             self.reviewed = None

@@ -153,10 +153,12 @@ def program_version(path: Path) -> str | None:
                 return None
             headers, = struct.unpack_from("<I", elf, 28)
             size, count = struct.unpack_from("<HH", elf, 42)
+            left = 64  # notes to look at; a real build has two
             for i in range(min(count, 32)):
                 kind, at, _, _, length = struct.unpack("<5I", read(headers + i * size, 20))
                 end = at + length
-                while kind == 4 and at + 12 <= end:  # PT_NOTE: one note after another
+                while kind == 4 and at + 12 <= end and left:  # PT_NOTE: one note after another
+                    left -= 1
                     name, body, note = struct.unpack("<3I", read(at, 12))
                     at += 12 + ((name + 3) & ~3)
                     if (name, note) == (8, 1) and body >= 128 and read(at - 8, 8) == b"APPINFO\0":
@@ -187,7 +189,7 @@ def fetch(url, limit, timeout=60):
 
 
 def releases(have: Package | None = None):
-    """Published versions, highest first. Leaves out the one whose stick ZIP is identical to `have`."""
+    """Published versions, newest first. Leaves out the one whose stick ZIP is identical to `have`."""
     data = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=30", 4_000_000,
                             timeout=15 if have else 60))
     result = []
@@ -203,7 +205,12 @@ def releases(have: Package | None = None):
         if have and tag == "v" + have.version and digests[archive] == "sha256:" + have.digest:
             continue
         result.append(tag)
-    return sorted(result, key=version_key, reverse=True)
+    return result
+
+
+def latest(tags: list[str]) -> str:
+    """The version to offer from releases(): the newest, unless a final release has a higher number."""
+    return max([tags[0], *(t for t in tags if "-" not in t)], key=version_key)
 
 
 def download(tag):
@@ -356,6 +363,11 @@ class Plan:
     @property
     def downgrade(self) -> bool:
         return older(self.version, self.installed)
+
+    @property
+    def other_build(self) -> bool:
+        """The stick has this version number with a different program, so which one is newer is unknown."""
+        return self.version == self.installed and any(c["name"] == "driftos" for c in self.changes)
 
 
 def legacy_hashes(root):
