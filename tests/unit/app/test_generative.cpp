@@ -1978,6 +1978,15 @@ TEST_CASE_METHOD(GenerateArea, "A track that joins the kit with a turn of any kn
             now += 40; // one turn of the knob, right after the same one on the track beside it
             values.set(key, kJoining, value);
         }
+        for (const std::uint16_t untouched : {2, 3}) // and one gesture on two settings that goes on to another track
+            for (const float value : {2.0f, 3.0f})
+            {
+                now += 40;
+                const std::array<gui::ParamSource::ParamEdit, 2> both{
+                    {{"seq.gen.roll", value}, {"seq.gen.feel", value}}};
+                values.setParams(untouched, both, 77);
+            }
+        const auto after = std::make_unique<model::Project>(bus.project());
         int undone = 0;
         while (bus.undo())
             ++undone;
@@ -1987,6 +1996,7 @@ TEST_CASE_METHOD(GenerateArea, "A track that joins the kit with a turn of any kn
         {
         }
         CHECK_FALSE(bus.project() == *before);
+        CHECK(bus.project() == *after);
         while (bus.undo())
         {
         }

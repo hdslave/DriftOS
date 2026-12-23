@@ -2,6 +2,7 @@
 // already seen ahead. Each note still sounds exactly once: none is dropped, none plays twice.
 #include "SeqRig.h"
 #include "engine/mix/Mixer.h"
+#include "engine/mod/LfoStage.h"
 
 #include "engine/seq/Generative.h"
 #include "model/Generative.h"
@@ -14,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -607,12 +609,33 @@ TEST_CASE("Every Zularic cell keeps its period and four parts inside a linked ki
 TEST_CASE("LISTEN reads the same programmed winner, leaves misses alone and never follows itself",
           "[generative][perform]")
 {
+    // Every gate that can silence a written step: PROBABILITY, CONDITION and an LFO on MUTE.
+    struct Gate
+    {
+        int probability, condition;
+        bool lfo;
+    };
+    constexpr int kSecondOfTwo = 4;
+    constexpr std::array<Gate, 5> kGates{
+        {{0, 0, false}, {50, 0, false}, {100, 0, false}, {100, kSecondOfTwo, false}, {100, 0, true}}};
+    const auto muting = std::make_unique<engine::mod::LfoStage>();
+    muting->prepare(44100.0);
+    engine::mod::LfoParams wave;
+    wave.sync = true;
+    wave.speed = model::lfo::syncDivisionKnob(11); // two sixteenths
+    wave.shape = engine::mod::LfoShape::Square;
+    wave.destination = params::ParamId::TrackMute;
+    wave.depth = 63;
+    muting->setParams(0, 1, wave);
     for (int mode : {1, 2, 3})
-        for (int probability : {0, 50, 100})
+        for (const auto& gate : kGates)
         {
             Rig r;
             r.setPattern(0, 0, pattern(16, 1, {2, 6, 10, 14}));
-            r.seq.setTrackProbability(0, 1, probability);
+            r.seq.setTrackProbability(0, 1, gate.probability);
+            r.seq.setTrackCondition(0, 1, gate.condition);
+            if (gate.lfo)
+                r.seq.setStepLfos(muting.get());
             GenSpec g;
             g.enabled = g.groove = true;
             g.listen = 2;
@@ -620,11 +643,12 @@ TEST_CASE("LISTEN reads the same programmed winner, leaves misses alone and neve
             g.hits = mode == 3 ? 16 : 0;
             r.seq.setGenerative(0, 0, g);
             r.clock.play();
-            r.runUntilPpq(3.95);
+            constexpr int kPasses = 2;
+            r.runUntilPpq(kPasses * 4.0 - 0.05);
             const auto leader = r.of(NoteKind::On, 1);
             const auto plays = r.of(NoteKind::On, 0);
             if (mode == 3)
-                CHECK(plays.size() + leader.size() == 16);
+                CHECK(plays.size() + leader.size() == kPasses * 16u); // lint-ok: the steps of the pattern above
             else
                 REQUIRE(plays.size() == leader.size());
             for (std::size_t i = 0; i < leader.size(); ++i)
@@ -806,9 +830,9 @@ TEST_CASE("GENERATE plays every step of a loop that starts again within a step o
     // 19 steps are nine and a half of a 1/8 track's: its last step and the first of the next pass overlap.
     constexpr int kSteps = 19;
     for (const auto rate : {model::TrackRate::Eighth, model::TrackRate::EighthTriplet, model::TrackRate::Quarter})
-        for (const int pocket : {-24, 0, 24})
+        for (const auto& [pocket, afresh] : {std::pair{-24, false}, {0, false}, {24, false}, {-24, true}, {24, true}})
         {
-            CAPTURE(static_cast<int>(rate), pocket);
+            CAPTURE(static_cast<int>(rate), pocket, afresh); // afresh: the sequencer looks again in every block
             Rig r;
             auto p = pattern(kSteps, 0, {});
             p.loops.rate[0] = rate;
@@ -821,7 +845,12 @@ TEST_CASE("GENERATE plays every step of a loop that starts again within a step o
             r.clock.play();
             constexpr int kPasses = 4;
             const double pass = kSteps * 0.25, end = kPasses * pass - 0.07; // clear of any note
-            r.runUntilPpq(kPasses * pass);
+            while (r.clock.ppqAt(r.clock.block) < kPasses * pass)
+            {
+                if (afresh)
+                    r.seq.setSwing(0);
+                r.step();
+            }
             const double step = r.seq.installed(0, 0)->grids[0].step;
             const double late = r.seq.generative(0, 0).pocketUnits * 0.25 / engine::seq::kGenDriftUnits;
             int due = 0, played = 0;
@@ -939,5 +968,124 @@ TEST_CASE("A kit left to play sounds the same as one the sequencer checks again 
         const auto rested = playKit(style, false);
         CHECK(rested.size() > 100);
         CHECK(rested == playKit(style, true));
+    }
+}
+
+TEST_CASE("A GENERATE hit seen before its step is not kept while the track is off", "[seq][generative][live]")
+{
+    int late = 0;
+    constexpr int kSeeds = 12;
+    for (int seed = 1; seed <= kSeeds; ++seed)
+    {
+        CAPTURE(seed);
+        const auto play = [&](bool off)
+        {
+            Rig r;
+            r.setPattern(0, 0, pattern(16, 0, {}));
+            auto g = fourOnFloor();
+            g.seed = static_cast<std::uint8_t>(seed);
+            const auto turn = [&](bool on, int drift)
+            {
+                g.enabled = on;
+                g.drift = static_cast<std::uint8_t>(drift);
+                r.seq.setGenerative(0, 0, g);
+            };
+            const auto notes = [&] { return r.of(NoteKind::On, 0).size(); };
+            turn(true, 100);
+            r.clock.play();
+            r.runUntilPpq(0.95); // DRIFT can play the hit of 1.0 from 0.875 on
+            const auto before = notes();
+            turn(! off, 100);
+            r.runUntilPpq(1.01);
+            const bool waits = notes() == before;
+            turn(true, 0);
+            r.runUntilPpq(1.9);
+            return std::pair{waits, notes() - before};
+        };
+        const auto [waits, plays] = play(false);
+        if (! waits)
+            continue;                  // it sounded early
+        const bool early = plays == 0; // before 0.95
+        late += early ? 0 : 1;
+        CHECK(plays <= 1); // on all the while: DRIFT turned off plays it at once
+        CHECK(play(true).second == 0);
+    }
+    CHECK(late > 2);
+}
+
+TEST_CASE("The next note moves with SWING, OFF SET and the pattern while the step loop rests",
+          "[seq][generative][live]")
+{
+    enum class Change
+    {
+        Swing,
+        Offset,
+        Pattern
+    };
+    for (const bool generated : {false, true})
+        for (const auto change : {Change::Swing, Change::Offset, Change::Pattern})
+            for (const double at : {1.1, 1.27}) // before the step's own time, and between it and the note
+            {
+                CAPTURE(generated, static_cast<int>(change), at);
+                constexpr int kStep = 5;
+                const bool written = change == Change::Pattern; // GENERATE plays the lane's other track then
+                Rig r;
+                const auto write = [&](int step) { r.setPattern(0, 0, pattern(16, generated ? 1 : 0, {step})); };
+                write(kStep);
+                if (generated)
+                {
+                    auto g = fourOnFloor();
+                    g.hits = 1;
+                    g.rotate = kStep;
+                    r.seq.setGenerative(0, 0, g);
+                }
+                r.seq.setSwing(100);
+                r.clock.play();
+                r.runUntilPpq(at); // the note of 1.25 waits for SWING's 1.333
+                const auto notes = [&] { return r.of(NoteKind::On, generated && written ? 1 : 0); };
+                REQUIRE(notes().empty());
+                double due = 1.5;
+                if (change == Change::Swing)
+                {
+                    r.seq.setSwing(75);
+                    due = 1.25 + 0.75 / 12.0;
+                }
+                else if (change == Change::Offset)
+                {
+                    r.seq.setTrackOffset(0, 0, -4); // a twelfth of a step
+                    due = 1.25 + 1.0 / 12.0 - 1.0 / 48.0;
+                }
+                else
+                    write(kStep + 1);
+                r.runUntilPpq(1.6);
+                REQUIRE(notes().size() == 1);
+                CHECK(std::abs(notes()[0].frame - frameOf(due)) <= 1);
+            }
+}
+
+TEST_CASE("A GENERATE hit that sounded early does not sound again when the loop changes under it",
+          "[seq][generative][live]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {});
+    constexpr int kLoops[] = {13, 11};
+    p.loops.length[0] = kLoops[1];
+    r.setPattern(0, 0, p);
+    auto g = fourOnFloor();
+    g.groove = true;
+    g.hits = g.length;
+    g.pocket = -24;
+    r.seq.setGenerative(0, 0, g);
+    r.clock.play();
+    for (int change = 0; change < 12; ++change)
+    {
+        CAPTURE(change);
+        const double step = 1.0 + change * 0.25;
+        r.runUntilPpq(step - 0.02); // the hit of this step has sounded, and its step is still to come
+        const auto played = r.of(NoteKind::On, 0).size();
+        p.loops.length[0] = static_cast<std::uint8_t>(kLoops[change % 2]);
+        r.setPattern(0, 0, p);
+        r.runUntilPpq(step + 0.02);
+        CHECK(r.of(NoteKind::On, 0).size() == played);
     }
 }
