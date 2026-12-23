@@ -418,23 +418,25 @@ mod::Mode2000Note SampleInstrument::mode2000Note(const voice::PlaybackParams& pa
     return note;
 }
 
-void SampleInstrument::queueStart(notes::NoteEvent e, Start start) noexcept
+void SampleInstrument::queueStart(notes::NoteEvent e, const Start& start) noexcept
 {
     e.track = static_cast<std::uint8_t>(lane_);
     e.frame = start.frame;
+    auto envelopeStart = start.envelopeStart;
     if (bank_->mode2000())
     {
         const auto note = mode2000Note(start.params);
-        start.envelopeStart = ++envelopeStarts_;
-        bank_->trigger(e, e.gate, &note,
-                       {start.params.pitchCents, start.cents, start.params.stretch, start.envelopeStart});
+        envelopeStart = ++envelopeStarts_;
+        bank_->trigger(e, e.gate, &note, {start.params.pitchCents, start.cents, start.params.stretch, envelopeStart});
     }
     else
         bank_->trigger(e, e.gate);
     if (numStarts_ == kMaxStarts)
         --numStarts_; // TrackVoice also keeps eight events per block
-    start.noteId = e.noteId;
-    starts_[static_cast<std::size_t>(numStarts_++)] = start;
+    auto& queued = starts_[static_cast<std::size_t>(numStarts_++)];
+    queued = start;
+    queued.noteId = e.noteId;
+    queued.envelopeStart = envelopeStart;
 }
 
 void SampleInstrument::startPendingThrough(int frame) noexcept
@@ -573,7 +575,9 @@ void SampleInstrument::pushChord(const notes::NoteEvent& e, const notes::PluginP
     {
         case NoteKind::On:
         {
-            voice::PlaybackParams params = locks_.resolve(base_, mask, values, change, maskHi);
+            // The start carries the resolved parameters from here on: a row of notes copies each set only once.
+            Start start{static_cast<std::uint8_t>(frame), 0.0f, locks_.resolve(base_, mask, values, change, maskHi), -1};
+            auto& params = start.params;
             applyTune(params);
             basePitch_ = params.pitchCents;
             const int slice = resolveSlice(e, mask, values, change);
@@ -592,9 +596,8 @@ void SampleInstrument::pushChord(const notes::NoteEvent& e, const notes::PluginP
                         params.chord.intervals[params.chord.count++] = static_cast<std::int8_t>(*it - keys.front());
                 }
             }
-            Start start{static_cast<std::uint8_t>(frame),
-                        static_cast<float>(transpose) * voice::kPitchCentsPerUnit, params,
-                        static_cast<std::int8_t>(slice)};
+            start.cents = static_cast<float>(transpose) * voice::kPitchCentsPerUnit;
+            start.slice = static_cast<std::int8_t>(slice);
             if (slice < 0 && values != nullptr)
                 start.regionLocks = mask & kRegionLocks & ~locks_.heldMask();
             const bool idle =

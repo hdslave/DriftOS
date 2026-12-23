@@ -146,7 +146,7 @@ private:
         std::uint64_t lockMask = 0, lockMaskHi = 0;
         int frame = -1;
     };
-    void queueStart(notes::NoteEvent, Start) noexcept;
+    void queueStart(notes::NoteEvent, const Start&) noexcept;
     void applyTune(voice::PlaybackParams&) const noexcept;
     mod::Mode2000Note mode2000Note(const voice::PlaybackParams&) const noexcept;
     void startPendingThrough(int frame) noexcept;

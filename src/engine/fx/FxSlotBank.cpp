@@ -456,8 +456,12 @@ void FxSlotBank::applyStepLocks(int track, const FxStepLocks& locks) noexcept
         auto& st = state_[static_cast<std::size_t>(s)];
         if (t < 0)
         {
-            st.lockMask = st.latchMask = st.ringMask = 0;
-            stopGlides(s);
+            // Most units of most tracks are empty, and stay clear from step to step.
+            if ((st.lockMask | st.latchMask | st.ringMask | st.glideMask) != 0 || isGliding(s))
+            {
+                st.lockMask = st.latchMask = st.ringMask = 0;
+                stopGlides(s);
+            }
             continue;
         }
         const bool same = locks.type[u] == t; // FX-080

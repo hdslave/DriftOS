@@ -9,6 +9,7 @@
 #include "engine/scene/SceneImage.h"
 #include "model/Pattern.h"
 #include "model/Project.h"
+#include "unit/engine/NoteRig.h"
 #include "unit/engine/VoiceHarness.h"
 
 #include <catch_amalgamated.hpp>
@@ -422,6 +423,39 @@ TEST_CASE("A pitched sample wakes from idle for all eight strummed pitches and r
     CHECK(e->sources().renderIdle());
     CHECK(buf.refs() == resting);
     CHECK(peak(render(*e, 256, 256).l) == 0.0f);
+}
+
+TEST_CASE("A strummed sample chord drops the pitches still to come at its own Off, never at another note's",
+          "[engine][chord-mode]")
+{
+    auto rig = notetest::makeRig();
+    voicetest::TestBuffer buf(voicetest::sine(88200, 440.0, voicetest::kRate, 0.25f));
+    auto& track = rig->src(0);
+    track.setSample(buf.get());
+    engine::voice::PlaybackParams playback;
+    playback.stretch = model::StretchMode::Off;
+    track.setPlayback(playback);
+    rig->blocks(2);
+    const auto resting = buf.refs();
+
+    engine::notes::PluginPlay chord;
+    chord.keys = {60, 64, 67, 71, -1, -1, -1, -1};
+    chord.strum = model::kMaxStrum;
+    auto on = notetest::Rig::event(0, engine::notes::NoteKind::On, 9);
+    on.noteId = 41;
+    track.pushChord(on, &chord);
+    rig->blocks(4); // the root sounds, the other three wait for their turn
+    REQUIRE(buf.refs() == resting + 4);
+
+    auto off = notetest::Rig::event(0, engine::notes::NoteKind::Off, 5);
+    off.noteId = 40;
+    track.push(off);
+    rig->block();
+    CHECK(buf.refs() == resting + 4);
+    off.noteId = 41;
+    track.push(off);
+    rig->block();
+    CHECK(buf.refs() == resting + 1);
 }
 
 namespace

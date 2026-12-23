@@ -2,6 +2,7 @@
 
 #include "base/Compiler.h"
 #include "base/IntMath.h"
+#include "base/simd/F32x4.h"
 #include "base/simd/Pcm.h"
 
 #include <algorithm>
@@ -608,20 +609,51 @@ int skipHead(Head& h, int n) noexcept
     return m;
 }
 
+namespace
+{
+using base::simd::F32x4;
+
+// Calls `four` with the gains of frames j … j + 3 and `one` for each frame left over. Frame j of a fade with
+// `left` frames to go plays at (left − 1 − j)·delta. The counts are whole numbers far below 2^24, so stepping
+// four lanes down together is exact and every frame gets the same gain, rounded once, in either form.
+template <class Four, class One>
+APP_ALWAYS_INLINE void forFadeGains(int left, float delta, int frames, Four four, One one) noexcept
+{
+    const float top = static_cast<float>(left - 1);
+    int j = 0;
+    if (frames >= 4)
+    {
+        const F32x4 scale = F32x4::splat(delta), step = F32x4::splat(4.0f);
+        F32x4 count = F32x4::splat(top) - F32x4::set(0.0f, 1.0f, 2.0f, 3.0f);
+        for (; j + 4 <= frames; j += 4, count = count - step)
+            four(j, count * scale);
+    }
+    for (; j < frames; ++j)
+        one(j, (top - static_cast<float>(j)) * delta);
+}
+} // namespace
+
 void applyGain(Head& h, float* const out[2], int n) noexcept
 {
     if (h.fadeLeft > 0)
     {
         const int m = h.fadeLeft < n ? h.fadeLeft : n;
-        const float top = static_cast<float>(h.fadeLeft - 1), dg = h.delta; // frame j: (fadeLeft − 1 − j)·delta
-        for (int c = 0; c < 2; ++c)
-        {
-            float* o = out[c];
-            for (int j = 0; j < m; ++j)
-                o[j] *= (top - static_cast<float>(j)) * dg;
-            if (m < n)
+        const float dg = h.delta;
+        float* const l = out[0];
+        float* const r = out[1];
+        forFadeGains(
+            h.fadeLeft, dg, m,
+            [&](int j, F32x4 gain) {
+                (F32x4::load(l + j) * gain).store(l + j);
+                (F32x4::load(r + j) * gain).store(r + j);
+            },
+            [&](int j, float gain) {
+                l[j] *= gain;
+                r[j] *= gain;
+            });
+        if (m < n)
+            for (float* o : {l, r})
                 std::memset(o + m, 0, static_cast<std::size_t>(n - m) * sizeof(float));
-        }
         h.fadeLeft -= m;
         h.gain = static_cast<float>(h.fadeLeft) * dg;
         if (h.fadeLeft == 0)
@@ -645,17 +677,21 @@ void addWithGain(Head& h, float* const dst[2], const float* const src[2], int n)
         return;
     }
     const int m = h.fadeLeft < n ? h.fadeLeft : n;
-    const float top = static_cast<float>(h.fadeLeft - 1), dg = h.delta; // frame j: (fadeLeft − 1 − j)·delta
+    const float dg = h.delta;
     float* const dl = dst[0];
     float* const dr = dst[1];
     const float* const sl = src[0];
     const float* const sr = src[1];
-    for (int j = 0; j < m; ++j)
-    {
-        const float gain = (top - static_cast<float>(j)) * dg;
-        dl[j] += sl[j] * gain;
-        dr[j] += sr[j] * gain;
-    }
+    forFadeGains(
+        h.fadeLeft, dg, m,
+        [&](int j, F32x4 gain) {
+            (F32x4::load(dl + j) + F32x4::load(sl + j) * gain).store(dl + j);
+            (F32x4::load(dr + j) + F32x4::load(sr + j) * gain).store(dr + j);
+        },
+        [&](int j, float gain) {
+            dl[j] += sl[j] * gain;
+            dr[j] += sr[j] * gain;
+        });
     h.fadeLeft -= m;
     h.gain = static_cast<float>(h.fadeLeft) * dg;
     if (h.fadeLeft == 0)

@@ -131,7 +131,16 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
 void TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain,
                        std::int32_t noteId) noexcept
 {
-    queue({Event::Start, clampFrame(frame), 0, tailGain, modCents, params, 0, noteId});
+    const auto at = clampFrame(frame);
+    auto& e = place(at); // filled in place: a full set of parameters is a long copy to make twice
+    e.kind = Event::Start;
+    e.frame = at;
+    e.fadeFrames = 0;
+    e.tailGain = tailGain;
+    e.modCents = modCents;
+    e.params = params;
+    e.late = 0;
+    e.noteId = noteId;
 }
 
 void TrackVoice::stop(int frame, float fadeMs) noexcept
@@ -161,17 +170,17 @@ bool TrackVoice::stopPlayback(bool loopsOnly) noexcept
     return stopped;
 }
 
-void TrackVoice::queue(const Event& e) noexcept
+TrackVoice::Event& TrackVoice::place(std::uint8_t frame) noexcept
 {
     if (numEvents_ == kMaxEventsPerBlock)
         --numEvents_; // the last one is replaced
     int i = numEvents_++;
-    while (i > 0 && events_[static_cast<std::size_t>(i - 1)].frame > e.frame)
+    while (i > 0 && events_[static_cast<std::size_t>(i - 1)].frame > frame)
     {
         events_[static_cast<std::size_t>(i)] = events_[static_cast<std::size_t>(i - 1)];
         --i;
     }
-    events_[static_cast<std::size_t>(i)] = e;
+    return events_[static_cast<std::size_t>(i)];
 }
 
 int TrackVoice::masterTempoStarts(bool upcomingStart) const noexcept

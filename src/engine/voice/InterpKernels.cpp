@@ -236,8 +236,8 @@ template <int Channels, bool Reuse = false>
 // On ARMv7, keeping this loop out of the interpolator dispatch reduces stack traffic.
 APP_HOT APP_NOINLINE
 #endif
-Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* dst, int groups,
-                  [[maybe_unused]] HermiteCycle* cache = nullptr) noexcept
+void hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* dst, int groups,
+                 [[maybe_unused]] HermiteCycle* cache = nullptr) noexcept
 {
     const float* s0 = src[0];
     const float* s1 = Channels == 2 ? src[1] : nullptr;
@@ -276,7 +276,6 @@ Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* 
         if constexpr (Channels == 2)
             d1 += 4;
     }
-    return static_cast<Fixed>(p + kOne); // Restore the playhead for the scalar tail.
 }
 } // namespace
 
@@ -326,13 +325,20 @@ void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, floa
     const int groups = frames / 4;
     if (groups <= 0)
         return scalar::hermite4(src, channels, pos, step, dst, frames);
-    const Fixed p = channels == 2 ? hermiteBody<2>(src, pos, step, dst, groups)
-                                  : hermiteBody<1>(src, pos, step, dst, groups);
-    const int done = groups * 4;
-    if (done < frames)
+    const auto body = [&](Fixed at, float* const* to, int count) {
+        if (channels == 2)
+            hermiteBody<2>(src, at, step, to, count);
+        else
+            hermiteBody<1>(src, at, step, to, count);
+    };
+    body(pos, dst, groups);
+    // End on the last four frames rather than finishing one by one. The frames rendered twice get the same bits
+    // from the same positions, and every tap belongs to a frame the caller asked for.
+    if (frames % 4 != 0)
     {
-        float* tail[2] = {dst[0] + done, channels == 2 ? dst[1] + done : nullptr};
-        scalar::hermite4(src, channels, p, step, tail, frames - done);
+        const int last = frames - 4;
+        float* tail[2] = {dst[0] + last, channels == 2 ? dst[1] + last : nullptr};
+        body(pos + last * step, tail, 1);
     }
 }
 

@@ -174,7 +174,8 @@ private:
         std::int32_t noteId = 0;
     };
 
-    void queue(const Event& e) noexcept;
+    Event& place(std::uint8_t frame) noexcept; // the queue's slot for an event at `frame`, after those before it
+    void queue(const Event& e) noexcept { place(e.frame) = e; }
     void apply(const Event& e) noexcept;
     void handOffToTail(float gainScale) noexcept;
     void renderRange(float* const dst[2], float* const tail[2], int from, int to, LayerRead* layer) noexcept;
