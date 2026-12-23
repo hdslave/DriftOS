@@ -1146,6 +1146,7 @@ std::uint16_t Engine::stepProducers() noexcept
     const int masterDelay = stockOut12 ? 0 : fx_.masterLatency();
     const int filterDelay = ! afsOnMain12_ || stockOut12 ? afs_.masterLatencyFrames() : 0;
     sampling_.setResampleLatency(masterDelay + filterDelay);
+    sampling_.updateTrackLatency([this](int t) { return fx_.insertLatency(t) + afs_.trackLatencyFrames(t); });
     liveQuant_.takePresses(ctx_, router_);  // LIVE QNT: the remaining live pad presses wait for their grid line
     sampling_.schedule(ctx_, b.timing, switcher_, &router_, &sequencer_);
     if (ctx_.playing)
@@ -1563,6 +1564,7 @@ void Engine::stepTaps() noexcept
         else if (p != nullptr)
             writeOutputBlock((*outBlock_)[static_cast<std::size_t>(c)].data(), p);
     }
-    sampling_.capture(ctx_, b, outputs_.resampleTap(0), outputs_.resampleTap(1), transport_.startFrame());
+    sampling_.capture(ctx_, b, outputs_.resampleTap(0), outputs_.resampleTap(1), transport_.startFrame(),
+                      mixer_.stripOutputMask());
 }
 } // namespace engine

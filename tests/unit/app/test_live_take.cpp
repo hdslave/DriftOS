@@ -2627,6 +2627,105 @@ TEST_CASE("live take: INPUT MONITOR starts OFF; with LIVE SAMPLING open the inpu
     REQUIRE(rig.cmd("live.screen", 0));
 }
 
+TEST_CASE("live take: SAMPLING/EDIT hears its input, but not with SOURCE on RESAMPLE or a track: RESAMPLE would "
+          "record the microphone with the song", "[track-source]")
+{
+    using gui::screens::kSmpSource;
+    Rig rig(scratch("monitor-source"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    const auto hears = [&] {
+        for (int i = 0; i < 64; ++i)
+            runBlock(host);
+        rig.router.frame(0);
+        return host.engine().outputs().input().on();
+    };
+    REQUIRE(rig.cmd("sampling.screen", 1));
+    CHECK(hears()); // LINE IN
+    REQUIRE(rig.cmd("sampling.set", kSmpSource, model::input::kCodeSpecial));
+    CHECK_FALSE(hears());
+    REQUIRE(rig.cmd("sampling.set", kSmpSource, model::input::kCodeLineL));
+    CHECK(hears());
+    REQUIRE(rig.cmd("sampling.set", kSmpSource, model::input::kCodeTrackFirst + 4));
+    CHECK_FALSE(hears());
+    CHECK(rig.view().settings[kSmpSource] == static_cast<float>(model::input::kCodeTrackFirst + 4));
+    REQUIRE(rig.cmd("sampling.screen", 0));
+    REQUIRE(rig.cmd("sampling.screen", 1)); // open again on a track: still not heard
+    CHECK_FALSE(hears());
+    REQUIRE(rig.cmd("sampling.screen", 0));
+}
+
+TEST_CASE("live take: one track sampled to a pad while the whole song plays, begun and ended on the bar lines",
+          "[track-source][live-stop]")
+{
+    using gui::screens::kLiveLength;
+    using gui::screens::kLiveMonitor;
+    using Buf = std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter>;
+    const auto tone = [](float level) {
+        constexpr int frames = 10 * 88200;
+        Buf b(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+        REQUIRE(b);
+        std::fill_n(dsp::writableChannel(b.get(), 0), frames, level);
+        return b;
+    };
+    const Buf song = tone(0.10f), vocoder = tone(0.30f); // freed after the engine, which holds them
+    Rig rig(scratch("track-source"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    const auto run = [&](std::int64_t frames) {
+        for (std::int64_t f = 0; f < frames; f += engine::kBlockFrames)
+        {
+            runBlock(host, 0.05f); // the microphone
+            rig.settle();
+        }
+    };
+    run(16 * engine::kBlockFrames);
+    REQUIRE(host.bridge().installSample(0, 0, song.get()));
+    REQUIRE(host.bridge().installSample(0, 1, vocoder.get()));
+    run(8 * engine::kBlockFrames);
+    REQUIRE(host.bridge().postNote({.pad = 1, .track = 1, .velocity = 127}));
+    run(40 * engine::kBlockFrames);
+    const float alone = host.engine().outputs().resampleTap(0)[engine::kBlockFrames - 1]; // the vocoder's level
+    REQUIRE(alone > 0.05f);
+    REQUIRE(host.bridge().postNote({.pad = 0, .track = 0, .velocity = 127}));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+
+    REQUIRE(rig.cmd("live.screen", 1));
+    REQUIRE(rig.cmd("sampling.set", kLiveMonitor, 1)); // the player hears the microphone too
+    REQUIRE(rig.cmd("sampling.set", kLiveLength, engine::taps::kLiveManual));
+    REQUIRE(rig.cmd("live.source", 3, model::input::kCodeTrackFirst + 1)); // track 4 records TRACK 2 OUT
+    CHECK(rig.view().liveSources[3] == model::input::kCodeTrackFirst + 1);
+    run(kBarFrames / 2);
+    const float master = host.engine().outputs().resampleTap(0)[engine::kBlockFrames - 1];
+    CHECK(master > alone + 0.05f); // the song and the microphone are in the master
+    REQUIRE(rig.cmd("live.arm", 0, 3));
+    run(2 * kBarFrames); // into the take's second bar
+    REQUIRE(static_cast<cap::LiveState>(rig.status().lane(3).liveState.load()) == cap::LiveState::Recording);
+    REQUIRE(rig.cmd("live.disarm", 0, 3));
+    run(kBeatFrames);
+    CHECK(static_cast<cap::LiveState>(rig.status().lane(3).liveState.load()) == cap::LiveState::Recording);
+    run(kBarFrames);
+    REQUIRE(rig.view().liveTrack == 3);
+    CHECK(rig.status().lane(3).liveLength.load() == 2 * kBarFrames);
+    const auto* take = rig.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
+    REQUIRE(take != nullptr);
+    CHECK(take->frames == 2 * kBarFrames + 2 * kBeatFrames); // a beat of margin either side
+    std::int64_t other = 0;
+    for (std::int64_t i = 0; i < take->frames; ++i)
+        for (int c = 0; c < take->channels; ++c)
+            other += std::abs(dsp::sampleAt(*take, c, i) - alone) > 2e-3f ? 1 : 0;
+    CHECK(other == 0); // the vocoder and nothing else
+    // The take loops on its track now: OVERDUB from its own track would record it again, from the vocoder's it adds one.
+    run(kBarFrames / 2);
+    REQUIRE(static_cast<cap::LiveState>(rig.status().lane(3).liveState.load()) == cap::LiveState::Looping);
+    REQUIRE(rig.cmd("live.source", 3, model::input::kCodeTrackFirst + 3));
+    CHECK_FALSE(rig.cmd("live.overdub", 4));
+    REQUIRE(rig.cmd("live.source", 3, model::input::kCodeTrackFirst + 1));
+    CHECK(rig.cmd("live.overdub", 4));
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
 TEST_CASE("live take: discard and project replacement revisit a lower free recording number",
           "[file-workflows]")
 {

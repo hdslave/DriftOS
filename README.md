@@ -584,8 +584,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   red with a bar showing REC LENGTH, or RECORDABLE below one beat and at MANUAL. Unsaved take names are red.
   In PLAY or TRACK pad mode, hit an empty SAMPLE pad to record. With RETRO off, it starts immediately
   outside a count-in while stopped, or at the next PATTERN QUANTIZE boundary during playback.
-  Hit the same pad again to finish early. While stopped, REC arms the track and waits for PLAY.
-  Each track has its own SOURCE for the session. Simultaneous recordings must share an input pair.
+  Hit the same pad again to finish early: the take ends on the next PATTERN QUANTIZE boundary (its tile blinks until
+  then), so it begins and ends on the grid. With PATTERN QUANTIZE OFF, or while stopped, it ends at once.
+  While stopped, REC arms the track and waits for PLAY.
+  Each track has its own SOURCE for the session. Simultaneous recordings must share an input pair, or one track.
   Use knob 1 to select the track and **SHIFT + knob 1** to set SOURCE. Set track 12 to LINE IN L
   and track 13 to LINE IN R, then hit both pads before the same bar line with PATTERN QUANTIZE set to BAR
   and playback running. [Record two mono takes](docs/quest/README.md#record-two-mono-takes-at-once)
@@ -596,8 +598,13 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Start playback and tap an empty Sample pad to arm it for the next start of that track's cycle. This setting uses
   the track's grid even if PATTERN QUANTIZE is set to another boundary. With RETRO on, the take ends at that
   boundary and captures one cycle of preceding audio. INPUT MONITOR (knob 6; SHIFT + knob 6 for MONITOR LEVEL) starts OFF.
+- **Sample one track while the whole song plays.** SOURCE also lists **TRACK 1 … 16 OUT** (the picker's ONE TRACK): that
+  track alone, after its FX and fader, without the other tracks, the SEND and MASTER FX or the monitored input. Print a
+  vocoder part to a pad over the running song, also with RETRO, OVERDUB and LOOP AFTER REC. A muted track records
+  silence. SAMPLING/EDIT has the same list. There the input is not heard while SOURCE is RESAMPLE or a track, so the
+  microphone stays out of a RESAMPLE take.
 - **LIVE SAMPLING overdub** is in the waveform view after a take is looping. Select an input source, then arm OVERDUB.
-  At the recorded tempo the pass starts at the next loop wrap. A stretched loop cannot overdub. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
+  Another track's output works too, the take's own does not. At the recorded tempo the pass starts at the next loop wrap. A stretched loop cannot overdub. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
 - **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON to capture what just played. With REC LENGTH below 32 BEATS,
   REC takes the latest completed window shown in the ring view. The window advances on each bar line for 4, 8 and
   16 BEATS, and on each beat for shorter lengths. With fresh input history, REC can arm for the first available

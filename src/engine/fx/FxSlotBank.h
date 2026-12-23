@@ -176,6 +176,15 @@ public:
     // The MASTER FX's own delay in frames (a look-ahead: COMPRESSOR's LOOK AHEAD, a plug-in's reported latency): every
     // running, unbypassed master slot's, summed. Audio thread (SamplingStage's RESAMPLE latency).
     int masterLatency() const noexcept { return busLatency(base::kMasterFxSlots); }
+    // The same of a track's insert FX (SamplingStage's track SOURCE).
+    int insertLatency(int track) const noexcept
+    {
+        int frames = 0;
+        for (int unit = 0; unit < kInsertUnits; ++unit)
+            if (const auto& p = slot(insertSlot(track, unit)); ! p.idle() && ! p.bypassed())
+                frames += p.latencySamples();
+        return frames;
+    }
     void skipSilentInserts(int track) noexcept
     {
         for (int unit = 0; unit < kInsertUnits; ++unit)

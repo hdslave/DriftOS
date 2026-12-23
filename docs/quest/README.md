@@ -446,11 +446,21 @@ Use LIVE SAMPLING to record two instruments connected to the left and right side
 
 1. Open **LIVE SAMPLING**. Use PLAY or TRACK pad mode and choose two empty SAMPLE tracks. Set **RETRO** to OFF and pick a **REC LENGTH**, for example 4 BEATS.
 2. Use knob 1 to select track 12. Hold SHIFT and turn the same knob to set **SOURCE** to LINE IN L. Repeat for track 13 with LINE IN R. Check the meters before recording. Knob 6 turns INPUT MONITOR on if you want to hear the input. Each track remembers its input for this session.
-3. Set UTILITY › PLAYBACK › SEQUENCE › PATTERN QUANTIZE to BAR. Return to LIVE SAMPLING and start playback. Hit both pads before the next bar line. Both tracks start recording there. Hit a pad again to finish just that take early.
+3. Set UTILITY › PLAYBACK › SEQUENCE › PATTERN QUANTIZE to BAR. Return to LIVE SAMPLING and start playback. Hit both pads before the next bar line. Both tracks start recording there. Hit a pad again to finish just that take early, on the next bar line.
 4. Tap a framed track or push the selector. Mono takes show one waveform and stereo takes show two. Use knob 4 (NUDGE) to move the loop within the recorded margin. Hold SHIFT for one frame per click. The pad and the saved project use the same window.
 5. **SAVE**, **RENAME** and **UNLOAD** act on the selected track. Choose **SAVE ALL LIVE TAKES** in the waveform view to keep all pending live takes across scenes.
 
 **Starting from stop.** Outside a count-in, a pad starts a forward recording immediately. Pressing REC instead arms the track until PLAY. Set COUNT IN to OFF, 1 BAR or 2 BARS on BPM/QUANTIZE beside LIVE QNT.
+
+### Sample one track while the song plays
+
+Record a single part to a pad, such as a vocoder you sing into, while every other track keeps playing.
+
+1. Open **LIVE SAMPLING** and select an empty SAMPLE track with knob 1. Tap **SOURCE**, choose **ONE TRACK** and pick the track to record, for example TRACK 5 OUT. You can also hold SHIFT and turn knob 1 past RESAMPLE.
+2. Set UTILITY › PLAYBACK › SEQUENCE › PATTERN QUANTIZE to BAR. Pick a **REC LENGTH**, or MANUAL to stop by hand.
+3. Start playback and hit the empty pad. The take starts on the next bar line. Perform the part. Hit the pad again to finish. The tile blinks and the take ends on the next bar line.
+
+You record the track after its FX and fader, without the other tracks or the SEND and MASTER FX. A muted track records silence, so keep it audible.
 
 ### Save a take or a selection
 

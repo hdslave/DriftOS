@@ -618,7 +618,7 @@ The track region supplies the table. Ordinary looping, reverse, individual slice
 
 Choose an unused Sample track and open TRACK MENU > SAMPLING/EDIT. This page records sound. A pad strike here still does the job of the current pad mode.
 
-1. Connect a line-level source to INPUT. Tap **SOURCE** or use knob 1. Pick LINE IN for stereo, L or R for one side, or an available USB pair or channel. For a sound already playing inside DriftOS, use RESAMPLE. Keep the return out of its own input.
+1. Connect a line-level source to INPUT. Tap **SOURCE** or use knob 1. Pick LINE IN for stereo, L or R for one side, or an available USB pair or channel. For the whole mix playing inside DriftOS, use RESAMPLE. For a single part of it, choose **ONE TRACK** and a track from TRACK 1 OUT to TRACK 16 OUT. Keep the return out of its own input.
 2. Play the loudest phrase. Watch the INPUT meter. Reduce the source level if it overloads. MONITOR LEVEL changes how loudly you listen. SOFT LIMITER can restrain peaks, but cannot repair an overloaded input.
 3. For a free take, set **REC QUANTIZE** off with SHIFT + knob 3. Set REC THRESHOLD off for an immediate start, a level from -60 to -20 dB to wait for sound, or PLAY to wait for transport. Watch the standby message.
 4. Use **REC LENGTH** for a timed take of up to eight bars. To align the start instead of using threshold, choose REC QUANTIZE at 1, 2, 4, 8 or 16 beats. Arm REC ahead of the chosen boundary.
@@ -626,7 +626,7 @@ Choose an unused Sample track and open TRACK MENU > SAMPLING/EDIT. This page rec
 
 **Play while it records.** Once REC is armed or running you can go to other tracks and pages, and change scene. The take goes on and lands on the track and scene where you pressed REC. HOME marks the track, and the top line shows **ARMED T04** or **REC T04** on every page. Tap that label to return to the take, then press REC to finish it or choose DROP THE TAKE. Once a finished take is saved or discarded, BACK returns to the page and track you left. With REC LENGTH off a take ends by itself after 32 seconds. Only one of these takes runs at a time, and its SOURCE stays fixed until it ends. On other pages REC still records steps.
 
-> RESAMPLE takes the whole mix. The input you monitor and any sound you audition on another page are in it too. That input stays audible until the take ends, even with INPUT MONITOR off in LIVE SAMPLING. To keep auditions out, set **SETTING > PREVIEW MONITOR > HEADPHONES** in BROWSE.
+> RESAMPLE takes the whole mix, with any sound you audition on another page. The input is not heard while SOURCE is RESAMPLE or a track, so a microphone stays out of the take, even with INPUT MONITOR on in LIVE SAMPLING. To record an input with the mix, play it through a THRU track ([[thru]]). To keep auditions out, set **SETTING > PREVIEW MONITOR > HEADPHONES** in BROWSE.
 
 > For a clean resample, first mute anything you want to exclude. Record a short test and listen with the original parts muted so you hear the recording only once.
 
@@ -668,12 +668,24 @@ SHIFT + TRACK opens LIVE SAMPLING on the current scene. Empty Sample tracks have
 
 1. In PLAY or TRACK mode, choose an empty track with knob 1. Use **SHIFT + knob 1** to choose SOURCE for this track. INPUT MONITOR starts off. Enable it with knob 6 if needed and set its level with SHIFT + knob 6.
 2. Set RETRO off, REC LENGTH to 4 BEATS, LOOP AFTER REC on and PATTERN QUANTIZE to BAR. Start playback. Strike the empty pad before beat one. Recording starts at the boundary. Play a one-bar phrase.
-3. Let the window finish or hit the same pad again to stop early. Listen to the loop against the beat. Push the selector or tap the framed track for waveform view. Use NUDGE to shift the window. The recording keeps a beat of margin on either side.
+3. Let the window finish or hit the pad again to end it on the next bar line. Listen to the loop against the beat. Push the selector or tap the framed track for waveform view. Use NUDGE to shift the window. The recording keeps a beat of margin on either side.
 4. Use SAVE for the selected take. In waveform view **RENAME**, **NORMALIZE** and **SAVE ALL LIVE TAKES** help finish the session. The last command includes other scenes. UNLOAD restores the previous assignment.
 
 ### Choose when to begin
 
 From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
+
+## Sample one track {onetrack}
+
+Sing into a vocoder or play a synth part and keep just that part, with every other track still running.
+
+1. Select an empty Sample track. Tap **SOURCE**, choose **ONE TRACK** and pick the track to record, for example TRACK 5 OUT. SHIFT + knob 1 reaches the tracks after RESAMPLE.
+2. Set PATTERN QUANTIZE to BAR and choose a REC LENGTH, or MANUAL to stop by hand. Start playback and hit the empty pad. The take starts on the next bar line.
+3. Perform the part. To finish by hand, hit the pad again. Its tile blinks and the take ends on the next bar line. With PATTERN QUANTIZE off, or while stopped, it ends at once.
+
+The take has the track after its inserts and fader. The other tracks, the SEND and MASTER effects and the monitored input are not in it. A muted track records silence. Several pads can record the same track at once, but not two different tracks.
+
+> To keep the whole mix, choose RESAMPLE as SOURCE. In LIVE SAMPLING, switch INPUT MONITOR off first, or the input you hear is in that take.
 
 ## Two inputs and an overdub {overdub}
 
@@ -683,8 +695,8 @@ A stereo cable can carry two independent mono performances. Give each side its o
 
 1. Feed a synth into the left input and percussion into the right. In LIVE SAMPLING select empty track 12, set SOURCE to LINE IN L, then select empty track 13 and set LINE IN R.
 2. Set a common length and BAR switching. With playback running, hit pads 12 and 13 before the same bar line. Confirm that each recorded waveform contains just one instrument.
-3. Mute them in turn. Pan or process the two tracks independently. Simultaneous takes must share one physical pair. The same principle works with the two channels of one USB pair.
-4. For another layer on a looping take, open waveform view, choose the input and arm **OVERDUB** at the take's original tempo. The pass starts at the next wrap. **UNDO LAYER** can recall up to eight earlier layer versions.
+3. Mute them in turn. Pan or process the two tracks independently. Simultaneous takes must share one physical pair, or record the same track. The same principle works with the two channels of one USB pair.
+4. For another layer on a looping take, open waveform view, choose the input or another track's output and arm **OVERDUB** at the take's original tempo. The pass starts at the next wrap. **UNDO LAYER** can recall up to eight earlier layer versions.
 
 > A stretched take cannot overdub. Return to its recording tempo and allow another pass. A following clock can keep a loop in stretch even when the rounded BPM looks right. Live source choices belong to this session.
 
@@ -1545,7 +1557,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Installation | [[install]], [[plugin]] |
 | Keyboard | [[keyboard]], [[platform]] |
 | LFO | [[lfo]], [[matrix]] |
-| Live sampling | [[live]], [[overdub]], [[retro]] |
+| Live sampling | [[live]], [[onetrack]], [[overdub]], [[retro]] |
 | Locks | [[locks]], [[clips]] |
 | Loop points | [[playback]], [[zoom]] |
 | LV2 | [[plugin]] |
@@ -1583,7 +1595,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Recovery | [[install]], [[project]] |
 | Render and stems | [[render]] |
 | Repeat | [[repeat]] |
-| Resample | [[stretch]], [[take]], [[render]] |
+| Resample | [[stretch]], [[take]], [[onetrack]], [[render]] |
 | Retrigger | [[offset]] |
 | Retroactive capture | [[retro]] |
 | Reverb | [[timefx]] |
