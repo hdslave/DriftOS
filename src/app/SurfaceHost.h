@@ -72,6 +72,12 @@ public:
     // move of its lane (domain::Recorder::motionMove) when domain::motionRecordable; while playing and not recorded, the
     // take-over of a lane that plays (domain::Recorder::takeOver).
     void motionGesture(std::string_view key, base::Scope scope, double value);
+    // The same for a parameter of a plug-in on (scene, track), whatever moved it (PluginHost::takeMotion, every UI frame
+    // before frame()). A track has room for base::kPluginLanes such lanes in a pattern: a move that finds none is not
+    // recorded, and a toast says so once.
+    void motionGesture(const domain::PluginTarget& target, int scene, int track, double value, double nowMs);
+    // Where the recorder's rests of plug-in lanes go (PluginHost::setMotionRest): `taken` a take-over, else a move.
+    std::function<void(int scene, int track, std::string_view key, bool taken, bool on)> restPluginLane;
 
     // The engine events that are not the recorder's (scene switches, MIDI, overloads …).
     std::function<void(const engine::EngineEvent&)> engineEvent;
@@ -120,6 +126,7 @@ private:
     std::vector<Lane> lanes_;
     bool changed_ = true;
     bool lampsAnimating_ = false;
+    double lanesFullMs_ = -1e12; // the last plug-in move the track had no lane for (one toast a gesture)
     std::uint16_t frozenBent_ = 0; // the frozen tracks the strip's PITCH last acted on (noticeFrozenPitch)
     surface::TrigFlashes trigFlashes_; // PAD TRIG FLASH: when the engine last triggered each track (paintLamps)
 };

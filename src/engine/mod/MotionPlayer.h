@@ -8,7 +8,8 @@
 //   playback   at each block start while the transport plays: the playhead in steps of the current pattern
 //              ((p0 − timing.patternStartPpq) / 0.25, wrapped to the pattern's length) evaluates every lane — linear
 //              between points (our choice), held before the first and after the last point; Enum / Bool destinations
-//              step (no interpolation). Block rate, like the LFO; the destination ramps where it is continuous.
+//              step (no interpolation; a plug-in's: pluginMotionAt). Block rate, like the LFO; the destination ramps
+//              where it is continuous.
 //   priority   Motion Overrides sit under the strip's (ModSource order): touching the strip beats the recording.
 //   release    transport stopped or paused, another pattern or scene, a lane removed: its contribution is cleared
 //              and the destination returns to its stored or locked value (our choice: motion plays only while the
@@ -22,6 +23,12 @@
 //              midiRows) for the MIDI stage, which sends it with each trigger in place of the stored value (a step
 //              lock wins on its note) and, while the pattern plays, whenever it changes (MidiStage::laneOut). Only
 //              lanes do this (an LFO or the strip on those rows still changes nothing).
+//   plug-ins   a lane of a plug-in's parameter (model/PluginMotion.h) is no modulation destination either: its value at
+//              the block, in the parameter's units, goes to the instance with the block's step locks and matrix offsets
+//              (pluginLanes, base::ClipBlock::motion), which plays it above the held lock and gives the parameter its
+//              own value back when the lane is gone (plugin::clap::Instance::syncClips). At most base::kPluginLanes a
+//              track. The instance also knows which of its parameters are being recorded, taken over or held on the
+//              plug-in's own screen (Instance::setMotionRest), so setLive and setTaken do not concern these lanes.
 //   take-over  REC off, a parameter moved while its lane plays (domain::Recorder::takeOver; ported from
 //              tristantinus's SP-16 APP, its own design) takes the lane over until the pass ends: the lane rests,
 //              the control is heard, and from the next pass (or another pattern, or STOP) it plays again (setTaken,
@@ -31,6 +38,7 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "base/PluginClips.h"
 #include "engine/BlockBuffers.h"
 #include "engine/BlockContext.h"
 #include "engine/mod/ModMatrix.h"
@@ -56,10 +64,19 @@ struct MotionLaneData
     bool seams = false;       // a MIDI row with two points at one step (FREEZE TO PATTERN's passes), set by buildMotion
     std::span<const MotionPoint> points;
 };
+// A lane of a plug-in's parameter.
+struct PluginMotionLane
+{
+    base::RouteTarget target;
+    bool stepped = false;
+    std::span<const MotionPoint> points;
+};
 struct MotionSet
 {
     int length = 16; // lint-ok: the pattern's steps (model::Pattern::length)
     std::span<const MotionLaneData> lanes;
+    std::span<const PluginMotionLane> plugins {};               // track by track
+    std::array<std::uint16_t, base::kTracks + 1> pluginFirst {}; // track t's are [pluginFirst[t], pluginFirst[t + 1])
 };
 
 // Message thread: the set of `pattern` in `scene` (null when it has no playable lane); destroyMotion frees it.
@@ -67,7 +84,14 @@ struct MotionSet
 const MotionSet* buildMotion(const model::Scene& scene, int pattern, int maxSteps = base::kStepsPerPattern);
 void destroyMotion(const MotionSet* set) noexcept;
 // A lane's value at `step` (exposed for the tests and the MOTION screen's preview).
-float motionValueAt(const MotionLaneData& lane, double step) noexcept;
+float motionValueAt(std::span<const MotionPoint> points, bool stepped, double step) noexcept;
+// The same for a lane of a plug-in's parameter: a stepped one holds its last value until its first point, as the pass
+// before left it. A button of the plug-in that springs back so plays where it was pressed, not at the pattern's start.
+float pluginMotionAt(std::span<const MotionPoint> points, bool stepped, double step) noexcept;
+inline float motionValueAt(const MotionLaneData& lane, double step) noexcept
+{
+    return motionValueAt(lane.points, lane.stepped, step);
+}
 // The MIDI rows a lane plays through the MIDI stage: PITCH BEND, AFTER TOUCH, CC1 P3–P6, CC2 P1–P6, CC3 / CC4 P1–P6
 // (in that order); −1 = not one.
 inline constexpr int kMidiMotionRows = 2 + 4 + 3 * base::kKnobs;
@@ -103,6 +127,10 @@ public:
     {
         return midi_[static_cast<std::size_t>(track & (kTracks - 1))][static_cast<std::size_t>(row % kMidiMotionRows)];
     }
+    // The tracks whose plug-ins have a lane value in this block, or had one in the last (it is given back now), and a
+    // track's values. Until the next process().
+    std::uint32_t pluginMask() const noexcept { return pluginTracks_ | pluginBefore_; }
+    std::span<const base::PluginMotion> pluginLanes(int track) const noexcept;
     // The lane slot (1/8 step of the pattern, as MOTION RECORD writes them) the block starts in; −1 = none playing.
     static constexpr int kSlotsPerStep = 8;
     int slot() const noexcept { return slot_; }
@@ -149,6 +177,10 @@ private:
     };
     std::array<Taken, kMaxTaken> taken_ {};
     int takenCount_ = 0;
+    std::array<base::PluginMotion, kTracks * base::kPluginLanes> pluginValues_ {}; // as the set's lanes
+    std::array<std::uint16_t, kTracks + 1> pluginFirst_ {};
+    std::uint32_t pluginTracks_ = 0, pluginBefore_ = 0;
+    void playPlugins(const MotionSet* set, double steps) noexcept;
     void endTakeOvers(const MotionSet* set, const BlockContext&, const BlockBuffers::Timing&) noexcept;
     std::array<Published, kMaxPublished> pub_ {};
     std::array<Published, kMaxPublished> next_ {};

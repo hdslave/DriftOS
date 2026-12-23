@@ -5,6 +5,8 @@
 // FILTER TYPE = TEXT lists matches across locations for "browse.search.<text>" (the search dialog's
 // GO). The browse.* preferences are a parameter layer (no catalogue rows), so the screen, its strip and the SETTING
 // popup read and write the same values.
+// Opened for a plug-in (the screen "plugin.browse", SamplePick.h) the same tree shows the plug-in's file as the
+// assigned one, greys out the types it cannot read and hands a loaded file to it instead of to the track.
 #include "app/SampleVolumes.h"
 #include "app/views/FileOrder.h"
 #include "app/views/FolderCounts.h"
@@ -139,6 +141,8 @@ enum LoadTo : int
     kFolderToTracks
 };
 
+constexpr int kPickFrames = 3; // a screen that opens is there by then
+
 struct Node : FileOrderKey
 {
     std::string alias;
@@ -186,6 +190,10 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     int pendingLoads = 0;
     bool rowsDirty = true;
     std::string rowAssignment;
+    // The file being chosen for a plug-in (sh.pick): what its rows, title and refusal say, and the screen's life.
+    bool picking = false, pickShown = false;
+    int pickWait = 0;
+    std::string pickAssigned, pickTitle, pickOnly;
 
     // TrackSamples drops completions for superseded loads. Release the busy state
     // when the last copy of the callback goes away, including cancellation.
@@ -540,9 +548,12 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     }
 
     // browse.resume, every entry to BROWSE: opens at the track's sample (its folder open, the file focused), else the
-    // tree as it was last left (the last folder browsed, this run), else the roots. TEXT keeps its hits and focus.
+    // tree as it was last left (the last folder browsed, this run), else the roots. TEXT keeps its hits and focus,
+    // except when choosing for a plug-in: that starts at the plug-in's file.
     void resume(int track)
     {
+        if (picking && ! query.empty())
+            return restore(folderTree, 0, assignedRow(sh.scene(), track & (base::kTracks - 1)));
         if (! query.empty())
         {
             view.focusRow = std::max(0, focus);
@@ -560,9 +571,11 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return -1;
     }
 
-    // The track's assigned file, as an alias path ("" = none).
+    // The track's assigned file, as an alias path ("" = none); while choosing for a plug-in, the plug-in's file.
     std::string assignedPath(int scene, int track) const
     {
+        if (picking)
+            return pickAssigned;
         const auto& p = sh.project();
         const auto& id = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].playback.sample;
         if (id.empty())
@@ -575,8 +588,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     std::string assignedRow(int scene, int track) const
     {
         const std::string model = assignedPath(scene, track);
-        if (model.empty())
-            return {};
+        if (model.empty() || picking)
+            return model;
         auto sampleRoots = library().roots();
         sampleRoots.bundle = host()->tracks().roots().bundle;
         const auto file = lib::resolveSamplePath(model, sampleRoots);
@@ -746,6 +759,82 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                         });
     }
 
+    // ---- choosing a file for a plug-in ----
+    void showPick(bool shown)
+    {
+        pickShown = shown;
+        if (! shown)
+            sh.endPick();
+        refreshPick();
+    }
+    // The rows, title and assigned mark follow sh.pick.
+    void refreshPick()
+    {
+        const bool now = sh.pick.has_value() && pickShown;
+        if (now != picking)
+        {
+            picking = now;
+            rowsDirty = true;
+            pickTitle.clear();
+            pickOnly.clear();
+            if (picking)
+            {
+                assignPick(sh.pick->current);
+                if (! sh.pick->label.empty())
+                    pickTitle = "LOAD TO " + upper(sh.pick->label);
+                for (const auto& type : sh.pick->types)
+                    pickOnly += (pickOnly.empty() ? "" : ", ") + upper(type);
+                if (! pickOnly.empty())
+                    pickOnly = "Only " + pickOnly + " files load here";
+            }
+        }
+    }
+    // Each frame: a choice whose screen never opened ends, and one that ended takes its screen along.
+    void followPick()
+    {
+        refreshPick();
+        if (! sh.pick || pickShown)
+            pickWait = 0;
+        else if (++pickWait > kPickFrames)
+            sh.endPick();
+        if (! sh.pick && pickShown && sh.ctx.host != nullptr && sh.ctx.host->current().id == "plugin.browse")
+            sh.ctx.host->open("track.plugin");
+    }
+    void assignPick(const fs::path& file)
+    {
+        sh.pick->current = file;
+        pickAssigned = file.empty() || host() == nullptr ? std::string {} : library().aliasPathOf(file).value_or("");
+    }
+    static std::string upper(std::string text)
+    {
+        for (auto& c : text)
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return text;
+    }
+    bool takes(const Node& n) const
+    {
+        if (! picking || ! sh.pick || sh.pick->types.empty())
+            return true;
+        const auto type = upper(n.file.extension().string());
+        return std::ranges::any_of(sh.pick->types, [&](const auto& t) { return type == "." + upper(t); });
+    }
+    bool loadPick(int row)
+    {
+        if (! picking || ! sh.pick || ! validRow(row))
+            return false;
+        const auto& n = nodes[static_cast<std::size_t>(row)];
+        if (n.folder || n.message || ! n.readable || ! takes(n))
+            return false;
+        host()->preview().stop();
+        const auto file = n.file;
+        std::string why;
+        if (sh.pick->load(file, why))
+            assignPick(file);
+        else
+            fail(file.filename().string(), why.empty() ? "The plug-in cannot use this file." : why);
+        return true;
+    }
+
     bool load(int track, int row, int to)
     {
         if (! validRow(row))
@@ -793,6 +882,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     void moved(const fs::path& source, const fs::path& target)
     {
+        if (std::string why; picking && sh.pick && sh.pick->current == source && sh.pick->load(target, why))
+            assignPick(target);
         const auto alias = library().aliasPathOf(target);
         for (auto& node : nodes)
             if (! node.folder && node.file == source)
@@ -824,6 +915,11 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             return false;
         const auto file = node.file;
         host()->preview().stop();
+        if (picking && sh.pick && sh.pick->current == file)
+        {
+            sh.toast("The plug-in uses this file");
+            return false;
+        }
         return sh.ctx.trashSample(file, [weak = weak_from_this(), file] {
             if (auto part = weak.lock())
             {
@@ -877,8 +973,10 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             if (n.level == 0 && n.folder && ! n.message)
                 r.badge = internal ? std::string_view("INTERNAL") : n.removable ? std::string_view("USB") : std::string_view {};
             r.assigned = ! n.folder && ! assigned.empty() && n.alias == assigned;
-            r.disabled = ! n.readable;
-            info[i] = {! n.folder && ! n.message && n.readable, n.seconds};
+            const bool file = ! n.folder && ! n.message;
+            const bool otherType = file && ! takes(n);
+            r.disabled = ! n.readable || otherType;
+            info[i] = {file && ! r.disabled, n.seconds, otherType};
         }
         view.rows = rows;
         view.info = info;
@@ -895,7 +993,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         const auto assigned = assignedPath(sh.scene(), sh.track());
         if (rowsDirty || assigned != rowAssignment)
             rebuildRows(assigned);
-        view.title = title;
+        view.title = picking && title.empty() ? pickTitle : title;
+        view.onlyTypes = pickOnly;
         view.freeSpace = freeSpace;
         view.assignedEmpty = assigned.empty();
         view.canRename = static_cast<bool>(sh.ctx.nameSample) && pendingLoads == 0;
@@ -968,7 +1067,7 @@ void registerBrowse(UiRouter& r, Shared& sh)
         if (auto browse = weak.lock(); browse && browse->host())
             browse->moved(from, to);
     };
-    r.addFrame([holder](double) {});
+    r.addFrame([holder](double) { holder->part->followPick(); });
     r.addView("browse", [part] { return static_cast<const void*>(part->fill()); });
     auto on = [&r, part](std::string_view id, auto fn) {
         r.addCommand(id, [part, fn](const gui::UiCommand& c) {
@@ -1005,6 +1104,11 @@ void registerBrowse(UiRouter& r, Shared& sh)
         return true;
     });
     on("browse.load", [](BrowsePart& p, const gui::UiCommand& c) { return p.load(c.a, c.b, c.c); });
+    on("browse.pick", [](BrowsePart& p, const gui::UiCommand& c) {
+        p.showPick(c.a != 0);
+        return true;
+    });
+    on("browse.loadPick", [](BrowsePart& p, const gui::UiCommand& c) { return p.loadPick(c.a); });
     on("browse.rename", [](BrowsePart& p, const gui::UiCommand& c) { return p.rename(c.a); });
     on("browse.trash", [](BrowsePart& p, const gui::UiCommand& c) { return p.trash(c.a); });
     on("browse.chop", [](BrowsePart& p, const gui::UiCommand& c) { return p.chop(c.a); });

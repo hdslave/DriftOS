@@ -508,3 +508,107 @@ TEST_CASE("clap: a process request a plug-in makes in its warm-up does not wake 
     CHECK(rig.fx->starts.load() == 2);
     rig.fx->localSequence = false;
 }
+
+TEST_CASE("clap: an instrument that takes TRANSPOSE is told before its first block, at a change, a reset and a restart",
+          "[plugin][clap][transpose]")
+{
+    Rig rig("test.synth.transpose", 1); // it sleeps once it is quiet
+    auto& inst = *rig.inst;
+    auto& fx = *rig.fx;
+    fx.releaseFrames = 0;
+    const auto on = plugintest::note(NK::On, 0, 60, 127, 1), off = plugintest::note(NK::Off, 0, 60, 0, 1);
+    CHECK(inst.takesTranspose());
+    rig.activate();
+    CHECK(fx.transposeCalls == 0); // not on the message thread
+    REQUIRE(inst.warmUp(2));       // its first blocks: 0, the track's value is not known yet
+    CHECK(fx.transposeCalls == 1);
+    CHECK(fx.transpose == 0);
+
+    // The value alone does not wake it; it has it before the note that does.
+    rig.audio.run([&] { inst.setTranspose(7); });
+    CHECK_FALSE(rig.block());
+    CHECK(fx.transposeCalls == 1);
+    REQUIRE(rig.block({on}));
+    CHECK(fx.transposeCalls == 2);
+    CHECK(fx.lastKey == 60);
+    CHECK(fx.lastPitch == 67);
+    rig.block();
+    rig.audio.run([&] { inst.setTranspose(7); });
+    rig.block();
+    CHECK(fx.transposeCalls == 2); // once a change
+    rig.audio.run([&] { inst.setTranspose(-12); });
+    rig.block({off, on});
+    CHECK(fx.transposeCalls == 3);
+    CHECK(fx.lastPitch == 48);
+    rig.audio.run([&] { inst.setTranspose(0); }); // back to 0 is a change too
+    rig.block({off, on});
+    CHECK(fx.transposeCalls == 4);
+    CHECK(fx.lastPitch == 60);
+
+    rig.audio.run([&] {
+        inst.setTranspose(5);
+        inst.resetNow();
+    });
+    CHECK(fx.resets == 1);
+    rig.block({on});
+    CHECK(fx.lastPitch == 65);
+    CHECK(fx.transposeCalls == 5);
+    rig.audio.run([&] { inst.resetNow(); }); // the same value: told again
+    rig.block({on});
+    CHECK(fx.lastPitch == 65);
+    CHECK(fx.transposeCalls == 6);
+
+    inst.requestRestart();
+    inst.idle(0);
+    rig.block();
+    inst.idle(1);
+    REQUIRE(inst.restarts() == 1);
+    REQUIRE(fx.activates == 2);
+    rig.block({on});
+    CHECK(fx.lastPitch == 65);
+    CHECK(fx.transposeCalls == 7);
+
+    CHECK(fx.untoldBlocks == 0);
+    CHECK(fx.wrongThread == 0);
+    CHECK(inst.hostThreadViolations() == 0);
+}
+
+TEST_CASE("clap: a wrong track-transpose struct counts as none, and a restart asks the plug-in again",
+          "[plugin][clap][transpose]")
+{
+    CHECK_FALSE(Rig("test.synth.clap").inst->takesTranspose());
+    CHECK_FALSE(Rig("test.synth.sequencer").inst->takesTranspose());
+    Rig rig("test.synth.transpose");
+    REQUIRE(rig.inst->takesTranspose());
+    rig.activate();
+    const auto on = plugintest::note(NK::On, 0, 60, 127, 1);
+    const auto restart = [&] {
+        rig.inst->requestRestart();
+        rig.inst->idle(0);
+        rig.block();
+        rig.inst->idle(1);
+        REQUIRE_FALSE(rig.inst->restartPending());
+    };
+    rig.audio.run([&] { rig.inst->setTranspose(3); });
+    REQUIRE(rig.block({on}));
+    CHECK(rig.fx->lastPitch == 63);
+    for (const int fault : {1, 2, 3}) // another version, too short, no callback
+    {
+        CAPTURE(fault);
+        rig.fx->transposeFault = fault;
+        auto fresh = Instance::create(rig.reg, plugintest::behaviourFixture(), "test.synth.transpose", Role::Instrument);
+        REQUIRE(fresh);
+        CHECK_FALSE(fresh.value()->takesTranspose());
+        restart();
+        CHECK_FALSE(rig.inst->takesTranspose());
+        const int calls = rig.fx->transposeCalls;
+        REQUIRE(rig.block({on})); // it plays on without, and is never called
+        CHECK(rig.fx->lastPitch == 60);
+        CHECK(rig.fx->transposeCalls == calls);
+    }
+    rig.fx->transposeFault = 0;
+    restart();
+    CHECK(rig.inst->takesTranspose());
+    REQUIRE(rig.block({on}));
+    CHECK(rig.fx->lastPitch == 63);
+}

@@ -40,6 +40,7 @@ struct FixtureIntrospect
     std::atomic<int> releaseFrames {128};        // the sound after a note off
     std::atomic<std::uint32_t> outputChannels {2};
     std::atomic<bool> localSequence {false};     // keep a local sequence running with the host stopped
+    std::atomic<float> drone {0.0f};             // a level it sounds at with no note held (× 0.5 L, × 0.25 R, × Gain)
     std::atomic<int> sequenceRestBlocks {0};    // play a pulse after this many silent blocks in PLAY
     std::atomic<bool> refuseActivate {false};    // activate() fails (counted in activates)
     std::atomic<bool> refuseInit {false};        // the plug-in's init() fails (not counted in inits)
@@ -58,6 +59,10 @@ struct FixtureIntrospect
     // of that process call (−1 / 0: not yet)
     std::atomic<double> sequenceStart {-1.0};
     std::atomic<std::uint32_t> sequenceStartFrames {0};
+    // test.synth.transpose: the value and number of set_transpose calls, the process() calls that came before the first
+    // of them after an activate() or reset(), the last note on's key with the value added (every synth: its own, 0
+    // without one), and the struct it offers: 0 good, 1 another version, 2 too short, 3 no callback
+    std::atomic<int> transpose {0}, transposeCalls {0}, untoldBlocks {0}, lastPitch {-1}, transposeFault {0};
 
     void reset() noexcept
     {
@@ -90,6 +95,7 @@ struct FixtureIntrospect
         releaseFrames = 128;
         outputChannels = 2;
         localSequence = false;
+        drone = 0.0f;
         sequenceRestBlocks = 0;
         refuseActivate = false;
         refuseInit = false;
@@ -105,5 +111,7 @@ struct FixtureIntrospect
         derivedSeed = -1.0;
         sequenceStart = -1.0;
         sequenceStartFrames = 0;
+        transpose = transposeCalls = untoldBlocks = transposeFault = 0;
+        lastPitch = -1;
     }
 };

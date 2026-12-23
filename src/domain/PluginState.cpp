@@ -173,22 +173,30 @@ bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::stri
         [](model::Project& p, const edit::StructuralChange& w) noexcept -> model::PluginInstrument&
         { return slots::trackOf(p, w).plugin; }, slots::trackChange(edit::Structure::PluginState, scene, track)};
     auto select = edit::makeSetValue("SELECT PLUGIN", slot, std::move(next), edit::Coalesce::No);
-    // Give each SCALE pad one drum regardless of the track's chord or strum.
-    // Initialise an untouched scale on first selection.
-    if (id == kFoundryId && now.id.empty() && target.midiScale == model::MidiScale {})
+    // Give each SCALE pad one drum regardless of the track's chord or strum. A scale the player changed stays.
+    const bool give = id == kFoundryId && target.midiScale == model::MidiScale {};
+    const bool take = now.id == kFoundryId && model::drums::isFoundryPadMap(target.midiScale);
+    if (give || take)
     {
-        model::MidiScale scale;
-        scale.type = model::scales::kDrumMap;
-        scale.rootNote = kFoundryPadRoot;
-        scale.drumMapName = "Foundry";
-        for (std::size_t pad = 0; pad < scale.drumNotes.size(); ++pad)
-            scale.drumNotes[pad] = static_cast<std::uint8_t>(kFoundryPadRoot + pad);
         auto group = std::make_unique<edit::CommandGroup>("SELECT PLUGIN");
         group->add(std::move(select));
-        group->add(edit::makeSetValue("DRUM MAP", midiScaleValue(scene, track), std::move(scale), edit::Coalesce::No));
+        group->add(edit::makeSetValue("DRUM MAP", midiScaleValue(scene, track),
+                                      give ? model::drums::foundryPadMap() : model::MidiScale {}, edit::Coalesce::No));
         return bus.execute(std::move(group));
     }
     return bus.execute(std::move(select));
+}
+
+std::unique_ptr<edit::Command> chooseDrumMap(const model::Project& project, int scene, int track)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return nullptr;
+    const auto& target = project.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    auto scale = target.midiScale;
+    if (! isFoundry(target) || scale.drumNotes != model::scales::kDefaultDrumNotes || ! scale.drumMapName.empty())
+        return nullptr;
+    model::drums::setFoundryPads(scale);
+    return edit::makeSetValue("SCALE", midiScaleValue(scene, track), std::move(scale), edit::Coalesce::No);
 }
 
 bool setHomePin(edit::CommandBus& bus, int scene, int track, int knob, std::string key)

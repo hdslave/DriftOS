@@ -913,6 +913,45 @@ TEST_CASE("MIDI SCALE reports the selected track's sequenced pitches", "[scale-l
     CHECK(hits.track == -1);
 }
 
+TEST_CASE("PLUGIN tracks flash the SCALE pads of their sequenced notes, on a DRUM MAP each drum its own", "[scale-lamps]")
+{
+    using model::LockSlot;
+    Rig r;
+    auto tx = engine::midi_rt::TxTrack {};
+    tx.notes = {60, 0, 0, 0};
+    midiTrack(r, 0, tx, TrackType::Plugin);
+    auto& router = r.e->router();
+    router.setPadMode(engine::notes::PadMode::Scale);
+    std::array<float, static_cast<std::size_t>(LockSlot::Count_)> values {};
+    engine::notes::LockSet locks {0, values.data()};
+    locks.set(static_cast<int>(LockSlot::MidiNote));
+    locks.set(static_cast<int>(LockSlot::MidiVelocity)); // 0: a plug-in's notes do not read it
+    const auto& hits = r.midi().scalePadHits();
+    const auto play = [&](int note, NoteSource source) {
+        values[static_cast<std::size_t>(LockSlot::MidiNote)] = static_cast<float>(note);
+        engine::notes::NoteEvent step;
+        step.kind = NoteKind::On;
+        step.source = source;
+        step.velocity = 100;
+        step.locks = &locks;
+        REQUIRE(router.push(step));
+        r.blocks(1);
+        std::uint32_t pads = 0;
+        for (int pad = 0; pad < base::kPads; ++pad)
+            if (hits.blocks[static_cast<std::size_t>(pad)] == r.e->blocks())
+                pads |= 1u << pad;
+        return pads;
+    };
+    CHECK(play(64, NoteSource::Sequencer) == 1u << 4); // CHROMATIC from 60
+    CHECK(play(64, NoteSource::Pad) == 0);             // a live note is the finger's
+    router.setTrackParam(0, 0, engine::notes::TrackField::MidiScaleType, static_cast<float>(model::scales::kDrumMap));
+    for (int pad = 0; pad < base::kPads; ++pad)
+        router.setDrumNote(0, 0, pad, 36 + pad);
+    CHECK(play(40, NoteSource::Sequencer) == 1u << 4);
+    CHECK(play(51, NoteSource::Retrigger) == 1u << 15);
+    CHECK(play(60, NoteSource::Sequencer) == 0);
+}
+
 TEST_CASE("sample SCALE flashes the pitches of sequenced sample notes", "[scale-lamps]")
 {
     using engine::notes::PadMode;
@@ -1033,7 +1072,8 @@ TEST_CASE("A.4 LENGTH: 0.25-64 STEP, default 1, the gate -> its paired Note Off"
         REQUIRE(on.size() == 1);
         REQUIRE(offs.size() == 1);
         CHECK(offs[0].bytes[1] == on[0].bytes[1]);
-        CHECK(offs[0].frame - on[0].frame == std::llround(static_cast<double>(steps) * 0.125 * kRate));
+        // Rounded down: a note never outlasts its steps, so its off comes before the next step's note.
+        CHECK(offs[0].frame - on[0].frame == static_cast<std::int64_t>(static_cast<double>(steps) * 0.125 * kRate));
     }
 }
 

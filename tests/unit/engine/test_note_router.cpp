@@ -413,6 +413,30 @@ TEST_CASE("notes.router: HALF restarts the envelope only on a sounding voice and
     CHECK(r->src(0).voice().position() == before + kBlockFrames); // the sample continues
 }
 
+TEST_CASE("notes.router: a SCALE pad struck for a held step sounds and is not recorded", "[notes][step-scale]")
+{
+    auto r = makeRig();
+    Sink sink;
+    r->router.setLiveHitSink(&sink);
+    r->router.setSelected(6);
+    r->router.setPadMode(PadMode::Scale, false, true);
+    r->router.pushLive(live(7, 90, 60, 7));
+    r->router.setPadMode(PadMode::Scale); // the step goes up before the pad sounds
+    r->block();
+    REQUIRE(r->router.blockEvents().size() == 1);
+    CHECK(r->router.blockEvents()[0].kind == NoteKind::On);
+    CHECK(r->router.blockEvents()[0].toStep); // REPEAT keeps the mark (Ribbon)
+    CHECK(sink.hits == 0);
+    r->router.pushLive(live(3, 90, 60, 3));
+    r->router.setPadMode(PadMode::Scale, false, true); // a step goes down after the strike
+    r->block();
+    CHECK(sink.hits == 1);
+    r->router.setPadMode(PadMode::Play, false, true); // a pad that plays its own track goes to no step
+    r->router.pushLive(live(2, 90, 60, 2));
+    r->block();
+    CHECK(sink.hits == 2);
+}
+
 TEST_CASE("notes.router: pad modes route pad hits (PAD-001/004), releases follow their press", "[notes]")
 {
     auto r = makeRig();

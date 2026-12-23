@@ -399,7 +399,7 @@ class App:
             elif (d.root / "hdslaveos-sp16").exists():
                 desc = "An older hdslaveOS-SP16 installation was found. Its files are kept."
             else:
-                desc = "Ready for a new installation. Existing files will not be erased."
+                desc = "Ready for a new installation. Your own files will not be erased."
         except Exception:
             desc = "Choose a USB stick." if self.disks else "No compatible stick found. Insert a FAT32 USB stick and choose Find USB."
         self.drive_hint.configure(text=desc)
@@ -527,21 +527,33 @@ class App:
             self.review_summary.configure(text=summary)
             self.review_notice.configure(text=notice)
             new = sum(c["old"] is None for c in plan.changes)
-            text = (f"Destination: {d.root}\n\n{new} new files  ·  {len(plan.changes)-new} replacements  ·  {len(plan.same)} already current\n"
-                    f"{len(plan.keep) + len(plan.conflicts)} existing release paths kept\n")
+            removed = sum(c["new"] is None for c in plan.changes)
+            text = (f"Destination: {d.root}\n\n{new} new files  ·  {len(plan.changes)-new-removed} replacements  ·  {len(plan.same)} already current\n"
+                    f"{len(plan.keep) + len(plan.conflicts) + len(plan.superseded)} existing release paths kept\n")
+            if removed:
+                text += f"Old files to remove: {removed}. Each has a new name in this release.\n"
             if "autoexec.bin" in plan.keep:
                 text += "\nNOTE: The existing boot menu is kept. Check it supports DriftOS before booting.\n"
             if plan.conflicts:
                 text += "\nNOTE: Conflicting untracked files are kept. Review these before booting.\n"
+            if plan.superseded:
+                text += ("\nNOTE: Old files are kept if Setup does not recognize them or their replacement is not "
+                         "installed.\n")
             for change in plan.changes:
-                if change["old"] is not None:
+                if change["new"] is None:
+                    text += f"\nBack up & remove: {change['name']} (replaced by {plan.replaced_by[change['name']]})"
+                elif change["old"] is not None:
                     text += "\nBack up & replace: " + change["name"]
             for name in plan.keep + plan.conflicts:
                 text += "\nKeep: " + name
+            for name in plan.superseded:
+                text += f"\nKeep: {name} (replaced by {plan.replaced_by[name]})"
             self.display(text)
             if not plan.changes and not self.result_warning:
                 self.result_head.configure(text="✓  You’re already up to date")
-                self.result_body.configure(text="Your USB stick already contains this release. Nothing needed to be written. Safely eject it before removing it.")
+                self.result_body.configure(text="Your USB stick already contains this release. Nothing needed to be written. Safely eject it before removing it."
+                                           + "".join(f"\n\nOld file kept: {name} (replaced by {plan.replaced_by[name]})"
+                                                     for name in plan.superseded))
                 self.backup_label.configure(text="")
                 self.status.set("No changes required.")
                 self.show_page(2)
@@ -567,19 +579,26 @@ class App:
         elif plan.other_build:
             verb, options = "another build", {"icon": "warning"}
             question = f"Replace DriftOS {p.version} on {d.label} ({d.root}) with another build of it?\n\n{OTHER_BUILD}"
-        if messagebox.askyesno("Confirm " + verb, question + "\n\nAll overwritten files are backed up. No folders are replaced.",
+        if messagebox.askyesno("Confirm " + verb, question + "\n\nAll overwritten and removed files are backed up. No folders are replaced.",
                                parent=self.w, **options):
             self.reviewed = None
             self.work(lambda: core.install(d.root, p, plan, self.backup,
                                            lambda: drives.confirm(d), self.report),
-                      self.complete, "Backing up files. Do not unplug your USB stick.")
+                      lambda done: self.complete(plan, done), "Backing up files. Do not unplug your USB stick.")
 
-    def complete(self, backup):
-        self.status.set("Files verified. No further action is needed in Setup.")
+    def complete(self, plan, done):
+        self.status.set("Files verified. " + ("Some old files are still on the stick." if done.kept else
+                                              "No further action is needed in Setup."))
         self.result_head.configure(text="✓  Files successfully verified" if not self.result_warning else "Files verified · check existing files")
         self.result_body.configure(text=("Some existing release files or the boot menu were kept. Check compatibility before booting." if self.result_warning else
                                          "1.  Safely eject the USB stick from your computer.\n\n2.  Start your SP-16 without the stick and wait for the stock home screen.\n\n3.  Insert the USB stick and select DriftOS."))
-        self.backup_label.configure(text=f"Backup on your computer:\n{backup}")
+        if done.kept:
+            text = "\n\nThese old files changed during the update or could not be removed:\n"
+            for name in done.kept:
+                text += f"{name} (replaced by {plan.replaced_by[name]})\n"
+            text += "The new files are installed. Choose Start over to try again, or delete the old files yourself."
+            self.result_body.configure(text=self.result_body.cget("text") + text)
+        self.backup_label.configure(text=f"Backup on your computer:\n{done.backup}")
         self.show_page(2)
 
     def recover(self):
@@ -592,9 +611,10 @@ class App:
             messagebox.showerror("Recovery", str(e), parent=self.w)
             return
         if messagebox.askyesno("Recovery", "Restore files from before the interrupted update? Changed user files will not be overwritten.", parent=self.w):
-            def done(_):
+            def done(left):
                 self.describe()
-                self.status.set("Recovery complete. The previous files have been restored.")
+                self.status.set("Recovery complete. The previous files have been restored."
+                                + (" Changed files were kept: " + ", ".join(left) if left else ""))
             self.work(lambda: core.recover(d.root, lambda: drives.confirm(d), self.report), done, "Recovering previous files…")
 
 

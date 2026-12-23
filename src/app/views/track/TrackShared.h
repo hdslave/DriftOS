@@ -4,6 +4,7 @@
 #pragma once
 
 #include "app/UiRouter.h"
+#include "app/views/track/SamplePick.h"
 #include "engine/notes/NoteRouter.h"
 #include "gui/core/UiState.h"
 #include "model/Enums.h"
@@ -84,6 +85,9 @@ struct Shared
     bool auditionLoop = false;
 
     TouchNote touchNote {*this};
+    // BROWSE chooses files for a plug-in while this is set (the screen "plugin.browse").
+    std::optional<SamplePick> pick;
+    void endPick();
 
     // The effects' key layer (set by registerEffects): MOTION and LFO name FX knobs with it.
     const FxKeys* fx = nullptr;

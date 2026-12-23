@@ -8,9 +8,12 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -29,6 +32,7 @@ struct BrowseRig
     std::vector<gui::TreeRowModel> rows;
     std::vector<gui::screens::BrowseRowInfo> info;
     int loads = 0, order = -1;
+    std::function<void(const gui::UiCommand&)> onCommand;
     std::vector<int> previews; // the rows of every "browse.preview" sent
     std::vector<int> toggles;  // the rows of every "browse.toggle" sent
 
@@ -52,6 +56,8 @@ struct BrowseRig
         cfg.values = &values;
         cfg.measure = &snapshot::measure;
         cfg.commands = [this](const gui::UiCommand& c) {
+            if (onCommand)
+                onCommand(c);
             if (c.id == "browse.load")
                 ++loads;
             if (c.id == "browse.setting")
@@ -124,6 +130,80 @@ TEST_CASE("browse: the focus landing on another file at the previewed row's inde
     rig.list({"clap.wav", "rim.wav"}, 2);
     rig.settle();
     CHECK(rig.previews.size() == sent + 1);
+}
+
+TEST_CASE("browse: opened for a plug-in it hands the file over, says what it cannot take and has no LOAD TO",
+          "[browse][sample-menu]")
+{
+    BrowseRig r;
+    std::vector<std::string> sent;
+    r.onCommand = [&](const gui::UiCommand& c) { sent.emplace_back(c.id); };
+    r.list({"kick.wav", "loop.mp3", "torn.wav"}, 3);
+    r.info[2] = {false, 0.1f, true};
+    r.info[3].loadable = false; // a WAV that cannot be read
+    r.rows[2].disabled = r.rows[3].disabled = true;
+    r.view.onlyTypes = "Only WAV files load here";
+    REQUIRE(r.shell->open("plugin.browse"));
+    r.settle();
+    REQUIRE(sent.size() >= 2);
+    CHECK(sent[0] == "browse.pick"); // before the tree opens: it opens at the plug-in's file
+    CHECK(sent[1] == "browse.resume");
+    const auto count = [&](std::string_view id) { return std::count(sent.begin(), sent.end(), id); };
+    const auto push = [&] {
+        r.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++r.now);
+        r.settle();
+    };
+    const auto drawn = [&](std::string_view text) {
+        for (const auto& c : r.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && r.dl.textOf(c) == text)
+                return true;
+        return false;
+    };
+    push();
+    CHECK(count("browse.loadPick") == 0);
+    CHECK_FALSE(drawn("Only WAV files load here")); // it is one
+    r.turn(-2);
+    push();
+    CHECK(count("browse.loadPick") == 1);
+    r.turn(1);
+    push();
+    CHECK(count("browse.loadPick") == 1);
+    CHECK(count("browse.load") == 0);
+    CHECK(drawn("Only WAV files load here"));
+    CHECK_FALSE(drawn("LOAD TO"));
+    REQUIRE(r.shell->open("track.browse"));
+    r.settle();
+    CHECK(count("browse.pick") == 2); // the choice ended
+    CHECK(drawn("LOAD TO"));
+}
+
+TEST_CASE("browse: a take opened from a plug-in's file choice, BACK returns to the plug-in on its own track",
+          "[browse][sample-menu]")
+{
+    BrowseRig r;
+    r.list({"kick.wav"}, 1);
+    r.shell->selectTrack(2);
+    REQUIRE(r.shell->open("track.plugin"));
+    REQUIRE(r.shell->open("plugin.browse"));
+    r.settle();
+    r.shell->state().take = {r.shell->state().scene, 4, true};
+    r.settle();
+    const gui::DrawCmd* chip = nullptr;
+    for (const auto& c : r.dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text && r.dl.textOf(c) == "REC T04")
+            chip = &c;
+    REQUIRE(chip != nullptr);
+    const auto x = static_cast<std::int16_t>(chip->rect.x / gui::touch::kToCanvas);
+    const auto y = static_cast<std::int16_t>(20 / gui::touch::kToCanvas);
+    for (const std::int16_t phase : {gui::touch::kDown, gui::touch::kUp})
+        r.shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0, x, y}, ++r.now);
+    r.settle();
+    REQUIRE(r.shell->current().id == "sampling.edit");
+    CHECK(r.shell->state().selectedTrack == 4);
+    r.shell->back();
+    r.settle();
+    CHECK(r.shell->current().id == "track.plugin");
+    CHECK(r.shell->state().selectedTrack == 2);
 }
 
 TEST_CASE("Browse touch scrolling cannot load the focused sample, and SORT offers Size and Time", "[file-workflows]")
