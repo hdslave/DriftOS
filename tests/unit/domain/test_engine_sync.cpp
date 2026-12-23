@@ -1067,6 +1067,8 @@ TEST_CASE("domain.sync: linked generators follow the assigned sample, GEN, role 
     tracks[0].seq.gen.kitRole = tracks[1].seq.gen.kitRole = Auto;
     r.bus.replaceProject(std::move(project));
     r.settle(16);
+    r.engine->transport().command(engine::TransportCmd{engine::TransportCmd::Play, 0.0}); // works the kit out
+    r.settle();
     const auto& hat = r.engine->sequencer().generative(0, 0);
     const auto& other = r.engine->sequencer().generative(0, 1);
     CHECK(hat.role == Closed);

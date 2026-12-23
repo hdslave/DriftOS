@@ -142,7 +142,8 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     const int t = track & kTrackMask;
     auto& previous = gen_[s][static_cast<std::size_t>(t)];
     const bool arrange = previous.role != g.role || previous.kitCell != g.kitCell || restyled(previous, g);
-    g.kit = previous.kit;
+    // The kit gives nothing to a voice without a role, and the flags below read what it gives before it is worked out.
+    g.kit = g.role > model::kit::Auto ? previous.kit : KitPart{};
     previous = g;
     performance_.dirty = true;
     ++kitRevision_;

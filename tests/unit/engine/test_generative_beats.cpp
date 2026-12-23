@@ -1119,6 +1119,43 @@ TEST_CASE("Two tracks that trade places leave the kit as it would be set up that
     CHECK(kick(kit, true) == kick(swapped, false));
 }
 
+TEST_CASE("A voice whose KIT is switched off while it plays leaves the kit at once", "[seq][generative][groove][roll]")
+{
+    using namespace seqtest;
+    // Without a kit, a roll hears only the tracks on its own grid. The hats here loop over 12 steps.
+    auto p = pattern(16, 2, {1, 3, 5, 7, 9, 11}, 90);
+    p.loops.length[2] = 12;
+    Kit kit{};
+    for (const std::size_t i : {0u, 1u})
+    {
+        GenerativeSettings s;
+        s.enabled = s.groove = true;
+        s.hits = 7;
+        s.seed = 3;
+        s.roll = i ? 100 : 0;
+        kit[i] = specFrom(s);
+    }
+    auto joined = kit;
+    joined[0].role = kit::Kick;
+    const auto rolls = [&](const Kit& first)
+    {
+        Rig r;
+        r.setPattern(0, 0, p);
+        install(r, first);
+        r.clock.play();
+        r.runUntilPpq(3.5);
+        r.seq.setGenerative(0, 0, kit[0]);
+        r.runUntilPpq(7.9);
+        r.hits.clear();
+        r.runUntilPpq(39.9);
+        std::vector<std::array<int, 4>> out;
+        for (const auto& h : r.of(NoteKind::On, 1))
+            out.push_back({static_cast<int>(h.frame), h.e.velocity, h.e.ratchet, h.e.ratchetSpeed});
+        return out;
+    };
+    CHECK(rolls(joined) == rolls(kit));
+}
+
 TEST_CASE("TRADE HITS barks after the backbeat AUTO MORPH has reached", "[seq][generative][groove][beat][perform]")
 {
     using namespace seqtest;
