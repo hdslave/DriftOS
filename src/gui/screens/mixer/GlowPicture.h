@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -26,6 +27,15 @@ inline std::uint32_t blendedPixel(std::uint32_t a, std::uint32_t b, std::uint32_
 }
 std::uint64_t nextPictureSerial() noexcept; // an Image's: never the same twice
 
+// A place on a picture, or as far as kFar from it: pixels from the middle of the top left one, in 16,384ths. (The way
+// from any one to any other fits an int, twice kFar and what a curve swings over it.)
+struct Spot
+{
+    static constexpr int kBits = 14, kOne = 1 << kBits;
+    static constexpr float kFar = 30000.0f;
+    int x = 0, y = 0;
+};
+
 class GlowPicture
 {
 public:
@@ -38,9 +48,8 @@ public:
     // The parts that stay, to fill after resize() or when the colours change; then settle().
     std::uint32_t& ground(int x, int y) noexcept { return ground_[index(x, y)]; }
     std::uint32_t& ink(int x, int y) noexcept { return ink_[index(x, y)]; }
-    // With a uniform beam, supply the panel and beam colours here instead of setting ink() per pixel. `plain`:
-    // every pixel's ground is the face (XY), so render() needs no ground check.
-    void settle(bool light, std::uint32_t face = 0, std::uint32_t beam = 0, bool plain = false);
+    // With a uniform beam, supply the panel and beam colours here instead of setting ink() per pixel.
+    void settle(bool light, std::uint32_t face = 0, std::uint32_t beam = 0);
     void clear() noexcept;
     void mirror(bool x, bool y) noexcept; // reflect the existing light, keeping its age and intensity
 
@@ -75,50 +84,83 @@ public:
             lit_[static_cast<std::size_t>(bottomRow + right)] = 1;
         }
     }
-    // Overlapping XY strokes keep their brightest coverage, so repeated passes do not widen the trace.
-    void stroke(float x, float y) noexcept
-    {
-        plot(x, y, [](std::uint16_t& g, float coverage) {
-            g = std::max(g, static_cast<std::uint16_t>(20000.0f * coverage));
-        });
-    }
-    // A whole segment with the same one-pixel tent: the coverage is 1 - distance to the segment, so a
-    // diagonal is as bright as a level line and no gap falls between sampled points. Joins share the
-    // endpoint's column, so a continuous run of these needs no round caps.
+    static constexpr int kStroke = 20000; // a stroke's light where it is brightest
+    // Strokes. Where they lie over each other the brightest stays, so that a figure drawn again gets no wider.
+    // A point, with that part of a stroke's light: shared by the four pixels it lies between; outside: nothing.
+    void dot(float x, float y, float part = 1.0f) noexcept;
+    // A line a pixel wide, bright on it and dark a pixel away, at any angle; one after the other makes a curve without
+    // gaps. What lies off the picture is left out, and one that goes nowhere burns no spot.
     void strokeLine(float x0, float y0, float x1, float y1) noexcept;
+    // Up to kLines of them, each from where the last one ends: from (x[0], y[0]) to (x[1], y[1]) … . Read in whole
+    // vectors from the second end on, up to three more than there are. Gives the pixels they are long, and a few for
+    // each.
+    static constexpr int kLines = 16;
+    // Steps of a way as curves, from sample n (x[n], y[n]) to the next: with s from −1 to 1, x is both[4 n] +
+    // both[4 n + 1] s + powersX[4 n] s² + … + powersX[4 n + 3] s⁵, and y the same from both[4 n + 2] on. All of it
+    // should be three pixels and more from the picture's edges: what is not, is drawn as lines.
+    struct Steps
+    {
+        const float *x, *y, *both, *powersX, *powersY;
+        const int* pieces;  // into how many each is cut, 1 … kMostPieces: about eight pixels or less, along its longer axis
+        const float* parts; // one of that many
+    };
+    static constexpr int kMostSteps = 16, kMostPieces = 64;
+    // Strokes `count` of them (up to kMostSteps), from the newest one back. All of a stroke's light for one that is no
+    // longer than `full` pixels, and as much less for a longer one. Gives about the pixels they are long.
+    int strokeSteps(const Steps& steps, int newest, int count, float full) noexcept;
+    struct Beam
+    {
+        float light = 0.0f; // for every pixel of a line's length, when it is no longer than
+        float full = 0.0f;  // so many pixels for each of its steps; for a longer one as much less
+        float least = 1.0f; // … but at least this part of it
+    };
+    // Of a stroke `light` is always kStroke. One too faint for a screen is left out.
+    int strokeWay(const float* x, const float* y, const float* steps, int lines, Beam beam) noexcept;
+    // Do four places of a way have the light of a stroke already? It goes (dx, dy) there; one that goes further than
+    // `fastest` has less, and is not asked about.
+    bool stroked(const float* x, const float* y, const float* dx, const float* dy, float fastest) const noexcept;
+    // Light that adds up on the same lines, as add() gives it.
+    int addWay(const float* x, const float* y, const float* steps, int lines, Beam beam) noexcept; // gives the same
     void render() noexcept;
 
     const Image& image() const noexcept { return image_; }
     bool glowing() const noexcept { return glowing_; }
 
 private:
-    template <class Lay> void plot(float x, float y, Lay lay) noexcept
+    struct Line // along its longer axis, from pixel to pixel; places across it and slopes in 65,536ths
     {
-        const auto end = static_cast<float>(side_ - 1);
-        if (! (x >= 0.0f && y >= 0.0f && x < end && y < end))
-            return;
-        const int ix = static_cast<int>(x), iy = static_cast<int>(y);
-        const float fx = x - static_cast<float>(ix), fy = y - static_cast<float>(iy);
-        auto* g = glow_.data() + index(ix, iy);
-        lay(g[0], (1 - fx) * (1 - fy));
-        lay(g[1], fx * (1 - fy));
-        lay(g[side_], (1 - fx) * fy);
-        lay(g[side_ + 1], fx * fy);
-        const int left = ix / kTile, right = (ix + 1) / kTile, top = iy / kTile * tiles_,
-                  bottom = (iy + 1) / kTile * tiles_;
-        lit_[static_cast<std::size_t>(top + left)] = lit_[static_cast<std::size_t>(top + right)] = 1;
-        lit_[static_cast<std::size_t>(bottom + left)] = lit_[static_cast<std::size_t>(bottom + right)] = 1;
-    }
+        int from, pixels, b, slope;
+        int fall, over; // a stroke's: the light it loses for a pixel across, and how much further than one it reaches
+        int light;      // a stroke's on it; of one that adds: for a pixel
+    };
+    template <bool Down, bool Whole, bool Adds> void draw(const Line& line) noexcept;
+    template <bool Down> void stroke(const Line& line) noexcept;
+    template <bool Down> void strokeShort(const Line& line) noexcept;
+    void dotOn(float x, float y, int light) noexcept;
+    int cutSteps(const Steps& steps, int newest, int count, float full) noexcept;
+    void strokeStraight(int piece) noexcept;
+    template <bool Whole, bool Adds>
+    int lines(const float* x0, const float* y0, const float* x1, const float* y1, const float* steps, int count,
+              const Beam& beam) noexcept;
+    template <bool Adds>
+    int way(const float* x, const float* y, const float* steps, int count, const Beam& beam) noexcept;
+    template <class Tile> void eachLit(Tile tile) const noexcept;
+    std::uint32_t renderBare(std::size_t at, int rows) noexcept;
     static constexpr int kTile = 8;
     std::size_t index(int x, int y) const noexcept { return static_cast<std::size_t>(y * side_ + x); }
 
     int side_ = 0, tiles_ = 0; // tiles_: a row's
-    bool light_ = false, glowing_ = false, plain_ = false;
+    bool light_ = false, glowing_ = false;
     std::uint32_t face_ = 0, beam_ = 0;
     std::array<std::uint32_t, 256> palette_ {};
     std::vector<std::uint32_t> ground_, ink_, pixels_;
-    std::vector<std::uint16_t> glow_;
-    std::vector<std::uint8_t> lit_;
+    static constexpr int kPast = 8;   // light is written eight pixels at a time: there are as many past the last one
+    std::vector<std::uint16_t> glow_; // the square, and those
+    std::vector<std::uint8_t> lit_, bare_; // a tile each: has light; is all face, with one beam for all of it
+    // The pieces strokeSteps() is at: where each begins, the last one's end, their middles, and how long one is for all of
+    // its light.
+    static constexpr std::size_t kMostPoints = static_cast<std::size_t>(kMostSteps) * kMostPieces + 8;
+    std::array<float, kMostPoints> pointsX_ {}, pointsY_ {}, middlesX_ {}, middlesY_ {}, limits_ {};
     Image image_ {};
 };
 } // namespace gui::screens

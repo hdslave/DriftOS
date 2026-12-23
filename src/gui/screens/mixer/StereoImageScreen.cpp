@@ -243,7 +243,7 @@ private:
         wavedMs_ = ctx.nowMs;
         take_ = w.first;
         drawnScope_ = w.serial;
-        trace_.step(w, {s.seconds, columns, s.trigger});
+        trace_.step(w, {s.seconds, columns, s.trigger, gain_.linear() * kWave.h / 4 / pixelOf(ctx)});
         const auto seconds = static_cast<float>(std::clamp(elapsed, 0.0, MasterMeterMotion::kStallMs) * 0.001);
         gainMoving_ = gain_.glide(s.gainDb, trace_.peak(), kAutoReach, seconds, snap);
     }
