@@ -346,6 +346,47 @@ TEST_CASE("film: every processor mixes the same picture", "[film]")
     CHECK(hash == 17104125105456219348ull);
 }
 
+TEST_CASE("film: the clock goes with the screen's refresh where it is near, else with the time", "[film]")
+{
+    const auto play = [](double hz, auto&& each)
+    {
+        PictureClock clock;
+        CHECK(clock.due(12345) == 0);
+        double now = 1000 - 0.8;
+        int seen = 0, ticks = 0;
+        clock.start(now, 1000.0 / 30);
+        for (int tick = 1; seen < kPictures; ++tick)
+        {
+            now = 1000 + tick * 1000.0 / hz + (tick % 3 - 1) * 0.8; // a tick is never quite on time
+            ++ticks;
+            const int due = clock.due(now);
+            if (due == seen)
+                continue;
+            each(due - seen, ticks);
+            clock.shown(now);
+            seen = due;
+            ticks = 0;
+        }
+        return now - 1000;
+    };
+    for (const double hz : {59.5, 60.0, 60.5}) // 59.5: the SP-16
+    {
+        CAPTURE(hz);
+        int uneven = 0;
+        const double end = play(hz, [&](int step, int ticks) { uneven += step != 1 || ticks != 2; });
+        CHECK(uneven == 0);
+        CHECK(end == Catch::Approx(kPictures * 2000.0 / hz).margin(1));
+    }
+    for (const double hz : {50.0, 72.0, 75.0, 144.0}) // 30 pictures a second do not fit: none is left out
+    {
+        CAPTURE(hz);
+        int skipped = 0;
+        const double end = play(hz, [&](int step, int) { skipped += step != 1; });
+        CHECK(skipped == 0);
+        CHECK(end == Catch::Approx(kPictures * 1000.0 / 30).margin(1000.0 / 30));
+    }
+}
+
 TEST_CASE("film: the player keeps its own time, shows HOME in the splash and ends", "[film][player]")
 {
     const base::threads::ThreadMap map;
@@ -365,7 +406,7 @@ TEST_CASE("film: the player keeps its own time, shows HOME in the splash and end
     int tick = 2;
     for (; tick < 1000 && show != Player::Show::Over; ++tick)
     {
-        const double now = 1000.0 + tick * 1000.0 / 60 + (tick % 3 - 1) * 1.5; // a tick is never quite on time
+        const double now = 1000.0 + tick * 1000.0 / 59.5 + (tick % 3 - 1) * 1.5; // a tick is never quite on time
         show = tick % 2 == 0 ? nextFrame(player, now) : player.frame(now);
         if (tick % 2 == 1)
             REQUIRE(show != Player::Show::Next); // two ticks a picture, always

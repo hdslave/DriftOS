@@ -91,7 +91,7 @@ Player::Show Player::frame(double nowMs)
     if (! firstAskedMs_)
         firstAskedMs_ = nowMs;
     const double pictureMs = 1000.0 / film_->rate();
-    const int due = ! startedMs_ ? 0 : static_cast<int>((nowMs - *startedMs_) / pictureMs);
+    const int due = clock_.due(nowMs);
     if (due >= shown())
     {
         APP_LOG_INFO("film", "over: %d of %d pictures shown", seen_, shown());
@@ -125,9 +125,10 @@ Player::Show Player::frame(double nowMs)
     }
     work_.notify_all();
     front_ = next;
-    // Its times lie a quarter of a picture before the screen's ticks, so that a tick a little early still finds it due.
-    if (! startedMs_)
-        startedMs_ = nowMs - pictureMs / 4;
+    if (clock_.started())
+        clock_.shown(nowMs);
+    else
+        clock_.start(nowMs, pictureMs);
     image_.pixels = front_->pixels.data();
     image_.width = image_.stride = static_cast<std::uint16_t>(kWidth);
     image_.height = static_cast<std::uint16_t>(kHeight);

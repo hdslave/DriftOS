@@ -18,6 +18,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -29,6 +30,34 @@
 
 namespace gui::film
 {
+// Which picture's time it is. The screen is asked at its own refresh, and few make 60 in a second: the SP-16's makes
+// 59.5. By the time alone, a picture would then be seen for one refresh or for three every second or so, not for two.
+// So the film goes with a screen that is this near; on the SP-16 it lasts a hundredth longer.
+class PictureClock
+{
+public:
+    void start(double nowMs, double pictureMs) noexcept
+    {
+        // The pictures' times lie a quarter of one before the ticks, so that a tick a little early still finds its own.
+        pictureMs_ = pictureMs;
+        startedMs_ = nowMs - pictureMs / 4;
+    }
+    bool started() const noexcept { return pictureMs_ > 0; }
+    int due(double nowMs) const noexcept { return started() ? static_cast<int>((nowMs - startedMs_) / pictureMs_) : 0; }
+    // A new picture was shown at this tick.
+    void shown(double nowMs) noexcept
+    {
+        const double since = (nowMs - startedMs_) / pictureMs_ - 0.25;
+        const double lateMs = (since - std::round(since)) * pictureMs_;
+        if (std::abs(lateMs) <= kNearMs)
+            startedMs_ += lateMs / 4; // softly: a tick is never quite on time
+    }
+
+private:
+    static constexpr double kNearMs = 3;
+    double startedMs_ = 0, pictureMs_ = 0;
+};
+
 class Player
 {
 public:
@@ -137,7 +166,8 @@ private:
     Frame* front_ = nullptr;
     Image image_;
     int seen_ = 0;
-    std::optional<double> firstAskedMs_, startedMs_;
+    std::optional<double> firstAskedMs_;
+    PictureClock clock_;
 
     std::array<base::os::Thread, 2> threads_; // last: they use everything above
 };
