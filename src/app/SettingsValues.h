@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -75,4 +76,15 @@ std::string_view stretchBackend(const gui::ParamSource* settings) noexcept;
 // BAR MODE (UTILITY › PLAYBACK › SEQUENCE, model/BarMode.h): the most steps a pattern plays and shows, 64 in 4 BARS,
 // 128 in 8 BARS and without settings.
 int maxPatternSteps(const gui::ParamSource* settings) noexcept;
+
+// AUTOSAVE (UTILITY › SYSTEM): whether timed recovery copies are written, and how long an unsaved edit waits for one.
+struct AutosaveChoice
+{
+    bool on = true;
+    double idleMs = 60000.0;
+};
+// The program's options come on top (app/Settings.h): `allowed` false (autosave=0) turns the copies off whatever the
+// screen says, `fixedIdleMs` (autosave_interval) replaces its minutes. OFF on the screen counts with both.
+AutosaveChoice autosaveChoice(const gui::ParamSource* settings, bool allowed = true,
+                              std::optional<double> fixedIdleMs = std::nullopt) noexcept;
 } // namespace app

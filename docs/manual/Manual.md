@@ -1345,7 +1345,7 @@ A project saves the music and references to its audio. Copy the samples too when
 
 ### Recovery and undo
 
-RESUME can reopen the working session. AUTOSAVE makes recovery copies. SAVE updates the named file.
+RESUME can reopen the working session. AUTOSAVE makes a recovery copy once a change has gone unsaved for 1 or 5 minutes. OFF stops these copies. SAVE updates the named file.
 
 Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back only after POWER or the exit to the boot menu, so SAVE it once.
 

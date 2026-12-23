@@ -31,6 +31,22 @@ int maxPatternSteps(const gui::ParamSource* settings) noexcept
     return model::maxSteps(mode);
 }
 
+AutosaveChoice autosaveChoice(const gui::ParamSource* settings, bool allowed,
+                              std::optional<double> fixedIdleMs) noexcept
+{
+    AutosaveChoice c;
+    if (settings != nullptr && settings->spec("settings.autosave") != nullptr)
+        switch (std::lround(settings->get("settings.autosave", 0))) // OFF, 1 min, 5 min
+        {
+            case 0: c.on = false; break;
+            case 2: c.idleMs = 300000.0; break;
+            default: break;
+        }
+    c.on = c.on && allowed;
+    c.idleMs = fixedIdleMs.value_or(c.idleMs);
+    return c;
+}
+
 SettingsValues::SettingsValues(std::filesystem::path file) : file_(std::move(file))
 {
     load();

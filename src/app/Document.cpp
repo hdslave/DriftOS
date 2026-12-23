@@ -1,5 +1,6 @@
 #include "app/Document.h"
 
+#include "app/SettingsValues.h"
 #include "base/Log.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
@@ -10,6 +11,7 @@
 #include "services/store/Bundle.h"
 
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <system_error>
 
@@ -344,6 +346,12 @@ std::vector<std::string> Document::start(double nowMs)
         autosave_.setProtection(protection_);
     }
     return log;
+}
+
+void Document::setAutosave(const AutosaveChoice& choice) noexcept
+{
+    autosave_.setEnabled(choice.on);
+    autosave_.setIdleInterval(choice.idleMs);
 }
 
 void Document::frame(double nowMs, bool playing)
@@ -688,8 +696,10 @@ base::Result<void> Document::prepareStandby()
 
 std::string Document::describe() const
 {
+    const auto seconds = std::lround(autosave_.idleInterval() / 1000.0);
     return name_ + (bundle_.empty() ? std::string(" (never saved)") : " at " + bundle_.string()) +
            (bus_.dirty() ? ", unsaved changes" : ", saved") + (readOnly() ? ", read-only" : "") + ", undo " +
-           std::to_string(bus_.history().undoDepth()) + "\n";
+           std::to_string(bus_.history().undoDepth()) + ", autosave " +
+           (autosave_.enabled() ? "after " + std::to_string(seconds) + " s" : "off") + "\n";
 }
 } // namespace app

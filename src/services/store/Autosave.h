@@ -70,9 +70,11 @@ public:
     Autosave(const Autosave&) = delete;
     Autosave& operator= (const Autosave&) = delete;
 
+    // Off: no timed copies. writeBlocking() still writes, and a copy that no longer holds anything unsaved still goes.
     void setEnabled(bool on) noexcept { enabled_ = on; }
     bool enabled() const noexcept { return enabled_; }
     void setIdleInterval(double ms) noexcept { config_.idleIntervalMs = ms; }
+    double idleInterval() const noexcept { return config_.idleIntervalMs; }
     // The project being edited (after new / open / save as / rename). The next copy is complete.
     void setTarget(std::string name, std::filesystem::path bundle);
     void setProtection(Protection protection) noexcept { protection_ = protection; }

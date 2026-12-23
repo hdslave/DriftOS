@@ -42,6 +42,8 @@
 
 namespace app
 {
+struct AutosaveChoice; // app/SettingsValues.h
+
 class Document
 {
 public:
@@ -60,6 +62,8 @@ public:
 
     // Opens what the resume state says (or starts a new project). Returns what happened, for the log.
     std::vector<std::string> start(double nowMs);
+    // UTILITY's AUTOSAVE (UI thread): off stops the timed copies. Leaving still keeps the unsaved changes in one.
+    void setAutosave(const AutosaveChoice& choice) noexcept;
     // UI thread, once per frame: observers, autosave, the resume watch.
     void frame(double nowMs, bool playing);
     // Saves the changed chunks to the bundle (a new project: Projects/<name>.sixteen, a free name).

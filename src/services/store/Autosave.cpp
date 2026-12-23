@@ -159,7 +159,7 @@ void Autosave::tick(double nowMs, bool playing)
 {
     if (job_ && job_->done.load(std::memory_order_acquire))
         finish();
-    if (! enabled_ || job_)
+    if (job_)
         return;
     if (! bus_.dirty())
     {
@@ -178,7 +178,7 @@ void Autosave::tick(double nowMs, bool playing)
         pendingSinceMs_ = nowMs;
     const double interval = playing ? std::max(config_.playingIntervalMs, config_.idleIntervalMs)
                                     : config_.idleIntervalMs;
-    if (nowMs - *pendingSinceMs_ >= interval)
+    if (enabled_ && nowMs - *pendingSinceMs_ >= interval)
         writeNow();
 }
 
