@@ -398,6 +398,39 @@ TEST_CASE("MOTION RECORD in the app: REC off, a finger on a control that plays t
     CHECK(rig.track().motion[0] == lane);
 }
 
+TEST_CASE("MOTION RECORD in the app: a take-over that ends while the instrument rings out leaves its lane playing",
+          "[app][plugin][motion][scene]")
+{
+    using plugin::clap::Instance;
+    auto project = song();
+    model::MotionLane lane;
+    lane.param = kX;
+    lane.points = {{0.0, 0.0, {}}, {15.9, 1.0, {}}};
+    lane.device = "Pad";
+    lane.name = "X";
+    project->scenes[0].tracks[0].motion.push_back(lane);
+    Rig rig(std::move(project));
+    rig.play();
+    rig.runTo(0.5);
+    rig.plugins->setMotionRest(0, 0, kX, Instance::MotionTaken, true);
+    rig.frames(2);
+    rig.pad().forget();
+    rig.frames(4);
+    REQUIRE(rig.pad().count[PadIntrospect::X] == 0);
+
+    auto& tracks = rig.plugins->tracks();
+    const auto* node = tracks.node(0, 0);
+    tracks.setScenes(1, -1); // its scene is left, and back before the instrument has rung out
+    REQUIRE_FALSE(tracks.live(0, 0));
+    REQUIRE(tracks.hasInstance(0, 0));
+    rig.plugins->setMotionRest(0, 0, kX, Instance::MotionTaken, false);
+    tracks.setScenes(0, -1);
+    REQUIRE(tracks.live(0, 0));
+    REQUIRE(tracks.node(0, 0) == node);
+    rig.frames(4);
+    CHECK(rig.pad().count[PadIntrospect::X] > 10);
+}
+
 TEST_CASE("MOTION RECORD in the app: the PLUGIN page's and HOME's encoders and an insert's plug-in record",
           "[app][plugin][motion]")
 {

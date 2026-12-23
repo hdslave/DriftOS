@@ -294,7 +294,7 @@ bool RemoteControls::resetParam(clap_id id)
     for (auto& g : gestures_)
         if (g.id == p->id && ! endGesture(g))
             return false;
-    if (inst_.value(p->id) == p->defaultValue)
+    if (inst_.value(p->id) == p->defaultValue && ! inst_.automated(p->id))
         return true;
     if (std::ranges::find(pad_.open, p->id) != pad_.open.end())
         return inst_.edit(p->id, p->defaultValue);
@@ -348,7 +348,9 @@ void RemoteControls::writePadValue(clap_id& open, clap_id id, double value, bool
 {
     const auto* p = inst_.param(id);
     const bool writable = p && ! p->hidden() && ! p->readOnly();
-    if (writable && inst_.value(id) != value)
+    // Automation plays over the own value: a finger that lands on just that one takes the control as well.
+    const bool lands = open == CLAP_INVALID_ID && inst_.automated(id);
+    if (writable && (inst_.value(id) != value || lands))
     {
         if (open == CLAP_INVALID_ID)
         {

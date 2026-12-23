@@ -439,6 +439,12 @@ double Instance::effectiveValue(clap_id id) const noexcept
     return value(id);
 }
 
+bool Instance::automated(clap_id id) const noexcept
+{
+    const auto* e = snapshot_ ? snapshot_->find(id) : nullptr;
+    return e != nullptr && e->base->active.load(std::memory_order_acquire);
+}
+
 void Instance::cacheValue(std::size_t index, double v) noexcept
 {
     values_[index] = v;
@@ -456,27 +462,42 @@ std::vector<ParamValue> Instance::clipBases() const
     return out;
 }
 
-bool Instance::ClipBase::echo(double read, double range) const noexcept
+bool Instance::ClipBase::echo(double read, double held, double range) const noexcept
 {
     const double near = 1.0e-6 * std::max(range, std::fabs(read)); // a plug-in may keep it as a float
-    return std::fabs(read - effective.load(std::memory_order_acquire)) <= near ||
-           std::fabs(read - before.load(std::memory_order_acquire)) <= near;
+    const double last = effective.load(std::memory_order_acquire);
+    if (std::fabs(read - last) <= near || std::fabs(read - held) <= near)
+        return true;
+    // The one before counts only while the last had not reached the plug-in yet.
+    return ! (std::fabs(held - last) <= near) && std::fabs(read - before.load(std::memory_order_acquire)) <= near;
+}
+
+std::vector<double> Instance::valuesUnderAutomation() const
+{
+    std::vector<double> out;
+    if (snapshot_ != nullptr && std::ranges::any_of(snapshot_->entries, [](const ParamSnapshot::Entry& e) {
+            return e.base->active.load(std::memory_order_acquire);
+        }))
+        pluginValues(out);
+    return out;
 }
 
 // A state or preset sets the own values of the parameters that automation plays over at the moment, too; the plug-in
 // holds them until the audio thread sends the automated ones again (loads_). A value that may be automation's own
 // leaves the own value as it was.
-void Instance::takeLoadedValues() noexcept
+void Instance::takeLoadedValues(std::span<const double> held) noexcept
 {
     settleTouches(); // what a finger held has been replaced
     if (snapshot_ != nullptr && paramsExt_ != nullptr && paramsExt_->get_value != nullptr)
         for (const auto& e : snapshot_->entries)
         {
+            const auto it = paramIndex_.find(e.id);
             double v = 0.0;
-            if (! e.base->active.load(std::memory_order_acquire) || ! paramsExt_->get_value(plugin_, e.id, &v) ||
-                ! std::isfinite(v) || e.base->echo(v, e.high - e.low))
+            if (it == paramIndex_.end() || ! e.base->active.load(std::memory_order_acquire) ||
+                ! paramsExt_->get_value(plugin_, e.id, &v) || ! std::isfinite(v))
                 continue;
-            if (const auto it = paramIndex_.find(e.id); it != paramIndex_.end())
+            const double was = it->second < held.size() ? held[it->second] : std::numeric_limits<double>::quiet_NaN();
+            if (! e.base->echo(v, was, e.high - e.low))
                 cacheValue(it->second, v);
         }
     loads_.fetch_add(1, std::memory_order_acq_rel);
@@ -937,7 +958,8 @@ int Instance::adoptPluginValues(std::span<const double> before, bool held)
         if (! paramsExt_->get_value(plugin_, params_[k].id, &v) || v == before[k] || ! std::isfinite(v))
             continue;
         if (const auto* e = snapshot_ ? snapshot_->find(params_[k].id) : nullptr;
-            e != nullptr && e->base->active.load(std::memory_order_acquire) && e->base->echo(v, e->high - e->low))
+            e != nullptr && e->base->active.load(std::memory_order_acquire) &&
+            e->base->echo(v, before[k], e->high - e->low))
             continue; // automation moved it meanwhile
         ++taken;
         recent_.remember(params_[k]);
@@ -1096,11 +1118,12 @@ base::Result<void> Instance::loadPreset(std::uint32_t kind, const std::string& l
     if (ext == nullptr || ext->from_location == nullptr)
         return base::Result<void>::failure("The plug-in cannot load presets", info_.id);
     presetError_.clear();
+    const auto held = valuesUnderAutomation();
     const char* loc = kind == CLAP_PRESET_DISCOVERY_LOCATION_FILE ? location.c_str() : nullptr;
     if (! ext->from_location(plugin_, kind, loc, loadKey.empty() ? nullptr : loadKey.c_str()))
         return base::Result<void>::failure(presetError_.empty() ? "The plug-in could not load the preset" : presetError_,
                                            location + " " + loadKey);
-    takeLoadedValues();
+    takeLoadedValues(held);
     refreshParams();
     noteStateChange();
     processRequested_.store(true, std::memory_order_release);
@@ -1239,9 +1262,10 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
         rd.pos += n;
         return static_cast<std::int64_t>(n);
     };
+    const auto held = valuesUnderAutomation();
     if (! stateExt_->load(plugin_, &is))
         return base::Result<void>::failure("The plug-in rejected the saved state", info_.id);
-    takeLoadedValues();
+    takeLoadedValues(held);
     refreshParams();
     edits_.fetch_add(1, std::memory_order_acq_rel); // another state, clean
     clearDirty();

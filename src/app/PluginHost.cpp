@@ -474,7 +474,13 @@ void PluginHost::setMotionRest(int scene, int track, std::string_view key, plugi
     const auto lane = model::pluginmotion::parse(key);
     if (! lane || scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return;
-    if (auto* inst = liveInsert(scene, track, lane->insert); inst != nullptr && inst->info().id == lane->plugin)
+    // Not only a live one: a rest also ends in an instance that rings out after its scene, which may come back.
+    plugin::clap::Instance* inst = nullptr;
+    if (lane->insert < 0)
+        inst = tracks_.hasInstance(scene, track) ? &tracks_.node(scene, track)->instance() : nullptr;
+    else if (auto* node = fx_.node(scene, engine::fxbank::insertSlot(track, lane->insert)))
+        inst = &node->instance();
+    if (inst != nullptr && inst->info().id == lane->plugin)
         inst->setMotionRest(track::parameterId(*inst, lane->parameter), why, on);
 }
 

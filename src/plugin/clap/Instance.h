@@ -74,6 +74,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -345,6 +346,7 @@ public:
     // sends at most one value a block, at its start, and none while it stays where it is.
     void syncClips(const base::ClipBlock&, int insert) noexcept;
     double effectiveValue(clap_id id) const noexcept; // message thread, includes active clips and matrix offsets
+    bool automated(clap_id id) const noexcept;        // message thread: something plays over its own value now
     // One value at `frame`, reported to the value cache like the plug-in's own changes (PARAM_VALUE; not used by the
     // engine, whose automation is syncClips). modulate = an offset in parameter units the plug-in applies on top without
     // storing it (PARAM_MOD; only for parameters whose flags have CLAP_PARAM_IS_MODULATABLE, checked by the caller on the
@@ -389,7 +391,8 @@ private:
     struct ClipBase
     {
         std::atomic<double> value {0};
-        std::atomic<double> effective {0}, before {0}; // what automation sent last, and before that
+        // What automation sent last, and before that (NaN: nothing yet).
+        std::atomic<double> effective {0}, before {std::numeric_limits<double>::quiet_NaN()};
         std::atomic<bool> played {false}, active {false};
         std::atomic<std::uint8_t> rest {0}; // MotionRest bits (main → audio)
         // The plug-in's gestures of it, counted by the audio thread: odd while one is open. The main thread settles
@@ -400,8 +403,8 @@ private:
             return static_cast<std::int32_t>(gesture.load(std::memory_order_relaxed) -
                                              settled.load(std::memory_order_acquire)) > 0;
         }
-        // It may be automation's value that is read back, not one the plug-in was given meanwhile.
-        bool echo(double read, double range) const noexcept;
+        // It may be automation's value that is read back, not one the plug-in was given since it held `held`.
+        bool echo(double read, double held, double range) const noexcept;
     };
     struct HeldClip
     {
@@ -490,7 +493,10 @@ private:
     void trackTouches();                    // the start of drainFromAudio()
     void settleTouches() noexcept;          // every gesture ends here, now
     void noteMoved(std::size_t index);      // for takeMoved()
-    void takeLoadedValues() noexcept;       // a state or preset was loaded, before refreshParams()
+    // Around the load of a state or preset: what the plug-in holds before it (empty: nothing is automated), and after
+    // it, before refreshParams(), the own values it brought.
+    std::vector<double> valuesUnderAutomation() const;
+    void takeLoadedValues(std::span<const double> held) noexcept;
     void discardClearedParamEdits();
     void pumpTimers(std::uint32_t nowMs);
     bool queueParam(OutputEvents::Param::Kind kind, clap_id id, double value) noexcept;
