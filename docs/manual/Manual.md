@@ -767,7 +767,7 @@ With SCALE on, all sixteen pads address the selected track. Start by finding two
 
 ### Map drum sounds
 
-**MAP** on MIDI SET SCALE loads GM or a device drum map from the MIDI guides. Pick the pad by touch or knob 1 and adjust its note with knob 3. The names and assignments save with the project.
+**MAP** on a note track's SET SCALE loads GM or a device drum map from the MIDI guides. Pick the pad by touch or knob 1 and adjust its note with knob 3. The names and assignments save with the project. Foundry brings its own map, with pad 1 as Bass Drum and pad 16 as Conga. FOUNDRY PADS in the MAP list restores it.
 
 ## Write and audition a chord {chords}
 

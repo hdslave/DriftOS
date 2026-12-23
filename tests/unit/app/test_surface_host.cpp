@@ -1325,6 +1325,22 @@ TEST_CASE("surface in the app: MIDI SCALE AREA moves by four degrees and keeps t
     CHECK(scale.degreeOffset == 0);
 }
 
+TEST_CASE("surface in the app: a DRUM MAP's SCALE pads have no root colour", "[foundry]")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[0];
+    track.type = GENERATE(model::TrackType::Plugin, model::TrackType::Midi);
+    track.midiScale.type = model::scales::kDrumMap;
+    r.bus.replaceProject(std::move(p));
+    const auto& performer = r.gui.surface().performer();
+    for (int pad = 0; pad < base::kPads; ++pad)
+        CHECK_FALSE(performer.scaleRoot(0, 0, pad));
+    r.gui.shell().values().set("midi.scale.type", r.gui.shell().state().trackScope(), 0);
+    CHECK(performer.scaleRoot(0, 0, 0));
+    CHECK(performer.scaleRoot(0, 0, 12));
+}
+
 TEST_CASE("NOTE overview drags independently and the next Pot 1 edit follows its note", "[note-touch]")
 {
     Rig r;
