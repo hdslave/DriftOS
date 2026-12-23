@@ -2465,3 +2465,37 @@ TEST_CASE("surface in the app: multi-step lock turns coalesce into 1 undo step, 
     r.tap(Control::Back); // inline editing was already cancelled, so BACK leaves at once
     CHECK(r.screen() == "home");
 }
+
+TEST_CASE("Track menu held step: chance follows knob six across focus changes", "[chance]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    gui::DrawList dl;
+    REQUIRE(shell.open("track.menu"));
+    shell.frame(dl, r.now);
+    r.tap(Control::Step2);
+    r.ev(Kind::Press, Control::Step2);
+    auto& values = shell.values();
+    float v = 0;
+    for (int condition : {1, 2, 11})
+    {
+        r.ev(Kind::Turn, Control::Knob6, 1);
+        REQUIRE(values.lockOf("seq.condition", 0, 2, v));
+        CHECK(v == condition);
+        REQUIRE(values.lockOf("seq.probability", 0, 2, v));
+        CHECK(v == 100);
+    }
+    r.ev(Kind::Turn, Control::Knob6, -4);
+    REQUIRE(values.lockOf("seq.condition", 0, 2, v));
+    CHECK(v == 0);
+    REQUIRE(values.lockOf("seq.probability", 0, 2, v));
+    CHECK(v == 99);
+    r.ev(Kind::Release, Control::Step2, 0);
+    CHECK(values.get("seq.probability", 0) == 100);
+    r.ev(Kind::Turn, Control::Selector, 1);
+    shell.frame(dl, r.now);
+    r.ev(Kind::Press, Control::Step2);
+    r.ev(Kind::Turn, Control::Knob6, -2);
+    REQUIRE(values.lockOf("seq.probability", 0, 2, v));
+    CHECK(v == 97);
+}

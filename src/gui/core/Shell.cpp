@@ -429,6 +429,9 @@ void Shell::resolveStrip()
             top = it->get();
     popupStrip_ = top != nullptr;
     const auto* selected = stripOverride_;
+    if (top == nullptr && state_.stepHeld > 0 && stripOwner_ != nullptr)
+        if (const auto* held = stripOwner_->heldStrip())
+            selected = held;
     if (selected == nullptr && stripOwner_ != nullptr && top == nullptr)
         selected = stripOwner_->contextualStrip();
     const auto& strip = selected != nullptr ? *selected : nav_.current().strip;

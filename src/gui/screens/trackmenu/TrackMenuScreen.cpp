@@ -443,8 +443,25 @@ public:
     }
 
     // --- StripOwner: the focused card's encoders ---------------------------------------------------------------
+    const StripSpec* heldStrip() const override
+    {
+        if (!chanceHeld())
+            return nullptr;
+        // Preserve the first five focused controls. SHIFT restores the card's original sixth parameter.
+        if (heldSource_ != boundStrip_)
+        {
+            heldSource_ = boundStrip_;
+            heldIndex_ ^= 1u;
+        }
+        auto& strip = heldStrips_[heldIndex_];
+        strip = boundStrip_ ? *boundStrip_ : kSeqStrip;
+        strip.columns.back() = "seq.probability";
+        return &strip;
+    }
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        if (key == "seq.probability")
+            return nullptr;
         if (boundStrip_ == &kNoteStrip)
             for (std::size_t i = 0; i < kChordColumns.size(); ++i)
                 if (key == kNoteStrip.columns[i])
@@ -455,6 +472,13 @@ public:
     }
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
+        if (column0 == 5 && chanceHeld())
+        {
+            const int choice = chance(state().heldPatternStep());
+            c.valueText = chanceLabel(choice);
+            c.locked = c.locked || choice > 100;
+            return;
+        }
         if (boundStrip_ == &kNoteStrip && host_ != nullptr)
         {
             if (const auto* v = host_->viewAs<ChordView>("chords"))
@@ -479,6 +503,27 @@ public:
     }
     bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
     {
+        if (column0 == 5 && chanceHeld())
+        {
+            const auto steps = state().heldPatternSteps();
+            std::array<ParamSource::LockEdit, base::kStepsPerPattern * 2> edits {};
+            std::size_t count = 0;
+            for (int i = 0; i < base::kStepsPerPattern; ++i)
+            {
+                if (!steps[i])
+                    continue;
+                const int before = chance(i + 1);
+                const int value = std::clamp(before + detents, 0, 103);
+                if (before == value)
+                    continue;
+                edits[count++] = {"seq.probability", i + 1, static_cast<float>(std::min(100, value))};
+                if (before > 100 || value > 100)
+                    edits[count++] = {"seq.condition", i + 1, value == 101 ? 1.f : value == 102 ? 2.f : value == 103 ? 11.f : 0.f};
+            }
+            if (count)
+                host_->values().setLocks(state().trackScope(), {edits.data(), count}, state().stepGesture);
+            return true;
+        }
         if (boundStrip_ == &kNoteStrip && host_ != nullptr)
             return host_->command({"chords.edit", static_cast<int>(ChordAction::MenuTurn), column0, detents});
         if (boundStrip_ == &amp::kStrip && host_ != nullptr)
@@ -1746,6 +1791,35 @@ private:
         return out.view();
     }
 
+    bool chanceHeld() const
+    {
+        return host_ && state().stepHeld > 0 && !state().shift && chain().sequence && !frozenHeld(kSeqItem);
+    }
+    int chance(int step) const
+    {
+        const auto scope = state().trackScope();
+        auto value = [&](std::string_view key) {
+            float v = 0;
+            if (step <= 0 || !host_->values().lockOf(key, scope, step, v))
+                v = host_->values().get(key, scope);
+            return static_cast<int>(std::lround(v));
+        };
+        const int percent = value("seq.probability");
+        if (percent == 100)
+        {
+            const int condition = value("seq.condition");
+            if (condition == 1 || condition == 2)
+                return 100 + condition;
+            if (condition == 11) // phase 4 of 4
+                return 103;
+        }
+        return percent;
+    }
+    static std::string_view chanceLabel(int value)
+    {
+        return value == 101 ? "1" : value == 102 ? "!1" : value == 103 ? "4:4" : "";
+    }
+
     void sequence(DrawList& dl, const UiContext& ctx, bool present) const
     {
         const auto& p = ctx.palette;
@@ -1758,12 +1832,14 @@ private:
         const bool held = frozenHeld(kSeqItem); // disabled: the print holds the notes
         draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kSeqItem);
         dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "SEQUENCE");
-        if (! held) // the track's trig PROBABILITY (knob 6 while the card has the focus)
         {
-            char prob[16]; // lint-ok: text size. "PROB 100%"
-            std::snprintf(prob, sizeof prob, "PROB %d%%",
-                          static_cast<int>(std::lround(trackParam(*host_, "seq.probability", state().selectedTrack, 100))));
-            dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, p.text2, prob);
+            char prob[24];
+            const int v = chance(state().heldPatternStep());
+            if (v > 100)
+                std::snprintf(prob, sizeof prob, "PROB %s", chanceLabel(v).data());
+            else
+                std::snprintf(prob, sizeof prob, "PROB %d%%", v);
+            dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, held ? p.text3 : p.text2, prob);
         }
         if (const auto* sv = host_->viewAs<SequenceView>("sequence"); ! held && sv != nullptr && sv->generative)
         {
@@ -1987,6 +2063,9 @@ private:
     mutable int deviceStripIndex_ = 0;
     mutable std::uint32_t drawnMidiFx_ = 0;
     mutable std::array<std::array<char, 40>, kMidiFxSlots> midiFxSummary_ {};
+    mutable std::array<StripSpec, 2> heldStrips_ {};
+    mutable std::size_t heldIndex_ = 0;
+    mutable const StripSpec* heldSource_ = nullptr;
     mutable const StripSpec* boundStrip_ = nullptr;
     mutable std::uint64_t pluginChanges_ = 0;
     mutable std::array<char, 96> pluginTitle_ {};

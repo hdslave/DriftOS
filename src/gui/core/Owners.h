@@ -62,6 +62,8 @@ class StripOwner
 {
 public:
     virtual ~StripOwner() = default;
+    // A held step may temporarily replace a focused card's bindings, including between frames.
+    virtual const StripSpec* heldStrip() const { return nullptr; }
     virtual const StripSpec* contextualStrip() const { return nullptr; }
     virtual std::string_view stripTab() const { return {}; }
     virtual bool activateStripTab() { return false; }
