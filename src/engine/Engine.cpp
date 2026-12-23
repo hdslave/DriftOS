@@ -811,6 +811,7 @@ void Engine::publishFeed() noexcept
     const auto row = arranger_.playing();
     feedAcc_.arrangerRow = row.row;
     feedAcc_.arrangerRemaining = row.remaining;
+    feedAcc_.arrangerRepeats = row.repeats;
     feedAcc_.chainActive = chain_.active();
     feedAcc_.chainNext = static_cast<std::int8_t>(chain_.next());
     feedAcc_.blocks = ctx_.blockIndex;

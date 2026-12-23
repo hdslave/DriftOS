@@ -251,12 +251,17 @@ void EngineSync::installMotion(const model::Project& project, int scene, std::ui
     }
 }
 
-void EngineSync::installArrangement(const model::Project& project)
+void EngineSync::installArrangement(const model::Project& project, std::span<const model::RowEdit> edits)
 {
+    rowEdits_.insert(rowEdits_.end(), edits.begin(), edits.end());
     auto plan = std::make_unique<engine::seq::ArrangementPlan>();
     engine::seq::buildArrangementPlan(project, *plan, maxSteps_);
+    plan->edits = rowEdits_;
     if (bridge_.install(InstallKind::Arrangement, 0, 0, std::move(plan)))
+    {
         ++stats_.arrangements;
+        rowEdits_.clear();
+    }
     else
         ++stats_.failed;
 }
@@ -345,6 +350,7 @@ void EngineSync::installProject(const model::Project& project)
             installPattern(project, s, p);
         installMotion(project, s);
     }
+    rowEdits_.clear(); // of the document before
     installArrangement(project);
     // A document starts with no pattern chain (the pattern keys' CHAIN belonged to the one that played before).
     if (! bridge_.install(InstallKind::Chain, 0, 0, std::make_unique<engine::seq::ChainPlan>()))
@@ -649,6 +655,6 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
         }
     }
     if (arrangement)
-        installArrangement(project);
+        installArrangement(project, changes.rowEdits());
 }
 } // namespace domain
