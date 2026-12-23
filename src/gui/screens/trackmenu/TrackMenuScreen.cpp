@@ -97,9 +97,10 @@ constexpr int kCards = kCardSlots + 1;
 constexpr float kMixerFloorDb = -60.0f;
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
-constexpr RectF kSequence {32, 448, 1216, 88}, kMotion {32, 544, 1216, 64};
-// With MIDI FX: SEQUENCE on the left, the three MIDI FX tiles on its right (8 lpx apart).
-constexpr RectF kSequenceMidiFx {32, 448, 568, 88};
+constexpr RectF kSequenceRow{32, 448, 1216, 88}, kMotion{32, 544, 1216, 64};
+constexpr RectF kSequence{32, 448, 1016, 88}, kGenerate{1056, 448, 192, 88};
+// With MIDI FX: SEQUENCE and GENERATE on the left, the three MIDI FX tiles on their right (8 lpx apart).
+constexpr RectF kSequenceMidiFx{32, 448, 416, 88}, kGenerateMidiFx{456, 448, 144, 88};
 constexpr int kMidiFxSlots = params::midifx::kSlots;
 constexpr RectF midiFxTile(int slot) noexcept
 {
@@ -135,9 +136,11 @@ constexpr StripSpec kPlaybackStrip {"PLAYBACK",
                                      "playback.loop", "track.triggerMode"}};
 // The SEQUENCE card puts the track's trig PROBABILITY (seq.probability) on knob 6, where users' notes on the custom
 // stock firmware place trig chance (its 6th encoder); a held step locks that step's chance instead.
-constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
-    kSeqStrip {"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
-    kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
+constexpr StripSpec kLfoStrip{"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
+    kSeqStrip{"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
+    kGenerateStrip{"GENERATE",
+                   {"seq.gen.on", "seq.gen.style", "seq.gen.feel", "seq.gen.roll", "seq.gen.woggle", "seq.gen.route"}},
+    kChainStrip{"DEVICE CHAIN", {}}, kMixerStrip{"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kNoteStrip {"NOTE", {"chords.lock", "chords.set", "chords.transpose", "chords.invert",
                                          "chords.voices", "chords.strum"}};
 constexpr std::array<ColumnSpec, base::kKnobs> kChordColumns {{
@@ -337,9 +340,11 @@ constexpr int kAs1Programs = 99;
 // The rotary visits the available header controls, actions, cards and sequence controls in screen order.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
               kNameItem = kMuteItem + 1, kSynthItem = kNameItem + 1, kFreezeItem = kSynthItem + 1,
-              kAudioInItem = kFreezeItem + 1, kMidiFx0 = kAudioInItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
-constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, kAudioInItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8,
-                               9, 10, 11, kSeqItem, kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
+              kAudioInItem = kFreezeItem + 1, kGenerateItem = kAudioInItem + 1, kMidiFx0 = kGenerateItem + 1,
+              kLastItem = kMidiFx0 + kMidiFxSlots - 1;
+constexpr int kFocusOrder[] = {
+    kFreezeItem, kMuteItem,     kNameItem, kAudioInItem, kSynthItem,   0,          1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    kSeqItem,    kGenerateItem, kMidiFx0,  kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner, public HoldOwner
 {
@@ -410,6 +415,8 @@ public:
         if (hasRack())
             drawRack(dl, ctx, colour);
         sequence(dl, ctx, c.sequence);
+        if (c.sequence)
+            generate(dl, ctx, colour);
         if (const auto* v = midiFx())
         {
             drawnMidiFx_ = v->changes + 1;
@@ -529,14 +536,16 @@ public:
         for (int i = 0; i <= kLastItem; ++i)
             if (frozenHeld(i) && contains(itemRect(i), x, y))
             {
-                host_->showToast(i == kSeqItem || isNoteCard(i) || i >= kMidiFx0 ? "Unfreeze to edit the notes"
-                                                                                   : "Unfreeze to edit the instrument");
+                host_->showToast(i == kSeqItem || isNoteCard(i) || i >= kGenerateItem
+                                     ? "Unfreeze to edit the notes"
+                                     : "Unfreeze to edit the instrument");
                 return true;
             }
             else if (focusable(i) && contains(itemRect(i), x, y))
             {
-                // The AUTOMATION bar and the name row (its dialog) open on the first tap.
-                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kSynthItem && i != kFreezeItem;
+                // GENERATE, the AUTOMATION bar and the name row (its dialog) open on the first tap.
+                const bool card = i >= kCard0 && i != kGenerateItem && i != kMotionItem && i != kNameItem &&
+                                  i != kSynthItem && i != kFreezeItem;
                 if (toggleBypass(i, state().shift))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
@@ -659,16 +668,17 @@ private:
     {
         if (hasRack() && i == kCard0 + rackCard())
             return rackRect();
-        return i < kCard0          ? actionRect(i)
-               : i == kSeqItem    ? sequenceRect()
-               : i >= kMidiFx0    ? midiFxTile(i - kMidiFx0)
-               : i == kMotionItem ? kMotion
-               : i == kMuteItem   ? kMuteModeHit
-               : i == kFreezeItem ? kFreeze
-               : i == kNameItem   ? (mode_ == 3 ? kNameHitSynth : kNameHit)
-               : i == kAudioInItem ? kAudioInHit
-               : i == kSynthItem  ? kSynthPreset
-                                  : cardRect(i - kCard0);
+        return i < kCard0           ? actionRect(i)
+               : i == kSeqItem      ? sequenceRect()
+               : i == kGenerateItem ? generateRect()
+               : i >= kMidiFx0      ? midiFxTile(i - kMidiFx0)
+               : i == kMotionItem   ? kMotion
+               : i == kMuteItem     ? kMuteModeHit
+               : i == kFreezeItem   ? kFreeze
+               : i == kNameItem     ? (mode_ == 3 ? kNameHitSynth : kNameHit)
+               : i == kAudioInItem  ? kAudioInHit
+               : i == kSynthItem    ? kSynthPreset
+                                    : cardRect(i - kCard0);
     }
     bool focusable(int i) const noexcept
     {
@@ -685,7 +695,7 @@ private:
             return midiFx() != nullptr;
         if (i < kCard0)
             return c.actions[static_cast<std::size_t>(i)].kind != AK::None;
-        if (i == kSeqItem || i == kMotionItem)
+        if (i == kSeqItem || i == kGenerateItem || i == kMotionItem)
             return c.sequence;
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
         return ! cd.id.empty() && ! cd.disabled;
@@ -743,6 +753,8 @@ private:
         }
         if (i == kSeqItem)
             return &kSeqStrip;
+        if (i == kGenerateItem)
+            return &kGenerateStrip;
         if (i == kMotionItem)
             return &kMotionStrip;
         if (i == kMuteItem)
@@ -892,9 +904,10 @@ private:
         }
         if (bypassedCard(i))
             return; // BYPASS OFF: a bypassed module's setting screen does not open (the manual's BYPASS button, p.36)
-        auto opens = i == kSeqItem      ? std::string_view("track.sequence")
-                     : i == kMotionItem ? std::string_view("track.motion")
-                                        : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
+        auto opens = i == kSeqItem        ? std::string_view("track.sequence")
+                     : i == kGenerateItem ? std::string_view("track.generate")
+                     : i == kMotionItem   ? std::string_view("track.motion")
+                                          : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
         if (opens == "track.plugin" && ! holdsPlugin())
         {
             host_->open("plugin.select"); // the picker stays on this screen, with no return focus to save
@@ -1217,6 +1230,7 @@ private:
         return v != nullptr && v->takes ? v : nullptr;
     }
     RectF sequenceRect() const { return midiFx() != nullptr ? kSequenceMidiFx : kSequence; }
+    RectF generateRect() const { return midiFx() != nullptr ? kGenerateMidiFx : kGenerate; }
 
     // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in
     // warn at the right (the name in text-3 then); BYPASS mode: the warn outline on a slot that holds an effect.
@@ -1272,15 +1286,16 @@ private:
     }
 
     // A frozen track's print holds its instrument and its notes until UNFREEZE: the PLUGIN card, PRESETS, SELECT
-    // PLUGIN, SET SCALE, NOTE, SEQUENCE and the MIDI FX tiles are drawn disabled, the focus passes them and a tap says why.
-    // FX, MIXER, LFO, MOTION, MOTION RECORD, MUTE MODE and the name stay live: they act on the print.
+    // PLUGIN, SET SCALE, NOTE, SEQUENCE, GENERATE and the MIDI FX tiles are drawn disabled, the focus passes them and a
+    // tap says why. FX, MIXER, LFO, MOTION, MOTION RECORD, MUTE MODE and the name stay live: they act on the print.
     bool frozenHeld(int i) const
     {
         if (mode_ != kPluginMode || ! hasFrozenClip())
             return false;
         const bool instrument = i >= kCard0 && i < kSeqItem &&
                                 chain().cards[static_cast<std::size_t>(i - kCard0)].strip == &kPluginStrip;
-        if (instrument || i == kSeqItem || isNoteCard(i) || (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
+        if (instrument || i == kSeqItem || i == kGenerateItem || isNoteCard(i) ||
+            (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
             return true;
         if (i < 0 || i >= kCard0)
             return false;
@@ -1758,7 +1773,7 @@ private:
         const auto r = sequenceRect();
         if (! present)
         {
-            ModuleCard::emptyPlace(dl, ctx, r, tk::radiusM);
+            ModuleCard::emptyPlace(dl, ctx, kSequenceRow, tk::radiusM);
             return;
         }
         const bool held = frozenHeld(kSeqItem); // disabled: the print holds the notes
@@ -1770,13 +1785,6 @@ private:
             std::snprintf(prob, sizeof prob, "PROB %d%%",
                           static_cast<int>(std::lround(trackParam(*host_, "seq.probability", state().selectedTrack, 100))));
             dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, p.text2, prob);
-        }
-        if (const auto* sv = host_->viewAs<SequenceView>("sequence"); ! held && sv != nullptr && sv->generative)
-        {
-            const RectF badge {r.right() - 78, r.y + 5, 62, 18};
-            dl.fill(badge, p.noir ? p.text2 : theme::trackColour(state().selectedTrack), tk::radiusXs);
-            dl.text(badge.x + badge.w / 2, CapMid {badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption,
-                    theme::trackLabelInk(p), "GEN ON");
         }
         dl.fill({r.x + 16, r.y + 26, r.w - 32, 54}, p.surface1, tk::radiusS);
         const float ix = r.x + 32, iw = r.w - 64;
@@ -1804,6 +1812,36 @@ private:
                     dl.fill({ix + iw * static_cast<float>(i) / kSteps + 2, r.y + 75, iw / kSteps - 4, 2}, p.accent);
         }
         if (focus_ == kSeqItem)
+        {
+            draw::focusRing(dl, p, r, tk::radiusM);
+            ModuleCard::cornerTriangle(dl, r, p.accent);
+        }
+    }
+
+    // The way into GENERATE: whether the track generates its hits, and from which rhythm.
+    void generate(DrawList& dl, const UiContext& ctx, std::uint32_t colour) const
+    {
+        const auto& p = ctx.palette;
+        const auto r = generateRect();
+        const bool held = frozenHeld(kGenerateItem);
+        const auto* v = host_->viewAs<SequenceView>("sequence");
+        const bool on = ! held && v != nullptr && (v->generative || v->genFrozen);
+        draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kGenerateItem);
+        const float mid = r.x + r.w / 2;
+        dl.text(mid, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "GENERATE");
+        const RectF well{r.x + 12, r.y + 26, r.w - 24, 54};
+        dl.fill(well, p.surface1, tk::radiusS);
+        const std::string_view rhythm = ! on ? "" : v->genFrozen ? "FROZEN" : v->genCell;
+        const float line = on ? well.y + 17 : well.y + well.h / 2;
+        draw::toggleLamp(dl, p, {mid - 28, line - 6, 22, 12}, on, colour, held);
+        dl.text(mid + 4, CapMid{line}, Align::Left, TextStyleId::Label,
+                on     ? p.text1
+                : held ? p.text3
+                       : p.text2,
+                on ? "ON" : "OFF");
+        if (on)
+            dl.text(mid, CapMid{well.y + 39}, Align::Centre, TextStyleId::Caption, p.text2, rhythm);
+        if (focus_ == kGenerateItem)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
             ModuleCard::cornerTriangle(dl, r, p.accent);

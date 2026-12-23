@@ -33,14 +33,53 @@ constexpr double swingDelay(int repeat, double swing) noexcept
 
 // Printed roll shapes are saved IDs. Their time is measured from the main hit, as a
 // percentage of one retrigger interval. The original hit always keeps its velocity.
-enum Roll : unsigned char { Straight, Ghost, Lift, Answer, Pickup, Turn };
+// Rise builds into the next beat from a soft first hit, Fall dies away after a strong one. Both keep even time.
+// Drag is two soft strokes and a loud one, Gallop leaves a hole after the first, Bounce falls and comes back halfway.
+enum Roll : unsigned char
+{
+    Straight,
+    Ghost,
+    Lift,
+    Answer,
+    Pickup,
+    Turn,
+    Rise2,
+    Rise3,
+    Rise4,
+    Fall2,
+    Fall3,
+    Drag3,
+    Gallop3,
+    Bounce3
+};
+inline constexpr int kLastRoll = Bounce3;
 struct Stroke
 {
     int time, velocity;
 };
 constexpr int strokes(int shape) noexcept
 {
-    return shape == Ghost || shape == Lift ? 2 : shape == Answer || shape == Pickup ? 3 : shape == Turn ? 4 : 0;
+    switch (shape)
+    {
+    case Ghost:
+    case Lift:
+    case Rise2:
+    case Fall2:
+        return 2;
+    case Answer:
+    case Pickup:
+    case Rise3:
+    case Fall3:
+    case Drag3:
+    case Gallop3:
+    case Bounce3:
+        return 3;
+    case Turn:
+    case Rise4:
+        return 4;
+    default:
+        return 0;
+    }
 }
 constexpr Stroke stroke(int shape, int k) noexcept
 {
@@ -51,6 +90,22 @@ constexpr Stroke stroke(int shape, int k) noexcept
     case Answer: return k == 1 ? Stroke{92, 64} : Stroke{211, 43};
     case Pickup: return k == 1 ? Stroke{113, 49} : Stroke{203, 83};
     case Turn: return k == 1 ? Stroke{114, 47} : k == 2 ? Stroke{209, 65} : Stroke{287, 88};
+    case Rise2:
+        return {100, 124};
+    case Rise3:
+        return k == 1 ? Stroke{100, 118} : Stroke{200, 142};
+    case Rise4:
+        return k == 1 ? Stroke{100, 114} : k == 2 ? Stroke{200, 132} : Stroke{300, 154};
+    case Fall2:
+        return {100, 58};
+    case Fall3:
+        return k == 1 ? Stroke{100, 66} : Stroke{200, 44};
+    case Drag3:
+        return k == 1 ? Stroke{100, 88} : Stroke{200, 160};
+    case Gallop3:
+        return k == 1 ? Stroke{200, 84} : Stroke{300, 136};
+    case Bounce3:
+        return k == 1 ? Stroke{100, 46} : Stroke{200, 72};
     default: return {k * 100, 100};
     }
 }

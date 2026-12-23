@@ -6,6 +6,78 @@
 
 namespace engine::seq
 {
+// What a voice does at one point of its grid on its own, before the rest of the kit has a say. It follows from the
+// voice's settings and the point alone, whatever is written or audible there.
+struct KitPoint
+{
+    bool hit = false, react = false, kept = false;
+    bool layers = false; // doublesSnare()
+    KitOption option = KitOption::None;
+
+    // Nothing can sound here unless the player wrote a step: decide() would answer with silence.
+    bool rests(const GenSpec& g) const noexcept
+    {
+        return ! hit && option == KitOption::None && ! (react && listens(g) && g.relation <= 2);
+    }
+    static KitPoint of(const GenSpec& g, int phase, int span, GenClock point, std::uint64_t seed, std::uint64_t starts,
+                       RandomHalf* half) noexcept
+    {
+        KitPoint p;
+        if (! g.enabled)
+            return p;
+        const bool moving = g.shaped() || (! g.kit.now.hits && g.cell == model::kGenCellRandom) || movesCell(g);
+        p.hit = moving ? landAt<true>(g, g.part, phase, span, point, seed, starts, half).hit
+                       : cellHit(g, g.hits, cellSteps(g, span), g.rotate, g.part, phase, point, seed, starts);
+        p.react = g.route != 1 && responds(g, phase, point);
+        if (p.react && ! p.hit && ! listens(g))
+            p.option = kitOption(g, phase, span, point);
+        p.kept = keepsStep(g, phase, point);
+        p.layers = p.hit && doublesSnare(g, phase, point);
+        return p;
+    }
+};
+// The points a track was asked for last. The window looks one step back and one ahead, and the track itself asks before
+// it plays, so playback meets each point four times and works it out once.
+class KitMemory
+{
+public:
+    KitPoint at(const GenSpec& g, int phase, int span, GenClock point, std::uint64_t seed, std::uint64_t starts,
+                RandomHalf* half) noexcept
+    {
+        for (const auto& known : points_)
+            if (known.tick == point.tick && known.phase == phase && known.span == span && known.stride == point.stride)
+                return known.point;
+        const auto away = [&](const Known& known) { return std::abs(known.tick - point.tick); };
+        auto* oldest = &points_[0];
+        for (auto& known : points_)
+            if (away(known) > away(*oldest))
+                oldest = &known;
+        *oldest = {point.tick, phase, span, point.stride, KitPoint::of(g, phase, span, point, seed, starts, half)};
+        return oldest->point;
+    }
+    // Call it before at(): other settings or another run make every point new.
+    void follow(const GenSpec& g, std::uint64_t seed, std::uint64_t starts) noexcept
+    {
+        if (seed == seed_ && starts == starts_ && sameBytes(g, spec_))
+            return;
+        spec_ = g;
+        seed_ = seed;
+        starts_ = starts;
+        points_ = {};
+    }
+
+private:
+    struct Known
+    {
+        long long tick = 0;
+        int phase = -1, span = 0, stride = 0; // no point yet
+        KitPoint point{};
+    };
+    GenSpec spec_{};
+    std::uint64_t seed_ = 0, starts_ = 0;
+    std::array<Known, 3> points_{};
+};
+
 struct KitStep
 {
     bool stored = false; // a programmed FULL or HALF
@@ -20,6 +92,9 @@ struct KitWindow
         unsigned fixed = 0, fixedRoles = 0, movable = 0;
         unsigned cover = 0, answer = 0, pickup = 0, sounding = 0, quiet = 0;
         unsigned listeners = 0, directHits = 0, programmed = 0;
+        unsigned leads = 0;  // generated voices TRADE HITS follows, once they win their place
+        unsigned layers = 0; // claps that double the generated snare instead of making way for it
+        unsigned joins = 0;  // MY PARTS: claps and open hats that sound on top of a snare or a hat the player wrote
         std::array<unsigned, model::kit::Count> roles{};
 
         void settle(unsigned displaced, unsigned steady) noexcept
@@ -46,8 +121,12 @@ struct KitWindow
             };
             choose(Kick, 0, true);
             choose(Snare, 0, false);
-            choose(Clap, 1u << Snare, false);
-            choose(Open, 1u << Closed, true);
+            const unsigned onSnare = fixedRoles & (1u << Snare) ? joins : layers;
+            const bool doubled = (taken & (1u << Snare)) && (roles[Clap] & onSnare);
+            choose(Clap, doubled ? 0u : 1u << Snare, false);
+            if (doubled)
+                quiet |= sounding & roles[Clap];
+            choose(Open, roles[Open] & joins ? 0u : 1u << Closed, true);
             choose(Closed, 1u << Open, true);
 
             // An isolated programmed accent owns the subdivision. A continuous
@@ -93,17 +172,17 @@ struct KitWindow
     // Inspect only points actually aligned with this subdivision. Pattern steps
     // use passStart, independent loops use their own reset origin. Work in
     // integer ticks so triplets coincide exactly and chance uses the same clock.
-    template<class Read>
+    template <class Read>
     void observe(int track, const GenSpec& g, const model::trackloop::Grid& grid, bool own, GenClock clock,
-                 long long originTick, std::uint64_t seed, std::uint64_t starts, Read read,
-                 RandomHalf* half = nullptr) noexcept
+                 long long originTick, std::uint64_t seed, std::uint64_t starts, Read read, RandomHalf* half = nullptr,
+                 KitMemory* memory = nullptr) noexcept
     {
         const unsigned bit = 1u << track;
         const int stride = own ? static_cast<int>(std::lround(grid.step * GenClock::kTicks * 4)) : GenClock::kTicks;
         const auto period = own && grid.period > 0.0 ? GenClock::at(grid.period).tick : 0;
-        const bool moving = g.enabled && (g.shaped() || (! g.kitHits && g.cell == model::kGenCellRandom) ||
-                                          movesCell(g));
         const int n = g.enabled ? cellSteps(g, grid.length) : 1;
+        if (memory != nullptr && g.enabled)
+            memory->follow(g, seed, starts);
         const auto role = model::kit::checked(g.role > model::kit::Auto ? g.role : g.sampleRole);
         const auto offset = clock.tick - originTick;
         const bool common = ! own && mainPhase >= 0;
@@ -134,25 +213,26 @@ struct KitWindow
                     continue;
                 phase = grid.stepOf(tick / stride) - grid.start;
             }
-            const bool hit =
-                g.enabled && (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, half).hit
-                                     : cellHit(g, g.hits, n, g.rotate, g.part, phase, point, seed, starts));
-            const bool react = g.enabled && g.route != 1 && responds(g, phase);
+            const auto alone = memory != nullptr && g.enabled
+                                   ? memory->at(g, phase, grid.length, point, seed, starts, half)
+                                   : KitPoint::of(g, phase, grid.length, point, seed, starts, half);
+            const auto [hit, react, kept, layers, option] = alone;
             const bool direct = react && listens(g);
-            const auto option = react && ! direct && ! hit ? kitOption(g, phase, grid.length) : KitOption::None;
-            if (g.enabled && ! hit && option == KitOption::None && g.route != 2 && ! (direct && g.relation <= 2))
+            if (g.enabled && alone.rests(g) && g.route != 2 && ! kept)
                 continue;
 
             KitStep step;
             if (! read(grid.start + phase, point, step))
                 continue;
             auto& beat = delta == 0 ? now : delta < 0 ? previous : next;
-            const bool stored = step.stored && (! g.enabled || hit || g.route == 2);
+            const bool stored = step.stored && (! g.enabled || hit || g.route == 2 || kept);
             const bool generated = hit && g.route != 1 && ! step.stored;
-            if (stored && ! g.enabled)
+            if (stored && (! g.enabled || kept))
                 beat.programmed |= bit;
+            if (g.lead && ! direct && (stored || generated))
+                beat.leads |= bit;
             if (delta == 0 && generated && ! step.manual && g.roll && g.maxCount >= 2 && ! (g.pins & stepBit(phase)) &&
-                (n == 1 || phase % n))
+                (n == 1 || phase % n) && (! g.feel || rollPlace(g, phase, point, seed, starts).margin >= 0))
                 rollers |= bit;
             if (direct && ! stored && ! step.param && ! step.manual)
             {
@@ -168,7 +248,13 @@ struct KitWindow
             else if (react && ! stored && ! step.param && ! step.manual)
             {
                 if (generated)
+                {
                     beat.movable |= bit;
+                    if (layers)
+                        beat.layers |= bit;
+                    if (g.mine && (role == model::kit::Clap || role == model::kit::Open))
+                        beat.joins |= bit;
+                }
                 else if (option == KitOption::Cover)
                     beat.cover |= bit;
                 else if (option == KitOption::Answer && stride == clock.stride)
@@ -196,8 +282,10 @@ struct KitWindow
         const auto pickups = now.pickup & next.movable & ~next.sounding;
         if (pickups && ! now.fixed && !(now.sounding & ~now.roles[model::kit::Closed]))
             now.sounding |= pickups & (0u - pickups);
-        // Include the neighbouring followers when fitting a roll. Only programmed
-        // hits can lead a response. Never let one follower trigger or block another.
+        // Include the neighbouring followers when fitting a roll. Only programmed hits, and the generated kick
+        // or snare TRADE HITS picked, can lead a response. Never let one follower trigger or block another.
+        for (auto* beat : {&previous, &now, &next})
+            beat->programmed |= beat->leads & beat->sounding;
         const auto resolve = [&](Beat& beat, unsigned preceding)
         {
             const unsigned occupied = beat.sounding;

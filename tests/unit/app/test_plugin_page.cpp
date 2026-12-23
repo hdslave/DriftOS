@@ -10,25 +10,26 @@
 #include "app/GuiHost.h"
 #include "app/MidiHost.h"
 #include "app/ModelParamSource.h"
-#include "app/SettingsValues.h"
-#include "base/threads/ThreadMap.h"
-#include "platform/shared/display/MemorySurface.h"
-#include "platform/shared/midi/LoopbackMidi.h"
 #include "app/PluginHost.h"
 #include "app/PowerHost.h"
+#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/track/TrackShared.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
+#include "base/threads/ThreadMap.h"
 #include "domain/PluginState.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
-#include "gui/screens/plugin/PluginView.h"
 #include "gui/screens/motion/ClipEditor.h"
 #include "gui/screens/motion/MatrixView.h"
 #include "gui/screens/motion/MotionView.h"
+#include "gui/screens/plugin/PluginView.h"
+#include "gui/screens/sequence/GenerateView.h"
 #include "model/Project.h"
 #include "params/Params.h"
+#include "platform/shared/display/MemorySurface.h"
+#include "platform/shared/midi/LoopbackMidi.h"
 #include "plugin/clap/PluginScreen.h"
 #include "plugin/clap/RemoteControls.h"
 #include "plugin/clap/StateFiles.h"
@@ -476,6 +477,75 @@ TEST_CASE("Touch-n-Turn: plug-in targets keep parameter identity across SHIFT pa
     shell.home();
     shell.selectTrack(2);
     send(127, 530, [&] { return inst.value(sp16example::Cutoff) == 16000.0; });
+}
+
+TEST_CASE("GENERATE hands its notes to a plug-in that was playing its own pattern", "[app][plugin][generative]")
+{
+    Rig rig;
+    auto host = rig.host();
+    Page page(*rig.bus, *host);
+    app::track::registerSequence(*page.router, *page.shared);
+    const auto own = [&]
+    { return static_cast<const gui::screens::GenerateControls*>(page.router->view("generate.controls"))->ownPattern; };
+    const auto settle = [&] // the screen hears an edit once per frame, the plug-in in the next block
+    {
+        rig.bus->flush();
+        rig.blocks();
+    };
+    const auto generate = [&](bool on)
+    {
+        rig.bus->execute(std::make_unique<edit::SetParam>(
+            params::ParamId::SeqGenOn, base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{0}), on ? 1.0 : 0.0,
+            edit::Coalesce::No));
+        settle();
+    };
+    makePlugin(*rig.bus, rig.engine, kTestSynth, "Synth");
+    host->frame(0, 0, -1);
+    generate(true);
+    CHECK(own().empty()); // it has no sequencer: there is nothing to hand over
+    CHECK_FALSE(page.command("seq.gen.playNotes"));
+    generate(false);
+
+    REQUIRE(domain::plugins::setTrackPlugin(*rig.bus, 0, 0, "test.synth.sequencer", "Sequencer"));
+    host->frame(16, 0, -1);
+    REQUIRE(host->tracks().live(0, 0));
+    auto& inst = host->tracks().node(0, 0)->instance();
+    constexpr clap_id kMode = 7;
+    REQUIRE(inst.value(kMode) == 0.0);
+    CHECK(own() == "Synth (own sequencer)");
+    generate(true);
+    CHECK(inst.value(kMode) == 1.0);
+    CHECK(own().empty());
+    generate(false); // nothing else plays it: its own pattern comes back
+    CHECK(inst.value(kMode) == 0.0);
+
+    generate(true);
+    REQUIRE(rig.bus->undo());
+    settle();
+    CHECK(inst.value(kMode) == 0.0);
+    REQUIRE(rig.bus->redo());
+    settle();
+    CHECK(inst.value(kMode) == 1.0);
+
+    // Put back by hand, as an older project has it: the key on the screen hands the notes over again.
+    REQUIRE(inst.setValue(kMode, 0.0));
+    rig.blocks();
+    CHECK(own() == "Synth (own sequencer)");
+    REQUIRE(page.command("seq.gen.playNotes"));
+    CHECK(own().empty());
+    CHECK_FALSE(page.command("seq.gen.playNotes"));
+    CHECK_FALSE(page.command("seq.gen.playNotes", base::kTracks));
+
+    // With steps on the track the plug-in keeps the notes, so what WRITE STEPS left behind is heard.
+    REQUIRE(page.command("seq.toggleStep", 0, 4));
+    generate(false);
+    CHECK(inst.value(kMode) == 1.0);
+
+    // Notes chosen by hand before GENERATE stay chosen.
+    REQUIRE(page.command("seq.toggleStep", 0, 4));
+    generate(true);
+    generate(false);
+    CHECK(inst.value(kMode) == 1.0);
 }
 
 TEST_CASE("plugin page: the encoders turn the live plug-in's remote-controls page; SHIFT turns slots 7 and 8",

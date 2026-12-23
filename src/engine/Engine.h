@@ -163,6 +163,7 @@ struct UiFeed
     std::array<std::uint16_t, base::kTracks> genPlayed{}, genRolls{};
     bool genBarReady = false;
     int genPerformance = 0; // 1 queued, 2 fill playing, 3 caught
+    std::uint32_t genPerformancesEnded = 0;   // goes up when STOP, a scene or a pattern ends JAM's gestures
     std::uint64_t genSeed = 0, genStarts = 0; // GENERATE's chaos: the session seed and the transport starts since prepare
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;

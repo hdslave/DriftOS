@@ -33,11 +33,13 @@ struct GenPerformance
     int gesture = 0, ribbon = 0, scene = -1;
     long long fill = -1, bar = -1, held = -1;
     bool dirty = false, active = false, filling = false;
+    std::uint32_t ended = 0; // counts reset(): the gestures held before it are over
 
     static long long barOf(double ppq) noexcept { return static_cast<long long>(std::floor((ppq + 1e-9) / 4)); }
     Bar& bank(long long n) noexcept { return history[static_cast<std::size_t>(n & 1)]; }
     void reset() noexcept
     {
+        ++ended;
         gesture = ribbon = 0;
         fill = held = bar = scene = -1;
         active = filling = dirty = false;
@@ -84,6 +86,15 @@ struct GenPerformance
         }
     }
 
+    // One bar for the gesture, in place of what the voice plays.
+    static void hold(GenSpec& g, std::uint16_t hits) noexcept
+    {
+        g.kit.now.hits = g.kit.next.hits = hits;
+        g.kit.own = 0;
+        g.kit.keeps = false;
+        g.rotate = 0;
+    }
+
     void begin(int s, double ppq, const Tracks& tracks, double bpm) noexcept
     {
         const auto current = barOf(ppq);
@@ -96,7 +107,8 @@ struct GenPerformance
                 bank(bar).overflow = true; // no complete capture on a mid-bar enable or release
             if (fill >= 0 && fill < bar)
                 fill = -1;
-            dirty = dirty || filling != (fill >= 0 && fill == bar);
+            // AUTO MORPH can give TRADE HITS another backbeat in every bar.
+            dirty = dirty || filling != (fill >= 0 && fill == bar) || gesture == 3;
         }
         if (! dirty && scene == s)
             return;
@@ -107,51 +119,128 @@ struct GenPerformance
         if (! active)
             return;
         live = tracks;
-        int kick = 0, snare = 0;
+        using namespace model::kit;
+        const auto generates = [](const GenSpec& g) { return g.enabled && g.route != 1; };
+        // TRADE HITS follows a programmed kick and snare, or the generated ones when the whole kit generates.
+        int kick = 0, snare = 0, voices = 0;
+        std::array<int, Count> first{}; // the first generated track of each role, 1-based
+        for (const bool generated : {false, true})
+            for (int i = 0; i < base::kTracks; ++i)
+            {
+                const auto& g = tracks[static_cast<std::size_t>(i)];
+                const auto role = g.enabled ? g.voice() : g.sampleRole;
+                if (g.enabled != generated || (generated && ! generates(g)))
+                    continue;
+                if (role == Kick && ! kick)
+                    kick = i + 1;
+                if (role == Snare && ! snare)
+                    snare = i + 1;
+                voices += generated;
+                if (generated && role && ! first[role])
+                    first[role] = i + 1;
+            }
+        // One generated voice runs into the next bar: a snare, or whatever is there in its place.
+        int runner = 0;
+        for (const auto role : {Snare, Tom, Perc, Clap, Closed, Shaker})
+            if (! runner)
+                runner = first[role];
+        const auto runs = runner ? tracks[static_cast<std::size_t>(runner - 1)].voice() : Off;
+        const bool hatsRun = runs == Closed || runs == Shaker;
         for (int i = 0; i < base::kTracks; ++i)
         {
-            const auto& g = tracks[static_cast<std::size_t>(i)];
-            if (g.enabled)
+            auto& g = live[static_cast<std::size_t>(i)];
+            if (! generates(g))
                 continue;
-            if (g.sampleRole == model::kit::Kick && ! kick)
-                kick = i + 1;
-            if (g.sampleRole == model::kit::Snare && ! snare)
-                snare = i + 1;
-        }
-        for (auto& g : live)
-        {
-            if (! g.enabled || g.route == 1)
-                continue;
-            const auto role = g.linked() ? g.role : g.sampleRole;
-            const bool foundation = role == model::kit::Kick || role == model::kit::Snare;
+            const auto role = g.voice();
+            const bool foundation = role == Kick || role == Snare;
             if (gesture == 1 && ! foundation)
             {
-                g.activity = role == model::kit::Closed ? 32 : 0;
+                // Only the offbeat hat stays with the kick and the backbeat, with no ghosts, rolls or answers.
+                const bool pulse = role == Closed && i + 1 == first[Closed];
+                const bool beat = role == Clap && ! snare && i + 1 == first[Clap];
+                g.activity = pulse && ! g.kit.now.hits ? 32 : pulse || beat ? 50 : 0;
+                if (pulse && g.kit.now.hits)
+                    hold(g, style::on({2, 6, 10, 14}));
+                g.kit.keeps = false;
                 g.balance = 50;
+                g.kit.ghosts = false;
+                g.fixed = true;
                 g.phrase = g.roll = g.burst = 0;
             }
             if (gesture == 2)
             {
-                g.pocket = static_cast<std::int8_t>(std::min(24, g.pocket + 14));
+                // The kick holds the time and the others fall behind it, the backbeat furthest. A kick that is the only
+                // generated voice leans on the programmed ones instead.
+                const int late = role == Kick                       ? (voices == 1 ? 14 : 0)
+                                 : role == Snare || role == Clap    ? 16
+                                 : role == Closed || role == Shaker ? 10
+                                                                    : 14;
+                g.pocket = static_cast<std::int8_t>(std::min(24, g.pocket + late));
                 g.retimePocket(bpm);
             }
-            if (gesture == 3 && ! foundation)
+            if (gesture == 3)
             {
-                g.listen = static_cast<std::uint8_t>(role == model::kit::Shaker ? kick : snare);
-                g.relation = 2;
-                g.fixed = false;
-                g.response = 100;
-            }
-            if (! foundation && role != model::kit::Open)
-            {
-                if (gesture == 4 || filling)
+                // The closed hat keeps time while the others trade: shakers and toms answer the kick, percussion the
+                // snare. An open hat, a clap or a tom on top of both would only fill the holes again, unless the open
+                // hat is the only voice left to trade: then it barks right after the backbeat.
+                const bool traders = first[Shaker] || first[Tom] || first[Perc];
+                const bool answersKick = role == Shaker || (role == Tom && ! first[Shaker]);
+                const int near = answersKick ? kick : snare, lead = near ? near : kick ? kick : snare;
+                if (foundation)
+                    g.lead = i + 1 == kick || i + 1 == snare;
+                else if (role == Open && ! traders && g.kit.now.hits)
                 {
-                    g.roll = std::max<std::uint8_t>(g.roll, 87);
-                    g.turnaround = true;
+                    const int beat = g.kit.morphs && morphAt(g, GenClock::at(ppq)) > 50 ? g.nextBeat : g.beat;
+                    hold(g, static_cast<std::uint16_t>(turned(style::backbeat(g.style, beat), kKitCycle, 1)));
+                    g.kit.ghosts = false;
+                    g.fixed = true;
                 }
-                if (ribbon)
-                    g.roll = static_cast<std::uint8_t>(g.roll + (100 - g.roll) * ribbon / 100);
+                else if (lead && (role == Open || role == Clap || (role == Tom && first[Shaker] && first[Perc])))
+                {
+                    g.activity = 0;
+                    g.kit.keeps = false;
+                    g.balance = 50;
+                    g.fixed = true;
+                }
+                else if (lead && role != Closed)
+                {
+                    g.kit.keeps = g.kit.ghosts = false;
+                    g.listen = static_cast<std::uint8_t>(lead);
+                    g.relation = 2;
+                    g.fixed = false;
+                    g.response = 100;
+                }
             }
+            if (gesture == 4 && role != Open)
+            {
+                g.turnaround = true;
+                if (runs != Snare && i + 1 == runner)
+                {
+                    g.run = 1;
+                    g.holds = true;
+                }
+                if (! foundation)
+                    g.roll = std::max<std::uint8_t>(g.roll, 1); // opens the last count to rolls (funkyRoll)
+            }
+            if (filling)
+            {
+                const bool carries = i + 1 == runner;
+                if (role == Off) // nothing says what it is: roll through the bar
+                    g.turnaround = true;
+                else
+                {
+                    g.fillBar = true;
+                    if (runs != Snare)
+                    {
+                        g.run = carries ? 1 : hatsRun ? 2 : 0;
+                        g.holds = carries;
+                    }
+                }
+                if (role == Off || carries || role == Snare || role == Tom || role == Perc)
+                    g.roll = std::max<std::uint8_t>(g.roll, g.feel ? 1 : 87); // GROOVE brings its own (rollPlace)
+            }
+            if (ribbon && ! foundation && role != Open)
+                g.roll = static_cast<std::uint8_t>(g.roll + (100 - g.roll) * ribbon / 100);
         }
     }
 

@@ -96,6 +96,9 @@ struct UiState
     bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
     base::BarSelection bars;
     int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
+    int generateTab = 0;       // GENERATE's last tab: the screen opens on it again
+    bool generatePart = false; // its beats go to the selected track's part of the kit, not to all of it
+    int generateSeed = 0;      // the kit seed its KIT SEED key brings back
     // BYPASS mode (UI-221): lit by the context bar's BYPASS; while on, a tap or push on a bypassable module toggles
     // its bypass instead of focusing or opening it. Ends with a second BYPASS tap or when the screen changes.
     bool bypassMode = false;

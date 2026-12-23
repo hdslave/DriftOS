@@ -241,6 +241,10 @@ TEST_CASE("GROOVE keeps every hit during live depth sweeps", "[seq][generative][
         }, rate);
         CHECK(c.missing == 0);
         CHECK(c.doubled == 0);
+        g.woggle = 0;
+        const auto feel = play(g, 1, 16.0, [](GenSpec& s, int b) { s.feel = b % 7 == 0 ? 0 : triangle(b, 100); }, rate);
+        CHECK(feel.missing == 0);
+        CHECK(feel.doubled == 0);
     }
 }
 
@@ -567,7 +571,7 @@ TEST_CASE("Every Zularic cell keeps its period and four parts inside a linked ki
     g.woggle = 80;
     arrangeKit(tracks);
     REQUIRE(g.linked());
-    REQUIRE(g.kitHits == 0);
+    REQUIRE(g.kit.now.hits == 0);
     for (int i = 1; i < model::kGenCellRandom; ++i)
     {
         const auto* rhythm = model::genRhythm(i);

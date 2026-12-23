@@ -80,6 +80,7 @@
 #include "engine/notes/NoteRouter.h"
 #include "engine/seq/GenPerformance.h"
 #include "engine/seq/Generative.h"
+#include "engine/seq/KitWindow.h"
 #include "engine/seq/PatternData.h"
 #include "engine/seq/Quantize.h"
 
@@ -214,6 +215,7 @@ public:
     {
         return performance_.held >= 0 ? 3 : performance_.filling ? 2 : performance_.fill >= 0 ? 1 : 0;
     }
+    std::uint32_t performancesEnded() const noexcept { return performance_.ended; }
     std::uint64_t chanceSeed() const noexcept { return seed_; }
     std::uint64_t chanceStarts() const noexcept { return starts_; }
     void setChanceSeed(std::uint64_t seed) noexcept { seed_ = seed; }    // message thread, before the transport runs
@@ -381,9 +383,26 @@ private:
     void clearSources() noexcept;
 
     GenPerformance performance_{};
-    const auto& playingGenerators(int scene) const noexcept
+    struct ArrangedKit
     {
-        return performance_.active ? performance_.live : gen_[static_cast<std::size_t>(scene)];
+        GenPerformance::Tracks tracks{};
+        KitSteps steps{};
+        std::uint32_t revision = 0;
+        int scene = -1;
+    };
+    std::array<ArrangedKit, 2> kits_{};
+    int arranged_ = -1, lastKit_ = 0; // the one this segment plays, -1 = gen_ as it is
+    std::uint32_t kitRevision_ = 0;   // counts the changes of gen_
+    std::uint32_t unarranged_ = 0;    // the scenes whose kit in gen_ is out of date
+    void arrangeAround(const Where&, const PatternData&) noexcept;
+    const GenPerformance::Tracks& arrangedGenerators(int scene) const noexcept
+    {
+        return arranged_ < 0 ? gen_[static_cast<std::size_t>(scene)]
+                             : kits_[static_cast<std::size_t>(arranged_)].tracks;
+    }
+    const GenPerformance::Tracks& playingGenerators(int scene) const noexcept
+    {
+        return performance_.active ? performance_.live : arrangedGenerators(scene);
     }
     void replayBar(const Where&, double, double, notes::NoteRouter&, int) noexcept;
     struct GenStep;
@@ -435,6 +454,7 @@ private:
     std::array<std::uint16_t, kScenes> kitVoices_ {}; // active roles that can supply bare notes
     std::array<std::uint16_t, kScenes> genEnabled_{}; // includes GATE for CATCH BAR
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
+    std::array<std::uint16_t, kScenes> genMine_{};   // bit t: GENERATE plays around the pattern's steps (MY PARTS)
     std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: DRIFT or GROOVE can time a note off its step
     std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
@@ -524,6 +544,7 @@ private:
 
     // Keep the optional RANDOM history out of the data used on every block.
     std::array<RandomHalf, kTracks> randomHalf_{};
+    std::array<KitMemory, kTracks> kitMemory_{};
     // GENERATE decides every grid point of a GENERATE track before the block places its note, so every block the note
     // could reach asks for it again. Keep the last few per track, one per grid point (more than a block's window
     // holds), so each point is decided once. A point is decided again while a knob changes its settings, until it

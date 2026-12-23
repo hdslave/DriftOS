@@ -20,6 +20,7 @@
 #include <array>
 #include <bit>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace app
@@ -72,6 +73,45 @@ edit::ExchangeSlot<model::PatternMidiProgram> programSlot(base::Scope track, bas
                 return programAt(p, c.scope, c.pattern);
             },
             {edit::Structure::PatternMidiProgram, track, pattern}};
+}
+
+// What an edit of a generator brings with it. One nobody has touched joins the kit's GROOVE. Any other keeps its sound,
+// so switching off one that only plays its defaults marks it as used: it must come back as it was.
+std::vector<domain::GenerateEdit> generateEdits(const model::Project& project, const params::ParamSpec& p,
+                                                base::Scope s, double v)
+{
+    if (! s.isTrack() || ! std::string_view(p.key).starts_with("seq.gen."))
+        return {};
+    if (auto first = domain::firstGenerateEdits(project, s); ! first.empty())
+        return first;
+    auto g = project.scenes[static_cast<std::size_t>(s.scene.value())]
+                 .tracks[static_cast<std::size_t>(s.track.value())]
+                 .seq.gen;
+    g.enabled = false;
+    if (p.id == params::ParamId::SeqGenOn && v < 0.5 && g == model::GenerativeSettings{})
+        return {{s, params::ParamId::SeqGenPhraseReact, 1}};
+    return {};
+}
+// Joined to the edit that brought them, so one undo takes back the whole turn of the knob.
+void addGenerateEdits(std::vector<std::unique_ptr<edit::Command>>& change,
+                      const std::vector<domain::GenerateEdit>& edits, edit::Coalesce coalesce)
+{
+    for (const auto& e : edits)
+        change.push_back(std::make_unique<edit::SetParam>(e.id, e.track, e.value, coalesce));
+}
+std::unique_ptr<edit::Command> generateChange(const params::ParamSpec& p,
+                                              std::vector<std::unique_ptr<edit::Command>> edits,
+                                              edit::Coalesce coalesce, std::uint64_t gesture = 0)
+{
+    auto change = std::make_unique<edit::CommandGroup>(std::string(p.label), coalesce, gesture);
+    for (auto& e : edits)
+        change->add(std::move(e));
+    return change;
+}
+// KIT STYLE and its beats belong to the whole kit.
+bool isKitWide(params::ParamId id) noexcept
+{
+    return id == params::ParamId::SeqGenStyle || domain::isKitBeat(id);
 }
 } // namespace
 
@@ -184,8 +224,21 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
                                                 static_cast<std::uint64_t>(p->id)));
                 return;
             }
+    if (isKitWide(p->id) && s.isTrack())
+        return setKit(*p, s, v);
     if (now && *now == v)
         return; // no command for no change (an encoder at its end stop)
+    if (const auto edits = generateEdits(project, *p, s, v); ! edits.empty())
+    {
+        // GEN is a tap: a knob turned right after it stays an undo step of its own.
+        const auto coalesce = p->id == params::ParamId::SeqGenOn ? edit::Coalesce::No : edit::Coalesce::Yes;
+        std::vector<std::unique_ptr<edit::Command>> change;
+        change.reserve(edits.size() + 1);
+        addGenerateEdits(change, edits, coalesce);
+        change.push_back(std::make_unique<edit::SetParam>(p->id, s, v, coalesce));
+        bus_.execute(generateChange(*p, std::move(change), coalesce));
+        return;
+    }
     if (key == "track.type" && v == static_cast<double>(model::TrackType::Plugin) && trackTypeGuard_ &&
         ! trackTypeGuard_(s.scene.value(), s.track.value()))
         return;
@@ -261,10 +314,33 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
 }
 
+// A turn of the knob is one undo step for the whole kit.
+void ModelParamSource::setKit(const params::ParamSpec& p, base::Scope s, double v, std::uint64_t gesture)
+{
+    const auto& project = bus_.project();
+    const int value = static_cast<int>(v);
+    auto edits = p.id == params::ParamId::SeqGenStyle
+                     ? domain::KitBeatEdits{{}, domain::kitStyleEdits(project, s, value)}
+                     : domain::kitBeatEdits(project, s, p.id, value, generatePart && generatePart());
+    auto& all = edits.first;
+    all.insert(all.end(), edits.kit.begin(), edits.kit.end());
+    if (std::all_of(all.begin(), all.end(), [&](const domain::GenerateEdit& e)
+                    { return params::get(project, e.id, e.track) == static_cast<double>(e.value); }))
+        return; // an encoder at its end stop
+    std::vector<std::unique_ptr<edit::Command>> change;
+    change.reserve(all.size());
+    addGenerateEdits(change, all, edit::Coalesce::Yes);
+    bus_.execute(generateChange(p, std::move(change), edit::Coalesce::Yes, gesture));
+}
+
 void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, std::uint64_t gesture)
 {
     if (edits.empty())
         return;
+    if (edits.size() == 1)
+        if (const auto* p = params::find(edits.front().key); p != nullptr && isKitWide(p->id))
+            if (const auto s = scopeOf(*p, scope); s.isTrack())
+                return setKit(*p, s, p->clamp(static_cast<double>(edits.front().value)), gesture);
     bool anyCatalogue = false, anyFallback = false, special = false;
     const auto& project = bus_.project();
     std::array<const params::ParamSpec*, 8> specs {};
@@ -283,6 +359,7 @@ void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit>
         if (p->id == params::ParamId::TrackMute || p->id == params::ParamId::TrackSolo ||
             p->id == params::ParamId::TrackType || p->id == params::ParamId::PlaybackLoop ||
             p->id == params::ParamId::ProjectMasterKey || p->id == params::ParamId::TrackMasterKeyFollow ||
+            isKitWide(p->id) ||
             ((project.midi.output.programPerPattern || (scope >> 8) != 0) && programMember(p->id) != nullptr))
             special = true;
     }
@@ -317,7 +394,15 @@ void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit>
         if (motionGesture && s.isTrack())
             motionGesture(e.key, s, v);
         if (cmds.empty())
-            cmds.reserve(edits.size() - i);
+        {
+            const auto first = generateEdits(project, *p, s, v);
+            cmds.reserve(first.size() + edits.size() - i);
+            addGenerateEdits(cmds, first, edit::Coalesce::Yes);
+        }
+        // The first edit of FUNKY ROLL also takes an old project's BURST off, as in set().
+        if (id == params::ParamId::SeqGenRoll &&
+            params::get(project, params::ParamId::SeqGenBurst, s).value_or(0.0) > 0.0)
+            cmds.push_back(std::make_unique<edit::SetParam>(params::ParamId::SeqGenBurst, s, 0.0, edit::Coalesce::Yes));
         cmds.push_back(std::make_unique<edit::SetParam>(id, s, v, edit::Coalesce::Yes));
     }
     if (! cmds.empty())

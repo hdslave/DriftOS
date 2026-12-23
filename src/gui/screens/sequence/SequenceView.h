@@ -43,6 +43,7 @@ struct SequenceView : SequenceControls
     // GENERATE: the grid shows the rhythm the track will play. `programmed` is the stored triggers underneath it
     // (bit s = step s holds one), so CLEAR still counts those.
     bool generative = false;
+    bool genFrozen = false; // GENERATE is on, and this pattern plays the take MIDI FX printed of it
     std::string_view genCell = "EUCLID";
     bool genGroove = false;
     int genHits = 4, genLength = 16, genPart = 0, genRoute = 0, genWoggle = 0, genBurst = 0;

@@ -1023,7 +1023,7 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
     CHECK(fx.shell->strip().model().tab == "TRACK MENU");
     {
         const auto seen = tabs();
-        for (const auto* tab : {"PRESETS", "SELECT PLUGIN", "SET SCALE", "Main", "NOTE", "SEQUENCE"})
+        for (const auto* tab : {"PRESETS", "SELECT PLUGIN", "SET SCALE", "Main", "NOTE", "SEQUENCE", "GENERATE"})
         {
             INFO(tab);
             CHECK_FALSE(seen.contains(tab));
@@ -1051,6 +1051,10 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
     CHECK(fx.drew("Unfreeze to edit the notes"));
     fx.settle();
     tapNow(sequence.first, sequence.second);
+    CHECK(fx.shell->current().id == "track.menu");
+    CHECK(fx.drew("Unfreeze to edit the notes"));
+    fx.settle();
+    tapNow(sequence.first + 200, sequence.second); // GENERATE beside it
     CHECK(fx.shell->current().id == "track.menu");
     CHECK(fx.drew("Unfreeze to edit the notes"));
     fx.settle();

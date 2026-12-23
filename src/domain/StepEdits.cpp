@@ -298,11 +298,45 @@ bool bakeTiming(model::Pattern& p, int s, int track, int trackOffset, double by)
 }
 } // namespace
 
-GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, double bpm, bool inspectSteps)
+// The strokes written in a pattern, as the engine folds them (PatternBuilder), and the role of each track that has
+// some.
+static engine::seq::KitSteps writtenSteps(const model::Project& project, const model::Scene& scene,
+                                          const model::Pattern& pat, int maxSteps,
+                                          std::array<engine::seq::GenSpec, base::kTracks>& tracks)
+{
+    namespace tl = model::trackloop;
+    engine::seq::KitSteps steps;
+    const int length = model::playedSteps(pat.length, maxSteps);
+    for (std::size_t i = 0; i < tracks.size(); ++i)
+    {
+        const auto grid =
+            tl::gridOf(length, pat.loops.start[i], pat.loops.length[i], pat.loops.rate[i], pat.loops.reset);
+        const int lane = static_cast<int>(i);
+        steps.fold(lane, grid.length, grid.step == model::musictime::kQuartersPerStep,
+                   [&](int phase)
+                   {
+                       const int s = grid.stepOf(phase);
+                       const auto& cell = pat.cells[i][static_cast<std::size_t>(s)];
+                       if (cell.empty() || cell.trig == model::Trig::Param)
+                           return false;
+                       const auto* velocity = pat.lock(s, lane, model::LockSlot::Velocity);
+                       return velocity == nullptr || velocity->value != 0 || cell.trig == model::Trig::Half;
+                   });
+        if (pat.generatorFrozen(i))
+            steps.printed = static_cast<std::uint16_t>(steps.printed | 1u << i);
+        if (steps.any[i] && ! tracks[i].role)
+            tracks[i].sampleRole = model::kit::detect(project, scene.tracks[i]);
+    }
+    return steps;
+}
+
+GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, double bpm, int maxSteps,
+                                 bool inspectSteps)
     : project(p), at(where)
 {
     const auto& scene = project.scenes[static_cast<std::size_t>(at.scene)];
     const auto& pat = scene.patterns[static_cast<std::size_t>(at.pattern)];
+    bool mine = false;
     for (std::size_t i = 0; i < tracks.size(); ++i)
     {
         const auto& tr = scene.tracks[i];
@@ -314,10 +348,16 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
             g.role = model::kit::detect(project, tr);
         if (tr.isFrozen())
             g.enabled = false;
+        // GROOVE leans an unlinked voice by what its sample is, as the engine does.
+        if (i == static_cast<std::size_t>(at.track) && g.feel && ! g.role)
+            g.sampleRole = model::kit::detect(project, tr);
         linked += g.enabled && g.linked();
         responding = responding || (g.enabled && g.reacts());
+        mine = mine || (g.enabled && g.mine && ! pat.generatorFrozen(i));
     }
-    engine::seq::arrangeKit(tracks);
+    if (mine)
+        steps = writtenSteps(project, scene, pat, maxSteps, tracks);
+    engine::seq::arrangeKit(tracks, steps);
     const auto& selectedTrack = selected();
     if (! inspectSteps || (! selectedTrack.roll && ! selectedTrack.reacts()))
         return;
@@ -328,7 +368,8 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
             std::none_of(pat.cells[i].begin(), pat.cells[i].end(), [](const auto& cell) { return ! cell.empty(); }))
             continue;
         candidates |= 1u << i;
-        if ((responding || selectedTrack.reacts()) && ! g.role)
+        // GROOVE gives each role its own rolls, so who takes one depends on what the others are.
+        if ((responding || selectedTrack.reacts() || g.feel) && ! g.role)
             g.sampleRole = model::kit::detect(project, scene.tracks[i]);
     }
 }
@@ -421,7 +462,7 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     if (! settings.enabled)
         return 0;
     // CLOCK FREE must use the same tempo as the preview, including a scene tempo or external clock.
-    const GenerateContext context(bus.project(), at, liveBpm > 0.0 ? liveBpm : bus.project().settings.tempo);
+    const GenerateContext context(bus.project(), at, liveBpm > 0.0 ? liveBpm : bus.project().settings.tempo, maxSteps);
     const auto& spec = context.selected();
     const auto& now = patternOf(bus.project(), at);
     const int length = model::playedSteps(now.length, maxSteps);
@@ -451,7 +492,7 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                : engine::seq::RollContext{};
         const auto d = engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts,
                                            &half, parts);
-        // Print GROOVE together with DRIFT, to the nearest 1/48 the step can hold.
+        // Print GROOVE, WOGGLE's groove and DRIFT together, to the nearest 1/48 the step can hold.
         const double moved = static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset * stepScale;
         if (! d.play)
         {
@@ -461,7 +502,7 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
             clear.set(static_cast<std::size_t>(s));
             ++changed;
         }
-        else if (d.bare || (d.hit && spec.route != 1 && c.trig == model::Trig::Param))
+        else if (d.bare || (d.hit && ! d.kept && spec.route != 1 && c.trig == model::Trig::Param))
         {
             // The cell's own hit, on an empty step or (PLAY, ADD) a PARAM step: a FULL trigger at the chaos's
             // velocity. Print the generated count and speed together. Manual repeats and locks win.
@@ -491,7 +532,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     if (next == now)
         return 0;
     // The written steps now hold the timing. Clear the printed depths in the same undo step so they cannot
-    // move the notes again. PATCH still needs its WOGGLE depth to generate its rhythm.
+    // move the notes again. PATCH still needs its WOGGLE depth to generate its rhythm. GROOVE stays: it plays the
+    // figure that was written, and leaves the time and level of written steps alone.
     const bool drifts = settings.drift != 0;
     const bool groove = engine::seq::grooves(spec);
     const bool group = (drifts || groove) && ! bus.inGroup();
@@ -947,5 +989,151 @@ bool setLoopReset(edit::CommandBus& bus, TrackPattern at, model::PhaseReset rese
     next.loops.reset = reset;
     commit(bus, at, std::move(next), "RESET", edit::Coalesce::Yes, 5ULL << 8);
     return true;
+}
+
+namespace
+{
+const model::GenerativeSettings& generatorOf(const model::Project& project, base::Scope track) noexcept
+{
+    return project.scenes[static_cast<std::size_t>(track.scene.value())]
+        .tracks[static_cast<std::size_t>(track.track.value())]
+        .seq.gen;
+}
+} // namespace
+
+std::vector<GenerateEdit> firstGenerateEdits(const model::Project& project, base::Scope track)
+{
+    if (generatorOf(project, track) != model::GenerativeSettings{})
+        return {};
+    using Id = params::ParamId;
+    for (const auto& other : project.scenes[static_cast<std::size_t>(track.scene.value())].tracks)
+        if (const auto& g = other.seq.gen; g.enabled && g.feel > 0 && g.style != model::kGenStyleOriginal)
+            return {{track, Id::SeqGenFeel, g.feel},         {track, Id::SeqGenStyle, g.style},
+                    {track, Id::SeqGenRoll, g.roll},         {track, Id::SeqGenBeat, g.beat},
+                    {track, Id::SeqGenNextBeat, g.nextBeat}, {track, Id::SeqGenMorph, g.morph},
+                    {track, Id::SeqGenTravel, g.travel},     {track, Id::SeqGenMine, g.mine}};
+    return {};
+}
+
+// A generator of the kit that is switched off follows its changes, so it comes back to the kit the others play.
+static bool inKit(const model::GenerativeSettings& g) noexcept
+{
+    return g.enabled || g.style != model::kGenStyleOriginal;
+}
+
+// The kit's own GROOVE is up on some track already.
+static bool kitGrooves(const model::Scene& scene) noexcept
+{
+    return std::any_of(scene.tracks.begin(), scene.tracks.end(),
+                       [](const auto& t) { return t.seq.gen.enabled && t.seq.gen.feel > 0; });
+}
+
+// KICK, the backbeat, the cymbals and the hand drums. Anything else is a part of its own.
+static int kitSection(const model::Project& project, const model::Track& track, int lane) noexcept
+{
+    using namespace model::kit;
+    const auto wanted = checked(track.seq.gen.kitRole);
+    switch (wanted > Auto ? wanted : detect(project, track))
+    {
+    case Kick:
+        return 0;
+    case Snare:
+    case Clap:
+        return 1;
+    case Closed:
+    case Open:
+        return 2;
+    case Shaker:
+    case Perc:
+    case Tom:
+        return 3;
+    default:
+        return 4 + lane;
+    }
+}
+std::string_view kitSectionName(const model::Project& project, const model::Track& track) noexcept
+{
+    constexpr std::string_view kNames[] = {"KICK", "SNARE + CLAP", "HATS", "PERCUSSION"};
+    const int section = kitSection(project, track, 0);
+    return section < static_cast<int>(std::size(kNames)) ? kNames[section] : "THIS TRACK";
+}
+
+bool isKitBeat(params::ParamId id) noexcept
+{
+    using Id = params::ParamId;
+    return id == Id::SeqGenBeat || id == Id::SeqGenNextBeat || id == Id::SeqGenMorph || id == Id::SeqGenTravel ||
+           id == Id::SeqGenMine;
+}
+
+KitBeatEdits kitBeatEdits(const model::Project& project, base::Scope track, params::ParamId id, int value, bool part)
+{
+    using Id = params::ParamId;
+    const auto& scene = project.scenes[static_cast<std::size_t>(track.scene.value())];
+    const auto section = [&](int lane)
+    { return kitSection(project, scene.tracks[static_cast<std::size_t>(lane)], lane); };
+    const bool grooves = kitGrooves(scene);
+    KitBeatEdits edits;
+    edits.first = firstGenerateEdits(project, track);
+    const bool fresh = ! edits.first.empty();
+    for (int i = 0; i < base::kTracks; ++i)
+    {
+        const bool selected = i == track.track.value();
+        const auto& g = scene.tracks[static_cast<std::size_t>(i)].seq.gen;
+        if (! selected && (! inKit(g) || (part && section(i) != section(track.track.value()))))
+            continue;
+        const auto scope = base::Scope::ofTrack(track.scene, base::TrackIndex{i});
+        // A beat is heard through GROOVE.
+        if (id != Id::SeqGenMine && ! (selected && fresh) && g.style != model::kGenStyleOriginal && g.feel == 0 &&
+            (selected || ! grooves))
+            edits.first.push_back({scope, Id::SeqGenFeel, model::kGenFeelStart});
+        // MORPH by hand takes over from AUTO MORPH.
+        if (id == Id::SeqGenMorph && g.travel)
+            edits.first.push_back({scope, Id::SeqGenTravel, 0});
+        edits.kit.push_back({scope, id, value});
+    }
+    return edits;
+}
+
+std::vector<GenerateEdit> kitStyleEdits(const model::Project& project, base::Scope track, int style)
+{
+    using Id = params::ParamId;
+    const auto& tracks = project.scenes[static_cast<std::size_t>(track.scene.value())].tracks;
+    const bool grooves = kitGrooves(project.scenes[static_cast<std::size_t>(track.scene.value())]);
+    const bool original = style == model::kGenStyleOriginal;
+    auto edits = original ? std::vector<GenerateEdit>{} : firstGenerateEdits(project, track);
+    const bool fresh = ! edits.empty();
+    for (int i = 0; i < base::kTracks; ++i)
+    {
+        const bool selected = i == track.track.value();
+        const auto& g = tracks[static_cast<std::size_t>(i)].seq.gen;
+        if (! selected && ! inKit(g))
+            continue;
+        const bool started = selected && fresh; // its first edits set these already
+        const auto scope = base::Scope::ofTrack(track.scene, base::TrackIndex{i});
+        if (original)
+        {
+            // Back to how the track played before it had a kit. A knob somebody has turned since stays where it is.
+            if (g.style != style && g.feel == model::kGenFeelStart)
+            {
+                edits.push_back({scope, Id::SeqGenFeel, 0});
+                if (g.mine)
+                    edits.push_back({scope, Id::SeqGenMine, 0});
+            }
+            if (g.style != style && g.roll == model::kGenRollStart)
+                edits.push_back({scope, Id::SeqGenRoll, 0});
+        }
+        else if (! started && g.feel == 0 && (selected || ! grooves))
+        {
+            edits.push_back({scope, Id::SeqGenFeel, model::kGenFeelStart});
+            if (g.roll == 0 && g.burst == 0)
+                edits.push_back({scope, Id::SeqGenRoll, model::kGenRollStart});
+            // A kit that starts to groove takes the steps already written on its tracks as their parts.
+            if (! g.mine)
+                edits.push_back({scope, Id::SeqGenMine, 1});
+        }
+        if (started || g.style != style)
+            edits.push_back({scope, Id::SeqGenStyle, style});
+    }
+    return edits;
 }
 } // namespace domain

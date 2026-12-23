@@ -12,7 +12,8 @@
 // (k + 1) / 32 (× 0.5 L, × 0.25 R, × Gain; a held note plays over it). It counts them from PLAY, as a sequencer that
 // restarts at PLAY does, or from the song position (FixtureIntrospect::sequenceCount). Its "Seed" (id 6) is in its
 // state; with seedEveryBar it takes a new one at every bar line it plays past and reports it, as a generative
-// sequencer reports the seed it chose: derived (CLAP_EVENT_DONT_RECORD) or as an edit (seedDerived).
+// sequencer reports the seed it chose: derived (CLAP_EVENT_DONT_RECORD) or as an edit (seedDerived). Its "Mode" (id 7)
+// reads Sequence or Notes; in Notes it plays only what it is sent. It is not in the state.
 //
 // Presets (preset-discovery + preset-load): a FILE location, $FIXTURE_PRESET_DIR, of "*.tsyp" text files with the
 // lines name=<name>, plugin=<id> (optional) and gain=<value>; loading one sets Gain.
@@ -57,7 +58,7 @@ const clap_plugin_descriptor_t kDesc[Kinds] = {
     {.clap_version = CLAP_VERSION, .id = "test.live.nonotes", .name = "Live without note input", .features = kFeatures},
 };
 
-constexpr clap_id kGain = 1, kRestart = 2, kVelocity = 5, kSeed = 6;
+constexpr clap_id kGain = 1, kRestart = 2, kVelocity = 5, kSeed = 6, kMode = 7;
 
 struct Synth
 {
@@ -66,7 +67,7 @@ struct Synth
     const clap_host_timer_support_t* timers = nullptr;
     Kind kind = ClapNotes;
     std::uint32_t source = SIXTEEN_INPUT_NONE;
-    double gain = 1.0, restart = 0.0, velocityOut = 0.0;
+    double gain = 1.0, restart = 0.0, velocityOut = 0.0, mode = 0.0;
     bool held = false;
     int release = 0;      // frames of release left
     float level = 0.0f;
@@ -99,7 +100,10 @@ void expectAudio(const Synth& s)
 }
 
 // ---- params ----
-std::uint32_t paramCount(const clap_plugin_t* p) { return self(p).kind == Sequencer ? 4 : 3; }
+std::uint32_t paramCount(const clap_plugin_t* p)
+{
+    return self(p).kind == Sequencer ? 5 : 3;
+}
 bool paramInfo(const clap_plugin_t* p, std::uint32_t i, clap_param_info_t* info)
 {
     if (i >= paramCount(p))
@@ -136,6 +140,13 @@ bool paramInfo(const clap_plugin_t* p, std::uint32_t i, clap_param_info_t* info)
             info->flags = CLAP_PARAM_IS_STEPPED;
             info->cookie = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0xC0010000u + kSeed));
             return true;
+        case 4:
+            info->id = kMode;
+            std::strcpy(info->name, "Mode");
+            info->max_value = 1.0;
+            info->flags = CLAP_PARAM_IS_STEPPED;
+            info->cookie = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0xC0010000u + kMode));
+            return true;
         default: return false;
     }
 }
@@ -150,11 +161,19 @@ bool paramValue(const clap_plugin_t* p, clap_id id, double* v)
         case kSeed:
             *v = s.seed;
             return s.kind == Sequencer;
+        case kMode:
+            *v = s.mode;
+            return s.kind == Sequencer;
         default: return false;
     }
 }
 bool valueToText(const clap_plugin_t*, clap_id id, double v, char* out, std::uint32_t size)
 {
+    if (id == kMode)
+    {
+        std::snprintf(out, size, "%s", v < 0.5 ? "Sequence" : "Notes");
+        return true;
+    }
     if (id != kGain || size < 8)
         return false;
     std::snprintf(out, size, "x%.1f", v);
@@ -254,6 +273,8 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
                 s.gain = v->value;
             if (v->param_id == kSeed)
                 s.seed = v->value;
+            if (v->param_id == kMode)
+                s.mode = v->value;
             if (v->param_id == kRestart)
             {
                 s.restart = v->value;
@@ -487,7 +508,7 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
     s.playingBlocks = (playing || local) ? s.playingBlocks + 1 : 0;
     const bool pulse = rest > 0 && s.playingBlocks == static_cast<unsigned>(rest) + 1;
     // Its own sequencer: the sixteenth each frame is in, counted from PLAY or from the song position.
-    const bool sequence = s.kind == Sequencer && playing;
+    const bool sequence = s.kind == Sequencer && playing && s.mode < 0.5;
     const auto* tr = pr->transport;
     const double tempo =
         tr != nullptr && (tr->flags & CLAP_TRANSPORT_HAS_TEMPO) != 0 && tr->tempo > 0 ? tr->tempo : 120.0;

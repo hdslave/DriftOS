@@ -18,6 +18,7 @@
 
 #include "base/Types.h"
 #include "model/Enums.h"
+#include "params/ParamSpec.h"
 
 #include <cstdint>
 #include <memory>
@@ -144,4 +145,30 @@ void rotateTrack(model::Pattern&, int track, StepRange, int detents) noexcept;
 int clearSteps(model::Pattern&, int track, base::StepMask steps);
 int zeroOffsets(model::Pattern&, int track, base::StepMask steps);
 int snapNoteOffsets(model::Pattern&, int track, base::StepMask steps, int grid, int swingPercent);
+
+// Edits that belong to a generator's GROOVE, for the caller to run as one undo step.
+struct GenerateEdit
+{
+    base::Scope track;
+    params::ParamId id{};
+    int value = 0;
+};
+// What the first edit of an untouched generator brings: the groove, style, beats and rolls of the kit already playing
+// in the scene, and its MY PARTS. Empty without one, and once the generator has been used: it then plays ORIGINAL,
+// without GROOVE.
+std::vector<GenerateEdit> firstGenerateEdits(const model::Project&, base::Scope track);
+// KIT STYLE belongs to the whole kit: every generating track of the scene takes it, and so does one whose generator is
+// off but has a style. GROOVE and a few rolls come on where GROOVE was off on the selected track, and on all of them
+// when none of them had any, with MY PARTS. ORIGINAL takes away what is still as it came on.
+std::vector<GenerateEdit> kitStyleEdits(const model::Project&, base::Scope track, int style);
+// So do BEAT, MORPH TO, MORPH, AUTO MORPH and MY PARTS. `part`: only the selected track's own part of the kit (the
+// kick; snare and clap; the hats; shaker, percussion and toms).
+struct KitBeatEdits
+{
+    std::vector<GenerateEdit> first; // what has to change before it: GROOVE comes up, AUTO MORPH hands over to MORPH
+    std::vector<GenerateEdit> kit;   // the value, the same tracks each time, so a turn of the knob is one undo step
+};
+bool isKitBeat(params::ParamId) noexcept;
+std::string_view kitSectionName(const model::Project&, const model::Track&) noexcept; // the part `part` changes
+KitBeatEdits kitBeatEdits(const model::Project&, base::Scope track, params::ParamId, int value, bool part);
 } // namespace domain

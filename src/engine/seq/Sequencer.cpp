@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <utility>
 
 namespace engine::seq
 {
@@ -126,6 +127,13 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     g.dest = static_cast<std::uint8_t>(g.dest & (kGenToHits | kGenToRotate | kGenToVel));
     g.input = std::min<std::uint8_t>(g.input, 1);
     g.drift = std::min<std::uint8_t>(g.drift, 100);
+    g.amount = std::min<std::uint8_t>(g.amount, 100);
+    g.feel = std::min<std::uint8_t>(g.feel, 100);
+    g.style = std::min<std::uint8_t>(g.style, static_cast<std::uint8_t>(model::kGenStyles.size() - 1));
+    g.beat = std::min<std::uint8_t>(g.beat, model::kGenBeatPicks - 1);
+    g.nextBeat = std::min<std::uint8_t>(g.nextBeat, model::kGenBeatPicks - 1);
+    g.morph = std::min<std::uint8_t>(g.morph, 100);
+    g.travel = std::min<std::uint8_t>(g.travel, static_cast<std::uint8_t>(model::kGenTravels.size() - 1));
     g.clock = std::min<std::uint8_t>(g.clock, 1);
     g.freeRate = std::min<std::uint8_t>(g.freeRate, static_cast<std::uint8_t>(model::kGenFreeHz.size() - 1));
     g.freeSteps = freePeriod(g.freeRate, genBpm_);
@@ -133,15 +141,20 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     const auto s = static_cast<std::size_t>(scene & kSceneMask);
     const int t = track & kTrackMask;
     auto& previous = gen_[s][static_cast<std::size_t>(t)];
-    const bool arrange = previous.role != g.role || previous.kitCell != g.kitCell ||
-                         (g.role != model::kit::Off && previous.enabled != g.enabled);
-    g.kitHits = previous.kitHits;
+    const bool arrange = previous.role != g.role || previous.kitCell != g.kitCell || restyled(previous, g);
+    g.kit = previous.kit;
     previous = g;
     performance_.dirty = true;
+    ++kitRevision_;
+    // A KIT STYLE or BEAT for the whole kit arrives as a message per track: work the kit out once, when it next plays.
     if (arrange)
-        arrangeKit(gen_[s]);
+        unarranged_ |= 1u << s;
     const auto bit = static_cast<std::uint16_t>(1u << t);
     const auto other = static_cast<std::uint16_t>(~bit);
+    if (g.enabled && g.mine)
+        genMine_[s] |= bit;
+    else
+        genMine_[s] &= other;
     if (g.enabled)
         genEnabled_[s] |= bit;
     else
@@ -164,6 +177,44 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
         genOffGrid_[s] = static_cast<std::uint16_t>(genOffGrid_[s] & other);
 }
 
+// MY PARTS: the kit as it plays around the steps of this segment's pattern. Two are kept, for the pattern that plays
+// and the one that follows it, and worked out again only when the generators or those steps change.
+void Sequencer::arrangeAround(const Where& w, const PatternData& pattern) noexcept
+{
+    const auto s = static_cast<std::size_t>(w.scene);
+    const int before = std::exchange(arranged_, -1);
+    if ((genMine_[s] & ~pattern.frozenGenerators) == 0)
+    {
+        if (unarranged_ >> s & 1u)
+            arrangeKit(gen_[s]);
+        unarranged_ &= ~(1u << s);
+        performance_.dirty = performance_.dirty || before >= 0;
+        return;
+    }
+    KitSteps steps = pattern.steps;
+    for (unsigned mask = srcScene_ == w.scene && srcPattern_ == w.pattern ? srcMask_ : 0; mask; mask &= mask - 1)
+    {
+        const auto t = static_cast<std::size_t>(std::countr_zero(mask));
+        if (const auto* source = installed(w.scene, src_[t] - 1))
+            steps.take(source->steps, t);
+    }
+    for (int i = 0; i < static_cast<int>(kits_.size()); ++i)
+    {
+        const auto& kit = kits_[static_cast<std::size_t>(i)];
+        if (kit.scene == w.scene && kit.revision == kitRevision_ && kit.steps == steps)
+        {
+            arranged_ = lastKit_ = i;
+            performance_.dirty = performance_.dirty || before != i;
+            return;
+        }
+    }
+    arranged_ = lastKit_ = 1 - lastKit_;
+    auto& kit = kits_[static_cast<std::size_t>(arranged_)];
+    kit = {gen_[s], steps, kitRevision_, w.scene};
+    arrangeKit(kit.tracks, steps);
+    performance_.dirty = true;
+}
+
 Sequencer::GenStep& Sequencer::genStep(const GenSpec& spec, bool stored, int phase, int span, GenClock clock,
                                         int track) noexcept
 {
@@ -172,12 +223,20 @@ Sequencer::GenStep& Sequencer::genStep(const GenSpec& spec, bool stored, int pha
     auto& m = genSteps_[t][static_cast<std::size_t>(point & (kGenSteps - 1))];
     const bool same = m.epoch == genEpoch_ && m.phase == phase && m.span == span && m.clock.tick == clock.tick &&
                       m.clock.stride == clock.stride && m.seed == seed_ && m.starts == starts_;
-    const auto decided = [&] {
+    const auto decided = [&]
+    {
+        if (! stored && spec.linked())
+        {
+            auto& memory = kitMemory_[t];
+            memory.follow(spec, seed_, starts_);
+            if (memory.at(spec, phase, span, clock, seed_, starts_, &randomHalf_[t]).rests(spec))
+                return GenDecision{}; // most steps of a kit
+        }
         return decide(spec, stored, phase, span, clock, seed_, starts_, &randomHalf_[t], RollContext {.defer = true});
     };
     if (! same)
         m = {spec, clock, seed_, starts_, genEpoch_, phase, span, stored, false, false, false, decided()};
-    else if (! m.heard && (m.stored != stored || ! (m.spec == spec)))
+    else if (! m.heard && (m.stored != stored || ! sameBytes(m.spec, spec)))
     {
         // A knob moved before the point sounded: decide it again, as it now plays.
         m.spec = spec;
@@ -191,6 +250,7 @@ void Sequencer::retimeFree(double bpm) noexcept
 {
     genBpm_ = bpm;
     performance_.dirty = true;
+    ++kitRevision_;
     for (auto& scene : gen_)
         for (auto& g : scene)
         {
@@ -215,7 +275,7 @@ GenDecision Sequencer::heardDecision(const GenStep& m, const GenSpec& spec, bool
     d.burst = d.ratchet = 0;
     d.rollSpeed = -1;
     d.rollShape = 0;
-    d.play = stored && spec.route == 2;
+    d.play = stored && (spec.route == 2 || d.kept);
     if (! d.play)
         d.drift = 0;
     return d;
@@ -257,10 +317,11 @@ void Sequencer::markHeard(GenStep& m, const GenDecision& d, int track) noexcept
     h.count = static_cast<std::uint8_t>(std::min<std::size_t>(h.count + 1u, h.tick.size()));
 }
 
-// The cell's own hit sounds as a note: on an empty step, or (PLAY, ADD) a PARAM step dressed in its locks.
+// The cell's own hit sounds as a note: on an empty step, or (PLAY, ADD) a PARAM step dressed in its locks. A step MY
+// PARTS keeps stays as it was written.
 void Sequencer::dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept
 {
-    if (d.bare || (d.hit && spec.route != 1 && cell.kind == notes::NoteKind::LockOnly))
+    if (d.bare || (d.hit && ! d.kept && spec.route != 1 && cell.kind == notes::NoteKind::LockOnly))
     {
         cell.kind = notes::NoteKind::On;
         cell.velocity = static_cast<std::uint8_t>(d.velocity);
@@ -277,7 +338,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
                                 double gridPpq, bool swung) noexcept
 {
     const auto& spec = point.spec;
-    if (spec.route == 1 || cell.retrigCount || cell.zeroVelocity())
+    if (spec.route == 1 || d.kept || cell.retrigCount || cell.zeroVelocity())
         return d.play;
     const auto t = static_cast<std::size_t>(track);
     const auto& grid = pattern.grids[t];
@@ -358,10 +419,12 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
                 {
                     auto source = lane;
                     source.period = model::trackloop::resetQuarters(playing->reset, playing->length);
-                    window.observe(other, peer, source, true, point.clock, base, seed_, starts_, read, &randomHalf_[i]);
+                    window.observe(other, peer, source, true, point.clock, base, seed_, starts_, read, &randomHalf_[i],
+                                   &kitMemory_[i]);
                 }
                 else
-                    window.observe(other, peer, lane, own, point.clock, base, seed_, starts_, read, &randomHalf_[i]);
+                    window.observe(other, peer, lane, own, point.clock, base, seed_, starts_, read, &randomHalf_[i],
+                                   &kitMemory_[i]);
             }
             else if (lane.length == grid.length && lane.step == grid.step)
                 cache.row.observe(other, peer, point.phase, point.span, point.clock, seed_, starts_,
@@ -378,6 +441,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
     }
     const auto swing = swung ? static_cast<int>(swing_ * model::musictime::kSwingPerStep / kStepPpq + 0.5) : 0;
     const auto parts = cache.row.forTrack(track, swing);
+    const int level = d.velocity;
     applyKit(d, parts.action, point.stored);
     if (! d.play)
         return false;
@@ -388,12 +452,20 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
     }
     if (roll)
     {
+        // decide() works a roll out at the hit's own level, before another voice softens it.
+        const int softened = std::exchange(d.velocity, parts.action == KitAction::Soften ? level : d.velocity);
         funkyRoll(d, spec, point.phase, point.span, point.clock, seed_, starts_, parts);
+        d.velocity = softened;
         cell.retrigCount = static_cast<std::uint8_t>(d.burst);
         if (cell.retrigSpeed == 0 && d.rollSpeed >= 0)
         {
             cell.retrigSpeed = static_cast<std::uint8_t>(d.rollSpeed + 1);
             cell.setRollShape(d.rollShape);
+        }
+        if (d.rollVelocity && d.bare)
+        {
+            rollLevel(d, parts.action);
+            cell.velocity = static_cast<std::uint8_t>(d.velocity);
         }
     }
     return true;
@@ -985,9 +1057,10 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         genEnabled_[static_cast<std::size_t>(w.scene)] & ~static_cast<unsigned>(pd->frozenGenerators);
     if (! recording && performance_.bar >= 0)
         performance_.reset();
+    arrangeAround(w, *pd); // also without a generator, so another scene's kit never reads these steps
     if (recording)
     {
-        performance_.begin(w.scene, a - w.runStart, gen_[static_cast<std::size_t>(w.scene)], genBpm_);
+        performance_.begin(w.scene, a - w.runStart, arrangedGenerators(w.scene), genBpm_);
         if (performance_.held >= 0)
         {
             replayBar(w, a, b, router, frameEnd);
@@ -1077,6 +1150,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         if (tracks == 0)
             continue;
         const auto& row = pd->cells[static_cast<std::size_t>(s)];
+        const auto clock = (tracks & recording) != 0 ? GenClock::at(gridAt - w.runStart) : GenClock{};
         const long long pass = current ? w.pass + floorDiv(static_cast<long long>(n), len) : 0;
         auto* suppress = ! current ? nullptr
                          : pass == supBase_ ? &suppress_
@@ -1088,7 +1162,6 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             StepCell c = row[static_cast<std::size_t>(t)];
             const auto& spec = playingGenerators(w.scene)[static_cast<std::size_t>(t)];
             const bool generate = spec.enabled && (pd->frozenGenerators & (1u << t)) == 0;
-            const auto clock = GenClock::at(gridAt - w.runStart);
             // GENERATE decides the point before the block places it (DRIFT and GROOVE time the note off its step),
             // and keeps that decision until the point's time comes, so a knob turned meanwhile neither drops the note
             // nor plays it twice.
@@ -1435,8 +1508,9 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(prob_[s][i], prob_[s][j]);
     performance_.reset();
     std::swap(gen_[s][i], gen_[s][j]);
-    if (gen_[s][i].role != model::kit::Off || gen_[s][j].role != model::kit::Off)
-        arrangeKit(gen_[s]);
+    unarranged_ |= 1u << s;
+    ++kitRevision_;
+    genMine_[s] = exchangeBits(genMine_[s], a, b);
     genEnabled_[s] = exchangeBits(genEnabled_[s], a, b);
     genVoice_[s] = exchangeBits(genVoice_[s], a, b);
     kitVoices_[s] = exchangeBits(kitVoices_[s], a, b);

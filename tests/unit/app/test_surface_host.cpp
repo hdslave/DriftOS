@@ -721,16 +721,19 @@ TEST_CASE("surface in the app: GENERATE and STEP accept consecutive panel edits 
     const auto& gen = scene.tracks[0].seq.gen;
     r.touch(100, 176); // GEN ON
     REQUIRE(gen.enabled);
-    r.touch(840, 300); // add Zularic, then turn PART without a redraw
+    r.touch(1100, 319); // ECHO, then turn ROTATE without a redraw
     r.ev(Kind::Turn, Control::Knob4, 1);
     CHECK(gen.part == model::GenPart::Echo);
-    r.touch(1170, 234); // add Woggle
+    CHECK(gen.rotate == 1);
+    r.touch(392, 180); // MOTION, then turn WOGGLE and DRIFT without a redraw
     r.ev(Kind::Turn, Control::Knob5, 1);
+    r.ev(Kind::Turn, Control::Knob4, 1);
+    CHECK(gen.drift == 1);
     CHECK(gen.woggle > 0);
     r.tap(Control::Step3);
     const auto& pat = scene.patterns[0];
     REQUIRE(pat.cells[0][2].trig == model::Trig::Full);
-    r.touch(1068, 176); // STEP
+    r.touch(1204, 176); // STEP
     REQUIRE(r.screen() == "track.sequence");
     r.ev(Kind::Press, Control::Step3);
     r.ev(Kind::Turn, Control::Knob2, 2);
