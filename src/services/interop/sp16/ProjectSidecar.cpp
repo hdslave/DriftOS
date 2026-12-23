@@ -100,7 +100,10 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     if (from.slices.gridStart != 0 || ! from.slices.grids.empty())
         to.slices = from.slices;
     else
+    {
         to.slices.colours = from.slices.colours;
+        to.slices.sounds = from.slices.sounds;
+    }
     if (! from.motion.empty())
         to.motion = from.motion;
     to.masterKeyFollow = from.masterKeyFollow;

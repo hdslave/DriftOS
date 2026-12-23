@@ -65,6 +65,8 @@ struct LiveNote
     bool pressure = false; // velocity holds the pad pressure, including zero
     std::int8_t auditionScene = -1; // touchscreen audition: reject a press aimed at a different scene
     std::int8_t auditionSemitones = 0; // sample SCALE pitch, relative to the sample
+    std::int8_t auditionSlice = -1;    // ≥ 0: a SAMPLE track plays this slice, as a SLICE pad does
+    bool auditionHeld = false;         // the release ends it in ONE SHOT too: a loop would play on for good
 };
 
 // The tracks' sinks as the router drives them (engine/sources/SourceBank, test rigs).

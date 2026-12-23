@@ -17,7 +17,7 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | `sampling.normalizeWhole` | track | scene | | Normalize every frame to a new copy and keep the track's region. |
 | `sampling.zeroSnap` | track | scene | | SNAP ENDS TO ZERO: the selection's ends on the zero crossings nearest to them |
 | `sampling.silence` | track | scene | | EDIT: the selection at zero, its edges blended over up to 2 ms; a new file like `sampling.fadeIn` |
-| `sampling.toPad` | track | scene | pad | SELECTION TO PAD: the selection on track `pad`, sharing this sample (as `slice.toPad`) |
+| `sampling.toPad` | track | scene | pad | SELECTION TO PAD: the selection on track `pad`, sharing this sample (as `slice.toPad`, with the pad's own VELOCITY) |
 | `sampling.paulStretch` | track | scene | | Stretch the selection into a new named WAV at 1–16× duration. RENDER shows the length and size before saving. The track loads the whole copy with its loop, slice points and region locks scaled in one undo step. Playback stretch switches off. The known source tempo scales down so the bar count stays the same. |
 | `sampling.trim` | track | scene | | Copy the selection to `Recordings/`, then assign it with rebased slice points and region locks as one undo step. |
 | `sampling.saveSelection.<name>` | track | scene | 1 = SAVE & REPLACE | SAVE SELECTION: the selection written to `Samples/Saved/<project>/<name>.wav` in the library (the name rides on the id: UiCommand carries no text); SAVE & REPLACE also loads it onto the track |

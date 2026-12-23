@@ -722,7 +722,7 @@ A newly loaded sample starts with an equal 16-slice grid. Press SLICE to play it
 
 ![The vertical lines divide one recording. Select a slice, then compare its start with the green position bar.](images/chop.png)
 
-1. Drag the first line past any count-in. GRID SLICE divides what remains into equal pieces. AUTO SLICE finds attacks and skips leading silence. Gaps and tails stay with the preceding slice. Confirm the proposed grid to remap existing slice steps.
+1. Drag the first line past any count-in. GRID SLICE divides what remains into equal pieces. If you have moved cuts or set pad colors, it lists what the new grid replaces and asks first. Existing slice steps follow their audio to the new slices. AUTO SLICE finds attacks and skips leading silence. Gaps and tails stay with the preceding slice. Confirm the proposed grid to remap existing slice steps.
 2. Tap to hear a slice and place POSITION. Knob 2 refines that point. ADD SLICE cuts there. TAP CUTS makes successive taps cut. DELETE SLICE joins to the previous piece.
 3. Knob 1 chooses the slice. Knobs 3 and 4 refine START and END. Knob 5 moves AREA through groups of pads. Knob 6 sets PAD COLOR. AUTO follows slice order.
 4. Play in SLICE mode. Use the selector push to audition in CHOP, or SHIFT + push to reach tools. The cuts are ready to sequence immediately.
@@ -735,7 +735,7 @@ Several pads can share one recording. Export individual files when you want to t
 ### Give each slice its own pad
 
 1. Open **CHOP** on the source track. Drag a slice down to its destination. You can also choose **TO PAD** and strike the destination pad.
-2. Play the new pad. It keeps the pitch, direction and stretch of the source and uses the destination track’s effects.
+2. Play the new pad. It is a copy, so later changes to the cuts leave it alone. It keeps the pitch, direction, stretch and AMP ENVELOPE VELOCITY of the source and uses the destination track’s effects.
 3. For several slices, choose **MORE > SLICES ACROSS THE PADS**. The spread begins with the current slice. Undo restores the previous assignments.
 
 ### Save a separate file for each slice

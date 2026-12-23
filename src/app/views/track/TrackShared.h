@@ -4,13 +4,16 @@
 #pragma once
 
 #include "app/UiRouter.h"
+#include "engine/notes/NoteRouter.h"
 #include "gui/core/UiState.h"
 #include "model/Enums.h"
 
 #include "base/Limits.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace dsp
 {
@@ -30,6 +33,26 @@ enum class MidiControlMode : std::uint8_t;
 namespace app::track
 {
 class FxKeys;
+struct Shared;
+
+// The note a finger holds on a screen (note.audition, slice.play): one at a time. It is always released: with the
+// finger, or as a popup opens, or the screen, scene or track changes (update, every UI frame).
+class TouchNote
+{
+public:
+    explicit TouchNote(const Shared& s) noexcept : sh_(s) {}
+    // Plays `note` on the selected track. False: refused, or the note before it could not be let go yet.
+    bool press(engine::notes::LiveNote note);
+    void release();
+    void update();
+
+private:
+    const Shared& sh_;
+    engine::notes::LiveNote held_; // velocity 0 = none
+    std::uint32_t popupSerial_ = 0;
+    std::string_view screen_;
+    bool releasePending_ = false; // the queue was full: tried again on the next UI frame
+};
 
 struct Shared
 {
@@ -59,6 +82,8 @@ struct Shared
     int auditionTrack = -1;
     const dsp::SampleBuffer* auditionBuffer = nullptr; // what it plays (compared, never read)
     bool auditionLoop = false;
+
+    TouchNote touchNote {*this};
 
     // The effects' key layer (set by registerEffects): MOTION and LFO name FX knobs with it.
     const FxKeys* fx = nullptr;

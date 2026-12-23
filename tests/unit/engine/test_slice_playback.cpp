@@ -493,3 +493,49 @@ TEST_CASE("slice.playback: a live length edit reaches an unlocked field on a sou
     s.r->block();
     CHECK_FALSE(s.r->src(3).voice().mainActive());
 }
+
+TEST_CASE("slice.playback: an audition of a slice plays its region, unrecorded, and a held one ends with the finger", "[slice][audition]")
+{
+    struct Sink final : LiveHitSink
+    {
+        int hits = 0;
+        void onLiveHit(const NoteEvent&, bool) noexcept override { ++hits; }
+    } sink;
+    TestBuffer buf(dc(kFrames, 0.5f));
+    SliceRig s;
+    s.r->router.setLiveHitSink(&sink);
+    s.r->router.setPadMode(PadMode::Play); // the pads need not be in SLICE mode
+    s.r->src(3).setSample(buf.get());
+    s.install(3, Grid {}, kFrames);
+    LiveNote note {.track = 3, .velocity = 127, .port = LiveNote::kAuditionPort, .auditionScene = 0, .auditionSlice = 9};
+    const auto let = [&] {
+        auto off = note;
+        off.velocity = 0;
+        REQUIRE(s.r->router.pushLive(off));
+    };
+    REQUIRE(s.r->router.pushLive(note));
+    s.r->block();
+    CHECK(s.r->src(3).playingSlice() == 9);
+    CHECK(s.r->src(3).voice().position() == 9 * kSliceFrames + kBlockFrames);
+    let();
+    s.r->blocks(8);
+    CHECK(s.r->src(3).voice().active()); // ONE SHOT plays the slice to its end
+    s.r->blocks(4);
+    CHECK_FALSE(s.r->src(3).voice().active());
+
+    note.auditionHeld = true;
+    REQUIRE(s.r->router.pushLive(note));
+    s.r->blocks(2);
+    CHECK(s.r->src(3).voice().active());
+    let();
+    s.r->blocks(5);
+    CHECK_FALSE(s.r->src(3).voice().active());
+    CHECK(sink.hits == 0);
+
+    note.auditionSlice = -1; // no slice: the track's region, as before
+    note.auditionHeld = false;
+    REQUIRE(s.r->router.pushLive(note));
+    s.r->block();
+    CHECK(s.r->src(3).playingSlice() == -1);
+    CHECK(s.r->src(3).voice().position() == kBlockFrames);
+}

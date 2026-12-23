@@ -14,6 +14,8 @@ inline constexpr int kBarsPerPattern = 8;
 inline constexpr int kStockBarsPerPattern = 4; // BM: up to 64 steps (BAR MODE 4 BARS, model/BarMode.h)
 inline constexpr int kStepsPerPattern = kBarsPerPattern * kStepsPerBar;
 inline constexpr int kSlices = 64;           // sample slices
+inline constexpr int kSlicePitchCents = 2400; // a slice's PITCH: ± two octaves, the track's PITCH range
+inline constexpr int kSliceLevelMin = -600, kSliceLevelMax = 120; // a slice's LEVEL: −60.0 … +12.0 dB, in tenths
 inline constexpr int kMinPatternSteps = 4;    // A p.83: minimum pattern length 4 steps
 inline constexpr int kKnobs = 6;              // the six parameter encoders under the screen
 inline constexpr int kEffectPage = 2 * kKnobs; // normal and SHIFT rows

@@ -29,9 +29,9 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstdio>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gui::popups
@@ -164,7 +164,23 @@ std::unique_ptr<PopupWidget> makeLfoSetting(const PopupSpec& s, ScreenHost& h)
     return settingOf(h, s.title, sample ? audioRows : audioRows.first(audioRows.size() - 1));
 }
 
-// ---- GRID SLICE: 2 … 64; a count change that discards edited points asks first (UI-296).
+// "3 moved cuts, 1 pad color and 4 slice sounds": what GRID SLICE would replace; empty when there is nothing.
+std::string sliceLosses(const screens::SliceView& v)
+{
+    const std::pair<int, const char*> kinds[] {{std::popcount(v.edited >> 1u), "moved cut"}, // GRID keeps the first cut
+                                               {std::popcount(v.colourOverrides), "pad color"},
+                                               {std::popcount(v.sounds), "slice sound"}};
+    std::vector<std::string> parts;
+    for (const auto& [n, name] : kinds)
+        if (n > 0)
+            parts.push_back(std::to_string(n) + " " + name + (n == 1 ? "" : "s"));
+    std::string text;
+    for (std::size_t i = 0; i < parts.size(); ++i)
+        text += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+    return text;
+}
+
+// ---- GRID SLICE: 2 … 64; asks first when cuts, colours or sounds would be lost (UI-296).
 constexpr std::array<int, 6> kGridCounts {2, 4, 8, 16, 32, 64}; // lint-ok: GRID SLICE's rows (SLC-001)
 constexpr std::string_view kGridLabels[] = {"2", "4", "8", "16", "32", "64"};
 
@@ -174,7 +190,8 @@ std::unique_ptr<PopupWidget> makeSliceGrid(const PopupSpec& s, ScreenHost& h)
     req.title = s.title;
     const auto* v = h.viewAs<screens::SliceView>("slices");
     const int now = v != nullptr ? v->gridCount : screens::SliceView {}.gridCount;
-    const int edited = v != nullptr ? std::popcount(v->edited >> 1u) : 0; // GRID keeps the first cut
+    const bool grid = v == nullptr || v->edited == 0; // no cut was moved, slice 1's start included
+    const std::string losses = v != nullptr ? sliceLosses(*v) : std::string {};
     for (std::size_t i = 0; i < kGridCounts.size(); ++i)
     {
         req.items.push_back({kGridLabels[i], {}, {}, kGridCounts[i]});
@@ -182,11 +199,11 @@ std::unique_ptr<PopupWidget> makeSliceGrid(const PopupSpec& s, ScreenHost& h)
             req.current = static_cast<int>(i);
     }
     const int t = track0(h);
-    req.onChoose = [&h, now, edited, t](int, const ListItem& it)
+    req.onChoose = [&h, now, grid, losses, t](int, const ListItem& it)
     {
-        if (it.value == now && edited == 0)
-            return; // with moved points the same count puts them back on its grid
-        if (edited == 0)
+        if (it.value == now && grid)
+            return; // with moved cuts the same count divides the sample again
+        if (losses.empty())
         {
             h.command({"slice.setCount", t, it.value});
             return;
@@ -194,10 +211,8 @@ std::unique_ptr<PopupWidget> makeSliceGrid(const PopupSpec& s, ScreenHost& h)
         MessageRequest m;
         m.icon = glyph::Kind::Caution;
         m.title = "GRID SLICE";
-        char line[64];
-        std::snprintf(line, sizeof line, "Reset %d moved slice point%s?", edited, edited == 1 ? "" : "s");
-        m.lines.emplace_back(line);
-        m.buttons = {{"CANCEL", ButtonStyle::Plain}, {"RESET", ButtonStyle::Destructive}};
+        m.lines = {"Replace " + losses + "?", "Slice steps follow their audio to the new slices."};
+        m.buttons = {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}};
         m.defaultButton = 0;
         const int count = it.value;
         m.onResult = [&h, t, count](int button)

@@ -104,7 +104,7 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
         if (slot == heldMidi_.end())
             return e.port == LiveNote::kAuditionPort; // consume the preview; a deferred press could block note-offs
         e.noteId = newNoteId();
-        e.gate = noteTrack || settings.triggerMode != TriggerMode::OneShot;
+        e.gate = e.gate || noteTrack || settings.triggerMode != TriggerMode::OneShot;
         if (! push(e))
             return false;
         *slot = HeldMidi {e.noteId, e.port, e.channel, e.key, e.track, e.semitones};
@@ -272,7 +272,12 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             if (isNoteTrack(settings_[scene_][e.track].type))
                 e.absoluteNote = static_cast<std::int8_t>(t.key);
             else
+            {
                 e.semitones = t.auditionSemitones;
+                e.gate = t.auditionHeld;
+                if (t.auditionSlice >= 0 && slicePads_ != nullptr)
+                    e.locks = slicePads_->lock(t.auditionSlice);
+            }
         }
         return pushLiveNote(e, -1);
     }

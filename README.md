@@ -236,9 +236,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   cuts to the new numbers. Push the rotary to hear the current slice, SHIFT + push to reach the buttons with it. On
   HOME in SLICE pad mode, hit a pad, then a step key to put that slice on the step, or hold the step and hit the pad.
 - **Slice to pad**: drag a slice down onto one of the sixteen pads under the waveform, or press **TO PAD** and hit the
-  pad. That track plays the slice with the source's pitch, direction and TIME STRETCH, through its own effects. Both
-  share one sample in memory. MORE › SLICES ACROSS THE PADS spreads them from the current slice on. UNDO brings the
-  replaced samples back. TO PAD on SAMPLING/EDIT does the same with the selection.
+  pad. That track plays a copy of the slice with the source's pitch, direction, TIME STRETCH and AMP ENVELOPE VELOCITY,
+  through its own effects. Both share one sample in memory. MORE › SLICES ACROSS THE PADS spreads them from the current
+  slice on. UNDO brings the replaced samples back. TO PAD on SAMPLING/EDIT does the same with the selection and leaves
+  the pad's VELOCITY alone.
 - **ZERO SNAP** is one switch for every wave screen. It starts ON and is not saved. A touch lands on the zero crossing
   nearest to it within 10 ms, and a knob turn moves to the next one. Hold SHIFT to place a line freely: a knob moves one
   frame a detent and a drag an eighth of your finger's travel. In PLAYBACK, GRID SNAP decides instead while it is on.
