@@ -5,10 +5,11 @@
 //   begin(mode, head)          note start: the head has begun at the region start with the note's rate (PITCH and
 //                              its modulation, as TIME STRETCH OFF); a fresh cloud or oscillator
 //   render(head, note, out, n) n ≤ 64 output frames. GRAIN: the head only moves (skipHead: LOOP, REVERSE and the
-//                              region's end as any note, no sample read) and the cloud renders at its rate; true once a
-//                              non-looping note reached the region's edge (it fades out over its last 256 frames
-//                              before). WAVE: the head stays; the oscillator plays the track's table (setTable) at the
-//                              note's rate (silence while there is none); never true (the envelope ends the note)
+//                              region's end as any note, no sample read) and the cloud renders at its rate, in its
+//                              direction; true once a non-looping note reached the region's edge (it fades out over
+//                              its last 256 frames before). WAVE: the head stays; the oscillator plays the track's
+//                              table (setTable) at the note's rate (silence while there is none); never true (the
+//                              envelope ends the note)
 //   handOff(head, …, gain, f)  retrigger: the old note's next f output frames are rendered now, faded linearly from
 //                              `gain` to 0, into the stage's tail (summed with a tail still sounding)
 //   addTail(tail, n)           adds and advances that tail

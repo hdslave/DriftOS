@@ -38,6 +38,7 @@ struct WavDat
 };
 inline constexpr std::size_t kMaxWavDatBytes = 64 * 1024;
 Result<WavDat> parseWavDat(std::span<const std::byte>);
+std::vector<std::byte> encodeWavDat(const WavDat&);
 
 // "…/PIONEER DJ SAMPLER/Projects/x.prj" → "…/PIONEER DJ SAMPLER" (a TORAIZ folder likewise); else the parent of a
 // containing Projects/ or System/ folder; else the file's folder.

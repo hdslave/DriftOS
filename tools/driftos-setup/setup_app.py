@@ -11,6 +11,8 @@ from tkinter import ttk, messagebox, filedialog
 import drives
 import setup_core as core
 
+OLDER = "An older DriftOS can open newer projects read-only, or lose their newer settings when it saves them."
+
 
 class App:
     def __init__(self, window, smoke=False):
@@ -26,6 +28,7 @@ class App:
         self.disks = []
         self.pending = False
         self.package = None
+        self.included = None
         self.reviewed = None
         self.status = tk.StringVar(value="Connect your USB stick to begin.")
         self.boot = tk.BooleanVar(value=False)
@@ -198,7 +201,7 @@ class App:
         for panel in self.pages:
             panel.pack_forget()
         self.pages[page].pack(fill="both", expand=True)
-        titles = (("Welcome to DriftOS", "Choose the USB stick you use with your SP-16. The latest release is selected automatically."),
+        titles = (("Welcome to DriftOS", "Choose the USB stick you use with your SP-16. Setup selects the newest version it can install."),
                   ("Review your changes", "Check the destination and what will change before anything is written."),
                   ("Ready for your SP-16", "You can now close Setup and safely eject the USB stick."))
         self.heading.set(titles[page][0])
@@ -385,7 +388,13 @@ class App:
                 self.interrupted = True
                 desc = "An earlier update was interrupted. Recover it before continuing."
             elif (d.root / "driftos").exists():
-                desc = "DriftOS detected. Your existing music and settings will stay in place."
+                installed = core.program_version(core.target(d.root, "driftos"))
+                version = self.chosen_version()
+                if version and core.older(version, installed):
+                    desc = (f"DriftOS {installed} is on this stick. The selected {version} is older. "
+                            "To stay up to date, keep the stick as it is.")
+                else:
+                    desc = f"DriftOS {installed or ''}".rstrip() + " detected. Your existing music and settings will stay in place."
             elif (d.root / "hdslaveos-sp16").exists():
                 desc = "An older hdslaveOS-SP16 installation was found. Its files are kept."
             else:
@@ -397,27 +406,67 @@ class App:
         if self.page == 0:
             self.show_page(0)
 
+    def included_label(self):
+        return f"{self.included.version} (included with Setup)" if self.included else ""
+
+    def chosen_version(self):
+        """The version of the package or published release that is selected, or an empty string."""
+        return self.package.version if self.package else self.version_value.get().removeprefix("v")
+
     def clear_package(self):
         self.package = None
-        self.invalidate_review()
-        self.release_hint.set("Selected official release will be checked before installation.")
+        if self.included and self.version_value.get() == self.included_label():
+            self.use_included("Included with Setup. No internet connection is needed.")
+        else:
+            self.release_hint.set("Selected official release will be checked before installation.")
+        self.describe()
+
+    def use_included(self, hint):
+        self.package = self.included
+        self.version_value.set(self.included_label())
+        self.release_hint.set(hint)
 
     def get_releases(self):
         self.invalidate_review()
-        def done(tags):
+        def check():
+            # The included package goes through the same checks as a download. Setup can still go online without it.
+            included, problem = self.included, ""
+            if included is None:
+                try:
+                    included = core.included()
+                except Exception:
+                    problem = "The DriftOS files included with this copy of Setup are damaged. "
+            try:
+                return included, problem, core.releases(included)
+            except Exception:
+                return included, problem, None
+        def done(result):
+            self.included, problem, tags = result
+            if tags is None:
+                failed(problem)
+                return
             self.package = None
             self.version_value.set("")
-            self.version_box.configure(values=tags)
-            if tags:
-                self.version_box.current(0)
-                self.release_hint.set("Latest published release selected." + (" This is a preview build." if "-" in tags[0] else ""))
+            self.version_box.configure(values=[self.included_label(), *tags] if self.included else tags)
+            # A published copy of the same version replaces a different included one, such as a development build.
+            if self.included and (not tags or core.version_key(tags[0]) < core.version_key(self.included.version)):
+                self.use_included("Included with Setup, and nothing newer is published.")
+            elif tags:
+                self.version_value.set(tags[0])
+                self.release_hint.set(problem + "Latest published release selected." + (" This is a preview build." if "-" in tags[0] else ""))
             else:
-                self.release_hint.set("No compatible release found. You can use a downloaded ZIP.")
+                self.release_hint.set(problem + "No compatible release found. You can use a downloaded ZIP.")
             self.describe()
-        def failed(msg):
-            self.release_hint.set("Could not contact GitHub. Try Refresh or use a downloaded ZIP.")
+        def failed(problem):
+            local = self.version_value.get().startswith("Local: ")
+            if self.included and not local:
+                self.version_box.configure(values=[self.included_label()])
+                self.use_included("Could not contact GitHub. Setup will install the included version.")
+            else:
+                self.release_hint.set(problem + "Could not contact GitHub. Try Refresh or use a downloaded ZIP.")
+            self.describe()
             self.status.set("Your USB stick has not been changed.")
-        self.work(core.releases, done, "Checking for the latest release…", failed)
+        self.work(check, done, "Checking for the latest release…")
 
     def local_package(self):
         name = filedialog.askopenfilename(title="Select official DriftOS stick ZIP", filetypes=[("ZIP", "*.zip")], parent=self.w)
@@ -456,9 +505,15 @@ class App:
             self.package = p
             self.result_warning = bool(plan.conflicts or "autoexec.bin" in plan.keep)
             verb = "Update" if (d.root / "driftos").exists() else "Install"
-            self.review_summary.configure(text=f"{verb} DriftOS {p.version} on {d.label}")
-            self.review_notice.configure(text=("Some existing files need attention. Read the notes below before continuing." if self.result_warning else
-                                               "Your projects, samples and settings are not replaced. Changed release files are backed up."))
+            summary = f"{verb} DriftOS {p.version} on {d.label}"
+            notice = "Your projects, samples and settings are not replaced. Changed release files are backed up."
+            if self.result_warning:
+                notice = "Some existing files need attention. Read the notes below before continuing."
+            if plan.downgrade:
+                summary = f"Replace DriftOS {plan.installed} with the older {p.version} on {d.label}"
+                notice = f"{OLDER} {notice}"
+            self.review_summary.configure(text=summary)
+            self.review_notice.configure(text=notice)
             new = sum(c["old"] is None for c in plan.changes)
             text = (f"Destination: {d.root}\n\n{new} new files  ·  {len(plan.changes)-new} replacements  ·  {len(plan.same)} already current\n"
                     f"{len(plan.keep) + len(plan.conflicts)} existing release paths kept\n")
@@ -484,7 +539,7 @@ class App:
             else:
                 self.reviewed = (d, p, plan)
                 self.status.set("Nothing has been written yet.")
-            self.apply_btn.configure(text=verb + " now")
+            self.apply_btn.configure(text="Install older version" if plan.downgrade else verb + " now")
             self.show_page(1)
         self.work(prepare, done, "Checking the release and your USB stick…")
 
@@ -493,9 +548,12 @@ class App:
             return
         d, p, plan = self.reviewed
         verb = "Update" if (d.root / "driftos").exists() else "Install"
-        if messagebox.askyesno("Confirm " + verb,
-                               f"{verb} DriftOS {p.version} on {d.label} ({d.root})?\n\n"
-                               "All overwritten files are backed up. No folders are replaced.", parent=self.w):
+        question, options = f"{verb} DriftOS {p.version} on {d.label} ({d.root})?", {}
+        if plan.downgrade:
+            verb, options = "older version", {"icon": "warning", "default": "no"}
+            question = f"Replace DriftOS {plan.installed} with the older {p.version} on {d.label} ({d.root})?\n\n{OLDER}"
+        if messagebox.askyesno("Confirm " + verb, question + "\n\nAll overwritten files are backed up. No folders are replaced.",
+                               parent=self.w, **options):
             self.reviewed = None
             self.work(lambda: core.install(d.root, p, plan, self.backup,
                                            lambda: drives.confirm(d), self.report),
@@ -526,6 +584,9 @@ class App:
 
 
 if __name__ == "__main__":
+    if "--offline-test" in sys.argv:
+        import offline_test
+        sys.exit(offline_test.run(Path(sys.argv[sys.argv.index("--offline-test") + 1])))
     window = tk.Tk()
     if "--smoke-test" in sys.argv:
         window.withdraw()

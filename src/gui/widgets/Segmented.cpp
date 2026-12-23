@@ -37,6 +37,8 @@ void Segmented::draw(DrawList& dl, const UiContext& ctx, RectF r, const Segmente
             dl.fill({sx + 12, r.y + 2, sw - 24, 3}, p.accent, 1);
         }
         const auto legend = m.items[static_cast<std::size_t>(i)];
+        if (legend.empty())
+            continue; // the caller draws its own
         const auto style = controlLabelStyle(ctx, legend, sw);
         const auto ink = disabled ? p.text3 : (i == m.selected ? p.text1 : p.text2);
         dl.text(sx + sw / 2, r.y + r.h / 2 + 2, Align::Centre, style, reverse ? p.bg : ink, legend,

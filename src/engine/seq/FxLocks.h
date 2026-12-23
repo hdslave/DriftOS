@@ -26,13 +26,30 @@ inline bool appliesFxLocks(const notes::NoteEvent& e) noexcept
            (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half || e.kind == notes::NoteKind::LockOnly);
 }
 
+// The slots of every insert knob, in the two words of a LockSet.
+struct FxLockWords
+{
+    std::uint64_t lo = 0, hi = 0;
+};
+inline constexpr FxLockWords kFxLockWords = [] {
+    FxLockWords words;
+    for (int u = 0; u < fxbank::kInsertUnits; ++u)
+        for (int k = 0; k < base::kKnobs; ++k)
+        {
+            const int slot = static_cast<int>(model::fxLockSlot(u, k));
+            (slot < notes::LockSet::kWordSlots ? words.lo : words.hi) |= std::uint64_t {1}
+                                                                         << (slot % notes::LockSet::kWordSlots);
+        }
+    return words;
+}();
 // The FxStepLocks of one step for a bank whose insert slots hold `type0` / `type1` (pending types).
 inline fxbank::FxStepLocks fxStepLocks(const notes::LockSet* locks,
                                        const std::array<std::int8_t, fxbank::kInsertUnits>& types) noexcept
 {
     fxbank::FxStepLocks l;
     l.type = types;
-    if (locks == nullptr || locks->values == nullptr)
+    if (locks == nullptr || locks->values == nullptr ||
+        ((locks->mask & kFxLockWords.lo) | (locks->maskHi & kFxLockWords.hi)) == 0)
         return l;
     for (int u = 0; u < fxbank::kInsertUnits; ++u)
         for (int k = 0; k < base::kKnobs; ++k)
@@ -74,12 +91,14 @@ template <class Bank> int applyFxLocks(const notes::NoteRouter& router, Bank& ba
             bank.releaseLatches();
             releaseAt = -1;
         }
+        ++n;
         const int t = e.track & (kTracks - 1);
+        if (! bank.takesStepLocks(t))
+            continue;
         std::array<std::int8_t, fxbank::kInsertUnits> types;
         for (int i = 0; i < fxbank::kInsertUnits; ++i)
-            types[static_cast<std::size_t>(i)] = static_cast<std::int8_t>(bank.slot(fxbank::insertSlot(t, i)).pending());
+            types[static_cast<std::size_t>(i)] = static_cast<std::int8_t>(bank.pendingType(fxbank::insertSlot(t, i)));
         bank.applyStepLocks(t, fxStepLocks(e.locks, types));
-        ++n;
     }
     if (releaseAt >= 0)
         bank.releaseLatches();

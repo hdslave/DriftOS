@@ -2195,11 +2195,138 @@ TEST_CASE("taps.live: a pad's take starts at once while stopped; REC's waits for
     CHECK(blockStart <= kPassFrames);
     CHECK(rig.playFrames > kPassFrames);
 
-    // Ended early (disarm while recording): the record's REC LENGTH is none, so its name has no beat tag.
+    // Ended by hand inside its 1 beat: the next boundary is the pass's end, so REC LENGTH ends it first.
     live.disarm();
     rig.step();
+    CHECK(live.state() == LiveState::Recording);
+    rig.run(kBeat / kBlockFrames + 2);
     REQUIRE(live.state() == LiveState::Done);
     REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
     CHECK(f.track == 5);
-    CHECK(f.beats == 0.0f);
+    CHECK(f.length == kBeat);
+    CHECK(f.beats == 1.0f);
+}
+
+TEST_CASE("taps.live: a take ended by hand while the transport plays ends on the next PATTERN QUANTIZE boundary, as it "
+          "began; STOP ends it at once",
+          "[engine][taps][live-stop]")
+{
+    using engine::seq::SwitchUnit;
+    Rig rig(40.0);
+    Live live {*rig.st};
+    live.setMode(true);
+    live.setLengthIndex(kLiveManual);
+    const auto& lane = [&]() -> auto& { return rig.hub->status.lane(live.track); };
+    const auto until = [&](LiveState s) {
+        for (int i = 0; i < 4 * kPassFrames / kBlockFrames && live.state() != s; ++i)
+            rig.step();
+        REQUIRE(live.state() == s);
+    };
+    base::capture::FinishedTake f;
+    rig.playing = true;
+    rig.run(10);
+    live.arm(0, 2);
+    until(LiveState::Recording);
+    const auto start = live.take().start;
+    CHECK(start == kPassFrames + kBlockFrames); // the pass's first frame, LINE IN's block later
+
+    SECTION("PATTERN: whole passes, named by their beats")
+    {
+        rig.run(kPassFrames / kBlockFrames + 100); // into its second pass
+        live.disarm();
+        rig.step();
+        CHECK(live.state() == LiveState::Recording);
+        CHECK(lane().liveStopping.load() == 1);
+        live.disarm(); // the pad again: nothing more
+        until(LiveState::Done);
+        CHECK(lane().liveStopping.load() == 0);
+        REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
+        CHECK(f.start == start);
+        CHECK(f.length == 2 * kPassFrames);
+        CHECK(f.beats == 8.0f);
+        CHECK(f.bpm == Catch::Approx(120.0f));
+        CHECK(lane().liveBars.load() == 2.0f);
+    }
+    SECTION("pressed in its first frames: not an empty take, one pass")
+    {
+        live.disarm();
+        until(LiveState::Done);
+        CHECK(live.take().length == kPassFrames);
+    }
+    SECTION("OFF: at once")
+    {
+        rig.run(20);
+        rig.sw.setUnit(SwitchUnit::Off);
+        live.disarm();
+        rig.step();
+        CHECK(live.state() == LiveState::Done);
+        CHECK(live.take().length < 23 * kBlockFrames);
+    }
+    SECTION("STOP before the boundary: at once, and the take is kept")
+    {
+        rig.run(50);
+        live.disarm();
+        rig.step();
+        REQUIRE(live.state() == LiveState::Recording);
+        rig.playing = false;
+        rig.step();
+        CHECK(live.state() == LiveState::Done);
+        REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
+        CHECK(f.length > 50 * kBlockFrames);
+        CHECK(f.length < 54 * kBlockFrames);
+        CHECK(f.beats == 0.0f);
+    }
+    SECTION("across a tempo change: from line to line, at the tempo that makes it those beats")
+    {
+        rig.run(kPassFrames / 2 / kBlockFrames);
+        rig.setBpm(60.0);
+        live.disarm();
+        until(LiveState::Done);
+        REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
+        CHECK(f.beats == 4.0f);
+        // About half a pass at 120 BPM and half at 60: 1.5 passes long, so 80 BPM.
+        CHECK(std::llabs(f.length - 3 * kPassFrames / 2) < 2 * kBlockFrames);
+        CHECK(static_cast<double>(f.bpm) ==
+              Catch::Approx(4.0 * 60.0 * kFs / static_cast<double>(f.length)).margin(1e-3));
+    }
+    SECTION("the next take is not ended by the last one's press")
+    {
+        live.disarm();
+        until(LiveState::Done);
+        live.arm(0, 2);
+        until(LiveState::Recording);
+        rig.run(kPassFrames / kBlockFrames + 50);
+        CHECK(live.state() == LiveState::Recording);
+        CHECK(lane().liveStopping.load() == 0);
+    }
+}
+
+TEST_CASE("taps.live: OVERDUB records another track, never the take's own", "[engine][taps][track-source]")
+{
+    Rig rig;
+    Live live {*rig.st};
+    live.setMode(true);
+    live.setLengthIndex(2); // 1 beat
+    live.setLoopAfterRec(true);
+    rig.playing = true;
+    rig.run(4);
+    live.arm(0, 6);
+    while (live.state() != LiveState::Done)
+        rig.step();
+    live.takeReady(6, live.seq());
+    while (live.state() != LiveState::Looping)
+    {
+        rig.notes->router.process();
+        rig.step();
+    }
+    rig.notes->router.process();
+    rig.st->setLiveInput(6, model::input::kCodeTrackFirst + 6);
+    live.setOverdub(true, 0, 6);
+    CHECK_FALSE(live.capturingOverdub()); // it would record the playing loop again
+    rig.st->setLiveInput(6, model::input::kCodeSpecial);
+    live.setOverdub(true, 0, 6);
+    CHECK_FALSE(live.capturingOverdub()); // so would RESAMPLE
+    rig.st->setLiveInput(6, model::input::kCodeTrackFirst + 2);
+    live.setOverdub(true, 0, 6);
+    CHECK(live.capturingOverdub());
 }

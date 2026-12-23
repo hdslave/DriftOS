@@ -54,7 +54,7 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 
 **Try it · Prepare the stick**
 
-**Installing offline?** Download `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256` from the [same release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). In step 3 choose **Use a downloaded ZIP…** and select both files.
+**Installing offline?** Download `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256` from the [same release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). In step 3 choose **Use a downloaded ZIP…** and select both files. On main, Setup includes DriftOS and needs no second download.
 
 1. Download **DriftOS Setup** from the [DriftOS release page](https://github.com/hdslave/DriftOS/releases). Choose the download for your computer.
 
@@ -450,11 +450,21 @@ Use LIVE SAMPLING to record two instruments connected to the left and right side
 
 1. Open **LIVE SAMPLING**. Use PLAY or TRACK pad mode and choose two empty SAMPLE tracks. Set **RETRO** to OFF and pick a **REC LENGTH**, for example 4 BEATS.
 2. Use knob 1 to select track 12. Hold SHIFT and turn the same knob to set **SOURCE** to LINE IN L. Repeat for track 13 with LINE IN R. Check the meters before recording. Knob 6 turns INPUT MONITOR on if you want to hear the input. Each track remembers its input for this session.
-3. Set UTILITY › PLAYBACK › SEQUENCE › PATTERN QUANTIZE to BAR. Return to LIVE SAMPLING and start playback. Hit both pads before the next bar line. Both tracks start recording there. Hit a pad again to finish just that take early.
+3. Set UTILITY › PLAYBACK › SEQUENCE › PATTERN QUANTIZE to BAR. Return to LIVE SAMPLING and start playback. Hit both pads before the next bar line. Both tracks start recording there. Hit a pad again to finish just that take early: on main it ends on the next bar line, in 0.0.7 at once.
 4. Tap a framed track or push the selector. Mono takes show one waveform and stereo takes show two. Use knob 4 (NUDGE) to move the loop within the recorded margin. Hold SHIFT for one frame per click. The pad and the saved project use the same window.
 5. **SAVE**, **RENAME** and **UNLOAD** act on the selected track. Choose **SAVE ALL LIVE TAKES** in the waveform view to keep all pending live takes across scenes.
 
 **Starting from stop.** Outside a count-in, a pad starts a forward recording immediately. Pressing REC instead arms the track until PLAY. Set COUNT IN to OFF, 1 BAR or 2 BARS on BPM/QUANTIZE beside LIVE QNT.
+
+### Sample one track while the song plays
+
+On main, record a single part to a pad, such as a vocoder you sing into, while every other track keeps playing. 0.0.7 has RESAMPLE, which records the whole mix.
+
+1. Open **LIVE SAMPLING** and select an empty SAMPLE track with knob 1. Tap **SOURCE**, choose **ONE TRACK** and pick the track to record, for example TRACK 5 OUT. You can also hold SHIFT and turn knob 1 past RESAMPLE.
+2. Set UTILITY › PLAYBACK › SEQUENCE › PATTERN QUANTIZE to BAR. Pick a **REC LENGTH**, or MANUAL to stop by hand.
+3. Start playback and hit the empty pad. The take starts on the next bar line. Perform the part. Hit the pad again to finish. The tile blinks and the take ends on the next bar line.
+
+You record the track after its FX and fader, without the other tracks or the SEND and MASTER FX. A muted track records silence, so keep it audible.
 
 ### Save a take or a selection
 
@@ -471,13 +481,13 @@ Use LIVE SAMPLING to record two instruments connected to the left and right side
 
 **Renaming later.** Connect the sticks containing projects that use the sound. In **BROWSE › SAMPLE ACTIONS › RENAME FILE**, review the links before tapping **APPLY**. DriftOS renames the tempo file too. Updating the open project clears its undo history. A stock project or recovery copy that uses the sample blocks the rename.
 
-### Chop
+### Slice and chop
 
 **Play a loop right away.** Load a new sample in BROWSE and press <kbd>SLICE</kbd>. Pads 1–16 play equal sections of the whole sample. On main, on HOME, hit a pad, then press a step key to put that slice on the step. A normal reload of the same sound keeps your edits. To reset the grid, turn knob 5 (**LOAD TO**) to **SLICES** and load it again.
 
 BROWSE enables MASTER TEMPO for tempo-tagged loops and recognises full-file loop markers and the words LOOP, LOOPS or BPM in the file or folder name. For an untagged loop, loading with **LOAD TO** on **SLICES** also enables sync. DriftOS estimates the tempo from the length when no tempo data is available. Check BAR and BPM in SAMPLING if it guesses the wrong beat count. An existing stretch mode stays selected.
 
-**From a file.** Open <kbd>CHOP</kbd> from FILES or BROWSE and choose how to cut. <kbd>CHOP IN PLACE ON TRACK</kbd> loads the original file and adds its slices to the chosen SAMPLE track. For processed slices, use <kbd>EXPORT TO SAMPLES</kbd>. Set <kbd>AFTER EXPORT</kbd> to <kbd>LOAD TO TRACK</kbd> to join the exports into one sliced sample on the chosen track, or <kbd>MAKE KIT</kbd> to assign the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.
+**From a file.** Open <kbd>CHOP</kbd> from FILES or BROWSE and choose how to cut. <kbd>CHOP IN PLACE ON TRACK</kbd> loads the original file and adds its slices to the chosen SAMPLE track. On main, the REVERSE, PITCH and GAIN you set in EDIT SLICES go along. In 0.0.7 only the cuts do. Other edits need an export: use <kbd>EXPORT TO SAMPLES</kbd>, or <kbd>EXPORT ALL</kbd> in <kbd>EDIT SLICES</kbd>. Set <kbd>AFTER EXPORT</kbd> to <kbd>LOAD TO TRACK</kbd> to join the exports into one sliced sample on the chosen track, or <kbd>MAKE KIT</kbd> to assign the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.
 
 <img src="img/chop.svg" alt="A waveform is cut into sixteen coloured slices. Sixteen pads below carry the same colours and flash in order as each slice plays." width="100%">
 
@@ -487,11 +497,13 @@ BROWSE enables MASTER TEMPO for tempo-tagged loops and recognises full-file loop
 
 *Screenshot.* BROWSE › SAMPLE ACTIONS › OPEN IN CHOP, with 16 equal slices ready to put on a track or export.
 
-**On a track.** Hold <kbd>SHIFT</kbd> and press <kbd>SLICE</kbd> to open <kbd>CHOP</kbd> on the loaded sample. With <kbd>LISTEN</kbd> on, tap the waveform to hear a slice. Move the green POSITION bar with knob 2 and tap <kbd>ADD SLICE</kbd>, or turn on <kbd>TAP CUTS</kbd> to cut wherever you tap. Drag a cut line to move it. <kbd>ZERO SNAP</kbd> places cuts at nearby zero crossings. Hold <kbd>SHIFT</kbd> to place a cut freely. Use <kbd>TO PAD</kbd> to put the selected slice on another track. <kbd>MORE</kbd> › <kbd>SLICES ACROSS THE PADS</kbd> puts the selected slice and the ones after it on other SAMPLE tracks, replacing their samples. <kbd>MORE</kbd> also moves every cut to a zero crossing or exports the slices. To play the slices on the original track, use <kbd>SLICE</kbd> pad mode.
+**On a track (on main).** Hold <kbd>SHIFT</kbd> and press the lit <kbd>SLICE</kbd> key to open <kbd>SLICE</kbd> on the loaded sample. The pads play the slices while it is open. On <kbd>SOUND</kbd>, tap a slice and give it its own <kbd>REVERSE</kbd>, <kbd>PITCH</kbd> and <kbd>LEVEL</kbd>. On <kbd>CUTS</kbd>, drag the <kbd>START</kbd> or <kbd>END</kbd> grip to move a cut. Tap to put the green line and use <kbd>CUT HERE</kbd>, or turn on <kbd>TAP TO CUT</kbd> to cut wherever you tap. <kbd>ZERO SNAP</kbd> places cuts at nearby zero crossings. Hold <kbd>SHIFT</kbd> to place a cut freely. On <kbd>COPY / SAVE</kbd>, tap a pad to put the selected slice on its track, or save the slices as WAV files. To play the slices after you leave the screen, use <kbd>SLICE</kbd> pad mode.
 
-<img src="img/shot-track-chop.webp" alt="A two-bar drum break in the full-width CHOP editor, split into sixteen numbered slices. Slice 1 is selected. The overview, cutting tools and destination pads sit under the waveform." width="100%">
+In 0.0.7, SHIFT + SLICE opens CHOP on the track instead: move the green POSITION bar with knob 2 and tap ADD SLICE, or turn on TAP CUTS. TO PAD puts the selected slice on another track, and MORE › SLICES ACROSS THE PADS does the same for it and the slices after it. Slices have no sound of their own there.
 
-*Screenshot.* CHOP on a track. Slice numbers 1–16 match the numbers shown on sequenced steps.
+<img src="img/shot-track-slice.webp" alt="A drum break on the CUTS page of the SLICE screen, split into sixteen numbered slices. Slice 5 is selected, with START and END grips on its edges. CUT HERE, TAP TO CUT, JOIN, GRID SLICE and AUTO SLICE are under the waveform." width="100%">
+
+*Screenshot.* The slices of a track on CUTS (on main). Slice numbers 1–16 match the numbers shown on sequenced steps.
 
 ### Randomize slices
 
@@ -523,8 +535,9 @@ Once slices are on the steps, one button deals them again.
 **Also new**
 
 - **Four ways to CHOP.** Equal parts, a BPM grid, transients, or slices you place by hand.
-- **Edit each slice.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.
-- **AUTO SLICE.** Detects attacks in either channel and skips leading silence. Quiet gaps and the silent tail stay with the preceding hit. If the entire selection is below −60 dBFS, your grid stays in place. CHOP asks you to confirm the slice count before replacing the grid.
+- **A sound for each slice.** On main, in SLICE › SOUND, one slice can play reversed, tuned or at its own level, on top of the track's settings.
+- **Edit each slice of a file.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder. On main, the list shows what you changed, the editor stays open after an export, and BACK asks before it drops edits you did not export. HOME keeps them until DriftOS is turned off.
+- **AUTO SLICE.** Detects attacks in either channel and skips leading silence. Quiet gaps and the silent tail stay with the preceding hit. If the entire selection is below −60 dBFS, your grid stays in place. On main, you see the cuts and set SENSITIVITY before APPLY replaces the grid. In 0.0.7, CHOP asks you to confirm the slice count first.
 - **RANDOMIZE SLICES.** Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.
 - **RETRO sampling.** With RETRO ON in LIVE SAMPLING, REC grabs the latest completed window shown on screen. Short windows advance each beat, and 1-, 2- and 4-bar windows advance each bar. An 8-bar window ends at the next PATTERN QUANTIZE boundary. Audio is recoverable once the live sampler is buffering that source.
 - **OVERDUB.** At the take’s original tempo, arm OVERDUB on the looping take. The next pass starts at the loop boundary. UNDO LAYER steps back through up to eight versions.
@@ -755,7 +768,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 
 **Samples and files**
 
-- **Slice 1 can start later.** In CHOP on the track, move slice 1's START past silence or a count-in.
+- **Slice 1 can start later.** On main in SLICE › CUTS, in 0.0.7 in CHOP on the track, move slice 1's START past silence or a count-in.
 - **AUTO TRIM and REVERSE SELECTION.** In SAMPLING/EDIT, cut the quiet ends off a selection or render it backwards to a new file.
 - **PAUL STRETCH.** In SAMPLING/EDIT, select audio and choose EDIT › PAUL STRETCH. Set 1× to 16×, choose WINDOW and check NORMALIZE. Larger windows soften attacks. RENDER shows duration, memory and file size. Name the copy in `Recordings/`. The track loads it with playback stretch off. Undo restores the track and keeps the file.
 - **Preview in the headphones only.** Stock can also send previews to the headphones alone. With PREVIEW MONITOR at HEADPHONES in DriftOS, a preview on the SP-16 never reaches MAIN or a resample.
@@ -766,7 +779,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 **Sound and effects**
 
 - **DECAY and SUSTAIN.** Hold SHIFT on AMP ENVELOPE and turn knobs 3 and 4. AMP DECAY OFF keeps the original attack, hold and release.
-- **REVERSE while it plays.** PLAYBACK's REVERSE changes direction mid-sample, with TIME STRETCH at OFF, RESAMPLE or GRAIN. MASTER TEMPO and TWO BAND apply it on the next trigger. WAVE ignores it.
+- **REVERSE while it plays.** PLAYBACK's REVERSE changes direction mid-sample, with TIME STRETCH at OFF or RESAMPLE. MASTER TEMPO and TWO BAND apply it on the next trigger. WAVE ignores it. On main, GRAIN plays backwards too. In 0.0.7, GRAIN ignores it.
 - **TAPE delay.** Set a delay's MODE to TAPE. Changing TIME bends the echo's pitch, and each repeat gets darker.
 - **Drag the EQ curve.** Touch a band's handle on 2 BAND EQ, PARAM EQ, CHANNEL EQ or DYNAMIC EQ and drag it.
 - **Pre or post sends.** Press the selector on an audio track in MIXER to choose a pre- or post-fader send. FX MODE sets where the send return enters.
@@ -845,7 +858,7 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 - The [single-track editor](index.html#generate) and [eight-track listening lab](generator.html) illustrate GENERATE in the browser. Use DriftOS to check the timing and sound of your project.
 - The stock comparison draws on DriftOS’s import and export code, Pioneer DJ’s operating instructions and the [firmware 1.60 addendum](https://www.bhphotovideo.com/lit_files/775211.pdf) (PDF hosted by B&H). See page 13 for sync sources.
 - Smaller changes: the same source code, and freesp16's list of what is [new compared to the stock software](https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx).
-- The screenshots come from DriftOS main at `6a7830e7`, drawn by the software renderer on Linux with test projects and generated test sounds. All but the theme pictures in chapter 02 use SP-16 CLASSIC. The CHOP editor in chapter 06 (`3fdafc97`) and Chord Mode in chapter 07 (`78d37aff`) are older pictures that still match.
+- The screenshots come from DriftOS main at `6a7830e7`, drawn by the software renderer on Linux with test projects and generated test sounds. All but the theme pictures in chapter 02 use SP-16 CLASSIC. Chord Mode in chapter 07 (`78d37aff`) is an older picture that still matches. The SLICE screen in chapter 06 is newer and shows main.
 - DriftOS changes often. Where this page and the app disagree, the app is right.
 
 ## About these pictures
@@ -866,9 +879,10 @@ tools do not generate. `img/caustics.svg`, `img/wave.svg` and `img/wave-lime.svg
 
 `img/home-themes.gif` is a copy of `.github/screenshots/home-themes.gif`. The `img/shot-*.webp` files show SP-16 CLASSIC
 at 1280 × 768. They were captured with `GuiHost::writeScreenshot` on a Linux headless build of main at `6a7830e7`, and so
-were `img/generate-perform.png` and `img/generate-library.png` (800 × 480) and every frame of the theme animation. Two are
-older and were checked against the same build: `shot-track-chop.webp` comes from the Linux desktop preview based on
-`3fdafc97`, and `shot-chord-mode.webp` from `78d37aff` on a new MIDI track after step 3 of the Am9 walkthrough. TRACK MENU
+were `img/generate-perform.png` and `img/generate-library.png` (800 × 480) and every frame of the theme animation. Two differ:
+`shot-chord-mode.webp` comes from `78d37aff`, on a new MIDI track after step 3 of the Am9 walkthrough, and was checked
+against the same build. `shot-track-slice.webp` is a software render of the SLICE screen in the test build that
+introduced it on main. TRACK MENU
 has four effects on track 1 with LO-FI bypassed. To take the frames again on the desktop,
 choose SP-16 CLASSIC under UTILITY › DISPLAY › THEME and use a window scale of 1.6.
 

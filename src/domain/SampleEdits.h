@@ -14,6 +14,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace edit
 {
@@ -33,6 +34,7 @@ struct SampleLoad
     std::optional<model::playback::RegionFrames> region {}; // audible selection inside a padded file
     std::optional<bool> loop {};                            // LOOP for the track (a live take lands looped)
     std::optional<model::StretchMode> stretch {};           // TIME STRETCH for the track (a live take's)
+    std::optional<double> sourceBpm {};                     // SOURCE BPM for the track (0: found as for any new sample)
 };
 
 // False: nothing to do (an empty id, or the track already plays exactly this).
@@ -42,6 +44,9 @@ struct TrackSampleLoad
     int track;
     SampleLoad sample;
     std::optional<model::SliceSettings> slices; // an exact manual grid for a joined chain
+    // The same material cut anew: the slice each of the track's slices went to (−1: none, its steps keep their number).
+    // The slice step locks and the colors go along, and AREA stays. Of several that became one, the first gives its color.
+    std::vector<int> follow {};
 };
 
 // Prepared files onto sample tracks in one undoable project edit. No partial kit on a refused edit.
@@ -57,8 +62,15 @@ struct RegionSend
 {
     int track = 0;
     std::int64_t start = 0, length = 0;
+    // A slice's own sound (none: a plain selection). REVERSE and PITCH go into the track's PLAYBACK, and AMP ENVELOPE
+    // VELOCITY makes it as loud as the slice is on `from`, whatever an earlier slice left there.
+    std::optional<model::SliceSound> sound {};
 };
+// True when they play them, also if they did already.
 bool sendRegions(edit::CommandBus&, int scene, int from, std::span<const RegionSend>, std::string_view label);
+// Whether a slice with this LEVEL is as loud on track `to` as on `from`. Not when it plays louder than full velocity, or
+// when the envelope of `to` is bypassed and the slice is not at full level: sendRegions leaves the LEVEL out then.
+bool levelFits(const model::Project&, int scene, int from, int to, int levelTenths) noexcept;
 // Project the source selection into the stretched copy, including its loop, slice map and step locks.
 bool assignStretchedSample(edit::CommandBus&, int scene, int track, const SampleLoad&, std::int64_t start,
                            std::int64_t length, std::int64_t sourceFrames);

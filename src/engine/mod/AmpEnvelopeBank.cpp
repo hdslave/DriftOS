@@ -1,4 +1,5 @@
 #include "engine/mod/AmpEnvelopeBank.h"
+#include "base/simd/F32x4.h"
 #include "model/Mode2000.h"
 
 #include <algorithm>
@@ -27,6 +28,37 @@ std::int16_t lockVelocity(const notes::LockSet* locks) noexcept
     if (locks == nullptr || locks->values == nullptr || ! locks->get(kLockSlotVelocity, v))
         return -1;
     return static_cast<std::int16_t>(model::ampenv::clampIndex(EnvStage::Attack, v)); // 0–127
+}
+
+void scale(float* g, int n, float by) noexcept
+{
+    using base::simd::F32x4;
+    if (by == 1.0f)
+        return;
+    const auto gain = F32x4::splat(by);
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
+        (F32x4::load(g + i) * gain).store(g + i);
+    for (; i < n; ++i)
+        g[i] *= by;
+}
+
+// From `from` into g over a fade with `left` frames to go: g += (from - g) · (left - 1 - i) · step, for n ≤ left frames.
+void fadeFrom(float* g, int n, float from, int left, float step) noexcept
+{
+    using base::simd::F32x4;
+    const auto start = F32x4::splat(from), by = F32x4::splat(step), four = F32x4::splat(4.0f);
+    const auto last = static_cast<float>(left - 1);
+    auto rest = F32x4::set(last, last - 1.0f, last - 2.0f, last - 3.0f); // whole numbers: exact
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+        const auto now = F32x4::load(g + i);
+        (now + (start - now) * rest * by).store(g + i);
+        rest = rest - four;
+    }
+    for (; i < n; ++i)
+        g[i] += (from - g[i]) * static_cast<float>(left - 1 - i) * step;
 }
 } // namespace
 
@@ -657,15 +689,11 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                 case M2k:
                 {
                     l.m2k.render(g, m, m2kShutdown_.data(), m2kShutdownFrames_);
-                    const float knob = l.a;
-                    for (int frame = 0; frame < m; ++frame)
-                        g[frame] *= knob;
+                    scale(g, m, l.a); // the velocity knob
                     if (l.m2kFade > 0) // from m2kFrom into the envelope, linearly over m2kFadeLen frames
                     {
                         const int f = std::min(m, static_cast<int>(l.m2kFade));
-                        const float from = l.m2kFrom, step = 1.0f / static_cast<float>(l.m2kFadeLen);
-                        for (int frame = 0; frame < f; ++frame)
-                            g[frame] += (from - g[frame]) * static_cast<float>(l.m2kFade - 1 - frame) * step;
+                        fadeFrom(g, f, l.m2kFrom, l.m2kFade, 1.0f / static_cast<float>(l.m2kFadeLen));
                         l.m2kFade -= f;
                     }
                     syncMode2000(lane); // complete: Idle, a constant 0 from the next run
@@ -704,9 +732,8 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                 }
                 l.decayGain = gain;
             }
-            else if (l.decayGain != 1.0f)
-                for (int frame = 0; frame < m; ++frame)
-                    g[frame] *= l.decayGain;
+            else
+                scale(g, m, l.decayGain);
             g += m;
             n -= m;
         }

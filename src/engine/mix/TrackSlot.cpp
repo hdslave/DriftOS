@@ -15,6 +15,10 @@ namespace engine::mix
 namespace
 {
 constexpr int kKeysPerTrack = 1 + sources::SourceBank::kFading + fxbank::kInsertUnits;
+constexpr unsigned kMinimumWorkUs = 70; // adaptive: less busy work than this, with no plug-in: no fork
+constexpr unsigned kNewTrackUs = 20;    // adaptive: a track not timed yet
+
+constexpr unsigned knownCostUs(unsigned costUs) noexcept { return costUs == 0 ? kNewTrackUs : costUs; }
 }
 
 // The track's source into its block; true = the block holds audio for the strip.
@@ -185,8 +189,24 @@ void TrackSlots::renderPaired(std::uint32_t mask) noexcept
 
 void TrackSlots::wakeHelper() noexcept
 {
-    if (split_ != HelperSplit::Fixed && forkJoin_ != nullptr && previousHelper_ != 0)
+    if (split_ != HelperSplit::Fixed && forkJoin_ != nullptr && (previousHelper_ != 0 || startsNeedHelper()))
         forkJoin_->wake();
+}
+
+// planAdaptive's rule for the least work worth a fork, before the block's tracks are weighed.
+bool TrackSlots::startsNeedHelper() const noexcept
+{
+    if (split_ != HelperSplit::Adaptive || sources_ == nullptr)
+        return false;
+    unsigned notesUs = 0;
+    for (int t = 0; t < kTracks; ++t)
+        if (sources_->sample(t).hasPendingStarts())
+        {
+            notesUs += kNoteStartUs;
+            if (((weighed_ >> t) & 1u) == 0) // from silence: its render is not in the last block's work either
+                notesUs += knownCostUs(track_[static_cast<std::size_t>(t)].costUs);
+        }
+    return notesUs != 0 && steadyUs_ + notesUs >= kMinimumWorkUs;
 }
 
 std::uint32_t TrackSlots::hostedTracks() const noexcept
@@ -299,9 +319,7 @@ TrackSlots::Homes TrackSlots::chooseHomes(const UnitCost* units, int count, unsi
 
 TrackSlots::Plan TrackSlots::planAdaptive() noexcept
 {
-    constexpr unsigned kNewTrackUs = 20;    // a track not timed yet
-    constexpr unsigned kMinimumWorkUs = 70; // less busy work than this, with no plug-in: no fork
-    constexpr unsigned kRebalanceUs = 10;   // a fork must shorten the block by more than this
+    constexpr unsigned kRebalanceUs = 10; // a fork must shorten the block by more than this
 
     // 1. Busy tracks: plug-in hosts joined per binary (union-find, the lowest track the root), the others weighed.
     // Scan in track order. Only visited tracks can be parents, and only pool tracks need weights.
@@ -325,8 +343,8 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
         }
         return t;
     };
-    std::uint32_t busy = 0, hosted = 0, pool = 0;
-    unsigned serialUs = 0, poolUs = 0;
+    std::uint32_t busy = 0, hosted = 0, pool = 0, starting = 0;
+    unsigned serialUs = 0, poolUs = 0, notesUs = 0;
     for (int track = 0; track < kTracks; ++track)
     {
         const auto i = static_cast<std::size_t>(track);
@@ -365,7 +383,14 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
             }
             continue;
         }
-        const auto w = track_[i].costUs == 0 ? kNewTrackUs : track_[i].costUs;
+        unsigned noteUs = (started_ & bit) != 0 ? kNoteFadeUs : 0u;
+        if (sources_ != nullptr && sources_->sample(track).hasPendingStarts())
+        {
+            starting |= bit;
+            noteUs += kNoteStartUs;
+        }
+        notesUs += noteUs;
+        const auto w = knownCostUs(track_[i].costUs) + noteUs;
         weight[i] = w;
         if ((serial_ & bit) != 0)
             serialUs += w;
@@ -376,6 +401,8 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
         }
     }
     hosted_ = hosted;
+    started_ = starting;
+    weighed_ = busy & ~hosted;
 
     // 2. The units: their tracks and cost (the sum of their tracks' peaks), and where they rendered in the last block.
     std::array<UnitCost, kTracks> units {};
@@ -424,6 +451,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
     // 4. Fork when the helper has units, or when sharing the tracks shortens the block (always worth a try beside a
     // plug-in: its first loud block after a quiet spell is weighed at its quiet peak).
     const unsigned total = serialUs + hostedUs + poolUs;
+    steadyUs_ = total - notesUs;
     Plan plan;
     plan.fork = pinned != 0 || (pool != 0 && (total >= kMinimumWorkUs || hosted != 0) && span + kRebalanceUs < total);
     helperHome_ = plan.fork ? pinned : 0;
@@ -472,7 +500,7 @@ void TrackSlots::exchangeTracks(int a, int b) noexcept
     if (a < 0 || a >= kTracks || b < 0 || b >= kTracks || a == b)
         return;
     std::swap(track_[static_cast<std::size_t>(a)], track_[static_cast<std::size_t>(b)]);
-    for (auto* m : {&hosted_, &helperHome_})
+    for (auto* m : {&hosted_, &helperHome_, &started_, &weighed_})
     {
         const auto differ = ((*m >> a) ^ (*m >> b)) & 1u;
         *m ^= (differ << a) | (differ << b);
@@ -493,7 +521,8 @@ void TrackSlots::process(BlockBuffers& b, const Hooks& hooks, bool idle) noexcep
         previousHelper_ = 0;
         if (worker && split_ == HelperSplit::Adaptive)
         {
-            hosted_ = helperHome_ = 0;
+            hosted_ = helperHome_ = started_ = weighed_ = 0;
+            steadyUs_ = 0;
             nextMeasurement_ = (nextMeasurement_ + 1) % kTracks;
         }
         return;

@@ -1,8 +1,8 @@
 // TIME STRETCH GRAIN in the track voice (engine/voice/ResynthStage.h over engine/voice/grain/GrainCloud.h): a test tone
 // plays as a finite, audible cloud; the knobs change it; the note's play position keeps LOOP, REVERSE, PITCH and the
-// region's end; step locks of the GRAIN slots (on both sides of LockSet's 64-slot word) reach the note; modulation
-// moves a knob; a retrigger fades the old cloud in a 2 ms tail; stereo channels stay apart. Every voice call runs on a
-// real-time-marked thread.
+// region's end; REVERSE reads the region backwards, from the note's start or from the frame it is turned on; step locks
+// of the GRAIN slots (on both sides of LockSet's 64-slot word) reach the note; modulation moves a knob; a retrigger
+// fades the old cloud in a 2 ms tail; stereo channels stay apart. Every voice call runs on a real-time-marked thread.
 #include "engine/notes/NoteEvent.h"
 #include "engine/voice/grain/GrainCloud.h"
 #include "unit/engine/VoiceHarness.h"
@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 using namespace voicetest;
@@ -21,6 +22,8 @@ namespace grain = engine::voice::grain;
 
 namespace
 {
+constexpr float kSizeMax = 127.0f; // grains of 1 s
+
 PlaybackParams grainParams(bool loop = false, bool reverse = false, float cents = 0.0f)
 {
     auto p = playback(0, engine::voice::kWholeSample, loop, 0, reverse, cents);
@@ -58,6 +61,61 @@ float peak(const std::vector<float>& x, std::size_t from, std::size_t to)
     for (std::size_t i = from; i < to && i < x.size(); ++i)
         p = std::max(p, std::fabs(x[i]));
     return p;
+}
+
+// Every frame another value: only a read of the same frames in the same order correlates.
+std::vector<float> noise(int frames, std::uint32_t seed)
+{
+    std::vector<float> x(static_cast<std::size_t>(frames));
+    for (auto& v : x)
+    {
+        seed = seed * 1664525u + 1013904223u;
+        v = static_cast<float>(seed >> 8) / 16777216.0f - 0.5f;
+    }
+    return x;
+}
+
+double correlation(const std::vector<float>& a, const std::vector<float>& b, std::size_t from, std::size_t to)
+{
+    double ab = 0.0, aa = 1e-12, bb = 1e-12;
+    for (std::size_t i = from; i < to; ++i)
+    {
+        const auto x = static_cast<double>(a[i]), y = static_cast<double>(b[i]);
+        ab += x * y;
+        aa += x * x;
+        bb += y * y;
+    }
+    return ab / std::sqrt(aa * bb);
+}
+
+float maxStep(const std::vector<float>& x)
+{
+    float m = 0.0f;
+    for (std::size_t i = 1; i < x.size(); ++i)
+        m = std::max(m, std::fabs(x[i] - x[i - 1]));
+    return m;
+}
+
+// A note of `blocks` blocks whose REVERSE is turned before each of the blocks `turns`.
+Rendered turnedNote(const TestBuffer& buf, PlaybackParams p, int blocks, const std::vector<int>& turns,
+                    const std::function<void(int, const TrackVoice&)>& watch = {})
+{
+    TrackVoice v;
+    v.prepare(kRate, kBlockFrames);
+    return run(v, blocks, [&](int b) {
+        if (watch)
+            watch(b, v);
+        if (b == 0)
+        {
+            v.setSample(buf.get());
+            v.start(p, 0.0f, 0, 1.0f);
+        }
+        if (std::find(turns.begin(), turns.end(), b) != turns.end())
+        {
+            p.region.reverse = ! p.region.reverse;
+            v.update(p, true);
+        }
+    });
 }
 
 // One GRAIN note from frame 0 for `blocks` blocks.
@@ -153,7 +211,7 @@ TEST_CASE("grain voice: the play position ends a one-shot note at the region's e
         CHECK(end > 11025 - 512);
         CHECK(peak(out.mainL, 11025 - 64, 11025) < 0.5f * peak(out.mainL, 2000, 9000));
     }
-    SECTION("REVERSE plays the position the other way: the same length")
+    SECTION("REVERSE has the same length")
     {
         TrackVoice v;
         v.prepare(kRate, kBlockFrames);
@@ -198,6 +256,138 @@ TEST_CASE("grain voice: the play position ends a one-shot note at the region's e
         CHECK(v.mainActive());
         CHECK_FALSE(v.ended());
         CHECK(rms(out.mainL, out.size() - 4096, out.size()) > 0.02);
+    }
+}
+
+TEST_CASE("grain cloud: REVERSE plays the region as if it was reversed in the sample", "[grain][cloud][reverse]")
+{
+    constexpr std::int64_t kStart = 5000, kEnd = 21000;
+    auto left = noise(30000, 1), right = noise(30000, 2);
+    const TestBuffer sample(left, right);
+    for (auto* side : {&left, &right})
+        std::reverse(side->begin() + kStart, side->begin() + kEnd);
+    const TestBuffer reversed(left, right);
+
+    struct Cloud
+    {
+        std::vector<float> left, right, level;
+        std::vector<double> head;
+    };
+    const auto play = [&](const TestBuffer& buf, bool reverse, const grain::Knobs& knobs, float ratio) {
+        grain::GrainCloud cloud;
+        cloud.reset(7);
+        grain::GrainCloud::Block b;
+        b.buf = buf.get();
+        b.start = kStart;
+        b.end = kEnd;
+        b.ratio = ratio;
+        b.sampleRate = static_cast<float>(kRate);
+        b.loop = true;
+        b.reverse = reverse;
+        Cloud out;
+        alignas(16) float l[kBlockFrames], r[kBlockFrames];
+        float* const to[2] = {l, r};
+        float g0 = 0.0f, g1 = 0.0f, pos[grain::kGrains], alpha[grain::kGrains];
+        for (int i = 0; i < 600; ++i)
+        {
+            cloud.render(knobs, b, to, kBlockFrames, g0, g1);
+            out.left.insert(out.left.end(), l, l + kBlockFrames);
+            out.right.insert(out.right.end(), r, r + kBlockFrames);
+            out.level.insert(out.level.end(), {g0, g1});
+            out.head.push_back(cloud.head());
+            for (int g = cloud.grains(pos, alpha, grain::kGrains); g-- > 0;)
+            {
+                CHECK(pos[g] >= static_cast<float>(kStart - 1));
+                CHECK(pos[g] <= static_cast<float>(kEnd));
+            }
+        }
+        return out;
+    };
+    const auto same = [&](const grain::Knobs& knobs, float ratio, float tolerance) {
+        const auto want = play(reversed, false, knobs, ratio), got = play(sample, true, knobs, ratio);
+        REQUIRE(peak(want.left, 0, want.left.size()) > 0.1f);
+        float off = 0.0f;
+        double heads = 0.0;
+        for (std::size_t i = 0; i < want.left.size(); ++i)
+            off = std::max({off, std::fabs(want.left[i] - got.left[i]), std::fabs(want.right[i] - got.right[i])});
+        for (std::size_t i = 0; i < want.head.size(); ++i) // the waveform's mark, the same place seen from the other end
+            heads = std::max(heads, std::fabs(static_cast<double>(kStart + kEnd - 1) - want.head[i] - got.head[i]));
+        CHECK(off <= tolerance);
+        CHECK(heads < 1e-6);
+        CHECK(want.level == got.level);
+    };
+    //            JITTER SPEED SIZE DENSITY SPRAY SPREAD
+    same(grain::kDefault, 1.0f, 0.0f); // whole frames: the same samples
+    same({0, 0, 40, 80, 0, 0}, 1.0f, 0.0f); // frozen on the region's last frames
+    same({60, -48, 127, 100, 90, 0}, 1.0f, 0.0f);
+    same({20, 32, 60, 127, 30, 127}, 1.5f, 1e-4f); // between frames
+}
+
+TEST_CASE("grain voice: a REVERSE note reads its region from the end, frame for frame with TIME STRETCH OFF",
+          "[grain][voice][reverse]")
+{
+    const TestBuffer buf(noise(44100, 3));
+    auto p = playback(9000, 11025, false, 9000, true);
+    const auto off = note(buf, p, 170);
+    p.stretch = StretchMode::Grain;
+    const auto got = note(buf, p, 170);
+    p.region.reverse = false;
+    const auto forward = note(buf, p, 170);
+    // Up to where the cloud's next grain would pass the region's edge: that one is held back to fit.
+    for (const std::size_t from : {200u, 2000u, 4000u})
+    {
+        CHECK(correlation(got.mainL, off.mainL, from, from + 2000) > 0.9);
+        CHECK(std::fabs(correlation(forward.mainL, off.mainL, from, from + 2000)) < 0.2);
+    }
+}
+
+TEST_CASE("grain voice: REVERSE turned under a sounding note goes back from the same frame, without a step",
+          "[grain][voice][reverse]")
+{
+    SECTION("the cloud and its grains turn on the frame TIME STRETCH OFF turns on")
+    {
+        const TestBuffer buf(noise(3 * 44100, 4));
+        const float size = GENERATE(40.0f, kSizeMax);
+        auto p = playback(0, engine::voice::kWholeSample, true);
+        const auto off = turnedNote(buf, p, 1300, {1000, 1200});
+        p.stretch = StretchMode::Grain;
+        p.grain[grain::Size] = size;
+        std::vector<double> head;
+        head.reserve(1300);
+        const auto got = turnedNote(buf, p, 1300, {1000, 1200},
+                                    [&](int, const TrackVoice& v) { head.push_back(v.resynth().markHead()); });
+        for (const std::size_t block : {900u, 1000u, 1100u, 1200u}) // before, back, still back, on again
+            CHECK(correlation(got.mainL, off.mainL, block * kBlockFrames, (block + 40) * kBlockFrames) > 0.9);
+        CHECK(head[1000] == Catch::Approx(1000 * kBlockFrames));
+        CHECK(head[1001] == Catch::Approx(999 * kBlockFrames));
+        CHECK(head[1200] == Catch::Approx(800 * kBlockFrames));
+        CHECK(head[1201] == Catch::Approx(801 * kBlockFrames));
+    }
+    SECTION("a constant sample shows the cloud's level: no step, wherever REVERSE is turned")
+    {
+        const TestBuffer buf(std::vector<float>(11025, 0.5f));
+        const float size = GENERATE(0.0f, 40.0f, kSizeMax);
+        const bool loop = GENERATE(false, true);
+        auto p = grainParams(loop);
+        p.grain[grain::Size] = size;
+        const float untouched = maxStep(turnedNote(buf, p, 200, {}).mainL);
+        // After the first blocks, half-way, and in the last 256 frames, where a one-shot already fades out.
+        const std::vector<std::vector<int>> cases {{3}, {5, 7}, {86}, {170}, {170, 171}};
+        for (const auto& turns : cases)
+        {
+            const auto out = turnedNote(buf, p, 400, turns);
+            REQUIRE(peak(out.mainL, 0, out.size()) > 0.01f);
+            INFO("size " << size << " loop " << loop << " first turn " << turns.front());
+            CHECK(maxStep(out.mainL) < std::max(1.5f * untouched, 0.01f));
+        }
+    }
+    SECTION("a grain without room in the region to go back plays on, and later turns are not its own")
+    {
+        // The two grains that fill these blocks begin too near the region's start to go back at the first turn. By the
+        // second, to forward again, the older one would have the room.
+        const TestBuffer buf(noise(44100, 5));
+        const auto plain = turnedNote(buf, grainParams(true), 56, {});
+        CHECK(turnedNote(buf, grainParams(true), 56, {30, 50}).mainL == plain.mainL);
     }
 }
 

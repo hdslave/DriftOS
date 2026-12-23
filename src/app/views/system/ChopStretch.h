@@ -19,6 +19,6 @@ base::Result<void> renderPaulStretch(dsp::stretch::PaulStretcher&, dsp::stretch:
 
 // The reader zero-pads past the slice end. Only the requested prefix is rendered for audition.
 base::Result<void> renderAudio(double rate, int channels, std::int64_t sourceFrames,
-                               double durationRatio, int semitones, std::int64_t outputFrames,
+                               double durationRatio, double semitones, std::int64_t outputFrames,
                                ReadAudio read, const EmitAudio& emit, Progress&);
 }

@@ -34,6 +34,9 @@ enum Capture : std::uint32_t
     // As kSharePads, but only while a pad is a track's (PLAY and TRACK modes): MUTE, SLICE and SCALE pads stay the
     // surface's alone (LIVE SAMPLING, whose pads record onto their tracks).
     kShareTrackPads = 1u << 6,
+    // The screen shows the selected track's slices (SLICE): the pads are in SLICE mode while it does.
+    kSliceMode = 1u << 7,
+    kSliceScreen = 1u << 8, // that screen is open, also while its track has no slices
 };
 
 class ShellPort

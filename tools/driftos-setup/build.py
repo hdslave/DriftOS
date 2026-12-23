@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+import setup_core
 from make_icon import icon
 
 ROOT = Path(__file__).resolve().parent
@@ -20,6 +21,8 @@ def run(args, *, timeout=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Package DriftOS Setup")
     parser.add_argument("--universal-mac", action="store_true", help="Build one Mac app for both Intel and Apple Silicon; requires universal2 Python")
+    parser.add_argument("--stick-package", type=Path, metavar="FOLDER",
+                        help="Include the stick ZIP and checksum from this folder, so that Setup installs without internet")
     args = parser.parse_args()
     DEST.mkdir(parents=True, exist_ok=True)
     arch = {"arm64": "arm64", "aarch64": "arm64", "AMD64": "x64", "x86_64": "x64"}[platform.machine()]
@@ -38,6 +41,19 @@ if __name__ == "__main__":
                 parser.error("--universal-mac requires macOS")
             flags += ["--target-arch", "universal2"]
             arch = "universal"
+        if args.stick_package:
+            package = setup_core.package_in(args.stick_package)
+            if package is None:
+                parser.error(f"no DriftOS stick ZIP in {args.stick_package}")
+            stem = f"driftos-{package.version}"
+            data = tmp / "included"
+            data.mkdir()
+            shutil.copy2(args.stick_package / f"{stem}-stick.zip", data)
+            (data / f"{stem}.sha256").write_bytes(f"{package.digest}  {stem}-stick.zip\n".encode())
+            flags += ["--add-data", f"{data}:included"]
+            print(f"Including {stem}-stick.zip, SHA-256 {package.digest}")
+        else:
+            print("No --stick-package: this Setup needs internet or a downloaded ZIP")
         run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
              "--windowed", "--onedir" if mac else "--onefile", "--name", name,
              "--distpath", dist, "--workpath", tmp / "build", "--specpath", tmp,

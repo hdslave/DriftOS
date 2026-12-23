@@ -207,9 +207,11 @@ void InputRouter::updateSilence()
     perf_.setSlicesToStep(perf_.padMode() == domain::PadMode::Slice && shell_.stepTakesSlices());
 }
 
-void InputRouter::endTrackMode()
+void InputRouter::followScreen()
 {
-    if ((shell_.captures() & kNoTrackMode) != 0)
+    const auto captures = shell_.captures();
+    pads_.showSlices((captures & kSliceMode) != 0, (captures & kSliceScreen) != 0);
+    if ((captures & kNoTrackMode) != 0) // after SLICE gave its mode back: that may be TRACK
         pads_.leaveTrack();
 }
 
@@ -221,7 +223,7 @@ void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
         perf_.setDirectPads(direct_ && e.source < hal::kSourceMidi); // the fast path played it already
     const PadStateHold hold(perf_);
     route(e, nowMs);
-    endTrackMode();  // the event opened a screen without TRACK mode
+    followScreen();  // the event opened or closed a screen
     updateSilence(); // PATTERN went down / up, a popup opened that takes the pads
 }
 
@@ -542,7 +544,7 @@ void InputRouter::frame(double nowMs)
     checkStripMode(nowMs);
     {
         const PadStateHold hold(perf_); // a mode the hold time switched, with its silence
-        endTrackMode(); // the screen changed without a key; before the hold time can switch to TRACK
+        followScreen(); // the screen changed without a key; before the hold time can switch to TRACK
         pads_.tick(nowMs);
         updateSilence();
     }

@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -11,12 +12,25 @@ from pathlib import Path
 import zipfile
 
 import drives
+import setup_core as core
 from setup_core import CHORD_BANK, Package, Refused, MIDI, META, plan, install, recover, target, sha, receipt, exclusive
 
 
-def package(version="0.0.6-alpha", **changes):
-    elf = b"\x7fELF\x01\x01" + bytes(12) + b"\x28\x00" + bytes(32) + version.encode()
-    files = {"driftos": elf, "autoexec.bin": b"b" * 512,
+def program(version, owner=b"APPINFO\0", magic=b"AINF\x01\0"):
+    """A 32-bit ARM ELF header and the notes of a real build: the linker's build ID, then the app-info note."""
+    info = magic + struct.pack("<H", 132) + b"DriftOS".ljust(48, b"\0") + version.encode().ljust(24, b"\0") + bytes(48)
+    notes = (struct.pack("<3I", 4, 6, 3) + b"GNU\0" + b"abcdef\0\0"
+             + struct.pack("<3I", len(owner), len(info), 1) + owner + info)
+    head = bytearray(b"\x7fELF\x01\x01" + bytes(12) + b"\x28\x00" + bytes(32))
+    struct.pack_into("<I", head, 28, 52)
+    struct.pack_into("<HH", head, 42, 32, 2)
+    return (bytes(head) + struct.pack("<8I", 1, 0, 0, 0, 52, 52, 5, 4)
+            + struct.pack("<8I", 4, 116, 0, 0, len(notes), len(notes), 4, 4) + notes)
+
+
+def stick_zip(version="0.0.6-alpha", **changes):
+    """A small stick package: its file name, ZIP and checksum file."""
+    files = {"driftos": program(version), "autoexec.bin": b"b" * 512,
              MIDI: b"default MIDI", "Plugins/Anvil.clap": b"official",
              "driftos-data/driftos-docs/INSTALL.txt": b"docs"}
     files.update(changes)
@@ -25,7 +39,12 @@ def package(version="0.0.6-alpha", **changes):
         for k, v in files.items():
             z.writestr(k, v)
     name = f"driftos-{version}-stick.zip"
-    return Package.read(buf.getvalue(), f"{sha(buf.getvalue())}  {name}\n".encode(), name)
+    return name, buf.getvalue(), f"{sha(buf.getvalue())}  {name}\n".encode()
+
+
+def package(version="0.0.6-alpha", **changes):
+    name, archive, checksums = stick_zip(version, **changes)
+    return Package.read(archive, checksums, name)
 
 
 class WindowsDriveDiscoveryTests(unittest.TestCase):
@@ -100,6 +119,30 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.get(CHORD_BANK), b"next MIDI bank")
         with self.assertRaisesRegex(Refused, "Unexpected package entry"):
             package(**{user: b"replacement"})
+
+    def test_the_version_on_the_stick_comes_from_its_program(self):
+        self.assertIsNone(plan(self.root, package()).installed)
+        for installed, downgrade in (("0.0.5", False), ("0.0.6-alpha", False), ("0.0.6", True), ("0.0.10", True)):
+            self.put("driftos", program(installed))
+            p = plan(self.root, package("0.0.6-alpha"))
+            self.assertEqual((p.installed, p.downgrade), (installed, downgrade))
+        # The receipt keeps the version Setup installed last. A program copied by hand afterwards counts.
+        p = package("0.0.7")
+        install(self.root, p, plan(self.root, p), self.backup)
+        self.assertEqual(receipt(self.root)["version"], "0.0.7")
+        self.put("driftos", program("0.0.8"))
+        self.assertTrue(plan(self.root, p).downgrade)
+
+    def test_a_program_without_a_readable_version_is_never_a_downgrade(self):
+        whole = program("9.9.9")
+        self.put("driftos", whole)
+        self.assertEqual(core.program_version(self.root / "driftos"), "9.9.9")
+        odd = [b"", b"plain text", whole[:-60], whole.replace(b"\x7fELF\x01", b"\x7fELF\x02"),
+               program("9.9.9", owner=b"OTHERAP\0"), program("9.9.9", magic=b"AINF\x02\0"), program("nine")]
+        for content in odd:
+            self.put("driftos", content)
+            p = plan(self.root, package())
+            self.assertEqual((p.installed, p.downgrade), (None, False), content[:80])
 
     def test_legacy_conflicts_are_preserved(self):
         self.put("autoexec.bin", b"custom menu")
@@ -241,6 +284,69 @@ class InstallerTests(unittest.TestCase):
             plan(self.root, package())
         self.assertEqual(list(outside.iterdir()), [])
 
+
+class IncludedPackageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder = Path(self.tmp.name) / "included"
+        self.folder.mkdir()
+
+    def put(self, version="0.0.7", **changes):
+        name, archive, checksums = stick_zip(version, **changes)
+        (self.folder / name).write_bytes(archive)
+        (self.folder / f"driftos-{version}.sha256").write_bytes(checksums)
+        return self.folder / name
+
+    def test_included_package_is_checked_like_a_download(self):
+        self.assertIsNone(core.package_in(self.folder / "missing"))
+        self.assertIsNone(core.package_in(self.folder))
+        archive = self.put()
+        with patch("setup_core.INCLUDED", self.folder), patch("setup_core.fetch") as fetch:
+            self.assertEqual(core.included(), package("0.0.7"))
+        fetch.assert_not_called()
+        archive.write_bytes(archive.read_bytes() + b"x")
+        with self.assertRaisesRegex(Refused, "checksum"):
+            core.package_in(self.folder)
+        self.put("0.0.8")
+        with self.assertRaisesRegex(Refused, "one DriftOS stick ZIP"):
+            core.package_in(self.folder)
+
+    def test_release_list_leaves_out_only_the_identical_included_version(self):
+        have = package("0.0.7")
+        def release(version, digest=None, extra=()):
+            stem = "driftos-" + version
+            return {"tag_name": "v" + version, "assets": [
+                {"name": stem + "-stick.zip", "digest": digest}, {"name": stem + ".sha256"}, *extra]}
+        def listed(*items, **kwargs):
+            with patch("setup_core.fetch", return_value=json.dumps(items).encode()):
+                return core.releases(**kwargs)
+        same = release("0.0.7", "sha256:" + have.digest)
+        self.assertEqual(listed(same, release("0.0.6-alpha")), ["v0.0.7", "v0.0.6-alpha"])
+        self.assertEqual(listed(same, release("0.0.6-alpha"), have=have), ["v0.0.6-alpha"])
+        # A replaced ZIP, or a release GitHub gives no digest for, stays on offer.
+        self.assertEqual(listed(release("0.0.7", "sha256:" + "0" * 64), have=have), ["v0.0.7"])
+        self.assertEqual(listed(release("0.0.7"), have=have), ["v0.0.7"])
+        # The installers and other files are optional. The stick ZIP and its checksum are not.
+        self.assertEqual(listed(release("0.0.8", extra=[{"name": "DriftOS-Setup-Windows-x64.exe"}])), ["v0.0.8"])
+        # GitHub lists by date, so a fix for an older version can come first.
+        self.assertEqual(listed(release("0.0.7"), release("0.0.10"), release("0.0.10-alpha"), release("0.0.9")),
+                         ["v0.0.10", "v0.0.10-alpha", "v0.0.9", "v0.0.7"])
+        incomplete = release("0.0.9")
+        incomplete["assets"].pop()
+        self.assertEqual(listed(incomplete), [])
+
+    def test_download_accepts_a_checksum_file_that_also_lists_the_installers(self):
+        name, archive, checksums = stick_zip("0.0.8")
+        checksums += b"0" * 64 + b"  DriftOS-Setup-Windows-x64.exe\n"
+        with patch("setup_core.fetch", side_effect=[checksums, archive]):
+            self.assertEqual(core.download("v0.0.8").version, "0.0.8")
+
+    def test_version_order(self):
+        ordered = ["0.0.6-alpha", "0.0.6-alpha.2", "0.0.6-alpha.10", "0.0.6-experimental", "0.0.6", "v0.0.7-alpha",
+                   "0.0.7", "v0.0.10", "0.1.0"]
+        self.assertEqual(sorted(reversed(ordered), key=core.version_key), ordered)
+        self.assertEqual(core.version_key("v0.0.7"), core.version_key("0.0.7"))
 
 
 class DriveDiscoveryTests(unittest.TestCase):

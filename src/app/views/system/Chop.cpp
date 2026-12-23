@@ -3,9 +3,11 @@
 #include "app/views/system/ChopStretch.h"
 #include "base/ZeroCrossing.h"
 #include "base/os/File.h"
+#include "engine/voice/stretch/StretchMode.h"
 #include "gui/popups/SampleName.h"
 #include "model/SliceTable.h"
 #include "platform/shared/audio/WavWriter.h"
+#include "services/interop/sp16/StockDisk.h"
 #include "services/library/AudioFile.h"
 #include "services/library/CompressedAudio.h"
 #include "services/library/Decoder.h"
@@ -19,6 +21,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <span>
 #include <vector>
@@ -182,7 +185,7 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
     }
     else if (opts.mode == Mode::BeatGrid)
     {
-        if (! std::isfinite(opts.bpm) || ! std::isfinite(opts.beats) || opts.bpm < 20.0 || opts.bpm > 300.0 ||
+        if (! std::isfinite(opts.bpm) || ! std::isfinite(opts.beats) || opts.bpm < kMinBpm || opts.bpm > kMaxBpm ||
             opts.beats < 0.25 || opts.beats > 16.0)
             return Result::failure("Invalid BPM grid");
         const double step = opts.beats * 60.0 * info.sampleRate / opts.bpm;
@@ -313,7 +316,7 @@ Frame renderedFrames(Frame sourceFrames, const Slice& edit)
         return edit.paul.frames(sourceFrames);
     constexpr double maxStretch = 4.0 * 4.0; // two stretch passes
     if (! std::isfinite(edit.durationRatio) || edit.durationRatio < 1.0 / maxStretch || edit.durationRatio > maxStretch ||
-        edit.semitones < -24 || edit.semitones > 24)
+        ! (std::abs(edit.semitones) <= 24.0))
         return 0;
     return std::max<Frame>(1, std::llround(static_cast<double>(sourceFrames) * edit.durationRatio));
 }
@@ -433,7 +436,8 @@ base::Result<double> regionGain(Reader& reader, const lib::AudioFileInfo& info, 
 {
     if (region.silent || ! normalize)
         return region.silent ? 0.0 : 1.0;
-    edit.gainDb = edit.fadeInMs = edit.fadeOutMs = 0;
+    edit.gainDb = 0;
+    edit.fadeInMs = edit.fadeOutMs = 0;
     // Only a full-slice peak is order independent. A reversed preview starts at the far end.
     if (edit.semitones == 0 && edit.durationRatio == 1.0 && limit >= region.end - region.begin)
         edit.reverse = false;
@@ -550,6 +554,7 @@ bool SlicePlan::split(std::size_t i, Frame frame)
         return false;
     auto right = slices[i];
     right.start = frame;
+    right.id = 0;
     slices.insert(slices.begin() + static_cast<std::ptrdiff_t>(i + 1), right);
     return true;
 }
@@ -574,12 +579,216 @@ SlicePlan SlicePlan::sourceOnly() const
     return out;
 }
 
+bool Slice::edited() const
+{
+    return paulStretch || mono || reverse || trimSilence || semitones != 0 || durationRatio != 1.0 || gainDb != 0 ||
+           fadeInMs != 0 || fadeOutMs != 0;
+}
+
+bool Slice::exportOnly() const
+{
+    return paulStretch || mono || trimSilence || durationRatio != 1.0 || fadeInMs != 0 || fadeOutMs != 0 ||
+           std::abs(semitones) * 100 > base::kSlicePitchCents || gainDb * 10 > base::kSliceLevelMax;
+}
+
+model::SliceSound Slice::sound() const
+{
+    return {.reverse = reverse,
+            .pitchCents = static_cast<int>(std::lround(semitones * 100)),
+            .levelTenths = std::max(static_cast<int>(std::lround(gainDb * 10)), base::kSliceLevelMin)};
+}
+
+void Slice::take(const model::SliceSound& s)
+{
+    reverse = s.reverse;
+    semitones = s.pitchCents / 100.0;
+    gainDb = s.levelTenths / 10.0;
+}
+
+std::string Slice::edits() const
+{
+    std::string text;
+    char number[32];
+    const auto add = [&](std::string_view part) { text.append(text.empty() ? "" : " ").append(part); };
+    if (paulStretch) // it replaces reverse, pitch and tempo
+    {
+        std::snprintf(number, sizeof number, "PAUL x%.3g", paul.ratio);
+        add(number);
+    }
+    if (! paulStretch && reverse)
+        add("REV");
+    if (! paulStretch && semitones != 0)
+    {
+        std::snprintf(number, sizeof number, "%+.4g", semitones);
+        add(number);
+    }
+    if (! paulStretch && durationRatio != 1.0)
+    {
+        std::snprintf(number, sizeof number, "TIME x%.3g", durationRatio);
+        add(number);
+    }
+    if (gainDb != 0)
+    {
+        std::snprintf(number, sizeof number, "%+.3g dB", gainDb);
+        add(number);
+    }
+    if (fadeInMs != 0 || fadeOutMs != 0)
+        add("FADE");
+    if (trimSilence)
+        add("TRIM");
+    if (mono)
+        add("MONO");
+    return text;
+}
+
 bool SlicePlan::processed() const
 {
-    return std::any_of(slices.begin(), slices.end(), [](const Slice& s) {
-        return s.paulStretch || s.mono || s.reverse || s.trimSilence || s.semitones != 0 || s.durationRatio != 1.0 || s.gainDb != 0 ||
-               s.fadeInMs != 0 || s.fadeOutMs != 0;
-    });
+    return std::any_of(slices.begin(), slices.end(), [](const Slice& s) { return s.exportOnly(); });
+}
+
+std::vector<Cut> SlicePlan::cuts() const
+{
+    std::vector<Cut> out;
+    for (std::size_t i = 0; i < slices.size(); ++i)
+        out.push_back({boundary(i), boundary(i + 1), slices[i].id, slices[i].sound()});
+    return out;
+}
+
+bool SlicePlan::catchUp(std::span<const Cut> was, std::span<Cut> now, Frame near, int& ids)
+{
+    const auto to = pairCuts(was, now, near);
+    for (std::size_t i = 0; i < to.size(); ++i)
+        if (to[i] >= 0)
+            now[static_cast<std::size_t>(to[i])].id = was[i].id;
+    const auto known = [&](const Slice& s) { return s.id == 0 ? was.end() : std::ranges::find(was, s.id, &Cut::id); };
+    const Frame front = slices.front().start;
+    const bool trimmed = ! was.empty() && front != was.front().start; // slice 1 begins elsewhere here
+    std::vector<Slice> next;
+    for (auto slice : slices)
+    {
+        const auto its = known(slice);
+        const bool made = its == was.end(); // … here: it has the sound of the slice it was a part of
+        const auto after = made ? std::ranges::upper_bound(was, slice.start, {}, &Cut::start) : its + 1;
+        if (after != was.begin())
+        {
+            const auto& old = *(after - 1);
+            const bool sounds = slice.sound() == old.sound, stays = ! made && slice.start == old.start;
+            if (const int i = to[static_cast<std::size_t>(after - was.begin() - 1)]; i >= 0)
+            {
+                const auto& cut = now[static_cast<std::size_t>(i)];
+                if (sounds)
+                    slice.take(cut.sound);
+                if (stays && cut.start < end)
+                    slice.start = cut.start;
+            }
+            else if (stays && sounds && ! slice.exportOnly())
+                continue; // joined to the one before it
+        }
+        next.push_back(slice);
+    }
+    bool after = false;
+    const auto taken = [&](const Slice& s) { return s.id != 0 && std::ranges::find(now, s.id, &Cut::id) != now.end(); };
+    for (auto& cut : now) // the ones that were cut there
+    {
+        if (cut.id != 0)
+            continue;
+        const auto same = std::ranges::find_if(next, [&](const Slice& s) { // … and here
+            return s.start == cut.start || (known(s) == was.end() && ! taken(s) && std::abs(s.start - cut.start) <= near);
+        });
+        if (same != next.end() && ! taken(*same))
+        {
+            if (same->id == 0)
+                same->id = ++ids;
+            cut.id = same->id;
+            continue;
+        }
+        cut.id = ++ids;
+        after = after || cut.start >= end;
+        if (same == next.end() && cut.start < end && ! (trimmed && cut.start < front) && next.size() < kMaxSlices)
+        {
+            auto& slice = next.emplace_back();
+            slice.start = cut.start;
+            slice.id = cut.id;
+            slice.take(cut.sound);
+        }
+    }
+    std::ranges::stable_sort(next, {}, &Slice::start);
+    const auto twice = std::ranges::unique(next, {}, &Slice::start);
+    next.erase(twice.begin(), twice.end());
+    if (next.empty())
+        return false;
+    const bool cut = after || ! std::ranges::equal(slices, next, {}, &Slice::start, &Slice::start);
+    slices = std::move(next);
+    return cut;
+}
+
+std::vector<int> pairCuts(std::span<const Cut> a, std::span<const Cut> b, Frame near)
+{
+    std::vector<int> out(a.size(), -1);
+    std::size_t nextA = 0, nextB = 0; // after the last pair
+    const auto between = [&](std::size_t endA, std::size_t endB) {
+        if (endA - nextA == endB - nextB)
+            for (; nextA < endA; ++nextA, ++nextB)
+                out[nextA] = static_cast<int>(nextB);
+    };
+    const auto apart = [&](std::size_t i, std::size_t j) { return std::abs(a[i].start - b[j].start); };
+    for (std::size_t i = 0, j = 0; i < a.size(); ++i)
+    {
+        while (j < b.size() && (b[j].start < a[i].start - near || (j + 1 < b.size() && apart(i, j + 1) < apart(i, j))))
+            ++j;
+        if (j == b.size())
+            break;
+        if (apart(i, j) > near || (i + 1 < a.size() && apart(i + 1, j) < apart(i, j)))
+            continue;
+        between(i, j);
+        out[i] = static_cast<int>(j);
+        nextA = i + 1;
+        nextB = ++j;
+    }
+    between(a.size(), b.size());
+    return out;
+}
+
+std::vector<int> followCuts(std::span<const Cut> before, std::span<const Cut> now, Frame near)
+{
+    const auto of = [](std::span<const Cut> cuts, int id) {
+        const auto found = id == 0 ? cuts.end() : std::ranges::find(cuts, id, &Cut::id);
+        return found == cuts.end() ? -1 : static_cast<int>(found - cuts.begin());
+    };
+    std::vector<int> out;
+    for (const auto& old : before)
+    {
+        const int its = of(now, old.id);
+        int beside = -1, plays = -1;
+        Frame distance = near + 1;
+        for (int j = 0; j < static_cast<int>(now.size()) && its < 0; ++j)
+        {
+            const auto& cut = now[static_cast<std::size_t>(j)];
+            if (std::abs(cut.start - old.start) < distance && of(before, cut.id) < 0)
+            {
+                distance = std::abs(cut.start - old.start);
+                beside = j;
+            }
+            if (old.start >= cut.start && old.start < cut.end)
+                plays = j;
+        }
+        out.push_back(its >= 0 ? its : beside >= 0 ? beside : plays);
+    }
+    return out;
+}
+
+double fileTempo(const fs::path& file)
+{
+    namespace sp = services::interop::sp16;
+    const auto beside = sp::sampleSidecar(file);
+    if (beside.empty())
+        return 0;
+    const auto bytes = base::os::readFile(beside.string(), sp::kMaxWavDatBytes);
+    const auto tag = bytes ? sp::parseWavDat(bytes.value()) : base::Result<sp::WavDat>(bytes.error());
+    if (! tag || (tag->bpm <= 0 && tag->bar <= 0))
+        return 0;
+    const auto info = lib::probeAudioFile(file);
+    return engine::voice::stretch::sampleTempo(tag->bpm, tag->bar, info ? info->seconds() : 0.0, 0.0).bpm;
 }
 
 base::Result<SlicePlan> planSlices(const fs::path& input, const Options& opts, Progress& progress, bool overview)
@@ -772,6 +981,8 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
         for (const auto& part : parts)
         {
             output.chainStarts.push_back(offset);
+            output.cuts.push_back({plan->boundary(part.index), plan->boundary(part.index + 1), plan->slices[part.index].id,
+                                   plan->slices[part.index].sound()});
             offset += part.frames;
         }
         if (! canChain)
@@ -802,8 +1013,30 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
         ++output.files;
     }
     if (chain.isOpen())
+    {
         if (auto closed = chain.close(); ! closed)
             return closed.error();
+        // The tempo that more than half of the audio keeps goes with the file: whoever loads it plays it as this track
+        // does. PAUL STRETCH leaves none.
+        std::map<double, Frame> tempos; // by duration ratio, how much of the source has it
+        Frame all = 0;
+        for (const auto& part : parts)
+            if (const auto& slice = plan->slices[part.index]; ! slice.paulStretch)
+            {
+                const auto length = part.region.end - part.region.begin;
+                tempos[slice.durationRatio] += length;
+                all += length;
+            }
+        const auto most = std::ranges::find_if(tempos, [all](const auto& tempo) { return tempo.second > all / 2; });
+        if (opts.bpmKnown && most != tempos.end())
+        {
+            output.bpm = opts.bpm / most->first;
+            const auto bars = static_cast<double>(total) / rate * output.bpm / 240.0;
+            const auto name = output.trackFiles.front().path.filename().string() + ".dat";
+            if (auto written = writer.writeFile(name, services::interop::sp16::encodeWavDat({bars, output.bpm, total})); ! written)
+                return written.error();
+        }
+    }
     if (progress.cancelled.load(std::memory_order_relaxed))
         return base::Result<Output>::failure("Cancelled");
     if (fs::last_write_time(input, ec) != plan->modified || ec || fs::file_size(input, ec) != plan->bytes || ec)

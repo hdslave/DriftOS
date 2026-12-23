@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import ssl
+import struct
 import tempfile
 import uuid
 import zipfile
@@ -24,6 +25,8 @@ REPO = "hdslave/DriftOS"
 MAX_BYTES = 200 * 1024 * 1024
 VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
+# build.py puts one stick ZIP and its checksum here. A run from source has no such folder.
+INCLUDED = Path(__file__).resolve().parent / "included"
 RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?\Z", re.I)
 
 
@@ -106,7 +109,68 @@ class Package:
         return cls(m[1], files, sha(archive))
 
 
-def fetch(url, limit):
+def package_in(folder: Path) -> Package | None:
+    """Read the one stick ZIP in a folder through the same checks as a download."""
+    archives = sorted(folder.glob("driftos-*-stick.zip"))
+    if not archives:
+        return None
+    if len(archives) != 1:
+        raise Refused("Expected one DriftOS stick ZIP.")
+    archive = archives[0]
+    checksums = archive.with_name(archive.name.removesuffix("-stick.zip") + ".sha256")
+    return Package.read(archive.read_bytes(), checksums.read_bytes(), archive.name)
+
+
+def included() -> Package | None:
+    """The stick package built into this copy of Setup, which needs no internet connection."""
+    return package_in(INCLUDED)
+
+
+def version_key(version: str):
+    """Order versions as Semantic Versioning does: a preview comes before its final release."""
+    number, _, preview = version.removeprefix("v").partition("-")
+    return (tuple(int(n) for n in number.split(".")), not preview,
+            [(not p.isdigit(), int(p) if p.isdigit() else 0, p) for p in preview.split(".")])
+
+
+def older(version: str, installed: str | None) -> bool:
+    return installed is not None and version_key(version) < version_key(installed)
+
+
+def program_version(path: Path) -> str | None:
+    """The version a DriftOS program shows in the boot menu, read from its app-info note (tools/gen/gen_app_info.py).
+    None for a program without one, such as another application or a damaged file."""
+    try:
+        with path.open("rb") as f:
+            def read(at, size):
+                f.seek(at)
+                data = f.read(size)
+                if len(data) != size:
+                    raise ValueError("The program ends early.")
+                return data
+            elf = read(0, 52)
+            if elf[:6] != b"\x7fELF\x01\x01":
+                return None
+            headers, = struct.unpack_from("<I", elf, 28)
+            size, count = struct.unpack_from("<HH", elf, 42)
+            for i in range(min(count, 32)):
+                kind, at, _, _, length = struct.unpack("<5I", read(headers + i * size, 20))
+                end = at + length
+                while kind == 4 and at + 12 <= end:  # PT_NOTE: one note after another
+                    name, body, note = struct.unpack("<3I", read(at, 12))
+                    at += 12 + ((name + 3) & ~3)
+                    if (name, note) == (8, 1) and body >= 128 and read(at - 8, 8) == b"APPINFO\0":
+                        info = read(at, 128)
+                        version = info[56:80].split(b"\0")[0].decode("ascii")
+                        known = info[:6] == b"AINF\x01\0" and VERSION.fullmatch("v" + version)
+                        return version if known else None
+                    at += (body + 3) & ~3
+    except (OSError, ValueError, struct.error):
+        pass
+    return None
+
+
+def fetch(url, limit, timeout=60):
     req = Request(url, headers={"User-Agent": "DriftOS-Setup/1", "Accept": "application/json"})
     # Frozen desktop builds ship current trusted CA roots; never disable TLS.
     try:
@@ -115,25 +179,31 @@ def fetch(url, limit):
         context = ssl.create_default_context()
     else:
         context = ssl.create_default_context(cafile=certifi.where())
-    with urlopen(req, timeout=60, context=context) as r:
+    with urlopen(req, timeout=timeout, context=context) as r:
         data = r.read(limit + 1)
     if len(data) > limit:
         raise Refused("Download exceeded its size limit.")
     return data
 
 
-def releases():
-    data = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=30", 4_000_000))
+def releases(have: Package | None = None):
+    """Published versions, highest first. Leaves out the one whose stick ZIP is identical to `have`."""
+    data = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=30", 4_000_000,
+                            timeout=15 if have else 60))
     result = []
     for release in data:
         tag = release.get("tag_name", "")
         if release.get("draft") or not VERSION.fullmatch(tag):
             continue
-        names = {a["name"] for a in release.get("assets", [])}
+        digests = {a["name"]: a.get("digest") for a in release.get("assets", [])}
         stem = "driftos-" + tag[1:]
-        if {stem + "-stick.zip", stem + ".sha256"} <= names:
-            result.append(tag)
-    return result
+        archive = stem + "-stick.zip"
+        if not {archive, stem + ".sha256"} <= digests.keys():
+            continue
+        if have and tag == "v" + have.version and digests[archive] == "sha256:" + have.digest:
+            continue
+        result.append(tag)
+    return sorted(result, key=version_key, reverse=True)
 
 
 def download(tag):
@@ -281,6 +351,11 @@ class Plan:
     keep: list[str]
     same: list[str]
     conflicts: list[str]
+    installed: str | None = None  # the version of the DriftOS program on the stick, when it can be read
+
+    @property
+    def downgrade(self) -> bool:
+        return older(self.version, self.installed)
 
 
 def legacy_hashes(root):
@@ -326,7 +401,8 @@ def plan(root: Path, package: Package, replace_untracked=False, bootmenu=False):
             changes.append({"name": name, "old": old, "new": new})
         else:
             conflicts.append(name)
-    return Plan(package.version, package.digest, before, changes, keep, same, conflicts)
+    return Plan(package.version, package.digest, before, changes, keep, same, conflicts,
+                program_version(target(root, "driftos")))
 
 
 def install(root: Path, package: Package, reviewed: Plan, backup_root: Path, check=lambda: None, progress=lambda x: None):

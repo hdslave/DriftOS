@@ -374,6 +374,8 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     if (editedGrid)
         c.lost(path + kArrow + "SliceData.grids", "custom slice grid", "",
                "custom slice edits use the native sidecar", Ob);
+    if (baseline ? in.slices.sounds != baseline->slices.sounds : ! in.slices.sounds.empty())
+        c.lost(path + kArrow + "SliceData", "slice reverse, pitch and level", "", "slice sounds use the native sidecar", Ob);
     if (! sl.grids)
         sl.grids = Var::ofArray({});
     sl.gridCount = in.slices.gridCount;

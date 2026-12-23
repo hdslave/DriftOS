@@ -197,12 +197,14 @@ jobs:
   setup:
     name: Setup (${{ matrix.runner }})
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    # Each application carries the stick package from this same run, so it can install without internet.
+    needs: stick
     strategy:
       fail-fast: false
       matrix:
         runner: [macos-15, windows-2022, ubuntu-22.04]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -219,12 +221,19 @@ jobs:
       - name: Window workflow tests (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a python tools/driftos-setup/test_gui.py
+      - uses: actions/download-artifact@v8
+        with:
+          name: stick-package
+          path: stick-package
       - name: Universal Mac application
         if: runner.os == 'macOS'
-        run: python tools/driftos-setup/build.py --universal-mac
+        run: python tools/driftos-setup/build.py --universal-mac --stick-package stick-package
       - name: Native Windows/Linux application
         if: runner.os != 'macOS'
-        run: python tools/driftos-setup/build.py
+        run: python tools/driftos-setup/build.py --stick-package stick-package
+      - name: Install from the finished download with no network
+        shell: bash
+        run: python tools/driftos-setup/offline_check.py deliverables/setup/DriftOS-Setup-* --stick-package stick-package
       - uses: actions/upload-artifact@v7
         with:
           name: setup-${{ matrix.runner }}
@@ -238,6 +247,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: setup-macos-15
@@ -247,6 +257,8 @@ jobs:
           ditto -x -k setup-test/DriftOS-Setup-macOS-universal.zip setup-test
           codesign --verify --deep --strict "setup-test/DriftOS Setup.app"
           "setup-test/DriftOS Setup.app/Contents/MacOS/DriftOS Setup" --smoke-test
+      - name: Install from it with no network
+        run: python3 tools/driftos-setup/offline_check.py setup-test/DriftOS-Setup-macOS-universal.zip
 
   release:
     name: draft release
@@ -263,9 +275,9 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: stick-package
-          path: release-assets
+          path: stick-package
       - name: Check the downloaded assets against their checksums
-        working-directory: release-assets
+        working-directory: stick-package
         run: |
           read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
           sha256sum --check --strict "$name-$version.sha256"
@@ -274,13 +286,18 @@ jobs:
           pattern: setup-*
           merge-multiple: true
           path: release-assets
-      - name: Checksum native installers
-        working-directory: release-assets
+      - name: Keep the release to the files people download
+        # The standalone executable and notices are in the stick ZIP, and the boot menu has its own release.
+        # Setup offers a version only when its stick ZIP and this checksum file are both attached.
         run: |
-          test -f DriftOS-Setup-macOS-universal.zip
-          test -f DriftOS-Setup-Windows-x64.exe
-          test -f DriftOS-Setup-Linux-x64.tar.gz
-          sha256sum DriftOS-Setup-* > driftos-setup.sha256
+          read -r name version < <(scripts/stick-package.sh --identity)
+          stem="$name-$version"
+          mv "stick-package/$stem-stick.zip" "stick-package/$stem-source.tar.gz" release-assets/
+          cd release-assets
+          files=(DriftOS-Setup-macOS-universal.zip DriftOS-Setup-Windows-x64.exe DriftOS-Setup-Linux-x64.tar.gz
+                 "$stem-stick.zip" "$stem-source.tar.gz")
+          sha256sum "${files[@]}" > "$stem.sha256"
+          test "$(find . -type f | wc -l)" -eq "$((${#files[@]} + 1))"
       - name: Create draft with matching source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -288,4 +305,4 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "DriftOS ${GITHUB_REF_NAME#v}"
           ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
-          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. If you already have DriftOS Setup, download the copy from this release before upgrading. Open Setup, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. Includes the SP-16 executable with a companion LV2 and Serd notices file, the USB stick package with the VHS boot menu and bundled CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See driftos-data/driftos-docs/INSTALL.txt for setup and PLUGINS.txt beside it for the exact plug-in versions."
+          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. If you already have DriftOS Setup, download the copy from this release before upgrading. Setup includes this version and installs it without internet. Open it, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. The stick ZIP holds the same files for a manual install: DriftOS, the VHS boot menu and the bundled CLAP plug-ins. For a new stick, unzip it at the root of a FAT32 USB stick. The .sha256 file has the checksums, and the source archive is the matching source code. See driftos-data/driftos-docs/INSTALL.txt for setup and PLUGINS.txt beside it for the exact plug-in versions."

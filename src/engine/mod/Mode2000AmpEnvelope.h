@@ -134,6 +134,12 @@ private:
     }
 
     Parameters p_ {};
+    // The setup the plan below was worked out for, as asked: a track's next note with the same one keeps the plan. Its
+    // timers are kept apart, because a release moves the note's own.
+    Parameters asked_ {};
+    double askedRate_ = 0.0;
+    bool planned_ = false;
+    int plannedTransition_ = 0, plannedStop_ = 0;
     Stage stage_ = Stage::Complete;
     int target_ = 0, attackRate_ = 0, decayRate_ = 0, attackDuration_ = 0, decayDuration_ = 0, playable_ = 0;
     int transitionTicks_ = 0, forcedStopTicks_ = 0, currentRate_ = 0;

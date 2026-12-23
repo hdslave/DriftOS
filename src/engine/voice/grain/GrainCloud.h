@@ -6,6 +6,9 @@
 //   * up to kGrains grains per note, window 4a(1 − a) (a = 0 … 1 over the grain);
 //   * the cloud starts at the region's start; SPEED moves it (32 = real time, 0 = frozen, negative = backwards),
 //     wrapping inside the region; every grain reads from the cloud's position ± SPRAY (random, up to 3 s);
+//   * REVERSE plays the region as if it was reversed in the sample: the cloud starts at the region's end, SPEED moves
+//     it the other way and every grain reads backwards. Turned while a note sounds, the cloud and its grains go back
+//     from where they are (a grain with no room for that in the region first plays to its end);
 //   * SIZE = grain length 10 ms … 1 s (x²); DENSITY = overlap 2^(10.4 (d − 0.5)): ~0.03 … 1 (at 64) … ~37. Past
 //     kGrains grains of overlap the grains stay 1/kGrains of a grain apart with ±35 % random spacing (no pumping);
 //   * JITTER = random spacing between grains (up to ±90 %); every grain also starts 0 … 64 frames late at random
@@ -54,10 +57,12 @@ public:
         float sampleRate = 44100.0f;       // the engine rate (SIZE and SPRAY are times)
         InterpolatorKind interp = InterpolatorKind::Hermite4;
         bool loop = false;                 // the note never stops at the region's edge
+        bool reverse = false;              // REVERSE: from the region's end to its start
         double edge0 = 0.0, edge1 = 0.0;   // not looping: source frames left to the edge before / after this block
     };
 
-    // A new note: no grain, the cloud at the region's start on the first render. `seed` varies the random stream.
+    // A new note: no grain, the cloud at the region's start (REVERSE: end) on the first render. `seed` varies the
+    // random stream.
     void reset(std::uint32_t seed) noexcept;
     // n ≤ 64 frames of the cloud into out[0], out[1] (overwritten; zeros when nothing sounds). g0 / g1: the cloud's
     // level at the first frame and after the last (a ramp for the caller to multiply in). False = silent block.
@@ -72,7 +77,7 @@ private:
     struct Grain
     {
         kernels::Fixed pos = 0;            // source position (Q32.32)
-        kernels::Fixed step = kernels::kOne; // source frames per output frame
+        kernels::Fixed step = kernels::kOne; // source frames per output frame, negative = backwards
         int age = 0, len = 0;              // output frames played / in all
         float inv = 0.0f;                  // 1 / unrounded length: window 4a(1 − a), a = age · inv
         float gl = 1.0f, gr = 1.0f;        // pan gains
@@ -82,11 +87,13 @@ private:
 
     float random() noexcept; // −1 … 1
     void spawn(Grain& g, const Knobs& k, const Block& b, double head, double length, int delay) noexcept;
+    void turn(const Block& b, double length) noexcept;
 
-    bool playing_ = false;
+    bool playing_ = false, reverse_ = false;
     std::uint32_t rng_ = 0x9e3779b9u;
-    double scanOff_ = 0.0, headPos_ = 0.0;
+    double scanOff_ = 0.0, headPos_ = 0.0; // scanOff_: frames travelled from the region's start (REVERSE: end)
     float countdown_ = 0.0f, norm_ = 1.0f, jit_ = 0.0f, satSpacing_ = 0.0f;
+    float edgeFade_ = 1.0f; // the fade before a non-looping note's edge, where the last block left it
     int key_ = 0; // the SIZE / DENSITY the derived values below were made for (0 = none)
     float grainLen_ = 0.0f, interval_ = 0.0f, normCoherent_ = 1.0f, normScattered_ = 1.0f;
     std::array<Grain, kGrains> g_ {};

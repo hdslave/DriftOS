@@ -16,7 +16,9 @@
 //                              transport frame it belongs to; 0 for RESAMPLE). Quantized RETRO ends on that frame.
 //                              It finds the previous grid frame in the continuous transport history. Forward takes,
 //                              OFF, steered clocks and missing history use beats × 60 / barTempo × fs rounded once.
-//                              A take is Done once the ring reaches its end. A window that begins
+//                              A take is Done once the ring reaches its end. disarm() while a forward take records
+//                              ends it as it began, on the next PATTERN QUANTIZE boundary (endOnBoundary(): OFF or a
+//                              stopped transport = at once; REC LENGTH when that comes first). A window that begins
 //                              before the ring's first frame (REC soon after the ring started) keeps its place:
 //                              start < 0, and the services fill those frames with silence, so the take still ends on
 //                              the boundary.
@@ -51,9 +53,9 @@
 //                              ring frame and the REC LENGTH in frames and bars.
 //
 // REC LENGTH (A p.14–15, v2): 1/4, 1/2, 1, 2, 4, 8, 16, 32 beats (LIVE SAMPLING's 1/4 BAR … 8 BARS), or MANUAL — the
-// take runs until disarm(), at most kMaxLiveSeconds (64 s; RETRO has no MANUAL: it takes 32 beats). A length that would
-// pass kMaxLiveSeconds is halved until it fits (8 bars: 4 below 30 BPM, 2 below 15, which a followed MIDI clock
-// reaches; 4 bars: 2 below 15).
+// take runs until the boundary after disarm(), at most kMaxLiveSeconds (64 s; RETRO has no MANUAL: it takes 32 beats).
+// A length that would pass kMaxLiveSeconds is halved until it fits (8 bars: 4 below 30 BPM, 2 below 15, which a
+// followed MIDI clock reaches; 4 bars: 2 below 15).
 #pragma once
 
 #include "base/rt/CaptureHub.h"
@@ -162,7 +164,7 @@ public:
     void setLoopAfterRec(bool on) noexcept { loopAfterRec_ = on; }
     void setRetro(bool on) noexcept { retro_ = on; }
     bool retro() const noexcept { return retro_; }
-    // The track's input for its next take (model/InputCodes.h; RESAMPLE = kCodeSpecial): fixed at arm().
+    // The track's SOURCE for its next take (model/InputCodes.h; RESAMPLE = kCodeSpecial, a track): fixed at arm().
     void setInput(int code) noexcept;
     int input() const noexcept { return input_; }
     int takeInput() const noexcept { return takeInput_; } // the take's (armed, recording or last)
@@ -178,7 +180,8 @@ public:
     {
         return state_ == LiveState::Armed || state_ == LiveState::Recording || capturingOverdub();
     }
-    void disarm() noexcept;       // Armed → Idle; Recording → stops at once (a shorter take; MANUAL's end)
+    // Armed → Idle; Recording → the take ends on the next PATTERN QUANTIZE boundary (a shorter take; MANUAL's end).
+    void disarm() noexcept;
     // Fade a looping take into LoopPending. A PLAY-key pause keeps the phrase position for Continue.
     // A STOP restarts at the first boundary. An unfinished overdub is canceled.
     void stopPlayback(bool paused = false) noexcept;
@@ -221,6 +224,9 @@ public:
 
 private:
     void publish(CaptureStatus* s) const noexcept;
+    // disarm()'s end of the recording take: on `frame`, this block's boundary (-1: none yet), at PPQ gridPpq (< 0:
+    // none known); at once with the transport stopped.
+    void endOnBoundary(const BlockContext& ctx, int frame, std::int64_t head, int latency, double gridPpq) noexcept;
     // The REC LENGTH in beats at `bpm`, halved while it would pass kMaxLiveSeconds; 0 = MANUAL (not RETRO).
     double takeBeats(double bpm, double cycleBeats) const noexcept;
     double requestedBeats(double cycleBeats) const noexcept;
@@ -258,7 +264,10 @@ private:
     double passPpq_ = 0.0;          // that pass in the bars
     std::int64_t passAt_ = -1;      // its ring frame: exact when plain; at the Continue's tempo when stretched
     float bars_ = 1.0f;
-    float beats_ = 0.0f;            // the REC LENGTH the take runs for in beats; 0 = MANUAL or ended early (disarm)
+    float beats_ = 0.0f;            // the beats the take runs for (REC LENGTH, a stop on the grid); 0 = off the grid
+    bool stopping_ = false;         // disarm() while recording: the take ends on the next boundary
+    double startPpq_ = -1.0;        // the boundary the forward take began on; -1 = none, or the run it belongs to ended
+    bool tempoMoved_ = false;       // the bars' tempo left the take's while it recorded
     bool now_ = false;              // armed by a pad (startsNow)
     int input_ = 0;                 // setInput(): the track's input for its next take
     int takeInput_ = 0;             // the take's input (arm)
@@ -273,7 +282,6 @@ private:
     std::int64_t replaceAt_ = -1;
     std::uint32_t overdubSeq_ = 0;
     std::int32_t overdubNudge_ = 0;
-    bool manual_ = false;
     bool retroTake_ = false;
     bool statusDirty_ = true;
     // The loop note's locks (valid while the router uses them: this block).
