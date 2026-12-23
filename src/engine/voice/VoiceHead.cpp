@@ -3,6 +3,7 @@
 #include "base/Compiler.h"
 #include "base/IntMath.h"
 #include "base/simd/Pcm.h"
+#include "dsp/BlockOps.h"
 
 #include <algorithm>
 #include <cfenv>
@@ -363,6 +364,15 @@ void fadeHead(Head& h, int frames) noexcept
     h.delta = h.gain / static_cast<float>(frames);
 }
 
+void glideHead(Head& h, float gain) noexcept
+{
+    if (! h.active || h.fading())
+        return;
+    h.glideTo = gain;
+    h.glideLeft = kBlockFrames;
+    h.delta = (gain - h.gain) / static_cast<float>(kBlockFrames);
+}
+
 bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, float* const converted[2]) noexcept
 {
     // Match readFrames' whole-frame copy path. Keep interpolation, reverse playback,
@@ -628,10 +638,19 @@ void applyGain(Head& h, float* const out[2], int n) noexcept
             endHead(h);
         return;
     }
+    int from = 0;
+    if (h.glideLeft > 0)
+    {
+        from = std::min(n, h.glideLeft);
+        for (int c = 0; c < 2; ++c)
+            for (int j = 0; j < from; ++j)
+                out[c][j] *= h.gain + static_cast<float>(j + 1) * h.delta;
+        h.glideLeft -= from;
+        h.gain = h.glideLeft > 0 ? h.gain + static_cast<float>(from) * h.delta : h.glideTo;
+    }
     if (h.gain != 1.0f)
         for (int c = 0; c < 2; ++c)
-            for (int j = 0; j < n; ++j)
-                out[c][j] *= h.gain;
+            dsp::scale(out[c] + from, out[c] + from, h.gain, n - from);
 }
 
 void addWithGain(Head& h, float* const dst[2], const float* const src[2], int n) noexcept

@@ -46,14 +46,16 @@ struct Head
     Fixed loopEndD = 0;       // looping: wrap boundary
     Fixed xfade = 0;          // seam crossfade length in source frames (Q32.32), 0 = hard loop
     // Voice-internal gain: while fadeLeft > 0, frame j of the next ones plays at (fadeLeft − 1 − j)·delta (a linear
-    // fade that reaches exactly 0); `gain` is always the current gain (fadeLeft·delta while fading).
+    // fade that reaches exactly 0); `gain` is always the current gain (fadeLeft·delta while fading). While glideLeft
+    // > 0 instead, it moves by delta a frame to glideTo.
     float gain = 1.0f, delta = 0.0f;
-    int fadeLeft = 0;
+    int fadeLeft = 0, glideLeft = 0;
     InterpolatorKind interp = InterpolatorKind::Hermite4;
 
     Fixed startD = 0;         // start boundary in direction-normalised frames
     Fixed loopLen = 0;        // loop length (Q32.32)
     StockPlayback stockState {};
+    float glideTo = 1.0f;
 
     std::int64_t position() const noexcept { return kernels::indexOf(dir > 0 ? d : -d); }
     bool fading() const noexcept { return fadeLeft > 0; }
@@ -75,6 +77,8 @@ void setHeadRegion(Head& h, const Region& region) noexcept;
 void endHead(Head& h) noexcept;
 // Starts (or shortens) a linear fade to zero over `frames` frames.
 void fadeHead(Head& h, int frames) noexcept;
+// Moves the gain of `h` to `gain` over the next 64 frames. A fading head goes on to zero.
+void glideHead(Head& h, float gain) noexcept;
 
 // Read a whole-frame stretch input span and advance only the lookahead cursor. Float spans point into the retained sample.
 // Packed spans use the caller's two n-frame conversion buffers. Mono shares one span between both channels.
@@ -128,7 +132,7 @@ void renderHead(Head& h, float* const out[2], int n, float* const scratch[2],
 int skipHead(Head& h, int n) noexcept;
 
 // out[c][j] *= the fade's gain for the fading frames, zero after the fade; advances the fade (ending the head
-// when it reaches zero). Constant-gain heads are scaled by `gain` unless it is 1.
+// when it reaches zero) or the glide. Constant-gain heads are scaled by `gain` unless it is 1.
 void applyGain(Head& h, float* const out[2], int n) noexcept;
 // dst[c][j] += src[c][j] · (gain ramp), advancing the fade like applyGain.
 void addWithGain(Head& h, float* const dst[2], const float* const src[2], int n) noexcept;

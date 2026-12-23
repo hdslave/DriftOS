@@ -12,6 +12,10 @@ it, LEVEL is a gain. They stay with their slice: a moved cut changes nothing, bo
 joined slices keep the earlier one's. AUTO SLICE and ZERO SNAP keep them as they keep the pad color. New material starts
 without any.
 
+They play from pads, steps, REPEAT and `slice.play`, on top of the step's own locks, and a slice that sounds follows their
+edits at once. As with the track's own controls, RESAMPLE has no PITCH, WAVE has no REVERSE, and in MASTER TEMPO and TWO
+BAND a new REVERSE starts with the next hit. LEVEL also applies while AMP ENVELOPE is bypassed.
+
 - `slice.cut` — a = track 0–15, b = frame: a cut there. The screen has snapped the frame (ZERO SNAP).
 - `slice.delete` — a = track, b = point 1–63: DELETE SLICE, the slice joins the one before it. Slice 1 has none.
 - `slice.place` — a = track, b = point, c = frame: a dragged line, let go. Its own undo step, whatever was moved just before.

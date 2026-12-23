@@ -497,7 +497,7 @@ private:
         {
             const auto get = [&](std::string_view id, float fallback)
             { return trackParam(*host_, id, v.track + 1, fallback); };
-            v.silent = amp2000::silentSlices(get, v.sample, v.starts);
+            v.silent = amp2000::silentSlices(get, v.sample, v.starts, sl->pitchCents);
         }
         return v;
     }

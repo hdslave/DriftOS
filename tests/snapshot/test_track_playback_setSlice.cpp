@@ -88,6 +88,17 @@ TEST_CASE("CHOP in 2000 MODE marks the slices too short to sound", "[snapshot][s
     turn.value = 2;
     fx.shell->dispatch(turn, fx.now); // SLICE No. 3
     CHECK(sliceNo().empty());
+    slices.pitchCents = {0, -1200, 1200, 0}; // each slice's own PITCH adds to the track's +12
+    CHECK(marked() == "S--S");
+    fx.values.set("playback.pitch", scope, 0);
+    slices.pitchCents = {0, 1200, 0, 0};
+    CHECK(marked() == "SS-S");
+    slices.pitchCents = {1200, 0, 0, 0}; // slice 1's own is not slice 2's
+    CHECK(marked() == "S--S");
+    fx.values.set("playback.pitch", scope, -12);
+    slices.pitchCents = {0, 1200, 0, 0};
+    CHECK(marked() == "S--S");
+    slices.pitchCents = {};
     fx.values.set("playback.loop", scope, 1); // looped, a slice never ends
     CHECK(marked() == "----");
     fx.values.set("playback.loop", scope, 0);

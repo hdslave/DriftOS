@@ -17,8 +17,9 @@
 // envelope keeps applying), so a choke or a hard stop is click-free too. Bypass (PLY-044) silences the track (2 ms
 // fade-out) and starts no new notes; the parameters are kept.
 //
-// Pitch (PLY-020/022): cents = note pitch (params, with locks) + start()'s modCents (pad scale / MIDI note) + the
-// setModCents sources; rate = 2^(cents/1200) · bufferRate/engineRate, recalculated when the pitch changes.
+// Pitch (PLY-020/022): cents = note pitch (params, with locks) + start()'s modCents (pad scale / MIDI note, a slice's
+// own PITCH) + the setModCents sources; rate = 2^(cents/1200) · bufferRate/engineRate, recalculated when the pitch
+// changes.
 //
 // TIME STRETCH (PLY-030…034; engine/voice/stretch/VoiceStretch.h), fixed per note: OFF as
 // above; RESAMPLE plays at projectBpm / sampleBpm (PITCH ignored, PLY-032); MASTER TEMPO reads the head at unity into
@@ -47,7 +48,7 @@ namespace engine::voice
 {
 enum class ModSource : std::uint8_t // PLY-022 contributions, added in cents
 {
-    Note,      // pad scale / MIDI note offset (start()'s modCents)
+    Note,      // pad scale / MIDI note offset + the slice's own PITCH (start()'s modCents)
     Transpose, // sequencer transpose
     Strip,     // touch strip in PITCH mode
     Lfo,       // LFO → pitch
@@ -75,8 +76,13 @@ public:
     // included (nothing is retained or released); each keeps its stretcher lane (StretcherBank::exchangeLanes).
     void exchange(TrackVoice& o) noexcept;
     // FULL trigger at `frame` (0–63): the sounding voice moves to the tail with gain `tailGain` and fades out over
-    // 2 ms; the main voice restarts at region.start (or the region end when reversed).
-    void start(const PlaybackParams&, float modCents, int frame, float tailGain, std::int32_t noteId = 0) noexcept;
+    // 2 ms; the main voice restarts at region.start (or the region end when reversed), at `level` (a slice's LEVEL).
+    void start(const PlaybackParams&, float modCents, int frame, float tailGain, std::int32_t noteId = 0,
+               float level = 1.0f) noexcept;
+    // Block start: a live edit of the slice the main note plays. Its level gets there over one block, its direction
+    // turns where it reads. (The pitch: setModCents.)
+    void setLevel(float level) noexcept { glideHead(main_, level); }
+    void turnAround() noexcept;
     void stop(int frame, float fadeMs = kFadeMs) noexcept; // choke, hard stop, mode change
     bool hasChord(std::int32_t noteId) const noexcept
     {
@@ -172,6 +178,7 @@ private:
         PlaybackParams params;
         int late; // output frames a deferred start waited past its frame (a printed phrase catches up by them)
         std::int32_t noteId = 0;
+        float level = 1.0f;
     };
 
     void queue(const Event& e) noexcept;
