@@ -114,6 +114,7 @@ public:
     void allNotesOff(int) noexcept override { ++allOffs; }
     bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
     bool sounding() const noexcept override { return false; }
+    bool takesTranspose() const noexcept override { return takes; }
     std::vector<Got> of(NoteKind k) const
     {
         std::vector<Got> v;
@@ -124,6 +125,7 @@ public:
     }
     std::vector<Got> got;
     int allOffs = 0;
+    bool takes = false; // it adds the track's TRANSPOSE itself
 
 private:
     const engine::Engine& e_;
@@ -134,21 +136,22 @@ struct Edge // a note's start or end as the instrument gets it: by frame, on one
     std::int64_t frame;
     bool on;
 };
-std::vector<Edge> edgesOf(const Recorder& rec)
+std::vector<Edge> edgesOf(const Recorder& rec, int lowest = 0)
 {
     std::vector<Edge> v;
     for (const auto& g : rec.got)
-        if (g.e.kind == NoteKind::On || g.e.kind == NoteKind::Off)
+        if ((g.e.kind == NoteKind::On || g.e.kind == NoteKind::Off) && 60 + g.e.semitones >= lowest)
             v.push_back({g.frame, g.e.kind == NoteKind::On});
     std::stable_sort(v.begin(), v.end(), [](const Edge& a, const Edge& b) { return a.frame < b.frame; });
     return v;
 }
-std::vector<Edge> edgesOf(const Rig& r) // on one of the ports the track plays to
+std::vector<Edge> edgesOf(const Rig& r, int lowest = 0) // on one of the ports the track plays to
 {
     std::vector<Edge> v;
     int port = -1;
     for (const auto& m : r.out)
-        if (const int kind = m.bytes[0] & 0xF0; (kind == 0x90 || kind == 0x80) && (port < 0 || m.port == port))
+        if (const int kind = m.bytes[0] & 0xF0; (kind == 0x90 || kind == 0x80) && (port < 0 || m.port == port) &&
+                                              m.bytes[1] >= lowest)
         {
             port = m.port;
             v.push_back({m.frame, kind == 0x90 && m.bytes[2] > 0});
@@ -537,6 +540,81 @@ TEST_CASE("notes that meet: a one-step line never overlaps on PLUGIN, MIDI and A
     const auto edges = type == model::TrackType::Plugin ? edgesOf(rec) : edgesOf(f.r);
     CHECK(edges.size() == 16);
     CHECK(joined(edges) >= 3); // 5512.5 frames a step: every other pair meets on one frame, its Off first
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("notes that meet: a chord note one step long never overlaps the next step's",
+          "[midifx][midi][plugin][gate][chord-notes]")
+{
+    const auto type = GENERATE(model::TrackType::Plugin, model::TrackType::Midi);
+    const bool chain = GENERATE(false, true);
+    CAPTURE(static_cast<int>(type), chain);
+    Fx f;
+    f.track().type = type;
+    if (chain)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    for (std::uint8_t s = 0; s < 8; ++s)
+    {
+        f.step(s);
+        f.pattern().setLock({s, 0, model::LockSlot::MidiNote, 30.0 + s}); // a bass held for four steps …
+        f.pattern().setLock({s, 0, model::LockSlot::MidiLength, 4.0});
+        f.pattern().setLock({s, 0, model::LockSlot::Note2, 30.0}); // … under a line of one-step notes
+        f.pattern().setLock({s, 0, model::LockSlot::NoteLen2, 1.0});
+    }
+    Recorder rec(*f.r.e);
+    f.install();
+    if (type == model::TrackType::Plugin)
+        f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(12.5 * kSps / engine::kBlockFrames));
+    const auto edges = type == model::TrackType::Plugin ? edgesOf(rec, 60) : edgesOf(f.r, 60);
+    CHECK(edges.size() == 16);
+    CHECK(joined(edges) >= 3);
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("MIDI FX out: the chain hears the key that sounds, also when the plug-in adds TRANSPOSE itself",
+          "[midifx][plugin][transpose]")
+{
+    const bool takes = GENERATE(false, true);
+    const bool live = GENERATE(false, true);
+    CAPTURE(takes, live);
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.track().triggerMode = model::TriggerMode::Gate;
+    f.track().midi.notes[0] = 64;
+    f.track().seq.transpose = 5;
+    f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 1}, {fxp::pitch::Scale, 1}});
+    if (! live)
+        f.step(0);
+    Recorder rec(*f.r.e);
+    rec.takes = takes;
+    f.install();
+    f.r.e->midiFx().setKey(0, false); // C major
+    f.r.e->setInstrument(0, 0, &rec);
+    if (live)
+    {
+        engine::notes::LiveNote n;
+        n.velocity = 100;
+        REQUIRE(f.r.e->router().pushLive(n));
+        f.r.blocks(4);
+        n.velocity = 0;
+        REQUIRE(f.r.e->router().pushLive(n));
+        f.r.blocks(4);
+    }
+    else
+    {
+        f.play();
+        f.r.blocks(static_cast<int>(2.5 * kSps / engine::kBlockFrames));
+    }
+    const auto on = rec.of(NoteKind::On), off = rec.of(NoteKind::Off);
+    REQUIRE(on.size() == 1);
+    REQUIRE(off.size() == 1);
+    CHECK(off[0].e.noteId == on[0].e.noteId);
+    CHECK(off[0].e.semitones == on[0].e.semitones);
+    // E and 5 semitones is A, a degree up is B. A host adds nothing to the pad of any other plug-in: E goes up to F.
+    const int sounds = 60 + on[0].e.semitones + (takes ? 5 : 0);
+    CHECK(sounds == (live && ! takes ? 65 : 71));
     f.r.e->setInstrument(0, 0, nullptr);
 }
 

@@ -365,6 +365,12 @@ public:
     // start_processing failed (until the next activation): silent, still takes its parameters.
     bool startRefused() const noexcept { return startFailed_.load(std::memory_order_acquire); }
     bool processingNow() const noexcept { return processing_.load(std::memory_order_relaxed); }
+    // [audio-thread] A sleeping plug-in is no longer rendered: when it is again, a transport that runs then wakes it.
+    void leaveTransport() noexcept
+    {
+        if (audio_.load(std::memory_order_acquire) == Idle)
+            transportPlaying_ = false;
+    }
     // The engine stops running it for now (an FX slot's plug-in replaced by another scene's): stop_processing here,
     // on the audio thread, if it is processing; the next block that wakes it starts it again. Its queued edits wait.
     void stopNow() noexcept;

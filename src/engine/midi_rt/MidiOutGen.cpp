@@ -84,7 +84,9 @@ notes::OwnNotes ownNotes(const notes::NoteEvent& e, int velocity, double bpm, do
         if (e.locks->get(static_cast<int>(model::kNoteVelSlots[i]), v))
             own.velocities[i] = static_cast<std::uint8_t>(model::ownVelocity(velocity, v));
         if (e.locks->get(static_cast<int>(model::kNoteLenSlots[i]), v))
-            own.lengths[i] = static_cast<std::int32_t>(std::llround(static_cast<double>(v) * framesPerStep));
+            // Rounded down, as the step's own LENGTH is: it ends no later than a step that starts there.
+            own.lengths[i] =
+                std::max(1, static_cast<std::int32_t>(static_cast<double>(v) * framesPerStep + 1e-6));
     }
     return own;
 }
