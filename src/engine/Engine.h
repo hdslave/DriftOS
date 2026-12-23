@@ -521,7 +521,8 @@ private:
     std::uint16_t stepProducers() noexcept;
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
-    void midiFxPluginOut(const notes::mfx::Ev&) noexcept;
+    // transpose: how much of the key is TRANSPOSE that the plug-in adds itself.
+    void midiFxPluginOut(const notes::mfx::Ev&, int transpose) noexcept;
     int midiFxPluginTranspose(int track) const noexcept;
     void midiFxEndDue(int track, int frame) noexcept; // −1 = every track
     void midiFxEndPluginNotes(int track, int frame, bool heldOnly = false) noexcept; // −1 = every track
