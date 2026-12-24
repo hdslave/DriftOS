@@ -222,6 +222,12 @@ void writeDl(const gui::DrawList& dl, const std::string& path)
             std::fprintf(f, "# image %.9g %.9g %.9g %.9g\n", static_cast<double>(r.x), static_cast<double>(r.y),
                          static_cast<double>(r.w), static_cast<double>(r.h));
             break;
+        case gui::DrawCmd::Op::Fills: // as so many fills
+            for (const auto& bar : dl.barsOf(c))
+                std::fprintf(f, "F %.9g %.9g %.9g %.9g 0 %08x\n", static_cast<double>(bar.rect.x),
+                             static_cast<double>(bar.rect.y), static_cast<double>(bar.rect.w),
+                             static_cast<double>(bar.rect.h), bar.argb);
+            break;
         }
     }
     std::fclose(f);

@@ -2450,7 +2450,7 @@ TEST_CASE("live take: recordings and named sample copies go in Samples on the bo
     const auto* ref = r.bus().project().sample(r.track(0, 1).playback.sample);
     REQUIRE(ref != nullptr);
     CHECK(ref->path == "$Ext:DriftOSBootSamples/Recordings/USB COPY.wav");
-    CHECK(fs::is_empty(lib / "Recordings"));
+    CHECK_FALSE(fs::exists(lib / "Recordings")); // no second folder for the same thing
 }
 
 TEST_CASE("live take: SAVE RECORDING under the take's own name keeps its file; another name writes and loads a copy")

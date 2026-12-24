@@ -343,6 +343,12 @@ TEST_CASE("domain: pads add to a Foundry step's drums only where asked", "[domai
     CHECK(value(LockSlot::Note2) == 0.0);
     CHECK(value(LockSlot::NoteLen2) == -1.0); // another note's
     CHECK(value(LockSlot::NoteVel3) == -1.0);
+    // A drum that the step's PITCH moved stays where it sounded.
+    p.setLock({0, 5, LockSlot::Pitch, 2.0});
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), bass, model::Trig::Full, base::stepBit(0)) == 1);
+    CHECK(value(LockSlot::MidiNote) == 36.0);
+    CHECK(value(LockSlot::Note2) == 5.0);
+    CHECK(p.lock(0, 5, LockSlot::Pitch) == nullptr);
 }
 
 TEST_CASE("domain: MOTION clears a step's lock, a lane, or every lane of the track", "[domain]")

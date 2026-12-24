@@ -1,6 +1,11 @@
 # DriftOS Setup
 
-[Download DriftOS Setup](https://github.com/hdslave/DriftOS/releases) to install or update DriftOS on a FAT32 USB stick.
+> **No longer built or released.** New releases have the stick ZIP only. To install or update DriftOS, follow
+> [the steps in the README](../../README.md#run-on-the-sp-16). A copy of Setup you already have can
+> still install or update a stick from the ZIP and checksum of 0.0.7 or earlier, and recover an update that was
+> interrupted. It refuses later ZIPs, whose files are in `driftos-system`, before it writes anything. The rest of this page describes Setup as it was when it shipped.
+
+DriftOS Setup installed or updated DriftOS on a FAT32 USB stick.
 The packaged application runs without a separate Python installation.
 
 When upgrading to 0.0.7 or later, download Setup from the release you plan to install.
@@ -93,7 +98,7 @@ Python 3.13, Tk, certifi for TLS roots, PyInstaller for distribution. The stdlib
 core is separate from the window and volume detection. No runtime changes and
 no duplicate package format. Current and future release ZIPs are the source of
 truth; if the package layout changes, update the explicit path allowlist and
-tests. The package's `RETIRED.tsv` comes from [tools/retired-plugins.tsv](../retired-plugins.tsv).
+tests. The `RETIRED.tsv` of packages up to 0.0.7 is a copy of [tools/retired-plugins.tsv](../retired-plugins.tsv).
 Build on the target platform:
 
     python -m pip install -r tools/driftos-setup/requirements-build.txt
@@ -107,9 +112,7 @@ Add `--stick-package FOLDER` to include the stick ZIP and `.sha256` in that fold
 cuts a finished download's network and installs its included package into a temporary folder. On Windows it
 adds a firewall rule for the test, which needs an administrator, and turns on the Windows firewall.
 
-Every new version tag requires all three Setup downloads.
-CI blocks the draft if a build or smoke test fails. Pull requests, main, version tags and manual runs
-build the native installers and run window tests, a packaged GUI smoke test and an offline install. The Mac download contains both CPU slices and the exact same artifact is launched on a separate Intel runner.
+CI no longer builds the applications. It runs `test_setup.py` only.
 For Linux the build smoke uses xvfb-run. macOS builds are not Developer ID
 notarized; before promoting them as a frictionless public download, configure
 Developer ID signing/notarization. Windows executables also need a publisher

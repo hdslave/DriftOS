@@ -2160,7 +2160,8 @@ private:
         c.projects = ctx_.document->projectsDir();
         c.roots.library = ctx_.document->dataDir();
         const auto previous = ctx_.document->previousProjectsDir();
-        if (previous != c.projects)
+        std::error_code previousError; // an unreadable folder must still stop a move, a missing one has no projects
+        if (previous != c.projects && fs::status(previous, previousError).type() != fs::file_type::not_found)
         {
             c.nativeRoots.push_back(previous);
             c.stockRoots.push_back(previous);

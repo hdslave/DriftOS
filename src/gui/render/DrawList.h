@@ -178,6 +178,13 @@ struct Image
     bool persistent = false;
 };
 
+// One of the rectangles of an Op::Fills.
+struct Bar
+{
+    RectF rect {};
+    std::uint32_t argb = 0;
+};
+
 struct DrawCmd
 {
     enum class Op : std::uint8_t
@@ -185,7 +192,8 @@ struct DrawCmd
         Fill,   // rounded rectangle, radius may be 0
         Stroke, // rounded rectangle outline of strokeWidth, centred on the rect edge
         Text,
-        Image // `image` scaled into rect (each surface pixel takes the nearest image pixel), its alpha × argb's alpha
+        Image, // `image` scaled into rect (each surface pixel takes the nearest image pixel), its alpha × argb's alpha
+        Fills  // many rectangles without a radius, in turn (DrawList::Together); rect is what they cover, argb is 0
     };
     Op op = Op::Fill;
     Align align = Align::Left;
@@ -194,7 +202,7 @@ struct DrawCmd
     RectF rect{}; // Text: x = anchor x, y = centre line
     float radius = 0, strokeWidth = 0;
     std::uint32_t argb = 0;
-    std::uint32_t textOffset = 0, textLength = 0;
+    std::uint32_t textOffset = 0, textLength = 0; // Op::Fills: its bars
     const gui::Image* image = nullptr; // Op::Image
     float tracking = 0;                // Op::Text: extra lpx between adjacent glyphs
     TextClip textClip{};               // Op::Text: optional horizontal viewport
@@ -215,6 +223,7 @@ public:
     {
         cmds_.clear();
         text_.clear();
+        bars_.clear();
         damage_.clear();
         damageAll_ = false;
         scrollingText_ = false;
@@ -244,9 +253,31 @@ public:
                 cmd.scrollPixels = std::min(pixels, cmd.scrollTravelPixels);
     }
 
+    // While there is one, fills without a radius are one command: for a curve of some for every column, that moves as a
+    // whole. They are told apart from the last frame's together and redrawn together; they look the same.
+    class Together
+    {
+    public:
+        explicit Together(DrawList& list) noexcept : list_(list) { list_.together_ = list_.joins_ = true; }
+        ~Together()
+        {
+            list_.together_ = false;
+            list_.cover();
+        }
+        Together(const Together&) = delete;
+        Together& operator=(const Together&) = delete;
+
+    private:
+        DrawList& list_;
+    };
+
     void fill(RectF r, std::uint32_t argb, float radius = 0)
     {
-        if ((argb >> 24) != 0)
+        if ((argb >> 24) == 0)
+            return;
+        if (together_ && radius <= 0)
+            join(r, argb);
+        else
             cmds_.push_back({DrawCmd::Op::Fill, Align::Left, TextStyleId::Body, false, r, radius, 0, argb, 0,
                              0, nullptr});
     }
@@ -298,12 +329,47 @@ public:
 
     std::span<const DrawCmd> commands() const noexcept { return cmds_; }
     std::string_view textOf(const DrawCmd& c) const noexcept { return {text_.data() + c.textOffset, c.textLength}; }
+    std::span<const Bar> barsOf(const DrawCmd& c) const noexcept { return {bars_.data() + c.textOffset, c.textLength}; }
 
 private:
+    void join(RectF r, std::uint32_t argb)
+    {
+        if (joins_ || cmds_.back().op != DrawCmd::Op::Fills)
+        {
+            cover();
+            joins_ = false;
+            cmds_.push_back({DrawCmd::Op::Fills, Align::Left, TextStyleId::Body, false, r, 0, 0, 0,
+                             static_cast<std::uint32_t>(bars_.size()), 0, nullptr});
+            open_ = cmds_.size();
+        }
+        bars_.push_back({r, argb});
+    }
+    // The last Op::Fills has all of its bars: how many, and what they cover.
+    void cover() noexcept
+    {
+        if (open_ == 0)
+            return;
+        auto& c = cmds_[open_ - 1];
+        open_ = 0;
+        c.textLength = static_cast<std::uint32_t>(bars_.size()) - c.textOffset;
+        float left = c.rect.x, top = c.rect.y, right = c.rect.right(), bottom = c.rect.bottom();
+        for (const auto& bar : barsOf(c))
+        {
+            left = std::min(left, bar.rect.x);
+            top = std::min(top, bar.rect.y);
+            right = std::max(right, bar.rect.right());
+            bottom = std::max(bottom, bar.rect.bottom());
+        }
+        c.rect = {left, top, right - left, bottom - top};
+    }
+
     std::vector<DrawCmd> cmds_;
     std::vector<char> text_;
+    std::vector<Bar> bars_;
     std::vector<RectF> damage_;
     bool damageAll_ = false;
+    bool together_ = false, joins_ = false; // joins_: the next one begins a command
+    std::size_t open_ = 0;                  // the Op::Fills that is being filled, counted from 1
     TextFace face_ = TextFace::Base;
     bool scrollingText_ = false;
     int maxTextScrollTravel_ = 0;

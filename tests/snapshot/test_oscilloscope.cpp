@@ -1,12 +1,17 @@
 // OSCILLOSCOPE (mixer.scope): the way in and back, HOME's way to MASTER METER, the traces' columns (a standing picture
 // on the trigger, a rolling one), what the page writes, and the page in every skin (written as
 // <artifacts>/oscilloscope-<skin>.ppm for a person to look at).
+#include "gui/render/GlesRenderer.h"
+#include "gui/render/Renderer.h"
 #include "gui/screens/mixer/GlowPicture.h"
+#include "gui/screens/mixer/ScopeCurve.h"
 #include "gui/screens/mixer/ScopeRing.h"
 #include "gui/screens/mixer/ScopeTrace.h"
 #include "gui/screens/mixer/ScopeView.h"
 #include "snapshot/MasterMeterRig.h"
 #include "snapshot/StereoDemo.h"
+#include "unit/gui/FakeGles.h"
+#include "unit/gui/RenderFixtures.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -15,10 +20,12 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
 using gui::screens::MeterSignal;
+using gui::screens::ScopeCurve;
 using gui::screens::ScopeRing;
 using gui::screens::ScopeTrace;
 using gui::screens::ScopeView;
@@ -234,12 +241,14 @@ TEST_CASE("snapshot.oscilloscope.trace: the picture moves on with the signal, a 
                 s.a = [=](double n) { return static_cast<float>(0.5 * std::sin(kPi2 * hz * n / rate)); };
                 ScopeTrace t;
                 double behind = 0.0;
+                // What the curve needs after the last sample shown.
+                constexpr double spare = ScopeCurve::kAfter + 1;
                 for (int f = 0; f < 40; ++f)
                 {
                     s.play(735);
                     t.step(s.view, {seconds, 750, 0});
                     if (f >= 2)
-                        behind = std::max(behind, static_cast<double>(s.view.total) - 3 - 0.9 * seconds * rate -
+                        behind = std::max(behind, static_cast<double>(s.view.total) - spare - 0.9 * seconds * rate -
                                                       t.triggerSample());
                 }
                 CHECK(behind < rate / hz + 1);
@@ -292,21 +301,33 @@ TEST_CASE("snapshot.oscilloscope.trace: no peak is lost in a column, free or wit
     CHECK_FALSE(t.triggered()); // silence
     t.step(s.view, {0.02, 760, -1});
     CHECK_FALSE(t.triggered());
-    CHECK(t.triggerSample() == Catch::Approx(30000 - 3 - 0.9 * 882));
+    CHECK(t.triggerSample() == Catch::Approx(30000 - ScopeCurve::kAfter - 1 - 0.9 * 882));
 }
 
 TEST_CASE("snapshot.oscilloscope.trace: rolling, a column keeps what it holds and moves left whole", "[snapshot][scope]")
 {
-    Signal s;
-    std::uint32_t seed = 3u;
-    std::vector<float> noise(200000);
-    for (auto& v : noise)
+    // Tones whose peaks fall between the samples, and how low and how high they go from each sample to the next.
+    constexpr int frames = 90, length = 5000 + frames * 735;
+    const auto tones = [](double n) {
+        const double turn = kPi2 * n / kRate;
+        return 0.3 * std::sin(110.0 * turn) + 0.2 * std::sin(4100.0 * turn + 1.0) + 0.4 * std::sin(13700.0 * turn);
+    };
+    std::vector<float> lows(length), highs(length);
+    for (std::size_t n = 0; n < lows.size(); ++n)
     {
-        seed = seed * 1664525u + 1013904223u;
-        v = static_cast<float>(seed >> 8) / 8388608.0f - 1.0f;
+        double low = 9.0, high = -9.0;
+        for (int k = 0; k <= 16; ++k)
+        {
+            const double v = tones(static_cast<double>(n) + k / 16.0);
+            low = std::min(low, v);
+            high = std::max(high, v);
+        }
+        lows[n] = static_cast<float>(low);
+        highs[n] = static_cast<float>(high);
     }
-    s.a = [&noise](double n) { return noise[static_cast<std::size_t>(n)]; };
-    s.b = [&noise](double n) { return -noise[static_cast<std::size_t>(n)]; };
+    Signal s;
+    s.a = [&tones](double n) { return static_cast<float>(tones(n)); };
+    s.b = [&tones](double n) { return -static_cast<float>(tones(n)); };
     const ScopeTrace::Ask ask {1.0, 760, 0};
     const double per = kRate / 760;
     ScopeTrace rolled;
@@ -314,33 +335,42 @@ TEST_CASE("snapshot.oscilloscope.trace: rolling, a column keeps what it holds an
     rolled.step(s.view, ask);
     CHECK(rolled.rolling());
     CHECK(rolled.begin() > 600); // a tenth of a second so far
-    for (int f = 0; f < 150; ++f)
+    for (int f = 0; f < frames; ++f)
     {
         s.play(735);
         rolled.step(s.view, ask);
         if (f % 10 != 0)
             continue;
-        // As worked out from the samples themselves, from the last whole column back.
-        auto last = static_cast<std::int64_t>(std::floor(static_cast<double>(s.view.total) / per));
-        while (std::floor(static_cast<double>(last + 1) * per) >= static_cast<double>(s.view.total))
+        // From the last column back that has all its curve needs.
+        const auto edge = [per](std::int64_t k) {
+            return static_cast<std::int64_t>(std::floor(static_cast<double>(k) * per));
+        };
+        auto last = static_cast<std::int64_t>(static_cast<double>(s.view.total) / per);
+        while (edge(last + 1) + ScopeCurve::kAfter > static_cast<std::int64_t>(s.view.total))
             --last;
-        bool same = true;
-        for (int c = rolled.begin(); c < 760; ++c)
-        {
-            const auto k = last - 759 + c;
-            const auto from = static_cast<std::size_t>(std::floor(static_cast<double>(k) * per)),
-                       to = static_cast<std::size_t>(std::floor(static_cast<double>(k + 1) * per));
-            const auto [low, high] = std::minmax_element(noise.begin() + static_cast<std::ptrdiff_t>(from),
-                                                         noise.begin() + static_cast<std::ptrdiff_t>(to) + 1);
-            same = same && rolled.at(0, c).low == *low && rolled.at(0, c).high == *high &&
-                   rolled.at(1, c).low == -*high && rolled.at(0, c).from == noise[from];
-        }
-        REQUIRE(same);
         // Worked out anew it is the same picture.
         ScopeTrace anew;
         anew.step(s.view, ask);
         REQUIRE(anew.begin() == rolled.begin());
-        REQUIRE(anew.at(0, 700).high == rolled.at(0, 700).high);
+        float off = 0.0f, apart = 0.0f;
+        bool same = true;
+        for (int c = rolled.begin(); c < 760; ++c)
+        {
+            const auto k = last - 759 + c;
+            const auto from = edge(k), to = edge(k + 1);
+            const float low = *std::min_element(lows.begin() + from, lows.begin() + to);
+            const float high = *std::max_element(highs.begin() + from, highs.begin() + to);
+            const auto column = rolled.at(0, c), other = rolled.at(1, c), again = anew.at(0, c);
+            off = std::max({off, std::abs(column.low - low), std::abs(column.high - high), std::abs(other.low + high),
+                            std::abs(other.high + low)});
+            apart = std::max({apart, std::abs(column.low - again.low), std::abs(column.high - again.high)});
+            same = same && column.from == s.ring[0][static_cast<std::size_t>(from)] &&
+                   column.to == s.ring[0][static_cast<std::size_t>(to)];
+        }
+        CAPTURE(f, off, apart);
+        REQUIRE(same);
+        REQUIRE(off < 0.003f);
+        REQUIRE(apart < 0.003f);
     }
     CHECK(rolled.begin() == 0);
     // Another input: nothing of the old one.
@@ -678,6 +708,60 @@ TEST_CASE("snapshot.oscilloscope: XY flips the live beam and the held trail on e
     CHECK_FALSE(rig.drewText("FLIP Y"));
 }
 
+TEST_CASE("snapshot.oscilloscope: on HOLD a view shows the same however late it is drawn again", "[snapshot][scope]")
+{
+    const auto [view, trail] = GENERATE(std::pair {0, 3}, std::pair {1, 3}, std::pair {2, 3}, std::pair {2, 0});
+    CAPTURE(view, trail);
+    ScopeRig rig;
+    rig.scale = 0.625f;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.values.set("meter.scopeView", 0, static_cast<float>(view));
+    rig.values.set("meter.scopeGain", 0, 1); // 0 dB
+    rig.values.set("meter.scopeTrigger", 0, 2); // FREE
+    rig.values.set("meter.scopeTrail", 0, static_cast<float>(trail));
+    rig.signal.a = [](double n) { return static_cast<float>(0.5 * std::sin(kPi2 * 97.0 * n / kRate)); };
+    rig.signal.b = [](double n) { return static_cast<float>(0.4 * std::sin(kPi2 * 131.0 * n / kRate)); };
+    rig.play(0.5);
+    rig.signal.play(500); // some of them are for a later picture
+    rig.signal.view.held = true;
+    const auto drawn = [&](double laterMs) {
+        ++rig.signal.view.serial;
+        rig.now += laterMs;
+        rig.dl.clear();
+        rig.shell->frame(rig.dl, rig.now, rig.scale);
+        std::vector<float> out;
+        for (const auto& cmd : rig.dl.commands())
+        {
+            out.insert(out.end(), {cmd.rect.x, cmd.rect.y, cmd.rect.w, cmd.rect.h});
+            if (cmd.op == gui::DrawCmd::Op::Fills) // the traces
+                for (const auto& bar : rig.dl.barsOf(cmd))
+                    out.insert(out.end(), {bar.rect.x, bar.rect.y, bar.rect.w, bar.rect.h});
+            if (cmd.op == gui::DrawCmd::Op::Image && cmd.image != nullptr && cmd.image->width == cmd.image->height)
+                for (int y = 0; y < cmd.image->height; ++y)
+                    for (int x = 0; x < cmd.image->width; ++x)
+                        out.push_back(static_cast<float>(cmd.image->pixels[y * cmd.image->stride + x] & 0xFFFFFFu));
+        }
+        return out;
+    };
+    for (int f = 0; f < 400; ++f) // until the light of the pictures before has gone
+        drawn(1000.0 / 60);
+    const auto first = drawn(1000.0 / 60);
+    REQUIRE(rig.drewText("HOLD"));
+    CHECK((drawn(1000.0 / 60) == first));
+    CHECK((drawn(700.0) == first));
+    CHECK((drawn(3000.0) == first));
+    // GAIN still turns it, a step soon after another too.
+    auto before = first;
+    for (const int gain : {2, 3, 1})
+    {
+        rig.values.set("meter.scopeGain", 0, static_cast<float>(gain));
+        const auto now = drawn(1000.0 / 60);
+        CAPTURE(gain);
+        CHECK((now != before));
+        before = now;
+    }
+}
+
 TEST_CASE("snapshot.oscilloscope: 1 FRAME clears the last frame before the next is drawn", "[snapshot][scope]")
 {
     const auto imageOf = [](const ScopeRig& r) -> const gui::Image* {
@@ -687,7 +771,9 @@ TEST_CASE("snapshot.oscilloscope: 1 FRAME clears the last frame before the next 
         return nullptr;
     };
     // Two frames of a horizontal line in XY (0.4 up) at 0 dB: the first reaches 0.8 across, the second only 0.2.
-    const auto run = [&imageOf](double firstFps, double secondFps, float trail) {
+    // The display has shown silence at the first rate for a while, so that this is known. `after`: so many pictures of
+    // the second, each like it.
+    const auto run = [&imageOf](double firstFps, double secondFps, float trail, int after = 1) {
         ScopeRig rig;
         rig.scale = 0.625f;
         REQUIRE(rig.shell->open("mixer.scope"));
@@ -697,19 +783,24 @@ TEST_CASE("snapshot.oscilloscope: 1 FRAME clears the last frame before the next 
         rig.settle();
         const int firstSamples = static_cast<int>(std::lround(kRate / firstFps));
         const int secondSamples = static_cast<int>(std::lround(kRate / secondFps));
-        rig.signal.a = [firstSamples, secondSamples](double n) {
-            const double amp = n < firstSamples ? 0.8 : 0.2;
-            const double period = n < firstSamples ? firstSamples : secondSamples;
-            const double at = n < firstSamples ? n : n - firstSamples;
-            return static_cast<float>(amp * std::sin(kPi2 * at / period));
-        };
-        rig.signal.b = [](double) { return 0.4f; };
         const auto step = [&](double fps, int samples) {
             rig.signal.play(samples);
             rig.now += 1000.0 / fps;
             rig.dl.clear();
             rig.shell->frame(rig.dl, rig.now, rig.scale);
         };
+        rig.signal.a = rig.signal.b = [](double) { return 0.0f; };
+        for (int i = 0; i < 80; ++i)
+            step(firstFps, firstSamples);
+        const auto begun = static_cast<double>(rig.signal.view.total);
+        rig.signal.a = [begun, firstSamples, secondSamples](double n) {
+            const double in = n - begun;
+            const double amp = in < firstSamples ? 0.8 : 0.2;
+            const double period = in < firstSamples ? firstSamples : secondSamples;
+            const double at = in < firstSamples ? in : in - firstSamples;
+            return static_cast<float>(amp * std::sin(kPi2 * at / period));
+        };
+        rig.signal.b = [](double) { return 0.4f; };
         step(firstFps, firstSamples);
         CHECK(rig.drewText(trail == 0.0f ? "1 FRAME" : "80 MS"));
         const auto* first = imageOf(rig);
@@ -726,7 +817,8 @@ TEST_CASE("snapshot.oscilloscope: 1 FRAME clears the last frame before the next 
             return false;
         };
         CHECK(litAny(first, 220, 250)); // the 0.8 stroke is out there
-        step(secondFps, secondSamples);
+        for (int i = 0; i < after; ++i)
+            step(secondFps, secondSamples);
         const auto* second = imageOf(rig);
         REQUIRE(second != nullptr);
         CHECK(litAny(second, 150, 170)); // the 0.2 stroke is drawn
@@ -737,10 +829,54 @@ TEST_CASE("snapshot.oscilloscope: 1 FRAME clears the last frame before the next 
         CAPTURE(fps);
         CHECK_FALSE(run(fps, fps, 0)); // 1 FRAME, one display refresh
     }
-    // A display rate change between frames: 1 FRAME follows the new interval, 80 ms does not clear in one.
-    CHECK_FALSE(run(60.0, 120.0, 0));
+    // Another rate from one picture to the next: a frame stands for its own time and no longer.
+    CHECK_FALSE(run(60.0, 120.0, 0, 2));
     CHECK_FALSE(run(120.0, 60.0, 0));
     CHECK(run(60.0, 60.0, 3)); // 80 ms keeps the previous frame
+}
+
+TEST_CASE("snapshot.oscilloscope: 1 FRAME shows a whole frame of the signal however it comes", "[snapshot][scope]")
+{
+    // A ring that takes one display frame to go around, from an audio device with periods longer than a frame: they
+    // come none, one or two to a frame. Every picture has all of the ring, also one that comes late and the one after.
+    ScopeRig rig;
+    rig.scale = 0.625f;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.values.set("meter.scopeView", 0, 3);
+    rig.values.set("meter.scopeGain", 0, 1); // 0 dB
+    rig.values.set("meter.scopeTrail", 0, 0);
+    rig.signal.a = [](double n) { return static_cast<float>(0.8 * std::cos(kPi2 * n / 735.0)); };
+    rig.signal.b = [](double n) { return static_cast<float>(0.8 * std::sin(kPi2 * n / 735.0)); };
+    rig.settle();
+    int least = 1000;
+    const double begun = rig.now;
+    for (int f = 1; f <= 400; ++f)
+    {
+        const double late = f % 40 == 0 ? 0.5 : f % 40 == 20 ? 1.2 : f % 40 == 21 ? 0.6 : 0.0; // frames
+        const double frames = f + late;
+        while (static_cast<double>(rig.signal.view.total + 1024) <= frames * 735)
+            rig.signal.play(1024);
+        rig.now = begun + frames * 1000.0 / 60;
+        rig.dl.clear();
+        rig.shell->frame(rig.dl, rig.now, rig.scale);
+        if (f < 150)
+            continue;
+        const gui::Image* im = nullptr;
+        for (const auto& cmd : rig.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Image && cmd.image && cmd.image->width == 300)
+                im = cmd.image;
+        REQUIRE(im != nullptr);
+        int lit = 0;
+        for (int k = 0; k < 100; ++k)
+        {
+            const double angle = kPi2 * k / 100;
+            const auto x = std::lround(149.5 + 0.8 * 149.0 * std::cos(angle));
+            const auto y = std::lround(149.5 - 0.8 * 149.0 * std::sin(angle));
+            lit += (im->pixels[y * im->stride + x] & 0xFFFFFFu) != (im->pixels[0] & 0xFFFFFFu) ? 1 : 0;
+        }
+        least = std::min(least, lit);
+    }
+    CHECK(least >= 97);
 }
 
 TEST_CASE("snapshot.oscilloscope.glow: a one-frame trail clears saturated light at 120 Hz", "[snapshot][scope]")
@@ -1033,7 +1169,9 @@ TEST_CASE("snapshot.oscilloscope.glow: uniform beam matches per-pixel ink throug
 
 TEST_CASE("snapshot.oscilloscope.ring: peaks stop at the last fresh sample across a wrap", "[snapshot][scope]")
 {
-    constexpr int capacity = 32;
+    constexpr int capacity = 64;
+    constexpr auto before = static_cast<std::uint64_t>(gui::screens::ScopeCurve::kBefore);
+    constexpr auto after = static_cast<std::uint64_t>(gui::screens::ScopeCurve::kAfter);
     std::array<float, capacity> x {}, y {};
     ScopeView view;
     view.capacity = capacity;
@@ -1043,8 +1181,8 @@ TEST_CASE("snapshot.oscilloscope.ring: peaks stop at the last fresh sample acros
         for (int n = 1; n <= 13; ++n)
         {
             ScopeRing ring;
-            view.first = (std::uint64_t {1} << 32) + static_cast<std::uint64_t>(start) - 1;
-            view.total = view.first + static_cast<std::uint64_t>(n) + 3;
+            view.first = (std::uint64_t {1} << 32) + static_cast<std::uint64_t>(start) - before;
+            view.total = view.first + before + static_cast<std::uint64_t>(n) + after;
             x.fill(2.0f); // interpolation neighbours and old samples must not affect AUTO
             y.fill(2.0f);
             for (int i = 0; i < n; ++i)
@@ -1059,4 +1197,166 @@ TEST_CASE("snapshot.oscilloscope.ring: peaks stop at the last fresh sample acros
             CHECK(peaks.x == 0.5f);
             CHECK(peaks.y == 0.75f);
         }
+}
+
+namespace
+{
+// The page as the unit draws it, on a GPU that only counts.
+struct GpuRig : ScopeRig
+{
+    fakegles::Surface surface {{800, 480}};
+    std::unique_ptr<gui::Renderer> renderer;
+    gui::FrameTiming timing;
+    GpuRig()
+    {
+        scale = 0.625f;
+        std::string error;
+        renderer = gui::makeGlesRenderer(surface, rendertest::atlas(0.625f), error);
+        INFO(error);
+        REQUIRE(renderer);
+    }
+    // One frame more of the page, with so many more samples.
+    void frame(int samples)
+    {
+        if (samples > 0)
+            signal.play(samples);
+        now += 1000.0 / 60;
+        dl.clear();
+        shell->frame(dl, now, scale);
+        timing = {};
+        REQUIRE(renderer->render(dl, timing));
+    }
+};
+// The worst there is for each view: high tones, jumps, everything at once.
+std::array<std::function<float(double)>, 2> loud(int which)
+{
+    const auto tone = [](double hz, double turn)
+    { return [=](double n) { return static_cast<float>(0.8 * std::sin(kPi2 * (hz * n / kRate + turn))); }; };
+    if (which == 0)
+        return {tone(1000.0, 0.0), tone(1000.0, 0.25)};
+    if (which == 1)
+        return {tone(9000.0, 0.0), tone(7300.0, 0.25)};
+    if (which == 2)
+        return {[](double n) { return std::fmod(n * 220.7 / kRate, 1.0) < 0.5 ? 0.8f : -0.8f; },
+                [](double n) { return std::fmod(n * 330.1 / kRate, 1.0) < 0.5 ? 0.8f : -0.8f; }};
+    const auto noise = [](double seed)
+    {
+        return [seed](double n)
+        {
+            const double z = std::sin((n + seed) * 12.9898) * 43758.5453;
+            return static_cast<float>(1.6 * (z - std::floor(z)) - 0.8);
+        };
+    };
+    return {noise(0.0), noise(7919.0)};
+}
+} // namespace
+
+TEST_CASE("snapshot.oscilloscope: what a frame hands to the graphics processor stays small, whatever comes in",
+          "[snapshot][scope]")
+{
+    const int view = GENERATE(0, 1, 2, 3), which = GENERATE(0, 1, 2, 3), length = GENERATE(0, 2, 5, 7);
+    CAPTURE(view, which, length);
+    GpuRig rig;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.values.set("meter.scopeView", 0, static_cast<float>(view));
+    rig.values.set("meter.scopeTime", 0, static_cast<float>(length));
+    rig.values.set("meter.scopeTrail", 0, static_cast<float>(length));
+    rig.signal.a = loud(which)[0];
+    rig.signal.b = loud(which)[1];
+    for (int f = 0; f < 30; ++f) // the page has come in
+        rig.frame(735);
+    std::size_t commands = 0, vertices = 0, pixels = 0;
+    int remade = 0;
+    long redrawn = 0;
+    for (int f = 0; f < 30; ++f)
+    {
+        rig.frame(735);
+        commands = std::max(commands, rig.dl.commands().size());
+        vertices = std::max(vertices, rig.timing.vertexBytes);
+        pixels = std::max(pixels, rig.timing.textureBytes);
+        redrawn = std::max(redrawn, rig.timing.damagedPixels);
+        remade += rig.timing.textureAllocs;
+    }
+    CHECK(commands < 420);                                       // a trace is one, however many columns it has
+    CHECK(vertices < 900000);                                    // three rectangles a column of both at the very most
+    CHECK(pixels <= (view < 2 ? 0u : view == 2 ? 260u * 260 * 4 : 300u * 300 * 4)); // the light picture, once
+    CHECK(remade == 0);
+    CHECK(redrawn < 800L * 480 * 3 / 4); // the panel and what it says, not the page around it
+}
+
+TEST_CASE("snapshot.oscilloscope: silence and HOLD hand the graphics processor nothing", "[snapshot][scope]")
+{
+    const int view = GENERATE(0, 1, 2, 3);
+    const bool hold = GENERATE(false, true);
+    CAPTURE(view, hold);
+    GpuRig rig;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.values.set("meter.scopeView", 0, static_cast<float>(view));
+    rig.values.set("meter.scopeGain", 0, 1); // 0 dB: AUTO goes on turning up
+    for (int f = 0; f < 40; ++f)
+        rig.frame(735);
+    if (hold)
+        rig.signal.view.held = true;
+    else
+        rig.signal.a = rig.signal.b = [](double) { return 0.0f; };
+    for (int f = 0; f < 400; ++f) // until the last light is gone
+        rig.frame(hold ? 0 : 735);
+    const int shown = rig.surface.presents();
+    for (int f = 0; f < 60; ++f)
+    {
+        rig.frame(hold ? 0 : 735);
+        REQUIRE(rig.timing.vertexBytes == 0);
+        REQUIRE(rig.timing.textureBytes == 0);
+    }
+    CHECK(rig.surface.presents() == shown);
+}
+
+TEST_CASE("snapshot.oscilloscope: the traces come in with their page", "[snapshot][scope]")
+{
+    ScopeRig rig;
+    rig.scale = 0.625f;
+    REQUIRE(rig.shell->open("mixer.image"));
+    rig.play(1.0);
+    rig.signal.view.held = true;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    std::vector<std::vector<gui::Bar>> frames; // the traces' rectangles, and where a line under them is
+    std::vector<float> places;
+    for (int f = 0; f < 40; ++f)
+    {
+        rig.now += 1000.0 / 60;
+        rig.dl.clear();
+        rig.shell->frame(rig.dl, rig.now, rig.scale);
+        auto& bars = frames.emplace_back();
+        float place = -1.0f;
+        for (const auto& cmd : rig.dl.commands())
+        {
+            if (cmd.op == gui::DrawCmd::Op::Fills)
+                bars.insert(bars.end(), rig.dl.barsOf(cmd).begin(), rig.dl.barsOf(cmd).end());
+            const auto& r = cmd.rect;
+            if (place < 0 && cmd.op == gui::DrawCmd::Op::Fill && r.w > 1100 && r.h < 2 && r.y > 200)
+                place = cmd.rect.x; // the line in the middle of the first one's lane
+        }
+        places.push_back(place);
+    }
+    REQUIRE(frames.back().size() > 700);
+    REQUIRE(places.back() > 0);
+    int moved = 0;
+    for (std::size_t f = 0; f < frames.size(); ++f)
+    {
+        CAPTURE(f);
+        const float by = places[f] - places.back();
+        moved += std::abs(by) > 0.5f ? 1 : 0;
+        if (f == 0 && frames[f].empty())
+            continue; // it comes out of nothing
+        REQUIRE(frames[f].size() == frames.back().size());
+        float off = 0.0f;
+        for (std::size_t i = 0; i < frames[f].size(); ++i)
+        {
+            const auto &a = frames[f][i].rect, &b = frames.back()[i].rect;
+            off = std::max({off, std::abs(a.x - by - b.x), std::abs(a.y - b.y), std::abs(a.w - b.w),
+                            std::abs(a.h - b.h)});
+        }
+        CHECK(off < 0.01f);
+    }
+    CHECK(moved > 3);
 }

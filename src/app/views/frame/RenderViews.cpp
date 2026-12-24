@@ -1,9 +1,12 @@
 // RENDER AUDIO (REN-001…021): the screen's RenderHost over domain::render. A batch is one job per target (MIX first,
 // then the tracks in number order), each rendered on its own offline engine from a copy of the project and the
 // document's decoded samples, a few milliseconds of blocks per UI frame (the frame hook), then written as WAV into
-// <library>/RenderedAudio through the store's atomic writer. TO TRACK (REN-004) then puts the batch's files on the
-// current scene's free SAMPLE tracks in one undo step (the pool gains them; the sample hook loads them). The render.*
-// preferences are a router value layer kept for the session.
+// <library>/RenderedAudio through the store's atomic writer, or with EXTERNAL (REN-003) into Samples/RenderedAudio on
+// the USB stick chosen. The batch holds that stick's folder open: no other stick can take its device number, so one
+// swapped in meanwhile is always told apart, and nothing is written to it.
+// TO TRACK (REN-004) then puts the batch's files on the current scene's free SAMPLE tracks in one undo step (the pool
+// gains them; the sample hook loads them). A batch that wrote files ends once the open project's recovery copy is
+// written too. The render.* preferences are a router value layer kept for the session.
 //
 // CLAP plug-ins: each job's copy is taken with the PLUGIN slots' states as the user hears them when the job starts
 // (app/PluginHost::forRender), and the job hosts its own instances of them on this thread; a file rendered without
@@ -14,12 +17,15 @@
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/WaveTables.h"
+#include "app/views/frame/Exports.h"
 #include "app/views/frame/FrameParts.h"
 #include "base/Log.h"
+#include "base/os/File.h"
 #include "domain/Render.h"
 #include "edit/CommandBus.h"
 #include "gui/screens/render/RenderColumns.h"
 #include "gui/screens/render/RenderHost.h"
+#include "hal/Platform.h"
 #include "model/Project.h"
 #include "services/library/Locations.h"
 
@@ -28,7 +34,9 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace app::frame
@@ -37,6 +45,9 @@ namespace
 {
 namespace rd = domain::render;
 namespace fs = std::filesystem;
+
+constexpr const char* kFolder = "RenderedAudio";
+constexpr const char* kStickFolder = "Samples/RenderedAudio"; // EXTERNAL: where the boot stick has its renders too
 
 class RenderValues final : public gui::ParamSource
 {
@@ -57,7 +68,7 @@ private:
     std::map<std::string, float, std::less<>> values_;
 };
 
-class AppRenderHost final : public gui::screens::RenderHost
+class AppRenderHost final : public gui::screens::RenderHost, public std::enable_shared_from_this<AppRenderHost>
 {
 public:
     AppRenderHost(AppContext& c, const RenderValues& prefs) : c_(c), prefs_(prefs) {}
@@ -67,12 +78,24 @@ public:
         status_.error.clear();
         if (status_.busy)
             return refuse("Rendering is busy");
-        if (req.destination == 1)
-            return refuse("No external location is available");
         const bool toTrack = req.destination == 2;
         if (toTrack && c_.samples == nullptr)
             return refuse("Samples are not available");
-        const auto dir = folder();
+        std::optional<UsbStick> stick;
+        std::optional<base::os::OpenDirectory> held;
+        if (req.destination == 1)
+        {
+            if (! choice_)
+                return refuse(kNoStick);
+            auto there = openStick(*choice_);
+            if (! there)
+                return refuse(there.error().message);
+            if (choice_->readOnly)
+                return refuse("The USB stick is read-only");
+            stick = choice_;
+            held.emplace(std::move(there.value()));
+        }
+        const auto dir = stick ? stick->root / kStickFolder : folder();
         if (dir.empty())
             return refuse("The library is not available");
         const auto& p = c_.bus->project();
@@ -87,7 +110,9 @@ public:
         proto.bitDepth = depth <= 0 ? 16 : depth == 1 ? 24 : 32; // lint-ok: the BIT DEPTH values
         proto.normalize = prefs_.get("render.normalize", 0) >= 0.5f;
         const int rem = static_cast<int>(std::lround(prefs_.get("render.remainder", 0)));
-        proto.remainder = rem == 1 ? rd::Remainder::Wrap : rem == 2 ? rd::Remainder::Leave : rd::Remainder::Cut;
+        proto.remainder = rem == 0 ? rd::Remainder::Cut
+            : rem == 1 && ! req.arrangement ? rd::Remainder::Wrap // the page shows it as LEAVE with ARRANGEMENT
+                                            : rd::Remainder::Leave;
         std::vector<rd::Job> jobs;
         for (int output = 0; output < static_cast<int>(rd::Output::Count); ++output)
         {
@@ -114,7 +139,7 @@ public:
         if (jobs.empty())
             return refuse("Choose at least one target");
         if (toTrack && rd::freeTracks(p, proto.scene).size() < jobs.size())
-            return refuse("Not enough empty tracks");
+            return refuse("Not enough empty tracks without steps");
         const auto finished = status_.finished;
         status_ = {};
         status_.finished = finished;
@@ -122,6 +147,8 @@ public:
         status_.count = static_cast<int>(jobs.size());
         queue_ = std::move(jobs);
         dir_ = dir;
+        stick_ = std::move(stick);
+        held_ = std::move(held);
         cancelled_ = false;
         toTrack_ = toTrack;
         scene_ = proto.scene;
@@ -136,14 +163,40 @@ public:
             job_->cancel();
     }
     const gui::screens::RenderStatus& status() const override { return status_; }
+    int freeTracks(int scene) const override
+    {
+        return static_cast<int>(rd::freeTracks(c_.bus->project(), scene).size());
+    }
     std::string_view destinationName(bool external) const override
     {
-        return external ? std::string_view("the chosen folder") : std::string_view("Library / RenderedAudio");
+        if (external)
+            return "USB / Samples / RenderedAudio";
+        const bool stick = c_.document != nullptr && ! c_.document->bootUsbRoot().empty();
+        return stick ? "Samples / RenderedAudio" : "Library / RenderedAudio";
+    }
+    std::vector<std::string> usbTargets(std::string& why) override
+    {
+        choice_.reset();
+        choices_ = c_.platform != nullptr ? usbSticks(c_.platform->storage().volumes()) : std::vector<UsbStick> {};
+        std::vector<std::string> out;
+        for (const auto& stick : choices_)
+            out.push_back(stick.badge);
+        if (out.empty())
+            why = kNoStick;
+        return out;
+    }
+    void chooseUsbTarget(int index) override
+    {
+        choice_ = index >= 0 && static_cast<std::size_t>(index) < choices_.size()
+                      ? std::optional<UsbStick>(choices_[static_cast<std::size_t>(index)])
+                      : std::nullopt;
     }
 
     // Once per UI frame: renders for about `budgetMs`, then writes a finished job's file and starts the next one.
     void pump(double budgetMs)
     {
+        if (status_.loading)
+            begin();
         if (! job_)
             return;
         const auto t0 = std::chrono::steady_clock::now();
@@ -164,19 +217,25 @@ public:
             return finish();
         }
         const auto& job = queue_[static_cast<std::size_t>(status_.index)];
-        const auto file = rd::fileFor(dir_, projectName(), job);
         double peakDb = -120;
-        if (auto w = rd::writeWav(file, r, job.bitDepth, job.normalize, peakDb); ! w)
+        const auto written = write(job, r, peakDb);
+        if (! written)
         {
+            const auto& e = written.error();
+            APP_LOG_WARN("render", "%s (%s)", e.message.c_str(), e.detail.c_str());
             status_.failed = true;
-            status_.error = w.error().message;
+            status_.error =
+                e.code == 0 ? e.message : base::os::systemReason(e.code, stick_ ? "the USB stick" : "the disk");
             return finish();
         }
+        const auto& file = written.value();
         ++status_.written;
         status_.lastFile = file.string();
-        if (! r.missing.empty())
-            APP_LOG_WARN("render", "%s: rendered without %zu plug-in(s): %s", file.filename().string().c_str(),
-                         r.missing.size(), r.missing.front().c_str());
+        for (const auto& what : r.missing)
+            missing(what);
+        if (! status_.missing.empty())
+            APP_LOG_WARN("render", "%s: %zu missing so far, the first: %s", file.filename().string().c_str(),
+                         status_.missing.size(), status_.missing.front().c_str());
         const double over = job.bitDepth < 32 ? std::max(peakDb, 0.0) : 0.0; // lint-ok: a bit depth
         status_.clippedDb = std::max(status_.clippedDb, over);
         status_.peakDb = std::max(status_.written > 1 ? status_.peakDb : -120.0, peakDb - over);
@@ -203,14 +262,87 @@ public:
     }
 
 private:
+    static constexpr const char* kNoStick = "No USB stick: insert one to render to it";
+
+    // The job's file, written: its name in dir_. On a stick it is on the medium, and that stick is still in, before the
+    // file counts as written.
+    base::Result<fs::path> write(const rd::Job& job, const rd::Rendered& r, double& peakDb) const
+    {
+        if (! stick_)
+        {
+            auto file = rd::fileFor(dir_, projectName(), job);
+            if (auto w = rd::writeWav(file, r, job.bitDepth, job.normalize, peakDb); ! w)
+                return w.error();
+            return file;
+        }
+        if (const auto there = openStick(*stick_); ! there)
+            return there.error();
+        const auto root = fs::path(held_->path());
+        std::error_code ec;
+        const auto folder = root / kStickFolder;
+        fs::create_directories(folder, ec);
+        if (ec)
+            return base::Error {"The USB stick has a file where the folder Samples/RenderedAudio goes", ec.message(),
+                                ec == std::errc::file_exists || ec == std::errc::not_a_directory ? 0 : ec.value()};
+        const auto file = rd::fileFor(folder, projectName(), job);
+        if (auto w = rd::writeWav(file, r, job.bitDepth, job.normalize, peakDb); ! w)
+            return w.error();
+        for (const auto& changed : {folder.parent_path(), root}) // the folders may be new
+            if (auto synced = base::os::syncDirectory(changed.string()); ! synced)
+                return synced.error();
+        if (const auto still = openStick(*stick_); ! still)
+            return still.error();
+        return dir_ / file.filename();
+    }
     bool refuse(std::string why)
     {
         status_.error = std::move(why);
         return false;
     }
+    void missing(std::string what)
+    {
+        if (std::find(status_.missing.begin(), status_.missing.end(), what) == status_.missing.end())
+            status_.missing.push_back(std::move(what));
+    }
+    // Whether every sample the job plays is in memory, or never will be: the render takes them as they are when it is
+    // made. After a project is opened they come in one by one, the scene on the screen first.
+    bool samplesReady(const rd::Job& job)
+    {
+        const auto& p = c_.bus->project();
+        const auto tracks = rd::sampleTracksOf(p, job);
+        auto& loaded = c_.samples->tracks();
+        if (std::any_of(tracks.begin(), tracks.end(),
+                        [&](const auto& t) { return loaded.loading(base::SceneIndex {t.scene}, base::TrackIndex {t.track}); }))
+            return false;
+        for (const auto& t : tracks)
+        {
+            if (! t.heard || loaded.current(base::SceneIndex {t.scene}, base::TrackIndex {t.track}) != nullptr)
+                continue;
+            const auto& track = p.scenes[static_cast<std::size_t>(t.scene)].tracks[static_cast<std::size_t>(t.track)];
+            const auto* ref = track.isFrozen() ? nullptr : p.sample(track.playback.sample);
+            const auto name = track.isFrozen()   ? std::string("its FREEZE")
+                : ref == nullptr      ? std::string("its sample")
+                : ! ref->name.empty() ? ref->name
+                                      : fs::path(ref->path).stem().string();
+            missing("Scene " + std::to_string(t.scene + 1) + ", track " + std::to_string(t.track + 1) + ": " + name);
+        }
+        return true;
+    }
+    // The next job, or another look at whether its samples are in.
     void begin()
     {
         auto* samples = c_.samples;
+        status_.loading = false;
+        if (cancelled_)
+        {
+            status_.cancelled = true;
+            return finish();
+        }
+        if (samples != nullptr && ! samplesReady(queue_[static_cast<std::size_t>(status_.index)]))
+        {
+            status_.loading = true;
+            return;
+        }
         rd::SampleLookup lookup;
         if (samples != nullptr)
             lookup = [samples](int s, int t) {
@@ -238,26 +370,40 @@ private:
         if (! cmd)
         {
             status_.failed = true;
-            status_.error = "Not enough empty tracks: the files are in the library";
+            status_.error = "Not enough empty tracks without steps: the files are in the library";
             return;
         }
         c_.bus->execute(std::move(cmd));
     }
     void finish()
     {
-        status_.busy = false;
         status_.fraction = 1;
-        ++status_.finished;
         queue_.clear();
         placed_.clear();
         cancelled_ = false;
+        auto ended = [this] {
+            status_.busy = false;
+            ++status_.finished;
+        };
+        held_.reset();
+        if (status_.written == 0)
+            return ended();
+        if (status_.cancelled) // the page is free at once, and what was written is backed up all the same
+        {
+            ended();
+            return backUpExported(c_, weak_from_this(), [] {});
+        }
+        backUpExported(c_, weak_from_this(), [weak = weak_from_this(), ended] {
+            if (const auto self = weak.lock())
+                ended();
+        });
     }
     fs::path folder() const
     {
-        if (c_.samples != nullptr && ! c_.samples->tracks().roots().library.empty())
-            return c_.samples->tracks().roots().library / "RenderedAudio";
+        if (c_.samples != nullptr && ! c_.samples->rendersDirectory().empty())
+            return c_.samples->rendersDirectory();
         if (c_.document != nullptr)
-            return c_.document->dataDir() / "RenderedAudio";
+            return c_.document->dataDir() / kFolder;
         return {};
     }
     std::string projectName() const { return c_.document != nullptr ? c_.document->name() : std::string("Untitled"); }
@@ -268,6 +414,9 @@ private:
     std::vector<rd::Job> queue_;
     std::unique_ptr<rd::OfflineRender> job_;
     fs::path dir_;
+    std::vector<UsbStick> choices_; // usbTargets()
+    std::optional<UsbStick> choice_, stick_; // the one chosen; the running batch's (EXTERNAL)
+    std::optional<base::os::OpenDirectory> held_; // stick_'s folder while the batch runs
     std::vector<model::SampleRef> placed_; // TO TRACK: the batch's files so far
     int scene_ = 0;
     bool cancelled_ = false, toTrack_ = false;
@@ -275,10 +424,10 @@ private:
 
 struct RenderState
 {
-    explicit RenderState(AppContext& c) : host(c, values) {}
+    explicit RenderState(AppContext& c) : host(std::make_shared<AppRenderHost>(c, values)) {}
     RenderValues values;
-    AppRenderHost host;
-    gui::screens::RenderView view {&host};
+    std::shared_ptr<AppRenderHost> host;
+    gui::screens::RenderView view {host.get()};
 };
 } // namespace
 
@@ -289,6 +438,6 @@ void registerRenderViews(UiRouter& router, AppContext& context)
     auto state = std::make_shared<RenderState>(context);
     router.addValues("render.", &state->values);
     router.addView("render", [state] { return static_cast<const void*>(&state->view); });
-    router.addFrame([state](double) { state->host.pump(8.0); }); // lint-ok: milliseconds of rendering per frame
+    router.addFrame([state](double) { state->host->pump(8.0); }); // lint-ok: milliseconds of rendering per frame
 }
 } // namespace app::frame

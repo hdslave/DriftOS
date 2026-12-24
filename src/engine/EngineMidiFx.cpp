@@ -98,13 +98,13 @@ void Engine::renderTouchArp() noexcept
     {
         touchPlugin_.kind = mfx::Off;
         touchPlugin_.off = touchArp_.cut() ? 0 : touchArp_.hit().off;
-        midiFxPluginOut(touchPlugin_);
+        midiFxPluginOut(touchPlugin_, 0);
         touchPlugin_ = {};
     }
     if (touchArp_.fired() && touchArp_.plugin())
     {
         touchPlugin_ = touchArp_.hit();
-        midiFxPluginOut(touchPlugin_);
+        midiFxPluginOut(touchPlugin_, 0);
     }
 }
 
@@ -159,7 +159,7 @@ void Engine::stepMidiFxBegin() noexcept
 // a key range), so it goes on the keys that enter and comes off the ones that leave.
 int Engine::midiFxPluginTranspose(int track) const noexcept
 {
-    return (sources_.ownTranspose() >> track & 1u) != 0 ? router_.settings(router_.scene(), track).transpose : 0;
+    return (router_.ownTranspose() >> track & 1u) != 0 ? router_.settings(router_.scene(), track).transpose : 0;
 }
 
 void Engine::stepMidiFx() noexcept
@@ -341,7 +341,7 @@ void Engine::stepMidiFx() noexcept
         mfx_.run(ribbon_.userBank() >= 0 ? &ribbon_ : nullptr);
         for (const auto& ev : mfx_.outputs())
             if (router_.settings(scene, ev.track).type == notes::TrackType::Plugin)
-                midiFxPluginOut(ev);
+                midiFxPluginOut(ev, midiFxPluginTranspose(ev.track));
     }
     // Before the note ends below, so a Touch Arp note that ends in the block it starts gets its Off in that block.
     renderTouchArp();
@@ -369,7 +369,7 @@ void Engine::midiFxEndDue(int track, int frame) noexcept
     }
 }
 
-void Engine::midiFxPluginOut(const notes::mfx::Ev& ev) noexcept
+void Engine::midiFxPluginOut(const notes::mfx::Ev& ev, int transpose) noexcept
 {
     const std::int64_t t0 = static_cast<std::int64_t>(ctx_.blockIndex) * kBlockFrames;
     notes::NoteEvent e {};
@@ -392,7 +392,7 @@ void Engine::midiFxPluginOut(const notes::mfx::Ev& ev) noexcept
         // was over) is not sent: its key is not one a note of this trigger sounds on.
         return;
     }
-    const int key = ev.key - midiFxPluginTranspose(ev.track);
+    const int key = ev.key - transpose;
     if (key < 0 || key > 127) // lint-ok: MIDI key range
         return;
     midiFxEndDue(ev.track, e.frame); // a note that ends where this one starts ends first (mfx/Core.h's order)

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace gui::screens
 {
@@ -14,6 +15,7 @@ inline float scopePeak(const float* samples, std::uint32_t mask, std::uint32_t s
 {
     using base::simd::F32x4;
     auto peak = F32x4::zero();
+    const auto infinity = bitsOf(F32x4::splat(std::numeric_limits<float>::infinity()));
     float tail = 0.0f;
     auto at = start & mask;
     while (count > 0)
@@ -24,8 +26,9 @@ inline float scopePeak(const float* samples, std::uint32_t mask, std::uint32_t s
         for (; i + 4 <= run; i += 4)
         {
             const auto sample = abs(F32x4::load(x + i));
-            // Match the scalar scan: an unordered sample leaves the current peak intact.
-            peak = select(greaterThan(sample, peak), sample, peak);
+            // Match the scalar scan: an unordered sample leaves the current peak intact. (Compared as whole numbers: no
+            // number is above infinity then, and every vector unit compares those four at a time.)
+            peak = max(peak, select(greaterThan(bitsOf(sample), infinity), F32x4::zero(), sample));
         }
         for (; i < run; ++i)
             tail = std::max(tail, std::abs(x[i]));

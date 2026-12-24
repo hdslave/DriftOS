@@ -486,26 +486,26 @@ TEST_CASE("surface in the app: UTILITY's MUTE LED BRIGHTNESS lights a muted pad 
     CHECK(pad2().mode == surface::LampMode::Off);
 }
 
-// SLICE PAD COLOR (UTILITY › PADS & STRIP): PER SLICE by default, as before the setting existed; TRACK COLOR reaches the
-// surface on the next settings read and changes no project data.
+// SLICE PAD COLOR (UTILITY › PADS & STRIP): TRACK COLOR by default, as stock; PER SLICE reaches the surface on the next
+// settings read and changes no project data.
 TEST_CASE("surface in the app: UTILITY's SLICE PAD COLOR reaches the surface", "[slice][colour]")
 {
     Rig r;
     auto& values = r.gui.shell().values();
     REQUIRE(values.spec("lamps.slicePadColour") != nullptr);
-    CHECK(values.get("lamps.slicePadColour", 0) == 0); // PER SLICE
-    r.frame();
-    CHECK_FALSE(r.gui.surface().router().options().sliceTrackColour);
-    r.bus.checkpoint();
-    values.set("lamps.slicePadColour", 0, 1); // TRACK COLOR
-    r.now += 1000;                            // the settings are read every 250 ms
+    CHECK(values.get("lamps.slicePadColour", 0) == 1); // TRACK COLOR
     r.frame();
     CHECK(r.gui.surface().router().options().sliceTrackColour);
-    CHECK_FALSE(r.bus.dirty());
-    values.set("lamps.slicePadColour", 0, 0);
-    r.now += 1000;
+    r.bus.checkpoint();
+    values.set("lamps.slicePadColour", 0, 0); // PER SLICE
+    r.now += 1000;                            // the settings are read every 250 ms
     r.frame();
     CHECK_FALSE(r.gui.surface().router().options().sliceTrackColour);
+    CHECK_FALSE(r.bus.dirty());
+    values.set("lamps.slicePadColour", 0, 1);
+    r.now += 1000;
+    r.frame();
+    CHECK(r.gui.surface().router().options().sliceTrackColour);
 }
 
 // PAD TRIG FLASH follows the saved preference without editing the project.
@@ -755,16 +755,19 @@ TEST_CASE("surface in the app: GENERATE and STEP accept consecutive panel edits 
     const auto& gen = scene.tracks[0].seq.gen;
     r.touch(100, 176); // GEN ON
     REQUIRE(gen.enabled);
-    r.touch(840, 300); // add Zularic, then turn PART without a redraw
+    r.touch(1100, 319); // ECHO, then turn ROTATE without a redraw
     r.ev(Kind::Turn, Control::Knob4, 1);
     CHECK(gen.part == model::GenPart::Echo);
-    r.touch(1170, 234); // add Woggle
+    CHECK(gen.rotate == 1);
+    r.touch(392, 180); // MOTION, then turn WOGGLE and DRIFT without a redraw
     r.ev(Kind::Turn, Control::Knob5, 1);
+    r.ev(Kind::Turn, Control::Knob4, 1);
+    CHECK(gen.drift == 1);
     CHECK(gen.woggle > 0);
     r.tap(Control::Step3);
     const auto& pat = scene.patterns[0];
     REQUIRE(pat.cells[0][2].trig == model::Trig::Full);
-    r.touch(1068, 176); // STEP
+    r.touch(1204, 176); // STEP
     REQUIRE(r.screen() == "track.sequence");
     r.ev(Kind::Press, Control::Step3);
     r.ev(Kind::Turn, Control::Knob2, 2);

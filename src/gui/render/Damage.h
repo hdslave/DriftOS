@@ -5,6 +5,7 @@
 //   - FrameDiff compares the frame with the previous one command by command (hash + order-preserving alignment) and
 //     reports the canvas bounds of every command that appeared, disappeared or changed. Unchanged commands in the same
 //     relative order paint the same pixels, so everything outside those bounds is already correct on the surface.
+//   - Rectangles drawn together (DrawCmd::Op::Fills) are one command here: a change to any of them damages them all.
 //   - Producers may add explicit damage on top (DrawList::invalidate / invalidateAll, fed from Widget::dirty by the
 //     shell): e.g. when something outside the command stream changed.
 //   - An image (DrawCmd::Op::Image) is placed by its command and changes by its serial: drawn again where it was with
@@ -134,6 +135,8 @@ public:
     explicit FrameDamage(const GlyphAtlas* atlas = nullptr) : diff_(atlas) {}
     Kind compute(const DrawList& list, int width, int height, bool hasBackdrop = false);
     std::span<const IRect> rects() const noexcept { return rects_; } // Partial: disjoint; Full: the whole surface
+    // What changed, also where so much did that all of it is redrawn. Without the names that moved over a backdrop.
+    std::span<const IRect> changed() const noexcept { return most_ ? changed_ : rects_; }
     long pixels() const noexcept { return pixels_; }
     // Only marquee offsets may differ. Explicit damage always forces the caller to recheck its backdrop.
     bool sceneUnchanged() const noexcept { return sceneUnchanged_; }
@@ -146,9 +149,10 @@ public:
 private:
     FrameDiff diff_;
     DamageTracker tracker_;
-    std::vector<IRect> rects_;
+    std::vector<IRect> rects_, changed_;
     long pixels_ = 0;
     int w_ = 0, h_ = 0;
     bool enabled_ = true, sceneUnchanged_ = false;
+    bool most_ = false; // of the surface, but not all
 };
 } // namespace gui

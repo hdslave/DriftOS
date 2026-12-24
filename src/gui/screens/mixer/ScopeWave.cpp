@@ -59,6 +59,7 @@ std::uint32_t scopeInk(ScreenHost* host, const tokens::Palette& p, const ScopeVi
 void scopeCurve(DrawList& dl, const ScopeTrace& traces, int trace, RectF lane, std::uint32_t ink, float gain, float px,
                 float column)
 {
+    const DrawList::Together one(dl);
     const float mid = lane.y + lane.h / 2, scale = gain * lane.h / 2;
     const auto y = [&](float x) { return std::clamp(mid - x * scale, lane.y, lane.bottom()); };
     for (int c = traces.begin(); c < traces.end();)

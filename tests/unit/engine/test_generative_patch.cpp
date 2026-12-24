@@ -323,9 +323,9 @@ TEST_CASE("ACTIVITY fits the drum part and GROOVE keeps its ghost notes quiet", 
                 if (activity == 0)
                     CHECK(mask == 0);
                 if (activity == 50)
-                    CHECK(mask == g.kitHits);
+                    CHECK(mask == g.kit.now.hits);
                 if (activity >= 15 && g.role == Snare)
-                    CHECK((mask & g.kitHits) == g.kitHits);
+                    CHECK((mask & g.kit.now.hits) == g.kit.now.hits);
                 previous = mask;
             }
             g.activity = 75;
@@ -698,24 +698,24 @@ TEST_CASE("Linked drums leave gaps for one another and retain their manual cells
     for (int i = 4; i < 8; ++i)
         kit[static_cast<std::size_t>(i)].role = Perc;
     engine::seq::arrangeKit(kit);
-    CHECK(kit[0].kitHits == model::gencell::at({4, 12}));
-    CHECK((kit[0].kitHits & kit[1].kitHits) == 0);
-    CHECK((kit[2].kitHits & kit[3].kitHits) == 0);
+    CHECK(kit[0].kit.now.hits == model::gencell::at({4, 12}));
+    CHECK((kit[0].kit.now.hits & kit[1].kit.now.hits) == 0);
+    CHECK((kit[2].kit.now.hits & kit[3].kit.now.hits) == 0);
     unsigned played = 0;
     for (std::size_t i = 4; i < kit.size(); ++i)
     {
-        CHECK(kit[i].kitHits != 0);
-        CHECK((played & kit[i].kitHits) == 0);
-        played |= kit[i].kitHits;
+        CHECK(kit[i].kit.now.hits != 0);
+        CHECK((played & kit[i].kit.now.hits) == 0);
+        played |= kit[i].kit.now.hits;
     }
     kit[0].enabled = kit[2].enabled = false;
     kit[4].role = Off;
     engine::seq::arrangeKit(kit);
-    CHECK(kit[1].kitHits == model::gencell::at({4, 12}));
-    CHECK(std::popcount(kit[3].kitHits) == 8);
-    CHECK(kit[4].kitHits == 0);
+    CHECK(kit[1].kit.now.hits == model::gencell::at({4, 12}));
+    CHECK(std::popcount(kit[3].kit.now.hits) == 8);
+    CHECK(kit[4].kit.now.hits == 0);
     CHECK(kit[4].cell == 3);
-    CHECK(kit[5].kitHits == model::gencell::at({3, 6, 11, 13}));
+    CHECK(kit[5].kit.now.hits == model::gencell::at({3, 6, 11, 13}));
 }
 
 TEST_CASE("The first pulse of a shorter cell leaves the roll for an eligible part", "[generative][roll]")
