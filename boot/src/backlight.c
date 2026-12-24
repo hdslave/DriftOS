@@ -1,6 +1,6 @@
-/* From the freesp16 boot menu 1.3.0 (src/backlight.c, GPL-3.0-or-later), unchanged but for its includes.
+/* From the freesp16 boot menu 1.3.0 (src/backlight.c, GPL-3.0-or-later), unchanged but for its includes and this comment.
  *
- * The LCD backlight. The official application's screen saver dims it (IScreenSaverManager writes level 10 to
+ * The LCD backlight. The official application's screen saver dims it (it writes level 10 to
  * /dev/backlight) and only the official application itself brings it back, on its next touch or at its next start.
  * Stopped while the screen saver is on, it leaves the LCD dark for the menu and for every app started after it, so the
  * menu restores it once the official application is gone, the way the official application does when it starts:
@@ -9,8 +9,7 @@
  *   ioctl(open("/dev/backlight", O_RDWR), 0x40047000, &level)      level: int, 0..255 (the kernel's own driver)
  *
  * The setting comes from the official application's settings file: an 8-byte header (magic 0x2a7b9e8f, version), then
- * 0x8c-byte records, int32 id at +0 and int32 value at +0x88, little-endian (EP085_Main_R 1.60: setter FUN_00562be8,
- * screen saver FUN_00563e9c, start-up FUN_00566b80, loader FUN_0056824c). A missing file or an out-of-range value
+ * 0x8c-byte records, int32 id at +0 and int32 value at +0x88, little-endian. A missing file or an out-of-range value
  * means 3, as there. */
 #include "boot.h"
 
