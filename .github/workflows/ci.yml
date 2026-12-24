@@ -53,6 +53,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - name: What the sessions run with
+        run: .github/scripts/install-ubuntu-deps.sh busybox-static dosfstools
       - name: Menu, updates, start animations and whole sessions on this PC (boot/tests/run.sh)
         shell: bash  # with pipefail
         run: boot/tests/run.sh | tee launcher-tests.log
