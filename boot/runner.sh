@@ -228,6 +228,9 @@ after_app() {
     return $?
   fi
   while read -r m; do
+    # A program closes the stick so that it can be pulled (USB STOP), perhaps through this folder. The mark for that would
+    # go with the folder, and the menu would take it for a stick with an error, which Linux closes too.
+    if grep -q " $m ro[, ]" /proc/self/mountinfo 2>/dev/null; then mount -o remount,ro "$USB_RUN" 2>/dev/null; fi
     if [ "${1:-}" != standby ] && [ -f "$STAGE/gone" ]; then
       umount -l "$m" 2>/dev/null
     elif ! umount "$m"; then
@@ -712,11 +715,10 @@ while [ ! -f "$STAGE/gone" ]; do
       elif [ $rc -eq 0 ] && . "$STAGE/choice.sh"; then NEXT=$BM_KIND
       else say "the menu ended with code $rc"; NEXT=official; fi ;;
     run)
-      if "$STAGE/bin/bootmenu" choose --stick "$USB_RUN" --choice "$STAGE/choice.sh" "$spec" && . "$STAGE/choice.sh"; then
-        NEXT=$BM_KIND
-      else
-        NEXT=$missing
-      fi
+      rc=0; "$STAGE/bin/bootmenu" choose --stick "$USB_RUN" --choice "$STAGE/choice.sh" "$spec" || rc=$?
+      if [ $rc = 0 ] && . "$STAGE/choice.sh"; then NEXT=$BM_KIND
+      elif [ $rc = 3 ]; then NEXT=menu # it finishes an update first
+      else NEXT=$missing; fi
       missing=idle ;;
     app) run_app ;;
     linux) run_linux ;;

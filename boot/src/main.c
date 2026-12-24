@@ -250,6 +250,13 @@ static int read_only(const char* stick) /* from the kernel's list: statvfs() wou
     return found;
 }
 
+/* EMBER16's USB STOP: the program has closed the stick, and the session has taken its log off it. */
+static int is_closed_to_be_pulled(void)
+{
+    Path moved;
+    return join(moved, session_folder(), "log_moved") == 0 && exists(moved);
+}
+
 /* What there is to say, the most urgent first. `ended`: why the last program ended */
 static void choose_message(const char* stick, const char* ended)
 {
@@ -262,8 +269,9 @@ static void choose_message(const char* stick, const char* ended)
                        : *ended                  ? ended
                        : ! programs_of_the_stick() ? "No program on this stick. Put one's ZIP in the updates folder, then push HOME."
                        : missing                 ? lost
-                       : read_only(stick)        ? "This stick is read-only: nothing can be saved on it. Repair it on a computer."
-                                                 : "";
+                       : ! read_only(stick)      ? ""
+                       : is_closed_to_be_pulled() ? "The stick can be pulled out now. To go on with it, start a program."
+                                                  : "This stick is read-only: nothing can be saved on it.";
     message_waits = *said != 0;
     snprintf(message, sizeof message, "%s", message_waits ? said : notes.news);
 }
@@ -697,10 +705,16 @@ int main(int argc, char** argv)
         return usage();
     if (! strcmp(command, "menu"))
         return menu(stick, out, start);
-    if (! strcmp(command, "install") || ! strcmp(command, "choose"))
-        install_all(stick, 0, NULL, &notes);
+    use_stick(stick);
+    if (! strcmp(command, "choose") && plan_waits(stick))
+    {
+        /* The program may be the one that is being replaced. Only the menu goes on with it: runner.sh keeps still then. */
+        boot_log("%s has to wait: an update is not finished", id);
+        return 3;
+    }
     if (! strcmp(command, "install"))
     {
+        install_all(stick, 0, NULL, &notes);
         if (*id && *notes.samples) /* for the tests: `install yes` */
             install_samples(stick, ! strcmp(id, "yes"), NULL, &notes);
         printf("problem\t%s\nnews\t%s\nsamples\t%s\n", notes.problem, notes.news, notes.pack);

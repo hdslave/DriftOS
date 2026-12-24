@@ -16,7 +16,9 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from stick import package, program, put, write, zipped
+from stick import Fat, package, program, put, write, zipped
+
+NO_FAT = Fat.why_not()
 
 
 def lzw(pixels, least=2):
@@ -252,6 +254,35 @@ class Menu(Case):
         write(self.stick / "bootmenu.conf.new", "default=beta\ntimeout=1\n")
         self.assertEqual(self.menu("")["BM_ID"], "beta")
         self.assertTrue((self.stick / "bootmenu.conf").exists())
+        write(self.stick / "bootmenu.conf", "")  # it had its name on the drive and nothing in it
+        write(self.stick / "bootmenu.conf.new", "default=beta\ntimeout=1\n")
+        self.assertEqual(self.menu("")["BM_ID"], "beta")
+        self.assertEqual((self.stick / "bootmenu.conf").read_text(), "default=beta\ntimeout=1\n")
+
+    @unittest.skipIf(NO_FAT, NO_FAT)
+    def test_settings_after_half_a_rename(self):
+        """The new file has its name already, and the old name is still there. Both are one place on the drive then."""
+        fat = Fat(self.folder / "image", self.stick).format().mount()
+        try:
+            self.add("Alpha")
+            self.add("Beta")
+            for name, content in (("bootmenu.conf", "ssh=1\n"), ("bootmenu.conf.new", "ssh=0\n")):
+                write(self.stick / name, content)
+            fat.unmount()
+            fat.half_rename("BOOTME~1NEW", "BOOTME~1CON")
+            fat.mount()
+            self.assertEqual((self.stick / "bootmenu.conf.new").read_text(), "ssh=1\n")
+            self.assertEqual(self.run_menu("dddp" + "pdddp" + "dpdp" + "dpuup" + "dp", start="again"), 1)
+            self.assertIn("bootmenu.conf: saved", self.log)
+        finally:
+            fat.unmount()
+        self.assertEqual(fat.faults(), [])
+        fat.mount()
+        try:
+            self.assertEqual((self.stick / "bootmenu.conf").read_text(), "ssh=1\ndefault=beta\ntimeout=3\npower_on_timeout=10\n")
+            self.assertFalse((self.stick / "bootmenu.conf.new").exists())
+        finally:
+            fat.unmount()
 
     # ---- app.ini, as the boot contract has it ----
     def test_what_app_ini_says(self):

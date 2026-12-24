@@ -51,8 +51,11 @@ cut damages the first. FAT32 can be left with one file under two names in betwee
 [`twins.c`](src/install/twins.c) says how that is put right. [The tests](tests/test_updates.py) cut an install before every
 single change, and on a real FAT32 stick a second time while the next start repairs it.
 
+Only the menu installs. A program that is asked for with `ctl.sh run` or `bootmenu.next` starts without that, unless an
+update was cut off: then the menu comes first and finishes it.
+
 A stick that a program made read-only, as EMBER16's USB STOP does, is only opened for writing when there is something to
-install. Linux makes a stick read-only itself when it finds an error on it. Then updates stop, the stick stays read-only, and
+install, or when the next program starts. Linux makes a stick read-only itself when it finds an error on it. Then updates stop, the stick stays read-only, and
 the menu asks to repair it on a computer. Only what a cut left half done is still finished.
 
 DriftOS's settings from before `data/` (`driftos-data/`) move there once. EMBER16's stay in `sp16app-data/` where a

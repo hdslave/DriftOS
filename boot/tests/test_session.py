@@ -32,7 +32,7 @@ SOUND = Path("/dev/snd/pcmC0D0p")
 LOOP = "while :; do sleep 0.1; done"
 APP = """#!/bin/sh
 echo "app output {name}"
-env | grep -E '^(BOOTMENU_|HOME=|{name}_|EXTRA)' | grep -v BOOTMENU_KEYS | sort > "$BOOTMENU_STICK/{name}.env"
+env | grep -E '^(BOOTMENU_|HOME=|{name}_|EXTRA)' | grep -v BOOTMENU_KEYS | sort > "$BOOTMENU_STICK/{name}.now" && mv "$BOOTMENU_STICK/{name}.now" "$BOOTMENU_STICK/{name}.env"
 echo saved > /root/data/saved-by-{name}
 {body}
 """
@@ -326,6 +326,23 @@ class Session(unittest.TestCase):
         self.until(self.stocks)
         self.until(lambda: text(STAGE / "state").strip() == "idle")
 
+    def test_an_update_that_was_cut_off_comes_before_a_program_that_is_asked_for(self):
+        self.program("one")
+        self.program("two")
+        write(TEST / "keys", "p")  # for the menu that comes back
+        self.start("p")
+        self.until(lambda: (STICK / "one.env").exists())
+        steps = "say\tx\nold\tapps/two\tdata/bootmenu/replaced/apps/two\nnew\tdata/bootmenu/update/files/app\tapps/two\n"
+        plan = STICK / "data/bootmenu/update/plan.txt"
+        write(plan, f"{steps}end\t{sha256(steps.encode()).hexdigest()}\n---\n")
+        (STICK / "one.env").unlink()
+        run(STAGE / "ctl.sh", "run", "two")
+        self.until(lambda: (STICK / "one.env").exists())  # from the menu, which has the update behind it
+        self.assertIn("two has to wait: an update is not finished", self.log())
+        self.assertFalse(plan.exists())
+        self.assertTrue((STICK / "apps/two/two.sh").exists())
+        self.assertFalse((STICK / "two.env").exists())
+
     def test_what_a_program_asks_for_the_next_start(self):
         self.program("one")
         self.program("two")
@@ -350,6 +367,27 @@ class Session(unittest.TestCase):
         time.sleep(6)
         self.assertEqual(len(text(LOG)), end)
         self.assertEqual(sh(f"ls -l /proc/[0-9]*/fd 2>/dev/null | grep {LOG}"), "")
+
+    def test_a_stick_that_was_closed_to_be_pulled_opens_for_the_next_program(self):
+        """It is no error on the stick, also when the program closed it through its own folder."""
+        for place in ("/root/data", str(STICK)):
+            self.program("sp16app", f"[ ! -e /tmp/closed-once ] || {{ echo saved > \"$BOOTMENU_STICK/again\"; {LOOP}; }}\n"
+                                    "touch /tmp/closed-once /tmp/bootmenu/release_log\nuntil [ -e /tmp/bootmenu/log_moved ]; do sleep 0.1; done\n"
+                                    f"mount -o remount,ro {place}")
+            try:
+                write(TEST / "keys", "p")  # for the menu that comes back
+                (TEST / "menus").unlink(missing_ok=True)
+                self.start("p")
+                self.until(lambda: (STICK / "again").exists())
+                self.assertEqual(text(STICK / "again"), "saved\n")
+                self.assertNotIn("error on the stick", self.log())
+                self.assertIn("the stick was read-only: it is open for writing again", self.log())
+            finally:
+                Path("/tmp/closed-once").unlink(missing_ok=True)
+            self.pull()
+            self.until(self.ended)
+            (STICK / "again").unlink(missing_ok=True)
+            self.plug_in()
 
     def test_the_loading_screen_stays_until_the_program_reports_its_picture(self):
         self.wrap(f'if [ "$1" = menu ]; then {TEST}/image/real "$@"; rc=$?; '

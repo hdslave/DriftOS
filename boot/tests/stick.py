@@ -138,6 +138,16 @@ class Fat:
                     return
         raise AssertionError("no file has this content")
 
+    def half_rename(self, new, old):
+        """A cut in the middle of a rename in the top folder: `new` has the file of `old`, and `old` is still there. They are
+        given as their short names on the drive, "NAME    EXT". Not while it is mounted."""
+        with open(self.image, "r+b") as f:
+            image = f.read()
+            to, of = (image.index(name.encode()) for name in (new, old))
+            for at, size in ((20, 2), (26, 6)):  # where the file begins, and its size
+                f.seek(to + at)
+                f.write(image[of + at:of + at + size])
+
     def repair(self):
         subprocess.run(["fsck.vfat", "-a", str(self.image)], capture_output=True, check=False)
 

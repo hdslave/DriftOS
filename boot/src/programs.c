@@ -13,6 +13,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 Program programs[MAX_PROGRAMS];
@@ -481,11 +482,12 @@ static int hidden_count;
 void programs_find(const char* stick)
 {
     char path[PATH_LEN], left[PATH_LEN + 8];
+    struct stat st;
     memset(&settings, 0, sizeof settings);
     settings.show_official = 1, settings.timeout = 8, settings.power_on_timeout = -1;
     snprintf(path, sizeof path, "%s/bootmenu.conf", stick);
     snprintf(left, sizeof left, "%s.new", path); /* settings_save() lost its power between its last two steps */
-    if (! exists(path) && exists(left))
+    if (exists(left) && (stat(path, &st) != 0 || st.st_size == 0))
         (void) move_file(left, path);
     (void) ini_read(path, settings_line, &settings);
     if (settings.timeout < 0)
@@ -575,19 +577,18 @@ static void put_value(FILE* out, const char* line, const char* value)
 int settings_save(const char* stick, const Settings* new, char* why, size_t size)
 {
     static const char* const keys[] = {"default", "timeout", "power_on_timeout"};
-    char value[3][80], line[640], path[PATH_LEN], next[PATH_LEN + 8];
+    char value[3][80], line[640], path[PATH_LEN], *text = NULL;
     const char* eol = "\n";
+    size_t length = 0;
     int done[3] = {0, 0, 0}, inside = 0;
+    struct statvfs drive;
     snprintf(value[0], sizeof value[0], "%s", *new->start ? new->start : "last");
     snprintf(value[1], sizeof value[1], "%d", new->timeout);
     snprintf(value[2], sizeof value[2], "%d", new->power_on_timeout);
-    snprintf(path, sizeof path, "%s/bootmenu.conf", stick), snprintf(next, sizeof next, "%s.new", path);
-    (void) stay_writable();
+    snprintf(path, sizeof path, "%s/bootmenu.conf", stick);
     FILE* in = fopen(path, "r");
-    int error = in || errno == ENOENT ? 0 : errno;
-    FILE* out = error ? NULL : fopen(next, "w");
-    if (! error && ! out)
-        error = errno;
+    int ok = in || errno == ENOENT;
+    FILE* out = ok ? open_memstream(&text, &length) : NULL;
     while (out && in && fgets(line, sizeof line, in))
     {
         const int start = ! inside;
@@ -606,29 +607,21 @@ int settings_save(const char* stick, const Settings* new, char* why, size_t size
         else
             fputs(line, out);
     }
-    if (out)
-    {
-        if (inside)
-            fputs(eol, out);
-        for (int k = 0; k < 3; k++)
-            if (! done[k])
-                fprintf(out, "%s=%s%s", keys[k], value[k], eol);
-        if (in && ferror(in))
-            error = EIO;
-        if (! error && (fflush(out) != 0 || ferror(out) || fsync(fileno(out)) != 0))
-            error = errno;
-        if (fclose(out) != 0 && ! error)
-            error = errno;
-        if (! error && rename(next, path) != 0)
-            error = errno;
-        if (error)
-            unlink(next);
-    }
+    if (out && inside)
+        fputs(eol, out);
+    for (int k = 0; out && k < 3; k++)
+        if (! done[k])
+            fprintf(out, "%s=%s%s", keys[k], value[k], eol);
+    ok = out && fclose(out) == 0 && ! (in && ferror(in));
     if (in)
         fclose(in);
-    snprintf(why, size, "%s", error == EROFS ? "the stick is read-only" : error == ENOSPC ? "the stick is full" : error ? strerror(error) : "");
-    boot_log("bootmenu.conf: %s%s", error ? "not saved: " : "saved", why);
-    return error ? -1 : 0;
+    (void) stay_writable();
+    ok = ok && replace_text(path, text) == 0;
+    free(text);
+    snprintf(why, size, "%s", ok ? "" : stick_is_closed() ? "the stick is read-only"
+                                    : statvfs(stick, &drive) == 0 && ! drive.f_bavail ? "the stick is full" : "the stick does not take them");
+    boot_log("bootmenu.conf: %s%s", ok ? "saved" : "not saved: ", why);
+    return ok ? 0 : -1;
 }
 
 /* ---- the choice, for boot/runner.sh ---- */
@@ -643,25 +636,13 @@ static void put(FILE* f, const char* key, const char* value) /* KEY='value' for 
 /* A small file whose old version stays when the new one cannot be written. */
 static int put_text(const char* stick, const char* name, const char* text)
 {
-    Path path, next;
-    Out out;
-    if (join(path, stick, name) != 0 || snprintf(next, sizeof next, "%s.new", path) >= (int) sizeof next)
+    Path path;
+    if (join(path, stick, name) != 0)
         return -1;
     char* before = read_text(path, 200, NULL);
     const int same = before && ! strcmp(before, text);
     free(before);
-    if (same)
-        return 0;
-    (void) remove_file(next);
-    if (out_open(&out, next) != 0)
-        return -1;
-    int result = out_write(&out, text, strlen(text));
-    result |= out_close(&out);
-    if (result == 0)
-        result = rename(next, path);
-    if (result != 0)
-        (void) remove_file(next);
-    return result;
+    return same ? 0 : replace_text(path, text);
 }
 
 /* ---- Linux 6.12 ---- */
@@ -704,6 +685,7 @@ int programs_choose(int index, const char* stick, const char* out, int alone)
 {
     const Program* a = &programs[index];
     char path[PATH_LEN], text[64];
+    (void) stay_writable(); /* the last program may have closed it, so that it could be pulled out */
     if (out && *out)
     {
         snprintf(path, sizeof path, "%s.tmp", out);
