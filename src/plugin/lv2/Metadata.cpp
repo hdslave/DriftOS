@@ -269,7 +269,7 @@ std::vector<std::string> findBundles(const std::vector<std::string>& paths, cons
         for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
              ! ec && it != end; it.increment(ec))
         {
-            if (it->path() == excludedFolder)
+            if (it->path() == excludedFolder || it->path().filename().native().starts_with('.'))
             {
                 it.disable_recursion_pending();
                 continue;
@@ -331,6 +331,9 @@ base::Result<std::vector<Description>> readBundle(const std::string& path)
             desc.name = property(data, kLabel);
         if (desc.name.empty())
             desc.name = uri;
+        if (data.contains(LV2_CORE__minorVersion) || data.contains(LV2_CORE__microVersion))
+            desc.version = std::to_string(number<std::uint32_t>(data, LV2_CORE__minorVersion, 0)) + "." +
+                           std::to_string(number<std::uint32_t>(data, LV2_CORE__microVersion, 0));
         desc.worker = has(data, LV2_CORE__extensionData, LV2_WORKER__interface) ||
                       has(data, LV2_CORE__requiredFeature, LV2_WORKER__schedule) ||
                       has(data, LV2_CORE__optionalFeature, LV2_WORKER__schedule);

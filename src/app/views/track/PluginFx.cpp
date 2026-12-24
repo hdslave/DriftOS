@@ -334,14 +334,15 @@ const gui::popups::FxPluginSelectView* PluginFx::fillSelect(bool scan)
                     if (std::any_of(owned_.begin(), owned_.end(), [&](const Owned& o) { return o.id == p.info.id; }))
                         continue; // the first binary that has it, as the scanner's plugin() lookup
                     owned_.push_back({p.info.id, p.info.name.empty() ? p.info.id : p.info.name, p.info.vendor,
-                                      p.info.id.starts_with(plugin::lv2::kIdPrefix) ? f.path : std::string {}});
+                                      p.info.id.starts_with(plugin::lv2::kIdPrefix) ? f.path : std::string {},
+                                      p.info.version});
                 }
             }
         std::stable_sort(owned_.begin(), owned_.end(),
                          [](const Owned& a, const Owned& b) { return gui::pluginBefore(a.id, a.name, b.id, b.name); });
         choices_.clear();
         for (const auto& o : owned_)
-            choices_.push_back({o.id, o.name, o.vendor, pluginFormat(o.id)});
+            choices_.push_back({o.id, o.name, o.vendor, pluginFormat(o.id), o.version});
     }
     select_.plugins = choices_;
     select_.scanning = host->scanning();

@@ -35,7 +35,7 @@ inline constexpr int kLength = 44100; // frames, one second
 
 struct Rig
 {
-    explicit Rig(const char* name)
+    explicit Rig(const char* name, hal::Platform* platform = nullptr)
         : samples(base::threads::ThreadMap {}, folder(name), [] { return fs::path {}; }), engine(2, 0, 44100)
     {
         samples.attach(engine);
@@ -53,6 +53,7 @@ struct Rig
         REQUIRE(samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0}) != nullptr);
         app::AppContext context;
         context.samples = &samples;
+        context.platform = platform;
         gui = std::make_unique<app::GuiHost>(bus, &engine, "", fs::path {}, context);
         blocks(8);
     }

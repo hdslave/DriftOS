@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 #if ! defined(APP_SIMD_SCALAR) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
@@ -423,6 +424,20 @@ APP_ALWAYS_INLINE I32x4 operator- (I32x4 a, I32x4 b) noexcept
     return r;
 #endif
 }
+// a − b over all 32 bits: past either end it goes on from the other.
+APP_ALWAYS_INLINE I32x4 minusWrapped(I32x4 a, I32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {vreinterpretq_s32_u32(vsubq_u32(vreinterpretq_u32_s32(a.v), vreinterpretq_u32_s32(b.v)))};
+#elif APP_SIMD_SSE2
+    return {_mm_sub_epi32(a.v, b.v)};
+#else
+    I32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = static_cast<int>(static_cast<unsigned>(a.v[i]) - static_cast<unsigned>(b.v[i]));
+    return r;
+#endif
+}
 APP_ALWAYS_INLINE M32x4 equal(I32x4 a, I32x4 b) noexcept
 {
 #if APP_SIMD_NEON
@@ -520,6 +535,255 @@ APP_ALWAYS_INLINE F32x4 gather(const float* base, I32x4 idx) noexcept
     int i[4];
     idx.store(i);
     return F32x4::set(base[i[0]], base[i[1]], base[i[2]], base[i[3]]);
+}
+
+// ---- for curves worked out four at a time ----
+// 1 / x and 1 / √x of numbers above zero, within a few hundred-thousandths. Not the same bits on every architecture.
+APP_ALWAYS_INLINE F32x4 inverse(F32x4 x) noexcept
+{
+#if APP_SIMD_NEON
+    const auto guess = vrecpeq_f32(x.v);
+    return {vmulq_f32(guess, vrecpsq_f32(x.v, guess))};
+#elif APP_SIMD_SSE2
+    const auto guess = _mm_rcp_ps(x.v);
+    return {_mm_mul_ps(guess, _mm_sub_ps(_mm_set1_ps(2.0f), _mm_mul_ps(x.v, guess)))};
+#else
+    F32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = 1.0f / x.v[i];
+    return r;
+#endif
+}
+APP_ALWAYS_INLINE F32x4 oneOverRoot(F32x4 x) noexcept
+{
+#if APP_SIMD_NEON
+    const auto guess = vrsqrteq_f32(x.v);
+    return {vmulq_f32(guess, vrsqrtsq_f32(x.v, vmulq_f32(guess, guess)))};
+#elif APP_SIMD_SSE2
+    const auto guess = _mm_rsqrt_ps(x.v), square = _mm_mul_ps(_mm_mul_ps(x.v, guess), guess);
+    return {_mm_mul_ps(_mm_mul_ps(guess, _mm_set1_ps(0.5f)), _mm_sub_ps(_mm_set1_ps(3.0f), square))};
+#else
+    F32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = 1.0f / std::sqrt(x.v[i]);
+    return r;
+#endif
+}
+// Four times a's lane N, and a + b · that lane of c, as two rounded operations (ARMv7's vmla rounds twice as well).
+template <int N> APP_ALWAYS_INLINE F32x4 splatLane(F32x4 a) noexcept
+{
+#if APP_SIMD_NEON
+ #if defined(__aarch64__)
+    return {vdupq_laneq_f32(a.v, N)};
+ #else
+    return {vdupq_lane_f32(N < 2 ? vget_low_f32(a.v) : vget_high_f32(a.v), N & 1)};
+ #endif
+#elif APP_SIMD_SSE2
+    return {_mm_shuffle_ps(a.v, a.v, N * 0x55)};
+#else
+    return F32x4::splat(a.v[N]);
+#endif
+}
+template <int N> APP_ALWAYS_INLINE F32x4 plusLane(F32x4 a, F32x4 b, F32x4 c) noexcept
+{
+#if APP_SIMD_NEON
+ #if defined(__aarch64__)
+    return {vaddq_f32(a.v, vmulq_laneq_f32(b.v, c.v, N))};
+ #else
+    return {vmlaq_lane_f32(a.v, b.v, N < 2 ? vget_low_f32(c.v) : vget_high_f32(c.v), N & 1)};
+ #endif
+#else
+    return a + b * splatLane<N>(c);
+#endif
+}
+// a0 b0 c0 d0 a1 b1 … d3.
+APP_ALWAYS_INLINE void storeInTurn(float* p, F32x4 a, F32x4 b, F32x4 c, F32x4 d) noexcept
+{
+#if APP_SIMD_NEON
+    vst4q_f32(p, (float32x4x4_t {{a.v, b.v, c.v, d.v}}));
+#else
+    transpose4(a, b, c, d);
+    a.store(p);
+    b.store(p + 4);
+    c.store(p + 8);
+    d.store(p + 12);
+#endif
+}
+// The bits in which they differ.
+APP_ALWAYS_INLINE I32x4 operator^ (I32x4 a, I32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {veorq_s32(a.v, b.v)};
+#elif APP_SIMD_SSE2
+    return {_mm_xor_si128(a.v, b.v)};
+#else
+    I32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = a.v[i] ^ b.v[i];
+    return r;
+#endif
+}
+// a's size with b's sign; and a mask's bits with b's sign for their highest.
+APP_ALWAYS_INLINE F32x4 withSign(F32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {vbslq_f32(vdupq_n_u32(0x80000000u), b.v, a.v)};
+#elif APP_SIMD_SSE2
+    const auto sign = _mm_set1_ps(-0.0f);
+    return {_mm_or_ps(_mm_and_ps(sign, b.v), _mm_andnot_ps(sign, a.v))};
+#else
+    F32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = std::copysign(a.v[i], b.v[i]);
+    return r;
+#endif
+}
+APP_ALWAYS_INLINE I32x4 withSign(M32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {vreinterpretq_s32_u32(vbslq_u32(vdupq_n_u32(0x80000000u), vreinterpretq_u32_f32(b.v), a.v))};
+#else
+    const auto none = I32x4::splat(0);
+    return select(a, I32x4::splat(0x7FFFFFFF), none) ^
+           select(lessThan(bitsOf(b), none), I32x4::splat(-0x7FFFFFFF - 1), none);
+#endif
+}
+// Whether there are any bits in any lane.
+APP_ALWAYS_INLINE bool anyBits(I32x4 a) noexcept
+{
+#if APP_SIMD_NEON
+    const auto half = vorr_s32(vget_low_s32(a.v), vget_high_s32(a.v));
+    return vget_lane_u64(vreinterpret_u64_s32(half), 0) != 0;
+#else
+    return any(lessThan(a, I32x4::splat(0)) | greaterThan(a, I32x4::splat(0)));
+#endif
+}
+// a3 b0 b1 b2: what comes before each of b's.
+APP_ALWAYS_INLINE I32x4 before(I32x4 a, I32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {vextq_s32(a.v, b.v, 3)};
+#elif APP_SIMD_SSE2
+    return {_mm_or_si128(_mm_srli_si128(a.v, 12), _mm_slli_si128(b.v, 4))};
+#else
+    return {{a.v[3], b.v[0], b.v[1], b.v[2]}};
+#endif
+}
+APP_ALWAYS_INLINE I32x4 max(I32x4 a, I32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {vmaxq_s32(a.v, b.v)};
+#else
+    return select(greaterThan(a, b), a, b);
+#endif
+}
+APP_ALWAYS_INLINE I32x4 min(I32x4 a, I32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {vminq_s32(a.v, b.v)};
+#else
+    return select(greaterThan(a, b), b, a);
+#endif
+}
+// a · b, of numbers from −32,768 to 32,767.
+APP_ALWAYS_INLINE I32x4 timesSmall(I32x4 a, I32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {vmulq_s32(a.v, b.v)};
+#elif APP_SIMD_SSE2
+    return {_mm_madd_epi16(a.v, _mm_and_si128(b.v, _mm_set1_epi32(0xFFFF)))};
+#else
+    I32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = static_cast<int>(static_cast<std::int64_t>(a.v[i]) * b.v[i]);
+    return r;
+#endif
+}
+// The bits moved up (what is too much is lost), and a / 2ⁿ, rounded down.
+template <int N> APP_ALWAYS_INLINE I32x4 shiftedUp(I32x4 a) noexcept
+{
+#if APP_SIMD_NEON
+    return {vshlq_n_s32(a.v, N)};
+#elif APP_SIMD_SSE2
+    return {_mm_slli_epi32(a.v, N)};
+#else
+    I32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = static_cast<int>(static_cast<std::uint32_t>(a.v[i]) << N);
+    return r;
+#endif
+}
+template <int N> APP_ALWAYS_INLINE I32x4 shiftedDown(I32x4 a) noexcept
+{
+#if APP_SIMD_NEON
+    return {vshrq_n_s32(a.v, N)};
+#elif APP_SIMD_SSE2
+    return {_mm_srai_epi32(a.v, N)};
+#else
+    I32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = a.v[i] >> N;
+    return r;
+#endif
+}
+// a · 2ⁿ without its fraction. One that is too much for 32 bits gives any number.
+template <int N> APP_ALWAYS_INLINE I32x4 truncToFixed(F32x4 a) noexcept
+{
+#if APP_SIMD_NEON
+    return {vcvtq_n_s32_f32(a.v, N)};
+#elif APP_SIMD_SSE2
+    return {_mm_cvttps_epi32(_mm_mul_ps(a.v, _mm_set1_ps(static_cast<float>(1 << N))))};
+#else
+    I32x4 r;
+    for (int i = 0; i < 4; ++i)
+    {
+        const float x = a.v[i] * static_cast<float>(1 << N);
+        r.v[i] = std::fabs(x) < 2147483648.0f ? static_cast<int>(x) : 0;
+    }
+    return r;
+#endif
+}
+APP_ALWAYS_INLINE void storeInTurn(int* p, I32x4 a, I32x4 b, I32x4 c, I32x4 d) noexcept
+{
+#if APP_SIMD_NEON
+    vst4q_s32(p, (int32x4x4_t {{a.v, b.v, c.v, d.v}}));
+#elif APP_SIMD_SSE2
+    const auto ab = _mm_unpacklo_epi32(a.v, b.v), ab2 = _mm_unpackhi_epi32(a.v, b.v);
+    const auto cd = _mm_unpacklo_epi32(c.v, d.v), cd2 = _mm_unpackhi_epi32(c.v, d.v);
+    I32x4 {_mm_unpacklo_epi64(ab, cd)}.store(p);
+    I32x4 {_mm_unpackhi_epi64(ab, cd)}.store(p + 4);
+    I32x4 {_mm_unpacklo_epi64(ab2, cd2)}.store(p + 8);
+    I32x4 {_mm_unpackhi_epi64(ab2, cd2)}.store(p + 12);
+#else
+    for (int i = 0; i < 4; ++i)
+    {
+        p[4 * i] = a.v[i];
+        p[4 * i + 1] = b.v[i];
+        p[4 * i + 2] = c.v[i];
+        p[4 * i + 3] = d.v[i];
+    }
+#endif
+}
+// The same of the low 16 bits of each.
+APP_ALWAYS_INLINE void storeLowInTurn(std::int16_t* p, I32x4 a, I32x4 b, I32x4 c, I32x4 d) noexcept
+{
+#if APP_SIMD_NEON
+    vst4_s16(p, (int16x4x4_t {{vmovn_s32(a.v), vmovn_s32(b.v), vmovn_s32(c.v), vmovn_s32(d.v)}}));
+#elif APP_SIMD_SSE2
+    const auto low = _mm_set1_epi32(0xFFFF);
+    const auto ab = _mm_or_si128(_mm_and_si128(a.v, low), _mm_slli_epi32(b.v, 16));
+    const auto cd = _mm_or_si128(_mm_and_si128(c.v, low), _mm_slli_epi32(d.v, 16));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(p), _mm_unpacklo_epi32(ab, cd));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(p + 8), _mm_unpackhi_epi32(ab, cd));
+#else
+    for (int i = 0; i < 4; ++i)
+    {
+        p[4 * i] = static_cast<std::int16_t>(a.v[i]);
+        p[4 * i + 1] = static_cast<std::int16_t>(b.v[i]);
+        p[4 * i + 2] = static_cast<std::int16_t>(c.v[i]);
+        p[4 * i + 3] = static_cast<std::int16_t>(d.v[i]);
+    }
+#endif
 }
 
 constexpr const char* backendName() noexcept

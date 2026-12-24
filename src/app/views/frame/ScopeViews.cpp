@@ -11,7 +11,7 @@
 // The scope keeps 1.5 s per trace. Analysis keeps one window and its displayed copy. PHASE is measured here,
 // off the audio thread: the correlations by the engine's own stereo meter (mix::StereoImage, the first trace as left,
 // the second as right), how far the second is behind, in time and as an angle, by dsp::RelationFinder four times a
-// second.
+// second, of which each frame does a part, so that none of them is late for it.
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
@@ -50,6 +50,7 @@ constexpr double kAliveMs = 1000;  // the engine stops this long after the page'
 constexpr double kRepeatMs = 500;  // the engine's settings again this often while the page is open (a restart)
 constexpr double kAnalysisMs = 40; // at most 25 transforms per second
 constexpr double kRelateMs = 250;  // how often the second trace is laid over the first
+constexpr int kRelatePieces = 2;   // … and how many pieces of that a frame does: all of them in 15 frames at most
 constexpr std::size_t kSamples = 65536; // a trace's ring, a power of two: 1.5 s, the longest TIME and more
 static_assert(std::has_single_bit(kSamples) && std::has_single_bit(std::size_t {dsp::MeterAnalysis::kSize}));
 static_assert(kSamples % ScopeChunk::kFrames == 0);
@@ -210,7 +211,14 @@ struct ScopePart
         if (phase && view.held && measuredTake != takeNumber)
             replay();
         if (! any)
+        {
+            if (phase && measuredTake == takeNumber && store->phase && store->phase->relation.working())
+            {
+                relate(); // held, or the stream pauses: what was begun is finished
+                ++view.serial;
+            }
             return;
+        }
         view.live = true;
         for (std::size_t t = 0; t < peaks.size(); ++t)
             view.traces[t].peakDb = peaks[t].at > 1e-6f ? 20.0f * std::log10(peaks[t].at) : View::kNone;
@@ -290,6 +298,7 @@ struct ScopePart
         if (! store->phase)
             store->phase = std::make_unique<PhaseTools>(view.rate);
         store->phase->image.restart();
+        store->phase->relation.drop();
         view.offsetValid = view.phaseValid = false;
         relatedAt = now;
     }
@@ -308,6 +317,8 @@ struct ScopePart
             compare(store->samples[0].data() + n % kSamples, store->samples[1].data() + n % kSamples);
         relatedAt = -1e18;
         measure();
+        while (store->phase->relation.working()) // nothing moves meanwhile
+            relate();
         ++view.serial;
     }
 
@@ -345,10 +356,28 @@ struct ScopePart
         view.sumValid = view.correlated[0];
         view.sumDb = engine::mix::monoChangeDb(f.mid, f.side) + 3.0103f; // against the two levels added as powers
         constexpr auto n = static_cast<std::uint64_t>(dsp::RelationFinder::kSamples);
-        if (now - relatedAt < kRelateMs || view.total - view.first < n)
-            return;
-        relatedAt = now;
-        const auto r = store->phase->relation.find(recent<n>(0), recent<n>(1), view.rate);
+        auto& relation = store->phase->relation;
+        if (relation.working())
+            relate();
+        else if (now - relatedAt >= kRelateMs && view.total - view.first >= n)
+        {
+            relatedAt = now;
+            relation.begin(recent<n>(0), recent<n>(1), view.rate);
+            if (! relation.working()) // one of them is silent
+                related();
+        }
+    }
+    void relate()
+    {
+        auto& relation = store->phase->relation;
+        for (int i = 0; i < kRelatePieces && relation.working(); ++i)
+            relation.work();
+        if (! relation.working())
+            related();
+    }
+    void related()
+    {
+        const auto& r = store->phase->relation.result();
         view.offsetValid = r.offset.valid;
         view.inverted = r.offset.inverted;
         view.offsetMs = static_cast<float>(1000.0 * r.offset.samples / view.rate);

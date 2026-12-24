@@ -61,6 +61,8 @@ TEST_CASE("LV2 scans bundle Turtle and classifies effects, instruments and unsup
     REQUIRE(synth != nullptr);
     CHECK(effect->info.effect);
     CHECK(effect->info.name == "LV2 Gain");
+    CHECK(effect->info.version == "2.4");
+    CHECK(synth->info.version.empty()); // it declares none
     CHECK(effect->inChannels == 2);
     CHECK_FALSE(effect->info.instrument);
     CHECK(synth->info.instrument);

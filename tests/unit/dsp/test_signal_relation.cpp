@@ -4,10 +4,13 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace
@@ -205,5 +208,162 @@ TEST_CASE("signal relation: a silent input clears both readings without affectin
         CHECK(after.offset.samples == before.offset.samples);
         CHECK(after.phase.hz == before.phase.hz);
         CHECK(after.phase.degrees == before.phase.degrees);
+    }
+}
+
+TEST_CASE("signal relation: done in pieces it is the same to the bit, and no piece is left over", "[dsp][offset]")
+{
+    const auto noise = [](double t) { return 0.4 * std::sin(t * t * 0.37 + 11.0 * std::sin(t)); };
+    const std::vector<std::pair<Signal, Signal>> pairs {
+        {chord, [](double t) { return 0.3 * chord(t - 61.74); }},
+        {chord, [](double t) { return -chord(t + 132.3); }},
+        {tone(997.0, 0.5), tone(997.0, 0.2, 73.0)},
+        {tone(3900.0, 0.5), tone(3900.0, 0.5, 10.0)}, // the most candidates
+        {tone(41.0, 0.5), tone(41.0, 0.5, -90.0)},
+        {tone(9000.0, 0.5), tone(9000.0, 0.5, 40.0)}, // over the low-pass
+        {noise, chord},                              // nothing alike
+        {tone(440.0, 1e-5), tone(440.0, 0.5)},       // too quiet
+        {tone(440.0, 0.5), [](double) { return 0.0; }}};
+    auto parts = std::make_unique<dsp::RelationFinder>();
+    parts->prepare();
+    std::vector<float> a(kN), b(kN);
+    const Span first(a.data(), kN), second(b.data(), kN);
+    int most = 0;
+    for (const double rate : {44100.0, 48000.0})
+        for (std::size_t k = 0; k < pairs.size(); ++k)
+        {
+            CAPTURE(rate, k);
+            // Another one, left in the middle: nothing of it is in what comes after.
+            for (int i = 0; i < kN; ++i)
+                a[static_cast<std::size_t>(i)] = b[static_cast<std::size_t>(i)] = static_cast<float>(chord(i));
+            parts->begin(first, second, rate);
+            for (std::size_t n = 0; n < 1 + 2 * k; ++n)
+                parts->work();
+            for (int i = 0; i < kN; ++i)
+            {
+                a[static_cast<std::size_t>(i)] = static_cast<float>(pairs[k].first(i));
+                b[static_cast<std::size_t>(i)] = static_cast<float>(pairs[k].second(i));
+            }
+            auto whole = std::make_unique<dsp::RelationFinder>(); // one that never measured anything
+            whole->prepare();
+            const auto want = whole->find(first, second, rate);
+            CHECK_FALSE(whole->working());
+            parts->begin(first, second, rate);
+            std::fill(a.begin(), a.end(), 0.7f); // the samples were copied: the ring goes on
+            std::fill(b.begin(), b.end(), -0.7f);
+            int pieces = 0;
+            for (; parts->working() && pieces < 100; ++pieces)
+                parts->work();
+            most = std::max(most, pieces);
+            const auto& got = parts->result();
+            CHECK(got.offset.valid == want.offset.valid);
+            CHECK(got.offset.inverted == want.offset.inverted);
+            CHECK(got.offset.samples == want.offset.samples);
+            CHECK(got.offset.likeness == want.offset.likeness);
+            CHECK(got.phase.valid == want.phase.valid);
+            CHECK(got.phase.degrees == want.phase.degrees);
+            CHECK(got.phase.hz == want.phase.hz);
+            parts->work(); // nothing left to do
+            CHECK_FALSE(parts->working());
+        }
+    CHECK(most >= 20);
+    CHECK(most <= 29);
+    parts->begin(first, second, 44100.0);
+    CHECK(parts->working());
+    parts->drop();
+    CHECK_FALSE(parts->working());
+}
+
+TEST_CASE("signal relation: whatever was left in the middle, the next is as if there had been none", "[dsp][offset]")
+{
+    const auto sampled = [](Signal f)
+    {
+        std::vector<float> x(kN);
+        for (int i = 0; i < kN; ++i)
+            x[static_cast<std::size_t>(i)] = static_cast<float>(f(i));
+        return x;
+    };
+    const auto high = sampled(tone(3900.0, 0.5)), highLater = sampled(tone(3900.0, 0.5, 10.0));
+    const auto mix = sampled(chord), mixLater = sampled([](double t) { return 0.6 * chord(t - 41.5); });
+    const auto pair = [](const std::vector<float>& x) { return Span(x.data(), kN); };
+    const std::array tones {sampled(tone(1990.0, 0.5)), sampled(tone(997.0, 0.4)), sampled(tone(3301.0, 0.4))};
+    auto finder = std::make_unique<dsp::RelationFinder>();
+    finder->prepare();
+    const auto same = finder->find(pair(mix), pair(mix), 44100.0);
+    const auto later = finder->find(pair(mix), pair(mixLater), 44100.0);
+    REQUIRE(same.offset.valid);
+    REQUIRE(std::abs(same.offset.samples) < 0.01);
+    REQUIRE(std::abs(later.offset.samples - 41.5) < 0.05);
+    for (int pieces = 0; pieces <= 29; ++pieces)
+        for (const bool dropped : {false, true})
+        {
+            CAPTURE(pieces, dropped);
+            finder->begin(pair(high), pair(highLater), 44100.0);
+            for (int n = 0; n < pieces; ++n)
+                finder->work();
+            if (dropped)
+                finder->drop();
+            const auto a = finder->find(pair(mix), pair(mix), 44100.0);
+            CHECK(a.offset.samples == same.offset.samples);
+            CHECK(a.offset.likeness == same.offset.likeness);
+            CHECK(a.phase.degrees == same.phase.degrees);
+            finder->begin(pair(high), pair(highLater), 44100.0);
+            for (int n = 0; n < pieces; ++n)
+                finder->work();
+            const auto b = finder->find(pair(mix), pair(mixLater), 44100.0);
+            CHECK(b.offset.samples == later.offset.samples);
+            CHECK(b.offset.likeness == later.offset.likeness);
+            CHECK(b.phase.degrees == later.phase.degrees);
+            // A tone and itself: each of its periods fits, and 0 is the nearest.
+            for (const auto& x : tones)
+            {
+                finder->begin(pair(high), pair(highLater), 44100.0);
+                for (int n = 0; n < pieces; ++n)
+                    finder->work();
+                const auto c = finder->find(pair(x), pair(x), 44100.0);
+                CHECK(c.offset.valid);
+                CHECK(std::abs(c.offset.samples) < 0.01);
+            }
+        }
+}
+
+TEST_CASE("signal relation: an angle that changes within the window is none", "[dsp][offset]")
+{
+    std::vector<float> a(kN), b(kN);
+    const auto angle = [&](double turned) // degrees
+    {
+        for (int i = 0; i < kN; ++i)
+        {
+            a[static_cast<std::size_t>(i)] = static_cast<float>(tone(440.0, 0.5)(i));
+            b[static_cast<std::size_t>(i)] = static_cast<float>(tone(440.0, 0.5, i < kN / 2 ? 0.0 : turned)(i));
+        }
+        auto finder = std::make_unique<dsp::RelationFinder>();
+        finder->prepare();
+        return finder->find(Span(a.data(), kN), Span(b.data(), kN), 44100.0).phase;
+    };
+    CHECK(angle(0.0).valid);
+    CHECK_FALSE(angle(90.0).valid);
+}
+
+TEST_CASE("signal relation: under -70 dB there is nothing to compare", "[dsp][offset]")
+{
+    const auto at = [](double level, double other)
+    {
+        std::vector<float> a(kN), b(kN);
+        for (int i = 0; i < kN; ++i)
+        {
+            a[static_cast<std::size_t>(i)] = static_cast<float>(tone(440.0, level)(i));
+            b[static_cast<std::size_t>(i)] = static_cast<float>(tone(440.0, other, 9.0)(i));
+        }
+        auto finder = std::make_unique<dsp::RelationFinder>();
+        finder->prepare();
+        return finder->find(Span(a.data(), kN), Span(b.data(), kN), 44100.0);
+    };
+    CHECK(at(1e-3, 1e-3).offset.valid);
+    CHECK(at(1e-3, 1e-3).phase.valid);
+    for (const auto& r : {at(3e-4, 3e-4), at(3e-4, 0.5), at(0.5, 3e-4)})
+    {
+        CHECK_FALSE(r.offset.valid);
+        CHECK_FALSE(r.phase.valid);
     }
 }

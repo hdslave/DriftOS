@@ -8,8 +8,11 @@
 // - MIDI: v2 shows "000" where v1 showed "---".
 // - TRACK TYPE lists v1's four types and PLUGIN (a CLAP instrument, freesp16 PR #16) last; the rows are also checked
 //   by name.
+#include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/popups/FxSelectView.h"
+#include "gui/popups/PluginSelectView.h"
+#include "gui/widgets/ListPopup.h"
 #include "snapshot/Fixture.h"
 
 #include <catch_amalgamated.hpp>
@@ -32,6 +35,41 @@ snapshot::Diff popupDiff(std::string_view id, const Prepare& prepare = {})
     REQUIRE(fx.shell->open(id));
     return fx.against("popup-" + std::string(id));
 }
+
+// What the plug-in pickers list: CLAP and LV2, a build in the version, a name too long for its room, no version.
+constexpr gui::popups::PluginChoice kInstruments[] = {
+    {"com.hdslave.foundry", "Foundry", "hdslave", "0.7.2-sp16.4"},
+    {"lv2:urn:test:tone", "LV2 Tone", "LV2", "2.4"},
+    {"com.hdslave.riptide", "Mist", "hdslave", "0.6.5"},
+    {"org.test.long", "Polyphonic Granular Wavetable Workstation", "Long Name Instruments", "1.12.0-beta.3"},
+    {"com.hdslave.reverie", "Reverie", "hdslave", "0.4.4-sp16.29"},
+    {"org.test.bare", "Unversioned", "test"},
+    {"com.hdslave.syllable", "Zilla", "hdslave", "0.4.5"}};
+constexpr gui::popups::FxPluginChoice kEffects[] = {
+    {"com.hdslave.cortex", "Cortex Filter", "hdslave", "CLAP", "0.4.2"},
+    {"lv2:urn:test:gain", "LV2 Gain", "LV2", "LV2", "2.4"},
+    {"org.test.long", "Multiband Spectral Transient Processor", "Long Name Effects", "CLAP", "0.4.4-sp16.29"},
+    {"org.test.bare", "Unversioned", "test", "CLAP"},
+    {"com.hdslave.syllable", "Zilla", "hdslave", "CLAP", "0.4.5"}};
+
+struct PluginLists
+{
+    gui::popups::PluginSelectView instruments;
+    gui::popups::FxPluginSelectView effects;
+    PluginLists()
+    {
+        instruments.plugins = kInstruments;
+        instruments.current = 4; // Reverie: its version shares the row with the ✓
+        effects.plugins = kEffects;
+        effects.current.fill(2);
+        effects.scanned = true;
+    }
+    void show(snapshot::ShellFixture& fx) const
+    {
+        fx.views["plugin.select"] = &instruments;
+        fx.views["fx.pluginSelect"] = &effects;
+    }
+};
 
 void check(const snapshot::Diff& d)
 {
@@ -208,4 +246,116 @@ TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing
     checkPage("1 / 3", "FIRST EFFECT");
     tap(100, 120); // only tapping a cell chooses and closes
     CHECK(fx.shell->popupDepth() == 0);
+}
+
+TEST_CASE("snapshot.popup plugin.select and fx.pluginSelect: the versions match their reference frames",
+          "[snapshot][popup][plugin]")
+{
+    const PluginLists lists;
+    check(popupDiff("plugin.select", [&](auto& fx) { lists.show(fx); }));
+    check(popupDiff("fx.pluginSelect", [&](auto& fx) { lists.show(fx); }));
+}
+
+TEST_CASE("snapshot.popup plugin.select and fx.pluginSelect: every version shows in full, in one column, in every skin",
+          "[snapshot][popup][plugin]")
+{
+    using gui::theme::Skin;
+    const auto skin = GENERATE(Skin::DriftOS, Skin::Noir, Skin::Classic, Skin::Dark, Skin::Light);
+    CAPTURE(static_cast<int>(skin));
+    const PluginLists lists;
+    struct Row
+    {
+        std::string_view label, detail;
+    };
+    const auto run = [&](std::string_view id, std::initializer_list<Row> rows) {
+        CAPTURE(id);
+        snapshot::ShellFixture fx;
+        lists.show(fx);
+        fx.shell->state().skin = skin;
+        REQUIRE(fx.shell->open(id));
+        const auto& dl = fx.settle();
+        const auto box = fx.shell->topPopup()->bounds();
+        CHECK(box.w == gui::layout::pluginPopupW); // both pickers alike, wider than the other lists
+        const auto find = [&](std::string_view text) {
+            const gui::DrawCmd* found = nullptr; // HOME behind the popup comes first
+            for (const auto& c : dl.commands())
+                if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
+                    found = &c;
+            return found;
+        };
+        float column = 0;
+        for (const auto& row : rows)
+        {
+            CAPTURE(row.label, row.detail);
+            const auto* label = find(row.label);
+            REQUIRE(label != nullptr);
+            if (row.detail.empty())
+                continue;
+            const auto* detail = find(row.detail);
+            REQUIRE(detail != nullptr); // the whole text: a shortened one would not be found
+            CHECK((column == 0 || detail->rect.x == column));
+            column = detail->rect.x;
+            // Clear of the ✓ and the scrollbar.
+            CHECK(column + snapshot::measure(detail->style, row.detail) <= box.right() - 48);
+        }
+        // The long name gives way to the version, never the other way round.
+        const auto shortened = std::ranges::any_of(dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && dl.textOf(c).find("\xE2\x80\xA6") != std::string_view::npos &&
+                   c.rect.x + snapshot::measure(c.style, dl.textOf(c)) <= column - 16;
+        });
+        CHECK(shortened);
+    };
+    run("plugin.select", {{"NONE", {}},
+                          {"Foundry \xC2\xB7 hdslave", "0.7.2-sp16.4"},
+                          {"LV2 Tone \xC2\xB7 LV2", "2.4"},
+                          {"Mist \xC2\xB7 hdslave", "0.6.5"},
+                          {"Reverie \xC2\xB7 hdslave", "0.4.4-sp16.29"},
+                          {"Unversioned \xC2\xB7 test", {}},
+                          {"Zilla \xC2\xB7 hdslave", "0.4.5"}});
+    run("fx.pluginSelect", {{"NONE", {}},
+                            {"Cortex Filter \xC2\xB7 hdslave", "0.4.2 \xC2\xB7 CLAP"},
+                            {"LV2 Gain \xC2\xB7 LV2", "2.4 \xC2\xB7 LV2"},
+                            {"Unversioned \xC2\xB7 test", "CLAP"},
+                            {"Zilla \xC2\xB7 hdslave", "0.4.5 \xC2\xB7 CLAP"}});
+}
+
+TEST_CASE("snapshot.popup plugin.select: a version too long for half the list keeps its start and its end",
+          "[snapshot][popup][plugin]")
+{
+    static constexpr gui::popups::PluginChoice plugins[] = {
+        {"org.test.hash", "Hash", "test", "10.20.30-nightly.20261223+0123456789abcdef0123456789abcdef01234567"}};
+    gui::popups::PluginSelectView view;
+    view.plugins = plugins;
+    snapshot::ShellFixture fx;
+    fx.views["plugin.select"] = &view;
+    REQUIRE(fx.shell->open("plugin.select"));
+    const auto& dl = fx.settle();
+    const auto shows = [&](auto&& wanted) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && wanted(dl.textOf(c));
+        });
+    };
+    CHECK(shows([](std::string_view t) { return t == "Hash \xC2\xB7 test"; }));
+    CHECK(shows([](std::string_view t) { return t.starts_with("10.20.30-") && t.ends_with("01234567"); }));
+}
+
+// For a person to judge (hidden: `tests_snapshot '[plugin-gallery]'`): both plug-in pickers in each skin, written as
+// <artifacts>/plugins-<picker>-<skin>.ppm.
+TEST_CASE("snapshot.popup: the plug-in pickers in every skin", "[.][plugin-gallery]")
+{
+    using gui::theme::Skin;
+    const std::pair<Skin, std::string_view> skins[] = {
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Noir, "noir"}, {Skin::Classic, "classic"}};
+    const PluginLists lists;
+    for (const auto& [skin, name] : skins)
+        for (const auto& [id, picker] : {std::pair{"plugin.select", "instrument"}, {"fx.pluginSelect", "effect"}})
+        {
+            CAPTURE(name, id);
+            snapshot::ShellFixture fx;
+            lists.show(fx);
+            fx.shell->state().skin = skin;
+            REQUIRE(fx.shell->open(id));
+            const auto file = std::string(APP_ARTIFACT_DIR) + "/plugins-" + picker + "-" + std::string(name) + ".ppm";
+            snapshot::writePpm(snapshot::render(fx.settle(), 1280, 768), file);
+        }
 }

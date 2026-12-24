@@ -208,6 +208,7 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         surface_->motionGesture(key, scope, value);
     };
     values_.motionGesture = context_.motionGesture;
+    values_.generatePart = [this] { return shell_->state().generatePart; };
     values_.muteMemory = [this] {
         return model::mutes::memoryOf(static_cast<int>(std::lround(context_.settings->get("seq.muteMemory", 0))));
     };

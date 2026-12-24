@@ -27,7 +27,7 @@ class GlyphAtlas;
 struct FrameTiming
 {
     double rasterMs = 0;     // CPU time to turn the DrawList into pixels or GL commands
-    double presentMs = 0;    // swap / XPutImage until the frame is handed over
+    double presentMs = 0;    // swap / XPutImage until the frame is handed over, a wait for the display included
     long damagedPixels = -1; // scene redraw area before presentation (0 = unchanged, -1 = unknown)
     // What the frame handed the GPU driver (GLES2; the software backends leave them 0). Counted on every frame (a few
     // additions); the frame diagnostics (app/FrameStats) read them.

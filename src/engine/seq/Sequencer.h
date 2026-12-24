@@ -84,11 +84,13 @@
 #include "engine/notes/NoteRouter.h"
 #include "engine/seq/GenPerformance.h"
 #include "engine/seq/Generative.h"
+#include "engine/seq/KitWindow.h"
 #include "engine/seq/PatternData.h"
 #include "engine/seq/Quantize.h"
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 namespace engine::mod
@@ -152,6 +154,7 @@ public:
                     sampleArrived(scene, t);
             }
         slot = p;
+        ++rowRevision_;
     }
     const PatternData* installed(int scene, int pattern) const noexcept
     {
@@ -221,9 +224,14 @@ public:
     {
         return performance_.held >= 0 ? 3 : performance_.filling ? 2 : performance_.fill >= 0 ? 1 : 0;
     }
+    std::uint32_t performancesEnded() const noexcept { return performance_.ended; }
     std::uint64_t chanceSeed() const noexcept { return seed_; }
     std::uint64_t chanceStarts() const noexcept { return starts_; }
-    void setChanceSeed(std::uint64_t seed) noexcept { seed_ = seed; }    // message thread, before the transport runs
+    void setChanceSeed(std::uint64_t seed) noexcept // message thread, before the transport runs
+    {
+        seed_ = seed;
+        ++rowRevision_;
+    }
     void setRecordArmed(bool armed) noexcept;
     void setRecordQuantize(model::QuantizeUnit q) noexcept { quantize_ = q; }
     void setPadStartsSequence(bool on) noexcept { padStarts_ = on; }
@@ -362,10 +370,11 @@ private:
         return pd != nullptr && (pd->ownGridMask >> (track & kTrackMask) & 1u) != 0;
     }
     // One own-grid track: segments from `base` every `period` quarters (0 = one), none before `firstAt`; `live` = the
-    // run's recording state applies (ERASE, "recorded this pass", PAD STARTS SEQ).
-    void emitGrid(const Where& w, const PatternData& pd, int track, const model::trackloop::Grid& g, double base,
-                  double period, double firstAt, double a, double b, bool live, bool dry, notes::NoteRouter& router,
-                  int frameEnd) noexcept;
+    // run's recording state applies (ERASE, "recorded this pass", PAD STARTS SEQ). Returns the earliest time a point it
+    // has not finished can sound while nothing changes (Lull), or `a` when it cannot tell.
+    double emitGrid(const Where& w, const PatternData& pd, int track, const model::trackloop::Grid& g, double base,
+                    double period, double firstAt, double a, double b, bool live, bool dry, notes::NoteRouter& router,
+                    int frameEnd) noexcept;
     bool mfxOff(int scene, int pattern, int track) const noexcept // the pattern's MIDI FX OFF for the track (dry steps)
     {
         return (midiFxOff_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)]
@@ -390,14 +399,95 @@ private:
     void clearSources() noexcept;
 
     GenPerformance performance_{};
-    const auto& playingGenerators(int scene) const noexcept
+    struct ArrangedKit
     {
-        return performance_.active ? performance_.live : gen_[static_cast<std::size_t>(scene)];
+        GenPerformance::Tracks tracks{};
+        KitSteps steps{};
+        std::uint32_t revision = 0;
+        int scene = -1;
+    };
+    std::array<ArrangedKit, 2> kits_{};
+    int arranged_ = -1, lastKit_ = 0; // the one this segment plays, -1 = gen_ as it is
+    std::uint32_t kitRevision_ = 0;   // counts the changes of gen_
+    std::uint32_t unarranged_ = 0;    // the scenes whose kit in gen_ is out of date
+    struct Surroundings               // what the kit was last arranged for
+    {
+        const PatternData* pattern = nullptr;
+        int scene = -1, index = -1;
+        std::uint32_t rows = 0, kit = 0;
+        bool operator==(const Surroundings&) const = default;
+    } around_{};
+    void arrangeAround(const Where&, const PatternData&) noexcept;
+    const GenPerformance::Tracks& arrangedGenerators(int scene) const noexcept
+    {
+        return arranged_ < 0 ? gen_[static_cast<std::size_t>(scene)]
+                             : kits_[static_cast<std::size_t>(arranged_)].tracks;
     }
+    const GenPerformance::Tracks& playingGenerators(int scene) const noexcept
+    {
+        return performance_.active ? performance_.live : arrangedGenerators(scene);
+    }
+    // Counts what playingGenerators() can play: while it stands, every track's settings are the ones last seen.
+    std::uint32_t genRevision_ = 1;
+    struct GenSource
+    {
+        std::uint32_t kit = 0, performance = 0;
+        int scene = -1, arranged = -1;
+        bool operator==(const GenSource&) const = default;
+    } genSource_{};
+    void followGenerators(int scene) noexcept
+    {
+        const GenSource now{kitRevision_, performance_.revision, scene, arranged_};
+        if (now == genSource_)
+            return;
+        genSource_ = now;
+        ++genRevision_;
+    }
+    // Most blocks fall between two steps. A segment that goes on from the last one with nothing changed has nothing to
+    // do in the step loop before `until`, the earliest time a point it has not finished can sound. Any change of what
+    // plays, or a segment that starts somewhere else, looks at every point again.
+    struct Lull
+    {
+        struct Playing
+        {
+            const PatternData* pattern = nullptr;
+            double start = 0.0, runStart = 0.0, origin = 0.0;
+            std::uint32_t rows = 0, generators = 0, epoch = 0;
+            int scene = -1, index = -1;
+            bool first = false, current = false;
+            bool operator==(const Playing&) const = default;
+        };
+        struct Row // a step of the grid, and the tracks that are through with it
+        {
+            int step = std::numeric_limits<int>::min();
+            unsigned done = 0;
+        };
+        Playing playing{};
+        double end = 0.0, until = 0.0;
+        std::array<double, kTracks> ownUntil{}; // the same for each track on its own grid
+        std::array<Row, 8> rows{};              // lint-ok: more steps than a segment looks at, a power of two
+        // The tracks whose decision for step `next`, and whose place in the kit on the step after it, are still to be
+        // worked out: one a block, so they do not all fall into the block that plays the step.
+        int next = 0;
+        unsigned decide = 0, place = 0;
+        bool holds = false;  // this segment and the next can use it
+        bool goesOn = false; // this segment goes on from the last one
+        Row& row(int step) noexcept
+        {
+            auto& r = rows[static_cast<std::size_t>(step) % rows.size()];
+            if (r.step != step)
+                r = {step, 0};
+            return r;
+        }
+    } lull_{};
+    std::uint32_t rowRevision_ = 0; // counts the changes of patterns, track sources, SWING and OFF SET
+    void workAhead(const Where&, const PatternData&, unsigned tracks) noexcept;
     void replayBar(const Where&, double, double, notes::NoteRouter&, int) noexcept;
     struct GenStep;
+    static constexpr double kNever = -1.0e300;
     // GENERATE's decision for a grid point of a GENERATE track, made before the block places its note (DRIFT and
     // GROOVE can time it off the point) and kept until the point sounds. GenStep says how to place it.
+    GenStep& keptStep(std::size_t track, GenClock clock) noexcept;
     GenStep& genStep(const GenSpec& spec, bool stored, int phase, int span, GenClock clock, int track) noexcept;
     bool finishGenerated(const Where&, const PatternData&, const notes::NoteRouter&, const GenStep&,
                          GenDecision, StepCell&, int track, double gridPpq, bool swung) noexcept;
@@ -410,14 +500,18 @@ private:
     } rollCache_;
     // The point's time came in this block (decision `d`): it never sounds again this run. A GROOVE hit it plays is
     // remembered by its tick.
-    void markHeard(GenStep& m, const GenDecision& d, int track) noexcept;
-    // A point a block saw ahead (decision `d`). Until it sounds, if it was timed off its grid point, the step loop keeps
-    // looking around the block for its track: a knob may move it back before a later block.
-    void markAhead(GenStep& m, const GenDecision& d, int track) noexcept;
+    void markHeard(GenStep& m, const GenSpec& spec, const GenDecision& d, int track) noexcept;
+    // A point whose step has come while its note is still ahead, at `at` (decision `d`). Until it sounds, if it was
+    // timed off its grid point, the step loop keeps looking around the block for its track: a knob may move it back
+    // before a later block.
+    void markAhead(GenStep& m, const GenDecision& d, int track, double at) noexcept;
     // Tracks with such a point (genAhead_), refreshed once a block.
     unsigned genPending() noexcept;
     // The decision as it sounds: a GROOVE hit already heard at this tick (before the loop changed) is not heard again.
-    GenDecision heardDecision(const GenStep& m, const GenSpec& spec, bool stored, int track) const noexcept;
+    // `rest` holds the answer when it differs from the point's own.
+    const GenDecision& heardDecision(const GenStep& m, const GenSpec& spec, bool stored, int track,
+                                     GenDecision& rest) const noexcept;
+    static constexpr GenDecision kNoDecision{};
     static void dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     static double gatePpq(float steps, double swingDelay) noexcept; // a gate from its swung start, in quarter notes
@@ -448,6 +542,7 @@ private:
     std::array<std::uint16_t, kScenes> kitVoices_ {}; // active roles that can supply bare notes
     std::array<std::uint16_t, kScenes> genEnabled_{}; // includes GATE for CATCH BAR
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
+    std::array<std::uint16_t, kScenes> genMine_{};   // bit t: GENERATE plays around the pattern's steps (MY PARTS)
     std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: DRIFT or GROOVE can time a note off its step
     std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
@@ -539,20 +634,20 @@ private:
 
     // Keep the optional RANDOM history out of the data used on every block.
     std::array<RandomHalf, kTracks> randomHalf_{};
+    std::array<KitMemory, kTracks> kitMemory_{};
     // GENERATE decides every grid point of a GENERATE track before the block places its note, so every block the note
     // could reach asks for it again. Keep the last few per track, one per grid point (more than a block's window
     // holds), so each point is decided once. A point is decided again while a knob changes its settings, until it
     // sounds: then it is `heard`, and no later change can place it a second time.
     struct GenStep
     {
-        GenSpec spec {};
         GenClock clock {};
         std::uint64_t seed = 0, starts = 0;
-        std::uint32_t epoch = 0;
-        int phase = -1, span = 0; // phase −1: empty
+        std::uint32_t epoch = 0, version = 0; // genEpoch_, and the settings it was decided with (KitMemory::follow)
+        int phase = -1, span = 0;             // phase −1: empty
+        double due = kNever; // when it was to sound as a block last saw it still to come (PPQ)
         bool stored = false;
-        bool ahead = false; // a block saw the note after its end (the point is still to come)
-        bool off = false;   // ... timed off its grid point (DRIFT, GROOVE)
+        bool off = false;   // still to come, timed off its grid point (DRIFT, GROOVE)
         bool heard = false; // the point's time came: it sounded, or was passed over, in this run
         GenDecision decision {};
     };
@@ -562,10 +657,13 @@ private:
     struct HeardSources
     {
         std::array<long long, kGenSteps> tick {};
+        long long latest = 0;
         std::uint32_t epoch = 0;
         std::uint8_t count = 0, next = 0;
         bool has(long long t) const noexcept
         {
+            if (count == 0 || t > latest)
+                return false; // nearly always: a point comes after the ones that sounded
             for (int i = 0; i < count; ++i)
                 if (tick[static_cast<std::size_t>(i)] == t)
                     return true;
@@ -582,5 +680,6 @@ private:
     void retimeFree(double bpm) noexcept;
     std::uint16_t genAhead_ = 0; // bit t: track t may have a point seen ahead, off its grid point, not yet sounded
     std::uint16_t genPending_ = 0; // genAhead_ as this block began (genPending)
+    std::uint16_t genPassed_ = 0;  // the tracks of which a point sounded or was replaced since then
 };
 } // namespace engine::seq

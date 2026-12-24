@@ -23,7 +23,7 @@ namespace
 const char* const fx[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
 const char* const instrument[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, nullptr};
 const clap_plugin_descriptor_t descriptors[] = {
-    {.clap_version = CLAP_VERSION, .id = "test.stereo", .name = "Stereo gain", .features = fx},
+    {.clap_version = CLAP_VERSION, .id = "test.stereo", .name = "Stereo gain", .version = "0.4.2", .features = fx},
     {.clap_version = CLAP_VERSION, .id = "test.mono", .name = "Mono gain", .features = fx},
     {.clap_version = CLAP_VERSION, .id = "test.unsupported", .name = "Surround", .features = fx},
     {.clap_version = CLAP_VERSION, .id = "test.instrument", .name = "Instrument", .features = instrument}};
