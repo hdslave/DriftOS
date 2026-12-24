@@ -73,7 +73,8 @@ const clap_plugin_params_t kParamsExt = {
             info->id = kParams[k].id;
             info->min_value = kParams[k].min;
             info->max_value = kParams[k].max;
-            info->flags |= kParams[k].stepped ? CLAP_PARAM_IS_STEPPED : 0u;
+            if (kParams[k].stepped)
+                info->flags |= CLAP_PARAM_IS_STEPPED;
             std::snprintf(info->name, sizeof info->name, "%s", kParams[k].name);
             return true;
         }
