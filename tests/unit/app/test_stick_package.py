@@ -405,6 +405,29 @@ class PackageTest(unittest.TestCase):
         command = [sys.executable, str(ROOT / "tools/stick-package.py"), "--check-zip"]
         good = self.output / ZIP_NAME
         self.assertEqual(subprocess.run([*command, str(good)], capture_output=True).returncode, 0)
+
+        with zipfile.ZipFile(good) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        whole = files[LIST].decode()
+        entry = next(line for line in whole.splitlines() if line.startswith("file "))
+        lists = [("empty", "", "does not list"), ("cut off", whole.removesuffix("end\n"), "does not list"),
+                 ("no text", b"\xff\xfe", "does not list"), ("a file twice", whole.replace(entry, f"{entry}\n{entry}"), "does not list")]
+        lists += [(f"file {rest}", whole.replace(entry, f"file {rest}"), "does not list")
+                  for rest in ("", "x", "0 1", "0 many app/x")]
+        for key in ("type", "id", "name", "version", "launcher"):
+            line = next(line for line in whole.splitlines() if line.startswith(f"{key}="))
+            lists += [(f"{line[:5]}: {name}", whole.replace(line + "\n", other), f"has no usable {key}")
+                      for name, other in (("missing", ""), ("empty", f"{key}=\n"))]
+        broken = self.root / "broken.zip"
+        for name, text, message in lists:
+            with self.subTest(list=name):
+                with zipfile.ZipFile(broken, "w") as archive:
+                    for path, body in {**files, LIST: text}.items():
+                        archive.writestr(path, body)
+                run = subprocess.run([*command, str(broken)], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertRegex(run.stderr, rf"\Astick-package: release ZIP: {LIST} {message}")
+
         with zipfile.ZipFile(good, "a") as archive:
             archive.writestr("Plugins/Test.clap", b"x")
         run = subprocess.run([*command, str(good)], capture_output=True, text=True)

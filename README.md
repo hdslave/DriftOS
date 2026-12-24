@@ -1195,8 +1195,12 @@ stick.
 
 Sign in to GitHub, open a successful `main` run of
 [the CI workflow](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) and download
-**stick-package**. Unpack it once to find the DriftOS ZIP inside, then follow the steps above with that ZIP. Development
-builds keep the number of the last release.
+**stick-package**. Unpack it once to find the DriftOS ZIP inside. Development builds keep the number of the last release.
+
+- `driftos-<version>.zip` is complete: follow the steps above with it.
+- `driftos-<version>-without-launcher.zip` has no `autoexec.bin`, because that file is made by hand and was missing or
+  older than the launcher's source. It [updates a stick](#update-a-stick) that already starts with this launcher, from its
+  `updates` folder. It can't set up a new stick or one from 0.0.7 or earlier. Start with a release there.
 
 ### What is on the stick
 
