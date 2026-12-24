@@ -1,0 +1,45 @@
+// The strokes a player wrote or recorded in a pattern, folded into one bar for each track. MY PARTS arranges the
+// generated kit around them (Generative.h arrangeKit).
+#pragma once
+
+#include "base/Limits.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace engine::seq
+{
+struct KitSteps
+{
+    std::array<std::uint16_t, base::kTracks> any{};   // bit i: the track plays step i in some bar
+    std::array<std::uint16_t, base::kTracks> every{}; // ... and in all of them
+    std::uint16_t loose = 0;   // tracks whose loop is not in step with the bar: the kit does not lean on them
+    std::uint16_t printed = 0; // tracks whose steps are a freeze of their generator
+
+    // `sounds(i)`: step i of the track's loop of `length` steps has a note. `straight`: it steps in sixteenths.
+    template <class Sounds> void fold(int track, int length, bool straight, Sounds sounds) noexcept
+    {
+        constexpr int kBar = base::kStepsPerBar;
+        const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
+        const bool whole = length % kBar == 0, part = length > 0 && kBar % length == 0;
+        unsigned some = 0, missing = 0;
+        for (int i = 0; i < (part ? kBar : length); ++i)
+            (sounds(part ? i % length : i) ? some : missing) |= 1u << (i % kBar);
+        any[t] = static_cast<std::uint16_t>(some);
+        every[t] = static_cast<std::uint16_t>(some & ~missing);
+        const auto bit = 1u << t;
+        loose = static_cast<std::uint16_t>(straight && (whole || part) ? loose & ~bit : loose | bit);
+    }
+    // One track's strokes from another pattern.
+    void take(const KitSteps& other, std::size_t track) noexcept
+    {
+        const auto bit = 1u << track;
+        any[track] = other.any[track];
+        every[track] = other.every[track];
+        loose = static_cast<std::uint16_t>((loose & ~bit) | (other.loose & bit));
+        printed = static_cast<std::uint16_t>((printed & ~bit) | (other.printed & bit));
+    }
+    friend bool operator==(const KitSteps&, const KitSteps&) = default;
+};
+} // namespace engine::seq

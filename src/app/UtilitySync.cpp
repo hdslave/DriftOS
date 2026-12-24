@@ -13,6 +13,8 @@
 namespace app
 {
 using engine::bridge::ControlId;
+using engine::bridge::SwitchMsg;
+using engine::bridge::SwitchOp;
 
 UtilitySync::Config UtilitySync::wanted() const
 {
@@ -59,6 +61,11 @@ UtilitySync::Config UtilitySync::wanted() const
     c.restartLfos = settings_.get("fx.restartLfoOnPlay", 0) >= 0.5f;
     c.stopCutsLoops = settings_.get("transport.stopCutsLoops", 0) >= 0.5f;
     c.stopCutsRepeat = settings_.get("transport.stopCutsRepeat", 0) >= 0.5f;
+    c.patternContinues = settings_.get("scene.switchMode", 0) >= 0.5f;
+    c.songLoops = settings_.get("arrangement.loop", 0) >= 0.5f;
+    c.followSceneBpm = sceneBpmPolicy(&settings_) == SceneBpmPolicy::Apply;
+    c.clickMonitor = static_cast<int>(std::lround(settings_.get("transport.metronomeMonitor", 0)));
+    c.inputLatency = static_cast<int>(std::lround(settings_.get("live.inputLatency", 0)));
     return c;
 }
 
@@ -74,6 +81,13 @@ void UtilitySync::frame()
     bool ok = true;
     const auto post = [&](ControlId id, float value, bool flag = false, int a = 0, int b = 0) {
         ok = bridge_.control(id, value, flag, a, b) && ok;
+        ++posts_;
+    };
+    const auto postSwitch = [&](SwitchOp op, bool flag) {
+        SwitchMsg m;
+        m.op = op;
+        m.flag = flag;
+        ok = bridge_.post(m) && ok;
         ++posts_;
     };
     // One install per bank. A gesture can never start on half of a preset or an old range.
@@ -137,6 +151,16 @@ void UtilitySync::frame()
         post(ControlId::StopCutsLoops, 0, c.stopCutsLoops);
     if (all || c.stopCutsRepeat != old.stopCutsRepeat)
         post(ControlId::StopCutsRepeat, 0, c.stopCutsRepeat);
+    if (all || c.patternContinues != old.patternContinues)
+        postSwitch(SwitchOp::Continue, c.patternContinues);
+    if (all || c.songLoops != old.songLoops)
+        postSwitch(SwitchOp::SongLoop, c.songLoops);
+    if (all || c.followSceneBpm != old.followSceneBpm)
+        postSwitch(SwitchOp::FollowSceneBpm, c.followSceneBpm);
+    if (all || c.clickMonitor != old.clickMonitor)
+        post(ControlId::MetronomeMonitor, static_cast<float>(c.clickMonitor));
+    if (all || c.inputLatency != old.inputLatency)
+        post(ControlId::SamplingLatency, static_cast<float>(c.inputLatency));
     if (all || c.atAttackMs != old.atAttackMs)
         post(ControlId::AftertouchAttack, static_cast<float>(c.atAttackMs));
     if (all || c.atReleaseMs != old.atReleaseMs)

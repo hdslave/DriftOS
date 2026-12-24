@@ -75,6 +75,20 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
     return n;
 }
 
+int keptNotes(const model::Pattern& pat, const model::Track& trk, int track, int step,
+              std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept
+{
+    const auto notes = std::span(out).first(
+        static_cast<std::size_t>(stepNotes(pat, trk.midi, trk.type, track, step, out)));
+    const int shift = lockPitch(pat, step, track, model::LockSlot::Pitch, 0);
+    for (auto& n : notes)
+        n.pitch += shift;
+    const auto& note = params::spec(params::ParamId::MidiNote);
+    const auto lost = std::ranges::remove_if(notes, [&](int p) { return p < note.minValue || p > note.maxValue; },
+                                             &StepNote::pitch);
+    return static_cast<int>(notes.size() - lost.size());
+}
+
 int recordedPitch(const model::Track& trk, int semitones, bool ownTranspose) noexcept
 {
     return trk.midi.notes[0] + semitones - (ownTranspose ? 0 : trk.seq.transpose);
@@ -124,7 +138,8 @@ std::optional<int> stepKeyOf(const model::Track& track, int semitones, bool ownT
 
 double stepPitchOf(const model::Project& project, base::Scope track, int semitones)
 {
-    return std::clamp(params::get(project, params::ParamId::PlaybackPitch, track).value_or(0.0) + semitones, -kMaxPitch,
+    const auto of = [&](params::ParamId id) { return params::get(project, id, track).value_or(0.0); };
+    return std::clamp(of(params::ParamId::PlaybackPitch) + semitones - of(params::ParamId::SeqTranspose), -kMaxPitch,
                       kMaxPitch);
 }
 

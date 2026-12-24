@@ -17,7 +17,7 @@
 //              sync.audioOffset; app/AudioBeatSync). AUDIO IN SOURCE (sync.audioSource) is the input the engine's
 //              input tap takes, for the AUDIO IN sync and AUDIO INPUT BPM alike, whatever the SYNC SOURCE.
 //
-// Open: OUTPUT LATENCY (midi.outLatency) is not applied — the writers use the device's measured lead (plan §9.1);
+// The writers send ahead by the device's measured lead (plan §9.1); CLOCK OFFSET (midi.portOffset) trims a port.
 // ABLETON LINK (midi.syncSource 4, app/LinkSync) scans running IPv4 interfaces; LINK SETTING is its start/stop.
 // Controller ports (setTapped) bypass the engine's MIDI IN. Message thread only; the port and listener threads are the
 // modules'.

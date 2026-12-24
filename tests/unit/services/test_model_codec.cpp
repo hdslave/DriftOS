@@ -328,6 +328,43 @@ TEST_CASE("model codec: GENERATE DRIFT saves as tag 19, and a project without it
     CHECK(report.warnings.empty());
 }
 
+TEST_CASE("model codec: GENERATE's role GROOVE and REACT phrase stay off in a project saved before them",
+          "[services][codec][generative]")
+{
+    DecodeReport report;
+    cbor::Value old(cbor::Map{});
+    old.map().emplace_back(1, cbor::Value(true));
+    model::GenerativeSettings gen;
+    fromCbor(old, gen, report);
+    CHECK(gen.feel == 0);
+    CHECK_FALSE(gen.phraseReact);
+    model::SequencerSettings seq;
+    seq.gen.enabled = true;
+    CHECK(toCbor(seq).find(7)->find(41) == nullptr); // an older project writes nothing new
+    CHECK(toCbor(seq).find(7)->find(42) == nullptr);
+    for (int tag = 43; tag <= 48; ++tag)
+        CHECK(toCbor(seq).find(7)->find(tag) == nullptr);
+    seq.gen.feel = 50;
+    seq.gen.phraseReact = true;
+    seq.gen.style = 4;
+    seq.gen.beat = 3;
+    seq.gen.nextBeat = model::kGenBeatPicks - 1; // the last kit seed
+    seq.gen.morph = 35;
+    seq.gen.travel = 2;
+    seq.gen.mine = true;
+    seq.gen.cell = model::kGenCells - 1;
+    const auto saved = toCbor(seq);
+    REQUIRE(saved.find(7)->find(41) != nullptr);
+    CHECK(saved.find(7)->find(41)->asInt() == 50);
+    REQUIRE(saved.find(7)->find(42) != nullptr);
+    REQUIRE(saved.find(7)->find(43) != nullptr);
+    CHECK(saved.find(7)->find(43)->asInt() == 4);
+    model::SequencerSettings copy;
+    fromCbor(saved, copy, report);
+    CHECK(copy == seq);
+    CHECK(report.warnings.empty());
+}
+
 TEST_CASE("model codec: GENERATE saves CLOCK, FREE RATE and GROOVE and keeps older projects on SYNC and PATCH",
           "[services][codec][generative]")
 {

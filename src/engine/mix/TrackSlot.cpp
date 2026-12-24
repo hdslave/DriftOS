@@ -9,6 +9,7 @@
 #include "engine/sources/SourceBank.h"
 
 #include <algorithm>
+#include <bit>
 #include <utility>
 
 namespace engine::mix
@@ -192,6 +193,23 @@ void TrackSlots::wakeHelper() noexcept
 {
     if (split_ != HelperSplit::Fixed && forkJoin_ != nullptr && (previousHelper_ != 0 || startsNeedHelper()))
         forkJoin_->wake();
+}
+
+void TrackSlots::wakeForNotes(std::span<const notes::NoteEvent> pending) noexcept
+{
+    if (split_ == HelperSplit::Adaptive && forkJoin_ != nullptr && sources_ != nullptr && notesNeedHelper(pending))
+        forkJoin_->wake();
+}
+
+bool TrackSlots::notesNeedHelper(std::span<const notes::NoteEvent> pending) noexcept
+{
+    if (pending.size() * kNoteStartUs < kMinimumWorkUs)
+        return false;
+    std::uint32_t starting = 0;
+    for (const auto& e : pending)
+        if (e.kind == notes::NoteKind::On)
+            starting |= 1u << (e.track & (kTracks - 1));
+    return static_cast<unsigned>(std::popcount(starting)) * kNoteStartUs >= kMinimumWorkUs;
 }
 
 // planAdaptive's rule for the least work worth a fork, before the block's tracks are weighed.

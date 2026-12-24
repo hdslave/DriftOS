@@ -438,8 +438,7 @@ void Ribbon::stopRepeats() noexcept
     deferred_ = catchUp_ = 0;
 }
 
-int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMaxHits> out,
-                        std::span<const notes::NoteEvent> pending) noexcept
+std::uint32_t Ribbon::repeatsDue(const BlockContext& ctx, std::span<const notes::NoteEvent> pending) noexcept
 {
     const int p = effectivePosition();
     const bool engaged = mode_ == Mode::Repeat && p >= 0;
@@ -460,10 +459,15 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
     activePads_ = static_cast<std::uint16_t>(targets >> kTracks);
     const auto fire = targets | deferred_;
     if (fire == 0)
-    {
         repeatActive_ = false;
-        return 0;
-    }
+    return fire;
+}
+
+int Ribbon::collectHits(const BlockContext& ctx, std::uint32_t fire, std::span<notes::NoteEvent, kMaxHits> out,
+                        std::span<const notes::NoteEvent> pending) noexcept
+{
+    const int p = effectivePosition();
+    const bool engaged = mode_ == Mode::Repeat && p >= 0;
     if (! repeatActive_)
     {
         repeatActive_ = true;

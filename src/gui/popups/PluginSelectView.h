@@ -15,6 +15,7 @@ namespace gui::popups
 struct PluginChoice
 {
     std::string_view id, name, vendor;
+    std::string_view version {}; // as the plug-in reports it; "" = it reports none
 };
 
 struct PluginSelectView

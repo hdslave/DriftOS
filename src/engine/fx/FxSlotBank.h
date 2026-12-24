@@ -294,7 +294,7 @@ private:
     // Contiguous slot status for the mixer and UI. Reads occur outside the parallel render.
     std::array<bool, kFxSlots> running_ {};
     std::array<std::int8_t, kFxSlots> current_ {}, pending_ {};
-    std::atomic<bool> released_ {false}; // a processor may have an instance for takeReleased
+    std::atomic<bool> released_ {false}; // a slot has put an instance in its outbox since all were found empty
     std::array<std::unique_ptr<::fx::FxProcessor>, kFxSlots> owned_{}; // fixed: the processors live as long as the bank
     std::array<std::atomic<::fx::FxProcessor*>, kFxSlots> slots_{};     // which one each slot runs (exchangeInserts)
     static constexpr int kBusHooks = 2; // SEND and MASTER

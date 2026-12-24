@@ -713,6 +713,20 @@ TEST_CASE("Freeze uses the pattern transport clock in the selected scene", "[plu
     const auto rounded = render(*p, job, fixturePlugins(registry));
     REQUIRE(rounded.missing.empty());
     CHECK(rounded.nominalFrames == 42850);
+
+    // SCENE BPM keeps the project's 120: the note plays at it, not only the length counted.
+    scene.bpm = 60.0;
+    job.ignoreSceneBpm = true;
+    const auto kept = render(*p, job, fixturePlugins(registry));
+    REQUIRE(kept.missing.empty());
+    REQUIRE(kept.left.size() == 44100);
+    for (const auto start : {0, 22050})
+    {
+        CHECK(kept.left[start + 6000] == 0.0f);
+        CHECK(kept.left[start + 8500] > 0.1f);
+        CHECK(kept.left[start + 14000] == 0.0f);
+    }
+    CHECK(scene.bpm == 60.0);
     scene.bpm.reset();
     CHECK(rd::printTempo(*p, job.scene) == p->settings.tempo);
 }
@@ -1023,6 +1037,58 @@ TEST_CASE("Freeze prints the selected instrument and restores its live state", "
     auto relinked = services::store::openBundle(recovery);
     REQUIRE(relinked);
     CHECK(relinked->project->scenes[0].tracks[kSynth].plugin.frozen->audio.file);
+}
+
+TEST_CASE("Freeze records at the tempo the scene plays at", "[pluginfreeze][scene-bpm]")
+{
+    const int policy = GENERATE(0, 1, 2); // SCENE BPM: APPLY, ASK (answered KEEP), IGNORE
+    CAPTURE(policy);
+    base::threads::ThreadMap threads;
+    app::SampleHost samples(threads, fs::path(base::os::tempDirectory()), [] { return fs::path{}; });
+    Rig rig;
+    samples.attach(rig.engine);
+    struct Detach
+    {
+        app::SampleHost& host;
+        ~Detach() { host.detach(); }
+    } detach{samples};
+    auto p = song("test.synth.clap", "test.stereo", "");
+    p->settings.tempo = 120.0;
+    p->scenes[0].bpm = 60.0;
+    p->scenes[0].patterns[0].length = 4;
+    p->scenes[0].patterns[1].length = 8;
+    p->scenes[0].patterns[1].cells[kSynth][4].trig = model::Trig::Full;
+    rig.open(std::move(p));
+    REQUIRE(rig.host->tracks().live(0, kSynth));
+    app::SettingsValues settings;
+    settings.set("scene.bpmPolicy", 0, static_cast<float>(policy));
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.samples = &samples;
+    ctx.plugins = rig.host.get();
+    ctx.settings = &settings;
+    app::UiRouter router;
+    app::registerTrackArea(router, ctx);
+    const auto& track = rig.bus.project().scenes[0].tracks[kSynth];
+    REQUIRE(router.command({"plugin.freeze", 0, kSynth, 0}));
+    for (int i = 0; i < 5000 && ! track.isFrozen(); ++i)
+    {
+        router.frame(rig.now);
+        samples.workers().drain();
+        samples.frame();
+        rig.block();
+    }
+    REQUIRE(track.isFrozen());
+    CHECK(track.plugin.frozen->tempo == (policy == 0 ? 60.0 : 120.0));
+    const auto& frozen = *track.plugin.frozen;
+    const int step = policy == 0 ? 11025 : 5512;
+    CHECK(frozen.length[0] == (policy == 0 ? 44100 : 22050)); // four steps
+    CHECK(frozen.length[1] == (policy == 0 ? 88200 : 44100));
+    auto* sample = samples.tracks().current(base::SceneIndex{0}, base::TrackIndex{kSynth});
+    REQUIRE(sample);
+    CHECK(dsp::sampleAt(*sample, 0, frozen.start[1] + 1000) == 0.0f);
+    CHECK(dsp::sampleAt(*sample, 0, frozen.start[1] + 4 * step - 1000) == 0.0f);
+    CHECK(dsp::sampleAt(*sample, 0, frozen.start[1] + 4 * step + 1000) > 0.1f);
 }
 
 TEST_CASE("Freeze and the undo history, a plug-in saving other bytes each time, a recording not opened here",

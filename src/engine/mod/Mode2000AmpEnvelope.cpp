@@ -6,11 +6,12 @@
 // engine/mod/Mode2000AmpEnvelope.h).
 #include "engine/mod/Mode2000AmpEnvelope.h"
 
-#include "base/simd/F32x4.h"
+#include "base/simd/Stream.h"
 
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstdlib>
 
 namespace engine::mod
 {
@@ -197,7 +198,8 @@ bool Mode2000AmpEnvelope::holdsFor(int n) const noexcept
     return framesToNextCheck() >= n;
 }
 
-template <bool Write> void Mode2000AmpEnvelope::run(float* out, int n, const float* curve, int curveFrames) noexcept
+template <bool Write>
+void Mode2000AmpEnvelope::run(float* out, int n, const float* curve, int curveFrames, float by) noexcept
 {
     int i = 0;
     while (i < n)
@@ -218,7 +220,7 @@ template <bool Write> void Mode2000AmpEnvelope::run(float* out, int n, const flo
                 const float m = shutdownFrame_ < curveFrames ? curve[shutdownFrame_] : 0.0f;
                 ++shutdownFrame_;
                 if constexpr (Write)
-                    out[i] = from * m;
+                    out[i] = from * m * by;
                 ++i;
                 if (m == 0.0f)
                 {
@@ -233,7 +235,7 @@ template <bool Write> void Mode2000AmpEnvelope::run(float* out, int n, const flo
         {
             const float g = next(curve, curveFrames); // other rates are tests only
             if constexpr (Write)
-                out[i] = g;
+                out[i] = g * by;
             ++i;
             continue;
         }
@@ -242,7 +244,7 @@ template <bool Write> void Mode2000AmpEnvelope::run(float* out, int n, const flo
         {
             const float g = next(curve, curveFrames); // the check fires on this frame
             if constexpr (Write)
-                out[i] = g;
+                out[i] = g * by;
             ++i;
             continue;
         }
@@ -262,20 +264,35 @@ template <bool Write> void Mode2000AmpEnvelope::run(float* out, int n, const flo
             // Up to the stage's end level these are whole numbers a float holds exactly, and past it every one is
             // clamped to it: the float ramp is the integer one.
             float* dst = out + i;
-            const auto from = static_cast<float>(level), by = static_cast<float>(rate);
+            const auto from = static_cast<float>(level), each = static_cast<float>(rate);
             const auto stop = F32x4::splat(static_cast<float>(end));
-            auto ramp = F32x4::set(from + by, from + 2.0f * by, from + 3.0f * by, from + 4.0f * by);
-            const auto step = F32x4::splat(4.0f * by);
-            int j = 0;
-            for (; j + 4 <= m; j += 4)
+            auto ramp = F32x4::set(from + each, from + 2.0f * each, from + 3.0f * each, from + 4.0f * each);
+            const auto step = F32x4::splat(4.0f * each), scale = F32x4::splat(by);
+            // How far the level has to go, how far a frame takes it (no more than that) and how far it has come.
+            const int distance = rate >= 0 ? end - level : level - end;
+            const int pace = std::min(std::abs(rate), std::max(distance, 0));
+            int j = 0, gone = 0;
+            if (std::int64_t {pace} * m < distance) // the end level lies past this run
+                for (; j + 4 <= m; j += 4)
+                {
+                    (gainOf(ramp) * scale).store(dst + j);
+                    ramp = ramp + step;
+                }
+            else
+                for (; j + 4 <= m && gone < distance; j += 4, gone += 4 * pace)
+                {
+                    (gainOf(rate >= 0 ? min(ramp, stop) : max(ramp, stop)) * scale).store(dst + j);
+                    ramp = ramp + step;
+                }
+            if (j < m)
             {
-                gainOf(rate >= 0 ? min(ramp, stop) : max(ramp, stop)).store(dst + j);
-                ramp = ramp + step;
-            }
-            if (j < m) // the ramp already holds the frames that are left
-            {
+                // Arrived: one gain for all that is left. Otherwise the ramp already holds the last frames.
+                const bool arrived = gone >= distance;
+                const auto gain = gainOf(arrived ? stop : rate >= 0 ? min(ramp, stop) : max(ramp, stop)) * scale;
+                for (float* to = dst + j; j + 4 <= m; j += 4)
+                    base::simd::storeNext(to, gain);
                 alignas(16) float rest[4];
-                gainOf(rate >= 0 ? min(ramp, stop) : max(ramp, stop)).store(rest);
+                gain.store(rest);
                 for (int k4 = 0; j < m; ++j, ++k4)
                     dst[j] = rest[k4];
             }
@@ -287,8 +304,8 @@ template <bool Write> void Mode2000AmpEnvelope::run(float* out, int n, const flo
     }
 }
 
-template void Mode2000AmpEnvelope::run<true>(float*, int, const float*, int) noexcept;
-template void Mode2000AmpEnvelope::run<false>(float*, int, const float*, int) noexcept;
+template void Mode2000AmpEnvelope::run<true>(float*, int, const float*, int, float) noexcept;
+template void Mode2000AmpEnvelope::run<false>(float*, int, const float*, int, float) noexcept;
 
 void Mode2000AmpEnvelope::startRelease() noexcept
 {

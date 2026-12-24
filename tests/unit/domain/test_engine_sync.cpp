@@ -292,6 +292,36 @@ TEST_CASE("domain.sync: a step switched off while its plug-in note sounds still 
     r.engine->setInstrument(0, 2, nullptr);
 }
 
+TEST_CASE("domain.sync: a project open drops the switch still queued for the last project", "[domain][scene-bpm]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[3].bpm = 60.0;
+    r.bus.replaceProject(std::move(p));
+    r.settle(32);
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Play));
+    r.settle();
+    engine::bridge::SwitchMsg m;
+    m.op = engine::bridge::SwitchOp::Request;
+    m.scene = 3;
+    m.pattern = 2;
+    REQUIRE(r.bridge.post(m));
+    r.settle(1);
+    REQUIRE(r.engine->switcher().state().pendingScene == 3);
+
+    // OPEN: the stop, which lets a queued switch land at once, and the new project reach the engine in one block.
+    p = std::make_unique<model::Project>(r.bus.project());
+    p->settings.tempo = 137.5;
+    REQUIRE(r.bridge.transport(engine::TransportCmd::HardStop));
+    r.bus.replaceProject(std::move(p));
+    r.settle(32);
+    CHECK(r.sync.stats().failed == 0);
+    CHECK(r.engine->switcher().state().pendingScene == -1);
+    CHECK(r.engine->switcher().state().scene == 0);
+    CHECK(r.engine->switcher().state().pattern == 0);
+    CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
+}
+
 TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain][pluginfreeze]")
 {
     Rig r;
@@ -339,6 +369,19 @@ TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain]
     CHECK(pat.follow.on());
     CHECK(scene.tracks[5].mute);
     CHECK(p->settings.playArrangement);
+
+    // The switch to the pattern does not take the scene's own tempo: the print has the one it was given.
+    scene.bpm = 60.0;
+    r.sync.installPrintScene(*p, 3, 2, 5, 137.5);
+    engine::bridge::SwitchMsg m;
+    m.op = engine::bridge::SwitchOp::Request;
+    m.scene = 3;
+    m.pattern = 2;
+    REQUIRE(r.bridge.post(m));
+    r.settle();
+    CHECK(r.engine->switcher().state().scene == 3);
+    CHECK(r.engine->switcher().state().pattern == 2);
+    CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
 }
 
 TEST_CASE("domain.sync: an arrangement plan tells how the rows moved, also for a plan that was dropped", "[domain]")
@@ -1100,35 +1143,37 @@ TEST_CASE("domain.sync: linked generators follow the assigned sample, GEN, role 
     tracks[0].seq.gen.kitRole = tracks[1].seq.gen.kitRole = Auto;
     r.bus.replaceProject(std::move(project));
     r.settle(16);
+    r.engine->transport().command(engine::TransportCmd{engine::TransportCmd::Play, 0.0}); // works the kit out
+    r.settle();
     const auto& hat = r.engine->sequencer().generative(0, 0);
     const auto& other = r.engine->sequencer().generative(0, 1);
     CHECK(hat.role == Closed);
-    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(std::popcount(hat.kit.now.hits) == 8);
     domain::SampleLoad sample;
     sample.ref = {"h2", "$Lib/OH_02.wav", "OH_02", {}};
     sample.frames = 44100;
     REQUIRE(domain::assignSample(r.bus, 0, 1, sample));
     r.settle();
     CHECK(other.role == Open);
-    CHECK(std::popcount(hat.kitHits) == 6);
-    CHECK((hat.kitHits & other.kitHits) == 0);
+    CHECK(std::popcount(hat.kit.now.hits) == 6);
+    CHECK((hat.kit.now.hits & other.kit.now.hits) == 0);
     REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, trackScope(0, 1), 0.0)));
     r.settle();
-    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(std::popcount(hat.kit.now.hits) == 8);
     REQUIRE(r.bus.undo());
     r.settle();
-    CHECK(std::popcount(hat.kitHits) == 6);
+    CHECK(std::popcount(hat.kit.now.hits) == 6);
     REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenKit, trackScope(0, 1), Snare)));
     r.settle();
     CHECK(other.role == Snare);
-    CHECK(other.kitHits == model::gencell::at({4, 12}));
+    CHECK(other.kit.now.hits == model::gencell::at({4, 12}));
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(other.role == Open);
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(other.role == Off);
-    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(std::popcount(hat.kit.now.hits) == 8);
     CHECK(r.sync.stats().failed == 0);
 }
 
@@ -1150,7 +1195,7 @@ TEST_CASE("domain.sync: programmed drums supply a role without enabling or linki
     r.settle();
     CHECK(lane.sampleRole == model::kit::Closed);
     CHECK(lane.role == model::kit::Off);
-    CHECK(lane.kitHits == 0);
+    CHECK(lane.kit.now.hits == 0);
     CHECK_FALSE(lane.enabled);
     REQUIRE(r.bus.undo());
     r.settle();

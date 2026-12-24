@@ -79,7 +79,7 @@ struct BarButtons
 {
     int first = 0, count = 0, available = 0;
 };
-constexpr RectF kModeSwitch{960, 304, 256, 56}; // in the open band between StepGrid (y 288) and StepRuler (y 376)
+constexpr RectF kModeSwitch{872, 298, 384, 68}; // in the open band between StepGrid (y 288) and StepRuler (y 376)
 constexpr RectF kRollPanel{16, 152, 1248, 300}; // ROLL: the piano roll's panel (the switch row below it)
 constexpr RectF kZoomOut{16, 456, 104, 56}, kFit{128, 456, 76, 56}, kZoomIn{212, 456, 104, 56};
 constexpr RectF kRollRange{328, 456, 192, 56}, kRollDone{776, 456, 88, 56};
@@ -202,11 +202,9 @@ bool isLoopColumn(const ColumnSpec* spec) noexcept { return spec == &kLoopColumn
 constexpr const char* kGenPartNames[4] = {"BODY", "ECHO", "GHOST", "HALF"};
 constexpr const char* kGenRouteNames[3] = {"PLAY", "GATE", "ADD"};
 
-constexpr RectF modeSwitch(bool roll, bool noteTrack)
+constexpr RectF modeSwitch(bool roll)
 {
-    if (roll)
-        return kRollSwitch;
-    return noteTrack ? RectF {kRollSwitch.x, kModeSwitch.y, kRollSwitch.w, kModeSwitch.h} : kModeSwitch;
+    return roll ? kRollSwitch : kModeSwitch;
 }
 
 void drawModeSwitch(DrawList& dl, const UiContext& ctx, RectF r, bool genActive, std::uint32_t trackInk,
@@ -282,7 +280,7 @@ public:
         const int genFocus = canRandomize ? 5 : 4;
         if (host_ == nullptr || ! host_->state().shift)
         {
-            const RectF sw = modeSwitch(roll, v.noteTrack);
+            const RectF sw = modeSwitch(roll);
             if (! roll)
                 drawStatus(dl, ctx, v, m, sw);
             drawModeSwitch(dl, ctx, sw, v.generative, m.colour, focus_ == genFocus, v.noteTrack, roll);
@@ -1368,7 +1366,7 @@ private:
             std::snprintf(badge, sizeof badge, "%.*s %d/%d%s%s \xC2\xB7 %s%s%s", static_cast<int>(v.genCell.size()),
                           v.genCell.data(), v.genHits, v.genLength, v.genPart == 0 ? "" : " ", part,
                           kGenRouteNames[std::clamp(v.genRoute, 0, 2)], woggle, burst);
-            dl.fill({StepGrid::kCellX0, sw.y + 16, 5, 24}, m.colour, 2);
+            dl.fill({StepGrid::kCellX0, sw.y + sw.h * 0.5f - 12, 5, 24}, m.colour, 2);
             dl.text(StepGrid::kCellX0 + 16, mid, Align::Left, TextStyleId::Label, ctx.palette.text1, badge);
         }
         if (targets_.any())
@@ -1605,7 +1603,7 @@ private:
         rollDown_ = false; // a popup may have taken the previous lift
         if (tv.noteTrack && ! host_->state().shift) // STEP | ROLL | GENERATE
         {
-            const RectF sw = modeSwitch(roll, tv.noteTrack);
+            const RectF sw = modeSwitch(roll);
             if (const int seg = segmentAt(sw, 3, x, y); seg >= 0)
             {
                 lastTapMs_ = -10000;

@@ -1296,6 +1296,29 @@ TEST_CASE("FREEZE TO PATTERN: offsets can separate first and later notes unless 
     CHECK(bus.project() == *p);
 }
 
+TEST_CASE("FREEZE TO PATTERN: times in ms count at the tempo the scene plays at", "[domain][midi-fx][freeze]")
+{
+    // An echo 125 ms later: the next step at the project's 120 BPM, half a step at the scene's own 60.
+    auto p = midiProject();
+    step(*p, 0);
+    slot(*p, 0, fxp::Type::Echo, {{fxp::echo::Repeats, 1}, {fxp::echo::Sync, 0}, {fxp::echo::Ms, 125}});
+    const auto frozen = [&](bool ignoreSceneBpm)
+    {
+        auto f = mfx::freezeToPattern(*p, 0, 0, 0, false, base::kStepsPerPattern, ignoreSceneBpm);
+        INFO(f.why);
+        REQUIRE(f.command);
+        edit::CommandBus bus(std::make_unique<model::Project>(*p));
+        bus.execute(std::move(f.command));
+        CHECK(bus.project().scenes[0].bpm == p->scenes[0].bpm);
+        return bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)];
+    };
+    const auto at120 = frozen(false);
+    CHECK_FALSE(at120.cells[0][1].empty());
+    p->scenes[0].bpm = 60.0;
+    CHECK(frozen(true) == at120);
+    CHECK_FALSE(frozen(false) == at120);
+}
+
 TEST_CASE("FREEZE TO PATTERN: echoes keep sounding on steps the source LFO would skip", "[freeze][step-lfo]")
 {
     auto p = midiProject();

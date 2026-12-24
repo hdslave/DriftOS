@@ -189,7 +189,7 @@ constexpr RowSpec kPadRows[] = {
     {kValue, "PAD/BUTTON BRIGHTNESS", "lamps.brightness"},
     {kValue, "MUTE LED BRIGHTNESS", "lamps.mutedBrightness"}, // own: how bright a muted pad stays (OFF = dark)
     {kValue, "MOTION STEP LEDS", "lamps.motionSteps"},
-    {kValue, "SLICE PAD COLOR", "lamps.slicePadColour"}, // own: PER SLICE or every SLICE pad in the track colour
+    {kValue, "SLICE PAD COLOR", "lamps.slicePadColour"}, // own: SLICE pads by slice or in the track colour
     {kValue, "PAD TRIG FLASH", "lamps.trigFlash"}, // own: steps and MIDI notes flash a track's pad too
     {kAction, "AFTERTOUCH SETTING", {}, "utility.aftertouch"},
 };
@@ -222,7 +222,6 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "THEME", "ui.theme"},
     {kAction, "WEB DISPLAY", {}, "action:system.webDisplay", "web.code"},
     {kInfo, "BROWSER ADDRESS", {}, {}, "web.address"},
-    {kValue, "UI SCALE", "ui.scale"},
     {kValue, "AMP ENV AUTO ZOOM", "ui.envAutoZoom"},
     {kValue, "DSP USAGE", "ui.showDsp"},
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
@@ -268,7 +267,6 @@ constexpr SectionSpec kInfoPage[] = {{{}, kInformation}};
 constexpr RowSpec kAllPorts[] = {
     {kValue, "CLOCK LOSS", "midi.clockLoss"},
     {kValue, "CLOCK WHILE STOPPED", "midi.clockWhileStopped"},
-    {kValue, "OUTPUT LATENCY", "midi.outLatency"},
 };
 constexpr SectionSpec kMidiPorts[] = {{"ALL PORTS", kAllPorts}};
 

@@ -83,6 +83,8 @@ public:
     // Sequencer decisions precede router triggers and matrix publication. Read only.
     int stepChance(int scene, int track, int chance, double blockPpq, double gridPpq,
                    double ppqPerFrame, bool start) const noexcept;
+    // Whether stepChance() can answer with anything but the chance it is given.
+    bool movesSteps(int scene, int track) const noexcept;
     // Restarts, locks, one value per LFO → the matrix (see the file comment).
     void process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events, ModMatrix& matrix,
                  sources::SourceBank* sources = nullptr, std::span<const std::uint8_t> pressure = {}) noexcept;

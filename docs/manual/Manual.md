@@ -18,25 +18,24 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 **Tap** the display. **Press** a physical button. **SHIFT + BACK** means hold SHIFT, press and release BACK, then release SHIFT. In a menu path like **PROJECT > SAVE**, choose the items in order. Number the six knobs below the screen from left to right.
 
-> **About this edition.** This guide covers DriftOS 0.0.7. The screenshots show SP-16 CLASSIC on development revision 4a1e4eec. Check **UTILITY > INFORMATION > Version No.** on your sampler.
+> **About this edition.** This guide covers DriftOS 0.0.7. The GENERATE chapter describes main, which is newer. The screenshots show SP-16 CLASSIC on development revision 4a1e4eec, and those of TRACK MENU, SEQUENCE and GENERATE are newer. Check **UTILITY > INFORMATION > Version No.** on your sampler.
 
 ## Prepare the stick {install}
 
-DriftOS runs from a USB stick. Back up the entire stick before you start. It may hold the only copy of a project or recording.
+DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 
-### Install with DriftOS Setup
+### Format and fill a new stick
 
-1. Use a FAT32 stick with free space. Download **DriftOS Setup** for Mac, Windows or Linux from the [0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). Use the installer from this release when upgrading. Setup keeps the existing format and backs up the files it replaces.
-2. Open Setup and select the stick and **0.0.7**.
-3. For an offline install, download **driftos-0.0.7-stick.zip** and **driftos-0.0.7.sha256** from the same release. Select both through **Use a downloaded ZIP** in Setup.
-4. Select **Review changes**. Check the destination, retained menu and plug-ins. Choose **Install now** or **Update now**, confirm and wait for verification. After an interruption, reconnect the stick to the computer and choose **Recover update** before using it.
-5. Copy your three sounds to **Samples/First Beat/** at the stick root. Create the folders if necessary. Eject the stick from the computer.
+1. On your computer, open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and download the file that ends in **-stick.zip**.
+2. Format the stick as **FAT32**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick, then **Erase** with **Master Boot Record** and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest.
+3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin** and **driftos** side by side at the top level, beside the folder **driftos-system** (**driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names.
+4. Copy your three sounds to **Samples/First Beat/** on the stick. Create the folders if necessary. Eject the stick from the computer.
 
-### Install by hand
+### Update a stick
 
-On an empty, backed-up stick, extract the stick ZIP at the root. Look for **autoexec.bin** and **driftos** side by side. Copy your sounds as in step 5.
+Copy the whole stick to your computer first. Extract the new ZIP there. Drag **autoexec.bin**, **driftos** and **driftos-system** onto the stick, always all three, and choose **Replace** or **Merge**, not **Keep Both**. Nothing of yours is in them, so this is safe on a Mac too. Keep your own files out of **driftos-system**. The next start takes a little longer, because DriftOS updates its plug-ins in **Plugins/**.
 
-> **Updating an existing library?** Unpack into a temporary folder and merge the files individually. Replacing a whole folder can erase its contents. Keep your settings, custom plug-ins, edited MIDI presets and a copy of your menu.
+> **No driftos-system in the ZIP?** Then it is 0.0.7 or earlier. Don't drag it onto a stick with your files, because Finder on a Mac would replace your **driftos-data** and **Plugins** folders. For every step and help with a stick that won't start, see the [project guide](https://github.com/hdslave/DriftOS#run-on-the-sp-16).
 
 ## Start up and create a project {boot}
 
@@ -250,7 +249,7 @@ Hold STOP and tap PLAY repeatedly. Try releasing on the third kick. A held XY ge
 Tap the BPM readout. Set the pulse first, then decide how tightly the instrument should place your hits around it.
 
 1. Turn the selector for whole beats per minute or hold SHIFT for tenths. Tap **TAP** on successive beats to estimate the tempo. Use NUDGE for a temporary correction and RESET to return. A sync badge can give an external clock control instead.
-2. Use **SHIFT + selector push** for the metronome. Set its MONITOR and VOLUME in UTILITY > PLAYBACK. COUNT IN gives you no lead-in, one bar or two.
+2. Use **SHIFT + selector push** for the metronome. Set its VOLUME in UTILITY > PLAYBACK. MONITOR at HEADPHONES keeps the click out of MAIN and resamples. At MASTER the headphones hear it only while they follow the master. In 8CH mode, MASTER also plays in the headphones because no output carries the master. COUNT IN gives you no lead-in, one bar or two.
 3. Choose a recording grid. **1/8** gives two positions per beat, **1/16** four and **1/32** eight. A **T** means triplets, three evenly spaced notes in the time normally occupied by two. OFF keeps your timing.
 4. **LIVE QNT** also moves what you hear while playing pads during a run. Between lines a hit waits for the next line. Within 25 ms after a line it sounds immediately. A brief tap released early still plays for its original duration. Stopped pads remain immediate.
 
@@ -403,7 +402,7 @@ Use SCENE MANAGER when you need to move a larger piece of music. Make a second p
 
 A chain loops neighbouring patterns. A follow action tells DriftOS what to do after a chosen number of passes.
 
-In **UTILITY > PLAYBACK > SEQUENCE**, set PATTERN SWITCH to RESTART from the beginning or CONTINUE in phase. SCENE BPM can APPLY, ASK or IGNORE the tempo stored with a scene.
+In **UTILITY > PLAYBACK > SEQUENCE**, set PATTERN SWITCH to RESTART from the beginning or CONTINUE in phase. SCENE BPM decides what a scene with its own tempo does when you switch to it. APPLY takes that tempo and is the default. ASK lets you choose USE, KEEP or CANCEL before the switch, whether you pick the scene on screen or with the step keys. IGNORE keeps the current tempo. Songs use the tempo of their rows.
 
 ### Conduct from the step keys
 
@@ -438,56 +437,118 @@ You can edit the list while the song plays. The playing row keeps its pass count
 
 ## Preview a generated rhythm {generate}
 
-Select an unused track with a short sound. Open SEQUENCE > GENERATE, or use SHIFT + the strip's HOLD button from anywhere.
+Select an unused track with a short sound. Tap **GENERATE** on TRACK MENU, open SEQUENCE > GENERATE, or use SHIFT + the strip's HOLD button from anywhere. BACK returns to where you came from. The next page, [[rhythms]], has ready-made ones.
 
 ![Five generated hits in sixteen steps. The rows along the bottom compare the stored sequence with the output.](images/generate.png)
 
-1. Start with **EUCLID**. Set HITS to 5, LENGTH to 16 and ROTATE to 0 with knobs 1 to 3. Tap GEN OFF or the centre of the ring to enable it. With no other modifiers you hear steps 1, 5, 8, 11 and 14. Five evenly distributed hits cannot divide sixteen perfectly. Listen for the longer gap.
+1. Start with **EUCLID**. Set HITS to 5, LENGTH to 16 and ROTATE to 0 with knobs 2 to 4 on the RHYTHM tab, or tap minus and plus. Tap GEN OFF or the centre of the ring to enable it. With no other modifiers you hear steps 1, 5, 8, 11 and 14. Five evenly distributed hits cannot divide sixteen perfectly. Listen for the longer gap.
 2. Turn ROTATE or drag the wheel to move that gap. LENGTH 0 follows the track loop. A shorter cell repeats inside the loop.
-3. Try the three routes against a few manually programmed notes. **PLAY** uses the generated positions and picks up programmed details where they meet. **GATE** keeps only written hits that coincide with the generator. **ADD** keeps written hits and fills gaps.
+3. Prefer the selector? Turn it to step through the controls on the screen. The step cells on TRACKS are touch only. Push to press a key or take hold of a value, turn to set it, then push again or press BACK to let go. SHIFT + turn jumps from group to group.
+4. Try the three routes against a few manually programmed notes. **PLAY** uses the generated positions and picks up programmed details where they meet. **GATE** keeps only written hits that coincide with the generator. **ADD** keeps written hits and fills gaps.
 
-### Find a different starting point
+## Pick a rhythm from the library {rhythms}
 
-Choose **+ ZULARIC > LIBRARY**. Try SON, RUMBA, BOSSA, GAHU, SHIKO, SOUKOUS, BEMBE, FUME-FUME, TRESILLO, CINQUILLO, FOUR FLOOR, BACKBEAT, OFFBEAT or 3-3-3-3-4. RANDOM gives each position a HITS divided by LENGTH chance. A 12-pulse cell such as BEMBE repeats its first four pulses in a 16-step loop.
+GENERATE knows 84 named rhythms from around the world. Each one shows its pulses, so you can read it before you hear it.
+
+1. On the **RHYTHM** tab tap **LIBRARY**. Pick one of the eight pages, then tap a rhythm. With GEN on it plays at once.
+2. Turn knob 1 to run through all of them, page after page. With the selector, take hold of the library and turn.
+3. Tap BODY, ECHO, GHOST or HALF to hear another part of the same rhythm.
+
+| BASICS | FOUR FLOOR, BACKBEAT, OFFBEAT, GALLOP and other everyday patterns. EUCLID and RANDOM are here too. RANDOM gives each position a HITS divided by LENGTH chance. |
+| AFRICA, CARIBBEAN | Bells and claves such as BEMBE, GAHU, SON and RUMBA. |
+| SOUTH AMERICA | SAMBA, BOSSA and their neighbours. |
+| MIDDLE EAST, EUROPE | MAQSUM and its relatives, BULERIA, and the uneven dance metres. |
+| SOUTH ASIA, EAST ASIA | KEHERWA, JHAPTAL and SEMACHI among others. |
+
+A named rhythm has its own count and length, so those keys dim.
+
+### Rhythms that do not count in sixteen
+
+A 12-pulse cell such as BEMBE repeats its first four pulses in a 16-step loop. RUCHENITSA counts seven, AKSAK nine and JHAPTAL ten. Set the pattern or the track's loop to a multiple of the rhythm's length to hear it go round whole.
 
 ## Shape the generated pattern {woggle}
 
 A repeating figure can change its accents without losing its identity. Start with one named rhythm. Add a moving control only after you can clap the original.
 
 | PART | BODY plays the cell. ECHO shifts it half a cycle. GHOST uses the spaces, except on an empty or full cell. HALF thins it while keeping the first hit. |
-| GROOVE | In + WOGGLE CLOCK MOD choose GROOVE. Start with SON, WOGGLE 45%, RATE 1/4 and SEED 01. Listen to accents and small timing changes. The first pulse stays anchored. RANDOM can still redraw hits. |
-| PATCH | Tap the connections beside the scope. HITS alters density, ROTATE turns the cell and VEL shapes velocity accents. WOGGLE sets the overall amount; each destination's depth scales it further. PATCH starts with HITS, ROTATE and VEL connected. |
+| FIXED, REACT | On MOTION choose REACT to keep the hits. FIXED also stops the part answering its neighbours. Start with SON, WOGGLE 45%, RATE 1/4 and SEED 01. Listen to accents and small timing changes. The first pulse stays anchored. RANDOM can still redraw hits. |
+| EVOLVE | WOGGLE moves the hits. Tap HITS, ROTATE or VEL beside the scope to connect it and drag its bar for the depth. HITS alters density, ROTATE turns the cell and VEL shapes velocity accents. WOGGLE scales all three. They start connected. |
 | INPUT | STEPPED holds each new value. WOGGLED follows a moving curve. SMOOTH controls settling time and DISTURB changes its excursion. Watch the trace while listening. |
-| CLOCK | SYNC follows tempo from 1/16 to four bars. Tap the clock line for FREE and set 0.05 to 20 Hz. The modulation then has a fixed speed in seconds. |
+| CLOCK | SYNC follows tempo from 1/16 to four bars. Tap the clock key for FREE and set 0.05 to 20 Hz with knob 6. The modulation then has a fixed speed in seconds. |
 | DRIFT | Moves played hits early or late by up to half a step, even with WOGGLE at zero. A roll moves with its parent note. Start small against an unchanging kick. |
 
-**SEED** 1 through 16 repeats a track's random sequence from the same start. LINK at zero shares a stream redrawn on PLAY. The green loop icon means the hits repeat; the colour-shifting dice means they can change. Check it before assuming that the next pass will match.
+**SEED** 1 through 16 repeats a track's random sequence from the same start. LINK at zero shares a stream redrawn on PLAY. The green loop icon means the hits repeat; the colour-shifting die means they can change. Tap it to see what can change them. CLEAR takes WOGGLE, DRIFT and FUNKY ROLL off in one undo.
 
 ## Let the parts answer {kit}
 
 A linked kit can leave space for its neighbours. A programmed rim shot can tell a generated conga where to reply.
 
-1. Enable GENERATE on a kick, snare and hat. Tap **KIT > LINK ACTIVE GEN**. AUTO uses the sample names. Set KIT ROLE with knob 1 if the suggested part seems odd. A second drum of the same role gets a variation.
-2. Choose BODY with GROOVE. Set the snare's ACTIVITY near 50 and then 75. Listen for the quiet extra notes. Programmed tracks still participate when their generators are off. Muting an open hat can invite a closed hat into its place.
-3. In **PERFORM > PART**, tap **LISTEN**, choose a programmed source and try **ANSWER**. WITH reinforces the source, ANSWER looks for the next gap and AVOID leaves its position clear. AUTO hands the decision back to the kit. Adjust RESPONSE with SHIFT + knob 3.
-4. Pin a position, force a rest or release it by tapping the bottom grid. This override repeats every 16 local steps. FIXED keeps the figure, REACT responds to neighbours and EVOLVE permits structural and four-bar changes.
+1. Enable GENERATE on a kick, snare and hat. Open the **KIT** tab and tap **LINK ACTIVE GEN**. AUTO uses the sample names. Tap another role, or turn knob 1, if the suggested part seems odd. A second drum of the same role gets a variation.
+2. Choose BODY on RHYTHM and REACT on MOTION. On **FEEL**, drag the snare's ACTIVITY near 50 and then 75. Listen for the quiet extra notes. Programmed tracks still participate when their generators are off. Muting an open hat can invite a closed hat into its place.
+3. On **KIT**, choose a programmed source under **LISTEN TO**. The part starts on **ANSWER**. WITH reinforces the source, ANSWER looks for the next gap and AVOID leaves its position clear. AUTO hands the decision back to the kit. Drag RESPONSE to change how strongly it reacts.
+4. On **FEEL** or **JAM**, tap the bottom grid to pin a position, force a rest or release it. This override repeats every 16 local steps. On the other tabs the grid edits your programmed steps. FIXED repeats one bar, REACT responds to neighbours and plays the four-bar phrase, and EVOLVE also lets WOGGLE move the hits.
 
 ### Control the conversation
 
-The PART knobs are CELL, FUNKY ROLL, ACTIVITY, POCKET, WOGGLE and RATE. POCKET shifts placement in milliseconds. SHIFT exposes ROTATE, MAX COUNT, RESPONSE, DRIFT, SEED and CLOCK. A library rhythm retains the role. USE ROLE BEAT recalls its suggestion. Set one role OFF or use UNLINK ALL for the scene.
+Knobs 5 and 6 are WOGGLE and RATE on most tabs, with SEED and CLOCK on SHIFT. On FEEL and JAM, knobs 1 to 4 are GROOVE, FUNKY ROLL, ACTIVITY and POCKET, and SHIFT gives ROTATE, MAX COUNT, RESPONSE and DRIFT. Knob 6 is KIT STYLE there and, with a style, knob 5 is MORPH. POCKET shifts placement in milliseconds. Choosing a rhythm retains the role. ROLE BEAT on KIT recalls its suggestion. Set one role OFF or use UNLINK ALL for the scene.
+
+## Give the kit a groove {kitstyle}
+
+One choice sets how every linked part plays together. Try it on a kick, snare, closed hat and open hat.
+
+1. On **BEAT** tap a **KIT STYLE**. A new kit starts on ORIGINAL, the plain generator. Any other style brings GROOVE to 50% and FUNKY ROLL to 25%.
+2. On **FEEL** raise **GROOVE** with knob 1 for stronger accents, late notes between the beats and soft ghost strokes. Step 1 stays put.
+3. Choose REACT on MOTION. From GROOVE 40% the kit holds its bar and leans into the turn at the end of every fourth. BEAT 1 of DRIVE and CLAVE, and a few other beats, also answer in the second. FIXED repeats one bar.
+
+| HATS | An open hat in the closed hat's gaps over a tight kick and snare. |
+| DRIVE | Four on the floor. |
+| SHUFFLE, LAZY | One swings, the other sits behind the beat. |
+| HALF TIME | The backbeat lands on three. |
+| CLAVE | Builds the kit around the named rhythm one of its tracks plays. |
+| NEW JACK | Hard triplet swing with a clap on the snare. |
+| TRAIN | Rolls in two on soft, accented snare strokes. |
+| BOOGALOO | A Latin kick and bell. |
+| FUNK | One drum at a time, with ghost strokes all around the backbeat. |
+| ELECTRO | A drum machine for breakers: broken kick, clap, running hats and cowbell, dead on the grid. |
+
+A named rhythm keeps all its strokes, with accents that follow its long and short gaps. From GROOVE 70% hats, percussion and toms add a soft stroke at the end of its longer gaps. A track you have not used GENERATE on joins the kit already playing.
+
+## Change the beat and keep your own parts {beats}
+
+Every style but ORIGINAL has six named beats and 32 kit seeds, each with its own kick, backbeat, hats and percussion. Morph between any two, around anything you wrote yourself.
+
+1. Open the **BEAT** tab and pick a KIT STYLE. ORIGINAL has no beats, so its tiles stay blank.
+2. Tap a tile for BEAT A. Set **TILES SET** to BEAT B and tap another.
+3. Tap **KIT SEED** for a new beat on every part at once. Tap again for the next, or hold SHIFT to go back.
+4. Drag **MORPH**, or turn knob 4, to walk the kit from one to the other a step at a time. Percussion goes first, then the hats, the kick and the backbeat.
+5. **AUTO MORPH** goes there and back by itself over 4 to 32 bars. Moving MORPH takes over again.
+6. Set **CHANGES** to THIS PART to change the hats and keep the drums.
+
+### Play with your own parts
+
+With **MY PARTS** on, tracks that have steps play them as you wrote them, and the generated parts fit around them. The clap joins your snare, the kick stays off it (DRIVE keeps its four), the hats share the steps, and percussion answers in the gaps. GROOVE can add soft strokes around them and a turn at the end of every fourth bar. Turn GEN off on that track to keep it bare. The kit still listens. MORPH hands your tracks over to BEAT B and back. With MY PARTS off, PLAY uses the generated part in place of your steps. The steps stay in the pattern.
+
+| SNARE | Your snare on step 9 brings the clap to it and keeps the kick off it, except in DRIVE. |
+| HATS | Closed hats, open hats and shakers share the steps you leave them. |
+| PERCUSSION | Toms and percussion answer in the gaps. |
+| ADD | Your steps stay and the generated part fills in around them. |
 
 ## Perform and save a variation {jam}
 
 Make a four-bar conversation, rehearse a fill and decide which changes should survive the performance.
 
-| KIT | Switch banks of eight. Tap M to mute, a name to select or the percentage to change chance. SOURCE shows the first 16 positions before chance. LAST BAR folds actual hits into 16 columns. Tap a cell to edit a step or generator pin. |
-| PHRASE | Try BODY, BODY, ANSWER, FILL. BREAK opens space. Editing switches on EVOLVE. BALANCE changes density and roll strength. In PATCH drag the depths for HITS, ROTATE and VEL. |
-| JAM | Hold a gesture or LATCH it. Strip Back thins the kit, Lay Back delays hits, Trade Hits answers other parts and Turnaround leads into beat one. The strip adds temporary rolls. FILL queues one bar. |
-| CATCH BAR | Repeats the last complete sequenced bar with its timing and rolls. Current sounds, locks and mutes still apply. RELEASE, stop, changing patterns or leaving the page ends the hold. |
+| TRACKS | Switch banks of eight. Tap M to mute, a name to select or the percentage to change chance. SOURCE STEPS shows the first 16 positions before chance. LAST BAR PLAYED folds actual hits into 16 columns. Tap a cell to edit a step or generator pin. |
+| PHRASE | On JAM, tap a shape for each of the four bars. Try BODY, BODY, ANSWER, FILL. BREAK opens space. The phrase plays on REACT and EVOLVE, and editing it on FIXED switches to REACT. BALANCE changes density and roll strength. |
+| JAM | Hold a gesture or LATCH it. Strip Back leaves the kick, the backbeat and an offbeat hat. Lay Back keeps the kick in place and drops the rest behind it. In Trade Hits the closed hat keeps time while the other parts answer the kick and snare. Turnaround runs into the next bar at the end of every bar. The strip adds temporary rolls. FILL queues one bar that builds through its second half. |
+| CATCH BAR | Repeats the last complete sequenced bar with its timing and rolls. Current sounds, locks and mutes still apply. RELEASE BAR, stop, changing patterns or leaving GENERATE ends the hold. You can still open TRACKS for its mutes. |
 
-**FUNKY ROLL** starts with doubles. Triples become possible at 40% and four-stroke pickups at 75%. Busy neighbours shorten the space. GATE adds no rolls. A manual count takes priority. A manual speed edit evens out a printed roll.
+**FUNKY ROLL** with GROOVE up puts rolls where a drummer would: hats into the backbeat, percussion in reply, and snares on their ghost strokes only. Swung kits roll in triplets. Every roll keeps strict time, and one that builds lands on the next step. The kick and the open hat stay single. Higher settings add more places, then longer rolls. With GROOVE at zero it starts with doubles, triples become possible at 40% and four-stroke pickups at 75%. Busy neighbours shorten the space. GATE adds no rolls. A manual count takes priority. A manual speed edit evens out a printed roll.
 
-**EDITOR > WRITE STEPS** commits the current cycle inside the active loop and BAR MODE. Release temporary gestures first. Check the plus and minus counts. Removed notes lose locks. PRE LFO shows the result before live step modulation. Writing resets DRIFT and, in GROOVE, WOGGLE. Switch GEN off to judge the stored steps. One undo reverses the write.
+**WRITE STEPS** commits the current cycle inside the active loop and BAR MODE. Release temporary gestures first. Check the plus and minus counts. Removed notes lose locks. PRE LFO shows the result before live step modulation. Writing resets DRIFT and, on FIXED and REACT, WOGGLE. GROOVE stays on and leaves the written steps as they are. Switch GEN off to judge the stored steps. One undo reverses the write.
+
+### Drive a plug-in that has its own sequencer
+
+Some PLUGIN instruments, Slink among them, play a pattern of their own. Turning GENERATE on hands the plug-in the track's notes. Turning it off gives the plug-in its pattern back, unless the track has steps for it to play or the project was closed in between. If the plug-in is set to its own pattern while GENERATE is on, the key above the wheel reads **PLAY SLINK BY NOTES**. Tap it.
 
 # Sample playback
 
@@ -734,7 +795,7 @@ Open **CUTS**. A tap on the waveform never moves a cut.
 2. **GRID SLICE** divides what remains into equal pieces. If you have moved cuts, or set pad colors or slice sounds, it names what the new grid replaces and asks first. SNAP CUTS TO ZERO moves each cut to the nearest zero crossing. Slice steps follow their audio to the new slices.
 3. **AUTO SLICE** finds attacks and skips leading silence. Turn SENSITIVITY until the cuts you see are right, then tap APPLY.
 4. To cut by hand, tap the place and check the green line. Knob 2 refines it. **CUT HERE** cuts there. With **TAP TO CUT** lit, each tap cuts. **JOIN** adds the selected slice to the one before it.
-5. Drag the START and END grips of the selected slice, or turn knobs 3 and 4. For a small move use the knobs, SHIFT or the selector's zoom. Knob 6 sets PAD COLOR.
+5. Drag the START and END grips of the selected slice, or turn knobs 3 and 4. SHIFT and the selector's zoom make small moves. Knob 6 sets PAD COLOR (AUTO: the track's).
 
 ## Slice sounds and steps {slicesound}
 
@@ -908,7 +969,7 @@ Choose **EXTERNAL SYNTH** if you want a profile for the instrument and a return 
 3. Play a note. Use the AUDIO knobs for volume, pan, send and OUT ASSIGN. Insert effects process the return. The MIXER still shows the MIDI mixer for this track.
 4. If pitch changes work and knobs do nothing, inspect the hardware synth's CC receive setting. Access Virus profiles, for example, expect controller data on LoPage or Page A according to model.
 
-A missing profile after an update can mean Setup preserved a customized **MIDI/presets.tsv**. Compare it with the matching package before replacing it. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
+A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **driftos-data/driftos/**. Compare it with the one in **driftos-system/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
 
 ## Play from a MIDI keyboard {keyboard}
 
@@ -959,7 +1020,7 @@ In TRACK MENU tap a slot once for its knobs and again to open the page. Choose *
 
 CLAP and LV2 add instruments and effects. Each platform needs builds made for its architecture and operating system.
 
-1. Place an SP-16 CLAP build or complete LV2 bundle under **Plugins/** at the stick root. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
+1. Place an SP-16 CLAP build or complete LV2 bundle under **Plugins/** at the stick root. If the ZIP holds a **Plugins** folder, copy only what is inside it, because a Mac would replace your whole folder. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
 2. Set an empty track to **PLUGIN**. In TRACK MENU choose **SELECT PLUGIN**, pick an instrument, then strike its pad. An audio effect belongs under SELECT FX > PLUGIN instead.
 3. Open the **PLUGIN** card for its controls or canvas. Choose **SET SCALE** in TRACK MENU to set the pad register and starting note. SHIFT gives fine steps or parameters 7 and 8 where supported. LV2 uses the encoders.
 4. A plug-in that plays your own files can open **BROWSE** for them. Push the selector to load a file into the plug-in. Tap the on-screen BACK button to return to it. Files it cannot read are greyed out.
@@ -971,7 +1032,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-These fourteen plug-ins come with the updated 0.0.7 USB package. Check **driftos-data/driftos-docs/PLUGINS.txt** on your stick for installed versions. Find manuals and notices in **PluginDocs/**.
+These fourteen plug-ins come with DriftOS, which puts them in **Plugins/** when it starts. An update replaces only unchanged copies of earlier versions. Any other plug-in stays as it is. On your stick, **driftos-system/docs/PLUGINS.txt** lists the versions, and **driftos-system/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
@@ -1297,7 +1358,7 @@ Two machines can agree on tempo and still disagree about beat one. Set one leade
 | AUDIO IN | Choose AUDIO IN SOURCE, play a steady beat and watch AUDIO INPUT BPM. Tap **BEAT 1** on a downbeat. AUDIO IN OFFSET moves DriftOS up to 50 ms early or late. |
 | ABLETON LINK | Connect to a shared IPv4 network. Choose start and stop sync under LINK SETTING if you want transport to be shared too. |
 
-**CLOCK LOSS** chooses KEEP TEMPO or STOP. **CLOCK WHILE STOPPED** keeps eligible outgoing clocks running during a pause. **OUTPUT LATENCY** adjusts alignment for the chosen output.
+**CLOCK LOSS** chooses KEEP TEMPO or STOP. **CLOCK WHILE STOPPED** keeps eligible outgoing clocks running during a pause. **CLOCK OFFSET** moves everything one port sends up to 50 ms early or late.
 
 DIN and USB have their own OUT MODE. OUT sends this instrument's data. OUT+MERGE A/B adds the chosen input. THRU A/B forwards that input. Use MIDI PORTS to choose directions and check for a loop if one strike produces two notes.
 
@@ -1345,9 +1406,9 @@ A project saves the music and references to its audio. Copy the samples too when
 
 ### Recovery and undo
 
-RESUME can reopen the working session. AUTOSAVE makes recovery copies. SAVE updates the named file.
+RESUME can reopen the working session. With RESUME OFF, each start is a new project and unsaved changes are not brought back, so SAVE before you switch off. AUTOSAVE makes a recovery copy once a change has gone unsaved for 1 or 5 minutes, or for 5 minutes while the song plays. OFF stops these copies. SAVE updates the named file. While the song plays, DriftOS writes both a little at a time to protect the sound, so a SAVE takes longer than with the transport stopped.
 
-Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back only after POWER or the exit to the boot menu, so SAVE it once.
+Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it. They do drop the project's unsaved changes, including which pad plays the recording. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back from its recovery copy too. SAVE AS PACKAGE and EXPORT SCENE write that copy before they finish, so you can take the stick out then. If you pull the stick at any other time, the changes since the last recovery copy are lost. If DriftOS stops twice within a minute of starting, it opens a new project and says so. A project you had never saved is then in the project list as **Recovered**.
 
 **SHIFT + BACK** undoes up to four recent edits. SHIFT + HOME redoes. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
 
@@ -1376,7 +1437,7 @@ A stick can become read-only after a file-system error. DriftOS can still open i
 Keep a native **.sixteen** project as the working master. Export a package to move music to the original SP-16 software or another compatible tool.
 
 | OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
-| SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to the root. Move the package to PIONEER DJ SAMPLER/Projects/ before opening it in stock. Confirm replacements and wait for completion. FLAC and MP3 convert to WAV. |
+| SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to PIONEER DJ SAMPLER/Projects/ on the stick, where stock lists its packages. Confirm replacements and wait for completion. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |
 
@@ -1393,9 +1454,9 @@ RENDER AUDIO works offline. Use it for a finished stereo mix, separate tracks or
 ![These settings send a 24-bit stereo mix of the pattern to the library.](images/render.png)
 
 1. Open **PROJECT > RENDER AUDIO**. Choose OUT1-2 MASTER or other routed stereo pairs. **INDIVIDUAL TRACKS** renders selected stems with their inserts.
-2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves the remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
-3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. TO TRACK needs one empty track per file. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
-4. Press **RENDER**, wait for analysis and audition the result. Library renders appear under **RenderedAudio/**. The live mix is muted while rendering. CANCEL stops the operation.
+2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves a pattern's remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
+3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. EXTERNAL writes to **Samples/RenderedAudio/** on a USB stick, and RENDER asks which one if several are connected. TO TRACK needs one empty track per file, without steps: old steps would play the render. If none is free, choose LIBRARY. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
+4. Press **RENDER**, wait for analysis and audition the result. RENDER waits for samples that are still loading, and names those that are missing. Library renders appear under **Samples/RenderedAudio/** on the boot stick. Wait for the result before taking a stick out. The live mix is muted while rendering. CANCEL stops the operation.
 
 > Before delivering stems, line them up at the same start and compare with the mix. Earlier builds rendered every sliced sample as 16 equal pieces and left TIME STRETCH WAVE tracks silent. If your cuts differ or a track uses WAVE, render the mix and its stems again together. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
 
@@ -1409,10 +1470,10 @@ Open the gear on HOME. Read **INFORMATION** for build and disk space before repo
 
 | PLAYBACK | Switch quantize, bars and follow, pad starts, restart or continue, scene tempo policy, song end, FX LFO restart, mute memory, motion policy, metronome and STOP. |
 | SYNC | Internal, MIDI Clock, Pro DJ Link, Audio In or Ableton Link. The chosen source exposes more options. See [[sync]]. |
-| MIDI | Project input and output groups, maps and programs. Machine ports, controllers, merge and thru, clock loss and latency. |
+| MIDI | Project input and output groups, maps and programs. Machine ports, controllers, merge and thru, clock loss and offset. |
 | PADS & STRIP | Velocity response, sensitivity, mode select timing, lamps, slice colours, aftertouch and strip settings. |
 | AUDIO | Sound Mode, stretch backend, input latency, per-scene master, audio device, USB map, SP-16 audio and network audio. |
-| DISPLAY | Theme, brightness, screen saver, UI scale, waveform, activity, calibration and Web Display. |
+| DISPLAY | Theme, brightness, screen saver, waveform, activity, calibration and Web Display. |
 | SYSTEM | Resume, autosave, standby, date and time, library, files, trash, keyboard map and boot menu exit. |
 
 Theme, pad feel and stop behaviour live on the machine. Live sampler inputs and waveform zoom belong to the session. Keep a native project when transferring stored musical settings.
@@ -1425,7 +1486,7 @@ Choose a screen theme, adjust the touch response and set the pads to suit your p
 
 **Theme.** Choose SP-16 CLASSIC, DRIFTOS, DARK, LIGHT or NOIR in DISPLAY. Classic is the fresh default. NOIR keeps the screen restrained while track colour remains on the swatch and pad.
 
-**Readability.** Set LCD BRIGHTNESS, UI SCALE or SCREEN SAVER as available. TWO TONE waveform shows peak and body separately. SCROLL NAMES off shortens long names. PAD TRIG FLASH starts on and operates the pad lamps. TRACK TRIG FLASH animates tiles. MOTION STEP LEDS lights automation steps dim white.
+**Readability.** Set LCD BRIGHTNESS or SCREEN SAVER as available. TWO TONE waveform shows peak and body separately. SCROLL NAMES off shortens long names. PAD TRIG FLASH starts on and operates the pad lamps. TRACK TRIG FLASH animates tiles. MOTION STEP LEDS lights automation steps dim white.
 
 **Touch.** TOUCH BUTTON RESPONSE at ON RELEASE lets you drag off a button to cancel.
 
@@ -1453,7 +1514,7 @@ Save your work, repeat the same short passage and change one thing at a time. St
 
 **Wrong tempo.** Check clock source and source BPM. Test a known one-bar loop. Compare RESAMPLE and MASTER TEMPO. For audio follow, align BEAT 1.
 
-**Late attacks.** Inspect silence before the onset, OFFSET, SWING and REC QUANTIZE. Test a tightly trimmed click on the same track. Check INPUT LATENCY for audio capture and compare MIDI note and monitoring paths separately.
+**Late attacks.** Inspect silence before the onset, OFFSET, SWING and REC QUANTIZE. Test a tightly trimmed click on the same track. Check INPUT LATENCY for audio capture: a take started by PLAY, QUANTIZE or a bar skips that many more samples. Compare MIDI note and monitoring paths separately.
 
 **Crackles on changes.** Show DSP USAGE and note when it peaks. Bypass a heavy insert, stop unused network streams or close a viewer and repeat. Freeze a compatible instrument or render a stretched part. Change SP-16 audio settings one at a time and relaunch where indicated.
 
@@ -1528,7 +1589,7 @@ A row marked CONFIG is set at launch. Review **driftos.conf** before changing a 
 
 ## Edition and credits {edition}
 
-This edition describes the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7).
+This edition describes the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). The GENERATE chapter describes main, which is newer.
 
 ### The instrument
 
@@ -1536,7 +1597,7 @@ hdslave and the [DriftOS contributors](https://github.com/hdslave/DriftOS#contri
 
 ### How the examples were checked
 
-The screenshots use the SP-16 CLASSIC software renderer at revision 4a1e4eec with generated sounds. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
+The screenshots use the SP-16 CLASSIC software renderer at revision 4a1e4eec with generated sounds. Those of TRACK MENU, SEQUENCE and GENERATE are newer. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
 
 ### More listening practice
 
@@ -1544,7 +1605,7 @@ For interactive listening exercises and comparisons with the original SP-16 soft
 
 ### Credits and licence
 
-The stick includes LV2 and Serd notices in **driftos-data/driftos-docs/licenses/**. The standalone executable comes with a separate notices file.
+The stick includes LV2 and Serd notices in **driftos-system/docs/licenses/**. The standalone executable comes with a separate notices file.
 
 This manual and the DriftOS imagery follow the repository's AGPL-3.0-only license. Inter and JetBrains Mono are distributed under the SIL Open Font License.
 
@@ -1593,7 +1654,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Files and Trash | [[storage]] |
 | Follow actions | [[chain]] |
 | Freeze | [[midifx]], [[freeze]] |
-| Generate | [[generate]], [[woggle]], [[kit]], [[jam]] |
+| Generate | [[generate]], [[rhythms]], [[woggle]], [[kit]], [[kitstyle]], [[beats]], [[jam]] |
 | Glossary | [[glossary]] |
 | Grain | [[grain]] |
 | HOME | [[home]], [[track]] |
@@ -1643,6 +1704,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Retrigger | [[offset]] |
 | Retroactive capture | [[retro]] |
 | Reverb | [[timefx]] |
+| Rhythm library | [[rhythms]] |
 | Sample playback | [[load]], [[playback]], [[zoom]] |
 | Save and reopen | [[boot]], [[project]] |
 | Scale | [[scale]], [[arp]] |

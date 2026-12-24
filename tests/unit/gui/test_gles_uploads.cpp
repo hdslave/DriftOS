@@ -571,6 +571,124 @@ TEST_CASE("GlesRenderer: a screen without scrolling names repairs what changed i
     CHECK(rig.surface.presents() == 2);
 }
 
+TEST_CASE("GlesRenderer: the display is told what changed, although all of the window is copied",
+          "[render][gles-uploads]")
+{
+    Rig rig;
+    gui::DrawList dl;
+    const auto& told = rig.surface.damage();
+    const auto everything = [&]
+    { return told.empty() || (told.size() == 1 && told[0].width == 800 && told[0].height == 480); };
+    // Everything told is in these rows, and it reaches from the first to the last of them, give or take a few.
+    const auto rows = [&](int top, int bottom)
+    {
+        REQUIRE_FALSE(told.empty());
+        int first = 480, last = 0;
+        for (const auto& r : told)
+        {
+            first = std::min(first, r.y);
+            last = std::max(last, r.y + r.height);
+        }
+        CHECK(first <= top);
+        CHECK(first >= top - 4);
+        CHECK(last >= bottom);
+        CHECK(last <= bottom + 4);
+    };
+    std::uint32_t small = 0xFF445566u, large = 0xFF101010u, ground = 0xFF0B0D10u;
+    int offset = 0;
+    bool name = false;
+    const auto show = [&]
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, ground);
+        dl.fill({0, 256, 1280, 480}, large); // rows 160 to 460
+        dl.fill({600, 32, 200, 40}, small);  // 20 to 45
+        if (name)
+            dl.text(40, 150, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                    "An Analog Percussion rehearsal take.wav", 0, gui::TextClip {40, 250}, offset, true);
+        const auto presents = rig.surface.presents();
+        rig.render(dl);
+        REQUIRE(rig.surface.presents() == presents + 1);
+        REQUIRE(fakegles::record().copies == 1);
+    };
+    show(); // the first one: everything
+    CHECK(everything());
+    small = 0xFF556677u;
+    show();
+    rows(20, 45);
+    large = 0xFF202020u; // most of the screen, so that all of it is redrawn
+    show();
+    rows(160, 460);
+    large = 0xFF303030u;
+    small = 0xFF667788u;
+    show();
+    rows(20, 460);
+    ground = 0xFF0B0D11u;
+    show();
+    CHECK(everything());
+
+    // A name that scrolls: first redrawn with what is under it, then drawn over it.
+    name = true;
+    show();
+    int top = 480, bottom = 0;
+    for (const auto& r : told)
+    {
+        top = std::min(top, r.y);
+        bottom = std::max(bottom, r.y + r.height);
+    }
+    CHECK(top > 60);
+    CHECK(bottom < 130);
+    for (offset = 1; offset < 40; ++offset)
+    {
+        show();
+        REQUIRE_FALSE(told.empty());
+        for (const auto& r : told)
+        {
+            CHECK(r.y >= top - 1);
+            CHECK(r.y + r.height <= bottom + 1);
+        }
+    }
+    small = 0xFF778899u; // both
+    ++offset;
+    show();
+    REQUIRE_FALSE(told.empty());
+    CHECK(std::ranges::any_of(told, [](const hal::Rect& r) { return r.y <= 20 && r.y + r.height >= 45; }));
+    CHECK(std::ranges::any_of(told, [&](const hal::Rect& r) { return r.y > 60 && r.y + r.height <= bottom + 1; }));
+    large = 0xFF404040u; // and where the copy without the name is given up, everything
+    ++offset;
+    show();
+    CHECK(everything());
+
+    rig.renderer->invalidate();
+    show();
+    CHECK(everything());
+}
+
+TEST_CASE("GlesRenderer: a new ground reaches the edges beside the canvas, and the display is told",
+          "[render][gles-uploads]")
+{
+    fakegles::Surface window({800, 600}); // 60 rows above the canvas and 60 below
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(window, rendertest::atlas(0.625f), error);
+    INFO(error);
+    REQUIRE(renderer);
+    gui::DrawList dl;
+    const auto show = [&](std::uint32_t ground, std::uint32_t box)
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, ground);
+        dl.fill({600, 32, 200, 40}, box);
+        gui::FrameTiming t;
+        REQUIRE(renderer->render(dl, t));
+    };
+    show(0xFF0B0D10u, 0xFF445566u);
+    show(0xFF0B0D10u, 0xFF556677u);
+    REQUIRE(window.damage().size() == 1);
+    CHECK(window.damage()[0].y > 60);
+    show(0xFF0B0D11u, 0xFF556677u);
+    CHECK(window.damage().empty());
+}
+
 TEST_CASE("GlesRenderer: whole frames go through the stored copy too; after frames without it, the next is whole",
           "[render][gles-uploads]")
 {

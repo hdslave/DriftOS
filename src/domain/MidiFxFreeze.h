@@ -112,7 +112,7 @@ struct Freeze
 };
 
 // maxSteps: BAR MODE's longest pattern (model/BarMode.h): in 4 BARS the source plays, and so freezes, as its first 64
-// steps, and the target is at most that long.
+// steps, and the target is at most that long. ignoreSceneBpm: the scene plays at the project's tempo, not at its own.
 Freeze freezeToPattern(const model::Project&, int scene, int pattern, int track, bool replace = false,
-                       int maxSteps = base::kStepsPerPattern);
+                       int maxSteps = base::kStepsPerPattern, bool ignoreSceneBpm = false);
 } // namespace domain::midifx

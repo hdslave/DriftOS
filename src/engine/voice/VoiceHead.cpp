@@ -5,6 +5,7 @@
 #include "base/simd/F32x4.h"
 #include "base/simd/Interpolation.h"
 #include "base/simd/Pcm.h"
+#include "base/simd/Stream.h"
 #include "dsp/BlockOps.h"
 
 #include <algorithm>
@@ -453,15 +454,19 @@ APP_ALWAYS_INLINE void copyFrames(const float* l, const float* r, float* toL, fl
         to += 4;
     };
     const int rest = count & 3;
-    for (count >>= 2; count >= 4; count -= 4)
+    count >>= 2;
+    using base::simd::loadNext, base::simd::storeNext;
+    for (; count >= 4; count -= 4)
     {
         APP_PREFETCH_AHEAD(l, 128);
         APP_PREFETCH_AHEAD(l, 160);
         APP_PREFETCH_AHEAD(r, 128);
         APP_PREFETCH_AHEAD(r, 160);
-        four(l, toL), four(l, toL), four(l, toL), four(l, toL);
-        four(r, toR), four(r, toR), four(r, toR), four(r, toR);
+        storeNext(toL, loadNext(l)), storeNext(toL, loadNext(l));
+        storeNext(toR, loadNext(r)), storeNext(toR, loadNext(r));
     }
+    for (; count >= 2; count -= 2)
+        storeNext(toL, loadNext(l)), storeNext(toR, loadNext(r));
     for (; count > 0; --count)
         four(l, toL), four(r, toR);
     if (rest != 0) // the last four frames, some of them again
@@ -551,16 +556,12 @@ void ReplayWindow::append(const float* const out[2], int count) noexcept
     size = next; // read() had no more to give
 }
 
-bool ReplayWindow::copy(const Head& h, float* const out[2], int count) const noexcept
+int ReplayWindow::find(const Head& h, int count) const noexcept
 {
     const auto offset = h.d - start;
     if (! holds(h) || size < count || offset < 0 || offset > (size - count) * step)
-        return false;
-    const int from = wholeSteps(offset, step);
-    if (from < 0)
-        return false;
-    copyFrames(data[0] + from, data[1] + from, out[0], out[1], count);
-    return true;
+        return -1;
+    return wholeSteps(offset, step);
 }
 
 bool readReplayRange(Head& h, float* const out[2], int count, ReplayWindow& replay) noexcept
@@ -585,11 +586,25 @@ bool readReplayRange(Head& h, float* const out[2], int count, ReplayWindow& repl
     return true;
 }
 
+bool findReplayRange(Head& h, const float* out[2], int count, const ReplayWindow& replay) noexcept
+{
+    if (! replay.holds(h) || ! plainSpan(h, count) || ! usualRounding())
+        return false;
+    const int from = replay.find(h, count);
+    if (from < 0)
+        return false;
+    out[0] = replay.data[0] + from;
+    out[1] = replay.data[1] + from;
+    h.d += count * h.step;
+    return true;
+}
+
 bool copyReplayRange(Head& h, float* const out[2], int count, const ReplayWindow& replay) noexcept
 {
-    if (! replay.holds(h) || ! plainSpan(h, count) || ! usualRounding() || ! replay.copy(h, out, count))
+    const float* from[2];
+    if (! findReplayRange(h, from, count, replay))
         return false;
-    h.d += count * h.step;
+    copyFrames(from[0], from[1], out[0], out[1], count);
     return true;
 }
 

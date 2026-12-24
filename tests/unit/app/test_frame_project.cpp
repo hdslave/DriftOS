@@ -17,6 +17,7 @@
 #include "services/store/Bundle.h"
 #include "services/universal/RawTree.h"
 #include "services/universal/Universal.h"
+#include "unit/app/StickPlatform.h"
 #include "unit/services/FileSizeLimit.h"
 
 #include "base/os/File.h"
@@ -42,65 +43,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-// The headless platform with one removable volume (a USB stick) mounted at `stick`.
-class StickPlatform final : public hal::Platform
-{
-public:
-    StickPlatform(std::unique_ptr<hal::Platform> base, std::vector<fs::path> sticks, bool readOnly, fs::path internal = {})
-        : base_(std::move(base)), storage_(base_->storage(), std::move(sticks), readOnly, std::move(internal))
-    {
-    }
-    std::string_view id() const noexcept override { return base_->id(); }
-    std::string describe() const override { return base_->describe(); }
-    hal::Capabilities caps() const noexcept override { return base_->caps(); }
-    const hal::BoardProfile& board() const noexcept override { return base_->board(); }
-    hal::Clock& clock() noexcept override { return base_->clock(); }
-    hal::AudioSystem& audio() noexcept override { return base_->audio(); }
-    hal::MidiSystem& midi() noexcept override { return base_->midi(); }
-    hal::Storage& storage() noexcept override { return storage_; }
-    hal::Power& power() noexcept override { return base_->power(); }
-    hal::Sensors& sensors() noexcept override { return base_->sensors(); }
-    hal::SystemTuning& tuning() noexcept override { return base_->tuning(); }
-    base::threads::ThreadMap& threadMap() noexcept override { return base_->threadMap(); }
-
-private:
-    class Storage final : public hal::Storage
-    {
-    public:
-        Storage(hal::Storage& base, std::vector<fs::path> sticks, bool readOnly, fs::path internal)
-            : base_(base), sticks_(std::move(sticks)), readOnly_(readOnly), internal_(std::move(internal))
-        {
-        }
-        hal::StoragePaths paths() const override { return base_.paths(); }
-        std::vector<hal::Volume> volumes() override
-        {
-            std::vector<hal::Volume> out;
-            if (! internal_.empty())
-                out.push_back({"internal", "INTERNAL", internal_.string(), "ext4", false, true});
-            for (std::size_t i = 0; i < sticks_.size(); ++i)
-            {
-                hal::Volume v;
-                v.id = "sd" + std::string(1, static_cast<char>('a' + i)) + "1";
-                v.label = sticks_[i].filename() == v.id ? v.id : "STICK " + std::to_string(i + 1);
-                v.mountPoint = sticks_[i].string();
-                v.fileSystem = "vfat";
-                v.removable = true;
-                v.readOnly = readOnly_;
-                out.push_back(std::move(v));
-            }
-            return out;
-        }
-
-    private:
-        hal::Storage& base_;
-        std::vector<fs::path> sticks_;
-        bool readOnly_;
-        fs::path internal_;
-    };
-    std::unique_ptr<hal::Platform> base_;
-    Storage storage_;
-};
-
 fs::path scratch(const std::string& name)
 {
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / ("frame-project-" + name);
@@ -763,7 +705,10 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     INFO(why);
     REQUIRE(ok);
     CHECK(rig.doc->bundle() == current);
-    CHECK(fs::is_regular_file(stick / "My Set.tpkg"));
+    CHECK(fs::is_regular_file(stick / "PIONEER DJ SAMPLER" / "Projects" / "My Set.tpkg")); // where stock lists it
+    CHECK_FALSE(fs::exists(stick / "My Set.tpkg"));
+    const auto listed = rig.src->list(gui::screens::ProjectSort::Name);
+    CHECK(std::ranges::count(listed, "My Set", &gui::screens::ProjectEntry::name) == 1); // and DriftOS's OPEN too
     CHECK_FALSE(fs::exists(rig.doc->projectsDir() / "My Set.tpkg"));
     CHECK(rig.src->wouldReplaceUsbPackage("My Set"));
 
@@ -771,6 +716,36 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     CHECK_FALSE(ok);
     rig.src->savePackage("My Set", done, PackageTarget::ReplaceUsb);
     CHECK(ok);
+}
+
+TEST_CASE("Frame area: SAVE AS PACKAGE uses the stick's own stock folder, whatever its case, and keeps what is in it")
+{
+    using gui::screens::PackageTarget;
+    const auto stick = scratch("usb-stock-package-case");
+    const auto projects = stick / "Pioneer DJ Sampler" / "PROJECTS";
+    fs::create_directories(projects);
+    std::ofstream(projects / "Theirs.prj") << "a stock project";
+    std::ofstream(stick / "Set.tpkg") << "an earlier export";
+    UsbRig rig("save-stock-package-case", {stick});
+    std::string why;
+    REQUIRE(rig.src->usbTargets(why).size() == 1);
+    rig.src->chooseUsbTarget(0);
+    CHECK_FALSE(rig.src->wouldReplaceUsbPackage("Set"));
+    bool ok = false;
+    rig.src->savePackage(
+        "Set",
+        [&](bool saved, std::string message)
+        {
+            ok = saved;
+            why = std::move(message);
+        },
+        PackageTarget::Usb);
+    INFO(why);
+    REQUIRE(ok);
+    CHECK(fs::is_regular_file(projects / "Set.tpkg"));
+    CHECK(fs::file_size(projects / "Theirs.prj") == 15);
+    CHECK(fs::file_size(stick / "Set.tpkg") == 17);
+    CHECK_FALSE(fs::exists(stick / "PIONEER DJ SAMPLER"));
 }
 
 TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB destination")
@@ -786,6 +761,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB desti
             why = std::move(message);
         }, PackageTarget::ReplaceUsb);
         CHECK_FALSE(fs::exists(stick / "Show.tpkg"));
+        CHECK_FALSE(fs::exists(stick / "PIONEER DJ SAMPLER"));
     };
     SECTION("a different stick was mounted at the same path after confirmation")
     {
@@ -942,6 +918,90 @@ struct ProjectDialogHost final : gui::ScreenHost
     gui::DialogRequest dialog;
 };
 } // namespace
+
+TEST_CASE("Frame area: an export is done once the project it came from can come back", "[cut-off]")
+{
+    const auto dir = scratch("export-cut-off");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = GENERATE(true, false);
+    const bool scene = GENERATE(false, true), saved = GENERATE(false, true);
+    CAPTURE(config.autosave, scene, saved);
+    {
+        app::Document doc(config);
+        (void) doc.start(0);
+        app::SampleHost samples(base::threads::ThreadMap {}, dir / "Samples", [&] { return doc.bundle(); });
+        app::AppContext context;
+        context.bus = &doc.bus();
+        context.document = &doc;
+        context.samples = &samples;
+        app::UiRouter router;
+        ProjectDialogHost host(router);
+        context.host = &host;
+        app::registerFrameArea(router, context);
+        auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+        const auto edit = [&](double tempo) {
+            doc.bus().execute(
+                std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), tempo));
+        };
+        const auto exportIt = [&](std::function<void(bool, std::string)> done) {
+            scene ? src.exportScene("Beat", std::move(done)) : src.savePackage("Beat", std::move(done));
+        };
+        edit(101);
+        if (saved)
+            REQUIRE(doc.save());
+        edit(133);
+
+        // No room for the copy: the export is done, and a message to confirm says what is missing.
+        const auto folder = dir / "System" / "autosave";
+        fs::remove_all(folder);
+        fs::create_directories(folder.parent_path());
+        std::ofstream(folder) << "a file where the autosave folder goes";
+        std::string text;
+        bool ok = false;
+        const auto done = [&](bool k, std::string t) { ok = k, text = std::move(t); };
+        const auto frames = [&] {
+            for (int i = 0; i < 2000 && text.empty(); ++i)
+            {
+                doc.frame(100, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        };
+        exportIt(done);
+        samples.workers().drain();
+        CHECK(text.empty());
+        frames();
+        const std::string name = scene ? "Beat.scn" : "Beat.tpkg";
+        CHECK(ok);
+        CHECK(text == "Saved " + name);
+        CHECK(host.message.title == "PROJECT NOT BACKED UP");
+        REQUIRE(host.message.lines.size() == 2);
+        CHECK(host.message.lines[1] == "SAVE the project, and keep the stick in until then.");
+        host.message = {};
+        REQUIRE(fs::remove(folder));
+
+        text.clear();
+        ok = false;
+        exportIt(done);
+        samples.workers().drain();
+        CHECK(text.empty()); // the copy is still being written
+        frames();
+        CHECK(ok);
+        CHECK(text == "Saved " + name);
+
+        text.clear();
+        exportIt(done); // nothing new to back up
+        samples.workers().drain();
+        CHECK(text == "Saved " + name);
+        CHECK(host.message.title.empty());
+        // The stick is taken out here.
+    }
+    app::Document doc(config);
+    (void) doc.start(0);
+    CHECK(doc.bundle().empty() != saved);
+    CHECK(doc.bus().project().settings.tempo == 133);
+    CHECK(doc.bus().dirty());
+}
 
 namespace
 {

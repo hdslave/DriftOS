@@ -38,6 +38,8 @@ std::uint64_t sweepHash(bool patch)
     static constexpr int wog[] = {0, 0, 10, 25, 50, 75, 100};
     static constexpr int sm[] = {0, 35, 70, 100};
     static constexpr int bu[] = {0, 0, 30, 60, 100};
+    constexpr unsigned kSavedCells =
+        model::kGenCellRandom + 1; // EUCLID to RANDOM, before rhythms were added after them
     for (int i = 0; i < 6000; ++i)
     {
         engine::seq::GenSpec s;
@@ -53,7 +55,7 @@ std::uint64_t sweepHash(bool patch)
         s.burst = static_cast<std::uint8_t>(bu[rnd(5)]);
         s.route = static_cast<std::uint8_t>(rnd(3));
         s.seed = static_cast<std::uint8_t>(rnd(3) == 0 ? rnd(17) : 0);
-        s.cell = static_cast<std::uint8_t>(rnd(3) == 0 ? rnd(model::kGenCells) : 0);
+        s.cell = static_cast<std::uint8_t>(rnd(3) == 0 ? rnd(kSavedCells) : 0);
         if (patch)
         {
             s.dest = static_cast<std::uint8_t>(rnd(8));

@@ -1,7 +1,9 @@
 // The UTILITY settings the engine follows besides MIDI (app/MidiHost has those): the touch strip's USER sets (the
 // project's RibbonSettings: each place's target and BOTTOM / TOP VALUE, TOUCH STRIP SETTING), STRIP ACTS ON
 // (ribbon.applyTo), the three REPEAT settings (ZONES, PRIORITY, VELOCITY), PITCH MODE (ribbon.pitchMode), METRONOME VOLUME, RESTART FX LFOS ON PLAY,
-// FIRST PRESS CUTS LOOPS and REPEAT (transport.stopCutsLoops / stopCutsRepeat) and the aftertouch's time stages
+// FIRST PRESS CUTS LOOPS and REPEAT (transport.stopCutsLoops / stopCutsRepeat), PATTERN SWITCH (scene.switchMode), SONG
+// END (arrangement.loop), SCENE BPM (scene.bpmPolicy: only APPLY lets the engine take a scene's tempo by itself),
+// METRONOME MONITOR (transport.metronomeMonitor), INPUT LATENCY (live.inputLatency) and the aftertouch's time stages
 // (AT ATTACK pads.atAttack; the project's AT RELEASE and each place's).
 // Like MidiHost: every frame the wanted state is derived from the settings and the project and only the differences
 // are posted to the engine bridge (so undo and a project open take the same path). Message thread.
@@ -56,6 +58,11 @@ public:
         bool restartLfos = true, scratchDirect = false, user2Xy = false;
         bool stopCutsLoops = true, stopCutsRepeat = true; // FIRST PRESS CUTS LOOPS / REPEAT
         bool repeatFixedVelocity = false;                 // REPEAT VELOCITY: PRESSURE / FIXED
+        bool patternContinues = false;                    // PATTERN SWITCH: RESTART / CONTINUE
+        bool songLoops = false;                           // SONG END: STOP / LOOP
+        bool followSceneBpm = true;                       // SCENE BPM: APPLY (else ASK / IGNORE)
+        int clickMonitor = 0;                             // METRONOME MONITOR: mix::ClickMonitor
+        int inputLatency = 0;                             // INPUT LATENCY, frames
         // AT ATTACK (machine) and AT RELEASE (the project's, each AFTERTOUCH SETTING place's) in ms: −1 = AUTO / the
         // project's (model/AftertouchLaw.h).
         int atAttackMs = 0, atReleaseMs = -1;

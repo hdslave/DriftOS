@@ -85,7 +85,9 @@ bool setFxKnobs(edit::CommandBus&, int slot, int scene, int track, std::span<con
                 std::uint64_t gesture = 0, std::string_view label = "EQ");
 // The option's model value (0 for an option the model does not keep).
 int fxOptionValue(const model::EffectSlot&, std::string_view key) noexcept;
-bool setFxOption(edit::CommandBus&, int slot, int scene, int track, std::string_view key, int value);
+// ignoreSceneBpm: SYNC converts at the project's tempo, which the scene plays at, not at the scene's own.
+bool setFxOption(edit::CommandBus&, int slot, int scene, int track, std::string_view key, int value,
+                 bool ignoreSceneBpm = false);
 
 // SELECT EFFECT PLUGIN: `id` "" = NONE (the slot goes Off). False when unchanged (the slot already hosts `id`).
 bool selectFxPlugin(edit::CommandBus&, int slot, int scene, int track, const std::string& id, const std::string& name,

@@ -45,6 +45,14 @@ struct FakeShell final : surface::ShellPort
     Destination showingNow = Destination::SetSlice;
     bool showingAny = false;
     std::vector<int> hits, slices;
+    std::vector<std::pair<int, int>> asked; // scene / pattern offered for SCENE BPM ASK
+    bool asks = false;
+
+    bool askSceneTempo(int scene, int pattern) override
+    {
+        asked.emplace_back(scene, pattern);
+        return asks;
+    }
 
     void forward(const hal::ControlEvent& e, double) override
     {
@@ -320,6 +328,7 @@ TEST_CASE("surface: SLICE pads show each slice's colour and turn unused pads off
     r.tap(Control::PadModeSlice);
     surface::LampFeed feed;
     feed.sliceColours[0] = 7;
+    feed.sliceColoursPicked = 0b11; // given a PAD COLOR
     feed.sliceColours[1] = 2;
     surface::LampFrame lamps;
     r.router.lamps(lamps, feed, r.now);
@@ -330,29 +339,35 @@ TEST_CASE("surface: SLICE pads show each slice's colour and turn unused pads off
     CHECK(r.shell.slices == std::vector<int> {1});
 }
 
-// SLICE PAD COLOR TRACK COLOR (requested: "a toggle to make the pads the track color"): every pad that holds a slice
-// lights in the selected track's colour; a pad without a slice stays off, and PER SLICE brings the slice colours back.
-TEST_CASE("surface: SLICE PAD COLOR TRACK COLOR lights SLICE pads in the track colour", "[slice][colour]")
+// SLICE PAD COLOR: in TRACK COLOR (the default, as stock) every pad that holds a slice lights in the selected track's
+// colour, PER SLICE brings the colours by slice number back, and a slice's own PAD COLOR shows in both.
+TEST_CASE("surface: SLICE pads light in the track's colour unless PER SLICE is on or a slice has its own", "[slice][colour]")
 {
     Rig r;
     r.tap(Control::PadModeSlice);
     surface::LampFeed feed;
     feed.sliceColours[0] = 7;
     feed.sliceColours[1] = 2;
-    const auto lampsWith = [&](bool trackColour) {
-        auto o = r.router.options();
-        o.sliceTrackColour = trackColour;
-        r.router.setOptions(o);
+    const auto lampsNow = [&] {
         surface::LampFrame lamps;
         r.router.lamps(lamps, feed, r.now);
         return lamps;
     };
-    const auto track = lampsWith(true);
+    const auto track = lampsNow();
     CHECK(track[Control::Pad1].rgb == surface::ledColour(0)); // track 1's default PAD COLOR (RED)
     CHECK(track[Control::Pad2].rgb == surface::ledColour(0));
     CHECK(track[Control::Pad1].mode != surface::LampMode::Off);
     CHECK(track[Control::Pad3].mode == surface::LampMode::Off);
-    const auto perSlice = lampsWith(false);
+
+    feed.sliceColoursPicked = 0b10;
+    const auto picked = lampsNow();
+    CHECK(picked[Control::Pad1].rgb == surface::ledColour(0));
+    CHECK(picked[Control::Pad2].rgb == surface::ledColour(2));
+
+    auto o = r.router.options();
+    o.sliceTrackColour = false;
+    r.router.setOptions(o);
+    const auto perSlice = lampsNow();
     CHECK(perSlice[Control::Pad1].rgb == surface::ledColour(7));
     CHECK(perSlice[Control::Pad2].rgb == surface::ledColour(2));
 }
@@ -1862,6 +1877,24 @@ TEST_CASE("SCENE mode: a scene key shows its patterns, a pattern key commits (SC
     CHECK(r.perf.pendingPattern() == 1);
     r.tap(Control::Scene);
     CHECK(r.router.steps().mode() == surface::KeyMode::Off);
+}
+
+TEST_CASE("SCENE mode: SCENE BPM ASK takes the switch to another scene, not to a pattern of this one")
+{
+    Rig r;
+    r.shell.asks = true;
+    r.tap(Control::Scene);
+    r.tap(Control::Step3);
+    r.tap(Control::Step2);
+    CHECK(r.shell.asked == std::vector<std::pair<int, int>> {{2, 1}});
+    CHECK(r.perf.pendingScene() == -1); // the shell switches after the answer
+    r.tap(Control::Scene);
+    r.tap(Control::Scene);
+    r.tap(Control::Step1);
+    r.tap(Control::Step4);
+    CHECK(r.shell.asked.size() == 1);
+    CHECK(r.perf.pendingScene() == 0);
+    CHECK(r.perf.pendingPattern() == 3);
 }
 
 TEST_CASE("SHIFT + PATTERN: pattern-length mode on the step and BAR keys (SCN-011)")
