@@ -562,16 +562,26 @@ int setStepSlice(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, i
 
 int clearLocks(edit::CommandBus& bus, TrackPattern at, int slot, int step)
 {
-    const auto& now = patternOf(bus.project(), at);
-    model::Pattern next = now;
-    const auto t = static_cast<unsigned>(at.track & (base::kTracks - 1));
-    const auto n = std::erase_if(next.locks, [&](const model::StepLock& l) {
-        return l.track == t && ! stepNoteLock(l.slot) && static_cast<int>(l.slot) == slot && (step < 0 || l.step == step);
-    });
-    if (n == 0)
+    if (step >= base::kStepsPerPattern)
         return 0;
+    return clearLocks(bus, at, slot, step < 0 ? ~base::StepMask {} : base::stepBit(step));
+}
+
+int clearLocks(edit::CommandBus& bus, TrackPattern at, int slot, const base::StepMask& steps, bool apply)
+{
+    const auto& now = patternOf(bus.project(), at);
+    const auto t = static_cast<unsigned>(at.track & (base::kTracks - 1));
+    const auto goes = [&](const model::StepLock& l) {
+        return l.track == t && ! stepNoteLock(l.slot) && static_cast<int>(l.slot) == slot &&
+               l.step < steps.size() && steps[l.step];
+    };
+    const auto n = static_cast<int>(std::ranges::count_if(now.locks, goes));
+    if (n == 0 || ! apply)
+        return n;
+    model::Pattern next = now;
+    std::erase_if(next.locks, goes);
     commit(bus, at, std::move(next), "CLEAR MOTION", edit::Coalesce::No);
-    return static_cast<int>(n);
+    return n;
 }
 
 int clearAllLocks(edit::CommandBus& bus, TrackPattern at)

@@ -7,6 +7,7 @@
 #include "app/EngineHost.h"
 #include "app/views/track/TrackShared.h"
 #include "domain/FxEdits.h"
+#include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
@@ -368,6 +369,16 @@ void FxKeys::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std:
                                                            edit::Coalesce::Yes));
     }
     shared_.bus().execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
+}
+
+int FxKeys::clearLocks(std::string_view key, std::uint16_t scope, base::StepMask steps, bool apply)
+{
+    const auto* e = find(key);
+    if (e == nullptr || ! e->spec.lockable || e->def == nullptr)
+        return 0;
+    return domain::clearLocks(shared_.bus(),
+                              {scope >> 4 & (base::kScenes - 1), shared_.pattern(), scope & (base::kTracks - 1)},
+                              static_cast<int>(lockSlotOf(e->slot, e->def->k)), steps, apply);
 }
 
 int FxKeys::lockEndOf(std::string_view key, std::uint16_t scope, int step) const

@@ -142,6 +142,8 @@ void moveNoteLengths(const model::Project&, const edit::StepAt&, double length,
 // MOTION (motion/Commands.md): one step's lock of a slot, a slot's every lock, or every lock of the track (no slot)
 // in the pattern. These operations and lockedSlots skip sequencer note data. Returns the number removed.
 int clearLocks(edit::CommandBus&, TrackPattern, int slot, int step = -1);
+// The same for the steps of `steps`. `apply` false only counts them.
+int clearLocks(edit::CommandBus&, TrackPattern, int slot, const base::StepMask& steps, bool apply = true);
 int clearAllLocks(edit::CommandBus&, TrackPattern);
 // Bit s = lock slot s holds a lock of the track on a step < length (as BAR MODE plays it); steps: bit n = step n holds
 // one; high: bit s − 64 = slot s (64–127, the GRAIN knobs) holds one.

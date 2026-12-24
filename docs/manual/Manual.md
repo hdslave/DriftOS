@@ -344,7 +344,8 @@ A parameter lock recalls a control value at a particular step. The ordinary knob
 
 1. Select the snare on HOME. **Hold its occupied step 13 first** and turn PITCH a little higher. Release. Let the bar run twice. Step 5 should keep its original pitch.
 2. Open TRACK MENU > AUTOMATION. Find the pitch lane. Push the selector to enlarge a lockable lane. Select the point and use **CLEAR STEP** to remove it. A push on an occupied point clears it. BACK returns to the lanes.
-3. For a longer change, hold a step with a mixer lock and tap its locked strip column. Read the end mode under the value. Each tap cycles the available choices.
+3. To take off one lock from any page, hold its step, then hold SHIFT and tap the locked readout on the knob strip. With several steps held, that control's lock comes off each of them. The other locks, the trigger and the step's own notes stay. On a second page of knobs that SHIFT opens, a lock with end modes, such as MIX of DYNAMIC EQ, changes its mode instead. Clear that one in AUTOMATION, as in step 2. External Synth tracks have no lanes for their effects there.
+4. For a longer change, hold a step with a mixer lock and tap its locked strip column. Read the end mode under the value. Each tap cycles the available choices.
 
 | STEP | Return at the next local step without a lock for that control. Note-specific changes use this behaviour. |
 | LATCH | Keep the setting until the next lock on that control, a transport start or stop, or a pattern or scene change. Try it on VOLUME, PAN, SEND AMOUNT or MUTE. |
@@ -1595,6 +1596,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | SHIFT + BAR 1-4 | Reach bars 5-8 in eight-bar mode. |
 | SHIFT then step | Copy a step, then paste to following keys while SHIFT remains held. |
 | Held step then knob | Set a lock. Add SHIFT after the step for the alternate strip. |
+| Held step, then SHIFT + tap a locked readout | Take that lock off. |
 | SLICE: held step then pad | Put that slice on the step. |
 | SCALE: held step then pad | Put that pitch on the step. |
 | SHIFT + selector push on Sample HOME | BROWSE. |

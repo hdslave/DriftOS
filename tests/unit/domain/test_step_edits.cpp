@@ -371,6 +371,7 @@ TEST_CASE("domain: MOTION clears a step's lock, a lane, or every lane of the tra
     CHECK(domain::clearLocks(bus, kAt, volume, 3) == 1);
     CHECK(bus.project().scenes[1].patterns[2].lock(3, 5, model::LockSlot::Volume) == nullptr);
     CHECK(domain::clearLocks(bus, kAt, volume, 3) == 0); // nothing there: no command
+    CHECK(domain::clearLocks(bus, kAt, volume, base::kStepsPerPattern) == 0);
     CHECK(domain::clearLocks(bus, kAt, volume) == 1);
     CHECK(domain::clearAllLocks(bus, kAt) == 2);
     CHECK(bus.project().scenes[1].patterns[2].lock(9, 6, model::LockSlot::Volume) != nullptr);

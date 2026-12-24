@@ -589,6 +589,18 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
     bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
 }
 
+int ModelParamSource::clearLocks(std::string_view key, std::uint16_t scope, base::StepMask steps, bool apply)
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+        return fallback_ != nullptr ? fallback_->clearLocks(key, scope, steps, apply) : 0;
+    const auto s = scopeOf(*p, scope);
+    if (! p->lockSlot || pattern_ == nullptr || ! s.isTrack())
+        return 0;
+    return domain::clearLocks(bus_, {s.scene.value(), *pattern_, s.track.value()}, static_cast<int>(*p->lockSlot),
+                              steps, apply);
+}
+
 std::string_view ModelParamSource::motionKey(std::string_view key, std::uint16_t scope) const
 {
     if (model::pluginmotion::isKey(key))

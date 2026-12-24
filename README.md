@@ -514,8 +514,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   device's effect knob a third tap gives RING: at the next step the effect's input goes back to the knob value while
   its tail keeps ringing with the locked values, so a delay throw keeps echoing. The mode is shown under the value.
   VOLUME, PAN, SEND AMOUNT and MUTE take STEP and LATCH; the effect knobs of all six devices take all three (PLUGIN FX
-  and ANALOG FILTER CTRL end as STEP). A value edit keeps the mode, and each tap is one undo step. When an insert knob's lock ends, a continuous knob
-  glides back over about 11 ms instead of jumping.
+  and ANALOG FILTER CTRL end as STEP). A value edit keeps the mode, and each tap is one undo step. To take a lock off,
+  hold the step, then hold SHIFT and tap the locked column: only that parameter's lock goes, from every held step.
+  The step's own notes stay. On a second page of knobs that SHIFT opens, a lock with end modes, such as DYNAMIC EQ's
+  MIX, changes its mode instead. AUTOMATION clears that one, except on External Synth tracks, whose effects have no
+  lanes there.
+  When an insert knob's lock ends, a continuous knob glides back over about 11 ms instead of jumping.
 - **MUTE / SOLO MEMORY** in UTILITY, from tristantinus's EMBER16: PATTERN, the
   default, keeps mutes and solos with the playing pattern. SCENE keeps them for the whole scene. Saved projects play
   the same in both modes; the setting only decides where the next mute or solo is stored. In SCENE, unmuting a track

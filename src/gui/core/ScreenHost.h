@@ -89,6 +89,13 @@ public:
         for (const auto& e : edits)
             setLock(e.key, scope, e.step, e.value);
     }
+    // Takes the locks of `key` off the steps of `steps` (bit s − 1 = step s) as one undo step and returns how many there
+    // were; `apply` false only counts them. The locks that make up a step's notes stay (domain::stepNoteLock): 0.
+    virtual int clearLocks(std::string_view key, std::uint16_t scope, base::StepMask steps, bool apply = true)
+    {
+        (void) key, (void) scope, (void) steps, (void) apply;
+        return 0;
+    }
     // Apply an encoder turn to each held step, starting from its own lock or the track value.
     void turnStepLocks(std::string_view key, std::uint16_t scope, base::StepMask heldSteps, const ColumnSpec&,
                        int detents, bool fine);
