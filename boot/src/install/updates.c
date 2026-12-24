@@ -658,44 +658,15 @@ static void read_asked(const char* stick, Names* asked)
     free(text);
 }
 
-/* What was put aside goes back where nothing took its place. A program goes back as a whole or not at all. */
-static void put_back(const char* aside, const char* place, int is_top)
+/* Linux found an error on the drive and made it read-only. More writing can make it worse. */
+static int must_be_repaired(int has_errors, Notes* notes)
 {
-    Names names = {NULL, 0};
-    Path from, to;
-    names_of(&names, aside);
-    for (int i = 0; i < names.count; i++)
-    {
-        const char* name = names.items[i];
-        if (join(from, aside, name) != 0 || join(to, place, name) != 0)
-            continue;
-        if (! exists(to))
-            (void) move_there(from, to);
-        else if (is_top && (same_name(name, "apps") || same_name(name, "Plugins")))
-            put_back(from, to, 0);
-    }
-    names_free(&names);
-}
-
-/* Renames begin only when both copies of the plan are on the drive. If plan.txt is there and neither is whole, some may be
- * done, and nobody knows which. So they are undone as far as that goes, and the next update does not delete the rest. */
-static void drop_damaged_plan(const char* stick)
-{
-    Path plan, other, aside;
-    if (join(plan, stick, PLAN) != 0 || join(other, stick, PLAN_COPY) != 0 || join(aside, stick, REPLACED) != 0)
-        return;
-    if (exists(plan) && exists(aside))
-    {
-        boot_log("the plan of an update is damaged. What it replaced goes back, or stays in " OWN);
-        put_back(aside, stick, 1);
-        remove_empty_folders(aside);
-        if (exists(aside) && give_way(aside) != 0)
-            return;
-    }
-    if (exists(plan))
-        (void) remove_file(plan);
-    if (exists(other))
-        (void) remove_file(other);
+    if (! has_errors)
+        return 0;
+    boot_log("Linux found an error on the stick. Nothing more is written.");
+    *notes->samples = 0;
+    snprintf(notes->problem, sizeof notes->problem, "The stick has an error. Repair the stick on a computer. Updates wait until then.");
+    return 1;
 }
 
 void install_all(const char* stick, int ask_again, Progress progress, Notes* notes)
@@ -706,10 +677,12 @@ void install_all(const char* stick, int ask_again, Progress progress, Notes* not
     memset(notes, 0, sizeof *notes);
     use_stick(stick);
     /* A program may have made the stick read-only so that it can be pulled. Then only something to install opens it. */
-    const int closed = stick_is_closed();
-    if (! closed && join(path, stick, UPDATES) == 0)
+    const int waits = plan_waits(stick), has_errors = stick_has_errors();
+    if (! waits && must_be_repaired(has_errors, notes))
+        return;
+    if (! stick_is_closed() && join(path, stick, UPDATES) == 0)
         (void) make_folders(path);
-    if (plan_waits(stick))
+    if (waits)
     {
         if (progress)
             progress("Finishing an update", 0);
@@ -718,15 +691,18 @@ void install_all(const char* stick, int ask_again, Progress progress, Notes* not
             updates.installed += *notes->news != 0;
         else if (plan_waits(stick))
         {
-            (void) stay_writable();
+            (void) must_be_repaired(stick_has_errors(), notes);
             return;
         }
-        else
-            makes_room = 1; /* it had not begun: the same update is checked again below */
+        if (must_be_repaired(has_errors, notes)) /* only what was half done is done now */
+            return;
+        /* else it had not begun: the same update is checked again below */
     }
-    else
-        drop_damaged_plan(stick);
+    repair(1);
+    if (! waits)
+        plan_drop_damaged(stick);
     clear_away(STAGING); /* what an update that was cut off before its plan was unpacking */
+    repair(0);
     if (join(path, stick, LIST) == 0 && is_file(path))
         set_up_stick(&updates);
     if (! ask_again)
@@ -737,7 +713,7 @@ void install_all(const char* stick, int ask_again, Progress progress, Notes* not
     }
     if (join(path, stick, UPDATES) == 0)
         names_of(&names, path);
-    for (int i = 0; i < names.count && ! plan_waits(stick); i++)
+    for (int i = 0; i < names.count && ! plan_waits(stick) && ! stick_has_errors(); i++)
         install_item(&updates, names.items[i], 0);
     if (! plan_waits(stick) && join(path, stick, "apps/driftos/app.ini") == 0 && is_file(path) && plan_older_settings(stick))
         (void) plan_apply(stick, 0, notes);
@@ -745,8 +721,7 @@ void install_all(const char* stick, int ask_again, Progress progress, Notes* not
         snprintf(notes->news, sizeof notes->news, "%d updates are installed", updates.installed);
     names_free(&names);
     names_free(&updates.asked);
-    if (! closed || updates.installed)
-        (void) stay_writable();
+    (void) must_be_repaired(stick_has_errors(), notes);
 }
 
 void install_samples(const char* stick, int yes, Progress progress, Notes* notes)
@@ -760,7 +735,7 @@ void install_samples(const char* stick, int yes, Progress progress, Notes* notes
         install_item(&updates, name, 1);
         if (! updates.installed)
             (void) names_add(&could_not_add, name);
-        (void) stay_writable();
+        (void) must_be_repaired(stick_has_errors(), notes);
         return;
     }
     Path path;

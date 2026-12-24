@@ -33,7 +33,7 @@ PAIRS = int(os.environ.get("CUTS", "60"))  # how often the power is cut twice. B
 # Two files that releases of DriftOS had among their manuals: src/install/manuals.h knows them by their content
 MANUAL = b"audio_filter_return_headroom=0\n"
 LICENCE = (SOURCES.parents[1] / "third_party/zlib/LICENSE").read_bytes()
-MINE = {"PIONEER DJ SAMPLER/Projects/song/project.dat": b"mine", "PIONEER DJ SAMPLER/Samples/kick.wav": b"kick",
+MINE = {"PIONEER DJ SAMPLER/Projects/song/project.dat": b"a project", "PIONEER DJ SAMPLER/Samples/kick.wav": b"kick",
         "Plugins/Mine/Other.clap": plugin(b"other"), "data/sp16app/settings.ini": b"ember", "holiday.jpg": b"photo"}
 
 
@@ -834,12 +834,28 @@ class Updates(unittest.TestCase):
         self.good()
         self.is_installed(new)
         # They put a file beside the program: in the old version, where there is none for the moment, or in the new one
-        for when in (lambda: bool(self.plan()), lambda: self.done("old"), lambda: self.done(*swapped)):
+        gone = lambda: self.plan() and not self.done("old") and not self.exists("apps/driftos")  # and the mark is not set yet
+        for when in (lambda: bool(self.plan()), gone, lambda: self.done("old"), lambda: self.done(*swapped)):
             on_a_computer(when, lambda: write(self.stick / "apps/driftos/songs/later.txt", "later"))
             self.good()
             self.is_installed(new)
             self.assertIn(b"later", tree(self.stick).values())
             self.assertEqual(self.content("apps/driftos/mine.txt"), b"mine")
+        # They put a file there and take away what was unpacked. The old version cannot go back, and still nothing is lost
+        new = driftos(plugins={})
+        on_a_computer(lambda: self.done("old"), lambda: (shutil.rmtree(self.stick / "data/bootmenu/update/files"),
+                                                         write(self.stick / "apps/driftos/songs/later.txt", "later")))
+        for version in ("0.0.8", "0.0.9", "0.0.10"):
+            self.good()
+            self.assertEqual(self.content("apps/driftos/driftos"), driftos(version)["app/driftos"])
+            self.assertLessEqual({b"mine", b"later"}, set(tree(self.stick).values()))
+            self.drop(driftos("0.0.9" if version == "0.0.8" else "0.0.10", plugins={}))
+        # They delete the launcher's folder when the new version has its name and nothing else yet
+        on_a_computer(lambda: self.done("old") and self.exists("apps/driftos") and not os.listdir(self.stick / "apps/driftos"),
+                      lambda: shutil.rmtree(self.stick / "data/bootmenu/update"))
+        self.good()
+        self.is_installed(new)
+        self.assertEqual(self.content("apps/driftos/mine.txt"), b"mine")
         # They delete the launcher's folder
         on_a_computer(lambda: self.done("old"), lambda: shutil.rmtree(self.stick / "data/bootmenu/update"))
         self.good()
@@ -957,7 +973,7 @@ class Updates(unittest.TestCase):
                 if what not in ("old", "new", "over") or not (self.stick / paths[0]).exists() or \
                         (what != "over" and (self.stick / paths[1]).exists()):
                     continue
-                a, b = (self.stick / path for path in paths)
+                a, b = (self.stick / path for path in paths[:2])
                 b.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(a, b) if a.is_dir() else shutil.copy(a, b)
                 half.add(line)
@@ -1157,6 +1173,93 @@ class UpdatesOnFat(Updates):
         self.assertNotIn(read_only, Path("/proc/mounts").read_text())
         self.assertIn("the stick was read-only: it is open for writing again", self.log)
         self.assertNotIn("damaged", self.log)
+        # The program may do it where its own folder is mounted
+        own = self.folder / "root-data"
+        own.mkdir()
+        subprocess.run(["mount", "--bind", str(self.stick / "data"), str(own)], check=True)
+        self.addCleanup(subprocess.run, ["umount", str(own)], check=True)
+        self.drop(driftos("0.0.9"))
+        subprocess.run(["mount", "-o", "remount,ro", str(own)], check=True)
+        self.assertTrue(self.is_closed())
+        self.assertEqual(self.good(), "DriftOS 0.0.9 is installed")
+
+    def is_closed(self):
+        return f" {self.stick} vfat ro," in Path("/proc/mounts").read_text(encoding="utf-8")
+
+    def another_stick(self, files):
+        self.fat.unmount()
+        self.fat.format().mount()
+        self.only(MINE | {"autoexec.bin": b"this menu"} | files)
+        self.drop(driftos())
+
+    def damaged(self, content):
+        self.fat.unmount()
+        self.fat.damage(content)
+        self.fat.mount()
+
+    def repaired(self):
+        self.fat.unmount()
+        self.fat.repair()
+        self.fat.mount()
+
+    def stops(self):
+        """What is on the stick, when it is read-only at the end and the menu says why"""
+        self.run_it()
+        self.assertIn("Repair the stick on a computer", self.said["problem"])
+        self.assertTrue(self.is_closed())
+        return self.fat.copy(self.folder / "left").image.read_bytes()
+
+    def test_an_update_stops_at_an_error_on_the_stick(self):
+        """Linux makes a stick read-only when it finds an error on it. Nothing opens it again, because that can cost more files."""
+        kerf, manual = plugin(b"kerf 1" * 500), b"no manual, and longer than a cluster" * 100
+        old = {"apps/driftos/driftos": program(version="0.0.7"), "apps/driftos/mine.txt": b"mine"}
+        new = driftos()
+        # An old plug-in has the error: it is seen before anything is replaced
+        self.another_stick({"Plugins/Kerf.clap": kerf} | old)
+        self.damaged(kerf)
+        left = self.stops()
+        self.assertEqual({k: self.content(k) for k in old}, old)
+        self.assertTrue(self.exists("updates/driftos-0.0.8.zip"))
+        self.assertFalse(self.exists("data/bootmenu/update/plan.txt"))
+        self.assertEqual(self.stops(), left)  # not even at the next start
+        self.mine()
+        self.repaired()
+        self.good()
+        self.assertEqual(self.content("apps/driftos/driftos"), new["app/driftos"])
+        # A document has it, and the update meets it in its last steps: the new program is there, and the rest waits
+        self.another_stick({"PluginDocs/Kerf-docs/README.md": manual} | old)
+        self.damaged(manual)
+        left = self.stops()
+        self.assertEqual(self.content("apps/driftos/driftos"), new["app/driftos"])
+        self.assertEqual(self.content("apps/driftos/mine.txt"), b"mine")
+        self.assertTrue(self.exists("data/bootmenu/update/plan.txt"))
+        self.mine()
+        self.repaired()
+        self.good()
+        self.assertEqual(self.content("apps/driftos/mine.txt"), b"mine")
+        self.assertFalse(self.exists("data/bootmenu/update") or self.exists("updates/driftos-0.0.8.zip"))
+
+    def test_an_error_that_was_there_before_the_start(self):
+        manual = b"a text of somebody, longer than a cluster" * 100
+        old = {"apps/driftos/driftos": program(version="0.0.7"), "apps/driftos/mine.txt": b"mine"}
+        for when in (None, lambda: self.done("old")):  # with a new ZIP, and with an update that a cut left without a program
+            self.another_stick({"Texts/a.txt": manual} | old)
+            if when:
+                self.pull_until(when)
+                self.assertFalse(self.exists("apps/driftos"))
+            self.damaged(manual)
+            with self.assertRaises(OSError):
+                self.content("Texts/a.txt")
+            self.assertTrue(self.is_closed())
+            self.run_it()
+            self.assertIn("Repair the stick on a computer", self.said["problem"])
+            self.assertEqual(self.is_closed(), when is None)
+            self.assertEqual(self.content("apps/driftos/driftos"), driftos()["app/driftos"] if when else old["apps/driftos/driftos"])
+            self.assertEqual(self.content("apps/driftos/mine.txt"), b"mine")
+            self.assertEqual(self.exists("updates/driftos-0.0.8.zip"), when is None)
+            self.repaired()
+            self.good()
+            self.is_installed(driftos())
 
     def test_a_long_name_is_never_there_by_half(self):
         """It has several entries, and they can be in two sectors. With this many every way to divide them is among them."""

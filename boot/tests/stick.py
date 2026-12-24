@@ -1,5 +1,6 @@
 """Made-up programs, plug-ins and sticks for the launcher's tests."""
 import io
+import re
 import struct
 import subprocess
 import tempfile
@@ -121,6 +122,24 @@ class Fat:
     def copy(self, image):
         subprocess.run(["cp", "--sparse=always", str(self.image), str(image)], check=True)
         return Fat(image, self.folder)
+
+    def damage(self, content):
+        """The file with this content loses its second cluster: the stick has a real error. Not while it is mounted."""
+        with open(self.image, "r+b") as f:
+            image = f.read()
+            reserved, tables, sectors = (int.from_bytes(image[at:at + size], "little") for at, size in ((14, 2), (16, 1), (36, 4)))
+            data = (reserved + tables * sectors) * 512
+            for found in re.finditer(re.escape(content), image[data:]):  # what was deleted is still there, but its cluster is free
+                entry = reserved * 512 + (found.start() // 512 + 2) * 4
+                if any(image[entry:entry + 4]):
+                    for table in range(tables):
+                        f.seek(entry + table * sectors * 512)
+                        f.write(b"\0\0\0\0")
+                    return
+        raise AssertionError("no file has this content")
+
+    def repair(self):
+        subprocess.run(["fsck.vfat", "-a", str(self.image)], capture_output=True, check=False)
 
     def faults(self):
         """What a repair would find, except space that belongs to nobody, the rest of a long name that is gone, and the mark of

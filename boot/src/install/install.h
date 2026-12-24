@@ -30,6 +30,8 @@ typedef char Path[PATH_LEN];
 void use_stick(const char* stick); /* first of all */
 int stay_writable(void);            /* 1 when the stick was read-only, and is open for writing again */
 int stick_is_closed(void);          /* it is read-only */
+int stick_has_errors(void);         /* Linux made it read-only, and it stays so */
+void repair(int begins);            /* 1, then 0: what is between puts right what a cut left */
 int join(char* to, const char* folder, const char* name); /* 0 when it fits */
 int is_folder(const char* path);
 int is_file(const char* path);
@@ -222,6 +224,7 @@ int plan_older_settings(const char* stick); /* settings from where DriftOS 0.0.7
 int path_is_inside(const char* path); /* for a path of a plan: it never leads out of the stick */
 int plan_save(const char* stick, const char* file, const char* text);
 int plan_waits(const char* stick);
+void plan_drop_damaged(const char* stick); /* when plan_waits() says no: a plan that nobody can read */
 /* 0 done. -1 not finished: while plan_waits() the next start goes on, else the stick is as it was. `resumed`: after a cut */
 int plan_apply(const char* stick, int resumed, Notes* notes);
 

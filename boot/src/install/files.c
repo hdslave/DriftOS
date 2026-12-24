@@ -139,12 +139,48 @@ int stick_is_closed(void)
     return is_closed(&options);
 }
 
-/* A program may have made the stick read-only so that it can be pulled. Linux itself does it when it meets a file whose
- * end is missing, even while it deletes that very file. */
+/* A program makes the stick read-only so that it can be pulled. Linux does it when it finds an error on the drive, and then
+ * only the drive is marked. A program marks a folder where the drive is mounted too: the stick, or its own below that.
+ * /proc/self/mountinfo has both marks. */
+static int is_closed_by_linux(void)
+{
+    char *line = NULL, stick[24] = "", drive[24], at[PATH_LEN], how[8];
+    size_t size = 0;
+    int by_program = 0;
+    FILE* f = fopen("/proc/self/mountinfo", "r");
+    for (int pass = 0; f && pass < 2; pass++, rewind(f))
+        while (getline(&line, &size, f) > 0)
+            if (sscanf(line, "%*s %*s %23s %*s %511s %7[^, ]", drive, at, how) == 3)
+            {
+                if (! pass && ! strcmp(at, stick_path))
+                    strcpy(stick, drive);
+                else if (pass && ! strcmp(drive, stick) && ! strcmp(how, "ro"))
+                    by_program = 1;
+            }
+    if (f)
+        fclose(f);
+    free(line);
+    return *stick && ! by_program && stick_is_closed();
+}
+
+/* What a cut left half done looks like an error to Linux: one file with two names, or one without its end. Only while
+ * exactly that is put right does the stick open again after an error. */
+static int repairs;
+
+void repair(int begins)
+{
+    repairs += begins ? 1 : -1;
+}
+
+int stick_has_errors(void)
+{
+    return ! repairs && is_closed_by_linux();
+}
+
 int stay_writable(void)
 {
     unsigned long options = 0;
-    if (! is_closed(&options))
+    if (! is_closed(&options) || stick_has_errors())
         return 0;
     const int result = mount("none", stick_path, NULL, MS_REMOUNT | options, NULL);
     boot_log("the stick was read-only: %s", result ? strerror(errno) : "it is open for writing again");
@@ -320,11 +356,11 @@ int remove_tree(const char* path)
 
 void clear_away(const char* inner)
 {
-    Path path, damaged;
+    Path path, own, damaged;
     if (join(path, stick_path, inner) != 0 || ! exists(path) || remove_tree(path) == 0)
         return;
     boot_log("%s cannot be deleted. Repair the stick on a computer.", inner);
-    if (join(damaged, stick_path, OWN) == 0 && free_name(damaged, strdupa(damaged), "damaged") == 0)
+    if (join(own, stick_path, OWN) == 0 && free_name(damaged, own, "damaged") == 0)
         (void) move_file(path, damaged);
 }
 
@@ -409,10 +445,10 @@ int free_name(char* to, const char* folder, const char* name)
 
 int give_way(const char* path)
 {
-    Path folder;
+    Path folder, free_one;
     snprintf(folder, sizeof folder, "%s", path);
     *strrchr(folder, '/') = 0;
-    return free_name(folder, strdupa(folder), base_name(path)) != 0 ? -1 : move_file(path, folder);
+    return free_name(free_one, folder, base_name(path)) != 0 ? -1 : move_file(path, free_one);
 }
 
 int real_name(char* to, size_t size, const char* folder, const char* name)
@@ -536,8 +572,12 @@ int replace_text(const char* path, const char* text)
 {
     Path next;
     Out out;
-    if (snprintf(next, sizeof next, "%s.new", path) >= (int) sizeof next || finish_move(next, path) < 0 || remove_file(next) != 0 ||
-        out_open(&out, next) != 0)
+    if (snprintf(next, sizeof next, "%s.new", path) >= (int) sizeof next)
+        return -1;
+    repair(1); /* one that is there is from a cut */
+    const int left = finish_move(next, path) < 0 || remove_file(next) != 0;
+    repair(0);
+    if (left || out_open(&out, next) != 0)
         return -1;
     sync_parent(next);
     int result = out_write(&out, text, strlen(text));

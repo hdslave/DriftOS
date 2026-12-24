@@ -52,7 +52,8 @@ cut damages the first. FAT32 can be left with one file under two names in betwee
 single change, and on a real FAT32 stick a second time while the next start repairs it.
 
 A stick that a program made read-only, as EMBER16's USB STOP does, is only opened for writing when there is something to
-install.
+install. Linux makes a stick read-only itself when it finds an error on it. Then updates stop, the stick stays read-only, and
+the menu asks to repair it on a computer. Only what a cut left half done is still finished.
 
 DriftOS's settings from before `data/` (`driftos-data/`) move there once. EMBER16's stay in `sp16app-data/` where a
 stick has that folder, because EMBER16's own launcher looks for them there. Manuals that DriftOS releases up to 0.0.7 put

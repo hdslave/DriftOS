@@ -2,7 +2,7 @@
  *
  *   say TEXT               what the user reads when it is done
  *   old A B                A, an old version, goes to B, so that its place is free
- *   new A B                A, the new version, goes to B
+ *   new A B [FILE]         A, the new version, goes to B. FILE is in it, so B with it is the new version
  *   over A B               the file A replaces the file B in one step
  *   keep A B               what the user added to A, the old version of a folder, goes to B, the new one
  *   delete A BYTES SUM     A was installed and goes, if it is still that very file
@@ -64,6 +64,13 @@ static void step(Plan* plan, const char* what, const char* a, const char* b)
         fail(plan, "has a path that this menu cannot use: %.100s", a); /* apply.c would refuse it at every start */
     snprintf(line, sizeof line, "%s%s%s%s%s\n", what, a ? "\t" : "", a ? a : "", b ? "\t" : "", b ? b : "");
     add(plan, line);
+}
+
+static void step_new_folder(Plan* plan, const char* new, const char* place, const char* file)
+{
+    if (! path_is_inside(new) || ! path_is_inside(place) || ! path_is_inside(file))
+        fail(plan, "has a path that this menu cannot use: %.100s", place);
+    add(plan, "new\t"), add(plan, new), add(plan, "\t"), add(plan, place), add(plan, "\t"), add(plan, file), add(plan, "\n");
 }
 
 static void step_delete(Plan* plan, const char* path, long long bytes, const Hash hash)
@@ -142,12 +149,20 @@ static int fits_below(void* to, const char* file, long long size)
     return join(path, to, file);
 }
 
+static int first_file(void* to, const char* file, long long size)
+{
+    (void) size;
+    snprintf(to, PATH_LEN, "%s", file);
+    return 1;
+}
+
 static void replace_folder(Plan* plan, const char* new, const char* place)
 {
-    Path there, path, old;
+    Path there, path, old, file = "";
     on_stick(plan, there, place), on_stick(plan, path, new), aside(plan, old, place);
     if (plan->failed || same_name(new, place) || same_content(path, there))
         return;
+    (void) walk(path, DEEPEST, first_file, file);
     if (is_folder(there))
     {
         on_stick(plan, path, old);
@@ -156,7 +171,7 @@ static void replace_folder(Plan* plan, const char* new, const char* place)
     }
     if (exists(there))
         step(plan, "old", place, old);
-    step(plan, "new", new, place);
+    step_new_folder(plan, new, place, file);
     if (is_folder(there))
         step(plan, "keep", old, place);
 }

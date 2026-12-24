@@ -92,10 +92,10 @@ int path_is_inside(const char* path)
 /* ---- one step ---- */
 typedef struct
 {
-    const char *what, *from, *to, *sum;
+    const char *what, *from, *to, *last;
 } Step;
 
-typedef char Line[2 * PATH_LEN + 128];
+typedef char Line[3 * PATH_LEN + 128];
 
 /* Returns the next line, or NULL when there is no step in this one. */
 static const char* read_step(Step* step, const char* line, Line copy)
@@ -183,6 +183,13 @@ static int delete_same(const char* path, const char* size, const char* sum)
     return remove_file(path);
 }
 
+/* What a `new` brought, and not something that somebody put there since */
+static int has_come(const char* to, const char* file)
+{
+    Path path;
+    return ! drop_nothing(to) && (file ? join(path, to, file) == 0 && exists(path) : exists(to));
+}
+
 static int run(const char* stick, const Step* s, int doubt)
 {
     Path a, b, split;
@@ -191,7 +198,7 @@ static int run(const char* stick, const Step* s, int doubt)
     if (! s->from || ! path_is_inside(s->from) || join(a, stick, s->from) != 0)
         return FAILED;
     if (! strcmp(s->what, "delete"))
-        return delete_same(a, s->to, s->sum);
+        return delete_same(a, s->to, s->last);
     if (! strcmp(s->what, "empty"))
         return remove_empty_folders(a), 0;
     if (! s->to || ! path_is_inside(s->to) || join(b, stick, s->to) != 0 || join(split, stick, SPLIT) != 0)
@@ -205,7 +212,7 @@ static int run(const char* stick, const Step* s, int doubt)
     if (finished != 0)
         return finished < 0 ? FAILED : 0;
     if (! exists(a))
-        return is_old || exists(b) ? 0 : LOST;
+        return is_old || has_come(b, s->last) ? 0 : LOST;
     /* The place for an old version was free. If one is there it has moved, and `a` is something newer. */
     if (is_old && doubt && exists(b) && ! drop_nothing(b))
         return 0;
@@ -216,13 +223,18 @@ static int run(const char* stick, const Step* s, int doubt)
 }
 
 /* ---- the plan ---- */
-/* Nothing of a move is on the drive yet, not even by half. */
+/* Nothing of a move is on the drive yet, not even by half. A name that was made for it goes. */
 static int has_not_begun(const char* stick, const Step* s)
 {
     Path a, b, split;
-    return join(split, stick, SPLIT) == 0 && ! exists(split) &&
-           (! s->to || strcmp(s->what, "delete") == 0 ||
-            (join(a, stick, s->from) == 0 && join(b, stick, s->to) == 0 && ! are_twins(a, b) && (! exists(b) || exists(a))));
+    if (! s->to || ! strcmp(s->what, "delete"))
+        return 1;
+    if (join(split, stick, SPLIT) != 0 || join(a, stick, s->from) != 0 || join(b, stick, s->to) != 0 || exists(split) || are_twins(a, b))
+        return 0;
+    if (! exists(b))
+        return 1;
+    /* The place for an old version was free. If something is there, it has moved, and `a` is what somebody put there since. */
+    return exists(a) && (drop_nothing(b) || strcmp(s->what, "old") != 0);
 }
 
 /* An old version went aside for a new one that does not come: it comes back. `marked`: the step has to be done again. */
@@ -233,6 +245,16 @@ static int undo(const char* stick, const Step* old, long marked)
         (exists(to) && ! drop_nothing(to)))
         return 0;
     return (marked && mark(stick, marked, '-') != 0) || move_file(from, to) != 0 ? -1 : 1;
+}
+
+/* What cannot go back stays for good. The next update deletes `replaced` and nothing else. */
+static int keep_replaced(const char* stick)
+{
+    Path aside;
+    if (join(aside, stick, REPLACED) != 0 || ! exists(aside))
+        return 0;
+    remove_empty_folders(aside);
+    return exists(aside) ? give_way(aside) : 0;
 }
 
 int plan_apply(const char* stick, int resumed, Notes* notes)
@@ -246,8 +268,14 @@ int plan_apply(const char* stick, int resumed, Notes* notes)
     const char *line = text, *next;
     if (! text)
         return -1;
+    if (resumed)
+        repair(1), (void) stay_writable();
     if (copies < 2 && (plan_save(stick, PLAN_COPY, text) != 0 || plan_save(stick, PLAN, text) != 0))
+    {
+        if (resumed)
+            repair(0);
         return free(text), -1;
+    }
     /* Somebody else's sync() writes the two names of a rename in any order. So runner.sh makes none while there is a plan,
      * and one that has just begun is over after this. */
     sync();
@@ -264,6 +292,8 @@ int plan_apply(const char* stick, int resumed, Notes* notes)
                 result = LOST;
             else
                 result = run(stick, &step, doubt);
+            if (doubt)
+                repair(0);
             doubt = 0;
             if (result == 0 && mark(stick, at, 'x') != 0)
                 result = FAILED;
@@ -279,15 +309,21 @@ int plan_apply(const char* stick, int resumed, Notes* notes)
         count += strcmp(step.what, "say") != 0;
         (void) read_step(&before, line, copy_before);
     }
+    if (doubt)
+        repair(0);
     if (result == FAILED)
         drop = ! count && has_not_begun(stick, &step);
     else if (result == LOST)
     {
-        if (step.to && join(one, stick, step.to) == 0)
-            (void) drop_nothing(one);
+        int stays = 0;
         drop = 1;
         for (line = text; (line = read_step(&step, line, copy)) != NULL;)
+        {
             drop &= undo(stick, &step, 0) >= 0;
+            stays |= ! strcmp(step.what, "old") && join(one, stick, step.to) == 0 && exists(one);
+        }
+        if (stays && keep_replaced(stick) != 0)
+            drop = 0;
     }
     if (result == 0)
         boot_log("%s", *notes->news ? notes->news : "settings are in data now");
@@ -299,4 +335,43 @@ int plan_apply(const char* stick, int resumed, Notes* notes)
         result |= join(one, stick, PLAN) | join(two, stick, PLAN_COPY) | remove_file(one) | remove_file(two);
     free(text);
     return result != 0 ? -1 : 0;
+}
+
+/* What was put aside goes back where nothing took its place. A program goes back as a whole or not at all. */
+static void put_back(const char* aside, const char* place, int is_top)
+{
+    Names names = {NULL, 0};
+    Path from, to;
+    names_of(&names, aside);
+    for (int i = 0; i < names.count; i++)
+    {
+        const char* name = names.items[i];
+        if (join(from, aside, name) != 0 || join(to, place, name) != 0)
+            continue;
+        if (! exists(to))
+            (void) move_there(from, to);
+        else if (is_top && (same_name(name, "apps") || same_name(name, "Plugins")))
+            put_back(from, to, 0);
+    }
+    names_free(&names);
+}
+
+/* Renames begin only when both copies of the plan are on the drive. If plan.txt is there and neither is whole, some may be
+ * done, and nobody knows which. So they are undone as far as that goes. */
+void plan_drop_damaged(const char* stick)
+{
+    Path plan, other, aside;
+    if (join(plan, stick, PLAN) != 0 || join(other, stick, PLAN_COPY) != 0 || join(aside, stick, REPLACED) != 0)
+        return;
+    if (exists(plan) && exists(aside))
+    {
+        boot_log("the plan of an update is damaged. What it replaced goes back, or stays in " OWN);
+        put_back(aside, stick, 1);
+        if (keep_replaced(stick) != 0)
+            return;
+    }
+    if (exists(plan))
+        (void) remove_file(plan);
+    if (exists(other))
+        (void) remove_file(other);
 }

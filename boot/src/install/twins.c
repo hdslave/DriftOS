@@ -23,11 +23,11 @@ static void let_go(const int* held, int count)
     for (int i = 0; i < count; i++)
         if (held[i] >= 0)
             close(held[i]);
-    (void) stay_writable(); /* Linux closes the stick when the same space is given back twice */
+    (void) stay_writable(); /* Linux takes it for an error when the same space is given back twice */
 }
 
 /* `to` is whole on the drive at every moment. `from` goes last: as long as it is there, this has to be run again. */
-static int part_files(const char* from, const char* to)
+static int part_two_files(const char* from, const char* to)
 {
     Path copy[MOST_TWINS];
     int held[MOST_TWINS + 2], count = 0, tries = 0;
@@ -53,6 +53,14 @@ static int part_files(const char* from, const char* to)
     return result;
 }
 
+static int part_files(const char* from, const char* to)
+{
+    repair(1);
+    const int result = part_two_files(from, to);
+    repair(0);
+    return result;
+}
+
 /* Each file of a folder gets its place in another one. Only a file can be there twice after a cut, never a folder. */
 static int pour(const char* from, const char* to)
 {
@@ -73,7 +81,7 @@ static int pour(const char* from, const char* to)
     return result;
 }
 
-int part_folders(const char* from, const char* to, const char* aside)
+static int part_two_folders(const char* from, const char* to, const char* aside)
 {
     if (exists(from))
     {
@@ -90,6 +98,14 @@ int part_folders(const char* from, const char* to, const char* aside)
             return -1;
     }
     return pour(aside, to) != 0 ? -1 : remove_folder(aside);
+}
+
+int part_folders(const char* from, const char* to, const char* aside)
+{
+    repair(1);
+    const int result = part_two_folders(from, to, aside);
+    repair(0);
+    return result;
 }
 
 /* By their names and the files directly in them. Folders inside are left alone: Linux 3.0 crashes when it deletes a folder
