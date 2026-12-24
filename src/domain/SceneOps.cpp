@@ -1513,7 +1513,7 @@ std::unique_ptr<edit::Command> exchangeTracks(const Project& p, int scene, int a
         next.sendTrack = swapped(next.sendTrack);
         g->add(std::make_unique<SetSceneAfs>(scene, next));
     }
-    else if (! sc.afs && p.settings.afs.enabled && p.settings.afs.routeMode != model::AfsRouteMode::Master &&
+    else if (! sc.afs && p.settings.afs.enabled && p.settings.afs.route() != model::AfsRouteMode::Master &&
              (p.settings.afs.sendTrack == a || p.settings.afs.sendTrack == b))
     {
         auto next = p.settings.afs;

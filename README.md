@@ -848,7 +848,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   project still contains the other app's original values.
   Stock firmware saves an opened package as a `.prj` without these settings. Keep the package beside the `.prj` or in
   `PIONEER DJ SAMPLER/Projects/` on the connected stick: DriftOS takes the settings from it when you open the `.prj`.
-  It also puts back the LFO settings, the analog filter's OFF route, pattern lengths under 4 steps and other values
+  It also puts back the LFO settings, pattern lengths under 4 steps and other values
   that stock replaces when it saves. Packages from earlier releases work too.
   If another app owns the sidecar, the package keeps that file byte-for-byte. DriftOS then stores its extras only
   inside the package's project.

@@ -349,6 +349,10 @@ TEST_CASE("F32x4, I32x4: what a curve's points are worked out with")
         storeInTurn(out, va, vb, vc, vd);
         for (int i = 0; i < 4; ++i)
             REQUIRE((out[4 * i] == a[i] && out[4 * i + 1] == b[i] && out[4 * i + 2] == c[i] && out[4 * i + 3] == d[i]));
+        storeInTurn(out, vd, vc);
+        for (int i = 0; i < 4; ++i)
+            REQUIRE((out[2 * i] == d[i] && out[2 * i + 1] == c[i]));
+        REQUIRE((out[8] == a[2] && out[15] == d[3])); // eight floats and no more
         withSign(va, vb).store(out);
         withSign(lessThan(va, vc), vb).store(whats);
         for (int i = 0; i < 4; ++i)

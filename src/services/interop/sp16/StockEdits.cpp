@@ -279,8 +279,6 @@ void takeScene(Scene& ours, const Scenes& full, const Scenes& package, std::size
                         lanes.emplace_back(lane).pattern = static_cast<int>(p);
         ours.tracks[t].motion = std::move(lanes);
     }
-    if (before.afs != saved.afs) // a route stock had set by itself is a choice once the filter is in use
-        ours.afs = saved.afs;
     model::forEachField<Scene>([&](const auto& f) {
         if constexpr (! kTracksOrPatterns<std::remove_cvref_t<decltype(ours.*(f.member))>>)
             take(ours.*(f.member), before.*(f.member), saved.*(f.member));

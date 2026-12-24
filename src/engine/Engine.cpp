@@ -1192,7 +1192,7 @@ std::uint16_t Engine::stepProducers() noexcept
     sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
     sources_.endOwnNotes(); // after the chase: a note it starts may end in this block
     sequencer_.collect(ctx_, b.timing, router_);
-    slots_.wakeForNotes(router_.pendingEvents()); // many notes: the helper wakes while they are routed and prepared
+    slots_.wakeForNotes(router_.pendingEvents()); // the helper wakes while they are routed and prepared
     const auto top = sequencer_.top();
     sources_.handOver(top.frame, top.ppq, top.wrap, top.midPass, ctx_); // UNFREEZE: from the print to the plug-in
     for (const auto& print : sequencer_.printStarts())
