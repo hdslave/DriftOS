@@ -44,6 +44,13 @@ std::uint16_t trackMask(std::span<const bool, base::kTracks> flags) noexcept
     return m;
 }
 
+// A lock the engine has a use for. A note's own start of 0 only remembers where the note was played (takeAt).
+static bool plays(const model::StepLock& l) noexcept
+{
+    return l.step < base::kStepsPerPattern && l.track < base::kTracks && static_cast<int>(l.slot) < kLockSlots &&
+           (l.value > 0.0 || l.slot < model::LockSlot::NoteDelay1 || l.slot > model::LockSlot::NoteDelay8);
+}
+
 const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uint16_t frozenTracks,
                                 const PrintRegions& prints)
 {
@@ -105,7 +112,7 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
     for (std::size_t i = 0; i < in.locks.size(); ++i)
     {
         const auto& l = in.locks[i];
-        if (l.step >= base::kStepsPerPattern || l.track >= base::kTracks || static_cast<int>(l.slot) >= kLockSlots)
+        if (! plays(l))
             continue;
         if (index[l.step][l.track] == kNoLockIndex)
             index[l.step][l.track] = static_cast<std::uint16_t>(sets++);
@@ -117,7 +124,7 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
         p->sets[i] = notes::LockSet {0, p->values.data() + i * kLockSlots, p->change.data() + i * kLockSlots, 0};
     for (const auto& l : in.locks)
     {
-        if (l.step >= base::kStepsPerPattern || l.track >= base::kTracks || static_cast<int>(l.slot) >= kLockSlots)
+        if (! plays(l))
             continue;
         const auto k = index[l.step][l.track];
         if (l.slot == model::LockSlot::RetriggerSpeed && l.rollShape <= base::retrig::Turn)

@@ -15,7 +15,7 @@ std::uint8_t u8(int v) noexcept { return static_cast<std::uint8_t>(v); }
 void OutScheduler::reset() noexcept
 {
     numEvents_ = numOffs_ = 0;
-    as1Programs_ = {};
+    programs_ = {};
     failedPrograms_ = {};
     retryPrograms_ = false;
     deferredOffs_ = {};
@@ -225,18 +225,21 @@ bool OutScheduler::controllerGroup(int port, int ch, std::span<const Controller>
 
 namespace
 {
-int programKey(int msb, int lsb, int program) noexcept { return 1 + ((msb << 14) | (lsb << 7) | program); }
+int programKey(bool as1, int msb, int lsb, int program) noexcept
+{
+    return 1 + ((as1 ? 1 << 21 : 0) | (msb << 14) | (lsb << 7) | program);
+}
 } // namespace
 
-bool OutScheduler::matchesAs1Program(int port, int ch, int msb, int lsb, int program) const noexcept
+bool OutScheduler::hasProgram(int port, int ch, bool as1, int msb, int lsb, int program) const noexcept
 {
-    return as1Programs_[idx(port, ch)] == programKey(msb, lsb, program);
+    return programs_[idx(port, ch)] == programKey(as1, msb, lsb, program);
 }
 
 void OutScheduler::forgetPrograms(int port, std::uint32_t channels) noexcept
 {
     for (auto left = channels & UINT16_MAX; left != 0; left &= left - 1)
-        as1Programs_[idx(port, std::countr_zero(left))] = 0;
+        programs_[idx(port, std::countr_zero(left))] = 0;
 }
 
 void OutScheduler::retryProgram(int port, int ch, int track) noexcept
@@ -244,6 +247,7 @@ void OutScheduler::retryProgram(int port, int ch, int track) noexcept
     auto& failed = failedPrograms_[static_cast<std::size_t>(port)][static_cast<std::size_t>(ch)];
     if (u8(track + 1) > failed)
         failed = u8(track + 1);
+    programs_[idx(port, ch)] = 0;
     retryPrograms_ = true;
 }
 
@@ -276,6 +280,7 @@ void OutScheduler::bankProgram(int port, int ch, std::span<const std::array<std:
     message(port, u8(0xc0 | ch), program, 0, 2, frame);
     events_[first].groupSize = static_cast<std::uint8_t>(count);
     eventOwners_[first] = static_cast<std::int8_t>(track);
+    programs_[idx(port, ch)] = programKey(preamble.size() != 0, msb, lsb, program); // for the rest of the block
 }
 
 void OutScheduler::allNotesOff(int port) noexcept
@@ -401,9 +406,9 @@ void OutScheduler::endBlock() noexcept
             sent_ += count;
             if (programGroup)
             {
-                as1Programs_[idx(first->port, channelOf(last.bytes[0]))] =
-                    count > 3 && (activePorts & (1u << first->port)) ?
-                    programKey(first[count - 3].bytes[2], first[count - 2].bytes[2], last.bytes[1]) : 0;
+                programs_[idx(first->port, channelOf(last.bytes[0]))] =
+                    (activePorts & (1u << first->port)) != 0 ?
+                    programKey(count > 3, first[count - 3].bytes[2], first[count - 2].bytes[2], last.bytes[1]) : 0;
                 auto& failed = failedPrograms_[first->port][static_cast<std::size_t>(channelOf(last.bytes[0]))];
                 if (failed <= u8(eventOwners_[static_cast<std::size_t>(i)] + 1))
                     failed = 0;

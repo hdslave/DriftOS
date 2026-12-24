@@ -1163,6 +1163,8 @@ std::uint16_t Engine::stepProducers() noexcept
     const auto& tm = b.timing;
     const auto& pads = router_.padState();
     ribbon_.setSelectedTrack(pads.selected);
+    if (ribbon_.mode() == mod::RibbonMode::Repeat)
+        ribbon_.setGatedTracks(router_.gatedTracks());
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     liveQuant_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)

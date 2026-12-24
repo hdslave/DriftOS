@@ -40,6 +40,8 @@
 //     it replays (pressure 0 → 1), or the strike's velocity until a pressure arrives (RIB-003); with REPEAT VELOCITY
 //     FIXED every repeat keeps the strike's velocity (through PAD CURVE, so FIXED there plays one level). TRACK SETTING
 //     VELOCITY OFF still plays them at the track's fixed level (the amp envelope / MidiStage::pluginPlay).
+//     On a GATE or TOGGLE track lifting the pad ends the last repeat, as it ends a plain press. A press lifted before
+//     its line plays for one repeat there. On ONE SHOT tracks the last repeat rings out.
 //     Plug-in SCALE pads repeat independently. Other tracks replay their last pad hit, including its pitch or
 //     slice. With REC armed the sequencer records the repeats (RIB-008, ours).
 //
@@ -127,6 +129,8 @@ public:
     // takes the replayed press's current pressure; true = FIXED, every repeat plays at the press's strike velocity.
     void setRepeatFixedVelocity(bool fixed) noexcept { repeatFixedVelocity_ = fixed; }
     bool repeatFixedVelocity() const noexcept { return repeatFixedVelocity_; }
+    // The tracks whose pads sound until they are lifted (NoteRouter::gatedTracks): their repeats end with the pad.
+    void setGatedTracks(std::uint16_t tracks) noexcept { gatedTracks_ = tracks; }
     void setPitchRange(int bottomCents, int topCents) noexcept;
     void setItem(int set, int item, const UserItem&) noexcept;
     void setBank(int set, const RibbonBank& bank) noexcept;
@@ -180,7 +184,7 @@ public:
             return; // before the hits: they take two kilobytes to set up
         std::array<notes::NoteEvent, kMaxHits> hits;
         const int n = due != 0 ? collectHits(ctx, due, hits, pending) : 0;
-        // End each previous plug-in strike before its replacement. If the router fills up,
+        // End each previous plug-in or gated strike before its replacement. If the router fills up,
         // retry the release next block and never overwrite the note ID that still needs it.
         if (soundingPads_ != 0)
         {
@@ -305,6 +309,8 @@ private:
     struct RepeatNote
     {
         double pressFrame = -1e9, catchUpPpq = 0.0;
+        double tapEnd = 0.0; // gated tracks: where the one note of a press lifted before its line ends
+        std::int8_t pad = -1;
         std::int32_t pressId = notes::kNoNote;
         std::uint8_t track = 0, velocity = 0;
         std::int8_t semitones = 0, absoluteNote = -1;
@@ -329,6 +335,7 @@ private:
     std::uint16_t soundingPads_ = 0;
     unsigned padReleases(std::span<const notes::NoteEvent> pending, std::span<const notes::NoteEvent> hits) noexcept;
     std::uint16_t activePads_ = 0;
+    std::uint16_t gatedTracks_ = 0;
 
     std::uint16_t held_ = 0, sticky_ = 0, targets_ = 0;
     std::uint8_t selected_ = 0;

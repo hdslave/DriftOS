@@ -1,11 +1,13 @@
 // domain/NoteSteps + the ROLL edits of domain/StepEdits (sequence/Commands.md): a note track's steps read as the
 // engine sends them (MidiOutGen pitchesOf: the NOTE lock or the track's NOTE, NOTE2–4 as offsets, 0 = OFF, AS-1 the
-// root only, a MidiVelocity lock of 0 silent); addStepNote voices a step or a chord member, moveStep carries the
-// trigger and its locks, removeStepNote switches a chord member OFF or clears a lone root. Every edit undoes to the
-// exact pattern.
+// root only, a MidiVelocity lock of 0 silent); addStepNote voices a step or a chord member, moveNoteSteps
+// (domain/RollEdits) carries one note with its trigger and locks, removeStepNote takes any note out of a chord and
+// clears the step with its last. Every edit undoes to the exact pattern.
 #include "domain/NoteSteps.h"
 
 #include "domain/Chords.h"
+#include "domain/RollEdits.h"
+#include "domain/StepChord.h"
 #include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
 #include "model/Project.h"
@@ -113,6 +115,28 @@ TEST_CASE("domain: a step's velocity and gate follow the locks, then the track, 
     CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 0) == 0);
 }
 
+TEST_CASE("domain: a note added to a chord that starts before the loop's top starts with it", "[domain][roll]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    const auto startOf = [&](int step, int pitch) {
+        const auto chord = domain::chordOf(pat(bus), trk(bus), 5, step, trk(bus).seq.offset);
+        const auto* note = chord.find(pitch);
+        REQUIRE(note != nullptr);
+        return note->at;
+    };
+    for (const int step : {0, 4}) // PLAY skips an early chord on the first step: a note on the line would go with it
+    {
+        CAPTURE(step);
+        pat(bus).cells[5][static_cast<std::size_t>(step)] = full(90);
+        pat(bus).cells[5][static_cast<std::size_t>(step)].offset = -12;
+        pat(bus).setLock({static_cast<std::uint8_t>(step), 5, model::LockSlot::MidiNote, 60.0, {}});
+        REQUIRE(domain::addStepNote(bus, kAt, step, 67, model::Trig::Full));
+        CHECK(startOf(step, 60) == Catch::Approx(-0.25));
+        CHECK(startOf(step, 67) == Catch::Approx(step == 0 ? -0.25 : 0.0));
+    }
+}
+
 TEST_CASE("domain: ROLL adds a note, moves it with its locks, removes it; undo is exact", "[domain]")
 {
     edit::CommandBus bus;
@@ -134,26 +158,33 @@ TEST_CASE("domain: ROLL adds a note, moves it with its locks, removes it; undo i
     CHECK(member->value == 7); // the offset from the root
     CHECK_FALSE(domain::addStepNote(bus, kAt, 3, 64, model::Trig::Full)); // already sounds there
 
-    REQUIRE(domain::moveStep(bus, kAt, 3, 7));
+    REQUIRE(domain::moveNoteSteps(bus, kAt, {3, 0}, 4)); // the root alone: what is left has a root of its own
+    const auto left = sounding(bus, 3, n);
+    REQUIRE(n == 1);
+    CHECK(left[0].pitch == 71);
+    CHECK(left[0].slot == 0);
     now = 50;
-    REQUIRE(domain::moveStep(bus, kAt, 7, 8));
+    REQUIRE(domain::moveNoteSteps(bus, kAt, {7, 0}, 1));
+    CHECK(bus.history().undoDepth() == 3); // the adds, then the two turns as one
+    REQUIRE(domain::moveNoteSteps(bus, kAt, {3, 0}, 5)); // … and the other note joins it there
     sounding(bus, 3, n);
     CHECK(n == 0);
     sounding(bus, 8, n);
     CHECK(n == 2);
     REQUIRE(pat(bus).lock(8, 5, model::LockSlot::MidiNote) != nullptr); // the locks travelled
     REQUIRE(pat(bus).lock(3, 5, model::LockSlot::MidiNote) == nullptr);
-    CHECK(bus.history().undoDepth() == 3); // the adds, then the two moves as one
-    CHECK_FALSE(domain::moveStep(bus, kAt, 8, 8));
-    REQUIRE(domain::addStepNote(bus, kAt, 9, 60, model::Trig::Full));
-    CHECK_FALSE(domain::moveStep(bus, kAt, 8, 9)); // the target holds a trigger
+    CHECK(bus.history().undoDepth() == 4);
+    CHECK_FALSE(domain::moveNoteSteps(bus, kAt, {8, 0}, 0));
+    REQUIRE(domain::addStepNote(bus, kAt, 9, 60, model::Trig::Half));
+    CHECK_FALSE(domain::moveNoteSteps(bus, kAt, {8, 0}, 1)); // a step of another trigger type
     REQUIRE(domain::removeStepNote(bus, kAt, 9, 0));
 
-    CHECK_FALSE(domain::removeStepNote(bus, kAt, 8, 0)); // the root of a sounding chord stays
-    REQUIRE(domain::removeStepNote(bus, kAt, 8, 1));
-    sounding(bus, 8, n);
+    REQUIRE(domain::removeStepNote(bus, kAt, 8, 0)); // the root of a chord: the lowest note left is NOTE now
+    const auto rest = sounding(bus, 8, n);
     REQUIRE(n == 1);
-    REQUIRE(domain::removeStepNote(bus, kAt, 8, 0)); // the lone root clears the step
+    CHECK(rest[0].pitch == 71);
+    CHECK(rest[0].slot == 0);
+    REQUIRE(domain::removeStepNote(bus, kAt, 8, 0)); // the last note clears the step
     CHECK(pat(bus).cells[5][8].empty());
     CHECK(pat(bus).lock(8, 5, model::LockSlot::MidiNote) == nullptr);
     while (bus.history().undoDepth() > 0)
@@ -194,7 +225,7 @@ TEST_CASE("domain: ROLL moves a note onto a step with leftover locks; the moved 
     pat(bus).setLock({6, 5, model::LockSlot::Note2, 7.0, {}});
     const auto before = pat(bus);
 
-    REQUIRE(domain::moveStep(bus, kAt, 2, 6));
+    REQUIRE(domain::moveNoteSteps(bus, kAt, {2, 0}, 4));
     int locks = 0;
     for (const auto& l : pat(bus).locks)
         locks += l.track == 5 && l.step == 6 && l.slot == model::LockSlot::MidiNote ? 1 : 0;
@@ -510,13 +541,18 @@ TEST_CASE("domain: a note added, removed or written over keeps no older note's v
     REQUIRE(domain::chords::write(bus, kAt, 0, {60, 64, 67}, 0, 100, 2.0));
     CHECK(ownLocks(bus, 0) == 0);
 
-    // The note's own values travel with its step.
+    // A note takes its own values along, and the notes it leaves keep theirs.
     REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 1, 50));
     REQUIRE(domain::setNoteLength(bus, kAt, 0, 2, 0.5));
-    REQUIRE(domain::moveStep(bus, kAt, 0, 5));
-    CHECK(velocityOf(bus, 5, 1) == 50);
-    CHECK(ticksOf(bus, 5, 2) == 60);
-    CHECK(ownLocks(bus, 0) == 0);
+    REQUIRE(domain::moveNoteSteps(bus, kAt, {0, 1}, 5));
+    CHECK(velocityOf(bus, 5, 0) == 50);
+    CHECK(ticksOf(bus, 5, 0) == 240);
+    CHECK(ownLocks(bus, 5) == 0); // alone, they are the step's
+    CHECK(velocityOf(bus, 0, 2) == 100);
+    CHECK(ticksOf(bus, 0, 2) == 60);
+    REQUIRE(domain::moveNoteSteps(bus, kAt, {5, 0}, -5)); // and back into the chord
+    CHECK(ownLocks(bus, 0) == 2);
+    CHECK(pat(bus).cells[5][5].empty());
     REQUIRE(domain::removeStepNote(bus, kAt, 9, 0)); // a lone note clears its step
     CHECK(ownLocks(bus, 9) == 0);
 }

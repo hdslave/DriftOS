@@ -47,7 +47,8 @@ public:
     bool controllerGroup(int port, int ch, std::span<const Controller>, std::int64_t frame) noexcept;
     void bankProgram(int port, int ch, std::span<const std::array<std::uint8_t, 2>> preamble,
                      std::uint8_t msb, std::uint8_t lsb, std::uint8_t program, std::int64_t frame, int track) noexcept;
-    bool matchesAs1Program(int port, int ch, int msb, int lsb, int program) const noexcept;
+    // The last patch queued for the channel is this one, sent as the AS-1 needs it or as other synths do.
+    bool hasProgram(int port, int ch, bool as1, int msb, int lsb, int program) const noexcept;
     void forgetPrograms(int port, std::uint32_t channels = UINT16_MAX) noexcept;
     bool hasProgramRetries() const noexcept { return retryPrograms_; }
     // Track + 1 for each [port][channel], zero = no retry. A held AS-1 may share the channel with a MIDI track.
@@ -112,7 +113,7 @@ private:
     decltype(sounding_) deferredOffs_ {};
     std::uint32_t deferredPorts_ = 0;
     void retryProgram(int port, int ch, int track) noexcept;
-    std::array<int, kMaxPorts * kChannels> as1Programs_ {}; // one plus the last queued AS-1 bank/program, zero = unknown
+    std::array<int, kMaxPorts * kChannels> programs_ {}; // programKey of the last queued bank/program, zero = unknown
     ProgramRetries failedPrograms_ {};
     bool retryPrograms_ = false;
     std::uint32_t failedPorts_ = 0;

@@ -403,7 +403,7 @@ void ModelParamSource::setLockEnds(std::string_view key, std::uint16_t scope, ba
             continue;
         const edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, step - 1};
         edits.push_back(std::make_unique<edit::SetStepLock>(
-            at, *p->lockSlot, edit::SetStepLock::Lock {l->value, model::lockend::change(mode), l->rollShape},
+            at, *p->lockSlot, edit::SetStepLock::Lock {l->value, model::lockend::change(mode), l->rollShape, l->takeAt, l->takeStep},
             edit::Coalesce::No));
     }
     bus_.execute(edit::asOne(std::move(edits))); // one undo step for the tap
@@ -425,6 +425,17 @@ void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int st
     }
     const LockEdit one {key, step, value};
     setLocks(scope, {&one, 1});
+}
+
+// A turn takes a played LENGTH back to the knob's quarter steps, the next one its way first. Turned down, one shorter
+// than the knob goes stays.
+static double turnedLength(const params::ParamSpec& spec, double was, double wanted)
+{
+    if (was < spec.minValue && wanted <= spec.minValue)
+        return was;
+    const double lines = was / spec.coarseStep;
+    const double from = (wanted > was ? std::floor(lines) : std::ceil(lines)) * spec.coarseStep;
+    return spec.clamp(std::round((from + wanted - was) / spec.coarseStep) * spec.coarseStep);
 }
 
 void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture)
@@ -463,7 +474,10 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
         edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, e.step - 1};
         edit::SetStepLock::Lock lock;
         lock.value = p->clamp(static_cast<double>(e.value));
-        if (const auto* old = lockAt(*p, scope, e.step))
+        const auto* old = lockAt(*p, scope, e.step);
+        if (*p->lockSlot == model::LockSlot::MidiLength)
+            lock.value = turnedLength(*p, old != nullptr ? old->value : lock.value, lock.value);
+        if (old != nullptr)
         {
             lock.change = old->change; // an edit keeps the lock's end mode
             if (old->value == lock.value)

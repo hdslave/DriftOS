@@ -145,6 +145,8 @@ struct UiState
     // Which THRU / sampling SOURCE the running devices deliver: the view "audio.inputs" (gui/popups/InputSourcesView.h);
     // a THRU track's `missing` is set by the app from it.
 
+    base::StepMask quantizeSteps; // the steps a `seq.quantizeNotes` of more than one bar takes (sequence/Commands.md)
+
     int heldPatternStep() const noexcept { return focusedStep_; }
     base::StepMask heldPatternSteps() const noexcept
     {

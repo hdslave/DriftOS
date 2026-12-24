@@ -1,6 +1,7 @@
 #include "domain/Chords.h"
 
 #include "domain/ModelSlots.h"
+#include "domain/StepChord.h"
 #include "edit/CommandBus.h"
 #include "edit/SetValue.h"
 #include "model/Project.h"
@@ -428,8 +429,7 @@ bool write(edit::CommandBus& bus, TrackPattern at, int step, const Keys& keys, i
     for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
     {
         lock(model::kNoteSlots[i], i < keys.size() ? keys[i] - (i ? keys.front() : 0) : 0);
-        next.clearLock(step, at.track, model::kNoteVelSlots[i]); // written as one chord: VELOCITY and LENGTH for all
-        next.clearLock(step, at.track, model::kNoteLenSlots[i]);
+        clearOwnValues(next, step, at.track, i); // written as one chord: VELOCITY, LENGTH and start for all
     }
     lock(model::LockSlot::Strum, keys.size() > 1 ? strum : 0);
     lock(model::LockSlot::MidiLength, length);

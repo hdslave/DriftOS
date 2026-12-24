@@ -523,6 +523,13 @@ const ParamSpec* forLock(model::LockSlot slot) noexcept
     return i < kByLock.size() && kByLock[i] != kNone ? &kSpecs[kByLock[i]] : nullptr;
 }
 
+double clampLock(model::LockSlot slot, double value) noexcept
+{
+    // A step's LENGTH is its longest note's: as short as a note's own can be, shorter than a track's.
+    const auto* spec = forLock(slot == model::LockSlot::MidiLength ? model::LockSlot::NoteLen1 : slot);
+    return spec != nullptr ? spec->clamp(value) : value;
+}
+
 const ParamSpec* forMidiCc(int cc) noexcept
 {
     return cc >= 0 && cc < 128 && kByCc[static_cast<std::size_t>(cc)] != kNone

@@ -328,6 +328,7 @@ private:
         bool dry = false; // NoteEvent::dry
         bool onGrid = false; // its LENGTH ends at `until`: `at` follows the tempo (retimeOffs)
         double until = 0.0;  // PPQ
+        std::int64_t from = 0; // … but not before the chord's last note has started: that one waits in frames
     };
 
     static double playbackBegin(const BlockContext& ctx) noexcept;
@@ -340,7 +341,7 @@ private:
                  RecordPitch pitch) noexcept;
     void push(EngineEvent::Kind kind, int track, int step, int value, int offset48,
               std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}, int scene = -1,
-              int pattern = -1) noexcept;
+              int pattern = -1, double plays = 0.0, double played = 0.0) noexcept;
     void joinFrozen(const BlockContext&, const BlockBuffers::Timing&, unsigned rejoin) noexcept;
     void startPrints(const PatternData&, unsigned tracks, int frame, double fraction, bool wrap = false) noexcept;
     std::array<PrintStart, 2 * kTracks> printStarts_{}; // at most one join and one downbeat per lane per block

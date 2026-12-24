@@ -1066,3 +1066,31 @@ TEST_CASE("scenes: pasting all tracks matches frozen phrases against the pasted 
     REQUIRE(dest.tracks[0].isFrozen());
     CHECK(dest.tracks[0].plugin.frozen->start[0] == 200);
 }
+
+TEST_CASE("scenes: copied steps carry their notes' own starts to another track, and DELETE takes them",
+          "[chord-notes][roll]")
+{
+    auto project = sample();
+    auto& s = project->scenes[0];
+    s.tracks[2].type = s.tracks[5].type = model::TrackType::Midi;
+    auto& pat = s.patterns[0];
+    pat.setLock({4, 2, model::LockSlot::Note2, 4.0});
+    model::StepLock later {4, 2, model::LockSlot::NoteDelay2, 0.25};
+    later.takeAt = 71;
+    later.takeStep = -1;
+    pat.setLock(later);
+    pat.setLock({4, 2, model::LockSlot::MidiProgram, 9.0});
+    edit::CommandBus bus(std::move(project));
+    const auto before = pattern(bus, 0, 0);
+    Clipboard clip;
+    REQUIRE(clip.copySteps(bus.project(), 0, 0, 2, 4, 1));
+    REQUIRE(run(bus, clip.pasteSteps(bus.project(), 0, 0, 5, 8)));
+    const auto* pasted = pattern(bus, 0, 0).lock(8, 5, model::LockSlot::NoteDelay2);
+    REQUIRE(pasted != nullptr);
+    CHECK(pasted->value == 0.25);
+    CHECK(pasted->takeAt == 71);
+    CHECK(pasted->takeStep == -1);
+    REQUIRE(pattern(bus, 0, 0).lock(8, 5, model::LockSlot::MidiProgram) != nullptr);
+    REQUIRE(run(bus, clearSteps(bus.project(), 0, 0, 5, 0, base::kStepsPerPattern)));
+    CHECK(pattern(bus, 0, 0) == before);
+}

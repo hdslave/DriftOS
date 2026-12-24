@@ -2741,6 +2741,314 @@ TEST_CASE("A chord's repeats keep each note's own velocity and length", "[midi][
     CHECK(f.r.e->sources().pluginNotesHeld() == 0);
 }
 
+TEST_CASE("Each note of a chord starts at a time of its own, up to several steps late",
+          "[midi][plugin][chord-notes][roll]")
+{
+    Fx f;
+    const auto r = route(f);
+    ownChord(f);
+    auto& p = f.pattern();
+    p.setLock({0, 0, LockSlot::NoteDelay1, 0.25});        // C
+    p.setLock({0, 0, LockSlot::NoteDelay2, 1.0 / 120.0}); // E, one tick of the roll
+    p.setLock({0, 0, LockSlot::NoteDelay3, 2.5});         // G, over the steps after it; the C below on the step
+    p.setLock({0, 0, LockSlot::Strum, 40.0});             // … and a strum gives way
+    f.step(6); // a plain step after it
+    f.step(8); // the notes of a chord that start together but late, and the one that ends last
+    p.setLock({8, 0, LockSlot::Note2, 4.0});
+    p.setLock({8, 0, LockSlot::NoteDelay1, 0.5});
+    p.setLock({8, 0, LockSlot::NoteDelay2, 0.5});
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(12.5 * kSps / engine::kBlockFrames));
+    const auto notes = r.type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f);
+    f.r.e->setInstrument(0, 0, nullptr);
+    REQUIRE(notes.size() == 7);
+    const auto check = [&](int key, int velocity, double steps, double at) {
+        const auto& n = noteOn(notes, key + r.shift(), at);
+        CAPTURE(key);
+        CHECK(n.velocity == velocity);
+        CHECK(n.steps == Catch::Approx(steps).margin(0.001));
+        CHECK(n.at == Catch::Approx(at).margin(0.001));
+    };
+    check(48, 80, 0.5, 0.0);
+    check(64, 100, 4.0, 1.0 / 120.0);
+    check(60, 50, 1.0, 0.25);
+    check(67, 25, 2.5, 2.5);
+    check(60, 100, 1.0, 6.0);
+    check(60, 100, 1.0, 8.5);
+    check(64, 100, 1.0, 8.5);
+    CHECK(std::llround(noteOn(notes, 48 + r.shift()).at * kSps) == 0);
+    CHECK(std::llround(noteOn(notes, 64 + r.shift()).at * kSps) == 45);
+}
+
+TEST_CASE("Notes that wait for their own start keep it at another RATE, and STOP drops them",
+          "[midi][plugin][chord-notes][roll]")
+{
+    const bool ownGrid = GENERATE(false, true);
+    Fx f;
+    const auto r = route(f);
+    CAPTURE(ownGrid);
+    ownChord(f);
+    auto& p = f.pattern();
+    if (ownGrid)
+        p.loops.rate[0] = model::TrackRate::ThirtySecond; // a start of its own is in 1/16 notes at every RATE
+    p.setLock({0, 0, LockSlot::NoteDelay1, 0.5});
+    p.setLock({0, 0, LockSlot::NoteDelay2, 0.5});
+    p.setLock({0, 0, LockSlot::NoteDelay3, 3.0});
+    p.setLock({0, 0, LockSlot::NoteDelay4, 0.75}); // none on the step
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    const auto notes = [&] { return r.type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f); };
+    f.r.blocks(static_cast<int>(0.45 * kSps / engine::kBlockFrames));
+    CHECK(notes().empty());
+    f.r.blocks(static_cast<int>(0.45 * kSps / engine::kBlockFrames));
+    REQUIRE(notes().size() == 3);
+    CHECK(noteOn(notes(), 60 + r.shift()).at == Catch::Approx(0.5).margin(0.001));
+    CHECK(noteOn(notes(), 64 + r.shift()).at == Catch::Approx(0.5).margin(0.001));
+    CHECK(noteOn(notes(), 48 + r.shift()).at == Catch::Approx(0.75).margin(0.001));
+    f.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 1.0});
+    f.r.blocks(static_cast<int>(6.0 * kSps / engine::kBlockFrames));
+    const auto all = notes();
+    f.r.e->setInstrument(0, 0, nullptr);
+    CHECK(all.size() == 3); // the G never came
+    for (const auto& n : all)
+        CHECK(n.steps > 0.0);
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+    CHECK(f.r.e->midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("A tempo that rises before a note's own start still lets it sound", "[midi][plugin][chord-notes][roll]")
+{
+    const bool ownGrid = GENERATE(false, true);
+    Fx f;
+    const auto r = route(f);
+    CAPTURE(ownGrid);
+    f.step(0);
+    auto& p = f.pattern();
+    if (ownGrid)
+        p.loops.rate[0] = model::TrackRate::Eighth;
+    p.setLock({0, 0, LockSlot::NoteDelay1, 3.0});
+    p.setLock({0, 0, LockSlot::MidiLength, 0.1}); // it would end before that at the new tempo
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(kSps / engine::kBlockFrames));
+    f.r.e->transport().setTempo(240.0);
+    f.r.blocks(static_cast<int>(3.0 * kSps / engine::kBlockFrames));
+    const auto notes = r.type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f);
+    f.r.e->setInstrument(0, 0, nullptr);
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].at == Catch::Approx(3.0).margin(0.001));
+    CHECK(notes[0].steps > 0.0);
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+    CHECK(f.r.e->midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("A chord's repeats keep each note's own start", "[midi][plugin][chord-notes][roll]")
+{
+    Fx f;
+    const auto r = route(f);
+    f.step(0);
+    auto& p = f.pattern();
+    p.setLock({0, 0, LockSlot::MidiNote, 48.0});
+    p.setLock({0, 0, LockSlot::Note2, 12.0});
+    p.setLock({0, 0, LockSlot::NoteDelay2, 0.25});
+    p.setLock({0, 0, LockSlot::NoteLen1, 0.25});
+    p.setLock({0, 0, LockSlot::NoteLen2, 0.25});
+    p.setLock({0, 0, LockSlot::RetriggerCount, 3.0});
+    f.track().seq.retriggerSpeed = 4; // 1/2 step apart (base::retrig::kRates)
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(7.5 * kSps / engine::kBlockFrames));
+    const auto notes = r.type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f);
+    f.r.e->setInstrument(0, 0, nullptr);
+    REQUIRE(notes.size() == 6);
+    for (std::size_t i = 0; i < notes.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(notes[i].key == (i % 2 == 0 ? 48 : 60) + r.shift());
+        CHECK(notes[i].at == Catch::Approx(0.25 * static_cast<double>(i)).margin(0.002));
+        CHECK(notes[i].steps > 0.0);
+    }
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+}
+
+TEST_CASE("The last repeat of a rolled chord gives each note the step's LENGTH", "[midi][plugin][chord-notes][roll]")
+{
+    Fx f;
+    const auto r = route(f);
+    f.step(0);
+    auto& p = f.pattern();
+    p.setLock({0, 0, LockSlot::MidiNote, 48.0});
+    p.setLock({0, 0, LockSlot::Note2, 12.0});
+    p.setLock({0, 0, LockSlot::NoteDelay2, 0.25});
+    p.setLock({0, 0, LockSlot::MidiLength, 1.0});
+    p.setLock({0, 0, LockSlot::RetriggerCount, 3.0});
+    f.track().seq.retriggerSpeed = 4; // 1/2 step apart
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(7.5 * kSps / engine::kBlockFrames));
+    const auto notes = r.type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f);
+    f.r.e->setInstrument(0, 0, nullptr);
+    REQUIRE(notes.size() == 6);
+    for (std::size_t i = 4; i < 6; ++i)
+    {
+        CAPTURE(i);
+        CHECK(notes[i].key == (i == 4 ? 48 : 60) + r.shift());
+        CHECK(notes[i].at == Catch::Approx(0.25 * static_cast<double>(i)).margin(0.002));
+        CHECK(notes[i].steps == Catch::Approx(1.0).margin(0.002));
+    }
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+}
+
+TEST_CASE("An AS-1 arpeggio plays its notes at their own starts, one at a time", "[midi][chord-notes][roll]")
+{
+    Fx f;
+    f.track().type = model::TrackType::As1;
+    f.track().midi.synthPreset = model::kAs1SynthPreset;
+    ownChord(f);
+    auto& p = f.pattern();
+    p.setLock({0, 0, LockSlot::Strum, 40.0});
+    p.setLock({0, 0, LockSlot::NoteDelay1, 0.25});
+    p.setLock({0, 0, LockSlot::NoteDelay2, 0.5});
+    p.setLock({0, 0, LockSlot::NoteDelay3, 1.0});
+    f.install();
+    f.play();
+    f.r.blocks(static_cast<int>(8.5 * kSps / engine::kBlockFrames));
+    const auto notes = notesOut(f);
+    REQUIRE(notes.size() == 4);
+    const std::array keys {48, 60, 64, 67};
+    const std::array starts {0.0, 0.25, 0.5, 1.0}, lengths {0.25, 0.25, 0.5, 2.5};
+    for (std::size_t i = 0; i < notes.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(notes[i].key == keys[i]);
+        CHECK(notes[i].at == Catch::Approx(starts[i]).margin(0.001));
+        CHECK(notes[i].steps == Catch::Approx(lengths[i]).margin(0.001));
+        if (i + 1 < notes.size())
+            CHECK(notes[i].at + notes[i].steps < notes[i + 1].at); // the synth plays one note
+    }
+}
+
+TEST_CASE("The start of a note that does not sound moves nothing: the chord strums on for its LENGTH",
+          "[midi][plugin][chord-notes][roll]")
+{
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::Plugin);
+    const bool late = GENERATE(false, true); // a note that sounds has a start of its own, and LENGTH is the track's
+    CAPTURE(static_cast<int>(type), late);
+    const auto play = [&](bool left) {
+        Fx f;
+        f.track().type = type;
+        ownChord(f);
+        auto& p = f.pattern();
+        if (late)
+        {
+            p.setLock({0, 0, LockSlot::NoteDelay1, 0.5});
+            p.clearLock(0, 0, LockSlot::MidiLength);
+        }
+        p.setLock({0, 0, LockSlot::Strum, 40.0});
+        p.setLock({0, 0, LockSlot::Note3, 0.0}); // OFF
+        if (left)
+            p.setLock({0, 0, LockSlot::NoteDelay3, 3.0}); // … with a start left behind
+        Recorder rec(*f.r.e);
+        f.install();
+        f.r.e->setInstrument(0, 0, &rec);
+        f.play();
+        f.r.blocks(static_cast<int>(9.0 * kSps / engine::kBlockFrames));
+        std::vector<std::array<double, 4>> out;
+        for (const auto& n : type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f))
+            out.push_back({static_cast<double>(n.key), static_cast<double>(n.velocity), n.at, n.steps});
+        f.r.e->setInstrument(0, 0, nullptr);
+        return out;
+    };
+    const auto plain = play(false);
+    REQUIRE(plain.size() == 3);
+    CHECK(plain[2][2] > 0.05); // strummed, or late
+    CHECK(play(true) == plain);
+}
+
+TEST_CASE("A chord whose notes all start as late strums from there, for its LENGTH", "[midi][plugin][chord-notes][roll]")
+{
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::Plugin, model::TrackType::As1);
+    const double strum = GENERATE(40.0, -40.0);
+    const int repeats = GENERATE(0, 2);
+    CAPTURE(static_cast<int>(type), strum, repeats);
+    const auto play = [&](double late) {
+        Fx f;
+        f.track().type = type;
+        if (type == model::TrackType::As1)
+            f.track().midi.synthPreset = model::kAs1SynthPreset; // an arpeggio
+        ownChord(f);
+        auto& p = f.pattern();
+        p.setLock({0, 0, LockSlot::Strum, strum});
+        if (repeats > 0)
+        {
+            p.setLock({0, 0, LockSlot::RetriggerCount, static_cast<double>(repeats)});
+            f.track().seq.retriggerSpeed = 4; // half a step: longer than the delay
+        }
+        for (const auto slot : model::kNoteDelaySlots)
+            if (late > 0.0)
+                p.setLock({0, 0, slot, late});
+        Recorder rec(*f.r.e);
+        f.install();
+        f.r.e->setInstrument(0, 0, &rec);
+        f.play();
+        f.r.blocks(static_cast<int>(9.0 * kSps / engine::kBlockFrames));
+        const auto out = type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f);
+        f.r.e->setInstrument(0, 0, nullptr);
+        return out;
+    };
+    const auto plain = play(0.0), late = play(0.25);
+    REQUIRE(plain.size() >= 4);
+    CHECK(plain[3].at > 0.05); // strummed
+    REQUIRE(late.size() == plain.size());
+    for (std::size_t i = 0; i < plain.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(late[i].key == plain[i].key);
+        CHECK(late[i].velocity == plain[i].velocity);
+        CHECK(late[i].at - plain[i].at == Catch::Approx(0.25).margin(0.001));
+        // A PLUGIN track's repeat ends the notes before it when it is due, before its own late notes start.
+        const bool cut = type == model::TrackType::Plugin && repeats > 0 && plain[i].at < 0.4;
+        CHECK(late[i].steps == Catch::Approx(plain[i].steps - (cut ? 0.25 : 0.0)).margin(0.001));
+    }
+}
+
+TEST_CASE("Where a note was played before QUANTIZE plays nothing: a chord strums on", "[midi][chord-notes][roll]")
+{
+    const auto play = [](bool remembered) {
+        Fx f;
+        ownChord(f);
+        f.pattern().setLock({0, 0, LockSlot::Strum, 40.0});
+        if (remembered)
+        {
+            model::StepLock l {0, 0, LockSlot::NoteDelay2, 0.0};
+            l.takeAt = 55;
+            f.pattern().setLock(l);
+        }
+        f.install();
+        f.play();
+        f.r.blocks(static_cast<int>(6.0 * kSps / engine::kBlockFrames));
+        std::vector<std::array<double, 4>> out;
+        for (const auto& n : notesOut(f))
+            out.push_back({static_cast<double>(n.key), static_cast<double>(n.velocity), n.at, n.steps});
+        return out;
+    };
+    const auto plain = play(false);
+    REQUIRE(plain.size() == 4);
+    CHECK(plain[3][2] > 0.1); // strummed
+    CHECK(play(true) == plain);
+}
+
 TEST_CASE("Own values equal to the step's change nothing a random project sends", "[midi][plugin][midifx][chord-notes]")
 {
     // The same project with and without own values that say what the step says: the same MIDI bytes and the same

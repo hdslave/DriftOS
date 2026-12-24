@@ -52,10 +52,12 @@ struct ProjectExtras
     StockProjectLayout layout;
     bool restored = false;
     bool keepSidecar = false; // never replace a foreign or unrecognized .sp16x with native settings
+    int noteSteps = 0;        // not restored, but this many steps got their notes' own values back (StepNotes.h)
 };
 
 // Apply verified extras against the archived tree before sample paths change. The native sidecar takes
-// precedence over its inline copy. Other apps' sidecars can coexist with the inline copy.
+// precedence over its inline copy. Other apps' sidecars can coexist with the inline copy. When the stock project was
+// edited since, only the notes of untouched steps get their values back.
 ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
                                    MigrationReport& report);
 bool isDriftSidecar(std::span<const std::byte> bytes);

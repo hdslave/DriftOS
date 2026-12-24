@@ -368,7 +368,7 @@ TEST_CASE("export: a chord's own note velocities and lengths are one reported lo
     const auto e = exportOf(*p, nullptr);
     const auto text = e.report.toText();
     INFO(text);
-    CHECK(text.find("6 chord-note velocities / lengths") != std::string::npos);
+    CHECK(text.find("6 chord-note velocities, lengths and starts") != std::string::npos);
     CHECK(text.find("a stock step has one velocity and one length") != std::string::npos);
     CHECK(text.find("no stock slot for this parameter") == std::string::npos);
     CHECK(e.report.counts.locks == 0);
@@ -1357,6 +1357,33 @@ TEST_CASE("stock project sidecar: a TIME STRETCH WAVE track exports as OFF and c
     CHECK(position->value == 99);
     REQUIRE(project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::WaveDetune) != nullptr);
     CHECK(project->scenes[0].tracks[5].playback.stretch == model::StretchMode::Off);
+}
+
+TEST_CASE("stock project sidecar keeps the chord notes' own velocities, lengths and starts",
+          "[services][interop][sp16x][chord-notes][roll]")
+{
+    auto source = model::newProject();
+    source->scenes[0].tracks[6].type = model::TrackType::Midi;
+    auto& pattern = source->scenes[0].patterns[0];
+    pattern.cells[6][4].trig = model::Trig::Full;
+    pattern.setLock({4, 6, model::LockSlot::MidiNote, 60});
+    pattern.setLock({4, 6, model::LockSlot::Note2, 4});
+    const std::array own {std::pair {model::LockSlot::NoteVel1, 0.5}, std::pair {model::LockSlot::NoteLen2, 1.25},
+                          std::pair {model::LockSlot::NoteDelay2, 0.375}, std::pair {model::LockSlot::NoteDelay8, 4.5}};
+    for (const auto& [slot, value] : own)
+        pattern.setLock({4, 6, slot, value});
+    const auto stock = exportOf(*source, nullptr);
+    const auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto project = importOf(stock.tree);
+    REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *project));
+    for (const auto& [slot, value] : own)
+    {
+        CAPTURE(static_cast<int>(slot));
+        const auto* back = project->scenes[0].patterns[0].lock(4, 6, slot);
+        REQUIRE(back != nullptr);
+        CHECK(back->value == value);
+    }
 }
 
 TEST_CASE("stock project sidecar keeps the step chance: the track PROBABILITY and its step locks",
@@ -3085,6 +3112,46 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         CHECK(track->scenes[0].tracks[1].name == "T1");
         const auto root = open([](Project& q) { q.scenes[0].tracks[1].midi.notes[0] = 50; });
         CHECK(root->scenes[0].tracks[1].midi.notes == std::array {50, 3, 7, 10, 14, 17, 21, 24});
+    }
+    SECTION("a chord whose notes have their own values")
+    {
+        const std::vector<std::pair<LockSlot, double>> values {
+            {LockSlot::NoteVel2, 0.5}, {LockSlot::NoteLen2, 0.3},     {LockSlot::NoteDelay2, 0.5},
+            {LockSlot::NoteLen6, 0.2}, {LockSlot::MidiProgram, 40.0}, {LockSlot::MidiLength, 0.4}}; // 0.5 in stock
+        for (const auto& [slot, value] : values)
+            project->scenes[0].patterns[0].setLock({4, 1, slot, value});
+        const auto kept = [&](const Project& p) {
+            std::vector<LockSlot> slots;
+            for (const auto& [slot, value] : values)
+                if (const auto* lock = p.scenes[0].patterns[0].lock(4, 1, slot); lock != nullptr && lock->value == value)
+                    slots.push_back(slot);
+            return slots;
+        };
+        const std::vector withoutLengths {LockSlot::NoteVel2, LockSlot::NoteDelay2, LockSlot::MidiProgram};
+        CHECK(kept(*open([](Project&) {})).size() == values.size());
+        const auto longer = open([](Project& q) {
+            REQUIRE(q.scenes[0].patterns[0].lock(4, 1, LockSlot::MidiLength)->value == 0.5);
+            q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiLength, 2});
+        });
+        CHECK(longer->scenes[0].patterns[0].lock(4, 1, LockSlot::MidiLength)->value == 2);
+        CHECK(kept(*longer) == withoutLengths);
+        CHECK(longer->scenes[0].patterns[0].lock(4, 1, LockSlot::NoteLen2) == nullptr);
+        CHECK(fifth(*longer, 4, 1));
+        const auto unlocked = open([](Project& q) { q.scenes[0].patterns[0].clearLock(4, 1, LockSlot::MidiLength); });
+        CHECK(unlocked->scenes[0].patterns[0].lock(4, 1, LockSlot::MidiLength) == nullptr);
+        CHECK(kept(*unlocked) == withoutLengths);
+        const auto louder = open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiVelocity, 33}); });
+        CHECK(louder->scenes[0].patterns[0].lock(4, 1, LockSlot::MidiVelocity)->value == 33);
+        CHECK(kept(*louder).size() == values.size());
+        const auto moved = open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiNote, 50}); });
+        CHECK(kept(*moved).size() == values.size());
+        const auto other = open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::Note3, 5}); });
+        CHECK(kept(*other) == std::vector {LockSlot::MidiProgram, LockSlot::MidiLength}); // the step's, not a note's
+        const auto cleared = open([](Project& q) {
+            q.scenes[0].patterns[0].cells[1][4] = {};
+            std::erase_if(q.scenes[0].patterns[0].locks, [](const auto& l) { return l.step == 4 && l.track == 1; });
+        });
+        CHECK(kept(*cleared).empty());
     }
     SECTION("a cleared track")
     {

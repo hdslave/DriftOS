@@ -65,6 +65,8 @@ std::size_t Ribbon::rememberPress(const notes::NoteEvent& e) noexcept
     notes_[t].velocity = e.velocity;
     auto& note = notes_[index];
     note.track = t;
+    note.pad = e.pad;
+    note.tapEnd = 0.0;
     note.pressId = e.noteId;
     note.velocity = e.velocity;
     note.semitones = e.semitones;
@@ -457,6 +459,14 @@ std::uint32_t Ribbon::repeatsDue(const BlockContext& ctx, std::span<const notes:
             }
     const auto targets = engaged ? repeatVoices(repeatTargets(held_)) & ~stoppedRepeats_ : 0u;
     activePads_ = static_cast<std::uint16_t>(targets >> kTracks);
+    // A gated track's repeat sounds while its pad is held, also after the strip is let go.
+    for (auto mask = static_cast<unsigned>(soundingPads_ & ~activePads_); mask; mask &= mask - 1)
+    {
+        const int pad = std::countr_zero(mask);
+        const auto t = gates_[static_cast<std::size_t>(pad)].track;
+        if ((gatedTracks_ >> t & 1u) != 0 && ((held_ >> t & 1u) != 0 || notes_[t].tapEnd > blockStart_))
+            activePads_ = static_cast<std::uint16_t>(activePads_ | (1u << pad));
+    }
     const auto fire = targets | deferred_;
     if (fire == 0)
         repeatActive_ = false;
@@ -508,7 +518,7 @@ int Ribbon::collectHits(const BlockContext& ctx, std::uint32_t fire, std::span<n
 
     auto heldAtHit = held_;
     auto padsAtHit = heldPads_;
-    if ((hold_ || heldPads_) && hitFrame >= 0 && heldAtHit != 0 && ! pending.empty())
+    if (hitFrame >= 0 && heldAtHit != 0 && ! pending.empty())
     {
         auto remaining = heldCount_;
         // The router applies lifts later in this block. At the repeat frame, count only pads still held.
@@ -535,7 +545,8 @@ int Ribbon::collectHits(const BlockContext& ctx, std::uint32_t fire, std::span<n
         const bool pad = index >= kTracks;
         const bool first = (deferred_ & bit) != 0, late = hitFrame < 0;
         const bool isHeld = ((pad ? padsAtHit : heldAtHit) & bit) != 0;
-        if ((pad || hold_) && ! first && ! isHeld)
+        // Lifted before the line: no further repeat, unless STRIP ACTS ON repeats the track without a pad.
+        if (! first && ! isHeld && (pad || (repeatTargets(heldAtHit) & bit) == 0))
             continue;
         // The original pad strike counts as the first hit. Guard it independently on each key.
         if (! first && isHeld && blockStart_ + hitFrame - note.pressFrame < 0.5 * interval)
@@ -545,6 +556,12 @@ int Ribbon::collectHits(const BlockContext& ctx, std::uint32_t fire, std::span<n
         e.track = pad ? note.track : static_cast<std::uint8_t>(index);
         if (pad)
             e.pad = static_cast<std::int8_t>(index - kTracks);
+        else if ((isHeld || first) && (gatedTracks_ & bit) != 0 && note.pad >= 0 && note.pad < base::kPads)
+        {
+            e.pad = note.pad; // collect pairs the note's Off with this pad
+            e.gate = true;
+            note.tapEnd = isHeld ? 0.0 : blockStart_ + std::max(0, hitFrame) + interval;
+        }
         if (isHeld || first)
         {
             // A quantised press's first note is its strike; later repeats take the pad's current pressure, unless

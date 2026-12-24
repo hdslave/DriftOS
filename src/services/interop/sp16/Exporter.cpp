@@ -522,7 +522,7 @@ struct Tally
     std::map<std::pair<bool, int>, int> noSlot; // (midi kind, LockSlot) → locks the stock cannot hold
     int changes = 0, cellExtras = 0, clamped = 0, sampleVelocity = 0, invalidTracks = 0;
     int unheld = 0;   // every lock the stock file has no word for; the counts below and noSlot say which
-    int ownNotes = 0; // locks of one chord note's velocity or length
+    int ownNotes = 0; // locks of one chord note's velocity, length or start
     int upperNotes = 0, strums = 0, sampleNotes = 0; // chord locks: NOTE5–NOTE8, STRUM, any note on a sample track
 };
 
@@ -685,7 +685,7 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
                     }
                     case LockCodec::LegacyFlag: break; // only used for reading older files
                     case LockCodec::Fx: setWord(w, std::llround(std::clamp(v, 0.0, 1.0) * kValueFull), tally); break;
-                    case LockCodec::QuarterSteps: setWord(w, std::llround(v * 4.0), tally); break;
+                    case LockCodec::QuarterSteps: setWord(w, std::max(1LL, std::llround(v * 4.0)), tally); break;
                     case LockCodec::Offset:
                     {
                         // 1/48 step. A lock that still holds an earlier import's halved reading keeps the original's
@@ -1015,7 +1015,7 @@ void reportTally(Ctx& c, const Tally& t)
                std::string("no stock slot for this parameter on a ") + (key.first ? "MIDI" : "sample") + " track",
                Fw);
     if (t.ownNotes > 0)
-        c.lost("Step locks", std::to_string(t.ownNotes) + " chord-note velocities / lengths", "",
+        c.lost("Step locks", std::to_string(t.ownNotes) + " chord-note velocities, lengths and starts", "",
                "a stock step has one velocity and one length", Fw);
     if (t.upperNotes > 0)
         c.lost("Step locks", std::to_string(t.upperNotes) + " chord notes", "NOTE–NOTE4 only",

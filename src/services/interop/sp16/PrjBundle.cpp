@@ -370,9 +370,9 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
         return Result<PrjBundleImport>::failure("The project sidecar exceeds its size limit");
     const auto extensions = restoreProjectExtras(extensionTree, sidecar, p, im.value().report);
     std::vector<std::byte> extra;
-    if (extensions.restored)
+    if (extensions.restored || extensions.noteSteps > 0)
     {
-        if (! options.settingsNote.empty())
+        if (extensions.restored && ! options.settingsNote.empty())
             im.value().report.add(Severity::Info, "DriftOS settings", "not in the stock file", "restored", options.settingsNote,
                                   Evidence::Observed);
         auto rebased = makeProjectSidecar(p, tree.value(), -1, extensions.layout);

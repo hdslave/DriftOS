@@ -583,21 +583,26 @@ bool NoteRouter::muted(int t) const noexcept
     return mixer_ != nullptr && (((mixer_->audibleMask() >> t) & 1u) == 0 || mixer_->stepsMuted(t));
 }
 
-int NoteRouter::strumFrames(int scene, const NoteEvent& e) const noexcept
+NoteRouter::LastNote NoteRouter::lastNote(int scene, const NoteEvent& e) const noexcept
 {
     const auto type = settings(scene, e.track).type;
     if (type == TrackType::Sample && e.gate && e.locks)
     {
         float ticks = 0.0f;
         if (e.locks->get(static_cast<int>(model::LockSlot::Strum), ticks))
-            return attackDelay(static_cast<int>(std::lround(ticks)), 1, 2, rate_);
+            return {attackDelay(static_cast<int>(std::lround(ticks)), 1, 2, rate_)};
     }
+    LastNote last;
     if (! attacks_ || ! isNoteTrack(type))
-        return 0;
+        return last;
     const auto a = attacks_->attack(e, scene, type, 120.0);
-    if (! a.strum || std::count(a.keys.begin(), a.keys.end(), -1) >= base::kMidiNotesPerStep - 1)
-        return 0;
-    return attackDelay(a.strum, 1, 2, rate_);
+    if (a.strum && std::count(a.keys.begin(), a.keys.end(), -1) < base::kMidiNotesPerStep - 1)
+        last.frames = attackDelay(a.strum, 1, 2, rate_);
+    if (a.own.delayed)
+        for (std::size_t i = 0; i < a.keys.size(); ++i)
+            if (float v = 0.0f; a.keys[i] >= 0 && e.locks->get(static_cast<int>(model::kNoteDelaySlots[i]), v))
+                last.steps = std::max(last.steps, v);
+    return last;
 }
 
 // Coalesce rapid encoder edits at the block boundary. The release survives a
@@ -795,7 +800,10 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             }
         if (e.kind == NoteKind::On)
             startedAt_[static_cast<std::size_t>(t)] = static_cast<std::int8_t>(e.frame);
-        if (e.kind == NoteKind::Choke)
+        // A held pad's REPEAT note replaces the one its press latched and ends with the pad: the next press plays.
+        const bool heldRepeat =
+            e.kind == NoteKind::On && e.source == NoteSource::Repeat && e.pad >= 0 && ! isNoteTrack(ts.type);
+        if (e.kind == NoteKind::Choke || heldRepeat)
             latch_[static_cast<std::size_t>(t)] = kNoNote;
         if (mixer_ != nullptr && (hit || e.kind == NoteKind::LockOnly))
         {

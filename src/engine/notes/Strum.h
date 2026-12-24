@@ -85,16 +85,31 @@ public:
         }
     }
 
+    // The trigger's notes that start later wait here: a strummed chord's, spread evenly by pitch (after the one delay
+    // they may all have), or the notes with starts of their own (OwnNotes::delays), whose attack has no strum.
     void begin(NoteEvent& e, Attack a, double rate) noexcept
     {
-        if (! a.strum || size_ == kGroups)
+        if ((! a.strum && ! a.own.delayed) || size_ == kGroups)
             return;
         const auto slots = a.keys;
         const auto end = orderedKeys(a.keys);
         const auto count = static_cast<int>(end - a.keys.begin());
-        if (count < 2)
-            return;
-        if (a.strum < 0)
+        const bool timed = ! a.strum || count < 2;
+        const auto slotOf = [&slots](int key) {
+            return static_cast<std::size_t>(std::find(slots.begin(), slots.end(), key) - slots.begin());
+        };
+        const auto startOf = [&](int key) { return a.own.delays[slotOf(key)]; };
+        int last = 0; // the last note's delay
+        if (timed)
+        {
+            for (auto it = a.keys.begin(); it != end; ++it) // the first to sound first, by pitch where equal
+                for (auto at = it; at != a.keys.begin() && startOf(at[-1]) > startOf(*at); --at)
+                    std::swap(at[-1], *at);
+            last = count > 0 ? startOf(end[-1]) : 0;
+            if (last == 0)
+                return; // they start together
+        }
+        else if (a.strum < 0)
             std::reverse(a.keys.begin(), end);
         auto& g = groups_[index(size_++)];
         g.event = e;
@@ -104,22 +119,27 @@ public:
         g.event.velocity = static_cast<std::uint8_t>(a.velocity);
         g.keys = a.keys;
         g.velocities.fill(g.event.velocity);
-        g.lengths.fill(a.length);
+        // The trigger's gate covers the last note: a PLUGIN track's note without a length of its own ends before that.
+        g.lengths.fill(timed && a.length == 0 && e.gateFrames > last ? e.gateFrames - last : a.length);
         for (int i = 0; a.own.any && i < count; ++i) // a note's own values go with its key
         {
-            const auto slot =
-                static_cast<std::size_t>(std::find(slots.begin(), slots.end(), g.keys[index(i)]) - slots.begin());
+            const auto slot = slotOf(g.keys[index(i)]);
             g.velocities[index(i)] = static_cast<std::uint8_t>(a.own.velocity(slot, a.velocity));
-            if (const int own = a.own.lengths[slot]; own != 0 && (a.length == 0 || own < a.length))
+            if (const int own = a.own.lengths[slot]; own != 0 && (g.lengths[index(i)] == 0 || own < g.lengths[index(i)]))
                 g.lengths[index(i)] = own;
+        }
+        g.count = count;
+        g.start = e.frame;
+        for (int i = 0; i < count; ++i)
+            g.delay[index(i)] = startOf(g.keys[index(i)]) + (timed ? 0 : attackDelay(a.strum, i, count, rate));
+        g.next = g.delay[0] > 0 ? 0 : 1;
+        if (g.next == 0)
+        {
+            e.notesLater = true;
+            return;
         }
         e.memberVelocity = g.velocities[0];
         e.memberLength = g.lengths[0];
-        g.next = 1;
-        g.count = count;
-        g.start = e.frame;
-        for (int i = 1; i < count; ++i)
-            g.delay[index(i)] = attackDelay(a.strum, i, count, rate);
         e.absoluteNote = static_cast<std::int8_t>(g.keys[0]);
     }
 

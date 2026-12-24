@@ -1,7 +1,8 @@
 // SEQUENCE (sequence/Commands.md): view "sequence" (the selected track's cells of the current pattern, the playing
 // step, and on note tracks the piano roll's notes) and the commands seq.triggerType, seq.shift, seq.confirmClear,
-// seq.quantize, seq.quantizeNotes, seq.randomizeSlices, the roll's seq.rollAdd, seq.rollMove, seq.rollDelete,
-// seq.rollVelocity, seq.rollLength, and POLYMETER's seq.loop, seq.rate, seq.reset over domain/StepEdits.
+// seq.quantize, seq.quantizeNotes, seq.transposeNotes, seq.randomizeSlices, the roll's seq.rollAdd, seq.rollShift,
+// seq.rollPitch, seq.rollDelete, seq.rollVelocity, seq.rollLength, and POLYMETER's seq.loop, seq.rate, seq.reset over
+// domain/StepEdits and domain/RollEdits.
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
@@ -9,6 +10,7 @@
 #include "domain/NoteSteps.h"
 #include "domain/Performer.h"
 #include "domain/PluginState.h"
+#include "domain/RollEdits.h"
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
 #include "domain/StepLfo.h"
@@ -173,7 +175,8 @@ struct SequencePart
             if (l.track != t)
                 continue;
             auto& v = view.cells[l.step & (base::kStepsPerPattern - 1)];
-            v.locked = true;
+            // A note's own start of 0 locks nothing: it remembers where the note was played (takeAt).
+            v.locked |= l.takeAt == model::StepLock::kNoTake || l.value > 0.0;
             if (l.slot == model::LockSlot::Offset)
             {
                 v.offset48 = static_cast<int>(std::lround(l.value));
@@ -220,13 +223,15 @@ struct SequencePart
             return;
         }
         std::array<domain::StepNote, base::kMidiNotesPerStep> sounding {};
+        // OFF SET and the notes' own starts are 1/16 notes; the roll's steps are the track's RATE.
+        const double stepsPer16th = 0.25 / model::trackloop::quartersPerStep(model::trackloop::rateOf(view.rate));
         for (int s = 0; s < view.length; ++s)
         {
+            const auto first = static_cast<std::ptrdiff_t>(noteBuf.size());
             const int n = domain::stepNotes(pat, track.midi, track.type, t, s, sounding);
             if (n == 0)
                 continue;
-            const int off = view.cells[static_cast<std::size_t>(s)].offset48;
-            const int start = s * 120 + (off * 120 + (off >= 0 ? 24 : -24)) / 48;
+            const double off = view.cells[static_cast<std::size_t>(s)].offset48 / 48.0;
             const int stepVel = domain::stepNoteVelocity(pat, track, t, s);
             const int stepLen = domain::stepNoteLengthTicks(pat, track.midi, t, s);
             const bool own = ownSteps[static_cast<std::size_t>(s)];
@@ -235,9 +240,16 @@ struct SequencePart
                 const auto& sn = sounding[static_cast<std::size_t>(k)];
                 const int vel = own ? domain::stepNoteVelocity(pat, track, t, s, sn.slot) : stepVel;
                 const int len = own ? domain::stepNoteLengthTicks(pat, track.midi, t, s, sn.slot) : stepLen;
+                double at = off;
+                if (own)
+                    if (const auto* later = pat.lock(s, t, model::kNoteDelaySlots[static_cast<std::size_t>(sn.slot)]))
+                        at += later->value;
+                const int start = s * 120 + static_cast<int>(std::lround(at * stepsPer16th * 120.0));
                 noteBuf.push_back(gui::RollNote {static_cast<std::uint8_t>(sn.pitch), static_cast<std::uint8_t>(vel),
                                                  start, len, s, sn.slot});
             }
+            if (own)
+                std::ranges::stable_sort(noteBuf.begin() + first, noteBuf.end(), {}, &gui::RollNote::start);
         }
         view.notes = noteBuf;
     }
@@ -753,6 +765,27 @@ struct SequencePart
         return true;
     }
 
+    // The QUANTIZE dialog: b = grid ticks & 255 | (swing + 50) << 8 | (grid ticks >> 8) << 16, a grid of 0 = ORIGINAL;
+    // c = (bar << 16) | mask, −1 = every bar that plays, −2 = UiState::quantizeSteps.
+    bool quantizeNotes(const gui::UiCommand& c)
+    {
+        const auto where = at(c.a);
+        const auto& pat = sh.project().scenes[static_cast<std::size_t>(where.scene)]
+                              .patterns[static_cast<std::size_t>(where.pattern)];
+        const int grid = (c.b & 0xFF) | (c.b >> 16 & 0xFF) << 8;
+        const auto* state = sh.ctx.state();
+        const auto steps = c.c == -2 && state != nullptr ? state->quantizeSteps
+                         : c.c < 0                       ? playedSteps(pat)
+                                   : domain::barSteps(c.c >> 16 & (base::kBarsPerPattern - 1),
+                                                      static_cast<std::uint32_t>(c.c) & 0xFFFFu);
+        const auto done = domain::quantizeNotes(sh.bus(), where, steps, grid, (c.b >> 8 & 0xFF) - 50, sh.maxSteps());
+        const bool original = grid == domain::kOriginalTiming;
+        sh.toast(done.kept > 0    ? "Occupied steps kept"
+                 : done.moved > 0 ? (original ? "Original timing" : "Quantized notes")
+                                  : (original ? "No original timing" : "No change"));
+        return done.moved > 0;
+    }
+
     base::StepMask playedSteps(const model::Pattern& pat) const
     {
         base::StepMask steps;
@@ -920,28 +953,26 @@ void registerSequence(UiRouter& r, Shared& sh)
         domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, base::kBarsPerPattern - 1), mask));
         return true;
     });
-    // The ROLL's QUANTIZE dialog: a = track, b = grid (1/48 step) | ((swing + 50) << 8), c = (bar << 16) | mask.
-    r.addCommand("seq.quantizeNotes", [part](const gui::UiCommand& c) {
-        const int track = c.a & (base::kTracks - 1);
-        const int grid = c.b & 0xFF;
-        const int swing = ((c.b >> 8) & 0xFF) - 50;
-        const int bar = (c.c >> 16) & (base::kBarsPerPattern - 1);
-        const std::uint32_t mask = static_cast<std::uint32_t>(c.c) & 0xFFFFu;
-        return domain::quantizeNoteStarts(part->sh.bus(), part->at(track), domain::barSteps(bar, mask), grid, swing) >
-               0;
+    r.addCommand("seq.quantizeNotes", [part](const gui::UiCommand& c) { return part->quantizeNotes(c); });
+    r.addCommand("seq.transposeNotes", [part](const gui::UiCommand& c) {
+        return domain::transposeNotes(part->sh.bus(), part->at(c.a), c.c, part->sh.maxSteps());
     });
     r.addCommand("seq.rollAdd", [part](const gui::UiCommand& c) {
         const int entry = part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;
         const auto trig = entry == 1 ? model::Trig::Half : model::Trig::Full; // PARAM would voice nothing
         return domain::addStepNote(part->sh.bus(), part->at(c.a), c.b, c.c, trig);
     });
-    r.addCommand("seq.rollMove", [part](const gui::UiCommand& c) {
-        return domain::moveStep(part->sh.bus(), part->at(c.a), c.b, c.c);
-    });
     r.addCommand("seq.rollDelete", [part](const gui::UiCommand& c) {
         return domain::removeStepNote(part->sh.bus(), part->at(c.a), c.b, c.c);
     });
-    // b = step | ((chord slot + 1) << 8), 0 for the slot = the whole chord (rollVelocity).
+    // b = step | ((chord slot + 1) << 8), 0 for the slot = the whole chord.
+    r.addCommand("seq.rollShift", [part](const gui::UiCommand& c) { // c = steps, or ticks with bit 16 of b
+        const auto move = (c.b >> 16 & 1) != 0 ? &domain::moveNoteTicks : &domain::moveNoteSteps;
+        return move(part->sh.bus(), part->at(c.a), {c.b & 0xFF, (c.b >> 8 & 0xFF) - 1}, c.c, part->sh.maxSteps());
+    });
+    r.addCommand("seq.rollPitch", [part](const gui::UiCommand& c) { // c = semitones
+        return domain::moveNotePitch(part->sh.bus(), part->at(c.a), {c.b & 0xFF, (c.b >> 8) - 1}, c.c);
+    });
     r.addCommand("seq.rollVelocity", [part](const gui::UiCommand& c) {
         return domain::setNoteVelocity(part->sh.bus(), part->at(c.a), c.b & 0xFF, (c.b >> 8) - 1, c.c);
     });

@@ -7,6 +7,7 @@
 #include "services/interop/sp16/StockEdits.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/StepMatrix.h"
+#include "services/interop/sp16/StepNotes.h"
 #include "services/store/Bundle.h"
 #include "services/store/ModelCodec.h"
 #include "services/universal/sp16app/TristanSidecar.h"
@@ -459,15 +460,20 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
             pattern.printedGenerator = source.printedGenerator;
             pattern.printedStepLfo = source.printedStepLfo;
         }
-        // Every lock the stock file has no word for on its track's kind. The sidecar's own tracks do not repeat the
-        // kind, so a restore takes it from the project read from the stock file.
+        // Every lock the stock file has no word for on its track's kind, and a LENGTH it has only a quarter step for. The
+        // sidecar's own tracks do not repeat the kind, so a restore takes it from the project read from the stock file.
         const auto& kinds = restore ? to.tracks : from.tracks;
-        for (const auto& lock : source.locks)
+        for (auto lock : source.locks)
+        {
+            const bool exact = exactLength(lock);
+            if (exact || model::ownNoteSlot(lock.slot) || model::programSlot(lock.slot))
+                lock.value = params::clampLock(lock.slot, lock.value);
             if (lock.track < kinds.size() &&
-                (lock.step >= kStepCount || ! stockHoldsLock(kinds[lock.track].type, lock.slot) ||
+                (lock.step >= kStepCount || ! stockHoldsLock(kinds[lock.track].type, lock.slot) || exact ||
                  (lock.slot == model::LockSlot::LfoSpeed &&
                   (model::lfo::extendedSpeed(lock.value) || lock.value != std::round(lock.value)))))
                 pattern.setLock(lock);
+        }
         copyLockEnds(source, pattern, restore);
     }
 }
@@ -509,6 +515,22 @@ SidecarKind sidecarKind(std::span<const std::byte> bytes)
 
 Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, const Node& stock,
                                            model::Project& project, MigrationReport* notes, const char* source);
+
+// The notes' own values from a sidecar of another state of the stock project (StepNotes.h): how many steps got theirs.
+int restoreUneditedSteps(std::span<const std::byte> bytes, model::Project& project)
+{
+    if (sidecarKind(bytes) == SidecarKind::Foreign)
+        return 0;
+    const auto decoded = cbor::decode(bytes);
+    const auto* data = decoded->find("extras");
+    const auto* steps = decoded->find("noteSteps");
+    if (data == nullptr || ! data->isMap() || steps == nullptr)
+        return 0;
+    const auto kept = std::make_unique<model::Project>();
+    store::DecodeReport report;
+    store::fromCbor(*data, *kept, report);
+    return report.damaged == 0 && validPatterns(*kept) ? restoreNoteSteps(*steps, *kept, project) : 0;
+}
 } // namespace
 
 // Besides the settings above, stock keeps effect knobs in single precision and moves a package's samples from the
@@ -568,6 +590,14 @@ ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte>
         }
         return applied.ok();
     };
+    const auto keepSteps = [&](std::span<const std::byte> bytes, const char* where) {
+        result.noteSteps = restoreUneditedSteps(bytes, project);
+        if (result.noteSteps > 0)
+            report.add(Severity::Info, where, "notes' own velocity, length and start",
+                       "restored in " + std::to_string(result.noteSteps) + " steps", "their notes are unchanged",
+                       Evidence::Observed);
+        return result.noteSteps > 0;
+    };
     // A repacked project still has the other app's original settings. Replaying them before the verified
     // DriftOS copy would turn cleared settings back on. Older projects without that copy layer both as before.
     const auto* extra = stock.prop(kInlineExtras);
@@ -588,8 +618,10 @@ ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte>
                        "invalid inline settings", Evidence::Observed);
     }
     result.restored = restoreTristanInline(stock, project, &report) > 0;
-    if (! sidecar.empty() && ! nativeFirst)
-        apply(sidecar, "Project sidecar");
+    if (! sidecar.empty() && ! nativeFirst && apply(sidecar, "Project sidecar"))
+        return result;
+    if (! keepSteps(sidecar, "Project sidecar") && extra != nullptr && extra->t == Var::T::Binary)
+        keepSteps(extra->bin, "DriftOS inline settings");
     return result;
 }
 
@@ -696,7 +728,16 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         value.set("stockOffsetUnits", cbor::Value(true));
     if (layout.transport == StockTransportLayout::Stock)
         value.set("stockTransportUnits", cbor::Value(true));
+    auto steps = noteSteps(*extras, *read.value().project);
+    const bool marks = ! steps.empty();
+    if (marks)
+        value.set("noteSteps", std::move(steps));
     auto bytes = cbor::encode(value);
+    if (marks && bytes.size() > kMaxProjectSidecarBytes) // a very full project goes without them
+    {
+        value.map().pop_back();
+        bytes = cbor::encode(value);
+    }
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
     return bytes;

@@ -22,7 +22,8 @@ namespace
 // It moves an event that lies within 2·10⁻⁵ frames below a block start (accumulated PPQ rounding) into that block.
 constexpr double kEpsPpq = 1e-9;
 constexpr int kMaxGridPerSegment = 16; // lint-ok: ≥ (block + early + late window) / step at any tempo up to 999 BPM
-constexpr float kMinGateSteps = 0.25f;
+constexpr float kMinGateSteps = 0.25f; // a track's LENGTH
+constexpr float kMinLockSteps = static_cast<float>(model::kShortestNote); // a step's: as short as it was played
 
 // Asked every block while a pattern plays. Each is the plain expression's value without the library call it was on
 // the unit (a floor, a 64-bit division, a remainder): base/NearMath.h, base/IntMath.h.
@@ -462,7 +463,7 @@ float Sequencer::gateOf(float trackGate, const notes::LockSet* locks) noexcept
 {
     float locked = 0.0f;
     if (trackGate > 0.0f && locks != nullptr && locks->get(static_cast<int>(model::LockSlot::MidiLength), locked))
-        return std::clamp(locked, kMinGateSteps, kMaxGateSteps);
+        return std::clamp(locked, kMinLockSteps, kMaxGateSteps);
     return trackGate;
 }
 
@@ -529,7 +530,7 @@ void Sequencer::setErase(int track, bool held) noexcept
 }
 
 void Sequencer::push(EngineEvent::Kind kind, int track, int step, int value, int offset48, std::uint8_t origin,
-                     RecordPitch pitch, int scene, int pattern) noexcept
+                     RecordPitch pitch, int scene, int pattern, double plays, double played) noexcept
 {
     if (events_ == nullptr)
         return;
@@ -546,6 +547,8 @@ void Sequencer::push(EngineEvent::Kind kind, int track, int step, int value, int
     e.ownTranspose = pitch.ownTranspose;
     e.scene = static_cast<std::int8_t>(scene);
     e.pattern = static_cast<std::int8_t>(pattern);
+    e.plays = static_cast<float>(plays);
+    e.played = static_cast<float>(played);
     events_->pushEvent(e); // a full queue counts the drop
 }
 
@@ -622,7 +625,7 @@ void Sequencer::retimeOffs(double p0, bool located) noexcept
             if (located)
                 o.onGrid = false;
             if (o.onGrid)
-                o.at = blockStart_ + framesUntil(o.until, p0, ppf_);
+                o.at = std::max(blockStart_ + framesUntil(o.until, p0, ppf_), o.from);
         }
         std::make_heap(offs_.begin(), offs_.begin() + numOffs_, laterOff<PendingOff, PendingOff>);
     }
@@ -1241,12 +1244,13 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const auto trackType = router.settings(w.scene, t).type;
             float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
             double heard = 0.0; // quarter notes it sounds for, not rounded to this tempo's frames
+            std::int32_t lastNote = 0; // frames after the trigger
             if (e.kind == notes::NoteKind::On && trackType == model::TrackType::Sample && locks &&
                 locks->has(static_cast<int>(model::LockSlot::Strum)) &&
                 locks->get(static_cast<int>(model::LockSlot::MidiLength), gate))
             {
                 e.gate = true;
-                gate = std::clamp(gate, kMinGateSteps, kMaxGateSteps);
+                gate = std::clamp(gate, kMinLockSteps, kMaxGateSteps);
             }
             if (gate > 0.0f)
             {
@@ -1255,9 +1259,11 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                                                                    : model::TrackType::Sample;
                 const bool stockMidi = type == model::TrackType::Midi || type == model::TrackType::As1;
                 const double gateDelay = stockMidi ? swingDelay : 0.0;
-                const int strum = router.strumFrames(w.scene, e);
-                e.gateFrames = framesForGate(gate, gateDelay) + strum;
-                heard = gatePpq(gate, gateDelay) + strum * ppf_;
+                const auto last = router.lastNote(w.scene, e);
+                const double later = static_cast<double>(last.steps) * kStepPpq;
+                lastNote = last.frames + static_cast<std::int32_t>(later / ppf_ + 1e-6);
+                e.gateFrames = framesForGate(gate, gateDelay) + lastNote;
+                heard = gatePpq(gate, gateDelay) + last.frames * ppf_ + later;
             }
             if (! router.push(e))
             {
@@ -1270,8 +1276,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (e.gateFrames > 0)
-                schedule({blockStart_ + frame + e.gateFrames, e.noteId, static_cast<std::uint8_t>(t), dry, true, at + heard},
-                         router);
+                schedule({blockStart_ + frame + e.gateFrames, e.noteId, static_cast<std::uint8_t>(t), dry, true, at + heard,
+                          blockStart_ + frame + lastNote + 1}, router);
         }
     }
     if ((ownTracks | sources) != 0)
@@ -1442,7 +1448,8 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
     const double passBase = early ? -static_cast<double>(len) : std::floor(steps / len) * len;
     const double pos = steps - passBase; // 0 ≤ pos < len
     const double swingSteps = swing_ / kStepPpq;
-    const auto q = quantizeHit(pos, len, gridIn48ths(quantize_, len), swingSteps);
+    const int grid48 = gridIn48ths(quantize_, len);
+    const auto q = quantizeHit(pos, len, grid48, swingSteps);
     if (early && ! q.wrapped)
         return -1; // closer to the count-in than to step 1: nothing to record into
 
@@ -1466,7 +1473,9 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
         else if (pass == supBase_ + 1)
             suppressNext_[static_cast<std::size_t>(track)][q.step] = true;
     }
-    push(EngineEvent::Kind::RecordedHit, track, q.step, velocity, q.offset48, origin, pitch, w.scene, w.pattern);
+    const double played = pos - (q.wrapped ? len : 0) - q.step - ((q.step & 1) != 0 ? swingSteps : 0.0);
+    push(EngineEvent::Kind::RecordedHit, track, q.step, velocity, q.offset48, origin, pitch, w.scene, w.pattern,
+         grid48 <= 1 ? played : static_cast<double>(q.offset48) / kOffsetsPerStep, played);
     return q.step;
 }
 void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept

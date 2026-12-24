@@ -2,6 +2,8 @@
 // chunks; the re-import of an unedited project imported by an older importer, and the cases that keep the project.
 #include "base/Sha256.h"
 #include "base/os/File.h"
+#include "params/Params.h"
+#include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/PrjBundle.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/store/Cbor.h"
@@ -335,6 +337,148 @@ TEST_CASE("prj bundle: refresh keeps the native save when its archived inputs ca
     const auto disk = store::openBundle(bundle);
     REQUIRE(disk);
     CHECK(projectState(*disk->project) == before);
+}
+
+TEST_CASE("prj bundle: a step whose notes stayed the same in another program keeps their own values",
+          "[services][interop][sp16x][chord-notes]")
+{
+    using model::LockSlot;
+    constexpr int kChords = 6, kPads = 0;
+    auto source = model::newProject();
+    source->scenes[0].tracks[kChords].type = model::TrackType::Midi;
+    source->scenes[0].tracks[kChords].name = "KEYS";
+    source->scenes[2].tracks[kChords] = source->scenes[0].tracks[kChords];
+    const std::vector<std::pair<LockSlot, double>> own {
+        {LockSlot::NoteVel1, 0.5}, {LockSlot::NoteVel2, 0.75}, {LockSlot::NoteLen2, 1.3},      {LockSlot::NoteDelay1, 0.0125},
+        {LockSlot::NoteDelay2, 0.4}, {LockSlot::Note5, -12},   {LockSlot::MidiLength, 1.9375}, {LockSlot::MidiProgram, 40}};
+    enum { Kept, Turned, Longer, Cleared, Louder }; // the steps, by what the other program does to them
+    const auto put = [&](model::Pattern& pattern, int step) {
+        const auto at = static_cast<std::uint8_t>(step);
+        pattern.cells[kChords][at].trig = model::Trig::Full;
+        pattern.setLock({at, kChords, LockSlot::MidiNote, 60});
+        pattern.setLock({at, kChords, LockSlot::Note2, -5});
+        for (const auto& [slot, value] : own)
+            pattern.setLock({at, kChords, slot, value});
+    };
+    for (const int step : {Kept, Turned, Longer, Cleared, Louder})
+        put(source->scenes[0].patterns[1], step);
+    put(source->scenes[2].patterns[15], 63);
+    auto stock = exportTree(*source, nullptr);
+    REQUIRE(stock);
+    const auto sidecar = makeProjectSidecar(*source, stock->tree);
+    REQUIRE(sidecar);
+
+    // The other program reads the stock file alone, edits it and writes it back.
+    auto theirs = importTree(stock->tree);
+    REQUIRE(theirs);
+    auto& edited = *theirs->project;
+    auto& pattern = edited.scenes[0].patterns[1];
+    REQUIRE(pattern.lock(Kept, kChords, LockSlot::MidiLength) != nullptr);
+    CHECK(pattern.lock(Kept, kChords, LockSlot::MidiLength)->value == 2.0); // in quarter steps
+    pattern.setLock({Turned, kChords, LockSlot::Note2, -4});
+    pattern.setLock({Longer, kChords, LockSlot::MidiLength, 4});
+    pattern.cells[kChords][Cleared].trig = model::Trig::Off;
+    pattern.setLock({Louder, kChords, LockSlot::MidiVelocity, 120});
+    pattern.cells[kPads][8].trig = model::Trig::Full;
+    edited.settings.tempo = 163;
+    auto saved = exportTree(edited, &stock->tree);
+    REQUIRE(saved);
+
+    const auto bundle = interop_test::runDir() / "step-notes.sixteen";
+    auto back = importPrjBytes(writeContainer(saved->tree), "CHORDS.prj", bundle, {}, sidecar.value());
+    REQUIRE(back);
+    const auto values = [&](const model::Project& p, int scene, int at, int step) {
+        std::vector<std::pair<LockSlot, double>> found;
+        for (const auto& [slot, value] : own)
+            if (const auto* lock = p.scenes[static_cast<std::size_t>(scene)].patterns[static_cast<std::size_t>(at)].lock(
+                    step, kChords, slot))
+                found.emplace_back(slot, lock->value);
+        return found;
+    };
+    const auto check = [&](const model::Project& p) {
+        CHECK(values(p, 0, 1, Kept) == own);
+        CHECK(values(p, 2, 15, 63) == own);
+        CHECK(values(p, 0, 1, Louder) == own); // each note's share of the new velocity
+        CHECK(p.scenes[0].patterns[1].lock(Louder, kChords, LockSlot::MidiVelocity)->value == 120);
+        // Another chord: only what the stock file says.
+        CHECK(values(p, 0, 1, Turned) == decltype(own) {{LockSlot::MidiLength, 2.0}});
+        // Another LENGTH: every note takes it.
+        auto shared = own;
+        std::erase_if(shared, [](const auto& v) { return v.first == LockSlot::NoteLen2; });
+        for (auto& [slot, value] : shared)
+            if (slot == LockSlot::MidiLength)
+                value = 4;
+        CHECK(values(p, 0, 1, Longer) == shared);
+        CHECK(p.scenes[0].patterns[1].lock(Cleared, kChords, LockSlot::NoteVel1) == nullptr);
+        CHECK(p.settings.tempo == 163);
+        CHECK(p.scenes[0].patterns[1].cells[kPads][8].trig == model::Trig::Full);
+        CHECK(p.scenes[0].tracks[kChords].name.empty()); // the rest of the settings belong to the other state
+    };
+    check(*back->project);
+    CHECK(back->report.toText().find("restored in 4 steps") != std::string::npos);
+
+    // A later release's import of the archived file still has them.
+    ageImport(bundle);
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    auto refreshed = refreshImport(opened.value(), bundle);
+    REQUIRE(refreshed);
+    CHECK(refreshed->what == Refresh::Reimported);
+    check(*opened->project);
+
+    // Without the sidecar, or with a damaged one, the copy inside the stock file has them too.
+    auto carried = saved->tree;
+    carried.props.emplace_back(kInlineExtras, Var::ofBinary(sidecar.value()));
+    auto damaged = sidecar.value();
+    damaged.resize(damaged.size() / 2);
+    int copies = 0;
+    for (const auto& beside : {damaged, decltype(damaged) {}})
+    {
+        const auto name = "step-notes-inline-" + std::to_string(++copies) + ".sixteen";
+        auto inlined = importPrjBytes(writeContainer(carried), "CHORDS.prj", interop_test::runDir() / name, {}, beside);
+        REQUIRE(inlined);
+        check(*inlined->project);
+    }
+
+    // Without an edit everything comes back, exact lengths included.
+    auto whole = importPrjBytes(writeContainer(stock->tree), "CHORDS.prj", interop_test::runDir() / "step-notes-2.sixteen", {},
+                                sidecar.value());
+    REQUIRE(whole);
+    for (const int step : {Kept, Turned, Longer, Cleared, Louder})
+        CHECK(values(*whole->project, 0, 1, step) == own);
+    CHECK(whole->project->scenes[0].tracks[kChords].name == "KEYS");
+}
+
+TEST_CASE("prj bundle: a sidecar's chord values outside what a step holds come back at its limits",
+          "[services][interop][sp16x][chord-notes]")
+{
+    using model::LockSlot;
+    auto source = model::newProject();
+    source->scenes[0].tracks[6].type = model::TrackType::Midi;
+    auto& pattern = source->scenes[0].patterns[0];
+    pattern.cells[6][4].trig = model::Trig::Full;
+    const std::array bad {std::pair {LockSlot::NoteDelay1, 99.0}, std::pair {LockSlot::NoteDelay2, -3.0},
+                          std::pair {LockSlot::NoteVel1, 7.0}, std::pair {LockSlot::NoteLen2, 1000.3},
+                          std::pair {LockSlot::MidiProgram, 400.0}, std::pair {LockSlot::MidiLength, 700.1}};
+    pattern.setLock({4, 6, LockSlot::MidiNote, 60});
+    pattern.setLock({4, 6, LockSlot::Note2, 4});
+    for (const auto& [slot, value] : bad)
+        pattern.setLock({4, 6, slot, value});
+    auto stock = exportTree(*source, nullptr);
+    REQUIRE(stock);
+    const auto sidecar = makeProjectSidecar(*source, stock->tree);
+    REQUIRE(sidecar);
+    auto back = importPrjBytes(writeContainer(stock->tree), "LIMITS.prj", interop_test::runDir() / "limits.sixteen", {},
+                               sidecar.value());
+    REQUIRE(back);
+    for (const auto& [slot, value] : bad)
+    {
+        CAPTURE(static_cast<int>(slot));
+        const auto* lock = back->project->scenes[0].patterns[0].lock(4, 6, slot);
+        REQUIRE(lock != nullptr);
+        CHECK(lock->value == params::clampLock(slot, value));
+        CHECK(lock->value != value);
+    }
 }
 
 TEST_CASE("prj bundle: a sidecar's values this build does not name are lost items; such a MIDI control is off",

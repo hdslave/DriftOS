@@ -33,6 +33,7 @@
 #include "base/RetriggerRates.h"
 #include "engine/Block.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/notes/OwnNotes.h"
 #include "model/Enums.h"
 
 #include <array>
@@ -167,7 +168,11 @@ public:
             const bool last = p.next + 1 >= p.count;
             const std::int64_t following = last ? 0 : p.origin + offsetOf(p, p.next + 1);
             if (p.gate > 0)
+            {
                 e.noteId = sink.newNoteId();
+                if (notes::hasOwnStarts(e.locks)) // the gate of the note that starts last: the others end before it
+                    e.gateFrames = static_cast<std::int32_t>(p.gate);
+            }
             if (sink.push(e) && p.gate > 0)
             {
                 // The repeat's Off: its gate, but never past the next repeat (one key, no overlap).
