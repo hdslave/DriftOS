@@ -60,6 +60,10 @@ std::string stockSaveMessage(const domain::packages::Saved& saved)
     if (saved.missing > 0)
         text += " (" + std::to_string(saved.missing) + " missing sample" + (saved.missing > 1 ? "s" : "") +
                 " left out)";
+    if (saved.lost > 0)
+        text += ". Stock leaves out " + std::to_string(saved.lost) + (saved.lost > 1 ? " settings" : " setting");
+    if (saved.foreignLost > 0)
+        text += ". EMBER16 cannot hold " + std::to_string(saved.foreignLost) + (saved.foreignLost > 1 ? " changes" : " change");
     if (saved.inlineOnly)
         text += ". Saving in stock may remove DriftOS extras.";
     return text;

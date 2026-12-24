@@ -14,6 +14,7 @@
 #include "services/interop/sp16/StockDisk.h"
 #include "services/interop/sp16/StockPackage.h"
 #include "services/library/Decoder.h"
+#include "services/universal/sp16app/TristanSidecar.h"
 
 #include <algorithm>
 #include <map>
@@ -78,17 +79,42 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
     if (auto check = sp::checkPackageReplacement(out.file, source.foreignSidecar); ! check)
         return check.error();
     const bool repacked = source.tree.has_value();
+    // EMBER16 reads its settings from its own sidecar only when the project has none inside. DriftOS's are inside, so
+    // the ones that are only in that sidecar go there too.
+    if (repacked && ! source.foreignSidecar.empty() && ! sp::holdsTristanSettings(*source.tree) &&
+        project.origin.importer >= sp::kStockCompressorOptionsImporterVersion)
+        if (const auto read = sp::importTree(*source.tree); read)
+            if (auto full = sp::withTristanExtras(source.foreignSidecar, *source.tree, *read->project); full)
+                source.tree = std::move(full.value());
     auto ex = sp::exportTree(project, source.tree ? &*source.tree : nullptr, eo);
     if (! ex)
         return ex.error();
     source.tree.reset();
-    out.lost = ex.value().report.count(sp::Severity::Lost);
-    const auto extended = [](const model::Scene& candidate) {
-        return std::any_of(candidate.patterns.begin(), candidate.patterns.end(),
-                           [](const model::Pattern& pattern) { return pattern.hasSequenceAfter(sp::kStepCount); });
+    if (repacked)
+    {
+        sp::MigrationReport theirs;
+        if (auto updated = sp::updateTristanExtras(ex->tree, project, theirs); ! updated)
+            return updated.error();
+        if (project.origin.importer >= sp::kEmberSequenceImporterVersion)
+            sp::updateTristanPlugins(ex->tree, project, sourceBundle / sp::kPluginStateFolder, theirs);
+        out.foreignLost = theirs.count(sp::Severity::Lost);
+    }
+    // Patterns that go on after bar four have a line of their own in the report, and are said apart from the rest.
+    const auto longPatterns = [&](const model::Scene& candidate) {
+        return static_cast<int>(std::ranges::count_if(candidate.patterns, [](const model::Pattern& pattern)
+                                                      { return pattern.hasSequenceAfter(sp::kStepCount); }));
     };
-    out.omittedBars = scene >= 0 ? extended(project.scenes[static_cast<std::size_t>(scene)])
-                                 : std::any_of(project.scenes.begin(), project.scenes.end(), extended);
+    int omitted = 0;
+    if (scene >= 0)
+        omitted = longPatterns(project.scenes[static_cast<std::size_t>(scene)]);
+    else
+        for (const auto& candidate : project.scenes)
+            omitted += longPatterns(candidate);
+    out.omittedBars = omitted > 0;
+    const auto place = sp::scenePath(scene) + " ";
+    out.lost = static_cast<int>(std::ranges::count_if(ex.value().report.items(), [&](const auto& item) {
+        return item.severity == sp::Severity::Lost && (scene < 0 || item.path.starts_with(place));
+    })) - omitted;
     std::optional<base::Error> readError;
     auto packed = sp::packTree(
         ex.value().tree, name,
