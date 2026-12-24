@@ -58,6 +58,38 @@ std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, co
     }
     return pitches;
 }
+double stepFrames(double bpm, double sampleRate) noexcept
+{
+    return 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate;
+}
+// The own velocities and lengths of a step's chord notes, for a trigger at `velocity`: one test for a step without any.
+// A strummed chord's event is one note of it and brings its own (NoteEvent::memberVelocity, memberLength).
+notes::OwnNotes ownNotes(const notes::NoteEvent& e, int velocity, double bpm, double sampleRate) noexcept
+{
+    static constexpr auto kOwnLocks = [] { // in LockSet::maskHi
+        std::uint64_t mask = 0;
+        for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
+            for (const auto slot : {model::kNoteVelSlots[i], model::kNoteLenSlots[i]})
+                mask |= std::uint64_t {1} << (static_cast<int>(slot) - notes::LockSet::kWordSlots);
+        return mask;
+    }();
+    notes::OwnNotes own;
+    if (e.locks == nullptr || (e.locks->maskHi & kOwnLocks) == 0 || e.locks->values == nullptr || e.absoluteNote >= 0)
+        return own;
+    own.any = true;
+    const double framesPerStep = stepFrames(bpm, sampleRate);
+    for (std::size_t i = 0; i < own.lengths.size(); ++i)
+    {
+        float v = 0.0f;
+        if (e.locks->get(static_cast<int>(model::kNoteVelSlots[i]), v))
+            own.velocities[i] = static_cast<std::uint8_t>(model::ownVelocity(velocity, v));
+        if (e.locks->get(static_cast<int>(model::kNoteLenSlots[i]), v))
+            // Rounded down, as the step's own LENGTH is: it ends no later than a step that starts there.
+            own.lengths[i] =
+                std::max(1, static_cast<std::int32_t>(static_cast<double>(v) * framesPerStep + 1e-6));
+    }
+    return own;
+}
 // Only the strip's current track(s) receive overrides. Project settings stay untouched.
 struct StripOverrides
 {
@@ -553,11 +585,12 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         const auto play = notePlay(e, noteScene, ctx.bpm);
         const auto& played = play.keys;
         if (! fx.routes(t) || e.dry) // a MIDI FX chain plays this track's notes (midiFxOut)
-            for (const int note : played)
-                if (note >= 0)
+            for (std::size_t i = 0; i < played.size(); ++i)
+                if (played[i] >= 0)
                     for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
                         if (m & 1u)
-                            outSched_.note(static_cast<int>(p), ch, note, play.velocity, at, play.length, t, audition);
+                            outSched_.note(static_cast<int>(p), ch, played[i], play.own.velocity(i, play.velocity), at,
+                                           play.own.length(i, play.length), t, audition);
         if (pad != nullptr)
         {
             if (pad->track >= 0 && pad->lifted && pad->pressure > 0 && pad->mode == kPolyPressure)
@@ -578,7 +611,8 @@ notes::Attack MidiStage::attack(const notes::NoteEvent& e, int scene, model::Tra
     if (! ticks || e.absoluteNote >= 0 || e.source == notes::NoteSource::Midi)
         return {};
     if (type == model::TrackType::Plugin)
-        return {pitchesOf(e, s, false), ticks, e.velocity, 0};
+        return {pitchesOf(e, s, false), ticks, e.velocity, 0,
+                ownNotes(e, e.velocity, bpm, sampleRate_)};
     const auto play = notePlay(e, scene, bpm);
     if (type == model::TrackType::As1 && s.as1Profile && play.length > 0)
     {
@@ -586,9 +620,9 @@ notes::Attack MidiStage::attack(const notes::NoteEvent& e, int scene, model::Tra
         const auto keys = pitchesOf(e, s, false);
         const int count = static_cast<int>(std::count_if(keys.begin(), keys.end(), [](int k) { return k >= 0; }));
         const int gap = notes::attackDelay(ticks, 1, count, sampleRate_);
-        return {keys, ticks, play.velocity, std::max(1, std::min(gap - 1, static_cast<int>(play.length)))};
+        return {keys, ticks, play.velocity, std::max(1, std::min(gap - 1, static_cast<int>(play.length))), play.own};
     }
-    return {play.keys, ticks, play.velocity, static_cast<int>(play.length)};
+    return {play.keys, ticks, play.velocity, static_cast<int>(play.length), play.own};
 }
 
 MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept
@@ -596,7 +630,7 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     const auto& s = tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(e.track & kTracksMask)];
     const bool mono = s.as1Profile && engine_ != nullptr &&
                       engine_->router().settings(scene, e.track).type == model::TrackType::As1;
-    const double framesPerStep = 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate_;
+    const double framesPerStep = stepFrames(bpm, sampleRate_);
     NotePlay r;
     if (e.chordMember || e.pianoNote)
     {
@@ -612,27 +646,44 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
         return r;
     const auto strip = overrides(engine_, e.track);
     const int vel = locked > 0 ? locked : strip.velocity >= 0 ? strip.velocity : s.velocity;
-    r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100);
+    r.velocity = e.memberVelocity > 0 ? e.memberVelocity : vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100);
     const float steps = lockOr(e, LockSlot::MidiLength, strip.length >= 0 ? strip.length : s.length);
-    r.length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
+    // Rounded down, as the steps' own frames are (Sequencer::framesForGate): one step's note never outlasts the step.
+    r.length = std::max<std::int64_t>(1, static_cast<std::int64_t>(static_cast<double>(steps) * framesPerStep + 1e-6));
     if (e.memberLength > 0)
         r.length = e.memberLength;
     r.keys = pitchesOf(e, s, mono);
+    r.own = ownNotes(e, r.velocity, bpm, sampleRate_);
     return r;
+}
+
+const TxTrack& MidiStage::playingTrack(const notes::NoteEvent& e) const noexcept
+{
+    const int playing = engine_ != nullptr ? engine_->router().scene() : 0;
+    return tracks_[static_cast<std::size_t>(playing & (base::kScenes - 1))][static_cast<std::size_t>(e.track & kTracksMask)];
+}
+
+bool MidiStage::playsSampleChord(const notes::NoteEvent& e) const noexcept
+{
+    return playingTrack(e).sampleChord || (e.locks && e.locks->has(static_cast<int>(LockSlot::Strum)));
 }
 
 notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcept
 {
-    const int playing = engine_ != nullptr ? engine_->router().scene() : 0;
-    const auto& s = tracks_[static_cast<std::size_t>(playing & (base::kScenes - 1))]
-                           [static_cast<std::size_t>(e.track & kTracksMask)];
+    const auto& s = playingTrack(e);
     notes::PluginPlay r;
     // TRACK SETTING VELOCITY OFF: every note at full velocity, whatever the pad, step or key played (the recorded
     // step keeps what was played, so turning it back ON brings the dynamics back), as a SAMPLE track does.
-    r.velocity = ! s.velocitySensitive ? 127 : (e.velocity > 0 ? e.velocity : 100); // lint-ok: full MIDI velocity
+    const int played = e.memberVelocity > 0 ? e.memberVelocity : e.velocity;
+    r.velocity = ! s.velocitySensitive ? 127 : (played > 0 ? played : 100); // lint-ok: full MIDI velocity
     r.keys = pitchesOf(e, s, false);
+    r.own = ownNotes(e, r.velocity, engine_ != nullptr ? engine_->context().bpm : 0.0, sampleRate_);
+    if (! s.velocitySensitive)
+        r.own.velocities = {};
+    if (e.memberLength > 0)
+        r.own.lengths[0] = e.memberLength;
     r.strum = lockOr(e, LockSlot::Strum, s.strum);
-    r.sampleChord = s.sampleChord || (e.locks && e.locks->has(static_cast<int>(LockSlot::Strum)));
+    r.sampleChord = playsSampleChord(e);
     if (e.source == notes::NoteSource::Midi && e.gate) // a MIDI IN key: its own pitch, no chord
         std::fill(r.keys.begin() + 1, r.keys.end(), -1);
     return r;
@@ -874,7 +925,8 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
     const int scene = router.scene(), track = pads.selected;
     const auto& settings = router.settings(scene, track);
     const bool sample = settings.type == model::TrackType::Sample;
-    if (pads.mode != notes::PadMode::Scale || (! sample && ! isNoteOut(settings.type)))
+    const bool plugin = settings.type == model::TrackType::Plugin;
+    if (pads.mode != notes::PadMode::Scale || (! sample && ! plugin && ! isNoteOut(settings.type)))
     {
         if (scalePadHits_.track >= 0)
             scalePadHits_ = {};
@@ -908,7 +960,7 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         if (e.track != track || (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half) ||
             (e.source != notes::NoteSource::Sequencer && e.source != notes::NoteSource::Retrigger))
             continue;
-        if (lockOr(e, LockSlot::MidiVelocity, -1) == 0)
+        if (! plugin && lockOr(e, LockSlot::MidiVelocity, -1) == 0) // a plug-in's notes do not read this lock
             continue;
         for (const int note : pitchesOf(e, tx, tx.as1Profile && settings.type == model::TrackType::As1))
             if (note >= 0)

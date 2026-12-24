@@ -126,9 +126,11 @@ TEST_CASE("MASTER METER views: the knobs, their defaults and the settings file",
     CHECK(text(r.router, "meter.range") == "60 dB");
     CHECK(text(r.router, "meter.hold") == "2 S");
     CHECK(text(r.router, "meter.measure") == "ALWAYS");
+    CHECK(text(r.router, "meter.fieldView") == "FIELD");
     v.set("meter.target", 0, -23.0f);
     v.set("meter.ceiling", 0, -20.0f);
     v.set("meter.hold", 0, 4.0f);
+    v.set("meter.fieldView", 0, 1.0f);
     v.set("meter.target", 0, -99.0f); // past the end: the knob's minimum
     CHECK(text(r.router, "meter.target") == "\xE2\x88\x92" "30 LUFS");
     CHECK(text(r.router, "meter.ceiling") == "\xE2\x88\x92" "2.0 dBTP");
@@ -136,11 +138,13 @@ TEST_CASE("MASTER METER views: the knobs, their defaults and the settings file",
     CHECK(r.settings.text("meter.target") == "-30");
     CHECK(r.settings.text("meter.ceiling") == "-20");
     CHECK(r.settings.text("meter.hold") == "4");
+    CHECK(r.settings.text("meter.fieldView") == "1");
 
     // A new start reads them back.
     app::SettingsValues kept;
     kept.setText("meter.target", "-23");
     kept.setText("meter.range", "2");
+    kept.setText("meter.fieldView", "1");
     kept.setText("meter.time", "junk"); // unreadable: the default
     kept.setText("meter.analysisChannel", "nan");
     kept.setText("meter.reference", "432Hz");
@@ -153,6 +157,7 @@ TEST_CASE("MASTER METER views: the knobs, their defaults and the settings file",
     app::registerFrameArea(again, context);
     CHECK(text(again, "meter.target") == "\xE2\x88\x92" "23 LUFS");
     CHECK(text(again, "meter.range") == "36 dB");
+    CHECK(text(again, "meter.fieldView") == "GONIOMETER");
     CHECK(text(again, "meter.time") == "1 MIN");
     CHECK(again.values().get("meter.analysisChannel", 0) == 0);
     CHECK(again.values().get("meter.reference", 0) == 440);
@@ -350,13 +355,15 @@ struct ScopeRig : Rig
     std::function<float(double)> b = a;
     double at = 0.0;
     bool analysing = false, plot = false;
+    bool preview = false; // STEREO IMAGE is open, not the page itself
+    bool flowing = true;  // the engine hands samples over
 
     void play(int frames, bool open = true)
     {
         for (int f = 0; f < frames; ++f)
         {
             if (open)
-                router.command({analysing ? "meter.keepAnalysis" : "meter.keepScope", plot ? 1 : 0});
+                router.command({analysing ? "meter.keepAnalysis" : "meter.keepScope", analysing ? plot : preview});
             {
                 engine::AudioIO io; // a block of the engine's own, for its messages; its silence is dropped
                 io.in = in.data();
@@ -370,7 +377,7 @@ struct ScopeRig : Rig
             auto& scope = host.engine().signalScope();
             for (engine::mix::ScopeChunk c; scope.chunks().pop(c);)
                 ;
-            for (int k = 0; k < 11 && scope.active(); ++k)
+            for (int k = 0; k < 11 && flowing && scope.active(); ++k)
             {
                 std::array<float, engine::kBlockFrames> x {}, y {};
                 for (std::size_t i = 0; i < x.size(); ++i, ++at)
@@ -552,6 +559,156 @@ TEST_CASE("OSCILLOSCOPE views: PHASE measures the pair, a held picture too", "[m
     REQUIRE(v.offsetValid);
     CHECK(v.offsetMs == Catch::Approx(1000.0 * 100.0 / 44100.0).margin(0.005));
     CHECK(v.correlated[0]);
+}
+
+TEST_CASE("OSCILLOSCOPE views: PHASE's measuring takes some frames, and ends right whatever comes in between",
+          "[meter][scope]")
+{
+    const auto chord = [](double n)
+    {
+        double x = 0.0;
+        for (const double hz : {61.0, 147.3, 338.1, 911.7, 1733.9})
+            x += 0.12 * std::sin(6.283185307179586 * hz * n / 44100.0 + hz);
+        return static_cast<float>(x);
+    };
+    const auto late = [](double samples) { return Catch::Approx(1000.0 * samples / 44100.0).margin(0.005); };
+    const auto open = [&](ScopeRig& r) -> const gui::screens::ScopeView&
+    {
+        r.router.values().set("meter.scope2", 0, 1.0f);
+        r.router.values().set("meter.scopeView", 0, 2.0f);
+        r.a = chord;
+        r.b = [&](double n) { return chord(n - 60.0); };
+        const auto& v = r.scope();
+        while (v.total - v.first < 12288)
+            r.play(1);
+        return v;
+    };
+    // It begins in the frame that has samples enough (sooner, there would be older ones among them) and has 19 pieces
+    // for this pair, two a frame.
+    constexpr int frames = 10;
+    {
+        ScopeRig r;
+        const auto& v = open(r);
+        r.play(frames - 1);
+        CHECK_FALSE(v.offsetValid);
+        r.play(1);
+        CHECK(v.offsetMs == late(60.0));
+        CHECK(v.offsetValid);
+        CHECK(v.phaseValid);
+        // Again every 250 ms, not as soon as it is done: every 16 of these frames.
+        r.b = [&](double n) { return chord(n - 60.0 - 0.0001 * n); };
+        int readings = 0;
+        for (int f = 0; f < 160; ++f)
+        {
+            const float last = v.offsetMs;
+            r.play(1);
+            readings += v.offsetMs != last ? 1 : 0;
+        }
+        CHECK(readings >= 9);
+        CHECK(readings <= 11);
+        // One of the two falls silent: there is nothing to compare.
+        r.b = [](double) { return 0.0f; };
+        r.play(60);
+        CHECK_FALSE(v.offsetValid);
+        CHECK_FALSE(v.phaseValid);
+    }
+    // The samples stop in the middle of it, or HOLD does: it is finished, of what was heard until then.
+    for (int into = 0; into <= frames; into += 2)
+    {
+        CAPTURE(into);
+        ScopeRig r;
+        const auto& v = open(r);
+        r.play(into);
+        r.flowing = false;
+        r.play(frames);
+        CHECK(v.offsetValid);
+        CHECK(v.offsetMs == late(60.0));
+    }
+    for (int into = 0; into <= frames; into += 2)
+    {
+        CAPTURE(into);
+        ScopeRig r;
+        auto& values = r.router.values();
+        const auto& v = open(r);
+        r.play(into);
+        r.router.command({"meter.holdScope", 0, 0, 0});
+        REQUIRE(v.held);
+        CHECK(v.offsetValid == (into == frames));
+        for (int f = 0; f < frames; ++f)
+        {
+            const bool had = v.offsetValid;
+            const auto drawn = v.serial;
+            r.play(1);
+            CHECK((v.serial != drawn || v.offsetValid == had)); // a reading that comes is drawn
+        }
+        CHECK(v.offsetValid);
+        CHECK(v.offsetMs == late(60.0));
+        const auto still = v.serial;
+        r.play(20);
+        CHECK(v.serial == still); // and then nothing more is drawn
+        // Let go with other signals, and an input changed in the middle of the next: only the new pair's comes.
+        r.router.command({"meter.holdScope", 0, 0, 0});
+        r.b = [&](double n) { return chord(n - 100.0); };
+        r.play(1);
+        CHECK_FALSE(v.offsetValid);
+        for (int f = 0; f < 60; ++f)
+        {
+            r.play(1);
+            if (v.offsetValid)
+                REQUIRE(v.offsetMs == late(100.0));
+        }
+        CHECK(v.offsetValid);
+        r.play(into);
+        values.set("meter.scope2", 0, 5.0f);
+        r.b = [&](double n) { return chord(n - 30.0); };
+        r.play(4);
+        CHECK_FALSE(v.offsetValid);
+        for (int f = 0; f < 60; ++f)
+        {
+            r.play(1);
+            if (v.offsetValid)
+                REQUIRE(v.offsetMs == late(30.0));
+        }
+        CHECK(v.offsetValid);
+    }
+}
+
+TEST_CASE("OSCILLOSCOPE views: STEREO IMAGE's small picture gets the samples, measures no PHASE and lets HOLD go",
+          "[meter][scope]")
+{
+    ScopeRig r;
+    r.router.values().set("meter.scopeView", 0, 2.0f); // PHASE is saved
+    r.preview = true;
+    r.play(150);
+    const auto& v = r.scope();
+    REQUIRE(v.live);
+    CHECK(v.total - v.first > 60000);
+    CHECK(v.traces[0].peakDb == Catch::Approx(-6.02).margin(0.02));
+    CHECK_FALSE(v.correlated[0]);
+    CHECK_FALSE(v.offsetValid);
+    r.preview = false; // OSCILLOSCOPE itself
+    r.play(150);
+    CHECK(v.correlated[0]);
+    CHECK(v.sumValid);
+    CHECK(v.offsetValid);
+    CHECK(v.phaseValid);
+    r.router.command({"meter.holdScope"});
+    r.play(2);
+    REQUIRE(v.held);
+    const auto total = v.total;
+    r.preview = true; // back: nothing there could let it go
+    r.play(2);
+    for (const bool shown : v.correlated) // … and OSCILLOSCOPE does not open with this visit's readings
+        CHECK_FALSE(shown);
+    CHECK_FALSE(v.sumValid);
+    CHECK_FALSE(v.offsetValid);
+    CHECK_FALSE(v.phaseValid);
+    CHECK_FALSE(v.held);
+    CHECK(v.first == total); // a take of its own, as after a HOLD let go on the page
+    CHECK(v.total > total);
+    r.play(80, false);
+    CHECK_FALSE(r.host.engine().signalScope().active());
+    CHECK(v.traces[0].samples == nullptr);
 }
 
 TEST_CASE("Analysis uses the selected meter in stereo, holds a window and hands both inputs back to the scope",

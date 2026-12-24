@@ -9,7 +9,10 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <cstddef>
+#include <limits>
 #include <memory>
+#include <vector>
 
 namespace sl = domain::slice;
 
@@ -20,6 +23,16 @@ model::SliceSettings& slices(edit::CommandBus& bus, int scene, int track)
     return const_cast<model::Project&>(bus.project()).scenes[static_cast<std::size_t>(scene)]
         .tracks[static_cast<std::size_t>(track)]
         .slices;
+}
+
+model::SliceSound pitched(int cents) { return {.pitchCents = cents}; }
+// The PITCH of every slice that has a sound, which tells them apart.
+std::vector<int> pitches(const model::SliceSettings& s)
+{
+    std::vector<int> out;
+    for (const auto& sound : s.sounds)
+        out.push_back(sound.pitchCents);
+    return out;
 }
 } // namespace
 
@@ -35,7 +48,6 @@ TEST_CASE("AUTO SLICE remaps step locks and keeps colors on the same boundary", 
                                                            edit::SetStepLock::Lock{3.0})));
     const auto& locks = bus.project().scenes[0].patterns[0].locks;
     const std::array<std::int64_t, 3> starts {100, 215, 345};
-    CHECK(sl::changedSliceLocks(bus.project(), 0, 0, starts, 500) == 1);
     REQUIRE(sl::applyGrid(bus, 0, 0, starts, 500));
     CHECK(sl::slicePoints(slice, 500).start(2) == 345);
     CHECK(sl::colourOverride(slice, 0) == 3);
@@ -72,6 +84,7 @@ TEST_CASE("domain: slice points of a grid with moved and added points", "[domain
     CHECK(sl::validCount(0) == 16);
     CHECK(sl::validCount(20) == 16);
     CHECK(sl::validCount(50) == 64);
+    CHECK(sl::validCount(1) == 1); // WHOLE SAMPLE
     CHECK(sl::areaCount(16) == 1);
     CHECK(sl::areaCount(33) == 3);
     CHECK(sl::clampArea(5, 33) == 2);
@@ -149,8 +162,8 @@ TEST_CASE("domain: an imported slice area positions the pads one slice at a time
     CHECK(t.region(t.sliceForPad(0)) == model::slice::SliceRegion {1000, 2000});
     CHECK(sl::setArea(bus, 0, 0, 1, frames));
     CHECK(sl::buildTable(slices(bus, 0, 0), frames).sliceForPad(0) == 1);
-    CHECK(bus.undo());
-    CHECK(sl::buildTable(slices(bus, 0, 0), frames).sliceForPad(0) == 2);
+    CHECK_FALSE(bus.canUndo()); // where the pads are is no edit
+    CHECK(sl::setArea(bus, 0, 0, 2, frames));
     CHECK(sl::deletePoint(bus, 0, 0, 1, frames));
     CHECK(slices(bus, 0, 0).padOffset == 1);
 }
@@ -193,7 +206,7 @@ TEST_CASE("domain: slice 1's start moves; the table plays slice 1 from it and GR
     CHECK(points.start(1) == 800 + (frames - 800) / 4);
     CHECK(points.end(3) == frames);
     CHECK(sl::buildTable(slices(bus, 0, 0), frames).region(0) == model::slice::SliceRegion {800, 4600});
-    // ADD SLICE and DELETE SLICE on later slices keep it.
+    // CUT HERE and JOIN on later slices keep it.
     CHECK(sl::addPoint(bus, 0, 0, 2000, frames));
     CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 800);
     CHECK(sl::deletePoint(bus, 0, 0, 1, frames));
@@ -293,6 +306,284 @@ TEST_CASE("domain: cuts and merges keep the pattern's slice steps on the audio t
     CHECK(sl::slicePoints(s, frames).count == 4);
     CHECK(sliceOf(1) == 1);
     CHECK_FALSE(sl::deletePoint(bus, 0, 0, 0, frames));
+}
+
+TEST_CASE("domain: GRID SLICE keeps the slice steps on the audio they played", "[domain][slice][grid-slice]")
+{
+    edit::CommandBus bus;
+    constexpr std::int64_t frames = 1600;
+    auto& s = slices(bus, 0, 0); // 16 slices of 100 frames
+    const auto lockAt = [&](int pattern, int step, double slice) {
+        const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {pattern}, base::TrackIndex {0}, step};
+        REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Slice,
+                                                               edit::SetStepLock::Lock {slice, model::LockChange::Hold})));
+    };
+    lockAt(0, 0, 4);  // slice 5
+    lockAt(0, 1, 11); // slice 12
+    lockAt(3, 2, 15); // another pattern of the scene
+    const auto sliceOf = [&](int pattern, int step) {
+        const auto* lock = bus.project().scenes[0].patterns[static_cast<std::size_t>(pattern)].lock(step, 0, model::LockSlot::Slice);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+    const auto before = s;
+
+    REQUIRE(sl::setCount(bus, 0, 0, 8, frames)); // slice 12's start lies in the sixth of eight
+    CHECK(sl::slicePoints(s, frames).count == 8);
+    CHECK(sliceOf(0, 0) == 2);
+    CHECK(sliceOf(0, 1) == 5);
+    CHECK(sliceOf(3, 2) == 7);
+    CHECK(bus.project().scenes[0].patterns[0].lock(1, 0, model::LockSlot::Slice)->change == model::LockChange::Hold);
+    REQUIRE(bus.undo()); // one step for the grid and the steps
+    CHECK(s == before);
+    CHECK(sliceOf(0, 1) == 11);
+    CHECK(sliceOf(3, 2) == 15);
+
+    REQUIRE(sl::setCount(bus, 0, 0, 32, frames)); // each slice in two: the step plays the first half
+    CHECK(sliceOf(0, 0) == 8);
+    CHECK(sliceOf(0, 1) == 22);
+    CHECK(sl::slicePoints(s, frames).start(22) == 1100);
+    REQUIRE(bus.undo());
+
+    // The same count puts a moved cut back: the steps stay on the slices whose audio they played.
+    REQUIRE(sl::movePoint(bus, 0, 0, 11, 1090, frames));
+    REQUIRE(sl::setCount(bus, 0, 0, 16, frames));
+    CHECK(sliceOf(0, 1) == 10); // 1090 now lies in slice 11
+    CHECK(sliceOf(0, 0) == 4);
+}
+
+TEST_CASE("domain: GRID SLICE replaces cuts, colours and sounds, and the same grid keeps them", "[domain][slice][grid-slice]")
+{
+    edit::CommandBus bus;
+    constexpr std::int64_t frames = 1600;
+    auto& s = slices(bus, 0, 0);
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 2, 7, frames));
+    REQUIRE(sl::setSlicePitch(bus, 0, 0, 3, 500, frames));
+    CHECK_FALSE(sl::setCount(bus, 0, 0, 16, frames)); // nothing was moved
+    CHECK(sl::colourOverride(s, 2) == 7);
+    CHECK(sl::sliceSound(s, 3).pitchCents == 500);
+
+    const auto before = s;
+    REQUIRE(sl::setCount(bus, 0, 0, 8, frames));
+    CHECK(s.colours.empty());
+    CHECK(s.sounds.empty());
+    REQUIRE(bus.undo());
+    CHECK(s == before);
+
+    REQUIRE(sl::movePoint(bus, 0, 0, 5, 520, frames));
+    REQUIRE(sl::setCount(bus, 0, 0, 16, frames)); // the same count puts the cut back: a new grid too
+    CHECK(s == model::SliceSettings {});
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+
+    // WHOLE SAMPLE is all of it, whatever slice 1 had left out.
+    REQUIRE(sl::movePoint(bus, 0, 0, 0, 80, frames));
+    REQUIRE(sl::setCount(bus, 0, 0, 8, frames));
+    REQUIRE(sl::slicePoints(s, frames).start(0) == 80);
+    REQUIRE(sl::setCount(bus, 0, 0, 1, frames));
+    const auto whole = sl::slicePoints(s, frames);
+    REQUIRE(whole.count == 1);
+    CHECK(whole.start(0) == 0);
+    CHECK(whole.end(0) == frames);
+    CHECK(s.sounds.empty());
+    CHECK_FALSE(sl::setCount(bus, 0, 0, 1, frames));
+}
+
+TEST_CASE("domain: a slice's own sound is set, reset and copied to all, one undo step each", "[domain][slice][slice-sound]")
+{
+    edit::CommandBus bus;
+    double now = 0;
+    bus.setClock([&now] { return now; });
+    constexpr std::int64_t frames = 1600;
+    auto& s = slices(bus, 0, 0);
+    s.gridCount = 4;
+    const auto untouched = s;
+
+    REQUIRE(sl::setSliceReverse(bus, 0, 0, 1, true, frames));
+    CHECK(bus.undoLabel() == "SLICE REVERSE");
+    CHECK_FALSE(sl::setSliceReverse(bus, 0, 0, 1, true, frames));
+    CHECK(s.sounds.size() == 2);
+    REQUIRE(sl::setSliceReverse(bus, 0, 0, 1, false, frames)); // its own undo step, however soon
+    CHECK(s == untouched);                                      // neutral again: nothing is stored
+    REQUIRE(bus.undo());
+    CHECK(sl::sliceSound(s, 1).reverse);
+    REQUIRE(bus.undo());
+    CHECK(s == untouched);
+
+    // A knob's turns are one step for one value of one slice; another value, another slice or a pause starts a new one.
+    const auto steps = [&] { return bus.history().undoDepth(); };
+    for (const int cents : {100, 200, 300})
+        REQUIRE(sl::setSlicePitch(bus, 0, 0, 2, cents, frames));
+    CHECK(steps() == 1);
+    for (const int tenths : {-10, -20})
+        REQUIRE(sl::setSliceLevel(bus, 0, 0, 2, tenths, frames));
+    CHECK(steps() == 2);
+    REQUIRE(sl::setSliceLevel(bus, 0, 0, 3, -30, frames));
+    CHECK(steps() == 3);
+    now += 5000;
+    REQUIRE(sl::setSliceLevel(bus, 0, 0, 3, -40, frames));
+    CHECK(steps() == 4);
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+    CHECK(sl::sliceSound(s, 2) == pitched(300));
+    REQUIRE(bus.undo());
+    CHECK(s == untouched);
+
+    // Out of range is clamped, no such slice is refused.
+    REQUIRE(sl::setSlicePitch(bus, 0, 0, 0, 99999, frames));
+    REQUIRE(sl::setSliceLevel(bus, 0, 0, 0, 99999, frames));
+    CHECK(sl::sliceSound(s, 0) == model::SliceSound {.pitchCents = 2400, .levelTenths = 120});
+    REQUIRE(sl::setSlicePitch(bus, 0, 0, 0, -99999, frames));
+    REQUIRE(sl::setSliceLevel(bus, 0, 0, 0, -99999, frames));
+    CHECK(sl::sliceSound(s, 0) == model::SliceSound {.pitchCents = -2400, .levelTenths = -600});
+    for (const int slice : {-1, 4})
+    {
+        CHECK_FALSE(sl::setSliceReverse(bus, 0, 0, slice, true, frames));
+        CHECK_FALSE(sl::setSlicePitch(bus, 0, 0, slice, 100, frames));
+        CHECK_FALSE(sl::setSliceLevel(bus, 0, 0, slice, 10, frames));
+        CHECK_FALSE(sl::resetSliceSound(bus, 0, 0, slice, frames));
+        CHECK_FALSE(sl::soundToAllSlices(bus, 0, 0, slice, frames));
+    }
+
+    REQUIRE(sl::resetSliceSound(bus, 0, 0, 0, frames));
+    CHECK(s == untouched);
+    CHECK_FALSE(sl::resetSliceSound(bus, 0, 0, 0, frames));
+
+    // What a newer version stored with a slice stays when one of its values is set.
+    s.sounds = {{.reverse = true, .unknown = {.fields = {{9, {std::byte {1}}}}}}};
+    REQUIRE(sl::setSliceReverse(bus, 0, 0, 0, false, frames));
+    REQUIRE(s.sounds.size() == 1);
+    CHECK(s.sounds[0].unknown.fields.size() == 1);
+    s.sounds.clear();
+
+    now += 5000;
+    REQUIRE(sl::setSlicePitch(bus, 0, 0, 1, 700, frames));
+    REQUIRE(sl::setSliceReverse(bus, 0, 0, 1, true, frames));
+    const auto one = s;
+    REQUIRE(sl::soundToAllSlices(bus, 0, 0, 1, frames));
+    REQUIRE(s.sounds.size() == 4);
+    for (int i = 0; i < 4; ++i)
+        CHECK(sl::sliceSound(s, i) == model::SliceSound {.reverse = true, .pitchCents = 700});
+    CHECK_FALSE(sl::soundToAllSlices(bus, 0, 0, 1, frames));
+    REQUIRE(bus.undo());
+    CHECK(s == one);
+    REQUIRE(sl::soundToAllSlices(bus, 0, 0, 3, frames)); // slice 4 has none, so nor has any other
+    CHECK(s == untouched);
+}
+
+TEST_CASE("domain: a slice's sound stays with its slice as the cuts change", "[domain][slice][slice-sound]")
+{
+    edit::CommandBus bus;
+    constexpr std::int64_t frames = 1600;
+    auto& s = slices(bus, 0, 0);
+    s.gridCount = 4; // 0, 400, 800, 1200
+    s.sounds = {pitched(1), pitched(2), pitched(3)};
+    const auto before = s;
+
+    SECTION("a moved cut changes none")
+    {
+        REQUIRE(sl::movePoint(bus, 0, 0, 1, 500, frames));
+        CHECK(pitches(s) == std::vector {1, 2, 3});
+    }
+    SECTION("both halves of a cut slice keep it")
+    {
+        REQUIRE(sl::addPoint(bus, 0, 0, 500, frames));
+        CHECK(pitches(s) == std::vector {1, 2, 2, 3});
+        REQUIRE(bus.undo());
+        REQUIRE(sl::addPoint(bus, 0, 0, 900, frames)); // the last one that has a sound
+        CHECK(pitches(s) == std::vector {1, 2, 3, 3});
+        REQUIRE(bus.undo());
+        REQUIRE(sl::addPoint(bus, 0, 0, 1300, frames)); // slice 4 has none
+        CHECK(pitches(s) == std::vector {1, 2, 3});
+    }
+    SECTION("the part before slice 1 has none")
+    {
+        REQUIRE(sl::movePoint(bus, 0, 0, 0, 100, frames));
+        REQUIRE(sl::addPoint(bus, 0, 0, 50, frames));
+        CHECK(pitches(s) == std::vector {0, 1, 2, 3});
+        REQUIRE(bus.undo());
+    }
+    SECTION("joined slices keep the earlier one's")
+    {
+        REQUIRE(sl::deletePoint(bus, 0, 0, 1, frames)); // a cut of the grid
+        CHECK(pitches(s) == std::vector {1, 3});
+        REQUIRE(bus.undo());
+        REQUIRE(sl::deletePoint(bus, 0, 0, 3, frames)); // slice 4 had none: slice 3 keeps its own
+        CHECK(pitches(s) == std::vector {1, 2, 3});
+        REQUIRE(bus.undo());
+        REQUIRE(sl::addPoint(bus, 0, 0, 500, frames)); // an added cut
+        REQUIRE(sl::setSlicePitch(bus, 0, 0, 2, 9, frames));
+        REQUIRE(sl::deletePoint(bus, 0, 0, 2, frames));
+        CHECK(pitches(s) == std::vector {1, 2, 3});
+        REQUIRE(bus.undo());
+        REQUIRE(bus.undo());
+    }
+    SECTION("AUTO SLICE keeps it with its cut, found again within its reach")
+    {
+        REQUIRE(sl::applyGrid(bus, 0, 0, std::vector<std::int64_t> {0, 300, 805, 1200}, frames, 10));
+        CHECK(pitches(s) == std::vector {1, 0, 3}); // the cut at 400 is gone
+    }
+    SECTION("AUTO SLICE's one cut for two of the old keeps the sound there is")
+    {
+        REQUIRE(sl::addPoint(bus, 0, 0, 405, frames));
+        REQUIRE(sl::resetSliceSound(bus, 0, 0, 2, frames));
+        REQUIRE(sl::applyGrid(bus, 0, 0, std::vector<std::int64_t> {0, 402, 800, 1200}, frames, 10));
+        CHECK(pitches(s) == std::vector {1, 2, 3});
+        REQUIRE(bus.undo());
+        REQUIRE(bus.undo());
+    }
+    SECTION("AUTO SLICE's cut inside a slice starts without one")
+    {
+        REQUIRE(sl::applyGrid(bus, 0, 0, std::vector<std::int64_t> {0, 200, 400}, frames));
+        CHECK(pitches(s) == std::vector {1, 0, 2});
+    }
+    SECTION("cuts on their zero crossings keep it by number")
+    {
+        std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> buf(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+        REQUIRE(buf);
+        float* x = dsp::writableChannel(buf.get(), 0);
+        for (std::int64_t i = 0; i < frames; ++i)
+            x[i] = (i / 90) % 2 == 0 ? 0.5f : -0.5f; // a crossing every 90 frames
+        REQUIRE(sl::snapToZero(bus, 0, 0, *buf));
+        REQUIRE(sl::slicePoints(s, frames).start(1) == 360);
+        CHECK(pitches(s) == std::vector {1, 2, 3});
+    }
+    REQUIRE(bus.undo());
+    CHECK(s == before);
+}
+
+TEST_CASE("domain: the engine's table carries each slice's sound, in range", "[domain][slice][slice-sound]")
+{
+    model::SliceSettings s;
+    s.gridCount = 4;
+    const auto plain = sl::buildTable(s, 1600);
+    CHECK(plain.reversed == 0);
+    for (int i = 0; i < base::kSlices; ++i)
+    {
+        CHECK(plain.cents[static_cast<std::size_t>(i)] == 0);
+        CHECK(plain.gain[static_cast<std::size_t>(i)] == 1.0f); // exactly
+    }
+    // What a file holds: too much, too far, and more slices than there are.
+    s.sounds.resize(base::kSlices + 9, {.reverse = true, .pitchCents = 5});
+    s.sounds[0] = {.reverse = true, .pitchCents = std::numeric_limits<int>::max(), .levelTenths = std::numeric_limits<int>::min()};
+    s.sounds[1] = {.levelTenths = -60};
+    s.sounds[2] = {.pitchCents = std::numeric_limits<int>::min(), .levelTenths = std::numeric_limits<int>::max()};
+    const auto t = sl::buildTable(s, 1600);
+    CHECK(t.points == plain.points);
+    CHECK(t.reversed == 0b1001);
+    CHECK(t.cents[0] == 2400);
+    CHECK(t.cents[2] == -2400);
+    CHECK(t.cents[3] == 5);
+    CHECK(t.cents[4] == 0); // no such slice
+    CHECK(t.gain[0] == Catch::Approx(0.001));
+    CHECK(t.gain[1] == Catch::Approx(0.501187));
+    CHECK(t.gain[2] == Catch::Approx(3.981072));
+    CHECK(t.gain[3] == 1.0f);
+    CHECK_FALSE(t == plain);
+    s.sounds = {{}, {.levelTenths = 1}};
+    CHECK_FALSE(sl::buildTable(s, 1600) == plain);
+    s.sounds = {{}, {.levelTenths = 0}};
+    CHECK(sl::buildTable(s, 1600) == plain);
 }
 
 TEST_CASE("domain: every cut snaps to its own zero crossing in one undo step", "[domain][slice][chop]")

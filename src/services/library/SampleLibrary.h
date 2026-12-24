@@ -67,14 +67,15 @@ class SampleLibrary
 public:
     static constexpr std::size_t kMaxSearchResults = 2000;
     static constexpr int kMaxSearchDepth = 32;
-    static constexpr const char* kLayout[] = {"Projects", "Samples",  "RenderedAudio", "Recordings",
-                                              "Scenes",   "Profiles", "System"};
+    static constexpr const char* kLayout[] = {"Projects", "Samples", "RenderedAudio", "Recordings", "Scenes", "System"};
     static constexpr const char* kAudioFolders[] = {"Samples", "RenderedAudio", "Recordings"};
 
     explicit SampleLibrary(Workers& workers) : workers_(workers) {}
 
-    // LIB-001: creates the layout folders under `root` and makes it the "$Lib" location.
-    base::Result<void> setRoot(const std::filesystem::path& root);
+    // LIB-001: creates the layout folders under `root` and makes it the "$Lib" location. `userFoldersElsewhere`: new
+    // projects and samples go to folders of the stick's root, so only System is created here. A second, empty Projects
+    // or Samples would only confuse. Folders that an earlier version filled keep working.
+    base::Result<void> setRoot(const std::filesystem::path& root, bool userFoldersElsewhere = false);
     const std::filesystem::path& root() const noexcept { return root_; }
 
     std::span<const Location> locations() const noexcept { return locations_; }

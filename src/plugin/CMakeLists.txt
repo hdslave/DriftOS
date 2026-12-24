@@ -8,10 +8,12 @@ app_module(plugin
         clap/Instance.cpp
         clap/InstanceProcess.cpp
         clap/LibraryLoader.cpp
+        clap/OwnSequencer.cpp
         clap/ParamsState.cpp
         clap/PluginScreen.cpp
         clap/Presets.cpp
         clap/RemoteControls.cpp
+        clap/SampleMenu.cpp
         clap/ScreenExt.cpp
         clap/StateFiles.cpp
         clap/UserPresets.cpp

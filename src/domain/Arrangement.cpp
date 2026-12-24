@@ -38,24 +38,34 @@ protected:
 class InsertRow final : public Base
 {
 public:
-    InsertRow(int row, Section s, std::string_view label) : Base(label), row_(row), section_(std::move(s)) {}
+    // `deletion`: the number of the deletion this undoes (model/RowEdit.h), 0 for a new row.
+    InsertRow(int row, Section s, std::string_view label, std::uint32_t deletion = 0)
+        : Base(label), row_(row), section_(std::move(s)), deletion_(deletion)
+    {
+    }
     void apply(Project& p) override
     {
         auto& v = p.arrangement.sections;
         v.insert(v.begin() + static_cast<std::ptrdiff_t>(std::min(at(row_), v.size())), section_);
     }
     std::unique_ptr<edit::Command> inverse(const Project&) const override;
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        addChange(c);
+        c.add(model::RowEdit {-1, row_, deletion_});
+    }
     std::size_t sizeBytes() const override { return sizeof(*this); }
 
 private:
     int row_;
     Section section_;
+    std::uint32_t deletion_;
 };
 
 class DeleteRow final : public Base
 {
 public:
-    DeleteRow(int row, std::string_view label) noexcept : Base(label), row_(row) {}
+    DeleteRow(int row, std::string_view label) noexcept : Base(label), row_(row), deletion_(nextDeletion()) {}
     void apply(Project& p) override
     {
         auto& v = p.arrangement.sections;
@@ -66,11 +76,22 @@ public:
     {
         if (at(row_) >= before.arrangement.sections.size())
             return nullptr;
-        return std::make_unique<InsertRow>(row_, before.arrangement.sections[at(row_)], label_);
+        return std::make_unique<InsertRow>(row_, before.arrangement.sections[at(row_)], label_, deletion_);
+    }
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        addChange(c);
+        c.add(model::RowEdit {row_, -1, deletion_});
     }
 
 private:
+    static std::uint32_t nextDeletion() noexcept
+    {
+        static std::uint32_t last = 0; // message thread
+        return ++last;
+    }
     int row_;
+    std::uint32_t deletion_;
 };
 
 std::unique_ptr<edit::Command> InsertRow::inverse(const Project&) const
@@ -128,6 +149,11 @@ public:
         v.insert(v.begin() + static_cast<std::ptrdiff_t>(to_), std::move(s));
     }
     std::unique_ptr<edit::Command> inverse(const Project&) const override { return std::make_unique<MoveRow>(to_, from_); }
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        addChange(c);
+        c.add(model::RowEdit {from_, to_});
+    }
 
 private:
     int from_, to_;

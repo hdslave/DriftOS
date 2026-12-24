@@ -76,7 +76,7 @@ void ListPopup::buildBrowseRows()
         if (req_.grouped && it.group != group && ! it.group.empty())
             rows_.push_back({-1, it.group});
         group = it.group;
-        if (it.enabled && (browseFocus_ < 0 || i == req_.current))
+        if (it.enabled && (browseFocus_ < 0 || i == (req_.focus >= 0 ? req_.focus : req_.current)))
             browseFocus_ = static_cast<int>(rows_.size());
         rows_.push_back({i, it.label});
     }
@@ -161,7 +161,7 @@ RectF ListPopup::bounds() const noexcept
     if (search_)
         return place({kSearchPanelX, kSearchPanelY, kSearchPanelW, rowsTop() + L::rowH * static_cast<float>(visibleRows())});
     const int n = std::min(rowCount(), visibleRows());
-    return place(L::centred(L::popupW, rowsTop() + L::rowH * static_cast<float>(n)));
+    return place(L::centred(req_.width > 0 ? req_.width : L::popupW, rowsTop() + L::rowH * static_cast<float>(n)));
 }
 
 void ListPopup::scrollToFocus()
@@ -228,20 +228,29 @@ void ListPopup::notifyFocus(int before)
         req_.onFocus(req_.items[static_cast<std::size_t>(focusedItem())]);
 }
 
+// Without a word to onFocus: whoever asks has chosen the item.
+void ListPopup::focusItem(int item)
+{
+    for (int r = 0; r < rowCount(); ++r)
+        if (row(r).item == item && focusable(r))
+            focus_ = r;
+    scrollToFocus();
+}
+
 void ListPopup::choose()
 {
     const int item = focusedItem();
     if (item < 0 || chosen_)
         return;
-    chosen_ = true;
-    closed = true;
+    const auto& picked = req_.items[static_cast<std::size_t>(item)];
+    chosen_ = closed = ! picked.stays;
     if (req_.onChoose)
-        req_.onChoose(item, req_.items[static_cast<std::size_t>(item)]);
+        req_.onChoose(item, picked);
 }
 
 void ListPopup::back()
 {
-    if (closed)
+    if (closed || (req_.leave && ! req_.leave()))
         return;
     cancel();
     if (req_.onBack)
@@ -391,6 +400,13 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext& ctx)
         back();
         return true;
     }
+    if (req_.onPad && hal::isPad(e.control))
+    {
+        if (e.kind == Kind::Press)
+            if (const int item = req_.onPad(hal::indexOf(e.control)); item >= 0)
+                focusItem(item);
+        return true;
+    }
     if (touch::isTouch(e))
     {
         if (e.value != touch::kDown)
@@ -402,13 +418,14 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext& ctx)
         const auto b = bounds();
         if (! contains(b, x, y)) // click outside: close, no change
         {
-            cancel();
+            if (! req_.leave)
+                cancel();
             return true;
         }
         if (y < b.y + L::popupTitleH)
         {
             if (x >= b.x + b.w - 28 - L::rowH / 2) // ✕ (44 × 44 hit)
-                cancel();
+                req_.leave ? back() : cancel();
             return true;
         }
         if (req_.touchScroll && rowAt(x, y) >= 0)
@@ -499,6 +516,25 @@ bool ListPopup::text(std::string_view s)
     return true;
 }
 
+// One column for the whole list, so it stays put while the rows scroll. Each row ends 48 before the edge, where the
+// current one has its ✓.
+float ListPopup::detailWidth(const UiContext& ctx) const
+{
+    if (search_)
+        return 312;
+    if (! req_.fitDetail || ! ctx.measure)
+        return req_.detailW;
+    if (fittedDetail_ == 0)
+    {
+        fittedDetail_ = req_.detailW;
+        for (const auto& it : req_.items)
+            if (! it.detail.empty())
+                fittedDetail_ = std::max(fittedDetail_, std::ceil(ctx.measure(TextStyleId::Body, it.detail)) + 48);
+        fittedDetail_ = std::min(fittedDetail_, bounds().w / 2);
+    }
+    return fittedDetail_;
+}
+
 void ListPopup::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
@@ -517,6 +553,7 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
         search_->keyboard.build(dl, ctx);
     }
     const int n = std::min(rowCount(), visibleRows());
+    const float detailW = detailWidth(ctx);
     for (int i = 0; i < n; ++i)
     {
         const int r = first_ + i;
@@ -535,7 +572,7 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
             m.disabled = ! it.enabled;
             m.value = req_.rowDetail ? req_.rowDetail(entry.item) : it.detail;
             if (! m.value.empty())
-                m.valueX = b.w - (search_ ? 312.0f : 160.0f);
+                m.valueX = b.w - detailW;
             m.indent = req_.grouped ? 16.0f : 0.0f;
             m.labelX = it.icon.empty() && ! hasChip(entry.item) ? 24.0f : 72.0f;
         }

@@ -234,7 +234,8 @@ bool effect(const Node* n, model::EffectSlot& slot, Unit unit)
         slot.bypass = integer(n, "bBypass") != 0;
         slot.sync = integer(n, "bSync") != 0;
         slot.type1 = integer(n, "bType1");
-        slot.type2 = integer(n, "bType2");
+        const bool delay = type == T::InsertDelay || type == T::SendDelay; // their second option, KILL INPUT, is ours
+        slot.type2 = delay ? 0 : integer(n, "bType2");
         fxValues(property(n, "params"), slot.params);
         if (type == T::Transient) // SP-16 APP: knob 5 MIX, knob 6 CLIP (0 / 1); here MIX is knob 6, CLIP the option
         {

@@ -83,10 +83,13 @@ public:
     // `n` frames of next(), bit for bit. At the hardware's rate (DriftOS's engine rate) the level moves by whole
     // rates and the 10 ms checks fall on known frames, so the runs between them are filled at once (a constant, or
     // an integer ramp with no 64-bit work); the shutdown is one run of its table; at other rates, and on the frames
-    // of the checks, frame by frame.
-    void render(float* out, int n, const float* curve, int curveFrames) noexcept { run<true>(out, n, curve, curveFrames); }
+    // of the checks, frame by frame. `by` scales every frame last.
+    void render(float* out, int n, const float* curve, int curveFrames, float by = 1.0f) noexcept
+    {
+        run<true>(out, n, curve, curveFrames, by);
+    }
     // `n` frames of next() with nothing written (BYPASS: the envelope keeps time underneath).
-    void skip(int n, const float* curve, int curveFrames) noexcept { run<false>(nullptr, n, curve, curveFrames); }
+    void skip(int n, const float* curve, int curveFrames) noexcept { run<false>(nullptr, n, curve, curveFrames, 1.0f); }
     // Whether the next `n` frames all return heldGain(): the level sits at its stage's end (an attack at its target,
     // a decay at 0) and no 10 ms check falls in them, at the hardware's rate. holdFor(n) then stands for render(n).
     bool holdsFor(int n) const noexcept;
@@ -119,7 +122,7 @@ private:
     static constexpr std::int64_t kElapsedCap = std::int64_t {1} << 62;
     static constexpr int kFirstUnreachableTick = (1 << 30) / 441 + 1; // its frame is past 2^30
 
-    template <bool Write> void run(float* out, int n, const float* curve, int curveFrames) noexcept;
+    template <bool Write> void run(float* out, int n, const float* curve, int curveFrames, float by) noexcept;
 
     void beginDecay() noexcept;
     void beginShutdown() noexcept;
@@ -134,6 +137,12 @@ private:
     }
 
     Parameters p_ {};
+    // The setup the plan below was worked out for, as asked: a track's next note with the same one keeps the plan. Its
+    // timers are kept apart, because a release moves the note's own.
+    Parameters asked_ {};
+    double askedRate_ = 0.0;
+    bool planned_ = false;
+    int plannedTransition_ = 0, plannedStop_ = 0;
     Stage stage_ = Stage::Complete;
     int target_ = 0, attackRate_ = 0, decayRate_ = 0, attackDuration_ = 0, decayDuration_ = 0, playable_ = 0;
     int transitionTicks_ = 0, forcedStopTicks_ = 0, currentRate_ = 0;

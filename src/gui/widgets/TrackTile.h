@@ -31,6 +31,7 @@ struct TrackTileModel
     float flash = 0;         // 0–1: the trigger flash's current strength
     float levelDb = -120.0f; // mini level (HOME)
     float loading = -1;      // 0–1 while a sample loads (UI-410), < 0 = not loading
+    std::string_view takeBadge{}; // RECORDING / ARMED: SAMPLING/EDIT's take on its way here
     // TRACK SETTING badges (text views of static storage or of the caller's buffers).
     std::string_view velBadge{}, chokeBadge{}, colourBadge{};
 };

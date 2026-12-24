@@ -110,12 +110,16 @@ PickRef pickFor(ScreenHost& h, FxSlot slot)
     const int track = h.state().selectedTrack;
     char note[48];
     const auto tab = slotTab(slot);
-    if (screens::isDeviceChain(h.current().id) && isInsert(slot))
+    if (screens::isDeviceChain(h.current().id))
     {
         // The device's place in the playback order, as the chain numbers it.
-        const auto chain = screens::deviceChain(h.viewAs<screens::FxSlotsView>("fx.slots"), base::FxScope::Track);
-        const auto at = std::find(chain.begin(), chain.end(), slot) - chain.begin();
-        std::snprintf(note, sizeof note, "DEVICE %d · TRACK %d", static_cast<int>(at) + 1, track);
+        const auto scope = base::effectScope(slot);
+        const auto chain = screens::deviceChain(h.viewAs<screens::FxSlotsView>("fx.slots"), scope);
+        const int place = static_cast<int>(std::find(chain.begin(), chain.end(), slot) - chain.begin()) + 1;
+        if (scope == base::FxScope::Track)
+            std::snprintf(note, sizeof note, "DEVICE %d · TRACK %d", place, track);
+        else
+            std::snprintf(note, sizeof note, "DEVICE %d · %s", place, scope == base::FxScope::Send ? "SEND" : "MASTER");
     }
     else if (isInsert(slot))
         std::snprintf(note, sizeof note, "%.*s \xC2\xB7 TRACK %d", static_cast<int>(tab.size()), tab.data(), track);
@@ -303,25 +307,29 @@ std::unique_ptr<PopupWidget> makeSelectFx(const PopupSpec&, ScreenHost& h)
     return std::make_unique<GridPopup>(grouped ? groupGrid(h, pick) : effectGrid(h, pick, -1));
 }
 
-// SELECT EFFECT PLUGIN (v1 PluginScreen's effect picker): NONE, then the effect plug-ins ("name · vendor"); a row while
-// the scan runs (the list is built again when it has finished: ScanList) or finds none. The labels live as long as the
-// list (its onChoose owns them). Opened from SELECT FX's PLUGIN, BACK returns to SELECT FX (onBack).
+// SELECT EFFECT PLUGIN (v1 PluginScreen's effect picker): NONE, then the effect plug-ins ("name · vendor", then
+// "version · format"); a row while the scan runs (the list is built again when it has finished: ScanList) or finds
+// none. The labels live as long as the list (its onChoose owns them). Opened from SELECT FX's PLUGIN, BACK returns to
+// SELECT FX (onBack).
 ListRequest selectFxPluginList(ScreenHost& h, FxSlot slot, int scope, const std::function<void()>& onBack)
 {
     const auto* view = h.viewAs<FxPluginSelectView>("fx.pluginSelect");
     auto labels = std::make_shared<std::vector<std::string>>();
     const std::size_t n = view != nullptr ? view->plugins.size() : 0;
-    labels->reserve(n + 1);
+    labels->reserve(2 * n + 1); // the items view them: never moved
     for (std::size_t i = 0; i < n; ++i)
     {
         const auto& p = view->plugins[i];
         labels->push_back(pluginLabel(p.id, p.name, p.vendor));
+        labels->push_back(pluginDetail(p.version, p.format));
     }
     ListRequest req;
     req.title = "SELECT EFFECT PLUGIN";
+    req.width = layout::pluginPopupW;
+    req.fitDetail = true;
     req.items.push_back({"NONE", {}, {}, -1});
     for (std::size_t i = 0; i < n; ++i)
-        req.items.push_back({(*labels)[i], {}, {}, static_cast<int>(i), true, view->plugins[i].format});
+        req.items.push_back({(*labels)[2 * i], {}, {}, static_cast<int>(i), true, (*labels)[2 * i + 1]});
     if (view == nullptr)
         req.items.push_back({"NO PLUG-IN HOST", {}, {}, -2, false});
     else if (view->scanning)

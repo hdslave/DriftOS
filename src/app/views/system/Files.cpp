@@ -10,17 +10,23 @@
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "base/Log.h"
+#include "base/ZeroCrossing.h"
 #include "base/os/File.h"
 #include "domain/LibraryFiles.h"
 #include "domain/MidiImport.h"
 #include "domain/ModelSlots.h"
 #include "domain/Projects.h"
 #include "domain/SampleEdits.h"
+#include "domain/SliceEdits.h"
 #include "edit/SetValue.h"
+#include "engine/voice/stretch/StretchMode.h"
+#include "params/Params.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/ColumnSpec.h"
 #include "gui/core/UiState.h"
+#include "gui/widgets/ListPopup.h"
 #include "gui/widgets/Progress.h"
+#include "gui/widgets/SettingPopup.h"
 #include "gui/popups/SampleName.h"
 #include "base/os/Fpu.h"
 #include "hal/Platform.h"
@@ -61,6 +67,8 @@ namespace lib = services::library;
 constexpr std::size_t kMaxMidiFileBytes = 16u << 20; // bounded Standard MIDI file input
 // TRASH AUTO-EMPTY (UTILITY > SYSTEM, "files.trashAutoEmpty"): OFF, 7 DAYS, 30 DAYS
 constexpr int kTrashAutoEmptyDays[] = {0, 7, 30};
+constexpr std::string_view kBusy = "A file operation is still in progress";
+constexpr std::array<std::string_view, 3> kAfterExport {"FILES ONLY", "LOAD TO TRACK", "MAKE KIT"}; // chop::AfterExport
 
 struct Entry
 {
@@ -154,39 +162,23 @@ public:
 
     bool openChop(const fs::path& file)
     {
-        if (busy_ || ctx_.document == nullptr || ctx_.host == nullptr ||
-            ! lib::isAudioFileName(file.filename().string()))
+        if (! canChop(file))
             return false;
-        chopSettings(file);
+        if (! askGoOn(file, [this, file] { chopSettings(file); }))
+            chopSettings(file);
         return true;
     }
 
-    // The slice editor on a file that a track plays, with the track's cuts (`at`: fractions of its length).
-    bool openChopAt(const fs::path& file, const std::vector<double>& at)
+    // The slice editor on a file that a track plays, with the track's cuts.
+    bool openChopAt(const fs::path& file, AppContext::ChopCuts cuts)
     {
-        if (busy_ || at.empty() || ctx_.document == nullptr || ctx_.host == nullptr ||
-            ! lib::isAudioFileName(file.filename().string()))
+        if (cuts.starts.empty() || ! canChop(file))
             return false;
-        auto options = chopDefaults();
-        options.parts = 1; // the file whole: the cuts are where the track has them
-        options.zeroSnap = false;
-        job<chop::SlicePlan>("PREPARE SLICES", [file, options](chop::Progress& progress) {
-            return chop::planSlices(file, options, progress, true);
-        }, [this, options, at](auto& result) {
-            if (! result)
-                return ctx_.host->showToast(result.error().message);
-            auto plan = std::make_shared<chop::SlicePlan>(std::move(result.value()));
-            plan->slices.clear();
-            for (const double f : at)
-            {
-                const auto start = std::clamp<std::int64_t>(std::llround(f * static_cast<double>(plan->frames)), 0, plan->frames - 1);
-                if (plan->slices.empty() || start > plan->slices.back().start)
-                    plan->slices.push_back({start});
-            }
-            auto again = options; // AUTO SLICE in the editor: by transients
-            again.mode = chop::Mode::Transient;
-            sliceList(std::make_shared<ChopSession>(ChopSession {again, std::move(plan)}));
-        });
+        // The song can go on to another scene before the question is answered and the file is read.
+        auto open = [this, file, cuts = std::move(cuts), generation = ctx_.bus->generation(), scene = shownScene(),
+                     options = chopDefaults()] { editTrackSlices(file, cuts, generation, scene, options); };
+        if (! askGoOn(file, open))
+            open();
         return true;
     }
 
@@ -505,7 +497,7 @@ private:
             actions.push_back({"IMPORT TO TRACK", [this, file] { confirmImport(file); }});
         actions.push_back({"FILE INFO", [this, file] { fileInfo(file); }});
         if (lib::isAudioFileName(file.filename().string()))
-            actions.push_back({"OPEN IN CHOP", [this, file] { chopSettings(file); }});
+            actions.push_back({"OPEN IN CHOP", [this, file] { openChop(file); }});
         const auto guard = libfiles::driveProtection(root, driveKind(root), file);
         const bool locked = readOnly || guard.lock != libfiles::WriteLock::None;
         addProtection(actions, guard, readOnly);
@@ -531,19 +523,105 @@ private:
         chop::Options options;
         if (const auto* state = ctx_.state())
             options.destinationTrack = state->selectedTrack - 1;
-        options.bpm = std::clamp(ctx_.bus->project().settings.tempo, 20.0, 300.0);
+        options.bpm = std::clamp(ctx_.bus->project().settings.tempo, chop::kMinBpm, chop::kMaxBpm);
         options.zeroSnap = ctx_.host->values().get("wave.zeroSnap", 0) >= 0.5f;
         return options;
     }
 
+    bool canChop(const fs::path& file)
+    {
+        if (ctx_.document == nullptr || ctx_.host == nullptr || ! lib::isAudioFileName(file.filename().string()))
+            return false;
+        if (busy_)
+            ctx_.host->showToast(kBusy);
+        return ! busy_;
+    }
+
+    static bool sameFile(const fs::path& a, const fs::path& b)
+    {
+        std::error_code ec;
+        return a == b || fs::equivalent(a, b, ec);
+    }
+
+    // Whether that track of the current scene plays this file now.
+    int shownScene() const { return ctx_.state() != nullptr ? ctx_.state()->scene - 1 : -1; }
+
+    bool trackPlays(int scene, int track, const fs::path& file) const
+    {
+        if (ctx_.samples == nullptr || scene < 0)
+            return false;
+        const auto playing = ctx_.samples->tracks().file(base::SceneIndex {scene}, base::TrackIndex {track});
+        return ! playing.empty() && sameFile(playing, file);
+    }
+
+    // The tempo a track plays its sample at: its SOURCE BPM, else the file's own, else the one TIME STRETCH makes of its
+    // length, which is only a guess where the track is not stretched by it.
+    struct Tempo
+    {
+        double bpm = 0;
+        bool known = false;
+    };
+    Tempo playedTempo(int shown, int track) const
+    {
+        const base::SceneIndex scene {shown};
+        const base::TrackIndex at {track};
+        const auto& project = ctx_.bus->project();
+        const auto& playback = project.scenes[static_cast<std::size_t>(scene.value())].tracks[static_cast<std::size_t>(track)].playback;
+        const auto* buffer = ctx_.samples->tracks().current(scene, at);
+        const auto tag = ctx_.samples->tracks().tempo(scene, at);
+        const auto tempo = engine::voice::stretch::sampleTempo(playback.sourceBpm > 0 ? playback.sourceBpm : tag.bpm, tag.bars,
+                                                               static_cast<double>(buffer->frames) / buffer->sampleRate,
+                                                               project.settings.tempo);
+        const bool stretched = playback.stretch == model::StretchMode::Resample || model::usesMasterTempo(playback.stretch);
+        return {tempo.bpm, stretched || ! tempo.estimated};
+    }
+
+    static void takeTempo(chop::Options& options, double bpm)
+    {
+        if (bpm < chop::kMinBpm || bpm > chop::kMaxBpm)
+            return;
+        options.bpm = bpm;
+        options.bpmKnown = true;
+    }
+
+    // CHOP's settings page. It closes while the slice editor is open and comes back as it was.
+    struct ChopSettings
+    {
+        fs::path file;
+        chop::Options options;
+        gui::SettingPopup* page = nullptr; // owned by the shell; null while it is closed
+    };
+    using Settings = std::shared_ptr<ChopSettings>;
+    static constexpr int kModeRow = 0, kBpmRow = 2, kEditRow = 10;
+
     void chopSettings(const fs::path& file)
     {
-        if (busy_)
+        auto settings = std::make_shared<ChopSettings>(ChopSettings {file, chopDefaults()});
+        auto& options = settings->options;
+        if (const int scene = shownScene(); trackPlays(scene, options.destinationTrack, file))
+            if (const auto tempo = playedTempo(scene, options.destinationTrack); tempo.known)
+                takeTempo(options, tempo.bpm);
+        settingsPage(settings);
+        if (options.bpmKnown)
             return;
+        auto bpm = std::make_shared<double>(0.0);
+        workers().run([file, bpm] { *bpm = chop::fileTempo(file); }, [weak = std::weak_ptr<ChopSettings>(settings), bpm] {
+            const auto open = weak.lock();
+            if (! open || open->options.bpmKnown) // typed meanwhile
+                return;
+            takeTempo(open->options, *bpm);
+            if (open->page)
+                open->page->setValue(kBpmRow, static_cast<float>(open->options.bpm));
+        });
+    }
+
+    void settingsPage(const Settings& settings, int focus = 0)
+    {
         using Kind = gui::ColumnSpec::Kind;
         static constexpr gui::ColumnSpec parts {.label = "EQUAL PARTS", .kind = Kind::Integer, .minValue = 1, .maxValue = 999};
         static constexpr gui::ColumnSpec bpm {.label = "SOURCE / GRID BPM", .kind = Kind::Continuous,
-            .minValue = 20, .maxValue = 300, .coarseStep = 1, .fineStep = 0.1f};
+            .minValue = static_cast<float>(chop::kMinBpm), .maxValue = static_cast<float>(chop::kMaxBpm), .coarseStep = 1,
+            .fineStep = 0.1f};
         static constexpr gui::ColumnSpec beats {.label = "BEATS PER SLICE", .kind = Kind::Continuous,
             .minValue = 0.25f, .maxValue = 16, .coarseStep = 1, .fineStep = 0.25f};
         static constexpr gui::ColumnSpec first {.label = "FIRST CUT (SECONDS)", .kind = Kind::Continuous,
@@ -552,77 +630,330 @@ private:
             .minValue = 1, .maxValue = 100};
         static constexpr gui::ColumnSpec track {.label = "DESTINATION TRACK", .kind = Kind::Integer,
             .minValue = 1, .maxValue = base::kTracks};
-        auto options = std::make_shared<chop::Options>(chopDefaults());
+        const auto& now = settings->options;
         gui::SettingRequest request;
         request.title = "CHOP";
-        request.rows = {{"CUT MODE", {"EQUAL", "BPM GRID", "TRANSIENT", "MANUAL"}},
-                        {parts.label, {}, 0, &parts, static_cast<float>(options->parts)},
-                        {bpm.label, {}, 0, &bpm, static_cast<float>(options->bpm)},
-                        {beats.label, {}, 0, &beats, static_cast<float>(options->beats)},
-                        {first.label, {}, 0, &first, static_cast<float>(options->firstSeconds)},
-                        {sensitivity.label, {}, 0, &sensitivity, static_cast<float>(options->sensitivity)},
+        request.focus = focus;
+        request.rows = {{"CUT MODE", {"EQUAL", "BPM GRID", "TRANSIENT", "MANUAL"}, static_cast<int>(now.mode)},
+                        {parts.label, {}, 0, &parts, static_cast<float>(now.parts)},
+                        {bpm.label, {}, 0, &bpm, static_cast<float>(now.bpm)},
+                        {beats.label, {}, 0, &beats, static_cast<float>(now.beats)},
+                        {first.label, {}, 0, &first, static_cast<float>(now.firstSeconds)},
+                        {sensitivity.label, {}, 0, &sensitivity, static_cast<float>(now.sensitivity)},
                         {"MANUAL CUT TIMES", {}, 0, nullptr, 0, false, true},
-                        {"ZERO SNAP", {"OFF", "ON"}, options->zeroSnap ? 1 : 0},
-                        {"NORMALIZE EACH SLICE", {"OFF", "ON"}},
+                        {"ZERO SNAP", {"OFF", "ON"}, now.zeroSnap ? 1 : 0},
+                        {"NORMALIZE EACH SLICE", {"OFF", "ON"}, now.normalize ? 1 : 0},
                         {"EXPORT TO SAMPLES", {}, 0, nullptr, 0, false, true},
                         {"EDIT SLICES", {}, 0, nullptr, 0, false, true},
-                        {"AFTER EXPORT", {"FILES ONLY", "LOAD TO TRACK", "MAKE KIT"}},
-                        {track.label, {}, 0, &track, static_cast<float>(options->destinationTrack + 1)},
+                        {"AFTER EXPORT", {kAfterExport.begin(), kAfterExport.end()}, static_cast<int>(now.after)},
+                        {track.label, {}, 0, &track, static_cast<float>(now.destinationTrack + 1)},
                         {"CHOP IN PLACE ON TRACK", {}, 0, nullptr, 0, false, true}};
-        request.onCommit = [this, file, options](int row, int selected, float value) {
+        request.onCancel = [settings] { settings->page = nullptr; };
+        request.onCommit = [this, settings, options = &settings->options, file = settings->file](int row, int selected, float value) {
             switch (row)
             {
-                case 0: options->mode = static_cast<chop::Mode>(selected); break;
+                case kModeRow: options->mode = static_cast<chop::Mode>(selected); break;
                 case 1: options->parts = static_cast<int>(std::lround(value)); break;
-                case 2: options->bpm = static_cast<double>(value); break;
+                case kBpmRow: takeTempo(*options, static_cast<double>(value)); break;
                 case 3: options->beats = static_cast<double>(value); break;
                 case 4: options->firstSeconds = static_cast<double>(value); break;
                 case 5: options->sensitivity = static_cast<int>(std::lround(value)); break;
-                case 6: manualCuts(options); break;
+                case 6: manualCuts(settings); break;
                 case 7: // the wave screens' one switch
                     options->zeroSnap = selected != 0;
                     ctx_.host->values().set("wave.zeroSnap", 0, options->zeroSnap ? 1.0f : 0.0f);
                     break;
                 case 8: options->normalize = selected != 0; break;
                 case 9: exportChop(file, *options); break;
-                case 10: editChop(file, *options); break;
+                case kEditRow: editChop(settings); break;
                 case 11: options->after = static_cast<chop::AfterExport>(selected); break;
                 case 12: options->destinationTrack = std::clamp(static_cast<int>(std::lround(value)) - 1, 0, base::kTracks - 1); break;
                 case 13: chopInPlace(file, *options); break;
                 default: break;
             }
         };
-        ctx_.host->showSetting(std::move(request));
+        auto page = std::make_unique<gui::SettingPopup>(std::move(request));
+        auto* shown = page.get();
+        settings->page = ctx_.host->showPopup(std::move(page)) != nullptr ? shown : nullptr;
     }
+
+    // The slices a track plays, as the editor put them there or found them: what the next chop's steps, colors and AREA
+    // follow. The track must still hold this sample with these cuts.
+    struct Placed
+    {
+        std::uint64_t generation = 0; // the open project's …
+        fs::path project;             // … and its file, empty when it was never saved
+        int scene = 0, track = 0;
+        std::string sample;
+        model::SliceSettings slices;
+        std::vector<chop::Cut> cuts; // … as the source has them, with the sounds the track gives them
+        bool inPlan = false;         // the plan's REVERSE, PITCH and GAIN are these slices' own sounds
+    };
+
+    static constexpr std::size_t kPlaced = 32;
 
     struct ChopSession
     {
-        chop::Options options;
-        std::shared_ptr<chop::SlicePlan> plan;
+        chop::Options options {};
+        std::shared_ptr<chop::SlicePlan> plan {};
+        std::shared_ptr<chop::SliceView> view = std::make_shared<chop::SliceView>(); // kept through every page
+        Settings settings {};            // the settings page it came from, null for a track's slices
+        gui::PopupWidget* page = nullptr; // the page that shows, owned by the shell; null when none does
+        bool fromWaveform = false;       // the slice page was opened there and goes back there
+        std::vector<Placed> placed {}; // the latest last; UNDO and REDO bring the others back, up to kPlaced
+        int ids = 0;                   // the last Slice::id given
         enum class Target { Selected, Marked, All } target = Target::Selected;
         bool snapping = false;                // a worker looks for a zero crossing …
         struct Snap { std::size_t line; int direction; };
         std::optional<Snap> snapNext {};      // … and this line came to rest since
+        int waveforms = 0;                    // how many WAVEFORM pages have closed: cuts stay as the last one showed them
 
-        template <class Change> void process(std::size_t selected, Change change)
+        // What was opened, exported or put on a track: leaving loses nothing of it.
+        struct Kept
+        {
+            chop::Slice slice;
+            std::int64_t end;
+            static Kept of(const chop::Cut& cut, bool marked = false)
+            {
+                Kept k {{}, cut.end};
+                k.slice.start = cut.start;
+                k.slice.marked = marked;
+                k.slice.take(cut.sound);
+                return k;
+            }
+            bool operator== (Kept k) const
+            {
+                k.slice.id = slice.id;
+                return k.slice == slice && k.end == end;
+            }
+        };
+        std::vector<Kept> kept {};
+        void keepAll()
+        {
+            kept.clear();
+            for (std::size_t i = 0; i < plan->slices.size(); ++i)
+                keep(i);
+        }
+        void keep(std::size_t i) { kept.push_back({plan->slices[i], plan->boundary(i + 1)}); }
+        bool saved(std::size_t i) const
+        {
+            return std::ranges::find(kept, Kept {plan->slices[i], plan->boundary(i + 1)}) != kept.end();
+        }
+        bool unsaved() const
         {
             for (std::size_t i = 0; i < plan->slices.size(); ++i)
-                if (target == Target::All || (target == Target::Marked ? plan->slices[i].marked : i == selected))
+                if (! saved(i))
+                    return true;
+            return false;
+        }
+
+        // The slice whose values the slice page shows: with MARKED as the target and this one unmarked, the first marked.
+        const chop::Slice& shown() { return plan->slices[shownAt()]; }
+        std::size_t shownAt()
+        {
+            const auto marked = std::ranges::find_if(plan->slices, &chop::Slice::marked);
+            if (marked == plan->slices.end() && target == Target::Marked)
+                target = Target::Selected;
+            return target == Target::Marked && ! plan->slices[view->selected].marked
+                       ? static_cast<std::size_t>(marked - plan->slices.begin())
+                       : view->selected;
+        }
+
+        template <class Change> void process(Change change)
+        {
+            for (std::size_t i = 0; i < plan->slices.size(); ++i)
+                if (target == Target::All || (target == Target::Marked ? plan->slices[i].marked : i == view->selected))
                     change(plan->slices[i]);
         }
     };
     using Session = std::shared_ptr<ChopSession>;
 
-    void editChop(const fs::path& file, chop::Options options)
+    void editChop(const Settings& settings)
     {
-        job<chop::SlicePlan>("PREPARE SLICES", [file, options](chop::Progress& progress) {
+        job<chop::SlicePlan>("PREPARE SLICES", [file = settings->file, options = settings->options](chop::Progress& progress) {
             return chop::planSlices(file, options, progress, true);
-        }, [this, options](auto& result) {
+        }, [this, settings](auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
-            auto plan = std::make_shared<chop::SlicePlan>(std::move(result.value()));
-            sliceList(std::make_shared<ChopSession>(ChopSession {options, std::move(plan)}));
+            auto session = std::make_shared<ChopSession>();
+            session->plan = std::make_shared<chop::SlicePlan>(std::move(result.value()));
+            session->options = settings->options;
+            session->settings = settings;
+            if (settings->page) // a page under the editor would leave no room for its dialogs
+                settings->page->cancel();
+            openEditor(session, true);
         });
+    }
+
+    void editTrackSlices(const fs::path& file, const AppContext::ChopCuts& cuts, std::uint64_t generation, int scene,
+                         chop::Options options)
+    {
+        const int track = options.destinationTrack;
+        options.parts = 1; // the file whole: the cuts are where the track has them
+        options.zeroSnap = false;
+        if (trackPlays(scene, track, file))
+        {
+            const auto tempo = playedTempo(scene, track);
+            takeTempo(options, tempo.bpm);
+            options.bpmKnown = options.bpmKnown && tempo.known;
+        }
+        job<chop::SlicePlan>("PREPARE SLICES", [file, options](chop::Progress& progress) {
+            return chop::planSlices(file, options, progress, true);
+        }, [this, options, file, generation, scene, track, at = cuts](auto& result) {
+            if (! result)
+                return ctx_.host->showToast(result.error().message);
+            if (ctx_.bus->generation() != generation)
+                return ctx_.host->showToast("Project changed. Reopen CHOP.");
+            auto session = std::make_shared<ChopSession>();
+            session->plan = std::make_shared<chop::SlicePlan>(std::move(result.value()));
+            session->options = options;
+            session->options.mode = chop::Mode::Transient; // AUTO SLICE in the editor: by transients
+            auto& plan = *session->plan;
+            auto placed = trackPlays(scene, track, file) ? placedOn(scene, track, plan.rate, plan.frames) : std::nullopt;
+            if (placed)
+                for (auto& cut : placed->cuts)
+                    cut.id = ++session->ids;
+            const bool shown = placed && ! at.sounds.empty(); // the slices as the track has them by now
+            plan.slices.clear();
+            for (std::size_t i = 0; i < (shown ? placed->cuts.size() : at.starts.size()); ++i)
+            {
+                const auto start = std::clamp<std::int64_t>(
+                    shown ? placed->cuts[i].start : std::llround(at.starts[i] * static_cast<double>(plan.frames)), 0, plan.frames - 1);
+                if (! plan.slices.empty() && start <= plan.slices.back().start)
+                    continue;
+                if (static_cast<int>(i) <= at.selected)
+                    session->view->selected = plan.slices.size();
+                auto& slice = plan.slices.emplace_back();
+                slice.start = start;
+                if (placed && i < placed->cuts.size())
+                    slice.id = placed->cuts[i].id;
+                if (shown)
+                    slice.take(placed->cuts[i].sound);
+                else if (i < at.sounds.size())
+                    slice.take(at.sounds[i]);
+            }
+            if (placed)
+            {
+                placed->inPlan = shown;
+                session->placed.push_back(std::move(*placed));
+            }
+            openEditor(session, at.selected < 0);
+        });
+    }
+
+    void openEditor(const Session& session, bool opening)
+    {
+        session->keepAll();
+        std::erase_if(editors_, [&](const Session& s) { // an older one of this file has cuts of what it was then
+            return ! s->unsaved() || sameFile(s->plan->source, session->plan->source);
+        });
+        editors_.push_back(session);
+        slicesPage(session, opening);
+    }
+
+    const model::Track& trackAt(int scene, int track) const
+    {
+        return ctx_.bus->project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    }
+
+    // The slices the editor knows a track by, while that has the sample they are of. Null: it knows none.
+    Placed* placedNow(const Session& session) const
+    {
+        const auto generation = ctx_.bus->generation();
+        const auto& project = ctx_.document->bundle();
+        auto& all = session->placed;
+        const auto found = std::find_if(all.rbegin(), all.rend(), [&](const Placed& p) {
+            const auto& track = trackAt(p.scene, p.track);
+            return track.playback.sample == p.sample && // … and it is the same project, opened again or not
+                   (p.generation == generation || track.slices == p.slices || (! p.project.empty() && p.project == project));
+        });
+        if (found == all.rend())
+            return nullptr;
+        std::rotate(found.base() - 1, found.base(), all.end());
+        all.back().generation = generation;
+        all.back().project = project;
+        return &all.back();
+    }
+
+    // Two cuts this far apart are one that ZERO SNAP or a rate's rounding moved.
+    static std::int64_t nearFrames(double rate) { return base::zero::frames(base::zero::kNearMs, rate); }
+
+    double projectRatio(double bpm) const
+    {
+        const double ratio = bpm / std::clamp(ctx_.bus->project().settings.tempo, chop::kMinBpm, chop::kMaxBpm);
+        return std::abs(ratio - 1.0) < 1e-4 ? 1.0 : ratio;
+    }
+
+    void followTempo(const Session& session) const
+    {
+        for (auto& slice : session->plan->slices)
+            if (slice.toProject)
+                slice.durationRatio = projectRatio(session->options.bpm);
+    }
+
+    // What SLICE, UNDO or a new tempo changed since the editor last looked comes into it, so it shows what it will write.
+    // True when that changed the list: it is shown again, to be looked at before the slices go anywhere.
+    bool lookAgain(const Session& session)
+    {
+        using Kept = ChopSession::Kept;
+        followTempo(session);
+        auto* was = placedNow(session);
+        if (was == nullptr || ! was->inPlan || was->slices == trackAt(was->scene, was->track).slices)
+            return false;
+        auto& plan = *session->plan;
+        auto now = placedOn(was->scene, was->track, plan.rate, plan.frames, was);
+        if (! now)
+            return false;
+        auto& selected = session->view->selected;
+        const auto at = plan.slices[std::min(selected, plan.slices.size() - 1)];
+        const bool moved = plan.catchUp(was->cuts, now->cuts, nearFrames(plan.rate), session->ids);
+        selected = static_cast<std::size_t>(std::ranges::min_element(plan.slices, {}, [&](const chop::Slice& s) {
+            return at.id != 0 && s.id == at.id ? -1 : std::abs(s.start - at.start); }) - plan.slices.begin());
+        std::erase_if(session->kept, [&](const Kept& k) { // what the track had is not there any more
+            return std::ranges::any_of(was->cuts, [&](const auto& cut) { return k == Kept::of(cut, k.slice.marked); });
+        });
+        for (const auto& cut : now->cuts)
+            session->kept.push_back(Kept::of(cut));
+        now->inPlan = true;
+        *was = std::move(*now);
+        if (moved)
+        {
+            slicesPage(session);
+            ctx_.host->showToast("The track's slices have changed. Look at them again");
+        }
+        return moved;
+    }
+
+    // HOME and the screen keys close the editor with the edits still in it: its file asks about them when it is opened
+    // again. False when there are none to go on with, or the file is another by now. `anew` drops them.
+    bool askGoOn(const fs::path& file, std::function<void()> anew)
+    {
+        std::error_code ec;
+        const auto modified = fs::last_write_time(file, ec);
+        const auto left = std::ranges::find_if(editors_, [&](const Session& s) {
+            return sameFile(s->plan->source, file) && (ec || modified == s->plan->modified) && s->unsaved();
+        });
+        if (left == editors_.end())
+            return false;
+        gui::MessageRequest request;
+        request.title = "GO ON WITH YOUR SLICE EDITS?";
+        std::string of; // another track or scene can play this file too
+        if (const auto* placed = placedNow(*left))
+            of = " for track " + std::to_string(placed->track + 1) + " in scene " + std::to_string(placed->scene + 1);
+        request.lines = {file.filename().string(),
+                         "You changed its slices" + of + " and did not export them. START AGAIN drops the changes."};
+        request.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"START AGAIN", gui::ButtonStyle::Plain},
+                           {"GO ON", gui::ButtonStyle::Primary}};
+        request.onResult = [this, session = *left, start = std::move(anew)](int button) {
+            if (button == 2)
+                return lookAgain(session) ? void() : slicesPage(session);
+            if (button != 1)
+                return;
+            std::erase(editors_, session);
+            start();
+        };
+        ctx_.host->showMessage(std::move(request));
+        return true;
     }
 
     void stopAudition()
@@ -644,6 +975,7 @@ private:
             stopAudition();
         else
             ctx_.samples->preview().stop();
+        followTempo(session);
         const auto progress = std::make_shared<chop::Progress>();
         audition_ = progress;
         // Edits on the UI thread can continue while the worker prepares this audition.
@@ -693,13 +1025,13 @@ private:
             chop::Progress progress;
             if (auto zero = chop::zeroFrame(source, frame, direction, lo, hi, progress))
                 *found = zero.value();
-        }, [weak = weak_from_this(), session, found, line, frame] {
+        }, [weak = weak_from_this(), session, found, line, frame, page = session->waveforms] {
             const auto self = weak.lock();
             if (! self)
                 return;
             session->snapping = false;
             auto& now = *session->plan;
-            if (line <= now.slices.size() && now.boundary(line) == frame && now.move(line, *found))
+            if (page == session->waveforms && line <= now.slices.size() && now.boundary(line) == frame && now.move(line, *found))
                 self->ctx_.host->requestRedraw();
             if (const auto next = std::exchange(session->snapNext, std::nullopt))
                 self->snapLine(session, *next);
@@ -708,45 +1040,179 @@ private:
 
     void exportEdited(const Session& session, int only = -1, bool marked = false)
     {
+        stopAudition(); // the one worker has the export to do
+        if (lookAgain(session))
+            return;
         auto options = session->options;
         options.edited = std::make_shared<const chop::SlicePlan>(*session->plan);
         options.onlySlice = only;
         options.markedOnly = marked;
-        exportChop(session->plan->source, std::move(options));
+        exportChop(session->plan->source, std::move(options), session);
     }
 
-    void sliceList(const Session& session)
+    // --- the slice editor's pages: the list, one slice, the waveform. Each stays open under its dialogs, questions and
+    // jobs, so whatever is cancelled or refused there leaves the slices and the page as they were.
+    struct PageRow
     {
-        std::vector<Entry> entries;
+        std::string label;
+        std::function<void()> action;
+        std::function<std::string()> value {}; // on the right, read each time it is drawn
+        bool stays = true;                     // the page stays open under what it does
+    };
+
+    void closePage(const Session& session)
+    {
+        if (session->page)
+            session->page->cancel(); // clears session->page
+    }
+
+    void showPage(const Session& session, std::string title, std::vector<PageRow> rows, gui::ListRequest request)
+    {
+        struct Page
+        {
+            std::string title;
+            std::vector<PageRow> rows;
+            std::vector<std::string> values;
+            bool open = true;
+        };
+        closePage(session);
+        auto page = std::make_shared<Page>();
+        page->title = "CHOP \xE2\x80\xBA " + std::move(title); // ›
+        page->rows = std::move(rows);
+        page->values.resize(page->rows.size());
+        request.title = page->title;
+        for (const auto& row : page->rows)
+            request.items.push_back({.label = row.label, .stays = row.stays});
+        // A closed page fades out with the values it had: its slice may be gone by then.
+        request.rowDetail = [page](int i) {
+            const auto n = static_cast<std::size_t>(i);
+            if (page->open && page->rows[n].value)
+                page->values[n] = page->rows[n].value();
+            return std::string_view(page->values[n]);
+        };
+        const auto close = [this, page, session] {
+            page->open = false;
+            session->page = nullptr;
+            stopAudition();
+        };
+        request.onChoose = [page, close](int i, const gui::ListItem&) {
+            const auto& row = page->rows[static_cast<std::size_t>(i)];
+            if (! row.stays)
+                close();
+            row.action();
+        };
+        request.onCancel = close;
+        session->page = ctx_.host->showPopup(std::make_unique<gui::ListPopup>(std::move(request)));
+    }
+
+    // The row under the selector, on the list or the slice page.
+    static int focusedRow(const Session& session) { return static_cast<const gui::ListPopup*>(session->page)->focusedItem(); }
+
+    // Pad 1–16 selects its slice of the selected one's sixteen. False: there is none.
+    static bool selectSlice(const Session& session, int pad)
+    {
+        const auto first = session->view->selected / base::kPads * base::kPads;
+        const auto slice = first + static_cast<std::size_t>(pad - 1);
+        if (slice >= session->plan->slices.size())
+            return false;
+        session->view->selected = slice;
+        return true;
+    }
+
+    // `opening`: at the top of the list, with no slice chosen yet; else on the selected slice.
+    void slicesPage(const Session& session, bool opening = false)
+    {
         const auto& plan = *session->plan;
-        entries.push_back({"WAVEFORM", [this, session] {
-            chop::WaveformActions actions;
-            actions.back = [this, session] { sliceList(session); };
-            actions.edit = [this, session](std::size_t i) { sliceMenu(session, i); };
-            actions.stop = [this] { stopAudition(); };
-            actions.snap = [this, session](std::size_t line, int direction) { snapLine(session, {line, direction}); };
-            if (ctx_.samples)
-            {
-                actions.audition = [this, session](std::size_t i) { auditionSlice(session, i); };
-                actions.toPad = [this, session](std::size_t i, int pad) { sliceToPad(session, i, pad); };
-            }
-            ctx_.host->showPopup(chop::waveformPopup(session->plan, std::move(actions)));
-        }});
-        entries.push_back({"CHOP IN PLACE ON TRACK " + std::to_string(session->options.destinationTrack + 1),
-                           [this, session] { loadInPlace(session->plan, session->options); }});
-        entries.push_back({"EXPORT ALL", [this, session] { exportEdited(session); }});
-        if (std::any_of(plan.slices.begin(), plan.slices.end(), [](const auto& slice) { return slice.marked; }))
-            entries.push_back({"EXPORT MARKED", [this, session] { exportEdited(session, -1, true); }});
-        entries.push_back({"AUTO SLICE", [this, session] { confirmAutoSlice(session); }});
+        session->view->selected = std::min(session->view->selected, plan.slices.size() - 1);
+        std::vector<PageRow> rows;
+        rows.push_back({"WAVEFORM", [this, session] { waveformPage(session); }, {}, false});
+        rows.push_back({"CHOP IN PLACE ON TRACK " + std::to_string(session->options.destinationTrack + 1),
+                        [this, session] { loadInPlace(session->plan, session->options, session); }});
+        rows.push_back({"EXPORT ALL", [this, session] { exportEdited(session); }});
+        if (std::ranges::any_of(plan.slices, &chop::Slice::marked))
+            rows.push_back({"EXPORT MARKED", [this, session] { exportEdited(session, -1, true); }});
+        rows.push_back({"AFTER EXPORT", [session] {
+            auto& after = session->options.after;
+            after = static_cast<chop::AfterExport>((static_cast<std::size_t>(after) + 1) % kAfterExport.size());
+        }, [session] { return std::string(kAfterExport[static_cast<std::size_t>(session->options.after)]); }});
+        rows.push_back({"AUTO SLICE", [this, session] { confirmAutoSlice(session); }});
+        const auto first = static_cast<int>(rows.size());
         for (std::size_t i = 0; i < plan.slices.size(); ++i)
         {
             char label[96];
             std::snprintf(label, sizeof(label), "%s%03u   %.3f - %.3f s", plan.slices[i].marked ? "* " : "",
                           static_cast<unsigned>(i + 1), static_cast<double>(plan.boundary(i)) / plan.rate,
                           static_cast<double>(plan.boundary(i + 1)) / plan.rate);
-            entries.push_back({label, [this, session, i] { sliceMenu(session, i); }});
+            rows.push_back({label, [this, session, i] {
+                session->view->selected = i;
+                session->fromWaveform = false;
+                slicePage(session);
+            }, [session, i] { return session->plan->slices[i].edits(); }, false});
         }
-        list("EDIT SLICES", std::move(entries));
+        gui::ListRequest request;
+        request.focus = opening ? 0 : first + static_cast<int>(session->view->selected);
+        request.detailW = 240;
+        request.onPad = [this, session, first](int pad) { // the sixteen of the slice under the selector
+            if (const int at = focusedRow(session) - first; at >= 0)
+                session->view->selected = static_cast<std::size_t>(at);
+            if (! selectSlice(session, pad))
+                return -1;
+            auditionSlice(session, session->view->selected);
+            return first + static_cast<int>(session->view->selected);
+        };
+        request.leave = [this, session] {
+            if (! session->unsaved())
+                return true;
+            confirm("DISCARD SLICE EDITS?", {"What was changed since the last export is lost."}, "DISCARD", [this, session] {
+                closePage(session);
+                leaveEditor(session);
+            });
+            return false;
+        };
+        request.onBack = [this, session] { leaveEditor(session); };
+        showPage(session, "EDIT SLICES", std::move(rows), std::move(request));
+    }
+
+    void leaveEditor(const Session& session)
+    {
+        std::erase(editors_, session);
+        if (! session->settings)
+            return;
+        session->settings->options = session->options; // AFTER EXPORT and SOURCE BPM as they were set here
+        settingsPage(session->settings, kEditRow);
+    }
+
+    // Whether that track plays what is being cut: the file, or the slices the editor put there.
+    bool playsSlices(const Session& session, int scene, int track) const
+    {
+        const auto* placed = placedNow(session);
+        return trackPlays(scene, track, session->plan->source) || (placed && placed->scene == scene && placed->track == track);
+    }
+
+    void waveformPage(const Session& session)
+    {
+        closePage(session);
+        chop::WaveformActions actions;
+        actions.back = [this, session] { slicesPage(session); };
+        actions.closed = [session] {
+            session->page = nullptr;
+            session->snapNext.reset();
+            ++session->waveforms;
+        };
+        actions.edit = [this, session](std::size_t) {
+            session->fromWaveform = true;
+            slicePage(session);
+        };
+        actions.stop = [this] { stopAudition(); };
+        actions.snap = [this, session](std::size_t line, int direction) { snapLine(session, {line, direction}); };
+        if (ctx_.samples)
+        {
+            actions.audition = [this, session](std::size_t i) { auditionSlice(session, i); };
+            actions.toPad = [this, session](std::size_t i, int pad) { sliceToPad(session, i, pad); };
+        }
+        if (const int track = session->options.destinationTrack; playsSlices(session, shownScene(), track))
+            actions.source = track + 1;
+        session->page = ctx_.host->showPopup(chop::waveformPopup(session->plan, std::move(actions), session->view));
     }
 
     // AUTO SLICE in the editor: the CHOP settings' CUT MODE cuts the plan again between its first start and its end,
@@ -767,6 +1233,7 @@ private:
 
     void autoSlice(const Session& session)
     {
+        stopAudition();
         auto options = session->options;
         options.edited.reset();
         options.firstFrame = session->plan->boundary(0);
@@ -779,161 +1246,220 @@ private:
             if (! result)
                 return ctx_.host->showToast(result.error().message);
             *session->plan = std::move(result.value());
-            sliceList(session);
+            session->view->selected = 0;
+            slicesPage(session);
         });
     }
 
-    void sliceMenu(const Session& session, std::size_t i)
+    // A number typed in a dialog over the page: `digits` after the point, a leading + allowed.
+    struct NumberField
     {
-        auto& plan = *session->plan;
-        auto& slice = plan.slices[i];
-        std::vector<Entry> entries;
-        const auto number = [this, &entries, session, i](std::string label, std::int64_t current,
-            std::int64_t lo, std::int64_t hi, std::function<void(std::int64_t)> apply) {
-            if (lo > hi)
-                return;
-            auto display = label + "   " + std::to_string(current);
-            entries.push_back({std::move(display), [this, session, i, label, current, lo, hi, apply] {
-                gui::DialogRequest request;
-                request.title = label;
-                request.text = std::to_string(current);
-                request.prompt = "Enter " + std::to_string(lo) + " to " + std::to_string(hi);
-                request.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"APPLY", gui::ButtonStyle::Primary}};
-                auto parse = [lo, hi](std::string_view text) -> std::optional<std::int64_t> {
-                    std::int64_t value = 0;
-                    const auto [ptr, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-                    if (error != std::errc{} || ptr != text.data() + text.size() || value < lo || value > hi)
-                        return {};
-                    return value;
-                };
-                request.validate = [parse](std::string_view text) {
-                    return parse(text) ? "" : "Enter a whole number in range";
-                };
-                request.onResult = [this, session, i, apply, parse](int button, std::string_view text) {
-                    if (button == 1)
-                        if (auto value = parse(text))
-                            apply(*value);
-                    sliceMenu(session, i);
-                };
-                ctx_.host->showDialog(std::move(request));
-            }});
+        std::string label;
+        double value = 0, lo = 0, hi = 0;
+        int digits = 0;
+    };
+    void askNumber(const NumberField& field, std::function<void(double)> apply)
+    {
+        gui::DialogRequest request;
+        request.title = field.label;
+        request.text = numberText(field.value);
+        request.prompt = "Enter " + numberText(field.lo) + " to " + numberText(field.hi);
+        request.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"APPLY", gui::ButtonStyle::Primary}};
+        const auto parse = [field](std::string_view text) -> std::optional<double> {
+            if (text.starts_with('+') && ! text.starts_with("+-"))
+                text.remove_prefix(1);
+            double value = 0;
+            const auto [ptr, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+            if (error != std::errc{} || ptr != text.data() + text.size() || ! (value >= field.lo && value <= field.hi))
+                return {};
+            const double scale = std::pow(10.0, field.digits);
+            const double rounded = std::round(value * scale) / scale;
+            return field.digits > 0 || rounded == value ? std::optional(rounded) : std::nullopt;
         };
-        const auto start = plan.boundary(i), end = plan.boundary(i + 1);
-        number("START FRAME", start, i == 0 ? 0 : plan.boundary(i - 1) + 1, end - 1,
-               [session, i](auto frame) { session->plan->move(i, frame); });
-        number("END FRAME", end, start + 1, i + 1 == plan.slices.size() ? plan.frames : plan.boundary(i + 2) - 1,
-               [session, i](auto frame) { session->plan->move(i + 1, frame); });
-        if (plan.slices.size() < chop::kMaxSlices)
-            number("SPLIT AT FRAME", start + (end - start) / 2, start + 1, end - 1,
-                   [session, i](auto frame) { session->plan->split(i, frame); });
-        if (i > 0)
-            entries.push_back({"MERGE WITH PREVIOUS", [this, session, i] {
-                session->plan->mergePrevious(i);
-                sliceList(session);
-            }});
-        entries.push_back({slice.marked ? "UNMARK SLICE" : "MARK SLICE", [this, session, i] {
-            auto& marked = session->plan->slices[i].marked;
-            marked = ! marked;
-            sliceList(session);
-        }});
+        request.validate = [parse, whole = field.digits == 0](std::string_view text) {
+            return parse(text) ? "" : whole ? "Enter a whole number in range" : "Enter a number in range";
+        };
+        request.onResult = [parse, use = std::move(apply)](int button, std::string_view text) {
+            if (button == 1)
+                if (const auto value = parse(text))
+                    use(*value);
+        };
+        ctx_.host->showDialog(std::move(request));
+    }
+    static std::string numberText(double value, bool sign = false)
+    {
+        char text[32];
+        std::snprintf(text, sizeof text, sign && value != 0 ? "%+.10g" : "%.10g", value);
+        return text;
+    }
+
+    // One slice, or what PROCESS TARGET names. A change is heard at once unless the pattern plays.
+    void slicePage(const Session& session, std::string_view focus = {})
+    {
+        using chop::Slice;
         using Target = ChopSession::Target;
-        const auto firstMarked = std::find_if(plan.slices.begin(), plan.slices.end(), [](const auto& s) { return s.marked; });
-        const bool marked = firstMarked != plan.slices.end();
-        if (! marked && session->target == Target::Marked)
-            session->target = Target::Selected;
-        const std::string target = session->target == Target::Marked ? "MARKED" :
-                                   session->target == Target::All ? "ALL" : "THIS SLICE";
-        entries.push_back({"PROCESS TARGET   " + target, [this, session, i, marked] {
-            session->target = session->target == Target::Selected && marked ? Target::Marked :
-                              session->target == Target::All ? Target::Selected : Target::All;
-            sliceMenu(session, i);
-        }});
-        const auto& settings = session->target == Target::Marked && ! slice.marked ? *firstMarked : slice;
-        entries.push_back({settings.mono ? "CHANNELS   MONO" : "CHANNELS   ORIGINAL", [this, session, i, mono = ! settings.mono] {
-            session->process(i, [mono](auto& s) { s.mono = mono; });
-            sliceMenu(session, i);
-        }});
-        if (! settings.paulStretch)
+        const auto i = session->view->selected;
+        const auto& plan = *session->plan;
+        const bool paul = session->shown().paulStretch;
+        std::vector<PageRow> rows;
+        const auto row = [&rows](std::string label, std::function<void()> action, std::function<std::string()> value = {}) {
+            rows.push_back({std::move(label), std::move(action), std::move(value)});
+        };
+        // PAUL STRETCH swaps rows, so the page is made again when the slice it shows has it and did not, or the reverse.
+        // `cut`: it moved the open slice's own cuts, whatever PROCESS TARGET is.
+        const auto changed = [this, session, paul](const std::string& label, bool cut = false) {
+            if (session->shown().paulStretch != paul)
+                slicePage(session, label);
+            if (const auto* state = ctx_.state(); state == nullptr || ! state->playing)
+                auditionSlice(session, cut ? session->view->selected : session->shownAt());
+        };
+        const auto line = [&](const char* label, std::size_t n) {
+            row(label, [this, session, changed, label, n] {
+                const auto& now = *session->plan;
+                const auto lo = n > 0 ? now.boundary(n - 1) + 1 : 0;
+                const auto hi = n < now.slices.size() ? now.boundary(n + 1) - 1 : now.frames;
+                askNumber({label, static_cast<double>(now.boundary(n)), static_cast<double>(lo), static_cast<double>(hi)},
+                          [session, changed, label, n](double frame) {
+                    if (session->plan->move(n, std::llround(frame)))
+                        changed(label, true);
+                });
+            }, [session, n] { return std::to_string(session->plan->boundary(n)); });
+        };
+        const auto number = [&](const char* label, double lo, double hi, int digits, double (*get)(const Slice&),
+                                void (*set)(Slice&, double), const char* unit = "") {
+            row(label, [=, this] {
+                askNumber({label, get(session->shown()), lo, hi, digits}, [=](double value) {
+                    session->process([=](Slice& s) { set(s, value); });
+                    changed(label);
+                });
+            }, [=] { return numberText(get(session->shown()), lo < 0) + unit; });
+        };
+        const auto toggle = [&](const char* label, bool Slice::*field, const char* off = "OFF", const char* on = "ON") {
+            row(label, [=] {
+                session->process([field, value = ! (session->shown().*field)](Slice& s) { s.*field = value; });
+                changed(label);
+            }, [=] { return std::string(session->shown().*field ? on : off); });
+        };
+
+        if (ctx_.samples)
+            row("LISTEN", [this, session] { auditionSlice(session, session->shownAt()); });
+        row("PROCESS TARGET", [this, session, paul] {
+            session->shown(); // MARKED with nothing marked is THIS SLICE again
+            auto& target = session->target;
+            const bool marked = std::ranges::any_of(session->plan->slices, &Slice::marked);
+            target = target == Target::Selected && marked ? Target::Marked
+                     : target == Target::All              ? Target::Selected
+                                                          : Target::All;
+            if (session->shown().paulStretch != paul)
+                slicePage(session, "PROCESS TARGET");
+        }, [session] {
+            session->shown();
+            return std::string(session->target == Target::Marked ? "MARKED" : session->target == Target::All ? "ALL" : "THIS SLICE");
+        });
+        if (! paul)
         {
-            entries.push_back({settings.reverse ? "REVERSE   ON" : "REVERSE   OFF", [this, session, i, reverse = ! settings.reverse] {
-                session->process(i, [reverse](auto& s) { s.paulStretch = false; s.reverse = reverse; });
-                sliceMenu(session, i);
-            }});
-            number("PITCH (semitones)", settings.semitones, -24, 24, [session, i](auto v) {
-                session->process(i, [v](auto& s) { s.paulStretch = false; s.semitones = static_cast<int>(v); });
-            });
-            const double bpm = std::clamp(ctx_.bus->project().settings.tempo, 20.0, 300.0);
-            char stretch[96];
-            std::snprintf(stretch, sizeof(stretch), "TIME STRETCH   %s   %.1f > %.1f BPM",
-                          settings.durationRatio == 1.0 ? "OFF" : "ON", session->options.bpm, bpm);
-            entries.push_back({stretch, [this, session, i, ratio = settings.durationRatio == 1.0 ? session->options.bpm / bpm : 1.0] {
-                session->process(i, [ratio](auto& s) { s.paulStretch = false; s.durationRatio = ratio; });
-                sliceMenu(session, i);
-                if (ratio == 1.0 && session->options.bpm == ctx_.bus->project().settings.tempo)
-                    ctx_.host->showToast("Source and project already have the same tempo");
-            }});
+            // PAUL STRETCH replaces these three: set for several slices at once, they turn it off.
+            row("REVERSE", [session, changed] {
+                session->process([on = ! session->shown().reverse](Slice& s) { s.paulStretch = false; s.reverse = on; });
+                changed("REVERSE");
+            }, [session] { return std::string(session->shown().reverse ? "ON" : "OFF"); });
+            number("PITCH (semitones)", -24, 24, 2, [](const Slice& s) { return s.semitones; },
+                   [](Slice& s, double v) { s.paulStretch = false; s.semitones = v; });
+            row("TIME STRETCH TO PROJECT BPM", [this, session, changed] {
+                const bool on = ! session->shown().toProject;
+                const double ratio = on ? projectRatio(session->options.bpm) : 1.0;
+                if (on && ratio == 1.0) // nothing to hear
+                    return ctx_.host->showToast("SOURCE BPM is the project tempo: set it first");
+                session->process([on, ratio](Slice& s) {
+                    s.paulStretch = false;
+                    s.toProject = on;
+                    s.durationRatio = ratio;
+                });
+                changed("TIME STRETCH TO PROJECT BPM");
+            }, [session] { return std::string(session->shown().toProject ? "ON" : "OFF"); });
+            row("SOURCE BPM", [this, session, changed] {
+                askNumber({"SOURCE BPM", session->options.bpm, chop::kMinBpm, chop::kMaxBpm, 2}, [this, session, changed](double bpm) {
+                    takeTempo(session->options, bpm);
+                    followTempo(session); // every slice that follows the project keeps to it
+                    changed("SOURCE BPM");
+                });
+            }, [session] { return numberText(std::round(session->options.bpm * 100.0) / 100.0); });
         }
         else
         {
-            char ratio[48];
-            std::snprintf(ratio, sizeof ratio, "STRETCH   %.10g x", settings.paul.ratio);
-            entries.push_back({ratio, [this, session, i, value = settings.paul.ratio] {
-                gui::DialogRequest request;
-                request.title = "STRETCH";
-                request.prompt = "Multiplier from 1 to 16";
-                char text[32];
-                std::snprintf(text, sizeof text, "%.10g", value);
-                request.text = text;
-                request.buttons = {{"CANCEL"}, {"APPLY", gui::ButtonStyle::Primary}};
-                const auto parse = [](std::string_view input) {
-                    double v = 0;
-                    const auto [ptr, ec] = std::from_chars(input.data(), input.data() + input.size(), v);
-                    return ec == std::errc{} && ptr == input.data() + input.size() && v >= 1 && v <= dsp::stretch::PaulSettings::maxRatio ? v : 0.0;
-                };
-                request.validate = [parse](std::string_view input) { return parse(input) ? "" : "Enter 1 to 16"; };
-                request.onResult = [this, session, i, parse](int button, std::string_view input) {
-                    if (const double v = parse(input); button == 1 && v > 0)
-                        session->process(i, [v](auto& s) { s.paulStretch = true; s.paul.ratio = v; });
-                    sliceMenu(session, i);
-                };
-                ctx_.host->showDialog(std::move(request));
-            }});
+            number("STRETCH", 1, dsp::stretch::PaulSettings::maxRatio, 3, [](const Slice& s) { return s.paul.ratio; },
+                   [](Slice& s, double v) { s.paulStretch = true; s.paul.ratio = v; }, " x");
             const auto windowText = [rate = plan.rate](int n) {
                 return std::to_string(n) + "  (" + std::to_string(std::lround(1000.0 * n / rate)) + " ms)";
             };
-            entries.push_back({"WINDOW   " + windowText(settings.paul.window), [this, session, i, windowText] {
+            row("WINDOW", [this, session, changed, windowText] {
                 std::vector<Entry> windows;
                 for (int n : {4096, 8192, 16384})
-                    windows.push_back({windowText(n), [this, session, i, n] {
-                        session->process(i, [n](auto& s) { s.paulStretch = true; s.paul.window = n; });
-                        sliceMenu(session, i);
+                    windows.push_back({windowText(n), [session, changed, n] {
+                        session->process([n](Slice& s) { s.paulStretch = true; s.paul.window = n; });
+                        changed("WINDOW");
                     }});
-                list("WINDOW", std::move(windows), false, [this, session, i] { sliceMenu(session, i); });
-            }});
+                list("WINDOW", std::move(windows));
+            }, [session, windowText] { return windowText(session->shown().paul.window); });
         }
-        number("GAIN (dB)", settings.gainDb, -60, 24, [session, i](auto v) {
-            session->process(i, [v](auto& s) { s.gainDb = static_cast<int>(v); });
-        });
-        number("FADE IN (ms)", settings.fadeInMs, 0, 10000, [session, i](auto v) {
-            session->process(i, [v](auto& s) { s.fadeInMs = static_cast<int>(v); });
-        });
-        number("FADE OUT (ms)", settings.fadeOutMs, 0, 10000, [session, i](auto v) {
-            session->process(i, [v](auto& s) { s.fadeOutMs = static_cast<int>(v); });
-        });
-        entries.push_back({settings.trimSilence ? "TRIM SILENCE   ON" : "TRIM SILENCE   OFF", [this, session, i, trim = ! settings.trimSilence] {
-            session->process(i, [trim](auto& s) { s.trimSilence = trim; });
-            sliceMenu(session, i);
-        }});
-        entries.push_back({settings.paulStretch ? "PAUL STRETCH   ON" : "PAUL STRETCH   OFF",
-                           [this, session, i, enable = ! settings.paulStretch] {
-            session->process(i, [enable](auto& s) { s.paulStretch = enable; });
-            sliceMenu(session, i);
-        }});
-        entries.push_back({"EXPORT THIS SLICE", [this, session, i] { exportEdited(session, static_cast<int>(i)); }});
-        list("EDIT SLICE", std::move(entries), false, [this, session] { sliceList(session); });
+        toggle("PAUL STRETCH", &Slice::paulStretch); // beside the rows it swaps
+        number("GAIN (dB)", -60, 24, 1, [](const Slice& s) { return s.gainDb; }, [](Slice& s, double v) { s.gainDb = v; });
+        number("FADE IN (ms)", 0, 10000, 0, [](const Slice& s) { return static_cast<double>(s.fadeInMs); },
+               [](Slice& s, double v) { s.fadeInMs = static_cast<int>(v); });
+        number("FADE OUT (ms)", 0, 10000, 0, [](const Slice& s) { return static_cast<double>(s.fadeOutMs); },
+               [](Slice& s, double v) { s.fadeOutMs = static_cast<int>(v); });
+        toggle("CHANNELS", &Slice::mono, "ORIGINAL", "MONO");
+        toggle("TRIM SILENCE", &Slice::trimSilence);
+        line("START FRAME", i);
+        line("END FRAME", i + 1);
+        if (plan.slices.size() < chop::kMaxSlices && plan.boundary(i + 1) - plan.boundary(i) > 1)
+            row("SPLIT AT FRAME", [this, session, changed, i] {
+                const auto& now = *session->plan;
+                const auto start = now.boundary(i), end = now.boundary(i + 1);
+                askNumber({"SPLIT AT FRAME", static_cast<double>(start + (end - start) / 2), static_cast<double>(start + 1),
+                           static_cast<double>(end - 1)},
+                          [session, changed, i](double frame) {
+                    if (session->plan->split(i, std::llround(frame)))
+                        changed("SPLIT AT FRAME", true);
+                });
+            });
+        if (i > 0)
+            rows.push_back({"MERGE WITH PREVIOUS", [this, session, i] {
+                session->plan->mergePrevious(i);
+                session->view->selected = i - 1;
+                backFromSlice(session);
+            }, {}, false});
+        row("MARK SLICE", [session, i] {
+            auto& marked = session->plan->slices[i].marked;
+            marked = ! marked;
+        }, [session, i] { return std::string(session->plan->slices[i].marked ? "ON" : "OFF"); });
+        row("EXPORT THIS SLICE", [this, session] { exportEdited(session, static_cast<int>(session->view->selected)); });
+
+        gui::ListRequest request;
+        std::vector<std::string> labels;
+        for (const auto& r : rows)
+            labels.push_back(r.label);
+        if (const auto at = std::ranges::find(labels, focus); at != labels.end())
+            request.focus = static_cast<int>(at - labels.begin());
+        request.onPad = [this, session, i, labels](int pad) { // another slice: the page turns to it, on the same row
+            if (! selectSlice(session, pad))
+                return -1;
+            if (session->view->selected != i) // before it plays: a page that closes ends the preview
+                slicePage(session, labels[static_cast<std::size_t>(focusedRow(session))]);
+            auditionSlice(session, session->view->selected);
+            return -1;
+        };
+        request.leave = [] { return true; };
+        request.onBack = [this, session] { backFromSlice(session); };
+        showPage(session, "EDIT SLICE " + std::to_string(i + 1), std::move(rows), std::move(request));
     }
 
-    void manualCuts(const std::shared_ptr<chop::Options>& options)
+    void backFromSlice(const Session& session)
+    {
+        session->fromWaveform ? waveformPage(session) : slicesPage(session);
+    }
+
+    void manualCuts(const Settings& settings)
     {
         gui::DialogRequest request;
         request.title = "MANUAL CUTS";
@@ -943,10 +1469,14 @@ private:
             auto cuts = chop::parseCuts(text);
             return cuts ? std::string {} : cuts.error().message;
         };
-        request.onResult = [options](int result, std::string_view text) {
-            if (result == 1)
-                if (auto cuts = chop::parseCuts(text); cuts)
-                    options->cutsSeconds = std::move(cuts.value());
+        request.onResult = [settings](int result, std::string_view text) {
+            auto cuts = chop::parseCuts(text);
+            if (result != 1 || ! cuts)
+                return;
+            settings->options.cutsSeconds = std::move(cuts.value());
+            settings->options.mode = chop::Mode::Manual; // typed to be used
+            if (settings->page)
+                settings->page->setOption(kModeRow, static_cast<int>(chop::Mode::Manual));
         };
         ctx_.host->showDialog(std::move(request));
     }
@@ -966,14 +1496,20 @@ private:
         bool cancelled = false;
         std::string_view label = "LOAD CHOP CHAIN"; // the undo step's name (a literal)
         std::string finished {};                    // the closing toast, when it is not the default one
-        bool stay = false;                          // the slice editor stays open instead of the exported folder
+        Session session {};                         // the slice editor it was asked from, null on CHOP's settings page
+        std::vector<int> follow {};                 // the slice each slice of the track goes to; empty = other material
+        std::int64_t frames = 0;                    // … and how long the track's sample is now
+        std::vector<model::SliceSound> sounds {};   // the new slices' own, up to the last that has one
+        std::vector<std::int64_t> at {};            // where the track has the cuts that stay, −1 for the others
+        bool sameCuts = false;                      // all of them stay, and there are no others
     };
     using Load = std::shared_ptr<ChopLoad>;
 
-    void exportChop(const fs::path& file, chop::Options options)
+    // `session`: the slice editor it is asked from. It stays open; without one FILES opens on the new folder.
+    void exportChop(const fs::path& file, chop::Options options, const Session& session = {})
     {
         if (busy_)
-            return;
+            return ctx_.host->showToast(kBusy);
         auto request = gui::popups::sampleName("EXPORT CHOPS", file.stem().string());
         request.prompt = "Folder name (adds “ chops”)";
         if (const auto& plan = options.edited)
@@ -996,49 +1532,74 @@ private:
                 request.hint = "Over 64 s before trimming. Long files export without loading.";
         }
         request.buttons[1].label = "NEXT";
-        request.onResult = [this, file, options](int button, std::string_view stem) mutable {
+        request.onResult = [this, file, options, session](int button, std::string_view stem) mutable {
             if (button != 1 || ! gui::popups::sampleNameError(stem).empty())
                 return;
             options.folderStem = stem;
-            confirmChop(file, std::move(options));
+            confirmChop(file, std::move(options), session);
         };
         ctx_.host->showDialog(std::move(request));
     }
 
-    void confirmChop(const fs::path& file, chop::Options options)
+    void confirmChop(const fs::path& file, chop::Options options, const Session& session)
     {
         if (options.after == chop::AfterExport::Files)
-            return renderChop(file, std::move(options), {});
+            return renderChop(file, std::move(options), {}, session);
         const auto* state = ctx_.state();
         if (! state || ! ctx_.samples)
             return ctx_.host->showToast("Sample loading is unavailable");
         const bool kit = options.after == chop::AfterExport::MakeKit;
-        auto batch = kit ? loadOnto(0, base::kTracks) : loadOnto(options.destinationTrack, 1);
+        auto batch = kit ? loadOnto(shownScene(), 0, base::kTracks)
+                         : loadOnto(sceneFor(session, options.destinationTrack), options.destinationTrack, 1);
+        batch->session = session;
         if (kit)
             batch->label = "MAKE KIT";
         if (! kit && batch->original.front().type != model::TrackType::Sample)
             return ctx_.host->showToast("Choose a SAMPLE track for the chain");
         const auto title = kit ? "MAKE KIT" : "LOAD TO TRACK";
-        const auto detail = kit ? "First 16 exported slices to tracks 1-16. Non-sample tracks are skipped." :
-            "Join the exported slices and replace the sample on track " + std::to_string(batch->first + 1) + "?";
-        confirm(title, {"Scene " + std::to_string(batch->scene + 1), detail}, title, [this, batch, file, options] {
+        const auto on = " on track " + std::to_string(batch->first + 1);
+        const bool one = options.onlySlice >= 0;
+        std::vector<std::string> lines {
+            "Scene " + std::to_string(batch->scene + 1),
+            one   ? "Replace the sample" + on + " with slice " + std::to_string(options.onlySlice + 1) + "?"
+            : kit ? "First 16 exported slices to tracks 1-16. Non-sample tracks are skipped."
+                  : "Join the exported slices and replace the sample" + on + "?"};
+        if (session && playsSlices(session, batch->scene, batch->first))
+        {
+            if (one || (options.markedOnly && ! kit))
+                lines.push_back(std::string("Its other slices are removed.") + (kit ? "" : " EXPORT ALL keeps them."));
+            const auto& now = batch->original.front();
+            if (const auto* placed = placedNow(session);
+                ! kit && placed != nullptr && placed->inPlan && ! playedOtherwise(now.playback, now.slices.sounds).empty())
+                lines.push_back("The export sounds as you hear it in CHOP. On the track these slices play another way now: its TIME STRETCH is " +
+                                stretchName(now.playback.stretch) + ".");
+        }
+        confirm(title, std::move(lines), title, [this, batch, file, options] {
             if (ctx_.bus->generation() != batch->generation)
                 return ctx_.host->showToast("Project changed. Reopen CHOP.");
-            renderChop(file, options, batch);
+            renderChop(file, options, batch, batch->session);
         });
     }
 
-    // What tracks first … first + count − 1 of the current scene play now, to be replaced together or not at all.
-    Load loadOnto(int first, int count) const
+    // The editor's slices go back to the scene they came from while that track has them, though the song may be in another
+    // one by now. Else the scene that shows.
+    int sceneFor(const Session& session, int track) const
+    {
+        const auto* placed = session ? placedNow(session) : nullptr;
+        return placed != nullptr && placed->track == track ? placed->scene : shownScene();
+    }
+
+    // What tracks first … first + count − 1 of a scene play now, to be replaced together or not at all.
+    Load loadOnto(int scene, int first, int count) const
     {
         auto batch = std::make_shared<ChopLoad>();
         batch->generation = ctx_.bus->generation();
-        batch->scene = ctx_.state()->scene - 1;
+        batch->scene = scene;
         batch->first = first;
-        const auto& scene = ctx_.bus->project().scenes[static_cast<std::size_t>(batch->scene)];
+        const auto& tracks = ctx_.bus->project().scenes[static_cast<std::size_t>(scene)].tracks;
         for (int i = first; i < first + count; ++i)
         {
-            const auto& t = scene.tracks[static_cast<std::size_t>(i)];
+            const auto& t = tracks[static_cast<std::size_t>(i)];
             batch->original.push_back({t.type, t.playback, t.slices});
         }
         return batch;
@@ -1050,18 +1611,185 @@ private:
         if (! ctx_.samples || ctx_.state() == nullptr)
             return;
         stopAudition();
-        auto batch = loadOnto(pad, 1);
+        auto batch = loadOnto(shownScene(), pad, 1);
         if (batch->original.front().type != model::TrackType::Sample)
             return ctx_.host->showToast("Choose a SAMPLE track's pad");
         batch->label = "SLICE TO PAD";
         batch->finished = "Slice " + std::to_string(slice + 1) + " is on pad " + std::to_string(pad + 1);
-        batch->stay = true;
+        batch->session = session;
+        followTempo(session);
         auto options = session->options;
         options.edited = std::make_shared<const chop::SlicePlan>(*session->plan);
         options.after = chop::AfterExport::MakeKit; // one file for one track, no chain
         options.onlySlice = static_cast<int>(slice);
         options.markedOnly = false;
-        renderChop(session->plan->source, std::move(options), batch);
+        renderChop(session->plan->source, std::move(options), batch, session);
+    }
+
+    // A track's slices as cuts of the file CHOP reads (`rate`, `frames`), once its own sample is that file.
+    // A cut that has not moved since `known` keeps the frame it has there: the track's own frames are coarser.
+    std::optional<Placed> placedOn(int scene, int track, double rate, std::int64_t frames, const Placed* known = nullptr) const
+    {
+        const auto* buffer = ctx_.samples->tracks().current(base::SceneIndex {scene}, base::TrackIndex {track});
+        if (buffer == nullptr)
+            return {};
+        const auto& t = trackAt(scene, track);
+        Placed placed {ctx_.bus->generation(), ctx_.document->bundle(), scene, track, t.playback.sample, t.slices, {}};
+        const auto points = domain::slice::slicePoints(t.slices, buffer->frames);
+        const auto before = known != nullptr ? domain::slice::slicePoints(known->slices, buffer->frames) : domain::slice::SlicePoints {};
+        int j = 0;
+        for (int i = 0; i < points.count; ++i)
+        {
+            while (j < before.count && before.start(j) < points.start(i))
+                ++j;
+            const bool stays = j < before.count && before.start(j) == points.start(i) && std::cmp_less(j, known->cuts.size());
+            const auto start = stays ? known->cuts[static_cast<std::size_t>(j)].start
+                                     : std::llround(static_cast<double>(points.start(i)) * rate / buffer->sampleRate);
+            if (i > 0)
+                placed.cuts.back().end = start;
+            placed.cuts.push_back({start, frames, 0, domain::slice::sliceSound(t.slices, i)});
+        }
+        return placed;
+    }
+
+    static std::string stretchName(model::StretchMode mode)
+    {
+        return std::string(params::spec(params::ParamId::PlaybackStretch).enumLabels[static_cast<std::size_t>(mode)]);
+    }
+
+    // How a track's TIME STRETCH plays its slices' own sounds where the editor plays them otherwise. Empty: the same.
+    static std::string playedOtherwise(const model::Playback& track, std::span<const model::SliceSound> sounds)
+    {
+        const auto any = [&](auto test) { return std::ranges::any_of(sounds, test); };
+        const bool pitched = any([](const auto& s) { return s.pitchCents != 0; });
+        const char* what = nullptr;
+        if (track.stretch == model::StretchMode::Off || track.stretch == model::StretchMode::Grain)
+            what = pitched ? "PITCH changes a slice's speed too" : nullptr;
+        else if (track.stretch == model::StretchMode::Resample)
+            what = pitched ? "PITCH has no effect" : nullptr;
+        else if (track.stretch == model::StretchMode::Wave)
+            what = any([](const auto& s) { return s.reverse; }) ? "REVERSE has no effect" : nullptr;
+        else if (any([&](const auto& s) {
+                     return s.pitchCents != 0 && std::abs(track.pitchCents + s.pitchCents) > engine::voice::stretch::kMasterTempoMaxCents;
+                 }))
+            what = "PITCH, the track's included, goes no further than 12 semitones";
+        return what == nullptr ? "" : std::string(what) + " while the track's TIME STRETCH is " + stretchName(track.stretch) + ".";
+    }
+
+    // The joined slices of an export, cut anew on SLICE since: `placed` gets the cuts the track has now. A new one is a part
+    // of the slice it was cut from.
+    static void recut(Placed& placed, const model::SliceSettings& now, const dsp::SampleBuffer& chain)
+    {
+        const auto cutsOf = [&](const model::SliceSettings& slices) {
+            std::vector<chop::Cut> out;
+            const auto points = domain::slice::slicePoints(slices, chain.frames);
+            for (int i = 0; i < points.count; ++i)
+                out.push_back({points.start(i), chain.frames});
+            return out;
+        };
+        const auto old = cutsOf(placed.slices), is = cutsOf(now);
+        const auto to = chop::pairCuts(old, is, nearFrames(chain.sampleRate));
+        std::vector<chop::Cut> cuts;
+        for (std::size_t j = 0; j < is.size(); ++j)
+        {
+            const auto pair = std::ranges::find(to, static_cast<int>(j));
+            const auto from = pair != to.end() ? pair - to.begin()
+                : std::max<std::ptrdiff_t>(std::ranges::upper_bound(old, is[j].start, {}, &chop::Cut::start) - old.begin() - 1, 0);
+            if (std::cmp_less(from, placed.cuts.size()))
+                cuts.push_back(placed.cuts[static_cast<std::size_t>(from)]);
+        }
+        placed.cuts = std::move(cuts);
+    }
+
+    // The track already plays what is chopped: its steps, colors, AREA and tempo go on with the new slices. Each slice's
+    // own sound is the editor's (an export has it in the audio), else what the track's slice had that the editor never saw.
+    void followTrack(const Load& batch, const fs::path& source)
+    {
+        using domain::slice::sliceSound;
+        auto& cuts = batch->output.cuts;
+        const auto& now = batch->original.front();
+        const bool exported = ! batch->output.folder.empty(), plays = trackPlays(batch->scene, batch->first, source);
+        const auto* buffer = ctx_.samples->tracks().current(base::SceneIndex {batch->scene}, base::TrackIndex {batch->first});
+        const auto* known = batch->session ? placedNow(batch->session) : nullptr;
+        auto was = known != nullptr ? std::optional(*known) : std::nullopt;
+        if (! was || was->scene != batch->scene || was->track != batch->first)
+            was = plays ? placedOn(batch->scene, batch->first, batch->output.rate, 0) : std::nullopt;
+        else if (! was->inPlan && buffer != nullptr)
+            recut(*was, now.slices, *buffer);
+        auto& sounds = batch->sounds;
+        sounds.resize(cuts.size());
+        if (! exported) // CHOP IN PLACE
+            std::ranges::transform(cuts, sounds.begin(), &chop::Cut::sound);
+        if (was && buffer != nullptr)
+        {
+            batch->follow = chop::followCuts(was->cuts, cuts, nearFrames(batch->output.rate));
+            batch->frames = buffer->frames;
+            const auto points = domain::slice::slicePoints(now.slices, buffer->frames);
+            batch->at.assign(cuts.size(), -1);
+            batch->sameCuts = plays && ! exported && was->cuts.size() == cuts.size();
+            std::vector<bool> given(cuts.size(), false);
+            for (std::size_t i = 0; i < batch->follow.size(); ++i)
+            {
+                const int next = batch->follow[i];
+                const auto to = static_cast<std::size_t>(std::max(next, 0));
+                if (next < 0 || given[to])
+                    continue;
+                given[to] = true;
+                const int n = static_cast<int>(i);
+                if (plays && ! exported && cuts[to].start == was->cuts[i].start)
+                    batch->at[to] = points.start(n);
+                if (const auto &made = cuts[to].sound, its = sliceSound(now.slices, n); ! was->inPlan)
+                {
+                    if (made == model::SliceSound {})
+                        sounds[to] = its;
+                    else if (! plays || its != was->cuts[i].sound) // set on SLICE, on top of what the export has
+                        sounds[to] = exported ? its : domain::slice::onTop(made, its);
+                }
+                if (i < now.slices.sounds.size())
+                    sounds[to].unknown = now.slices.sounds[i].unknown;
+            }
+            batch->sameCuts = batch->sameCuts && std::ranges::none_of(batch->at, [](auto at) { return at < 0; });
+        }
+        while (! sounds.empty() && sounds.back() == model::SliceSound {})
+            sounds.pop_back();
+    }
+
+    // What the editor put on a track, for the next time.
+    void rememberPlaced(const Load& batch)
+    {
+        const auto& session = batch->session;
+        if (! session || batch->output.cuts.empty())
+            return;
+        const auto& t = trackAt(batch->scene, batch->first);
+        Placed placed {batch->generation, ctx_.document->bundle(), batch->scene, batch->first, t.playback.sample, t.slices,
+                       batch->output.cuts, batch->output.folder.empty()};
+        auto& plan = *session->plan;
+        if (placed.inPlan && plan.end < plan.frames) // the track plays what follows the end: the list has it from here on
+        {
+            plan.slices.emplace_back().start = std::exchange(plan.end, plan.frames);
+            if (session->page)
+                slicesPage(session);
+        }
+        for (std::size_t i = 0; i < placed.cuts.size(); ++i)
+        {
+            auto& cut = placed.cuts[i];
+            cut.sound = domain::slice::sliceSound(t.slices, static_cast<int>(i));
+            const auto slice = std::ranges::find(plan.slices, cut.start, &chop::Slice::start);
+            if (slice == plan.slices.end())
+                continue;
+            if (slice->id == 0)
+                slice->id = ++session->ids;
+            cut.id = slice->id;
+            if (placed.inPlan)
+                slice->take(cut.sound);
+        }
+        auto& all = session->placed;
+        std::erase_if(all, [&](const Placed& p) {
+            return p.scene == placed.scene && p.track == placed.track && p.sample == placed.sample;
+        });
+        if (all.size() >= kPlaced)
+            all.erase(all.begin());
+        all.push_back(std::move(placed));
     }
 
     void chopInPlace(const fs::path& file, const chop::Options& options)
@@ -1076,31 +1804,52 @@ private:
     }
 
     // CHOP IN PLACE: the file itself on a track with the plan's cuts as its slices. Nothing is rendered or copied.
-    void loadInPlace(const std::shared_ptr<const chop::SlicePlan>& plan, const chop::Options& options)
+    void loadInPlace(const std::shared_ptr<const chop::SlicePlan>& plan, const chop::Options& options,
+                     const Session& session = {})
     {
         const int track = options.destinationTrack;
         if (! ctx_.samples || ctx_.state() == nullptr)
             return ctx_.host->showToast("Sample loading is unavailable");
+        if (session && lookAgain(session))
+            return;
         if (plan->processed() || options.normalize)
-            return ctx_.host->showToast("Edited or normalized slices need an export: use LOAD TO TRACK");
-        auto batch = loadOnto(track, 1);
-        if (batch->original.front().type != model::TrackType::Sample)
+            return ctx_.host->showToast((plan->processed() ? "Edits need an export: " : "Normalized: ") +
+                                        std::string(options.after != chop::AfterExport::LoadTrack ? "set AFTER EXPORT to LOAD TO TRACK"
+                                                    : session                                    ? "use EXPORT ALL"
+                                                                                                 : "use EXPORT TO SAMPLES"));
+        auto batch = loadOnto(sceneFor(session, track), track, 1);
+        batch->session = session;
+        const auto& original = batch->original.front();
+        if (original.type != model::TrackType::Sample)
             return ctx_.host->showToast("Choose a SAMPLE track");
         auto& out = batch->output;
         out.files = 1;
         out.rate = plan->rate;
         out.trackFiles.push_back({0, plan->source});
-        for (const auto& slice : plan->slices)
-            out.chainStarts.push_back(slice.start);
+        out.cuts = plan->cuts();
         if (plan->end < plan->frames) // what follows the last slice's end is a slice of its own
-            out.chainStarts.push_back(plan->end);
+            out.cuts.push_back({plan->end, plan->frames});
+        for (const auto& cut : out.cuts)
+            out.chainStarts.push_back(cut.start);
         if (out.chainStarts.size() > model::slice::kTableSlices)
             return ctx_.host->showToast("A track plays up to 64 slices. Make fewer, or export them");
+        followTrack(batch, plan->source);
+        if (batch->sameCuts && batch->sounds == original.slices.sounds)
+        {
+            rememberPlaced(batch);
+            if (session)
+                session->keepAll();
+            return ctx_.host->showToast("Track " + std::to_string(track + 1) + " has these slices already");
+        }
         batch->label = "CHOP IN PLACE";
-        confirm("CHOP IN PLACE", {"Scene " + std::to_string(batch->scene + 1),
-                                  "Play this file on track " + std::to_string(track + 1) + " in " +
-                                      std::to_string(out.chainStarts.size()) + " slices? It replaces the track's sample."},
-                "CHOP IN PLACE", [this, batch] {
+        const auto on = "track " + std::to_string(track + 1), count = std::to_string(out.chainStarts.size()) + " slices?";
+        std::vector<std::string> lines {"Scene " + std::to_string(batch->scene + 1),
+                                        trackPlays(batch->scene, track, plan->source)
+                                            ? "Cut the sample on " + on + " into " + count + " Its steps and pad colors stay with their slices."
+                                            : "Play this file on " + on + " in " + count + " It replaces the track's sample."};
+        if (auto note = playedOtherwise(original.playback, batch->sounds); ! note.empty())
+            lines.push_back(std::move(note));
+        confirm("CHOP IN PLACE", std::move(lines), "CHOP IN PLACE", [this, batch] {
             if (ctx_.bus->generation() != batch->generation)
                 return ctx_.host->showToast("Project changed. Reopen CHOP.");
             startLoad(batch);
@@ -1124,17 +1873,25 @@ private:
         loadNextChop(batch);
     }
 
-    void renderChop(const fs::path& file, chop::Options options, const Load& batch)
+    void renderChop(const fs::path& file, chop::Options options, const Load& batch, const Session& session)
     {
         const auto directory = ctx_.samples ? ctx_.samples->samplesDirectory() : ctx_.document->dataDir() / "Samples";
         job<chop::Output>("EXPORT CHOPS", [directory, file, options](chop::Progress& progress) {
             return chop::exportSlices(file, directory, options, progress);
-        }, [this, root = directory.parent_path(), batch](auto& result) {
+        }, [this, root = directory.parent_path(), file, options, batch, session](auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
-            if (! batch || ! batch->stay)
+            auto status = std::to_string(result->files) + (result->files == 1 ? " slice exported" : " slices exported");
+            if (session)
+            {
+                for (std::size_t i = 0; i < session->plan->slices.size(); ++i)
+                    if ((options.onlySlice < 0 || options.onlySlice == static_cast<int>(i)) &&
+                        (! options.markedOnly || session->plan->slices[i].marked))
+                        session->keep(i);
+                status += " to " + result->folder.filename().string();
+            }
+            else
                 folder(result->folder, root, false);
-            const auto status = std::to_string(result->files) + " slices exported";
             if (! batch || result->trackFiles.empty())
             {
                 const auto detail = ! result->notice.empty() ? result->notice :
@@ -1142,6 +1899,8 @@ private:
                 return ctx_.host->showToast(status + (detail.empty() ? "" : ". " + detail));
             }
             batch->output = std::move(result.value());
+            if (! batch->output.cuts.empty())
+                followTrack(batch, file);
             startLoad(batch);
         }, true);
     }
@@ -1184,6 +1943,9 @@ private:
             if (! domain::assignTrackSamples(*ctx_.bus, batch->scene, batch->loads, batch->label))
                 return failChopLoad(batch, "No track changes applied.");
             ctx_.bus->flush();
+            rememberPlaced(batch);
+            if (batch->session && batch->output.folder.empty()) // CHOP IN PLACE: nothing was exported, all of it is there
+                batch->session->keepAll();
             const auto skipped = std::min(batch->output.files, base::kTracks) - static_cast<int>(batch->loads.size());
             const auto message = ! batch->finished.empty() ? batch->finished : kit ? std::to_string(batch->loads.size()) + " kit tracks loaded" +
                 (skipped ? ", " + std::to_string(skipped) + " skipped" : "") :
@@ -1205,6 +1967,13 @@ private:
                 load.ref = self->ctx_.samples->tracks().refFor(info.file, info, &self->ctx_.bus->project());
                 load.frames = audio.value()->frames;
                 load.resetSlices = true;
+                if (! batch->follow.empty())
+                {
+                    // The same length: start, loop and tempo are where they were. Else only a tempo set by hand goes along.
+                    load.keepRegion = load.frames == batch->frames;
+                    if (batch->original.front().playback.sourceBpm > 0 && batch->output.bpm > 0)
+                        load.sourceBpm = batch->output.bpm;
+                }
                 std::optional<model::SliceSettings> grid;
                 const auto& starts = batch->output.chainStarts;
                 if (! starts.empty())
@@ -1218,19 +1987,27 @@ private:
                     std::vector<std::int64_t> at(starts.size());
                     for (std::size_t i = 0; i < starts.size(); ++i)
                     {
-                        at[i] = static_cast<std::int64_t>(std::ceil(static_cast<double>(starts[i]) * base::kEngineRate / batch->output.rate));
+                        const bool stays = load.frames == batch->frames && i < batch->at.size() && batch->at[i] >= 0;
+                        at[i] = stays ? batch->at[i] :
+                            static_cast<std::int64_t>(std::ceil(static_cast<double>(starts[i]) * base::kEngineRate / batch->output.rate));
                         if (i > 0)
                             at[i] = std::max(at[i], at[i - 1] + 1);
                     }
                     for (std::size_t i = starts.size(); i-- > 0;)
                         at[i] = std::min(at[i], i + 1 < starts.size() ? at[i + 1] - 1 : load.frames - 1);
-                    grid.emplace();
-                    grid->gridCount = static_cast<int>(count);
-                    for (std::size_t i = 0; i < starts.size(); ++i)
-                        grid->grids.insert(grid->grids.end(), {static_cast<std::int64_t>(i), at[i]});
+                    if (batch->sameCuts && load.frames == batch->frames)
+                        grid = batch->original.front().slices; // an even grid stays one
+                    else
+                    {
+                        grid.emplace();
+                        grid->gridCount = static_cast<int>(count);
+                        for (std::size_t i = 0; i < starts.size(); ++i)
+                            grid->grids.insert(grid->grids.end(), {static_cast<std::int64_t>(i), at[i]});
+                    }
+                    grid->sounds = batch->sounds;
                 }
                 const int offset = batch->output.trackFiles[batch->cursor++].offset;
-                batch->loads.push_back({batch->first + offset, std::move(load), std::move(grid)});
+                batch->loads.push_back({batch->first + offset, std::move(load), std::move(grid), batch->follow});
                 batch->buffers.push_back(std::move(audio.value()));
                 self->loadNextChop(batch);
             });
@@ -1383,7 +2160,8 @@ private:
         c.projects = ctx_.document->projectsDir();
         c.roots.library = ctx_.document->dataDir();
         const auto previous = ctx_.document->previousProjectsDir();
-        if (previous != c.projects)
+        std::error_code previousError; // an unreadable folder must still stop a move, a missing one has no projects
+        if (previous != c.projects && fs::status(previous, previousError).type() != fs::file_type::not_found)
         {
             c.nativeRoots.push_back(previous);
             c.stockRoots.push_back(previous);
@@ -1417,7 +2195,7 @@ private:
     void job(std::string title, Work work, Done done, bool editsFiles = false)
     {
         if (busy_)
-            return ctx_.host->showToast("A file operation is still in progress");
+            return ctx_.host->showToast(kBusy);
         if (! workers().threads())
             return ctx_.host->showToast("No file worker available");
         busy_ = true;
@@ -1761,6 +2539,7 @@ private:
     bool emptying_ = false; // a TRASH AUTO-EMPTY pass is queued or running
     std::shared_ptr<FileProgress> progress_;
     std::shared_ptr<chop::Progress> audition_;
+    std::vector<Session> editors_; // slice editors that were opened and not left with BACK
     std::unique_ptr<services::library::Workers> worker_;
 };
 } // namespace
@@ -1781,9 +2560,9 @@ void registerFilesApp(UiRouter& router, AppContext& context)
         const auto service = weak.lock();
         return service && service->openChop(file);
     };
-    context.openChopAt = [weak = std::weak_ptr<Files>(files)](const fs::path& file, const std::vector<double>& at) {
+    context.openChopAt = [weak = std::weak_ptr<Files>(files)](const fs::path& file, AppContext::ChopCuts cuts) {
         const auto service = weak.lock();
-        return service && service->openChopAt(file, at);
+        return service && service->openChopAt(file, std::move(cuts));
     };
     router.addCommand("system.files", [files](const gui::UiCommand&) { return files->open(); });
 }

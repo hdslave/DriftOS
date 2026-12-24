@@ -27,8 +27,8 @@ struct EngineEvent
         // kLatchCanceled: the transport stopped with tracks armed, nothing changed.
         MuteLatch,
         // A recorded MIDI IN key (origin kOriginMidi) or pad (kOriginLive) on a note track was released: step, scene,
-        // pattern = where its RecordedHit went, amount = how long it was held, in steps (the recorder sets the step's
-        // LENGTH: a key's, and a pad's on a note track).
+        // pattern = where its RecordedHit went, semitones and pitched as there, amount = how long it was held, in steps
+        // (the recorder sets the note's and the step's LENGTH from it).
         RecordedLength
     } kind = Kind::RecordedHit;
     std::uint8_t track = 0, step = 0;
@@ -41,6 +41,9 @@ struct EngineEvent
     // the recorder stores them as the step's PITCH lock (SEQ-041: the step replays what was heard).
     std::int8_t semitones = 0;
     bool pitched = false;
+    // RecordedHit, RecordedLength: the track's plug-in adds TRANSPOSE itself, to this live note as to the step that
+    // will replay it.
+    bool ownTranspose = false;
     // RecordedHit: the slice a SLICE-mode pad played (0 = slice 1; −1 = none); the recorder stores it as the step's
     // SLICE lock, so that the step replays the slice that was heard.
     std::int8_t slice = -1;

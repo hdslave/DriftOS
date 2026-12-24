@@ -38,6 +38,12 @@ public:
     ~SampleHost();
     std::filesystem::path samplesDirectory() const;
     std::filesystem::path recordingsDirectory() const;
+    std::filesystem::path rendersDirectory() const; // RENDER AUDIO
+    // On the unit the data root is the boot stick's driftos-data/driftos under another name, for as long as this app
+    // runs. A path that something else keeps (a plug-in's file) is the stick's own; here it is the library's again.
+    // Any other path stays as it is.
+    std::filesystem::path pathOnStick(const std::filesystem::path& file) const;
+    std::filesystem::path pathInLibrary(const std::filesystem::path& file) const;
     SampleHost(const SampleHost&) = delete;
     SampleHost& operator= (const SampleHost&) = delete;
 
@@ -74,6 +80,7 @@ private:
 
     std::filesystem::path library_;
     std::filesystem::path bootUsbRoot_;
+    std::filesystem::path stickLibrary_; // the data root by its place on the boot stick; empty: it is not there
     std::function<std::filesystem::path()> bundle_;
     base::threads::ThreadMap threadMap_;
     std::unique_ptr<services::library::Workers> workers_, edits_;

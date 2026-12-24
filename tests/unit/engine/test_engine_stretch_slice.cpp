@@ -2,13 +2,14 @@
 // test_slice_engine): a sample installed per (scene, track) with TIME STRETCH = MASTER TEMPO plays at the transport
 // tempo at its own pitch, a backend change is installed at a block start; the slice table travels as an install per
 // scene × track, swaps in at a block start and retires the old one, and SLICE pad hits play the selected track's paged
-// slice. Every block renders under the real-time contract.
+// slice, with its own sound in every TIME STRETCH mode. Every block renders under the real-time contract.
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/scene/SceneImage.h"
 #include "model/Pattern.h"
 #include "model/Project.h"
+#include "unit/engine/NoteRig.h"
 #include "unit/engine/VoiceHarness.h"
 
 #include <catch_amalgamated.hpp>
@@ -424,6 +425,39 @@ TEST_CASE("A pitched sample wakes from idle for all eight strummed pitches and r
     CHECK(peak(render(*e, 256, 256).l) == 0.0f);
 }
 
+TEST_CASE("A strummed sample chord drops the pitches still to come at its own Off, never at another note's",
+          "[engine][chord-mode]")
+{
+    auto rig = notetest::makeRig();
+    voicetest::TestBuffer buf(voicetest::sine(88200, 440.0, voicetest::kRate, 0.25f));
+    auto& track = rig->src(0);
+    track.setSample(buf.get());
+    engine::voice::PlaybackParams playback;
+    playback.stretch = model::StretchMode::Off;
+    track.setPlayback(playback);
+    rig->blocks(2);
+    const auto resting = buf.refs();
+
+    engine::notes::PluginPlay chord;
+    chord.keys = {60, 64, 67, 71, -1, -1, -1, -1};
+    chord.strum = model::kMaxStrum;
+    auto on = notetest::Rig::event(0, engine::notes::NoteKind::On, 9);
+    on.noteId = 41;
+    track.pushChord(on, &chord);
+    rig->blocks(4); // the root sounds, the other three wait for their turn
+    REQUIRE(buf.refs() == resting + 4);
+
+    auto off = notetest::Rig::event(0, engine::notes::NoteKind::Off, 5);
+    off.noteId = 40;
+    track.push(off);
+    rig->block();
+    CHECK(buf.refs() == resting + 4);
+    off.noteId = 41;
+    track.push(off);
+    rig->block();
+    CHECK(buf.refs() == resting + 1);
+}
+
 namespace
 {
 void compareStereo(engine::mix::TrackSlots::HelperSplit split, model::StretchMode mode)
@@ -508,4 +542,208 @@ TEST_CASE("engine.stretch: independent stereo voices match serial through pitch 
             CAPTURE(static_cast<int>(split), static_cast<int>(mode));
             compareStereo(split, mode);
         }
+}
+
+namespace
+{
+// A chopped sample on the selected track, its pads in SLICE mode, behind the engine's bridge.
+struct SliceEngine
+{
+    static constexpr int frames = 4 * 22050; // two seconds in four slices
+    voicetest::TestBuffer buf {tone(330.0), tone(441.0)};
+    std::unique_ptr<Engine> e = std::make_unique<Engine>();
+    std::unique_ptr<EngineBridge> bridge;
+    model::slice::SliceTable table = *grid(4, 0, frames);
+
+    // Louder towards the end, so the direction shows in the level too.
+    static std::vector<float> tone(double hz)
+    {
+        auto x = voicetest::sine(frames, hz, voicetest::kRate, 0.5f);
+        for (std::size_t i = 0; i < x.size(); ++i)
+            x[i] *= static_cast<float>(i % 22050) / 22050.0f;
+        return x;
+    }
+    explicit SliceEngine(model::StretchMode mode, float pitch = 0.0f, bool loop = false)
+    {
+        e->prepare(engine::EngineConfig {});
+        bridge = std::make_unique<EngineBridge>(*e);
+        REQUIRE(bridge->installSample(0, 2, buf.get(), false, 100.0f));
+        REQUIRE(bridge->control(ControlId::SelectedTrack, 0.0f, false, 2));
+        REQUIRE(bridge->control(ControlId::PadMode, static_cast<float>(engine::notes::PadMode::Slice)));
+        REQUIRE(bridge->setParam(ParamId::PlaybackStretch, trackScope(0, 2), static_cast<float>(mode)));
+        REQUIRE(bridge->setParam(ParamId::PlaybackPitch, trackScope(0, 2), pitch));
+        REQUIRE(bridge->setParam(ParamId::PlaybackLoop, trackScope(0, 2), loop ? 1.0f : 0.0f));
+        REQUIRE(bridge->setParam(ParamId::ProjectTempo, base::Scope::project(), 125.0f));
+        install();
+    }
+    ~SliceEngine()
+    {
+        CHECK(bridge->installSample(0, 2, nullptr));
+        render(*e, 4096, 64);
+        bridge.reset();
+        e.reset();
+        CHECK(buf.refs() == 0);
+    }
+    void install(int scene = 0)
+    {
+        REQUIRE(bridge->install(InstallKind::SliceMap, scene, 2, std::make_unique<model::slice::SliceTable>(table)));
+        render(*e, 64, 64);
+    }
+    std::vector<float> hit(int slice, int length)
+    {
+        REQUIRE(bridge->postNote(pad(slice, slice)));
+        return render(*e, length, 64).l;
+    }
+    const engine::voice::TrackVoice& voice() const { return e->sources().sample(2).voice(); }
+};
+} // namespace
+
+TEST_CASE("engine.slice: a slice's PITCH is the track's PITCH in every TIME STRETCH mode", "[engine][slice][slice-sound][stretch]")
+{
+    using model::StretchMode;
+    const auto mode = GENERATE(StretchMode::Off, StretchMode::Resample, StretchMode::MasterTempo, StretchMode::Grain,
+                               StretchMode::TwoBand);
+    INFO("mode " << static_cast<int>(mode));
+    constexpr int length = 3 * 22050;
+    const auto play = [&](float track, int own)
+    {
+        SliceEngine s(mode, track);
+        s.table.cents[1] = static_cast<std::int16_t>(own);
+        s.install();
+        return s.hit(1, length);
+    };
+    const auto plain = play(0, 0), shifted = play(0, 700);
+    CHECK(shifted == play(7, 0));
+    CHECK(shifted == play(-5, 1200));
+    CHECK((shifted == plain) == (mode == StretchMode::Resample)); // PITCH does nothing there
+    CHECK(play(0, 0) == plain);
+    if (model::usesMasterTempo(mode)) // the slice keeps its length
+        CHECK(std::abs(lastAbove(shifted, 0.02f) - lastAbove(plain, 0.02f)) < 900);
+    if (mode == StretchMode::Off)
+        CHECK(lastAbove(shifted, 0.02f) < 0.7 * static_cast<double>(lastAbove(plain, 0.02f)));
+}
+
+TEST_CASE("engine.slice: REVERSE plays the slice from its end in the stretched modes too", "[engine][slice][slice-sound][stretch]")
+{
+    using model::StretchMode;
+    const auto mode = GENERATE(StretchMode::Off, StretchMode::Resample, StretchMode::MasterTempo, StretchMode::Grain,
+                               StretchMode::TwoBand);
+    INFO("mode " << static_cast<int>(mode));
+    SliceEngine s(mode);
+    const auto early = [&] { const auto x = s.hit(1, 4096); render(*s.e, 32768, 64); return peak(x); };
+    const float forwards = early();
+    s.table.reversed = 1u << 1;
+    s.install();
+    CHECK(early() > 2.0f * forwards); // its loud end comes first
+    REQUIRE(s.bridge->setParam(ParamId::PlaybackReverse, trackScope(0, 2), 1.0f));
+    render(*s.e, 64, 64);
+    CHECK(early() == Catch::Approx(forwards).epsilon(0.05)); // both: forwards again
+}
+
+TEST_CASE("engine.slice: LEVEL is the slice's gain in the stretched modes too", "[engine][slice][slice-sound][stretch]")
+{
+    using model::StretchMode;
+    const auto mode = GENERATE(StretchMode::MasterTempo, StretchMode::TwoBand);
+    INFO("mode " << static_cast<int>(mode));
+    const auto play = [&](float gain)
+    {
+        SliceEngine s(mode, 3.0f);
+        s.table.gain[1] = s.table.gain[2] = gain;
+        s.install();
+        auto out = s.hit(1, 5000); // cut by the next hit: the tail too
+        for (const int slice : {2, 1})
+            REQUIRE(s.bridge->postNote(pad(slice, slice)));
+        const auto cut = s.hit(2, 64);
+        CHECK(s.voice().deferred()); // the third start in a block waits for the next one
+        const auto more = render(*s.e, 9024, 64).l;
+        out.insert(out.end(), cut.begin(), cut.end());
+        out.insert(out.end(), more.begin(), more.end());
+        return out;
+    };
+    const auto full = play(1.0f), quarter = play(0.25f);
+    float off = 0.0f;
+    for (std::size_t i = 0; i < full.size(); ++i)
+        off = std::max(off, std::abs(quarter[i] - 0.25f * full[i]));
+    CHECK(off < 1e-6f);
+    CHECK(peak(full) > 0.05f);
+}
+
+TEST_CASE("engine.slice: an installed edit reaches the sounding slice, MASTER TEMPO's direction from the next hit",
+          "[engine][slice][slice-sound][stretch]")
+{
+    using model::StretchMode;
+    const auto mode = GENERATE(StretchMode::Off, StretchMode::MasterTempo);
+    INFO("mode " << static_cast<int>(mode));
+    SliceEngine s(mode, 0.0f, true);
+    s.hit(1, 6400);
+    REQUIRE(s.voice().stretching() == (mode == StretchMode::MasterTempo));
+    const auto moves = [&]
+    {
+        const auto before = s.voice().position();
+        render(*s.e, 1280, 64);
+        return s.voice().position() - before;
+    };
+    CHECK(moves() > 0);
+    s.table.reversed = 1u << 1;
+    s.table.cents[1] = 700;
+    s.table.gain[1] = 0.25f;
+    s.install(1); // another scene's table
+    CHECK(moves() > 0);
+    CHECK(s.voice().modCents(0) == 0.0f);
+    s.install();
+    CHECK(s.voice().modCents(0) == 700.0f);
+    CHECK((moves() > 0) == (mode == StretchMode::MasterTempo));
+    // The next edits do not turn a note that kept its direction, and the next hit plays the slice as it is.
+    s.table.cents[1] = 0;
+    s.install();
+    CHECK((moves() > 0) == (mode == StretchMode::MasterTempo));
+    s.hit(1, 640);
+    CHECK(moves() < 0);
+    if (mode == StretchMode::Off)
+        return;
+    // A loop with a SOURCE BPM leaves MASTER TEMPO as it plays: the track's REVERSE then turns the direction it has, not
+    // the one its next hit would have.
+    s.table.reversed = 0;
+    s.install();
+    REQUIRE(s.bridge->setParam(ParamId::PlaybackSourceBpm, trackScope(0, 2), 100.0f));
+    REQUIRE(s.bridge->setParam(ParamId::PlaybackStretch, trackScope(0, 2), 0.0f));
+    render(*s.e, 64, 64);
+    CHECK(s.voice().playMode() == StretchMode::Off);
+    CHECK(moves() < 0);
+    REQUIRE(s.bridge->setParam(ParamId::PlaybackReverse, trackScope(0, 2), 1.0f));
+    render(*s.e, 64, 64);
+    CHECK(moves() > 0);
+}
+
+TEST_CASE("engine.slice: slices without a sound of their own play as if none had one", "[engine][slice][slice-sound][stretch]")
+{
+    using model::StretchMode;
+    const auto mode = GENERATE(StretchMode::MasterTempo, StretchMode::TwoBand);
+    const int profile = GENERATE(0, 1, 2); // DriftOS, SP16, 2000
+    INFO("mode " << static_cast<int>(mode) << ", profile " << profile);
+    const auto play = [&](bool others)
+    {
+        SliceEngine s(mode, 3.0f);
+        s.e->setStockPlayback(profile == 1);
+        s.e->setMode2000(profile == 2);
+        if (others)
+        {
+            s.table.reversed = 0b1100;
+            s.table.cents[2] = 500;
+            s.table.gain[3] = 0.3f;
+            s.install();
+        }
+        else
+            render(*s.e, 64, 64);
+        auto out = s.hit(0, 5000);
+        for (const int slice : {1, 0, 1})
+        {
+            const auto more = s.hit(slice, 7000);
+            out.insert(out.end(), more.begin(), more.end());
+        }
+        return out;
+    };
+    const auto plain = play(false);
+    CHECK(plain == play(true));
+    CHECK(peak(plain) > 0.05f);
 }

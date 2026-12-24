@@ -4,11 +4,14 @@
 #include "VoiceHarness.h"
 
 #include "engine/voice/InterpKernels.h"
+#include "engine/voice/VoiceHead.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <random>
 
 using namespace voicetest;
@@ -292,4 +295,48 @@ TEST_CASE("voice.region: absolute pressure pitch uses the newly triggered note's
     const engine::voice::PlaybackParams p {{0, 0, 550, false, false}, 1200.0f, false};
     run(voice, 1, [&](int) { voice.start(p, 0.0f, 0, 1.0f); });
     CHECK(voice.position() == 90); // +12 st locked, half pressure towards 0 st gives +6 st
+}
+
+TEST_CASE("voice.fade: every frame of a fade gets the gain of its own count", "[voice][region][simd]")
+{
+    // Whatever the split between grouped and single frames, frame j of a fade with L left plays at (L − 1 − j)·delta.
+    const auto l = noise(80, 91), r = noise(80, 92), held = noise(80, 93);
+    int wrong = 0;
+    const auto check = [&wrong](float got, float want) {
+        wrong += std::bit_cast<std::uint32_t>(got) != std::bit_cast<std::uint32_t>(want);
+    };
+    for (int left = 1; left <= 90; ++left)
+        for (int n = 1; n <= 64; ++n)
+        {
+            engine::voice::Head head;
+            head.active = true;
+            head.fadeLeft = left;
+            head.delta = 0.83f / 88.0f;
+            head.gain = static_cast<float>(left) * head.delta;
+            auto other = head;
+            const auto gain = [&](int j) { return static_cast<float>(left - 1 - j) * (0.83f / 88.0f); };
+            const auto at = [](int j) { return static_cast<std::size_t>(j); };
+
+            auto dl = held, dr = held;
+            float* const sum[2] = {dl.data(), dr.data()};
+            const float* const src[2] = {l.data(), r.data()};
+            engine::voice::addWithGain(head, sum, src, n);
+            auto ol = l, orr = r;
+            float* const out[2] = {ol.data(), orr.data()};
+            engine::voice::applyGain(other, out, n);
+            for (int j = 0; j < 80; ++j)
+            {
+                const bool fading = j < std::min(left, n);
+                check(dl[at(j)], fading ? held[at(j)] + l[at(j)] * gain(j) : held[at(j)]);
+                check(dr[at(j)], fading ? held[at(j)] + r[at(j)] * gain(j) : held[at(j)]);
+                check(ol[at(j)], fading ? l[at(j)] * gain(j) : j < n ? 0.0f : l[at(j)]);
+                check(orr[at(j)], fading ? r[at(j)] * gain(j) : j < n ? 0.0f : r[at(j)]);
+            }
+            for (const auto* h : {&head, &other})
+            {
+                wrong += h->fadeLeft != std::max(0, left - n);
+                wrong += h->active != (left > n);
+            }
+        }
+    CHECK(wrong == 0);
 }

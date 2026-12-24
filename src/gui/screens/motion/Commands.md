@@ -17,6 +17,7 @@ The four visible rows combine step locks from `motion` (MotionView.h) with recor
 ## MOTION (`track.motionLanes`) and the M badges
 
 MOTION RECORD lanes (`model::Track::motion`), not step locks; a = track 0–15, b = the lane's index in the track's lanes.
+A plug-in parameter's lane (key: model/PluginMotion.h) is one of them, listed under the name the plug-in gives it.
 
 - `motion.recordedLanes` — a = track: opens MOTION (the MOTION button).
 - `motion.lanes.toggle` — a, b: the lane ON / OFF (kept, not played while OFF; one undo step).

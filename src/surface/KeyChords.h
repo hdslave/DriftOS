@@ -38,7 +38,7 @@ enum class ChordAction : std::uint8_t
 {
     SceneManager,      // open SCENE MANAGER (shown: close it)
     SetScale,          // open SET SCALE of the selected track
-    SetSlice,          // open SET SLICE of the selected track
+    SetSlice,          // open SLICE of the selected track
     LiveSampling,      // open LIVE SAMPLING
     Generate,          // open GENERATE (shown: close it)
     UndoRecordingPass, // undo the last dynamic-recording pass

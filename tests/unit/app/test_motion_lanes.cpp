@@ -750,7 +750,7 @@ TEST_CASE("MOTION: TRACK MENU's SEQUENCE card underlines the shown bar's steps w
         return xs;
     };
     REQUIRE(shell.open("track.menu"));
-    const float ix = 32 + 32, iw = 1216 - 64; // SEQUENCE at x 32, 1216 wide: its steps 32 lpx inside each end
+    const float ix = 32 + 32, iw = 1016 - 64; // SEQUENCE at x 32, 1016 wide: its steps 32 lpx inside each end
     auto xs = lines();
     REQUIRE(xs.size() == 2); // steps 1 and 4 of bar 1
     CHECK(xs[0] == Catch::Approx(ix + 2));
@@ -1155,6 +1155,12 @@ TEST_CASE("AUTOMATION: PLUGIN steps leave only mixer locks in the lane and step 
     mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
     REQUIRE(mv != nullptr);
     CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::Note8)));
+    scene.patterns[0].setLock({0, 0, model::LockSlot::NoteVel2, 0.5}); // a chord note's own values: note data too
+    scene.patterns[0].setLock({0, 0, model::LockSlot::NoteLen8, 0.5});
+    mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
+    REQUIRE(mv != nullptr);
+    CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::NoteVel2)));
+    CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::NoteLen8)));
     scene.tracks[0].type = model::TrackType::As1;
     mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
     REQUIRE(mv != nullptr);

@@ -30,7 +30,8 @@ FxSlotBank::FxSlotBank()
         auto& o = owned_[static_cast<std::size_t>(i)];
         o = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
         const auto s = static_cast<std::size_t>(i);
-        o->bindActivity(running_[s], current_[s]);
+        o->bindActivity(running_[s], current_[s], pending_[s]);
+        o->bindReleases(released_);
         slots_[s].store(o.get(), std::memory_order_relaxed);
     }
     constexpr int buses[] {kSendSlot, kMasterSlot};
@@ -229,9 +230,13 @@ void FxSlotBank::clearPlugins() noexcept
 
 ::fx::EffectBase* FxSlotBank::takeReleased() noexcept
 {
+    // The bridge asks in every block, and the slots are spread over as many cache lines.
+    if (! released_.load(std::memory_order_relaxed))
+        return nullptr;
     for (auto& o : owned_)
         if (o->hasReleased())
             return o->takeReleased();
+    released_.store(false, std::memory_order_relaxed); // no slot runs now, so none can have released since
     return nullptr;
 }
 
@@ -246,6 +251,9 @@ bool FxSlotBank::prepare(double sampleRate, int maxBlock)
         if (! o->prepare(sampleRate, maxBlock))
             return false;
     setFxMode(mode_);
+    dipSamples_ = dsp::muteFadeSamples(sampleRate);
+    setOrder(send_, send_.wanted);
+    setOrder(master_, master_.wanted);
     midiMask_ = 0;
     flashUntil_.fill(0);
     // Long enough to span multiple screen frames, with a dark interval between sixteenths at 120 BPM.
@@ -416,6 +424,8 @@ void FxSlotBank::setOption(int s, int type, int which, int v) noexcept
 void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
 {
     insertOrder_ = scene.insertOrder;
+    setOrder(send_, base::inOrder(base::kSendFxSlots, scene.sendOrder));
+    setOrder(master_, base::inOrder(base::kMasterFxSlots, scene.masterOrder));
     for (int s = 0; s < kFxSlots; ++s)
     {
         const auto& in = scene.slot[static_cast<std::size_t>(s)];
@@ -452,14 +462,10 @@ void FxSlotBank::applyStepLocks(int track, const FxStepLocks& locks) noexcept
     for (int u = 0; u < kInsertUnits; ++u)
     {
         const int s = insertSlot(track, u);
-        const int t = slot(s).pending();
-        auto& st = state_[static_cast<std::size_t>(s)];
+        const int t = pendingType(s);
         if (t < 0)
-        {
-            st.lockMask = st.latchMask = st.ringMask = 0;
-            stopGlides(s);
-            continue;
-        }
+            continue; // an empty slot plays no lock, and a new type starts without any (setType, applyScene)
+        auto& st = state_[static_cast<std::size_t>(s)];
         const bool same = locks.type[u] == t; // FX-080
         const std::uint8_t mask = same ? locks.mask[u] : 0;
         const auto hold = static_cast<std::uint8_t>(same ? locks.hold[u] & mask : 0);
@@ -580,8 +586,8 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
         const auto sa = static_cast<std::size_t>(insertSlot(a, u)), sb = static_cast<std::size_t>(insertSlot(b, u));
         auto* pa = slots_[sa].load(std::memory_order_relaxed);
         auto* pb = slots_[sb].load(std::memory_order_relaxed);
-        pb->bindActivity(running_[sa], current_[sa]);
-        pa->bindActivity(running_[sb], current_[sb]);
+        pb->bindActivity(running_[sa], current_[sa], pending_[sa]);
+        pa->bindActivity(running_[sb], current_[sb], pending_[sb]);
         slots_[sa].store(pb, std::memory_order_relaxed);
         slots_[sb].store(pa, std::memory_order_relaxed);
         std::swap(state_[sa], state_[sb]); // the vectors swap their buffers: nothing is allocated

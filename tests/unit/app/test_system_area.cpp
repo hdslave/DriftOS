@@ -382,6 +382,45 @@ TEST_CASE("FILES protects System through the UI and BACK walks up to locations",
     fs::remove_all(root);
 }
 
+TEST_CASE("FILES checks project references on a boot stick without a library Projects folder", "[files-ui]")
+{
+    namespace fs = std::filesystem;
+    const auto stick = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-boot-stick");
+    fs::remove_all(stick);
+    const auto data = stick / "driftos-data" / "driftos";
+    fs::create_directories(stick / "Projects");
+    fs::create_directories(data / "Samples");
+    const auto sample = data / "Samples" / "old.wav";
+    std::ofstream(sample) << "fixture";
+    app::Document document({.dataDir = data, .resume = false, .autosave = false, .bootUsbRoot = stick});
+    REQUIRE_FALSE(fs::exists(document.previousProjectsDir())); // a new stick has none, and nothing to look at there
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost app(document.bus(), nullptr, "", {}, context);
+    app.shell().state().reduceMotion = true;
+    double now = 1000;
+    const auto hasText = [&](std::string_view text) {
+        gui::DrawList draw;
+        app.shell().frame(draw, ++now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
+        });
+    };
+    REQUIRE(app.context().trashSample(sample, [] {}));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (! hasText("old.wav") && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        app.router().frame(++now);
+    }
+    CHECK(hasText("old.wav")); // the question, not an error about the missing folder
+    CHECK(hasText("MOVE TO TRASH"));
+    CHECK_FALSE(hasText("FILE IN USE"));
+    CHECK_FALSE(fs::exists(document.previousProjectsDir()));
+    app.shell().home();
+    fs::remove_all(stick);
+}
+
 TEST_CASE("FILES: TRASH AUTO-EMPTY (UTILITY > SYSTEM) empties old Trash entries on the FILES worker", "[files-ui]")
 {
     namespace fs = std::filesystem;

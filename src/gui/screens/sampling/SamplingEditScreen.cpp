@@ -15,16 +15,18 @@
 //     The overview follows the growing take and its write head while recording.
 //   - The selection is the stretch the edits act on. It is the screen's own, as on the stock unit: the whole sample when
 //     the screen opens, and no pad plays it until PAD PLAYS SELECTION, TRIM or SAVE & REPLACE makes it so.
-//   - Actions under the overview: PLAY (STOP) · LOOP · CHOP · TO PAD · TRIM · PAD PLAYS SELECTION; while a take runs
+//   - Actions under the overview: PLAY (STOP) · LOOP · SLICE · TO PAD · TRIM · PAD PLAYS SELECTION; while a take runs
 //     STOP AND KEEP · DROP THE TAKE. With LOOP lit PLAY repeats the selection, and its ends can be moved while it sounds.
 //   - Knobs, as on the stock unit: SOURCE (its device under the value) · REC THRESHOLD (a warn line on the INPUT meter;
 //     inactive while REC QUANTIZE is on) · REC LENGTH (SHIFT: REC QUANTIZE) · SELECTION START · SELECTION END · MONITOR
 //     LEVEL. Every column but MONITOR LEVEL is disabled while recording (UI-320).
 //   - Pads: as on the stock unit the screen leaves them to the pad mode. PLAY plays the pad's own track, MUTE mutes,
 //     SLICE and SCALE play this track; none records or selects. TRACK mode ends when the screen opens and the TRACK key
-//     does nothing here (surface::kNoTrackMode). While a take runs the screen keeps its track (SelectionKeeper).
+//     does nothing here (surface::kNoTrackMode).
+//   - A take waits and records on when the screen is left or another track is selected: the status row's chip leads back
+//     to it. Until it ends no other take starts and the recording settings stay as they are, on every track.
 //   - Leaving or selecting another track with an unsaved take asks `Discard the recording?` (UID-784).
-//     CHOP can still open on that take, and its BACK returns here.
+//     SLICE can still open on that take, and its BACK returns here.
 //   - Rotary, as on the stock unit: zooms about the chosen flag (a tap on S or E chooses it, filled; another lets go), with
 //     none about the middle of the screen; SHIFT + rotary zooms the height. Its push plays and stops the selection;
 //     SHIFT + push gives it to the rail.
@@ -72,6 +74,7 @@ constexpr int kColSelStart = 3, kColSelEnd = 4, kColMonitor = 5; // the strip
 constexpr int kColumns = 306; // 918 lpx at a 3 lpx pitch
 constexpr float kPlotX = 336, kPlotW = 920;
 constexpr RectF kPlot {kPlotX, kEditor.y, kPlotW, kEditor.h};
+constexpr std::int64_t kFoldFrames = 1 << 16; // of a growing take, folded in one screen frame at most (1.5 s)
 enum Action : int { Play, Loop, Chop, ToPad, Trim, PadPlays, kActionCount };
 constexpr std::uint32_t kActionGroups = 1u << Chop | 1u << Trim;
 
@@ -93,8 +96,6 @@ public:
         if (host_ == nullptr)
             return;
         host_->command({"wave.stop"});
-        if (recording()) // leaving stops a take in progress
-            host_->command({"sampling.stop", track(), scene(), 0});
         host_->command({"sampling.screen", 0, host_->current().id == "track.playback.setSlice" ? 1 : 0, 0}); // 1: back soon
     }
     RectF bounds() const noexcept override { return {224, L::contentTop, 1040, L::contentH}; }
@@ -107,22 +108,14 @@ public:
         const auto* v = settings_.view();
         return v != nullptr ? v->hub : nullptr;
     }
+    TakeInFlight take() const noexcept { return takeInFlight(hub()); }
+    // This track's take, in any scene: the scene may have changed since REC, and the take can still be stopped here.
     RecState recState() const noexcept
     {
-        const auto* hb = hub();
-        if (hb == nullptr)
-            return RecState::Idle;
-        const auto& s = hb->status;
-        if (s.takeTrack.load(std::memory_order_relaxed) != track() ||
-            s.takeScene.load(std::memory_order_relaxed) != scene())
-            return RecState::Idle;
-        return static_cast<RecState>(s.state.load(std::memory_order_acquire));
+        const auto t = take();
+        return t.track != track() + 1 ? RecState::Idle : t.recording ? RecState::Recording : RecState::Standby;
     }
-    bool recording() const noexcept
-    {
-        const auto s = recState();
-        return s == RecState::Standby || s == RecState::Recording;
-    }
+    bool recording() const noexcept { return recState() != RecState::Idle; }
     SampleView sample() const { return sampleOf(*host_, track() + 1); }
     bool hasSample() const { return ! sample().empty(); }
 
@@ -190,7 +183,7 @@ public:
         {
         case Play: return {.label = auditioning() ? "STOP" : "PLAY", .disabled = empty, .primary = auditioning()};
         case Loop: return {.label = "LOOP", .toggle = true, .on = loop_, .disabled = empty};
-        case Chop: return {.label = "CHOP", .disabled = empty};
+        case Chop: return {.label = "SLICE", .disabled = empty};
         case ToPad: return {.label = "TO PAD", .disabled = empty};
         case Trim: return {.label = "TRIM", .disabled = empty || (m.start == 0 && m.end == m.frames)};
         default: return {.label = "PAD PLAYS", .line2 = "SELECTION", .disabled = empty || padPlays(m)};
@@ -234,7 +227,7 @@ public:
     void sourceChip(DrawList& dl, const UiContext& ctx) const
     {
         chipRect_ = smp::drawSourceChip(dl, ctx, *host_, kHeader.right(), kHeader.y + 2, asInt(settings_.get(kSmpSource)),
-                                        ! recording());
+                                        take().track == 0);
     }
     bool dirty(double) const override
     {
@@ -333,8 +326,9 @@ public:
             const int len = c.spec->formatValue(c.value, t.data(), static_cast<int>(t.size()));
             c.valueText = {t.data(), static_cast<std::size_t>(std::max(0, len))};
         }
-        if (rec && column0 != kColMonitor)
-            c.disabled = true; // UI-320
+        // UI-320. The recording settings are those of the take, whichever track it is on.
+        if (column0 != kColMonitor && (k >= 0 ? take().track != 0 : rec))
+            c.disabled = true;
         static constexpr std::string_view kQuantize[] = {"AT ONCE", "", "", "= 1 BAR", "= 2 BARS", "= 4 BARS"};
         switch (k)
         {
@@ -358,6 +352,11 @@ public:
         case kSmpLength: c.subReadout = quantized() ? "QUANTIZE ON" : "SHIFT: QUANTIZE"; break;
         case kSmpQuantize: c.subReadout = kQuantize[std::clamp(asInt(c.value), 0, 5)]; break;
         default: break;
+        }
+        if (column0 == kColMonitor && popups::sourceInternal(asInt(settings_.get(kSmpSource))))
+        {
+            c.inactive = true; // no input is heard: it would be in RESAMPLE's take
+            c.subReadout = "INPUT NOT HEARD";
         }
         if (column0 == kColSelStart || column0 == kColSelEnd)
         {
@@ -389,7 +388,7 @@ public:
     {
         if (const int k = smp::Settings::indexOf(&spec); k >= 0)
         {
-            if (! recording()) // fixed while a take records (UI-320)
+            if (take().track == 0) // fixed while a take records (UI-320)
                 settings_.set(k, spec.step(settings_.get(k), detents, fine));
             return true;
         }
@@ -429,17 +428,13 @@ public:
     // --- LeaveGuard (UID-784) ----------------------------------------------------------------------------------------
     bool mayLeave(std::string_view target) override
     {
-        // CHOP works on the take where it is, and BACK comes back here.
+        // SLICE works on the take where it is, and BACK comes back here.
         return target == "track.playback.setSlice" || mayLeaveTake();
     }
 
     bool keepsSelection(int track1) const override
     {
-        if (host_ == nullptr || track1 == track() + 1)
-            return false;
-        if (const int busy = busyTrack(); busy >= 0)
-            return track1 != busy + 1;
-        return ! mayLeaveTake();
+        return host_ != nullptr && track1 != track() + 1 && ! mayLeaveTake();
     }
 
 private:
@@ -581,19 +576,6 @@ private:
     bool zeroSnap() const { return trackFlag(*host_, "wave.zeroSnap", track() + 1); }
     bool quantized() const { return asInt(settings_.get(kSmpQuantize)) > 0; }
 
-    // The take in standby or recording, whatever track is selected (−1 = none).
-    int busyTrack() const noexcept
-    {
-        const auto* hb = hub();
-        if (hb == nullptr)
-            return -1;
-        const auto& s = hb->status;
-        const auto st = static_cast<RecState>(s.state.load(std::memory_order_acquire));
-        if ((st != RecState::Standby && st != RecState::Recording) ||
-            s.takeScene.load(std::memory_order_relaxed) != scene())
-            return -1;
-        return s.takeTrack.load(std::memory_order_relaxed) & (base::kTracks - 1);
-    }
     void toggleRec()
     {
         if (recording())
@@ -615,7 +597,8 @@ private:
             span *= 2;
         return span;
     }
-    // The growing take (incremental): the ring frames written since the last frame are folded into the buckets.
+    // The growing take (incremental): the ring frames written since the last frame are folded into the buckets. Back on
+    // the screen in the middle of a take, what it missed is folded over the next frames.
     void grow(RecState rs) const
     {
         const auto* hb = hub();
@@ -637,9 +620,10 @@ private:
         }
         const auto head = hb->ring.head();
         const auto endFrame = s.takeEnd.load(std::memory_order_relaxed);
-        const auto to = endFrame >= 0 ? std::min(head, endFrame) : head;
+        auto to = endFrame >= 0 ? std::min(head, endFrame) : head;
         const double span = spanFrames(*hb, to - start);
-        if (span_ > 0 && span > span_) // the editor doubled: merge the buckets pairwise
+        // The editor doubled (more than once if another track was shown meanwhile): merge the buckets pairwise.
+        for (; span_ > 0 && span > span_; span_ *= 2)
             for (int i = 0; i < kColumns; ++i)
             {
                 const int a = 2 * i, b = 2 * i + 1;
@@ -650,6 +634,7 @@ private:
         span_ = span;
         const double fpc = span / kColumns;
         std::int64_t from = std::max<std::int64_t>({folded_ < 0 ? start : folded_, hb->ring.oldest(), start});
+        to = std::min(to, from + kFoldFrames);
         while (from < to)
         {
             const int n = static_cast<int>(std::min<std::int64_t>(static_cast<std::int64_t>(l_.size()), to - from));
@@ -794,7 +779,10 @@ private:
                 }
             if (contains(hitArea(chipRect_), x, y)) // SOURCE: fixed while a take records (SMP-001)
             {
-                host_->open(popups::kSamplingSourcePopup);
+                if (const auto t = take(); t.track != 0)
+                    host_->showToast(takeBusyText(t, scene() + 1).view());
+                else
+                    host_->open(popups::kSamplingSourcePopup);
                 return true;
             }
             if (m.frames <= 0)
@@ -815,7 +803,7 @@ private:
             const WaveTouch::Line lines[] = {(top ? s.takes(x) : ! en.takes(x)) ? s : en};
             touchTrack_ = track();
             touchAudio_ = m.overview != nullptr ? m.overview->data : nullptr;
-            touch_.down(x, y, nowMs, lines, true, false);
+            touch_.down(x, y, nowMs, lines, true);
             return true;
         }
         if (nav_.held())
@@ -886,7 +874,7 @@ private:
             host_->command({"sampling.stop", track(), scene(), 0});
         else if (contains(waveKeyCell(kActions, 1, 2, 0), x, y))
         {
-            host_->command({"sampling.drop", track(), scene(), 0});
+            host_->command({"sampling.drop", track(), take().scene - 1, 0});
             host_->showToast("Take dropped");
         }
     }

@@ -50,6 +50,16 @@ struct Top
     Kind solo = Kind::A;
     friend bool operator==(const Top&, const Top&) = default;
 };
+// model::MotionLane as builds before the plug-in lanes had it.
+struct OldMotionLane
+{
+    std::string param {};
+    int pattern = 0;
+    std::vector<model::MotionPoint> points {};
+    model::Unknown unknown {};
+    bool enabled = true;
+    friend bool operator==(const OldMotionLane&, const OldMotionLane&) = default;
+};
 } // namespace codec_probe
 
 template <>
@@ -80,6 +90,16 @@ struct model::Reflect<codec_probe::Top>
     static constexpr auto fields = std::make_tuple(Field<S, std::vector<codec_probe::Outer>> {&S::outers, 1, "outers", ""},
                                                    Field<S, std::vector<codec_probe::Kind>> {&S::plain, 2, "plain", ""},
                                                    Field<S, codec_probe::Kind> {&S::solo, 3, "solo", ""}, FieldsEnd {});
+};
+template <>
+struct model::Reflect<codec_probe::OldMotionLane>
+{
+    using S = codec_probe::OldMotionLane;
+    static constexpr std::string_view name = "MotionLane";
+    static constexpr auto fields = std::make_tuple(Field<S, std::string> {&S::param, 1, "param", ""},
+                                                   Field<S, int> {&S::pattern, 2, "pattern", ""},
+                                                   Field<S, std::vector<model::MotionPoint>> {&S::points, 3, "points", ""},
+                                                   Field<S, bool> {&S::enabled, 4, "enabled", ""}, FieldsEnd {});
 };
 
 namespace
@@ -223,6 +243,33 @@ TEST_CASE("model codec: External Synth AUDIO IN is tag 33, absent while OFF", "[
     CHECK(report.warnings.empty());
 }
 
+TEST_CASE("model codec: slice sounds are tag 7, absent while no slice has one", "[services][codec][slice-sound]")
+{
+    DecodeReport report;
+    const model::SliceSettings none;
+    CHECK(toCbor(none).map().empty()); // an old project's bytes stay the same
+    model::SliceSettings loaded;       // one saved before slice sounds loads without any
+    fromCbor(toCbor(none), loaded, report);
+    CHECK(loaded.sounds.empty());
+
+    model::SliceSettings s;
+    s.sounds = {{}, {.reverse = true, .pitchCents = -700, .levelTenths = 25}};
+    const auto saved = toCbor(s);
+    const auto* sounds = saved.find(7);
+    REQUIRE(sounds != nullptr);
+    REQUIRE(sounds->isArray());
+    REQUIRE(sounds->asArray().size() == 2);
+    CHECK(sounds->asArray()[0].asMap().empty());
+    const auto& one = sounds->asArray()[1];
+    CHECK(one.find(1)->asBool());
+    CHECK(one.find(2)->asInt() == -700);
+    CHECK(one.find(3)->asInt() == 25);
+    model::SliceSettings back;
+    fromCbor(saved, back, report);
+    CHECK(back == s);
+    CHECK(report.warnings.empty());
+}
+
 TEST_CASE("model codec: plain Euclidean defaults and legacy Woggle depth", "[services][codec][generative]")
 {
     DecodeReport report;
@@ -278,6 +325,43 @@ TEST_CASE("model codec: GENERATE DRIFT saves as tag 19, and a project without it
         fromCbor(saved, copy, report);
         CHECK(copy == seq);
     }
+    CHECK(report.warnings.empty());
+}
+
+TEST_CASE("model codec: GENERATE's role GROOVE and REACT phrase stay off in a project saved before them",
+          "[services][codec][generative]")
+{
+    DecodeReport report;
+    cbor::Value old(cbor::Map{});
+    old.map().emplace_back(1, cbor::Value(true));
+    model::GenerativeSettings gen;
+    fromCbor(old, gen, report);
+    CHECK(gen.feel == 0);
+    CHECK_FALSE(gen.phraseReact);
+    model::SequencerSettings seq;
+    seq.gen.enabled = true;
+    CHECK(toCbor(seq).find(7)->find(41) == nullptr); // an older project writes nothing new
+    CHECK(toCbor(seq).find(7)->find(42) == nullptr);
+    for (int tag = 43; tag <= 48; ++tag)
+        CHECK(toCbor(seq).find(7)->find(tag) == nullptr);
+    seq.gen.feel = 50;
+    seq.gen.phraseReact = true;
+    seq.gen.style = 4;
+    seq.gen.beat = 3;
+    seq.gen.nextBeat = model::kGenBeatPicks - 1; // the last kit seed
+    seq.gen.morph = 35;
+    seq.gen.travel = 2;
+    seq.gen.mine = true;
+    seq.gen.cell = model::kGenCells - 1;
+    const auto saved = toCbor(seq);
+    REQUIRE(saved.find(7)->find(41) != nullptr);
+    CHECK(saved.find(7)->find(41)->asInt() == 50);
+    REQUIRE(saved.find(7)->find(42) != nullptr);
+    REQUIRE(saved.find(7)->find(43) != nullptr);
+    CHECK(saved.find(7)->find(43)->asInt() == 4);
+    model::SequencerSettings copy;
+    fromCbor(saved, copy, report);
+    CHECK(copy == seq);
     CHECK(report.warnings.empty());
 }
 
@@ -408,6 +492,32 @@ TEST_CASE("old native scenes keep their rack, send and master fields at their or
     CHECK(cbor::encode(toCbor(*scene)) == cbor::encode(saved));
 }
 
+TEST_CASE("model codec: SEND's and MASTER's device order (Scene tags 19 and 20), left out while it is the default",
+          "[services][codec][device-rack][bus-order]")
+{
+    auto p = model::newProject();
+    CHECK(toCbor(p->scenes[2]).find(19) == nullptr);
+    CHECK(toCbor(p->scenes[2]).find(20) == nullptr);
+    p->scenes[2].sendOrder = {2, 0, 1, 3};
+    p->scenes[2].masterOrder = {5, 4, 3, 2, 1, 0};
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    CHECK(report.warnings.empty());
+    CHECK(report.unknownFields == 0);
+    CHECK(back->scenes[2].sendOrder == p->scenes[2].sendOrder);
+    CHECK(back->scenes[2].masterOrder == p->scenes[2].masterOrder);
+    CHECK(*back == *p);
+    REQUIRE(toCbor(p->scenes[2]).find(19) != nullptr);
+    REQUIRE(toCbor(p->scenes[2]).find(20) != nullptr);
+
+    // A device named twice, or a place there is not: the chain runs in the default order.
+    CHECK(base::validOrder(base::SendOrder{0, 0, 1, 2}) == base::kDefaultSendOrder);
+    CHECK(base::validOrder(base::MasterOrder{0, 1, 2, 3, 4, 6}) == base::kDefaultMasterOrder);
+    CHECK(base::inOrder(base::kSendFxSlots, {0, 0, 1, 2}) == base::kSendFxSlots);
+    CHECK(base::inOrder(base::kSendFxSlots, {3, 0, 1, 2}) ==
+          std::array{base::FxSlot::Send4, base::FxSlot::Send, base::FxSlot::Send2, base::FxSlot::Send3});
+}
+
 TEST_CASE("model codec: a PLUGIN FX slot's preset reference round-trips (PluginFx tag 5), left out when empty",
           "[services][codec][plugin]")
 {
@@ -516,7 +626,7 @@ TEST_CASE("model enums: every named value is accepted, and no other number", "[s
     check(model::OutputAssign::Mono8, "OutputAssign");
     check(model::DirectOut::Ch8, "DirectOut");
     check(model::AfsRouteMode::Master, "AfsRouteMode");
-    check(model::LockSlot::Condition, "LockSlot");
+    check(model::LockSlot::NoteLen8, "LockSlot");
     check(model::TrackRate::Quarter, "TrackRate");
     check(model::PhaseReset::Bars16, "PhaseReset");
     check(model::FollowAction::Stop, "FollowAction");
@@ -731,6 +841,23 @@ TEST_CASE("model codec: a list entry is left out when the enum that says what it
     CHECK(got == want);
     CHECK(report.unknownValues == 6);
     CHECK(report.damaged == 0);
+}
+
+TEST_CASE("model codec: a chord note's own velocity and length come back exactly", "[services][codec][chord-notes]")
+{
+    auto p = model::newProject();
+    auto& pat = p->scenes[1].patterns[4];
+    pat.cells[3][0] = {model::Trig::Full, 120, 0, 0};
+    pat.setLock({0, 3, model::LockSlot::Note2, 7.0});
+    for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
+    {
+        pat.setLock({0, 3, model::kNoteVelSlots[i], static_cast<double>(i + 1) / 9.0});
+        pat.setLock({0, 3, model::kNoteLenSlots[i], 0.25 * static_cast<double>(i + 1)});
+    }
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    CHECK(back->scenes[1].patterns[4].locks == pat.locks);
+    CHECK(report.warnings.empty());
 }
 
 TEST_CASE("model codec: an entry is left out at the depth of the value that says what it is",
@@ -1136,4 +1263,64 @@ TEST_CASE("Roll note timing, individual lengths and program locks persist", "[se
     model::Pattern restored;
     fromCbor(toCbor(source), restored, report);
     CHECK(restored == source);
+}
+
+TEST_CASE("model codec: GENERATE from 0.0.7 keeps its accents: ACCENT DEPTH is VEL DEPTH and VEL is patched",
+          "[services][codec][generative]")
+{
+    // Tag 16 was TO SLIDE (written only when on), 18 SLIDE, 39 SLIDE DEPTH and 40 ACCENT DEPTH.
+    for (const bool toSlide : {false, true})
+    {
+        CAPTURE(toSlide);
+        cbor::Value old(cbor::Map{});
+        old.map().emplace_back(1, cbor::Value(true));
+        old.map().emplace_back(6, cbor::Value(70));
+        if (toSlide)
+        {
+            old.map().emplace_back(16, cbor::Value(true));
+            old.map().emplace_back(18, cbor::Value(1));
+            old.map().emplace_back(39, cbor::Value(25));
+        }
+        old.map().emplace_back(40, cbor::Value(35));
+        DecodeReport report;
+        model::GenerativeSettings gen;
+        fromCbor(old, gen, report);
+        CHECK(report.warnings.empty());
+        CHECK(gen.enabled);
+        CHECK(gen.woggle == 70);
+        CHECK(gen.toHits);
+        CHECK(gen.toRotate);
+        CHECK(gen.toVel);
+        CHECK(gen.velDepth == 35);
+    }
+}
+
+TEST_CASE("model codec: plug-in motion lanes leave the app's own lanes' bytes alone and pass an older build",
+          "[services][codec][motion]")
+{
+    DecodeReport report;
+    // A lane of the app's own parameter: the bytes a build before wrote, and they read as the same lane.
+    const codec_probe::OldMotionLane before {"track.volume", 3, {{0.0, 12.0}, {7.5, 100.0}}, {}, false};
+    const model::MotionLane now {"track.volume", 3, {{0.0, 12.0}, {7.5, 100.0}}, {}, false};
+    CHECK(cbor::encode(toCbor(now)) == cbor::encode(toCbor(before)));
+    model::MotionLane read;
+    fromCbor(toCbor(before), read, report);
+    CHECK(read == now);
+
+    // A plug-in parameter's: an older build keeps what it does not know and writes it back.
+    const model::MotionLane plugin {"plugin:-1:com.example.synth:7", 3,     {{0.0, 20.0}, {7.5, 440.0}}, {}, true,
+                                    "Example Synth",                 "CUTOFF", 20.0, 20000.0, true};
+    codec_probe::OldMotionLane older;
+    fromCbor(toCbor(plugin), older, report);
+    CHECK(older.param == plugin.param);
+    CHECK(older.points == plugin.points);
+    CHECK(older.unknown.fields.size() == 5);
+    older.pattern = 4; // copied to another pattern there
+    model::MotionLane back;
+    fromCbor(toCbor(older), back, report);
+    CHECK(back.unknown.fields.empty());
+    auto expected = plugin;
+    expected.pattern = 4;
+    CHECK(back == expected);
+    CHECK(report.warnings.empty());
 }

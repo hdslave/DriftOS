@@ -150,6 +150,7 @@ public:
         std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1, -1, -1, -1, -1};
         int velocity = 100;
         std::int64_t length = 0;
+        notes::OwnNotes own {}; // of the keys
     };
     NotePlay notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept;
     // A PLUGIN track's trigger as its instrument plays it (notes::PluginPlaySource): the same NOTE … NOTE8 with the
@@ -158,6 +159,7 @@ public:
     // velocity value and locks only apply to external instruments.
     notes::Attack attack(const notes::NoteEvent&, int scene, model::TrackType, double bpm) const noexcept override;
     notes::PluginPlay pluginPlay(const notes::NoteEvent& on) const noexcept override;
+    bool playsSampleChord(const notes::NoteEvent& on) const noexcept override;
     const ScalePadHits& scalePadHits() const noexcept { return scalePadHits_; }
 
     // ---- audio thread ----
@@ -277,6 +279,8 @@ private:
     bool clockWhileStopped_ = false;
     As1SceneProgram as1SceneProgram_ = As1SceneProgram::Changed;
     CcResend ccResend_ = CcResend::EveryTrigger;
+    const TxTrack& playingTrack(const notes::NoteEvent& e) const noexcept; // the event's track in the playing scene
+
     std::array<std::array<TxTrack, base::kTracks>, base::kScenes> tracks_ {};
 
     // Runtime state.

@@ -1,6 +1,7 @@
 // Offline render (REN-001…021; v1 services/render ported onto the v2 engine): a private Engine, its bridge and its own
-// EngineSync are fed a copy of the project and the document's decoded samples, then run block by block as fast as the
-// caller lets them — the live engine's code, never a device, nothing shared with the live audio thread.
+// EngineSync are fed a copy of the project, the document's decoded samples, the slices the tracks cut them into and the
+// tables TIME STRETCH WAVE plays them from, then run block by block as fast as the caller lets them — the live engine's
+// code, never a device, nothing shared with the live audio thread but the samples and tables, which both only read.
 //
 //   Pattern      scene / pattern for repeats × its length (tempo: the scene's BPM, else the project's)
 //   Track        the same with only that track audible, through its insert FX, without the send / master FX
@@ -17,9 +18,14 @@
 // done between blocks, all released once the job ends or is cancelled. One that cannot be loaded renders as missing,
 // as live (Rendered::missing, and the log, say which).
 //
+// TIME STRETCH WAVE: the job plays the tables the live host has built for the tracks and scenes it plays
+// (domain/WaveSource.h) and builds only those that are missing, one for all the tracks that play the same region of the
+// same sample. It lets go of them when it ends. A job without WAVE needs none.
+//
 // Message thread: step() runs a bounded number of blocks so a UI frame stays responsive (the RENDER screen's
-// progress); deterministic for a given project, samples and job. The thread that constructs the render and steps it
-// is its plug-ins' main thread and, inside the engine's blocks (marked real-time), their audio thread.
+// progress); a missing table is built in a call of its own, which can take longer than a UI frame. Deterministic for a
+// given project, samples and job. The thread that constructs the render and steps it is its plug-ins' main thread and,
+// inside the engine's blocks (marked real-time), their audio thread.
 #pragma once
 
 #include "base/Limits.h"
@@ -40,6 +46,14 @@
 namespace dsp
 {
 struct SampleBuffer;
+}
+namespace engine::voice::wave
+{
+struct WaveTable;
+}
+namespace domain::wave
+{
+struct Source;
 }
 namespace plugin::clap
 {
@@ -62,7 +76,7 @@ enum class Output : std::uint8_t { Main, Out34, Out56, Out78, Count };
 enum class Remainder : std::uint8_t
 {
     Cut,
-    Wrap,
+    Wrap, // onto the start, for a pattern that loops; a song does not, so its tail stays at its end (LEAVE)
     Leave
 };
 
@@ -83,6 +97,7 @@ struct Job
     bool instrumentOnly = false;           // print the selected instrument before the channel strip
     Output output = Output::Main;          // physical stereo pair for a mix render
     int maxSteps = base::kStepsPerPattern; // BAR MODE (model/BarMode.h): the patterns play at most this many steps
+    bool ignoreSceneBpm = false;           // at the project's tempo whatever the scenes' own is (SCENE BPM = IGNORE)
     std::optional<PrintWindow> printWindow; // instrument-only track with LEAVE, otherwise keep the full render
     std::string stretchBackend = "wsola"; // snapshot of STRETCH ENGINE for all jobs in a batch
 };
@@ -108,6 +123,16 @@ struct RenderSample
 };
 using SampleLookup = std::function<RenderSample(int scene, int track)>;
 
+// The tracks of the job whose audio is a sample's (or a Freeze's): the lookup has to have it when the render is made,
+// and one it does not have is silent in the file.
+struct SampleTrack
+{
+    int scene = 0, track = 0; // 0-based
+    bool heard = true;        // a step of the job plays it: without its sample something is missing in the file
+    friend bool operator== (const SampleTrack&, const SampleTrack&) = default;
+};
+std::vector<SampleTrack> sampleTracksOf(const model::Project&, const Job&);
+
 // What the render needs to host the job's CLAP plug-ins (app/PluginHost::forRender). Without a registry every PLUGIN
 // slot renders as missing: a PLUGIN track silent, an insert or MASTER slot passing its input, a SEND slot silent. The
 // lookups are called while the render is constructed, never later.
@@ -118,8 +143,13 @@ struct Plugins
     std::function<base::Result<std::vector<std::byte>>(const std::string& stateId)> state; // a state's bytes
 };
 
+// The TIME STRETCH WAVE table the live host has already built from a source, null when it has none
+// (app/WaveTables::find). A table never changes, so the render plays the same one. Called while the render is
+// constructed, never later.
+using WaveLookup = std::function<std::shared_ptr<const engine::voice::wave::WaveTable>(const wave::Source&)>;
+
 // The same rounded, bounded BPM the pattern transport plays, for both the print and its loop metadata.
-double printTempo(const model::Project& project, int scene) noexcept;
+double printTempo(const model::Project& project, int scene, bool ignoreSceneBpm = false) noexcept;
 
 class OfflineRender
 {
@@ -127,22 +157,26 @@ public:
     static constexpr double kMaxSeconds = 30.0 * 60.0; // an arrangement that never stops (looping rows) ends here
     static constexpr double kMaxTailSeconds = 10.0;
 
-    OfflineRender(const model::Project&, const Job&, const SampleLookup& samples, const Plugins& plugins = {});
+    OfflineRender(const model::Project&, const Job&, const SampleLookup& samples, const Plugins& plugins = {},
+                  const WaveLookup& waves = {});
     ~OfflineRender();
     OfflineRender(const OfflineRender&) = delete;
     OfflineRender& operator= (const OfflineRender&) = delete;
 
-    // Runs up to `blocks` engine blocks; false once the render is complete (or cancelled): the engine and its plug-ins
-    // are released then.
+    // Runs up to `blocks` engine blocks, or first builds the next missing WAVE table; false once the render is
+    // complete (or cancelled): the engine, its plug-ins and its tables are released then.
     bool step(int blocks);
     void cancel() noexcept { cancelled_ = true; }
     bool done() const noexcept { return done_; }
     float fraction() const noexcept;
+    int waveTables() const noexcept; // WAVE tables still to build (tests)
     // The result (once done()).
     Rendered take();
 
 private:
     struct Rig;
+    void listWaves(const model::Project& project, const SampleLookup& samples, const WaveLookup& live);
+    void buildWave();
     void hostPlugins(const model::Project& project, const Plugins& plugins);
     void finish();
 
@@ -170,9 +204,11 @@ base::Result<void> writeWav(const std::filesystem::path& file, const Rendered&, 
 // "<project>_ARR_<n>.wav"; n = the first free number from 1.
 std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view project, const Job&);
 
-// REN-004 TO TRACK: the tracks of `scene` a rendered file may go to — SAMPLE tracks without a sample — in order.
+// REN-004 TO TRACK: the tracks of `scene` a rendered file may go to — SAMPLE tracks without a sample that nothing
+// plays: no steps in any pattern, no GENERATE. Steps on a track without a sample have a use, they cut its CHOKE GROUP
+// off. With the file on that track they would play it into the song, and into every later render of the song.
 std::vector<int> freeTracks(const model::Project&, int scene);
-// The pool gains `refs` (an id it already lists is reused) and the first free tracks of `scene` play them in order,
+// The pool gains `refs` (an id it already lists is reused) and the free tracks of `scene` play them in that order,
 // one undo step ("RENDER TO TRACK"); null when `refs` is empty or there are fewer free tracks than refs.
 std::unique_ptr<edit::Command> placeOnTracks(const model::Project&, int scene, const std::vector<model::SampleRef>& refs);
 } // namespace domain::render

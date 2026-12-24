@@ -117,6 +117,22 @@ inline edit::ExchangeSlot<base::InsertOrder> insertOrderValue(int scene, int tra
             slots::trackChange(edit::Structure::InsertOrder, scene, track)};
 }
 
+inline edit::ExchangeSlot<base::SendOrder> sendOrderValue(int scene) noexcept
+{
+    return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> base::SendOrder& {
+                return slots::sceneOf(p, w).sendOrder;
+            },
+            slots::sceneChange(edit::Structure::InsertOrder, scene)};
+}
+
+inline edit::ExchangeSlot<base::MasterOrder> masterOrderValue(int scene) noexcept
+{
+    return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> base::MasterOrder& {
+                return slots::sceneOf(p, w).masterOrder;
+            },
+            slots::sceneChange(edit::Structure::InsertOrder, scene)};
+}
+
 template <auto Member>
 inline std::string& trackModDestination(model::Project& p, const edit::StructuralChange& where) noexcept
 {

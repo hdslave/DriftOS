@@ -19,7 +19,9 @@
 //              state), indexed by SamplingSetting; the screens write them with `sampling.set` (sampling/Commands.md)
 #pragma once
 
+#include "base/Limits.h"
 #include "base/rt/CaptureHub.h"
+#include "gui/core/UiState.h"
 
 #include <array>
 #include <cstdint>
@@ -28,7 +30,7 @@ namespace gui::screens
 {
 enum SamplingSetting : int
 {
-    kSmpSource,       // sampling.source     0 LINE IN, 1 L, 2 R, 3 RESAMPLE, 4 … USB (v1 core/audio/InputChannels.h)
+    kSmpSource,       // sampling.source     0 LINE IN, 1 L, 2 R, 3 RESAMPLE, 4 … USB, 52 … tracks (model/InputCodes.h)
     kSmpThreshold,    // sampling.threshold  0 OFF, 1 … 41 = −60 … −20 dB, 42 PLAY
     kSmpLength,       // sampling.length     0 OFF, 1 … 8 BAR
     kSmpQuantize,     // sampling.quantize   0 OFF, 1 / 2 / 4 / 8 / 16 BEATS
@@ -73,4 +75,29 @@ struct SamplingView
     std::array<float, kSamplingSettings> settings = kSamplingDefaults;
     SamplingSelection selection;
 };
+
+// SAMPLING/EDIT's take waiting or recording (track 0 = none), whatever scene, track and screen are shown.
+inline TakeInFlight takeInFlight(const base::capture::CaptureHub* hub) noexcept
+{
+    using base::capture::RecState;
+    if (hub == nullptr)
+        return {};
+    const auto& s = hub->status;
+    const auto state = static_cast<RecState>(s.state.load(std::memory_order_acquire));
+    if (state != RecState::Standby && state != RecState::Recording)
+        return {};
+    return {(s.takeScene.load(std::memory_order_relaxed) & (base::kScenes - 1)) + 1,
+            (s.takeTrack.load(std::memory_order_relaxed) & (base::kTracks - 1)) + 1, state == RecState::Recording};
+}
+// The toast that refuses another REC, a live arm or a SOURCE change meanwhile. `scene` = the one shown (1–16).
+inline FixedText<56> takeBusyText(const TakeInFlight& t, int scene) noexcept
+{
+    FixedText<56> text;
+    const char* state = t.recording ? "recording" : "armed";
+    if (t.scene == scene)
+        text.format("Track %d is %s. Stop it first", t.track, state);
+    else
+        text.format("Scene %d track %d is %s. Stop it first", t.scene, t.track, state);
+    return text;
+}
 } // namespace gui::screens

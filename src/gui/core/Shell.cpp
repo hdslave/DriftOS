@@ -64,6 +64,7 @@ constexpr std::string_view kProject = "project", kSceneManager = "sceneManager",
 constexpr int kMaxPopupDepth = 2; // UID-914 (a Message may stack above, errors only)
 constexpr double kDspIntervalMs = 1000; // DSP USAGE: one readout per second, the average load over it
 constexpr float kDspHigh = 0.8f;        // the readout turns `warn` at or above 80 % (a lasting 100 % cracks)
+constexpr double kShiftTapMs = 500; // SHIFT let go of this soon after the finger landed completes a SHIFT + tap
 
 // UI-102, UI-403: the screen an extension jump key opens; SHIFT gives the neighbouring fixed-area screen that has no
 // key of its own (SHIFT + ext.mixer = ARRANGER, SHIFT + ext.utility = TRACK SETTING). Empty = not a jump key.
@@ -214,7 +215,8 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
                      waveStyle_,
                      scrollNames_,
                      touchOnRelease_,
-                     true};
+                     true,
+                     refreshMs_};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
@@ -300,43 +302,28 @@ bool Shell::open(std::string_view id)
 
 void Shell::back()
 {
-    leaveScreen(false);
-}
-
-void Shell::backFromButton()
-{
-    leaveScreen(true);
-}
-
-// BACK and the context bar's BACK button: the same walk back, except that the button asks
-// LeaveGuard::mayLeaveFromBackButton with the screen it goes to, so a guard whose BACK acts inside its screen first
-// (BROWSE's folder up) lets the button leave at once while the BACK key keeps its step.
-void Shell::leaveScreen(bool fromButton)
-{
     if (state_.quickSource && ! popupOpen())
     {
         state_.quickSource = 0;
         changedSinceFrame_ = true;
         return;
     }
-    if (! popupOpen() && leaveGuard_ != nullptr)
-    {
-        bool allowed;
-        if (fromButton)
-        {
-            const auto* t = nav_.backTarget();
-            allowed = leaveGuard_->mayLeaveFromBackButton(t != nullptr ? t->id : Navigator::kRoot);
-        }
-        else
-            allowed = leaveGuard_->mayLeave({});
-        if (! allowed)
-            return;
-    }
+    if (! popupOpen() && leaveGuard_ != nullptr && ! leaveGuard_->mayLeave({}))
+        return;
     if (! popupOpen())
         nav_.rememberFocus(focus_.focused);
     nav_.back();
     if (nav_.lastReturnTrack() > 0)
         selectTrack(nav_.lastReturnTrack());
+}
+
+void Shell::backFromButton()
+{
+    const auto target = leaveGuard_ != nullptr ? leaveGuard_->backButtonTarget() : std::string_view {};
+    if (target.empty() || popupOpen() || state_.quickSource)
+        return back();
+    nav_.rememberFocus(focus_.focused);
+    nav_.backTo(target);
 }
 
 void Shell::closeCurrent()
@@ -393,6 +380,22 @@ void Shell::selectTrack(int t)
     if (focus_.screen != "home" && focus_.screen != "trackSetting")
         restartTrackText_ = true;
     changedSinceFrame_ = true;
+}
+
+// The status row's take chip: SAMPLING/EDIT on the take's track. BACK returns to the page and the track it was tapped on.
+void Shell::openTake()
+{
+    constexpr std::string_view kScreen = "sampling.edit";
+    if (nav_.current().id == kScreen) // it may keep its track: an unsaved take there
+        return selectTrack(state_.take.track);
+    if (blocksNavigation() || (leaveGuard_ != nullptr && ! leaveGuard_->mayLeave(kScreen)))
+        return;
+    const int from = state_.selectedTrack;
+    selectionKeeper_ = nullptr; // the page is left: what it holds on to is its own
+    selectTrack(state_.take.track);
+    nav_.rememberFocus(focus_.focused);
+    nav_.forget(kScreen); // an earlier visit would take BACK to where that one came from
+    nav_.open(kScreen, from != state_.selectedTrack ? from : 0);
 }
 
 void Shell::bindStrip(const StripSpec* strip)
@@ -579,6 +582,29 @@ void Shell::resetColumn(int n0)
         touchedMs_[n] = nowMs_;
         strip_.lastTouchMs = nowMs_;
         changedSinceFrame_ = true;
+    }
+}
+
+bool Shell::shiftTapHeld() const noexcept
+{
+    return dragColumn_ >= 0 && stripShiftTap_ && ! stripDragged_ && state_.shift && state_.stepHeld == 0;
+}
+
+// The finger lifted, or SHIFT did just before it. The rest of the touch does nothing.
+void Shell::finishShiftTap()
+{
+    const int column = std::exchange(dragColumn_, -1);
+    touchOwner_ = TouchOwner::None;
+    if (stripTouchQuickSource_ != state_.quickSource)
+        return;
+    if (! state_.quickSource)
+        resetColumn(column);
+    else if (! popupStrip_ && state_.trackScope() == stripTouchScope_)
+    {
+        const auto key = boundKey_[static_cast<std::size_t>(column)];
+        if (! key.starts_with("matrix."))
+            if (const auto* routes = viewAs<screens::QuickRoutes>("mod.quick"))
+                routes->unlink(key, state_.quickSource == 1);
     }
 }
 
@@ -858,7 +884,9 @@ void Shell::updateFrameModels(double nowMs)
                     s.alignToPads,
                     {drawnStrip_.owners.data(), static_cast<std::size_t>(drawnStrip_.count)},
                     copySource_,
-                    copyDestination_});
+                    copyDestination_,
+                    state_.take,
+                    state_.scene});
     drawnPadMuteView_ = state_.padMuteView;
     drawnWallClock_.set(state_.wallClock.view());
     drawnCpuTemp_.set(state_.cpuTemp.view());
@@ -906,7 +934,11 @@ void Shell::updateFrameModels(double nowMs)
     auto* presets = presetOwner_ != nullptr ? presetOwner_->presetSource() : nullptr;
     cb.preset = presets != nullptr && presets->info(presetInfo_);
     cb.activeSource = state_.quickSource;
-    cb.showSources = (state_.shift || state_.quickSource) && ! popupOpen() && ! (midiMap && midiMap->active()) &&
+    // ON RELEASE: a held button shows pressed while the finger is on it, its screen is shown and no popup covers it
+    // (a screen change cancels the button; a popup takes the lift).
+    const bool held = heldButton_.changes == nav_.changes() && ! popupOpen();
+    cb.showSources = (state_.shift || state_.quickSource || (held && heldButton_.shift)) && ! popupOpen() &&
+                     ! (midiMap && midiMap->active()) &&
                      (state_.quickSource || ! state_.stepHeld) && cb.kind != ContextBarKind::None &&
                      (cb.kind != ContextBarKind::Menu || s.id == "home" || s.id == "mixer" || cb.preset) &&
                      viewAs<screens::QuickRoutes>("mod.quick") != nullptr;
@@ -926,9 +958,6 @@ void Shell::updateFrameModels(double nowMs)
         cb.presetKey = presetOwner_->presetKey();
         cb.back = true; // the card replaces the menu buttons: BACK leaves
     }
-    // ON RELEASE: a held button shows pressed while the finger is on it, its screen is shown and no popup covers it
-    // (a screen change cancels the button; a popup takes the lift).
-    const bool held = heldButton_.changes == nav_.changes() && ! popupOpen();
     if (held && heldButton_.kind == HeldButton::Kind::Context)
         cb.pressed = heldButton_.index;
     else if (nowMs - pressedAtMs_ > tk::motionFastMs)
@@ -1049,6 +1078,12 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                 dl.stroke(r, c.argb, c.strokeWidth, c.radius);
             else if (c.op == DrawCmd::Op::Image)
                 dl.image(r, *c.image, c.argb);
+            else if (c.op == DrawCmd::Op::Fills)
+            {
+                const DrawList::Together one(dl);
+                for (const auto& bar : slideList_.barsOf(c))
+                    dl.fill({bar.rect.x + slide, bar.rect.y, bar.rect.w, bar.rect.h}, bar.argb);
+            }
             else
             {
                 const auto clip =
@@ -1385,14 +1420,15 @@ void Shell::releaseButton(float x, float y)
     const auto held = std::exchange(heldButton_, HeldButton{});
     if (held.kind == HeldButton::Kind::None || held.changes != nav_.changes())
         return; // nothing held, or the screen changed under the finger: the lift does nothing
+    const bool shift = std::exchange(state_.shift, held.shift); // as touched: SHIFT may go just before the finger
     if (held.kind == HeldButton::Kind::Context)
     {
         if (contextBar_.hit(x, y) == held.index)
             contextAction(static_cast<ContextBar::Item>(held.index));
-        return;
     }
-    if (railAvailable(held.index) && contains(railRect(held.index), x, y))
+    else if (railAvailable(held.index) && contains(railRect(held.index), x, y))
         activateRail(held.index, held.x, held.y);
+    state_.shift = shift;
 }
 
 void Shell::drawMidiMap(DrawList& dl, const UiContext& ctx) const
@@ -1493,7 +1529,18 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         body_->handle(e, ctx);
         return;
     }
-    if (e.value != touch::kDown && std::abs(x - touchX_) >= 8 * touch::kToCanvas)
+    if (e.value != touch::kDown && shiftTapHeld())
+    {
+        // The panel reports few pixels below a touch on the strip, too few for a tap's reach, and a tap hardly drifts
+        // that way: there the first 8 px down already turn the knob.
+        const bool down = touchOwner_ == TouchOwner::Strip && y - touchY_ >= 8 * touch::kToCanvas - 0.01f;
+        if (down || touch::pastTap(x - touchX_, y - touchY_))
+        {
+            stripDragged_ = true; // it turns the knob from the edge of the tap's reach, so the value does not jump
+            dragY_ = down ? touchY_ : std::clamp(y, touchY_ - touch::kTapSlop, touchY_ + touch::kTapSlop);
+        }
+    }
+    else if (e.value != touch::kDown && std::abs(x - touchX_) >= 8 * touch::kToCanvas)
     {
         stripShiftTap_ = false;
         if (touchOwner_ == TouchOwner::Strip && state_.stepHeld == 0)
@@ -1502,6 +1549,11 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     if (e.value == touch::kDrag)
     {
         ++touchDrags_;
+        if (shiftTapHeld())
+        {
+            dragY_ = y; // still a tap: it turns nothing, nor will its way here if SHIFT goes and the finger drags on
+            return;
+        }
         if (dragColumn_ >= 0) // vertical drag on a column = turning, 8 lpx per detent (UI-123)
         {
             const float pixels = (dragY_ - y) / touch::kToCanvas; // logical px; ±1e-3 absorbs the ×1.6 rounding
@@ -1525,34 +1577,20 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         if (touchDrags_ > 0)
             log("INPUT touch up %.0f,%.0f (%s, %d drags%s)", static_cast<double>(x), static_cast<double>(y),
                 owners[static_cast<int>(touchOwner_)], touchDrags_, dragColumn_ >= 0 ? ", column" : "");
-        if (dragColumn_ >= 0 && ! stripDragged_)
+        if (shiftTapHeld())
+            finishShiftTap();
+        else if (dragColumn_ >= 0 && ! stripDragged_ && touchOwner_ == TouchOwner::Strip)
         {
-            if (stripShiftTap_ && state_.shift && state_.stepHeld == 0 && stripTouchQuickSource_ == state_.quickSource)
+            if (state_.stepHeld > 0)
+                tapLockEnd(dragColumn_);
+            else if (stripOwner_ != nullptr && ! popupStrip_ && ! state_.shift && ! state_.quickSource &&
+                     ! stripShiftTap_ &&
+                     strip_.columnAt(x, y) == dragColumn_ && std::abs(y - touchY_) < 8 * touch::kToCanvas)
             {
-                if (! state_.quickSource)
-                    resetColumn(dragColumn_);
-                else if (! popupStrip_ && state_.trackScope() == stripTouchScope_ &&
-                         std::abs(y - touchY_) < 8 * touch::kToCanvas)
-                {
-                    const auto key = boundKey_[static_cast<std::size_t>(dragColumn_)];
-                    if (! key.starts_with("matrix."))
-                        if (const auto* routes = viewAs<screens::QuickRoutes>("mod.quick"))
-                            routes->unlink(key, state_.quickSource == 1);
-                }
-            }
-            else if (touchOwner_ == TouchOwner::Strip)
-            {
-                if (state_.stepHeld > 0)
-                    tapLockEnd(dragColumn_);
-                else if (stripOwner_ != nullptr && ! popupStrip_ && ! state_.shift && ! state_.quickSource &&
-                         ! stripShiftTap_ &&
-                         strip_.columnAt(x, y) == dragColumn_ && std::abs(y - touchY_) < 8 * touch::kToCanvas)
-                {
-                    if (stripTap_.id.empty())
-                        stripOwner_->stripTap(boundKey_[static_cast<std::size_t>(dragColumn_)]);
-                    else if (stripTouchScope_ == state_.trackScope())
-                        command(stripTap_);
-                }
+                if (stripTap_.id.empty())
+                    stripOwner_->stripTap(boundKey_[static_cast<std::size_t>(dragColumn_)]);
+                else if (stripTouchScope_ == state_.trackScope())
+                    command(stripTap_);
             }
         }
         touchDrags_ = 0;
@@ -1574,6 +1612,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     stripDragged_ = false;
     stripTap_ = {};
     stripShiftTap_ = state_.shift;
+    touchDownMs_ = nowMs_;
     stripTouchQuickSource_ = state_.quickSource;
     stripTouchScope_ = state_.trackScope();
     if (midiMap && midiMap->active() && y < L::statusH)
@@ -1590,6 +1629,12 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     if (y < L::statusH && cautionCount_ > 0 && x >= L::notifyX0 && x < L::notifyX1)
     {
         showCautions();
+        return;
+    }
+    if (y < L::statusH && state_.take.track != 0 && contains(hitArea(statusRow_.takeChip()), x, y))
+    {
+        log("INPUT take chip");
+        openTake();
         return;
     }
     if (y >= L::stripY)
@@ -1616,6 +1661,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
                 contains(ParamColumn::motionBadge(static_cast<int>(n), ctx.palette), x, y))
             {
                 dragColumn_ = -1;
+                stripTap_ = {}; // the badge's tap, not the column's
                 log("INPUT motion badge %d", c.motionLane);
                 command({"motion.open", state_.selectedTrack - 1, c.motionLane, state_.shift ? 1 : 0});
                 break;
@@ -1629,7 +1675,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         if (! ctx.touchOnRelease)
             contextAction(item);
         else if (item != ContextBar::None)
-            heldButton_ = {HeldButton::Kind::Context, item, x, y, nav_.changes()};
+            heldButton_ = {HeldButton::Kind::Context, item, x, y, nav_.changes(), state_.shift};
         return;
     }
     for (int i = 0; i < static_cast<int>(rail_.size()); ++i)
@@ -1642,7 +1688,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
                 return;
             }
             if (ctx.touchOnRelease)
-                heldButton_ = {HeldButton::Kind::Rail, i, x, y, nav_.changes()};
+                heldButton_ = {HeldButton::Kind::Rail, i, x, y, nav_.changes(), state_.shift};
             else
                 activateRail(i, x, y); // buttons, toggles and selectors act on the first tap (UID-155)
             return;
@@ -1717,6 +1763,8 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
 
     if (e.control == Control::Shift && (e.kind == Kind::Press || e.kind == Kind::Release))
     {
+        if (e.kind == Kind::Release && shiftTapHeld() && nowMs_ - touchDownMs_ < kShiftTapMs)
+            finishShiftTap(); // before the flag clears: the strip still shows the page that was tapped
         state_.shift = e.kind == Kind::Press;
         return;
     }
@@ -1738,7 +1786,11 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         if (body_)
             body_->handle(e, ctx);
         if (e.kind == Kind::Release)
+        {
             state_.setStepKeyHeld(n, false);
+            if (stripShiftTap_ && state_.stepHeld == 0)
+                stripDragged_ = true; // the finger was on the step's lock: its lift does not reset the track's value
+        }
         return;
     }
     if (e.control == Control::Home && e.kind == Kind::Press)
@@ -1817,7 +1869,10 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         if (hal::isKnob(e.control))
         {
             updateStripModel(nowMs_);
-            turnEncoder(hal::indexOf(e.control) - 1, e.value, nowMs_);
+            const int column = hal::indexOf(e.control) - 1;
+            turnEncoder(column, e.value, nowMs_);
+            if (stripShiftTap_ && column == dragColumn_)
+                stripDragged_ = true; // the finger rests on the value just dialled in: its lift does not reset it
             return;
         }
         if (e.control == Control::Selector)
@@ -1982,6 +2037,8 @@ PopupWidget* Shell::pushPopup(std::unique_ptr<PopupWidget> p)
         touchOwner_ = TouchOwner::None;
         dragColumn_ = -1;
         heldButton_ = {};
+        if (auto* hold = dynamic_cast<HoldOwner*>(body_.get()))
+            hold->releaseHold(); // the release goes to the popup
     }
     resolveStrip();
     changedSinceFrame_ = true;

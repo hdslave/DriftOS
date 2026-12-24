@@ -500,6 +500,7 @@ TEST_CASE("lamp frame: PAD TRIG FLASH flashes a triggered track's pad", "[trig-f
     r.tap(Control::PadModeSlice);
     feed.sliceColours[0] = 7;
     feed.sliceColours[2] = 3;
+    feed.sliceColoursPicked = 0b101; // given a PAD COLOR
     f = lamps(true);
     CHECK(f[Control::Pad1].mode == LampMode::Dim);
     CHECK(f[Control::Pad1].rgb == ledColour(7));

@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -122,7 +123,7 @@ private:
     Path bundle_, staging_;
     Mode mode_;
     bool done_ = false, crashed_ = false;
-    std::string initError_;
+    std::optional<base::Error> initError_; // no staging folder: every call fails with it
     std::vector<Path> synced_; // staged files already synced by writeFile
     std::function<Fault(Step)> faultHook_;
 };

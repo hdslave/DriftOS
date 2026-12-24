@@ -8,6 +8,10 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <array>
+#include <random>
+
 namespace seq = engine::seq;
 using engine::fxbank::insertSlot;
 
@@ -104,4 +108,93 @@ TEST_CASE("fx.locks: locked steps set the knob, unlocked steps snap it back, PAR
     // The other insert (FX1, Off) and other tracks stay untouched.
     CHECK(bank.lockMask(insertSlot(track, 0)) == 0u);
     CHECK(bank.lockMask(insertSlot(3, 1)) == 0u);
+}
+
+TEST_CASE("fx.locks: skipping a track without effects changes nothing a step's locks do", "[seq][fx][locks]")
+{
+    // Two banks take the same changes and steps. One applies every step, the other only where the bank says a step can
+    // do something. Slots fill, empty with a lock still on them, and change tracks.
+    using namespace engine::fxbank;
+    FxSlotBank all, some;
+    banktest::build(all);
+    banktest::build(some);
+    const auto types = all.types(fx::SlotKind::Insert);
+    const std::array<int, 3> pick {-1, fx::typeIndexOf(types, "gainTest"), fx::typeIndexOf(types, "filter")};
+    REQUIRE(pick[1] >= 0);
+    REQUIRE(pick[2] >= 0);
+    std::mt19937 random(12);
+    const auto below = [&](int n) { return std::uniform_int_distribution<int>(0, n - 1)(random); };
+    constexpr int kUsed = 4; // tracks
+    int skipped = 0, applied = 0, wrong = 0;
+    for (int block = 0; block < 6000; ++block)
+    {
+        const int track = below(kUsed), unit = below(kInsertUnits);
+        const auto both = [&](auto change) {
+            change(all);
+            change(some);
+        };
+        if (below(6) == 0)
+        {
+            const int type = pick[static_cast<std::size_t>(std::max(0, below(6) - 3))]; // mostly emptied
+            both([&](auto& bank) { bank.setType(insertSlot(track, unit), type); });
+        }
+        if (below(40) == 0)
+        {
+            const int other = below(kUsed);
+            if (other != track)
+                both([&](auto& bank) { bank.exchangeInserts(track, other); });
+        }
+        if (below(50) == 0)
+            both([](auto& bank) { bank.releaseLatches(); });
+        for (int step = below(3); step > 0; --step)
+        {
+            const int t = below(kUsed);
+            FxStepLocks locks;
+            for (int u = 0; u < kInsertUnits; ++u)
+            {
+                const auto i = static_cast<std::size_t>(u);
+                locks.type[i] = static_cast<std::int8_t>(all.slot(insertSlot(t, u)).pending());
+                wrong += some.pendingType(insertSlot(t, u)) != locks.type[i];
+                locks.mask[u] = static_cast<std::uint8_t>(below(2) != 0 ? below(64) : 0);
+                locks.hold[u] = static_cast<std::uint8_t>(locks.mask[u] & below(64));
+                for (int k = 0; k < base::kKnobs; ++k)
+                    locks.value[u][k] = static_cast<float>(below(100)) / 100.0f;
+            }
+            all.applyStepLocks(t, locks);
+            if (some.takesStepLocks(t))
+            {
+                some.applyStepLocks(t, locks);
+                ++applied;
+            }
+            else
+                ++skipped;
+        }
+        both([](auto& bank) { bank.beginBlock(banktest::context(), false); });
+        for (int t = 0; t < kUsed; ++t)
+        {
+            alignas(16) float a[2][base::kBlockFrames], b[2][base::kBlockFrames];
+            for (int i = 0; i < base::kBlockFrames; ++i)
+                a[0][i] = a[1][i] = b[0][i] = b[1][i] = static_cast<float>(below(2000) - 1000) / 1000.0f;
+            all.processInsert(t, a[0], a[1]);
+            some.processInsert(t, b[0], b[1]);
+            wrong += ! std::equal(a[0], a[0] + base::kBlockFrames, b[0]) || ! std::equal(a[1], a[1] + base::kBlockFrames, b[1]);
+            for (int u = 0; u < kInsertUnits; ++u)
+            {
+                const int s = insertSlot(t, u);
+                wrong += all.lockMask(s) != some.lockMask(s) || all.latchMask(s) != some.latchMask(s) ||
+                         all.glideMask(s) != some.glideMask(s);
+                // What the skip rests on: a slot that is emptied keeps no lock.
+                if (all.slot(s).pending() < 0)
+                    wrong += (all.lockMask(s) | all.latchMask(s) | all.glideMask(s)) != 0;
+            }
+        }
+        while (auto* e = all.takeReleased())
+            delete e;
+        while (auto* e = some.takeReleased())
+            delete e;
+        if (wrong != 0)
+            FAIL("block " << block);
+    }
+    CHECK(skipped > 100);
+    CHECK(applied > 1000);
 }

@@ -23,11 +23,13 @@
 #include <clap/ext/timer-support.h>
 #include <clap/plugin-features.h>
 #include <sixteen/audio-input.h>
+#include <sixteen/transpose.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace plugin::clap
 {
@@ -65,7 +67,6 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
     inst->mainToken_ = base::rt::threadToken();
     inst->undelivered_.reserve(2 * inst->toAudio_.capacity()); // the queue plus one block's worth being processed
     inst->gestures_.reserve(inst->toAudio_.capacity());
-    inst->motionEdits_.reserve(base::kPluginLanes + 1);
     initHost(inst->host_, *inst, inst->hostInfo_);
 
     const clap_plugin_descriptor_t* desc = nullptr;
@@ -258,6 +259,14 @@ void Instance::queryExtensions()
         portsExt_ = nullptr;
     if (notePortsExt_ != nullptr && (notePortsExt_->count == nullptr || notePortsExt_->get == nullptr))
         notePortsExt_ = nullptr;
+    // A track has a TRANSPOSE for its instrument only. One that does not hold to the contract gets transposed keys.
+    const auto* transpose = role_ == Role::Instrument
+                                ? static_cast<const sixteen_plugin_transpose_t*>(extension(SIXTEEN_EXT_TRANSPOSE))
+                                : nullptr;
+    if (transpose != nullptr && (transpose->struct_size < sizeof(*transpose) ||
+                                 transpose->version != SIXTEEN_TRANSPOSE_VERSION || transpose->set_transpose == nullptr))
+        transpose = nullptr;
+    transposeExt_.store(transpose, std::memory_order_release);
 }
 
 base::Result<void> Instance::queryPorts()
@@ -430,6 +439,12 @@ double Instance::effectiveValue(clap_id id) const noexcept
     return value(id);
 }
 
+bool Instance::automated(clap_id id) const noexcept
+{
+    const auto* e = snapshot_ ? snapshot_->find(id) : nullptr;
+    return e != nullptr && e->base->active.load(std::memory_order_acquire);
+}
+
 void Instance::cacheValue(std::size_t index, double v) noexcept
 {
     values_[index] = v;
@@ -445,6 +460,47 @@ std::vector<ParamValue> Instance::clipBases() const
             if (e.base->played.load(std::memory_order_acquire) && e.writable)
                 out.push_back({e.id, value(e.id)});
     return out;
+}
+
+bool Instance::ClipBase::echo(double read, double held, double range) const noexcept
+{
+    const double near = 1.0e-6 * std::max(range, std::fabs(read)); // a plug-in may keep it as a float
+    const double last = effective.load(std::memory_order_acquire);
+    if (std::fabs(read - last) <= near || std::fabs(read - held) <= near)
+        return true;
+    // The one before counts only while the last had not reached the plug-in yet.
+    return ! (std::fabs(held - last) <= near) && std::fabs(read - before.load(std::memory_order_acquire)) <= near;
+}
+
+std::vector<double> Instance::valuesUnderAutomation() const
+{
+    std::vector<double> out;
+    if (snapshot_ != nullptr && std::ranges::any_of(snapshot_->entries, [](const ParamSnapshot::Entry& e) {
+            return e.base->active.load(std::memory_order_acquire);
+        }))
+        pluginValues(out);
+    return out;
+}
+
+// A state or preset sets the own values of the parameters that automation plays over at the moment, too; the plug-in
+// holds them until the audio thread sends the automated ones again (loads_). A value that may be automation's own
+// leaves the own value as it was.
+void Instance::takeLoadedValues(std::span<const double> held) noexcept
+{
+    settleTouches(); // what a finger held has been replaced
+    if (snapshot_ != nullptr && paramsExt_ != nullptr && paramsExt_->get_value != nullptr)
+        for (const auto& e : snapshot_->entries)
+        {
+            const auto it = paramIndex_.find(e.id);
+            double v = 0.0;
+            if (it == paramIndex_.end() || ! e.base->active.load(std::memory_order_acquire) ||
+                ! paramsExt_->get_value(plugin_, e.id, &v) || ! std::isfinite(v))
+                continue;
+            const double was = it->second < held.size() ? held[it->second] : std::numeric_limits<double>::quiet_NaN();
+            if (! e.base->echo(v, was, e.high - e.low))
+                cacheValue(it->second, v);
+        }
+    loads_.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void Instance::refreshParams()
@@ -485,6 +541,7 @@ void Instance::refreshParams()
         params_.push_back(std::move(p));
         values_.push_back(v);
     }
+    moved_.reserve(params_.size()); // noteMoved() keeps one entry each
     publishSnapshot();
 }
 
@@ -531,6 +588,7 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     latencyChanged_.store(false, std::memory_order_release);
     tailChanged_.store(true, std::memory_order_release);
     transportPlaying_ = false;
+    transposeUnsent_ = true;
     audio_.store(Idle, std::memory_order_release);
     return {};
 }
@@ -554,6 +612,7 @@ void Instance::deactivate()
     }
     processing_.store(false, std::memory_order_release);
     activated_ = false;
+    settleTouches();
     if (plugin_->deactivate != nullptr)
         plugin_->deactivate(plugin_);
 }
@@ -601,7 +660,6 @@ void Instance::advanceRestart()
         // inactive plug-in.
         toAudio_.releaseOwnership();
         fromAudio_.releaseOwnership();
-        motionMonitor_.releaseOwnership();
         fadeIn_ = true;
     }
     if (auto r = activateAgain ? activate(sampleRate_, maxFrames_) : queryPorts(); ! r)
@@ -675,8 +733,102 @@ void Instance::pumpTimers(std::uint32_t nowMs)
     }
 }
 
+void Instance::settleTouches() noexcept
+{
+    if (snapshot_ != nullptr)
+        for (const auto& e : snapshot_->entries) // an open one (odd) with the END that may still come
+            e.base->settled.store((e.base->gesture.load(std::memory_order_acquire) + 1u) & ~1u, std::memory_order_release);
+    touches_.clear();
+    touchDrains_ = 0;
+}
+
+void Instance::trackTouches()
+{
+    // The gestures that had ended by the last drain: their last values have been taken, so automation may go on.
+    std::erase_if(touches_, [this](const Touch& t) {
+        if ((t.gesture & 1u) != 0)
+            return false;
+        if (const auto* e = snapshot_ ? snapshot_->find(t.id) : nullptr)
+            e->base->settled.store(t.gesture, std::memory_order_release);
+        return true;
+    });
+    if (touchDrains_ > 0 && --touchDrains_ == 0)
+        settleTouches();
+    const auto changes = gestureChanges_.load(std::memory_order_acquire);
+    if (std::exchange(gesturesSeen_, changes) == changes || snapshot_ == nullptr)
+        return;
+    // Read before the queue: the values of a gesture seen ended here are in it.
+    for (const auto& e : snapshot_->entries)
+    {
+        const auto gesture = e.base->gesture.load(std::memory_order_acquire);
+        if (! e.base->touched())
+            continue;
+        const auto it = std::ranges::find(touches_, e.id, &Touch::id);
+        if (it != touches_.end())
+            it->gesture = gesture;
+        else
+            touches_.push_back({e.id, gesture, false});
+    }
+}
+
+void Instance::noteMoved(std::size_t index, double before)
+{
+    if (! params_[index].assignable())
+        return;
+    const double now = values_[index];
+    const auto it = std::ranges::find(moved_, params_[index].id, &Moved::id);
+    if (it == moved_.end())
+    {
+        moved_.push_back({params_[index].id, now, before, {}});
+        return;
+    }
+    if (params_[index].stepped() && now == it->from && it->value != now)
+        it->press = it->value;
+    it->value = now;
+}
+
+void Instance::holdMoved(clap_id id)
+{
+    if (std::ranges::find(holds_, id) == holds_.end())
+        holds_.push_back(id);
+}
+
+void Instance::takeMoved(std::vector<ParamValue>& out)
+{
+    out.clear();
+    for (const auto& m : moved_)
+    {
+        if (m.press && m.value == m.from)
+            out.push_back({m.id, *m.press});
+        out.push_back({m.id, m.value});
+    }
+    moved_.clear();
+    const auto rests = [&](clap_id id) {
+        if (const auto* p = param(id);
+            p != nullptr && p->assignable() && std::ranges::find(out, id, &ParamValue::id) == out.end())
+            out.push_back({id, value(id)});
+    };
+    for (const auto& t : touches_)
+        if (t.moved && (t.gesture & 1u) != 0)
+            rests(t.id);
+    for (const auto id : holds_)
+        rests(id);
+}
+
+void Instance::setMotionRest(clap_id id, MotionRest why, bool on) noexcept
+{
+    const auto* e = snapshot_ ? snapshot_->find(id) : nullptr;
+    if (e == nullptr)
+        return;
+    if (on)
+        e->base->rest.fetch_or(why, std::memory_order_acq_rel);
+    else
+        e->base->rest.fetch_and(static_cast<std::uint8_t>(~why), std::memory_order_acq_rel);
+}
+
 void Instance::drainFromAudio()
 {
+    trackTouches();
     // The audio thread pushes a plug-in's values before it raises the flag: the flag first, so a value pushed after
     // the queue was emptied leaves the flag raised for the next drain.
     const bool edited = pluginEdited_.exchange(false, std::memory_order_acq_rel);
@@ -686,16 +838,23 @@ void Instance::drainFromAudio()
         if (p.kind == OutputEvents::Param::Value && std::isfinite(p.value))
             if (auto it = paramIndex_.find(p.id); it != paramIndex_.end())
             {
-                const bool changed = ! params_[it->second].readOnly() && values_[it->second] != p.value;
+                const double before = values_[it->second];
+                const bool changed = ! params_[it->second].readOnly() && before != p.value;
                 own = own || changed;
                 if (changed && ! p.derived)
                 {
                     ownEdit = true;
-                    rememberMotion(params_[it->second], values_[it->second], p.value);
                     recent_.remember(params_[it->second]);
                 }
                 cacheValue(it->second, p.value);
                 any = true;
+                const auto touch = std::ranges::find(touches_, p.id, &Touch::id);
+                if (! p.derived && (changed || touch != touches_.end()))
+                {
+                    noteMoved(it->second, before); // in a gesture also where it already was: the finger holds it there
+                    if (touch != touches_.end())
+                        touch->moved = true;
+                }
             }
     if (any)
         ++paramsSerial_;
@@ -800,7 +959,7 @@ void Instance::pluginValues(std::vector<double>& out) const
     }
 }
 
-int Instance::adoptPluginValues(std::span<const double> before)
+int Instance::adoptPluginValues(std::span<const double> before, bool held)
 {
     if (before.size() != params_.size() || paramsExt_ == nullptr || paramsExt_->get_value == nullptr)
         return 0;
@@ -810,8 +969,11 @@ int Instance::adoptPluginValues(std::span<const double> before)
         double v = before[k];
         if (! paramsExt_->get_value(plugin_, params_[k].id, &v) || v == before[k] || ! std::isfinite(v))
             continue;
+        if (const auto* e = snapshot_ ? snapshot_->find(params_[k].id) : nullptr;
+            e != nullptr && e->base->active.load(std::memory_order_acquire) &&
+            e->base->echo(v, before[k], e->high - e->low))
+            continue; // automation moved it meanwhile
         ++taken;
-        rememberMotion(params_[k], before[k], v);
         recent_.remember(params_[k]);
         if (params_[k].readOnly() || ! activated_ || ! queueParam(OutputEvents::Param::Value, params_[k].id, v))
         {
@@ -820,6 +982,9 @@ int Instance::adoptPluginValues(std::span<const double> before)
             ++paramsSerial_;
             noteStateChange();
         }
+        noteMoved(k, before[k]);
+        if (held)
+            holdMoved(params_[k].id);
     }
     return taken;
 }
@@ -897,31 +1062,14 @@ void RecentParams::remember(const ParamInfo& p) noexcept
     ids[newest] = p.id;
 }
 
-// Only user edits on the main thread. Playback and preset loads bypass this queue.
-void Instance::rememberMotion(const ParamInfo& p, double before, double value)
-{
-    if (! p.assignable() || ! std::isfinite(before) || ! std::isfinite(value) || before == value)
-        return;
-    for (auto& pending : motionEdits_)
-        if (pending.id == p.id)
-        {
-            pending.value = value;
-            return;
-        }
-    if (motionEdits_.size() <= base::kPluginLanes)
-        motionEdits_.push_back({p.id, before, value});
-}
-
 bool Instance::edit(clap_id id, double v) noexcept
 {
     const auto before = value(id);
     if (! queueParam(OutputEvents::Param::Value, id, v))
         return false;
     if (value(id) != before)
-    {
-        rememberMotion(*param(id), before, value(id));
         recent_.remember(*param(id));
-    }
+    noteMoved(paramIndex_.find(id)->second, before);
     return true;
 }
 
@@ -982,10 +1130,12 @@ base::Result<void> Instance::loadPreset(std::uint32_t kind, const std::string& l
     if (ext == nullptr || ext->from_location == nullptr)
         return base::Result<void>::failure("The plug-in cannot load presets", info_.id);
     presetError_.clear();
+    const auto held = valuesUnderAutomation();
     const char* loc = kind == CLAP_PRESET_DISCOVERY_LOCATION_FILE ? location.c_str() : nullptr;
     if (! ext->from_location(plugin_, kind, loc, loadKey.empty() ? nullptr : loadKey.c_str()))
         return base::Result<void>::failure(presetError_.empty() ? "The plug-in could not load the preset" : presetError_,
                                            location + " " + loadKey);
+    takeLoadedValues(held);
     refreshParams();
     noteStateChange();
     processRequested_.store(true, std::memory_order_release);
@@ -1124,8 +1274,10 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
         rd.pos += n;
         return static_cast<std::int64_t>(n);
     };
+    const auto held = valuesUnderAutomation();
     if (! stateExt_->load(plugin_, &is))
         return base::Result<void>::failure("The plug-in rejected the saved state", info_.id);
+    takeLoadedValues(held);
     refreshParams();
     edits_.fetch_add(1, std::memory_order_acq_rel); // another state, clean
     clearDirty();

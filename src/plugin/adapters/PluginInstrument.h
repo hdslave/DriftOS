@@ -64,6 +64,8 @@ public:
                          float* r) noexcept override;
     bool sounding() const noexcept override { return instance_->sounding(); }
     const void* library() const noexcept override { return instance_->library(); }
+    bool takesTranspose() const noexcept override { return instance_->takesTranspose(); }
+    void setTranspose(int semitones) noexcept override { instance_->setTranspose(semitones); }
     // Pushed out of the engine's fades: this block detaches the instance (the detach block chokes what it holds and
     // stops processing on this thread), unheard, so the host can retire it.
     void drop(const engine::BlockContext& ctx) noexcept override;

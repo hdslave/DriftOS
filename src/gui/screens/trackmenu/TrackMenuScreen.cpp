@@ -97,9 +97,10 @@ constexpr int kCards = kCardSlots + 1;
 constexpr float kMixerFloorDb = -60.0f;
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
-constexpr RectF kSequence {32, 448, 1216, 88}, kMotion {32, 544, 1216, 64};
-// With MIDI FX: SEQUENCE on the left, the three MIDI FX tiles on its right (8 lpx apart).
-constexpr RectF kSequenceMidiFx {32, 448, 568, 88};
+constexpr RectF kSequenceRow{32, 448, 1216, 88}, kMotion{32, 544, 1216, 64};
+constexpr RectF kSequence{32, 448, 1016, 88}, kGenerate{1056, 448, 192, 88};
+// With MIDI FX: SEQUENCE and GENERATE on the left, the three MIDI FX tiles on their right (8 lpx apart).
+constexpr RectF kSequenceMidiFx{32, 448, 416, 88}, kGenerateMidiFx{456, 448, 144, 88};
 constexpr int kMidiFxSlots = params::midifx::kSlots;
 constexpr RectF midiFxTile(int slot) noexcept
 {
@@ -112,7 +113,7 @@ constexpr float kChipGripWidth = 74, kChipGripHeight = 44;
 // A finger on the SP-16's resistive panel wanders while it rests and as it lifts, and the unit reports every move of
 // 2 px or more: on a unit, most taps moved up to 15 px and a few more than 20. A touch stays a tap on the device it went
 // down on until it has moved kDragSlop; only then does it drag a device or scroll the chain.
-constexpr float kDragSlop = 40; // canvas units, 25 touchscreen pixels
+constexpr float kDragSlop = touch::kTapSlop;
 // A dragged device scrolls the chain toward an edge once it is this far from where it went down, in that direction.
 constexpr float kRevealSlop = 10;
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
@@ -135,9 +136,11 @@ constexpr StripSpec kPlaybackStrip {"PLAYBACK",
                                      "playback.loop", "track.triggerMode"}};
 // The SEQUENCE card puts the track's trig PROBABILITY (seq.probability) on knob 6, where users' notes on the custom
 // stock firmware place trig chance (its 6th encoder); a held step locks that step's chance instead.
-constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
-    kSeqStrip {"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
-    kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
+constexpr StripSpec kLfoStrip{"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
+    kSeqStrip{"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
+    kGenerateStrip{"GENERATE",
+                   {"seq.gen.on", "seq.gen.style", "seq.gen.feel", "seq.gen.roll", "seq.gen.woggle", "seq.gen.route"}},
+    kChainStrip{"DEVICE CHAIN", {}}, kMixerStrip{"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kNoteStrip {"NOTE", {"chords.lock", "chords.set", "chords.transpose", "chords.invert",
                                          "chords.voices", "chords.strum"}};
 constexpr std::array<ColumnSpec, base::kKnobs> kChordColumns {{
@@ -337,11 +340,13 @@ constexpr int kAs1Programs = 99;
 // The rotary visits the available header controls, actions, cards and sequence controls in screen order.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
               kNameItem = kMuteItem + 1, kSynthItem = kNameItem + 1, kFreezeItem = kSynthItem + 1,
-              kAudioInItem = kFreezeItem + 1, kMidiFx0 = kAudioInItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
-constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, kAudioInItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8,
-                               9, 10, 11, kSeqItem, kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
+              kAudioInItem = kFreezeItem + 1, kGenerateItem = kAudioInItem + 1, kMidiFx0 = kGenerateItem + 1,
+              kLastItem = kMidiFx0 + kMidiFxSlots - 1;
+constexpr int kFocusOrder[] = {
+    kFreezeItem, kMuteItem,     kNameItem, kAudioInItem, kSynthItem,   0,          1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    kSeqItem,    kGenerateItem, kMidiFx0,  kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
-class TrackPanel final : public Widget, public StripOwner
+class TrackPanel final : public Widget, public StripOwner, public HoldOwner
 {
 public:
     explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host), midiFxKnobs_(a.host), ccStrip_(a.host)
@@ -410,6 +415,8 @@ public:
         if (hasRack())
             drawRack(dl, ctx, colour);
         sequence(dl, ctx, c.sequence);
+        if (c.sequence)
+            generate(dl, ctx, colour);
         if (const auto* v = midiFx())
         {
             drawnMidiFx_ = v->changes + 1;
@@ -566,7 +573,7 @@ public:
             return false;
         const float x = touch::x(e), y = touch::y(e);
         if (e.value == touch::kDown)
-            rackTouch_ = {}; // each touch starts afresh: one whose lift went to a popup no longer claims the next
+            rackTouch_ = {}; // each touch starts afresh
         if (rackTouch_.active || (hasRack() && e.value == touch::kDown && contains(rackRect(), x, y)))
             return touchRack(e.value, x, y);
         if (e.value != touch::kDown)
@@ -574,14 +581,16 @@ public:
         for (int i = 0; i <= kLastItem; ++i)
             if (frozenHeld(i) && contains(itemRect(i), x, y))
             {
-                host_->showToast(i == kSeqItem || isNoteCard(i) || i >= kMidiFx0 ? "Unfreeze to edit the notes"
-                                                                                   : "Unfreeze to edit the instrument");
+                host_->showToast(i == kSeqItem || isNoteCard(i) || i >= kGenerateItem
+                                     ? "Unfreeze to edit the notes"
+                                     : "Unfreeze to edit the instrument");
                 return true;
             }
             else if (focusable(i) && contains(itemRect(i), x, y))
             {
-                // The AUTOMATION bar and the name row (its dialog) open on the first tap.
-                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kSynthItem && i != kFreezeItem;
+                // GENERATE, the AUTOMATION bar and the name row (its dialog) open on the first tap.
+                const bool card = i >= kCard0 && i != kGenerateItem && i != kMotionItem && i != kNameItem &&
+                                  i != kSynthItem && i != kFreezeItem;
                 if (toggleBypass(i, state().shift))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
@@ -595,6 +604,7 @@ public:
             }
         return contains(bounds(), x, y);
     }
+    void releaseHold() override { rackTouch_ = {}; } // HoldOwner: a popup takes the lift, so no device stays pressed
 
 private:
     static inline int s_returnFocus = -1; // rt-ok: message thread; the module page opened last (BACK lands on it)
@@ -703,16 +713,17 @@ private:
     {
         if (hasRack() && i == kCard0 + rackCard())
             return rackRect();
-        return i < kCard0          ? actionRect(i)
-               : i == kSeqItem    ? sequenceRect()
-               : i >= kMidiFx0    ? midiFxTile(i - kMidiFx0)
-               : i == kMotionItem ? kMotion
-               : i == kMuteItem   ? kMuteModeHit
-               : i == kFreezeItem ? kFreeze
-               : i == kNameItem   ? (mode_ == 3 ? kNameHitSynth : kNameHit)
-               : i == kAudioInItem ? kAudioInHit
-               : i == kSynthItem  ? kSynthPreset
-                                  : cardRect(i - kCard0);
+        return i < kCard0           ? actionRect(i)
+               : i == kSeqItem      ? sequenceRect()
+               : i == kGenerateItem ? generateRect()
+               : i >= kMidiFx0      ? midiFxTile(i - kMidiFx0)
+               : i == kMotionItem   ? kMotion
+               : i == kMuteItem     ? kMuteModeHit
+               : i == kFreezeItem   ? kFreeze
+               : i == kNameItem     ? (mode_ == 3 ? kNameHitSynth : kNameHit)
+               : i == kAudioInItem  ? kAudioInHit
+               : i == kSynthItem    ? kSynthPreset
+                                    : cardRect(i - kCard0);
     }
     bool focusable(int i) const noexcept
     {
@@ -729,7 +740,7 @@ private:
             return midiFx() != nullptr;
         if (i < kCard0)
             return c.actions[static_cast<std::size_t>(i)].kind != AK::None;
-        if (i == kSeqItem || i == kMotionItem)
+        if (i == kSeqItem || i == kGenerateItem || i == kMotionItem)
             return c.sequence;
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
         return ! cd.id.empty() && ! cd.disabled;
@@ -787,6 +798,8 @@ private:
         }
         if (i == kSeqItem)
             return &kSeqStrip;
+        if (i == kGenerateItem)
+            return &kGenerateStrip;
         if (i == kMotionItem)
             return &kMotionStrip;
         if (i == kMuteItem)
@@ -900,7 +913,10 @@ private:
         const int t = state().selectedTrack;
         if (i == kMuteItem) // MUTE MODE: STOP SOUND ↔ STOP STEPS
         {
-            setTrackParam(*host_, "track.muteMode", t, trackFlag(*host_, "track.muteMode", t) ? 0.0f : 1.0f);
+            const bool steps = ! trackFlag(*host_, "track.muteMode", t);
+            setTrackParam(*host_, "track.muteMode", t, steps ? 1.0f : 0.0f);
+            // The button reads like a mute of its own: say what it changed.
+            host_->showToast(steps ? "STOP STEPS: MUTE stops only the steps" : "STOP SOUND: MUTE silences the track");
             return;
         }
         if (i == kNameItem)
@@ -936,9 +952,10 @@ private:
         }
         if (bypassedCard(i))
             return; // BYPASS OFF: a bypassed module's setting screen does not open (the manual's BYPASS button, p.36)
-        auto opens = i == kSeqItem      ? std::string_view("track.sequence")
-                     : i == kMotionItem ? std::string_view("track.motion")
-                                        : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
+        auto opens = i == kSeqItem        ? std::string_view("track.sequence")
+                     : i == kGenerateItem ? std::string_view("track.generate")
+                     : i == kMotionItem   ? std::string_view("track.motion")
+                                          : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
         if (i == kSeqItem && (mode_ == 1 || mode_ == kPluginMode))
         {
             const int start = static_cast<int>(std::lround(host_->values().get("seq.noteStart", 0)));
@@ -1100,9 +1117,11 @@ private:
         const auto revision = v ? v->changes : 0;
         if (phase == touch::kDown)
         {
-            const bool hit = x >= layout.left() && x < layout.right() && contains(r, x, y);
-            const bool grip = hit && x < r.x + kChipGripWidth && y < r.y + kChipGripHeight &&
-                              ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
+            const bool device = ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
+            // SHIFT + tap acts on a device alone, so the gap right of it counts too: a finger 5 px off means the device.
+            const RectF target {r.x, r.y, device && state().shift ? kChipPitch : r.w, r.h};
+            const bool hit = x >= layout.left() && x < layout.right() && contains(target, x, y);
+            const bool grip = hit && device && x < r.x + kChipGripWidth && y < r.y + kChipGripHeight;
             rackTouch_ = {true, false, grip, state().shift, state().scene, state().selectedTrack,
                           hit ? pos : -1, -1, x, y, layout.scroll, revision};
             return true;
@@ -1116,7 +1135,7 @@ private:
             return true;
         }
         const float dx = x - rackTouch_.x, dy = y - rackTouch_.y;
-        rackTouch_.dragged |= std::max(std::abs(dx), std::abs(dy)) >= kDragSlop;
+        rackTouch_.dragged |= touch::pastTap(dx, dy);
         if (rackTouch_.dragged)
         {
             if (rackTouch_.grip)
@@ -1159,7 +1178,8 @@ private:
         // A tap acts where the finger went down (inside the panel): the lift may have wandered past its edge.
         if (gesture.position < 0)
         {
-            openRack(slots.front(), false);
+            if (! gesture.shift) // SHIFT + tap bypasses a device: one that misses them all does nothing
+                openRack(slots.front(), false);
             return true;
         }
         const auto slot = slots[static_cast<std::size_t>(gesture.position)];
@@ -1202,7 +1222,9 @@ private:
                 draw::controlFace(dl, p, face, p.surface1, tk::radiusS);
                 dl.stroke(face, sv.bypass ? p.warn : colour, 1, tk::radiusS);
             }
-            if (rackTouch_.active && rackTouch_.grip && rackTouch_.dragged && i == rackTouch_.target)
+            // The place under the finger, or the one a dragged device goes to.
+            if (rackTouch_.active &&
+                (rackTouch_.dragged ? rackTouch_.grip && i == rackTouch_.target : i == rackTouch_.position))
                 dl.stroke(face, p.accent, 3, tk::radiusS);
             else if (i == cursor && face.w == r.w) // the rotary's place: a push opens it (or adds a device there)
             {
@@ -1264,6 +1286,7 @@ private:
         return v != nullptr && v->takes ? v : nullptr;
     }
     RectF sequenceRect() const { return midiFx() != nullptr ? kSequenceMidiFx : kSequence; }
+    RectF generateRect() const { return midiFx() != nullptr ? kGenerateMidiFx : kGenerate; }
 
     // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in
     // warn at the right (the name in text-3 then); BYPASS mode: the warn outline on a slot that holds an effect.
@@ -1319,15 +1342,16 @@ private:
     }
 
     // A frozen track's print holds its instrument and its notes until UNFREEZE: the PLUGIN card, PRESETS, SELECT
-    // PLUGIN, SET SCALE, NOTE, SEQUENCE and the MIDI FX tiles are drawn disabled, the focus passes them and a tap says why.
-    // FX, MIXER, LFO, MOTION, MOTION RECORD, MUTE MODE and the name stay live: they act on the print.
+    // PLUGIN, SET SCALE, NOTE, SEQUENCE, GENERATE and the MIDI FX tiles are drawn disabled, the focus passes them and a
+    // tap says why. FX, MIXER, LFO, MOTION, MOTION RECORD, MUTE MODE and the name stay live: they act on the print.
     bool frozenHeld(int i) const
     {
         if (mode_ != kPluginMode || ! hasFrozenClip())
             return false;
         const bool instrument = i >= kCard0 && i < kSeqItem &&
                                 chain().cards[static_cast<std::size_t>(i - kCard0)].strip == &kPluginStrip;
-        if (instrument || i == kSeqItem || isNoteCard(i) || (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
+        if (instrument || i == kSeqItem || i == kGenerateItem || isNoteCard(i) ||
+            (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
             return true;
         if (i < 0 || i >= kCard0)
             return false;
@@ -1834,7 +1858,7 @@ private:
         const auto r = sequenceRect();
         if (! present)
         {
-            ModuleCard::emptyPlace(dl, ctx, r, tk::radiusM);
+            ModuleCard::emptyPlace(dl, ctx, kSequenceRow, tk::radiusM);
             return;
         }
         const bool held = frozenHeld(kSeqItem); // disabled: the print holds the notes
@@ -1848,13 +1872,6 @@ private:
             else
                 std::snprintf(prob, sizeof prob, "PROB %d%%", v);
             dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, held ? p.text3 : p.text2, prob);
-        }
-        if (const auto* sv = host_->viewAs<SequenceView>("sequence"); ! held && sv != nullptr && sv->generative)
-        {
-            const RectF badge {r.right() - 78, r.y + 5, 62, 18};
-            dl.fill(badge, p.noir ? p.text2 : theme::trackColour(state().selectedTrack), tk::radiusXs);
-            dl.text(badge.x + badge.w / 2, CapMid {badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption,
-                    theme::trackLabelInk(p), "GEN ON");
         }
         dl.fill({r.x + 16, r.y + 26, r.w - 32, 54}, p.surface1, tk::radiusS);
         const float ix = r.x + 32, iw = r.w - 64;
@@ -1882,6 +1899,36 @@ private:
                     dl.fill({ix + iw * static_cast<float>(i) / kSteps + 2, r.y + 75, iw / kSteps - 4, 2}, p.accent);
         }
         if (focus_ == kSeqItem)
+        {
+            draw::focusRing(dl, p, r, tk::radiusM);
+            ModuleCard::cornerTriangle(dl, r, p.accent);
+        }
+    }
+
+    // The way into GENERATE: whether the track generates its hits, and from which rhythm.
+    void generate(DrawList& dl, const UiContext& ctx, std::uint32_t colour) const
+    {
+        const auto& p = ctx.palette;
+        const auto r = generateRect();
+        const bool held = frozenHeld(kGenerateItem);
+        const auto* v = host_->viewAs<SequenceView>("sequence");
+        const bool on = ! held && v != nullptr && (v->generative || v->genFrozen);
+        draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kGenerateItem);
+        const float mid = r.x + r.w / 2;
+        dl.text(mid, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "GENERATE");
+        const RectF well{r.x + 12, r.y + 26, r.w - 24, 54};
+        dl.fill(well, p.surface1, tk::radiusS);
+        const std::string_view rhythm = ! on ? "" : v->genFrozen ? "FROZEN" : v->genCell;
+        const float line = on ? well.y + 17 : well.y + well.h / 2;
+        draw::toggleLamp(dl, p, {mid - 28, line - 6, 22, 12}, on, colour, held);
+        dl.text(mid + 4, CapMid{line}, Align::Left, TextStyleId::Label,
+                on     ? p.text1
+                : held ? p.text3
+                       : p.text2,
+                on ? "ON" : "OFF");
+        if (on)
+            dl.text(mid, CapMid{well.y + 39}, Align::Centre, TextStyleId::Caption, p.text2, rhythm);
+        if (focus_ == kGenerateItem)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
             ModuleCard::cornerTriangle(dl, r, p.accent);

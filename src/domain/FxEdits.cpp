@@ -162,6 +162,26 @@ bool commit(edit::CommandBus& bus, int slot, int scene, int track, model::Effect
     return bus.execute(std::move(change));
 }
 
+bool holdsDevice(const model::Project& p, base::FxSlot slot, int scene, int track) noexcept
+{
+    return fxSlotOf(p, static_cast<int>(slot), scene, track).type != model::EffectType::Off;
+}
+
+// Calls `f` with the chain `slot` belongs to: its slots, the order the model stores for them and the value an edit
+// of that order sets.
+template <class F>
+bool onChain(const model::Project& p, base::FxSlot slot, int scene, int track, F f)
+{
+    const auto& s = p.scenes[static_cast<std::size_t>(scene)];
+    switch (base::effectScope(slot))
+    {
+    case base::FxScope::Send: return f(base::kSendFxSlots, s.sendOrder, sendOrderValue(scene));
+    case base::FxScope::Master: return f(base::kMasterFxSlots, s.masterOrder, masterOrderValue(scene));
+    case base::FxScope::Track: break;
+    }
+    return f(base::kInsertFxSlots, s.tracks[static_cast<std::size_t>(track)].insertOrder, insertOrderValue(scene, track));
+}
+
 // Undo just the assignment, preserving later autosaves of the plug-in's sound.
 class AssignFxAxis final : public edit::Command
 {
@@ -250,46 +270,42 @@ std::uint8_t fxSlotBit(int slot) noexcept
     return base::isFxSend(kind) ? fx::kSlotSend : fx::kSlotMaster;
 }
 
-bool placeFxDevice(edit::CommandBus& bus, int scene, int track, int unit, int destinationUnit)
+bool placeFxDevice(edit::CommandBus& bus, int scene, int track, base::FxSlot slot, base::FxSlot destination)
 {
-    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks ||
-        unit < 0 || unit >= base::kInsertsPerTrack || destinationUnit < 0 ||
-        destinationUnit >= base::kInsertsPerTrack || unit == destinationUnit)
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return false;
-    const auto& t = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
-    const auto occupied = [&t](std::uint8_t i) { return t.insertFx[i].type != model::EffectType::Off; };
-    if (! occupied(static_cast<std::uint8_t>(unit)))
-        return false; // only a device moves
-    const auto before = base::validInsertOrder(t.insertOrder);
-    auto order = before;
-    const auto from = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(unit));
-    const auto to = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(destinationUnit));
-    if (from == order.end() || to == order.end())
-        return false;
-    const int direction = from < to ? 1 : -1;
-    for (auto position = from; position != to; position += direction)
-        std::iter_swap(position, position + direction);
-    // Empty places (an imported FX1 left OFF) go behind the devices, so a move never leaves a gap in the chain.
-    std::stable_partition(order.begin(), order.end(), occupied);
-    if (order == before)
-        return false;
-    return bus.execute(edit::makeSetValue("MOVE DEVICE", insertOrderValue(scene, track), order, edit::Coalesce::No));
+    return onChain(bus.project(), slot, scene, track, [&](const auto& slots, const auto& stored, const auto& value) {
+        const auto before = base::validOrder(stored);
+        auto order = before;
+        const auto placeOf = [&](base::FxSlot s) { return std::ranges::find(order, s, [&](auto i) { return slots[i]; }); };
+        const auto occupied = [&](std::uint8_t i) { return holdsDevice(bus.project(), slots[i], scene, track); };
+        const auto from = placeOf(slot), to = placeOf(destination);
+        if (from == order.end() || to == order.end() || from == to || ! occupied(*from))
+            return false; // only a device moves, and only within its chain
+        const int direction = from < to ? 1 : -1;
+        for (auto position = from; position != to; position += direction)
+            std::iter_swap(position, position + direction);
+        // Empty places (an imported FX1 left OFF) go behind the devices, so a move never leaves a gap in the chain.
+        std::stable_partition(order.begin(), order.end(), occupied);
+        if (order == before)
+            return false;
+        return bus.execute(edit::makeSetValue("MOVE DEVICE", value, order, edit::Coalesce::No));
+    });
 }
 
-bool moveFxDevice(edit::CommandBus& bus, int scene, int track, int unit, int direction)
+bool moveFxDevice(edit::CommandBus& bus, int scene, int track, base::FxSlot slot, int direction)
 {
-    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks ||
-        unit < 0 || unit >= base::kInsertsPerTrack || (direction != -1 && direction != 1))
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks || (direction != -1 && direction != 1))
         return false;
-    const auto& t = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
-    const auto order = base::validInsertOrder(t.insertOrder);
-    const auto at =
-        static_cast<int>(std::find(order.begin(), order.end(), static_cast<std::uint8_t>(unit)) - order.begin());
-    // The neighbouring device, past any empty place: a device never moves behind the end of the chain.
-    for (int to = at + direction; to >= 0 && to < base::kInsertsPerTrack; to += direction)
-        if (const auto other = order[static_cast<std::size_t>(to)]; t.insertFx[other].type != model::EffectType::Off)
-            return placeFxDevice(bus, scene, track, unit, other);
-    return false;
+    return onChain(bus.project(), slot, scene, track, [&](const auto& slots, const auto& stored, const auto&) {
+        const auto chain = base::inOrder(slots, stored);
+        const auto size = static_cast<std::ptrdiff_t>(chain.size());
+        // The neighbouring device, past any empty place: a device never moves behind the end of the chain.
+        for (auto to = std::ranges::find(chain, slot) - chain.begin() + direction; to >= 0 && to < size; to += direction)
+            if (const auto other = chain[static_cast<std::size_t>(to)]; holdsDevice(bus.project(), other, scene, track))
+                return placeFxDevice(bus, scene, track, slot, other);
+        return false;
+    });
 }
 
 const model::EffectSlot& fxSlotOf(const model::Project& p, int slot, int scene, int track) noexcept
@@ -453,7 +469,8 @@ int fxOptionValue(const model::EffectSlot& s, std::string_view key) noexcept
     return 0;
 }
 
-bool setFxOption(edit::CommandBus& bus, int slot, int scene, int track, std::string_view key, int value)
+bool setFxOption(edit::CommandBus& bus, int slot, int scene, int track, std::string_view key, int value,
+                 bool ignoreSceneBpm)
 {
     const auto& now = fxSlotOf(bus.project(), slot, scene, track);
     auto next = now;
@@ -469,7 +486,7 @@ bool setFxOption(edit::CommandBus& bus, int slot, int scene, int track, std::str
         if (next.sync != now.sync) // FX-073: the time / rate knobs move to the other grid
             if (const auto* set = fx::effectParams(idOf(now.type), fxSlotBit(slot)))
             {
-                const double bpm = tempoOf(bus.project(), scene);
+                const double bpm = ignoreSceneBpm ? bus.project().settings.tempo : tempoOf(bus.project(), scene);
                 for (const auto& d : set->params)
                     if (fx::hasSync(d.family) && d.k >= 0 && d.k < base::kKnobs)
                     {

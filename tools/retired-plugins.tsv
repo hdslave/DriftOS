@@ -1,0 +1,26 @@
+# Old file names of released plug-ins and their documents, each with the name that replaces it. One line per released
+# version whose SHA-256 is known.
+# DriftOS replaces an old plug-in file itself when it installs the new one. Projects and presets keep working, because
+# the plug-in's ID stays the same. The SHA-256 identifies the released versions of the old file. DriftOS Setup,
+# the desktop installer of earlier releases, reads this list too.
+# old file	replacement	release	sha256
+Plugins/minitonic.clap	Plugins/Fonic.clap	Fonic 0.1.15	dff3bc96566d0c1bf2046ceff86d27d9e76ea9249a9382f61234edadbe863885
+PluginDocs/Minitonic-docs/LICENSES.txt	PluginDocs/Fonic-docs/LICENSES.txt	Fonic 0.1.15	78b2013e816370d5eee38430e7c99cbfc32643f8c93c4a540f242ecaf6fd0650
+PluginDocs/Minitonic-docs/README.txt	PluginDocs/Fonic-docs/README.txt	Fonic 0.1.15	73393dec5ef9990910b867c7ee06186a211c14c1eb3f34356b02edc066c832cc
+Plugins/Riptide.clap	Plugins/Mist.clap	Mist 0.6.5	4e49088b91166889e016909f9472983d9fe06fed2799ae6891510aad929875a4
+Plugins/Syllable.clap	Plugins/Zilla.clap	Zilla 0.4.5	b7bca622eb46bc139e4f06451635affd00d2b6be8c043d45521b5fdb9a4b1f27
+Plugins/Syllable.clap	Plugins/Zilla.clap	Zilla 0.4.5-cf8a547	3825b6e899234b392680ac353b611f0516ad9f367a376b5f85e213f28f309944
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.11	ce12a714d1c0d56ea809006be9c3590c7667508d04ddae046d0390f6b555a6ed
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.15	19b1db33ba41ad5406c1c2e0fb94c5b0d2d58470e52e5dbe8d719e9384cc5674
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.16	4ae6307478addba9989328108cf28fba6bfcbc6e028b8bc000fe676e7dae58ce
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.19	e9b792b55c39e08f6846bf3a455224211ccd30c567b0389e6bed3b34395af352
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.20	0f85b55cc7117bf0784dbd850e85829305a628e0d661afbdbe151b56a3bdf436
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.21	53a39e7ee2662a0dafff794702bfd2aa1e4e95e0164bc6b1d5aa8acfbb51b801
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.22	0562edfefc443896e78e496ecb2e979bce5ce9afb825b9c866a352370de09f6e
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.23	2f39429478516da6134524b8046cc1f920c652e81a3098bff396517f3d92b308
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.25	2ea66e14f1afdab9f992f56060fe4581a8b1644b6046c4a5e3364f13e795cd6e
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.26	42b2e166cacf4e977d5fba39645c0d861c791ae98df5f6c5215919868507e9b1
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.27	93681dd278adaff7d0af4aaa0eea9f56415b56ba6d47925cf51af37b0a327598
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.28	88a0ae981c8c6f7ec458eb8fa46531744b984b8aaae1c88f6f9d2b444a8d765a
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.30	737ff90e13789bcc6af35e974320cfd5abe4aa478f7e115f41e667a901527fc5
+Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.31	b9029c241a567399016bb1895aff1d8d2e29532f6355cc504f9ba522dc0f4d6c

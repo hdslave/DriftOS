@@ -109,8 +109,7 @@ TEST_CASE("GENERATE DRIFT alone sets how far the woggle times the steps", "[seq]
         g.woggle = 80;
         g.input = 1;
         g.burst = 70;
-        g.dest = engine::seq::kGenToHits | engine::seq::kGenToRotate | engine::seq::kGenToSlide;
-        g.slide = 1;
+        g.dest = engine::seq::kGenToHits | engine::seq::kGenToRotate | engine::seq::kGenToVel;
         CHECK(driftOf(g, step) == full);
         g.drift = 0;
         CHECK(driftOf(g, step) == 0);

@@ -77,7 +77,7 @@ bool Navigator::open(std::string_view id, int returnTrack)
         {
             dir = 0;
         }
-        else if (current_ != nullptr)
+        else if (current_ != nullptr && ! current_->transient)
         {
             if (historyCount_ == kMaxHistory)
             {
@@ -93,6 +93,8 @@ bool Navigator::open(std::string_view id, int returnTrack)
                     break;
                 }
         }
+        else if (returnTrack > 0 && historyCount_ > 0) // past a transient screen: its parent gets the track back
+            history_[historyCount_ - 1].returnTrack = returnTrack;
         if (presenter_ != nullptr)
             presenter_->dismissAll();
         setCurrent(s, dir);
@@ -134,6 +136,19 @@ void Navigator::back()
         setCurrent(parentOf(current_), -1);
 }
 
+void Navigator::backTo(std::string_view id)
+{
+    const auto* s = resolve(id);
+    if (s == nullptr)
+        return back();
+    lastReturnTrack_ = 0;
+    // Not visited: it takes the current screen's place, so its own BACK goes where this screen's would have gone.
+    for (std::size_t i = historyCount_; i-- > 0;)
+        if (history_[i].screen == s)
+            historyCount_ = i;
+    setCurrent(s, -1);
+}
+
 void Navigator::home()
 {
     lastReturnTrack_ = 0;
@@ -142,7 +157,7 @@ void Navigator::home()
     const auto* root = resolve(kRoot);
     if (root != nullptr && root != current_)
     {
-        returnFromHome_ = current_;
+        returnFromHome_ = current_ != nullptr && current_->transient ? parentOf(current_) : current_;
         historyCount_ = 0;
         setCurrent(root, 0);
     }
@@ -150,6 +165,16 @@ void Navigator::home()
     {
         returnFromHome_ = nullptr;
     }
+}
+
+void Navigator::forget(std::string_view id)
+{
+    const auto end = history_.begin() + static_cast<std::ptrdiff_t>(historyCount_);
+    const auto at = std::find_if(history_.begin(), end, [id](const HistoryEntry& e) { return e.screen->id == id; });
+    if (at == end)
+        return;
+    std::copy(at + 1, end, at);
+    --historyCount_;
 }
 
 const ScreenSpec* Navigator::backTarget() const noexcept

@@ -1,4 +1,4 @@
-// The Track area's views and commands (app/views/Areas.h): TRACK MENU, PLAYBACK, SET SLICE / SET SCALE, AMP ENVELOPE,
+// The Track area's views and commands (app/views/Areas.h): TRACK MENU, PLAYBACK, SLICE / SET SCALE, AMP ENVELOPE,
 // LFO, SEQUENCE, MOTION, MIDI NOTE / CC, FX1 / FX2 (and the bus FX panel's slots), TRACK SETTING, BROWSE, SAMPLING /
 // LIVE SAMPLING and the track popups. Each part lives in app/views/track/<Part>.cpp and shares one track::Shared.
 #include "app/UiRouter.h"
@@ -21,6 +21,7 @@ void registerTrackArea(UiRouter& router, AppContext& context)
     track::registerMotion(router, *shared);
     track::registerPluginClips(router, *shared);
     track::registerSlices(router, *shared);
+    track::registerSliceFiles(router, *shared);
     track::registerLfo(router, *shared);
     track::registerRouting(router, *shared);
     track::registerTrackMisc(router, *shared);

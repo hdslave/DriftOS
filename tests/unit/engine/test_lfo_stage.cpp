@@ -697,6 +697,86 @@ TEST_CASE("lfo.stage: identical idle oscillators split at the exact pad and rout
     }
 }
 
+TEST_CASE("lfo.stage: steps that restart nothing leave idle oscillators and new routes as if advanced one by one",
+          "[idle][lfo]")
+{
+    constexpr int speedSlot = static_cast<int>(model::LockSlot::LfoSpeed);
+    std::array<float, model::kLockSlotCount> values {};
+    values[static_cast<std::size_t>(speedSlot)] = 20.0f;
+    const engine::notes::LockSet locks {1ull << speedSlot, values.data(), nullptr};
+    struct Case
+    {
+        model::LfoTriggerOn triggerOn;
+        bool locked; // one step locks its track's speed, which parts that oscillator from the rest
+    };
+    for (const auto& c : {Case {model::LfoTriggerOn::Pad, false}, Case {model::LfoTriggerOn::Pad, true},
+                          Case {model::LfoTriggerOn::Step, false}})
+    {
+        auto shared = std::make_unique<engine::mod::LfoStage>();
+        auto separate = std::make_unique<engine::mod::LfoStage>();
+        ModMatrix a, b;
+        shared->prepare(44100.0);
+        separate->prepare(44100.0);
+        LfoParams p;
+        p.speed = 90.0f;
+        p.triggerOn = c.triggerOn;
+        for (int t = 0; t < engine::kTracks; ++t)
+        {
+            shared->setParams(0, t, p);
+            auto reference = p;
+            if (t == 1)
+                reference.destination = ParamId::TrackPan; // force individual advancement
+            separate->setParams(0, t, reference);
+        }
+        auto ctx = stopped();
+        ctx.frames = engine::kBlockFrames;
+        std::array<NoteEvent, engine::kTracks> row;
+        for (int block = 0; block < 200; ++block)
+        {
+            ctx.playing = true;
+            ctx.startedThisBlock = block == 0;
+            ctx.ppqStart = ctx.ppqEnd;
+            ctx.ppqEnd += 2.0 * engine::kBlockFrames / 44100.0;
+            int hits = 0;
+            if (block % 7 == 3)
+                for (int t = 0; t < engine::kTracks; t += 1 + block % 3)
+                {
+                    auto& e = row[static_cast<std::size_t>(hits++)];
+                    e = event(t % 5 == 4 ? NoteKind::LockOnly : NoteKind::On, NoteSource::Sequencer, 3 * t);
+                    e.track = static_cast<std::uint8_t>(t);
+                    e.velocity = static_cast<std::uint8_t>(40 + t);
+                    if (c.locked && block == 101 && t == 6)
+                        e.locks = &locks;
+                }
+            if (block == 151) // the block after a row: its hits must not have left a level behind
+                for (auto* stage : {shared.get(), separate.get()})
+                {
+                    auto routed = p;
+                    routed.envelopeDestination = ParamId::Fx3P1;
+                    routed.envelopeDepth = 63;
+                    routed.envelopeDecay = 90;
+                    stage->setParams(0, 3, routed);
+                }
+            const std::span<const NoteEvent> events {row.data(), static_cast<std::size_t>(hits)};
+            shared->process(ctx, 0, events, a);
+            separate->process(ctx, 0, events, b);
+            CAPTURE(c.locked, block);
+            for (int t = 0; t < engine::kTracks; ++t)
+            {
+                REQUIRE(shared->lfo(t).phase() == separate->lfo(t).phase());
+                REQUIRE(shared->lfo(t).value() == separate->lfo(t).value());
+                REQUIRE(shared->lfo(t).rawValue() == separate->lfo(t).rawValue());
+            }
+            const auto level = [](const ModMatrix& m) { return m.contribution(3, ParamId::Fx3P1, ModSource::Envelope); };
+            REQUIRE(level(a) == level(b));
+            if (block == 151)
+                CHECK(level(a) == 0.0f);
+            if (block == 164)
+                CHECK(level(a) > 0.0f); // its next step does open it
+        }
+    }
+}
+
 TEST_CASE("LFO pad mappings follow scene edits and track swaps before processing", "[lfo][idle][aftertouch]")
 {
     engine::mod::LfoStage stage;

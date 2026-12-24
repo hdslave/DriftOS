@@ -13,8 +13,9 @@
 // The rack groups the available options beside the effect name. Effects without a graph use the space for dials.
 // Its device row speaks TRACK MENU's card language: each device shows its place, icon, name and an on / bypassed dot
 // (a tap on its right 44 lpx toggles BYPASS), a › after each device shows the signal's way, and empty places are
-// outlines with nothing filled ("+ ADD" ends the track chain; Send and Master's fixed places read "+"). An empty device's body offers ADD
-// EFFECT and, where the track can take one, ADD PLUG-IN. The knob glyphs sit over the strip's readouts
+// outlines with nothing filled ("+ ADD" ends the track chain; Send and Master's fixed places read "+"). A device moves
+// along its chain with the MOVE keys, a drag along the row or SHIFT + a turn of the selector. An empty device's body
+// offers ADD EFFECT and, where the track can take one, ADD PLUG-IN. The knob glyphs sit over the strip's readouts
 // (ParamColumn::readoutCentre), so each knob is above the encoder that turns it.
 //   - knob n = the view's columns[n−1]; "" = empty column and glyph; the strip is rebound to them (tab FX1 / FX2 /
 //     SEND FX / MASTER FX);
@@ -76,6 +77,7 @@
 #include <initializer_list>
 #include <optional>
 #include <tuple>
+#include <utility>
 
 namespace gui::screens
 {
@@ -92,6 +94,7 @@ constexpr std::int64_t kMomentaryHoldNs = 400'000'000; // a momentary option pre
 constexpr RectF kRackPanel = layout::bodyRects(BodyTemplate::Full).content;
 constexpr float kRackLeft = kRackPanel.x + 12, kRackRight = kRackPanel.x + kRackPanel.w - 12;
 constexpr float kDeviceW = 194, kDevicePitch = kDeviceW + 12;
+constexpr float kDragSlop = 40; // 25 px: a tap on the unit's panel wanders this far before it is a drag
 constexpr float kRackRowH = 56, kRackKeyY = kRackPanel.y + 2;
 constexpr float kRackDeviceY = kRackKeyY + kRackRowH + 6;
 constexpr float kRackBodyY = kRackDeviceY + kRackRowH + layout::gap;
@@ -241,7 +244,7 @@ void liveDot(DrawList& dl, const tk::Palette& p, Dial dial, float pos, float liv
     live::dot(dl, p, dial.x + dial.radius() * t.c[i], dial.y + dial.radius() * t.s[i]);
 }
 
-class EffectPanel final : public Widget, public PresetOwner, public StripOwner
+class EffectPanel final : public Widget, public PresetOwner, public StripOwner, public HoldOwner
 {
 public:
     enum class Target : std::uint8_t
@@ -265,6 +268,7 @@ public:
         EffectIcon::warm();
         (void)arcTable();
     }
+    ~EffectPanel() override { releaseHold(); } // the screen was left with a momentary option still pressed
 
     RectF bounds() const noexcept override { return rack_ ? kRackPanel : kPanel; }
     void build(DrawList& dl, const UiContext& ctx) const override
@@ -401,7 +405,7 @@ public:
             if (qDrag_.gesture)
                 endTouchDrag();
         }
-        if (rack_ && touch::isTouch(e) && sendFaderTouch(e))
+        if (rack_ && touch::isTouch(e) && (sendFaderTouch(e) || deviceDragTouch(e)))
             return true;
         if (rack_ && touch::isTouch(e) && isPlugin() && plugin().editor && fxActive(slot_, mode()) && editorInput(e))
             return true;
@@ -409,6 +413,23 @@ public:
         // encoder pages immediately, while the rack keys remain reachable to the left.
         const bool bandTurn = e.control == hal::Control::Selector && e.kind == Kind::Turn &&
                               key_.effect == "dynamiceq" && fxActive(slot_, mode());
+        // SHIFT + turn moves the device under the selector's ring, else the open one. DYNAMIC EQ's bands keep the turn
+        // (SHIFT holds their second page) until the selector is on the row.
+        if (rack_ && e.control == hal::Control::Selector && e.kind == Kind::Turn && host_->state().shift &&
+            ! (bandTurn && rackFocus_ < 0))
+        {
+            const auto* v = view();
+            const auto slots = deviceChain(v, base::effectScope(slot_));
+            if (rackFocus_ >= Device)
+            {
+                const int ring = std::min(rackFocus_, Device + rackShown(slots) - 1);
+                if (vacant(v, slots, ring - Device))
+                    return true;
+                activateRack(ring, slots, false); // opens it, as a push would
+            }
+            moveTo(slots, placeAfter(slots, e.value));
+            return true;
+        }
         if (bandTurn && rackFocus_ < 0 && focus_ < 0)
             focus_ = headerCount() + slot().eqBand;
         if (rack_ && rackInput(e))
@@ -433,13 +454,7 @@ public:
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            const int oi = focusedOption();
-            if (oi >= 0 && slot().options[static_cast<std::size_t>(oi)].momentary)
-            {
-                startHold(oi, e.timeNs);
-                return true;
-            }
-            activate(focus_ < 0 ? 0 : focus_);
+            pushStop(focus_ < 0 ? 0 : focus_, e.timeNs);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Release)
@@ -770,6 +785,7 @@ private:
     void refresh() const
     {
         keepRackSlotShown();
+        keepDeviceDrag();
         auto k = currentKey();
         if (bound_ && k == key_)
             return;
@@ -815,8 +831,18 @@ private:
         }
         return -1;
     }
-    // A momentary option's press: the option goes on at the engine instance at once (not stored); a tap's stored
-    // latch, read on release, decides what the release does.
+    // The selector's push on a stop: a momentary option is held until the release, any other stop acts at once.
+    void pushStop(int index, std::int64_t timeNs)
+    {
+        focus_ = index;
+        const int oi = focusedOption();
+        if (oi >= 0 && slot().options[static_cast<std::size_t>(oi)].momentary)
+            startHold(oi, timeNs);
+        else
+            activate(index);
+    }
+    // A momentary option's press: the option goes on at the engine instance at once (not stored). A short press
+    // toggles the stored latch on its release; every release leaves the engine at the latch.
     void startHold(int oi, std::int64_t timeNs)
     {
         if (heldOption_ >= 0 || oi < 0 || oi >= kKnobs)
@@ -835,25 +861,18 @@ private:
     {
         if (heldOption_ < 0)
             return;
-        const int oi = heldOption_;
-        const auto key = heldKey_;
-        const int slot = heldSlot_;
-        const auto scope = heldScope_;
-        const bool held = timeNs - heldSinceNs_ >= kMomentaryHoldNs;
-        heldOption_ = -1;
-        heldKey_ = {};
-        heldSlot_ = -1;
-        heldScope_ = 0;
-        auto& values = host_->values();
-        const float latch = values.get(key, scope);
-        if (held) // momentary: restore the stored latch
-        {
-            host_->command({"fx.optionLive", slot, static_cast<int>(scope), (oi << 1) | (latch >= 0.5f ? 1 : 0)});
+        if (timeNs - heldSinceNs_ < kMomentaryHoldNs) // a tap
+            host_->values().set(heldKey_, heldScope_, latched() ? 0.0f : 1.0f);
+        releaseHold();
+    }
+    bool latched() const { return host_->values().get(heldKey_, heldScope_) >= 0.5f; }
+    // HoldOwner: also when the release cannot come here (a popup took it, the screen was left).
+    void releaseHold() override
+    {
+        if (heldOption_ < 0)
             return;
-        }
-        const float next = latch >= 0.5f ? 0.0f : 1.0f; // tap: toggle the stored latch
-        values.set(key, scope, next);
-        host_->command({"fx.optionLive", slot, static_cast<int>(scope), (oi << 1) | (next >= 0.5f ? 1 : 0)});
+        const int oi = std::exchange(heldOption_, -1);
+        host_->command({"fx.optionLive", heldSlot_, static_cast<int>(heldScope_), (oi << 1) | (latched() ? 1 : 0)});
     }
     bool lockedValue(const ColumnSpec& s, std::string_view key, float& v) const
     {
@@ -1015,7 +1034,7 @@ private:
         return {kRackLeft + 176.0f * static_cast<float>(key), kRackKeyY, 168, kRackRowH};
     }
     // Devices shown in the row. The track chain ends with one empty place to add a device, as on TRACK MENU; Send
-    // and Master keep every place, because their order is fixed.
+    // and Master show every place they have.
     int rackShown(std::span<const FxSlot> slots) const
     {
         const int size = static_cast<int>(slots.size());
@@ -1042,17 +1061,44 @@ private:
         slot_ = slots[static_cast<std::size_t>(shown > 1 ? shown - 2 : 0)];
         host_->state().rackSlot = slot_;
     }
-    // A device moves past its neighbouring device, never into the empty places after the chain.
-    bool canMove(std::span<const FxSlot> slots, int direction) const
+    int placeOf(std::span<const FxSlot> slots) const
+    {
+        return static_cast<int>(std::find(slots.begin(), slots.end(), slot_) - slots.begin());
+    }
+    static bool vacant(const FxSlotsView* v, std::span<const FxSlot> slots, int place) noexcept
+    {
+        return fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(place)]).effect);
+    }
+    // The place the selected device reaches past `steps` neighbouring devices (negative: earlier). It never goes into
+    // the empty places after the chain.
+    int placeAfter(std::span<const FxSlot> slots, int steps) const
     {
         const auto* v = view();
-        if (! fxIsInsert(slot_) || fxIsNone(fxSlotOf(v, slot_).effect))
-            return false;
-        const auto at = std::find(slots.begin(), slots.end(), slot_) - slots.begin();
-        for (auto i = at + direction; i >= 0 && i < static_cast<std::ptrdiff_t>(slots.size()); i += direction)
-            if (! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(i)]).effect))
-                return true;
-        return false;
+        const int direction = steps < 0 ? -1 : 1;
+        int reached = placeOf(slots);
+        if (vacant(v, slots, reached))
+            return reached;
+        for (int i = reached + direction; steps != 0 && i >= 0 && i < static_cast<int>(slots.size()); i += direction)
+            if (! vacant(v, slots, i))
+            {
+                reached = i;
+                steps -= direction;
+            }
+        return reached;
+    }
+    bool canMove(std::span<const FxSlot> slots, int direction) const
+    {
+        return placeAfter(slots, direction) != placeOf(slots);
+    }
+    // One edit moves the selected device to the device at `place`. A selector focus on the row goes with it.
+    void moveTo(std::span<const FxSlot> slots, int place)
+    {
+        const auto destination = slots[static_cast<std::size_t>(place)];
+        if (destination == slot_)
+            return;
+        host_->command({"fx.placeDevice", static_cast<int>(slot_), static_cast<int>(destination)});
+        if (rackFocus_ >= Device)
+            rackFocus_ = Device + placeOf(deviceChain(view(), base::effectScope(slot_)));
     }
     bool rackKeyEnabled(int key, std::span<const FxSlot> slots, const FxSlotView& selected) const
     {
@@ -1108,6 +1154,8 @@ private:
                 dl.stroke(r, ink(p), 2, tk::radiusS);
             if (focused)
                 draw::focusRing(dl, p, r, tk::radiusS);
+            if (static_cast<int>(i) == deviceDrag_.over)
+                dl.stroke(r, p.accent, 3, tk::radiusS);
             if (empty)
             {
                 dl.text(r.x + r.w / 2, cy, Align::Centre, TextStyleId::Caption,
@@ -1196,6 +1244,45 @@ private:
             sendDragScope_ = -1;
         return true;
     }
+    // The rest of a touch that went down on a device and selected it (rackInput): past a tap's wander it drags the
+    // device along the row, and the lift moves it to the place outlined. A lift well off the row leaves it.
+    bool deviceDragTouch(const hal::ControlEvent& e)
+    {
+        if (e.value == touch::kDown)
+            deviceDrag_ = {};
+        if (deviceDrag_.from < 0)
+            return false;
+        const auto* v = view();
+        const auto slots = deviceChain(v, base::effectScope(slot_));
+        const float dx = touch::x(e) - deviceDrag_.x, y = touch::y(e);
+        if (deviceDrag_.over >= 0 || std::abs(dx) >= kDragSlop)
+        {
+            const bool onRow = y >= kRackDeviceY - kRackRowH && y < kRackDeviceY + 2 * kRackRowH;
+            const int moved = onRow ? static_cast<int>(std::lround(dx / kDevicePitch)) : 0;
+            int over = std::clamp(deviceDrag_.from + moved, 0, static_cast<int>(slots.size()) - 1);
+            while (over != deviceDrag_.from && vacant(v, slots, over)) // back to the last device passed
+                over += over > deviceDrag_.from ? -1 : 1;
+            deviceDrag_.over = over;
+        }
+        if (e.value == touch::kUp)
+        {
+            const int place = deviceDrag_.over;
+            deviceDrag_ = {};
+            if (place >= 0)
+                moveTo(slots, place);
+        }
+        return true;
+    }
+    // A popup, another track or scene, or an edit that takes the device off its place ends its drag.
+    void keepDeviceDrag() const
+    {
+        if (deviceDrag_.from < 0)
+            return;
+        const auto& st = host_->state();
+        if (st.popupSerial != deviceDrag_.popup || st.trackScope() != deviceDrag_.scope || slot_ != deviceDrag_.slot ||
+            fxIsNone(slot().effect) || placeOf(deviceChain(view(), base::effectScope(slot_))) != deviceDrag_.from)
+            deviceDrag_ = {};
+    }
     void activateRack(int key, std::span<const FxSlot> slots, bool toggle)
     {
         if (! rackKeyEnabled(key, slots, slot()))
@@ -1247,8 +1334,12 @@ private:
                 {
                     if (! rackKeyEnabled(key, slots, slot()))
                         return true; // a greyed key takes the tap, not the focus
+                    const auto& st = host_->state();
+                    const bool toggle = st.shift || x >= r.right() - 44;
                     rackFocus_ = key;
-                    activateRack(key, slots, host_->state().shift || x >= r.right() - 44);
+                    activateRack(key, slots, toggle);
+                    if (key >= Device && ! toggle && ! fxIsNone(slot().effect))
+                        deviceDrag_ = {slot_, key - Device, -1, x, st.trackScope(), st.popupSerial};
                     return true;
                 }
             rackFocus_ = -1;
@@ -1279,7 +1370,7 @@ private:
         else if (at < keys)
             activateRack(at, slots, host_->state().shift);
         else
-            activate(bodyStart + at - keys);
+            pushStop(bodyStart + at - keys, e.timeNs);
         return true;
     }
 
@@ -1355,7 +1446,7 @@ private:
         const auto& p = ctx.palette;
         dl.fill(lowered(kBanner), p.surface2, tk::radiusM);
         glyph::draw(dl, glyph::Kind::Caution, 44, 268 + drop(), 24, p.warn);
-        const auto tab = fxTab(slot_);
+        const std::string_view tab = base::isFxSend(slot_) ? "SEND FX" : "MASTER FX"; // the mode leaves out the whole bus
         bannerText_.format("%.*s is inactive in FX mode %.*s", static_cast<int>(tab.size()), tab.data(),
                            static_cast<int>(fxModeName(mode()).size()), fxModeName(mode()).data());
         dl.text(84, 280 + drop(), Align::Left, TextStyleId::Body, p.text1, bannerText_.view());
@@ -2503,12 +2594,12 @@ private:
     mutable float paintedSend_ = 0;
     mutable int focus_ = -1; // the rack keeps it on a stop it shows (refresh)
     // A momentary option button held down (touch or selector push); the cell paints on while `heldOption_ == oi`.
-    mutable int heldOption_ = -1;
+    int heldOption_ = -1;
     mutable int paintedHeld_ = -1;
-    mutable std::string_view heldKey_{};
-    mutable int heldSlot_ = -1;
-    mutable std::uint16_t heldScope_ = 0;
-    mutable std::int64_t heldSinceNs_ = 0;
+    std::string_view heldKey_{};
+    int heldSlot_ = -1;
+    std::uint16_t heldScope_ = 0;
+    std::int64_t heldSinceNs_ = 0;
     mutable Key key_{};
     mutable bool bound_ = false;
     mutable std::array<const ColumnSpec*, kKnobs> columns_ {}, shiftColumns_ {};
@@ -2543,6 +2634,16 @@ private:
         bool moved = false;
     };
     mutable QDrag qDrag_{};
+    struct DeviceDrag
+    {
+        FxSlot slot {};
+        int from = -1; // the device's place, -1 = no finger on a device
+        int over = -1; // the place the lift would give it, -1 = still a tap
+        float x = 0;
+        std::uint16_t scope = 0;
+        std::uint32_t popup = 0;
+    };
+    mutable DeviceDrag deviceDrag_{};
     mutable FixedText<64> bannerText_;
     mutable std::array<std::array<char, 24>, kMaxSegments> segmentText_{};
     mutable std::array<std::string_view, kMaxSegments> segmentItems_{};

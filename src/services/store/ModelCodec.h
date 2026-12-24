@@ -22,6 +22,7 @@
 #include "model/EnumValues.h"
 #include "model/Reflect.h"
 #include "services/store/Cbor.h"
+#include "services/store/Pace.h"
 
 #include <cstdint>
 #include <limits>
@@ -130,6 +131,26 @@ cbor::Value encodeValue(const T& v, const T& def);
 // Older GENERATE maps omitted WOGGLE at 40%. Keep that meaning for a missing tag in a saved
 // generator, and always write the depth when saving one. An absent generator stays plain Euclidean.
 inline constexpr int kWoggleTag = 6;
+// An element this large (a pattern, a track) is a piece of work of its own to a paced save (Pace.h).
+inline constexpr std::size_t kLargePiece = 1024;
+
+// a == b, with a rest offered between the elements of a large array (a scene's patterns are 139 KB).
+template <typename T>
+bool same(const T& a, const T& b)
+{
+    if constexpr (IsStdArray<T>::value && sizeof(T) >= kLargePiece)
+    {
+        for (std::size_t i = 0; i < a.size(); ++i)
+        {
+            if (! (a[i] == b[i]))
+                return false;
+            Pace::point(2 * sizeof(a[i]));
+        }
+        return true;
+    }
+    else
+        return a == b;
+}
 
 template <model::Reflected S, int OmitTag = 0>
 cbor::Value encodeStruct(const S& s, const S& def)
@@ -142,7 +163,7 @@ cbor::Value encodeStruct(const S& s, const S& def)
                 return;
             const auto& value = s.*(field.member);
             const auto& d = def.*(field.member);
-            if (! (value == d) || (std::is_same_v<S, model::GenerativeSettings> && field.tag == kWoggleTag))
+            if (! same(value, d) || (std::is_same_v<S, model::GenerativeSettings> && field.tag == kWoggleTag))
                 out.map().emplace_back(field.tag, encodeValue(value, d));
         });
     if constexpr (model::HasUnknown<S>)
@@ -191,8 +212,14 @@ cbor::Value encodeValue(const T& v, const T& def)
         {
             cbor::Value out(cbor::Map {});
             for (std::size_t i = 0; i < v.size(); ++i)
+            {
                 if (! (v[i] == def[i]))
                     out.map().emplace_back(static_cast<long long>(i), encodeValue(v[i], def[i]));
+                if constexpr (sizeof(E) >= kLargePiece)
+                    Pace::point(2 * sizeof(E));
+                else
+                    Pace::step();
+            }
             return out;
         }
     }
@@ -201,7 +228,10 @@ cbor::Value encodeValue(const T& v, const T& def)
         using E = typename T::value_type;
         cbor::Value out(cbor::Array {});
         for (const auto& e : v)
+        {
             out.array().push_back(encodeValue(e, defaultOf<E>()));
+            Pace::step();
+        }
         return out;
     }
     else

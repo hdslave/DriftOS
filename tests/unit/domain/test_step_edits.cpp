@@ -4,9 +4,16 @@
 #include "domain/StepEdits.h"
 
 #include "edit/CommandBus.h"
+#include "model/DrumPads.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <vector>
 
 namespace
 {
@@ -125,6 +132,71 @@ TEST_CASE("domain: STEP entry clears hidden locks and timing only at the target,
     CHECK(p == programmed);
 }
 
+TEST_CASE("domain: a slice goes on steps as one undo step and keeps what the steps already have",
+          "[domain][step-slice]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    p.length = 24;
+    auto& cells = p.cells[5];
+    cells[2] = {model::Trig::Off, 3, -35, 4}; // an unlit step with an old pattern's timing and locks
+    p.setLock({2, 5, LockSlot::Pitch, -12.0});
+    p.setLock({2, 5, LockSlot::Slice, 9.0, model::LockChange::Hold});
+    cells[3] = {model::Trig::Param, 80, 6, 0};
+    p.setLock({3, 5, LockSlot::Volume, 40.0});
+    cells[4] = {model::Trig::Half, 81, 7, 2};
+    cells[6] = {model::Trig::Full, 82, -8, 3};
+    p.setLock({6, 5, LockSlot::Slice, 1.0, model::LockChange::Hold});
+    p.setLock({6, 5, LockSlot::Pan, 5.0});
+    cells[7] = full(70);
+    p.setLock({7, 5, LockSlot::Slice, 11.0}); // has the slice already
+    p.setLock({2, 6, LockSlot::Pitch, 7.0});  // another track
+    const auto before = p;
+
+    base::StepMask steps;
+    for (int s : {1, 2, 3, 4, 6, 7, 24, 127}) // 25 and 128 are past the pattern's length
+        steps[static_cast<std::size_t>(s)] = true;
+    CHECK(domain::setStepSlice(bus, kAt, steps, 11) == 5);
+    const auto sliceAt = [&](int step) {
+        const auto* l = p.lock(step, 5, LockSlot::Slice);
+        return l != nullptr ? l->value : -1.0;
+    };
+    for (int s : {1, 2, 3, 4, 6, 7})
+    {
+        CAPTURE(s);
+        CHECK(cells[static_cast<std::size_t>(s)].trig == model::Trig::Full);
+        CHECK(sliceAt(s) == 11.0);
+    }
+    CHECK(cells[1] == full());
+    CHECK(cells[2] == full()); // fresh
+    CHECK(p.lock(2, 5, LockSlot::Pitch) == nullptr);
+    CHECK(p.lock(2, 5, LockSlot::Slice)->change == model::LockChange::Revert);
+    CHECK(cells[3] == model::StepCell {model::Trig::Full, 80, 6, 0});
+    CHECK(p.lock(3, 5, LockSlot::Volume) != nullptr);
+    CHECK(cells[4] == model::StepCell {model::Trig::Full, 81, 7, 2});
+    CHECK(cells[6] == before.cells[5][6]);
+    CHECK(p.lock(6, 5, LockSlot::Pan) != nullptr);
+    CHECK(p.lock(6, 5, LockSlot::Slice)->change == model::LockChange::Hold);
+    CHECK(cells[24].empty());
+    CHECK(cells[127].empty());
+    CHECK(p.lock(2, 6, LockSlot::Pitch) != nullptr);
+    const auto after = p;
+    CHECK(domain::setStepSlice(bus, kAt, steps, 11) == 0); // nothing left to change
+    CHECK(bus.history().undoDepth() == 1);
+    REQUIRE(bus.undo());
+    CHECK(p == before);
+    REQUIRE(bus.redo());
+    CHECK(p == after);
+
+    CHECK(domain::setStepSlice(bus, kAt, steps, -1) == 0);
+    CHECK(domain::setStepSlice(bus, kAt, steps, base::kSlices) == 0);
+    CHECK(domain::setStepSlice(bus, kAt, {}, 3) == 0);
+    const_cast<model::Project&>(bus.project()).scenes[1].tracks[5].type = model::TrackType::Midi;
+    CHECK(domain::setStepSlice(bus, kAt, steps, 3) == 0); // only a SAMPLE track has slices
+    CHECK(p == after);
+}
+
 TEST_CASE("domain: STEP entry sets a trigger of the entry type and clears a set one", "[domain]")
 {
     edit::CommandBus bus;
@@ -134,6 +206,149 @@ TEST_CASE("domain: STEP entry sets a trigger of the entry type and clears a set 
     CHECK(bus.project().scenes[1].patterns[2].cells[5][20].empty());
     REQUIRE(bus.undo());
     CHECK(bus.project().scenes[1].patterns[2].cells[5][20].trig == model::Trig::Half);
+}
+
+TEST_CASE("domain: setStepPitches keeps what a lit step has and writes nothing it cannot hold", "[domain][step-scale]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[1].tracks[5];
+    track.type = model::TrackType::Midi;
+    p.length = 8;
+    const auto steps = [](std::initializer_list<int> list) {
+        base::StepMask mask;
+        for (const int s : list)
+            mask |= base::stepBit(s);
+        return mask;
+    };
+    const auto pads = [](std::initializer_list<int> list) {
+        domain::PadPitches out;
+        for (const int semitones : list)
+            out.add(semitones);
+        return out;
+    };
+    const auto value = [&](int step, LockSlot slot) {
+        const auto* lock = p.lock(step, 5, slot);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+    auto param = full(50);
+    param.trig = model::Trig::Param;
+    p.cells[5][1] = full(40);
+    p.cells[5][2] = param;
+    p.setLock({1, 5, LockSlot::Pan, 0.25});
+    p.setLock({1, 5, LockSlot::MidiNote, 40.0, model::LockChange::Hold});
+    p.setLock({2, 5, LockSlot::Pan, 0.5});
+    p.setLock({3, 5, LockSlot::Pan, 0.75}); // hidden: step 4 is unlit
+    const auto before = p;
+
+    CHECK(domain::setStepPitches(bus, kAt, steps({1, 2, 3, 9}), pads({7}), model::Trig::Half) == 3);
+    CHECK(p.cells[5][1] == full(40));
+    CHECK(value(1, LockSlot::Pan) == 0.25);
+    CHECK(value(1, LockSlot::MidiNote) == 67.0);
+    CHECK(p.lock(1, 5, LockSlot::MidiNote)->change == model::LockChange::Hold);
+    CHECK(p.cells[5][2].trig == model::Trig::Half); // PARAM becomes the entry type and keeps the rest
+    CHECK(p.cells[5][2].velocity == 50);
+    CHECK(value(2, LockSlot::Pan) == 0.5);
+    CHECK(p.cells[5][3].trig == model::Trig::Half);
+    CHECK(value(3, LockSlot::Pan) == -1.0); // a fresh step
+    CHECK(p.cells[5][9].empty()); // past the pattern's length
+    const auto written = p;
+    CHECK(domain::setStepPitches(bus, kAt, steps({1, 2, 3}), pads({7}), model::Trig::Full) == 0); // the same again
+    REQUIRE(bus.undo());
+    CHECK(p == before); // one undo step
+    REQUIRE(bus.redo());
+    CHECK(p == written);
+
+    // Eight notes at most, and none out of a step's range.
+    CHECK(domain::setStepPitches(bus, kAt, steps({4}), pads({0, 1, 2, 3, 4, 5, 6, 7, 8}), model::Trig::Full) == 1);
+    CHECK(value(4, LockSlot::MidiNote) == 60.0);
+    CHECK(value(4, LockSlot::Note8) == 7.0);
+    CHECK(domain::setStepPitches(bus, kAt, steps({5}), pads({60, 0}), model::Trig::Full) == 1);
+    CHECK(value(5, LockSlot::MidiNote) == 60.0);
+    CHECK(value(5, LockSlot::Note2) == -1.0);
+    CHECK(domain::setStepPitches(bus, kAt, steps({6}), pads({60}), model::Trig::Full) == 0);
+    CHECK(domain::setStepPitches(bus, kAt, steps({6}), {}, model::Trig::Full) == 0);
+    CHECK(p.cells[5][6].empty());
+
+    // A lit step taps off whatever the pads are; an unlit one gets their pitch.
+    CHECK_FALSE(domain::toggleStep(bus, kAt, 4, model::Trig::Full, pads({2})));
+    CHECK(p.cells[5][4].empty());
+    CHECK(value(4, LockSlot::MidiNote) == -1.0);
+    CHECK(domain::toggleStep(bus, kAt, 4, model::Trig::Full, pads({2})));
+    CHECK(value(4, LockSlot::MidiNote) == 62.0);
+    CHECK(domain::toggleStep(bus, kAt, 6, model::Trig::Param, pads({2})));
+    CHECK(value(6, LockSlot::MidiNote) == -1.0);
+
+    // THRU and a frozen plug-in play no pitch.
+    track.type = model::TrackType::Thru;
+    CHECK(domain::setStepPitches(bus, kAt, steps({7}), pads({2}), model::Trig::Full) == 0);
+    CHECK_FALSE(domain::scalePadSemitones(track, 0));
+    track.type = model::TrackType::Plugin;
+    track.plugin.frozen.emplace();
+    CHECK(domain::setStepPitches(bus, kAt, steps({7}), pads({2}), model::Trig::Full) == 0);
+    CHECK_FALSE(domain::scalePadSemitones(track, 0));
+}
+
+TEST_CASE("domain: a pad's pitch replaces a PLUGIN step's PITCH lock, which would move it", "[domain][step-scale]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[1].tracks[5];
+    track.type = model::TrackType::Plugin;
+    p.cells[5][0].trig = model::Trig::Full;
+    p.setLock({0, 5, LockSlot::Pitch, 4.0});
+    domain::PadPitches pitch;
+    pitch.add(2);
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), pitch, model::Trig::Full) == 1);
+    CHECK(p.lock(0, 5, LockSlot::MidiNote)->value == track.midi.notes[0] + 2.0);
+    CHECK((p.lock(0, 5, LockSlot::Pitch) == nullptr));
+    REQUIRE(bus.undo());
+    CHECK(p.lock(0, 5, LockSlot::Pitch)->value == 4.0);
+}
+
+TEST_CASE("domain: pads add to a Foundry step's drums only where asked", "[domain][step-scale][foundry]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[1].tracks[5];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = "com.hdslave.foundry";
+    track.midiScale = model::drums::foundryPadMap();
+    domain::PadPitches snare, hat;
+    snare.add(*domain::scalePadSemitones(track, 1));
+    hat.add(*domain::scalePadSemitones(track, 3));
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), snare, model::Trig::Full) == 1);
+    const auto value = [&](LockSlot slot) { return p.lock(0, 5, slot) != nullptr ? p.lock(0, 5, slot)->value : -1.0; };
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), hat, model::Trig::Full, base::stepBit(0)) == 1);
+    CHECK(value(LockSlot::MidiNote) == 37.0);
+    CHECK(value(LockSlot::Note2) == 2.0);
+    // The drums that stay keep their own velocity and length, also when a lower drum takes the first place.
+    p.setLock({0, 5, LockSlot::NoteLen1, 0.5});
+    p.setLock({0, 5, LockSlot::NoteVel2, 0.25});
+    domain::PadPitches bass;
+    bass.add(*domain::scalePadSemitones(track, 0));
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), bass, model::Trig::Full, base::stepBit(0)) == 1);
+    CHECK(value(LockSlot::MidiNote) == 36.0);
+    CHECK(value(LockSlot::Note2) == 1.0);
+    CHECK(value(LockSlot::Note3) == 3.0);
+    CHECK(value(LockSlot::NoteLen1) == -1.0);
+    CHECK(value(LockSlot::NoteLen2) == 0.5);
+    CHECK(value(LockSlot::NoteVel2) == -1.0);
+    CHECK(value(LockSlot::NoteVel3) == 0.25);
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), hat, model::Trig::Full) == 1);
+    CHECK(value(LockSlot::MidiNote) == 39.0);
+    CHECK(value(LockSlot::Note2) == 0.0);
+    CHECK(value(LockSlot::NoteLen2) == -1.0); // another note's
+    CHECK(value(LockSlot::NoteVel3) == -1.0);
+    // A drum that the step's PITCH moved stays where it sounded.
+    p.setLock({0, 5, LockSlot::Pitch, 2.0});
+    REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), bass, model::Trig::Full, base::stepBit(0)) == 1);
+    CHECK(value(LockSlot::MidiNote) == 36.0);
+    CHECK(value(LockSlot::Note2) == 5.0);
+    CHECK(p.lock(0, 5, LockSlot::Pitch) == nullptr);
 }
 
 TEST_CASE("domain: MOTION clears a step's lock, a lane, or every lane of the track", "[domain]")
@@ -214,25 +429,25 @@ TEST_CASE("domain: MOTION lanes past slot 63 (the GRAIN knobs) go to the second 
     CHECK(bus.project().scenes[1].patterns[2].lock(4, 5, model::LockSlot::GrainSpread) == nullptr);
 }
 
-TEST_CASE("domain: quantizeNoteStarts snaps micro timing inside each step to the grid and swing", "[domain]")
+TEST_CASE("domain: quantizeNoteStarts snaps each step to the nearest line of the grid and swing", "[domain]")
 {
     edit::CommandBus bus;
     pat(bus).length = 32;
     auto& c = pat(bus).cells[5];
     for (int s = 0; s < 6; ++s)
         c[s] = full(); // steps 0–5 (step 5 stays empty below)
-    c[0].offset = 5;  // 12.5 ticks: 1/32 grid → 0
-    c[1].offset = 18; // 45 ticks: 1/32 grid → 60 ticks = +24 (1/48 steps)
+    c[0].offset = 5;  // 1/32 grid (0, 24, 48 …) → 0
+    c[1].offset = 18; // → +24
     c[2].offset = 1;
-    pat(bus).setLock({2, 5, model::LockSlot::Offset, 30.0, {}}); // 75 ticks: 1/32 grid → +24, lock dropped
-    c[3].offset = -10; // −25 ticks: 1/32 grid → 0
-    c[4].offset = 15;  // 37.5 ticks: 1/32 grid → 60 ticks = +24
+    pat(bus).setLock({2, 5, model::LockSlot::Offset, 30.0, {}}); // → +24, lock dropped
+    c[3].offset = -10; // → 0
+    c[4].offset = 15;  // → +24
     c[5] = {};         // an empty step is not a note: untouched
     c[5].offset = 17;
     base::StepMask mask;
     for (int s = 0; s < 6; ++s)
         mask.set(static_cast<std::size_t>(s));
-    CHECK(domain::snapNoteOffsets(pat(bus), 5, mask, 60, 0) == 5);
+    CHECK(domain::snapNoteOffsets(pat(bus), 5, mask, 24, 0) == 5);
     CHECK(c[0].offset == 0);
     CHECK(c[1].offset == 24);
     CHECK(c[2].offset == 24);
@@ -240,20 +455,13 @@ TEST_CASE("domain: quantizeNoteStarts snaps micro timing inside each step to the
     CHECK(c[3].offset == 0);
     CHECK(c[4].offset == 24);
     CHECK(c[5].offset == 17);
-    CHECK(domain::snapNoteOffsets(pat(bus), 5, mask, 60, 0) == 0); // already on the grid
+    CHECK(domain::snapNoteOffsets(pat(bus), 5, mask, 24, 0) == 0); // already on the grid
 
-    // 1/16T: 40-tick lines, inside the step's ±47/48 range (0, ±16, ±32)
-    edit::CommandBus triplet;
-    pat(triplet).cells[5][4] = full();
-    pat(triplet).cells[5][4].offset = 15; // 37.5 ticks → +40 ticks = +16
-    CHECK(domain::snapNoteOffsets(pat(triplet), 5, domain::barSteps(0, 0b10000), 40, 0) == 1);
-    CHECK(pat(triplet).cells[5][4].offset == 16);
-
-    // Swing moves every odd grid line (±swing % × grid / 2 ticks): 1/16 grid, +50 % → +30 ticks = +12.
+    // Swing moves every odd grid line by swing % × grid / 2: 1/16 grid, +50 % → +12.
     edit::CommandBus swung;
     for (int s = 0; s < 4; ++s)
         pat(swung).cells[5][s] = full();
-    CHECK(domain::snapNoteOffsets(pat(swung), 5, domain::barSteps(0, 0b1111), 120, 50) == 2);
+    CHECK(domain::snapNoteOffsets(pat(swung), 5, domain::barSteps(0, 0b1111), 48, 50) == 2);
     CHECK(pat(swung).cells[5][0].offset == 0);  // step 0: an even grid line
     CHECK(pat(swung).cells[5][1].offset == 12); // step 1: late
     CHECK(pat(swung).cells[5][2].offset == 0);
@@ -264,13 +472,100 @@ TEST_CASE("domain: quantizeNoteStarts snaps micro timing inside each step to the
     pat(edit).cells[5][1] = full();
     pat(edit).cells[5][1].offset = 18;
     const auto before = pat(edit);
-    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 60, 0) == 1);
+    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 24, 0) == 1);
     CHECK(pat(edit).cells[5][1].offset == 24);
     CHECK(edit.undoLabel() == "QUANTIZE");
     REQUIRE(edit.undo());
     CHECK(pat(edit) == before);
-    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 60, 0) == 1);
+    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 24, 0) == 1);
     REQUIRE(edit.undo());
     pat(edit).cells[5][1].offset = 24; // already on the 1/32 grid
-    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 60, 0) == 0);
+    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 24, 0) == 0);
+}
+
+TEST_CASE("domain: QUANTIZE to 1/16T puts straight sixteenths on the beat's triplets", "[domain]")
+{
+    constexpr int kTriplet = 32; // 2/3 of a 1/16 step
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    p.length = 32;
+    const auto offsets = [&](int from, int count) {
+        std::vector<int> out;
+        for (int s = from; s < from + count; ++s)
+            out.push_back(p.cells[5][static_cast<std::size_t>(s)].offset);
+        return out;
+    };
+    const auto reset = [&](int from, int count) {
+        for (int s = from; s < from + count; ++s)
+            p.cells[5][static_cast<std::size_t>(s)] = full();
+    };
+    const auto snap = [&](int swing = 0) {
+        return domain::snapNoteOffsets(p, 5, domain::barSteps(0, 0xFFFF), kTriplet, swing);
+    };
+
+    // Steps at 0, 48, 96, 144: the lines are 0, 32, 64, 96 …; 48 and 144 lie half way and go to the later one.
+    reset(0, 8);
+    CHECK(snap() == 4);
+    CHECK(offsets(0, 8) == std::vector {0, 16, 0, 16, 0, 16, 0, 16});
+    CHECK(snap() == 0); // on the grid now
+    // Played early instead, the same note takes the earlier line.
+    p.cells[5][1].offset = -3;
+    CHECK(snap() == 1);
+    CHECK(p.cells[5][1].offset == -16);
+
+    // The lines start with the track's loop.
+    reset(0, 8);
+    p.loops.start[5] = 1;
+    p.loops.length[5] = 6;
+    CHECK(snap() == 4);
+    CHECK(offsets(1, 6) == std::vector {0, 16, 0, 16, 0, 16});
+    p.loops.start[5] = p.loops.length[5] = 0;
+
+    // A track at another RATE: the lines keep their note value, so its own triplet steps are on them already and a
+    // 1/32 step (24 apart) goes to the nearest.
+    reset(0, 8);
+    p.loops.rate[5] = model::TrackRate::SixteenthTriplet;
+    CHECK(snap() == 0);
+    p.loops.rate[5] = model::TrackRate::ThirtySecond;
+    CHECK(snap() == 6);
+    CHECK(offsets(0, 4) == std::vector {0, 8, 16, -8});
+    p.loops.rate[5] = model::TrackRate::Sixteenth;
+
+    // Swing moves the odd lines (32, 96, 160 …) later: +50 % of half a line, 8.
+    for (int s = 4; s < 8; ++s)
+        p.cells[5][static_cast<std::size_t>(s)] = {};
+    reset(0, 4);
+    p.cells[5][1].offset = -10;
+    CHECK(snap(50) == 3);
+    CHECK(offsets(0, 4) == std::vector {0, -8, 8, 24}); // 0, 40, 104, 168
+}
+
+TEST_CASE("domain: QUANTIZE keeps every note within its step's OFF SET range", "[domain]")
+{
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    p.length = 16;
+    base::StepMask all;
+    all.set();
+    for (const int grid : {48, 24, 32})
+        for (int swing = -50; swing <= 50; swing += 10)
+            for (int offset = -model::musictime::kMaxOffset; offset <= model::musictime::kMaxOffset; ++offset)
+            {
+                for (int s = 0; s < p.length; ++s)
+                {
+                    p.cells[5][static_cast<std::size_t>(s)] = full();
+                    p.cells[5][static_cast<std::size_t>(s)].offset = static_cast<std::int8_t>(offset);
+                }
+                (void)domain::snapNoteOffsets(p, 5, all, grid, swing);
+                const int late = static_cast<int>(std::lround(swing * grid / 200.0));
+                for (int s = 0; s < p.length; ++s)
+                {
+                    const int at = p.cells[5][static_cast<std::size_t>(s)].offset, time = s * 48 + at;
+                    const bool even = ((time % (2 * grid)) + 2 * grid) % (2 * grid) == 0;
+                    const bool odd = (((time - grid - late) % (2 * grid)) + 2 * grid) % (2 * grid) == 0;
+                    CAPTURE(grid, swing, offset, s, at);
+                    REQUIRE(std::abs(at) <= model::musictime::kMaxOffset);
+                    REQUIRE((even || odd));
+                }
+            }
 }

@@ -111,9 +111,10 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             // A track's gate belongs to its type, as the scene image sets it. A live type change must set it too:
             // a track switched from SAMPLE to PLUGIN would otherwise keep gate 0, and every step it plays would go
             // without its Off and never end (its LENGTH locks are read only over a positive track gate).
-            e.sequencer().setGateSteps(t.scene, t.track,
-                                       notes::gateStepsOf(e.router().settings(t.scene, t.track).type,
-                                                          e.midi().track(t.scene, t.track).length));
+            e.sequencer().setGateSteps(
+                t.scene, t.track,
+                notes::gateStepsOf(e.router().settings(t.scene, t.track).type,
+                                   static_cast<double>(e.midi().track(t.scene, t.track).length)));
         return true;
     }
     // ---- sample playback (the engine's per-scene table)
@@ -209,6 +210,14 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::SeqGenHitDepth:
         case ParamId::SeqGenTurnDepth:
         case ParamId::SeqGenVelDepth:
+        case ParamId::SeqGenFeel:
+        case ParamId::SeqGenPhraseReact:
+        case ParamId::SeqGenStyle:
+        case ParamId::SeqGenBeat:
+        case ParamId::SeqGenNextBeat:
+        case ParamId::SeqGenMorph:
+        case ParamId::SeqGenTravel:
+        case ParamId::SeqGenMine:
         case ParamId::SeqGenRoll:
         case ParamId::SeqGenRoute:
         case ParamId::SeqGenSeed:
@@ -266,6 +275,28 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
                 g.turnDepth = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
             else if (id == ParamId::SeqGenVelDepth)
                 g.velDepth = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenFeel)
+            {
+                g.amount = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+                g.refeel();
+            }
+            else if (id == ParamId::SeqGenPhraseReact)
+                g.phraseReact = on(v);
+            else if (id == ParamId::SeqGenStyle)
+            {
+                g.style = static_cast<std::uint8_t>(std::clamp(n, 0, static_cast<int>(model::kGenStyles.size()) - 1));
+                g.refeel();
+            }
+            else if (id == ParamId::SeqGenBeat)
+                g.beat = static_cast<std::uint8_t>(std::clamp(n, 0, model::kGenBeatPicks - 1));
+            else if (id == ParamId::SeqGenNextBeat)
+                g.nextBeat = static_cast<std::uint8_t>(std::clamp(n, 0, model::kGenBeatPicks - 1));
+            else if (id == ParamId::SeqGenMorph)
+                g.morph = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenTravel)
+                g.travel = static_cast<std::uint8_t>(std::clamp(n, 0, static_cast<int>(model::kGenTravels.size()) - 1));
+            else if (id == ParamId::SeqGenMine)
+                g.mine = on(v);
             else if (id == ParamId::SeqGenRoll) g.roll = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
             else if (id == ParamId::SeqGenBurst) g.burst = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenRoute) g.route = static_cast<std::uint8_t>(n);
@@ -303,7 +334,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             if (! t.ok)
                 return false;
             e.sequencer().setGateSteps(t.scene, t.track,
-                                       notes::gateStepsOf(e.router().settings(t.scene, t.track).type, v));
+                                       notes::gateStepsOf(e.router().settings(t.scene, t.track).type,
+                                                          static_cast<double>(v)));
             e.midi().setTrackParam(t.scene, t.track, id, v);
             return true;
 

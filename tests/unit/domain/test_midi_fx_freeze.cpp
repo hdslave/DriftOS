@@ -4,6 +4,7 @@
 // sends what the live chain sends from the source, note for note (time within one OFFSET unit, 1/48 step).
 #include "domain/MidiFxFreeze.h"
 
+#include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
 #include "engine/Engine.h"
 #include "engine/mod/MotionPlayer.h"
@@ -19,6 +20,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <tuple>
@@ -63,6 +65,50 @@ double lockOf(const model::Pattern& p, int s, model::LockSlot slot)
 {
     const auto* l = p.lock(s, 0, slot);
     return l == nullptr ? -999.0 : l->value;
+}
+
+// A step's chord of four, each note with its own velocity and length: the step holds the loudest and the longest, the
+// other notes a share of that velocity and their own steps.
+constexpr std::array kChordKeys {60, 64, 67, 71};
+void chord(model::Project& p, int s, std::array<int, 4> velocity, std::array<double, 4> length)
+{
+    const int loudest = std::ranges::max(velocity);
+    const double longest = std::ranges::max(length);
+    step(p, s, loudest);
+    auto& pat = p.scenes[0].patterns[0];
+    const auto put = [&](model::LockSlot slot, double v) {
+        pat.setLock({static_cast<std::uint8_t>(s), 0, slot, v, model::LockChange::Revert});
+    };
+    put(model::LockSlot::MidiLength, longest);
+    for (std::size_t i = 0; i < kChordKeys.size(); ++i)
+    {
+        put(model::kNoteSlots[i], i == 0 ? kChordKeys[0] : kChordKeys[i] - kChordKeys[0]);
+        if (velocity[i] < loudest)
+            put(model::kNoteVelSlots[i], static_cast<double>(velocity[i]) / loudest);
+        if (length[i] < longest)
+            put(model::kNoteLenSlots[i], length[i]);
+    }
+}
+
+struct Sounding
+{
+    int key, velocity;
+    double length; // steps
+};
+std::vector<Sounding> soundingOn(const model::Project& p, int pattern, int s)
+{
+    const auto& pat = p.scenes[0].patterns[static_cast<std::size_t>(pattern)];
+    const auto& track = p.scenes[0].tracks[0];
+    std::array<domain::StepNote, base::kMidiNotesPerStep> notes {};
+    const int n = domain::stepNotes(pat, track.midi, track.type, 0, s, notes);
+    std::vector<Sounding> out;
+    for (int k = 0; k < n; ++k)
+    {
+        const auto& note = notes[static_cast<std::size_t>(k)];
+        out.push_back({note.pitch, domain::stepNoteVelocity(pat, track, 0, s, note.slot),
+                       domain::stepNoteLengthTicks(pat, track.midi, 0, s, note.slot) / 120.0});
+    }
+    return out;
 }
 
 struct On
@@ -232,8 +278,115 @@ TEST_CASE("FREEZE TO PATTERN: PITCH into the next empty pattern, MIDI FX OFF the
         CHECK(lockOf(out, s, model::LockSlot::MidiVelocity) == (s == 2 ? 50.0 : 90.0));
         CHECK(lockOf(out, s, model::LockSlot::MidiLength) == Catch::Approx(1.0).margin(1e-3));
     }
+    CHECK(std::ranges::none_of(out.locks, [](const auto& l) { return model::ownNoteSlot(l.slot); })); // equal notes
     REQUIRE(bus.undo());
     CHECK(bus.project() == *p);
+}
+
+TEST_CASE("FREEZE TO PATTERN: a chord whose notes have their own velocity and length stays one step",
+          "[domain][midi-fx][freeze][chord-notes]")
+{
+    struct Case
+    {
+        const char* name;
+        std::array<int, 4> velocity;
+        std::array<double, 4> length;
+        int every; // steps
+    };
+    const auto c = GENERATE(Case {"soft short root, loud long upper notes", {40, 120, 120, 120}, {0.25, 4, 4, 4}, 8},
+                            Case {"loud held root, soft short upper notes", {120, 60, 61, 90}, {4, 0.5, 0.75, 1.5}, 4},
+                            Case {"a chord on every step", {127, 1, 64, 33}, {1, 0.25, 0.5, 0.75}, 1});
+    CAPTURE(c.name);
+    auto p = midiProject();
+    for (int s = 0; s < 16; s += c.every)
+        chord(*p, s, c.velocity, c.length);
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    CHECK(f.report.steps == 16 / c.every);
+    CHECK(f.report.notes == 4 * 16 / c.every);
+    CHECK(f.report.moved == 0);
+    CHECK(f.report.merged == 0);
+    CHECK(f.report.dropped == 0);
+    CHECK(f.report.shortNotes == 0);
+    const int target = f.report.target;
+    bus.execute(std::move(f.command));
+    for (int s = 0; s < 16; s += c.every)
+    {
+        CAPTURE(s);
+        const auto notes = soundingOn(bus.project(), target, s);
+        REQUIRE(notes.size() == 4);
+        for (std::size_t i = 0; i < notes.size(); ++i)
+        {
+            CHECK(notes[i].key == kChordKeys[i] + 12);
+            CHECK(notes[i].velocity == c.velocity[i]);
+            CHECK(notes[i].length == Catch::Approx(c.length[i]).margin(0.01));
+        }
+    }
+    sameNotes(*p, bus.project(), target, 16, 16);
+}
+
+TEST_CASE("FREEZE TO PATTERN: notes that join another step's chord bring their velocity and length",
+          "[domain][midi-fx][freeze][chord-notes]")
+{
+    auto p = midiProject();
+    p->scenes[0].tracks[0].midi.length = 2.0;
+    for (int s = 0; s < 16; ++s)
+        step(*p, s, 100);
+    // Each step's echo sounds 2/3 step later, a fifth up, 60 % softer and half as long: sixteen steps cannot hold both.
+    slot(*p, 0, fxp::Type::Echo, {{fxp::echo::Repeats, 1}, {fxp::echo::Time, 1}, {fxp::echo::Feedback, 60},
+                                  {fxp::echo::Pitch, 7}, {fxp::echo::Gate, 50}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    CHECK(f.report.steps == 16);
+    CHECK(f.report.moved == 16);
+    CHECK(f.report.dropped == 0);
+    const int target = f.report.target;
+    bus.execute(std::move(f.command));
+    for (int s = 0; s < 16; ++s)
+    {
+        CAPTURE(s);
+        const auto notes = soundingOn(bus.project(), target, s);
+        REQUIRE(notes.size() == 2);
+        CHECK(notes[0].velocity == 100);
+        CHECK(notes[1].velocity == 40);
+        CHECK(notes[0].length == Catch::Approx(2.0).margin(0.01));
+        CHECK(notes[1].length == Catch::Approx(1.0).margin(0.01));
+    }
+}
+
+TEST_CASE("FREEZE TO PATTERN: a chord's echo on another chord leaves each key its louder and its longer note",
+          "[domain][midi-fx][freeze][chord-notes]")
+{
+    auto p = midiProject();
+    chord(*p, 0, {120, 100, 30, 120}, {1, 1, 0.5, 1});
+    chord(*p, 4, {100, 20, 120, 100}, {2, 0.5, 2, 0.5});
+    slot(*p, 0, fxp::Type::Echo, {{fxp::echo::Repeats, 1}, {fxp::echo::Time, 9}, {fxp::echo::Feedback, 50}}); // 1/4
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    CHECK(f.report.steps == 3);
+    CHECK(f.report.merged == 4);
+    CHECK(f.report.moved + f.report.dropped == 0);
+    const int target = f.report.target;
+    bus.execute(std::move(f.command));
+    const auto notes = soundingOn(bus.project(), target, 4);
+    REQUIRE(notes.size() == 4);
+    const std::array velocity {100, 50, 120, 100}; // the echo's: 60, 50, 15, 60
+    const std::array length {2.0, 1.0, 2.0, 1.0};  // the echo's: 1, 1, 0.5, 1
+    for (std::size_t i = 0; i < notes.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(notes[i].key == kChordKeys[i]);
+        CHECK(notes[i].velocity == velocity[i]);
+        CHECK(notes[i].length == Catch::Approx(length[i]).margin(0.01));
+    }
+    sameNotes(*p, bus.project(), target, 16, 16);
 }
 
 TEST_CASE("FREEZE TO PATTERN: the frozen pattern played dry = the live chain (ECHO > PITCH > SWING, SWING on)",
@@ -521,6 +674,12 @@ TEST_CASE("FREEZE TO PATTERN: a frozen pattern of several passes plays every mot
     tracks[2].motion.push_back(lane("track.volume", {{8.0, 100.0, {}}, {4.0, 20.0, {}}})); // held at both ends
     tracks[3].motion.push_back(lane("track.pan", {{12.0, -40.0, {}}, {20.0, 40.0, {}}}));  // a point past the end
     tracks[0].motion.push_back(lane("lfo.shape", {{2.0, 1.0, {}}, {10.0, 3.0, {}}}));    // steps; the frozen track's own
+    auto pad = lane("plugin:-1:test.pad:2", {{8.0, 10.0, {}}, {4.0, 2.0, {}}}); // plug-in parameters say it themselves
+    pad.high = 10.0;
+    auto mode = lane("plugin:-1:test.pad:3", {{2.0, 1.0, {}}, {10.0, 3.0, {}}});
+    mode.high = 3.0;
+    mode.stepped = true;
+    tracks[4].motion = {pad, mode};
     edit::CommandBus bus(std::make_unique<model::Project>(*p));
     auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
     INFO(f.why);
@@ -536,22 +695,34 @@ TEST_CASE("FREEZE TO PATTERN: a frozen pattern of several passes plays every mot
     REQUIRE(frozen != nullptr);
     REQUIRE(src->lanes.size() == 3);
     REQUIRE(frozen->lanes.size() == 3);
-    for (std::size_t i = 0; i < 3; ++i)
-    {
-        const auto& a = src->lanes[i];
-        const auto& b = frozen->lanes[i];
-        REQUIRE(a.track == b.track);
-        REQUIRE(a.dest == b.dest);
+    const auto same = [](const auto& a, const auto& b) {
         int wrong = 0;
         double first = -1.0;
         for (int j = 0; j < 64 * 32; ++j) // every 1/32 step of the 64, the pass ends included
         {
             const double x = j / 32.0;
-            if (std::fabs(engine::mod::motionValueAt(b, x) - engine::mod::motionValueAt(a, std::fmod(x, 16.0))) > 1e-6f)
+            if (std::fabs(engine::mod::motionValueAt(b.points, b.stepped, x) -
+                          engine::mod::motionValueAt(a.points, a.stepped, std::fmod(x, 16.0))) > 1e-6f)
                 first = wrong++ == 0 ? x : first;
         }
-        CAPTURE(i, first);
+        CAPTURE(first);
         CHECK(wrong == 0);
+    };
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        CAPTURE(i);
+        REQUIRE(src->lanes[i].track == frozen->lanes[i].track);
+        REQUIRE(src->lanes[i].dest == frozen->lanes[i].dest);
+        same(src->lanes[i], frozen->lanes[i]);
+    }
+    REQUIRE(src->plugins.size() == 2);
+    REQUIRE(frozen->plugins.size() == 2);
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        CAPTURE(i);
+        REQUIRE(src->plugins[i].target == frozen->plugins[i].target);
+        REQUIRE(src->plugins[i].stepped == frozen->plugins[i].stepped);
+        same(src->plugins[i], frozen->plugins[i]);
     }
 }
 
@@ -1123,6 +1294,29 @@ TEST_CASE("FREEZE TO PATTERN: offsets can separate first and later notes unless 
     sameNotes(*p, bus.project(), 0, 0, 96);
     REQUIRE(bus.undo());
     CHECK(bus.project() == *p);
+}
+
+TEST_CASE("FREEZE TO PATTERN: times in ms count at the tempo the scene plays at", "[domain][midi-fx][freeze]")
+{
+    // An echo 125 ms later: the next step at the project's 120 BPM, half a step at the scene's own 60.
+    auto p = midiProject();
+    step(*p, 0);
+    slot(*p, 0, fxp::Type::Echo, {{fxp::echo::Repeats, 1}, {fxp::echo::Sync, 0}, {fxp::echo::Ms, 125}});
+    const auto frozen = [&](bool ignoreSceneBpm)
+    {
+        auto f = mfx::freezeToPattern(*p, 0, 0, 0, false, base::kStepsPerPattern, ignoreSceneBpm);
+        INFO(f.why);
+        REQUIRE(f.command);
+        edit::CommandBus bus(std::make_unique<model::Project>(*p));
+        bus.execute(std::move(f.command));
+        CHECK(bus.project().scenes[0].bpm == p->scenes[0].bpm);
+        return bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)];
+    };
+    const auto at120 = frozen(false);
+    CHECK_FALSE(at120.cells[0][1].empty());
+    p->scenes[0].bpm = 60.0;
+    CHECK(frozen(true) == at120);
+    CHECK_FALSE(frozen(false) == at120);
 }
 
 TEST_CASE("FREEZE TO PATTERN: echoes keep sounding on steps the source LFO would skip", "[freeze][step-lfo]")

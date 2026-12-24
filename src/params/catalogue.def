@@ -775,3 +775,46 @@ APP_PARAM(ProjectMasterVolumePerScene, APP_ON(Project, ProjectSettings, masterVo
 APP_PARAM(ProjectRetriggerSwing, APP_ON(Project, ProjectSettings, retriggerSwing, settings.retriggerSwing),
     .key = "project.retriggerSwing", .label = "RETRIGGER SWING", .shortLabel = "RTRG SW", .group = "TRANSPORT",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
+
+// A chord note's own values on a step (model::kNoteVelSlots, kNoteLenSlots): note data, on no parameter page.
+#define APP_CHORD_NOTE(n)                                                                                                \
+    APP_PARAM(Note##n##Velocity, APP_LOCK_ONLY,                                                                          \
+        .key = "midi.note" #n ".velocity", .label = "NOTE" #n " VELOCITY", .shortLabel = "N" #n " VELO",                 \
+        .group = "MIDI NOTE", .type = ParamType::Continuous, .minValue = 0, .maxValue = 1, .defaultValue = 1,            \
+        .flags = kLockable | kLockOnly, .scope = ParamScope::Track, .lockSlot = model::LockSlot::NoteVel##n)             \
+    APP_PARAM(Note##n##Length, APP_LOCK_ONLY,                                                                            \
+        .key = "midi.note" #n ".length", .label = "NOTE" #n " LENGTH", .shortLabel = "N" #n " LEN",                      \
+        .group = "MIDI NOTE", .type = ParamType::Continuous, .minValue = 0.25, .maxValue = 64, .defaultValue = 64,       \
+        .coarseStep = 0.25, .fineStep = 0.25, .unit = "STEP", .flags = kLockable | kLockOnly,                            \
+        .scope = ParamScope::Track, .lockSlot = model::LockSlot::NoteLen##n)
+APP_CHORD_NOTE(1) APP_CHORD_NOTE(2) APP_CHORD_NOTE(3) APP_CHORD_NOTE(4)
+APP_CHORD_NOTE(5) APP_CHORD_NOTE(6) APP_CHORD_NOTE(7) APP_CHORD_NOTE(8)
+#undef APP_CHORD_NOTE
+// Appended: existing controller and project IDs remain stable.
+APP_PARAM(SeqGenFeel, APP_ON(Track, GenerativeSettings, feel, seq.gen.feel),
+    .key = "seq.gen.feel", .label = "GROOVE", .shortLabel = "GROOVE", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .unit = "%", .scope = ParamScope::Track)
+APP_PARAM(SeqGenPhraseReact, APP_ON(Track, GenerativeSettings, phraseReact, seq.gen.phraseReact),
+    .key = "seq.gen.phraseReact", .label = "PHRASE IN REACT", .shortLabel = "PHR RCT", .group = "GENERATE",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(SeqGenStyle, APP_ON(Track, GenerativeSettings, style, seq.gen.style),
+    .key = "seq.gen.style", .label = "KIT STYLE", .shortLabel = "STYLE", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = static_cast<double>(model::kGenStyles.size()) - 1, .enumLabels = model::kGenStyles,
+    .scope = ParamScope::Track)
+APP_PARAM(SeqGenBeat, APP_ON(Track, GenerativeSettings, beat, seq.gen.beat),
+    .key = "seq.gen.beat", .label = "BEAT", .shortLabel = "BEAT", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = model::kGenBeatPicks - 1, .enumLabels = model::kGenBeatNumbers, .scope = ParamScope::Track)
+APP_PARAM(SeqGenNextBeat, APP_ON(Track, GenerativeSettings, nextBeat, seq.gen.nextBeat),
+    .key = "seq.gen.nextBeat", .label = "MORPH TO", .shortLabel = "MORPH TO", .group = "GENERATE",
+    .type = ParamType::Enum, .minValue = 0, .maxValue = model::kGenBeatPicks - 1, .defaultValue = 1,
+    .enumLabels = model::kGenBeatNumbers, .scope = ParamScope::Track)
+APP_PARAM(SeqGenMorph, APP_ON(Track, GenerativeSettings, morph, seq.gen.morph),
+    .key = "seq.gen.morph", .label = "MORPH", .shortLabel = "MORPH", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .unit = "%", .scope = ParamScope::Track)
+APP_PARAM(SeqGenTravel, APP_ON(Track, GenerativeSettings, travel, seq.gen.travel),
+    .key = "seq.gen.travel", .label = "AUTO MORPH", .shortLabel = "AUTO", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = static_cast<double>(model::kGenTravels.size()) - 1, .enumLabels = model::kGenTravels,
+    .scope = ParamScope::Track)
+APP_PARAM(SeqGenMine, APP_ON(Track, GenerativeSettings, mine, seq.gen.mine),
+    .key = "seq.gen.mine", .label = "MY PARTS", .shortLabel = "MY PARTS", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)

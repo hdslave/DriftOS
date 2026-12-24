@@ -1,5 +1,6 @@
 #include "domain/SceneOps.h"
 
+#include "base/PluginClips.h"
 #include "base/Sha256.h"
 #include "domain/ModelSlots.h"
 #include "domain/NoteSteps.h"
@@ -181,7 +182,8 @@ private:
     std::optional<model::AfsSettings> value_;
 };
 
-// Selecting a pattern of a scene with a SCENE BPM sets the tempo to it (manual addendum 1.6, 2.3 SCENE BPM).
+// Selecting a pattern of a scene with a SCENE BPM sets the tempo to it (manual addendum 1.6, 2.3 SCENE BPM), unless
+// UTILITY's SCENE BPM keeps the tempo.
 class SetCurrent final : public edit::Command
 {
 public:
@@ -231,7 +233,8 @@ public:
     {
         std::size_t n = sizeof(*this);
         for (const auto& l : lanes_)
-            n += sizeof(l) + l.param.capacity() + l.points.capacity() * sizeof(model::MotionPoint);
+            n += sizeof(l) + l.param.capacity() + l.device.capacity() + l.name.capacity() +
+                 l.points.capacity() * sizeof(model::MotionPoint);
         return n;
     }
 
@@ -274,10 +277,12 @@ auto findMotionPoint(auto& points, double bucket)
 class SetMotionPoint final : public edit::Command
 {
 public:
+    // `plugin`: what a plug-in parameter's lane says of it (null: one of the app's own).
     SetMotionPoint(int scene, int pattern, int track, std::string_view key, double bucket,
-                   std::optional<model::MotionPoint> point, std::optional<bool> enabled)
+                   std::optional<model::MotionPoint> point, std::optional<bool> enabled,
+                   std::shared_ptr<const model::pluginmotion::Target> plugin)
         : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern), track_(track), key_(key),
-          bucket_(bucket), point_(std::move(point)), enabled_(enabled)
+          bucket_(bucket), point_(std::move(point)), enabled_(enabled), plugin_(std::move(plugin))
     {
     }
 
@@ -296,6 +301,8 @@ public:
         lane.param = key_;
         lane.pattern = pattern_;
         lane.enabled = *enabled_;
+        if (plugin_)
+            model::pluginmotion::describe(lane, *plugin_);
         const auto point = findMotionPoint(lane.points, bucket_);
         if (point == lane.points.end())
         {
@@ -313,15 +320,20 @@ public:
         const auto& lanes = p.scenes[at(scene_)].tracks[at(track_)].motion;
         std::optional<bool> enabled;
         std::optional<model::MotionPoint> oldPoint;
+        auto plugin = plugin_;
         const auto lane = findLane(lanes, pattern_, key_);
         if (lane != lanes.end())
         {
             enabled = lane->enabled;
+            if (plugin)
+                if (auto before = model::pluginmotion::targetOf(*lane); before != *plugin)
+                    plugin = std::make_shared<const model::pluginmotion::Target>(std::move(before));
             const auto found = findMotionPoint(lane->points, bucket_);
             if (found != lane->points.end())
                 oldPoint = *found;
         }
-        return std::make_unique<SetMotionPoint>(scene_, pattern_, track_, key_, bucket_, std::move(oldPoint), enabled);
+        return std::make_unique<SetMotionPoint>(scene_, pattern_, track_, key_, bucket_, std::move(oldPoint), enabled,
+                                                std::move(plugin));
     }
 
     void collectChanges(edit::ChangeSet& c) const override
@@ -330,7 +342,7 @@ public:
                                       base::PatternIndex {pattern_}});
     }
 
-    std::size_t sizeBytes() const override { return sizeof(*this) + key_.capacity(); }
+    std::size_t sizeBytes() const override { return sizeof(*this) + key_.capacity(); } // (the points of a move share plugin_)
 
 private:
     int scene_, pattern_, track_;
@@ -338,6 +350,7 @@ private:
     double bucket_;
     std::optional<model::MotionPoint> point_;
     std::optional<bool> enabled_;
+    std::shared_ptr<const model::pluginmotion::Target> plugin_;
 };
 
 // A lane's points with a position in [from, to), with their places in the list: what EraseMotionSpan took out and
@@ -467,7 +480,8 @@ void addMotion(edit::CommandGroup& g, const Project& p, int scene, int track, La
 bool sameLanes(const Lanes& a, const Lanes& b)
 {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const model::MotionLane& x, const model::MotionLane& y) {
-        return x.param == y.param && x.points == y.points && x.enabled == y.enabled && x.unknown == y.unknown;
+        return x.param == y.param && x.points == y.points && x.enabled == y.enabled && x.unknown == y.unknown &&
+               x.device == y.device && x.name == y.name && x.low == y.low && x.high == y.high && x.stepped == y.stepped;
     });
 }
 
@@ -1700,15 +1714,30 @@ std::unique_ptr<edit::Command> setXfadeGroup(const Project& p, int scene, int pa
     return std::make_unique<SetXfadeGroup>(scene, pattern, track, groupB);
 }
 
-std::unique_ptr<edit::Command> setCurrent(const Project& p, int scene, int pattern)
+std::unique_ptr<edit::Command> setCurrent(const Project& p, int scene, int pattern, bool sceneTempo)
 {
     if (! sceneOk(scene) || ! patternOk(pattern) ||
         (p.settings.currentScene == scene && p.settings.currentPattern == pattern))
         return nullptr;
-    return std::make_unique<SetCurrent>(scene, pattern, p.scenes[at(scene)].bpm);
+    return std::make_unique<SetCurrent>(scene, pattern, sceneTempo ? p.scenes[at(scene)].bpm : std::nullopt);
 }
+
+bool roomForPluginLane(const Track& track, int pattern, std::string_view key) noexcept
+{
+    int lanes = 0;
+    for (const auto& lane : track.motion)
+        if (lane.pattern == pattern && model::pluginmotion::isKey(lane.param))
+        {
+            if (lane.param == key)
+                return true;
+            ++lanes;
+        }
+    return lanes < base::kPluginLanes;
+}
+
 std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, int pattern, int track,
-                                                std::string_view key, double step, double value, bool turnOn)
+                                                std::string_view key, double step, double value, bool turnOn,
+                                                std::shared_ptr<const model::pluginmotion::Target> plugin)
 {
     if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns ||
         track < 0 || track >= base::kTracks || ! std::isfinite(step) || ! std::isfinite(value))
@@ -1718,12 +1747,13 @@ std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, in
     if (! t.motionRec)
         return {};
     const auto* spec = params::find(key);
-    if (spec == nullptr || (spec->lockSlot && stepNoteLock(*spec->lockSlot)))
+    if (plugin != nullptr ? plugin->key != key || ! model::pluginmotion::parse(key) || ! roomForPluginLane(t, pattern, key)
+                          : spec == nullptr || (spec->lockSlot && stepNoteLock(*spec->lockSlot)))
         return {};
     const double length = std::clamp(s.patterns[at(pattern)].length, 1, base::kStepsPerPattern);
     const double position = std::floor(std::clamp(step, 0.0, length - 1.0 / kMotionSubsteps) * kMotionSubsteps) /
                             kMotionSubsteps;
-    value = spec->clamp(value);
+    value = plugin != nullptr ? plugin->clamp(value) : spec->clamp(value);
     model::MotionPoint next {position, value};
     bool enabled = true; // a new lane is ON
     if (const auto lane = findLane(t.motion, pattern, key); lane != t.motion.end())
@@ -1737,7 +1767,7 @@ std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, in
             next.unknown = point->unknown;
         }
     }
-    return std::make_unique<SetMotionPoint>(scene, pattern, track, key, position, std::move(next), enabled);
+    return std::make_unique<SetMotionPoint>(scene, pattern, track, key, position, std::move(next), enabled, std::move(plugin));
 }
 
 std::unique_ptr<edit::Command> eraseMotionSpan(const Project& p, int scene, int pattern, int track, std::string_view key,

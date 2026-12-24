@@ -18,22 +18,25 @@
 //           The capture window holds as many whole cycles as fit in four bars, or one longer cycle. For output
 //           that never repeats (VELOCITY / ARP RANDOM, RATCHET PROBABILITY, DRUNK), keep the window as one
 //           possible take (FreezeReport::repeats = false). Cut where no note is near to take a boundary note once.
-//   Fit     notes at the same time (within one OFFSET unit, 1/48 step) with velocities within 2 and lengths within
-//           a quarter step share a step as a chord (up to eight, one on AS-1); the same key twice at the same time is
-//           one note, the louder (merged). The chords take steps in their order, as many as fit and then as near to
-//           their notes as possible, each step within its OFFSET range (±47/48 step) of the chord; the range is
-//           measured from the swung grid point, as the playback adds SWING again. Step 1 never takes a negative offset
-//           (the first pass after PLAY would not play it). A chord that still does not fit joins the nearest one
-//           (moved), or is lost when that one holds its key already or is full (dropped).
+//   Fit     notes at the same time (within one OFFSET unit, 1/48 step) share a step as a chord (up to eight, one on
+//           AS-1), each with its own velocity and length; the same key twice at the same time is one note, as loud and
+//           as long as the larger of the two (merged). The chords take steps in their order, as many as fit and then
+//           as near to their notes as possible, each step within its OFFSET range (±47/48 step) of the chord; the
+//           range is measured from the swung grid point, as the playback adds SWING again. Step 1 never takes a
+//           negative offset (the first pass after PLAY would not play it). The notes of a chord that still does not
+//           fit join the nearest one with their velocity and length (moved), or are lost when that one holds their key
+//           already or is full (dropped).
 //   Written the target is a copy of the source pattern (its motion lanes too) with the track's column replaced and
 //           its MIDI FX OFF set, so it sounds like the source and the source keeps its MIDI FX. A track with a loop or
 //           RATE of its own (POLYMETER) is back on the pattern's grid there: its frozen steps are 1/16 steps. Per step: the trigger
-//           with the chord's velocity and offset, and the locks NOTE (less the track's TRANSPOSE, which playback adds
-//           again), NOTE2–8 (intervals; OFF where the track's own would add a note), VELOCITY and LENGTH (0.25–64
-//           steps: shorter notes play 0.25, counted as short), RETRIGGER CNT 1 and OFF SET where the track's own
-//           would change the step, 1ST or !1ST for notes unique to one take, and ALWAYS and PROBABILITY 100
-//           where the track defaults would gate the result again. A take made with GENERATE active plays
-//           its printed steps while PATTERN OFF is set. Other patterns keep their live generator.
+//           with the chord's loudest velocity and its offset, and the locks NOTE (less the track's TRANSPOSE, which
+//           playback adds again), NOTE2–8 (intervals; OFF where the track's own would add a note), VELOCITY (the
+//           loudest note's) and LENGTH (the longest note's, 0.25–64 steps: shorter notes play 0.25, counted as
+//           short), the own velocity and length of each note that differs (model::kNoteVelSlots, kNoteLenSlots),
+//           RETRIGGER CNT 1 and OFF SET where the track's own would change the step, 1ST or !1ST for notes unique to
+//           one take, and ALWAYS and PROBABILITY 100 where the track defaults would gate the result again. A take
+//           made with GENERATE active plays its printed steps while PATTERN OFF is set. Other patterns keep their
+//           live generator.
 //           A frozen length longer than the source repeats the other tracks' columns and every motion lane, and what
 //           counts the source's passes is kept where it can be (Longer).
 //   Longer  a frozen pattern of N passes is one pass of the target. Other tracks with conditional triggers keep
@@ -109,7 +112,7 @@ struct Freeze
 };
 
 // maxSteps: BAR MODE's longest pattern (model/BarMode.h): in 4 BARS the source plays, and so freezes, as its first 64
-// steps, and the target is at most that long.
+// steps, and the target is at most that long. ignoreSceneBpm: the scene plays at the project's tempo, not at its own.
 Freeze freezeToPattern(const model::Project&, int scene, int pattern, int track, bool replace = false,
-                       int maxSteps = base::kStepsPerPattern);
+                       int maxSteps = base::kStepsPerPattern, bool ignoreSceneBpm = false);
 } // namespace domain::midifx

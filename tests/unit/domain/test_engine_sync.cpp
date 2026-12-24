@@ -2,6 +2,7 @@
 // parameter; an edit through the CommandBus reaches the engine as a parameter message or a rebuilt image; undo takes
 // the same path back.
 #include "domain/EngineSync.h"
+#include "domain/Arrangement.h"
 #include "domain/FrameOps.h"
 #include "domain/MidiFxEdits.h"
 #include "domain/ModelSlots.h"
@@ -43,9 +44,12 @@ using params::ParamId;
 
 namespace
 {
-void runBlocks(Engine& e, int blocks)
+// Runs the engine with a sine of level `input` on LINE IN, one cycle a block, and returns the last block of MAIN L.
+std::vector<float> runBlocks(Engine& e, int blocks, float input = 0.0f)
 {
     std::vector<float> l(engine::kBlockFrames), r(engine::kBlockFrames);
+    for (std::size_t i = 0; i < l.size(); ++i)
+        l[i] = r[i] = input * std::sin(6.2831853f * static_cast<float>(i) / static_cast<float>(l.size()));
     std::vector<std::vector<float>> bufs(Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
     std::array<float*, Engine::kOutputs> out {};
     for (int c = 0; c < Engine::kOutputs; ++c)
@@ -62,6 +66,7 @@ void runBlocks(Engine& e, int blocks)
         base::rt::ScopedRealtimeThread rt;
         e.process(io);
     }
+    return bufs[0];
 }
 
 base::Scope trackScope(int s, int t) { return base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t}); }
@@ -254,6 +259,69 @@ TEST_CASE("domain.sync: a track switched from SAMPLE to PLUGIN plays its steps w
     CHECK(r.engine->sequencer().gateSteps(0, 2) == Catch::Approx(1.0));
 }
 
+TEST_CASE("domain.sync: a step switched off while its plug-in note sounds still ends at its LENGTH", "[domain]")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& pat = p->scenes[0].patterns[0];
+    pat.length = 16;
+    pat.cells[2][0].trig = model::Trig::Full;
+    pat.cells[2][0].velocity = 100;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    // The track was a SAMPLE track, whose notes have no Off, when the scene was installed.
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackType, trackScope(0, 2),
+                                                           static_cast<double>(model::TrackType::Plugin),
+                                                           edit::Coalesce::No)));
+    r.settle(8);
+    Played played(*r.engine);
+    r.engine->setInstrument(0, 2, &played);
+    r.engine->transport().setTempo(120.0);
+    r.engine->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    r.settle(8);
+    REQUIRE(played.notes.size() == 1);
+    CHECK_FALSE(played.allEnded());
+    CHECK_FALSE(domain::toggleStep(r.bus, {0, 0, 2}, 0, model::Trig::Full)); // it was lit: cleared
+    REQUIRE(r.bus.project().scenes[0].patterns[0].cells[2][0].trig == model::Trig::Off);
+    r.settle(static_cast<int>(std::ceil(0.25 * base::kEngineRate / engine::kBlockFrames)));
+    CHECK(played.allEnded()); // no STOP yet: the note does not wait for one
+    REQUIRE(played.notes.size() == 2);
+    CHECK(played.notes[1].at - played.notes[0].at == 5512); // the track's LENGTH: 1 step at 120 BPM
+    r.settle(static_cast<int>(std::ceil(2.0 * base::kEngineRate / engine::kBlockFrames)));
+    CHECK(played.notes.size() == 2); // the next pass has no step
+    r.engine->setInstrument(0, 2, nullptr);
+}
+
+TEST_CASE("domain.sync: a project open drops the switch still queued for the last project", "[domain][scene-bpm]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[3].bpm = 60.0;
+    r.bus.replaceProject(std::move(p));
+    r.settle(32);
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Play));
+    r.settle();
+    engine::bridge::SwitchMsg m;
+    m.op = engine::bridge::SwitchOp::Request;
+    m.scene = 3;
+    m.pattern = 2;
+    REQUIRE(r.bridge.post(m));
+    r.settle(1);
+    REQUIRE(r.engine->switcher().state().pendingScene == 3);
+
+    // OPEN: the stop, which lets a queued switch land at once, and the new project reach the engine in one block.
+    p = std::make_unique<model::Project>(r.bus.project());
+    p->settings.tempo = 137.5;
+    REQUIRE(r.bridge.transport(engine::TransportCmd::HardStop));
+    r.bus.replaceProject(std::move(p));
+    r.settle(32);
+    CHECK(r.sync.stats().failed == 0);
+    CHECK(r.engine->switcher().state().pendingScene == -1);
+    CHECK(r.engine->switcher().state().scene == 0);
+    CHECK(r.engine->switcher().state().pattern == 0);
+    CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
+}
+
 TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain][pluginfreeze]")
 {
     Rig r;
@@ -301,6 +369,64 @@ TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain]
     CHECK(pat.follow.on());
     CHECK(scene.tracks[5].mute);
     CHECK(p->settings.playArrangement);
+
+    // The switch to the pattern does not take the scene's own tempo: the print has the one it was given.
+    scene.bpm = 60.0;
+    r.sync.installPrintScene(*p, 3, 2, 5, 137.5);
+    engine::bridge::SwitchMsg m;
+    m.op = engine::bridge::SwitchOp::Request;
+    m.scene = 3;
+    m.pattern = 2;
+    REQUIRE(r.bridge.post(m));
+    r.settle();
+    CHECK(r.engine->switcher().state().scene == 3);
+    CHECK(r.engine->switcher().state().pattern == 2);
+    CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
+}
+
+TEST_CASE("domain.sync: an arrangement plan tells how the rows moved, also for a plan that was dropped", "[domain]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->arrangement.sections = {{0, 0, 1, {}, {}}, {0, 1, 1, {}, {}}, {0, 2, 1, {}, {}}};
+    r.bus.replaceProject(std::move(p));
+    r.settle(32);
+    const auto edits = [&] {
+        const auto* plan = r.engine->arranger().plan();
+        REQUIRE(plan != nullptr);
+        return plan->edits;
+    };
+    REQUIRE(edits().empty());
+    using domain::arrangement::deleteRow;
+    using domain::arrangement::moveRow;
+    REQUIRE(r.bus.execute(moveRow(r.bus.project(), 0, 2)));
+    r.settle();
+    CHECK(edits() == std::vector<model::RowEdit> {{0, 2}});
+
+    engine::bridge::SwitchMsg cancel;
+    cancel.op = engine::bridge::SwitchOp::Cancel;
+    while (r.bridge.post(cancel)) {} // the engine's queue is full
+    REQUIRE(r.bus.execute(moveRow(r.bus.project(), 1, 0)));
+    CHECK(r.sync.stats().failed == 1);
+    r.settle(64);
+    CHECK(edits() == std::vector<model::RowEdit> {{0, 2}});
+    REQUIRE(r.bus.execute(deleteRow(r.bus.project(), 1)));
+    r.settle();
+    const auto both = edits();
+    REQUIRE(both.size() == 2);
+    CHECK(both[0] == model::RowEdit {1, 0});
+    CHECK(both[1].from == 1);
+    CHECK(both[1].to == -1);
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(edits() == std::vector<model::RowEdit> {{-1, 1, both[1].deletion}});
+
+    while (r.bridge.post(cancel)) {}
+    REQUIRE(r.bus.execute(deleteRow(r.bus.project(), 0)));
+    r.settle(64);
+    r.bus.replaceProject(model::newProject()); // another document: its rows did not move
+    r.settle(32);
+    CHECK(edits().empty());
 }
 
 TEST_CASE("domain.sync: replacing a project recalls its active AS-1 even with scene programs held", "[as1-scene]")
@@ -456,6 +582,76 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     CHECK(r.sync.stats().scenes == before.scenes);
     CHECK(r.sync.stats().patterns == before.patterns + 2);
     CHECK(r.sync.stats().failed == 0);
+}
+
+TEST_CASE("domain.sync: a SEND or MASTER device's move is one message, not the scene again", "[domain][bus-order]")
+{
+    using base::FxSlot;
+    Rig r;
+    for (auto [slot, type] : {std::pair{FxSlot::Send, model::EffectType::Reverb}, std::pair{FxSlot::Send2, model::EffectType::SendDelay},
+                              std::pair{FxSlot::Master, model::EffectType::Compressor}, std::pair{FxSlot::Master2, model::EffectType::Limiter}})
+        for (const int scene : {0, 5})
+            REQUIRE(domain::selectFxType(r.bus, static_cast<int>(slot), scene, 0, type));
+    r.settle(16);
+    const auto before = r.sync.stats();
+    // A live value belongs to the engine. Any reactivation of this scene would restore the model's level.
+    auto live = r.engine->mixer().strip(0, 12);
+    live.volume = 39;
+    r.engine->mixer().setStrip(0, 12, live, 0);
+    REQUIRE(domain::moveFxDevice(r.bus, 0, 0, FxSlot::Send, 1));
+    REQUIRE(domain::moveFxDevice(r.bus, 0, 0, FxSlot::Master2, -1));
+    REQUIRE(domain::moveFxDevice(r.bus, 5, 0, FxSlot::Master, 1)); // a scene that does not play
+    r.settle();
+    CHECK(r.sync.stats().controls == before.controls + 3);
+    CHECK(r.sync.stats().scenes == before.scenes);
+    CHECK(r.sync.stats().failed == 0);
+    CHECK(r.engine->mixer().strip(0, 12).volume == 39);
+    CHECK(r.engine->fxScene(0).sendOrder == base::SendOrder{1, 0, 2, 3});
+    CHECK(r.engine->fxScene(0).masterOrder == base::MasterOrder{1, 0, 2, 3, 4, 5});
+    CHECK(r.engine->fxScene(5).sendOrder == base::kDefaultSendOrder);
+    CHECK(r.engine->fxScene(5).masterOrder == base::MasterOrder{1, 0, 2, 3, 4, 5});
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(r.engine->fxScene(5).masterOrder == base::kDefaultMasterOrder);
+    CHECK(r.sync.stats().scenes == before.scenes);
+}
+
+TEST_CASE("domain.sync: a SEND or MASTER device moved while the engine plays is heard in its new place",
+          "[domain][bus-order]")
+{
+    using base::FxSlot;
+    const bool send = GENERATE(true, false);
+    CAPTURE(send);
+    auto p = model::newProject();
+    auto& scene = p->scenes[0];
+    scene.tracks[0].type = model::TrackType::Thru;
+    scene.tracks[0].send.amount = send ? 127 : 0;
+    auto& first = send ? scene.sendFx : scene.masterFx;
+    auto& second = send ? scene.sendFxExtra[0] : scene.masterFxExtra[0];
+    first.type = model::EffectType::ChannelEq; // a boost, then a clipper: the other way round sounds different
+    first.params = {0.0, 0.5, 0.5, 0.5, 0.5, 1.0};
+    second.type = model::EffectType::Distortion;
+    second.params = {0.8, 0.5, 0.5, 0.5, 0.0, 1.0};
+    p->scenes[1] = scene;
+    auto other = std::make_unique<model::Project>(*p);
+    other->scenes[0].sendOrder = {1, 0, 2, 3};
+    other->scenes[0].masterOrder = {1, 0, 2, 3, 4, 5};
+    Rig moved, opened; // opened with the order the other one is moved to
+    moved.bus.replaceProject(std::move(p));
+    opened.bus.replaceProject(std::move(other));
+    const auto apart = [&] {
+        const auto a = runBlocks(*moved.engine, 400, 0.2f), b = runBlocks(*opened.engine, 400, 0.2f);
+        float most = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            most = std::max(most, std::fabs(a[i] - b[i]));
+        return most;
+    };
+    CHECK(apart() > 0.05f);
+    const auto device = send ? FxSlot::Send : FxSlot::Master;
+    REQUIRE(domain::moveFxDevice(moved.bus, 1, 0, device, 1)); // scene 2 does not play
+    CHECK(apart() > 0.05f);
+    REQUIRE(domain::moveFxDevice(moved.bus, 0, 0, device, 1));
+    CHECK(apart() < 1e-4f);
 }
 
 TEST_CASE("domain.sync: a sample assignment sends the track's region, LOOP and TIME STRETCH (a live take lands looped "
@@ -947,35 +1143,37 @@ TEST_CASE("domain.sync: linked generators follow the assigned sample, GEN, role 
     tracks[0].seq.gen.kitRole = tracks[1].seq.gen.kitRole = Auto;
     r.bus.replaceProject(std::move(project));
     r.settle(16);
+    r.engine->transport().command(engine::TransportCmd{engine::TransportCmd::Play, 0.0}); // works the kit out
+    r.settle();
     const auto& hat = r.engine->sequencer().generative(0, 0);
     const auto& other = r.engine->sequencer().generative(0, 1);
     CHECK(hat.role == Closed);
-    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(std::popcount(hat.kit.now.hits) == 8);
     domain::SampleLoad sample;
     sample.ref = {"h2", "$Lib/OH_02.wav", "OH_02", {}};
     sample.frames = 44100;
     REQUIRE(domain::assignSample(r.bus, 0, 1, sample));
     r.settle();
     CHECK(other.role == Open);
-    CHECK(std::popcount(hat.kitHits) == 6);
-    CHECK((hat.kitHits & other.kitHits) == 0);
+    CHECK(std::popcount(hat.kit.now.hits) == 6);
+    CHECK((hat.kit.now.hits & other.kit.now.hits) == 0);
     REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, trackScope(0, 1), 0.0)));
     r.settle();
-    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(std::popcount(hat.kit.now.hits) == 8);
     REQUIRE(r.bus.undo());
     r.settle();
-    CHECK(std::popcount(hat.kitHits) == 6);
+    CHECK(std::popcount(hat.kit.now.hits) == 6);
     REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenKit, trackScope(0, 1), Snare)));
     r.settle();
     CHECK(other.role == Snare);
-    CHECK(other.kitHits == model::gencell::at({4, 12}));
+    CHECK(other.kit.now.hits == model::gencell::at({4, 12}));
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(other.role == Open);
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(other.role == Off);
-    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(std::popcount(hat.kit.now.hits) == 8);
     CHECK(r.sync.stats().failed == 0);
 }
 
@@ -997,7 +1195,7 @@ TEST_CASE("domain.sync: programmed drums supply a role without enabling or linki
     r.settle();
     CHECK(lane.sampleRole == model::kit::Closed);
     CHECK(lane.role == model::kit::Off);
-    CHECK(lane.kitHits == 0);
+    CHECK(lane.kit.now.hits == 0);
     CHECK_FALSE(lane.enabled);
     REQUIRE(r.bus.undo());
     r.settle();

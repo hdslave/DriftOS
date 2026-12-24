@@ -1,3 +1,4 @@
+#include "app/SettingsValues.h"
 #include "app/views/track/FxKeys.h"
 
 #include "base/DynamicEq.h"
@@ -237,7 +238,8 @@ void FxKeys::set(std::string_view key, std::uint16_t scope, float value)
     }
     else
         domain::setFxOption(shared_.bus(), e->slot, scene, track, e->opt->key,
-                            static_cast<int>(std::lround(e->spec.clamp(value))));
+                            static_cast<int>(std::lround(e->spec.clamp(value))),
+                            playsAtProjectTempo(shared_.ctx.settings, shared_.project(), scene));
 }
 
 void FxKeys::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, std::uint64_t gesture)

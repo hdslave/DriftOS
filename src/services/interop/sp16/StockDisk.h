@@ -38,10 +38,13 @@ struct WavDat
 };
 inline constexpr std::size_t kMaxWavDatBytes = 64 * 1024;
 Result<WavDat> parseWavDat(std::span<const std::byte>);
+std::vector<std::byte> encodeWavDat(const WavDat&);
 
 // "…/PIONEER DJ SAMPLER/Projects/x.prj" → "…/PIONEER DJ SAMPLER" (a TORAIZ folder likewise); else the parent of a
 // containing Projects/ or System/ folder; else the file's folder.
 fs::path inferDiskRoot(const fs::path& projectFile);
+// Where stock firmware's SAVE TO USB puts projects and packages, and where its OPEN lists them.
+inline constexpr std::string_view kStockProjectsFolder = "PIONEER DJ SAMPLER/Projects";
 // The volume itself and any standard stock disk directories directly inside it.
 std::vector<fs::path> stockDiskRoots(const fs::path& volume);
 

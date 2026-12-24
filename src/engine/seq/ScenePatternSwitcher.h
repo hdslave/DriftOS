@@ -140,6 +140,8 @@ public:
     // The chain's / the arranger's request: it lands on the current pass end whatever PATTERN QUANTIZE is (OFF would
     // land on the next block start, before the pass end the requester found in this block).
     void requestAtPassEnd(int scene, int pattern) noexcept;
+    // An opened project's selection: its saved tempo stays, not the scene's own.
+    void restore(int scene, int pattern) noexcept;
     void cancel() noexcept;                                       // SCN-021
     void applyQueue(float value) noexcept;                        // a scene.queue value (kQueue*)
     void setSwitchable(bool) noexcept;                            // SCN-023: false while SAMPLING/EDIT is open
@@ -209,7 +211,7 @@ public:
         if (state_.pendingScene < 0)
             return 0.0f;
         const float bpm = sceneBpm(state_.pendingScene);
-        return bpm > 0.0f && (followBpm_ || applyBpm_) ? bpm : 0.0f;
+        return bpm > 0.0f && takesSceneBpm() ? bpm : 0.0f;
     }
     bool continues() const noexcept { return continue_; }
     bool followsSceneBpm() const noexcept { return followBpm_; }
@@ -223,6 +225,7 @@ private:
     static constexpr int kSceneMask = kScenes - 1, kPatternMask = kPatterns - 1;
     static_assert((kScenes & kSceneMask) == 0 && (kPatterns & kPatternMask) == 0);
     double nextBoundary(double p0) const noexcept;
+    bool takesSceneBpm() const noexcept { return ! keepBpm_ && (followBpm_ || applyBpm_); }
     void switchTo(double at, int frame, SwitchResult& r) noexcept;
     void latchMutes(int frame, SwitchResult& r) noexcept; // the armed mutes into the result at `frame`
     double lengthQuarters(int scene, int pattern) const noexcept
@@ -232,6 +235,7 @@ private:
 
     SwitchState state_ {}, previous_ {};
     bool applyBpm_ = false;          // the pending request carries kQueueApplyBpm
+    bool keepBpm_ = false;           // the pending request restores an opened project's selection (restore)
     bool atPassEnd_ = false;         // the pending request lands on the pass end (requestAtPassEnd)
     bool switchable_ = true, continue_ = false, followBpm_ = true;
     bool masksDirty_ = true;         // the current pattern's masks changed (or never sent): send at the next block

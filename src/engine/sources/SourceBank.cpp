@@ -20,6 +20,7 @@ void SourceBank::prepare(double sampleRate, int maxBlock)
 {
     envelopes_.prepare(sampleRate);
     numPluginNotes_ = 0;
+    nextOwnEnd_ = kWithTrigger;
     pluginNotesOf_.fill(0);
     carry_.fill(false);
     pendingCarry_ = 0;
@@ -45,6 +46,7 @@ void SourceBank::HeldPrint::erase(int i) noexcept
         notes[static_cast<std::size_t>(k - 1)] = notes[static_cast<std::size_t>(k)];
         plays[static_cast<std::size_t>(k - 1)] = plays[static_cast<std::size_t>(k)];
         keys[static_cast<std::size_t>(k - 1)] = keys[static_cast<std::size_t>(k)];
+        starts[static_cast<std::size_t>(k - 1)] = starts[static_cast<std::size_t>(k)];
     }
     --count;
 }
@@ -85,6 +87,7 @@ const notes::PluginPlay* SourceBank::HeldPrint::observe(const notes::NoteEvent& 
         auto& kept = plays[static_cast<std::size_t>(count)];
         kept = play;
         keys[static_cast<std::size_t>(count)] = static_cast<std::uint8_t>(n);
+        starts[static_cast<std::size_t>(count)] = bank.frameOf(e.frame);
         keysHeld += n;
         auto& on = notes[static_cast<std::size_t>(count++)];
         on = e;
@@ -178,7 +181,22 @@ void SourceBank::chase(int track) noexcept
         auto on = h.notes[static_cast<std::size_t>(i)];
         on.track = static_cast<std::uint8_t>(track);
         on.frame = static_cast<std::uint8_t>(split_[t] > 0 ? split_[t] : 0);
-        playPlugin(on, *instruments_[t], &h.plays[static_cast<std::size_t>(i)]);
+        auto play = h.plays[static_cast<std::size_t>(i)]; // a copy: another UNFREEZE counts from the trigger too
+        for (std::size_t k = 0; k < play.keys.size(); ++k)
+            if (auto& length = play.own.lengths[k]; length != 0)
+            {
+                // What is left of a note shorter than its trigger; one that is over does not start again.
+                const auto left = h.starts[static_cast<std::size_t>(i)] + length - frameOf(on.frame);
+                if (left <= 0)
+                    play.keys[k] = -1;
+                else
+                    length = static_cast<std::int32_t>(std::min<std::int64_t>(left, length));
+            }
+        if (on.transposed != 0 && instruments_[t]->takesTranspose())
+            for (int& key : play.keys) // routed while the print played, with the TRANSPOSE this plug-in adds itself
+                if (key >= 0)
+                    key = std::clamp(key - on.transposed, 0, 127); // lint-ok: MIDI key range
+        playPlugin(on, *instruments_[t], &play);
     }
     h.thawing = false;
 }
@@ -191,6 +209,15 @@ BlockContext stoppedAt(const BlockContext& ctx) noexcept
     auto c = ctx;
     c.playing = c.startedThisBlock = c.stoppedThisBlock = c.hardStopThisBlock = c.locatedThisBlock = false;
     c.ppqEnd = c.ppqStart;
+    return c;
+}
+
+// The context of a plug-in whose track STOP STEPS mutes: the transport stopped, but a STOP still ends its notes.
+BlockContext stepsMutedAt(const BlockContext& ctx) noexcept
+{
+    auto c = stoppedAt(ctx);
+    c.stoppedThisBlock = ctx.stoppedThisBlock;
+    c.hardStopThisBlock = ctx.hardStopThisBlock;
     return c;
 }
 } // namespace
@@ -254,6 +281,42 @@ void SourceBank::handOverNow(int track) noexcept
     heldBack_[idx(track)].chased = heldBack_[idx(track)].count;
 }
 
+std::int64_t SourceBank::frameOf(int frame) const noexcept
+{
+    return ctx_ != nullptr ? static_cast<std::int64_t>(ctx_->blockIndex) * kBlockFrames + frame : frame;
+}
+
+void SourceBank::endOwnNotes() noexcept
+{
+    const auto start = frameOf(0);
+    if (nextOwnEnd_ >= start + kBlockFrames)
+        return;
+    nextOwnEnd_ = kWithTrigger;
+    for (int i = 0; i < numPluginNotes_;)
+    {
+        const PluginNote n = pluginNotes_[static_cast<std::size_t>(i)];
+        if (n.endsAt >= start + kBlockFrames)
+        {
+            nextOwnEnd_ = std::min(nextOwnEnd_, n.endsAt);
+            ++i;
+            continue;
+        }
+        pluginNotes_[static_cast<std::size_t>(i)] = pluginNotes_[static_cast<std::size_t>(--numPluginNotes_)];
+        --pluginNotesOf_[idx(n.track)];
+        auto* inst = instruments_[idx(n.track)];
+        if (inst == nullptr)
+            continue;
+        notes::NoteEvent off {};
+        off.kind = notes::NoteKind::Off;
+        off.frame = static_cast<std::uint8_t>(std::max<std::int64_t>(n.endsAt - start, 0));
+        off.track = n.track;
+        off.channel = n.channel;
+        off.noteId = n.id;
+        off.semitones = n.semitones;
+        toInstrument(n.track, *inst, off);
+    }
+}
+
 void SourceBank::finishHandovers() noexcept
 {
     for (int t = 0; t < kTracks; ++t)
@@ -314,16 +377,14 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
     switch (types_[idx(t)])
     {
         case notes::TrackType::Sample:
-            if (e.kind == notes::NoteKind::On && pluginPlay_ && e.source != notes::NoteSource::Midi && ! e.loopRestart)
+            if (e.kind == notes::NoteKind::On && pluginPlay_ && e.source != notes::NoteSource::Midi && ! e.loopRestart &&
+                pluginPlay_->playsSampleChord(e))
             {
                 auto root = e;
                 root.semitones = 0;
                 const auto chord = resolvePlugin(root);
-                if (chord.sampleChord)
-                {
-                    sample_[idx(t)].pushChord(e, &chord);
-                    return;
-                }
+                sample_[idx(t)].pushChord(e, &chord);
+                return;
             }
             sample_[idx(t)].push(e);
             return;
@@ -356,9 +417,10 @@ notes::PluginPlay SourceBank::resolvePlugin(const notes::NoteEvent& e) const noe
 }
 
 // A PLUGIN track's full and half triggers play the track's notes (PluginPlaySource): NOTE with the event's
-// own noteId, NOTE2–8 with ids of their own, each remembered with its pitch. The trigger's Off (or the choke of that
-// one note) then ends every note it started, each on the key it sounds: the Off itself names only the trigger. A
-// track-wide AllOff / Choke forgets the track's notes. The other kinds pass as they are.
+// own noteId, NOTE2–8 with ids of their own, each remembered with its pitch. A note shorter than its trigger ends by
+// itself (endOwnNotes). The trigger's Off (or the choke of that one note) then ends every other note it started, each
+// on the key it sounds: the Off itself names only the trigger. A track-wide AllOff / Choke forgets the track's notes.
+// The other kinds pass as they are.
 void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, const notes::PluginPlay* resolved) noexcept
 {
     using notes::NoteKind;
@@ -388,19 +450,25 @@ void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, c
         }
         const auto order = pluginOrder_++;
         bool first = ! e.chordMember;
-        for (const int key : play.keys)
+        for (std::size_t k = 0; k < play.keys.size(); ++k)
         {
-            if (key < 0)
+            if (play.keys[k] < 0)
                 continue;
             notes::NoteEvent on = e;
             on.kind = NoteKind::On;
-            on.semitones = static_cast<std::int8_t>(key - 60);
-            on.velocity = static_cast<std::uint8_t>(std::clamp(play.velocity, 1, 127)); // lint-ok: MIDI velocity range
+            on.semitones = static_cast<std::int8_t>(play.keys[k] - 60);
+            on.velocity = static_cast<std::uint8_t>(
+                std::clamp(play.own.velocity(k, play.velocity), 1, 127)); // lint-ok: MIDI velocity range
             if (! first)
                 on.noteId = static_cast<std::int32_t>(0x60000000u | (pluginNoteSeq_++ & 0x1FFFFFFFu));
             first = false;
             auto& note = pluginNotes_[static_cast<std::size_t>(numPluginNotes_++)];
-            note = {e.noteId, on.noteId, order, on.semitones, e.track, e.channel};
+            note = {kWithTrigger, e.noteId, on.noteId, order, on.semitones, e.track, e.channel};
+            if (const auto length = play.own.lengths[k]; length != 0 && (e.gateFrames <= 0 || length < e.gateFrames))
+            {
+                note.endsAt = frameOf(e.frame) + length;
+                nextOwnEnd_ = std::min(nextOwnEnd_, note.endsAt);
+            }
             ++held;
             toInstrument(e.track, inst, on);
         }
@@ -620,9 +688,12 @@ void SourceBank::setStockPlayback(bool on) noexcept
     envelopes_.setStockPlayback(on);
 }
 
-void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noexcept
+void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade, bool heard) noexcept
 {
     auto& cur = instruments_[idx(track)];
+    if (fade && ! heard) // the scenes before the one being left too: the mute held their tails back
+        for (auto& f : fading_[idx(track)])
+            f.heard = false;
     if (cur == inst)
         return;
     if (cur != nullptr && carrying(track))
@@ -636,13 +707,14 @@ void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noe
     forgetPluginNotes(track); // the one leaving ends its notes itself (allNotesOff, or it is dropped)
     if (cur != nullptr && fade)
     {
-        cur->allNotesOff(0);
+        if (heard)
+            cur->allNotesOff(0);
         auto& f = fading_[idx(track)];
         if (auto* oldest = f[kFading - 1].source; oldest != nullptr && ctx_ != nullptr)
             oldest->drop(*ctx_);              // it is never rendered again: it lets go now, not when it is torn down
         for (int i = kFading - 1; i > 0; --i) // the oldest fade is dropped
             f[static_cast<std::size_t>(i)] = f[static_cast<std::size_t>(i - 1)];
-        f[0] = {cur, ctx_ != nullptr ? ctx_->ppqStart : 0.0};
+        f[0] = {cur, ctx_ != nullptr ? ctx_->ppqStart : 0.0, heard};
     }
     cur = inst;
 }
@@ -673,6 +745,15 @@ void SourceBank::exchangeTracks(int a, int b) noexcept
         else if (n.track == j)
             n.track = static_cast<std::uint8_t>(i);
     std::swap(pluginNotesOf_[i], pluginNotesOf_[j]);
+}
+
+std::uint16_t SourceBank::ownTranspose() const noexcept
+{
+    unsigned tracks = 0;
+    for (std::size_t t = 0; t < instruments_.size(); ++t)
+        if (types_[t] == notes::TrackType::Plugin && instruments_[t] != nullptr && instruments_[t]->takesTranspose())
+            tracks |= 1u << t;
+    return static_cast<std::uint16_t>(tracks);
 }
 
 void SourceBank::forget(const InstrumentSource* inst) noexcept
@@ -764,6 +845,8 @@ bool SourceBank::renderHandover(int track, InstrumentSource& inst, const BlockCo
     from.frames = kBlockFrames - f;
     from.ppqStart = splitPpq_[t];
     from.startedThisBlock = true;
+    if ((stepsMuted_ >> t & 1u) != 0)
+        from = stepsMutedAt(from);
     alignas(16) float fl[kBlockFrames];
     alignas(16) float fr[kBlockFrames];
     if (input.left)
@@ -807,10 +890,12 @@ bool SourceBank::render(int track, const float* const* in, int numIn, float* l, 
             if (numIn > model::input::kInLineR)
                 input.right = in[model::input::kInLineR];
         }
+        const bool stepsMuted = (stepsMuted_ >> t & 1u) != 0 && types_[t] == notes::TrackType::Plugin;
         if (split_[t] >= 0)
             wrote = renderHandover(track, *inst, ctx, l, r, wrote, input) || wrote;
         else
-            wrote = renderInstrument(*inst, carrying(track) ? stoppedAt(ctx) : ctx, l, r, wrote, input) || wrote;
+            wrote = renderInstrument(*inst, carrying(track) ? stoppedAt(ctx) : stepsMuted ? stepsMutedAt(ctx) : ctx, l,
+                                     r, wrote, input) || wrote;
     }
     for (auto& f : fading_[t])
     {
@@ -820,6 +905,12 @@ bool SourceBank::render(int track, const float* const* in, int numIn, float* l, 
         auto tail = ctx;
         tail.playing = tail.startedThisBlock = tail.stoppedThisBlock = false;
         tail.ppqStart = tail.ppqEnd = f.stopPpq;
+        if (! f.heard)
+        {
+            f.source->drop(tail);
+            f = {};
+            continue;
+        }
         wrote = renderInstrument(*f.source, tail, l, r, wrote) || wrote;
         if (! f.source->sounding())
             f = {};

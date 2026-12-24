@@ -7,6 +7,8 @@ what a plug-in needs beyond the CLAP headers (`third_party/clap/include`):
 |---|---|
 | `include/sixteen/screen.h` | `org.sixteen.screen/2`: the plug-in's own picture on the track's body screen |
 | `include/sixteen/audio-input.h` | Optional `org.sixteen.audio-input/1` for instruments using live audio and notes |
+| `include/sixteen/transpose.h` | Optional `org.sixteen.transpose/1` for instruments whose keys pick a chord, a step or a sound, or that play a sequence of their own |
+| `include/sixteen/sample-menu.h` | Optional `org.sixteen.sample-menu/1`: the host's BROWSE page, choosing a file for the plug-in |
 | `include/sixteen/screen-v1.h` | `org.sixteen.screen/1`, PR #16's version, frozen: for plug-ins built for it (new plug-ins use `/2`) |
 | `CMakeLists.txt` | `sp16_clap_plugin(<target> <sources>)`: a `.clap` module with the flags below, and the example |
 | `clap-entry.map` | version script: `clap_entry` is the only exported symbol |
@@ -43,11 +45,20 @@ What the host does with a plug-in:
   Read the main input and note events from the same process block. A mono port gets the stereo average.
   Missing capture, additional ports and ordinary instruments get silence. A live signal wakes the instrument.
   Store channel preferences in the plug-in and keep the instance route out of saved state.
+- **Track transpose.** The keys of a track's steps have its TRANSPOSE added. An instrument that returns a valid
+  `sixteen_plugin_transpose_t` for `SIXTEEN_EXT_TRANSPOSE` gets every key as it was written or played instead, and
+  adds the value it is given to the pitch of each note it starts: its steps, live notes and its own sequence. The host
+  calls `set_transpose` on the audio thread before the first `process` after an activation, a `reset` or a change. The
+  value is not a parameter, so keep it out of saved state.
 - **BYPASS.** A bypassed instrument is not heard and gets no notes; the first block under BYPASS chokes what it
   holds, so nothing is left sounding when BYPASS ends. Leaving the audio thread (a restart, an unmount) chokes held
   notes the same way.
 - **Restart.** `request_restart`, a latency change or a note-port change fades the output out over one block,
   stops processing on the audio thread, deactivates and re-activates on the main thread, and fades back in.
+- **Own sequencer.** An instrument that plays a pattern of its own hides the track's notes, GENERATE's included. Give it a
+  stepped parameter with two values that read SEQUENCE (or SEQUENCER, PATTERN) and NOTES, or STOP and RUN in a module
+  whose name ends in "Sequencer". The host then switches it to the notes when GENERATE is turned on, back when it is
+  turned off (unless the track has steps), and offers the same on GENERATE's screen. No extension is needed.
 - **Encoders.** The six encoders follow `remote-controls`: slots 1–6 of the current page, 7–8 with SHIFT. Without
   the extension the host pages through the automatable, visible, writable parameters six at a time.
 - **Presets.** `preset-discovery` locations of kind PLUGIN and FILE (walked for the declared file types) are
@@ -62,6 +73,11 @@ What the host does with a plug-in:
   changed render is uploaded whole, the values the plug-in changes on its own screen are read back after each input,
   and while its `knobs()` offers a bank, that bank (its tab as the page name) is what the six encoders control. A
   plug-in that has both is hosted through `/2`. Without either, the host draws its own parameter page.
+- **Sample menu.** A plug-in that plays the player's files offers `sixteen_plugin_sample_menu_t` and calls `open` of
+  `SIXTEEN_EXT_SAMPLE_MENU_HOST` while its page is open. BROWSE replaces the page at the current file, with types the
+  plug-in does not read greyed out. Each file the player loads goes to `load` as an absolute path. BROWSE stays open for
+  another until the player leaves, which returns to the plug-in's page and calls `closed`. `open` answers false while
+  the page is closed or a menu is already open, so keep a way to choose files without it.
 - **State without `state`.** A plug-in without the `state` extension but with `params.flush` keeps its settings: the
   host stores its writable parameters as PR #16 did (`params-v1:` and a JSON array of `[id, value]`) and gives them
   back by `flush` before activating it.

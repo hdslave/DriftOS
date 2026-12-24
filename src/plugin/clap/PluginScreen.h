@@ -8,7 +8,8 @@
 // canvas is its fixed 780 x 285; it has no request_redraw, so every frame is due, at the same kMinFrameMs /
 // kLoadedFrameMs cadence; a render that reports a change (or a full one) is one dirty rectangle of the whole canvas.
 // Around each input the parameter values the plug-in changed itself are taken into the instance (PR #16's before /
-// after reading: Instance::adoptPluginValues). Its knob bank is read by RemoteControls.
+// after reading: Instance::adoptPluginValues); one a finger changed counts as held until it lifts, as /1 has no
+// gestures (Instance::holdMoved). Its knob bank is read by RemoteControls.
 #pragma once
 
 #include "plugin/clap/Instance.h"
@@ -61,7 +62,7 @@ public:
 private:
     std::span<const sixteen_screen_rect_t> frameV1(std::uint32_t nowMs, bool audioLoadHigh);
     bool sendTouch(std::int32_t phase, std::int32_t x, std::int32_t y);
-    template <typename Fn> bool inputV1(Fn&& call);
+    template <typename Fn> bool inputV1(Fn&& call, bool held = false); // held: a finger rests on the canvas
     void syncExtensions();
 
     Instance& inst_;

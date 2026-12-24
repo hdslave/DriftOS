@@ -32,7 +32,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     pool_ = std::make_unique<lib::SamplePool>(*workers_);
     browser_ = std::make_unique<lib::SampleLibrary>(*workers_);
     if (! library_.empty())
-        if (auto r = browser_->setRoot(library_); ! r)
+        if (auto r = browser_->setRoot(library_, ! bootUsbRoot_.empty()); ! r)
             APP_LOG_WARN("samples", "library %s: %s", library_.string().c_str(), r.error().message.c_str());
     if (! bootUsbRoot_.empty())
     {
@@ -41,6 +41,9 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
         std::filesystem::create_directories(folder, ec);
         if (ec)
             APP_LOG_WARN("samples", "USB Samples %s: %s", folder.string().c_str(), ec.message().c_str());
+        if (const auto data = bootUsbRoot_ / "driftos-data" / library_.filename();
+            std::filesystem::equivalent(data, library_, ec) && data != library_)
+            stickLibrary_ = data;
         // Keep $Lib on the old data directory so its existing references still resolve.
         browser_->addLocation({"$Ext:DriftOSBootSamples", folder, "USB SAMPLES", false, false});
     }
@@ -62,6 +65,34 @@ std::filesystem::path SampleHost::recordingsDirectory() const
 {
     const auto root = bootUsbRoot_.empty() ? library_ : samplesDirectory();
     return root.empty() ? root : root / "Recordings";
+}
+
+std::filesystem::path SampleHost::rendersDirectory() const
+{
+    const auto root = bootUsbRoot_.empty() ? library_ : samplesDirectory();
+    return root.empty() ? root : root / "RenderedAudio";
+}
+
+namespace
+{
+std::filesystem::path moved(const std::filesystem::path& file, const std::filesystem::path& from,
+                            const std::filesystem::path& to)
+{
+    if (from.empty() || to.empty())
+        return file;
+    const auto below = file.lexically_relative(from);
+    return below.empty() || *below.begin() == ".." ? file : to / below;
+}
+} // namespace
+
+std::filesystem::path SampleHost::pathOnStick(const std::filesystem::path& file) const
+{
+    return moved(file, library_, stickLibrary_);
+}
+
+std::filesystem::path SampleHost::pathInLibrary(const std::filesystem::path& file) const
+{
+    return moved(file, stickLibrary_, library_);
 }
 
 SampleHost::~SampleHost()
@@ -157,9 +188,7 @@ void SampleHost::installSlices(int scene, int track)
     const auto at = static_cast<std::size_t>(scene * base::kTracks + track);
     const auto* buffer = tracks_->current(base::SceneIndex(scene), base::TrackIndex(track));
     const auto table = domain::slice::buildTable(sliceSettings_[at], buffer != nullptr ? buffer->frames : 0);
-    if (slicesValid_[at] && slicesSent_[at].slices == table.slices &&
-        slicesSent_[at].firstPadSlice == table.firstPadSlice &&
-        slicesSent_[at].frames == table.frames && slicesSent_[at].points == table.points)
+    if (slicesValid_[at] && slicesSent_[at] == table)
         return;
     if (! engine_->bridge().install(engine::bridge::InstallKind::SliceMap, scene, track,
                                     std::make_unique<model::slice::SliceTable>(table)))

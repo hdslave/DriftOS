@@ -70,6 +70,20 @@ TEST_CASE("mountinfo lines are parsed, escapes decoded", "[platform_linux][stora
     CHECK(m[4].options == "ro,nosuid,nodev");
 }
 
+TEST_CASE("a stick is read-only when its mount or its file system is", "[platform_linux][storage]")
+{
+    const auto readOnly = [](const std::string& mountOptions, const std::string& fileSystemOptions) {
+        const auto v = sys::removableVolumes(sys::parseMountInfo("46 30 8:1 / /media/usb1/sda1 " + mountOptions +
+                                                                 " - vfat /dev/sda1" + fileSystemOptions + "\n"));
+        REQUIRE(v.size() == 1);
+        return v.front().readOnly;
+    };
+    CHECK(readOnly("rw,noatime", " ro,fmask=0000,errors=remount-ro")); // a file-system error, after the mount
+    CHECK(readOnly("ro,noatime", " rw,fmask=0000"));
+    CHECK_FALSE(readOnly("rw,noatime", " rw,fmask=0000,errors=remount-ro")); // only what an error would do
+    CHECK_FALSE(readOnly("rw,noatime", ""));                                 // no file-system options at all
+}
+
 TEST_CASE("removable volumes: storage file systems under the media roots", "[platform_linux][storage]")
 {
     const auto v = sys::removableVolumes(sys::parseMountInfo(kMountInfo));

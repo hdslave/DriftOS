@@ -48,6 +48,8 @@ void StepKeys::setPlayStep(int step) noexcept
 
 void StepKeys::select(int scene, int pattern)
 {
+    if (scene != perf_.currentScene() && shell_.askSceneTempo(scene, pattern))
+        return;
     perf_.requestPattern(scene, pattern);
 }
 
@@ -95,6 +97,23 @@ void StepKeys::knobTurned() noexcept
     for (auto& press : presses_)
         if (press.patternStep >= 0)
             press.lockWritten = true;
+}
+
+void StepKeys::scalePad(int pad)
+{
+    auto held = shell_.takeHeldSteps();
+    for (const auto& press : presses_)
+        if (press.patternStep >= 0 && press.added)
+            held.entered[static_cast<std::size_t>(press.patternStep)] = true;
+    const bool taken = held.steps.none() || perf_.padToSteps(pad, held, 1 + std::clamp(shell_.stepEntry(), 0, 2));
+    for (auto& press : presses_)
+        if (press.patternStep >= 0)
+            (taken ? press.lockWritten : press.keepLit) = true;
+}
+
+int StepKeys::entrySlice() const
+{
+    return perf_.padMode() == domain::PadMode::Slice ? shell_.lastSlice() : -1;
 }
 
 bool StepKeys::stepKey(int key, bool pressed, bool shift)
@@ -145,7 +164,7 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
                 if (shell_.deferStepEntry())
                     press.deferredEntry = entry;
                 else
-                    press.added = perf_.setStepTrigger(scene, pattern, track, step, true, entry);
+                    press.added = perf_.setStepTrigger(scene, pattern, track, step, true, entry, entrySlice());
             }
         }
         else if (press.patternStep >= 0)
@@ -160,9 +179,12 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
                     if (target.scene != scene || target.pattern != pattern || target.track != shell_.selectedTrack() ||
                         ! shell_.deferStepEntry())
                         return false;
-                    if (perf_.setStepTrigger(scene, pattern, target.track, target.patternStep, true, target.deferredEntry))
+                    if (perf_.setStepTrigger(scene, pattern, target.track, target.patternStep, true,
+                                             target.deferredEntry, entrySlice()))
                         return false;
                 }
+                if (target.keepLit)
+                    return false;
                 perf_.setStepTrigger(target.scene, target.pattern, target.track, target.patternStep, false, 1);
             }
         }

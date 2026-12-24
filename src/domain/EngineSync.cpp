@@ -217,6 +217,7 @@ void EngineSync::installPrintScene(const model::Project& project, int scene, int
     sendAllParams(project, scene, bpm);
     auto image = engine::scene::buildSceneImage(project, scene, fx_, quirkMask_, maxSteps_);
     image->follow = {};
+    image->bpm = 0.0f; // `bpm` is the tempo: no switch takes the scene's own
     image->fx.slot.fill({}); // the dry tap precedes the inserts, so no FX instance needs preparing
     auto& strip = image->tracks[static_cast<std::size_t>(track)].strip;
     strip.mute = false;
@@ -251,12 +252,17 @@ void EngineSync::installMotion(const model::Project& project, int scene, std::ui
     }
 }
 
-void EngineSync::installArrangement(const model::Project& project)
+void EngineSync::installArrangement(const model::Project& project, std::span<const model::RowEdit> edits)
 {
+    rowEdits_.insert(rowEdits_.end(), edits.begin(), edits.end());
     auto plan = std::make_unique<engine::seq::ArrangementPlan>();
     engine::seq::buildArrangementPlan(project, *plan, maxSteps_);
+    plan->edits = rowEdits_;
     if (bridge_.install(InstallKind::Arrangement, 0, 0, std::move(plan)))
+    {
         ++stats_.arrangements;
+        rowEdits_.clear();
+    }
     else
         ++stats_.failed;
 }
@@ -330,6 +336,11 @@ bool EngineSync::setMaxPatternSteps(const model::Project& project, int steps)
 
 void EngineSync::installProject(const model::Project& project)
 {
+    // A switch still queued was the last project's: it would land after the parameters, with its scene's tempo.
+    engine::bridge::SwitchMsg cancel;
+    cancel.op = engine::bridge::SwitchOp::Cancel;
+    if (! bridge_.post(cancel))
+        ++stats_.failed;
     if (! bridge_.beginProjectPrograms())
         ++stats_.failed;
     sendAllParams(project);
@@ -345,6 +356,7 @@ void EngineSync::installProject(const model::Project& project)
             installPattern(project, s, p);
         installMotion(project, s);
     }
+    rowEdits_.clear(); // of the document before
     installArrangement(project);
     // A document starts with no pattern chain (the pattern keys' CHAIN belonged to the one that played before).
     if (! bridge_.install(InstallKind::Chain, 0, 0, std::make_unique<engine::seq::ChainPlan>()))
@@ -419,7 +431,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
     struct Controls
     {
         std::uint16_t modulation = 0, midi = 0, midiFx = 0, order = 0, plugin = 0;
-        bool analogFilter = false;
+        bool analogFilter = false, busOrder = false;
     };
     std::array<Controls, base::kScenes> controls {};
     std::array<std::bitset<engine::fxbank::kFxSlots>, base::kScenes> fxSlots {};
@@ -503,6 +515,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                 else
                     change.modulation |= bit;
             }
+            else if (s >= 0 && c.kind == Structure::InsertOrder)
+                controls[static_cast<std::size_t>(s)].busOrder = true;
             else
                 scenes |= sceneBit;
             break;
@@ -587,6 +601,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                     const auto cfg = engine::scene::afsConfigOf(scene.afs ? *scene.afs : project.settings.afs);
                     sent(bridge_.post(engine::bridge::AnalogFilterMsg {s, cfg.active, cfg.track, cfg.postFx}));
                 }
+                if (change.busOrder)
+                    sent(bridge_.post(engine::bridge::BusOrderMsg {s, scene.sendOrder, scene.masterOrder}));
                 const unsigned changed = change.modulation | change.midi | change.midiFx | change.order | change.plugin;
                 for (unsigned left = changed; left; left &= left - 1)
                 {
@@ -645,6 +661,6 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
         }
     }
     if (arrangement)
-        installArrangement(project);
+        installArrangement(project, changes.rowEdits());
 }
 } // namespace domain

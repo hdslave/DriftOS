@@ -1,26 +1,34 @@
 // STEREO IMAGE (screen `mixer.image`, parent MIXER): MASTER METER's second page, one key away (LEVELS | STEREO in the
-// footer, or a touch on MASTER METER's PHASE). Template Full, context bar menu. Knob strip STEREO IMAGE: SOURCE, RANGE,
-// PEAK HOLD, ZOOM, TRAIL, MEASURE (MasterMeterParams.h); SHIFT page MASTER · METER, as MASTER METER's. Reads view
-// "meter.stereo" (StereoImageView.h); while it is open it sends `meter.keepImage`.
+// footer, or a touch on MASTER METER's PHASE). Template Full, context bar menu. Knob strip STEREO IMAGE: SOURCE, two
+// for what the large panel shows (RANGE and PEAK HOLD for the field, ZOOM and TRAIL for the goniometer), OSCILLOSCOPE's
+// TIME and GAIN, MEASURE (MasterMeterParams.h); SHIFT page MASTER · METER, as MASTER METER's. Reads views
+// "meter.stereo" (StereoImageView.h) and "meter.scope" (ScopeView.h); while it is open it sends `meter.keepImage` and
+// `meter.keepScope` with a = 1.
 //
 // Body (canvas lpx; content y 152–632):
 //   HEADLINE y 152–236   CORRELATION (its lowest since RESET, and IN PHASE / WIDE / OUT OF PHASE), WIDTH (0 % mono,
 //                        100 % MID and SIDE equally strong, 200 % only SIDE), BALANCE, SIDE / MID (how far SIDE lies
 //                        under MID) and IN MONO (what the level loses when summed)
-//   FIELD    x 16–676    the stereo field: how loud the signal is in every direction, half a disc from −10 dBFS at its
-//                        edge to RANGE below it in its middle, the held level as a line; under it the balance
-//   SCOPE    x 688–980   the vectorscope: MID up, SIDE across, LEFT and RIGHT on its diagonals, at ZOOM; a touch on it
-//                        opens OSCILLOSCOPE (`mixer.scope`)
+//   FIELD    x 16–676    one of two pictures, a touch on it changes to the other (`meter.fieldView`), and under it the
+//                        balance:
+//              STEREO FIELD   how loud the signal is in every direction, half a disc from −10 dBFS at its edge to RANGE
+//                             below it in its middle, the held level as a line
+//              GONIOMETER     the signal's own points: MID up, SIDE across, LEFT and RIGHT on its diagonals, at ZOOM
+//   SCOPE    x 688–980   OSCILLOSCOPE's WAVE in small, of METER's signal; a touch on it opens the page (`mixer.scope`)
 //   PHASE    x 990–1264  the correlation of the whole signal and of four bands, +1 at the top
 //   the footer it shares with MASTER METER
 // The accent is sound whose left and right agree; it turns to the warning's ink and red beyond LEFT and RIGHT, where a
 // sum to mono takes it away. Readouts are refreshed 5 times a second, so they can be read.
+#include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/mixer/MasterMeterMotion.h"
 #include "gui/screens/mixer/MasterMeterParams.h"
 #include "gui/screens/mixer/MasterMeterParts.h"
 #include "gui/screens/mixer/MasterMeterRamp.h"
+#include "gui/screens/mixer/ScopeTrace.h"
+#include "gui/screens/mixer/ScopeView.h"
+#include "gui/screens/mixer/ScopeWave.h"
 #include "gui/screens/mixer/StereoField.h"
 #include "gui/screens/mixer/StereoImageView.h"
 #include "gui/screens/mixer/StereoPainter.h"
@@ -32,6 +40,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <string_view>
 
 namespace gui::screens
 {
@@ -45,32 +54,57 @@ constexpr RectF kDisc {72, 304, StereoPainter::kFieldW, StereoPainter::kFieldH};
 constexpr float kDiscX = kDisc.x + kDisc.w / 2, kDiscY = kDisc.y + kDisc.h, kRadius = StereoPainter::kFieldRadius;
 constexpr RectF kBalance {kDiscX - 136, 604, 272, 8};
 constexpr float kBalanceDb = 12; // the balance's ends
+constexpr float kSide = StereoPainter::kScopeSide, kDiamondY = 284; // the goniometer's, in the disc's place
 constexpr RectF kScope {688, 246, 292, 334};
-constexpr RectF kDiamond {704, 288, StereoPainter::kScopeSide, StereoPainter::kScopeSide};
+constexpr RectF kWave {702.4f, 288, 264, 256}; // whole pixels on the panel: 165 columns, two lanes of 80
 constexpr RectF kPhase {990, 246, 274, 334};
 constexpr float kLaneX = 1032, kLaneStep = 48, kLaneW = 24, kLaneTop = 296, kLaneBottom = 512;
 constexpr float kWide = 0.25f; // a correlation under this is WIDE; under kPhaseCaution, OUT OF PHASE
 constexpr double kReadoutMs = 200.0;
 
+bool goniometerShown(ScreenHost* host) noexcept
+{
+    return meterValue(host, "meter.fieldView") >= 0.5f;
+}
 struct Settings
 {
-    float rangeDb = 36, holdSeconds = 2, zoomDb = kZoomAuto, trailSeconds = 0.5f;
-    float signature = 0; // changes when any knob does
+    bool goniometer = false;
+    float source = 0, rangeDb = 36, holdSeconds = 2, zoomDb = kZoomAuto, trailSeconds = 0.5f;
+    double seconds = 0.02; // OSCILLOSCOPE's
+    float gainDb = kZoomAuto;
+    int trigger = 0;
+    bool operator==(const Settings&) const = default;
 };
 Settings settingsOf(ScreenHost* host) noexcept
 {
-    const float s = meterValue(host, "meter.source"), r = meterValue(host, "meter.field"),
-                h = meterValue(host, "meter.hold"), z = meterValue(host, "meter.zoom"),
-                t = meterValue(host, "meter.trail");
-    return {meterRangeDb(r), meterHoldSeconds(h), meterZoomDb(z), meterTrailSeconds(t),
-            s + 10 * r + 100 * h + 1000 * z + 10000 * t};
+    const auto knob = [host](std::string_view key) { return meterValue(host, key); };
+    return {goniometerShown(host),
+            knob("meter.source"),
+            meterRangeDb(knob("meter.field")),
+            meterHoldSeconds(knob("meter.hold")),
+            meterZoomDb(knob("meter.zoom")),
+            meterTrailSeconds(knob("meter.trail")),
+            scopeSeconds(knob("meter.scopeTime")),
+            scopeGainDb(knob("meter.scopeGain")),
+            scopeTrigger(knob("meter.scopeTrigger"))};
 }
 std::uint32_t phaseInk(const tokens::Palette& p, float correlation) noexcept
 {
     return correlation >= kWide ? p.play : correlation >= kPhaseCaution ? p.warn : p.rec;
 }
 
-class StereoImagePage final : public Widget
+constexpr StripSpec kFieldStrip {
+    .tab = "STEREO IMAGE",
+    .columns = {"meter.source", "meter.field", "meter.hold", "meter.scopeTime", "meter.scopeGain", "meter.measure"},
+    .shiftColumns = {"project.masterVolume", "afs.active", "afs.drive", "afs.hpCutoff", "meter.output"},
+    .shiftTab = "MASTER \xC2\xB7 METER"};
+constexpr StripSpec kGoniometerStrip {
+    .tab = kFieldStrip.tab,
+    .columns = {"meter.source", "meter.zoom", "meter.trail", "meter.scopeTime", "meter.scopeGain", "meter.measure"},
+    .shiftColumns = kFieldStrip.shiftColumns,
+    .shiftTab = kFieldStrip.shiftTab};
+
+class StereoImagePage final : public Widget, public StripOwner
 {
 public:
     explicit StereoImagePage(const BodyArgs& a) noexcept : host_(a.host), bounds_(a.bounds) {}
@@ -82,13 +116,14 @@ public:
         const View* v = view();
         static const View kEmpty {};
         const View& now = v != nullptr ? *v : kEmpty;
+        const ScopeView& traces = wave();
         const auto s = settingsOf(host_);
         drawnSerial_ = now.serial;
-        drawnSettings_ = s.signature;
-        step(ctx, now, s);
+        step(ctx, now, traces, s);
+        drawnSettings_ = s;
         headline(dl, ctx, read_);
         field(dl, ctx, now, s);
-        scope(dl, ctx, now);
+        scope(dl, ctx, traces, s);
         phase(dl, ctx);
         footer(dl, ctx, {Page::Stereo, now.live, now.accumulating, now.paused, now.programSeconds});
     }
@@ -97,7 +132,13 @@ public:
     {
         keepAlive(nowMs);
         const View* v = view();
-        return (v != nullptr && v->serial != drawnSerial_) || moving_ || settingsOf(host_).signature != drawnSettings_;
+        return (v != nullptr && v->serial != drawnSerial_) || wave().serial != drawnScope_ || moving_ || gainMoving_ ||
+               settingsOf(host_) != drawnSettings_;
+    }
+
+    const StripSpec* contextualStrip() const override
+    {
+        return goniometerShown(host_) ? &kGoniometerStrip : nullptr;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -105,24 +146,34 @@ public:
         if (host_ == nullptr || ! touch::isTouch(e) || e.value != touch::kDown)
             return false;
         const float x = touch::x(e), y = touch::y(e);
-        if (! contains(kScope, x, y))
+        if (contains(kScope, x, y))
+            host_->open("mixer.scope");
+        else if (contains(kField, x, y))
+            host_->values().set("meter.fieldView", 0, goniometerShown(host_) ? 0.0f : 1.0f);
+        else
             return footerTouch(*host_, Page::Stereo, x, y);
-        host_->open("mixer.scope");
         return true;
     }
 
 private:
     const View* view() const { return host_ != nullptr ? host_->viewAs<View>(kStereoImageView) : nullptr; }
+    const ScopeView& wave() const
+    {
+        static const ScopeView kSilent {};
+        const auto* v = host_ != nullptr ? host_->viewAs<ScopeView>(kScopeView) : nullptr;
+        return v != nullptr ? *v : kSilent;
+    }
     void keepAlive(double nowMs) const
     {
         if (host_ == nullptr || nowMs - keptAliveMs_ < kKeepAliveMs)
             return;
         keptAliveMs_ = nowMs;
         host_->command({"meter.keepImage"});
+        host_->command({"meter.keepScope", 1});
     }
 
     // The pictures and the marks, on to this frame's time.
-    void step(const UiContext& ctx, const View& v, const Settings& s) const
+    void step(const UiContext& ctx, const View& v, const ScopeView& w, const Settings& s) const
     {
         const auto& p = ctx.palette;
         const double elapsed = ctx.nowMs - steppedMs_;
@@ -133,6 +184,9 @@ private:
                         opaque(p.rec), p.outlined},
                        1.0f / pixelOf(ctx), s.rangeDb);
         setPhaseRamp(phase_, p);
+        if (s.goniometer != drawnSettings_.goniometer)
+            painter_.clearScope(); // the light of its last look would stay, or keep the page drawing
+        stepWave(ctx, w, s);
         if (elapsed == 0.0)
             return;
         const bool snap = elapsed < 0.0 || elapsed > MasterMeterMotion::kStallMs;
@@ -142,7 +196,8 @@ private:
             field_.clear();
         programSeconds_ = v.programSeconds;
         field_.step(v, ctx.nowMs, s.holdSeconds);
-        painter_.field(field_);
+        if (! s.goniometer)
+            painter_.field(field_);
         // AUTO ZOOM: the peaks reach 85 % of the way to the edge; back at once from a louder one, forward slowly.
         if (s.zoomDb != kZoomAuto)
             zoomDb_ = snap ? s.zoomDb : zoomDb_ + (s.zoomDb - zoomDb_) * (1.0f - std::exp(-12.0f * seconds));
@@ -152,7 +207,8 @@ private:
             const float aim = std::clamp(20.0f * std::log10(0.85f / std::max(reach_, 1e-4f)), 0.0f, 36.0f);
             zoomDb_ = snap || aim < zoomDb_ ? aim : zoomDb_ + (aim - zoomDb_) * (1.0f - std::exp(-3.0f * seconds));
         }
-        painter_.scope(field_, v.pointFull, std::pow(10.0f, zoomDb_ / 20.0f), seconds, s.trailSeconds);
+        if (s.goniometer)
+            painter_.scope(field_, v.pointFull, std::pow(10.0f, zoomDb_ / 20.0f), seconds, s.trailSeconds);
         moving_ = field_.moving() || painter_.glowing();
         const auto glide = [&](Glide& g, float target) {
             if (snap)
@@ -171,6 +227,30 @@ private:
         }
     }
 
+    // OSCILLOSCOPE's wave. While it stands it is new on every second picture at most: finding where noise stands costs
+    // more than the rest of the page. A knob, another signal and another size of the screen are followed at once.
+    void stepWave(const UiContext& ctx, const ScopeView& w, const Settings& s) const
+    {
+        const double elapsed = ctx.nowMs - wavedMs_;
+        const bool snap = elapsed < 0.0 || elapsed > MasterMeterMotion::kStallMs || w.first != take_;
+        const int columns = waveColumns(ctx);
+        if (waveNew_ && ! snap && ! trace_.rolling() && trace_.end() == columns && s == drawnSettings_)
+        {
+            waveNew_ = false;
+            return;
+        }
+        waveNew_ = true;
+        wavedMs_ = ctx.nowMs;
+        take_ = w.first;
+        drawnScope_ = w.serial;
+        trace_.step(w, {s.seconds, columns, s.trigger, gain_.linear() * kWave.h / 4 / pixelOf(ctx)});
+        const auto seconds = static_cast<float>(std::clamp(elapsed, 0.0, MasterMeterMotion::kStallMs) * 0.001);
+        gainMoving_ = gain_.glide(s.gainDb, trace_.peak(), kAutoReach, seconds, snap);
+    }
+    static int waveColumns(const UiContext& ctx) noexcept
+    {
+        return static_cast<int>(std::lround(kWave.w / pixelOf(ctx)));
+    }
     bool other(const View& v) const noexcept
     {
         return v.tap != read_.tap || v.output != read_.output || v.outputTrack != read_.outputTrack;
@@ -256,11 +336,34 @@ private:
         const auto& p = ctx.palette;
         const float px = pixelOf(ctx);
         draw::plotPanel(dl, p, kField, tokens::radiusM);
-        dl.text(kField.x + 12, CapMid {kHeadY}, Align::Left, TextStyleId::Label, p.text2, "STEREO FIELD");
-        dl.text(kField.x + 12 + ctx.measure(TextStyleId::Label, "STEREO FIELD") + 10, CapMid {kHeadY}, Align::Left,
-                TextStyleId::Label, p.text3, "dBFS");
+        // The panel's two pictures, the one it shows brighter.
+        float x = kField.x + 12;
+        for (const bool second : {false, true})
+        {
+            const std::string_view name = second ? "GONIOMETER" : "STEREO FIELD";
+            dl.text(x, CapMid {kHeadY}, Align::Left, TextStyleId::Label, second == s.goniometer ? p.text1 : p.text3,
+                    name);
+            x += ctx.measure(TextStyleId::Label, name) + 16;
+        }
         dl.text(kField.right() - 10, CapMid {kHeadY}, Align::Right, TextStyleId::Label, p.text2,
                 meterSourceName(v.tap, v.output, v.outputTrack));
+        if (s.goniometer)
+            goniometer(dl, ctx);
+        else
+            directions(dl, ctx, s);
+        // The balance: RIGHT over LEFT, ± 12 dB.
+        dl.fill(kBalance, laneInk(p), 2);
+        const float mid = kBalance.x + kBalance.w / 2, cy = kBalance.y + kBalance.h / 2;
+        dl.fill({snapped(mid - px / 2, px), kBalance.y - 4, px, kBalance.h + 8}, withAlpha(p.text1, 0x70u));
+        dl.text(kBalance.x - 10, CapMid {cy}, Align::Right, TextStyleId::Label, p.text3, "L");
+        dl.text(kBalance.right() + 10, CapMid {cy}, Align::Left, TextStyleId::Label, p.text3, "R");
+        if (v.levelValid)
+            dl.fill({mid + balance_.at * (kBalance.w / 2 - 4) - 4, kBalance.y - 4, 8, kBalance.h + 8}, p.accent, 2);
+    }
+
+    void directions(DrawList& dl, const UiContext& ctx, const Settings& s) const
+    {
+        const auto& p = ctx.palette;
         dl.image(kDisc, painter_.fieldImage(), opacityOf(p));
         // The directions: LEFT and RIGHT where only they sound, OUT OF PHASE beyond them.
         const float at = (kRadius + 14) * 0.70710678f;
@@ -281,39 +384,74 @@ private:
             const float r = kRadius * (1 + (db - StereoPainter::kFieldTopDb) / s.rangeDb) * 0.70710678f;
             if (r < 0.2f * kRadius)
                 break; // too near the middle to read
-            std::snprintf(t, sizeof t, "\xE2\x88\x92%ld", std::lround(-db));
+            std::snprintf(t, sizeof t, db == StereoPainter::kFieldTopDb ? "\xE2\x88\x92%ld dBFS" : "\xE2\x88\x92%ld",
+                          std::lround(-db));
             dl.text(kDiscX + r + 6, CapMid {kDiscY - r + 9}, Align::Left, TextStyleId::Caption, p.text3, t);
         }
-        // The balance: RIGHT over LEFT, ± 12 dB.
-        dl.fill(kBalance, laneInk(p), 2);
-        const float mid = kBalance.x + kBalance.w / 2, cy = kBalance.y + kBalance.h / 2;
-        dl.fill({snapped(mid - px / 2, px), kBalance.y - 4, px, kBalance.h + 8}, withAlpha(p.text1, 0x70u));
-        dl.text(kBalance.x - 10, CapMid {cy}, Align::Right, TextStyleId::Label, p.text3, "L");
-        dl.text(kBalance.right() + 10, CapMid {cy}, Align::Left, TextStyleId::Label, p.text3, "R");
-        if (v.levelValid)
-            dl.fill({mid + balance_.at * (kBalance.w / 2 - 4) - 4, kBalance.y - 4, 8, kBalance.h + 8}, p.accent, 2);
+    }
+
+    void goniometer(DrawList& dl, const UiContext& ctx) const
+    {
+        const auto& p = ctx.palette;
+        const float px = pixelOf(ctx);
+        const RectF diamond {snapped(kDiscX - kSide / 2, px), snapped(kDiamondY, px), kSide, kSide};
+        dl.image(diamond, painter_.scopeImage(), opacityOf(p));
+        dl.text(diamond.x + 56, CapMid {diamond.y + 56}, Align::Centre, TextStyleId::BodyStrong, p.text1, "L");
+        dl.text(diamond.right() - 56, CapMid {diamond.y + 56}, Align::Centre, TextStyleId::BodyStrong, p.text1, "R");
+        const float y = kBalance.y + kBalance.h / 2;
+        dl.text(kField.x + 12, CapMid {y}, Align::Left, TextStyleId::Label, p.text3, "ZOOM");
+        char t[24];
+        const long zoom = std::lround(zoomDb_);
+        std::snprintf(t, sizeof t, zoom > 0 ? "+%ld dB" : "%ld dB", zoom);
+        dl.text(kField.x + 12 + ctx.measure(TextStyleId::Label, "ZOOM") + 10, CapMid {y}, Align::Left,
+                TextStyleId::Label, p.text2, t);
     }
 
     // ---- SCOPE -------------------------------------------------------------------------------------------------
-    void scope(DrawList& dl, const UiContext& ctx, const View&) const
+    // OSCILLOSCOPE's WAVE, a lane each for its two traces, at its TIME, GAIN and TRIGGER.
+    void scope(DrawList& dl, const UiContext& ctx, const ScopeView& v, const Settings& s) const
     {
         const auto& p = ctx.palette;
+        const float px = pixelOf(ctx);
         draw::plotPanel(dl, p, kScope, tokens::radiusM);
-        dl.text(kScope.x + 14, CapMid {kHeadY}, Align::Left, TextStyleId::Label, p.text2, "VECTORSCOPE");
+        dl.text(kScope.x + 14, CapMid {kHeadY}, Align::Left, TextStyleId::Label, p.text2, "OSCILLOSCOPE");
         // It opens: two corners pulled apart.
-        const float px = pixelOf(ctx), side = 5 * px, right = snapped(kScope.right() - 14, px);
+        const float side = 5 * px, right = snapped(kScope.right() - 14, px);
         const float top = snapped(kHeadY - 7, px), bottom = top + 9 * px, left = right - 9 * px;
         for (const RectF r : {RectF {right - side, top, side, px}, RectF {right - px, top, px, side},
                               RectF {left, bottom - px, side, px}, RectF {left, bottom - side, px, side}})
             dl.fill(r, p.text3);
-        dl.image(kDiamond, painter_.scopeImage(), opacityOf(p));
-        dl.text(kDiamond.x + 44, CapMid {kDiamond.y + 44}, Align::Centre, TextStyleId::BodyStrong, p.text1, "L");
-        dl.text(kDiamond.right() - 44, CapMid {kDiamond.y + 44}, Align::Centre, TextStyleId::BodyStrong, p.text1, "R");
+        // The divisions the page names (from the trigger on, or back from NOW), and each lane's zero.
+        for (int d = trace_.rolling() ? 2 : 1; d < 10; d += 2)
+            dl.fill({snapped(kWave.x + kWave.w * static_cast<float>(d) / 10 - px / 2, px), kWave.y, px, kWave.h},
+                    withAlpha(p.border, p.outlined ? 0x34u : 0x58u));
+        const float column = kWave.w / static_cast<float>(waveColumns(ctx));
+        for (int t = 0; t < ScopeView::kTraces; ++t)
+        {
+            const RectF lane {kWave.x, kWave.y + static_cast<float>(t) * kWave.h / 2, kWave.w, kWave.h / 2};
+            dl.fill({lane.x, snapped(lane.y + lane.h / 2 - px / 2, px), lane.w, px}, withAlpha(p.text1, 0x38u));
+            scopeCurve(dl, trace_, t, lane, scopeInk(host_, p, v, t), gain_.linear(), px, column);
+        }
+        // Whose they are, in their inks, and TIME.
+        const float y = kScope.bottom() - 16;
+        float x = kScope.x + 14;
+        const auto say = [&](std::string_view text, std::uint32_t ink)
+        {
+            dl.text(x, CapMid {y}, Align::Left, TextStyleId::Label, ink, text);
+            x += ctx.measure(TextStyleId::Label, text) + 10;
+        };
+        const auto name = [&v](int t)
+        {
+            const auto& trace = v.traces[static_cast<std::size_t>(t)];
+            return meterSignalName(trace.signal, trace.track);
+        };
+        if (! v.paired)
+            say(name(0), p.text2);
+        for (int t = 0; t < ScopeView::kTraces; ++t)
+            say(v.paired ? name(t) : t == 0 ? "L" : "R", scopeInk(host_, p, v, t));
         char t[24];
-        const long zoom = std::lround(zoomDb_);
-        std::snprintf(t, sizeof t, zoom > 0 ? "+%ld dB" : "%ld dB", zoom);
-        dl.text(kScope.right() - 14, CapMid {kScope.bottom() - 16}, Align::Right, TextStyleId::Label, p.text2, t);
-        dl.text(kScope.x + 14, CapMid {kScope.bottom() - 16}, Align::Left, TextStyleId::Label, p.text3, "ZOOM");
+        std::snprintf(t, sizeof t, "%ld ms", std::lround(1000 * s.seconds));
+        dl.text(kScope.right() - 14, CapMid {y}, Align::Right, TextStyleId::Label, p.text2, t);
     }
 
     // ---- PHASE -------------------------------------------------------------------------------------------------
@@ -350,17 +488,20 @@ private:
 
     ScreenHost* host_ = nullptr;
     RectF bounds_ {};
-    mutable std::uint64_t drawnSerial_ = ~0ull;
-    mutable float drawnSettings_ = -1;
-    mutable double keptAliveMs_ = -1e18, steppedMs_ = -1e18, readMs_ = -1e18, programSeconds_ = 0.0;
+    mutable std::uint64_t drawnSerial_ = ~0ull, drawnScope_ = ~0ull, take_ = ~0ull;
+    mutable Settings drawnSettings_ {};
+    mutable double keptAliveMs_ = -1e18, steppedMs_ = -1e18, wavedMs_ = -1e18, readMs_ = -1e18, programSeconds_ = 0.0;
     mutable StereoField field_;
     mutable StereoPainter painter_;
+    mutable ScopeTrace trace_;
+    mutable ScopeGain gain_;
     mutable MasterMeterRamp phase_;
     mutable std::array<Glide, View::kSignals> bands_ {};
     mutable Glide balance_;
     mutable float zoomDb_ = 0.0f, reach_ = 0.0f;
     mutable View read_ {}; // refreshed every kReadoutMs
-    mutable bool moving_ = false;
+    mutable bool moving_ = false, gainMoving_ = false;
+    mutable bool waveNew_ = false; // the last picture's
 };
 
 std::unique_ptr<Widget> makeStereoImagePage(const ScreenSpec&, const BodyArgs& a)
@@ -368,11 +509,6 @@ std::unique_ptr<Widget> makeStereoImagePage(const ScreenSpec&, const BodyArgs& a
     return std::make_unique<StereoImagePage>(a);
 }
 
-constexpr StripSpec kStereoStrip {
-    .tab = "STEREO IMAGE",
-    .columns = {"meter.source", "meter.field", "meter.hold", "meter.zoom", "meter.trail", "meter.measure"},
-    .shiftColumns = {"project.masterVolume", "afs.active", "afs.drive", "afs.hpCutoff", "meter.output"},
-    .shiftTab = "MASTER \xC2\xB7 METER"};
 } // namespace
 
 void registerStereoImage(ScreenRegistry& screens, BodyRegistry& bodies)
@@ -385,6 +521,6 @@ void registerStereoImage(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = {},
                             .bodyComponent = "StereoImagePage",
-                            .strip = kStereoStrip});
+                            .strip = kFieldStrip});
 }
 } // namespace gui::screens

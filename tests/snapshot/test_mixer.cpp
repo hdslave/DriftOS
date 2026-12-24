@@ -15,6 +15,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -262,23 +266,38 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
         // The upper edge of the larger mute target used to be part of the fader.
         const float volume = fx.values.get("track.volume", scope);
         const float edgeY = 371 * gui::touch::kToCanvas;
+        const int selected = fx.shell->state().selectedTrack;
+        REQUIRE(selected != 16);
         touch(cx, edgeY, gui::touch::kDown);
+        CHECK(fx.values.get("track.mute", scope) == 1); // on the touch, not the lift
         touch(cx, edgeY, gui::touch::kUp);
-        CHECK(fx.shell->state().selectedTrack == 16);
         CHECK(fx.values.get("track.mute", scope) == 1);
         CHECK(fx.values.get("track.volume", scope) == volume);
         touch(cx, chipY, gui::touch::kDown);
-        touch(cx, chipY, gui::touch::kUp, 550);
-        CHECK(fx.values.get("track.solo", scope) == 1);
-        fx.shell->state().shift = true;
-        touch(cx, chipY, gui::touch::kDown);
-        touch(cx, chipY, gui::touch::kUp);
+        touch(cx, chipY, gui::touch::kDrag, 900);
+        touch(cx, chipY, gui::touch::kUp, 900);
+        CHECK(fx.values.get("track.mute", scope) == 0); // a long hold is the same one toggle, and no solo
         CHECK(fx.values.get("track.solo", scope) == 0);
+        fx.shell->state().shift = true;
+        for (const float want : {1.0f, 0.0f})
+        {
+            touch(cx, chipY, gui::touch::kDown);
+            CHECK(fx.values.get("track.solo", scope) == want);
+            touch(cx, chipY, gui::touch::kUp);
+            CHECK(fx.values.get("track.solo", scope) == want);
+        }
+        CHECK(fx.values.get("track.mute", scope) == 0);
         fx.shell->state().shift = false;
+        // The finger slides over the meter: the mute stays, the fader does not move.
         touch(cx, chipY, gui::touch::kDown);
         touch(cx, chipY - 80, gui::touch::kDrag);
-        touch(cx, chipY, gui::touch::kUp);
+        touch(cx, chipY - 160, gui::touch::kDrag);
+        touch(cx, chipY, gui::touch::kUp, 550);
         CHECK(fx.values.get("track.mute", scope) == 1);
+        CHECK(fx.values.get("track.solo", scope) == 0);
+        CHECK(fx.values.get("track.volume", scope) == volume);
+        CHECK(fx.shell->state().selectedTrack == selected);
+        fx.shell->selectTrack(16);
         // Track 16 is selected: a touch at the top of its meter moves nothing, the drag down carries the fader to 0.
         touch(cx, layout.meter.y + 1, gui::touch::kDown);
         CHECK(fx.values.get("track.volume", scope) == volume);
@@ -312,6 +331,13 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
         meters.trackPeak[10] = {0.23f, 0.19f};
         meters.sendPeak = {0.12f, 0.10f};
         meters.masterPeak = {0.84f, 0.73f};
+        meters.trackHold[0] = {0.38f, 0.31f};
+        meters.trackHold[1] = {1.13f, 0.62f};
+        meters.trackHold[2] = {0.14f, 0.12f};
+        meters.trackHold[4] = {0.47f, 0.43f};
+        meters.trackHold[10] = {0.29f, 0.24f};
+        meters.sendHold = {0.15f, 0.12f};
+        meters.masterHold = {0.91f, 0.80f};
         fx.shell->feeds().supply(meters, {});
         fx.values.set("track.mute", state.trackScope(6), 1);
         fx.values.set("track.volume", state.trackScope(2), 88);
@@ -439,6 +465,104 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
     }
 }
 
+namespace
+{
+// The parts of the peak readout about x = cx, from left to right.
+std::vector<const gui::DrawCmd*> readoutParts(const gui::DrawList& dl, float cx)
+{
+    std::vector<const gui::DrawCmd*> parts;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text && gui::baseTextStyle(c.style) == gui::TextStyleId::Caption &&
+            std::abs(c.rect.x - cx) < 26 && dl.textOf(c).find_first_not_of("+-.0123456789\xE2\x88\x9E") == std::string_view::npos)
+            parts.push_back(&c);
+    std::sort(parts.begin(), parts.end(), [](const auto* a, const auto* b) { return a->rect.x < b->rect.x; });
+    return parts;
+}
+std::string readout(const gui::DrawList& dl, float cx)
+{
+    std::string text;
+    for (const auto* c : readoutParts(dl, cx))
+        text += dl.textOf(*c);
+    return text;
+}
+float readoutX(int track)
+{
+    const auto meter = gui::ChannelStrip::mixerLayout(track, true, true).meter;
+    return meter.x + meter.w / 2;
+}
+constexpr float kSendReadoutX = 1164.8f, kMasterReadoutX = 1235.2f; // over the bus pair's wells
+float amplitude(double db) { return static_cast<float>(std::pow(10.0, db / 20.0)); }
+} // namespace
+
+TEST_CASE("snapshot.mixer: a changing peak readout keeps every figure in its place", "[snapshot][wide-mixer][readout]")
+{
+    const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light,
+                               gui::theme::Skin::Dark, gui::theme::Skin::Noir);
+    CAPTURE(static_cast<int>(skin));
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = skin;
+    REQUIRE(fx.shell->open("mixer"));
+    const float track = readoutX(7), master = kMasterReadoutX;
+    const auto show = [&](double db) -> const gui::DrawList& {
+        gui::MeterSnapshot m;
+        m.trackHold[6] = {amplitude(db), 0};
+        m.masterHold = {0, amplitude(db)};
+        fx.shell->feeds().supply(m, gui::PlayheadSnapshot {});
+        return fx.settle();
+    };
+    // The places, counted from the point: where the first number put them.
+    std::map<int, float> places[2];
+    float left = 1e9f, right = 0;
+    for (int tenths = -599; tenths <= 119; tenths += tenths < -120 ? 7 : 1)
+    {
+        const double db = tenths / 10.0;
+        char text[16];
+        std::snprintf(text, sizeof text, db < 0 ? "%.1f" : "+%.1f", db);
+        CAPTURE(text);
+        const auto& dl = show(db);
+        for (const int bus : {0, 1})
+        {
+            const float cx = bus ? master : track;
+            REQUIRE(readout(dl, cx) == text);
+            const auto parts = readoutParts(dl, cx);
+            REQUIRE(parts.size() == std::strlen(text));
+            const int point = static_cast<int>(std::strchr(text, '.') - text);
+            for (std::size_t i = 1; i < parts.size(); ++i) // the sign stands left of the first figure
+            {
+                const auto [place, first] = places[bus].try_emplace(static_cast<int>(i) - point, parts[i]->rect.x);
+                CHECK(parts[i]->rect.x == place->second);
+                CHECK(parts[i]->rect.x > parts[i - 1]->rect.x + 5);
+            }
+            left = std::min(left, parts.front()->rect.x - cx);
+            right = std::max(right, parts.back()->rect.x - cx);
+        }
+    }
+    CHECK(places[0].size() == 4); // tens, units, point, tenths
+    CHECK(left - 3 > -24);        // inside the 48 units of a bus column, and of a strip
+    CHECK(right + 5 < 24);
+
+    // On the panel's pixels: what two numbers share does not change, and the rest does.
+    const auto pixels = [&](double db) { return snapshot::render(show(db), 800, 480); };
+    const auto column = [&](int place) { return static_cast<int>(places[0].at(place) * 0.625f); };
+    const int row = static_cast<int>(gui::ChannelStrip::mixerLayout(7, true, true).meter.y * 0.625f) - 14;
+    const auto changed = [&](const auto& a, const auto& b, int x0, int x1) {
+        int n = 0;
+        for (int y = row; y < row + 13; ++y)
+            for (int x = x0; x < x1; ++x)
+                n += a.px[static_cast<std::size_t>(y * a.w + x)] != b.px[static_cast<std::size_t>(y * b.w + x)];
+        return n;
+    };
+    const int start = static_cast<int>(track * 0.625f) - 17, end = start + 34;
+    const auto a = pixels(-14.4), b = pixels(-14.1), c = pixels(-11.4), d = pixels(-4.4);
+    const int tenth = (column(0) + column(1)) / 2 + 1, unit = (column(-1) + column(-2)) / 2 + 1;
+    CHECK(changed(a, b, start, tenth) == 0);
+    CHECK(changed(a, b, tenth, end) > 0);
+    CHECK(changed(a, c, start, unit) == 0);
+    CHECK(changed(a, c, unit, column(0) - 1) > 0);
+    CHECK(changed(a, c, column(0) - 1, end) == 0);
+    CHECK(changed(a, d, unit, end) == 0);
+}
+
 TEST_CASE("snapshot.mixer: the peak readouts show the engine's held peaks (freesp16)", "[snapshot]")
 {
     snapshot::ShellFixture fx;
@@ -450,16 +574,21 @@ TEST_CASE("snapshot.mixer: the peak readouts show the engine's held peaks (frees
     m.masterHold = {0.1f, 0.1f};      // −20.0 dB
     fx.shell->feeds().supply(m, gui::PlayheadSnapshot {});
     const auto& dl = fx.settle();
-    std::vector<std::string> texts;
-    for (const auto& c : dl.commands())
-        if (c.op == gui::DrawCmd::Op::Text)
-            texts.emplace_back(dl.textOf(c));
-    const auto has = [&](std::string_view t) { return std::find(texts.begin(), texts.end(), t) != texts.end(); };
-    CHECK(has("-6.0"));
-    CHECK(has("-0.9"));
-    CHECK(has("+1.6"));
-    CHECK(has("-20.0"));
-    CHECK(has("-\xE2\x88\x9E")); // the silent tracks and SEND
+    CHECK(readout(dl, readoutX(1)) == "-6.0");
+    CHECK(readout(dl, readoutX(2)) == "-0.9");
+    CHECK(readout(dl, readoutX(3)) == "+1.6");
+    CHECK(readout(dl, kMasterReadoutX) == "-20.0");
+    CHECK(readout(dl, readoutX(4)) == "-\xE2\x88\x9E"); // the silent tracks and SEND
+    CHECK(readout(dl, kSendReadoutX) == "-\xE2\x88\x9E");
+
+    // A level that is no number (a faulty plug-in's) has no point to stand by.
+    for (const float bad : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()})
+    {
+        m.trackHold[0] = {bad, bad};
+        m.masterHold = {bad, bad};
+        fx.shell->feeds().supply(m, gui::PlayheadSnapshot {});
+        CHECK(fx.settle().commands().size() > 100);
+    }
 }
 
 namespace
@@ -480,6 +609,99 @@ struct Toucher
     }
 };
 } // namespace
+
+TEST_CASE("snapshot.mixer: a number mutes its track and never selects it, on every pixel around it",
+          "[snapshot][wide-mixer][mute-numbers]")
+{
+    snapshot::ShellFixture fx(false);
+    REQUIRE(fx.shell->open("mixer"));
+    fx.settle();
+    auto& state = fx.shell->state();
+    const Toucher touch {fx};
+    constexpr float px = gui::touch::kToCanvas;
+    fx.shell->selectTrack(3);
+    // The numbers' band in panel pixels: from the meters' foot to the strips' end, tracks 1 to 16 without a gap.
+    const auto first = gui::ChannelStrip::numberHit(1), last = gui::ChannelStrip::numberHit(base::kTracks);
+    const auto pixel = [](float canvas) { return static_cast<int>(std::ceil(canvas / px - 0.01f)); };
+    const int x0 = pixel(first.x), x1 = pixel(last.right()), y0 = pixel(first.y), y1 = pixel(first.bottom());
+    REQUIRE(x1 - x0 == 36 * base::kTracks);
+    REQUIRE(y1 - y0 >= 33);
+    int wrongTrack = 0, selected = 0;
+    for (int x = x0; x < x1; ++x)
+        for (const int y : {y0, (y0 + y1) / 2, y1 - 1})
+        {
+            const auto scope = state.trackScope((x - x0) / 36 + 1);
+            const float before = fx.values.get("track.mute", scope);
+            touch(static_cast<float>(x) * px, static_cast<float>(y) * px, gui::touch::kDown);
+            wrongTrack += fx.values.get("track.mute", scope) == before;
+            touch(static_cast<float>(x) * px, static_cast<float>(y) * px, gui::touch::kUp);
+            selected += state.selectedTrack != 3;
+        }
+    CHECK(wrongTrack == 0);
+    CHECK(selected == 0);
+    // One pixel higher is the meter: it still selects, and mutes nothing.
+    const auto scope = state.trackScope(5);
+    const float before = fx.values.get("track.mute", scope);
+    const auto meter = gui::ChannelStrip::mixerLayout(5, true, true).meter;
+    touch(meter.x + meter.w / 2, static_cast<float>(y0 - 1) * px, gui::touch::kDown);
+    touch(meter.x + meter.w / 2, static_cast<float>(y0 - 1) * px, gui::touch::kUp);
+    CHECK(state.selectedTrack == 5);
+    CHECK(fx.values.get("track.mute", scope) == before);
+}
+
+TEST_CASE("snapshot.mixer: holding a number never solos, and TOUCH BUTTON RESPONSE ON RELEASE waits for the lift",
+          "[snapshot][wide-mixer][mute-numbers]")
+{
+    snapshot::ShellFixture fx(false);
+    const bool release = GENERATE(false, true);
+    const bool wasMuted = GENERATE(false, true);
+    CAPTURE(release, wasMuted);
+    fx.values.set("ui.touchRelease", 0, release ? 1.0f : 0.0f);
+    REQUIRE(fx.shell->open("mixer"));
+    fx.settle();
+    auto& state = fx.shell->state();
+    const Toucher touch {fx};
+    fx.shell->selectTrack(3);
+    const auto scope = state.trackScope(7);
+    const auto r = gui::ChannelStrip::numberHit(7);
+    const float x = r.x + r.w / 2, y = r.y + r.h / 2;
+    const auto mute = [&] { return fx.values.get("track.mute", scope) >= 0.5f; };
+    const auto solo = [&] { return fx.values.get("track.solo", scope) >= 0.5f; };
+    fx.values.set("track.mute", scope, wasMuted ? 1.0f : 0.0f);
+
+    touch(x, y, gui::touch::kDown);
+    CHECK(mute() == (release ? wasMuted : ! wasMuted));
+    touch(x, y, gui::touch::kUp);
+    CHECK(mute() == ! wasMuted);
+    CHECK_FALSE(solo());
+    fx.values.set("track.mute", scope, wasMuted ? 1.0f : 0.0f);
+
+    touch(x, y, gui::touch::kDown);
+    fx.now += 600;
+    touch(x + 3, y, gui::touch::kDrag); // a finger that rests there changes nothing more
+    CHECK(mute() == (release ? wasMuted : ! wasMuted));
+    fx.now += 600;
+    touch(x + 3, y, gui::touch::kUp);
+    CHECK(mute() == ! wasMuted);
+    CHECK_FALSE(solo());
+    fx.values.set("track.mute", scope, wasMuted ? 1.0f : 0.0f);
+
+    state.shift = true; // SHIFT is the solo
+    touch(x, y, gui::touch::kDown);
+    CHECK(solo() == ! release);
+    state.shift = false; // let go of just before the finger
+    touch(x, y, gui::touch::kUp);
+    CHECK(solo());
+    CHECK(mute() == wasMuted);
+    fx.values.set("track.solo", scope, 0);
+
+    touch(x, y, gui::touch::kDown); // sliding off: the touch's mute stays; ON RELEASE it is cancelled
+    touch(x, y - 120, gui::touch::kDrag);
+    touch(x, y, gui::touch::kUp);
+    CHECK(mute() == (release ? wasMuted : ! wasMuted));
+    CHECK_FALSE(solo());
+    CHECK(state.selectedTrack == 3);
+}
 
 TEST_CASE("snapshot.mixer: the first touch on a fader selects its track, a second touch and drag moves it",
           "[snapshot][wide-mixer]")
@@ -790,9 +1012,8 @@ TEST_CASE("snapshot.mixer: CUE selects pads in panel order and meters only PHONE
     REQUIRE(fx.shell->open("mixer.cue"));
     fx.settle();
     CHECK(has("HP CUE"));
-    CHECK(has("-6.0"));
-    CHECK(has("-12.0"));
-    CHECK_FALSE(has("-20.0"));
+    CHECK(readout(fx.dl, 1081) == "-6.0");  // L
+    CHECK(readout(fx.dl, 1227) == "-12.0"); // R
     const int selected = fx.shell->state().selectedTrack;
     if (release)
     {

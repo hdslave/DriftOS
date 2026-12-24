@@ -84,6 +84,12 @@ void PluginKnob::fill(ScreenHost& host, const PluginParamView* p, ParamColumnMod
     c.valueText = value.view();
     c.stepped = p->stepped;
     c.pinned = p->pinned;
+    int mark = 0;
+    if (const int lane = p->motionKey.empty()
+                             ? -1
+                             : host.values().motionLane(p->motionKey, host.state().trackScope(), mark);
+        lane >= 0)
+        c.motion = static_cast<std::uint8_t>(mark), c.motionLane = lane;
     c.inactive = host.values().spec("plugin.bypass") != nullptr &&
                  host.values().get("plugin.bypass", host.state().trackScope()) >= 0.5f;
 }

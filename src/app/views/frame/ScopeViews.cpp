@@ -3,14 +3,15 @@
 //   meter.scope1, meter.scope2, meter.scopeChannel   the two inputs and what of them is shown (ScopeField); the page's
 //                      other knobs are the page's own (gui/screens/mixer/MasterMeterParams.h)
 //   meter.keepScope    (command) the page is open (it sends one every 250 ms): the engine hands its samples over while
-//                      they keep coming and stops a second after the last
+//                      they keep coming and stops a second after the last. a = 1: from STEREO IMAGE, for its small
+//                      picture of the page: always the wave, so PHASE is not measured, and never held
 //   meter.keepAnalysis (command) TUNER or SPECTRUM is open. Take the same signal in stereo, leaving INPUT 2 alone.
 //   meter.holdScope    (command) the picture stands still / runs on
 //
 // The scope keeps 1.5 s per trace. Analysis keeps one window and its displayed copy. PHASE is measured here,
 // off the audio thread: the correlations by the engine's own stereo meter (mix::StereoImage, the first trace as left,
 // the second as right), how far the second is behind, in time and as an angle, by dsp::RelationFinder four times a
-// second.
+// second, of which each frame does a part, so that none of them is late for it.
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
@@ -49,6 +50,7 @@ constexpr double kAliveMs = 1000;  // the engine stops this long after the page'
 constexpr double kRepeatMs = 500;  // the engine's settings again this often while the page is open (a restart)
 constexpr double kAnalysisMs = 40; // at most 25 transforms per second
 constexpr double kRelateMs = 250;  // how often the second trace is laid over the first
+constexpr int kRelatePieces = 2;   // … and how many pieces of that a frame does: all of them in 15 frames at most
 constexpr std::size_t kSamples = 65536; // a trace's ring, a power of two: 1.5 s, the longest TIME and more
 static_assert(std::has_single_bit(kSamples) && std::has_single_bit(std::size_t {dsp::MeterAnalysis::kSize}));
 static_assert(kSamples % ScopeChunk::kFrames == 0);
@@ -126,6 +128,20 @@ struct ScopePart
         wantsPlot = plot;
     }
 
+    // STEREO IMAGE's small picture has nothing to let a HOLD go with. It measures no PHASE either, so the readings end
+    // here: the page would open with these old ones.
+    void preview(bool on)
+    {
+        if (on && ! previewing)
+        {
+            view.correlated = {};
+            view.sumValid = view.offsetValid = view.phaseValid = false;
+        }
+        previewing = on;
+        if (on)
+            hold(false);
+    }
+
     void frame(double nowMs)
     {
         now = nowMs;
@@ -179,7 +195,7 @@ struct ScopePart
             posted = wanted;
             postedAt = nowMs;
         }
-        const bool phase = ! analysing && scopeMode(value("meter.scopeView")) == ScopeMode::Phase;
+        const bool phase = ! analysing && ! previewing && scopeMode(value("meter.scopeView")) == ScopeMode::Phase;
         bool any = false;
         for (ScopeChunk c; chunks.pop(c);)
             if (! view.held && (! analysing || (c.first == wanted[0] && c.second == ScopeChunk::kOff)))
@@ -195,7 +211,14 @@ struct ScopePart
         if (phase && view.held && measuredTake != takeNumber)
             replay();
         if (! any)
+        {
+            if (phase && measuredTake == takeNumber && store->phase && store->phase->relation.working())
+            {
+                relate(); // held, or the stream pauses: what was begun is finished
+                ++view.serial;
+            }
             return;
+        }
         view.live = true;
         for (std::size_t t = 0; t < peaks.size(); ++t)
             view.traces[t].peakDb = peaks[t].at > 1e-6f ? 20.0f * std::log10(peaks[t].at) : View::kNone;
@@ -275,6 +298,7 @@ struct ScopePart
         if (! store->phase)
             store->phase = std::make_unique<PhaseTools>(view.rate);
         store->phase->image.restart();
+        store->phase->relation.drop();
         view.offsetValid = view.phaseValid = false;
         relatedAt = now;
     }
@@ -293,6 +317,8 @@ struct ScopePart
             compare(store->samples[0].data() + n % kSamples, store->samples[1].data() + n % kSamples);
         relatedAt = -1e18;
         measure();
+        while (store->phase->relation.working()) // nothing moves meanwhile
+            relate();
         ++view.serial;
     }
 
@@ -330,10 +356,28 @@ struct ScopePart
         view.sumValid = view.correlated[0];
         view.sumDb = engine::mix::monoChangeDb(f.mid, f.side) + 3.0103f; // against the two levels added as powers
         constexpr auto n = static_cast<std::uint64_t>(dsp::RelationFinder::kSamples);
-        if (now - relatedAt < kRelateMs || view.total - view.first < n)
-            return;
-        relatedAt = now;
-        const auto r = store->phase->relation.find(recent<n>(0), recent<n>(1), view.rate);
+        auto& relation = store->phase->relation;
+        if (relation.working())
+            relate();
+        else if (now - relatedAt >= kRelateMs && view.total - view.first >= n)
+        {
+            relatedAt = now;
+            relation.begin(recent<n>(0), recent<n>(1), view.rate);
+            if (! relation.working()) // one of them is silent
+                related();
+        }
+    }
+    void relate()
+    {
+        auto& relation = store->phase->relation;
+        for (int i = 0; i < kRelatePieces && relation.working(); ++i)
+            relation.work();
+        if (! relation.working())
+            related();
+    }
+    void related()
+    {
+        const auto& r = store->phase->relation.result();
         view.offsetValid = r.offset.valid;
         view.inverted = r.offset.inverted;
         view.offsetMs = static_cast<float>(1000.0 * r.offset.samples / view.rate);
@@ -413,7 +457,7 @@ struct ScopePart
     AnalysisView analysis;
     int analysedSide = 0;
     double analysedAt = -1e18, receivedAt = -1e18;
-    bool analysing = false, wantsPlot = false;
+    bool analysing = false, wantsPlot = false, previewing = false;
     AppContext& ctx;
     UiRouter& router;
     View view;
@@ -429,8 +473,9 @@ struct ScopePart
 void registerScopeViews(UiRouter& r, AppContext& context)
 {
     auto part = std::make_shared<ScopePart>(context, r);
-    r.addCommand("meter.keepScope", [part](const gui::UiCommand&) {
+    r.addCommand("meter.keepScope", [part](const gui::UiCommand& c) {
         part->keep(false);
+        part->preview(c.a != 0);
         return true;
     });
     r.addCommand("meter.keepAnalysis", [part](const gui::UiCommand& c) {

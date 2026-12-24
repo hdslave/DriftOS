@@ -5,6 +5,7 @@
 // exact pattern.
 #include "domain/NoteSteps.h"
 
+#include "domain/Chords.h"
 #include "domain/StepEdits.h"
 #include "domain/RollTiming.h"
 #include "edit/CommandBus.h"
@@ -315,4 +316,237 @@ TEST_CASE("Independent roll notes survive quantize, restore, single-note edits a
     CHECK_FALSE(p.cells[5][0].empty());
     CHECK(domain::clearSteps(p, 5, mask) == 2);
     CHECK(p.midiNotes.empty());
+}
+
+// ---- a chord note's own velocity and length (model::kNoteVelSlots, kNoteLenSlots)
+namespace
+{
+using model::LockSlot;
+int velocityOf(edit::CommandBus& bus, int step, int slot)
+{
+    return domain::stepNoteVelocity(pat(bus), trk(bus), 5, step, slot);
+}
+int ticksOf(edit::CommandBus& bus, int step, int slot)
+{
+    return domain::stepNoteLengthTicks(pat(bus), trk(bus).midi, 5, step, slot);
+}
+int ownLocks(edit::CommandBus& bus, int step)
+{
+    int n = 0;
+    for (const auto& l : pat(bus).locks)
+        n += l.track == 5 && l.step == step && model::ownNoteSlot(l.slot) ? 1 : 0;
+    return n;
+}
+// C E G on `step` of a MIDI or PLUGIN track, 120 and 4 steps.
+void chord(edit::CommandBus& bus, model::TrackType type, int step)
+{
+    trk(bus).type = type;
+    pat(bus).cells[5][static_cast<std::size_t>(step)] = full(120);
+    const auto s = static_cast<std::uint8_t>(step);
+    if (type != model::TrackType::Plugin)
+        pat(bus).setLock({s, 5, LockSlot::MidiVelocity, 120.0});
+    pat(bus).setLock({s, 5, LockSlot::MidiLength, 4.0});
+    pat(bus).setLock({s, 5, LockSlot::MidiNote, 60.0});
+    pat(bus).setLock({s, 5, LockSlot::Note2, 4.0});
+    pat(bus).setLock({s, 5, LockSlot::Note3, 7.0});
+}
+} // namespace
+
+TEST_CASE("domain: a chord note reads its own velocity and length, else the step's", "[domain][chord-notes]")
+{
+    edit::CommandBus bus;
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::Plugin);
+    chord(bus, type, 0);
+    for (int slot = 0; slot < 3; ++slot)
+    {
+        CHECK(velocityOf(bus, 0, slot) == 120);
+        CHECK(ticksOf(bus, 0, slot) == 480);
+    }
+    pat(bus).setLock({0, 5, LockSlot::NoteVel2, 1.0 / 3.0});
+    pat(bus).setLock({0, 5, LockSlot::NoteLen3, 1.5});
+    pat(bus).setLock({0, 5, LockSlot::NoteLen1, 8.0}); // longer than the step: the step's LENGTH
+    CHECK(velocityOf(bus, 0, 1) == 40);
+    CHECK(velocityOf(bus, 0, 2) == 120);
+    CHECK(ticksOf(bus, 0, 2) == 180);
+    CHECK(ticksOf(bus, 0, 0) == 480);
+    CHECK(velocityOf(bus, 0, -1) == 120); // the step's own values stay the loudest and longest note's
+    CHECK(ticksOf(bus, 0, -1) == 480);
+    if (type == model::TrackType::Plugin)
+    {
+        trk(bus).ampEnv.velocitySensitive = false; // VELOCITY OFF: every note at full velocity
+        CHECK(velocityOf(bus, 0, 1) == 127);
+    }
+    else
+    {
+        pat(bus).setLock({0, 5, LockSlot::MidiVelocity, 60.0}); // a share: the balance follows the step
+        CHECK(velocityOf(bus, 0, 1) == 20);
+        pat(bus).setLock({0, 5, LockSlot::MidiVelocity, 0.0});
+        CHECK(velocityOf(bus, 0, 1) == 0); // locked silent
+    }
+}
+
+TEST_CASE("domain: setting one chord note's velocity leaves the others as they sound", "[domain][chord-notes]")
+{
+    edit::CommandBus bus;
+    double now = 0;
+    bus.setClock([&] { return now; });
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::Plugin);
+    chord(bus, type, 0);
+    const auto before = pat(bus);
+    const auto stepVelocity = [&] { return static_cast<int>(pat(bus).cells[5][0].velocity); };
+
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 1, 40));
+    CHECK(velocityOf(bus, 0, 0) == 120);
+    CHECK(velocityOf(bus, 0, 1) == 40);
+    CHECK(velocityOf(bus, 0, 2) == 120);
+    CHECK(ownLocks(bus, 0) == 1); // the notes as loud as the step hold nothing
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 0, 80)); // the root alone
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 2, 60)); // the last note at 120: the step comes down to 80
+    CHECK(velocityOf(bus, 0, 0) == 80);
+    CHECK(velocityOf(bus, 0, 1) == 40);
+    CHECK(velocityOf(bus, 0, 2) == 60);
+    CHECK(velocityOf(bus, 0, -1) == 80);
+    CHECK(stepVelocity() == 80);
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 1, 127)); // louder than the step: the step goes up, the others stay
+    CHECK(velocityOf(bus, 0, 0) == 80);
+    CHECK(velocityOf(bus, 0, 1) == 127);
+    CHECK(velocityOf(bus, 0, 2) == 60);
+    CHECK(velocityOf(bus, 0, -1) == 127);
+    CHECK(stepVelocity() == 127);
+    CHECK((pat(bus).lock(0, 5, LockSlot::MidiVelocity) != nullptr) == (type == model::TrackType::Midi));
+    CHECK_FALSE(domain::setNoteVelocity(bus, kAt, 0, 1, 127)); // nothing changed
+    CHECK_FALSE(domain::setNoteVelocity(bus, kAt, 0, 5, 90));  // a silent slot
+    CHECK_FALSE(domain::setNoteVelocity(bus, kAt, 3, 0, 90));  // an empty step
+
+    // A slow drag down and back up keeps the others where they are; without a note the chord's balance is kept.
+    now = 10000;
+    for (int v = 126; v >= 1; --v)
+        REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 1, v));
+    for (int v = 2; v <= 100; ++v)
+        REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 1, v));
+    CHECK(velocityOf(bus, 0, 0) == 80);
+    CHECK(velocityOf(bus, 0, 1) == 100);
+    CHECK(velocityOf(bus, 0, 2) == 60);
+    now = 20000;
+    const auto depth = bus.history().undoDepth();
+    for (int v = 99; v >= 1; --v)
+        REQUIRE(domain::setNoteVelocity(bus, kAt, 0, -1, v));
+    for (int v = 2; v <= 50; ++v)
+        REQUIRE(domain::setNoteVelocity(bus, kAt, 0, -1, v));
+    CHECK(velocityOf(bus, 0, 0) == 40);
+    CHECK(velocityOf(bus, 0, 1) == 50);
+    CHECK(velocityOf(bus, 0, 2) == 30);
+    CHECK(bus.history().undoDepth() == depth + 1); // one gesture, one undo step
+    CHECK(std::is_sorted(pat(bus).locks.begin(), pat(bus).locks.end(), model::StepLock::before));
+    while (bus.history().undoDepth() > 0)
+        REQUIRE(bus.undo());
+    CHECK(pat(bus) == before);
+}
+
+TEST_CASE("domain: setting one chord note's length leaves the others as they sound", "[domain][chord-notes]")
+{
+    edit::CommandBus bus;
+    double now = 0;
+    bus.setClock([&] { return now; });
+    chord(bus, GENERATE(model::TrackType::Midi, model::TrackType::Plugin), 0);
+    const auto before = pat(bus);
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 1, 1.0));
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 0, 2.5));
+    CHECK(ticksOf(bus, 0, 0) == 300);
+    CHECK(ticksOf(bus, 0, 1) == 120);
+    CHECK(ticksOf(bus, 0, 2) == 480);
+    CHECK(ownLocks(bus, 0) == 2);
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 2, 0.25)); // the longest gets short: LENGTH is the next longest's
+    CHECK(ticksOf(bus, 0, -1) == 300);
+    CHECK(ticksOf(bus, 0, 0) == 300);
+    CHECK(ticksOf(bus, 0, 1) == 120);
+    CHECK(ticksOf(bus, 0, 2) == 30);
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 2, 16.0)); // … and longer than all: LENGTH follows it
+    CHECK(ticksOf(bus, 0, -1) == 1920);
+    CHECK(ticksOf(bus, 0, 0) == 300);
+    CHECK(ticksOf(bus, 0, 1) == 120);
+    CHECK_FALSE(domain::setNoteLength(bus, kAt, 0, 2, 16.0));
+    CHECK_FALSE(domain::setNoteLength(bus, kAt, 0, 6, 1.0)); // a silent slot
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 2, 1000.0)); // LENGTH's range
+    CHECK(pat(bus).lock(0, 5, LockSlot::MidiLength)->value == 64.0);
+    while (bus.history().undoDepth() > 0)
+        REQUIRE(bus.undo());
+    CHECK(pat(bus) == before);
+}
+
+TEST_CASE("domain: a step of one note keeps its values on the step", "[domain][chord-notes]")
+{
+    edit::CommandBus bus;
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::Plugin, model::TrackType::As1);
+    trk(bus).type = type;
+    pat(bus).cells[5][0] = full(90);
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 0, 3.0));
+    CHECK(pat(bus).lock(0, 5, LockSlot::MidiLength)->value == 3.0);
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 0, 33));
+    CHECK(velocityOf(bus, 0, -1) == 33);
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, -1, 44));
+    CHECK(velocityOf(bus, 0, 0) == 44);
+    CHECK(pat(bus).cells[5][0].velocity == 44);
+    CHECK(ownLocks(bus, 0) == 0);
+    if (type == model::TrackType::Plugin)
+    {
+        trk(bus).ampEnv.velocitySensitive = false;
+        CHECK_FALSE(domain::setNoteVelocity(bus, kAt, 0, 0, 90)); // every note plays at 127
+        CHECK(pat(bus).cells[5][0].velocity == 44);
+    }
+}
+
+TEST_CASE("domain: a note added, removed or written over keeps no older note's velocity or length",
+          "[domain][chord-notes]")
+{
+    edit::CommandBus bus;
+    chord(bus, model::TrackType::Midi, 0);
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 1, 30));
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 1, 0.5));
+    REQUIRE(domain::removeStepNote(bus, kAt, 0, 1));
+    CHECK(ownLocks(bus, 0) == 0);
+    REQUIRE(domain::addStepNote(bus, kAt, 0, 71, model::Trig::Full)); // into the slot it left
+    CHECK(pat(bus).lock(0, 5, LockSlot::Note2)->value == 11.0);
+    CHECK(velocityOf(bus, 0, 1) == 120); // as the step
+    CHECK(ticksOf(bus, 0, 1) == 480);
+
+    // The loudest and longest note goes: the step's values become what is left, which sounds as before.
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 0, 80));
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 1, 40));
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 0, 1.0));
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 1, 2.0));
+    REQUIRE(domain::removeStepNote(bus, kAt, 0, 2)); // G, at 120 for four steps
+    CHECK(velocityOf(bus, 0, -1) == 80);
+    CHECK(velocityOf(bus, 0, 0) == 80);
+    CHECK(velocityOf(bus, 0, 1) == 40);
+    CHECK(ticksOf(bus, 0, -1) == 240);
+    CHECK(ticksOf(bus, 0, 0) == 120);
+    CHECK(ticksOf(bus, 0, 1) == 240);
+
+    // A slot switched OFF elsewhere (the NOTE page) and used again; an unlit step's leftovers.
+    pat(bus).setLock({0, 5, LockSlot::NoteVel4, 0.1});
+    pat(bus).setLock({0, 5, LockSlot::NoteLen3, 0.25});
+    REQUIRE(domain::addStepNote(bus, kAt, 0, 74, model::Trig::Full));
+    REQUIRE(domain::addStepNote(bus, kAt, 0, 76, model::Trig::Full));
+    CHECK(velocityOf(bus, 0, 3) == 80);
+    CHECK(ticksOf(bus, 0, 2) == 240);
+    pat(bus).setLock({9, 5, LockSlot::NoteVel1, 0.1});
+    pat(bus).setLock({9, 5, LockSlot::NoteLen1, 0.25});
+    pat(bus).setLock({9, 5, LockSlot::NoteVel2, 0.1});
+    REQUIRE(domain::addStepNote(bus, kAt, 9, 60, model::Trig::Full));
+    CHECK(ownLocks(bus, 9) == 0);
+
+    // Every chord written from the CHORD page plays as one.
+    REQUIRE(domain::chords::write(bus, kAt, 0, {60, 64, 67}, 0, 100, 2.0));
+    CHECK(ownLocks(bus, 0) == 0);
+
+    // The note's own values travel with its step.
+    REQUIRE(domain::setNoteVelocity(bus, kAt, 0, 1, 50));
+    REQUIRE(domain::setNoteLength(bus, kAt, 0, 2, 0.5));
+    REQUIRE(domain::moveStep(bus, kAt, 0, 5));
+    CHECK(velocityOf(bus, 5, 1) == 50);
+    CHECK(ticksOf(bus, 5, 2) == 60);
+    CHECK(ownLocks(bus, 0) == 0);
+    REQUIRE(domain::removeStepNote(bus, kAt, 9, 0)); // a lone note clears its step
+    CHECK(ownLocks(bus, 9) == 0);
 }

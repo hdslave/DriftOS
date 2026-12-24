@@ -44,6 +44,26 @@ struct TrackSummary
     std::uint8_t motion = 0;
 };
 
+// SAMPLING/EDIT's take waiting for its start (armed) or recording: it goes on wherever the user is.
+struct TakeInFlight
+{
+    int scene = 0, track = 0; // 1–16; 0 = none
+    bool recording = false;
+    bool operator==(const TakeInFlight&) const = default;
+};
+
+// Where the user was on a track's SLICE screen: kept for the session, never saved in the project.
+struct SlicePlace
+{
+    int page = 0;                 // SOUND, CUTS, COPY / SAVE
+    int slice = 0;
+    bool listen = true;           // a tapped slice and a changed value sound
+    std::int64_t frames = 0;      // the sample length the green line and the zoom were made for
+    std::int64_t line = -1;       // the green line's frame, -1 = on the slice's start
+    double zoom = 1, centre = 0.5;
+    std::uint64_t seenHit = 0;    // the pad hit this place already follows
+};
+
 // A short fixed text (BPM "120.0", position "001:01:01"): set with printf-style formatting, read as a view.
 template <std::size_t N> struct FixedText
 {
@@ -79,6 +99,7 @@ struct UiState
 
     int selectedTrack = 1; // 1–16, persists across screens (UID-502)
     base::FxSlot rackSlot = base::FxSlot::Fx1; // stable address of the device open in the chain editor
+    std::array<SlicePlace, base::kTracks> slicePlaces {};
     int scene = 1, pattern = 1;
     bool playing = false, recArmed = false, dirty = false;
     int quickSource = 0; // 1 AT, 2 LFO. The matrix uses the same keys as temporary filters.
@@ -91,6 +112,9 @@ struct UiState
     bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
     base::BarSelection bars;
     int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
+    int generateTab = 0;       // GENERATE's last tab: the screen opens on it again
+    bool generatePart = false; // its beats go to the selected track's part of the kit, not to all of it
+    int generateSeed = 0;      // the kit seed its KIT SEED key brings back
     // BYPASS mode (UI-221): lit by the context bar's BYPASS; while on, a tap or push on a bypassable module toggles
     // its bypass instead of focusing or opening it. Ends with a second BYPASS tap or when the screen changes.
     bool bypassMode = false;
@@ -115,6 +139,8 @@ struct UiState
     // The sampler records / waits (SAMPLING/EDIT, LIVE SAMPLING: UID-777) — the status-row REC shows it too;
     // set by the body each frame (blinking in standby), cleared on every screen entry.
     bool samplerRec = false;
+    // The status row's take chip and the tile's RECORDING / ARMED badge; set by the app's sampling session.
+    TakeInFlight take{};
     // Mute covers both MUTE pad mode and a held MUTE key.
     // Latch = the mute latch's MUTE + TRACK gesture is open, Armed = tracks are
     // armed to change at the pattern end (freesp16). Set by the composition root every frame from the pad controller.
@@ -161,6 +187,9 @@ struct UiState
             if (hold.step > 0)
                 hold.edited = true;
     }
+    // The scene, pattern or track changed under the hold: the held steps are not the shown pattern's.
+    bool heldStepsMoved() const noexcept { return heldScope_ != patternTrackScope(); }
+    std::uint32_t stepHolds() const noexcept { return stepHolds_; } // counts the holds, the present one included
     void setTouchStepHeld(int step) noexcept
     {
         if (step > 0 && step != touchStep_)
@@ -197,6 +226,11 @@ private:
     }
     void focusStep(int step) noexcept
     {
+        if (focusedStep_ == 0) // a hold begins
+        {
+            heldScope_ = patternTrackScope();
+            ++stepHolds_;
+        }
         focusedStep_ = step;
         stepHeld = step > 0 ? (step - 1) % base::kPads + 1 : 0;
     }
@@ -204,5 +238,7 @@ private:
     std::array<StepKeyHold, base::kPads> stepKeys_{};
     int focusedStep_ = 0;
     int touchStep_ = 0;
+    std::uint16_t heldScope_ = 0;
+    std::uint32_t stepHolds_ = 0;
 };
 } // namespace gui

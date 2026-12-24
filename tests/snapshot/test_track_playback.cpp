@@ -41,7 +41,7 @@ TEST_CASE("snapshot.track_playback: the selector takes waveform focus only on lo
     {
         shell.dispatch({Press, Pad4, 100}, ++fx.now);
         REQUIRE(shell.state().selectedTrack == 4);
-        SECTION("Turning from the empty waveform focuses CHOP")
+        SECTION("Turning from the empty waveform focuses SLICE")
         {
             turn(1);
             CHECK(shell.focus().focused == 0);

@@ -23,6 +23,12 @@ struct Screen1Introspect
     std::atomic<bool> animate = false; // every render changes the picture
     // /2 calls (test.screen12)
     std::atomic<int> renders2 = 0;
+    // org.sixteen.sample-menu/1: askMenu() has the newest instance ask the host; the rest is what came back.
+    bool (*askMenu)(std::uint32_t target, const char* label, const char* current, const char* types) = nullptr;
+    std::atomic<int> menuLoads = 0, menuCloses = 0;
+    std::atomic<std::uint32_t> menuTarget = 0;
+    std::atomic<bool> menuRefuses = false; // load() answers false, "Too long"
+    char menuPath[1024] = {};              // the last load's path
 
     void resetValues() noexcept;
     void reset() noexcept
@@ -30,9 +36,12 @@ struct Screen1Introspect
         for (auto& v : valueEvents)
             v = 0;
         for (auto* a : {&flushes, &processes, &opens, &closes, &renders, &fullRenders, &touches, &knobReads, &width,
-                        &height, &stride, &renders2})
+                        &height, &stride, &renders2, &menuLoads, &menuCloses})
             *a = 0;
         nowMs = 0;
         animate = false;
+        menuTarget = 0;
+        menuRefuses = false;
+        menuPath[0] = 0;
     }
 };

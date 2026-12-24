@@ -6,11 +6,11 @@
 //             a negative SHIFT moves the sequencer's steps early (Sequencer::setEarlyShift); PLUGIN tracks that route
 //             have their notes held back from the instrument (SourceBank::setNoteDivert)
 //   inputs    (after the router, so live hits are recorded as played: REC never records MIDI FX output)
-//               MIDI / AS-1   per On / Half: the trigger's NOTE…NOTE8 with its VELOCITY and LENGTH in samples
+//               MIDI / AS-1   per On / Half: the trigger's NOTE…NOTE8, each with its VELOCITY and LENGTH in samples
 //                             (MidiStage::notePlay, as the direct path sends them); the router's Offs are not needed
 //                             (the LENGTH gate ends every note)
-//               PLUGIN        the sequencer's notes with their gate (Sequencer::gateFrames; their own Off is replaced
-//                             by the chain's), live notes held until their Off (by noteId)
+//               PLUGIN        the sequencer's notes with their gate (Sequencer::gateFrames, or the note's own length;
+//                             their own Off is replaced by the chain's), live notes held until their Off (by noteId)
 //               held          a live MIDI note on a MIDI / AS-1 track (NoteSource::Midi with the router's gate) enters
 //                             held, its Off by noteId: the hook for MIDI IN on note tracks (its NOTE alone)
 //               dry           a step of a pattern whose MIDI FX are OFF plays the direct path
@@ -98,13 +98,13 @@ void Engine::renderTouchArp() noexcept
     {
         touchPlugin_.kind = mfx::Off;
         touchPlugin_.off = touchArp_.cut() ? 0 : touchArp_.hit().off;
-        midiFxPluginOut(touchPlugin_);
+        midiFxPluginOut(touchPlugin_, 0);
         touchPlugin_ = {};
     }
     if (touchArp_.fired() && touchArp_.plugin())
     {
         touchPlugin_ = touchArp_.hit();
-        midiFxPluginOut(touchPlugin_);
+        midiFxPluginOut(touchPlugin_, 0);
     }
 }
 
@@ -153,6 +153,13 @@ void Engine::stepMidiFxBegin() noexcept
         midiFxEndPluginNotes(-1, 0);
         mfxNumSwallow_ = 0; // (the chain keeps its held notes through STOP: mfxChord_ stays for their Offs)
     }
+}
+
+// The TRANSPOSE a track's plug-in adds to every key itself. The chain works on the keys as they sound (a scale's steps,
+// a key range), so it goes on the keys that enter and comes off the ones that leave.
+int Engine::midiFxPluginTranspose(int track) const noexcept
+{
+    return (router_.ownTranspose() >> track & 1u) != 0 ? router_.settings(router_.scene(), track).transpose : 0;
 }
 
 void Engine::stepMidiFx() noexcept
@@ -224,15 +231,20 @@ void Engine::stepMidiFx() noexcept
                 // gets an id of its own, and one that is held is ended with the trigger's Off (mfxChord_).
                 const auto play = midi_.pluginPlay(e);
                 x.kind = mfx::On;
-                x.vel = static_cast<std::uint8_t>(std::clamp(play.velocity, 1, 127)); // lint-ok: MIDI velocity
                 const std::int64_t gate = fromSeq ? sequencer_.gateFrames(e) : 0;
-                x.len = gate > 0 ? static_cast<std::int32_t>(std::min<std::int64_t>(gate, INT32_MAX)) : -1;
+                const int transpose = midiFxPluginTranspose(t);
                 bool first = ! e.chordMember;
-                for (const int key : play.keys)
+                for (std::size_t i = 0; i < play.keys.size(); ++i)
                 {
-                    if (key < 0)
+                    const int key = play.keys[i] + transpose;
+                    if (play.keys[i] < 0 || key < 0 || key > 127) // lint-ok: MIDI key range
                         continue;
                     x.key = static_cast<std::uint8_t>(key);
+                    x.vel = static_cast<std::uint8_t>(
+                        std::clamp(play.own.velocity(i, play.velocity), 1, 127)); // lint-ok: MIDI velocity
+                    x.len = gate > 0
+                                ? static_cast<std::int32_t>(std::min<std::int64_t>(play.own.length(i, gate), INT32_MAX))
+                                : -1;
                     if (first)
                     {
                         x.id = static_cast<std::uint32_t>(e.noteId);
@@ -310,13 +322,14 @@ void Engine::stepMidiFx() noexcept
                 mfx_.input(x);
                 continue;
             }
-            x.vel = static_cast<std::uint8_t>(std::clamp(play.velocity, 1, 127));
-            for (const int key : play.keys)
+            for (std::size_t i = 0; i < play.keys.size(); ++i)
             {
-                if (key < 0)
+                if (play.keys[i] < 0)
                     continue;
-                x.key = static_cast<std::uint8_t>(key);
-                x.len = static_cast<std::int32_t>(std::clamp<std::int64_t>(play.length, 1, INT32_MAX));
+                x.key = static_cast<std::uint8_t>(play.keys[i]);
+                x.vel = static_cast<std::uint8_t>(std::clamp(play.own.velocity(i, play.velocity), 1, 127));
+                x.len =
+                    static_cast<std::int32_t>(std::clamp<std::int64_t>(play.own.length(i, play.length), 1, INT32_MAX));
                 if (x.audition && mfxNumChord_ == kMidiFxChordNotes)
                     break; // leave room for the releases of the notes already sounding
                 x.id = mfx_.newId();
@@ -328,16 +341,22 @@ void Engine::stepMidiFx() noexcept
         mfx_.run(ribbon_.userBank() >= 0 ? &ribbon_ : nullptr);
         for (const auto& ev : mfx_.outputs())
             if (router_.settings(scene, ev.track).type == notes::TrackType::Plugin)
-                midiFxPluginOut(ev);
+                midiFxPluginOut(ev, midiFxPluginTranspose(ev.track));
     }
     // Before the note ends below, so a Touch Arp note that ends in the block it starts gets its Off in that block.
     renderTouchArp();
+    midiFxEndDue(-1, kBlockFrames - 1);
+    mfx_.endBlock();
+}
+
+// The chain's PLUGIN notes whose length is over by `frame` of this block.
+void Engine::midiFxEndDue(int track, int frame) noexcept
+{
     const std::int64_t t0 = static_cast<std::int64_t>(ctx_.blockIndex) * kBlockFrames;
-    // The chain's PLUGIN notes whose length ends in this block.
     for (int i = mfxNumNotes_ - 1; i >= 0; --i)
     {
         const auto n = mfxNotes_[static_cast<std::size_t>(i)];
-        if (n.at >= t0 + kBlockFrames)
+        if (n.at > t0 + frame || (track >= 0 && n.track != track))
             continue;
         mfxNotes_[static_cast<std::size_t>(i)] = mfxNotes_[static_cast<std::size_t>(--mfxNumNotes_)];
         notes::NoteEvent off {};
@@ -348,10 +367,9 @@ void Engine::stepMidiFx() noexcept
         off.frame = static_cast<std::uint8_t>(std::clamp<std::int64_t>(n.at - t0, 0, kBlockFrames - 1));
         sources_.pushGenerated(off);
     }
-    mfx_.endBlock();
 }
 
-void Engine::midiFxPluginOut(const notes::mfx::Ev& ev) noexcept
+void Engine::midiFxPluginOut(const notes::mfx::Ev& ev, int transpose) noexcept
 {
     const std::int64_t t0 = static_cast<std::int64_t>(ctx_.blockIndex) * kBlockFrames;
     notes::NoteEvent e {};
@@ -374,11 +392,15 @@ void Engine::midiFxPluginOut(const notes::mfx::Ev& ev) noexcept
         // was over) is not sent: its key is not one a note of this trigger sounds on.
         return;
     }
+    const int key = ev.key - transpose;
+    if (key < 0 || key > 127) // lint-ok: MIDI key range
+        return;
+    midiFxEndDue(ev.track, e.frame); // a note that ends where this one starts ends first (mfx/Core.h's order)
     if (mfxNumNotes_ >= kMidiFxPluginNotes)
         return; // no room to end it: not played (never stuck)
     e.kind = notes::NoteKind::On;
     e.velocity = ev.vel;
-    e.semitones = semitonesOf(ev.key);
+    e.semitones = semitonesOf(key);
     e.gate = ev.len < 0;
     sources_.pushGenerated(e);
     mfxNotes_[static_cast<std::size_t>(mfxNumNotes_++)] = {ev.len > 0 ? t0 + ev.off + ev.len : INT64_MAX, ev.id,

@@ -8,6 +8,9 @@
 // closed roots; the context bar's BACK button leaves to the TRACK MENU at once.
 // The compact rail is the shell's; every item runs this screen's action (RailOwner: FILTER TYPE list, PREVIEW,
 // SETTING popup, ASSIGNED SAMPLE, UNLOAD) and its state (value, on, disabled).
+// The same body is "plugin.browse": the selected track's plug-in asked for a file (org.sixteen.sample-menu/1). A push
+// loads the file into the plug-in, LOAD TO and UNLOAD TRACK are gone, pads keep the selected track, and BACK returns
+// to the PLUGIN page.
 // v1 drove the library itself (m1::BrowseSource, async lists); here the domain's library adapter keeps the tree in the
 // "browse" view (BrowseView.h) and the screen asks with UiCommands (browse/Commands.md).
 // The browse.* preferences (FILTER TYPE, SORT, PREVIEW, PREVIEW VOLUME, LOAD TO; INFO read-only) have no catalogue
@@ -119,12 +122,16 @@ const std::array<ColumnSpec, kSettings> kColumns = {{
 
 constexpr int kRailFilter = 0, kRailPreview = 1, kRailSetting = 2, kRailAssigned = 3, kRailUnload = 4;
 
-class BrowseBody final : public Widget, public RailOwner, public StripOwner, public LeaveGuard
+constexpr std::string_view kPluginBrowse = "plugin.browse";
+
+class BrowseBody final : public Widget, public RailOwner, public StripOwner, public LeaveGuard, public SelectionKeeper
 {
 public:
-    explicit BrowseBody(const BodyArgs& a) : host_(a.host)
+    BrowseBody(const BodyArgs& a, bool forPlugin) : host_(a.host), forPlugin_(forPlugin)
     {
         settings_ = kSettingDefaults;
+        if (host_ != nullptr && forPlugin_)
+            host_->command({"browse.pick", 1, 0, 0});
         if (host_ != nullptr)
             host_->command({"browse.resume", host_->state().selectedTrack - 1, 0, 0}); // the roots, LIB-018 on entry
     }
@@ -132,6 +139,8 @@ public:
     {
         if (host_ != nullptr && previewRow_ >= 0)
             host_->command({"browse.preview", -1, 0, 0}); // leaving stops the preview
+        if (host_ != nullptr && forPlugin_)
+            host_->command({"browse.pick", 0, 0, 0});
     }
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
 
@@ -289,9 +298,12 @@ public:
         return true;
     }
 
-    // --- LeaveGuard: the BACK key goes up a folder before it leaves; the context bar's BACK button leaves at once ---
+    // --- LeaveGuard: the BACK key goes up a folder before it leaves; the BACK button always opens the TRACK MENU ---
     bool mayLeave(std::string_view target) override { return ! target.empty() || host_ == nullptr || ! goUp(); }
-    bool mayLeaveFromBackButton(std::string_view) override { return true; }
+    std::string_view backButtonTarget() const override { return forPlugin_ ? "track.plugin" : "track.menu"; }
+
+    // The file goes to this track's plug-in: a pad plays and leaves the selection here.
+    bool keepsSelection(int) const override { return forPlugin_; }
 
 private:
     bool goUp()
@@ -434,6 +446,15 @@ private:
             host_->command({"browse.toggle", i, static_cast<int>(std::lround(setting(kSort))), 0});
             return;
         }
+        if (forPlugin_)
+        {
+            const auto* v = view();
+            if (loadable(i))
+                host_->command({"browse.loadPick", i, 0, 0});
+            else if (i < static_cast<int>(v->info.size()) && v->info[static_cast<std::size_t>(i)].otherType)
+                host_->showToast(v->onlyTypes);
+            return;
+        }
         if (loadable(i)) // inline progress in the view; a failure is the domain's "Can't load" message
             host_->command({"browse.load", host_->state().selectedTrack - 1, i,
                             static_cast<int>(std::lround(setting(kLoadTo)))});
@@ -467,6 +488,8 @@ private:
                              {"MOVE TO TRASH", {}, {}, 1, canTrash(v)},
                              {"OPEN IN CHOP", {}, {}, 2, v != nullptr && selectionVisible() &&
                                   focus_ < static_cast<int>(v->info.size()) && v->info[static_cast<std::size_t>(focus_)].loadable}};
+            if (forPlugin_)
+                request.items.erase(request.items.begin()); // the track holds no sample to unload
             auto* host = host_;
             const int selected = focus_;
             request.onChoose = [host, t0, selected](int, const ListItem& item) {
@@ -489,6 +512,7 @@ private:
 
     FileListTouch touch_;
     ScreenHost* host_;
+    const bool forPlugin_;
     LoadingWave wave_ {52, 24};
     mutable float drawnProgress_ = -1;
     int focus_ = 0, first_ = 0, previewRow_ = -1;
@@ -498,9 +522,9 @@ private:
     mutable std::array<std::array<char, 32>, kSettings> columnText_ {};
 };
 
-std::unique_ptr<Widget> makeListTable(const ScreenSpec&, const BodyArgs& a)
+std::unique_ptr<Widget> makeListTable(const ScreenSpec& spec, const BodyArgs& a)
 {
-    return std::make_unique<BrowseBody>(a);
+    return std::make_unique<BrowseBody>(a, spec.id == kPluginBrowse);
 }
 
 constexpr RailItemSpec kBrowseRail[] = {{RailItemSpec::Kind::Option, "FILTER TYPE"},
@@ -523,5 +547,16 @@ void registerBrowse(ScreenRegistry& screens, BodyRegistry& bodies)
                             .strip = {"BROWSE",
                                       {"browse.filterType", "browse.sort", "browse.preview", "browse.previewVolume",
                                        "browse.loadTo", "browse.info"}}});
+    screens.add(ScreenSpec {.id = kPluginBrowse,
+                            .title = "BROWSE",
+                            .parent = "track.plugin",
+                            .body = BodyTemplate::RailContent,
+                            .contextBar = ContextBarKind::TrackContext,
+                            .rail = kBrowseRail,
+                            .bodyComponent = "ListTable",
+                            .strip = {"BROWSE",
+                                      {"browse.filterType", "browse.sort", "browse.preview", "browse.previewVolume",
+                                       "", "browse.info"}},
+                            .transient = true});
 }
 } // namespace gui::screens

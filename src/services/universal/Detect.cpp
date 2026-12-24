@@ -44,7 +44,8 @@ bool trackShowsUs(const Value& t)
         return true;
     if (const auto* s = member(t, tag<&Track::slices>()))
     {
-        if (anyOf(s, {tag<&model::SliceSettings::gridStart>(), tag<&model::SliceSettings::colours>()}))
+        if (anyOf(s, {tag<&model::SliceSettings::gridStart>(), tag<&model::SliceSettings::colours>(),
+                      tag<&model::SliceSettings::sounds>()}))
             return true;
         if (const auto* o = raw::at(*s, tag<&model::SliceSettings::padOffset>()); o != nullptr && o->isInt())
             return true;
@@ -143,6 +144,7 @@ void driftOsTrace(int chunk, const Value& v, Trace& trace)
     trace.driftOs |= anyOf(&v, {tag<&model::Scene::stockEnvelopeTiming>(), tag<&model::Scene::follow>(),
                                 tag<&model::Scene::rackFx>(), tag<&model::Scene::sendFxExtra>(),
                                 tag<&model::Scene::sendBFx>(), tag<&model::Scene::masterFxExtra>(),
+                                tag<&model::Scene::sendOrder>(), tag<&model::Scene::masterOrder>(),
                                 tag<&model::Scene::stockMixerLocks>(), tag<&model::Scene::stockOffsets>()});
     raw::eachTrack(v, [&](int, const Value& t) { trace.driftOs |= trackShowsUs(t); });
     raw::eachEffectSlot(v, [&](const std::string&, const Value& slot) { trace.driftOs |= effectShowsUs(slot); });

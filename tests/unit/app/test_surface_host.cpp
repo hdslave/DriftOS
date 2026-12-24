@@ -18,6 +18,7 @@
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "gui/theme/Theme.h"
+#include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/Progress.h"
 #include "gui/widgets/PianoKeyboard.h"
 #include "gui/widgets/ScaleMap.h"
@@ -111,6 +112,40 @@ TEST_CASE("surface in the app: chords open the screens, BACK returns where the u
     CHECK(r.screen() == "track.generate");
     r.shiftTap(Control::StripHold);
     CHECK(r.screen() == "mixer");
+}
+
+TEST_CASE("surface in the app: SCENE BPM ASK questions a scene chosen with the step keys", "[scene-bpm]")
+{
+    app::SettingsValues settings;
+    settings.set("scene.bpmPolicy", 0, 1);
+    app::AppContext ctx;
+    ctx.settings = &settings;
+    Rig r(ctx);
+    auto p = model::newProject();
+    p->settings.tempo = 120.0;
+    p->scenes[2].bpm = 90.0;
+    r.bus.replaceProject(std::move(p));
+    r.frame();
+    const auto choose = [&] { // SCENE, scene 3, pattern 2
+        r.tap(Control::Scene);
+        r.tap(Control::Step3);
+        r.tap(Control::Step2);
+        r.tap(Control::Scene);
+    };
+    const auto& s = r.bus.project().settings;
+    choose();
+    REQUIRE(r.gui.shell().popupOpen());
+    CHECK(s.currentScene == 0);
+    r.tap(Control::Back);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(s.currentScene == 0);
+    choose();
+    REQUIRE(r.gui.shell().popupOpen());
+    r.tap(Control::SelectorPush); // USE 90.0, the default
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(r.bus.project().settings.currentScene == 2);
+    CHECK(r.bus.project().settings.currentPattern == 1);
+    CHECK(r.bus.project().settings.tempo == 90.0);
 }
 
 TEST_CASE("surface in the app: SHIFT + BACK leaves a clean project and confirms unsaved edits")
@@ -451,26 +486,26 @@ TEST_CASE("surface in the app: UTILITY's MUTE LED BRIGHTNESS lights a muted pad 
     CHECK(pad2().mode == surface::LampMode::Off);
 }
 
-// SLICE PAD COLOR (UTILITY › PADS & STRIP): PER SLICE by default, as before the setting existed; TRACK COLOR reaches the
-// surface on the next settings read and changes no project data.
+// SLICE PAD COLOR (UTILITY › PADS & STRIP): TRACK COLOR by default, as stock; PER SLICE reaches the surface on the next
+// settings read and changes no project data.
 TEST_CASE("surface in the app: UTILITY's SLICE PAD COLOR reaches the surface", "[slice][colour]")
 {
     Rig r;
     auto& values = r.gui.shell().values();
     REQUIRE(values.spec("lamps.slicePadColour") != nullptr);
-    CHECK(values.get("lamps.slicePadColour", 0) == 0); // PER SLICE
-    r.frame();
-    CHECK_FALSE(r.gui.surface().router().options().sliceTrackColour);
-    r.bus.checkpoint();
-    values.set("lamps.slicePadColour", 0, 1); // TRACK COLOR
-    r.now += 1000;                            // the settings are read every 250 ms
+    CHECK(values.get("lamps.slicePadColour", 0) == 1); // TRACK COLOR
     r.frame();
     CHECK(r.gui.surface().router().options().sliceTrackColour);
-    CHECK_FALSE(r.bus.dirty());
-    values.set("lamps.slicePadColour", 0, 0);
-    r.now += 1000;
+    r.bus.checkpoint();
+    values.set("lamps.slicePadColour", 0, 0); // PER SLICE
+    r.now += 1000;                            // the settings are read every 250 ms
     r.frame();
     CHECK_FALSE(r.gui.surface().router().options().sliceTrackColour);
+    CHECK_FALSE(r.bus.dirty());
+    values.set("lamps.slicePadColour", 0, 1);
+    r.now += 1000;
+    r.frame();
+    CHECK(r.gui.surface().router().options().sliceTrackColour);
 }
 
 // PAD TRIG FLASH follows the saved preference without editing the project.
@@ -720,16 +755,19 @@ TEST_CASE("surface in the app: GENERATE and STEP accept consecutive panel edits 
     const auto& gen = scene.tracks[0].seq.gen;
     r.touch(100, 176); // GEN ON
     REQUIRE(gen.enabled);
-    r.touch(840, 300); // add Zularic, then turn PART without a redraw
+    r.touch(1100, 319); // ECHO, then turn ROTATE without a redraw
     r.ev(Kind::Turn, Control::Knob4, 1);
     CHECK(gen.part == model::GenPart::Echo);
-    r.touch(1170, 234); // add Woggle
+    CHECK(gen.rotate == 1);
+    r.touch(392, 180); // MOTION, then turn WOGGLE and DRIFT without a redraw
     r.ev(Kind::Turn, Control::Knob5, 1);
+    r.ev(Kind::Turn, Control::Knob4, 1);
+    CHECK(gen.drift == 1);
     CHECK(gen.woggle > 0);
     r.tap(Control::Step3);
     const auto& pat = scene.patterns[0];
     REQUIRE(pat.cells[0][2].trig == model::Trig::Full);
-    r.touch(1068, 176); // STEP
+    r.touch(1204, 176); // STEP
     REQUIRE(r.screen() == "track.sequence");
     r.ev(Kind::Press, Control::Step3);
     r.ev(Kind::Turn, Control::Knob2, 2);
@@ -1325,6 +1363,79 @@ TEST_CASE("surface in the app: MIDI SCALE AREA moves by four degrees and keeps t
     CHECK(scale.degreeOffset == 0);
 }
 
+TEST_CASE("surface in the app: SCALE pads give steps their pitch on HOME, on SEQUENCE and from the touch screen",
+          "[step-scale]")
+{
+    edit::CommandBus bus;
+    app::EngineHost host(2, 0, 44100.0);
+    app::GuiHost gui(bus, &host, {});
+    bus.setApplyHook([&](const edit::ChangeSet& changes, const model::Project& p) { host.sync().apply(changes, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Midi;
+    bus.replaceProject(std::move(project));
+    host.sync().installProject(bus.project());
+    auto& shell = gui.shell();
+    double now = 1000.0;
+    const auto ev = [&](Kind kind, Control c) {
+        gui.control({.kind = kind, .control = c, .value = 100, .source = hal::kSourcePanel}, now += 10);
+    };
+    const auto tap = [&](Control c) {
+        ev(Kind::Press, c);
+        ev(Kind::Release, c);
+    };
+    const auto& pat = bus.project().scenes[0].patterns[0];
+    const auto note = [&](int step) {
+        const auto* lock = pat.lock(step, 0, model::LockSlot::MidiNote);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+    tap(Control::Step1);
+    tap(Control::PadModeScale);
+    tap(Control::Pad5);
+    tap(Control::Step9);
+    CHECK(note(0) == -1.0);
+    CHECK(note(8) == 64.0);
+    ev(Kind::Press, Control::Step1); // lit: a pad under the hold gives it the pitch, and it stays lit
+    tap(Control::Pad3);
+    ev(Kind::Release, Control::Step1);
+    CHECK(note(0) == 62.0);
+    CHECK(pat.cells[0][0].trig == model::Trig::Full);
+
+    REQUIRE(shell.open("track.sequence"));
+    gui::DrawList dl;
+    shell.frame(dl, now);
+    ev(Kind::Press, Control::Step5); // the screen's key: it selects the step, and the pad writes on it
+    tap(Control::Pad8);
+    ev(Kind::Release, Control::Step5);
+    CHECK(note(4) == 67.0);
+    CHECK(pat.cells[0][4].trig == model::Trig::Full);
+    REQUIRE(shell.command({"seq.toggleStep", 0, 7})); // a tap on GENERATE's strip of steps
+    CHECK(note(7) == 67.0);
+
+    // Nothing is written on a pattern the hold did not begin on.
+    ev(Kind::Press, Control::Step6);
+    shell.state().pattern = 2;
+    const auto before = bus.project().scenes[0];
+    tap(Control::Pad1);
+    ev(Kind::Release, Control::Step6);
+    CHECK(bus.project().scenes[0] == before);
+}
+
+TEST_CASE("surface in the app: a DRUM MAP's SCALE pads have no root colour", "[foundry]")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[0];
+    track.type = GENERATE(model::TrackType::Plugin, model::TrackType::Midi);
+    track.midiScale.type = model::scales::kDrumMap;
+    r.bus.replaceProject(std::move(p));
+    const auto& performer = r.gui.surface().performer();
+    for (int pad = 0; pad < base::kPads; ++pad)
+        CHECK_FALSE(performer.scaleRoot(0, 0, pad));
+    r.gui.shell().values().set("midi.scale.type", r.gui.shell().state().trackScope(), 0);
+    CHECK(performer.scaleRoot(0, 0, 0));
+    CHECK(performer.scaleRoot(0, 0, 12));
+}
+
 TEST_CASE("NOTE overview drags independently and the next Pot 1 edit follows its note", "[note-touch]")
 {
     Rig r;
@@ -1366,7 +1477,7 @@ TEST_CASE("SHIFT tapping a knob resets its value and a SHIFT drag still edits it
     auto& shell = r.gui.shell();
     REQUIRE(shell.open("track.note"));
     const auto knob = gui::layout::column(0);
-    const float x = knob.x + knob.w / 2, y = knob.y + knob.h / 2;
+    const float x = knob.x + knob.w / 2, y = knob.y + 32;
     r.touch(x, y);
     const auto& note = r.bus.project().scenes[0].tracks[0].midi.notes[0];
     CHECK(note == 67);
@@ -1376,8 +1487,8 @@ TEST_CASE("SHIFT tapping a knob resets its value and a SHIFT drag still edits it
     REQUIRE(r.bus.undo());
     CHECK(note == 67);
     r.screenTouch(x, y, gui::touch::kDown);
-    r.screenTouch(x, y - 26, gui::touch::kDrag);
-    r.screenTouch(x, y - 26, gui::touch::kUp);
+    r.screenTouch(x, y - 72, gui::touch::kDrag); // past what a wandering tap may move
+    r.screenTouch(x, y - 72, gui::touch::kUp);
     r.ev(Kind::Release, Control::Shift, 0);
     CHECK(note > 67);
 }
@@ -1628,6 +1739,192 @@ TEST_CASE("surface in the app: SHIFT + selector starts or queues the focused arr
     CHECK(engine.feed().bpm == 125.0f);
 }
 
+TEST_CASE("surface in the app: ARRANGER shows which pass of a repeated row plays", "[arranger]")
+{
+    auto project = model::newProject();
+    project->settings.tempo = 130.0;
+    project->settings.playArrangement = true;
+    project->scenes[0].patterns[0].length = 4;
+    project->arrangement.sections = {{0, 0, 2, {}}, {0, 1, 1, {}}};
+    edit::CommandBus bus;
+    bus.replaceProject(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    engine.sync().installProject(bus.project());
+    app::GuiHost gui(bus, &engine, {});
+    const auto run = [&](int blocks) {
+        engine.engine().process({.frames = blocks * engine::kBlockFrames});
+        engine.collect();
+    };
+    run(16);
+    REQUIRE(gui.shell().open("arranger"));
+    gui::DrawList dl;
+    double now = 1000.0;
+    const auto pass = [&] {
+        for (int i = 0; i < 2; ++i)
+        {
+            dl.clear();
+            gui.shell().frame(dl, now += 1000.0);
+        }
+        std::string found;
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c).find(" / ") != std::string_view::npos)
+                found += dl.textOf(c);
+        return found;
+    };
+    CHECK(pass().empty());
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    run(100);
+    REQUIRE(engine.feed().arrangerRow == 0);
+    CHECK(pass() == "1 / 2");
+    const auto turn = [&](Control control, std::int16_t detents) {
+        gui.control({.kind = Kind::Turn, .control = control, .value = detents, .source = hal::kSourcePanel}, now);
+        run(4);
+    };
+    turn(Control::Selector, 3); // END OF ARRANGEMENT, then the first row
+    turn(Control::Selector, -2);
+    turn(Control::Knob3, 2); // REPEAT turned while the row plays: the same pass plays on
+    REQUIRE(bus.project().arrangement.sections[0].repeats == 4);
+    CHECK(pass() == "1 / 4");
+    run(260); // past the first of the row's passes
+    REQUIRE(engine.feed().arrangerRow == 0);
+    CHECK(pass() == "2 / 4");
+    turn(Control::Knob3, -2);
+    CHECK(pass() == "2 / 2");
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Pause));
+    run(4);
+    CHECK(pass() == "2 / 2");
+}
+
+TEST_CASE("surface in the app: ARRANGER's song goes on with its row when the list is edited", "[arranger]")
+{
+    auto project = model::newProject();
+    project->settings.tempo = 130.0;
+    project->settings.playArrangement = true;
+    for (int p = 0; p < 3; ++p)
+        project->scenes[0].patterns[static_cast<std::size_t>(p)].length = 4;
+    project->arrangement.sections = {{0, 0, 1, {}}, {0, 1, 4, {}}, {0, 2, 2, {}}};
+    edit::CommandBus bus;
+    bus.replaceProject(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    engine.sync().installProject(bus.project());
+    app::GuiHost gui(bus, &engine, {});
+    const auto run = [&](int blocks) {
+        engine.engine().process({.frames = blocks * engine::kBlockFrames});
+        engine.collect();
+    };
+    constexpr int kPass = 318; // blocks: 4 steps at 130 BPM
+    run(16);
+    REQUIRE(gui.shell().open("arranger"));
+    gui::DrawList dl;
+    double now = 1000.0;
+    // The row that plays (from 1; 0 = none), its pattern and the pass the screen shows.
+    const auto song = [&] {
+        for (int i = 0; i < 2; ++i)
+        {
+            dl.clear();
+            gui.shell().frame(dl, now += 1000.0);
+        }
+        const auto feed = engine.feed();
+        auto text = std::to_string(feed.arrangerRow + 1) + ": pattern " + std::to_string(feed.pattern + 1);
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c).find(" / ") != std::string_view::npos)
+                text += ", " + std::string(dl.textOf(c));
+        return text;
+    };
+    const auto send = [&](Kind kind, Control control, std::int16_t value = 0) {
+        gui.control({.kind = kind, .control = control, .value = value, .source = hal::kSourcePanel}, now);
+    };
+    const auto press = [&](Control key) {
+        send(Kind::Press, key);
+        send(Kind::Release, key);
+        run(4);
+    };
+    const auto focus = [&](int row) {
+        send(Kind::Turn, Control::Selector, 9); // END OF ARRANGEMENT
+        send(Kind::Turn, Control::Selector,
+             static_cast<std::int16_t>(row - 1 - static_cast<int>(bus.project().arrangement.sections.size())));
+    };
+    const auto move = [&](int row, std::int16_t by) {
+        focus(row);
+        send(Kind::Press, Control::Shift);
+        send(Kind::Turn, Control::Selector, by);
+        send(Kind::Release, Control::Shift);
+        run(4);
+    };
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    run(3 * kPass + 100);
+    REQUIRE(song() == "2: pattern 2, 3 / 4");
+
+    SECTION("DELETE on it: the row in its place plays from its first pass, UNDO takes it back")
+    {
+        focus(2);
+        press(Control::ExtClear);
+        REQUIRE(bus.project().arrangement.sections.size() == 2);
+        CHECK(song() == "0: pattern 2");
+        CHECK(gui.shell().state().sceneLocked); // the song still plays
+        press(Control::ExtUndo);
+        CHECK(song() == "2: pattern 2, 3 / 4");
+        press(Control::ExtRedo);
+        run(kPass);
+        CHECK(song() == "2: pattern 3, 1 / 2");
+        press(Control::ExtUndo); // too late for the deleted row
+        CHECK(song() == "3: pattern 3, 1 / 2");
+        run(kPass);
+        CHECK(song() == "3: pattern 3, 2 / 2");
+    }
+    SECTION("SHIFT + push queues row 1: DELETE and UNDO, then a copy put above it, leave it queued")
+    {
+        focus(1);
+        send(Kind::Press, Control::Shift);
+        press(Control::SelectorPush);
+        send(Kind::Release, Control::Shift);
+        press(Control::ExtClear);
+        REQUIRE(bus.project().arrangement.sections.size() == 2);
+        press(Control::ExtUndo);
+        focus(1);
+        press(Control::ExtCopy);
+        press(Control::ExtPaste);
+        CHECK(song() == "3: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK(song() == "2: pattern 1, 1 / 1");
+    }
+    SECTION("DELETE on the row above it")
+    {
+        focus(1);
+        press(Control::ExtClear);
+        CHECK(song() == "1: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK(song() == "2: pattern 3, 1 / 2");
+    }
+    SECTION("a copy of it is put before it")
+    {
+        focus(2);
+        press(Control::ExtCopy);
+        press(Control::ExtPaste);
+        REQUIRE(bus.project().arrangement.sections.size() == 4);
+        REQUIRE(bus.project().arrangement.sections[1] == bus.project().arrangement.sections[2]);
+        CHECK(song() == "3: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK(song() == "4: pattern 3, 1 / 2");
+    }
+    SECTION("it is moved up")
+    {
+        move(2, -1);
+        CHECK(song() == "1: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK(song() == "2: pattern 1, 1 / 1");
+    }
+    SECTION("it is moved to the end")
+    {
+        move(2, 1);
+        CHECK(song() == "3: pattern 2, 3 / 4");
+        run(2 * kPass);
+        CHECK_FALSE(engine.feed().playing);
+    }
+}
+
 TEST_CASE("surface in the app: four adjacent SAMPLE steps each play a fresh attack", "[step-fresh]")
 {
     const bool oldLocks = GENERATE(false, true);
@@ -1803,6 +2100,100 @@ TEST_CASE("surface in the app: STOP BUTTON's FIRST PRESS CUTS ALL is OFF by defa
     r.frame();
     CHECK(r.gui.surface().router().options().stopCutsAll);
     CHECK(r.gui.surface().router().performer().stopCutsAll());
+}
+
+TEST_CASE("surface in the app: MIXER's numbers mute other tracks while SCALE plays the selected one", "[mutes][scale]")
+{
+    const bool direct = GENERATE(false, true);
+    CAPTURE(direct);
+    edit::CommandBus bus;
+    app::EngineHost engine(2, 0, 44100.0);
+    engine.sync().installProject(bus.project());
+    app::GuiHost gui(bus, &engine, {});
+    auto& shell = gui.shell();
+    auto& audio = engine.engine();
+    double now = 1000.0;
+    const auto frame = [&]
+    {
+        audio.processBlock();
+        engine.collect();
+        const auto feed = engine.feed();
+        gui.surface().frame(now += 20, &feed);
+        gui.surface().router().setDirectPads(direct);
+    };
+    const auto send = [&](Kind kind, Control c, std::int16_t value = 0)
+    { gui.control({.kind = kind, .control = c, .value = value, .source = hal::kSourcePanel}, now += 5); };
+    const auto tap = [&](Control c)
+    {
+        send(Kind::Press, c, 100);
+        send(Kind::Release, c);
+    };
+    // The notes the next block starts or ends on a track: pad on / off, by the engine's own events.
+    struct Notes { int on = 0, off = 0, elsewhere = 0; };
+    const auto block = [&]
+    {
+        audio.processBlock();
+        Notes n;
+        for (const auto& e : audio.router().blockEvents())
+            if (e.track != 2)
+                ++n.elsewhere;
+            else
+                (e.kind == engine::notes::NoteKind::On ? n.on : n.off) += 1;
+        return n;
+    };
+    const auto pad = [&](int number, bool down)
+    {
+        const auto index = base::PadIndex::fromNumber(number);
+        if (direct && down)
+            engine.triggers().padHit(index, 110, 0);
+        else if (direct)
+            engine.triggers().padRelease(index, 0);
+        send(down ? Kind::Press : Kind::Release, hal::pad(number), down ? 110 : 0);
+        return block();
+    };
+    const auto number = [&](int t)
+    {
+        const auto r = gui::ChannelStrip::numberHit(t);
+        hal::ControlEvent e {.kind = Kind::Touch, .control = Control::Screen, .value = gui::touch::kDown};
+        e.x = static_cast<std::int16_t>((r.x + r.w / 2) / gui::touch::kToCanvas);
+        e.y = static_cast<std::int16_t>((r.y + r.h / 2) / gui::touch::kToCanvas);
+        gui.control(e, now += 5);
+        const auto n = block();
+        e.value = gui::touch::kUp;
+        gui.control(e, now += 5);
+        return n;
+    };
+    const auto muted = [&](int t) { return shell.values().get("track.mute", shell.state().trackScope(t)) >= 0.5f; };
+
+    frame();
+    shell.selectTrack(3);
+    tap(Control::PadModeScale);
+    REQUIRE(shell.open("mixer"));
+    frame();
+    REQUIRE(gui.surface().router().pads().mode() == domain::PadMode::Scale);
+
+    CHECK(pad(6, true).on == 1); // held through the mutes below
+    for (const int t : {5, 1, 16})
+    {
+        CAPTURE(t);
+        const auto during = number(t);
+        CHECK(muted(t));
+        CHECK(during.off == 0); // the held SCALE note goes on
+        frame();
+        CHECK(shell.state().selectedTrack == 3);
+        CHECK(gui.surface().router().pads().mode() == domain::PadMode::Scale);
+    }
+    CHECK_FALSE(muted(3));
+    pad(6, false);
+    const auto next = pad(9, true);
+    CHECK(next.on == 1); // still track 3, at the pad's degree
+    CHECK(next.elsewhere == 0);
+    pad(9, false);
+    number(5);
+    CHECK_FALSE(muted(5));
+    CHECK(muted(1));
+    CHECK(shell.current().id == "mixer");
+    CHECK(shell.state().selectedTrack == 3);
 }
 
 TEST_CASE("surface in the app: MUTE / SOLO MEMORY is PATTERN by default and SCENE from UTILITY", "[mutes]")
@@ -2152,6 +2543,10 @@ TEST_CASE("surface in the app: SCALE and pad notes stay live while editing the t
     CHECK(audio.touchArp().hit().key == 67);
     CHECK(audio.touchArp().playhead() == 3);
     CHECK(audio.uiFeed().stripRootPads == 0x8421u); // degrees 1, 6, 11 and 16
+    // A step entered now takes the note the linked pad plays, not SET SCALE's.
+    tap(Control::Step1);
+    REQUIRE(bus.project().scenes[0].patterns[0].lock(0, 0, model::LockSlot::MidiNote) != nullptr);
+    CHECK(bus.project().scenes[0].patterns[0].lock(0, 0, model::LockSlot::MidiNote)->value == 67.0);
     CHECK(bus.project().scenes[0].tracks[0].midiScale.type == 6);
     CHECK(bus.project().scenes[0].tracks[0].midiScale.rootNote == 60);
     CHECK(shell.current().id == "utility.touchStrip.live");

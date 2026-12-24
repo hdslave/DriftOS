@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <optional>
 
 namespace engine::seq
 {
@@ -25,7 +26,7 @@ constexpr double kEps = 1e-9;
 constexpr int kMaxOwnPoints = 16;   // lint-ok: grid points per segment per block (≥ the window at 1/32 and 999 BPM)
 // Segments one block window can touch: it reaches `late` ≤ SWING 0.75 × a 1/4 grid step + one 1/16 = 1 quarter back
 // and `early` ≤ two 1/16s = 0.5 quarter ahead, so a 1-step pattern's passes (0.25 quarter, RESET PATTERN) give
-// (1 + 0.5 + a block) / 0.25 → 7 boundaries, 8 segments. FREE SLIDE and DRIFT widen it by up to one track step
+// (1 + 0.5 + a block) / 0.25 → 7 boundaries, 8 segments. DRIFT and GROOVE widen it by up to one track step
 // (1 quarter at 1/4) each way: (3 + 0.5 + a block) / 0.25 → 15 boundaries, 16 segments.
 constexpr int kMaxOwnSegments = 16; // lint-ok: see above
 constexpr double kOffsetPpq = model::musictime::kQuartersPerStep / kOffsetsPerStep; // OFF SET unit: 1/48 of a 1/16
@@ -112,6 +113,10 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources,
         const int t = std::countr_zero(tracks);
         const auto ti = static_cast<std::size_t>(t);
         const unsigned track = 1u << t;
+        auto& until = lull_.ownUntil[ti];
+        if (lull_.goesOn && b - kEps <= until)
+            continue;
+        until = a;
         if ((sources & track) != 0)
         {
             // FOLLOW ACTIONS: the source pattern's steps and loop for this track, the playing pattern's RESET.
@@ -123,25 +128,25 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources,
             g.period = tl::resetQuarters(pd.reset, pd.length);
             g.points = tl::pointsIn(g.period, g.step);
             const double from = srcOrigin_[ti];
-            emitGrid(w, *sp, t, g, pd.reset == model::PhaseReset::Pattern ? w.start : from, g.period, from, a, b,
-                     false, mfxOff(w.scene, src_[ti] - 1, t), router, frameEnd);
+            until = emitGrid(w, *sp, t, g, pd.reset == model::PhaseReset::Pattern ? w.start : from, g.period, from, a,
+                             b, false, mfxOff(w.scene, src_[ti] - 1, t), router, frameEnd);
             continue;
         }
         const auto& g = pd.grids[ti];
         const auto seg = segmentsOf(g, pd.reset, w.start, w.origin);
-        emitGrid(w, pd, t, g, seg.base, seg.period, w.origin, a, b, current, mfxOff(w.scene, w.pattern, t), router,
-                 frameEnd);
+        until = emitGrid(w, pd, t, g, seg.base, seg.period, w.origin, a, b, current, mfxOff(w.scene, w.pattern, t),
+                         router, frameEnd);
     }
 }
 
-void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const model::trackloop::Grid& g, double base,
-                         double period, double firstAt, double a, double b, bool live, bool dry,
-                         notes::NoteRouter& router, int frameEnd) noexcept
+double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const model::trackloop::Grid& g, double base,
+                           double period, double firstAt, double a, double b, bool live, bool dry,
+                           notes::NoteRouter& router, int frameEnd) noexcept
 {
     const auto ti = static_cast<std::size_t>(t);
     const unsigned track = 1u << t;
     if (g.step <= 0.0 || g.length < 1)
-        return;
+        return a;
     const double lo = a - kEps, hi = b - kEps;
     const double scanHi = zeroLockScanEnd(b, kEps, (pd.zeroVelocityTracks & track) != 0);
     const double swingFraction = swing_ / kStepPpq; // 0–0.75 of a step
@@ -158,12 +163,15 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     // DRIFT off can move that note back before this block, to be played late, not lost (Sequencer.h GenStep).
     const bool offGrid = performance_.gesture == 2 || (genOffGrid_[static_cast<std::size_t>(w.scene)] & track) != 0;
     const auto& timing = playingGenerators(w.scene)[ti];
-    const double slideRoom =
+    const double timingRoom =
         (genPending_ & track) != 0
             ? g.step
             : offGrid ? timingReach(timing) * g.step : 0.0;
     const double swingRoom = g.swings || moved ? swingFraction * g.step : 0.0;
-    const double early = offset + slideRoom - shift, late = swingRoom + offset + slideRoom;
+    const double early = offset + timingRoom - shift, late = swingRoom + offset + timingRoom;
+    double until = std::numeric_limits<double>::infinity();
+    bool whole = lull_.holds && scanHi == hi; // every point the block could reach was looked at
+    const auto comesIntoView = [&](double at) { until = std::min(until, at - early - kEps); };
     long long jLo = 0, jHi = 0;
     if (period > 0.0)
     {
@@ -172,7 +180,9 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
         // Never a segment before the run's origin (or the take-over).
         const auto jMin = ceilToLong((firstAt - base) / period - 1e-6);
         jLo = std::max(jLo, jMin);
+        whole = whole && jHi <= jLo + kMaxOwnSegments - 1;
         jHi = std::min(jHi, jLo + kMaxOwnSegments - 1);
+        comesIntoView(base + static_cast<double>(std::max(jHi + 1, jLo)) * period);
     }
     for (auto j = jLo; j <= jHi; ++j)
     {
@@ -181,7 +191,10 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
         auto kHi = ceilToLong((scanHi + early - origin) / g.step); // exclusive
         if (g.points > 0)
             kHi = std::min(kHi, g.points);
+        whole = whole && kHi <= kLo + kMaxOwnPoints;
         kHi = std::min(kHi, kLo + kMaxOwnPoints);
+        if (g.points == 0 || kHi < g.points)
+            comesIntoView(origin + static_cast<double>(std::max(kHi, 0LL)) * g.step);
         if (kLo >= kHi)
             continue;
         const int last = g.start + g.length - 1;
@@ -206,31 +219,33 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const auto& spec = playingGenerators(w.scene)[static_cast<std::size_t>(t)];
             const bool generate = spec.enabled && (pd.frozenGenerators & track) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart, g.step);
-            // GENERATE decides the point before the block places it (FREE SLIDE and DRIFT time the note off its step,
+            // GENERATE decides the point before the block places it (DRIFT and GROOVE time the note off its step,
             // in the track's own step) and keeps that decision until the point's time comes: Sequencer.h GenStep.
             GenStep* gs = generate ? &genStep(spec, stored, s - g.start, g.length, clock, t) : nullptr;
             if (gs != nullptr && gs->heard)
                 continue;
-            const GenDecision d = gs != nullptr ? heardDecision(*gs, spec, stored, t) : GenDecision {};
+            GenDecision rest;
+            const auto& d = gs != nullptr ? heardDecision(*gs, spec, stored, t, rest) : kNoDecision;
             if (gs != nullptr)
                 dressStep(c, spec, d);
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
             // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
-            const double u = swung + off * kOffsetPpq + d.offset * g.step / kOffsetsPerStep +
-                             static_cast<double>(d.drift) * g.step / kGenDriftUnits;
+            const double u = swung + off * kOffsetPpq + static_cast<double>(d.drift) * g.step / kGenDriftUnits;
             double at = u + shift;
             const bool future = at >= hi;
-            if (gs != nullptr && future)
-                markAhead(*gs, d, t);
+            if (gs != nullptr && future && gridAt < hi)
+                markAhead(*gs, d, t, at);
+            if (future)
+                until = std::min(until, gridAt < hi ? at : std::min(at, gridAt));
             if (future && (! c.zeroVelocity() || at >= scanHi))
                 continue;
             if (! moved)
             {
-                // A GENERATE point that was still to come (seen ahead, or its step is in this block) and that a knob has
+                // A GENERATE point that was still to come (as last seen, or its step is in this block) and that a knob has
                 // since moved before this block plays now, late, rather than not at all.
                 if (at < lo)
                 {
-                    if (gs == nullptr || ! (gs->ahead || (swung >= lo && ! ctxReset_)))
+                    if (gs == nullptr || ! (gs->due >= lo || (swung >= lo && ! ctxReset_)))
                         continue;
                     at = a;
                 }
@@ -240,7 +255,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             else
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
             if (gs != nullptr && ! future)
-                markHeard(*gs, d, t);
+                markHeard(*gs, spec, d, t);
             // Advance STEP even on a rest. Never synthesize a trigger, which would also fire dormant native locks.
             base::ClipBlock::Edge* clipEdge = nullptr;
             if (! future && (&pd == installed(cur_.scene, cur_.pattern) || (srcMask_ & track) != 0) && (clipTracks_ & (1u << t)))
@@ -336,12 +351,11 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)
-            {
-                const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);
-                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router, dry);
-            }
+                schedule({blockStart_ + frame + framesForGate(gate), e.noteId, e.track, dry, true, at + gatePpq(gate, 0.0)},
+                         router);
         }
     }
+    return whole ? until : a;
 }
 
 int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w, const PatternData& pd, bool current,
@@ -410,7 +424,7 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const int off = offset48 != 0 ? offset48 : offsets[ti];
     const double plays = swung + off * kOffsetPpq;
-    // FREE SLIDE and DRIFT can play it up to a track step later than that (half a step each): treat it as to come.
+    // DRIFT and GROOVE can play it later than that (timingReach, in track steps): treat it as to come.
     const auto& gen = generative(w.scene, track);
     const double moves = (genOffGrid_[static_cast<std::size_t>(w.scene)] >> track & 1u) == 0 ? 0.0
                          : timingReach(gen) * g.step;

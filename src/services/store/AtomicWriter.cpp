@@ -1,14 +1,13 @@
 #include "services/store/AtomicWriter.h"
 #include "services/store/InstallFile.h"
+#include "services/store/Pace.h"
 
 #include "base/os/File.h"
 #include "base/os/Process.h"
 
 #include <algorithm>
-#include <array>
 #include <cerrno>
 #include <cstdio>
-#include <fstream>
 #include <random>
 #include <optional>
 #include <set>
@@ -48,45 +47,37 @@ void erase(const fs::path& p)
     std::error_code ec;
     fs::remove_all(p, ec);
 }
-// "" on success, else the OS error text.
-std::string renamePath(const fs::path& from, const fs::path& to)
+std::error_code renamePath(const fs::path& from, const fs::path& to)
 {
     std::error_code ec;
     fs::rename(from, to, ec);
-    return ec ? ec.message() : std::string();
+    return ec;
 }
 void syncFolder(const fs::path& folder) { static_cast<void>(base::os::syncDirectory(str(folder))); }
 
-Result<void> failure(const std::string& what, const fs::path& p, const std::string& osError)
+Result<void> failure(const std::string& what, const fs::path& p, std::error_code error)
 {
-    return Result<void>::failure("Could not save: cannot " + what + " " + str(p) + " (" + osError + ")", osError);
+    return base::Error {"Could not save: cannot " + what + " " + str(p) + " (" + error.message() + ")", error.message(),
+                        error.value()};
 }
 Result<void> failure(const std::string& what, const base::Error& e)
 {
-    return Result<void>::failure("Could not save: cannot " + what + " " + e.detail, e.detail);
+    return base::Error {"Could not save: cannot " + what + " " + e.detail, e.detail, e.code};
 }
 
+Result<void> makeFolders(const fs::path& folder)
+{
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    return ec ? failure("create", folder, ec) : Result<void> {};
+}
+
+// Copies contents, including on mounts without hard links.
 Result<void> copyFile(const fs::path& from, const fs::path& to)
 {
-    // Copy contents through ordinary reads and writes, including on mounts without hard links.
-    std::ifstream input(from, std::ios::binary);
-    if (! input)
-        return failure("read", from, "could not open the source file");
-    std::ofstream output(to, std::ios::binary);
-    if (! output)
-        return failure("write", to, "could not open the staged file");
-
-    std::array<char, 64 * 1024> buffer;
-    while (input)
-    {
-        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        if (const auto size = input.gcount(); size > 0 && ! output.write(buffer.data(), size))
-            return failure("write", to, "I/O error");
-    }
-    if (input.bad())
-        return failure("read", from, "I/O error");
-    output.close();
-    return output ? Result<void> {} : failure("write", to, "I/O error");
+    if (auto r = base::os::copyFile(str(from), str(to), []() noexcept { Pace::point(64 * 1024); }); ! r)
+        return failure("copy", r.error());
+    return {};
 }
 
 std::string uniqueSuffix()
@@ -213,13 +204,13 @@ public:
             if (present(b_))
             {
                 journal("move-old");
-                if (const auto e = renamePath(b_, k_); ! e.empty())
-                    return failed("move " + str(b_) + " aside", e);
+                if (const auto e = renamePath(b_, k_))
+                    return failed("move " + str(b_) + " aside", e.message());
                 syncFolder(parent_);
             }
             journal("install");
-            if (const auto e = renamePath(n_, b_); ! e.empty())
-                return failed("install " + str(n_), e);
+            if (const auto e = renamePath(n_, b_))
+                return failed("install " + str(n_), e.message());
             syncFolder(parent_);
             note("completed the interrupted save of " + str(b_));
         }
@@ -231,8 +222,8 @@ public:
                 erase(k_);
                 note("removed the previous version " + str(k_));
             }
-            else if (const auto e = renamePath(k_, b_); ! e.empty())
-                return failed("restore " + str(k_), e);
+            else if (const auto e = renamePath(k_, b_))
+                return failed("restore " + str(k_), e.message());
             else
                 note("restored the previous version of " + str(b_));
         }
@@ -261,8 +252,8 @@ private:
             const auto target = parent_ / (b_.filename().string() + ".orphan-" + std::to_string(i));
             if (present(target))
                 continue;
-            if (const auto e = renamePath(f, target); ! e.empty())
-                note("could not set " + str(f) + " aside: " + e);
+            if (const auto e = renamePath(f, target))
+                note("could not set " + str(f) + " aside: " + e.message());
             else
                 note("kept " + str(f) + " as " + str(target) + " (possibly cross-linked: check the disk)");
             return;
@@ -283,7 +274,7 @@ Result<void> linkOrCopyFile(const fs::path& source, const fs::path& dest)
     if (! ec)
         return {};
     if (present(dest))
-        return failure("create", dest, "destination already exists");
+        return failure("create", dest, std::make_error_code(std::errc::file_exists));
     return copyFile(source, dest);
 }
 
@@ -295,11 +286,21 @@ AtomicWriter::AtomicWriter(Path bundle, Mode mode) : bundle_(std::move(bundle)),
     if (mode_ == Mode::Auto)
         mode_ = detectMode(parent);
     staging_ = parent / (bundle_.filename().string() + ".tmp-" + uniqueSuffix());
-    std::error_code ec;
     if (! isFolder(parent))
-        initError_ = "The folder " + str(parent) + " does not exist";
-    else if (! fs::create_directory(staging_, ec) || ec)
-        initError_ = "Cannot create " + str(staging_) + ": " + (ec ? ec.message() : std::string("it exists"));
+    {
+        const auto why = "The folder " + str(parent) + " does not exist";
+        initError_ = base::Error {"Could not save: " + why, why};
+        return;
+    }
+    std::error_code ec;
+    Pace::rest(); // the save was built in memory: from here on it writes
+    if (! fs::create_directory(staging_, ec) && ! ec)
+        ec = std::make_error_code(std::errc::file_exists);
+    Pace::rest();
+    if (ec) // the staging folder is no name the user knows: its path is for the log
+        initError_ = base::Error {
+            "Could not save " + bundle_.stem().string() + ": " + base::os::systemReason(ec.value()),
+            "Cannot create " + str(staging_) + ": " + ec.message(), ec.value()};
 }
 
 AtomicWriter::~AtomicWriter()
@@ -318,21 +319,23 @@ AtomicWriter::Path AtomicWriter::journalOf(const Path& b)
 AtomicWriter::Path AtomicWriter::stagingFile(const Path& relativePath)
 {
     auto f = staging_ / relativePath;
-    std::error_code ec;
-    fs::create_directories(f.parent_path(), ec);
+    (void) makeFolders(f.parent_path());
     return f;
 }
 
 Result<void> AtomicWriter::writeFile(const Path& relativePath, std::span<const std::byte> bytes)
 {
-    if (! initError_.empty())
-        return Result<void>::failure("Could not save: " + initError_);
+    if (initError_)
+        return *initError_;
     if (relativePath.is_absolute() || relativePath.lexically_normal().string().starts_with(".."))
         return Result<void>::failure("Could not save: " + relativePath.string() + " is outside the bundle");
-    const auto f = stagingFile(relativePath);
+    const auto f = staging_ / relativePath;
+    if (auto r = makeFolders(f.parent_path()); ! r)
+        return r;
     if (auto r = base::os::writeFileSynced(str(f), bytes); ! r)
         return failure("write", r.error());
     synced_.push_back(f);
+    Pace::rest();
     return {};
 }
 
@@ -361,14 +364,14 @@ Result<void> AtomicWriter::copyFolder(const Path& from, const Path& folder)
 Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, const std::function<bool(const Path&)>& skip,
                                       bool allowLinks)
 {
-    if (! initError_.empty())
-        return Result<void>::failure("Could not save: " + initError_);
+    if (initError_)
+        return *initError_;
     std::error_code ec;
     const auto status = fs::symlink_status(from, ec);
     if (ec == std::errc::no_such_file_or_directory)
         return {};
     if (ec)
-        return failure("read", from, ec.message());
+        return failure("read", from, ec);
     if (! fs::is_directory(status))
         return {};
     for (auto it = fs::recursive_directory_iterator(from, ec); ! ec && it != fs::recursive_directory_iterator();
@@ -382,24 +385,30 @@ Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, cons
         const auto rel = it->path().lexically_relative(from);
         if (skip && skip(rel))
             continue;
-        const auto dst = stagingFile(prefix / rel);
+        const auto dst = staging_ / prefix / rel;
         if (present(dst))
             continue; // the caller wrote a newer version
+        if (auto r = makeFolders(dst.parent_path()); ! r)
+            return r;
         if (auto r = allowLinks ? linkOrCopyFile(it->path(), dst) : copyFile(it->path(), dst); ! r)
             return r;
+        Pace::point();
     }
     if (ec)
-        return failure("read", from, ec.message());
+        return failure("read", from, ec);
     return {};
 }
 
 Result<void> AtomicWriter::linkIn(const Path& relativePath, const Path& source)
 {
-    if (! initError_.empty())
-        return Result<void>::failure("Could not save: " + initError_);
+    if (initError_)
+        return *initError_;
     if (relativePath.is_absolute() || relativePath.lexically_normal().string().starts_with(".."))
         return Result<void>::failure("Could not save: " + relativePath.string() + " is outside the bundle");
-    return linkOrCopyFile(source, stagingFile(relativePath));
+    const auto f = staging_ / relativePath;
+    if (auto r = makeFolders(f.parent_path()); ! r)
+        return r;
+    return linkOrCopyFile(source, f);
 }
 
 Result<void> AtomicWriter::syncTree(const Path& folder)
@@ -418,9 +427,10 @@ Result<void> AtomicWriter::syncTree(const Path& folder)
             continue;
         if (auto r = base::os::syncFile(str(it->path())); ! r)
             return failure("flush", r.error());
+        Pace::point();
     }
     if (ec)
-        return failure("read", folder, ec.message());
+        return failure("read", folder, ec);
     folders.push_back(folder);
     for (const auto& f : folders)
         if (auto r = base::os::syncDirectory(str(f)); ! r)
@@ -442,13 +452,13 @@ Result<void> AtomicWriter::writeJournal(Step step)
 
 Result<void> AtomicWriter::commitNew()
 {
-    if (done_ || crashed_ || ! initError_.empty())
-        return Result<void>::failure("Cannot publish the staged folder", initError_);
+    if (done_ || crashed_ || initError_)
+        return Result<void>::failure("Cannot publish the staged folder", initError_ ? initError_->detail : "");
     if (auto r = syncTree(staging_); ! r)
         return r;
     if (present(bundle_))
         return Result<void>::failure("The destination already exists", str(bundle_));
-    if (const auto e = renamePath(staging_, bundle_); ! e.empty())
+    if (const auto e = renamePath(staging_, bundle_))
         return failure("publish", bundle_, e);
     done_ = true;
     return base::os::syncDirectory(str(bundle_.parent_path()));
@@ -461,11 +471,11 @@ Result<void> installNewFile(const fs::path& file, const fs::path& target)
     if (ec)
     {
         if (ec != std::errc::operation_not_permitted && ec != std::errc::not_supported)
-            return failure("publish", target, ec.message());
+            return failure("publish", target, ec);
         // FAT has no hard links. Claim a fresh name exclusively before installing the completed file.
         auto* reserved = std::fopen(str(target).c_str(), "wbx");
         if (reserved == nullptr)
-            return failure("reserve", target, std::generic_category().message(errno));
+            return failure("reserve", target, {errno, std::generic_category()});
         std::fclose(reserved);
         if (auto moved = base::os::replaceFile(str(file), str(target)); ! moved)
         {
@@ -478,9 +488,9 @@ Result<void> installNewFile(const fs::path& file, const fs::path& target)
 
 Result<void> AtomicWriter::commitNewFile(const Path& name)
 {
-    if (! initError_.empty() || done_ || crashed_ || name.empty() || name != name.filename() ||
+    if (initError_ || done_ || crashed_ || name.empty() || name != name.filename() ||
         ! isPlainFile(staging_ / name))
-        return Result<void>::failure("Cannot publish the staged file", initError_);
+        return Result<void>::failure("Cannot publish the staged file", initError_ ? initError_->detail : "");
     const auto file = staging_ / name;
     if (auto synced = base::os::syncFile(str(file)); ! synced)
         return synced;
@@ -495,8 +505,8 @@ Result<void> AtomicWriter::commit()
 {
     if (done_ || crashed_)
         return Result<void>::failure("Could not save: this writer was already committed");
-    if (! initError_.empty())
-        return Result<void>::failure("Could not save: " + initError_);
+    if (initError_)
+        return *initError_;
     if (present(bundle_) && ! isFolder(bundle_))
         return Result<void>::failure("Could not save: " + str(bundle_) + " is a file, not a project folder");
 
@@ -512,7 +522,7 @@ Result<void> AtomicWriter::commit()
     const auto syncParent = [&](Step step) -> Result<void>
     {
         if (syncFault == step)
-            return failure("sync", parent, "Input/output error (simulated)");
+            return failure("sync", parent, std::make_error_code(std::errc::io_error));
         if (auto result = base::os::syncDirectory(str(parent)); ! result)
             return failure("sync", result.error());
         return {};
@@ -539,7 +549,7 @@ Result<void> AtomicWriter::commit()
                 out = Result<void>::failure("simulated crash before " + std::string(stepName(step)));
                 return true;
             case Fault::Fail:
-                out = failure(stepName(step), from, "Input/output error (simulated)");
+                out = failure(stepName(step), from, std::make_error_code(std::errc::io_error));
                 return true;
         }
         return false;
@@ -560,7 +570,7 @@ Result<void> AtomicWriter::commit()
         return cleanup(), r;
     if (injected(Step::Seal, staging_, sealed))
         return crashed_ ? out : (cleanup(), out);
-    if (const auto e = renamePath(staging_, sealed); ! e.empty())
+    if (const auto e = renamePath(staging_, sealed))
         return cleanup(), failure("rename", staging_, e);
     if (auto r = syncParent(Step::Seal); ! r)
         return cleanup(), r;
@@ -573,11 +583,11 @@ Result<void> AtomicWriter::commit()
             return cleanup(), r;
         if (injected(Step::MoveOld, bundle_, backup))
             return crashed_ ? out : (cleanup(), out);
-        if (const auto e = renamePath(bundle_, backup); ! e.empty())
+        if (const auto e = renamePath(bundle_, backup))
             return cleanup(), failure("move aside", bundle_, e);
         if (auto r = syncParent(Step::MoveOld); ! r)
         {
-            if (renamePath(backup, bundle_).empty())
+            if (! renamePath(backup, bundle_))
                 cleanup();
             else
                 crashed_ = true; // keep the journal and backup for recovery
@@ -596,7 +606,7 @@ Result<void> AtomicWriter::commit()
         return undoMove(), r;
     if (injected(Step::Install, sealed, bundle_))
         return crashed_ ? out : (undoMove(), out);
-    if (const auto e = renamePath(sealed, bundle_); ! e.empty())
+    if (const auto e = renamePath(sealed, bundle_))
         return undoMove(), failure("install", sealed, e);
     done_ = true; // once installed, keep the old bundle and journal unless the rename is durable
     if (auto r = syncParent(Step::Install); ! r)

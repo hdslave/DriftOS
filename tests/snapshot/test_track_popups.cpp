@@ -17,6 +17,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -134,13 +135,12 @@ TEST_CASE("track popups: GRID SLICE asks before discarding edited points, then s
 {
     PopupFixture fx;
     gui::screens::SliceView slices;
-    slices.gridCount = 16;
+    const std::array<std::int64_t, 16> starts {};
+    slices.starts = starts;
     fx.views["slices"] = &slices;
     REQUIRE(fx.shell->open("slice.grid"));
     fx.settle();
-    REQUIRE(fx.list() != nullptr);
-    CHECK(fx.list()->focusedItem() == 3); // 16
-    fx.selector(hal::ControlEvent::Kind::Turn, 1);
+    fx.selector(hal::ControlEvent::Kind::Turn, 1); // from 16, the one it has
     fx.selector(hal::ControlEvent::Kind::Press);
     REQUIRE(fx.sent.size() == 1);
     CHECK(fx.sent[0] == "slice.setCount 0 32 0");
@@ -151,11 +151,61 @@ TEST_CASE("track popups: GRID SLICE asks before discarding edited points, then s
     fx.selector(hal::ControlEvent::Kind::Turn, -1);
     fx.selector(hal::ControlEvent::Kind::Press);
     CHECK(fx.sent.size() == 1);
-    REQUIRE(fx.shell->popupDepth() == 1); // "Reset 2 moved slice points?"
-    fx.selector(hal::ControlEvent::Kind::Turn, 1); // CANCEL → RESET
+    REQUIRE(fx.shell->popupDepth() == 1); // "Replace 2 moved cuts?"
+    fx.selector(hal::ControlEvent::Kind::Turn, 1); // CANCEL → REPLACE
     fx.selector(hal::ControlEvent::Kind::Press);
     REQUIRE(fx.sent.size() == 2);
     CHECK(fx.sent[1] == "slice.setCount 0 8 0");
+}
+
+TEST_CASE("track popups: GRID SLICE names what it would replace, and only that", "[popups][slice-sound]")
+{
+    PopupFixture fx;
+    gui::screens::SliceView slices;
+    const std::array<std::int64_t, 16> starts {};
+    slices.starts = starts;
+    fx.views["slices"] = &slices;
+    // Chooses the row `turn` away from the current count; the question asked, "" = none.
+    const auto choose = [&](int turn) -> std::string {
+        REQUIRE(fx.shell->open("slice.grid"));
+        fx.settle();
+        if (turn != 0)
+            fx.selector(hal::ControlEvent::Kind::Turn, turn);
+        fx.selector(hal::ControlEvent::Kind::Press);
+        fx.settle();
+        if (fx.shell->popupDepth() == 0)
+            return {};
+        gui::DrawList dl;
+        fx.shell->frame(dl, fx.now += 1000);
+        std::string question;
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c).starts_with("Replace "))
+                question = dl.textOf(c);
+        fx.shell->back();
+        fx.settle();
+        REQUIRE(fx.shell->popupDepth() == 0);
+        return question;
+    };
+    CHECK(choose(1).empty());
+    CHECK(fx.sent.size() == 1);
+    CHECK(choose(0).empty()); // the same grid
+    CHECK(fx.sent.size() == 1);
+
+    slices.colourOverrides = 0b1;
+    CHECK(choose(1) == "Replace 1 pad color?");
+    CHECK(choose(0).empty()); // the same grid keeps it
+    slices.sounds = 0b1110;
+    CHECK(choose(1) == "Replace 1 pad color and 3 slice sounds?");
+    slices.edited = 0b110;
+    CHECK(choose(0) == "Replace 2 moved cuts, 1 pad color and 3 slice sounds?");
+    CHECK(fx.sent.size() == 1); // each was cancelled
+
+    // Slice 1's start stays, so nothing is lost: the same count divides the sample again from there.
+    slices.edited = 1;
+    slices.colourOverrides = slices.sounds = 0;
+    CHECK(choose(0).empty());
+    REQUIRE(fx.sent.size() == 2);
+    CHECK(fx.sent[1] == "slice.setCount 0 16 0");
 }
 
 TEST_CASE("track popups: DESTINATION and ADD PARAMETER choose through the app's commands", "[popups]")
@@ -407,7 +457,7 @@ TEST_CASE("track popups: EDIT shows BAR and BPM and runs each edit with one tap,
         CHECK(drawn("111.8") == 1);
         CHECK(drawn("BAR  FIXED") == 1); // the one set last
         for (const std::string_view label : {"TRIM TO", "AUTO TRIM", "WHOLE SAMPLE", "FADE IN", "FADE OUT", "SILENCE", "REVERSE",
-                                             "SNAP ENDS", "TO ZERO", "PAUL STRETCH", "CHOP", "TO PAD", "SAVE"})
+                                             "SNAP ENDS", "TO ZERO", "PAUL STRETCH", "SLICE", "TO PAD", "SAVE"})
         {
             CAPTURE(label);
             CHECK(drawn(label) == 1);
@@ -493,11 +543,12 @@ TEST_CASE("track popups: SAVE SELECTION proposes a name and sends it on the comm
 
 TEST_CASE("track popups: SELECT PLUGIN lists NONE and the scanned instruments, then sends plugin.select", "[popups]")
 {
+    const std::string fonic = GENERATE("Minitonic", "Fonic"); // the plug-in's own name in old and new releases
     PopupFixture fx;
     const std::vector<gui::popups::PluginChoice> plugins {
         {"org.a.bass", "hdslave Bass", "hdslave"},
         {"org.b.pad", "Pad", ""},
-        {"io.github.minitonic.minitonic", "Minitonic", "Minitonic"}};
+        {"io.github.minitonic.minitonic", fonic, "Minitonic"}};
     gui::popups::PluginSelectView view;
     view.plugins = plugins;
     view.current = 1;

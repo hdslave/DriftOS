@@ -1,10 +1,14 @@
 // domain::render: the offline render on a private engine — a pattern's length × repeats at the scene tempo, a stem
-// with only its track audible, the arrangement until the song stops, the REMAINDER modes, the WAV encoding and the
-// file names; the same job twice gives the same samples.
+// with only its track audible, the arrangement until the song stops, the REMAINDER modes, the slices the tracks have
+// and the tables their TIME STRETCH WAVE plays, the WAV encoding and the file names; the same job twice gives the same
+// samples.
 #include "domain/Render.h"
 
+#include "domain/SliceEdits.h"
+#include "domain/WaveSource.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "engine/voice/wave/WaveTable.h"
 #include "model/LfoLaw.h"
 #include "model/Project.h"
 
@@ -15,6 +19,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <numbers>
+#include <utility>
 #include <vector>
 
 using namespace domain::render;
@@ -88,6 +95,14 @@ TEST_CASE("render: a pattern for its length × repeats, deterministic")
     p->scenes[0].bpm = 60.0; // the scene's tempo
     job.repeats = 1;
     CHECK(run(*p, job, b).nominalFrames == 2 * 88200);
+    job.ignoreSceneBpm = true; // SCENE BPM = IGNORE: the project's
+    const auto ignored = run(*p, job, b);
+    CHECK(ignored.nominalFrames == 88200);
+    CHECK(ignored.bpm == Catch::Approx(120.0));
+    CHECK(peak(ignored.left, 22050, 25000) > 0.05f); // the steps play at it too
+    CHECK(p->scenes[0].bpm == 60.0);
+    CHECK(printTempo(*p, 0) == 60.0);
+    CHECK(printTempo(*p, 0, true) == 120.0);
 }
 
 TEST_CASE("render: a stem hears only its track")
@@ -131,6 +146,248 @@ TEST_CASE("render: a muted track's stem repeats the same step LFO decisions", "[
     CHECK(a.right == again.right);
 }
 
+TEST_CASE("render: a step plays the slice its track has, as the pads do", "[slice]")
+{
+    // The level of every frame tells where in the sample it was read.
+    constexpr int kFrames = 16000;
+    const auto levelAt = [](std::int64_t frame) { return 0.1f + 0.8f * static_cast<float>(frame) / kFrames; };
+    Burst b(kFrames);
+    auto* samples = dsp::writableChannel(b.buffer, 0);
+    for (int i = 0; i < kFrames; ++i)
+        samples[i] = levelAt(i);
+    auto p = model::newProject();
+    p->settings.tempo = 120.0;
+    auto& scene = p->scenes[0];
+    scene.patterns[0].length = 16;
+    scene.patterns[0].cells[0][0].trig = model::Trig::Full;
+    auto& slices = scene.tracks[0].slices;
+    // The pads' table is the reference (SampleHost installs the same one). The step starts on `from`.
+    const auto check = [&](const Rendered& r, const model::SliceSettings& s, int slice, std::size_t from) {
+        const auto region = domain::slice::buildTable(s, kFrames).region(slice);
+        const auto length = static_cast<std::size_t>(region.end - region.start);
+        REQUIRE(length > 200);
+        REQUIRE(r.left.size() > from + length + 1000);
+        CHECK(r.left[from + 100] == Catch::Approx(levelAt(region.start + 100)).margin(1e-5));
+        CHECK(r.left[from + length - 100] == Catch::Approx(levelAt(region.end - 100)).margin(1e-5));
+        CHECK(peak(r.left, from + length, from + length + 1000) < 1e-4f);
+    };
+    const auto lock = [](model::Pattern& pattern, int slice, std::uint8_t track = 0) {
+        pattern.setLock({0, track, model::LockSlot::Slice, static_cast<double>(slice), model::LockChange::Revert});
+    };
+    Job job;
+
+    SECTION("a grid of 4")
+    {
+        slices.gridCount = 4;
+        lock(scene.patterns[0], 2);
+        check(run(*p, job, b), slices, 2, 0);
+        job.source = Source::Track; // a stem takes the same slices
+        check(run(*p, job, b), slices, 2, 0);
+    }
+    SECTION("a slice past the sixteenth")
+    {
+        slices.gridCount = 32;
+        lock(scene.patterns[0], 19);
+        check(run(*p, job, b), slices, 19, 0);
+    }
+    SECTION("a moved cut and an added one")
+    {
+        slices.grids = {2, 3000, domain::slice::kAddedTag, 3700}; // slice 3 = 3000 … 3700
+        lock(scene.patterns[0], 2);
+        check(run(*p, job, b), slices, 2, 0);
+    }
+    SECTION("the song: every scene and track plays its own cuts")
+    {
+        slices.gridCount = 4;
+        lock(scene.patterns[0], 1);
+        auto& second = p->scenes[1]; // plays on track 6
+        second.patterns[0].length = 16;
+        second.patterns[0].cells[5][0].trig = model::Trig::Full;
+        second.tracks[5].slices.gridCount = 8;
+        lock(second.patterns[0], 1, 5);
+        p->arrangement.sections.push_back({0, 0, 1, {}, {}});
+        p->arrangement.sections.push_back({1, 0, 1, {}, {}});
+        job.source = Source::Arrangement;
+        OfflineRender r(*p, job, [&](int, int) { return RenderSample {b.buffer}; });
+        while (r.step(256))
+        {
+        }
+        const auto song = r.take();
+        check(song, slices, 1, 0);
+        check(song, second.tracks[5].slices, 1, 88200);
+    }
+}
+
+TEST_CASE("render: TIME STRETCH WAVE plays the region its track has, as the pads do", "[wave]")
+{
+    // Segment k of the sample holds k + 1 cycles of a sine. Played as one WAVE cycle (256 frames at PITCH 0) it
+    // sounds k + 1 times as high, so the pitch tells which region the table was built from.
+    constexpr int kSegment = 2048, kSegments = 8, kCycle = 256;
+    Burst b(kSegment * kSegments);
+    auto* samples = dsp::writableChannel(b.buffer, 0);
+    for (int i = 0; i < kSegment * kSegments; ++i)
+        samples[i] = 0.5f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * (i / kSegment + 1) * i / kSegment));
+    const auto play = [&](model::Track& track, int segment) {
+        track.playback.start = segment * kSegment;
+        track.playback.length = kSegment;
+        track.playback.stretch = model::StretchMode::Wave;
+        track.ampEnv.hold = 0.5; // 0.1 s: each note ends before the next one
+    };
+    // The cycles of the sound per WAVE cycle in the note that starts at frame `from`; 0 = silence.
+    const auto cyclesAt = [&](const Rendered& r, std::size_t from) {
+        const auto* v = r.left.data() + from + 400;
+        int up = 0;
+        for (int i = 0; i < 8 * kCycle; ++i)
+            up += v[i] < 0.0f && v[i + 1] >= 0.0f ? 1 : 0;
+        return peak(r.left, from + 400, from + 400 + 8 * kCycle) > 0.02f ? up / 8.0 : 0.0;
+    };
+    // Every track of every scene holds the sample.
+    const auto render = [&](const model::Project& p, const Job& job) {
+        OfflineRender r(p, job, [&](int, int) { return RenderSample {b.buffer}; });
+        while (r.step(256))
+        {
+        }
+        return r.take();
+    };
+    auto p = model::newProject();
+    p->settings.tempo = 120.0;
+    auto& scene = p->scenes[0];
+    scene.patterns[0].length = 16;
+    scene.patterns[0].cells[0][0].trig = model::Trig::Full;
+    auto& track = scene.tracks[0];
+    Job job;
+
+    SECTION("the mix and the track's stem")
+    {
+        play(track, 2);
+        CHECK(cyclesAt(render(*p, job), 0) == 3.0);
+        job.source = Source::Track;
+        CHECK(cyclesAt(render(*p, job), 0) == 3.0);
+    }
+    SECTION("FRAME SIZE")
+    {
+        play(track, 3);
+        track.playback.wave[engine::voice::wave::FrameSize] = 3; // 1024: half the segment's cycles in each frame
+        CHECK(cyclesAt(render(*p, job), 0) == 2.0);
+    }
+    SECTION("a step lock of TIME STRETCH")
+    {
+        play(track, 4);
+        track.playback.stretch = model::StretchMode::Off;
+        scene.patterns[0].setLock({0, 0, model::LockSlot::Stretch, static_cast<double>(model::StretchMode::Wave),
+                                   model::LockChange::Revert});
+        CHECK(cyclesAt(render(*p, job), 0) == 5.0);
+    }
+    SECTION("two tracks that share a region")
+    {
+        play(track, 5);
+        play(scene.tracks[7], 5);
+        scene.patterns[0].cells[7][8].trig = model::Trig::Full;
+        const auto mix = render(*p, job);
+        CHECK(cyclesAt(mix, 0) == 6.0);
+        CHECK(cyclesAt(mix, 44100) == 6.0);
+    }
+    SECTION("a table the live host has is played as it is, by every track of its region; the others are built")
+    {
+        namespace ew = engine::voice::wave;
+        play(track, 2);
+        play(scene.tracks[3], 2);
+        play(scene.tracks[7], 5);
+        scene.patterns[0].cells[3][4].trig = model::Trig::Full;
+        scene.patterns[0].cells[7][8].trig = model::Trig::Full;
+        // Built from another segment, so that its pitch tells it from one the render would have built.
+        const std::shared_ptr<const ew::WaveTable> live = ew::build(b.buffer, 6 * kSegment, kSegment, 0);
+        OfflineRender r(*p, job, [&](int, int) { return RenderSample {b.buffer}; }, {},
+                        [&](const domain::wave::Source& s) {
+                            const bool has = s.buffer == b.buffer && s.start == 2 * kSegment && s.length == kSegment;
+                            return has ? live : nullptr;
+                        });
+        CHECK(r.waveTables() == 1);
+        while (r.step(256))
+        {
+        }
+        CHECK(live.use_count() == 1); // let go when the render is done
+        const auto mix = r.take();
+        CHECK(cyclesAt(mix, 0) == 7.0);
+        CHECK(cyclesAt(mix, 22050) == 7.0);
+        CHECK(cyclesAt(mix, 44100) == 6.0);
+    }
+    // Scene 2 plays its own region on track 6.
+    auto& second = p->scenes[1];
+    second.patterns[0].length = 16;
+    second.patterns[0].cells[5][0].trig = model::Trig::Full;
+    SECTION("the song: every scene and track plays its own region")
+    {
+        play(track, 1);
+        play(second.tracks[5], 6);
+        p->arrangement.sections.push_back({0, 0, 1, {}, {}});
+        p->arrangement.sections.push_back({1, 0, 1, {}, {}});
+        job.source = Source::Arrangement;
+        const auto song = render(*p, job);
+        CHECK(cyclesAt(song, 0) == 2.0);
+        CHECK(cyclesAt(song, 88200) == 7.0);
+    }
+    SECTION("a FOLLOW ACTION to another scene")
+    {
+        play(track, 1);
+        play(second.tracks[5], 6);
+        scene.follow.action = model::FollowAction::Next;
+        job.repeats = 2;
+        const auto mix = render(*p, job);
+        CHECK(cyclesAt(mix, 0) == 2.0);
+        CHECK(cyclesAt(mix, 88200) == 7.0);
+    }
+}
+
+TEST_CASE("render: WAVE tables are built for what the job plays, one a region, one a step", "[wave]")
+{
+    Burst b(8192);
+    auto p = model::newProject();
+    const auto play = [&](int scene, int track, std::int64_t start) {
+        auto& playback = p->scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].playback;
+        playback.stretch = model::StretchMode::Wave;
+        playback.start = start;
+        playback.length = 2048;
+    };
+    const auto tables = [&](const Job& job) {
+        const OfflineRender r(*p, job, [&](int, int t) { return RenderSample {t < 8 ? b.buffer : nullptr}; });
+        return r.waveTables();
+    };
+    Job job, stem;
+    stem.source = Source::Track;
+    stem.track = 1;
+    CHECK(tables(job) == 0); // no WAVE
+    play(0, 1, 0);
+    play(0, 2, 0);
+    play(0, 3, 4096);
+    play(0, 9, 4096); // holds no sample
+    CHECK(tables(job) == 2); // tracks 2 and 3 share one
+    CHECK(tables(stem) == 1);
+    stem.track = 4;
+    CHECK(tables(stem) == 0);
+
+    play(1, 0, 4096); // track 4's region of scene 1
+    play(2, 0, 1000);
+    CHECK(tables(job) == 2);
+    p->scenes[0].follow.action = model::FollowAction::Next;
+    CHECK(tables(job) == 2); // it acts after the only pass
+    job.repeats = 2;
+    CHECK(tables(job) == 3);
+    p->arrangement.sections.push_back({1, 0, 1, {}, {}});
+    p->arrangement.sections.push_back({2, 0, 1, {}, {}});
+    job.source = Source::Arrangement;
+    CHECK(tables(job) == 2);
+    p->arrangement.sections.push_back({0, 0, 1, {}, {}});
+    CHECK(tables(job) == 3);
+
+    OfflineRender r(*p, job, [&](int, int) { return RenderSample {b.buffer}; });
+    CHECK(r.step(256));
+    CHECK(r.waveTables() == 2);
+    r.cancel(); // without building the others
+    CHECK_FALSE(r.step(256));
+    CHECK(r.take().cancelled);
+}
+
 TEST_CASE("render: a physical output stem follows the scene's routing")
 {
     Burst b(2000);
@@ -159,6 +416,134 @@ TEST_CASE("render: the arrangement until the song stops")
     CHECK(r.sixteenths == 48);
     CHECK(std::llabs(r.nominalFrames - 3 * 88200) <= 2 * 64); // block-exact
     CHECK(peak(r.left, 2 * 88200, 2 * 88200 + 3000) > 0.05f); // row 2, pass 2
+}
+
+// Every row of a song at its place, whatever scene the project is on: a tone of its own for each scene.
+TEST_CASE("render: a song of many scenes, patterns, repeats and tempos plays each row at its time", "[render][song]")
+{
+    constexpr int kUsed = 6;
+    const auto hz = [](int scene) { return 400.0 + 200.0 * scene; };
+    std::vector<std::unique_ptr<Burst>> tones;
+    for (int s = 0; s < kUsed; ++s)
+    {
+        tones.push_back(std::make_unique<Burst>(8000));
+        auto* c = dsp::writableChannel(tones.back()->buffer, 0);
+        for (int i = 0; i < 8000; ++i)
+            c[i] = 0.25f * static_cast<float>(std::sin(2.0 * std::numbers::pi * hz(s) * i / 44100.0));
+    }
+    auto p = model::newProject();
+    p->settings.currentScene = 4;
+    p->settings.currentPattern = 2;
+    for (auto& scene : p->scenes)
+        for (int k = 0; k < 4; ++k)
+        {
+            auto& pattern = scene.patterns[static_cast<std::size_t>(k)];
+            pattern.length = 16 * (1 + k % 2);
+            for (int step = 0; step < pattern.length; step += 16)
+                pattern.cells[0][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+        }
+    struct Bar
+    {
+        double at;
+        int scene;
+    };
+    std::vector<Bar> bars;
+    double at = 0, tempo = p->settings.tempo;
+    for (int r = 0; r < 14; ++r)
+    {
+        model::Section row;
+        row.scene = (r * 5 + 3) % kUsed;
+        row.pattern = r % 4;
+        row.repeats = 1 + r % 3;
+        if (r % 4 == 1)
+            row.bpm = tempo = 140.0 + 5 * r;
+        p->arrangement.sections.push_back(row);
+        for (int bar = 0; bar < (1 + r % 4 % 2) * row.repeats; ++bar, at += 240.0 / tempo * 44100.0)
+            bars.push_back({at, row.scene});
+    }
+    Job job;
+    job.source = Source::Arrangement;
+    OfflineRender o(*p, job, [&](int s, int t) {
+        return RenderSample {t == 0 && s < kUsed ? tones[static_cast<std::size_t>(s)]->buffer : nullptr};
+    });
+    while (o.step(256))
+    {
+    }
+    const auto r = o.take();
+    CHECK(std::fabs(static_cast<double>(r.nominalFrames) - at) <= 2 * 64);
+    CHECK(r.left.capacity() <= r.left.size() + 8 * 64); // reserved once, at the rows' own tempos
+    const auto level = [&](std::int64_t from, double f) {
+        double a = 0, b = 0;
+        for (int i = 0; i < 4410; ++i)
+        {
+            const double v = r.left.at(static_cast<std::size_t>(from + i)), w = 2.0 * std::numbers::pi * f * i / 44100.0;
+            a += v * std::sin(w);
+            b += v * std::cos(w);
+        }
+        return std::hypot(a, b) / 2205.0;
+    };
+    for (const auto& bar : bars)
+    {
+        CAPTURE(bar.at / 44100.0, bar.scene);
+        for (int s = 0; s < kUsed; ++s)
+            CHECK((level(static_cast<std::int64_t>(bar.at) + 300, hz(s)) > 0.05) == (s == bar.scene));
+    }
+}
+
+TEST_CASE("render: a song's tail stays at its end, WRAP or not", "[render][song]")
+{
+    Burst b(20000); // the last hit rings past the end
+    auto p = project();
+    p->scenes[0].patterns[0].cells[0][15].trig = model::Trig::Full;
+    p->arrangement.sections.push_back({0, 0, 2, {}, {}});
+    Job job;
+    job.source = Source::Arrangement;
+    const auto cut = run(*p, job, b);
+    job.remainder = Remainder::Leave;
+    const auto leave = run(*p, job, b);
+    REQUIRE(leave.left.size() > cut.left.size() + 5000);
+    job.remainder = Remainder::Wrap;
+    const auto wrap = run(*p, job, b);
+    CHECK(wrap.left == leave.left);
+    CHECK(leave.left.capacity() >= cut.left.size() + 10 * 44100); // the tail too: the song is never moved to grow
+    CHECK(std::equal(cut.left.begin(), cut.left.begin() + 40000, wrap.left.begin()));
+}
+
+TEST_CASE("render: the tracks whose samples a job plays", "[render][song]")
+{
+    auto p = model::newProject();
+    for (const auto& [s, t] : {std::pair {0, 0}, std::pair {0, 5}, std::pair {2, 1}, std::pair {7, 3}})
+        p->scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)].playback.sample = "sha256:x";
+    p->scenes[2].tracks[4].playback.sample = "sha256:x"; // left from before it became a MIDI track
+    p->scenes[2].tracks[4].type = model::TrackType::Midi;
+    p->scenes[2].tracks[6].type = model::TrackType::Plugin;
+    p->scenes[2].tracks[6].plugin.frozen.emplace();
+    REQUIRE(p->scenes[2].tracks[6].isFrozen());
+    p->arrangement.sections.push_back({2, 0, 1, {}, {}});
+    p->arrangement.sections.push_back({0, 3, 1, {}, {}});
+    const auto step = [&](int scene, int pattern, int track, int at, model::Trig trig) {
+        p->scenes[static_cast<std::size_t>(scene)].patterns[static_cast<std::size_t>(pattern)]
+            .cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(at)].trig = trig;
+    };
+    p->scenes[0].patterns[0].length = 16;
+    step(0, 0, 0, 4, model::Trig::Half);
+    step(0, 0, 5, 16, model::Trig::Full); // past the pattern's end
+    step(0, 0, 5, 3, model::Trig::Param); // a lock plays nothing
+    step(0, 3, 5, 0, model::Trig::Full);
+    step(7, 9, 3, 0, model::Trig::Full);
+    using Tracks = std::vector<SampleTrack>;
+    Job job;
+    CHECK(sampleTracksOf(*p, job) == Tracks {{0, 0, true}, {0, 5, false}});
+    job.source = Source::Track;
+    job.track = 5;
+    CHECK(sampleTracksOf(*p, job) == Tracks {{0, 5, false}});
+    job.source = Source::Arrangement;
+    CHECK(sampleTracksOf(*p, job) == Tracks {{0, 0, false}, {0, 5, true}, {2, 1, false}, {2, 6, true}});
+    job.source = Source::Pattern;
+    p->scenes[0].follow.action = model::FollowAction::Next;
+    CHECK(sampleTracksOf(*p, job).size() == 2); // one pass: nowhere to go
+    job.repeats = 2;
+    CHECK(sampleTracksOf(*p, job) == Tracks {{0, 0, true}, {0, 5, true}, {2, 1, false}, {2, 6, true}, {7, 3, true}});
 }
 
 TEST_CASE("render: REMAINDER CUT / LEAVE / WRAP")
@@ -300,9 +685,85 @@ TEST_CASE("render: TO TRACK puts the files on the free SAMPLE tracks, one undo s
     REQUIRE(bus.undo());
     CHECK(bus.project() == original);
 
+    // A track whose sample was unloaded keeps that sample's settings: the file plays whole and as rendered all the same.
+    auto used = std::make_unique<model::Project>(bus.project());
+    auto& left = used->scenes[1].tracks[2];
+    left.playback.start = 20000;
+    left.playback.length = 1000;
+    left.playback.loopStart = 500;
+    left.playback.loop = left.playback.reverse = true;
+    left.playback.pitchCents = -700;
+    left.playback.stretch = model::StretchMode::Grain;
+    left.playback.sourceBpm = 90;
+    left.slices.gridCount = 8;
+    left.slices.gridStart = 300;
+    left.volume = 60;
+    bus.replaceProject(std::move(used));
+    bus.execute(placeOnTracks(bus.project(), 1, refs));
+    CHECK(bus.project().scenes[1].tracks[2].playback == model::Playback {.sample = "sha256:mix"});
+    CHECK(bus.project().scenes[1].tracks[2].slices == model::SliceSettings {});
+    CHECK(bus.project().scenes[1].tracks[2].volume == 60); // the mixer's is not the sample's
+    REQUIRE(bus.undo());
+
+    // A track that steps or GENERATE play is not free, whatever pattern they are in.
+    auto stepped = std::make_unique<model::Project>(bus.project());
+    stepped->scenes[1].patterns[6].cells[2][5].trig = model::Trig::Full;
+    stepped->scenes[0].patterns[0].cells[3][0].trig = model::Trig::Full; // another scene's
+    stepped->scenes[1].tracks[4].seq.gen.enabled = true;
+    const auto after = freeTracks(*stepped, 1);
+    CHECK(after.size() == free.size() - 2);
+    CHECK(after.front() == 3);
+    CHECK(std::ranges::count(after, 4) == 0);
+
     // Not enough free tracks: refused.
     std::vector<model::SampleRef> many(free.size() + 1, refs[0]);
     CHECK_FALSE(placeOnTracks(bus.project(), 1, many));
+}
+
+// Steps on a track without a sample still choke: a song may cut a sound off with them, so TO TRACK leaves them alone.
+TEST_CASE("render: a song plays the same after its render went TO TRACK", "[render][song]")
+{
+    Burst b(60000); // longer than the choke lets it ring
+    auto p = project();
+    auto& scene = p->scenes[0];
+    p->samples.push_back(model::SampleRef {"sha256:hit", "$Lib/Samples/hit.wav", "hit", {}});
+    scene.tracks[0].playback.sample = "sha256:hit";
+    scene.tracks[0].chokeGroup = scene.tracks[5].chokeGroup = 3;
+    for (int t = 1; t < base::kTracks; ++t)
+        if (t != 5 && t != 8)
+            scene.tracks[static_cast<std::size_t>(t)].type = model::TrackType::Midi; // tracks 6 and 9 are empty
+    for (int s = 0; s < 16; ++s)
+        scene.patterns[0].cells[0][static_cast<std::size_t>(s)].trig = s % 8 == 0 ? model::Trig::Full : model::Trig::Off;
+    scene.patterns[0].cells[5][2].trig = model::Trig::Full;
+    p->arrangement.sections.push_back({0, 0, 2, {}, {}});
+    edit::CommandBus bus(std::move(p));
+    Job job;
+    job.source = Source::Arrangement;
+    const auto play = [&](const model::Project& from) { // every track with a sample plays the burst
+        OfflineRender r(from, job, [&](int s, int t) {
+            const auto& track = from.scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)];
+            return RenderSample {track.playback.sample.empty() ? nullptr : b.buffer, 0.0f};
+        });
+        for (int guard = 0; r.step(256) && guard < 100000; ++guard)
+        {
+        }
+        REQUIRE(r.done());
+        return r.take();
+    };
+    const auto first = play(bus.project());
+    constexpr std::size_t kStep = 5512; // a sixteenth at 120 BPM
+    CHECK(peak(first.left, kStep, 2 * kStep) > 0.05f);
+    CHECK(peak(first.left, 3 * kStep, 7 * kStep) < 0.001f); // the silent step cut it off
+
+    CHECK(freeTracks(bus.project(), 0) == std::vector<int> {8});
+    const model::SampleRef song {"sha256:song", "$Lib/RenderedAudio/song_1.wav", "song_1", {}};
+    CHECK_FALSE(placeOnTracks(bus.project(), 0, {song, song}));
+    bus.execute(placeOnTracks(bus.project(), 0, {song}));
+    CHECK(bus.project().scenes[0].tracks[5].playback.sample.empty());
+    CHECK(bus.project().scenes[0].tracks[8].playback.sample == "sha256:song");
+    const auto second = play(bus.project());
+    CHECK(second.left == first.left);
+    CHECK(second.right == first.right);
 }
 
 TEST_CASE("render: STRETCH ENGINE applies to MASTER TEMPO, TWO BAND stays per track", "[stretch]")

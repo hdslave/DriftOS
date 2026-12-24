@@ -34,10 +34,17 @@
 // Parameters The info list and a value cache (main thread). Host edits are queued to the audio thread as gesture
 //            begin / value / end events (frame 0 of the next block); the plug-in's own output events update the
 //            cache (no mirror instance). An instance that is not active is flushed on the main thread directly.
-//            The engine's automation (automate()) is the plug-in's value while it plays and reaches the cache, but it
-//            is not an edit: the sequence plays it again, so it does not mark the state dirty (nor count in
-//            stateEdits). A save taken while it plays records the value it left, as a plug-in's own clap.state does
-//            (the host cannot tell those apart).
+//            What the engine plays (syncClips) never enters the cache, which keeps the own value: the one the player
+//            or a preset last set. Below, in the order they win: the own value, a held step lock, a MOTION RECORD lane;
+//            the MOD MATRIX's offset goes on top of the winner. When one stops, the plug-in gets the next one again. A
+//            save holds the own values (clipBases).
+//
+// Touch      From an accepted PARAM_GESTURE_BEGIN of the plug-in to its END the player holds that parameter: step
+//            locks, lanes and offsets let go of it where it is, the values it reports are its own values, and a finger
+//            that rests goes on counting as a move (takeMoved). They come back a UI frame after the END, by when a
+//            recording has its last value. The end of the screen, a restart and a loaded state or preset end a gesture
+//            whose END never comes. A value reported outside a gesture while automation plays the parameter is taken
+//            for its echo.
 //
 // State      saveState() asks the plug-in for its clap.state (or writes params-v1 from the cache). Host edits still
 //            queued for the audio thread are not in a plug-in's own state until the block (or flush) that takes them
@@ -56,6 +63,8 @@
 #include "engine/BlockContext.h"
 #include "engine/notes/NoteEvent.h"
 #include "plugin/clap/Events.h"
+#include "plugin/clap/ParamsState.h"
+#include "plugin/clap/SampleMenu.h"
 
 #include <clap/host.h>
 #include <clap/plugin.h>
@@ -66,7 +75,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -80,12 +91,12 @@ struct clap_plugin_latency;
 struct clap_plugin_tail;
 struct clap_plugin_timer_support;
 struct clap_plugin_render;
+struct sixteen_plugin_transpose;
 
 namespace plugin::lv2 { struct Description; }
 
 namespace plugin::clap
 {
-struct ParamValue;
 class DsoRegistry;
 class Dso;
 
@@ -184,11 +195,6 @@ public:
     bool restartPending() const noexcept { return restartRequested_.load(std::memory_order_acquire) || restarting_; }
     std::uint32_t restarts() const noexcept { return restarts_; }
 
-    // Main-thread user changes since the last UI frame. Playback never feeds this list.
-    struct MotionEdit { clap_id id; double before, value; };
-    std::span<const MotionEdit> motionEdits() const noexcept { return motionEdits_; }
-    void clearMotionEdits() noexcept { motionEdits_.clear(); }
-    void monitorMotion(clap_id id, int step) noexcept { motionMonitor_.push({id, step}); }
     const RecentParams& recentParams() const noexcept { return recent_; }
     void restoreRecentParams(const RecentParams& recent) noexcept { recent_ = recent; }
     const std::vector<ParamInfo>& params() const noexcept { return params_; }
@@ -215,14 +221,37 @@ public:
     }
     bool editsPending() const noexcept { return toAudio_.sizeApprox() != 0; }
     std::uint32_t paramsChanged() const noexcept { return paramsSerial_; } // bumps on rescans and value changes
+    // MOTION RECORD (the UI frame, after idle()): the parameters the player moved since the last call, each with its
+    // latest value, whatever moved it: a host edit (edit(): the encoders, HOME, a mapped controller, the XY surface) or
+    // the plug-in itself (its screen). One a finger rests on is in every call. A stepped one that has come back to where
+    // it was is in it twice, where it went first: a button that springs back was pressed. Not what the plug-in reported
+    // with CLAP_EVENT_DONT_RECORD, nor what a preset or a state set.
+    void takeMoved(std::vector<ParamValue>& out);
+    // A finger rests on (left) a control of `id` that is not the plug-in's own gesture: the host's XY surface, a /1
+    // screen. releaseHolds: it left them all.
+    void holdMoved(clap_id id);
+    void releaseHold(clap_id id) noexcept { std::erase(holds_, id); }
+    void releaseHolds() noexcept { holds_.clear(); }
+    // Whether the lanes of `id` rest: it is being recorded, or was moved with REC off (Live, Taken; domain::Recorder's
+    // onLive and onTakeOver). A held step lock and the matrix go on.
+    enum MotionRest : std::uint8_t { MotionLive = 1, MotionTaken = 2 };
+    void setMotionRest(clap_id id, MotionRest why, bool on) noexcept;
+    // The plug-in's screen closed: a gesture it does not end within a few UI frames is ended for it, or (startTouches)
+    // when the screen opens again, before a new touch.
+    void endTouches() noexcept { touchDrains_ = kTouchDrains; }
+    void startTouches() noexcept
+    {
+        if (touchDrains_ > 0)
+            settleTouches();
+    }
     // The plug-in's own values (params.get_value; the cache where it gives none), in params() order.
     void pluginValues(std::vector<double>& out) const;
     // After input the plug-in handled on the main thread (org.sixteen.screen/1, which reports nothing to the host):
     // every parameter whose own value now differs from `before` (pluginValues() taken before the input) is taken into
     // the cache, marks the state dirty and, when writable, goes to the plug-in as a value after any host edit of it
     // still queued (PR #16: a touch supersedes a queued encoder turn). The number taken in; 0 when `before` does not
-    // match the parameter list.
-    int adoptPluginValues(std::span<const double> before);
+    // match the parameter list. `held`: a finger is on the screen (holdMoved).
+    int adoptPluginValues(std::span<const double> before, bool held = false);
 
     // The plug-in's clap.state; for a plug-in without it but with params.flush, its writable parameters as PR #16's
     // params-v1 text (ParamsState.h), which loadState() applies: before activation by a main-thread flush, while
@@ -295,6 +324,7 @@ public:
     clap_id suggestedPage() const noexcept { return suggestedPage_.load(std::memory_order_relaxed); }
     std::uint32_t pageSuggestionSerial() const noexcept { return pageSuggestionSerial_.load(std::memory_order_acquire); }
     bool takeRedrawRequest() noexcept { return redraw_.exchange(false, std::memory_order_acq_rel); }
+    SampleMenu& sampleMenu() noexcept { return sampleMenu_; } // the host's BROWSE, asked for by the plug-in
     bool takePresetLoaded() noexcept { return presetLoaded_.exchange(false, std::memory_order_acq_rel); }
     const std::string& presetError() const noexcept { return presetError_; }
 
@@ -315,15 +345,24 @@ public:
     // plug-in did not run (asleep, detached, inactive): out untouched.
     bool process(const engine::BlockContext& ctx, const float* inL, const float* inR, float* outL,
                  float* outR) noexcept;
-    // The engine's automation of a parameter in this block, at `frame` (call before process()): automate = a new
-    // value (motion lanes, step locks: PARAM_VALUE, reported to the value cache like the plug-in's own changes);
-    // modulate = an offset in parameter units the plug-in applies on top without storing it (an LFO: PARAM_MOD; only
-    // for parameters whose flags have CLAP_PARAM_IS_MODULATABLE, checked by the caller on the message thread).
-    // Called before note delivery. A temporary step value never enters the host's parameter cache.
+    // The engine's automation in this block (before process(), and before the block's notes reach the plug-in): the
+    // track's step locks, MOTION RECORD lanes and matrix offsets of the plug-in in `insert` (Parameters, above). A lane
+    // sends at most one value a block, at its start, and none while it stays where it is.
     void syncClips(const base::ClipBlock&, int insert) noexcept;
     double effectiveValue(clap_id id) const noexcept; // message thread, includes active clips and matrix offsets
+    bool automated(clap_id id) const noexcept;        // message thread: something plays over its own value now
+    // One value at `frame`, reported to the value cache like the plug-in's own changes (PARAM_VALUE; not used by the
+    // engine, whose automation is syncClips). modulate = an offset in parameter units the plug-in applies on top without
+    // storing it (PARAM_MOD; only for parameters whose flags have CLAP_PARAM_IS_MODULATABLE, checked by the caller on the
+    // message thread).
     bool automate(clap_id id, double value, int frame = 0) noexcept;
     bool modulate(clap_id id, double amount, int frame = 0) noexcept;
+    // TRANSPOSE as the plug-in's own (org.sixteen.transpose/1): it adds the value to every note it starts, so the
+    // host leaves it out of the keys (any thread: a restart asks the plug-in again). setTranspose() keeps the value for
+    // the next process() on, which hands it over first if the plug-in has not got it: a change, an activation, a
+    // reset. An instance that is only fading out is given none, and so ends on the one it had.
+    bool takesTranspose() const noexcept { return transposeExt_.load(std::memory_order_acquire) != nullptr; }
+    void setTranspose(int semitones) noexcept { transpose_ = semitones; }
     bool sounding() const noexcept { return processing_.load(std::memory_order_relaxed) || held_ > 0; }
     bool ringOutFinished() const noexcept
     {
@@ -332,6 +371,12 @@ public:
     // start_processing failed (until the next activation): silent, still takes its parameters.
     bool startRefused() const noexcept { return startFailed_.load(std::memory_order_acquire); }
     bool processingNow() const noexcept { return processing_.load(std::memory_order_relaxed); }
+    // [audio-thread] A sleeping plug-in is no longer rendered: when it is again, a transport that runs then wakes it.
+    void leaveTransport() noexcept
+    {
+        if (audio_.load(std::memory_order_acquire) == Idle)
+            transportPlaying_ = false;
+    }
     // The engine stops running it for now (an FX slot's plug-in replaced by another scene's): stop_processing here,
     // on the audio thread, if it is processing; the next block that wakes it starts it again. Its queued edits wait.
     void stopNow() noexcept;
@@ -350,8 +395,20 @@ private:
     struct ClipBase
     {
         std::atomic<double> value {0};
-        std::atomic<double> effective {0};
+        // What automation sent last, and before that (NaN: nothing yet).
+        std::atomic<double> effective {0}, before {std::numeric_limits<double>::quiet_NaN()};
         std::atomic<bool> played {false}, active {false};
+        std::atomic<std::uint8_t> rest {0}; // MotionRest bits (main → audio)
+        // The plug-in's gestures of it, counted by the audio thread: odd while one is open. The main thread settles
+        // each once it has taken its values; automation plays again from there.
+        std::atomic<std::uint32_t> gesture {0}, settled {0};
+        bool touched() const noexcept
+        {
+            return static_cast<std::int32_t>(gesture.load(std::memory_order_relaxed) -
+                                             settled.load(std::memory_order_acquire)) > 0;
+        }
+        // It may be automation's value that is read back, not one the plug-in was given since it held `held`.
+        bool echo(double read, double held, double range) const noexcept;
     };
     struct HeldClip
     {
@@ -360,13 +417,25 @@ private:
         double value = 0;
         bool latch = false;
     };
-    struct RecordedPoint { clap_id id; int step; };
-    base::rt::SpscQueue<RecordedPoint, 64> motionMonitor_;
     std::array<HeldClip, base::kPluginLanes> clipHeld_ {};
     struct Offset { clap_id id = CLAP_INVALID_ID; double delta = 0; };
     std::array<Offset, base::kMatrixTargets> liveOffsets_ {};
     unsigned offsetsCount_ = 0;
     unsigned clipCount_ = 0;
+    struct HeldMotion
+    {
+        clap_id id = CLAP_INVALID_ID;
+        double value = 0;
+        bool playing = false; // its lane plays in this block; else what comes below it is given back
+        bool parked = false;  // the player holds it: nothing is sent, what the plug-in reports is its own value
+        bool due = false;     // the plug-in may hold another value than `effective`: sent though it is the same
+    };
+    // The lanes that play, and parameters taken off a step lock by a finger (both axes of a pad).
+    std::array<HeldMotion, base::kPluginLanes + 2> motionHeld_ {};
+    unsigned motionCount_ = 0;
+    std::uint32_t loadsSeen_ = 0;
+    HeldMotion* motionOf(clap_id id) noexcept;
+    bool playerGesture(const OutputEvents::Param&) noexcept; // audio: a BEGIN or END the plug-in reported (else false)
     std::uint64_t clipRevision_ = 0;
     bool clipSynced_ = false;
     bool clipActive(clap_id id) const noexcept;
@@ -425,6 +494,13 @@ private:
     bool detachForMainThread() noexcept; // true when the audio side is detached (may need further idle() calls)
     void advanceRestart();
     void drainFromAudio();
+    void trackTouches();                    // the start of drainFromAudio()
+    void settleTouches() noexcept;          // every gesture ends here, now
+    void noteMoved(std::size_t index, double before); // for takeMoved(): it held `before` until now
+    // Around the load of a state or preset: what the plug-in holds before it (empty: nothing is automated), and after
+    // it, before refreshParams(), the own values it brought.
+    std::vector<double> valuesUnderAutomation() const;
+    void takeLoadedValues(std::span<const double> held) noexcept;
     void discardClearedParamEdits();
     void pumpTimers(std::uint32_t nowMs);
     bool queueParam(OutputEvents::Param::Kind kind, clap_id id, double value) noexcept;
@@ -435,6 +511,7 @@ private:
     void stopProcessing() noexcept;
     void letGo() noexcept;        // Running → Idle, or Detached when a detach was asked meanwhile
     void flushInstead() noexcept; // claimed: the edits and flush requests of a plug-in that cannot process
+    void sendTranspose() noexcept; // claimed: set_transpose, before a process() that needs it (setTranspose)
     void dropEvents() noexcept;   // a block that does not reach the plug-in: its notes are not delivered, none held
     void sleepCheck(clap_process_status st, float peak, bool inputActive, std::uint32_t frames) noexcept;
     bool pushNote_(const engine::notes::NoteEvent& e, NoteDialect d) noexcept;
@@ -456,6 +533,7 @@ private:
     const clap_plugin_tail* tailExt_ = nullptr;
     const clap_plugin_timer_support* timerExt_ = nullptr;
     const clap_plugin_render* renderExt_ = nullptr;
+    std::atomic<const sixteen_plugin_transpose*> transposeExt_ {nullptr}; // an instrument's, checked (takesTranspose)
     const void* mainToken_ = nullptr;
     std::atomic<const void*> audioToken_ {nullptr};
 
@@ -481,9 +559,27 @@ private:
     mutable std::atomic<int> inAudioCall_ {0};
     std::vector<clap_id> clearedParamIds_;
     std::uint32_t paramsSerial_ = 0;
-    void rememberMotion(const ParamInfo&, double before, double value);
-    std::vector<MotionEdit> motionEdits_;
     RecentParams recent_;
+    // MOTION RECORD and the plug-in's gestures (Touch; main thread).
+    static constexpr int kTouchDrains = 8; // UI frames a gesture still open when the screen closed may take to end
+    struct Touch
+    {
+        clap_id id = CLAP_INVALID_ID;
+        std::uint32_t gesture = 0; // ClipBase::gesture as last seen: odd = still open
+        bool moved = false;        // it reported a value
+    };
+    std::vector<Touch> touches_;
+    struct Moved
+    {
+        clap_id id = CLAP_INVALID_ID;
+        double value = 0.0, from = 0.0; // now, and when takeMoved() was last called
+        std::optional<double> press;    // where a stepped one was before it came back to `from`
+    };
+    std::vector<Moved> moved_;
+    std::vector<clap_id> holds_;
+    int touchDrains_ = 0;
+    std::uint32_t gesturesSeen_ = 0;
+    SampleMenu sampleMenu_ {*this};
 
     struct Timer
     {
@@ -499,6 +595,8 @@ private:
     std::atomic<bool> rescanParams_ {false}, rescanNotePorts_ {false}, latencyChanged_ {false},
         tailChanged_ {true}, dirty_ {false}, remoteChanged_ {false}, redraw_ {false}, presetLoaded_ {false};
     std::atomic<bool> pluginEdited_ = false; // the plug-in's output events changed a value (audio → main)
+    std::atomic<std::uint32_t> gestureChanges_ {0}; // a ClipBase::gesture changed (audio → main)
+    std::atomic<std::uint32_t> loads_ {0};          // states and presets loaded while it runs (main → audio)
     std::atomic<std::uint64_t> edits_ {0};    // stateChanges()
     std::atomic<std::uint64_t> derived_ {0};  // of them, the plug-in's derived values alone (stateEdits())
     std::atomic<std::uint32_t> liveControls_ {0}; // liveControls() (audio → main)
@@ -559,6 +657,9 @@ private:
     bool noteEnded_ = false;
     bool fadeIn_ = false;
     bool transportPlaying_ = false;
+    int transpose_ = 0;             // setTranspose()
+    bool transposeUnsent_ = true;   // the plug-in was not told since its activation or reset (activate() sets it too)
+    int transposeSent_ = 0;         // else the value it has
     int quietBlocks_ = 0;
     std::int64_t quietFrames_ = 0;
     std::uint32_t tailFrames_ = 0;

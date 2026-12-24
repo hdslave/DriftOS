@@ -11,6 +11,7 @@
 #include "base/os/Process.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <system_error>
@@ -33,12 +34,27 @@ std::string cacheHeader(const AbiPolicy& abi)
            std::to_string(abi.maxGlibcMajor) + "." + std::to_string(abi.maxGlibcMinor);
 }
 
-bool clapExtension(const fs::path& path)
+// File names from before a plug-in's release was renamed, in lower case (tools/retired-plugins.tsv).
+constexpr std::array<std::string_view, 4> kRetiredFiles {"minitonic.clap", "riptide.clap", "syllable.clap",
+                                                         "tb-mpc-3-p-0.clap"};
+
+// FAT32 file names, compared without ASCII case. `lower` is in lower case.
+bool sameName(const std::string& name, std::string_view lower)
 {
-    const auto ext = path.extension().string();
-    return std::ranges::equal(ext, std::string_view(".clap"), [](char a, char b) {
+    return std::ranges::equal(name, lower, [](char a, char b) {
         return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b;
     });
+}
+
+bool clapExtension(const fs::path& path)
+{
+    return sameName(path.extension().string(), ".clap");
+}
+
+bool retiredFile(const fs::path& path)
+{
+    const auto name = path.filename().string();
+    return std::ranges::any_of(kRetiredFiles, [&](std::string_view old) { return sameName(name, old); });
 }
 
 bool fileStamp(const std::string& path, std::uint64_t& size, std::int64_t& mtime)
@@ -134,7 +150,7 @@ std::vector<std::string> Scanner::findBinaries(const std::vector<std::string>& d
         for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
              ! ec && it != end; it.increment(ec))
         {
-            if (it->path() == excludedFolder)
+            if (it->path() == excludedFolder || it->path().filename().native().starts_with('.'))
             {
                 it.disable_recursion_pending();
                 continue;
@@ -146,8 +162,10 @@ std::vector<std::string> Scanner::findBinaries(const std::vector<std::string>& d
             if (clap && it->is_regular_file(status))
                 binaries.push_back(it->path());
         }
+        // An old copy left beside its renamed release comes last, so the release wins.
         std::sort(binaries.begin(), binaries.end(), [](const fs::path& a, const fs::path& b) {
-            return a.native() < b.native();
+            const bool oldA = retiredFile(a), oldB = retiredFile(b);
+            return oldA != oldB ? oldB : a.native() < b.native();
         });
         for (const auto& binary : binaries)
         {
@@ -206,11 +224,15 @@ const ScannedFile& Scanner::scan(const std::string& path)
         s.blocked = "The plug-in file cannot be read";
         return s;
     }
-    if (s.fromCache && s.size == size && s.mtime == mtime)
+    const bool same = s.size == size && s.mtime == mtime;
+    if (s.fromCache && same && (s.failures == 0 || s.failures >= kFailures))
         return s;
-    if (! s.fromCache && s.size == size && s.mtime == mtime && (! s.plugins.empty() || ! s.blocked.empty()))
+    if (! s.fromCache && same && (! s.plugins.empty() || ! s.blocked.empty()))
         return s; // scanned in this session
+    const int before = same ? s.failures : 0;
     s = probe(path, size, mtime);
+    if (s.failures > 0)
+        s.failures += before;
     return s;
 }
 
@@ -268,6 +290,7 @@ void Scanner::scanLv2(const std::vector<std::string>& dirs)
                 p.info.id = desc.id();
                 p.info.name = desc.name;
                 p.info.vendor = "LV2";
+                p.info.version = desc.version;
                 p.info.path = path;
                 p.info.instrument = desc.instrument;
                 p.info.effect = desc.effect;
@@ -300,17 +323,17 @@ ScannedFile Scanner::probe(const std::string& path, std::uint64_t size, std::int
     out.path = path;
     out.size = size;
     out.mtime = mtime;
-    const auto block = [&](std::string why, std::string detail, bool crashed) {
+    const auto block = [&](std::string why, std::string detail, bool unfinished) {
         out.blocked = std::move(why);
         out.detail = std::move(detail);
-        out.crashed = crashed;
+        out.failures = unfinished ? 1 : 0;
         APP_LOG_WARN(kTag, "%s: %s (%s)", path.c_str(), out.blocked.c_str(), out.detail.c_str());
         return out;
     };
 
     auto elf = readElf(path);
     if (! elf)
-        return block(elf.error().message, elf.error().detail, false);
+        return block(elf.error().message, elf.error().detail, true);
     if (const ElfInfo* host = hostElf(); host != nullptr)
     {
         if (auto ok = checkCompatible(elf.value(), *host, opt_.abi); ! ok)
@@ -328,7 +351,7 @@ ScannedFile Scanner::probe(const std::string& path, std::uint64_t size, std::int
     ++probes_;
     auto child = base::os::Child::spawn(opt_.probeExe, args, log);
     if (! child)
-        return block("The plug-in could not be checked", child.error().message + " " + child.error().detail, false);
+        return block("The plug-in could not be checked", child.error().message + " " + child.error().detail, true);
     const auto status = child.value().wait(opt_.timeoutNs);
     std::error_code ec;
     if (! status)
@@ -371,7 +394,7 @@ ScannedFile Scanner::probe(const std::string& path, std::uint64_t size, std::int
     return out;
 }
 
-// file <path> <size> <mtime> <crashed> <blocked> <detail>, followed by its plugin lines.
+// file <path> <size> <mtime> <failures> <blocked> <detail>, followed by its plugin lines.
 base::Result<void> Scanner::saveCache() const
 {
     if (opt_.cacheFile.empty())
@@ -380,7 +403,7 @@ base::Result<void> Scanner::saveCache() const
     for (const auto& f : files_)
     {
         text += "file\t" + escapeField(f.path) + "\t" + std::to_string(f.size) + "\t" + std::to_string(f.mtime) + "\t" +
-                (f.crashed ? "1" : "0") + "\t" + escapeField(f.blocked) + "\t" + escapeField(f.detail) + "\n";
+                std::to_string(f.failures) + "\t" + escapeField(f.blocked) + "\t" + escapeField(f.detail) + "\n";
         for (const auto& p : f.plugins)
             text += pluginLine(p) + "\n";
     }
@@ -399,7 +422,7 @@ base::Result<void> Scanner::loadCache()
     if (ls.empty() || ls.front() != cacheHeader(opt_.abi) || ls.back() != "end")
         return base::Result<void>::failure("The plug-in cache needs a new scan", opt_.cacheFile);
     std::vector<ScannedFile> loaded;
-    enum Field : std::size_t { Kind, Path, Size, Mtime, Crashed, Blocked, Detail, kFileFields };
+    enum Field : std::size_t { Kind, Path, Size, Mtime, Failures, Blocked, Detail, kFileFields };
     for (std::size_t i = 1; i + 1 < ls.size(); ++i)
     {
         const auto f = splitFields(ls[i]);
@@ -409,7 +432,7 @@ base::Result<void> Scanner::loadCache()
             s.path = f[Path];
             s.size = std::strtoull(f[Size].c_str(), nullptr, 10);
             s.mtime = std::strtoll(f[Mtime].c_str(), nullptr, 10);
-            s.crashed = f[Crashed] == "1";
+            s.failures = static_cast<int>(std::strtol(f[Failures].c_str(), nullptr, 10));
             s.blocked = f[Blocked];
             s.detail = f[Detail];
             s.fromCache = true;

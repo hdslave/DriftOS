@@ -25,4 +25,12 @@ bool sliceRegion(const SliceMap* map, std::int64_t frames, int slice, SliceRegio
     out = {a, b};
     return true;
 }
+
+SliceSound sliceSound(const SliceMap* map, std::int64_t frames, int slice) noexcept
+{
+    if (map == nullptr || map->frames != frames || slice < 0 || slice >= map->count())
+        return {};
+    const auto s = static_cast<std::size_t>(slice);
+    return {(map->reversed >> s & 1u) != 0, static_cast<float>(map->cents[s]), map->gain[s]};
+}
 } // namespace engine::voice

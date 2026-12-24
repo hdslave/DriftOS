@@ -1,6 +1,7 @@
 #include "app/PluginPresets.h"
 
 #include "base/Log.h"
+#include "gui/core/PluginLabel.h"
 
 #include <algorithm>
 
@@ -241,6 +242,7 @@ bool PresetSource::info(gui::PresetInfo& out) const
     std::string name = live->info().name; // the plug-in's own name (the project's is shown while it is missing)
     if (name.empty())
         name = slot->pluginName();
+    name = std::string(gui::pluginName(live->info().id, name));
     for (auto& c : name)
         if (c >= 'a' && c <= 'z')
             c = static_cast<char>(c - 'a' + 'A');

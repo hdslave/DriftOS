@@ -338,6 +338,30 @@ RectF Meter::busReadoutRect(int column) noexcept
     return {kBusX + kBusPitch * static_cast<float>(column & 1), 186, kBusW, 16}; // under the two-line captions (174)
 }
 
+namespace
+{
+// A level with one decimal that changes while it is watched. The caption's figures differ in width, so a number centred
+// as a whole moves sideways with every change. Here each figure has a cell of its own, counted from a point that stays
+// where it is. The cells are whole panel pixels, and the point lies so that numbers with one and with two figures before
+// it are equally far off the centre.
+void steadyLevel(DrawList& dl, float cx, float cy, bool mono, std::uint32_t ink, std::string_view text)
+{
+    constexpr float px = 1.6f; // canvas units per pixel on the SP-16
+    const float figure = (mono ? 5 : 6) * px, point = (mono ? 5 : 3) * px, sign = 5 * px;
+    const auto dot = text.find('.');
+    if (dot == std::string_view::npos) // "nan", "inf": a level that is no number
+        return dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, text);
+    const float x = cx + (sign + 0.5f * figure - point) / 2; // the point's left edge
+    const auto draw = [&](float centre, std::size_t at)
+    { dl.text(centre, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, text.substr(at, 1)); };
+    draw(x - figure * static_cast<float>(dot - 1) - sign / 2, 0);
+    for (std::size_t i = 1; i < dot; ++i)
+        draw(x - figure * (static_cast<float>(dot - i) - 0.5f), i);
+    draw(x + point / 2, dot);
+    draw(x + point + figure / 2, dot + 1);
+}
+} // namespace
+
 void Meter::peakReadout(DrawList& dl, const UiContext& ctx, float cx, float cy, float w, float holdDb, bool dim)
 {
     const auto& p = ctx.palette;
@@ -347,10 +371,9 @@ void Meter::peakReadout(DrawList& dl, const UiContext& ctx, float cx, float cy, 
     {
         if (p.noir)
             return; // A silent channel has no peak label.
-        std::snprintf(text, sizeof text, "-\xE2\x88\x9E"); // -∞
-        ink = p.text3;
+        return dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Caption, p.text3, "-\xE2\x88\x9E"); // -∞
     }
-    else if (holdDb >= 0.0f)
+    if (holdDb >= 0.0f)
     {
         std::snprintf(text, sizeof text, "+%.1f", static_cast<double>(holdDb));
         dl.fill({cx - w / 2, cy - 8, w, 16}, dim ? theme::withOpacity(p.rec, 0.4f) : p.rec, tk::radiusXs);
@@ -362,7 +385,7 @@ void Meter::peakReadout(DrawList& dl, const UiContext& ctx, float cx, float cy, 
         if (holdDb > -3.0f && ! dim)
             ink = p.warn;
     }
-    dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, text);
+    steadyLevel(dl, cx, cy, p.noir, ink, text);
 }
 
 MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const UiState* state, double nowMs) noexcept

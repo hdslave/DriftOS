@@ -74,10 +74,13 @@ struct UiContext
     // (TrackTile::drawName; still while trackTextWakeStep is null); otherwise it is shortened in the middle.
     bool scrollNames = false;
     // TOUCH BUTTON RESPONSE (ui.touchRelease; the setting after tristantinus's SP-16 APP): false = ON TOUCH, a button
-    // acts on the touch; true = ON RELEASE, it lights on the touch and acts on the lift inside it (the header, the rail
-    // and Message's buttons; screen bodies, lists, tiles and drags act on the touch either way).
+    // acts on the touch; true = ON RELEASE, it lights on the touch and acts on the lift inside it (the header, the rail,
+    // Message's buttons, CUE's keys and MIXER's numbers; other bodies, lists, tiles and drags act on the touch).
     bool touchOnRelease = false;
     bool sharedTextScroll = false; // resolve offsets after the visible names have been drawn
+    // When the display's refresh that this frame is for begins, on nowMs's clock; 0 where the display does not tell.
+    // From one frame to the next it goes by whole refreshes, whenever the frames themselves begin.
+    double refreshMs = 0.0;
 };
 
 class Widget

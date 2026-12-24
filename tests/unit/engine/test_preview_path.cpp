@@ -273,6 +273,62 @@ TEST_CASE("engine: PREVIEW MONITOR HEADPHONES plays the preview in the headphone
     dsp::freeSampleBuffer(buf);
 }
 
+TEST_CASE("engine: METRONOME MONITOR sends the click to the master, the headphones or both", "[engine][metronome]")
+{
+    using engine::bridge::ControlId;
+    using engine::mix::ClickMonitor;
+    const bool phonesPort = GENERATE(true, false);
+    const bool eightChannel = GENERATE(false, true);
+    const bool phonesCueOut34 = GENERATE(false, true);
+    const bool preview = GENERATE(false, true); // silence, but it uses the shared bus first
+    const bool xyElsewhere = GENERATE(false, true); // XY FX off the master: a silent mix takes the short path
+    CAPTURE(phonesPort, eightChannel, phonesCueOut34, preview, xyElsewhere);
+    auto e = std::make_unique<Engine>();
+    engine::EngineConfig config;
+    config.topology.outputs = engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Out34);
+    if (phonesPort)
+        config.topology.outputs |= engine::bit(engine::OutPort::Phones);
+    e->prepare(config);
+    auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
+    const auto scene = base::Scope::ofScene(base::SceneIndex {0});
+    e->outputs().set(engine::mix::RoutingParam::AssignMode, scene, eightChannel ? 1.0f : 0.0f);
+    e->outputs().set(engine::mix::RoutingParam::HeadphoneCue, scene, phonesCueOut34 ? 2.0f : 0.0f);
+    if (xyElsewhere)
+        REQUIRE(bridge->control(ControlId::Xy, 2.0f, false, static_cast<int>(engine::fxbank::XyField::Output)));
+    auto* buf = dsp::allocateSampleBuffer(44100 * 4, 1, 44100.0);
+    REQUIRE(buf != nullptr);
+    if (preview)
+        REQUIRE(bridge->installPreview(buf));
+    e->transport().setMetronome(true);
+    mainAndPhones(*e, 64); // the mode's and the cue's fades
+    REQUIRE(bridge->transport(engine::TransportCmd::Play));
+    constexpr int kBeat = 345; // 120 BPM: a click in each
+    const auto heard = [&](float v) { return v > 0.05f; };
+    for (int setting = 0; setting < 3; ++setting)
+    {
+        CAPTURE(setting);
+        REQUIRE(bridge->control(ControlId::MetronomeMonitor, static_cast<float>(setting)));
+        mainAndPhones(*e, 24); // a click of the previous setting ends
+        const auto [main, phones] = mainAndPhones(*e, kBeat);
+        const bool onlyPhones = setting == 2 && phonesPort;
+        CHECK(heard(main) == (! eightChannel && ! onlyPhones)); // in 8CH no output plays the master
+        // MASTER: the headphones only while they follow the master, except in 8CH, where it would be silent.
+        CHECK(heard(phones) == (phonesPort && (setting != 1 || eightChannel || ! phonesCueOut34)));
+        if (onlyPhones)
+            CHECK(main < 1e-6f);
+    }
+    REQUIRE(bridge->transport(engine::TransportCmd::HardStop));
+    REQUIRE(bridge->installPreview(nullptr));
+    mainAndPhones(*e, 24);
+    const auto silent = mainAndPhones(*e, 64); // no bus repeats its last block
+    CHECK(silent.first < 1e-6f);
+    CHECK(silent.second < 1e-6f);
+    bridge->collect();
+    bridge.reset();
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
 TEST_CASE("engine: PREVIEW MONITOR HEADPHONES: the headphones go silent when the preview stops; with no headphone "
           "port the preview plays on MAIN",
           "[engine][preview]")

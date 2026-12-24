@@ -6,8 +6,9 @@
 
 #include "base/rt/CaptureHub.h"
 #include "gui/popups/InputSourcesView.h"
-#include "gui/screens/utility/SettingsList.h"
+#include "gui/screens/sampling/SamplingParts.h"
 #include "gui/screens/sampling/SamplingView.h"
+#include "gui/screens/utility/SettingsList.h"
 #include "model/InputCodes.h"
 
 #include "gui/core/Layout.h"
@@ -68,7 +69,7 @@ struct SourceFixture : snapshot::ShellFixture
 
 TEST_CASE("source popup: the GUI's input codes are the model's", "[gui][popup][source]")
 {
-    for (int code = 0; code <= model::input::kCodeMax; ++code)
+    for (int code = 0; code <= model::input::kSamplerCodeMax; ++code)
     {
         const auto m = model::input::decode(code);
         const auto g = pp::decodeSource(code);
@@ -79,6 +80,15 @@ TEST_CASE("source popup: the GUI's input codes are the model's", "[gui][popup][s
         CHECK(g.usbLast == m.usbLast);
     }
     CHECK(pp::kSourceCodeMax == model::input::kCodeMax);
+    CHECK(pp::kSourceSamplerMax == model::input::kSamplerCodeMax);
+    for (int code = 0; code <= pp::kSourceSamplerMax; ++code)
+    {
+        INFO("code " << code);
+        CHECK(pp::sourceTrack(code) == model::input::trackOf(code) + 1);
+        CHECK(pp::sourceInternal(code) == model::input::internalSource(code));
+        CHECK(pp::clampSource(code, pp::SourceUse::Sampling) == code);
+        CHECK(pp::clampSource(code, pp::SourceUse::Thru) == std::min(code, pp::kSourceCodeMax));
+    }
     for (int ch = 1; ch <= model::input::kMaxUsbInputs; ++ch)
     {
         CHECK(model::input::decode(pp::usbMonoCode(ch)).usbFirst == ch);
@@ -332,6 +342,110 @@ TEST_CASE("source popup: SAMPLING/EDIT's SOURCE chip opens SAMPLING SOURCE, RESA
     CHECK(fx.drewText("Scarlett 8i6 USB"));
 }
 
+TEST_CASE("source popup: the sampler records one track: RESAMPLE's ONE TRACK lists the 16 with their names; THRU has "
+          "no tracks", "[gui][popup][source][track-source]")
+{
+    SamplingFixture fx;
+    fx.shell->state().tracks[4].name = "Vocoder";
+    const int t = (fx.shell->state().selectedTrack - 1) & 15;
+    REQUIRE(fx.shell->open("sampling.live"));
+    fx.settle();
+    const auto r = gui::layout::railItem(1, true);
+    fx.tap(r.x + r.w / 2, r.y + r.h / 2);
+    REQUIRE(fx.shell->popupDepth() == 1);
+    CHECK(fx.drewText("ONE TRACK"));
+    fx.shell->state().shift = true;
+    fx.turn(1); // INTERNAL → EXTERNAL
+    CHECK_FALSE(fx.drewText("TRACK 1 OUT"));
+    CHECK(fx.drewText("NO USB AUDIO INTERFACE CHOSEN"));
+    fx.turn(1); // → ONE TRACK
+    fx.shell->state().shift = false;
+    fx.settle();
+    CHECK(fx.drewText("TRACK 1 OUT"));
+    CHECK(fx.drewText("TRACK 5 OUT"));
+    CHECK(fx.drewText("Vocoder"));
+    fx.push();  // into the tracks
+    fx.turn(4); // TRACK 5
+    fx.push();
+    CHECK(fx.shell->popupDepth() == 0);
+    CHECK(fx.sentCommand("live.source " + std::to_string(t) + " " + std::to_string(pp::trackCode(5)) + " 0"));
+
+    fx.sampling.liveSources[static_cast<std::size_t>(t)] = static_cast<std::uint8_t>(pp::trackCode(5));
+    fx.settle();
+    CHECK(fx.drewText("TRACK 5 OUT")); // the rail button and the knob's sub-readout
+    CHECK_FALSE(fx.drewText("/!\\ TRACK 5 OUT"));
+    fx.tap(r.x + r.w / 2, r.y + r.h / 2); // opens on it
+    REQUIRE(fx.shell->popupDepth() == 1);
+    fx.turn(1);
+    fx.push();
+    CHECK(fx.sentCommand("live.source " + std::to_string(t) + " " + std::to_string(pp::trackCode(6)) + " 0"));
+
+    // The longest one fits the rail button.
+    fx.sampling.liveSources[static_cast<std::size_t>(t)] = static_cast<std::uint8_t>(pp::trackCode(16));
+    fx.settle();
+    int inRail = 0;
+    for (const auto& c : fx.dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "TRACK 16 OUT" && c.rect.x < r.right() &&
+            c.rect.y < r.bottom())
+        {
+            ++inRail;
+            CHECK(c.rect.x + snapshot::measure(c.style, "TRACK 16 OUT") <= r.right() - 4);
+        }
+    CHECK(inRail == 1);
+    fx.tap(r.x + r.w / 2, r.y + r.h / 2); // … and its row in the picker, which opens scrolled to it
+    REQUIRE(fx.shell->popupDepth() == 1);
+    const float rowsX = fx.shell->topPopup()->bounds().x + 304;
+    int inRows = 0;
+    for (const auto& c : fx.dl.commands())
+        inRows += c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "TRACK 16 OUT" && c.rect.x > rowsX ? 1 : 0;
+    CHECK(inRows == 1);
+    fx.shell->state().shift = true;
+    fx.turn(-1); // EXTERNAL with a track in use: no interface, so no channels
+    fx.shell->state().shift = false;
+    fx.settle();
+    CHECK(fx.drewText("NO USB AUDIO INTERFACE CHOSEN"));
+    fx.send({Kind::Press, Control::Back, 100});
+    REQUIRE(fx.shell->popupDepth() == 0);
+
+    // SAMPLING/EDIT's, the same.
+    fx.sampling.settings[gui::screens::kSmpSource] = static_cast<float>(pp::trackCode(16));
+    REQUIRE(fx.shell->open("sampling.edit"));
+    fx.settle();
+    CHECK(fx.drewText("RESAMPLE \xC2\xB7 TRACK 16 OUT"));
+    CHECK(fx.drewText("INPUT NOT HEARD")); // MONITOR LEVEL does nothing here
+
+    SourceFixture thru;
+    REQUIRE(thru.shell->open(pp::kSourcePopup));
+    thru.settle();
+    CHECK_FALSE(thru.drewText("ONE TRACK"));
+    for (int i = 0; i < 3; ++i)
+        thru.shiftTurn(1);
+    CHECK_FALSE(thru.drewText("TRACK 1 OUT"));
+}
+
+TEST_CASE("source popup: the SOURCE knob goes from RESAMPLE to the tracks, then to USB", "[gui][source][track-source]")
+{
+    std::vector<int> order;
+    float v = 0.0f;
+    for (int i = 0; i <= pp::kSourceSamplerMax; ++i)
+    {
+        order.push_back(static_cast<int>(v));
+        v = gui::screens::sampling::stepSource(v, 1);
+    }
+    CHECK(static_cast<int>(v) == pp::kSourceCodeMax); // the end stays: USB 32
+    REQUIRE(order.size() == 68);
+    CHECK(order[3] == pp::kSourceLineSum);
+    CHECK(order[4] == pp::trackCode(1));
+    CHECK(order[19] == pp::trackCode(16));
+    CHECK(order[20] == pp::kSourceUsbFirst);
+    auto sorted = order;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end()); // each once
+    CHECK(gui::screens::sampling::stepSource(static_cast<float>(pp::kSourceUsbFirst), -1) ==
+          static_cast<float>(pp::trackCode(16)));
+    CHECK(gui::screens::sampling::stepSource(0.0f, -5) == 0.0f);
+}
+
 TEST_CASE("live retro: the waveform view's SAVE ALL LIVE TAKES saves earlier live takes after the last one leaves "
           "the track",
           "[gui][live]")
@@ -536,7 +650,7 @@ TEST_CASE("source popup: UTILITY › SYNC › AUDIO IN SOURCE picks the input ta
     CHECK(fx.drewText("USB 5/6 \xC2\xB7 Scarlett 8i6 USB (NOT CONNECTED)"));
 }
 
-TEST_CASE("SAMPLING/EDIT keeps a running take's track selected; with no take the selection moves", "[gui][sampling]")
+TEST_CASE("SAMPLING/EDIT lets the selection move from a running take, not from one being finished", "[gui][sampling]")
 {
     auto hub = std::make_unique<base::capture::CaptureHub>(); // outlives the screen, which reads it as it closes
     SamplingFixture fx;
@@ -552,14 +666,15 @@ TEST_CASE("SAMPLING/EDIT keeps a running take's track selected; with no take the
     {
         st.state = static_cast<std::int32_t>(busy);
         fx.shell->selectTrack(6); // TRACK + pad, or any other selection
+        CHECK(fx.shell->state().selectedTrack == 6);
+        fx.shell->selectTrack(3); // and back
         CHECK(fx.shell->state().selectedTrack == 3);
     }
-    st.takeScene = st.takeScene + 1; // a take in another scene is not this screen's
-    fx.shell->selectTrack(6);
-    CHECK(fx.shell->state().selectedTrack == 6);
-    fx.shell->selectTrack(3);
-    st.takeScene = st.takeScene - 1;
     st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
+    fx.sampling.finishingTrack = 2;
+    fx.shell->selectTrack(6);
+    CHECK(fx.shell->state().selectedTrack == 3);
+    fx.sampling.finishingTrack = -1;
     fx.shell->selectTrack(6);
     CHECK(fx.shell->state().selectedTrack == 6);
     fx.sampling.hub = nullptr;

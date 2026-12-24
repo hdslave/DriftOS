@@ -12,6 +12,8 @@ app_module(services
         store/FreezeFiles.cpp
         store/Cbor.cpp
         store/JsonDump.cpp
+        store/Pace.cpp
+        store/ProjectCopy.cpp
         store/Resume.cpp
         library/AudioFile.cpp
         library/CompressedAudio.cpp
@@ -33,6 +35,7 @@ app_module(services
         interop/sp16/PropDesc.cpp
         interop/sp16/StepMatrix.cpp
         interop/sp16/StockDisk.cpp
+        interop/sp16/StockEdits.cpp
         interop/sp16/StockPackage.cpp
         interop/sp16/StockZip.cpp
         interop/sp16/StockIR.cpp

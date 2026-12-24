@@ -4,6 +4,7 @@
 #include "domain/GenerateContext.h"
 #include "domain/ModelSlots.h"
 #include "domain/NoteSteps.h"
+#include "domain/PluginState.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
@@ -14,6 +15,7 @@
 #include "model/GenerateKit.h"
 #include "model/StepCondition.h"
 #include "model/Project.h"
+#include "model/Scales.h"
 #include "model/Track.h"
 #include "model/TrackLoop.h"
 
@@ -22,6 +24,8 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <memory>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -49,6 +53,102 @@ void commit(edit::CommandBus& bus, TrackPattern at, model::Pattern next, std::st
 }
 
 constexpr auto kChordLocks = std::span {model::kNoteSlots}.subspan(1);
+
+void clearOwnValues(model::Pattern& p, int step, int track, std::size_t slot)
+{
+    p.clearLock(step, track, model::kNoteVelSlots[slot]);
+    p.clearLock(step, track, model::kNoteLenSlots[slot]);
+}
+
+// A step's notes as they sound, by NOTE slot (0 = silent). A velocity keeps its fraction, so a chord keeps its balance
+// through a long drag.
+struct StepLevels
+{
+    std::array<double, base::kMidiNotesPerStep> velocity {}, length {};
+};
+
+// The step's own values, before a PLUGIN track's VELOCITY OFF.
+int storedVelocity(const model::Pattern& p, const model::Track& trk, int track, int step) noexcept
+{
+    const auto& cell = p.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)];
+    return trk.type == model::TrackType::Plugin ? std::clamp(static_cast<int>(cell.velocity), 1, 127)
+                                                : stepNoteVelocity(p, trk, track, step);
+}
+double storedLength(const model::Pattern& p, const model::Track& trk, int track, int step) noexcept
+{
+    const auto* lock = p.lock(step, track, model::LockSlot::MidiLength);
+    return lock != nullptr ? lock->value : trk.midi.length;
+}
+
+StepLevels levelsOf(const model::Pattern& p, const model::Track& trk, int track, int step) noexcept
+{
+    std::array<StepNote, base::kMidiNotesPerStep> notes {};
+    const int n = stepNotes(p, trk.midi, trk.type, track, step, notes);
+    const double loudest = storedVelocity(p, trk, track, step), longest = storedLength(p, trk, track, step);
+    StepLevels levels;
+    for (int k = 0; k < n; ++k)
+    {
+        const auto slot = static_cast<std::size_t>(notes[static_cast<std::size_t>(k)].slot);
+        const auto* share = p.lock(step, track, model::kNoteVelSlots[slot]);
+        const auto* own = p.lock(step, track, model::kNoteLenSlots[slot]);
+        levels.velocity[slot] = share != nullptr ? loudest * std::min(share->value, 1.0) : loudest;
+        levels.length[slot] = own != nullptr ? std::min(own->value, longest) : longest;
+    }
+    return levels;
+}
+
+// The step's VELOCITY and LENGTH become its loudest and its longest note's; the other notes hold their own.
+void storeLevels(model::Pattern& p, const model::Track& trk, int track, int step, const StepLevels& levels)
+{
+    const double loudest = std::ranges::max(levels.velocity), longest = std::ranges::max(levels.length);
+    if (loudest <= 0.0 || longest <= 0.0)
+        return; // nothing sounds
+    const auto lock = [&](model::LockSlot slot, double value)
+    { p.setLock({static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(track), slot, value}); };
+    const int velocity = std::clamp(static_cast<int>(std::lround(loudest)), 1, 127);
+    if (velocity != storedVelocity(p, trk, track, step))
+    {
+        p.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)].velocity =
+            static_cast<std::uint8_t>(velocity);
+        if (trk.type != model::TrackType::Plugin)
+            lock(model::LockSlot::MidiVelocity, velocity);
+    }
+    if (longest != storedLength(p, trk, track, step))
+        lock(model::LockSlot::MidiLength, longest);
+    for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
+    {
+        clearOwnValues(p, step, track, i);
+        const double share = levels.velocity[i] / velocity;
+        if (share > 0.0 && share < 1.0 - 1e-9)
+            lock(model::kNoteVelSlots[i], share);
+        if (levels.length[i] > 0.0 && levels.length[i] < longest)
+            lock(model::kNoteLenSlots[i], levels.length[i]);
+    }
+}
+
+// One undo step for one note's knob turn or drag. change(levels) sets what it plays; the others stay as they sound.
+template <typename Change>
+bool editLevels(edit::CommandBus& bus, TrackPattern at, int step, int slot, std::uint64_t kind, Change change)
+{
+    if (step < 0 || step >= base::kStepsPerPattern || slot >= static_cast<int>(base::kMidiNotesPerStep))
+        return false;
+    const int t = at.track & (base::kTracks - 1);
+    const auto& trk = bus.project().scenes[static_cast<std::size_t>(at.scene & (base::kScenes - 1))]
+                          .tracks[static_cast<std::size_t>(t)];
+    const auto& now = patternOf(bus.project(), at);
+    auto levels = levelsOf(now, trk, t, step);
+    if (slot >= 0 && levels.velocity[static_cast<std::size_t>(slot)] <= 0.0)
+        return false; // no note sounds there
+    change(levels);
+    model::Pattern next = now;
+    storeLevels(next, trk, t, step, levels);
+    if (next == now)
+        return false;
+    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::Yes,
+           kind << 24 | static_cast<std::uint64_t>(step) << 16 | static_cast<std::uint64_t>(slot + 1) << 8 |
+               static_cast<std::uint64_t>(t));
+    return true;
+}
 } // namespace
 
 StepRange shiftRange(int length, int bar) noexcept
@@ -144,43 +244,40 @@ int zeroOffsets(model::Pattern& p, int track, base::StepMask steps)
     return n;
 }
 
-int snapNoteOffsets(model::Pattern& p, int track, base::StepMask steps, int gridTicks, int swingPercent)
+int snapNoteOffsets(model::Pattern& p, int track, base::StepMask steps, int grid, int swingPercent)
 {
-    // The grids are divisions of a 1/16 step (120 ticks); 120 ticks = one step.
-    gridTicks = std::clamp(gridTicks, 1, 120);
-    swingPercent = std::clamp(swingPercent, -50, 50);
+    constexpr int kPerStep = model::musictime::kOffsetsPerStep, kMax = model::musictime::kMaxOffset;
+    grid = std::clamp(grid, 1, kPerStep);
+    const int swing = static_cast<int>(std::lround(std::clamp(swingPercent, -50, 50) * grid / 200.0));
     const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
-    constexpr double kTicksPerOffset = 120.0 / 48.0; // 2.5 ticks per 1/48 step
-    constexpr double kMaxOffsetTicks = 47.0 * kTicksPerOffset; // ±117.5 ticks
-    const int maxIndex = static_cast<int>(std::floor(kMaxOffsetTicks / gridTicks));
-    const int swingTicks = static_cast<int>(std::lround(swingPercent / 100.0 * gridTicks / 2.0));
+    // Where step 0 lies and how far apart the steps are, in 1/48 of a 1/16, from the start of the track's loop.
+    const auto loop = model::trackloop::effectiveLoop(p.length, p.loops.start[t], p.loops.length[t]);
+    const int spacing = static_cast<int>(
+        std::lround(model::trackloop::quartersPerStep(p.loops.rate[t]) / model::musictime::kQuartersPerStep * kPerStep));
+    const auto lineAt = [&](int k) { return k * grid + ((k & 1) != 0 ? swing : 0); };
     int n = 0;
     for (int s = 0; s < base::kStepsPerPattern; ++s)
     {
-        if (! steps[s])
-            continue;
         auto& c = p.cells[t][static_cast<std::size_t>(s)];
-        if (c.empty())
-            continue; // no sounding note to quantize
+        if (! steps[static_cast<std::size_t>(s)] || c.empty())
+            continue;
         const auto* lock = p.lock(s, static_cast<int>(t), model::LockSlot::Offset);
-        const int before = std::clamp(lock != nullptr ? static_cast<int>(std::lround(lock->value)) : int {c.offset},
-                                      -47, 47);
-        // The offset grid lines live inside this step's own ±47/48 range: nearest one, never a neighbouring step.
-        int index = static_cast<int>(std::llround(static_cast<double>(before) * kTicksPerOffset / gridTicks));
-        index = std::clamp(index, -maxIndex, maxIndex);
-        int ticks = index * gridTicks;
-        // Odd grid lines (k × gridTicks from the pattern's start) take the swing: later (+) or earlier (−).
-        const double line = (static_cast<double>(s * 120) + ticks) / static_cast<double>(gridTicks);
-        const auto k = static_cast<long long>(std::llround(line));
-        if (k >= 0 && std::abs(line - static_cast<double>(k)) <= 1e-6 && (k & 1) != 0)
-            ticks += swingTicks;
-        const int after = std::clamp(static_cast<int>(std::llround(ticks / kTicksPerOffset)), -47, 47);
+        const int before =
+            std::clamp(lock != nullptr ? static_cast<int>(std::lround(lock->value)) : int {c.offset}, -kMax, kMax);
+        const int step = (s - loop.start) * spacing;
+        // The nearest line, the later one of two as near. A step reaches less than a 1/16 either way: a line just
+        // outside gives way to the one before it.
+        const int from = step + before + grid / 2;
+        const int k = from >= 0 ? from / grid : -((grid - 1 - from) / grid);
+        int after = lineAt(k) - step;
+        if (after > kMax)
+            after = lineAt(k - 1) - step;
+        else if (after < -kMax)
+            after = lineAt(k + 1) - step;
         if (after == before)
             continue;
         if (lock != nullptr)
-            std::erase_if(p.locks, [&](const model::StepLock& l) {
-                return l.track == t && l.step == s && l.slot == model::LockSlot::Offset;
-            });
+            p.clearLock(s, static_cast<int>(t), model::LockSlot::Offset);
         c.offset = static_cast<std::int8_t>(after);
         ++n;
     }
@@ -189,10 +286,10 @@ int snapNoteOffsets(model::Pattern& p, int track, base::StepMask steps, int grid
 
 namespace
 {
-// FREE SLIDE and DRIFT: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own
-// timing, else the track's) plus `slide` (1/48 of a 1/16, rounded), within ±47. A lock keeps the result; so does a zero that must
-// stand in for a track OFF SET. True when the step changed.
-bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slide)
+// GROOVE and DRIFT: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own
+// timing, else the track's) plus `by` (1/48 of a 1/16, rounded), within ±47. A lock keeps the result; so does a zero
+// that must stand in for a track OFF SET. True when the step changed.
+bool bakeTiming(model::Pattern& p, int s, int track, int trackOffset, double by)
 {
     constexpr int kMaxOffset = model::musictime::kMaxOffset;
     auto& c = p.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(s)];
@@ -200,7 +297,7 @@ bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slid
     const int own = lock != nullptr ? static_cast<int>(std::lround(lock->value))
                     : c.offset != 0 ? c.offset
                                     : trackOffset;
-    const int at = std::clamp(own + static_cast<int>(std::lround(slide)), -kMaxOffset, kMaxOffset);
+    const int at = std::clamp(own + static_cast<int>(std::lround(by)), -kMaxOffset, kMaxOffset);
     if (at == own)
         return false;
     if (lock != nullptr || (at == 0 && trackOffset != 0))
@@ -213,11 +310,45 @@ bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slid
 }
 } // namespace
 
-GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, double bpm, bool inspectSteps)
+// The strokes written in a pattern, as the engine folds them (PatternBuilder), and the role of each track that has
+// some.
+static engine::seq::KitSteps writtenSteps(const model::Project& project, const model::Scene& scene,
+                                          const model::Pattern& pat, int maxSteps,
+                                          std::array<engine::seq::GenSpec, base::kTracks>& tracks)
+{
+    namespace tl = model::trackloop;
+    engine::seq::KitSteps steps;
+    const int length = model::playedSteps(pat.length, maxSteps);
+    for (std::size_t i = 0; i < tracks.size(); ++i)
+    {
+        const auto grid =
+            tl::gridOf(length, pat.loops.start[i], pat.loops.length[i], pat.loops.rate[i], pat.loops.reset);
+        const int lane = static_cast<int>(i);
+        steps.fold(lane, grid.length, grid.step == model::musictime::kQuartersPerStep,
+                   [&](int phase)
+                   {
+                       const int s = grid.stepOf(phase);
+                       const auto& cell = pat.cells[i][static_cast<std::size_t>(s)];
+                       if (cell.empty() || cell.trig == model::Trig::Param)
+                           return false;
+                       const auto* velocity = pat.lock(s, lane, model::LockSlot::Velocity);
+                       return velocity == nullptr || velocity->value != 0 || cell.trig == model::Trig::Half;
+                   });
+        if (pat.generatorFrozen(i))
+            steps.printed = static_cast<std::uint16_t>(steps.printed | 1u << i);
+        if (steps.any[i] && ! tracks[i].role)
+            tracks[i].sampleRole = model::kit::detect(project, scene.tracks[i]);
+    }
+    return steps;
+}
+
+GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, double bpm, int maxSteps,
+                                 bool inspectSteps)
     : project(p), at(where)
 {
     const auto& scene = project.scenes[static_cast<std::size_t>(at.scene)];
     const auto& pat = scene.patterns[static_cast<std::size_t>(at.pattern)];
+    bool mine = false;
     for (std::size_t i = 0; i < tracks.size(); ++i)
     {
         const auto& tr = scene.tracks[i];
@@ -229,10 +360,16 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
             g.role = model::kit::detect(project, tr);
         if (tr.isFrozen())
             g.enabled = false;
+        // GROOVE leans an unlinked voice by what its sample is, as the engine does.
+        if (i == static_cast<std::size_t>(at.track) && g.feel && ! g.role)
+            g.sampleRole = model::kit::detect(project, tr);
         linked += g.enabled && g.linked();
         responding = responding || (g.enabled && g.reacts());
+        mine = mine || (g.enabled && g.mine && ! pat.generatorFrozen(i));
     }
-    engine::seq::arrangeKit(tracks);
+    if (mine)
+        steps = writtenSteps(project, scene, pat, maxSteps, tracks);
+    engine::seq::arrangeKit(tracks, steps);
     const auto& selectedTrack = selected();
     if (! inspectSteps || (! selectedTrack.roll && ! selectedTrack.reacts()))
         return;
@@ -243,7 +380,8 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
             std::none_of(pat.cells[i].begin(), pat.cells[i].end(), [](const auto& cell) { return ! cell.empty(); }))
             continue;
         candidates |= 1u << i;
-        if ((responding || selectedTrack.reacts()) && ! g.role)
+        // GROOVE gives each role its own rolls, so who takes one depends on what the others are.
+        if ((responding || selectedTrack.reacts() || g.feel) && ! g.role)
             g.sampleRole = model::kit::detect(project, scene.tracks[i]);
     }
 }
@@ -336,7 +474,7 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     if (! settings.enabled)
         return 0;
     // CLOCK FREE must use the same tempo as the preview, including a scene tempo or external clock.
-    const GenerateContext context(bus.project(), at, liveBpm > 0.0 ? liveBpm : bus.project().settings.tempo);
+    const GenerateContext context(bus.project(), at, liveBpm > 0.0 ? liveBpm : bus.project().settings.tempo, maxSteps);
     const auto& spec = context.selected();
     const auto& now = patternOf(bus.project(), at);
     const int length = model::playedSteps(now.length, maxSteps);
@@ -344,8 +482,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     bool oddStart = false;
     const auto cycle = pos.cycle(length, loop, now.loops.rate[track], now.loops.reset, &oddStart);
     const int trackOffset = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.offset;
-    // A FREE SLIDE counts 1/48 of the track's own step. A step's OFF SET counts 1/48 of a 1/16.
-    const double slideScale =
+    // DRIFT counts in the track's own step. A step's OFF SET counts 1/48 of a 1/16.
+    const double stepScale =
         model::trackloop::ownGrid(length, loop, now.loops.rate[track])
             ? model::trackloop::gridOf(length, loop.start, loop.length, now.loops.rate[track], now.loops.reset).step /
                   model::musictime::kQuartersPerStep
@@ -366,9 +504,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                : engine::seq::RollContext{};
         const auto d = engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts,
                                            &half, parts);
-        // Print GROOVE or FREE SLIDE together with DRIFT, to the nearest 1/48 the step can hold.
-        const double moved =
-            (d.offset + static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset) * slideScale;
+        // Print GROOVE, WOGGLE's groove and DRIFT together, to the nearest 1/48 the step can hold.
+        const double moved = static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset * stepScale;
         if (! d.play)
         {
             if (c.empty())
@@ -377,7 +514,7 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
             clear.set(static_cast<std::size_t>(s));
             ++changed;
         }
-        else if (d.bare || (d.hit && spec.route != 1 && c.trig == model::Trig::Param))
+        else if (d.bare || (d.hit && ! d.kept && spec.route != 1 && c.trig == model::Trig::Param))
         {
             // The cell's own hit, on an empty step or (PLAY, ADD) a PARAM step: a FULL trigger at the chaos's
             // velocity. Print the generated count and speed together. Manual repeats and locks win.
@@ -395,9 +532,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                                   model::LockChange::Revert, d.rollShape});
             }
             ++changed;
-            bakeSlide(next, s, static_cast<int>(track), trackOffset, moved);
+            bakeTiming(next, s, static_cast<int>(track), trackOffset, moved);
         }
-        else if (moved != 0.0 && bakeSlide(next, s, static_cast<int>(track), trackOffset, moved))
+        else if (moved != 0.0 && bakeTiming(next, s, static_cast<int>(track), trackOffset, moved))
             ++changed;
     }
     if (clear.any())
@@ -407,7 +544,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     if (next == now)
         return 0;
     // The written steps now hold the timing. Clear the printed depths in the same undo step so they cannot
-    // move the notes again. PATCH still needs its WOGGLE depth to generate its rhythm.
+    // move the notes again. PATCH still needs its WOGGLE depth to generate its rhythm. GROOVE stays: it plays the
+    // figure that was written, and leaves the time and level of written steps alone.
     const bool drifts = settings.drift != 0;
     const bool groove = engine::seq::grooves(spec);
     const bool group = (drifts || groove) && ! bus.inGroup();
@@ -471,11 +609,11 @@ bool editRollTiming(edit::CommandBus& bus, TrackPattern at, RollTiming& timing, 
     return true;
 }
 
-int quantizeNoteStarts(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, int gridTicks, int swingPercent)
+int quantizeNoteStarts(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, int grid, int swingPercent)
 {
     const auto& now = patternOf(bus.project(), at);
     model::Pattern next = now;
-    const int n = snapNoteOffsets(next, at.track, steps, gridTicks, swingPercent);
+    const int n = snapNoteOffsets(next, at.track, steps, grid, swingPercent);
     if (n == 0)
         return 0;
     commit(bus, at, std::move(next), "QUANTIZE", edit::Coalesce::No);
@@ -518,6 +656,47 @@ int randomizeSlices(edit::CommandBus& bus, TrackPattern at, base::StepMask steps
     }
     // Publish lock changes together, so the engine refreshes the pattern without reinstalling the scene.
     const int n = static_cast<int>(command->size());
+    return n > 0 && bus.execute(std::move(command)) ? n : 0;
+}
+
+int setStepSlice(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, int slice)
+{
+    const auto t = static_cast<std::uint8_t>(at.track & (base::kTracks - 1));
+    edit::StepAt where {base::SceneIndex {at.scene & (base::kScenes - 1)},
+                        base::PatternIndex {at.pattern & (base::kPatterns - 1)}, base::TrackIndex {t}, 0};
+    const auto& scene = bus.project().scenes[static_cast<std::size_t>(where.scene.value())];
+    if (slice < 0 || slice >= base::kSlices || scene.tracks[t].type != model::TrackType::Sample)
+        return 0;
+    const auto& now = patternOf(bus.project(), at);
+    auto command = std::make_unique<edit::CommandGroup>("STEP");
+    int n = 0;
+    for (int step = 0; step < std::min(now.length, base::kStepsPerPattern); ++step)
+    {
+        if (! steps[static_cast<std::size_t>(step)])
+            continue;
+        where.step = step;
+        auto cell = now.cells[t][static_cast<std::size_t>(step)];
+        const auto* old = now.lock(step, t, model::LockSlot::Slice);
+        if (cell.empty())
+        {
+            cell = {};
+            old = nullptr;
+            for (const auto& l : now.locks) // left on an unlit step by an older pattern
+                if (l.step == step && l.track == t && l.slot != model::LockSlot::Slice)
+                    command->add(std::make_unique<edit::SetStepLock>(where, l.slot, std::nullopt, edit::Coalesce::No));
+        }
+        else if (cell.trig == model::Trig::Full && old != nullptr && old->value == slice)
+            continue;
+        if (cell.trig != model::Trig::Full)
+        {
+            cell.trig = model::Trig::Full;
+            command->add(std::make_unique<edit::SetStepCell>(where, cell, edit::Coalesce::No));
+        }
+        const edit::SetStepLock::Lock lock {static_cast<double>(slice),
+                                            old != nullptr ? old->change : model::LockChange::Revert};
+        command->add(std::make_unique<edit::SetStepLock>(where, model::LockSlot::Slice, lock, edit::Coalesce::No));
+        ++n;
+    }
     return n > 0 && bus.execute(std::move(command)) ? n : 0;
 }
 
@@ -610,7 +789,127 @@ bool replaceStepTrigger(edit::CommandBus& bus, TrackPattern at, int step, model:
     return bus.execute(std::move(group));
 }
 
-bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig entry)
+std::optional<int> scalePadSemitones(const model::Track& track, int pad) noexcept
+{
+    namespace sc = model::scales;
+    if (track.type == model::TrackType::Thru || track.isFrozen())
+        return std::nullopt;
+    if (track.type == model::TrackType::Sample)
+        return sc::padSemitones(pad, sc::scaleMask(track.padScale.type), track.padScale.keyShift, track.padScale.windowOffset);
+    const auto& scale = track.midiScale;
+    int note = 0;
+    if (scale.type == sc::kDrumMap)
+    {
+        note = scale.drumNotes[static_cast<std::size_t>(pad & (base::kPads - 1))];
+        if (note >= sc::kDrumOff)
+            return std::nullopt;
+    }
+    else
+        note = sc::midiPadNote(pad, sc::scaleMask(scale.type), scale.rootNote, scale.position, scale.degreeOffset);
+    return note - track.midi.notes[0];
+}
+
+int setStepPitches(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, const PadPitches& pitches,
+                   model::Trig entry, base::StepMask overdub)
+{
+    const auto t = static_cast<std::uint8_t>(at.track & (base::kTracks - 1));
+    edit::StepAt where {base::SceneIndex {at.scene & (base::kScenes - 1)},
+                        base::PatternIndex {at.pattern & (base::kPatterns - 1)}, base::TrackIndex {t}, 0};
+    const auto& project = bus.project();
+    const auto& track = project.scenes[static_cast<std::size_t>(where.scene.value())].tracks[t];
+    if (pitches.count == 0 || track.type == model::TrackType::Thru || track.isFrozen())
+        return 0;
+    const auto scope = base::Scope::ofTrack(where.scene, where.track);
+    const bool sample = track.type == model::TrackType::Sample;
+    std::array<int, base::kPads> played {};
+    std::size_t numPlayed = 0;
+    for (std::size_t i = 0; ! sample && i < pitches.count; ++i)
+        if (const auto key = stepKeyOf(track, pitches.semitones[i], pitches.ownTranspose))
+            played[numPlayed++] = *key;
+    if (! sample && numPlayed == 0)
+        return 0; // no step can hold these notes
+    const auto& now = patternOf(project, at);
+    auto command = std::make_unique<edit::CommandGroup>("STEP");
+    int changed = 0;
+    for (int step = 0; step < std::min(now.length, base::kStepsPerPattern); ++step)
+    {
+        if (! steps[static_cast<std::size_t>(step)])
+            continue;
+        where.step = step;
+        bool edited = false;
+        const auto put = [&](std::unique_ptr<edit::Command> c) {
+            if (c->isNoOp(project))
+                return;
+            command->add(std::move(c));
+            edited = true;
+        };
+        NoteLocks locks;
+        std::array<StepNote, base::kMidiNotesPerStep> notes {}; // slot: the note's place on the step now, −1 = a pad's
+        std::size_t n = 0;
+        if (sample)
+            locks.locks[locks.count++] = {model::LockSlot::Pitch,
+                                          stepPitchOf(project, scope, pitches.semitones[pitches.count - 1])};
+        else
+        {
+            if (overdub[static_cast<std::size_t>(step)] && plugins::isFoundry(track))
+                n = static_cast<std::size_t>(keptNotes(now, track, t, step, notes));
+            for (std::size_t i = 0; i < numPlayed; ++i)
+            {
+                if (track.usesAs1())
+                    n = 0; // the latest key is the one it plays
+                const auto kept = std::span(notes).first(n);
+                if (n < notes.size() && std::ranges::find(kept, played[i], &StepNote::pitch) == kept.end())
+                    notes[n++] = {played[i], -1};
+            }
+            for (std::size_t i = 1; i < n; ++i) // lowest first, as the step's NOTE … NOTE8
+                for (std::size_t k = i; k > 0 && notes[k].pitch < notes[k - 1].pitch; --k)
+                    std::swap(notes[k], notes[k - 1]);
+            std::array<int, base::kMidiNotesPerStep> keys {};
+            std::ranges::transform(notes, keys.begin(), &StepNote::pitch);
+            locks = stepNoteLocks(track, {keys.data(), n}, true);
+        }
+        auto cell = now.cells[t][static_cast<std::size_t>(step)];
+        const bool fresh = cell.empty();
+        if (fresh)
+        {
+            cell = {};
+            for (const auto& l : now.locks) // left on an unlit step by an older pattern
+                if (l.step == step && l.track == t &&
+                    std::ranges::find(locks, l.slot, &NoteLock::slot) == locks.end())
+                    put(std::make_unique<edit::SetStepLock>(where, l.slot, std::nullopt, edit::Coalesce::No));
+        }
+        if (fresh || cell.trig == model::Trig::Param)
+            cell.trig = entry == model::Trig::Half ? model::Trig::Half : model::Trig::Full;
+        if (cell != now.cells[t][static_cast<std::size_t>(step)])
+            put(std::make_unique<edit::SetStepCell>(where, cell, edit::Coalesce::No));
+        for (const auto& l : locks)
+        {
+            std::optional<edit::SetStepLock::Lock> lock;
+            if (l.value)
+            {
+                const auto* old = fresh ? nullptr : now.lock(step, t, l.slot);
+                lock = edit::SetStepLock::Lock {*l.value, old != nullptr ? old->change : model::LockChange::Revert};
+            }
+            put(std::make_unique<edit::SetStepLock>(where, l.slot, lock, edit::Coalesce::No));
+        }
+        if (track.type == model::TrackType::Plugin) // it adds to the notes: the pads' would sound elsewhere
+            put(std::make_unique<edit::SetStepLock>(where, model::LockSlot::Pitch, std::nullopt, edit::Coalesce::No));
+        // A drum that stays keeps its own velocity and length. The pads' notes play at the step's.
+        for (const auto* own : {&model::kNoteVelSlots, &model::kNoteLenSlots})
+            for (std::size_t i = 0; ! fresh && ! sample && i < own->size(); ++i)
+            {
+                std::optional<edit::SetStepLock::Lock> lock;
+                if (i < n && notes[i].slot >= 0)
+                    if (const auto* old = now.lock(step, t, (*own)[static_cast<std::size_t>(notes[i].slot)]))
+                        lock = edit::SetStepLock::Lock {old->value, old->change};
+                put(std::make_unique<edit::SetStepLock>(where, (*own)[i], lock, edit::Coalesce::No));
+            }
+        changed += edited ? 1 : 0;
+    }
+    return changed > 0 && bus.execute(std::move(command)) ? changed : 0;
+}
+
+bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig entry, const PadPitches& pitches)
 {
     if (step < 0 || step >= base::kStepsPerPattern)
         return false;
@@ -619,6 +918,9 @@ bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig en
     if (entry == model::Trig::Off)
         entry = model::Trig::Full;
     const auto trig = cell.empty() ? entry : model::Trig::Off;
+    if ((trig == model::Trig::Full || trig == model::Trig::Half) &&
+        setStepPitches(bus, at, base::stepBit(step), pitches, trig) > 0)
+        return true;
     return replaceStepTrigger(bus, at, step, trig) && trig != model::Trig::Off;
 }
 
@@ -682,9 +984,12 @@ bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, mo
                                       model::LockSlot::MidiNote, static_cast<double>(pitch),
                                       model::LockChange::Revert});
         // The new note starts from the track's chord and velocity: a leftover NOTE2–8 lock would add keys the tap
-        // never placed, and a MidiVelocity lock of 0 would keep the step silent.
+        // never placed, an own velocity or length would be another note's, and a MidiVelocity lock of 0 would keep the
+        // step silent.
         for (const auto slot : kChordLocks)
             next.clearLock(step, static_cast<int>(t), slot);
+        for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
+            clearOwnValues(next, step, static_cast<int>(t), i);
         next.clearLock(step, static_cast<int>(t), model::LockSlot::Strum);
         if (const auto* vel = next.lock(step, static_cast<int>(t), model::LockSlot::MidiVelocity);
             vel != nullptr && std::lround(vel->value) == 0)
@@ -715,6 +1020,7 @@ bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, mo
         next.setLock(model::StepLock {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),
                                       kChordLocks[static_cast<std::size_t>(slot - 1)], static_cast<double>(offset),
                                       model::LockChange::Revert});
+        clearOwnValues(next, step, static_cast<int>(t), static_cast<std::size_t>(slot)); // it starts as the step
     }
     commit(bus, at, std::move(next), "ROLL", edit::Coalesce::No);
     return true;
@@ -794,13 +1100,61 @@ bool removeStepNote(edit::CommandBus& bus, TrackPattern at, int step, int slot)
     if (slot == 0)
         clearSteps(next, at.track, base::stepBit(step));
     else
+    {
+        auto levels = levelsOf(now, trk, static_cast<int>(t), step);
+        levels.velocity[static_cast<std::size_t>(slot)] = levels.length[static_cast<std::size_t>(slot)] = 0.0;
         next.setLock(model::StepLock {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),
                                       kChordLocks[static_cast<std::size_t>(slot - 1)], 0.0,
                                       model::LockChange::Revert});
+        storeLevels(next, trk, static_cast<int>(t), step, levels);
+    }
     if (next == now)
         return false;
     commit(bus, at, std::move(next), "ROLL", edit::Coalesce::No);
     return true;
+}
+
+bool setNoteVelocity(edit::CommandBus& bus, TrackPattern at, int step, int slot, int velocity)
+{
+    const auto& trk = bus.project().scenes[static_cast<std::size_t>(at.scene & (base::kScenes - 1))]
+                          .tracks[static_cast<std::size_t>(at.track & (base::kTracks - 1))];
+    if (trk.type == model::TrackType::Plugin && ! trk.ampEnv.velocitySensitive)
+        return false; // every note plays at 127
+    return editLevels(bus, at, step, slot, 6, [&](StepLevels& levels) {
+        const double v = std::clamp(velocity, 1, 127);
+        if (slot >= 0)
+            levels.velocity[static_cast<std::size_t>(slot)] = v;
+        else if (const double loudest = std::ranges::max(levels.velocity); loudest > 0.0)
+            for (auto& level : levels.velocity)
+                level *= v / loudest;
+    });
+}
+
+bool setNoteLength(edit::CommandBus& bus, TrackPattern at, int step, int slot, double steps)
+{
+    if (slot < 0)
+        return false;
+    return editLevels(bus, at, step, slot, 7, [&](StepLevels& levels) {
+        levels.length[static_cast<std::size_t>(slot)] = params::spec(params::ParamId::MidiLength).clamp(steps);
+    });
+}
+
+void moveNoteLengths(const model::Project& p, const edit::StepAt& at, double length,
+                     std::vector<std::unique_ptr<edit::Command>>& edits)
+{
+    const auto& scene = p.scenes[static_cast<std::size_t>(at.scene.value())];
+    const auto& pattern = scene.patterns[static_cast<std::size_t>(at.pattern.value())];
+    const int track = at.track.value();
+    const double from = storedLength(pattern, scene.tracks[static_cast<std::size_t>(track)], track, at.step);
+    for (const auto slot : model::kNoteLenSlots)
+        if (const auto* own = pattern.lock(at.step, track, slot))
+        {
+            const double moved =
+                params::spec(params::ParamId::MidiLength).clamp(std::min(own->value, from) + length - from);
+            // An edit for each of them, also one that changes nothing: the ticks of one turn then join into one step.
+            edits.push_back(std::make_unique<edit::SetStepLock>(
+                at, slot, moved < length ? std::optional {edit::SetStepLock::Lock {moved}} : std::nullopt));
+        }
 }
 
 // ---- POLYMETER
@@ -848,5 +1202,165 @@ bool setLoopReset(edit::CommandBus& bus, TrackPattern at, model::PhaseReset rese
     next.loops.reset = reset;
     commit(bus, at, std::move(next), "RESET", edit::Coalesce::Yes, 5ULL << 8);
     return true;
+}
+
+namespace
+{
+const model::GenerativeSettings& generatorOf(const model::Project& project, base::Scope track) noexcept
+{
+    return project.scenes[static_cast<std::size_t>(track.scene.value())]
+        .tracks[static_cast<std::size_t>(track.track.value())]
+        .seq.gen;
+}
+} // namespace
+
+std::vector<GenerateEdit> firstGenerateEdits(const model::Project& project, base::Scope track)
+{
+    if (generatorOf(project, track) != model::GenerativeSettings{})
+        return {};
+    using Id = params::ParamId;
+    for (const auto& other : project.scenes[static_cast<std::size_t>(track.scene.value())].tracks)
+        if (const auto& g = other.seq.gen; g.enabled && g.feel > 0 && g.style != model::kGenStyleOriginal)
+            return {{track, Id::SeqGenFeel, g.feel},         {track, Id::SeqGenStyle, g.style},
+                    {track, Id::SeqGenRoll, g.roll},         {track, Id::SeqGenBeat, g.beat},
+                    {track, Id::SeqGenNextBeat, g.nextBeat}, {track, Id::SeqGenMorph, g.morph},
+                    {track, Id::SeqGenTravel, g.travel},     {track, Id::SeqGenMine, g.mine}};
+    return {};
+}
+
+// A generator of the kit that is switched off follows its changes, so it comes back to the kit the others play.
+static bool inKit(const model::GenerativeSettings& g) noexcept
+{
+    return g.enabled || g.style != model::kGenStyleOriginal;
+}
+
+// The kit's own GROOVE is up on some track already.
+static bool kitGrooves(const model::Scene& scene) noexcept
+{
+    return std::any_of(scene.tracks.begin(), scene.tracks.end(),
+                       [](const auto& t) { return t.seq.gen.enabled && t.seq.gen.feel > 0; });
+}
+
+// MY PARTS of the kit that grooves: its first track's, which is also what an untouched track takes over.
+static bool kitKeepsSteps(const model::Scene& scene) noexcept
+{
+    const auto first = std::find_if(scene.tracks.begin(), scene.tracks.end(),
+                                    [](const auto& t) { return t.seq.gen.enabled && t.seq.gen.feel > 0; });
+    return first != scene.tracks.end() && first->seq.gen.mine;
+}
+
+// KICK, the backbeat, the cymbals and the hand drums. Anything else is a part of its own.
+static int kitSection(const model::Project& project, const model::Track& track, int lane) noexcept
+{
+    using namespace model::kit;
+    const auto wanted = checked(track.seq.gen.kitRole);
+    switch (wanted > Auto ? wanted : detect(project, track))
+    {
+    case Kick:
+        return 0;
+    case Snare:
+    case Clap:
+        return 1;
+    case Closed:
+    case Open:
+        return 2;
+    case Shaker:
+    case Perc:
+    case Tom:
+        return 3;
+    default:
+        return 4 + lane;
+    }
+}
+std::string_view kitSectionName(const model::Project& project, const model::Track& track) noexcept
+{
+    constexpr std::string_view kNames[] = {"KICK", "SNARE + CLAP", "HATS", "PERCUSSION"};
+    const int section = kitSection(project, track, 0);
+    return section < static_cast<int>(std::size(kNames)) ? kNames[section] : "THIS TRACK";
+}
+
+bool isKitBeat(params::ParamId id) noexcept
+{
+    using Id = params::ParamId;
+    return id == Id::SeqGenBeat || id == Id::SeqGenNextBeat || id == Id::SeqGenMorph || id == Id::SeqGenTravel ||
+           id == Id::SeqGenMine;
+}
+
+KitBeatEdits kitBeatEdits(const model::Project& project, base::Scope track, params::ParamId id, int value, bool part)
+{
+    using Id = params::ParamId;
+    const auto& scene = project.scenes[static_cast<std::size_t>(track.scene.value())];
+    const auto section = [&](int lane)
+    { return kitSection(project, scene.tracks[static_cast<std::size_t>(lane)], lane); };
+    const bool grooves = kitGrooves(scene);
+    KitBeatEdits edits;
+    edits.first = firstGenerateEdits(project, track);
+    const bool fresh = ! edits.first.empty();
+    bool changes = false;
+    for (int i = 0; i < base::kTracks; ++i)
+    {
+        const bool selected = i == track.track.value();
+        const auto& g = scene.tracks[static_cast<std::size_t>(i)].seq.gen;
+        if (! selected && (! inKit(g) || (part && section(i) != section(track.track.value()))))
+            continue;
+        const auto scope = base::Scope::ofTrack(track.scene, base::TrackIndex{i});
+        // A beat is heard through GROOVE. Switching AUTO MORPH off asks for none.
+        if (id != Id::SeqGenMine && (id != Id::SeqGenTravel || value != 0) && ! (selected && fresh) &&
+            g.style != model::kGenStyleOriginal && g.feel == 0 && (selected || ! grooves))
+            edits.first.push_back({scope, Id::SeqGenFeel, model::kGenFeelStart});
+        // MORPH by hand takes over from AUTO MORPH, also on a track that has just joined a kit on its way.
+        if (id == Id::SeqGenMorph && (g.travel || (selected && fresh)))
+            edits.first.push_back({scope, Id::SeqGenTravel, 0});
+        edits.kit.push_back({scope, id, value});
+        changes = changes || params::get(project, id, scope) != static_cast<double>(value) ||
+                  (id == Id::SeqGenMorph && g.travel != 0);
+    }
+    // A knob at its end stop, or the key that is lit already, brings nothing else along either.
+    return changes ? edits : KitBeatEdits{};
+}
+
+std::vector<GenerateEdit> kitStyleEdits(const model::Project& project, base::Scope track, int style)
+{
+    using Id = params::ParamId;
+    const auto& scene = project.scenes[static_cast<std::size_t>(track.scene.value())];
+    const auto& tracks = scene.tracks;
+    const bool grooves = kitGrooves(scene);
+    const bool original = style == model::kGenStyleOriginal;
+    auto edits = original ? std::vector<GenerateEdit>{} : firstGenerateEdits(project, track);
+    const bool fresh = ! edits.empty();
+    for (int i = 0; i < base::kTracks; ++i)
+    {
+        const bool selected = i == track.track.value();
+        const auto& g = tracks[static_cast<std::size_t>(i)].seq.gen;
+        if (! selected && ! inKit(g))
+            continue;
+        const bool started = selected && fresh; // its first edits set these already
+        const auto scope = base::Scope::ofTrack(track.scene, base::TrackIndex{i});
+        if (original)
+        {
+            // Back to how the track played before it had a kit. A knob somebody has turned since stays where it is.
+            if (g.style != style && g.feel == model::kGenFeelStart)
+            {
+                edits.push_back({scope, Id::SeqGenFeel, 0});
+                if (g.mine)
+                    edits.push_back({scope, Id::SeqGenMine, 0});
+            }
+            if (g.style != style && g.roll == model::kGenRollStart)
+                edits.push_back({scope, Id::SeqGenRoll, 0});
+        }
+        else if (! started && g.feel == 0 && (selected || ! grooves))
+        {
+            edits.push_back({scope, Id::SeqGenFeel, model::kGenFeelStart});
+            if (g.roll == 0 && g.burst == 0)
+                edits.push_back({scope, Id::SeqGenRoll, model::kGenRollStart});
+            // A kit that starts to groove takes the steps already written on its tracks as their parts. A track that
+            // joins one does as the kit does.
+            if (const bool mine = ! grooves || kitKeepsSteps(scene); g.mine != mine)
+                edits.push_back({scope, Id::SeqGenMine, mine});
+        }
+        if (started || g.style != style)
+            edits.push_back({scope, Id::SeqGenStyle, style});
+    }
+    return edits;
 }
 } // namespace domain

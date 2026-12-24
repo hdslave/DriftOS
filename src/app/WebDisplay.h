@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace gui
 {
@@ -38,6 +39,11 @@ private:
     std::uint64_t xruns_ = 0;
     std::uint32_t dropped_ = 0;
 };
+
+// True for a numeric IPv4 address or "localhost", with or without a port: what a browser sends as Host when the page
+// was opened by address. A web page elsewhere can point its own name at the sampler (DNS rebinding) and would then
+// count as this page's origin; its Host is still that name.
+bool ownHost(std::string_view host) noexcept;
 } // namespace web
 
 class WebDisplay

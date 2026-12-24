@@ -4,6 +4,7 @@
 #include "model/LfoLaw.h"
 #include "model/MusicTime.h"
 #include "params/Params.h"
+#include "services/interop/sp16/StockEdits.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/store/Bundle.h"
@@ -12,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <utility>
 
 namespace services::interop::sp16
 {
@@ -24,16 +27,68 @@ using Bytes = std::vector<std::byte>;
 
 constexpr std::string_view kFormat = "hdslaveOS-SP16/stock-extras/1"; // on-disk format shared with prior releases
 
-Result<std::string> stockFingerprint(const Node& tree, model::Project& project, bool legacySwing = false)
+template <typename S, typename T>
+constexpr int tagOf(T S::* member)
+{
+    int tag = 0;
+    model::forEachField<S>([&](const auto& field) {
+        if constexpr (std::is_same_v<decltype(field.member), T S::*>)
+            if (field.member == member)
+                tag = field.tag;
+    });
+    return tag;
+}
+
+// Builds before eight-note steps wrote a track's own notes as four numbers. A stock file fills no more than those, so
+// cutting the four unused ones gives the bytes such a build hashed. Returns whether it cut any.
+bool cutToFourNotes(cbor::Value& project)
+{
+    constexpr int kScenes = tagOf(&model::Project::scenes), kTracks = tagOf(&model::Scene::tracks),
+                  kMidi = tagOf(&model::Track::midi), kNotes = tagOf(&model::MidiTrack::notes);
+    static_assert(kScenes > 0 && kTracks > 0 && kMidi > 0 && kNotes > 0);
+    const auto visit = [](cbor::Value& map, int tag, const auto& each) { // tag 0: every entry
+        if (map.isMap())
+            for (auto& [key, value] : map.map())
+                if (tag == 0 || (key.isInt() && key.asInt() == tag))
+                    each(value);
+    };
+    bool cut = false;
+    const auto notes = [&](cbor::Value& v) {
+        if (! v.isArray() || v.asArray().size() != base::kMidiNotesPerStep)
+            return;
+        const auto& all = v.asArray();
+        if (std::any_of(all.begin() + 4, all.end(), [](const auto& n) { return ! n.isInt() || n.asInt() != 0; }))
+            return;
+        v.array().resize(4);
+        cut = true;
+    };
+    visit(project, kScenes, [&](auto& scenes) {
+        visit(scenes, 0, [&](auto& scene) {
+            visit(scene, kTracks, [&](auto& tracks) {
+                visit(tracks, 0, [&](auto& track) {
+                    visit(track, kMidi, [&](auto& midi) { visit(midi, kNotes, notes); });
+                });
+            });
+        });
+    });
+    return cut;
+}
+
+// Both hashes keep the reading the earlier sidecars were written with: a track insert's "Reverb" as REVERB (the importer
+// now reads it as PLATE REVERB, and nothing else in a stock project becomes a plate).
+void asHashed(model::Project& project)
 {
     project.origin = {}; // importer version and the file name are not stock project fields
-    // The hash keeps the reading the earlier sidecars were written with: a track insert's "Reverb" as REVERB (the
-    // importer now reads it as PLATE REVERB, and nothing else in a stock project becomes a plate).
     for (auto& scene : project.scenes)
         for (auto& track : scene.tracks)
             for (std::size_t i = 0; i < ir::kStockInserts; ++i)
                 if (track.insertFx[i].type == EffectType::PlateReverb)
                     track.insertFx[i].type = EffectType::Reverb;
+}
+
+Result<cbor::Value> stockValue(const Node& tree, model::Project& project, bool legacySwing = false)
+{
+    asHashed(project);
     if (legacySwing)
     {
         MigrationReport report;
@@ -46,8 +101,125 @@ Result<std::string> stockFingerprint(const Node& tree, model::Project& project, 
                                      ? static_cast<int>(std::lround(50.0 + swing / 2.0))
                                      : 0;
     }
-    const auto bytes = cbor::encode(store::toCbor(project));
-    return base::Sha256::contentId(bytes);
+    return store::toCbor(project);
+}
+
+std::string fingerprintOf(const cbor::Value& stock) { return base::Sha256::contentId(cbor::encode(stock)); }
+
+// Whether `expected` is the hash of this reading of the stock project, as this build or a four-note one writes it.
+Result<bool> matchesStock(const Node& tree, model::Project& project, const std::string& expected, bool legacySwing = false)
+{
+    auto value = stockValue(tree, project, legacySwing);
+    if (! value)
+        return value.error();
+    return fingerprintOf(value.value()) == expected ||
+           (cutToFourNotes(value.value()) && fingerprintOf(value.value()) == expected);
+}
+
+// The settings stock firmware replaces in a project that is opened and saved without an edit, as seen with 1.60. It
+// has one LFO trigger name for PAD and STEP, no rising saw and no ONE SHOT, narrower LFO ranges, no look-ahead, no
+// MIDI NOTE BYPASS, and four steps as the shortest pattern. Calls each(a's value, b's value, stock's replacement).
+template <typename A, typename B, typename Each>
+void forEachStockRewrite(A& a, B& b, const Each& each)
+{
+    using model::LfoShape, model::LfoTriggerMode, model::LfoTriggerOn;
+    constexpr int kDepthMax = 64, kPhaseMax = 100;
+    const auto off = [](bool) { return false; };
+    for (std::size_t s = 0; s < a.scenes.size(); ++s)
+    {
+        auto& from = a.scenes[s]; // one of the two may be const
+        auto& to = b.scenes[s];
+        each(from.sendFx.lookAhead, to.sendFx.lookAhead, off);
+        each(from.masterFx.lookAhead, to.masterFx.lookAhead, off);
+        for (std::size_t t = 0; t < from.tracks.size(); ++t)
+        {
+            auto& x = from.tracks[t];
+            auto& y = to.tracks[t];
+            each(x.lfo.triggerOn, y.lfo.triggerOn, [](auto v) { return v == LfoTriggerOn::Pad ? LfoTriggerOn::Step : v; });
+            each(x.lfo.triggerMode, y.lfo.triggerMode,
+                 [](auto v) { return v == LfoTriggerMode::OneShot ? LfoTriggerMode::Retrigger : v; });
+            each(x.lfo.shape, y.lfo.shape, [](auto v) { return v == LfoShape::SawUp ? LfoShape::Sine : v; });
+            each(x.lfo.depth, y.lfo.depth, [](int v) { return v > kDepthMax ? model::Lfo {}.depth : v; });
+            each(x.lfo.phaseOffset, y.lfo.phaseOffset, [](int v) { return v > kPhaseMax ? 0 : v; });
+            each(x.midi.noteBypass, y.midi.noteBypass, off);
+            for (std::size_t i = 0; i < ir::kStockInserts; ++i)
+                each(x.insertFx[i].lookAhead, y.insertFx[i].lookAhead, off);
+        }
+        for (std::size_t p = 0; p < from.patterns.size(); ++p)
+            each(from.patterns[p].length, to.patterns[p].length, [](int v) { return std::max(v, base::kMinPatternSteps); });
+    }
+}
+
+// The steps and locks a stock file can hold, both ways between a pattern and an empty one.
+bool stockStepsEmpty(const model::Pattern& p)
+{
+    return std::all_of(p.cells.begin(), p.cells.end(), [](const auto& track) {
+               return std::all_of(track.begin(), track.begin() + kStepCount, [](const auto& c) { return c.empty(); });
+           }) &&
+           std::none_of(p.locks.begin(), p.locks.end(), [](const auto& lock) { return lock.step < kStepCount; });
+}
+
+void clearStockSteps(model::Pattern& p)
+{
+    for (auto& track : p.cells)
+        std::fill(track.begin(), track.begin() + kStepCount, model::StepCell {});
+    std::erase_if(p.locks, [](const auto& lock) { return lock.step < kStepCount; });
+}
+
+void copyStockSteps(const model::Pattern& from, model::Pattern& to)
+{
+    clearStockSteps(to);
+    for (std::size_t t = 0; t < from.cells.size(); ++t)
+        std::copy(from.cells[t].begin(), from.cells[t].begin() + kStepCount, to.cells[t].begin());
+    for (const auto& lock : from.locks)
+        if (lock.step < kStepCount)
+            to.setLock(lock);
+}
+
+// A pattern that looks untouched (the default LENGTH, no trig within it, no mute) is saved without its steps, those after
+// LENGTH included. SOLO is taken to count as MUTE does.
+bool stockDropsSteps(const model::Pattern& p)
+{
+    const model::Pattern fresh;
+    return p.length == fresh.length && p.trackMutes == fresh.trackMutes && p.trackSolos == fresh.trackSolos &&
+           std::all_of(p.cells.begin(), p.cells.end(), [&](const auto& track) {
+               return std::all_of(track.begin(), track.begin() + fresh.length, [](const auto& c) { return c.empty(); });
+           });
+}
+
+// The analog filter's route is OFF in a scene that never used it. Stock makes it MASTER in every scene that is selected
+// in the first project after power-on.
+bool routeOff(const model::AfsSettings& afs) { return afs.routeMode == model::AfsRouteMode::Off; }
+
+// A scene without settings of its own is exported with the project's.
+const model::AfsSettings& afsOf(const model::Project& project, std::size_t scene)
+{
+    return project.scenes[scene].afs ? *project.scenes[scene].afs : project.settings.afs;
+}
+
+// Whether `stock`, the project as read from a stock file, has stock firmware's replacement for a value of `project`.
+bool replacedByStock(const model::Project& project, const model::Project& stock)
+{
+    bool found = false;
+    forEachStockRewrite(project, stock, [&found](const auto& a, const auto& b, const auto&) {
+        found = found || a != b;
+    });
+    for (std::size_t s = 0; s < project.scenes.size() && ! found; ++s)
+        found = routeOff(afsOf(project, s)) && ! routeOff(afsOf(stock, s));
+    for (std::size_t s = 0; s < project.scenes.size() && ! found; ++s)
+        for (std::size_t p = 0; p < project.scenes[s].patterns.size() && ! found; ++p)
+            found = stockStepsEmpty(stock.scenes[s].patterns[p]) && ! stockStepsEmpty(project.scenes[s].patterns[p]);
+    return found;
+}
+
+// A hash of the stock project that stays the same when stock firmware saves it without an edit. `read` is what the
+// importer reads from the file.
+std::string stockSavedFingerprint(const model::Project& read)
+{
+    const auto project = std::make_unique<model::Project>(read);
+    asHashed(*project);
+    asStockSaves(*project);
+    return fingerprintOf(store::toCbor(*project));
 }
 
 bool needsNativeSlot(EffectType type, bool bus) noexcept
@@ -59,7 +231,9 @@ bool needsNativeSlot(EffectType type, bool bus) noexcept
 
 void copyEffectExtras(const EffectSlot& from, EffectSlot& to, bool bus)
 {
-    if (needsNativeSlot(from.type, bus) && to.type == EffectType::Off)
+    // Releases that exported a track's REVERB by its stock name left a slot that now reads as PLATE REVERB.
+    if (needsNativeSlot(from.type, bus) &&
+        (to.type == EffectType::Off || (from.type == EffectType::Reverb && to.type == EffectType::PlateReverb)))
     {
         to = from;
         if (to.type == EffectType::Plugin)
@@ -67,6 +241,9 @@ void copyEffectExtras(const EffectSlot& from, EffectSlot& to, bool bus)
     }
     else if (from.shiftParams)
         to.shiftParams = from.shiftParams;
+    const auto delay = [](EffectType type) { return type == EffectType::InsertDelay || type == EffectType::SendDelay; };
+    if (delay(from.type) || delay(to.type)) // the sidecar's own slot repeats no type
+        to.type2 = from.type2;              // KILL INPUT: the stock delays have no such option
 }
 
 // What a sidecar carries beyond the first format: a sidecar written before a part existed leaves what SP-16 APP's own
@@ -100,7 +277,10 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     if (from.slices.gridStart != 0 || ! from.slices.grids.empty())
         to.slices = from.slices;
     else
+    {
         to.slices.colours = from.slices.colours;
+        to.slices.sounds = from.slices.sounds;
+    }
     if (! from.motion.empty())
         to.motion = from.motion;
     to.masterKeyFollow = from.masterKeyFollow;
@@ -131,6 +311,10 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
         if (from.type == model::TrackType::As1)
             to.type = model::TrackType::As1; // the stock file represents other synth profiles as generic MIDI
     }
+    // Chords: the stock file has NOTE–NOTE4 only.
+    std::copy(from.midi.notes.begin() + 4, from.midi.notes.end(), to.midi.notes.begin() + 4);
+    to.midi.strum = from.midi.strum;
+    to.midi.sampleChord = from.midi.sampleChord;
     to.midi.guideLabels = from.midi.guideLabels;
     to.midi.padAftertouchMode = from.midi.padAftertouchMode;
     if (parts.midiMixer)
@@ -163,15 +347,6 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     to.seq.condition = from.seq.condition;
     to.seq.probability = from.seq.probability; // step chance: no stock field
     to.seq.gen = from.seq.gen;                 // GENERATE: no stock field
-}
-
-bool nativeLock(model::LockSlot s) noexcept // a lock slot the stock file has no place for, kept by the sidecar
-{
-    return s == model::LockSlot::Stretch || s == model::LockSlot::LfoPhase ||
-           s == model::LockSlot::Loop || s == model::LockSlot::TriggerMode ||
-           model::fxLockUnit(s) >= static_cast<int>(ir::kStockInserts) ||
-           (s >= model::LockSlot::GrainJitter && s <= model::LockSlot::GrainSpread) ||
-           (s >= model::LockSlot::WavePosition && s <= model::LockSlot::WaveTone);
 }
 
 bool changedLfoLock(model::LockSlot slot)
@@ -262,6 +437,8 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
     copyDevices(from.sendFxExtra, to.sendFxExtra);
     copyDevices(from.sendBFx, to.sendBFx);
     copyDevices(from.masterFxExtra, to.masterFxExtra);
+    to.sendOrder = base::validOrder(from.sendOrder);
+    to.masterOrder = base::validOrder(from.masterOrder);
     for (std::size_t i = 0; i < from.tracks.size(); ++i)
         copyTrackExtras(from.tracks[i], to.tracks[i], parts);
     for (std::size_t i = 0; i < from.patterns.size(); ++i)
@@ -282,12 +459,14 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
             pattern.printedGenerator = source.printedGenerator;
             pattern.printedStepLfo = source.printedStepLfo;
         }
+        // Every lock the stock file has no word for on its track's kind. The sidecar's own tracks do not repeat the
+        // kind, so a restore takes it from the project read from the stock file.
+        const auto& kinds = restore ? to.tracks : from.tracks;
         for (const auto& lock : source.locks)
-            if (lock.step >= kStepCount || nativeLock(lock.slot) ||
-                (lock.slot == model::LockSlot::LfoSpeed &&
-                 (model::lfo::extendedSpeed(lock.value) || lock.value != std::round(lock.value))) ||
-                (parts.envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)) ||
-                lock.slot == model::LockSlot::Probability || lock.slot == model::LockSlot::Condition)
+            if (lock.track < kinds.size() &&
+                (lock.step >= kStepCount || ! stockHoldsLock(kinds[lock.track].type, lock.slot) ||
+                 (lock.slot == model::LockSlot::LfoSpeed &&
+                  (model::lfo::extendedSpeed(lock.value) || lock.value != std::round(lock.value)))))
                 pattern.setLock(lock);
         copyLockEnds(source, pattern, restore);
     }
@@ -301,8 +480,8 @@ bool validPatterns(const model::Project& extras)
             if (pattern.length < 1 || pattern.length > base::kStepsPerPattern)
                 return false;
             for (const auto& track : pattern.cells)
-                for (std::size_t i = kStepCount; i < track.size(); ++i)
-                    if (const auto& cell = track[i]; cell.trig > model::Trig::Param || cell.velocity > 127 ||
+                for (const auto& cell : track)
+                    if (cell.trig > model::Trig::Param || cell.velocity > 127 ||
                         std::abs(cell.offset) > model::musictime::kMaxOffset)
                         return false;
             for (const auto& lock : pattern.locks)
@@ -331,6 +510,43 @@ SidecarKind sidecarKind(std::span<const std::byte> bytes)
 Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, const Node& stock,
                                            model::Project& project, MigrationReport* notes, const char* source);
 } // namespace
+
+// Besides the settings above, stock keeps effect knobs in single precision and moves a package's samples from the
+// temporary folder to one of their own. The selected scene and pattern are no edit either.
+void asStockSaves(model::Project& project)
+{
+    forEachStockRewrite(project, project, [](auto& value, auto&, const auto& stock) { value = stock(value); });
+    const auto single = [](EffectSlot& slot) {
+        for (auto& v : slot.params)
+            v = static_cast<double>(static_cast<float>(v));
+    };
+    const auto leaf = [](std::string& url) {
+        if (url.find("/%Tmp/") != std::string::npos || url.find("/%Smp/[Imported]/") != std::string::npos)
+            url.erase(0, url.find_last_of('/') + 1);
+    };
+    project.settings.currentScene = project.settings.currentPattern = 0;
+    for (auto& sample : project.samples)
+    {
+        leaf(sample.id);
+        leaf(sample.path);
+    }
+    for (auto& scene : project.scenes)
+    {
+        for (auto& pattern : scene.patterns)
+            if (stockDropsSteps(pattern))
+                clearStockSteps(pattern);
+        single(scene.sendFx);
+        single(scene.masterFx);
+        if (scene.afs && routeOff(*scene.afs))
+            scene.afs->routeMode = model::AfsRouteMode::Master;
+        for (auto& track : scene.tracks)
+        {
+            leaf(track.playback.sample);
+            for (std::size_t i = 0; i < ir::kStockInserts; ++i)
+                single(track.insertFx[i]);
+        }
+    }
+}
 
 bool isDriftSidecar(std::span<const std::byte> bytes)
 {
@@ -417,19 +633,44 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     }
 
     auto data = store::toCbor(*extras);
-    if (! repacked && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
-        layout.mixer == StockMixerLockLayout::Stock && layout.offsets == StockOffsetLayout::Stock &&
-        layout.transport == StockTransportLayout::Stock && stockTiming && data.asMap().empty())
-        return Bytes {};
-    auto read = importTree(stock, {.layout = layout});
+    auto reading = layout;
+    reading.delayOption = true; // the hash keeps the reading that earlier releases verify
+    auto read = importTree(stock, {.layout = reading});
     if (! read)
         return read.error();
-    auto fingerprint = stockFingerprint(stock, *read.value().project);
-    if (! fingerprint)
-        return fingerprint.error();
+    std::unique_ptr<model::Project> alone;
+    if (oneScene)
+    {
+        alone = std::make_unique<model::Project>();
+        alone->scenes.front() = project.scenes[static_cast<std::size_t>(sourceScene)];
+        alone->settings.afs = project.settings.afs;
+    }
+    const auto& ours = alone ? *alone : project;
+    if (! repacked && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
+        layout.mixer == StockMixerLockLayout::Stock && layout.offsets == StockOffsetLayout::Stock &&
+        layout.transport == StockTransportLayout::Stock && stockTiming && data.asMap().empty() &&
+        ! replacedByStock(ours, *read->project))
+        return Bytes {};
+    const auto hashed = stockValue(stock, *read.value().project);
+    if (! hashed)
+        return hashed.error();
+    // This app's values of the settings a stock save replaces. Earlier releases ignore them and the second hash.
+    auto own = std::make_unique<model::Project>();
+    forEachStockRewrite(ours, *own, [](const auto& value, auto& kept, const auto&) { kept = value; });
+    for (std::size_t s = 0; s < ours.scenes.size(); ++s)
+        if (routeOff(afsOf(ours, s)))
+            own->scenes[s].afs = afsOf(ours, s);
+    for (std::size_t s = 0; s < ours.scenes.size(); ++s)
+        for (std::size_t p = 0; p < ours.scenes[s].patterns.size(); ++p)
+            if (const auto& pattern = ours.scenes[s].patterns[p]; stockDropsSteps(pattern))
+                copyStockSteps(pattern, own->scenes[s].patterns[p]);
     cbor::Value value(cbor::Map {});
     value.set("format", kFormat);
-    value.set("stock", std::move(fingerprint.value()));
+    value.set("stock", fingerprintOf(hashed.value()));
+    value.set("stockSaved", stockSavedFingerprint(*read.value().project));
+    value.set("own", store::toCbor(*own));
+    if (project.origin.format.empty() || ! project.origin.contentId.empty())
+        value.set("from", project.origin.contentId);
     value.set("extras", std::move(data));
     if (repacked)
         value.set("repacked", cbor::Value(true)); // stock may later strip the inline copy
@@ -459,6 +700,89 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
     return bytes;
+}
+
+namespace
+{
+// Earlier releases wrote the falling saw under a name stock firmware does not know. It reads such an LFO as a sine, the
+// way it reads the rising saw.
+void asStockReads(Node& node)
+{
+    if (node.type == "LfoData")
+        for (auto& [name, value] : node.props)
+            if (name == "type" && value.t == Var::T::String && value.s == "SawDown")
+                value.s = "SawUp";
+    for (auto& child : node.children)
+        asStockReads(child);
+}
+} // namespace
+
+Result<Bytes> packageSidecar(std::span<const std::byte> bytes, const Node& package)
+{
+    const auto decoded = cbor::decode(bytes);
+    if (! decoded)
+        return decoded.error();
+    if (decoded->find("stockSaved") != nullptr)
+        return Bytes(bytes.begin(), bytes.end());
+    auto read = importTree(package);
+    if (! read)
+        return read.error();
+    const auto layout = restoreProjectSidecar(bytes, package, *read->project);
+    if (! layout)
+        return layout.error();
+    auto stock = package;
+    asStockReads(stock);
+    return makeProjectSidecar(*read->project, stock, -1, layout.value(), sidecarKind(bytes) == SidecarKind::Repacked);
+}
+
+Result<Bytes> editedSidecar(std::span<const std::byte> bytes, const Node& package, const Node& saved, const InCommon& least,
+                            InCommon* found)
+{
+    auto given = package;
+    asStockReads(given);
+    auto full = importTree(package), before = importTree(given), now = importTree(saved);
+    for (const auto* read : {&full, &before, &now})
+        if (! *read)
+            return read->error();
+    if (auto restored = restoreProjectSidecar(bytes, package, *full->project); ! restored)
+        return restored.error();
+    const auto packed = std::make_unique<const model::Project>(*before->project);
+    asStockSaves(*before->project);
+    asStockSaves(*now->project);
+    // Stock drops the steps of a pattern that looks unused. If they are there, it did not look so any more.
+    for (std::size_t s = 0; s < packed->scenes.size(); ++s)
+        for (std::size_t p = 0; p < packed->scenes[s].patterns.size(); ++p)
+            if (stockStepsEmpty(before->project->scenes[s].patterns[p]) && ! stockStepsEmpty(now->project->scenes[s].patterns[p]))
+                copyStockSteps(packed->scenes[s].patterns[p], before->project->scenes[s].patterns[p]);
+    const auto common = inCommon(*before->project, *now->project);
+    if (found != nullptr)
+        *found = common;
+    if (! common.atLeast(least))
+        return Result<Bytes>::failure("The project has too little in common with its package");
+    takeStockEdits(*full->project, *before->project, *now->project);
+    return makeProjectSidecar(*full->project, saved);
+}
+
+Result<std::string> stockSaveId(const Node& stock)
+{
+    const auto read = importTree(stock, {.layout = {.delayOption = true}});
+    if (! read)
+        return read.error();
+    return stockSavedFingerprint(*read->project);
+}
+
+std::string stockSaveId(std::span<const std::byte> sidecar)
+{
+    const auto decoded = cbor::decode(sidecar);
+    const auto* id = decoded ? decoded->find("stockSaved") : nullptr;
+    return id != nullptr && id->isText() ? id->asText() : std::string {};
+}
+
+std::optional<std::string> sidecarSource(std::span<const std::byte> sidecar)
+{
+    const auto decoded = cbor::decode(sidecar);
+    const auto* from = decoded ? decoded->find("from") : nullptr;
+    return from != nullptr && from->isText() ? std::optional(from->asText()) : std::nullopt;
 }
 
 Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock,
@@ -510,36 +834,74 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
     auto verification = layout;
     verification.legacyRetrig = ! flag("allRetrigRates");
     verification.legacyCompressorOptions = ! flag("compressorOptions");
+    verification.delayOption = true;
     auto read = importTree(stock, {.layout = verification});
     if (! read)
         return read.error();
-    auto fingerprint = stockFingerprint(stock, *read.value().project);
-    if (! fingerprint)
-        return fingerprint.error();
-    if (fingerprint.value() != expected->asText())
+    auto matches = matchesStock(stock, *read.value().project, expected->asText());
+    if (! matches)
+        return matches.error();
+    const auto* saved = decoded->find("stockSaved");
+    if (! matches.value() && saved != nullptr) // stock firmware may have saved it since
+        matches = saved->isText() && stockSavedFingerprint(*read->project) == saved->asText();
+    if (! matches.value())
     {
         if (! decoded->find("loopVelocity"))
         {
             read = importTree(stock, {.layout = verification, .legacyLoopVelocity = true});
             if (! read)
                 return read.error();
-            fingerprint = stockFingerprint(stock, *read->project);
+            matches = matchesStock(stock, *read->project, expected->asText());
             // The old swing conversion maps every rate above 50 to zero. The first new marker after
             // the swing correction was midiMixer. Later writers must never match through that conversion.
-            if (fingerprint && fingerprint.value() != expected->asText() && ! decoded->find("midiMixer") &&
+            if (matches && ! matches.value() && ! decoded->find("midiMixer") &&
                 ! decoded->find("plateReverb") && ! decoded->find("stockOffsetUnits"))
-                fingerprint = stockFingerprint(stock, *read->project, true);
+                matches = matchesStock(stock, *read->project, expected->asText(), true);
         }
-        if (! fingerprint || fingerprint.value() != expected->asText())
+        else if (saved == nullptr) // builds between 0.0.7 and the second hash read a delay's option as 0
+        {
+            verification.delayOption = false;
+            read = importTree(stock, {.layout = verification});
+            if (! read)
+                return read.error();
+            matches = matchesStock(stock, *read->project, expected->asText());
+        }
+        if (! matches || ! matches.value())
             return Outcome::failure("The sidecar belongs to a different stock project state");
     }
 
     auto extras = std::make_unique<model::Project>();
     store::DecodeReport report;
     store::fromCbor(*data, *extras, report);
+    std::unique_ptr<model::Project> own;
+    if (const auto* kept = decoded->find("own"); kept != nullptr)
+    {
+        own = std::make_unique<model::Project>();
+        store::fromCbor(*kept, *own, report);
+    }
     // A newer enum value can fall back without rejecting the other, verified settings.
-    if (report.damaged > 0 || ! validPatterns(*extras))
+    if (report.damaged > 0 || ! validPatterns(*extras) || (own && ! validPatterns(*own)))
         return Outcome::failure("The stock project sidecar has invalid settings");
+    if (own) // before the extras: they hold the pattern lengths over 64
+    {
+        forEachStockRewrite(std::as_const(*own), project, [](const auto& ours, auto& value, const auto& replaced) {
+            if (replaced(ours) != ours && value == replaced(ours))
+                value = ours;
+        });
+        for (std::size_t s = 0; s < project.scenes.size(); ++s)
+            if (project.scenes[s].afs && own->scenes[s].afs)
+                project.scenes[s].afs = own->scenes[s].afs;
+        for (std::size_t s = 0; s < project.scenes.size(); ++s) // an older package's falling saw, see asStockReads
+            for (std::size_t t = 0; t < project.scenes[s].tracks.size(); ++t)
+                if (auto& shape = project.scenes[s].tracks[t].lfo.shape;
+                    shape == model::LfoShape::Sine && own->scenes[s].tracks[t].lfo.shape == model::LfoShape::SawDown)
+                    shape = model::LfoShape::SawDown;
+        for (std::size_t s = 0; s < project.scenes.size(); ++s)
+            for (std::size_t p = 0; p < project.scenes[s].patterns.size(); ++p)
+                if (auto& pattern = project.scenes[s].patterns[p];
+                    stockStepsEmpty(pattern) && ! stockStepsEmpty(own->scenes[s].patterns[p]))
+                    copyStockSteps(own->scenes[s].patterns[p], pattern);
+    }
     // A sidecar written before 13 is checked against that importer's halved OFF SET, but the project keeps 1/48 step,
     // as a new import reads it (an earlier release's 1/24-step export values doubled); a rebased sidecar says Stock.
     if (layout.lfo == StockLfoLayout::Legacy || layout.sequencer == StockSequencerLayout::Legacy)

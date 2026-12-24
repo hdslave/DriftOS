@@ -1,9 +1,5 @@
 // Hold a step and turn a displayed instrument or insert parameter. No change to the trigger or preset.
 #include "app/PluginHost.h"
-#include "app/EngineHost.h"
-#include "app/UiSync.h"
-#include "domain/Recorder.h"
-#include "model/TrackLoop.h"
 #include "app/views/track/PluginFx.h"
 #include "app/views/track/PluginParam.h"
 #include "app/views/track/TrackShared.h"
@@ -90,67 +86,6 @@ struct Clips final : gui::screens::ClipEditor
     mutable int lastScene = -1, lastPattern = -1, lastStep = 0;
     mutable std::uint64_t lastProject = 0, lastHold = 0;
     mutable const Instance* lastInstance = nullptr;
-
-    void record()
-    {
-        auto& ctx = sh.ctx;
-        if (! ctx.recorder || ! ctx.engine || ! ctx.plugins || ! ctx.state())
-            return;
-        const auto feed = ctx.engine->feed();
-        const int scene = feed.scene, pattern = feed.pattern;
-        if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns)
-            return;
-        const auto& sc = sh.project().scenes[static_cast<unsigned>(scene)];
-        const auto& pat = sc.patterns[static_cast<unsigned>(pattern)];
-        const auto& loops = pat.loops;
-        const int heard = heardPatternStep(feed, pat.length);
-        const bool armed = feed.playing && heard >= 0 && ctx.state()->recArmed && ! ctx.state()->stepHeld;
-        namespace tl = model::trackloop;
-        for (int t = 0; t < base::kTracks; ++t)
-        {
-            const auto i = static_cast<unsigned>(t);
-            int step = heard;
-            const auto grid = tl::gridOf(pat.length, loops.start[i], loops.length[i], loops.rate[i], loops.reset);
-            if (armed && tl::ownGrid(pat.length, {grid.start, grid.length}, loops.rate[i]))
-                step = tl::stepAt(grid, loops.reset, feed.heardPpq, feed.phaseOriginPpq, feed.patternStartPpq);
-            for (int insert = -1; insert < base::kInsertsPerTrack; ++insert)
-            {
-                const int slot = insert < 0 ? -1 : static_cast<int>(base::insertFxSlot(insert));
-                auto* inst = livePlugin(ctx, scene, t, slot);
-                if (! inst || inst->motionEdits().empty())
-                    continue;
-                if (armed && sc.tracks[i].motionRec)
-                    for (const auto& change : inst->motionEdits())
-                    {
-                        const auto* p = inst->param(change.id);
-                        if (! assignable(p))
-                            continue;
-                        Clip c;
-                        c.track = t;
-                        c.insert = insert;
-                        c.pluginId = inst->info().id;
-                        if (const auto* desc = inst->lv2Description())
-                            c.symbol = portSymbol(*desc, change.id);
-                        else
-                            c.paramId = change.id;
-                        c.device = inst->info().name;
-                        c.name = p->name;
-                        c.group = p->module;
-                        c.low = p->minValue;
-                        c.high = p->maxValue;
-                        c.stepped = p->stepped();
-                        c.baseValue = change.before;
-                        const auto result = ctx.recorder->pluginMove(scene, pattern, step, c, change.value);
-                        if (result == domain::Recorder::PluginResult::Written)
-                            inst->monitorMotion(change.id, step);
-                        else if (result == domain::Recorder::PluginResult::Full)
-                            sh.toast("PLUGIN CLIPS FULL");
-                    }
-                // Discard unarmed moves so pressing REC cannot write an earlier edit.
-                inst->clearMotionEdits();
-            }
-        }
-    }
 
     const auto& lanes() const
     {
@@ -446,7 +381,6 @@ void Clips::edit(int index, int step, Action action, int amount, unsigned stroke
 void registerPluginClips(UiRouter& r, Shared& sh)
 {
     auto clips = std::make_shared<Clips>(sh);
-    r.addFrame([clips](double) { clips->record(); });
     r.addView("plugin.clips", [clips] { return static_cast<const gui::screens::ClipEditor*>(clips.get()); });
 }
 } // namespace app::track

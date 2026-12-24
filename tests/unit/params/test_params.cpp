@@ -1,3 +1,4 @@
+#include "model/Generative.h"
 #include "model/Project.h"
 #include "model/StepCondition.h"
 #include "params/Params.h"
@@ -58,6 +59,45 @@ TEST_CASE("every lock slot has its parameter, the stock CCs theirs", "[params]")
     CHECK(params::forMidiCc(0) == nullptr);
     CHECK(params::forMidiCc(-1) == nullptr);
     CHECK(params::forMidiCc(128) == nullptr);
+}
+
+TEST_CASE("a chord note's own velocity and length exist only as step locks, eight of each", "[params][chord-notes]")
+{
+    // Files store a slot as its number: these follow STRUM, and nothing before them moved.
+    CHECK(static_cast<int>(model::LockSlot::Strum) == 96);
+    CHECK(static_cast<int>(model::LockSlot::NoteVel1) == 97);
+    CHECK(static_cast<int>(model::LockSlot::NoteLen1) == 105);
+    CHECK(model::kLockSlotCount == 113);
+    CHECK_FALSE(model::ownNoteSlot(model::LockSlot::Strum));
+    for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
+    {
+        CHECK(static_cast<int>(model::kNoteVelSlots[i]) == 97 + static_cast<int>(i));
+        CHECK(static_cast<int>(model::kNoteLenSlots[i]) == 105 + static_cast<int>(i));
+        const auto* velocity = params::forLock(model::kNoteVelSlots[i]);
+        const auto* length = params::forLock(model::kNoteLenSlots[i]);
+        REQUIRE(velocity != nullptr);
+        REQUIRE(length != nullptr);
+        for (const auto* s : {velocity, length})
+        {
+            INFO(s->key);
+            CHECK(s->has(params::kLockOnly));
+            CHECK_FALSE(s->has(params::kLfoTarget));
+            CHECK(model::noteSlot(*s->lockSlot)); // note data: AUTOMATION and the freeze treat it as NOTE2–8
+            CHECK(model::ownNoteSlot(*s->lockSlot));
+        }
+        // A share of the step's velocity keeps its fraction; a length has LENGTH's range.
+        CHECK(velocity->clamp(1.0 / 3.0) == 1.0 / 3.0);
+        CHECK(velocity->clamp(1.5) == 1.0);
+        CHECK(length->clamp(0.0) == 0.25);
+        CHECK(length->clamp(100.0) == params::spec(ParamId::MidiLength).maxValue);
+    }
+    CHECK(model::ownVelocity(120, 1.0f / 3.0f) == 40);
+    CHECK(model::ownVelocity(127, 1.0f) == 127);
+    CHECK(model::ownVelocity(3, 0.01f) == 1); // soft, never silent
+    for (int step = 1; step <= 127; ++step) // every velocity up to the step's comes back from its share
+        for (int v = 1; v <= step; ++v)
+            if (model::ownVelocity(step, static_cast<float>(static_cast<double>(v) / step)) != v)
+                FAIL("velocity " << v << " of " << step);
 }
 
 TEST_CASE("defaults are the model's defaults", "[params]")
@@ -357,4 +397,18 @@ TEST_CASE("CONDITION labels select the corresponding pass of every cycle", "[par
         }
     CHECK(id == kLast + 1);
     CHECK(plays(id, 1));
+}
+
+TEST_CASE("CELL names every rhythm at its saved number", "[params][generative]")
+{
+    const auto labels = params::spec(ParamId::SeqGenCell).enumLabels;
+    REQUIRE(labels.size() == static_cast<std::size_t>(model::kGenCells));
+    CHECK(labels.front() == "EUCLID");
+    CHECK(labels[static_cast<std::size_t>(model::kGenCellRandom)] == "RANDOM");
+    for (int cell = 1; cell < model::kGenCells; ++cell)
+    {
+        const auto* rhythm = model::genRhythm(cell);
+        CAPTURE(cell);
+        CHECK(labels[static_cast<std::size_t>(cell)] == (rhythm ? rhythm->name : "RANDOM"));
+    }
 }

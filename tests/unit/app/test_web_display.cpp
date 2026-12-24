@@ -44,9 +44,10 @@ struct Client
         REQUIRE(::connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0);
     }
 
-    std::string request(const std::string& path, const std::string& headers = {})
+    std::string request(const std::string& path, const std::string& headers = {}, const std::string& host = "localhost")
     {
-        const std::string bytes = path + " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n" + headers + "\r\n";
+        const std::string bytes = path + " HTTP/1.1\r\n" + (host.empty() ? host : "Host: " + host + "\r\n") +
+                                  "Content-Length: 0\r\n" + headers + "\r\n";
         REQUIRE(::send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size()));
         std::string reply;
         for (;;)
@@ -104,6 +105,24 @@ gui::FrameCapture capture565(int w, int h, std::vector<std::uint8_t>& topDown)
     return c;
 }
 } // namespace
+
+TEST_CASE("Web display answers a browser that opened it by address, never by another name", "[web-display]")
+{
+    using app::web::ownHost;
+    for (const auto* host : {"169.254.43.150:8080", "192.168.1.20:8080", "10.0.0.7", "127.0.0.1:41234", "localhost",
+                             "localhost:8080"})
+    {
+        INFO(host);
+        CHECK(ownHost(host));
+    }
+    for (const auto* host : {"", "rebind.example", "rebind.example:8080", "192.168.1.20.example:8080", "localhost.example",
+                             "192.168.1:8080", "192.168.1.256:8080", "192.168.1.20:", "192.168.1.20:99999",
+                             "192.168.1.20:8080 ", "192.168.1.+2:8080", "[::1]:8080", ":8080", "192.168.1.20:80:80"})
+    {
+        INFO(host);
+        CHECK_FALSE(ownHost(host));
+    }
+}
 
 TEST_CASE("Web display frames: the unit's 16-bit capture goes out as its own pixels, the right way up", "[web-display]")
 {
@@ -490,6 +509,15 @@ TEST_CASE("Web display connects before sending pixels or operating the GUI", "[w
     CHECK(browser.request("POST /frame").starts_with("HTTP/1.1 403"));
     CHECK(browser.request("POST /input", "X-Drift-Input: click\r\n").starts_with("HTTP/1.1 403"));
     const std::string auth = "X-Drift-Client: browser\r\n";
+    // Another site's name that points here gets neither the page, nor the screen, nor the controls.
+    for (const std::string site : {"rebind.example:8080", ""})
+    {
+        CHECK(browser.request("GET /", {}, site).starts_with("HTTP/1.1 421"));
+        CHECK(browser.request("POST /frame", auth, site).starts_with("HTTP/1.1 421"));
+        CHECK(browser.request("POST /input", auth + "X-Drift-Input: click\r\n", site).starts_with("HTTP/1.1 421"));
+    }
+    CHECK_FALSE(web.watching());
+    CHECK(browser.request("GET /", {}, web.address().substr(7)).starts_with("HTTP/1.1 200"));
     REQUIRE(browser.request("POST /frame", auth).starts_with("HTTP/1.1 204"));
     CHECK(browser.request("POST /frame", auth + "X-Drift-Code: 12345678\r\n").starts_with("HTTP/1.1 204"));
     CHECK(browser.request("POST /frame", "X-Drift-Client: second\r\n").starts_with("HTTP/1.1 409"));

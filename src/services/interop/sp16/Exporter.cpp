@@ -173,12 +173,15 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
     if (insert || ! orig.bypass)
         out.bypass = insert ? in.bypass : false; // Send/Master: the stock never reads bBypass (FX-046)
 
+    const bool delay = in.type == model::EffectType::InsertDelay || in.type == model::EffectType::SendDelay;
+    if (delay && in.type2 != 0)
+        c.lost(path + ".KILL INPUT", "ON", "", "the stock delays have no such option", As);
     // Options: the observed strings, or the documented ints when the original used those.
     const bool asInts = (orig.type1 || orig.type2) && ! orig.option1 && ! orig.option2;
     if (asInts)
     {
         out.type1 = i64(in.type1);
-        out.type2 = i64(in.type2);
+        out.type2 = delay ? orig.type2 : i64(in.type2);
         return;
     }
     auto option = [&](int which, int v) -> ir::S
@@ -371,6 +374,8 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     if (editedGrid)
         c.lost(path + kArrow + "SliceData.grids", "custom slice grid", "",
                "custom slice edits use the native sidecar", Ob);
+    if (baseline ? in.slices.sounds != baseline->slices.sounds : ! in.slices.sounds.empty())
+        c.lost(path + kArrow + "SliceData", "slice reverse, pitch and level", "", "slice sounds use the native sidecar", Ob);
     if (! sl.grids)
         sl.grids = Var::ofArray({});
     sl.gridCount = in.slices.gridCount;
@@ -462,6 +467,14 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     n.note2 = m.notes[1];
     n.note3 = m.notes[2];
     n.note4 = m.notes[3];
+    if (const auto more = std::count_if(m.notes.begin() + 4, m.notes.end(), [](int v) { return v != 0; }); more > 0)
+        c.lost(path + kArrow + "NOTE5–NOTE8", std::to_string(more) + " chord notes", "NOTE–NOTE4 only",
+               "a stock track holds four notes; NOTE5–NOTE8 use the native sidecar", Ob);
+    if (m.strum != 0)
+        c.lost(path + kArrow + "STRUM", std::to_string(m.strum * model::kStrumStepMs) + " ms", "",
+               "STRUM uses the native sidecar", As);
+    if (m.sampleChord)
+        c.lost(path + kArrow + "SAMPLE CHORD", "ON", "OFF", "SAMPLE CHORD uses the native sidecar", As);
     n.velocity = m.velocity;
     n.length = orig.midiNote && orig.midiNote->length && orig.midiNote->length->t == Var::T::Double
                    ? Var::ofDouble(m.length)
@@ -508,6 +521,9 @@ struct Tally
 {
     std::map<std::pair<bool, int>, int> noSlot; // (midi kind, LockSlot) → locks the stock cannot hold
     int changes = 0, cellExtras = 0, clamped = 0, sampleVelocity = 0, invalidTracks = 0;
+    int unheld = 0;   // every lock the stock file has no word for; the counts below and noSlot say which
+    int ownNotes = 0; // locks of one chord note's velocity or length
+    int upperNotes = 0, strums = 0, sampleNotes = 0; // chord locks: NOTE5–NOTE8, STRUM, any note on a sample track
 };
 
 model::Trig trigOf(const StepRecord& rec)
@@ -515,13 +531,6 @@ model::Trig trigOf(const StepRecord& rec)
     if (rec.programmed())
         return rec.typeFlags == 11 ? model::Trig::Half : rec.typeFlags == 8 ? model::Trig::Param : model::Trig::Full;
     return rec.typeFlags == 8 && rec.hasLocks() ? model::Trig::Param : model::Trig::Off;
-}
-
-bool covered(std::span<const LockRule> rules, LockSlot s)
-{
-    if (s >= LockSlot::Fx1P1 && s <= LockSlot::Fx2P6)
-        return true;
-    return std::any_of(rules.begin(), rules.end(), [&](const LockRule& r) { return r.target == s; });
 }
 
 void setWord(LockWord& w, std::int64_t v, Tally& tally)
@@ -547,9 +556,16 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
                  const ir::Pattern* origPat, int origVersion, bool preserveOpaqueMidiSequence, bool halvedOffsets,
                  Tally& tally)
 {
+    const auto* original = origPat && origPat->steps && origPat->steps->t == Var::T::Binary ? &origPat->steps->bin : nullptr;
+    const auto untouched = [](const auto& track) {
+        return std::all_of(track.begin(), track.begin() + kStepCount, [](const auto& c) { return c == model::StepCell {}; });
+    };
+    if (in.locks.empty() && (original == nullptr || (origVersion == 3 && *original == emptySteps())) &&
+        std::all_of(in.cells.begin(), in.cells.end(), untouched))
+        return Var::ofBinary(emptySteps());
     std::vector<StepRecord> recs;
-    if (origPat && origPat->steps && origPat->steps->t == Var::T::Binary)
-        if (auto r = readSteps(origPat->steps->bin, origVersion))
+    if (original != nullptr)
+        if (auto r = readSteps(*original, origVersion))
             recs = std::move(r.value());
     if (recs.size() != static_cast<std::size_t>(kStepCount * kTrackCount))
         recs.assign(static_cast<std::size_t>(kStepCount * kTrackCount), StepRecord::emptyRecord());
@@ -715,9 +731,16 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
             ++tally.invalidTracks;
             continue;
         }
-        const bool midi = isMidi(scene.tracks[lk.track].type);
-        if (! covered(midi ? midiLockRules() : sampleLockRules(), lk.slot))
-            ++tally.noSlot[{midi, static_cast<int>(lk.slot)}];
+        const auto type = scene.tracks[lk.track].type;
+        if (stockHoldsLock(type, lk.slot))
+            continue;
+        ++tally.unheld;
+        if (model::ownNoteSlot(lk.slot))
+            ++tally.ownNotes;
+        else if (! model::noteSlot(lk.slot))
+            ++tally.noSlot[{isMidi(type), static_cast<int>(lk.slot)}];
+        else if (lk.slot == LockSlot::MidiNote || lk.value != 0.0) // a chord writes its unused notes and STRUM as 0
+            ++(lk.slot == LockSlot::Strum ? tally.strums : isMidi(type) ? tally.upperNotes : tally.sampleNotes);
     }
     return Var::ofBinary(encodeSteps(recs));
 }
@@ -845,6 +868,10 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
         effectToIr(c, sc.sendFx, send, where + kArrow + "SendFx", false);
         auto& master = isc->masterFx ? *isc->masterFx : isc->masterFx.emplace();
         effectToIr(c, sc.masterFx, master, where + kArrow + "MasterFx", false);
+        if (base::validOrder(sc.sendOrder) != base::kDefaultSendOrder)
+            c.lost(where + kArrow + "SEND device order", "custom order", "", "device order uses the native sidecar", As);
+        if (base::validOrder(sc.masterOrder) != base::kDefaultMasterOrder)
+            c.lost(where + kArrow + "MASTER device order", "custom order", "", "device order uses the native sidecar", As);
 
         auto& rt = isc->routing ? *isc->routing : isc->routing.emplace();
         const ir::Routing ort = rt;
@@ -987,6 +1014,17 @@ void reportTally(Ctx& c, const Tally& t)
         c.lost("Step locks", std::to_string(n) + " locks", "",
                std::string("no stock slot for this parameter on a ") + (key.first ? "MIDI" : "sample") + " track",
                Fw);
+    if (t.ownNotes > 0)
+        c.lost("Step locks", std::to_string(t.ownNotes) + " chord-note velocities / lengths", "",
+               "a stock step has one velocity and one length", Fw);
+    if (t.upperNotes > 0)
+        c.lost("Step locks", std::to_string(t.upperNotes) + " chord notes", "NOTE–NOTE4 only",
+               "a stock step holds four notes; NOTE5–NOTE8 use the native sidecar", Fw);
+    if (t.sampleNotes > 0)
+        c.lost("Step locks", std::to_string(t.sampleNotes) + " notes on sample or plug-in tracks", "",
+               "a stock sample track's steps hold no notes; they use the native sidecar", Fw);
+    if (t.strums > 0)
+        c.lost("Step locks", std::to_string(t.strums) + " STRUM", "", "STRUM uses the native sidecar", As);
     if (t.changes > 0)
         c.approx("Step locks", std::to_string(t.changes) + " LATCH / RING / GLIDE", "REVERT (STEP)",
                  "the stock's value-change field is not understood", As);
@@ -1049,11 +1087,8 @@ void countWritten(MigrationReport& r, const model::Project& p, const Samples& sa
                     ++n.droppedLocks;
         }
     }
-    for (const auto& [key, k] : t.noSlot)
-    {
-        n.droppedLocks += k;
-        n.locks -= k;
-    }
+    n.droppedLocks += t.unheld;
+    n.locks -= t.unheld;
     for (const auto& id : ids)
     {
         ++n.samples;
@@ -1117,6 +1152,9 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
                 {
                     auto& track = scene->tracks[t];
                     const auto& current = project.scenes[s].tracks[t];
+                    // Earlier releases' name for the falling saw: stock plays a sine for it.
+                    if (track && track->lfo && track->lfo->shape == "SawDown")
+                        track->lfo->shape = "Saw";
                     if (! track || current.type != model::TrackType::Sample ||
                         (track->ampEnv && track->ampEnv->velocitySensitive.has_value()))
                         continue;

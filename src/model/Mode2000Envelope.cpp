@@ -46,8 +46,12 @@ std::int64_t rampLevel(const Plan& p, std::int64_t n, std::int64_t t) noexcept
 // A one-shot's time to play at its pitch, in ms: its length less the 30 ms the 2000 keeps back (VMPC's configure()).
 int playableMs(const Note& n) noexcept
 {
+    // The unit divides in software, and 64 bits cost it several times 32: a sample of up to 8 minutes fits in those.
+    const auto step = std::clamp<std::int32_t>(n.pitchStep, 1, 0xffff);
+    if (n.frames44 >= 0 && n.frames44 < 8 * 60 * kHardwareRate)
+        return (n.frames44 * 10 / 441 - 30) * 4096 / step;
     const std::int64_t rawMs = std::int64_t {n.frames44} * 10 / 441 - 30; // − VELO>START's offset (0)
-    const std::int64_t playable = rawMs * 4096 / std::clamp<std::int32_t>(n.pitchStep, 1, 0xffff); // fits in 64 bits
+    const std::int64_t playable = rawMs * 4096 / step; // fits in 64 bits
     return playable > INT_MAX ? INT_MAX : static_cast<int>(playable);
 }
 } // namespace
@@ -60,6 +64,14 @@ int userCurveMs(int value) noexcept
 
 int rateForMs(int target, int pitchStep, int ms) noexcept
 {
+    // The usual note in 32 bits, as in playableMs: plan()'s target is at most 0x7fff and its step 0xffff.
+    constexpr int kShortMs = 60000;
+    if (ms > 0 && ms <= kShortMs && target >= 0 && target <= 0x7fff && pitchStep >= 0 && pitchStep <= 0xffff)
+    {
+        const auto over = static_cast<std::uint32_t>(target) * static_cast<std::uint32_t>(pitchStep);
+        const auto under = static_cast<std::uint32_t>(kRateDenominator) * static_cast<std::uint32_t>(ms);
+        return static_cast<int>((over + under / 2) / under);
+    }
     const std::int64_t n = static_cast<std::int64_t>(target) * pitchStep;
     const std::int64_t d = static_cast<std::int64_t>(kRateDenominator) * ms;
     return static_cast<int>((n + d / 2) / d); // VMPC's roundedRatio
@@ -145,6 +157,8 @@ Plan plan(const Setup& raw) noexcept
 
 std::int32_t pitchStep(float cents) noexcept
 {
+    if (cents == 0.0f)
+        return kUnityPitch;
     // VMPC's Voice::initializeSamplerateDependents (its tune in tenths of a semitone): lround(2^(tune / 120) · 0x1000)
     return pitchStepForRate(std::exp2(static_cast<double>(cents) / 1200.0));
 }

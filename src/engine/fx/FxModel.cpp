@@ -174,6 +174,8 @@ FxSlotState sceneState(const model::Project& p, int scene, const FxSlotBank& ban
     };
     fillBus(base::kSendFxSlots, sc.sendFxExtra, 1, ::fx::SlotKind::Send);
     fillBus(base::kMasterFxSlots, sc.masterFxExtra, 1, ::fx::SlotKind::Master);
+    st.sendOrder = sc.sendOrder; // the bank checks them (base::inOrder)
+    st.masterOrder = sc.masterOrder;
     return st;
 }
 } // namespace engine::fxbank

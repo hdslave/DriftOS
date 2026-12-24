@@ -22,7 +22,7 @@ using Kind = hal::ControlEvent::Kind;
 
 struct GridChoice
 {
-    int ticks;
+    int ticks; // 480 ticks per quarter
     std::string_view label;
 };
 // Ticks at 480 PPQN. Keep the legacy 40-tick division as 1/32T.

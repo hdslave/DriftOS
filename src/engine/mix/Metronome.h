@@ -16,6 +16,10 @@
 
 namespace engine::mix
 {
+// METRONOME MONITOR: where the click is heard. Master: in the master, so the headphones hear it only while they
+// follow the master. Phones: never in the master (MAIN, the outputs and resampling stay clean).
+enum class ClickMonitor : std::uint8_t { Both, Master, Phones };
+
 class Metronome
 {
 public:

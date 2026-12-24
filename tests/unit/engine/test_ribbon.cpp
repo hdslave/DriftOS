@@ -951,6 +951,44 @@ TEST_CASE("ribbon.repeat: a quantised SLICE press carries its slice to its repea
     }
 }
 
+TEST_CASE("ribbon.repeat: a press whose slice went to a held step marks its repeats, the next press does not",
+          "[ribbon]")
+{
+    const bool playing = GENERATE(false, true); // stopped the press sounds at once, running it waits for its line
+    CAPTURE(playing);
+    auto r = makeRibbon();
+    r.setMode(Mode::Repeat);
+    r.setApplyTo(ApplyTo::SelectedTrack);
+    engine::notes::PadState pads;
+    pads.selected = 1;
+    r.onStrip(80, true); // 1/16
+    long n = 0;
+    const auto run = [&](std::vector<NoteEvent> events) {
+        std::vector<NoteEvent> hits;
+        for (const long end = n + 300; n < end; ++n)
+        {
+            const auto ctx = block(n, 120.0, playing);
+            Pending router;
+            router.events.swap(events);
+            r.quantizePadHits(ctx, router);
+            Hits h;
+            r.collect(ctx, h);
+            r.observe(router.events, pads);
+            hits.insert(hits.end(), h.events.begin(), h.events.end());
+        }
+        return hits;
+    };
+    const auto all = [](const std::vector<NoteEvent>& hits, bool toStep) {
+        return hits.size() >= 2 && std::ranges::all_of(hits, [&](const auto& e) { return e.toStep == toStep; });
+    };
+    auto e = padEvent(1, true);
+    e.toStep = true;
+    CHECK(all(run({e}), true));
+    run({padEvent(1, false)});
+    CHECK(all(run({}), false)); // no pad is held: the strip plays the track by itself
+    CHECK(all(run({padEvent(1, true)}), false));
+}
+
 TEST_CASE("ribbon.repeat: ApplyTo::SelectedTrack with no pad held fires nominal 100 and re-arms after stopRepeats",
           "[ribbon]")
 {

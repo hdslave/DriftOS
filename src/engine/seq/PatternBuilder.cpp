@@ -134,7 +134,7 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
         if (l.step >= base::kStepsPerPattern || l.track >= base::kTracks || static_cast<int>(l.slot) >= kLockSlots)
             continue;
         const auto k = index[l.step][l.track];
-        if (l.slot == model::LockSlot::RetriggerSpeed && l.rollShape <= base::retrig::Turn)
+        if (l.slot == model::LockSlot::RetriggerSpeed && l.rollShape <= base::retrig::kLastRoll)
             d.cells[l.step][l.track].setRollShape(l.rollShape);
         const int s = slot(l.slot);
         auto& set = p->sets[k];
@@ -215,7 +215,14 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
             d.frozenGenerators = static_cast<std::uint16_t>(d.frozenGenerators | (1u << t));
         if (tl::ownGrid(d.length, {g.start, g.length}, in.loops.rate[i]))
             d.ownGridMask = static_cast<std::uint16_t>(d.ownGridMask | (1u << t));
+        d.steps.fold(t, g.length, g.step == model::musictime::kQuartersPerStep,
+                     [&](int step)
+                     {
+                         const auto& c = d.cells[static_cast<std::size_t>(g.stepOf(step))][i];
+                         return c.velocity != 0 && c.kind != notes::NoteKind::LockOnly && ! c.zeroVelocity();
+                     });
     }
+    d.steps.printed = d.frozenGenerators;
 
     // FOLLOW ACTIONS: the rules in range (a track has no STOP), and the tracks with steps.
     d.follow = model::normalisedRule(in.follow);

@@ -1,7 +1,7 @@
 // The popups the Track area's screens open (setslice, setscale, ampenvelope, lfo, motion, browse and sampling
 // Commands.md; v1 registered them next to each screen): lists over a parameter's enum (SCALE, SHAPE), SETTING popups
-// over a few parameters (AMP ENVELOPE's and the LFO's SETTING), and the lists the app's views feed (GRID SLICE,
-// DESTINATION, ADD PARAMETER, FILTER TYPE) whose choice is a UiCommand. Every value goes through the host's
+// over a few parameters (AMP ENVELOPE's and the LFO's SETTING), and the lists the app's views feed (DESTINATION,
+// ADD PARAMETER, FILTER TYPE) whose choice is a UiCommand. Every value goes through the host's
 // ParamSource or a command; nothing here knows the model.
 //
 // v2 differs from v1: the SCALE list has no per-row degree strip yet and BROWSE's SETTING shows PREVIEW MONITOR as a
@@ -17,7 +17,6 @@
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/sampling/SamplingView.h"
-#include "gui/screens/setslice/SliceView.h"
 #include "gui/widgets/Dialog.h"
 #include "gui/widgets/ListPopup.h"
 #include "gui/widgets/Message.h"
@@ -27,11 +26,10 @@
 #include "params/Params.h"
 
 #include <array>
-#include <bit>
 #include <cmath>
-#include <cstdio>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gui::popups
@@ -162,52 +160,6 @@ std::unique_ptr<PopupWidget> makeLfoSetting(const PopupSpec& s, ScreenHost& h)
     const std::span<const SettingKey> audioRows = kAudioLfoSetting;
     const bool sample = screens::trackMode(h, h.state().selectedTrack) == 0;
     return settingOf(h, s.title, sample ? audioRows : audioRows.first(audioRows.size() - 1));
-}
-
-// ---- GRID SLICE: 2 … 64; a count change that discards edited points asks first (UI-296).
-constexpr std::array<int, 6> kGridCounts {2, 4, 8, 16, 32, 64}; // lint-ok: GRID SLICE's rows (SLC-001)
-constexpr std::string_view kGridLabels[] = {"2", "4", "8", "16", "32", "64"};
-
-std::unique_ptr<PopupWidget> makeSliceGrid(const PopupSpec& s, ScreenHost& h)
-{
-    ListRequest req;
-    req.title = s.title;
-    const auto* v = h.viewAs<screens::SliceView>("slices");
-    const int now = v != nullptr ? v->gridCount : screens::SliceView {}.gridCount;
-    const int edited = v != nullptr ? std::popcount(v->edited >> 1u) : 0; // GRID keeps the first cut
-    for (std::size_t i = 0; i < kGridCounts.size(); ++i)
-    {
-        req.items.push_back({kGridLabels[i], {}, {}, kGridCounts[i]});
-        if (kGridCounts[i] == now)
-            req.current = static_cast<int>(i);
-    }
-    const int t = track0(h);
-    req.onChoose = [&h, now, edited, t](int, const ListItem& it)
-    {
-        if (it.value == now && edited == 0)
-            return; // with moved points the same count puts them back on its grid
-        if (edited == 0)
-        {
-            h.command({"slice.setCount", t, it.value});
-            return;
-        }
-        MessageRequest m;
-        m.icon = glyph::Kind::Caution;
-        m.title = "GRID SLICE";
-        char line[64];
-        std::snprintf(line, sizeof line, "Reset %d moved slice point%s?", edited, edited == 1 ? "" : "s");
-        m.lines.emplace_back(line);
-        m.buttons = {{"CANCEL", ButtonStyle::Plain}, {"RESET", ButtonStyle::Destructive}};
-        m.defaultButton = 0;
-        const int count = it.value;
-        m.onResult = [&h, t, count](int button)
-        {
-            if (button == 1)
-                h.command({"slice.setCount", t, count});
-        };
-        h.showMessage(std::move(m));
-    };
-    return std::make_unique<ListPopup>(std::move(req));
 }
 
 // ---- LFO DESTINATION: the app's generated list, grouped by module.
@@ -413,7 +365,6 @@ void registerTrackScreenPopups(PopupRegistry& r)
     r.add({.kind = K::List, .id = "lfo.shape", .title = "SHAPE", .list = &kLfoShapeList});
     r.add({.kind = K::Setting, .id = "env.setting", .title = "SETTING", .create = &makeEnvSetting});
     r.add({.kind = K::Setting, .id = "lfo.setting", .title = "SETTING", .create = &makeLfoSetting});
-    r.add({.kind = K::List, .id = "slice.grid", .title = "GRID SLICE", .create = &makeSliceGrid});
     r.add({.kind = K::List, .id = "lfo.destination", .title = "DESTINATION", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "lfo.destination2", .title = "DESTINATION 2", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "lfo.envelopeDestination", .title = "ENV DEST", .create = &makeLfoDestination});

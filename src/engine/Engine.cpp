@@ -4,7 +4,7 @@
 
 #include "base/Compiler.h"
 #include "base/os/Time.h"
-#include "base/simd/F32x4.h"
+#include "base/simd/Stream.h"
 
 #include "dsp/BlockOps.h"
 #include "dsp/SampleBuffer.h"
@@ -167,6 +167,15 @@ void Engine::setInsertOrder(int s, int t, const base::InsertOrder& order) noexce
         fx_.setInsertOrder(t, stored);
 }
 
+void Engine::setBusOrder(int s, const base::SendOrder& send, const base::MasterOrder& master) noexcept
+{
+    auto& stored = fxScenes_[static_cast<std::size_t>(s)];
+    stored.sendOrder = send;
+    stored.masterOrder = master;
+    if (s == currentScene())
+        fx_.setBusOrder(send, master);
+}
+
 void Engine::setPluginKey(int s, int t, std::uint64_t key) noexcept
 {
     pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = key;
@@ -244,7 +253,7 @@ void Engine::setPatternMask(int scene, int pattern, bool solo, std::uint16_t mas
     switcher_.setPatternMuteSolo(s, p, solo ? switcher_.patternMute(s, p) : mask, solo ? mask : switcher_.patternSolo(s, p));
 }
 
-void Engine::activateScene(int s) noexcept
+void Engine::activateScene(int s, std::uint16_t heard) noexcept
 {
     s &= kScenes - 1;
     for (int t = 0; t < kTracks; ++t)
@@ -262,7 +271,8 @@ void Engine::activateScene(int s) noexcept
         slicePads_.setMap(t, m);
         sources_.sample(t).voice().setWaveTable(waveTables_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
     }
-    for (int t = 0; t < kTracks; ++t) // the outgoing scene's instruments fade (InstrumentSource.h)
+    // The outgoing scene's instruments fade (InstrumentSource.h), those of its muted tracks unheard.
+    for (int t = 0; t < kTracks; ++t)
     {
         auto* next = instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
         auto* old = sources_.instrument(t);
@@ -271,7 +281,7 @@ void Engine::activateScene(int s) noexcept
             midi_.leaveInstrument(t, *old); // a keyboard's sustain pedal is lifted on the one being left
             leaveStripBend(t, old);
         }
-        sources_.setInstrument(t, next, true);
+        sources_.setInstrument(t, next, true, (heard >> t & 1u) != 0);
         if (next != nullptr && next != old)
             returnStripBend(t, next);
     }
@@ -334,6 +344,19 @@ void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer, bool kee
 
 namespace
 {
+// One block of a channel, silence without a source: each connected device channel needs all 64 frames every block.
+// The ARMv7 runtime's general copy and fill take longer.
+inline void moveBlock(float* dst, const float* src) noexcept
+{
+    static_assert(kBlockFrames % 8 == 0);
+    if (src != nullptr)
+        for (int i = 0; i < kBlockFrames; i += 8)
+            base::simd::storeNext(dst, base::simd::loadNext(src));
+    else
+        for (int i = 0; i < kBlockFrames; i += 8)
+            base::simd::storeNext(dst, base::simd::F32x8::splat(0.0f));
+}
+
 bool validFxSlot(int slot) noexcept { return slot >= 0 && slot < fxbank::kFxSlots; }
 } // namespace
 
@@ -482,7 +505,7 @@ void Engine::setSliceMap(int s, int t, const voice::SliceMap* map) noexcept
     sliceMaps_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = map;
     if (s == currentScene())
     {
-        sources_.sample(t).setSliceMap(map);
+        sources_.sample(t).setSliceMap(map, true);
         slicePads_.setMap(t, map);
     }
 }
@@ -646,7 +669,10 @@ void Engine::process(const AudioIO& io) noexcept
             auto& blk = (*inCollect_)[static_cast<std::size_t>(c)];
             if (src != nullptr)
             {
-                std::memcpy(blk.data() + inFill_, src + done, sizeof(float) * static_cast<std::size_t>(n));
+                if (n == kBlockFrames) // inFill_ is 0
+                    moveBlock(blk.data(), src + done);
+                else
+                    std::memcpy(blk.data() + inFill_, src + done, sizeof(float) * static_cast<std::size_t>(n));
                 inPresentCollect_[static_cast<std::size_t>(c)] = true;
             }
             else if (inPresentCollect_[static_cast<std::size_t>(c)])
@@ -663,7 +689,10 @@ void Engine::process(const AudioIO& io) noexcept
             inFill_ = 0;
         }
     }
-    publishFeed();
+    // The block in which most of the rack starts a note is the dearest of its pattern. The next one publishes for both.
+    feedHeld_ = ! feedHeld_ && io.frames <= kBlockFrames && std::popcount(router_.duckMask()) >= kFeedHoldStarts;
+    if (! feedHeld_)
+        publishFeed();
 }
 
 void Engine::accumulateFeed() noexcept
@@ -743,6 +772,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.runStartPpq = sequencer_.runStart();
     feedAcc_.genSeed = sequencer_.chanceSeed();
     feedAcc_.genPerformance = sequencer_.performanceStatus();
+    feedAcc_.genPerformancesEnded = sequencer_.performancesEnded();
     const auto* bar = sequencer_.lastGenBar();
     feedAcc_.genBarReady = bar != nullptr;
     if (bar)
@@ -766,23 +796,21 @@ void Engine::publishFeed() noexcept
     feedAcc_.pattern = b_->timing.pattern;
     feedAcc_.patternStep = feedAcc_.ppq > 0.0 ? static_cast<std::uint8_t>(switcher_.stepAt(feedAcc_.ppq)) : 0;
     feedAcc_.rollPresses = sequencer_.rollPresses();
-    feedAcc_.recTrack = -1;
-    feedAcc_.recStep = -1;
-    feedAcc_.recHeldSteps = 0.0f;
-    if (const auto held = sequencer_.recNote();
-        held.track >= 0 && held.scene == feedAcc_.scene && held.pattern == feedAcc_.pattern)
-    {
-        feedAcc_.recTrack = static_cast<std::int8_t>(held.track);
-        feedAcc_.recStep = static_cast<std::int16_t>(held.step);
-        feedAcc_.recHeldSteps = static_cast<float>(
-            std::max(0.0, (feedAcc_.heardPpq - held.onPpq) / seq::Sequencer::kStepPpq));
-    }
+    std::array<seq::HeldNote, UiFeed::kMaxHeldNotes> held;
+    const int numHeld = sequencer_.heldNotes(feedAcc_.scene, feedAcc_.pattern, held);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(numHeld); ++i)
+        feedAcc_.heldNotes[i] = {held[i].track, held[i].step, held[i].semitones, held[i].pitched,
+                                 held[i].ownTranspose,
+                                 static_cast<float>(std::max(0.0, feedAcc_.heardPpq - held[i].onPpq) /
+                                                    seq::Sequencer::kStepPpq)};
+    feedAcc_.numHeldNotes = static_cast<std::uint8_t>(numHeld);
     feedAcc_.xfadePos = xfader_.position();
     feedAcc_.xfadeAuto = xfader_.autoRunning();
     feedAcc_.xfadeEngaged = xfader_.engaged();
     feedAcc_.xfadeProgress = xfader_.autoProgress();
     for (int t = 0; t < kTracks; ++t)
         feedAcc_.xfadeGain[static_cast<std::size_t>(t)] = xfader_.gain(t);
+    feedAcc_.ownTranspose = router_.ownTranspose();
     feedAcc_.ribbonTargets = ribbon_.targetTracks();
     feedAcc_.stripArmed = touchArp_.enabled();
     feedAcc_.stripTaken = xfader_.stripEnabled() || xyFx_.stripEnabled();
@@ -790,7 +818,11 @@ void Engine::publishFeed() noexcept
     feedAcc_.stripChord = touchArp_.chord();
     feedAcc_.stripLinkedChord = touchArp_.linkedChord();
     if (touchArp_.padScale())
+    {
         feedAcc_.stripRootPads = touchArp_.rootPads();
+        for (int pad = 0; pad < base::kPads; ++pad)
+            feedAcc_.stripPadKeys[static_cast<std::size_t>(pad)] = static_cast<std::uint8_t>(touchArp_.padKey(pad));
+    }
     else
         feedAcc_.stripRootPads.reset();
     feedAcc_.stripStep = touchArp_.playhead();
@@ -807,6 +839,7 @@ void Engine::publishFeed() noexcept
     const auto row = arranger_.playing();
     feedAcc_.arrangerRow = row.row;
     feedAcc_.arrangerRemaining = row.remaining;
+    feedAcc_.arrangerRepeats = row.repeats;
     feedAcc_.chainActive = chain_.active();
     feedAcc_.chainNext = static_cast<std::int8_t>(chain_.next());
     feedAcc_.blocks = ctx_.blockIndex;
@@ -959,6 +992,7 @@ void Engine::stepEvents() noexcept
     const auto sampleScaleHits = stepProducers();  // 6
     stepModulation();                              // 7
     midi_.processOut(ctx_, sampleScaleHits);       // 8
+    sources_.setStepsMuted(mixer_.stepsMutedMask());
     sources_.finishHandovers();                    // (UNFREEZE at a top: before the tracks render on their threads)
 }
 
@@ -1052,6 +1086,7 @@ void Engine::stepTransport() noexcept
     chain_.process(ctx_, b.timing, switcher_, chainPlan_);
     arranger_.process(ctx_, b.timing, switcher_, transport_, arrangementPlan_);
     const double tempoBefore = transport_.bpm();
+    const std::uint16_t heard = mixer_.audibleMask(); // the switch brings the new scene's mutes
     const auto r = switcher_.process(ctx_, b.timing, transport_, mixer_, events_);
     arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
     // A take of bars that starts at this switch, or at the queued one, lasts them at the tempo set there (SCENE BPM, an
@@ -1061,7 +1096,7 @@ void Engine::stepTransport() noexcept
     b.timing.nextSwitchBarBpm = queuedBpm > 0.0 ? transport_.transport().barBpmAt(queuedBpm) : 0.0;
     if (r.sceneChanged)
     {
-        activateScene(b.timing.scene);
+        activateScene(b.timing.scene, heard);
         if (r.frame > 0)
             for (int t = 0; t < kTracks; ++t)
                 sources_.thru(t).scheduleInput(r.frame);
@@ -1141,6 +1176,7 @@ std::uint16_t Engine::stepProducers() noexcept
     const int masterDelay = stockOut12 ? 0 : fx_.masterLatency();
     const int filterDelay = ! afsOnMain12_ || stockOut12 ? afs_.masterLatencyFrames() : 0;
     sampling_.setResampleLatency(masterDelay + filterDelay);
+    sampling_.updateTrackLatency([this](int t) { return fx_.insertLatency(t) + afs_.trackLatencyFrames(t); });
     liveQuant_.takePresses(ctx_, router_);  // LIVE QNT: the remaining live pad presses wait for their grid line
     sampling_.schedule(ctx_, b.timing, switcher_, &router_, &sequencer_);
     if (ctx_.playing)
@@ -1155,7 +1191,9 @@ std::uint16_t Engine::stepProducers() noexcept
             sources_.sample(t).chaseCarryTempo(ctx_.bpm); // UNFREEZE's print up to the top, as a frozen track's
     stepMidiFxBegin();
     sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
+    sources_.endOwnNotes(); // after the chase: a note it starts may end in this block
     sequencer_.collect(ctx_, b.timing, router_);
+    slots_.wakeForNotes(router_.pendingEvents()); // many notes: the helper wakes while they are routed and prepared
     const auto top = sequencer_.top();
     sources_.handOver(top.frame, top.ppq, top.wrap, top.midPass, ctx_); // UNFREEZE: from the print to the plug-in
     for (const auto& print : sequencer_.printStarts())
@@ -1172,6 +1210,12 @@ std::uint16_t Engine::stepProducers() noexcept
     if (scaleSample != nullptr)
         scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
     beginTouchArp();
+    // TRANSPOSE: a plug-in that adds it itself is told the playing scene's value, any other gets transposed keys.
+    const std::uint16_t ownTranspose = sources_.ownTranspose();
+    for (unsigned m = ownTranspose; m != 0; m &= m - 1)
+        sources_.setTranspose(std::countr_zero(m),
+                              router_.settings(router_.scene(), std::countr_zero(m)).transpose);
+    router_.setOwnTranspose(ownTranspose);
     router_.process(touchArp_.enabled() ? &touchArp_ : nullptr, ctx_.bpm);
     mixer_.flushRelease(); // a switch's LATCH release, when no lock application came after its frame
     ribbon_.observe(router_.blockEvents(), pads);
@@ -1281,19 +1325,20 @@ void Engine::stepModulation() noexcept
     auto& b = *b_;
     pressure_.process(router_.padPressure()); // AT ATTACK / AT RELEASE (identity by default)
     lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure_.dest());
+    motion_.process(ctx_, b.timing, matrix_);
     // The router has collected this block's hits. Insert temporary values ahead of same-frame notes.
-    for (auto mask = sequencer_.clipUpdates() | lfos_.pluginMask(); mask; mask &= mask - 1)
+    for (auto mask = sequencer_.clipUpdates() | lfos_.pluginMask() | motion_.pluginMask(); mask; mask &= mask - 1)
     {
         const int t = std::countr_zero(mask);
         auto clips = sequencer_.clips(t);
         clips.offsets = lfos_.pluginOffsets(t);
+        clips.motion = motion_.pluginLanes(t);
         if (auto* inst = sources_.instrument(t))
             inst->syncClips(clips, -1);
         for (int unit = 0; unit < base::kInsertsPerTrack; ++unit)
             if (auto* fx = fx_.plugin(fxbank::insertSlot(t, unit)))
                 fx->syncClips(clips, unit);
     }
-    motion_.process(ctx_, b.timing, matrix_);
     ribbon_.publish(matrix_);
     stepStripBends();
     auto aftertouchTracks = lfos_.aftertouchMappings(b.timing.scene);
@@ -1336,7 +1381,7 @@ void Engine::stepTracks() noexcept
 {
     auto& b = *b_;
     b.auxActive = false; // the aux writers of this block (preview, metronome) start from nothing
-    b.phonesAuxActive = false;
+    b.phonesAuxActive = b.masterAuxActive = false;
     fx_.beginBlock(fxContext(), ctx_.startedThisBlock);
     // Time stretch (step 8a): a queued backend swap, the governor (FX load + last block's MASTER TEMPO voices), the
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.
@@ -1426,7 +1471,10 @@ void Engine::stepMaster() noexcept
         preview_.render(b.aux.l, b.aux.r);
         b.auxActive = true;
     }
-    transport_.renderClick(ctx_, b);
+    const bool clickHeard = clickMonitor_ == mix::ClickMonitor::Phones
+                                ? outputs_.hasPhones()
+                                : outputs_.router().mode() == mix::AssignMode::MasterPlus6;
+    transport_.renderClick(ctx_, b, clickHeard ? clickMonitor_ : mix::ClickMonitor::Both);
     mixer_.processMaster(b, hooks_);
     masterMeter_.tap(mix::MeterTap::PreFilter, b.master.l, b.master.r, kBlockFrames);
     // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
@@ -1491,34 +1539,6 @@ mix::SignalScope::Stereo Engine::meterSignal(mix::MeterSource source) noexcept
     return {track.l, track.r};
 }
 
-namespace
-{
-// Each connected device channel needs all 64 frames every block, including silent ports.
-// Keep these small fixed transfers out of the ARMv7 runtime's general-purpose copy and fill loops.
-inline void writeOutputBlock(float* dst, const float* src) noexcept
-{
-#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-    using base::simd::F32x4;
-    static_assert(kBlockFrames % 4 == 0);
-    if (src != nullptr)
-    {
-        for (int i = 0; i < kBlockFrames; i += 4)
-            F32x4::load(src + i).store(dst + i);
-    }
-    else
-    {
-        for (int i = 0; i < kBlockFrames; i += 4)
-            F32x4::zero().store(dst + i);
-    }
-#else
-    if (src != nullptr)
-        std::memcpy(dst, src, sizeof(float) * kBlockFrames);
-    else
-        std::memset(dst, 0, sizeof(float) * kBlockFrames);
-#endif
-}
-} // namespace
-
 void Engine::stepTaps() noexcept
 {
     auto& b = *b_;
@@ -1553,10 +1573,11 @@ void Engine::stepTaps() noexcept
         outValid_[static_cast<std::size_t>(c)] = p != nullptr;
         float* direct = directOut_[static_cast<std::size_t>(c)];
         if (direct != nullptr)
-            writeOutputBlock(direct, p);
+            moveBlock(direct, p);
         else if (p != nullptr)
-            writeOutputBlock((*outBlock_)[static_cast<std::size_t>(c)].data(), p);
+            moveBlock((*outBlock_)[static_cast<std::size_t>(c)].data(), p);
     }
-    sampling_.capture(ctx_, b, outputs_.resampleTap(0), outputs_.resampleTap(1), transport_.startFrame());
+    sampling_.capture(ctx_, b, outputs_.resampleTap(0), outputs_.resampleTap(1), transport_.startFrame(),
+                      mixer_.stripOutputMask());
 }
 } // namespace engine

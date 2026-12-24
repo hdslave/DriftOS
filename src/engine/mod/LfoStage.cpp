@@ -177,12 +177,18 @@ void LfoStage::configureWave(Lfo& l, float& last, const Locks& lk, const LfoPara
     l.setOneShot(p.mode == model::LfoTriggerMode::OneShot);
 }
 
+bool LfoStage::movesSteps(int scene, int track) const noexcept
+{
+    const auto& p = params(scene, track);
+    return ! p.bypass && hasStepRoute(p);
+}
+
 int LfoStage::stepChance(int scene, int track, int chance, double blockPpq, double gridPpq,
                          double ppqPerFrame, bool start) const noexcept
 {
-    const auto& p = params(scene, track);
-    if (p.bypass || ! hasStepRoute(p))
+    if (! movesSteps(scene, track))
         return chance;
+    const auto& p = params(scene, track);
 
     const auto evaluate = [&](const Lfo& wave) {
         const auto depth = [&](ParamId id) {
@@ -272,15 +278,11 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
     scene &= kScenes - 1;
     // Unused tracks normally run identical free oscillators. Still advance every phase,
     // smoother and random state, so assigning a destination takes effect at the same sample.
-    if (identicalUnrouted_)
+    const bool shared = identicalUnrouted_ && scene == scene_ && ! ctx.startedThisBlock;
+    if (shared && dirty_ == 0 && events.empty())
     {
-        if (scene == scene_ && dirty_ == 0 && ! ctx.startedThisBlock && events.empty())
-        {
-            lfo_[0].advanceBlock(ctx.bpm, ctx.ppqStart, ctx.playing);
-            return;
-        }
-        // Give each track the shared pre-block history before handling any independent change.
-        std::fill(lfo_.begin() + 1, lfo_.end(), lfo_[0]);
+        lfo_[0].advanceBlock(ctx.bpm, ctx.ppqStart, ctx.playing);
+        return;
     }
     const bool newScene = scene != scene_;
     if (newScene)
@@ -331,6 +333,16 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
             frame[t] = e.frame; // the block's last restart wins
         }
     }
+    if (shared && dirty_ == 0 && restart == 0)
+    {
+        // The events neither restarted nor locked an oscillator, so all sixteen still move alike. Without a
+        // route no envelope is read either.
+        lfo_[0].advanceBlock(ctx.bpm, ctx.ppqStart, ctx.playing);
+        envelope_.fill({});
+        return;
+    }
+    if (identicalUnrouted_) // give each track the shared pre-block history before any independent change
+        std::fill(lfo_.begin() + 1, lfo_.end(), lfo_[0]);
 
     const double ppqPerFrame = (restart != 0 || start) && ctx.frames > 0 ? (ctx.ppqEnd - ctx.ppqStart) / ctx.frames : 0.0;
     // MIDI Start and count-in can end between frames. The first grid decision and subsequent

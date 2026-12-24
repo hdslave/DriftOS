@@ -7,6 +7,7 @@
 
 #include "edit/Commands.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/project/ProjectSource.h"
 #include "model/Project.h"
@@ -16,6 +17,8 @@
 #include "services/store/Bundle.h"
 #include "services/universal/RawTree.h"
 #include "services/universal/Universal.h"
+#include "unit/app/StickPlatform.h"
+#include "unit/services/FileSizeLimit.h"
 
 #include "base/os/File.h"
 #include "base/os/Paths.h"
@@ -25,9 +28,11 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <thread>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <span>
@@ -38,65 +43,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-// The headless platform with one removable volume (a USB stick) mounted at `stick`.
-class StickPlatform final : public hal::Platform
-{
-public:
-    StickPlatform(std::unique_ptr<hal::Platform> base, std::vector<fs::path> sticks, bool readOnly, fs::path internal = {})
-        : base_(std::move(base)), storage_(base_->storage(), std::move(sticks), readOnly, std::move(internal))
-    {
-    }
-    std::string_view id() const noexcept override { return base_->id(); }
-    std::string describe() const override { return base_->describe(); }
-    hal::Capabilities caps() const noexcept override { return base_->caps(); }
-    const hal::BoardProfile& board() const noexcept override { return base_->board(); }
-    hal::Clock& clock() noexcept override { return base_->clock(); }
-    hal::AudioSystem& audio() noexcept override { return base_->audio(); }
-    hal::MidiSystem& midi() noexcept override { return base_->midi(); }
-    hal::Storage& storage() noexcept override { return storage_; }
-    hal::Power& power() noexcept override { return base_->power(); }
-    hal::Sensors& sensors() noexcept override { return base_->sensors(); }
-    hal::SystemTuning& tuning() noexcept override { return base_->tuning(); }
-    base::threads::ThreadMap& threadMap() noexcept override { return base_->threadMap(); }
-
-private:
-    class Storage final : public hal::Storage
-    {
-    public:
-        Storage(hal::Storage& base, std::vector<fs::path> sticks, bool readOnly, fs::path internal)
-            : base_(base), sticks_(std::move(sticks)), readOnly_(readOnly), internal_(std::move(internal))
-        {
-        }
-        hal::StoragePaths paths() const override { return base_.paths(); }
-        std::vector<hal::Volume> volumes() override
-        {
-            std::vector<hal::Volume> out;
-            if (! internal_.empty())
-                out.push_back({"internal", "INTERNAL", internal_.string(), "ext4", false, true});
-            for (std::size_t i = 0; i < sticks_.size(); ++i)
-            {
-                hal::Volume v;
-                v.id = "sd" + std::string(1, static_cast<char>('a' + i)) + "1";
-                v.label = sticks_[i].filename() == v.id ? v.id : "STICK " + std::to_string(i + 1);
-                v.mountPoint = sticks_[i].string();
-                v.fileSystem = "vfat";
-                v.removable = true;
-                v.readOnly = readOnly_;
-                out.push_back(std::move(v));
-            }
-            return out;
-        }
-
-    private:
-        hal::Storage& base_;
-        std::vector<fs::path> sticks_;
-        bool readOnly_;
-        fs::path internal_;
-    };
-    std::unique_ptr<hal::Platform> base_;
-    Storage storage_;
-};
-
 fs::path scratch(const std::string& name)
 {
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / ("frame-project-" + name);
@@ -584,6 +530,24 @@ std::vector<fs::path> otherDevices(const fs::path& projects)
     return out;
 }
 
+bool refusesFolders(const fs::path& folder)
+{
+    std::error_code ec, ignored;
+    const auto probe = folder / "driftos-test";
+    if (fs::create_directory(probe, ec))
+        fs::remove(probe, ignored);
+    return ec.value() == EROFS;
+}
+
+// A folder on a read-only file system, if there is one ("" if not). No user can make a folder in these two anyway.
+fs::path readOnlyFolder()
+{
+    for (const fs::path folder : {"/sys", "/System/Library"})
+        if (refusesFolders(folder))
+            return folder;
+    return {};
+}
+
 struct UsbRig
 {
     fs::path dir;
@@ -592,18 +556,25 @@ struct UsbRig
     app::AppContext context;
     app::UiRouter router;
     gui::screens::ProjectSource* src = nullptr;
-    UsbRig(const std::string& name, std::vector<fs::path> sticks, bool readOnly = false, fs::path internal = {})
+    UsbRig(const std::string& name, std::vector<fs::path> sticks, bool readOnly = false, fs::path internal = {},
+           const fs::path& bootUsbRoot = {})
         : dir(scratch(name))
     {
         auto created = hal::createPlatform({{"data_root", (dir / "root").string()}});
         REQUIRE(created.ok());
         platform = std::make_unique<StickPlatform>(std::move(created.value()), std::move(sticks), readOnly, std::move(internal));
+        start(bootUsbRoot);
+    }
+    void start(const fs::path& bootUsbRoot = {})
+    {
         app::Document::Config dc;
         dc.dataDir = dir / "data";
         dc.autosave = false;
+        dc.bootUsbRoot = bootUsbRoot;
         doc = std::make_unique<app::Document>(dc);
         (void)doc->start(0);
-        fs::create_directories(doc->projectsDir());
+        std::error_code ec; // a stick that refuses it, or a file in its place
+        fs::create_directories(doc->projectsDir(), ec);
         context.bus = &doc->bus();
         context.document = doc.get();
         context.platform = platform.get();
@@ -734,7 +705,10 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     INFO(why);
     REQUIRE(ok);
     CHECK(rig.doc->bundle() == current);
-    CHECK(fs::is_regular_file(stick / "My Set.tpkg"));
+    CHECK(fs::is_regular_file(stick / "PIONEER DJ SAMPLER" / "Projects" / "My Set.tpkg")); // where stock lists it
+    CHECK_FALSE(fs::exists(stick / "My Set.tpkg"));
+    const auto listed = rig.src->list(gui::screens::ProjectSort::Name);
+    CHECK(std::ranges::count(listed, "My Set", &gui::screens::ProjectEntry::name) == 1); // and DriftOS's OPEN too
     CHECK_FALSE(fs::exists(rig.doc->projectsDir() / "My Set.tpkg"));
     CHECK(rig.src->wouldReplaceUsbPackage("My Set"));
 
@@ -742,6 +716,36 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     CHECK_FALSE(ok);
     rig.src->savePackage("My Set", done, PackageTarget::ReplaceUsb);
     CHECK(ok);
+}
+
+TEST_CASE("Frame area: SAVE AS PACKAGE uses the stick's own stock folder, whatever its case, and keeps what is in it")
+{
+    using gui::screens::PackageTarget;
+    const auto stick = scratch("usb-stock-package-case");
+    const auto projects = stick / "Pioneer DJ Sampler" / "PROJECTS";
+    fs::create_directories(projects);
+    std::ofstream(projects / "Theirs.prj") << "a stock project";
+    std::ofstream(stick / "Set.tpkg") << "an earlier export";
+    UsbRig rig("save-stock-package-case", {stick});
+    std::string why;
+    REQUIRE(rig.src->usbTargets(why).size() == 1);
+    rig.src->chooseUsbTarget(0);
+    CHECK_FALSE(rig.src->wouldReplaceUsbPackage("Set"));
+    bool ok = false;
+    rig.src->savePackage(
+        "Set",
+        [&](bool saved, std::string message)
+        {
+            ok = saved;
+            why = std::move(message);
+        },
+        PackageTarget::Usb);
+    INFO(why);
+    REQUIRE(ok);
+    CHECK(fs::is_regular_file(projects / "Set.tpkg"));
+    CHECK(fs::file_size(projects / "Theirs.prj") == 15);
+    CHECK(fs::file_size(stick / "Set.tpkg") == 17);
+    CHECK_FALSE(fs::exists(stick / "PIONEER DJ SAMPLER"));
 }
 
 TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB destination")
@@ -757,6 +761,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB desti
             why = std::move(message);
         }, PackageTarget::ReplaceUsb);
         CHECK_FALSE(fs::exists(stick / "Show.tpkg"));
+        CHECK_FALSE(fs::exists(stick / "PIONEER DJ SAMPLER"));
     };
     SECTION("a different stick was mounted at the same path after confirmation")
     {
@@ -900,7 +905,7 @@ struct ProjectDialogHost final : gui::ScreenHost
     void dragColumn(int) override {}
     bool command(const gui::UiCommand&) override { return false; }
     const void* view(std::string_view name) const override { return router_.view(name); }
-    gui::UiState& state() override { std::abort(); }
+    gui::UiState& state() override { return ui; }
     const gui::EngineFeeds& feeds() const override { std::abort(); }
     gui::ParamSource& values() override { std::abort(); }
     const gui::ScreenSpec& current() const override { std::abort(); }
@@ -908,10 +913,573 @@ struct ProjectDialogHost final : gui::ScreenHost
     void showDialog(gui::DialogRequest request) override { dialog = std::move(request); }
 
     app::UiRouter& router_;
+    gui::UiState ui;
     gui::MessageRequest message;
     gui::DialogRequest dialog;
 };
 } // namespace
+
+TEST_CASE("Frame area: an export is done once the project it came from can come back", "[cut-off]")
+{
+    const auto dir = scratch("export-cut-off");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = GENERATE(true, false);
+    const bool scene = GENERATE(false, true), saved = GENERATE(false, true);
+    CAPTURE(config.autosave, scene, saved);
+    {
+        app::Document doc(config);
+        (void) doc.start(0);
+        app::SampleHost samples(base::threads::ThreadMap {}, dir / "Samples", [&] { return doc.bundle(); });
+        app::AppContext context;
+        context.bus = &doc.bus();
+        context.document = &doc;
+        context.samples = &samples;
+        app::UiRouter router;
+        ProjectDialogHost host(router);
+        context.host = &host;
+        app::registerFrameArea(router, context);
+        auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+        const auto edit = [&](double tempo) {
+            doc.bus().execute(
+                std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), tempo));
+        };
+        const auto exportIt = [&](std::function<void(bool, std::string)> done) {
+            scene ? src.exportScene("Beat", std::move(done)) : src.savePackage("Beat", std::move(done));
+        };
+        edit(101);
+        if (saved)
+            REQUIRE(doc.save());
+        edit(133);
+
+        // No room for the copy: the export is done, and a message to confirm says what is missing.
+        const auto folder = dir / "System" / "autosave";
+        fs::remove_all(folder);
+        fs::create_directories(folder.parent_path());
+        std::ofstream(folder) << "a file where the autosave folder goes";
+        std::string text;
+        bool ok = false;
+        const auto done = [&](bool k, std::string t) { ok = k, text = std::move(t); };
+        const auto frames = [&] {
+            for (int i = 0; i < 2000 && text.empty(); ++i)
+            {
+                doc.frame(100, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        };
+        exportIt(done);
+        samples.workers().drain();
+        CHECK(text.empty());
+        frames();
+        const std::string name = scene ? "Beat.scn" : "Beat.tpkg";
+        CHECK(ok);
+        CHECK(text == "Saved " + name);
+        CHECK(host.message.title == "PROJECT NOT BACKED UP");
+        REQUIRE(host.message.lines.size() == 2);
+        CHECK(host.message.lines[1] == "SAVE the project, and keep the stick in until then.");
+        host.message = {};
+        REQUIRE(fs::remove(folder));
+
+        text.clear();
+        ok = false;
+        exportIt(done);
+        samples.workers().drain();
+        CHECK(text.empty()); // the copy is still being written
+        frames();
+        CHECK(ok);
+        CHECK(text == "Saved " + name);
+
+        text.clear();
+        exportIt(done); // nothing new to back up
+        samples.workers().drain();
+        CHECK(text == "Saved " + name);
+        CHECK(host.message.title.empty());
+        // The stick is taken out here.
+    }
+    app::Document doc(config);
+    (void) doc.start(0);
+    CHECK(doc.bundle().empty() != saved);
+    CHECK(doc.bus().project().settings.tempo == 133);
+    CHECK(doc.bus().dirty());
+}
+
+namespace
+{
+// A stock project on INTERNAL, "Hardcore House", and a projects folder nothing can be saved in: a file is where the
+// folder goes (permissions would not stop a run as root).
+struct UnsavedRig : UsbRig
+{
+    static constexpr double kTempo = 133;
+    const std::vector<std::byte> foreign {std::byte {0x42}, std::byte {0x03}}; // another app's sidecar, in packages
+    const fs::path stock, projects, temp;
+    bool ok = false;
+    std::string message;
+
+    explicit UnsavedRig(const std::string& name, const fs::path& bootUsbRoot = {})
+        : UnsavedRig(name, scratch(name + "-internal"), bootUsbRoot)
+    {
+    }
+    UnsavedRig(const std::string& name, const fs::path& internal, const fs::path& bootUsbRoot)
+        : UsbRig(name, {}, false, internal, bootUsbRoot), stock(internal / "PIONEER DJ SAMPLER" / "Projects"),
+          projects(doc->projectsDir()), temp(platform->storage().paths().temp)
+    {
+        fs::create_directories(stock);
+        auto project = model::newProject();
+        project->settings.tempo = kTempo;
+        const auto bytes = services::interop::sp16::exportPrj(*project, {});
+        REQUIRE(bytes);
+        REQUIRE(base::os::writeFileSynced(prj().string(), bytes.value()));
+        REQUIRE(base::os::writeFileSynced(prj().string() + ".sp16x", foreign));
+        if (bootUsbRoot.empty())
+            block(projects);
+    }
+    fs::path prj() const { return stock / "Hardcore House.prj"; }
+    static void block(const fs::path& folder)
+    {
+        fs::remove_all(folder);
+        std::ofstream(folder) << "not a folder";
+    }
+    void unblock() const
+    {
+        REQUIRE(fs::remove(projects));
+        REQUIRE(fs::create_directories(projects));
+    }
+    void open(const std::string& name = "Hardcore House")
+    {
+        const auto rows = src->list(gui::screens::ProjectSort::Name);
+        const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& e) { return e.name == name; });
+        REQUIRE(row != rows.end());
+        src->open(*row, {},
+                  [&](bool k, std::string why, std::vector<std::string>) { ok = k, message = std::move(why); });
+    }
+    void save(const std::string& name)
+    {
+        src->save(gui::screens::SaveTarget::Save, name, {},
+                  [&](bool k, std::string e) { ok = k, message = std::move(e); });
+        doc->waitForSave();
+    }
+    // How DriftOS is left (POWER, EXIT TO BOOTMENU), and started again.
+    void restart()
+    {
+        REQUIRE(doc->prepareStandby());
+        doc.reset();
+        start();
+    }
+    // The temporary copies of imports, whatever their folders are called.
+    std::ptrdiff_t copies() const { return std::distance(fs::directory_iterator(temp), fs::directory_iterator()); }
+    // The other app's sidecar in a package of the open project: it is kept in the project's source files only.
+    std::vector<std::byte> packaged(const std::string& name)
+    {
+        std::string why;
+        src->savePackage(name, [&](bool k, std::string w) { ok = k, why = std::move(w); });
+        INFO(why);
+        REQUIRE(ok);
+        const auto bytes = base::os::readFile((projects / (name + ".tpkg")).string());
+        REQUIRE(bytes);
+        const auto package = services::interop::sp16::readPackage(bytes.value());
+        REQUIRE(package);
+        return package->projectSidecar;
+    }
+};
+} // namespace
+
+TEST_CASE("Frame area: OPEN shows a stock project it cannot save a copy of; the first SAVE carries its original",
+          "[stock-project][unsaved-import]")
+{
+    UnsavedRig rig("unsaved-import");
+    REQUIRE(rig.copies() == 0);
+    rig.open();
+    INFO(rig.message);
+    REQUIRE(rig.ok);
+    CHECK(rig.src->currentName() == "Hardcore House");
+    CHECK(rig.doc->bus().project().settings.tempo == UnsavedRig::kTempo);
+    CHECK_FALSE(rig.src->hasFile());
+    CHECK(rig.src->dirty()); // asked before it is lost
+    CHECK(rig.message.starts_with("Hardcore House is open, but DriftOS could not save its copy: "));
+    CHECK(rig.message.find(rig.dir.string()) == std::string::npos);
+    CHECK(rig.message.find(".tmp-") == std::string::npos);
+    CHECK(rig.copies() == 1);
+
+    const bool console = GENERATE(false, true); // the console's SAVE gives no name
+    CAPTURE(console);
+    std::string error;
+    const auto save = [&]
+    {
+        rig.src->save(gui::screens::SaveTarget::Save, "Hardcore House", {},
+                      [&](bool k, std::string e) { rig.ok = k, error = std::move(e); });
+        rig.doc->waitForSave();
+    };
+    if (! console) // the screen's SAVE fails for the same reason, and the project stays
+    {
+        save();
+        CHECK_FALSE(rig.ok);
+        CHECK(error.starts_with("Could not save Hardcore House: "));
+        CHECK(error.find(rig.dir.string()) == std::string::npos);
+        CHECK(rig.src->currentName() == "Hardcore House");
+        CHECK(rig.src->dirty());
+    }
+    rig.unblock();
+    CHECK(rig.packaged("Before") == rig.foreign);
+    CHECK(rig.src->dirty()); // a package is not a save
+
+    if (console)
+        REQUIRE(rig.doc->save());
+    else
+    {
+        save();
+        INFO(error);
+        REQUIRE(rig.ok);
+    }
+    const auto bundle = rig.projects / "Hardcore House.sixteen";
+    CHECK(rig.doc->bundle() == bundle);
+    CHECK_FALSE(rig.src->dirty());
+    CHECK(rig.copies() == 0);
+    const auto original = base::os::readFile((bundle / "source" / "original.prj").string());
+    REQUIRE(original);
+    CHECK(original.value() == base::os::readFile(rig.prj().string()).value());
+    CHECK(rig.packaged("After") == rig.foreign);
+    const auto saved = services::store::openBundle(bundle);
+    REQUIRE(saved);
+    CHECK(saved->project->settings.tempo == UnsavedRig::kTempo);
+    CHECK(saved->project->origin.file == "Hardcore House.prj");
+}
+
+TEST_CASE("Frame area: an unsaved import takes a free project name", "[stock-project][unsaved-import]")
+{
+    UnsavedRig rig("unsaved-import-name");
+    rig.unblock();
+    REQUIRE(services::store::saveBundle(*model::newProject(), rig.projects / "Hardcore House.sixteen"));
+    fs::permissions(rig.projects, fs::perms::owner_read | fs::perms::owner_exec);
+    std::error_code ec;
+    const bool blocked = ! fs::create_directory(rig.projects / "probe", ec);
+    if (blocked)
+        rig.open();
+    fs::permissions(rig.projects, fs::perms::owner_all);
+    if (! blocked)
+        SKIP("folder permissions do not stop this user");
+    INFO(rig.message);
+    REQUIRE(rig.ok);
+    CHECK_FALSE(rig.src->hasFile());
+    CHECK(rig.src->currentName() == "Hardcore House 2"); // SAVE offers it: the other project is not in the way
+}
+
+TEST_CASE("Frame area: an unsaved import's temporary copy goes when the project does",
+          "[stock-project][unsaved-import]")
+{
+    UnsavedRig rig("unsaved-import-temp");
+    rig.open();
+    REQUIRE(rig.ok);
+    REQUIRE(rig.copies() == 1);
+    SECTION("a new project")
+    {
+        rig.doc->newProject();
+        CHECK(rig.src->currentName() == "Untitled");
+        CHECK(rig.copies() == 0);
+    }
+    SECTION("CREATE NEW")
+    {
+        rig.unblock();
+        REQUIRE(rig.doc->create(rig.projects / "Next.sixteen"));
+        CHECK(rig.copies() == 0);
+    }
+    SECTION("another project opened")
+    {
+        rig.unblock();
+        const auto next = rig.projects / "Next.sixteen";
+        REQUIRE(services::store::saveBundle(*model::newProject(), next));
+        rig.open("Next");
+        REQUIRE(rig.ok);
+        CHECK(rig.doc->bundle() == next);
+        CHECK_FALSE(rig.src->dirty());
+        CHECK(rig.copies() == 0);
+    }
+    SECTION("the same project opened again: the new copy stays")
+    {
+        rig.open();
+        REQUIRE(rig.ok);
+        CHECK(rig.copies() == 1);
+        rig.unblock();
+        CHECK(rig.packaged("Again") == rig.foreign);
+    }
+    SECTION("another import refused at its end: the open project keeps its own")
+    {
+        rig.context.projectChangeBlocked = [&, asked = 0]() mutable {
+            return asked++ == 0 ? std::string() : std::string("Recording"); // started while the file was read
+        };
+        rig.open();
+        CHECK_FALSE(rig.ok);
+        CHECK(rig.message == "Recording");
+        CHECK(rig.copies() == 1);
+        rig.context.projectChangeBlocked = {};
+        rig.unblock();
+        CHECK(rig.packaged("Again") == rig.foreign);
+    }
+    SECTION("leaving DriftOS")
+    {
+        rig.doc.reset();
+        CHECK(rig.copies() == 0);
+    }
+}
+
+TEST_CASE("Frame area: a cancelled import that could not save its copy leaves nothing behind",
+          "[stock-project][unsaved-import]")
+{
+    UnsavedRig rig("unsaved-import-cancel");
+    app::SampleHost samples(base::threads::ThreadMap {}, rig.dir / "data", [&] { return rig.doc->bundle(); });
+    rig.context.samples = &samples; // OPEN on a worker
+    app::UiRouter router;
+    app::registerFrameArea(router, rig.context);
+    rig.src = static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    gui::screens::ProjectEntry row;
+    row.name = "Hardcore House";
+    row.path = rig.prj().string();
+    row.foreign = true;
+    const bool cancel = GENERATE(true, false);
+    bool called = false;
+    rig.src->open(row, {}, [&](bool k, std::string, std::vector<std::string>) { called = true, rig.ok = k; });
+    if (cancel)
+        rig.src->cancel();
+    samples.workers().drain();
+    CHECK(called == ! cancel);
+    CHECK_FALSE(rig.doc->fileEditInProgress());
+    CHECK(rig.src->currentName() == (cancel ? "Untitled" : "Hardcore House"));
+    CHECK(rig.copies() == (cancel ? 0 : 1));
+}
+
+TEST_CASE("Frame area: an unsaved import comes back after a restart, with its name and its original",
+          "[stock-project][unsaved-import]")
+{
+    UnsavedRig rig("unsaved-import-restart");
+    rig.open();
+    REQUIRE(rig.ok);
+    const services::store::Resume resume({rig.dir / "data" / "System", rig.dir / "data" / "System" / "autosave"});
+    CHECK_FALSE(resume.read()); // its temporary copy is no project to come back to
+    rig.restart();
+    CHECK(rig.src->currentName() == "Hardcore House");
+    CHECK_FALSE(rig.src->hasFile());
+    CHECK(rig.src->dirty());
+    CHECK(rig.doc->bus().project().settings.tempo == UnsavedRig::kTempo);
+    const auto edit = [&](double tempo) {
+        rig.doc->bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), tempo));
+    };
+    SECTION("edited, left and started again: the first SAVE still carries the original")
+    {
+        for (const double tempo : {99.0, 101.0})
+        {
+            edit(tempo);
+            REQUIRE(rig.doc->prepareStandby()); // POWER cancelled: the next copy writes the changes only
+            edit(tempo + 1);
+            rig.restart();
+            CHECK(rig.src->currentName() == "Hardcore House");
+            CHECK(rig.doc->bus().project().settings.tempo == tempo + 1);
+        }
+        rig.unblock();
+        CHECK(rig.packaged("Before") == rig.foreign);
+        REQUIRE(rig.doc->save());
+        const auto bundle = rig.projects / "Hardcore House.sixteen";
+        CHECK(rig.doc->bundle() == bundle);
+        const auto original = base::os::readFile((bundle / "source" / "original.prj").string());
+        REQUIRE(original);
+        CHECK(original.value() == base::os::readFile(rig.prj().string()).value());
+        CHECK(rig.packaged("After") == rig.foreign);
+        CHECK_FALSE(fs::exists(fs::path(base::os::tempDirectory()) /
+                               ("driftos-import-" + std::to_string(base::os::processId()))));
+    }
+    SECTION("a new project after it takes neither along")
+    {
+        rig.doc->newProject();
+        edit(99);
+        rig.restart();
+        CHECK(rig.src->currentName() == "Untitled");
+        CHECK(rig.doc->bus().project().settings.tempo == 99);
+        CHECK_FALSE(fs::exists(rig.doc->autosaveCopy() / "source"));
+        CHECK(rig.doc->sourceBundle().empty());
+    }
+}
+
+TEST_CASE("Frame area: a recovery copy with no room for an unsaved import's original keeps the edits, then both",
+          "[stock-project][unsaved-import]")
+{
+    UnsavedRig rig("unsaved-import-room");
+    rig.open();
+    REQUIRE(rig.ok);
+    const auto original = rig.doc->autosaveCopy() / "source" / "original.prj";
+    double tempo = UnsavedRig::kTempo;
+    for (int start = 0; start < 2; ++start) // opened, then come back from the copy
+    {
+        const auto left = [&] {
+            const FileSizeLimit limit(8192); // more than a chunk of this project, less than its original
+            return rig.doc->prepareStandby().ok();
+        }();
+        REQUIRE(left);
+        const auto copy = services::store::openBundle(rig.doc->autosaveCopy());
+        REQUIRE(copy);
+        CHECK(copy->project->settings.tempo == tempo);
+        CHECK_FALSE(fs::exists(original));
+        rig.restart(); // room again, and no edit since
+        CHECK(fs::exists(original));
+        CHECK(rig.src->currentName() == "Hardcore House");
+        rig.doc->bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), ++tempo));
+    }
+    rig.unblock();
+    CHECK(rig.packaged("Again") == rig.foreign);
+}
+
+TEST_CASE("Frame area: a save that fails part-way names the project and the system's reason, not the file",
+          "[stock-project][unsaved-import]")
+{
+    UnsavedRig rig("unsaved-import-part-way");
+    rig.open();
+    REQUIRE(rig.ok);
+    rig.unblock();
+    const std::string why = std::string(": ") + std::strerror(EFBIG);
+    {
+        const FileSizeLimit limit(8192); // the staging folder is made, the original does not fit in it
+        rig.save("Hardcore House");
+    }
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.message == "Could not save Hardcore House" + why);
+    CHECK(fs::is_empty(rig.projects));
+    CHECK(rig.src->dirty());
+    rig.save("Hardcore House");
+    INFO(rig.message);
+    REQUIRE(rig.ok);
+    CHECK(rig.packaged("After") == rig.foreign);
+
+    // The open file's own SAVE is asked for with no name.
+    rig.doc->bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 99.0));
+    {
+        const FileSizeLimit limit(8);
+        rig.save("");
+    }
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.message == "Could not save Hardcore House" + why);
+}
+
+TEST_CASE("Frame area: on a read-only DriftOS stick, messages name that stick and not where the project came from",
+          "[stock-project][unsaved-import]")
+{
+    const auto stick = readOnlyFolder();
+    if (stick.empty())
+        SKIP("needs a read-only file system");
+    UnsavedRig rig("unsaved-import-stick", stick);
+    rig.open();
+    REQUIRE(rig.ok);
+    CHECK(rig.message == "Hardcore House is open, but DriftOS could not save its copy: the DriftOS stick is read-only. "
+                         "Edits can be lost when DriftOS closes, so keep the stick in and use SAVE once it can be "
+                         "written.");
+    rig.save("Hardcore House");
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.message == "Could not save Hardcore House: the DriftOS stick is read-only");
+
+    const auto theirs = rig.dir / "freesp16-data" / "freesp16" / "Projects" / "Theirs.sixteen";
+    REQUIRE(services::store::saveBundle(*model::newProject(), theirs));
+    gui::screens::ProjectEntry row;
+    row.name = "Theirs";
+    row.path = theirs.string();
+    row.foreign = true;
+    rig.src->open(row, {}, [&](bool k, std::string why, std::vector<std::string>) { rig.ok = k, rig.message = why; });
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.message == "Could not import Theirs: the DriftOS stick is read-only");
+}
+
+TEST_CASE("Frame area: SAVE TO USB names the USB stick that refuses it", "[usb-project]")
+{
+    const auto stick = readOnlyFolder();
+    // The save writes through the opened folder. Under qemu-arm that is the sysroot's own /sys, which can be written.
+    if (const auto opened = base::os::OpenDirectory::open(stick.string()); ! opened || ! refusesFolders(opened->path()))
+        SKIP("needs a read-only file system");
+    UsbRig rig("usb-refuses", {stick}); // listed as one that can be written
+    std::string error;
+    CHECK_FALSE(rig.save("Live Set", error));
+    CHECK(error == "Could not save Live Set: the USB stick is read-only");
+    CHECK(rig.src->currentName() == "Untitled");
+
+    // The plug-in states go to DriftOS's own folder first: a refusal there is not the USB stick's.
+    rig.doc->setBeforeSave([](const fs::path&) -> base::Result<void> {
+        return base::Error {"Could not write a plug-in state", {}, EROFS};
+    });
+    CHECK_FALSE(rig.save("Live Set", error));
+    CHECK(error == "Could not write a plug-in state");
+}
+
+TEST_CASE("Frame area: OPEN refuses a package or another app's project it cannot save, by name and reason",
+          "[stock-project][unsaved-import]")
+{
+    UnsavedRig rig("unsaved-import-refused");
+    rig.unblock();
+    REQUIRE(rig.doc->create(rig.projects / "Open.sixteen"));
+    rig.packaged("Pack");
+    fs::rename(rig.projects / "Pack.tpkg", rig.stock / "Pack.tpkg");
+    const auto theirs = rig.dir / "freesp16-data" / "freesp16" / "Projects" / "Theirs.sixteen";
+    REQUIRE(services::store::saveBundle(*model::newProject(), theirs));
+    const auto tempo = params::ParamId::ProjectTempo;
+    rig.doc->bus().execute(std::make_unique<edit::SetParam>(tempo, base::Scope::project(), 99.0));
+    std::string name;
+    rlim_t room = 1 << 20;
+    SECTION("a package, no project folder")
+    {
+        name = "Pack";
+        UnsavedRig::block(rig.projects);
+    }
+    SECTION("a package, no folder for its samples")
+    {
+        name = "Pack";
+        UnsavedRig::block(rig.dir / "data" / "Samples");
+    }
+    SECTION("another app's project")
+    {
+        name = "Theirs";
+        UnsavedRig::block(rig.projects);
+    }
+    SECTION("another app's project, its samples do not fit")
+    {
+        name = "Theirs";
+        fs::create_directories(theirs / "samples");
+        std::ofstream(theirs / "samples" / "loop.wav") << std::string(65536, 'x');
+        room = 32768;
+    }
+    {
+        const FileSizeLimit limit(room);
+        rig.open(name);
+    }
+    INFO(rig.message);
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.message.starts_with("Could not import " + name + ": "));
+    CHECK(rig.message.find("could not be read") == std::string::npos); // no disk is damaged
+    CHECK(rig.message.find(rig.dir.string()) == std::string::npos);
+    CHECK(rig.src->currentName() == "Open");
+    CHECK(rig.src->hasFile());
+    CHECK(rig.doc->bus().project().settings.tempo == 99.0);
+    CHECK(rig.copies() == 0);
+}
+
+TEST_CASE("Frame area: the notice of an unsaved import is titled PROJECT NOT SAVED", "[stock-project][unsaved-import]")
+{
+    UnsavedRig rig("unsaved-import-notice");
+    ProjectDialogHost host(rig.router);
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerProject(screens, bodies);
+    const auto* screen = screens.find("project.open");
+    REQUIRE(screen);
+    const auto body = bodies.find(screen->bodyComponent)(*screen, {.host = &host});
+    gui::FocusState focus;
+    gui::TextMeasure measure;
+    const gui::tokens::Palette palette {};
+    gui::UiContext context {palette, measure, 0.0, focus};
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, context));
+    REQUIRE(host.message.title == "OPEN");
+    auto confirm = std::move(host.message);
+    host.message = {};
+    confirm.onResult(1);
+    CHECK(host.message.title == "PROJECT NOT SAVED");
+    REQUIRE(host.message.lines.size() == 1);
+    CHECK(host.message.lines[0].starts_with("Hardcore House is open, but DriftOS could not save its copy: "));
+}
 
 TEST_CASE("Frame area: SAVE AS asks before replacing a same-named internal project", "[usb-project]")
 {

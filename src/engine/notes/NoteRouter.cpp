@@ -1,6 +1,7 @@
 #include "engine/notes/NoteRouter.h"
 #include "engine/notes/TouchArp.h"
 
+#include "base/SmallObject.h"
 #include "engine/ExchangeBits.h"
 #include "engine/mix/Mixer.h"
 #include "engine/voice/SlicePadLocks.h"
@@ -104,7 +105,7 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
         if (slot == heldMidi_.end())
             return e.port == LiveNote::kAuditionPort; // consume the preview; a deferred press could block note-offs
         e.noteId = newNoteId();
-        e.gate = noteTrack || settings.triggerMode != TriggerMode::OneShot;
+        e.gate = e.gate || noteTrack || settings.triggerMode != TriggerMode::OneShot;
         if (! push(e))
             return false;
         *slot = HeldMidi {e.noteId, e.port, e.channel, e.key, e.track, e.semitones};
@@ -256,6 +257,7 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             }
         }
         e.semitones = clampSemis(semis);
+        e.toStep = padsToStep_ && (pads_.mode == PadMode::Slice || pads_.mode == PadMode::Scale);
         return pushLiveNote(e, pad);
     }
     // Keyboard note (pad −1): MIDI in is relative to NOTE, the touchscreen sends an absolute pitch on note tracks.
@@ -271,7 +273,12 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             if (isNoteTrack(settings_[scene_][e.track].type))
                 e.absoluteNote = static_cast<std::int8_t>(t.key);
             else
+            {
                 e.semitones = t.auditionSemitones;
+                e.gate = t.auditionHeld;
+                if (t.auditionSlice >= 0 && slicePads_ != nullptr)
+                    e.locks = slicePads_->lock(t.auditionSlice);
+            }
         }
         return pushLiveNote(e, -1);
     }
@@ -486,10 +493,11 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
         sinks_->setSynthInput(t, ts.synthInput);
 }
 
-void NoteRouter::setPadMode(PadMode m, bool suppressPresses) noexcept
+void NoteRouter::setPadMode(PadMode m, bool suppressPresses, bool padsToStep) noexcept
 {
     pads_.mode = m;
     suppressPadPresses_ = suppressPresses;
+    padsToStep_ = padsToStep;
 }
 
 void NoteRouter::setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept
@@ -649,7 +657,10 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
 {
     collectPreview(bpm);
     // Stable counting sort by frame into applied_ (≤ 64 events × 64 frames: O(n + 64), no compares).
-    if (numEvents_ > 1)
+    bool ordered = true; // the sequencer's steps mostly arrive in frame order: nothing to sort
+    for (int i = 1; i < numEvents_; ++i)
+        ordered &= events_[static_cast<std::size_t>(i - 1)].frame <= events_[static_cast<std::size_t>(i)].frame;
+    if (! ordered)
     {
         std::array<std::uint8_t, kBlockFrames + 1> start {};
         for (int i = 0; i < numEvents_; ++i)
@@ -662,8 +673,8 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             applied_[start[e.frame]++] = e;
         }
     }
-    else if (numEvents_ == 1)
-        applied_[0] = events_[0];
+    else
+        std::copy_n(events_.begin(), numEvents_, applied_.begin());
 
     const auto& groups = groups_[static_cast<std::size_t>(scene_)];
     chokedAt_.fill(-1);
@@ -676,7 +687,7 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             --remaining;
         if (e.chordMember && performanceCount_ >= performance_.size() - remaining)
             return; // reserve room for every original event, particularly releases
-        performance_[performanceCount_++] = e;
+        base::copySmall(performance_[performanceCount_++], e);
         if (sinks_ != nullptr && (e.kind != NoteKind::Pressure || e.pad < 0))
             sinks_->push(e);
     };
@@ -687,6 +698,7 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
         const int t = e.track & (kTracks - 1); // push() refused larger tracks
         const TrackSettings& ts = settings_[scene_][t];
         const bool step = e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger;
+        e.ownTranspose = (ownTranspose_ >> t & 1u) != 0;
         const bool audition = e.port == LiveNote::kAuditionPort;
         const bool captured = arp && ! audition && arp->capture(e);
         if (arp && e.kind == NoteKind::On && e.scalePad && t == arp->track() && arp->padScale())
@@ -698,7 +710,7 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
         if (captured)
         {
             e.stripKey = true;
-            if (liveHits_ && e.kind == NoteKind::On)
+            if (liveHits_ && ! e.toStep && e.kind == NoteKind::On)
                 liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad || pads_.mode == PadMode::Scale);
             if (liveHits_ && e.kind == NoteKind::Off)
                 liveHits_->onLiveRelease(e);
@@ -720,8 +732,11 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             if (step && ts.type == TrackType::Plugin && e.locks != nullptr && e.locks->values != nullptr &&
                 e.locks->get(kLockSlotPitch, lockedPitch))
                 e.semitones = clampSemis(e.semitones + static_cast<int>(std::lround(lockedPitch)));
-            if (step && ts.transpose != 0)
+            if (step && ts.transpose != 0 && ! e.ownTranspose)
+            {
                 e.semitones = clampSemis(e.semitones + ts.transpose);
+                e.transposed = ts.transpose;
+            }
             if (step && ts.type == TrackType::Plugin && e.noteId != kNoNote && e.semitones != 0)
             {
                 // Reuse cleared entries before evicting the oldest. A long note can outlive many short ones.
@@ -805,11 +820,15 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             strum_.cancel(t, e.kind == NoteKind::AllOff ? kNoNote : e.noteId);
         if (e.kind == NoteKind::Off && e.noteId != kNoNote)
             strum_.cancel(t, e.noteId);
-        auto output = e;
         if (hit && attacks_ && isNoteTrack(ts.type))
+        {
+            auto output = e;
             strum_.begin(output, attacks_->attack(e, scene_, ts.type, bpm), rate_);
-        send(output);
-        if (liveHits_ != nullptr && ! audition && e.kind == NoteKind::On
+            send(output);
+        }
+        else
+            send(e);
+        if (liveHits_ != nullptr && ! audition && ! e.toStep && e.kind == NoteKind::On
             && (e.source == NoteSource::Pad || e.source == NoteSource::Midi || e.source == NoteSource::Repeat))
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad
                                         || ((e.source == NoteSource::Pad || e.source == NoteSource::Repeat)
