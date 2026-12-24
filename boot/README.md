@@ -159,7 +159,8 @@ The animation is drawn on the overlay `/dev/fb1`, above a program that draws on 
 `BOOTMENU_STICK` (the top of the stick), `BOOTMENU_APP_DIR` (its folder), `BOOTMENU_APP_ID`, `BOOTMENU_UNIT=sp16`, `HOME`
 and `/root/data` (its data folder), `BOOTMENU_FRAME_READY`, `BOOTMENU_STANDBY_READY`, `BOOTMENU_STANDBY_KEEP_TIMER=2`, and
 `BOOTMENU_POWER_ON=1` when the POWER switch was last seen on: a program that then finds it off was switched off while it
-started. `/tmp/bootmenu/runner.caps` holds `release-log`: a program that unmounts the stick itself creates
+started. It runs in a process group of its own. What is left of that when the unit's own software comes back is ended,
+because `/root/data` is the unit's own again from then on. `/tmp/bootmenu/runner.caps` holds `release-log`: a program that unmounts the stick itself creates
 `/tmp/bootmenu/release_log` and waits for `log_moved`, as EMBER16 does.
 
 ### Linux 6.12
@@ -181,7 +182,12 @@ come up. After three in a row that did not, the menu waits, so that a kernel tha
 
 **POWER always switches the unit off**: in the menu, during an update, while a program starts, in a program, and when a
 program crashes or hangs. Nothing that goes wrong on the way keeps the unit on or puts a question on the screen. It is
-written to the log. Only POWER switched back on before the power has gone keeps the unit on, and the session goes on.
+written to the log. Only POWER switched back on before the power has gone keeps the unit on, and the session goes on. A stick
+that is pulled while the unit switches off does not keep it on either.
+
+While a program runs it has the panel, and only it can read the switch. So a program looks at POWER from its first moment
+(`BOOTMENU_POWER_ON`) and has a time limit of its own for a hang, as DriftOS does. The launcher looks again when the program
+has loaded and when it has ended.
 
 A program does not cut the power itself while the stick is mounted. It saves, writes a line to the file that
 `BOOTMENU_STANDBY_READY` names and exits with status 76. The launcher then releases `/root/data`, ends what still uses the

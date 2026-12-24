@@ -211,7 +211,7 @@ static void sync_table(void) /* what a sync of any file does at its end, and wit
         sync_path(menu);
 }
 
-/* All that waits for the stick. Linux writes by itself what has waited for 30 seconds, and in any order. After this nothing
+/* All that waits for the stick. Linux writes by itself what has waited for some seconds, and in any order. After this nothing
  * has waited. */
 void sync_stick(void)
 {

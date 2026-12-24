@@ -3,18 +3,29 @@
 # it, so it copies the launcher to RAM, starts runner.sh on its own and ends.
 #
 # From EMBER16's boot/autoexec.sh, Copyright (C) 2026 the EMBER16 authors, AGPL-3.0. Changed for DriftOS.
-F=${1%/}
+F=$(echo "$1" | sed 's#//*#/#g; s#/$##') # behind a hub the unit says /media//sda1
 IMG=$(pwd)
 [ -n "$F" ] && [ -d "$F" ] || exit 0
 # The stick's file table is read into memory first, in the background. The first new file on a full stick makes the kernel
 # look through that table for room, 512 bytes at a time: 18 s on a 128 GB stick (seen on an SP-16), with every other write
 # waiting. 32 MB cover the table of every usual FAT32 stick. (From /, so that the image can be unmounted meanwhile.)
-V=$(awk -v m="$F" '$2 == m { print $1; exit }' /proc/mounts 2>/dev/null)
+V=$(awk -v m="$F" '$2 == m { d=$1 } END { print d }' /proc/mounts 2>/dev/null)
 if [ -b "$V" ]; then ( cd / && exec dd if="$V" of=/dev/null bs=1048576 count=32 </dev/null >/dev/null 2>&1 ) & fi
 # The session's files. With the stick in at power-on this runs before the unit has moved /tmp into RAM: what is written
 # there then lands in its internal flash and is out of sight a moment later, the launcher itself included. /dev is in RAM
 # from the start. runner.sh links /tmp/bootmenu to it, where programs look, once that is in RAM too.
 S=/dev/bootmenu; grep -q ' /dev tmpfs ' /proc/mounts 2>/dev/null || S=/tmp/bootmenu
+# One at a time: for a stick with two partitions the unit can run this twice at once. The other one waits here, and then
+# finds the session below. A folder that was left by one that was killed counts for nothing.
+i=0
+while ! mkdir "$S.lock" 2>/dev/null; do
+  [ $i -lt 90 ] || exit 0
+  i=$((i + 1))
+  if [ $i -ge 2 ] && ! grep -q autoexec "/proc/$(cat "$S.lock/pid" 2>/dev/null)/cmdline" 2>/dev/null; then rm -rf "$S.lock"
+  else sleep 1; fi
+done
+echo $$ > "$S.lock/pid"
+trap 'rm -rf "$S.lock"' EXIT
 LOG="$F/data/bootmenu/log.txt"
 mkdir -p "${LOG%/*}"
 if [ -f "$F/bootmenu.log" ]; then mv -f "$F/bootmenu.log" "${LOG%.txt}-before.txt"; fi # where earlier menus had it
@@ -62,4 +73,5 @@ if command -v setsid >/dev/null 2>&1; then
 else
   nohup "$S/runner.sh" "$F" </dev/null >> "$S/run.log" 2>&1 &
 fi
+i=0; while [ ! -s "$S/runner.pid" ] && [ $i -lt 20 ]; do usleep 100000 2>/dev/null || sleep 1; i=$((i + 1)); done
 exit 0
