@@ -1,4 +1,4 @@
-/* Host check for the patched VHS panel handoff. Use synthetic packets and a socket pair, never a real panel. */
+/* The panel's part of a power-off (boot/src/panel.c). Use synthetic packets and a socket pair, never a real panel. */
 #include <assert.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -22,12 +22,8 @@ static int test_ioctl(int fd, unsigned long req, void *arg);
 #undef ioctl
 #undef open
 
-const Unit *unit(void) {
-    static const Unit sp = {.id = UNIT_SP16, .name = "test"};
-    return &sp;
-}
-void bm_log(const char *fmt, ...) { (void)fmt; }
-double bm_now(void) {
+void boot_log(const char *fmt, ...) { (void)fmt; }
+double boot_now(void) {
     static double clock;
     return clock += 21; /* end the retry loop after the first transmission */
 }

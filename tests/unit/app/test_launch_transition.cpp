@@ -1,6 +1,6 @@
-// The VHS launch transition's renderer (tools/launch-transition): the menu goes to static in stages only after the
+// The VHS launch transition's renderer (boot/src/vhs.c): the menu goes to static in stages only after the
 // app's first frame, the static keeps moving, and the fade starts only once the picture is fully lost.
-#include "launch-transition/vhs.h"
+#include "vhs.h"
 
 #include <catch_amalgamated.hpp>
 

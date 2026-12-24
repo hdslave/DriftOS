@@ -1,5 +1,5 @@
-/* The VHS launch transition's renderer (vhs.h, README.md): a recorded menu frame torn by a rolling tracking band,
- * then full tape static, drawn into an RGB565 surface each display refresh. */
+/* DriftOS's own start animation (animation=vhs): the picture on the screen torn by a rolling tracking band, then tape
+ * static, drawn for each refresh of the display. */
 #include "vhs.h"
 
 #include <math.h>

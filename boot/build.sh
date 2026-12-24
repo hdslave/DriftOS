@@ -1,0 +1,44 @@
+#!/bin/sh
+# Builds the launcher's program.
+#   boot/build.sh host OUT      for this PC, with pictures instead of a display (the tests)
+#   boot/build.sh unit OUT      for the SP-16, inside DriftOS's toolchain image, or with $CC and $SYSROOT set
+#   boot/build.sh iso OUT PROGRAM    the image to encrypt with boot/encrypt.py (needs xorriso)
+#   boot/build.sh id            twelve characters that change when the launcher does
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+what=${1:-} out=${2:-}
+id() { (cd "$here" && cat autoexec.sh runner.sh ctl.sh build.sh src/*.c src/*.h) | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12; }
+[ "$what" != id ] || { id; exit; }
+[ -n "$out" ] || { sed -n '2,6p' "$0"; exit 2; }
+mkdir -p "$(dirname "$out")"
+zlib=$here/../third_party/zlib
+sources="$zlib/adler32.c $zlib/crc32.c $zlib/inffast.c $zlib/inflate.c $zlib/inftrees.c $zlib/uncompr.c $zlib/zutil.c"
+warnings="-Wall -Wextra -Wshadow -Wno-format-truncation -Werror"
+case $what in
+host)
+    # shellcheck disable=SC2086
+    "${CC:-gcc}" -std=gnu99 -O1 -g -DBM_HOST $warnings ${SANITIZE:-} -isystem "$zlib" "$here"/src/*.c $sources -o "$out" -lm -ldl
+    ;;
+unit)
+    cc=${CC:-arm-linux-gnueabi-gcc}
+    # shellcheck disable=SC2086
+    "$cc" -std=gnu99 -O2 $warnings -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=softfp -fno-pie -no-pie \
+        -ffunction-sections -fdata-sections -Wl,--gc-sections -static-libgcc ${SYSROOT:+--sysroot="$SYSROOT"} \
+        -isystem "$zlib" "$here"/src/*.c $sources -o "$out" -lm -lrt -ldl
+    "${STRIP:-${cc%gcc}strip}" "$out"
+    ;;
+iso)
+    [ -f "${3:-}" ] || { echo "boot/build.sh iso OUT PROGRAM" >&2; exit 2; }
+    stage=$(mktemp -d)
+    trap 'rm -r "$stage"' EXIT
+    cp "$here/autoexec.sh" "$here/runner.sh" "$here/ctl.sh" "$here/README.md" "$here/../LICENSE" "$stage"
+    cp "$3" "$stage/bootmenu"
+    echo "launcher-id:$(id)" > "$stage/version"
+    chmod 755 "$stage"/*.sh "$stage/bootmenu"; chmod 644 "$stage/version" "$stage/README.md" "$stage/LICENSE"
+    # The same files make the same image
+    find "$stage" -exec touch -d @1766534400 {} +
+    SOURCE_DATE_EPOCH=1766534400 xorriso -as mkisofs -quiet -r -J -V AUTOEXEC -o "$out" "$stage"
+    echo "$out: launcher $(cat "$stage/version"), $(wc -c < "$out") bytes"
+    ;;
+*) echo "boot/build.sh: host, unit, iso or id, not $what" >&2; exit 2 ;;
+esac

@@ -1,8 +1,7 @@
-/* The VHS launch transition (README.md beside it): a launcher records its menu once, then draws analog tracking
- * noise over it while freesp16 starts, and fades the static away over the app's first live frame. Plain C with the
- * math library, no file or display I/O, so any launcher can compile it. */
-#ifndef LAUNCH_TRANSITION_VHS_H
-#define LAUNCH_TRANSITION_VHS_H
+/* DriftOS's own start animation: the picture on the screen is recorded once and drawn with a worn tape's noise while the
+ * program starts. The static fades over the program's first picture. No files and no display, so tests can draw it. */
+#ifndef BOOT_VHS_H
+#define BOOT_VHS_H
 
 #include <stdint.h>
 

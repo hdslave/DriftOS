@@ -1,7 +1,7 @@
 #!/bin/sh
-# Test the patched launcher's cleanup and receipt handling without mounting anything.
+# The clean-up and the receipts of a power-off in boot/runner.sh, without mounting anything.
 set -eu
-launcher=${1:?pass the patched boot menu image/launcher.sh}
+launcher=$(cd "$(dirname "$0")" && pwd)/../runner.sh
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 MOUNT_MODE=global
