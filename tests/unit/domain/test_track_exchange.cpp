@@ -209,6 +209,7 @@ TEST_CASE("domain.scenes: the analog filter's insert track follows its track", "
     {
         for (const auto& afs : {model::AfsSettings {true, model::AfsRouteMode::Pre, 0, 7, {}},
                                 model::AfsSettings {true, model::AfsRouteMode::Master, 0, 4, {}},
+                                model::AfsSettings {true, model::AfsRouteMode::Off, 0, 4, {}}, // never set = MASTER
                                 model::AfsSettings {false, model::AfsRouteMode::Pre, 0, 4, {}}})
         {
             auto p = twoTracks();

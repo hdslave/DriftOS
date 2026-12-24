@@ -76,7 +76,11 @@ inline std::string patternDiff(const model::Pattern& a, const model::Pattern& b)
 // The model without what an export cannot change by design (where the project came from).
 inline void sameProject(const model::Project& a, const model::Project& b)
 {
-    CHECK(a.settings == b.settings);
+    const auto settled = [](auto settings) {
+        settings.afs.routeMode = settings.afs.route(); // OFF = never set
+        return settings;
+    };
+    CHECK(settled(a.settings) == settled(b.settings));
     for (std::size_t s = 0; s < a.scenes.size(); ++s)
     {
         INFO("scene " << s + 1);
@@ -86,7 +90,12 @@ inline void sameProject(const model::Project& a, const model::Project& b)
         CHECK(x.colour == y.colour);
         CHECK(x.bpm == y.bpm);
         CHECK(x.routing == y.routing);
-        CHECK(x.afs.value_or(a.settings.afs) == y.afs.value_or(b.settings.afs)); // none = the project's
+        const auto filter = [](const auto& scene, const auto& project) {
+            auto afs = scene.afs.value_or(project.settings.afs); // none = the project's
+            afs.routeMode = afs.route();
+            return afs;
+        };
+        CHECK(filter(x, a) == filter(y, b));
         CHECK(x.sendFx == y.sendFx);
         CHECK(x.masterFx == y.masterFx);
         for (std::size_t t = 0; t < x.tracks.size(); ++t)
