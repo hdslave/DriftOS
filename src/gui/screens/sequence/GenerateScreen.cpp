@@ -352,11 +352,17 @@ public:
 
     // --- Knob strip (StripOwner): tab tap jumps back to SEQUENCE. WRITE STEPS is the top bar's button, not a knob, so
     // a stray turn cannot rewrite the pattern.
+    void openStep()
+    {
+        host_->state().sequenceEntry = UiState::SequenceEntry::Step;
+        host_->open("track.sequence");
+    }
+
     bool activateStripTab() override
     {
         if (host_ == nullptr)
             return false;
-        host_->open("track.sequence");
+        openStep();
         return true;
     }
 
@@ -594,7 +600,7 @@ private:
             writeSteps(v);
             break;
         case Step:
-            host_->open("track.sequence");
+            openStep();
             break;
         default: break;
         }
@@ -1561,7 +1567,7 @@ private:
         {
             focus_ = Step;
             if (seg == 0)
-                host_->open("track.sequence");
+                openStep();
             else
             {
                 cancelInlineEdit();

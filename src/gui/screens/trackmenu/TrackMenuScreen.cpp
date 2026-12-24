@@ -939,6 +939,14 @@ private:
         auto opens = i == kSeqItem      ? std::string_view("track.sequence")
                      : i == kMotionItem ? std::string_view("track.motion")
                                         : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
+        if (i == kSeqItem && (mode_ == 1 || mode_ == kPluginMode))
+        {
+            const int start = static_cast<int>(std::lround(host_->values().get("seq.noteStart", 0)));
+            if (start == 2)
+                opens = "track.generate";
+            else
+                state().sequenceEntry = start == 0 ? UiState::SequenceEntry::Step : UiState::SequenceEntry::Roll;
+        }
         if (opens == "track.plugin" && ! holdsPlugin())
         {
             host_->open("plugin.select"); // the picker stays on this screen, with no return focus to save

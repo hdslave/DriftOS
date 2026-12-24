@@ -128,6 +128,7 @@ constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // 
 constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
 constexpr std::string_view kRecOffLane[] = {"TURN ON", "LEAVE OFF"}; // domain::Recorder::setOffLaneTurnsOn
 constexpr std::string_view kSequenceFollow[] = {"AUTO", "OFF", "ON"}; // base::SequenceFollow
+constexpr std::string_view kSequenceStart[] = {"STEP", "PIANO ROLL", "GENERATE"};
 constexpr std::string_view kBarMode[] = {"4 BARS", "8 BARS"}; // model::BarMode
 constexpr std::string_view kTouchResponse[] = {"ON TOUCH", "ON RELEASE"}; // gui::UiContext::touchOnRelease
 constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHONES"}; // Engine::setPreviewPhonesOnly
@@ -181,6 +182,7 @@ APP_LABELS(lProgramScope, kProgramScopes)
 APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
 APP_LABELS(lWaveStyle, kWaveStyle)
 APP_LABELS(lRecOffLane, kRecOffLane)
+APP_LABELS(lSequenceStart, kSequenceStart)
 APP_LABELS(lBarMode, kBarMode)
 APP_LABELS(lSequenceFollow, kSequenceFollow)
 APP_LABELS(lTouchResponse, kTouchResponse)
@@ -367,6 +369,7 @@ constexpr Setting kSettings[] = {
     choice("motion.recOffLane", "REC INTO OFF LANE", lRecOffLane, 0),
     // BAR MODE (model/BarMode.h): 8 BARS, patterns of up to 128 steps with SHIFT + BAR for bars 5-8; 4 BARS works as
     // stock, every pattern plays and shows at most its first 64 steps (a longer LENGTH is kept for 8 BARS).
+    choice("seq.noteStart", "MIDI / PLUGIN START VIEW", lSequenceStart, 1),
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)

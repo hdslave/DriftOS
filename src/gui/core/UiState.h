@@ -85,6 +85,9 @@ struct UiState
     bool shift = false; // SHIFT held: fine steps or the strip's SHIFT page (UID-161)
     std::uint64_t stepGesture = 0;
     int stepHeld = 0;   // 1–16 for the held step shown in the knob strip, 0 = none
+    // One entry from TRACK MENU or GENERATE. Other navigation keeps the editor's usual defaults.
+    enum class SequenceEntry { Automatic, Step, Roll };
+    SequenceEntry sequenceEntry = SequenceEntry::Automatic;
     bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
     base::BarSelection bars;
     int stepEntry = 0; // FULL, HALF, PARAM for physical step entry

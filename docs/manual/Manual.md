@@ -368,6 +368,8 @@ Record volume, pan, send, pitch, envelope, insert, GRAIN and WAVE movements exce
 
 ## Edit notes in the piano roll {roll}
 
+**UTILITY > PLAYBACK > SEQUENCE > MIDI / PLUGIN START VIEW** sets which page opens when you select SEQUENCE in TRACK MENU on MIDI and PLUGIN tracks. Choose STEP, PIANO ROLL (default) or GENERATE. Switching pages manually leaves this preference unchanged.
+
 Use ROLL on a MIDI, External Synth or PLUGIN track. Time runs across the page and pitch runs upwards. A vertical stack of notes is a chord.
 
 ![Read the three notes at step 1 vertically. They start together. The yellow bar below shows velocity.](images/roll.png)

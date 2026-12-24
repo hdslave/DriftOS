@@ -250,7 +250,18 @@ int segmentAt(RectF r, int count, float x, float y) noexcept
 class SequenceBody final : public Widget, public StripOwner
 {
 public:
-    explicit SequenceBody(const BodyArgs& a) noexcept : host_(a.host) {}
+    explicit SequenceBody(const BodyArgs& a) noexcept : host_(a.host)
+    {
+        if (host_ == nullptr)
+            return;
+        auto& st = host_->state();
+        if (st.sequenceEntry != UiState::SequenceEntry::Automatic)
+        {
+            rollTrack_ = st.trackScope();
+            rollMode_ = drumRollMode_ = st.sequenceEntry == UiState::SequenceEntry::Roll;
+            st.sequenceEntry = UiState::SequenceEntry::Automatic;
+        }
+    }
 
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
 

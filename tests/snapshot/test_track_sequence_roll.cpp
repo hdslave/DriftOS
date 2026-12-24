@@ -604,3 +604,36 @@ TEST_CASE("Roll offers all-bar quantize, cancel and original timing", "[snapshot
     CHECK(edit.b == 0);
     CHECK(edit.c == -1);
 }
+
+TEST_CASE("TRACK MENU opens the preferred MIDI and plugin editor", "[snapshot][roll][sequence-entry]")
+{
+    for (const int type : {2, 4, 0}) // MIDI, plugin, sample
+    {
+        for (const int start : {-1, 0, 1, 2}) // factory default, STEP, PIANO ROLL, GENERATE
+        {
+            CAPTURE(type, start);
+            RollFixture f;
+            f.seq.noteTrack = type != 0;
+            auto& fx = f.fx;
+            fx.values.set("track.type", fx.shell->state().trackScope(), static_cast<float>(type));
+            if (start >= 0)
+                fx.values.set("seq.noteStart", 0, static_cast<float>(start));
+            REQUIRE(fx.shell->open("track.menu"));
+            fx.settle();
+            f.tap(200, 480);
+            if (fx.shell->current().id == "track.menu")
+                f.tap(200, 480); // first tap focuses the card
+            fx.settle();
+            if (type != 0 && start == 2)
+            {
+                REQUIRE(fx.shell->current().id == "track.generate");
+                f.tap(1060, 180); // explicit STEP never redirects back to GENERATE
+                fx.settle();
+                CHECK(fx.values.get("seq.noteStart", 0) == 2);
+            }
+            REQUIRE(fx.shell->current().id == "track.sequence");
+            const bool roll = type != 0 && (start == -1 || start == 1);
+            CHECK(f.textPresent("ZOOM +") == roll);
+        }
+    }
+}
