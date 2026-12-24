@@ -283,6 +283,16 @@ TEST_CASE("Frame area: MIXER, ANALOG FILTER and BPM/QUANTIZE")
     REQUIRE(r.bus.undo());
     CHECK(r.p().settings.afs.routeMode != model::AfsRouteMode::Post);
 
+    // A stock file may name a track beside a route that was never set: the filter is on MASTER.
+    p = model::newProject();
+    p->settings.afs.sendTrack = 0;
+    r.bus.replaceProject(std::move(p));
+    CHECK(values.get("afs.insertTrack", 0) == 0.0f);
+    values.set("afs.active", 0, 1.0f);
+    CHECK(r.p().settings.afs.enabled);
+    CHECK(r.p().settings.afs.routeMode == model::AfsRouteMode::Master);
+    CHECK(values.get("afs.insertTrack", 0) == 0.0f);
+
     const auto& b = r.view<gui::screens::BpmQuantizeView>("bpmQuantize");
     CHECK(b.recordQuantize == 3); // 1/16 = the default PAD QUANTIZE (STEP)
     REQUIRE(r.cmd("seq.recordQuantize", 0));

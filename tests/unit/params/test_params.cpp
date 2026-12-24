@@ -8,6 +8,7 @@
 #include <cmath>
 #include <set>
 #include <string>
+#include <utility>
 
 using params::ParamId;
 using params::ParamScope;
@@ -61,13 +62,38 @@ TEST_CASE("every lock slot has its parameter, the stock CCs theirs", "[params]")
     CHECK(params::forMidiCc(128) == nullptr);
 }
 
-TEST_CASE("a chord note's own velocity and length exist only as step locks, eight of each", "[params][chord-notes]")
+TEST_CASE("a step can lock its MIDI track's bank and program", "[params][midi]")
+{
+    int number = 113; // files store a slot as its number
+    for (const auto& [slot, id] : {std::pair {model::LockSlot::MidiBankMsb, ParamId::MidiBankMsb},
+                                   std::pair {model::LockSlot::MidiBankLsb, ParamId::MidiBankLsb},
+                                   std::pair {model::LockSlot::MidiProgram, ParamId::MidiProgram}})
+    {
+        const auto* s = params::forLock(slot);
+        REQUIRE(s != nullptr);
+        INFO(s->key);
+        CHECK(static_cast<int>(slot) == number++);
+        CHECK(s->id == id);
+        CHECK(s->has(params::kLockable));
+        CHECK_FALSE(s->has(params::kLockOnly)); // the track has a value of its own
+        CHECK(model::programSlot(slot));
+        CHECK_FALSE(model::noteSlot(slot));
+        CHECK(s->clamp(-1.0) == 0.0);
+        CHECK(s->clamp(200.0) == 127.0);
+    }
+    CHECK_FALSE(model::programSlot(model::LockSlot::NoteLen8));
+    CHECK_FALSE(model::programSlot(model::LockSlot::NoteDelay1));
+}
+
+TEST_CASE("a chord note's own velocity, length and start exist only as step locks, eight of each",
+          "[params][chord-notes]")
 {
     // Files store a slot as its number: these follow STRUM, and nothing before them moved.
     CHECK(static_cast<int>(model::LockSlot::Strum) == 96);
     CHECK(static_cast<int>(model::LockSlot::NoteVel1) == 97);
     CHECK(static_cast<int>(model::LockSlot::NoteLen1) == 105);
-    CHECK(model::kLockSlotCount == 113);
+    CHECK(static_cast<int>(model::LockSlot::NoteDelay1) == 116);
+    CHECK(model::kLockSlotCount == 124);
     CHECK_FALSE(model::ownNoteSlot(model::LockSlot::Strum));
     for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
     {
@@ -75,9 +101,12 @@ TEST_CASE("a chord note's own velocity and length exist only as step locks, eigh
         CHECK(static_cast<int>(model::kNoteLenSlots[i]) == 105 + static_cast<int>(i));
         const auto* velocity = params::forLock(model::kNoteVelSlots[i]);
         const auto* length = params::forLock(model::kNoteLenSlots[i]);
+        const auto* delay = params::forLock(model::kNoteDelaySlots[i]);
+        CHECK(static_cast<int>(model::kNoteDelaySlots[i]) == 116 + static_cast<int>(i));
         REQUIRE(velocity != nullptr);
         REQUIRE(length != nullptr);
-        for (const auto* s : {velocity, length})
+        REQUIRE(delay != nullptr);
+        for (const auto* s : {velocity, length, delay})
         {
             INFO(s->key);
             CHECK(s->has(params::kLockOnly));
@@ -85,11 +114,14 @@ TEST_CASE("a chord note's own velocity and length exist only as step locks, eigh
             CHECK(model::noteSlot(*s->lockSlot)); // note data: AUTOMATION and the freeze treat it as NOTE2–8
             CHECK(model::ownNoteSlot(*s->lockSlot));
         }
-        // A share of the step's velocity keeps its fraction; a length has LENGTH's range.
+        // A share of the step's velocity keeps its fraction; a length goes up to LENGTH's.
         CHECK(velocity->clamp(1.0 / 3.0) == 1.0 / 3.0);
         CHECK(velocity->clamp(1.5) == 1.0);
-        CHECK(length->clamp(0.0) == 0.25);
+        CHECK(length->clamp(0.0) == model::kShortestNote); // a tap, shorter than the knob's quarter step
         CHECK(length->clamp(100.0) == params::spec(ParamId::MidiLength).maxValue);
+        CHECK(delay->clamp(1.0 / 120.0) == 1.0 / 120.0); // one tick of the roll
+        CHECK(delay->clamp(-1.0) == 0.0);
+        CHECK(delay->clamp(9.0) == 8.0); // the end of a 1/4 note step that SWING makes longer
     }
     CHECK(model::ownVelocity(120, 1.0f / 3.0f) == 40);
     CHECK(model::ownVelocity(127, 1.0f) == 127);

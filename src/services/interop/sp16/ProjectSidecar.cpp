@@ -7,6 +7,7 @@
 #include "services/interop/sp16/StockEdits.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/StepMatrix.h"
+#include "services/interop/sp16/StepNotes.h"
 #include "services/store/Bundle.h"
 #include "services/store/ModelCodec.h"
 #include "services/universal/sp16app/TristanSidecar.h"
@@ -187,16 +188,6 @@ bool stockDropsSteps(const model::Pattern& p)
            });
 }
 
-// The analog filter's route is OFF in a scene that never used it. Stock makes it MASTER in every scene that is selected
-// in the first project after power-on.
-bool routeOff(const model::AfsSettings& afs) { return afs.routeMode == model::AfsRouteMode::Off; }
-
-// A scene without settings of its own is exported with the project's.
-const model::AfsSettings& afsOf(const model::Project& project, std::size_t scene)
-{
-    return project.scenes[scene].afs ? *project.scenes[scene].afs : project.settings.afs;
-}
-
 // Whether `stock`, the project as read from a stock file, has stock firmware's replacement for a value of `project`.
 bool replacedByStock(const model::Project& project, const model::Project& stock)
 {
@@ -204,8 +195,6 @@ bool replacedByStock(const model::Project& project, const model::Project& stock)
     forEachStockRewrite(project, stock, [&found](const auto& a, const auto& b, const auto&) {
         found = found || a != b;
     });
-    for (std::size_t s = 0; s < project.scenes.size() && ! found; ++s)
-        found = routeOff(afsOf(project, s)) && ! routeOff(afsOf(stock, s));
     for (std::size_t s = 0; s < project.scenes.size() && ! found; ++s)
         for (std::size_t p = 0; p < project.scenes[s].patterns.size() && ! found; ++p)
             found = stockStepsEmpty(stock.scenes[s].patterns[p]) && ! stockStepsEmpty(project.scenes[s].patterns[p]);
@@ -459,15 +448,21 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
             pattern.printedGenerator = source.printedGenerator;
             pattern.printedStepLfo = source.printedStepLfo;
         }
-        // Every lock the stock file has no word for on its track's kind. The sidecar's own tracks do not repeat the
-        // kind, so a restore takes it from the project read from the stock file.
+        // Every lock the stock file has no word for on its track's kind, and a LENGTH it has only a quarter step for.
+        // The sidecar's own tracks do not repeat the kind, so a restore takes it from the project read from the stock
+        // file.
         const auto& kinds = restore ? to.tracks : from.tracks;
-        for (const auto& lock : source.locks)
+        for (auto lock : source.locks)
+        {
+            const bool exact = exactLength(lock);
+            if (exact || model::ownNoteSlot(lock.slot) || model::programSlot(lock.slot))
+                lock.value = params::clampLock(lock.slot, lock.value);
             if (lock.track < kinds.size() &&
-                (lock.step >= kStepCount || ! stockHoldsLock(kinds[lock.track].type, lock.slot) ||
+                (lock.step >= kStepCount || ! stockHoldsLock(kinds[lock.track].type, lock.slot) || exact ||
                  (lock.slot == model::LockSlot::LfoSpeed &&
                   (model::lfo::extendedSpeed(lock.value) || lock.value != std::round(lock.value)))))
                 pattern.setLock(lock);
+        }
         copyLockEnds(source, pattern, restore);
     }
 }
@@ -509,6 +504,22 @@ SidecarKind sidecarKind(std::span<const std::byte> bytes)
 
 Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, const Node& stock,
                                            model::Project& project, MigrationReport* notes, const char* source);
+
+// The notes' own values from a sidecar of another state of the stock project (StepNotes.h): how many steps got theirs.
+int restoreUneditedSteps(std::span<const std::byte> bytes, model::Project& project)
+{
+    if (sidecarKind(bytes) == SidecarKind::Foreign)
+        return 0;
+    const auto decoded = cbor::decode(bytes);
+    const auto* data = decoded->find("extras");
+    const auto* steps = decoded->find("noteSteps");
+    if (data == nullptr || ! data->isMap() || steps == nullptr)
+        return 0;
+    const auto kept = std::make_unique<model::Project>();
+    store::DecodeReport report;
+    store::fromCbor(*data, *kept, report);
+    return report.damaged == 0 && validPatterns(*kept) ? restoreNoteSteps(*steps, *kept, project) : 0;
+}
 } // namespace
 
 // Besides the settings above, stock keeps effect knobs in single precision and moves a package's samples from the
@@ -537,8 +548,8 @@ void asStockSaves(model::Project& project)
                 clearStockSteps(pattern);
         single(scene.sendFx);
         single(scene.masterFx);
-        if (scene.afs && routeOff(*scene.afs))
-            scene.afs->routeMode = model::AfsRouteMode::Master;
+        if (scene.afs) // earlier exports say OFF: stock changes it in scenes selected in the first project after power-on
+            scene.afs->routeMode = scene.afs->route();
         for (auto& track : scene.tracks)
         {
             leaf(track.playback.sample);
@@ -554,7 +565,7 @@ bool isDriftSidecar(std::span<const std::byte> bytes)
 }
 
 ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
-                                   MigrationReport& report)
+                                   MigrationReport& report, bool sameProject)
 {
     ProjectExtras result;
     const auto apply = [&](std::span<const std::byte> bytes, const char* where) {
@@ -567,6 +578,14 @@ ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte>
             result.restored = true;
         }
         return applied.ok();
+    };
+    const auto keepSteps = [&](std::span<const std::byte> bytes, const char* where) {
+        result.noteSteps = restoreUneditedSteps(bytes, project);
+        if (result.noteSteps > 0)
+            report.add(Severity::Info, where, "notes' own velocity, length and start",
+                       "restored in " + std::to_string(result.noteSteps) + " steps", "their notes are unchanged",
+                       Evidence::Observed);
+        return result.noteSteps > 0;
     };
     // A repacked project still has the other app's original settings. Replaying them before the verified
     // DriftOS copy would turn cleared settings back on. Older projects without that copy layer both as before.
@@ -588,8 +607,10 @@ ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte>
                        "invalid inline settings", Evidence::Observed);
     }
     result.restored = restoreTristanInline(stock, project, &report) > 0;
-    if (! sidecar.empty() && ! nativeFirst)
-        apply(sidecar, "Project sidecar");
+    if (! sidecar.empty() && ! nativeFirst && apply(sidecar, "Project sidecar"))
+        return result;
+    if (! (sameProject && keepSteps(sidecar, "Project sidecar")) && extra != nullptr && extra->t == Var::T::Binary)
+        keepSteps(extra->bin, "DriftOS inline settings");
     return result;
 }
 
@@ -643,7 +664,6 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     {
         alone = std::make_unique<model::Project>();
         alone->scenes.front() = project.scenes[static_cast<std::size_t>(sourceScene)];
-        alone->settings.afs = project.settings.afs;
     }
     const auto& ours = alone ? *alone : project;
     if (! repacked && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
@@ -657,9 +677,6 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     // This app's values of the settings a stock save replaces. Earlier releases ignore them and the second hash.
     auto own = std::make_unique<model::Project>();
     forEachStockRewrite(ours, *own, [](const auto& value, auto& kept, const auto&) { kept = value; });
-    for (std::size_t s = 0; s < ours.scenes.size(); ++s)
-        if (routeOff(afsOf(ours, s)))
-            own->scenes[s].afs = afsOf(ours, s);
     for (std::size_t s = 0; s < ours.scenes.size(); ++s)
         for (std::size_t p = 0; p < ours.scenes[s].patterns.size(); ++p)
             if (const auto& pattern = ours.scenes[s].patterns[p]; stockDropsSteps(pattern))
@@ -696,7 +713,16 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         value.set("stockOffsetUnits", cbor::Value(true));
     if (layout.transport == StockTransportLayout::Stock)
         value.set("stockTransportUnits", cbor::Value(true));
+    auto steps = noteSteps(*extras, *read.value().project);
+    const bool marks = ! steps.empty();
+    if (marks)
+        value.set("noteSteps", std::move(steps));
     auto bytes = cbor::encode(value);
+    if (marks && bytes.size() > kMaxProjectSidecarBytes) // a very full project goes without them
+    {
+        value.map().pop_back();
+        bytes = cbor::encode(value);
+    }
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
     return bytes;
@@ -888,9 +914,6 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
             if (replaced(ours) != ours && value == replaced(ours))
                 value = ours;
         });
-        for (std::size_t s = 0; s < project.scenes.size(); ++s)
-            if (project.scenes[s].afs && own->scenes[s].afs)
-                project.scenes[s].afs = own->scenes[s].afs;
         for (std::size_t s = 0; s < project.scenes.size(); ++s) // an older package's falling saw, see asStockReads
             for (std::size_t t = 0; t < project.scenes[s].tracks.size(); ++t)
                 if (auto& shape = project.scenes[s].tracks[t].lfo.shape;

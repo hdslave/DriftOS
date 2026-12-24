@@ -1195,6 +1195,8 @@ std::uint16_t Engine::stepProducers() noexcept
     const auto& tm = b.timing;
     const auto& pads = router_.padState();
     ribbon_.setSelectedTrack(pads.selected);
+    if (ribbon_.mode() == mod::RibbonMode::Repeat)
+        ribbon_.setGatedTracks(router_.gatedTracks());
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     liveQuant_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
@@ -1224,7 +1226,7 @@ std::uint16_t Engine::stepProducers() noexcept
     sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
     sources_.endOwnNotes(); // after the chase: a note it starts may end in this block
     sequencer_.collect(ctx_, b.timing, router_);
-    slots_.wakeForNotes(router_.pendingEvents()); // many notes: the helper wakes while they are routed and prepared
+    slots_.wakeForNotes(router_.pendingEvents()); // the helper wakes while they are routed and prepared
     const auto top = sequencer_.top();
     sources_.handOver(top.frame, top.ppq, top.wrap, top.midPass, ctx_); // UNFREEZE: from the print to the plug-in
     for (const auto& print : sequencer_.printStarts())

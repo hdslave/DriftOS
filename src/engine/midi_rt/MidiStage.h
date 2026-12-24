@@ -255,8 +255,26 @@ private:
     void endAllHeldFx() noexcept;                                          // all of them (no output: OUT NOTE/CC off)
     void laneOut(int scene, std::uint16_t tracks, std::uint32_t ports, std::int64_t at) noexcept;
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
+    // A bank and program, as a track sends them: the pattern's (PROGRAM PER PATTERN) or the scene's.
+    struct Patch
+    {
+        std::uint8_t msb = 0, lsb = 0, program = 0;
+        friend bool operator==(const Patch&, const Patch&) = default;
+    };
+    struct LockedPatch
+    {
+        Patch patch {};
+        bool on = false; // a step lock selected it: it stays until another does, a recall, PLAY or a pattern change
+        bool check = false; // the track's next step makes sure of its patch: that ended, its channel moved, or it
+                            // was chosen while the track was muted
+    };
+    std::array<LockedPatch, base::kTracks> lockedPatch_ {};
+    Patch storedPatch(int scene, int pattern, int track) const noexcept;
+    bool playsAs1(int scene, int track) const noexcept; // with the AS-1's own messages
+    bool lockPatch(const notes::NoteEvent& e, int scene, int pattern, std::uint32_t ports, std::int64_t at,
+                   bool force) noexcept; // true when a patch went out
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports, std::int64_t at,
-                         std::uint32_t recallPorts, bool force) noexcept;
+                         std::uint32_t recallPorts, bool recall, bool force) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
     void sendCc(std::uint32_t ports, int ch, int cc, int value, std::int64_t at) noexcept;
 

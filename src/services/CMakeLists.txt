@@ -34,6 +34,7 @@ app_module(services
         interop/sp16/ProjectSidecar.cpp
         interop/sp16/PropDesc.cpp
         interop/sp16/StepMatrix.cpp
+        interop/sp16/StepNotes.cpp
         interop/sp16/StockDisk.cpp
         interop/sp16/StockEdits.cpp
         interop/sp16/StockPackage.cpp

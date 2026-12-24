@@ -388,7 +388,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             steps_.patternKey(press, false);
         return;
     case Control::Play:
-        // GATE PLAY: PLAY pressed while the same device holds STOP plays from step 1 until this PLAY is let go.
+        // GATE PLAY: PLAY pressed while the same device holds STOP plays from step 1. The key let go first decides:
+        // PLAY cuts the cue, STOP lets it play on.
         if (press)
         {
             gateSource_.reset();
@@ -410,7 +411,14 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             stopHeld_.set(e.source);
         }
         else if (release)
+        {
             stopHeld_.reset(e.source);
+            if (gateSource_ == e.source)
+            {
+                gateSource_.reset();
+                perf_.latchGate();
+            }
+        }
         return;
     case Control::Rec:
         if ((cap & kCaptureRec) != 0)

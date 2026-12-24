@@ -112,6 +112,7 @@ constexpr RowSpec kSequence[] = {
     {kValue, "PATTERN QUANTIZE", "settings.patternQuantize"},
     {kValue, "BAR MODE", "seq.barMode"},
     {kValue, "SEQUENCE FOLLOW", base::BarSelection::kFollowSetting},
+    {kValue, "NOTE TRACKS OPEN IN", "seq.noteStart"},
     {kValue, "PAD STARTS SEQUENCE", "project.padStartsSequence"},
     {kValue, "PATTERN SWITCH", "scene.switchMode"},
     {kValue, "SCENE BPM", "scene.bpmPolicy"},

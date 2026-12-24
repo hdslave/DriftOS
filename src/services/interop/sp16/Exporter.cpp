@@ -522,7 +522,8 @@ struct Tally
     std::map<std::pair<bool, int>, int> noSlot; // (midi kind, LockSlot) → locks the stock cannot hold
     int changes = 0, cellExtras = 0, clamped = 0, sampleVelocity = 0, invalidTracks = 0;
     int unheld = 0;   // every lock the stock file has no word for; the counts below and noSlot say which
-    int ownNotes = 0; // locks of one chord note's velocity or length
+    int moved = 0;    // steps whose own start is written as an OFFSET lock
+    int ownNotes = 0; // locks of one chord note's velocity, length or start
     int upperNotes = 0, strums = 0, sampleNotes = 0; // chord locks: NOTE5–NOTE8, STRUM, any note on a sample track
 };
 
@@ -600,8 +601,12 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
             }
             if (! midi && cell.velocity != 127)
                 ++tally.sampleVelocity;
-            if (cell.offset != 0 || cell.retrig != 0)
+            if (cell.retrig != 0)
                 ++tally.cellExtras;
+            // A step recorded or moved off the grid holds its start itself, as the stock file's OFFSET does.
+            const model::StepLock moved {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),
+                                         LockSlot::Offset, static_cast<double>(cell.offset),
+                                         model::LockChange::Revert};
 
             // Editing one step re-encodes the entire matrix. Preserve an untouched lock's raw word even if
             // its imported value was clamped or rounded, including any high word paired with it.
@@ -630,6 +635,11 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
                     continue;
                 }
                 const auto* lk = in.lock(step, t, rule.target);
+                if (lk == nullptr && rule.target == LockSlot::Offset && cell.offset != 0 && ! cell.empty())
+                {
+                    lk = &moved;
+                    ++tally.moved;
+                }
                 if (lk == nullptr)
                 {
                     // Older native imports never read these MIDI words. An absent lock there is not a deletion.
@@ -685,7 +695,7 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
                     }
                     case LockCodec::LegacyFlag: break; // only used for reading older files
                     case LockCodec::Fx: setWord(w, std::llround(std::clamp(v, 0.0, 1.0) * kValueFull), tally); break;
-                    case LockCodec::QuarterSteps: setWord(w, std::llround(v * 4.0), tally); break;
+                    case LockCodec::QuarterSteps: setWord(w, std::max(1LL, std::llround(v * 4.0)), tally); break;
                     case LockCodec::Offset:
                     {
                         // 1/48 step. A lock that still holds an earlier import's halved reading keeps the original's
@@ -781,7 +791,7 @@ void afsToIr(const model::AfsSettings& a, ir::B& enabled, ir::S& route, ir::S& s
 {
     const ir::S oRoute = route, oSend = send;
     enabled = a.enabled;
-    route = styled(*spelling(a.routeMode, kAfsRoutes), "DaveSmithRouteMode_", oRoute, true);
+    route = styled(*spelling(a.route(), kAfsRoutes), "DaveSmithRouteMode_", oRoute, true);
     send = styled(*spelling(std::clamp(a.sendMode, 0, 1), kAfsSends), "DaveSmithSendMode_", oSend, true);
     track = a.sendTrack;
 }
@@ -1015,7 +1025,7 @@ void reportTally(Ctx& c, const Tally& t)
                std::string("no stock slot for this parameter on a ") + (key.first ? "MIDI" : "sample") + " track",
                Fw);
     if (t.ownNotes > 0)
-        c.lost("Step locks", std::to_string(t.ownNotes) + " chord-note velocities / lengths", "",
+        c.lost("Step locks", std::to_string(t.ownNotes) + " chord-note velocities, lengths and starts", "",
                "a stock step has one velocity and one length", Fw);
     if (t.upperNotes > 0)
         c.lost("Step locks", std::to_string(t.upperNotes) + " chord notes", "NOTE–NOTE4 only",
@@ -1032,7 +1042,7 @@ void reportTally(Ctx& c, const Tally& t)
         c.lost("Steps", std::to_string(t.sampleVelocity) + " step velocities on sample tracks", "",
                "the stock keeps no per-step velocity there", Fw);
     if (t.cellExtras > 0)
-        c.lost("Steps", std::to_string(t.cellExtras) + " micro-timing / per-step retrigger values", "",
+        c.lost("Steps", std::to_string(t.cellExtras) + " per-step retrigger values", "",
                "these step settings have no stock counterpart", As);
     if (t.clamped > 0)
         c.approx("Step locks", std::to_string(t.clamped) + " values", "nearest stock value",
@@ -1088,7 +1098,7 @@ void countWritten(MigrationReport& r, const model::Project& p, const Samples& sa
         }
     }
     n.droppedLocks += t.unheld;
-    n.locks -= t.unheld;
+    n.locks += t.moved - t.unheld;
     for (const auto& id : ids)
     {
         ++n.samples;

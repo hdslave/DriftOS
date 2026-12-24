@@ -497,6 +497,193 @@ TEST_CASE("a knob turns by touch after 8 px without SHIFT, and with SHIFT while 
     }
 }
 
+TEST_CASE("a SHIFT tap on a held step's lock takes that lock off", "[app][shift-tap][lock]")
+{
+    Rig r;
+    r.open("track.playback");
+    constexpr std::string_view pitch = "playback.pitch", volume = "track.volume";
+    const auto scope = r.shell.state().trackScope();
+    auto& values = r.shell.values();
+    const auto& pattern = r.bus.project().scenes[0].patterns[0];
+    const auto lock = [&](std::string_view k, int step) {
+        float v = 0;
+        return values.lockOf(k, scope, step, v) ? v : -1000.0f;
+    };
+    for (const auto step : {Control::Step3, Control::Step5}) // triggers
+    {
+        r.key(Kind::Press, step);
+        r.key(Kind::Release, step);
+    }
+    values.setLock(pitch, scope, 3, 4);
+    values.setLock(pitch, scope, 5, 7);
+    values.setLock(pitch, scope, 9, 2);
+    values.setLock(volume, scope, 3, 50);
+    const auto track = r.value(pitch);
+    const auto triggers = pattern.cells;
+    const auto undone = r.bus.generation();
+
+    SECTION("on every held step at once, and nothing else")
+    {
+        r.key(Kind::Press, Control::Step3);
+        r.key(Kind::Press, Control::Step5);
+        r.key(Kind::Press, Control::Shift);
+        r.tap(readout(0), {{6, 0}, {15, -10}});
+        CHECK(lock(pitch, 3) == -1000);
+        CHECK(lock(pitch, 5) == -1000);
+        CHECK(lock(pitch, 9) == 2);
+        CHECK(lock(volume, 3) == 50);
+        CHECK(r.value(pitch) == track);
+        SECTION("the step keys leave their triggers")
+        {
+            r.key(Kind::Release, Control::Step3);
+            r.key(Kind::Release, Control::Step5);
+            r.key(Kind::Release, Control::Shift);
+            CHECK(pattern.cells == triggers);
+        }
+        SECTION("one undo brings both back")
+        {
+            REQUIRE(r.bus.undo());
+            CHECK(lock(pitch, 3) == 4);
+            CHECK(lock(pitch, 5) == 7);
+        }
+        SECTION("the same hold can lock it again")
+        {
+            r.key(Kind::Release, Control::Shift);
+            r.turn(Control::Knob1, 1);
+            CHECK(lock(pitch, 3) == lock(pitch, 5));
+            CHECK(lock(pitch, 3) > track);
+        }
+    }
+    SECTION("though SHIFT or the step is let go of just before the finger")
+    {
+        const auto first = GENERATE(Control::Shift, Control::Step3);
+        r.key(Kind::Press, Control::Step3);
+        r.key(Kind::Press, Control::Shift);
+        r.down(readout(0));
+        r.key(Kind::Release, first);
+        CHECK(lock(pitch, 3) == -1000);
+        r.move(3, -40); // the rest of the touch does nothing
+        r.up();
+        r.key(Kind::Release, first == Control::Shift ? Control::Step3 : Control::Shift);
+        CHECK(lock(pitch, 3) == -1000);
+        CHECK(r.value(pitch) == track);
+        CHECK(pattern.cells == triggers);
+    }
+    SECTION("a drag turns the lock finely, as before")
+    {
+        r.key(Kind::Press, Control::Step3);
+        r.key(Kind::Press, Control::Shift);
+        r.tap(readout(0), {{0, -24}, {0, -40}});
+        CHECK(lock(pitch, 3) > 4);
+        CHECK(lock(pitch, 3) < 5);
+        CHECK(r.value(pitch) == track);
+    }
+    SECTION("a long rest that ends with SHIFT first changes nothing, the lock's end mode included")
+    {
+        r.open("home"); // VOLUME, whose lock a plain tap turns from STEP to LATCH
+        r.key(Kind::Press, Control::Step3);
+        r.key(Kind::Press, Control::Shift);
+        r.down(readout(0));
+        r.now += 900;
+        r.key(Kind::Release, Control::Shift);
+        r.up();
+        CHECK(lock(volume, 3) == 50);
+        CHECK(values.lockEndOf(volume, scope, 3) == gui::ParamSource::kLockStep);
+        CHECK(r.bus.generation() == undone);
+    }
+    SECTION("on a knob with no lock, or one that SHIFT gives another control, it takes nothing off")
+    {
+        const bool swapped = GENERATE(false, true); // ATTACK is locked, and SHIFT brings the MOD ENVELOPE's HOLD
+        if (swapped)
+        {
+            r.open("track.ampEnvelope");
+            values.setLock("env.attack", scope, 3, 20);
+        }
+        const auto before = r.bus.generation();
+        r.key(Kind::Press, Control::Step3);
+        r.key(Kind::Press, Control::Shift);
+        r.tap(readout(1), {});
+        r.key(Kind::Release, Control::Step3); // and the step key's release leaves the trigger alone
+        r.key(Kind::Release, Control::Shift);
+        CHECK(r.bus.generation() == before);
+        CHECK(pattern.cells == triggers);
+        CHECK(lock("env.attack", 3) == (swapped ? 20 : -1000));
+    }
+    SECTION("on SHIFT's own page a lock without end modes comes off")
+    {
+        r.open("track.sequence");
+        constexpr std::string_view condition = "seq.condition", offset = "seq.offset"; // OFFSET is on both pages
+        const int column = GENERATE(0, 1);
+        const auto key = column == 0 ? offset : condition;
+        values.setLock(key, scope, 3, 1);
+        REQUIRE(lock(key, 3) == 1);
+        r.key(Kind::Press, Control::Step3);
+        r.key(Kind::Press, Control::Shift);
+        r.tap(readout(column), {});
+        CHECK(lock(key, 3) == -1000);
+        r.key(Kind::Release, Control::Step3);
+        CHECK(pattern.cells == triggers);
+    }
+    SECTION("where a knob is only there with SHIFT, it sets the end of its lock")
+    {
+        REQUIRE(domain::selectFxType(r.bus, 0, 0, 0, model::EffectType::DynamicEq));
+        r.open("track.fx1");
+        constexpr std::string_view mix = "fx1.dynamiceq.mix";
+        values.setLock(mix, scope, 3, 0.5f);
+        REQUIRE(values.lockEndOf(mix, scope, 3) == gui::ParamSource::kLockStep);
+        r.key(Kind::Press, Control::Step3);
+        r.key(Kind::Press, Control::Shift);
+        r.frame();
+        int column = -1;
+        for (int n = 0; n < base::kKnobs; ++n)
+            if (const auto* spec = r.shell.strip().model().columns[static_cast<std::size_t>(n)].spec;
+                spec != nullptr && spec->label == "MIX")
+                column = n;
+        REQUIRE(column >= 0);
+        r.tap(readout(column), {});
+        CHECK(lock(mix, 3) == 0.5f);
+        CHECK(values.lockEndOf(mix, scope, 3) == gui::ParamSource::kLockLatch);
+        r.key(Kind::Release, Control::Step3);
+        CHECK(pattern.cells == triggers);
+    }
+    SECTION("another track under the finger keeps its own locks, a new hold there included")
+    {
+        const bool newHold = GENERATE(false, true);
+        r.key(Kind::Press, Control::Step3);
+        r.key(Kind::Press, Control::Shift);
+        r.down(readout(0));
+        r.now += 900; // longer than a tap: letting go of the step does not end the touch
+        if (newHold)
+            r.key(Kind::Release, Control::Step3);
+        r.shell.selectTrack(2);
+        values.setLock(pitch, r.shell.state().trackScope(), 3, 6);
+        if (newHold)
+            r.key(Kind::Press, Control::Step3);
+        r.up();
+        CHECK(lock(pitch, 3) == 4);
+        float other = 0;
+        REQUIRE(values.lockOf(pitch, r.shell.state().trackScope(), 3, other));
+        CHECK(other == 6);
+    }
+}
+
+TEST_CASE("a step's own notes are no lock to take off", "[app][shift-tap][lock]")
+{
+    NoteRig r;
+    auto& values = r.shell.values();
+    const auto scope = r.shell.state().trackScope();
+    values.setLock("midi.length", scope, 3, 2);
+    values.setLock("track.volume", scope, 3, 50);
+    const auto step = base::stepBit(2);
+    CHECK(values.clearLocks("midi.length", scope, step) == 0);
+    CHECK(values.clearLocks("track.volume", scope, step, false) == 1); // counted only
+    float v = 0;
+    CHECK(values.lockOf("midi.length", scope, 3, v));
+    CHECK(values.lockOf("track.volume", scope, 3, v));
+    CHECK(values.clearLocks("track.volume", scope, step) == 1);
+    CHECK_FALSE(values.lockOf("track.volume", scope, 3, v));
+}
+
 TEST_CASE("MIXER's number chips take a tap that wanders off them: MUTE, and SOLO with SHIFT", "[app][shift-tap]")
 {
     Rig r;

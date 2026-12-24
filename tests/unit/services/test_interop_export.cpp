@@ -313,7 +313,7 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     p->scenes[0].tracks[1].playback.sample = "sha256:abc";
     p->samples.push_back({"sha256:abc", "$Lib/a.wav", "a.wav", {}});
     auto& pat = p->scenes[0].patterns[0];
-    pat.cells[2][0] = {model::Trig::Full, 80, 3, 0};
+    pat.cells[2][0] = {model::Trig::Full, 80, 3, 2};
     pat.setLock({0, 2, LockSlot::LfoPhase, 10.0, model::LockChange::Revert});
     pat.setLock({0, 2, LockSlot::Volume, 10.0, model::LockChange::Glide});
     p->arrangement.sections.push_back({});
@@ -337,7 +337,7 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     CHECK(e.report.headline().starts_with("Exported 16 scenes, 256 tracks"));
     CHECK(e.report.toJson().find("\"direction\": \"export\"") != std::string::npos);
     CHECK(n.steps == 1);
-    CHECK(n.locks == 1);
+    CHECK(n.locks == 2); // VOLUME, and the step's start as OFFSET
     CHECK(n.droppedLocks == 1);
     CHECK(n.samples == 1);
     CHECK(n.samplesMissing == 1);
@@ -368,7 +368,7 @@ TEST_CASE("export: a chord's own note velocities and lengths are one reported lo
     const auto e = exportOf(*p, nullptr);
     const auto text = e.report.toText();
     INFO(text);
-    CHECK(text.find("6 chord-note velocities / lengths") != std::string::npos);
+    CHECK(text.find("6 chord-note velocities, lengths and starts") != std::string::npos);
     CHECK(text.find("a stock step has one velocity and one length") != std::string::npos);
     CHECK(text.find("no stock slot for this parameter") == std::string::npos);
     CHECK(e.report.counts.locks == 0);
@@ -1357,6 +1357,33 @@ TEST_CASE("stock project sidecar: a TIME STRETCH WAVE track exports as OFF and c
     CHECK(position->value == 99);
     REQUIRE(project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::WaveDetune) != nullptr);
     CHECK(project->scenes[0].tracks[5].playback.stretch == model::StretchMode::Off);
+}
+
+TEST_CASE("stock project sidecar keeps the chord notes' own velocities, lengths and starts",
+          "[services][interop][sp16x][chord-notes][roll]")
+{
+    auto source = model::newProject();
+    source->scenes[0].tracks[6].type = model::TrackType::Midi;
+    auto& pattern = source->scenes[0].patterns[0];
+    pattern.cells[6][4].trig = model::Trig::Full;
+    pattern.setLock({4, 6, model::LockSlot::MidiNote, 60});
+    pattern.setLock({4, 6, model::LockSlot::Note2, 4});
+    const std::array own {std::pair {model::LockSlot::NoteVel1, 0.5}, std::pair {model::LockSlot::NoteLen2, 1.25},
+                          std::pair {model::LockSlot::NoteDelay2, 0.375}, std::pair {model::LockSlot::NoteDelay8, 4.5}};
+    for (const auto& [slot, value] : own)
+        pattern.setLock({4, 6, slot, value});
+    const auto stock = exportOf(*source, nullptr);
+    const auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto project = importOf(stock.tree);
+    REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *project));
+    for (const auto& [slot, value] : own)
+    {
+        CAPTURE(static_cast<int>(slot));
+        const auto* back = project->scenes[0].patterns[0].lock(4, 6, slot);
+        REQUIRE(back != nullptr);
+        CHECK(back->value == value);
+    }
 }
 
 TEST_CASE("stock project sidecar keeps the step chance: the track PROBABILITY and its step locks",
@@ -2590,6 +2617,26 @@ Node packaged(const model::Project& project)
 }
 } // namespace
 
+TEST_CASE("stock export: the analog filter is on MASTER until a track is chosen", "[services][interop][stock-save]")
+{
+    const auto project = model::newProject();
+    project->scenes[2].afs = {.enabled = true, .sendTrack = 3}; // a track, but no route
+    project->scenes[4].afs = {.enabled = true, .routeMode = model::AfsRouteMode::Pre, .sendTrack = 5};
+    const auto tree = packaged(*project);
+    REQUIRE(tree.prop("daveSmithRouteMode") != nullptr);
+    CHECK(tree.prop("daveSmithRouteMode")->s == "DaveSmithRouteMode_Master");
+    for (int scene = 0; scene < base::kScenes; ++scene)
+    {
+        INFO("scene " << scene + 1);
+        const auto* data = child(tree, "SceneData" + std::to_string(scene));
+        REQUIRE(data != nullptr);
+        const auto* routing = child(*data, "RoutingData");
+        REQUIRE(routing != nullptr);
+        REQUIRE(routing->prop("daveSmithRouteMode") != nullptr);
+        CHECK(routing->prop("daveSmithRouteMode")->s == (scene == 4 ? "DaveSmithRouteMode_Pre" : "DaveSmithRouteMode_Master"));
+    }
+}
+
 TEST_CASE("stock project sidecar: a project stock firmware saved unedited gets every setting back",
           "[services][interop][sp16x][stock-save]")
 {
@@ -2631,7 +2678,7 @@ TEST_CASE("stock project sidecar: a project stock firmware saved unedited gets e
     CHECK(theirs.patterns[0].lock(0, 1, model::kNoteSlots.back()) != nullptr);
     CHECK(theirs.patterns[7] == ours.patterns[7]);
     REQUIRE(theirs.afs);
-    CHECK(theirs.afs->routeMode == model::AfsRouteMode::Off);
+    CHECK(theirs.afs->routeMode == model::AfsRouteMode::Master);
 
     REQUIRE(back->samples.size() == 1);
     CHECK(back->samples[0].path == "$Ext0/%Smp/[Imported]/Song/kick.wav"); // where stock put it
@@ -2815,12 +2862,9 @@ TEST_CASE("stock project sidecar: values stock replaces are kept for the next im
     auto plain = packaged(*std::make_unique<model::Project>());
     saveAsStock(plain, 0);
     auto project = importOf(plain); // nothing in it is replaced
-    for (auto& scene : project->scenes)
-        scene.afs->routeMode = model::AfsRouteMode::Master;
     SECTION("a pattern length") { project->scenes[2].patterns[4].length = 3; }
     SECTION("an LFO trigger") { project->scenes[2].tracks[5].lfo.triggerOn = model::LfoTriggerOn::Pad; }
     SECTION("steps after LENGTH") { project->scenes[2].patterns[4].cells[1][20].trig = model::Trig::Full; }
-    SECTION("the analog filter's route") { project->scenes[2].afs->routeMode = model::AfsRouteMode::Off; }
     project->origin.format = "sp16-prj"; // with the timing of a stock project, no other setting is kept
     project->origin.sourceVersion = 3;
     auto stock = packaged(*project);
@@ -2837,7 +2881,6 @@ TEST_CASE("stock project sidecar: values stock replaces are kept for the next im
     sameProject(*again, *back);
     CHECK(again->scenes[2].patterns[4] == project->scenes[2].patterns[4]);
     CHECK(again->scenes[2].tracks[5].lfo == project->scenes[2].tracks[5].lfo);
-    CHECK(again->scenes[2].afs == project->scenes[2].afs);
 }
 
 TEST_CASE("stock project sidecar: a delay's numeric second option is hashed as 0.0.7 did, or as 0",
@@ -2889,12 +2932,26 @@ TEST_CASE("stock project sidecar: a delay's numeric second option is hashed as 0
 
 namespace
 {
+// Earlier exports say OFF where the analog filter is on MASTER, and stock leaves that in the scenes it does not show.
+void sayRouteOff(Node& node, int shownScene = -1)
+{
+    int scene = 0;
+    for (auto& [key, value] : node.props)
+        if (key == "daveSmithRouteMode" && value.s == "DaveSmithRouteMode_Master")
+            value.s = "DaveSmithRouteMode_Off";
+    for (auto& child : node.children)
+        if (splitSuffix(child.type).first != "SceneData" || scene++ != shownScene)
+            sayRouteOff(child, shownScene);
+}
+
 // `project` as a package, opened in stock firmware, changed with `edit` there, saved, and opened here with the package's
 // settings. What stock shows must be what stock saved.
 std::unique_ptr<model::Project> editedInStock(const model::Project& project, const std::function<void(model::Project&)>& edit,
-                                              bool shownInStock = true)
+                                              bool shownInStock = true, bool earlierExport = false)
 {
-    const auto package = packaged(project);
+    auto package = packaged(project);
+    if (earlierExport)
+        sayRouteOff(package);
     const auto settings = makeProjectSidecar(project, package, -1, {}, true);
     REQUIRE(settings);
     auto stock = package;
@@ -2903,8 +2960,10 @@ std::unique_ptr<model::Project> editedInStock(const model::Project& project, con
     edit(*changed);
     ExportOptions options;
     options.sampleUrl = [](const model::SampleRef& ref) -> std::optional<std::string> { return ref.path; };
-    const auto saved = exportTree(*changed, nullptr, options);
+    auto saved = exportTree(*changed, nullptr, options);
     REQUIRE(saved);
+    if (earlierExport)
+        sayRouteOff(saved->tree, 0);
     const auto merged = editedSidecar(settings.value(), package, saved->tree, {16, 0.5});
     REQUIRE(merged);
     auto back = importOf(saved->tree);
@@ -3003,22 +3062,35 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
     }
     SECTION("the analog filter")
     {
-        const auto on = open([](Project& q) {
-            q.scenes[0].afs->enabled = true;
-            q.scenes[0].afs->routeMode = AfsRouteMode::Pre;
-        });
-        CHECK(on->scenes[0].afs->routeMode == AfsRouteMode::Pre);
-        const auto master = open([](Project& q) { q.scenes[0].afs->enabled = true; });
-        CHECK(master->scenes[0].afs->routeMode == AfsRouteMode::Master);
-        CHECK(none->scenes[0].afs->routeMode == AfsRouteMode::Off);
+        for (const bool earlier : {false, true})
+        {
+            INFO(earlier);
+            const auto opened = [&](const auto& edit) { return editedInStock(*project, edit, true, earlier); };
+            const auto on = opened([](Project& q) {
+                q.scenes[0].afs->enabled = true;
+                q.scenes[0].afs->routeMode = AfsRouteMode::Pre;
+            });
+            CHECK(on->scenes[0].afs->enabled);
+            CHECK(on->scenes[0].afs->routeMode == AfsRouteMode::Pre);
+            const auto master = opened([](Project& q) { q.scenes[0].afs->enabled = true; });
+            CHECK(master->scenes[0].afs->enabled);
+            const auto untouched = opened([](Project&) {});
+            CHECK(untouched->scenes[0].tracks[4].name == "T4");
+            for (const auto* p : {master.get(), untouched.get()})
+                for (const auto& each : p->scenes)
+                    CHECK(each.afs->route() == AfsRouteMode::Master);
+            CHECK(on->scenes[1].afs->route() == AfsRouteMode::Master);
+        }
     }
     SECTION("the project's analog filter, in scenes without settings of their own")
     {
         const auto filtered = projectToEdit();
         filtered->scenes[0].afs.reset();
         filtered->settings.afs = {.enabled = true, .routeMode = AfsRouteMode::Off, .sendMode = 1, .sendTrack = 3};
-        SECTION("OFF") {}
+        SECTION("never set") {}
         SECTION("PRE") { filtered->settings.afs.routeMode = AfsRouteMode::Pre; }
+        auto expected = filtered->settings.afs;
+        expected.routeMode = expected.route();
         const auto unedited = editedInStock(*filtered, [](Project&) {});
         const auto edited = editedInStock(*filtered, [](Project& q) { q.scenes[0].tracks[4].volume = 7; });
         const auto package = packaged(*filtered);
@@ -3028,12 +3100,12 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         REQUIRE(restoreProjectSidecar(settings.value(), package, *opened));
         for (const auto* p : {unedited.get(), edited.get(), opened.get()})
             for (const auto& each : p->scenes)
-                CHECK(each.afs == filtered->settings.afs);
+                CHECK(each.afs == expected);
         const auto scene = makeProjectSidecar(*filtered, package, 0);
         REQUIRE(scene);
         const auto alone = importOf(package);
         REQUIRE(restoreProjectSidecar(scene.value(), package, *alone));
-        CHECK(alone->scenes[0].afs == filtered->settings.afs);
+        CHECK(alone->scenes[0].afs == expected);
     }
     SECTION("a step")
     {
@@ -3085,6 +3157,48 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         CHECK(track->scenes[0].tracks[1].name == "T1");
         const auto root = open([](Project& q) { q.scenes[0].tracks[1].midi.notes[0] = 50; });
         CHECK(root->scenes[0].tracks[1].midi.notes == std::array {50, 3, 7, 10, 14, 17, 21, 24});
+    }
+    SECTION("a chord whose notes have their own values")
+    {
+        const std::vector<std::pair<LockSlot, double>> values {
+            {LockSlot::NoteVel2, 0.5}, {LockSlot::NoteLen2, 0.3},     {LockSlot::NoteDelay2, 0.5},
+            {LockSlot::NoteLen6, 0.2}, {LockSlot::MidiProgram, 40.0}, {LockSlot::MidiLength, 0.4}}; // 0.5 in stock
+        for (const auto& [slot, value] : values)
+            project->scenes[0].patterns[0].setLock({4, 1, slot, value});
+        const auto kept = [&](const Project& p) {
+            std::vector<LockSlot> slots;
+            for (const auto& [slot, value] : values)
+                if (const auto* lock = p.scenes[0].patterns[0].lock(4, 1, slot);
+                    lock != nullptr && lock->value == value)
+                    slots.push_back(slot);
+            return slots;
+        };
+        const std::vector withoutLengths {LockSlot::NoteVel2, LockSlot::NoteDelay2, LockSlot::MidiProgram};
+        CHECK(kept(*open([](Project&) {})).size() == values.size());
+        const auto longer = open([](Project& q) {
+            REQUIRE(q.scenes[0].patterns[0].lock(4, 1, LockSlot::MidiLength)->value == 0.5);
+            q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiLength, 2});
+        });
+        CHECK(longer->scenes[0].patterns[0].lock(4, 1, LockSlot::MidiLength)->value == 2);
+        CHECK(kept(*longer) == withoutLengths);
+        CHECK(longer->scenes[0].patterns[0].lock(4, 1, LockSlot::NoteLen2) == nullptr);
+        CHECK(fifth(*longer, 4, 1));
+        const auto unlocked = open([](Project& q) { q.scenes[0].patterns[0].clearLock(4, 1, LockSlot::MidiLength); });
+        CHECK(unlocked->scenes[0].patterns[0].lock(4, 1, LockSlot::MidiLength) == nullptr);
+        CHECK(kept(*unlocked) == withoutLengths);
+        const auto louder =
+            open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiVelocity, 33}); });
+        CHECK(louder->scenes[0].patterns[0].lock(4, 1, LockSlot::MidiVelocity)->value == 33);
+        CHECK(kept(*louder).size() == values.size());
+        const auto moved = open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiNote, 50}); });
+        CHECK(kept(*moved).size() == values.size());
+        const auto other = open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::Note3, 5}); });
+        CHECK(kept(*other) == std::vector {LockSlot::MidiProgram, LockSlot::MidiLength}); // the step's, not a note's
+        const auto cleared = open([](Project& q) {
+            q.scenes[0].patterns[0].cells[1][4] = {};
+            std::erase_if(q.scenes[0].patterns[0].locks, [](const auto& l) { return l.step == 4 && l.track == 1; });
+        });
+        CHECK(kept(*cleared).empty());
     }
     SECTION("a cleared track")
     {

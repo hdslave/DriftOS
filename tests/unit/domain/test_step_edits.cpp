@@ -5,15 +5,11 @@
 
 #include "edit/CommandBus.h"
 #include "model/DrumPads.h"
-#include "model/MusicTime.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
 
-#include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <vector>
 
 namespace
 {
@@ -345,9 +341,12 @@ TEST_CASE("domain: pads add to a Foundry step's drums only where asked", "[domai
     CHECK(value(LockSlot::NoteVel3) == -1.0);
     // A drum that the step's PITCH moved stays where it sounded.
     p.setLock({0, 5, LockSlot::Pitch, 2.0});
+    p.setLock({0, 5, LockSlot::NoteDelay1, 0.25});
     REQUIRE(domain::setStepPitches(bus, kAt, base::stepBit(0), bass, model::Trig::Full, base::stepBit(0)) == 1);
     CHECK(value(LockSlot::MidiNote) == 36.0);
     CHECK(value(LockSlot::Note2) == 5.0);
+    CHECK(value(LockSlot::NoteDelay1) == -1.0);
+    CHECK(value(LockSlot::NoteDelay2) == 0.25); // … and when it did
     CHECK(p.lock(0, 5, LockSlot::Pitch) == nullptr);
 }
 
@@ -372,6 +371,7 @@ TEST_CASE("domain: MOTION clears a step's lock, a lane, or every lane of the tra
     CHECK(domain::clearLocks(bus, kAt, volume, 3) == 1);
     CHECK(bus.project().scenes[1].patterns[2].lock(3, 5, model::LockSlot::Volume) == nullptr);
     CHECK(domain::clearLocks(bus, kAt, volume, 3) == 0); // nothing there: no command
+    CHECK(domain::clearLocks(bus, kAt, volume, base::kStepsPerPattern) == 0);
     CHECK(domain::clearLocks(bus, kAt, volume) == 1);
     CHECK(domain::clearAllLocks(bus, kAt) == 2);
     CHECK(bus.project().scenes[1].patterns[2].lock(9, 6, model::LockSlot::Volume) != nullptr);
@@ -427,145 +427,4 @@ TEST_CASE("domain: MOTION lanes past slot 63 (the GRAIN knobs) go to the second 
     const int spread = static_cast<int>(model::LockSlot::GrainSpread);
     CHECK(domain::clearLocks(bus, kAt, spread) == 1);
     CHECK(bus.project().scenes[1].patterns[2].lock(4, 5, model::LockSlot::GrainSpread) == nullptr);
-}
-
-TEST_CASE("domain: quantizeNoteStarts snaps each step to the nearest line of the grid and swing", "[domain]")
-{
-    edit::CommandBus bus;
-    pat(bus).length = 32;
-    auto& c = pat(bus).cells[5];
-    for (int s = 0; s < 6; ++s)
-        c[s] = full(); // steps 0–5 (step 5 stays empty below)
-    c[0].offset = 5;  // 1/32 grid (0, 24, 48 …) → 0
-    c[1].offset = 18; // → +24
-    c[2].offset = 1;
-    pat(bus).setLock({2, 5, model::LockSlot::Offset, 30.0, {}}); // → +24, lock dropped
-    c[3].offset = -10; // → 0
-    c[4].offset = 15;  // → +24
-    c[5] = {};         // an empty step is not a note: untouched
-    c[5].offset = 17;
-    base::StepMask mask;
-    for (int s = 0; s < 6; ++s)
-        mask.set(static_cast<std::size_t>(s));
-    CHECK(domain::snapNoteOffsets(pat(bus), 5, mask, 24, 0) == 5);
-    CHECK(c[0].offset == 0);
-    CHECK(c[1].offset == 24);
-    CHECK(c[2].offset == 24);
-    CHECK(pat(bus).lock(2, 5, model::LockSlot::Offset) == nullptr);
-    CHECK(c[3].offset == 0);
-    CHECK(c[4].offset == 24);
-    CHECK(c[5].offset == 17);
-    CHECK(domain::snapNoteOffsets(pat(bus), 5, mask, 24, 0) == 0); // already on the grid
-
-    // Swing moves every odd grid line by swing % × grid / 2: 1/16 grid, +50 % → +12.
-    edit::CommandBus swung;
-    for (int s = 0; s < 4; ++s)
-        pat(swung).cells[5][s] = full();
-    CHECK(domain::snapNoteOffsets(pat(swung), 5, domain::barSteps(0, 0b1111), 48, 50) == 2);
-    CHECK(pat(swung).cells[5][0].offset == 0);  // step 0: an even grid line
-    CHECK(pat(swung).cells[5][1].offset == 12); // step 1: late
-    CHECK(pat(swung).cells[5][2].offset == 0);
-    CHECK(pat(swung).cells[5][3].offset == 12);
-
-    // The command is one undo step labelled QUANTIZE, and a no-op when nothing moves.
-    edit::CommandBus edit;
-    pat(edit).cells[5][1] = full();
-    pat(edit).cells[5][1].offset = 18;
-    const auto before = pat(edit);
-    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 24, 0) == 1);
-    CHECK(pat(edit).cells[5][1].offset == 24);
-    CHECK(edit.undoLabel() == "QUANTIZE");
-    REQUIRE(edit.undo());
-    CHECK(pat(edit) == before);
-    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 24, 0) == 1);
-    REQUIRE(edit.undo());
-    pat(edit).cells[5][1].offset = 24; // already on the 1/32 grid
-    CHECK(domain::quantizeNoteStarts(edit, kAt, domain::barSteps(0, 0b10), 24, 0) == 0);
-}
-
-TEST_CASE("domain: QUANTIZE to 1/16T puts straight sixteenths on the beat's triplets", "[domain]")
-{
-    constexpr int kTriplet = 32; // 2/3 of a 1/16 step
-    edit::CommandBus bus;
-    auto& p = pat(bus);
-    p.length = 32;
-    const auto offsets = [&](int from, int count) {
-        std::vector<int> out;
-        for (int s = from; s < from + count; ++s)
-            out.push_back(p.cells[5][static_cast<std::size_t>(s)].offset);
-        return out;
-    };
-    const auto reset = [&](int from, int count) {
-        for (int s = from; s < from + count; ++s)
-            p.cells[5][static_cast<std::size_t>(s)] = full();
-    };
-    const auto snap = [&](int swing = 0) {
-        return domain::snapNoteOffsets(p, 5, domain::barSteps(0, 0xFFFF), kTriplet, swing);
-    };
-
-    // Steps at 0, 48, 96, 144: the lines are 0, 32, 64, 96 …; 48 and 144 lie half way and go to the later one.
-    reset(0, 8);
-    CHECK(snap() == 4);
-    CHECK(offsets(0, 8) == std::vector {0, 16, 0, 16, 0, 16, 0, 16});
-    CHECK(snap() == 0); // on the grid now
-    // Played early instead, the same note takes the earlier line.
-    p.cells[5][1].offset = -3;
-    CHECK(snap() == 1);
-    CHECK(p.cells[5][1].offset == -16);
-
-    // The lines start with the track's loop.
-    reset(0, 8);
-    p.loops.start[5] = 1;
-    p.loops.length[5] = 6;
-    CHECK(snap() == 4);
-    CHECK(offsets(1, 6) == std::vector {0, 16, 0, 16, 0, 16});
-    p.loops.start[5] = p.loops.length[5] = 0;
-
-    // A track at another RATE: the lines keep their note value, so its own triplet steps are on them already and a
-    // 1/32 step (24 apart) goes to the nearest.
-    reset(0, 8);
-    p.loops.rate[5] = model::TrackRate::SixteenthTriplet;
-    CHECK(snap() == 0);
-    p.loops.rate[5] = model::TrackRate::ThirtySecond;
-    CHECK(snap() == 6);
-    CHECK(offsets(0, 4) == std::vector {0, 8, 16, -8});
-    p.loops.rate[5] = model::TrackRate::Sixteenth;
-
-    // Swing moves the odd lines (32, 96, 160 …) later: +50 % of half a line, 8.
-    for (int s = 4; s < 8; ++s)
-        p.cells[5][static_cast<std::size_t>(s)] = {};
-    reset(0, 4);
-    p.cells[5][1].offset = -10;
-    CHECK(snap(50) == 3);
-    CHECK(offsets(0, 4) == std::vector {0, -8, 8, 24}); // 0, 40, 104, 168
-}
-
-TEST_CASE("domain: QUANTIZE keeps every note within its step's OFF SET range", "[domain]")
-{
-    edit::CommandBus bus;
-    auto& p = pat(bus);
-    p.length = 16;
-    base::StepMask all;
-    all.set();
-    for (const int grid : {48, 24, 32})
-        for (int swing = -50; swing <= 50; swing += 10)
-            for (int offset = -model::musictime::kMaxOffset; offset <= model::musictime::kMaxOffset; ++offset)
-            {
-                for (int s = 0; s < p.length; ++s)
-                {
-                    p.cells[5][static_cast<std::size_t>(s)] = full();
-                    p.cells[5][static_cast<std::size_t>(s)].offset = static_cast<std::int8_t>(offset);
-                }
-                (void)domain::snapNoteOffsets(p, 5, all, grid, swing);
-                const int late = static_cast<int>(std::lround(swing * grid / 200.0));
-                for (int s = 0; s < p.length; ++s)
-                {
-                    const int at = p.cells[5][static_cast<std::size_t>(s)].offset, time = s * 48 + at;
-                    const bool even = ((time % (2 * grid)) + 2 * grid) % (2 * grid) == 0;
-                    const bool odd = (((time - grid - late) % (2 * grid)) + 2 * grid) % (2 * grid) == 0;
-                    CAPTURE(grid, swing, offset, s, at);
-                    REQUIRE(std::abs(at) <= model::musictime::kMaxOffset);
-                    REQUIRE((even || odd));
-                }
-            }
 }

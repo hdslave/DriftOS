@@ -198,33 +198,45 @@ void TrackSlots::wakeHelper() noexcept
 void TrackSlots::wakeForNotes(std::span<const notes::NoteEvent> pending) noexcept
 {
     if (split_ == HelperSplit::Adaptive && forkJoin_ != nullptr && sources_ != nullptr && notesNeedHelper(pending))
-        forkJoin_->wake();
+        forkJoin_->expect();
 }
 
-bool TrackSlots::notesNeedHelper(std::span<const notes::NoteEvent> pending) noexcept
+bool TrackSlots::notesNeedHelper(std::span<const notes::NoteEvent> pending) const noexcept
 {
-    if (pending.size() * kNoteStartUs < kMinimumWorkUs)
-        return false;
     std::uint32_t starting = 0;
     for (const auto& e : pending)
         if (e.kind == notes::NoteKind::On)
             starting |= 1u << (e.track & (kTracks - 1));
-    return static_cast<unsigned>(std::popcount(starting)) * kNoteStartUs >= kMinimumWorkUs;
+    if (mixer_ != nullptr)
+        starting &= ~static_cast<std::uint32_t>(mixer_->stepsMutedMask()); // the router drops their steps
+    for (auto m = starting; m != 0; m &= m - 1)
+        if (const int t = std::countr_zero(m); sources_->type(t) != notes::TrackType::Sample)
+            starting &= ~(1u << t);
+    return worthFork(starting);
 }
 
-// planAdaptive's rule for the least work worth a fork, before the block's tracks are weighed.
 bool TrackSlots::startsNeedHelper() const noexcept
 {
     if (split_ != HelperSplit::Adaptive || sources_ == nullptr)
         return false;
-    unsigned notesUs = 0;
+    std::uint32_t starting = 0;
     for (int t = 0; t < kTracks; ++t)
         if (std::as_const(*sources_).sample(t).hasPendingStarts())
-        {
-            notesUs += kNoteStartUs;
-            if (((weighed_ >> t) & 1u) == 0) // from silence: its render is not in the last block's work either
-                notesUs += knownCostUs(track_[static_cast<std::size_t>(t)].costUs);
-        }
+            starting |= 1u << t;
+    return worthFork(starting);
+}
+
+// planAdaptive's rule for the least work worth a fork, before the block's tracks are weighed.
+bool TrackSlots::worthFork(std::uint32_t starting) const noexcept
+{
+    unsigned notesUs = 0;
+    for (auto m = starting; m != 0; m &= m - 1)
+    {
+        const int t = std::countr_zero(m);
+        notesUs += kNoteStartUs;
+        if (((weighed_ >> t) & 1u) == 0) // from silence: its render is not in the last block's work either
+            notesUs += knownCostUs(track_[static_cast<std::size_t>(t)].costUs);
+    }
     return notesUs != 0 && steadyUs_ + notesUs >= kMinimumWorkUs;
 }
 
@@ -538,6 +550,8 @@ void TrackSlots::process(BlockBuffers& b, const Hooks& hooks, bool idle) noexcep
     {
         b.activeTracks = 0;
         previousHelper_ = 0;
+        if (worker)
+            forkJoin_->release();
         if (worker && split_ == HelperSplit::Adaptive)
         {
             hosted_ = helperHome_ = started_ = weighed_ = 0;
@@ -556,7 +570,10 @@ void TrackSlots::process(BlockBuffers& b, const Hooks& hooks, bool idle) noexcep
             if (plan.fork)
                 forkJoin_->share(&TrackSlots::itemJob, this, plan.mine, plan.pinned, plan.shared, pairs ? 2 : 1);
             else
+            {
+                forkJoin_->release();
                 job(this, kAllTracks);
+            }
         }
         else
         {

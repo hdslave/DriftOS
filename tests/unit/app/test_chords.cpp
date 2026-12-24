@@ -674,7 +674,7 @@ TEST_CASE("ROLL edits the eighth pitch of a step chord independently", "[app][ch
     host.touch({hal::TouchEvent::Kind::Up, 680, 207}, now++);
     frame();
     using enum hal::ControlEvent::Kind;
-    for (int i = 0; i < base::kMidiNotesPerStep; ++i)
+    for (int i = 0; i < 1 + base::kMidiNotesPerStep; ++i) // the chord, then each note
     {
         host.control({Press, hal::step(2)}, now++);
         host.control({Release, hal::step(2)}, now++);
@@ -685,7 +685,7 @@ TEST_CASE("ROLL edits the eighth pitch of a step chord independently", "[app][ch
     frame();
     const auto& pattern = bus.project().scenes[0].patterns[0];
     REQUIRE(pattern.lock(1, 0, model::kNoteSlots[7]));
-    CHECK(pattern.lock(1, 0, model::kNoteSlots[7])->value == 36);
+    CHECK(pattern.lock(1, 0, model::kNoteSlots[7])->value == 25); // a semitone per detent
     CHECK(pattern.lock(1, 0, model::kNoteSlots[6])->value == 21);
     CHECK(pattern.lock(1, 0, model::kNoteSlots[0])->value == 48);
 }

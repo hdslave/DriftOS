@@ -152,6 +152,7 @@ struct Settings
 {
     Bytes bytes;
     std::string note; // for the import report, when they come from a package
+    bool otherProject = false; // PrjBundleOptions::otherProject
 };
 
 // Stock firmware opens a package and saves it as a .prj without the settings that only the package has. They come from
@@ -258,7 +259,7 @@ Settings settingsFor(const fs::path& prj, std::span<const std::byte> bytes, Byte
     if (! best.bytes.empty())
         return best;
     if (own.empty() && ! named.empty()) // the import reports why they do not apply
-        return {std::move(named.front().settings), {}};
+        return {std::move(named.front().settings), {}, true};
     return {std::move(own), {}};
 }
 
@@ -346,6 +347,7 @@ Result<PrjBundleImport> importPrjFile(const fs::path& prj, const fs::path& bundl
         auto settings = settingsFor(prj, bytes.value(), std::move(sidecar.value()), o.disk.volumes);
         sidecar = std::move(settings.bytes);
         o.settingsNote = std::move(settings.note);
+        o.otherProject = settings.otherProject;
     }
     return importPrjBytes(bytes.value(), prj.filename().string(), bundle, o, sidecar.value());
 }
@@ -368,11 +370,12 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
     const auto& extensionTree = sidecarTree != nullptr ? *sidecarTree : tree.value();
     if (sidecar.size() > kMaxProjectSidecarBytes)
         return Result<PrjBundleImport>::failure("The project sidecar exceeds its size limit");
-    const auto extensions = restoreProjectExtras(extensionTree, sidecar, p, im.value().report);
+    const auto extensions =
+        restoreProjectExtras(extensionTree, sidecar, p, im.value().report, ! options.otherProject);
     std::vector<std::byte> extra;
-    if (extensions.restored)
+    if (extensions.restored || extensions.noteSteps > 0)
     {
-        if (! options.settingsNote.empty())
+        if (extensions.restored && ! options.settingsNote.empty())
             im.value().report.add(Severity::Info, "DriftOS settings", "not in the stock file", "restored", options.settingsNote,
                                   Evidence::Observed);
         auto rebased = makeProjectSidecar(p, tree.value(), -1, extensions.layout);

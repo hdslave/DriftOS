@@ -119,9 +119,7 @@ public:
         if (key == "afs.active")
         {
             a.enabled = v != 0;
-            if (a.enabled && a.routeMode == model::AfsRouteMode::Off)
-                a.routeMode = a.sendTrack < 0 ? model::AfsRouteMode::Master
-                                              : (cfg.postFx ? model::AfsRouteMode::Post : model::AfsRouteMode::Pre);
+            a.routeMode = a.route();
         }
         else if (key == "afs.insertTrack")
         {

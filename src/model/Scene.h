@@ -23,10 +23,12 @@ struct SceneRouting // RoutingData
 struct AfsSettings // the analog filter send (stock DaveSmith*): per project and per scene (A p.24)
 {
     bool enabled = false;
-    AfsRouteMode routeMode = AfsRouteMode::Off;
+    AfsRouteMode routeMode = AfsRouteMode::Off; // OFF = never set: read it through route()
     int sendMode = 0;
     int sendTrack = -1; // −1 = none
     Unknown unknown {};
+    // MASTER until a track is chosen, as the stock software makes it. No screen offers OFF.
+    AfsRouteMode route() const noexcept { return routeMode == AfsRouteMode::Off ? AfsRouteMode::Master : routeMode; }
     friend bool operator== (const AfsSettings&, const AfsSettings&) = default;
 };
 

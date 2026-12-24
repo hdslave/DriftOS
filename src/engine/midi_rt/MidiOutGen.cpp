@@ -37,12 +37,30 @@ float lockOr(const notes::NoteEvent& e, LockSlot slot, float fallback) noexcept
         return v;
     return fallback;
 }
+// A sequencer step's own note: what can select a patch.
+bool selectsPatch(const notes::NoteEvent& e) noexcept
+{
+    return e.source == notes::NoteSource::Sequencer && ! e.chordMember &&
+           (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half);
+}
+bool hasPatchLock(const notes::NoteEvent& e) noexcept
+{
+    static constexpr auto kPatchLocks = [] { // in LockSet::maskHi
+        std::uint64_t mask = 0;
+        for (const auto slot : {LockSlot::MidiBankMsb, LockSlot::MidiBankLsb, LockSlot::MidiProgram})
+            mask |= std::uint64_t {1} << (static_cast<int>(slot) - notes::LockSet::kWordSlots);
+        return mask;
+    }();
+    return e.locks != nullptr && e.locks->values != nullptr && (e.locks->maskHi & kPatchLocks) != 0;
+}
 bool isNoteOut(model::TrackType t) noexcept { return t == model::TrackType::Midi || t == model::TrackType::As1; }
 
 std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, const TxTrack& track, bool mono) noexcept
 {
     if (e.absoluteNote >= 0)
         return {e.absoluteNote, -1, -1, -1, -1, -1, -1, -1};
+    if (e.notesLater)
+        return {-1, -1, -1, -1, -1, -1, -1, -1};
     const int root = lockOr(e, LockSlot::MidiNote, static_cast<int>(track.notes[0])) + e.semitones;
     const int count = mono ? kAs1Tx.maxNotes : kGenericTx.maxNotes;
     std::array<int, base::kMidiNotesPerStep> pitches {-1, -1, -1, -1, -1, -1, -1, -1};
@@ -62,17 +80,13 @@ double stepFrames(double bpm, double sampleRate) noexcept
 {
     return 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate;
 }
-// The own velocities and lengths of a step's chord notes, for a trigger at `velocity`: one test for a step without any.
+// The own velocities, lengths and starts of a step's chord notes, for a trigger at `velocity`: one test for a step
+// without any.
 // A strummed chord's event is one note of it and brings its own (NoteEvent::memberVelocity, memberLength).
 notes::OwnNotes ownNotes(const notes::NoteEvent& e, int velocity, double bpm, double sampleRate) noexcept
 {
-    static constexpr auto kOwnLocks = [] { // in LockSet::maskHi
-        std::uint64_t mask = 0;
-        for (std::size_t i = 0; i < model::kNoteSlots.size(); ++i)
-            for (const auto slot : {model::kNoteVelSlots[i], model::kNoteLenSlots[i]})
-                mask |= std::uint64_t {1} << (static_cast<int>(slot) - notes::LockSet::kWordSlots);
-        return mask;
-    }();
+    static constexpr auto kOwnLocks =
+        notes::highBits(model::kNoteVelSlots) | notes::highBits(model::kNoteLenSlots) | notes::kDelayLocks;
     notes::OwnNotes own;
     if (e.locks == nullptr || (e.locks->maskHi & kOwnLocks) == 0 || e.locks->values == nullptr || e.absoluteNote >= 0)
         return own;
@@ -87,6 +101,9 @@ notes::OwnNotes ownNotes(const notes::NoteEvent& e, int velocity, double bpm, do
             // Rounded down, as the step's own LENGTH is: it ends no later than a step that starts there.
             own.lengths[i] =
                 std::max(1, static_cast<std::int32_t>(static_cast<double>(v) * framesPerStep + 1e-6));
+        if (e.locks->get(static_cast<int>(model::kNoteDelaySlots[i]), v))
+            own.delays[i] = static_cast<std::int32_t>(static_cast<double>(v) * framesPerStep + 1e-6);
+        own.delayed |= own.delays[i] > 0;
     }
     return own;
 }
@@ -203,8 +220,73 @@ void MidiStage::sendControl(std::uint32_t ports, int ch, const TxControl& contro
     }
 }
 
+MidiStage::Patch MidiStage::storedPatch(int scene, int pattern, int track) const noexcept
+{
+    using Program = model::PatternMidiProgram;
+    const auto t = static_cast<std::size_t>(track & kTracksMask);
+    const auto& tx = tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][t];
+    const auto* pd = programPerPattern_ && pattern >= 0 ? engine_->sequencer().installed(scene, pattern) : nullptr;
+    const auto selected = pd != nullptr ? pd->midiPrograms[t] : Program {};
+    return {static_cast<std::uint8_t>(Program::resolve(selected.bankMsb, tx.bankMsb)),
+            static_cast<std::uint8_t>(Program::resolve(selected.bankLsb, tx.bankLsb)),
+            static_cast<std::uint8_t>(Program::resolve(selected.program, tx.program))};
+}
+
+bool MidiStage::playsAs1(int scene, int track) const noexcept
+{
+    return tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(track & kTracksMask)]
+               .as1Profile &&
+           engine_->router().settings(scene, track).type == model::TrackType::As1;
+}
+
+// BANK MSB / BANK LSB / PROG CHANGE step locks: the patch goes out just before the step's notes, the fields the step
+// leaves free from the stored patch. The synth then keeps it: the steps after it send nothing until another one locks a
+// patch, or a recall, PLAY or a pattern change ends it and the track's next step brings the stored patch back. A
+// channel that has the patch already gets nothing, so a loop does not reload the synth.
+bool MidiStage::lockPatch(const notes::NoteEvent& e, int scene, int pattern, std::uint32_t ports, std::int64_t at,
+                          bool force) noexcept
+{
+    auto& held = lockedPatch_[static_cast<std::size_t>(e.track & kTracksMask)];
+    const bool locks = hasPatchLock(e);
+    if (! locks && ! held.check)
+        return false;
+    auto patch = held.patch;
+    if (locks || ! held.on)
+    {
+        patch = storedPatch(scene, pattern, e.track);
+        patch.msb = static_cast<std::uint8_t>(lockOr(e, LockSlot::MidiBankMsb, static_cast<int>(patch.msb)));
+        patch.lsb = static_cast<std::uint8_t>(lockOr(e, LockSlot::MidiBankLsb, static_cast<int>(patch.lsb)));
+        patch.program = static_cast<std::uint8_t>(lockOr(e, LockSlot::MidiProgram, static_cast<int>(patch.program)));
+    }
+    held = {patch, locks || held.on, ports == 0};
+    const bool as1 = playsAs1(scene, e.track);
+    const auto& profile = as1 ? kAs1Tx : kGenericTx;
+    const int ch = (outChannel_[static_cast<std::size_t>(e.track & kTracksMask)] - 1) & (kChannels - 1);
+    std::uint32_t sent = 0;
+    for (auto left = ports; left != 0; left &= left - 1)
+    {
+        const int p = std::countr_zero(left);
+        outSched_.forgetPrograms(p, hub_.takeUnknownPrograms(p));
+        if (! force && outSched_.hasProgram(p, ch, as1, patch.msb, patch.lsb, patch.program))
+            continue; // … unless another track on the channel, or a port plugged in since, changed it
+        outSched_.bankProgram(p, ch, std::span(profile.preamble).first(static_cast<std::size_t>(profile.numPreamble)),
+                              patch.msb, patch.lsb, patch.program, at, e.track);
+        ccCache_[static_cast<std::size_t>(p)][static_cast<std::size_t>(ch)].fill(-1); // the new patch has its own
+        sent |= 1u << p;
+    }
+    if (sent == 0)
+        return false;
+    // … and its own mix: the configured mixer controls go out again after it.
+    for (std::size_t t = 0; t < mixerSent_.size(); ++t)
+        if (((outChannel_[t] - 1) & (kChannels - 1)) == ch)
+            for (auto& control : mixerSent_[t])
+                control.ports &= ~sent;
+    nextMixerFrame_ = blockStart_;
+    return true;
+}
+
 void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports, std::int64_t at,
-                                std::uint32_t recallPorts, bool force) noexcept
+                                std::uint32_t recallPorts, bool recall, bool force) noexcept
 {
     const auto retry = outSched_.takeProgramRetries();
     ports &= hub_.outputMask();
@@ -221,9 +303,6 @@ void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t por
 
     std::array<std::uint32_t, kChannels> recalledPorts {};
     std::uint16_t genericChannels = 0;
-    const auto* pattern = programPerPattern_
-                              ? engine_->sequencer().installed(scene, engine_->buffers().timing.pattern)
-                              : nullptr;
     for (int t = 0; t < base::kTracks; ++t)
     {
         if ((mask >> t & 1u) == 0)
@@ -231,13 +310,10 @@ void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t por
         const auto ti = static_cast<std::size_t>(t);
         const auto ch = static_cast<std::size_t>(outChannel_[ti] - 1);
         const auto bit = 1u << ch;
-        const auto& tx = tracks_[static_cast<std::size_t>(scene)][ti];
-        const auto selected = pattern != nullptr ? pattern->midiPrograms[ti] : model::PatternMidiProgram {};
-        using Program = model::PatternMidiProgram;
-        const auto msb = static_cast<std::uint8_t>(Program::resolve(selected.bankMsb, tx.bankMsb));
-        const auto lsb = static_cast<std::uint8_t>(Program::resolve(selected.bankLsb, tx.bankLsb));
-        const auto program = static_cast<std::uint8_t>(Program::resolve(selected.program, tx.program));
-        const bool as1 = tx.as1Profile && engine_->router().settings(scene, t).type == model::TrackType::As1;
+        const auto stored = storedPatch(scene, engine_->buffers().timing.pattern, t);
+        // A retry of a full queue and a port plugged in get what the track plays: a step lock's patch while it holds.
+        const auto [msb, lsb, program] = ! recall && lockedPatch_[ti].on ? lockedPatch_[ti].patch : stored;
+        const bool as1 = playsAs1(scene, t);
         const auto& profile = as1 ? kAs1Tx : kGenericTx;
         // One synth channel can hold one program. Avoid intermediate AS-1 recalls on automatic changes.
         const bool automaticAs1 = as1 && !force;
@@ -250,7 +326,7 @@ void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t por
             {
                 if (held || (changedOnly && (lastTrack[ch] != t ||
                     ((genericChannels & bit) == 0 &&
-                     outSched_.matchesAs1Program(p, static_cast<int>(ch), msb, lsb, program)))))
+                     outSched_.hasProgram(p, static_cast<int>(ch), true, msb, lsb, program)))))
                     continue;
             }
             else if (retry[static_cast<std::size_t>(p)][ch] != t + 1)
@@ -371,6 +447,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     if (ctx.startedThisBlock)
         startedOnce_ = true;
     const auto& timing = engine_->buffers().timing;
+    const int oldPattern = lastPattern_;
     const bool patternChanged = programPerPattern_ && timing.pattern != lastPattern_;
     lastPattern_ = timing.pattern;
     if ((sceneChanged || patternChanged || ctx.startedThisBlock) && ccResend_ == CcResend::OnChange)
@@ -387,8 +464,34 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         bankPending_ = false;
     }
     const auto recallPorts = recall ? activePorts : newProgramPorts;
+    // A step that locks its patch on the frame of a recall sends the one patch: the synth loads no other before it.
+    std::uint16_t lockedAtRecall = 0;
+    if (recall && ! loadingPrograms_ && out_[static_cast<std::size_t>(Enable::NoteCc)])
+        for (const auto& e : router.performanceEvents())
+            if (selectsPatch(e) && hasPatchLock(e) && blockStart_ + e.frame == recallFrame &&
+                ((audible >> e.track) & 1u) != 0)
+                lockedAtRecall = static_cast<std::uint16_t>(lockedAtRecall | (1u << e.track));
     if (! loadingPrograms_ && (recall || recallPorts != 0 || outSched_.hasProgramRetries()))
-        sendBankProgram(scene, mask, activePorts, recallFrame, recallPorts, forceProgram);
+        sendBankProgram(scene, static_cast<std::uint16_t>(mask & ~lockedAtRecall), activePorts, recallFrame,
+                        recallPorts, recall, forceProgram);
+    // Their steps' patches end there. Without a recall PLAY and a pattern change end them too, and the track's next
+    // step brings its own back: a pattern sounds the same whatever played before it.
+    const bool recalled = recall && ! loadingPrograms_, turned = ctx.startedThisBlock || timing.pattern != oldPattern;
+    const auto lockEnd = recalled || ctx.startedThisBlock || ! timing.boundary.has ? recallFrame
+                                                                                  : blockStart_ + timing.boundary.frame;
+    auto ending = static_cast<std::uint16_t>(recalled ? mask : turned ? 0xFFFFu : 0u);
+    if (as1SceneProgram_ == As1SceneProgram::Hold && ! forceProgram) // … but an AS-1 that takes no recall keeps its own
+        for (int t = 0; t < base::kTracks; ++t)
+            if (playsAs1(scene, t))
+                ending = static_cast<std::uint16_t>(ending & ~(1u << t));
+    const auto endLocks = [&](std::uint32_t tracks) noexcept {
+        for (auto left = tracks & ending; left != 0; left &= left - 1)
+        {
+            auto& held = lockedPatch_[static_cast<std::size_t>(std::countr_zero(left))];
+            held = {{}, false, ! recalled && (held.on || held.check)};
+        }
+        ending = static_cast<std::uint16_t>(ending & ~tracks);
+    };
     if (! out_[static_cast<std::size_t>(Enable::NoteCc)]) // OUT NOTE/CC (A.1)
     {
         endKeyboardOut(-1, true);
@@ -398,11 +501,13 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         activeAudition_ = 0;
         auditionTrack_ = -1;
         stripRows_ = {};
+        endLocks(ending);
         return;
     }
 
     mixerActive_ = true;
-    sendMixer(scene, mask, ports, recallFrame);
+    sendMixer(scene, static_cast<std::uint16_t>(mask & ~lockedAtRecall), ports, recallFrame);
+    std::int64_t patchedAt = -1; // the last patch a step sent
     for (const auto& e : router.performanceEvents())
     {
         const int t = e.track;
@@ -417,6 +522,22 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                 auditionTrack_ = -1;
             }
             continue;
+        }
+        // A step's patch first: also a muted track's, which then waits for its next step that sounds.
+        if (! loadingPrograms_ && ((mask >> t) & 1u) != 0 && selectsPatch(e))
+        {
+            const bool after = at >= recallFrame;
+            if (at >= lockEnd)
+                endLocks(1u << t);
+            const int from = engine_->midiSceneAt(e.frame),
+                      pattern = after || oldPattern < 0 ? timing.pattern : oldPattern;
+            // The recall left this one to the step. Like the recall, it reloads a patch an AS-1 has only when ALWAYS.
+            const bool reloads = forceProgram || as1SceneProgram_ == As1SceneProgram::Always || ! playsAs1(from, t);
+            const bool recalls = after && ((lockedAtRecall >> t) & 1u) != 0 && reloads;
+            const auto heard = ((audible >> t) & 1u) != 0 ? activePorts : 0u;
+            if ((from == scene || isNoteOut(router.settings(from, t).type)) &&
+                lockPatch(e, from, pattern, heard, at, recalls))
+                patchedAt = at;
         }
         if (e.stripKey || ! (audible >> t & 1u))
             continue;
@@ -564,29 +685,46 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             *pad = {played, ports, e.noteId, t, static_cast<std::uint8_t>(ch), s.padAftertouchMode, 0};
         }
     }
+    endLocks(ending);
     midiFxOut(ports, audible);
+    // A step's patch brings its own mix, so ours goes out again. After the notes: on a serial port each message holds
+    // up the ones behind it, and a mix is not worth a late attack.
+    if (patchedAt >= 0)
+        sendMixer(scene, mask, ports, patchedAt);
     laneOut(scene, audible, ports, recallFrame);
 }
 
 notes::Attack MidiStage::attack(const notes::NoteEvent& e, int scene, model::TrackType type, double bpm) const noexcept
 {
     const auto& s = track(scene, e.track);
-    const int ticks = lockOr(e, LockSlot::Strum, s.strum);
-    if (! ticks || e.absoluteNote >= 0 || e.source == notes::NoteSource::Midi)
+    int ticks = lockOr(e, LockSlot::Strum, s.strum);
+    if ((! ticks && ! notes::hasOwnStarts(e.locks)) || e.absoluteNote >= 0 || e.source == notes::NoteSource::Midi)
         return {};
     if (type == model::TrackType::Plugin)
-        return {pitchesOf(e, s, false), ticks, e.velocity, 0,
-                ownNotes(e, e.velocity, bpm, sampleRate_)};
-    const auto play = notePlay(e, scene, bpm);
-    if (type == model::TrackType::As1 && s.as1Profile && play.length > 0)
     {
-        // An explicit arpeggio uses separate gates on the monophonic profile.
         const auto keys = pitchesOf(e, s, false);
-        const int count = static_cast<int>(std::count_if(keys.begin(), keys.end(), [](int k) { return k >= 0; }));
-        const int gap = notes::attackDelay(ticks, 1, count, sampleRate_);
-        return {keys, ticks, play.velocity, std::max(1, std::min(gap - 1, static_cast<int>(play.length))), play.own};
+        auto own = ownNotes(e, e.velocity, bpm, sampleRate_);
+        own.startOnly(keys);
+        return {keys, own.apart ? 0 : ticks, e.velocity, 0, own};
     }
-    return {play.keys, ticks, play.velocity, static_cast<int>(play.length), play.own};
+    auto play = notePlay(e, scene, bpm);
+    // An explicit arpeggio uses separate gates on the monophonic profile.
+    const bool arpeggio = ticks != 0 && type == model::TrackType::As1 && s.as1Profile && play.length > 0;
+    const auto keys = arpeggio ? pitchesOf(e, s, false) : play.keys;
+    play.own.startOnly(keys);
+    if (play.own.apart)
+    {
+        ticks = 0; // the notes have starts of their own
+        if (arpeggio)
+            play.own.endAtNext(keys, static_cast<std::int32_t>(std::min<std::int64_t>(play.length, INT32_MAX)));
+    }
+    else if (arpeggio)
+    {
+        const int count = static_cast<int>(std::count_if(keys.begin(), keys.end(), [](int k) { return k >= 0; }));
+        const int gap = notes::attackDelay(ticks, 1, count, sampleRate_), length = static_cast<int>(play.length);
+        return {keys, ticks, play.velocity, count > 1 ? std::max(1, std::min(gap - 1, length)) : length, play.own};
+    }
+    return {keys, ticks, play.velocity, static_cast<int>(play.length), play.own};
 }
 
 MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept
@@ -1043,6 +1181,20 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     const auto& arp = engine_->touchArp();
     if (arp.cut() || loadingPrograms_ || ! out_[static_cast<std::size_t>(Enable::NoteCc)])
         outSched_.endStrip(blockStart_);
+    // The clock and transport first: a patch or a burst of controllers at a start must not hold up Start and the ticks.
+    const ClockOutSettings s{out_[static_cast<std::size_t>(Enable::Clock)],
+                             out_[static_cast<std::size_t>(Enable::StartStop)],
+                             out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};
+    const double from = ctx.startedThisBlock ? tr.startPpq() : ctx.ppqStart;
+    const auto spp16 = static_cast<std::int64_t>(std::llround(from * 4.0));
+    const ClockOutEdges edges{ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock(),
+                              ctx.stoppedThisBlock ? stopBack_ : 0};
+    stopBack_ = 0;
+    // The transport only applies external tempo corrections while moving. A stopped master can still send clock.
+    auto clockCtx = ctx;
+    if (! ctx.playing && s.clock && s.whileStopped && following_ && follower_.locked())
+        clockCtx.bpm = follower_.tempo();
+    clockOut_.process(clockCtx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
     trackOut(ctx, ports);
     if (arp.fired() && ! arp.plugin() && ! loadingPrograms_ && out_[static_cast<std::size_t>(Enable::NoteCc)])
     {
@@ -1059,18 +1211,6 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     recordScalePadHits(ctx, sampleScaleHits); // show sequenced notes even when external MIDI output is disabled
     easePadPressure(ports);
     publishPadChannelPressure(ports);
-    const ClockOutSettings s {out_[static_cast<std::size_t>(Enable::Clock)], out_[static_cast<std::size_t>(Enable::StartStop)],
-                              out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};
-    const double at = ctx.startedThisBlock ? tr.startPpq() : ctx.ppqStart;
-    const auto spp16 = static_cast<std::int64_t>(std::llround(at * 4.0));
-    const ClockOutEdges edges{ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock(),
-                              ctx.stoppedThisBlock ? stopBack_ : 0};
-    stopBack_ = 0;
-    // The transport only applies external tempo corrections while moving. A stopped master can still send clock.
-    auto clockCtx = ctx;
-    if (! ctx.playing && s.clock && s.whileStopped && following_ && follower_.locked())
-        clockCtx.bpm = follower_.tempo();
-    clockOut_.process(clockCtx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
     markSent();
     outSched_.endBlock();
     if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)

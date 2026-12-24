@@ -184,22 +184,64 @@ TEST_CASE("track area: seq.quantizeNotes snaps the roll's notes and seq.confirmC
           "[app][track]")
 {
     Area a;
+    a.edit().scenes[0].tracks[0].type = model::TrackType::Midi;
     auto& pat = a.edit().scenes[0].patterns[0];
     pat.length = 32;
     pat.cells[0][1].trig = model::Trig::Full;
     pat.cells[0][1].offset = 18; // nearest 1/32 line: +24
     pat.cells[0][17].trig = model::Trig::Full;
-    // b = grid in 1/48 step | ((swing + 50) << 8), c = (bar << 16) | mask.
-    CHECK(a.cmd("seq.quantizeNotes", 0, 24 | (50 << 8), 0b10));
+    // b = grid ticks & 255 | (swing + 50) << 8 | (grid ticks >> 8) << 16, 0 = ORIGINAL; c = (bar << 16) | mask.
+    CHECK(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10));
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].offset == 24);
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].offset == 0);
-    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 24 | (50 << 8), 0b10)); // already on the grid: no undo step
+    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10)); // already on the grid: no undo step
     CHECK(a.cmd("seq.confirmClear", 0, -1, 0)); // SHIFT + CLEAR: every bar of the track's pattern
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].empty());
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].empty());
     CHECK_FALSE(a.cmd("seq.confirmClear", 0, -1, 0)); // nothing left to clear
     REQUIRE(a.bus.undo()); // the all-bars clear was one undo step
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].trig == model::Trig::Full);
+}
+
+TEST_CASE("track area: the roll moves notes in ticks and steps, by pitch, and back to where they were played",
+          "[app][track][roll]")
+{
+    Area a;
+    a.edit().scenes[0].tracks[0].type = model::TrackType::Midi;
+    auto& pat = a.edit().scenes[0].patterns[0];
+    pat.length = 32;
+    pat.cells[0][4].trig = pat.cells[0][20].trig = model::Trig::Full;
+    pat.cells[0][20].offset = 18;
+    pat.setLock({4, 0, model::LockSlot::Note2, 4.0});
+    using Shown = std::vector<std::array<int, 4>>; // step, slot, pitch, start in ticks
+    const auto shown = [&] {
+        Shown notes;
+        for (const auto& n : a.view<gui::screens::SequenceView>("sequence")->notes)
+            notes.push_back({n.step, n.slot, n.note, n.start});
+        return notes;
+    };
+    REQUIRE(shown() == Shown {{4, 0, 60, 480}, {4, 1, 64, 480}, {20, 0, 60, 2445}});
+    // b = the step | (the chord slot + 1) << 8, bit 16 = c counts ticks.
+    CHECK(a.cmd("seq.rollShift", 0, 4 | 2 << 8 | 1 << 16, 1));
+    CHECK(shown() == Shown {{4, 0, 60, 480}, {4, 1, 64, 481}, {20, 0, 60, 2445}});
+    CHECK(a.cmd("seq.rollShift", 0, 4 | 2 << 8, 1)); // out of its chord
+    CHECK(shown() == Shown {{4, 0, 60, 480}, {5, 0, 64, 601}, {20, 0, 60, 2445}});
+    CHECK(a.cmd("seq.rollPitch", 0, 5 | 1 << 8, -1));
+    CHECK(shown() == Shown {{4, 0, 60, 480}, {5, 0, 63, 601}, {20, 0, 60, 2445}});
+    CHECK(a.cmd("seq.transposeNotes", 0, 0, 12));
+    CHECK(shown() == Shown {{4, 0, 72, 480}, {5, 0, 75, 601}, {20, 0, 72, 2445}});
+    // One bar's selected step on a grid wider than 255 ticks, then every bar.
+    CHECK(a.cmd("seq.quantizeNotes", 0, (480 & 255) | 50 << 8 | (480 >> 8) << 16, 1 << 16 | 1 << 4));
+    CHECK(shown() == Shown {{4, 0, 72, 480}, {5, 0, 75, 601}, {20, 0, 72, 2400}});
+    CHECK(a.cmd("seq.quantizeNotes", 0, 120 | 50 << 8, -1));
+    CHECK(shown() == Shown {{4, 0, 72, 480}, {5, 0, 75, 600}, {20, 0, 72, 2400}});
+    CHECK(a.cmd("seq.quantizeNotes", 0, 50 << 8, -1)); // ORIGINAL
+    CHECK(shown() == Shown {{4, 0, 72, 480}, {5, 0, 75, 601}, {20, 0, 72, 2445}});
+    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 50 << 8, -1));
+    CHECK_FALSE(a.cmd("seq.rollShift", 0, 9 | 1 << 8, 1)); // no note there
+    CHECK_FALSE(a.cmd("seq.rollPitch", 0, 9 | 1 << 8, 1));
+    a.router.command({"seq.confirmClear", 0, -1, 0});
+    CHECK_FALSE(a.cmd("seq.transposeNotes", 0, 0, 1));
 }
 
 TEST_CASE("track area: the roll shows and edits each chord note's own velocity and length", "[app][track][chord-notes]")
@@ -232,7 +274,18 @@ TEST_CASE("track area: the roll shows and edits each chord note's own velocity a
     CHECK(a.cmd("seq.rollVelocity", 0, 4, 50)); // the whole chord, its balance kept
     CHECK(shown() == Shown {{0, 50, 90}, {1, 25, 480}, {2, 15, 180}});
     CHECK_FALSE(a.cmd("seq.rollVelocity", 0, 4 | 5 << 8, 50)); // no note there
-    CHECK_FALSE(a.cmd("seq.rollLength", 0, 4, 8));             // a length is one note's
+    CHECK(a.cmd("seq.rollLength", 0, 4, 10)); // the longest note's; the others go as far down, to a quarter step
+    CHECK(shown() == Shown {{0, 50, 30}, {1, 25, 300}, {2, 15, 30}});
+    CHECK_FALSE(a.cmd("seq.rollLength", 0, 5, 8)); // no note on that step
+    CHECK(a.cmd("seq.rollPitch", 0, 4, 1));
+    CHECK(a.cmd("seq.rollShift", 0, 4, 1));
+    CHECK(a.view<gui::screens::SequenceView>("sequence")->notes[2].step == 5);
+    CHECK(a.cmd("seq.rollDelete", 0, 5, -1));
+    CHECK(shown().empty());
+    REQUIRE(a.bus.undo());
+    REQUIRE(a.bus.undo());
+    REQUIRE(a.bus.undo());
+    REQUIRE(a.bus.undo());
     REQUIRE(a.bus.undo());
     REQUIRE(a.bus.undo());
     REQUIRE(a.bus.undo()); // both turns of the third note's velocity are one step

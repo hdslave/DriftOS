@@ -35,6 +35,12 @@ public:
 
     // Audio thread. wake() may also be called early; the bell alone never publishes work.
     void wake() noexcept;
+    // An early wake for work this block is about to publish: the helper stays up until the fork, or until release()
+    // says there is none after all. Woken for a plain bell it gives up after a short look, and a block that takes
+    // longer to prepare would pay for a second wake.
+    void expect() noexcept;
+    void release() noexcept { expected_.store(false, std::memory_order_relaxed); }
+    bool expecting() const noexcept { return expected_.load(std::memory_order_relaxed); } // for the tests
     void run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB) noexcept;
     // mine, pinned and shared are disjoint and leave kBusy clear; width is 1 or 2. Without a helper the caller renders
     // all of it in one call.
@@ -74,17 +80,21 @@ private:
 
     // On i.MX6 the helper has its own core. Give it time to see the tracks after an early wake (the earliest comes
     // before the block's notes are routed), and let the caller catch a short final track before sleeping. Both waits
-    // still fall back to the futex. These limits count relaxed loads, not clock cycles.
+    // still fall back to the futex. These limits count relaxed loads, not clock cycles. Work that was announced
+    // (expect()) is worth a longer wait: the caller ends it in the same block, so its limit is only a safeguard.
 #if defined(APP_PLATFORM_imx6)
     static constexpr int kSpinLoads = 4096;
     static constexpr int kEarlyLoads = 3072;
+    static constexpr int kExpectedLoads = 32768;
 #else
     static constexpr int kSpinLoads = 512;
     static constexpr int kEarlyLoads = 512;
+    static constexpr int kExpectedLoads = 8192;
 #endif
     alignas(64) std::atomic<std::uint32_t> bell_ {0};
     alignas(64) std::atomic<std::uint32_t> state_ {0}; // unclaimed tracks and the helper's in-flight bit
     std::atomic<std::uint32_t> joining_ {0}; // the caller may be parked on this word
+    std::atomic<bool> expected_ {false};     // the audio thread has announced work for this block
     alignas(64) Job job_ = nullptr;
     void* ctx_ = nullptr;
     // How the helper claims (share()): written before the work is published, read by the helper before its claim. A

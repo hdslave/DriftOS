@@ -297,13 +297,16 @@ APP_PARAM(MidiCc2Bypass, APP_ON(Track, MidiTrack, cc2Bypass, midi.cc2Bypass),
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
 APP_PARAM(MidiBankMsb, APP_ON(Track, MidiTrack, bankMsb, midi.bankMsb),
     .key = "midi.bankMsb", .label = "BANK MSB", .shortLabel = "MSB", .group = "BANK/PROG", .type = ParamType::Integer,
-    .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
+    .minValue = 0, .maxValue = 127, .flags = kLockable, .scope = ParamScope::Track,
+    .lockSlot = model::LockSlot::MidiBankMsb)
 APP_PARAM(MidiBankLsb, APP_ON(Track, MidiTrack, bankLsb, midi.bankLsb),
     .key = "midi.bankLsb", .label = "BANK LSB", .shortLabel = "LSB", .group = "BANK/PROG", .type = ParamType::Integer,
-    .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
+    .minValue = 0, .maxValue = 127, .flags = kLockable, .scope = ParamScope::Track,
+    .lockSlot = model::LockSlot::MidiBankLsb)
 APP_PARAM(MidiProgram, APP_ON(Track, MidiTrack, program, midi.program),
     .key = "midi.program", .label = "PROG CHANGE", .shortLabel = "PROG", .group = "BANK/PROG",
-    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .flags = kLockable, .scope = ParamScope::Track,
+    .lockSlot = model::LockSlot::MidiProgram)
 
 // ---- SCENE
 APP_PARAM(SceneColour, APP_ON(Scene, Scene, colour, colour),
@@ -776,7 +779,8 @@ APP_PARAM(ProjectRetriggerSwing, APP_ON(Project, ProjectSettings, retriggerSwing
     .key = "project.retriggerSwing", .label = "RETRIGGER SWING", .shortLabel = "RTRG SW", .group = "TRANSPORT",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
 
-// A chord note's own values on a step (model::kNoteVelSlots, kNoteLenSlots): note data, on no parameter page.
+// A chord note's own values on a step (model::kNoteVelSlots, kNoteLenSlots, kNoteDelaySlots): note data, on no
+// parameter page.
 #define APP_CHORD_NOTE(n)                                                                                                \
     APP_PARAM(Note##n##Velocity, APP_LOCK_ONLY,                                                                          \
         .key = "midi.note" #n ".velocity", .label = "NOTE" #n " VELOCITY", .shortLabel = "N" #n " VELO",                 \
@@ -784,9 +788,15 @@ APP_PARAM(ProjectRetriggerSwing, APP_ON(Project, ProjectSettings, retriggerSwing
         .flags = kLockable | kLockOnly, .scope = ParamScope::Track, .lockSlot = model::LockSlot::NoteVel##n)             \
     APP_PARAM(Note##n##Length, APP_LOCK_ONLY,                                                                            \
         .key = "midi.note" #n ".length", .label = "NOTE" #n " LENGTH", .shortLabel = "N" #n " LEN",                      \
-        .group = "MIDI NOTE", .type = ParamType::Continuous, .minValue = 0.25, .maxValue = 64, .defaultValue = 64,       \
+        .group = "MIDI NOTE", .type = ParamType::Continuous, .minValue = model::kShortestNote, .maxValue = 64,           \
+        .defaultValue = 64,                                                                                              \
         .coarseStep = 0.25, .fineStep = 0.25, .unit = "STEP", .flags = kLockable | kLockOnly,                            \
-        .scope = ParamScope::Track, .lockSlot = model::LockSlot::NoteLen##n)
+        .scope = ParamScope::Track, .lockSlot = model::LockSlot::NoteLen##n)                                             \
+    APP_PARAM(Note##n##Delay, APP_LOCK_ONLY,                                                                             \
+        .key = "midi.note" #n ".delay", .label = "NOTE" #n " DELAY", .shortLabel = "N" #n " DLY",                        \
+        .group = "MIDI NOTE", .type = ParamType::Continuous, .minValue = 0, .maxValue = 8, .defaultValue = 0,            \
+        .unit = "STEP", .flags = kLockable | kLockOnly, .scope = ParamScope::Track,                                      \
+        .lockSlot = model::LockSlot::NoteDelay##n)
 APP_CHORD_NOTE(1) APP_CHORD_NOTE(2) APP_CHORD_NOTE(3) APP_CHORD_NOTE(4)
 APP_CHORD_NOTE(5) APP_CHORD_NOTE(6) APP_CHORD_NOTE(7) APP_CHORD_NOTE(8)
 #undef APP_CHORD_NOTE

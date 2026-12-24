@@ -121,6 +121,7 @@ constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::Wave
 constexpr std::string_view kRecOffLane[] = {"TURN ON", "LEAVE OFF"}; // domain::Recorder::setOffLaneTurnsOn
 constexpr std::string_view kSequenceFollow[] = {"AUTO", "OFF", "ON"}; // base::SequenceFollow
 constexpr std::string_view kBarMode[] = {"4 BARS", "8 BARS"}; // model::BarMode
+constexpr std::string_view kNoteStart[] = {"STEP", "ROLL"}; // the SEQUENCE screen's own two views
 constexpr std::string_view kTouchResponse[] = {"ON TOUCH", "ON RELEASE"}; // gui::UiContext::touchOnRelease
 constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHONES"}; // Engine::setPreviewPhonesOnly
 
@@ -179,6 +180,7 @@ APP_LABELS(lWaveStyle, kWaveStyle)
 APP_LABELS(lRecOffLane, kRecOffLane)
 APP_LABELS(lBarMode, kBarMode)
 APP_LABELS(lSequenceFollow, kSequenceFollow)
+APP_LABELS(lNoteStart, kNoteStart)
 APP_LABELS(lTouchResponse, kTouchResponse)
 APP_LABELS(lPreviewMonitor, kPreviewMonitor)
 #undef APP_LABELS
@@ -363,6 +365,8 @@ constexpr Setting kSettings[] = {
     // stock, every pattern plays and shows at most its first 64 steps (a longer LENGTH is kept for 8 BARS).
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
+    // The view SEQUENCE opens in on a MIDI, AS-1 or PLUGIN track. A drum plug-in's track opens in ROLL either way.
+    choice("seq.noteStart", "NOTE TRACKS OPEN IN", lNoteStart, 0),
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
     choice("driftnet.transport", "PROTOCOL", lNetTransport, 0),
     choice("driftnet.mode", "CONNECTION", lDriftNet, 3),

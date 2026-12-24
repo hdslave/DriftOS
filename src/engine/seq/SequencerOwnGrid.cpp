@@ -326,9 +326,19 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             e.ratchet = c.retrigCount;
             e.ratchetSpeed = c.retrigSpeed;
             e.rollShape = c.rollShape();
-            const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
+            float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
+            std::int32_t lastNote = 0; // frames after the trigger
             if (gate > 0.0f)
+            {
                 e.noteId = router.newNoteId();
+                if (notes::hasOwnStarts(e.locks))
+                {
+                    const float later = router.lastNote(w.scene, e).steps; // the notes that start after their step
+                    lastNote = static_cast<std::int32_t>(static_cast<double>(later) * kStepPpq / ppf_ + 1e-6);
+                    gate += later;
+                    e.gateFrames = framesForGate(gate);
+                }
+            }
             if (! router.push(e))
             {
                 ++routerDropped_;
@@ -340,7 +350,8 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)
-                schedule({blockStart_ + frame + framesForGate(gate), e.noteId, e.track, dry, true, at + gatePpq(gate, 0.0)},
+                schedule({blockStart_ + frame + framesForGate(gate), e.noteId, e.track, dry, true,
+                          at + gatePpq(gate, 0.0), blockStart_ + frame + lastNote + 1},
                          router);
         }
     }
@@ -404,6 +415,20 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
         else
             consider(straightOrigin + seg.period, 0);
     }
+    // At a slow RATE a hit can lie further before its point than an OFF SET reaches. A note track's note then belongs
+    // to the point it follows, as a start of its own (model::kNoteDelaySlots).
+    if (unquantized && gate_[static_cast<std::size_t>(w.scene)][ti] > 0.0f &&
+        swungAt(segOrigin, k) - hitPpq > kMaxOffset * kOffsetPpq + kEps)
+    {
+        const bool wraps = k == 0; // the last point before a reset
+        const double start = wraps ? segOrigin - seg.period : segOrigin;
+        const long long point = wraps ? g.points - 1 : k - 1;
+        if (point >= 0 && (! wraps || start >= w.origin - kEps) && swungAt(start, point) <= hitPpq)
+        {
+            segOrigin = start;
+            k = point;
+        }
+    }
     const double gridAt = segOrigin + static_cast<double>(k) * g.step;
     const double swung = swungAt(segOrigin, k);
     // PAD QUANTIZE OFF keeps the timing as the step's offset (1/48 of a 1/16 step, ±47); any grid snaps to the point.
@@ -446,7 +471,9 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
         }
     }
     const int step = g.stepOf(k);
-    push(EngineEvent::Kind::RecordedHit, track, step, velocity, offset48, origin, pitch, w.scene, w.pattern);
+    const double played = (hitPpq - swung) / kStepPpq;
+    push(EngineEvent::Kind::RecordedHit, track, step, velocity, offset48, origin, pitch, w.scene, w.pattern,
+         unquantized ? played : 0.0, played);
     return step;
 }
 } // namespace engine::seq
