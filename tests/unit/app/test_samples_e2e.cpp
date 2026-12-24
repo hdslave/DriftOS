@@ -216,11 +216,27 @@ TEST_CASE("app: the USB Samples folder is writable and legacy library links stil
     const auto usbFile = stick / "Samples" / "USB Tone.wav";
     const auto legacyFile = library / "Samples" / "Library Tone.wav";
     REQUIRE(fs::is_directory(usbFile.parent_path()));
+    // A new stick gets no empty copies of the folders at its root, and BROWSE no empty library.
+    std::vector<std::string> made;
+    for (const auto& entry : fs::directory_iterator(library))
+        made.push_back(entry.path().filename().string());
+    CHECK(made == std::vector<std::string>{"System"});
+    const auto locations = [&]
+    {
+        std::vector<std::string> out;
+        for (const auto& entry : rig.samples.library().listNow("", services::library::SortOrder::AToZ))
+            out.push_back(entry.name);
+        return out;
+    };
+    CHECK(locations() == std::vector<std::string>{"USB SAMPLES"});
+    fs::create_directories(legacyFile.parent_path()); // filled by an earlier version
+    CHECK(locations() == std::vector<std::string>{"Library", "USB SAMPLES"});
     writeTone(usbFile, 44100);
     writeTone(legacyFile, 44100);
     REQUIRE(rig.samples.setVolumes({{"$Ext:STICK", stick, "USB", true, true}}, nullptr));
     CHECK(rig.samples.samplesDirectory() == stick / "Samples");
     CHECK(rig.samples.recordingsDirectory() == stick / "Samples" / "Recordings");
+    CHECK(rig.samples.rendersDirectory() == stick / "Samples" / "RenderedAudio");
     CHECK_FALSE(rig.samples.library().isReadOnly(usbFile));
     CHECK(rig.samples.library().isReadOnly(stick / "other.wav"));
     const auto& roots = rig.samples.tracks().roots();

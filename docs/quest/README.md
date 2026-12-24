@@ -54,45 +54,47 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 
 **Try it · Prepare the stick**
 
-**Installing offline?** Download `driftos-0.0.7-stick.zip` and `driftos-0.0.7.sha256` from the [same release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). In step 3 choose **Use a downloaded ZIP…** and select both files. On main, Setup includes DriftOS and needs no second download.
+1. Download [driftos-0.0.7-stick.zip](https://github.com/hdslave/DriftOS/releases/download/v0.0.7/driftos-0.0.7-stick.zip) from the [0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7).
+2. Format a USB flash drive as **FAT32**. This **erases the drive**, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32: DriftOS goes beside what is on it.
 
-1. Download **DriftOS Setup** from the [DriftOS release page](https://github.com/hdslave/DriftOS/releases). Choose the download for your computer.
-
-   | Computer | Download |
+   | Computer | How to format |
    | --- | --- |
-   | Mac (Intel or Apple Silicon) | `DriftOS-Setup-macOS-universal.zip` |
-   | Windows (x64) | `DriftOS-Setup-Windows-x64.exe` |
-   | Linux (x64, compatible desktop) | `DriftOS-Setup-Linux-x64.tar.gz` |
+   | Windows | In **This PC**, right-click the stick, choose **Format**, set **File system** to **FAT32** and press **Start**. |
+   | Mac | In **Disk Utility** choose **View › Show All Devices**, select the stick's top line and click **Erase**. Choose **Master Boot Record** and **MS-DOS (FAT)**. |
+   | Linux | In **Disks** or the file manager, format the stick and pick the type **FAT**. |
 
-2. Insert a FAT32 USB stick in the computer. Back up its contents first if it holds music or other important files. Setup never formats a drive.
-3. Open Setup (extract the Mac ZIP or Linux archive first). Select your USB stick. Setup selects the latest published release. For an offline install, select the downloaded ZIP and checksum. Choose **Review changes**, read the preview, then **Install now** or **Update now** and confirm. Existing projects, samples and settings are kept; overwritten release files are backed up on both your computer and the stick. No Python or terminal is required.
-4. Wait for verification to finish, then safely eject the stick. If Setup reports that an unknown boot menu or conflicting files were kept, check compatibility before booting. If a copy was interrupted, reconnect the stick and choose **Recover update** before using it on the SP-16.
-5. Switch the SP-16 on *without* the stick and wait for the stock home screen.
-6. Insert the stick. When the boot menu appears, turn <kbd>SELECT</kbd> to DriftOS and press it. The first start creates your library folders on the stick. Check the version in UTILITY › INFORMATION.
-7. To finish, hold the rear <kbd>POWER</kbd> button until the unit switches off. Leave the stick in while DriftOS writes and the boot menu unmounts it.
+3. Extract the ZIP on your computer. On Windows, right-click it and choose **Extract All…**. On a Mac, double-click it. On Linux, right-click it and choose **Extract**.
+4. Open the extracted folder, select everything *inside* it and drag that onto the stick. When you open the stick you must see `autoexec.bin`, `driftos` and `driftos-system` straight away, not one folder that holds them. (A 0.0.7 ZIP has `driftos-data`, `Plugins` and `PluginDocs` instead of `driftos-system`.) Don't rename anything.
+5. Eject the stick on the computer, then pull it out.
 
-**Manual install.** For an empty FAT32 stick, extract the inner stick ZIP at its root and continue at step 5. For a stick with an existing library, follow the [update guide](../../README.md#run-on-the-sp-16). Avoid replacing entire folders, especially with Finder on Mac. Keep an independent backup of your music.
+**Try it · Boot into DriftOS**
+
+1. Switch the SP-16 on *without* the stick and wait for the stock home screen.
+2. Insert the stick. When the boot menu appears, turn <kbd>SELECT</kbd> to DriftOS and press it. The first start creates your library folders on the stick. Check the version in UTILITY › INFORMATION.
+3. To finish, hold the rear <kbd>POWER</kbd> button until the unit switches off. Leave the stick in while DriftOS writes and the boot menu unmounts it.
+
+**Back to the stock software.** Nothing is installed on the SP-16. Switch it on without the stick and the stock software starts. From DriftOS, hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds for the boot menu, then press <kbd>BACK</kbd> twice.
+
+**It doesn't start?** If the stock software stays on the screen, check that the stick is FAT32 and that `autoexec.bin` is at its top level. If the menu shows no DriftOS row, `driftos` is missing beside it. The README has [every step and more checks](../../README.md#run-on-the-sp-16).
 
 **The stick, folder by folder**
 
 ```text
 USB stick/
-├── autoexec.bin            the boot menu, with the VHS launch
-├── driftos                 the DriftOS app
+├── autoexec.bin            the boot menu, with the VHS launch   ┐
+├── driftos                 the DriftOS app                      ├ the ZIP. Updates replace these three
+├── driftos-system/         what comes with DriftOS              ┘
+│
+├── Projects/               your projects
+├── Samples/                your samples, with Recordings/ and RenderedAudio/
+├── Plugins/                all plug-ins, yours and those that came with DriftOS
+├── Presets/                your plug-in and effect presets
 ├── driftos.conf            optional launch settings, one key=value per line
-├── Projects/               saved projects
-├── Samples/                sample library and Recordings/
-├── driftos-data/
-│   ├── driftos/            your library
-│   │   ├── RenderedAudio/  what RENDER AUDIO writes
-│   │   ├── Chords/User.tsv optional chord sets for CHORD PADS
-│   │   ├── MIDI/Guides/    your own midi.guide files, one folder per maker
-│   │   ├── System/         settings and autosaves
-│   │   └── Scenes/, Profiles/
-│   └── driftos-docs/       documentation and licences
-├── Plugins/                CLAP plug-ins and LV2 bundles
-├── PluginDocs/             the bundled plug-ins' manuals and licences
-└── Presets/Plugins/        your plug-in presets
+└── driftos-data/driftos/   your settings and other files
+    ├── Chords/User.tsv     optional chord sets for CHORD PADS
+    ├── MIDI/Guides/        your own midi.guide files, one folder per maker
+    ├── Scenes/             scenes you export
+    └── System/             settings and autosaves
 ```
 
 Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `Samples/` and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a `PIONEER DJ SAMPLER/Samples` folder, DriftOS shows that folder. If not, it looks for `TORAIZ/Samples`, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to `Projects/` at the root of the stick you choose.
@@ -103,9 +105,9 @@ Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `Samples/` and
 - **POWER keeps your session.** Rear POWER shutdown needs boot menu 1.3.0 or later. DriftOS first writes unsaved changes to its recovery copy and notes the open project, so with RESUME on, the default, the next start reopens it as you left it. SAVE still updates the project file. If that write fails, CANCEL keeps the unit on and SWITCH OFF shuts down without the unsaved changes. With the bundled boot menu, releasing POWER early can cancel shutdown.
 - **A way back to the menu.** Hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds, choose UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds. With unsaved changes, choose OK to return with a recovery copy or CANCEL to stay.
 - **Apps side by side.** Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one stick.
-- **Coming from hdslaveOS-SP16.** Back up the stick before updating. The bundled boot menu can reuse your old library and settings; Setup keeps an unrecognized boot menu unless you explicitly choose to replace it. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
-- **Updates.** If your release includes Setup, open it with the stick connected and review the changes. Setup skips files that already match and keeps conflicting custom files by default. On main, if a bundled plug-in has a new file name, Setup backs up the old file and removes it once the new one is installed. It keeps and names an old file that it does not recognize or cannot remove.
-- **Plug-ins on the stick.** The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. Put additional ARM builds in `Plugins/` as `.clap` files or whole `.lv2` bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
+- **Coming from hdslaveOS-SP16.** Back up the stick before updating. The bundled boot menu can reuse your old library and settings. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
+- **Updates.** Back up the whole stick, then drag the new `autoexec.bin`, `driftos` and `driftos-system` onto it and choose Replace or Merge, not Keep Both. That is safe on a Mac too, because nothing of yours is in those three. If the ZIP has no `driftos-system`, it is 0.0.7 or earlier: don't drag it onto a stick with your files. Follow the [update steps](../../README.md#update-a-stick).
+- **Plug-ins on the stick.** The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. They are in `Plugins/` with the ones you add. After an update DriftOS brings its own copies up to date when it starts, and leaves yours alone. Add ARM builds as `.clap` files or whole `.lv2` bundles. If a plug-in's ZIP holds a `Plugins` folder, copy what is *inside* it: a Mac would replace your whole `Plugins/` with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
 - **Stock work comes along.** FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.
 - **No auto standby with the stick in.** The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.
 - **Keep a spare.** Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.
@@ -372,7 +374,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 
 **Plug-ins on the stick**
 
-The updated **0.0.7 stick** includes all fourteen below. Early 0.0.7 downloads have thirteen, without Mist. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check `driftos-data/driftos-docs/PLUGINS.txt` on your stick for exact versions and license paths. The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
+The updated **0.0.7 stick** includes all fourteen below. Early 0.0.7 downloads have thirteen, without Mist. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check `PLUGINS.txt` in `driftos-system/docs/` on your stick (`driftos-data/driftos-docs/` up to 0.0.7) for exact versions and license paths. The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
 
 | Plug-in | What it is |
 | --- | --- |
@@ -712,7 +714,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **Sync to a drum machine’s audio.** In UTILITY › SYNC, choose AUDIO IN under SYNC SOURCE SELECT and set AUDIO IN SOURCE. Play a steady beat. When BPM/QUANTIZE shows the tempo, tap BEAT 1 on a downbeat. Use AUDIO IN OFFSET to move DriftOS earlier (−) or later (+) by up to 50 ms.
 - **USB OUT.** Send a track to a channel or pair on a USB audio interface, in MIXER › OUTPUT SETTING.
 - **SAVE TO USB in the DriftOS format.** As in stock, SAVE TO USB saves the project to a stick. In DriftOS it writes a native project. Choose it on the first SAVE or in SAVE AS. The project on the stick is then the open one, so later SAVEs go there. The DriftOS boot stick is a valid destination. OPEN lists the copy under the stick’s label. For a stock package, use SAVE AS PACKAGE instead.
-- **RENDER AUDIO with plug-ins.** Stock renders sample tracks only. In DriftOS, PROJECT › RENDER AUDIO includes PLUGIN tracks too. Choose stereo outputs, OUT1-2 to OUT7-8, and individual tracks. Output pairs use the scene routing, and individual tracks include their own inserts.
+- **RENDER AUDIO with plug-ins.** Stock renders sample tracks only. In DriftOS, PROJECT › RENDER AUDIO includes PLUGIN tracks too. Choose stereo outputs, OUT1-2 to OUT7-8, and individual tracks. Output pairs use the scene routing, and individual tracks include their own inserts. On main, DESTINATION <kbd>EXTERNAL</kbd> writes the files to `Samples/RenderedAudio/` on a USB stick and asks which one if several are connected. In 0.0.7, EXTERNAL is on the page but always refuses.
 - **A desktop build.** On Linux x86-64 the app opens in an 800 × 480 or 1280 × 768 window, the larger one when it fits the screen. Use the [keyboard layout](../../README.md#run-on-the-linux-desktop) for the panel and the mouse for the touch screen.
 - **Yours to read and change.** The app is AGPL-3.0-only. DriftOS's SP-16 CLAP SDK is MIT.
 - **Web Display.** UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it. Open that address and the page connects straight away; DriftOS 0.0.7 and earlier ask for the 8-digit code shown on the sampler first. Click to tap, drag to touch, use the wheel to turn the selector and right-click to press it. It starts off at every launch, and it works while DriftNet sends all 16 tracks.
@@ -738,7 +740,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 
 **Know before you export to stock**
 
-- **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. On main, the `.tpkg` goes to `PIONEER DJ SAMPLER/Projects/` on that stick, where the stock software lists it. In 0.0.7 it goes at the root of the stick: move it to that folder yourself, and create the folders if they are missing. Your original project stays open.
+- **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. On main, the `.tpkg` goes to `PIONEER DJ SAMPLER/Projects/` on that stick, where the stock software lists it. In 0.0.7 it goes at the root of the stick: move it to that folder yourself, and create the folders if they are missing. Your original project stays open. On main, it also writes your unsaved changes to the recovery copy. With RESUME on, the project is open again when you put the stick back, even if you have never saved it.
 - **Chords and strum.** The stock MIDI format has four note fields per step, with one velocity and one length. The stock software plays the first four notes. Save a native `.sixteen` project to keep all eight pitches and strum timing. On main, it also keeps each note’s own velocity and length.
 - **Stock plays the first four bars.** DriftOS keeps bars 5 to 8 in the package, including their steps and locks.
 - **TWO BAND becomes MASTER TEMPO.** DriftOS builds with TWO BAND can restore it when they reopen a matching package.
@@ -803,7 +805,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **Draw motion with a finger.** On AUTOMATION, turn the selector to scroll through the four visible lanes. Tap a name to select a lane or drag across its graph to draw step locks. Push the selector to zoom a lockable lane. ADD PARAMETER opens a lane for a parameter that has no motion yet.
 - **CPU TEMP and DSP USAGE.** Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.
 - **MUTE LED BRIGHTNESS.** A muted track's pad can stay lit, at a level you choose.
-- **SLICE PAD COLOR.** In UTILITY › PADS & STRIP, TRACK COLOR lights every SLICE pad in the track's colour. PER SLICE, the default, shows each slice's own colour.
+- **SLICE PAD COLOR.** In UTILITY › PADS & STRIP, TRACK COLOR lights the SLICE pads in the track's colour and PER SLICE gives each slice a different one. PER SLICE is the default in 0.0.7. On main the default is TRACK COLOR, as in stock, and a slice you gave a PAD COLOR keeps it.
 - **PAD TRIG FLASH.** In UTILITY › PADS & STRIP, ON flashes a track's pad each time it plays, from a step or a MIDI note as well as a press. It starts ON.
 - **TRACK TRIG FLASH.** In UTILITY › DISPLAY, OFF keeps the track tiles on HOME and TRACK SETTING still when a track plays. It starts ON.
 - **MOTION STEP LEDS.** Turn this on in UTILITY › PADS & STRIP to see dim white lights for recorded motion, PARAM steps and locks on steps without notes. It starts off. The playhead stays bright white either way.
@@ -847,7 +849,7 @@ The ten chapters and selected smaller changes in one table.
 
 ## Get DriftOS
 
-Get the installer or stick ZIP from the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7).
+Get the stick ZIP from the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7).
 
 [Get DriftOS](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7) ·
 [Stick setup](../../README.md#run-on-the-sp-16) ·

@@ -6,7 +6,8 @@
 //   <system>/resuming/        crash guard: created before the boot load, removed after it
 //   <system>/resumed          early-exit watch: created after a good boot load, removed once the session has run
 //                             kSettleMs (or shut down cleanly)
-//   <system>/crashed/         quarantine: resume.cbor + resume.sixteen of a project that stopped the program
+//   <system>/crashed/         quarantine: resume.cbor + resume.sixteen of a project that stopped the program (of one
+//                             never saved: its autosave copy, the only one there is)
 //
 // Start-up (atStartup):
 //   - the guard exists → the previous boot load never finished: no resume, the resume file and copy move to crashed/,
@@ -14,7 +15,7 @@
 //   - the early-exit marker exists → the program stopped within kSettleMs of reopening the project (a crash, a kill,
 //     a power cut): early exits + 1; at kMaxEarlyExits the project is not reopened automatically;
 //   - otherwise, with resume on, the last project reopens with its selection; when the bundle is gone, from the copy.
-//     The standby record can also reopen a project that has never been saved.
+//     A project that has never been saved reopens from its autosave copy (recordUntitled, saveForStandby).
 // Any thread but audio; calls are serialised.
 #pragma once
 
@@ -44,7 +45,8 @@ struct StartupDecision
     Selection selection {};
     std::optional<std::filesystem::path> newerAutosave;
     std::string message; // for the user, when not empty
-    bool crashed = false;
+    bool crashed = false;           // not reopened: `identity` is what it would have been
+    std::filesystem::path setAside; // crashed: where the only copy of a project without a file is now
 };
 
 class Resume
@@ -70,9 +72,11 @@ public:
                                   const std::filesystem::path& source = {}, std::string_view manifestId = {});
     // A clean exit keeps the selection (ok when there is no record to update).
     base::Result<void> updateSelection(const Selection& selection);
+    // The untitled project's autosave copy is what the next start opens (any thread). Written once per project.
+    base::Result<void> recordUntitled();
     base::Result<void> saveForStandby(const std::filesystem::path& bundle, const Selection& selection, bool dirty);
     void forget();   // the resume target was deleted
-    void setAside(); // the resume target failed to load: into crashed/
+    std::filesystem::path setAside(); // the resume target failed to load: into crashed/ (StartupDecision::setAside)
 
     struct Record
     {
@@ -92,7 +96,7 @@ public:
 
 private:
     base::Result<void> write(const Record& r) const;
-    void quarantine();
+    std::filesystem::path quarantine(); // StartupDecision::setAside
 
     Config config_;
     mutable std::mutex mutex_;

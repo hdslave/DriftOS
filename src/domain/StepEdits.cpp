@@ -822,7 +822,7 @@ int setStepPitches(edit::CommandBus& bus, TrackPattern at, base::StepMask steps,
         else
         {
             if (overdub[static_cast<std::size_t>(step)] && plugins::isFoundry(track))
-                n = static_cast<std::size_t>(stepNotes(now, track.midi, track.type, t, step, notes));
+                n = static_cast<std::size_t>(keptNotes(now, track, t, step, notes));
             for (std::size_t i = 0; i < numPlayed; ++i)
             {
                 if (track.usesAs1())

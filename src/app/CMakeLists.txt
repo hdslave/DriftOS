@@ -1,14 +1,14 @@
 # app: start-up wiring, the UI loop and the executable.
 app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cpp Loop.cpp DevConsole.cpp EngineHost.cpp DriftNet.cpp DriftNetRoute.cpp FramePacer.cpp FrameStats.cpp GuiHost.cpp
                       ModelParamSource.cpp SampleHost.cpp SettingsValues.cpp SurfaceHost.cpp UiRouter.cpp UiSync.cpp
-                      MidiHost.cpp LinkSync.cpp LinkStatus.cpp AudioBeatSync.cpp ExtAudioHost.cpp UtilitySync.cpp PluginHost.cpp PluginPresets.cpp FxPresetSource.cpp
+                      MidiHost.cpp LinkSync.cpp LinkStatus.cpp AudioBeatSync.cpp ExtAudioHost.cpp UtilitySync.cpp PluginHost.cpp PluginPresets.cpp PackagedFile.cpp BundledPlugins.cpp FxPresetSource.cpp
                       ControllerHost.cpp ControllerProfiles.cpp MidiMap.cpp
                       PowerHost.cpp TemperatureReadout.cpp WallClock.cpp TouchCalibrate.cpp SampleVolumes.cpp FirstFrameReceipt.cpp
                       StandbyHandoff.cpp WaveTables.cpp WebDisplay.cpp WebDisplayFrame.cpp
                       units/djs1000/DeckTempo.cpp units/djs1000/DjsSection.cpp
                       views/FrameArea.cpp views/SystemArea.cpp views/TrackArea.cpp views/system/Controllers.cpp
                       views/system/Files.cpp views/system/Chop.cpp views/system/ChopStretch.cpp views/system/ChopWaveform.cpp views/FolderCounts.cpp
-                      views/frame/ProjectViews.cpp views/frame/RenderViews.cpp views/frame/XyFxViews.cpp views/frame/XfaderViews.cpp views/frame/MasterMeterViews.cpp
+                      views/frame/Exports.cpp views/frame/ProjectViews.cpp views/frame/RenderViews.cpp views/frame/XyFxViews.cpp views/frame/XfaderViews.cpp views/frame/MasterMeterViews.cpp
                       views/frame/ScopeViews.cpp
                       views/track/Shared.cpp views/track/Sequence.cpp views/track/Chords.cpp views/track/Effects.cpp views/track/FxKeys.cpp
                       views/track/Browse.cpp views/track/Motion.cpp views/track/PluginClips.cpp views/track/PluginNotes.cpp views/track/Slices.cpp views/track/SliceFiles.cpp views/track/Lfo.cpp views/track/Routing.cpp
