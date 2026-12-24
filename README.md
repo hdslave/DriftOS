@@ -1335,7 +1335,9 @@ When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP
 
 - EFFECTS REST BELOW: insert and SEND effects stop working once their input and their tail stay below the chosen level,
   so the hiss of an input does not keep them awake. OFF rests them in digital silence only. MASTER effects never rest.
-  Gain after a resting effect also raises the end of its tail, so choose the lowest level that works.
+  A resting insert passes its quiet input on without the effect, and a resting SEND effect leaves it out. A sound that
+  fades in through an effect with a lot of gain can step in level where the effect starts, and gain after an effect
+  raises the end of its tail. Choose the lowest level that works.
 
 The log has one `start:` line with the milliseconds each step of the start took.
 
