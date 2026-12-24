@@ -53,6 +53,18 @@ bool StepRecord::hasLocks() const noexcept
     return false;
 }
 
+StepRecord decodeRecord(std::span<const std::byte, kRecordBytes> in) noexcept
+{
+    const std::byte* p = in.data();
+    StepRecord r;
+    r.trigger = static_cast<std::int32_t>(rd32(p));
+    r.value2 = static_cast<std::int32_t>(rd32(p + 4));
+    r.typeFlags = static_cast<std::int32_t>(rd32(p + 8));
+    for (int s = 0; s < kLockWords; ++s)
+        r.slots[static_cast<std::size_t>(s)] = LockWord::unpack(rd32(p + 12 + 4 * s));
+    return r;
+}
+
 Result<std::vector<StepRecord>> decodeStepsRaw(std::span<const std::byte> in)
 {
     using R = Result<std::vector<StepRecord>>;
@@ -61,15 +73,7 @@ Result<std::vector<StepRecord>> decodeStepsRaw(std::span<const std::byte> in)
                           std::to_string(kStepsBytes));
     std::vector<StepRecord> out(static_cast<std::size_t>(kStepCount * kTrackCount));
     for (std::size_t k = 0; k < out.size(); ++k)
-    {
-        const std::byte* p = in.data() + k * kRecordBytes;
-        auto& r = out[k];
-        r.trigger = static_cast<std::int32_t>(rd32(p));
-        r.value2 = static_cast<std::int32_t>(rd32(p + 4));
-        r.typeFlags = static_cast<std::int32_t>(rd32(p + 8));
-        for (int s = 0; s < kLockWords; ++s)
-            r.slots[static_cast<std::size_t>(s)] = LockWord::unpack(rd32(p + 12 + 4 * s));
-    }
+        out[k] = decodeRecord(in.subspan(k * kRecordBytes).first<kRecordBytes>());
     return out;
 }
 

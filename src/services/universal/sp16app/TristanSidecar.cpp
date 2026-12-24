@@ -1,4 +1,5 @@
 #include "services/universal/sp16app/TristanSidecar.h"
+#include "services/universal/sp16app/TristanFields.h"
 
 #include "base/Limits.h"
 #include "model/FollowRule.h"
@@ -8,6 +9,8 @@
 #include "params/MidiFx.h"
 #include "params/Params.h"
 #include "services/interop/sp16/Importer.h"
+#include "services/interop/sp16/StepMatrix.h"
+#include "services/interop/sp16/StockNames.h"
 
 #include <algorithm>
 #include <array>
@@ -23,11 +26,8 @@
 
 namespace services::interop::sp16
 {
-namespace
+namespace tristan
 {
-using ExtrasMask = std::set<std::pair<std::string, std::string>>;
-using Hashes = std::map<std::string, std::uint64_t>;
-
 const Node* child(const Node* n, std::string_view name)
 {
     if (n == nullptr)
@@ -44,7 +44,7 @@ std::string_view string(const Node* node, std::string_view key)
     return v != nullptr && v->t == Var::T::String ? std::string_view(v->s) : std::string_view {};
 }
 
-int integer(const Node* node, std::string_view key, int fallback = 0)
+int integer(const Node* node, std::string_view key, int fallback)
 {
     const auto* v = property(node, key);
     if (v == nullptr)
@@ -61,6 +61,18 @@ bool indexed(const Node& node, std::string_view type, int limit)
     const auto [name, index] = splitSuffix(node.type);
     return name == type && index && *index >= 0 && *index < limit;
 }
+} // namespace tristan
+
+namespace
+{
+using tristan::child;
+using tristan::indexed;
+using tristan::integer;
+using tristan::ownEffect;
+using tristan::property;
+using tristan::string;
+using ExtrasMask = std::set<std::pair<std::string, std::string>>;
+using Hashes = std::map<std::string, std::uint64_t>;
 
 std::string pathOf(std::string_view parent, std::string_view name)
 {
@@ -206,36 +218,70 @@ std::string_view bareType(std::string_view name) noexcept
     return name;
 }
 
+// The effects as SP-16 APP names them, and those of them that stock firmware has no name for.
+constexpr std::pair<std::string_view, model::EffectType> kEffectNames[] {
+    {"Chorus", model::EffectType::Chorus}, {"Flanger", model::EffectType::Flanger}, {"Phaser", model::EffectType::Phaser},
+    {"ParametricEq", model::EffectType::ParametricEq2}, {"MultiModeFilter", model::EffectType::MultiModeFilter},
+    {"Delay", model::EffectType::InsertDelay}, {"Reverb", model::EffectType::Reverb}, {"LoFi", model::EffectType::LoFi},
+    {"Distortion", model::EffectType::Distortion}, {"Compressor", model::EffectType::Compressor},
+    {"Ducker", model::EffectType::Ducker}, {"RingMod", model::EffectType::RingMod}, {"Tremolo", model::EffectType::Tremolo},
+    {"AutoPan", model::EffectType::AutoPan}, {"AutoWah", model::EffectType::AutoWah}, {"TapeEcho", model::EffectType::TapeEcho},
+    {"Sp16Limiter", model::EffectType::Limiter}, {"Sp16ChannelEq", model::EffectType::ChannelEq},
+    {"Sp16ParamEq", model::EffectType::ParametricEqFour}, {"Sp16Transient", model::EffectType::Transient},
+    {"InsertDelay", model::EffectType::InsertDelay}, {"2BandEQ", model::EffectType::ParametricEq2} // its insert names (FX3, Sp16BusFx)
+};
+const auto* effectNamed(std::string_view name) { return std::ranges::find(kEffectNames, name, [](const auto& row) { return row.first; }); }
+// An option of an effect: a number, or for the effects stock firmware has the word it saves ("FilterTypeHighPass").
+int effectOption(const Node* n, int which, model::EffectType type)
+{
+    using T = model::EffectType;
+    const auto key = which == 1 ? "bType1" : "bType2";
+    const auto text = string(n, key);
+    if (text.empty())
+        return integer(n, key);
+    const auto named = [&](const auto& table) {
+        const auto* row = std::ranges::find(table, text, [](const auto& entry) { return std::string_view(entry.text); });
+        return row == std::end(table) ? 0 : row->value;
+    };
+    switch (type)
+    {
+        case T::MultiModeFilter: return which == 1 ? named(names::kMmf1) : named(names::kMmf2);
+        case T::LoFi: return which == 1 ? named(names::kLoFi1) : named(names::kLoFi2);
+        case T::Compressor: return which == 1 ? named(names::kCompressorKnee) : named(names::kCompressorDetector);
+        case T::ParametricEq2: return named(names::kEqBand);
+        case T::Ducker:
+            if (constexpr std::string_view kSource = "SourceTrack"; which == 1 && text.starts_with(kSource))
+            {
+                int track = 0;
+                const auto digits = text.substr(kSource.size());
+                std::from_chars(digits.data(), digits.data() + digits.size(), track);
+                return std::clamp(track, 1, base::kTracks) - 1;
+            }
+            return 0;
+        default: return 0;
+    }
+}
+
 bool effect(const Node* n, model::EffectSlot& slot, Unit unit)
 {
     using T = model::EffectType;
-    const auto name = bareType(string(n, "effectType"));
-    constexpr std::pair<std::string_view, T> names[] {
-        {"Chorus", T::Chorus}, {"Flanger", T::Flanger}, {"Phaser", T::Phaser},
-        {"ParametricEq", T::ParametricEq2}, {"MultiModeFilter", T::MultiModeFilter}, {"Delay", T::InsertDelay},
-        {"Reverb", T::Reverb}, {"LoFi", T::LoFi}, {"Distortion", T::Distortion}, {"Compressor", T::Compressor},
-        {"Ducker", T::Ducker}, {"RingMod", T::RingMod}, {"Tremolo", T::Tremolo}, {"AutoPan", T::AutoPan},
-        {"AutoWah", T::AutoWah}, {"TapeEcho", T::TapeEcho}, {"Sp16Limiter", T::Limiter},
-        {"Sp16ChannelEq", T::ChannelEq}, {"Sp16ParamEq", T::ParametricEqFour}, {"Sp16Transient", T::Transient},
-        {"InsertDelay", T::InsertDelay}, {"2BandEQ", T::ParametricEq2} // its insert names (FX3, Sp16BusFx)
-    };
-    const auto found = std::find_if(std::begin(names), std::end(names), [&](const auto& row) { return row.first == name; });
+    const auto* found = effectNamed(bareType(string(n, "effectType")));
     // A track insert's "Reverb" is the SP-16 APP plate; the Send and Master buses keep REVERB.
-    auto type = found == std::end(names) ? T::Off : found->second;
+    auto type = found == std::end(kEffectNames) ? T::Off : found->second;
     if (type == T::Reverb && unit != Unit::Bus)
         type = T::PlateReverb;
     // FX3 is read on each pass, but a TRANSIENT once: its knobs were moved the first time (still restored).
     const bool again = unit == Unit::Extension && type == T::Transient && slot.type == T::Transient;
-    bool changed = found != std::end(names) && again;
+    bool changed = found != std::end(kEffectNames) && again;
     const bool fresh = slot.type == T::Off && (unit == Unit::BusInsert || type >= T::RingMod);
-    if (found != std::end(names) && ! again && (unit == Unit::Extension || fresh))
+    if (found != std::end(kEffectNames) && ! again && (unit == Unit::Extension || fresh))
     {
         slot.type = type;
         slot.bypass = integer(n, "bBypass") != 0;
         slot.sync = integer(n, "bSync") != 0;
-        slot.type1 = integer(n, "bType1");
+        slot.type1 = effectOption(n, 1, type);
         const bool delay = type == T::InsertDelay || type == T::SendDelay; // their second option, KILL INPUT, is ours
-        slot.type2 = delay ? 0 : integer(n, "bType2");
+        slot.type2 = delay ? 0 : effectOption(n, 2, type);
         fxValues(property(n, "params"), slot.params);
         if (type == T::Transient) // SP-16 APP: knob 5 MIX, knob 6 CLIP (0 / 1); here MIX is knob 6, CLIP the option
         {
@@ -287,32 +333,159 @@ void note(MigrationReport* report, Severity s, std::string path, std::string sto
     report->add(s, std::move(path), std::move(stock), std::move(mapped), std::move(rule), e);
 }
 
-// Only report extensions present in this file. The same key can occur on many patterns and again in the sidecar.
+// One of EMBER16's own settings that this reader does not use, with the words the screen has for it ("" = not worth a
+// message: a label or a place in the app). `key` is what the report calls it.
+struct Unread
+{
+    std::string_view key, shown;
+};
+
+// The names EMBER16 gives its own settings, apart from the few that look like stock ones (ownSetting).
+bool ownName(std::string_view name) { return name.starts_with("sp16") || name.starts_with("Sp16"); }
+
+std::optional<Unread> unread(std::string_view name)
+{
+    static constexpr std::string_view kRead[] = {
+        "sp16BusFx", "Sp16BusFx", "sp16Params", "sp16SendMode", "sp16DrumOn", "sp16DrumMap", "sp16DrumGuide", "Sp16MidiMix",
+        "Sp16MidiFx", "Sp16MidiCc3Data", "Sp16MidiCc4Data", "sp16appLength", "sp16appStart", "sp16appRate", "sp16appReset",
+        "sp16appMfxOff", "sp16appLockModes", "sp16appMotion", "sp16xFollow", "sp16xFollowTracks", "sp16appPatternLength",
+        "sp16appSteps", "sp16xPlugin", "sp16xPluginFile", "sp16xPluginName", "sp16xPluginState"};
+    if (! ownName(name) || std::ranges::find(kRead, name) != std::end(kRead))
+        return std::nullopt;
+    static constexpr Unread kUnread[] = {
+        {"sp16appMutes", "pattern mutes"},      {"sp16appSolos", "pattern solos"},   {"sp16appEuclid", "Euclid"},
+        {"sp16appGen", "generated steps"},      {"sp16appSeed", "generated steps"},  {"sp16appRhythm", "own rhythms"},
+        {"sp16appMixLocks", "MIDI mixer locks"}, {"sp16appMod", "MOD matrix"},       {"sp16appXyRoute", "XY pad routes"},
+        {"sp16appChords", "chords"},            {"sp16appPadChords", "chords"},      {"sp16Target", "strip targets"},
+        {"sp16Guide", {}},                      {"sp16xImportFollow", {}},           {"sp16xSceneIndex", {}},
+        {"sp16xPatternIndex", {}},              {"sp16xBanks", "song parts in banks B–D"}};
+    if (const auto* u = std::ranges::find(kUnread, name, &Unread::key); u != std::end(kUnread))
+        return *u;
+    // Names with a number, and those that belong together.
+    static constexpr Unread kGroups[] = {{"Sp16xSceneData", "scenes in banks B–D"}, {"Sp16xPatternData", "patterns in banks B–D"},
+                                         {"sp16xPluginFx", "plug-in effects"}};
+    for (const auto& u : kGroups)
+        if (name.starts_with(u.key))
+            return u;
+    if (name.starts_with("sp16Param")) // CC3 and CC4: the binding and its value are read, the synth's own name is not
+        return name.ends_with("Guide") ? std::optional(Unread {"sp16ParamGuide", {}}) : std::nullopt;
+    return Unread {name, "other settings"};
+}
+
+bool blank(const Var& v)
+{
+    return v.t == Var::T::Void || v.t == Var::T::Undefined || (v.t == Var::T::String && v.s.empty()) ||
+           (v.t == Var::T::Binary && v.bin.empty()) || (v.t == Var::T::Array && v.a.empty());
+}
+
+// Whether a scene or pattern of a further bank has a step or a sample. EMBER16 also keeps the empty ones it opened.
+bool used(const Node& node)
+{
+    if (const auto* steps = node.prop("Steps"); steps != nullptr && steps->t == Var::T::Binary && steps->bin != emptySteps())
+        if (const auto records = readSteps(steps->bin, kStepLayouts[2].version);
+            records && std::ranges::any_of(records.value(), [](const auto& r) { return r.programmed() || r.hasLocks(); }))
+            return true;
+    return ! string(&node, "audioSourceUrl").empty() || ! string(&node, "sp16xPlugin").empty() ||
+           std::ranges::any_of(node.children, used);
+}
+
+// Patterns of up to 256 steps: PatternData's sp16appPatternLength is the length where the stock one says 64, and
+// sp16appSteps holds the steps after 64 of the 16 tracks, one track after another, in records like the stock matrix's (zlib).
+// Here a pattern ends at kStepsPerPattern. Returns the records of its steps 65 to 128 in the stock matrix's order, or nothing.
+struct LaterSteps
+{
+    std::vector<StepRecord> records;
+    bool cut = false; // something follows step 128
+};
+
+std::optional<LaterSteps> laterSteps(const Node& pattern)
+{
+    constexpr std::size_t kPerStep = kTrackCount * kRecordBytes, kMost = 192; // lint-ok: 256 steps less the stock 64
+    const auto* v = property(&pattern, "sp16appSteps");
+    if (v == nullptr || v->t != Var::T::Binary || v->bin.empty())
+        return std::nullopt;
+    const auto raw = inflateZlib(v->bin, kMost * kPerStep);
+    if (! raw || raw->empty() || raw->size() % kPerStep != 0)
+        return std::nullopt;
+    const auto steps = raw->size() / kPerStep;
+    LaterSteps out;
+    out.records.assign(static_cast<std::size_t>(kStepCount) * kTrackCount, StepRecord::emptyRecord());
+    static_assert(base::kStepsPerPattern == 2 * kStepCount);
+    for (int track = 0; track < kTrackCount; ++track)
+        for (std::size_t step = 0; step < steps; ++step)
+        {
+            const auto at = (static_cast<std::size_t>(track) * steps + step) * kRecordBytes;
+            auto record = decodeRecord(std::span(raw.value()).subspan(at).first<kRecordBytes>());
+            const bool on = record.trigger >= 0 && record.trigger < kTrackCount;
+            if (! on && ! record.hasLocks())
+                continue;
+            if (step >= static_cast<std::size_t>(kStepCount))
+            {
+                out.cut = true;
+                continue;
+            }
+            record.trigger = on ? track : kEmptyTrigger;
+            record.value2 = on ? static_cast<int>(step) : kEmptyValue2;
+            checkValidity(record);
+            out.records[recordIndex(static_cast<int>(step), track)] = record;
+        }
+    return out;
+}
+
+// It is longer than a pattern can be here.
+bool cutAtLimit(const Node& pattern)
+{
+    if (integer(&pattern, "Length") == kStepCount && integer(&pattern, "sp16appPatternLength") > base::kStepsPerPattern)
+        return true;
+    const auto later = laterSteps(pattern);
+    return later && later->cut;
+}
+
+// Report every setting of EMBER16 that this reader leaves out, once for the whole project: the same key can be on many
+// patterns and again in the sidecar.
 void noteUnsupported(const Node& root, const model::Project& project, MigrationReport& report)
 {
-    constexpr std::string_view fields[] = {"sp16appPatternLength", "sp16appSteps", "sp16appMutes", "sp16appSolos",
-                                           "sp16appEuclid", "sp16xBanks"};
-    std::set<std::string_view> found;
+    std::map<std::string_view, std::pair<Unread, int>> found; // how many
     bool ember = false;
-    const auto check = [&](std::string_view key) {
-        if (key.starts_with("sp16app") || key.starts_with("sp16x"))
-            ember = true;
-        if (std::ranges::find(fields, key) != std::end(fields))
-            found.insert(key);
-        if (key.starts_with("sp16xPluginFx"))
-            found.insert("sp16xPluginFx");
+    const auto check = [&](std::string_view key, const bool empty) {
+        ember = ember || key.starts_with("sp16app") || key.starts_with("sp16x");
+        if (const auto u = unread(key); u && ! empty)
+            ++found.try_emplace(u->key, *u, 0).first->second.second;
     };
+    int cut = 0;
     const auto visit = [&](const auto& self, const Node& node) -> void {
-        check(node.type);
-        for (const auto& prop : node.props)
-            check(prop.first);
+        // A 14-bit CC or NRPN on the stock CC1 and CC2 pages: only their plain CC is read.
+        if (node.type == "MidiCc1Data" || node.type == "MidiCc2Data")
+            for (int k = 1; k <= base::kKnobs; ++k)
+                if (const auto bind = string(&node, "sp16Param" + std::to_string(k) + "Bind"); ! bind.empty() && bind[0] != '1')
+                    ++found.try_emplace("sp16ParamBind", Unread {"sp16ParamBind", "synth controls on CC1 and CC2"}, 0)
+                          .first->second.second;
+        if (indexed(node, "PatternData", base::kPatterns) && cutAtLimit(node))
+            ++cut;
+        const bool bank = node.type.starts_with("Sp16xSceneData") || node.type.starts_with("Sp16xPatternData");
+        check(node.type, bank && ! used(node));
+        for (const auto& [name, value] : node.props)
+            check(name, blank(value));
         for (const auto& c : node.children)
-            self(self, c);
+            if (! bank) // one line for the bank, not for all that is in it
+                self(self, c);
     };
     visit(visit, root);
-    for (const auto key : found)
-        note(&report, Severity::Lost, "EMBER16", std::string(key), "not available here",
-             "kept in the source, not applied to playback");
+    for (const auto& [key, entry] : found)
+    {
+        const auto& [what, count] = entry;
+        note(&report, what.shown.empty() ? Severity::Info : Severity::Lost, "EMBER16", std::string(key),
+             what.shown.empty() ? "not used here" : "not available here",
+             what.shown.empty() ? "kept in the source" : "kept in the source, not applied to playback");
+        if (! what.shown.empty())
+            report.unused(std::string(what.shown));
+    }
+    if (cut > 0)
+    {
+        note(&report, Severity::Lost, "EMBER16", "sp16appSteps", std::to_string(cut) + " patterns end at step 128",
+             "a pattern has up to " + std::to_string(base::kStepsPerPattern) + " steps here");
+        report.unused("pattern bars 9–16");
+    }
     if (! ember)
         return;
     // Word 25 (slot 22 after the three record headers) is also a stock lock. Its presence alone cannot
@@ -454,7 +627,8 @@ bool commaInts(std::string_view value, std::span<int> numbers, char delimiter)
     return value.empty();
 }
 
-int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
+// `skipped`, when given, counts the lanes that have no place here and those cut at the longest pattern.
+int restoreMixMotion(const Node& pattern, model::Scene& scene, int index, int* skipped = nullptr)
 {
     const auto* raw = property(&pattern, "sp16appMotion");
     if (raw == nullptr || raw->t != Var::T::Binary)
@@ -473,6 +647,7 @@ int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
     };
     std::vector<std::pair<unsigned, model::MotionLane>> decoded;
     std::size_t lanes = 0;
+    int left = 0;
     while (at < bytes.size())
     {
         if (bytes.size() - at < 7 || ++lanes > kMaxLanes)
@@ -491,6 +666,7 @@ int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
         if (spec != nullptr)
             lane.param = spec->key;
         unsigned end = 0;
+        bool cut = spec == nullptr && count != 0;
         for (unsigned run = 0; run < count; ++run)
         {
             if (bytes.size() - at < 4)
@@ -505,8 +681,10 @@ int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
                 if (spec != nullptr && slot < kNativeSlots && std::isfinite(value))
                     lane.points.push_back({static_cast<double>(slot) / kSubsteps,
                                            spec->clamp(dest == 10 ? value / 100.0 : value)});
+                cut = cut || slot >= kNativeSlots;
             }
         }
+        left += cut;
         if (! lane.points.empty())
             decoded.emplace_back(track, std::move(lane));
     }
@@ -521,6 +699,8 @@ int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
         else
             *found = std::move(lane);
     }
+    if (skipped != nullptr)
+        *skipped += left;
     return static_cast<int>(decoded.size());
 }
 
@@ -575,15 +755,26 @@ int restoreTrackLoops(const Node& pattern, model::Pattern& to)
 // FOLLOW ACTIONS: a packed rule (sp16xFollow on a SceneData or PatternData: action | bars << 7 | count << 8 |
 // chance << 16 | target << 24, model/FollowRule.h) and a PatternData's 16 track rules (sp16xFollowTracks: 64 bytes, each
 // rule little-endian). Another app's banks: a GOTO past pattern (scene) 16 is OFF; a track rule has no STOP.
-int restoreFollow(const Node& node, model::FollowRule& to)
+model::FollowRule followRule(std::uint32_t packed, MigrationReport* report)
+{
+    const auto rule = model::unpackFollow(static_cast<std::int32_t>(packed));
+    if (! rule.on() && static_cast<model::FollowAction>(packed & 0x7fu) == model::FollowAction::Goto)
+    {
+        note(report, Severity::Lost, "EMBER16", "sp16xFollow", "OFF", "a GOTO to a pattern or scene in banks B–D");
+        if (report != nullptr)
+            report->unused("follow actions to banks B–D");
+    }
+    return rule;
+}
+int restoreFollow(const Node& node, model::FollowRule& to, MigrationReport* report)
 {
     const auto* v = property(&node, "sp16xFollow");
     if (v == nullptr || ! v->isNumber())
         return 0;
-    to = model::unpackFollow(static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::int64_t>(v->number()))));
+    to = followRule(static_cast<std::uint32_t>(static_cast<std::int64_t>(v->number())), report);
     return 1;
 }
-int restoreTrackFollow(const Node& pattern, model::Pattern& to)
+int restoreTrackFollow(const Node& pattern, model::Pattern& to, MigrationReport* report)
 {
     constexpr std::size_t kRuleBytes = 4; // lint-ok: one packed 32-bit rule
     const auto* v = property(&pattern, "sp16xFollowTracks");
@@ -594,7 +785,7 @@ int restoreTrackFollow(const Node& pattern, model::Pattern& to)
         std::uint32_t u = 0;
         for (std::size_t b = 0; b < kRuleBytes; ++b)
             u |= static_cast<std::uint32_t>(std::to_integer<unsigned char>(v->bin[t * kRuleBytes + b])) << (8 * b);
-        auto r = model::unpackFollow(static_cast<std::int32_t>(u));
+        auto r = followRule(u, report);
         if (r.action == model::FollowAction::Stop)
             r.action = model::FollowAction::Off;
         to.trackFollow[t] = r;
@@ -631,20 +822,6 @@ int midiFx(const Node* node, model::Track& track)
     return applied;
 }
 
-// The lock a word of the stock step record holds as this importer reads it (sampleLockRules / midiLockRules; words
-// 26–37 = FX1 and FX2 knobs 1–6), or none.
-std::optional<model::LockSlot> lockSlotOfWord(model::TrackType type, int word)
-{
-    constexpr int kFxWords = 26, kRecordStart = 3;
-    if (word >= kFxWords && word < kFxWords + 2 * base::kKnobs)
-        return static_cast<model::LockSlot>(static_cast<int>(model::LockSlot::Fx1P1) + word - kFxWords);
-    const bool midi = type == model::TrackType::Midi || type == model::TrackType::As1;
-    for (const auto& rule : midi ? midiLockRules() : sampleLockRules())
-        if (rule.slot == word - kRecordStart)
-            return rule.target;
-    return std::nullopt;
-}
-
 // SP-16 APP's lock end modes (PatternData property sp16appLockModes): 4 bytes per entry, little endian, step << 12 |
 // track << 8 | word << 2 | mode (1 LATCH, 2 RING), word = the lock's word in the stock step record. A mode goes to the
 // lock this importer read from that word, when that lock exists and its slot has the mode here (model/LockEnds.h; RING
@@ -667,7 +844,7 @@ int restoreLockEnds(const Node& pattern, model::Scene& scene, int index)
         const int track = static_cast<int>(e >> 8 & 15u), step = static_cast<int>(e >> 12 & 0xffu);
         if ((mode != model::lockend::kLatch && mode != model::lockend::kRing) || step >= base::kStepsPerPattern)
             continue;
-        auto slot = lockSlotOfWord(scene.tracks[static_cast<std::size_t>(track)].type, word);
+        auto slot = tristan::lockSlotOfWord(scene.tracks[static_cast<std::size_t>(track)].type, word);
         if (! slot)
             continue;
         if (const int unit = model::fxLockUnit(*slot);
@@ -739,11 +916,143 @@ int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
 }
 } // namespace
 
+namespace tristan
+{
+bool ownEffect(std::string_view name)
+{
+    const auto* row = effectNamed(bareType(name));
+    return row != std::end(kEffectNames) && row->second >= model::EffectType::RingMod;
+}
+
+std::string_view effectName(model::EffectType type)
+{
+    if (type == model::EffectType::PlateReverb)
+        return "Reverb";
+    if (type == model::EffectType::InsertDelay)
+        return "FxType_InsertDelay";
+    if (type == model::EffectType::ParametricEq2)
+        return "FxType_2BandEQ";
+    if (type == model::EffectType::Reverb) // a track insert's and Sp16BusFx's "Reverb" is the plate
+        return {};
+    const auto* row = std::ranges::find(kEffectNames, type, [](const auto& r) { return r.second; });
+    return row == std::end(kEffectNames) ? std::string_view {} : row->first;
+}
+
+int modulationId(std::string_view key)
+{
+    constexpr int kEnd = 400; // lint-ok: past the last stock-like number (FX3's knobs are 300 to 355)
+    for (int id = 1; ! key.empty() && id < kEnd; ++id)
+        if (modulationTarget(id) == key)
+            return id;
+    return 0;
+}
+
+int destinationId(std::string_view key, const model::Track& holds)
+{
+    constexpr int kEnd = 1000; // lint-ok: past the last number of its own effects
+    for (int id = 1; ! key.empty() && id < kEnd; ++id)
+        if (const auto target = lfoDestination(id); target && target->key == key)
+            if (target->effect == model::EffectType::Off ||
+                holds.insertFx[static_cast<std::size_t>(key[2] - '1')].type == target->effect)
+                return id;
+    return 0;
+}
+
+// The lock a word of the stock step record holds as this importer reads it (sampleLockRules / midiLockRules; words
+// 26–37 = FX1 and FX2 knobs 1–6), or none.
+std::optional<model::LockSlot> lockSlotOfWord(model::TrackType type, int word)
+{
+    constexpr int kFxWords = 26, kRecordStart = 3;
+    if (word >= kFxWords && word < kFxWords + 2 * base::kKnobs)
+        return static_cast<model::LockSlot>(static_cast<int>(model::LockSlot::Fx1P1) + word - kFxWords);
+    const bool midi = type == model::TrackType::Midi || type == model::TrackType::As1;
+    for (const auto& rule : midi ? midiLockRules() : sampleLockRules())
+        if (rule.slot == word - kRecordStart)
+            return rule.target;
+    return std::nullopt;
+}
+} // namespace tristan
+
+void noteTristanSettings(const Node& stock, const model::Project& project, MigrationReport& report)
+{
+    noteUnsupported(stock, project, report);
+}
+
+int restoreTristanSequence(const Node& stock, model::Project& project)
+{
+    // The stock importer reads the later steps too, as those of a project of their own.
+    Node later;
+    later.type = stock.type;
+    later.props.emplace_back("versionNo", Var::ofInt(kStepLayouts[2].version));
+    int applied = 0;
+    struct Place
+    {
+        std::size_t scene = 0, pattern = 0;
+    };
+    std::vector<Place> places;
+    for (const auto& source : stock.children)
+    {
+        if (! indexed(source, "SceneData", base::kScenes))
+            continue;
+        const auto s = static_cast<std::size_t>(*splitSuffix(source.type).second);
+        Node scene {source.type, {}, {}};
+        for (const auto& c : source.children)
+        {
+            if (! indexed(c, "PatternData", base::kPatterns))
+                continue;
+            const auto p = static_cast<std::size_t>(*splitSuffix(c.type).second);
+            auto& pattern = project.scenes[s].patterns[p];
+            if (pattern.length > kStepCount || pattern.hasSequenceAfter(kStepCount)) // read before, or longer here already
+                continue;
+            const int length = integer(&c, "Length") == kStepCount ? integer(&c, "sp16appPatternLength") : 0;
+            const auto steps = laterSteps(c);
+            if (length > kStepCount)
+            {
+                pattern.length = std::min(length, base::kStepsPerPattern);
+                ++applied;
+            }
+            if (! steps)
+                continue;
+            scene.children.push_back({c.type, {{"Steps", Var::ofBinary(encodeSteps(steps->records))}}, {}});
+            places.push_back({s, p});
+        }
+        if (scene.children.empty())
+            continue;
+        for (const auto& c : source.children) // what a lock's words mean depends on the kind of track
+            if (indexed(c, "TrackData", base::kTracks))
+            {
+                Node track {c.type, {}, {}};
+                if (const auto* mode = c.prop("trackMode"))
+                    track.props.emplace_back("trackMode", *mode);
+                if (const auto* midi = child(&c, "MidiTrackData"))
+                    track.children.push_back(*midi);
+                scene.children.push_back(std::move(track));
+            }
+        later.children.push_back(std::move(scene));
+    }
+    if (! places.empty())
+        if (const auto read = importTree(later); read)
+            for (const auto& at : places)
+            {
+                const auto& from = read->project->scenes[at.scene].patterns[at.pattern];
+                auto& to = project.scenes[at.scene].patterns[at.pattern];
+                for (std::size_t t = 0; t < from.cells.size(); ++t)
+                    std::copy_n(from.cells[t].begin(), kStepCount, to.cells[t].begin() + kStepCount);
+                for (auto lock : from.locks)
+                {
+                    lock.step = static_cast<std::uint8_t>(lock.step + kStepCount);
+                    to.setLock(lock);
+                }
+                ++applied;
+            }
+    return applied;
+}
+
 int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* report)
 {
     if (report)
         noteUnsupported(stock, p, *report);
-    int applied = 0;
+    int applied = restoreTristanSequence(stock, p), motionLeft = 0;
     const bool bothBuses = string(&stock, "sp16BusFx") == "BOTH";
     if (bothBuses)
     {
@@ -806,18 +1115,27 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
             scene.routing.fxMode = model::FxMode::Both;
         // A bus effect SP-16 APP added (an insert effect on a bus) is its Sp16BusFx child, read while the stock node
         // says Off (the stock importer leaves such a bus Off; a second pass finds it set and leaves it).
+        const auto unknown = [&](const Node* n, const std::string& where)
+        {
+            const auto name = bareType(string(n, "effectType"));
+            if (report == nullptr || name.empty() || name == "Off" || effectNamed(name) != std::end(kEffectNames))
+                return;
+            note(report, Severity::Lost, where + " › " + n->type, std::string(name), "OFF", "an effect this version does not know");
+            report->unused("an effect");
+        };
         const auto bus = [&](std::string_view node, model::EffectSlot& slot)
         {
             const auto* stockNode = child(&source, node);
             const auto type = bareType(string(stockNode, "effectType")); // none = Off, as SP-16 APP reads it
             const auto* ours = type.empty() || type == "Off" ? child(stockNode, "Sp16BusFx") : nullptr;
+            unknown(ours != nullptr ? ours : stockNode, sceneWhere + (ours != nullptr ? " › " + std::string(node) : ""));
             return ours != nullptr ? effect(ours, slot, Unit::BusInsert) : effect(stockNode, slot, Unit::Bus);
         };
         applied += bus("MasterFx", scene.masterFx);
         applied += bus("SendFx", scene.sendFx);
         noteTransientClip(report, scene.masterFx, sceneWhere + " › MasterFx");
         noteTransientClip(report, scene.sendFx, sceneWhere + " › SendFx");
-        applied += restoreFollow(source, scene.follow);
+        applied += restoreFollow(source, scene.follow, report);
         std::vector<std::pair<int, int>> transients; // (track, insert) set to SP-16 APP's TRANSIENT
         std::vector<std::pair<const Node*, int>> patterns; // their lock modes go on after the TRANSIENT locks moved
         for (const auto& t : source.children)
@@ -825,10 +1143,10 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
             if (indexed(t, "PatternData", base::kPatterns))
             {
                 const int index = *splitSuffix(t.type).second;
-                applied += restoreMixMotion(t, scene, index);
+                applied += restoreMixMotion(t, scene, index, &motionLeft);
                 applied += restoreTrackLoops(t, scene.patterns[static_cast<std::size_t>(index)]);
-                applied += restoreFollow(t, scene.patterns[static_cast<std::size_t>(index)].follow);
-                applied += restoreTrackFollow(t, scene.patterns[static_cast<std::size_t>(index)]);
+                applied += restoreFollow(t, scene.patterns[static_cast<std::size_t>(index)].follow, report);
+                applied += restoreTrackFollow(t, scene.patterns[static_cast<std::size_t>(index)], report);
                 applied += midiFxOff(t, scene.patterns[static_cast<std::size_t>(index)]);
                 patterns.emplace_back(&t, index);
                 continue;
@@ -847,6 +1165,7 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
                 auto& slot = track.insertFx[static_cast<std::size_t>(unit)];
                 // Once: a second pass (the .prj.sp16x copy after the inline extras) finds the locks already moved.
                 const bool before = slot.type == model::EffectType::Transient;
+                unknown(child(&t, node), sceneWhere + " › Track " + std::to_string(trackIndex + 1));
                 const bool set = effect(child(&t, node), slot, kind);
                 if (set && ! before && slot.type == model::EffectType::Transient)
                     transients.emplace_back(trackIndex, unit);
@@ -871,14 +1190,12 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
             {
                 // grainOn bit 0 = the track plays GRAIN; the knobs in SP-16 APP's order (its SCATTER is JITTER, its
                 // SCAN is SPEED). The stock TIME STRETCH of such a track reads Off.
-                constexpr std::string_view kGrainProps[] = {"grainScatter", "grainScan",  "grainSize",
-                                                            "grainDensity", "grainSpray", "grainSpread"};
-                static_assert(std::size(kGrainProps) == model::kGrainKnobs);
-                for (std::size_t k = 0; k < std::size(kGrainProps); ++k)
-                    if (property(lfo, kGrainProps[k]) != nullptr)
+                using tristan::kGrainNames;
+                for (std::size_t k = 0; k < std::size(kGrainNames); ++k)
+                    if (property(lfo, kGrainNames[k]) != nullptr)
                     {
                         const bool speed = k == 1; // −64 … 63, the others 0 … 127
-                        track.playback.grain[k] = std::clamp(integer(lfo, kGrainProps[k]), speed ? -64 : 0, speed ? 63 : 127);
+                        track.playback.grain[k] = std::clamp(integer(lfo, kGrainNames[k]), speed ? -64 : 0, speed ? 63 : 127);
                     }
                 if ((integer(lfo, "grainOn") & 1) != 0)
                     track.playback.stretch = model::StretchMode::Grain;
@@ -888,13 +1205,11 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
             {
                 // waveOn bit 0 = the track plays WAVE (SP-16 APP switches GRAIN off when WAVE goes on); the knobs in
                 // this port's order.
-                constexpr std::string_view kWaveProps[] = {"wavePosition", "waveScan",   "waveFrameSize",
-                                                           "waveMorph",    "waveDetune", "waveTone"};
-                static_assert(std::size(kWaveProps) == model::kWaveKnobs);
+                using tristan::kWaveNames;
                 constexpr int kLo[] = {0, -64, 0, 0, 0, 0}, kHi[] = {127, 63, 5, 127, 127, 127};
-                for (std::size_t k = 0; k < std::size(kWaveProps); ++k)
-                    if (property(lfo, kWaveProps[k]) != nullptr)
-                        track.playback.wave[k] = std::clamp(integer(lfo, kWaveProps[k]), kLo[k], kHi[k]);
+                for (std::size_t k = 0; k < std::size(kWaveNames); ++k)
+                    if (property(lfo, kWaveNames[k]) != nullptr)
+                        track.playback.wave[k] = std::clamp(integer(lfo, kWaveNames[k]), kLo[k], kHi[k]);
                 if ((integer(lfo, "waveOn") & 1) != 0)
                     track.playback.stretch = model::StretchMode::Wave;
                 ++applied;
@@ -964,7 +1279,8 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
                     }
             }
             const auto* mix = child(&t, "Sp16MidiMix");
-            constexpr std::array<std::string_view, 3> values {"vol", "pan", "send"}, numbers {"ccVol", "ccPan", "ccSend"};
+            constexpr auto& values = tristan::kMixValues;
+            constexpr auto& numbers = tristan::kMixNumbers;
             for (std::size_t i = 0; i < values.size(); ++i)
             {
                 if (property(mix, values[i]) != nullptr)
@@ -1000,13 +1316,19 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
                                   sceneWhere + " › Track " + std::to_string(track + 1) + " › InsertFx" + std::to_string(unit),
                                   &scene, track, unit);
     }
+    if (motionLeft > 0)
+    {
+        note(report, Severity::Lost, "EMBER16", "sp16appMotion", std::to_string(motionLeft) + " recorded lanes left out",
+             "only PITCH, VOLUME, PAN and SEND have a lane here, up to step " + std::to_string(base::kStepsPerPattern));
+        if (report != nullptr)
+            report->unused("some recorded motion");
+    }
     return applied;
 }
 
-Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project,
-                                  MigrationReport* report)
+Result<Node> withTristanExtras(std::span<const std::byte> bytes, const Node& stock, const model::Project& project)
 {
-    using R = Result<int>;
+    using R = Result<Node>;
     Limits limits;
     limits.maxChildren = kTristanSidecarMaxChildren;
     const auto decoded = readContainer(bytes, limits);
@@ -1076,6 +1398,91 @@ Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& 
         else if (e.type == "N" && e.children.size() == 1 && child(n, e.children[0].type) == nullptr)
             n->children.push_back(e.children[0]);
     }
-    return restoreTristanInline(scratch, project, report);
+    return scratch;
+}
+
+Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project,
+                                  MigrationReport* report)
+{
+    const auto tree = withTristanExtras(bytes, stock, project);
+    if (! tree)
+        return tree.error();
+    return restoreTristanInline(tree.value(), project, report);
+}
+
+namespace
+{
+// EMBER16's settings in the stock tree: its own names, and the few that look like stock ones.
+bool ownSetting(std::string_view parent, std::string_view name)
+{
+    const auto node = splitSuffix(parent).first;
+    if (ownName(name))
+        return true;
+    if (node == "ProjectData")
+        return name == "masterKey";
+    if (node == "RibbonData")
+        return name.starts_with("modAt");
+    if (node == "TrackData")
+        return name == "InsertFx2";
+    if (node == "ScaleSetting" || node == "ScaleSettingMidi")
+        return name == "keyFollow";
+    if (node != "LfoData")
+        return false;
+    constexpr std::string_view kLfo[] = {"ampDecay", "ampSustain", "atDestination", "atDepth", "destination2", "depth2"};
+    return std::ranges::find(kLfo, name) != std::end(kLfo) || name.starts_with("grain") || name.starts_with("wave") ||
+           name.starts_with("env");
+}
+
+// The parts of a scene that EMBER16's sidecar keeps or drops as a whole.
+bool ownUnit(const Node& node)
+{
+    return indexed(node, "SceneData", base::kScenes) || indexed(node, "TrackData", base::kTracks) ||
+           indexed(node, "PatternData", base::kPatterns) || splitSuffix(node.type).first == "ArrangementData";
+}
+
+bool holdsOwn(const Node& node)
+{
+    return std::ranges::any_of(node.props, [&](const auto& p) { return ownSetting(node.type, p.first); }) ||
+           std::ranges::any_of(node.children, [&](const Node& c) {
+               return ownSetting(node.type, c.type) || (! ownUnit(c) && holdsOwn(c));
+           });
+}
+
+void removeOwn(Node& node)
+{
+    std::erase_if(node.props, [&](const auto& p) { return ownSetting(node.type, p.first); });
+    std::erase_if(node.children, [&](const Node& c) { return ownSetting(node.type, c.type); });
+    for (auto& c : node.children)
+        if (! ownUnit(c))
+            removeOwn(c);
+}
+
+// An effect of EMBER16's that stock firmware read as OFF: as stock saved it.
+void asStockShows(Node& package, const Node& saved)
+{
+    if (const auto was = bareType(string(&package, "effectType")), is = bareType(string(&saved, "effectType"));
+        ownEffect(was) && (is.empty() || is == "Off"))
+        package.props = saved.props;
+    for (auto& c : package.children)
+        if (const auto* there = child(&saved, c.type); there != nullptr && ! ownUnit(c))
+            asStockShows(c, *there);
+}
+} // namespace
+
+bool holdsTristanSettings(const Node& node)
+{
+    return holdsOwn(node) ||
+           std::ranges::any_of(node.children, [](const Node& c) { return ownUnit(c) && holdsTristanSettings(c); });
+}
+
+void dropMissingExtras(Node& package, const Node& saved)
+{
+    if (! holdsOwn(saved))
+        removeOwn(package);
+    asStockShows(package, saved);
+    for (auto& c : package.children)
+        if (ownUnit(c))
+            if (const auto* there = child(&saved, c.type); there != nullptr)
+                dropMissingExtras(c, *there);
 }
 } // namespace services::interop::sp16

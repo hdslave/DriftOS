@@ -1481,6 +1481,47 @@ TEST_CASE("Frame area: the notice of an unsaved import is titled PROJECT NOT SAV
     CHECK(host.message.lines[0].starts_with("Hardcore House is open, but DriftOS could not save its copy: "));
 }
 
+TEST_CASE("Frame area: OPEN says once which EMBER16 settings a project has that DriftOS does not use", "[stock-project][ember16]")
+{
+    namespace sp = services::interop::sp16;
+    UnsavedRig rig("ember16-notice");
+    rig.unblock();
+    const auto bytes = base::os::readFile(rig.prj().string());
+    REQUIRE(bytes);
+    auto tree = sp::readContainer(bytes.value());
+    REQUIRE(tree);
+    SECTION("nothing to say") { tree->props.emplace_back("masterKey", sp::Var::ofString("8B")); }
+    SECTION("euclid") { tree->props.emplace_back("sp16appEuclid", sp::Var::ofString("9")); }
+    const bool unused = tree->prop("sp16appEuclid") != nullptr;
+    REQUIRE(base::os::writeFileSynced(rig.prj().string(), sp::writeContainer(tree.value())));
+
+    ProjectDialogHost host(rig.router);
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerProject(screens, bodies);
+    const auto* screen = screens.find("project.open");
+    REQUIRE(screen);
+    const auto body = bodies.find(screen->bodyComponent)(*screen, {.host = &host});
+    gui::FocusState focus;
+    gui::TextMeasure measure;
+    const gui::tokens::Palette palette {};
+    gui::UiContext context {palette, measure, 0.0, focus};
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, context));
+    REQUIRE(host.message.title == "OPEN");
+    auto confirm = std::move(host.message);
+    host.message = {};
+    confirm.onResult(1);
+    CHECK(rig.src->currentName() == "Hardcore House");
+    if (unused)
+    {
+        CHECK(host.message.title == "PROJECT IMPORTED");
+        REQUIRE(host.message.lines.size() == 1);
+        CHECK(host.message.lines[0] == "EMBER16 settings that DriftOS does not use: Euclid.");
+    }
+    else
+        CHECK(host.message.title.empty());
+}
+
 TEST_CASE("Frame area: SAVE AS asks before replacing a same-named internal project", "[usb-project]")
 {
     const auto devices = otherDevices(scratch("usb-save-as-devices"));

@@ -65,6 +65,13 @@ std::string stockSaveMessage(const domain::packages::Saved& saved)
     return text;
 }
 
+// What an import left out or could not match, for the screen. The bundle keeps the whole report.
+void addNotices(std::string& text, const services::interop::sp16::MigrationReport& report)
+{
+    for (const auto& notice : report.notices())
+        text += (text.empty() ? "" : " ") + notice;
+}
+
 namespace fs = std::filesystem;
 namespace pj = domain::projects;
 namespace sp = services::interop::sp16;
@@ -683,6 +690,8 @@ public:
                 auto text = "Imported " + imported->folder + " into SCENE " + std::to_string(scene + 1);
                 if (const int missing = imported->report.counts.samplesMissing; missing > 0)
                     text += " (" + std::to_string(missing) + (missing == 1 ? " missing sample)" : " missing samples)");
+                if (! imported->report.notices().empty())
+                    text += ". Some of its EMBER16 settings are not used here.";
                 done(true, std::move(text));
             });
     }
@@ -1041,8 +1050,10 @@ private:
         }
         if (pj::extensionIs(path, sp::kPackageExtension))
         {
-            if (auto imported = sp::openPackageFile(path, disk, bundle); ! imported)
+            const auto imported = sp::openPackageFile(path, disk, bundle);
+            if (! imported)
                 return imported.error();
+            addNotices(unsaved.notice, imported->report);
             return bundle;
         }
         if (pj::extensionIs(path, ".prj"))
@@ -1107,10 +1118,14 @@ private:
         options.disk.volumes = stockDisksOf(path, volumes);
         const auto imported = sp::importPrjFile(path, bundle, options);
         if (imported)
+        {
+            addNotices(unsaved.notice, imported->report);
             return bundle;
+        }
         unsaved.owner.reset(new fs::path(unsaved.folder));
         const auto temporary = unsaved.folder / bundle.filename();
-        if (! sp::importPrjFile(path, temporary, options))
+        const auto opened = sp::importPrjFile(path, temporary, options);
+        if (! opened)
             return imported.error();
         const auto& error = imported.error();
         APP_LOG_WARN("project", "opened %s unsaved: %s (%s)", path.c_str(), error.message.c_str(),
@@ -1121,6 +1136,7 @@ private:
                          ". Edits can be lost when DriftOS closes, so " +
                          (unsaved.disk == kBootStick ? "keep the stick in and " : "") +
                          "use SAVE once it can be written.";
+        addNotices(unsaved.notice, opened->report);
         return temporary;
     }
 

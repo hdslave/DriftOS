@@ -573,6 +573,14 @@ Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path
     if (! im)
         return im.error();
     restoreProjectExtras(package.project, package.projectSidecar, *im.value().project, im.value().report);
+    for (auto& track : im.value().project->scenes[0].tracks) // a scene has no folder of its own for a plug-in's state
+        if (! track.plugin.state.empty())
+        {
+            track.plugin.state.clear();
+            im.value().report.add(Severity::Lost, "EMBER16", "sp16xPluginState", "the plug-in's defaults",
+                                  "IMPORT SCENE does not bring a plug-in's sound", Evidence::Observed);
+            im.value().report.unused("the sound of a plug-in");
+        }
     ImportedScene out;
     out.folder = u.value().folder.filename().string();
     out.project = std::move(im.value().project);

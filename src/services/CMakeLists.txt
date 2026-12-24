@@ -47,6 +47,7 @@ app_module(services
         universal/sources/Freesp16.cpp
         universal/sources/Freesp16Family.cpp
         universal/sources/LiveSp16.cpp
+        universal/sp16app/TristanPlugins.cpp
         universal/sp16app/TristanSidecar.cpp
     DEPS app::base app::dsp app::model app::params app::edit
     LIBS app::zlib app::dr_codecs)

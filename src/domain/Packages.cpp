@@ -144,6 +144,8 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
     auto sidecar = sp::makeProjectSidecar(project, tree, scene, {}, repacked);
     if (! sidecar)
         return sidecar.error();
+    if (scene < 0 && ! sidecar->empty())
+        sidecar = sp::withPackagedTree(std::move(sidecar.value()), tree);
     out.inlineOnly = ! source.foreignSidecar.empty() && ! sidecar->empty();
     packed->projectSidecar = std::move(source.foreignSidecar);
     if (! sidecar->empty())
