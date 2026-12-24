@@ -28,16 +28,40 @@ DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 
 1. On your computer, open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and download the file that ends in **-stick.zip**.
 2. Format the stick as **FAT32**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick, then **Erase** with **Master Boot Record** and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest.
-3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin** and the folder **driftos-app** side by side at the top level (**driftos**, **driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names.
-4. Copy your three sounds to **Samples/First Beat/** on the stick. Create the folders if necessary. Eject the stick from the computer.
+3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin**, **package.txt** and the folders **app** and **plugins** side by side at the top level (**autoexec.bin**, **driftos**, **driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names. The first start puts everything in its place.
+4. Make a folder called **First Beat** on the stick and copy your three sounds into it. Eject the stick from the computer.
 
 ### Update a stick
 
-Copy the whole stick to your computer first. Extract the new ZIP there. Drag **autoexec.bin** and **driftos-app** onto the stick, always both, and choose **Replace** or **Merge**, not **Keep Both**. Nothing of yours is in them, so this is safe on a Mac too. The next start takes a little longer: **driftos-app** moves to **apps/driftos/**, where every program has its folder, and DriftOS updates its plug-ins in **Plugins/**.
+Copy the whole stick to your computer first. Then drop the new ZIP, unopened, into **updates/** on the stick. If your computer has unpacked it, drop the folder it made. The next start installs it, takes the ZIP away and leaves your work, your settings and your own plug-ins as they are.
+
+A stick from 0.0.7 or earlier, or one with another program on it, has no **updates** folder yet. Make it and put the ZIP in it. Then extract the ZIP on the computer and copy only **autoexec.bin** from it to the top level of the stick.
 
 To add a plug-in or another program, see [[plugin]] and the [project guide](https://github.com/hdslave/DriftOS#ember16-and-other-programs).
 
-> **No driftos-app in the ZIP?** Then it is 0.0.7 or earlier. Don't drag it onto a stick with your files, because Finder on a Mac would replace your **driftos-data** and **Plugins** folders. For every step and help with a stick that won't start, see the [project guide](https://github.com/hdslave/DriftOS#run-on-the-sp-16).
+> **Never unpack a ZIP onto a stick that is in use.** Finder on a Mac would replace your **Plugins** folder, and with a ZIP of 0.0.7 or earlier your **driftos-data** folder too. For every step and help with a stick that won't start, see the [project guide](https://github.com/hdslave/DriftOS#run-on-the-sp-16).
+
+## What is on the stick {stick}
+
+Your work is in one folder, and it is the one the original SP-16 software uses. Every program on the stick can find it there.
+
+| autoexec.bin | The launcher. It starts DriftOS, or shows a menu if there are more programs. |
+| apps/ | The programs, one folder each. DriftOS is **apps/driftos/**. An update replaces that whole folder. |
+| data/ | What the programs keep: **data/driftos/** has your settings, recovery copies, Trash, chord sets and MIDI guides, and **data/presets/** your plug-in and effect presets. |
+| Plugins/ | All plug-ins, yours and those that came with DriftOS. |
+| updates/ | Drop a new version or a plug-in here. It is installed at the next start. |
+| PIONEER DJ SAMPLER/ | What you make: **Projects**, **Samples** with **Recordings**, **RenderedAudio** and **Scenes**. DriftOS makes each folder when you first save into it. |
+| kernel/ | Kept for the launcher. Most sticks don't have it. |
+
+### Samples from a computer
+
+Put them in a folder of your own at the top level of the stick, or on a second stick. BROWSE shows both. Leave **PIONEER DJ SAMPLER** alone on the computer: Finder on a Mac replaces a folder of the same name, with everything in it.
+
+### A stick from an earlier version
+
+Your files stay where they are. DriftOS still opens the projects in **Projects/** and the samples in **Samples/** at the top level, and it saves a project from there in the same place. New projects, takes and renders go to **PIONEER DJ SAMPLER/**. Presets in **Presets/** still load, and new ones go to **data/presets/**. The launcher moves **driftos-data/driftos/** to **data/driftos/**.
+
+> 0.0.7 and earlier have the older folders: **Projects**, **Samples** and **Presets** at the top level, and **driftos-data** in place of **data**.
 
 ## Start up and create a project {boot}
 
@@ -93,7 +117,7 @@ HOME shows the 16 tracks in one scene. Use it to select a sound, check levels or
 The easiest first test is one kick. It should play once, at the same pitch each time, whenever you strike pad 1.
 
 1. On HOME turn the selector to track **1**. Push it. Check **TRACK TYPE > SAMPLE**. Tap **BROWSE**. On a Sample track you can also hold SHIFT and push the selector on HOME.
-2. Set **FILTER TYPE** to **FOLDER** and **LOAD TO** to **TRACK**. Keep PREVIEW VOLUME low. Turn the selector to a location and push to expand it. Open **Samples**, then **First Beat**.
+2. Set **FILTER TYPE** to **FOLDER** and **LOAD TO** to **TRACK**. Keep PREVIEW VOLUME low. Turn the selector to a location and push to expand it. Open the stick by its name, then **First Beat**.
 3. Turn **PREVIEW** on to listen as you move between files. Highlight the kick and push the selector to load. Check for the assigned-file mark. A preview alone leaves the pad unchanged.
 4. Return HOME. Leave TRACK, MUTE, SLICE and SCALE modes off. Strike pad 1 and raise your listening level gradually. Look for activity on track 1 and MASTER. If only the preview worked, see [[silent]].
 5. Select track **2** on the screen and load the snare the same way. Put the closed hat on track **3**. Play the bottom row from left to right. You should hear three distinct sounds.
@@ -705,7 +729,7 @@ Drag across a waveform in SAMPLING/EDIT. You have drawn an editing selection. Hi
 | Play that span | PAD PLAYS SELECTION sets the track's PLAYBACK region. TO PAD puts the selection on another track sharing the audio. Check the destination before replacing a sound. |
 | Make a shorter copy | TRIM writes the selection to Recordings and assigns it, adjusting the slice points and region locks. AUTO TRIM removes quiet ends. |
 | Keep the full take | SAVE CHANGES on a temporary take opens SAVE RECORDING. Keep its name to retain the take in Recordings or enter another to write a copy. |
-| Export just the span | EDIT > SAVE SELECTION writes to Samples/Saved/<project>/. A saved sample's SAVE CHANGES also opens this dialog. SAVE keeps the pad assignment. SAVE & REPLACE loads the saved file. |
+| Export just the span | EDIT > SAVE SELECTION writes to Saved/<project>/ in your samples. A saved sample's SAVE CHANGES also opens this dialog. SAVE keeps the pad assignment. SAVE & REPLACE loads the saved file. |
 
 **DISCARD** restores the old pad. A file that might already be used by a different pad, project or recovery copy can remain on disk.
 
@@ -971,7 +995,7 @@ Choose **EXTERNAL SYNTH** if you want a profile for the instrument and a return 
 3. Play a note. Use the AUDIO knobs for volume, pan, send and OUT ASSIGN. Insert effects process the return. The MIXER still shows the MIDI mixer for this track.
 4. If pitch changes work and knobs do nothing, inspect the hardware synth's CC receive setting. Access Virus profiles, for example, expect controller data on LoPage or Page A according to model.
 
-A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **driftos-data/driftos/**. Compare it with the one in **apps/driftos/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
+A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **data/driftos/** (**driftos-data/driftos/** up to 0.0.7). Compare it with the one in **apps/driftos/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
 
 ## Play from a MIDI keyboard {keyboard}
 
@@ -1022,7 +1046,7 @@ In TRACK MENU tap a slot once for its knobs and again to open the page. Choose *
 
 CLAP and LV2 add instruments and effects. Each platform needs builds made for its architecture and operating system.
 
-1. Extract the plug-in's ZIP on the computer. Drag the **.clap** file, and the folder beside it if there is one, onto the stick. The launcher puts them in **Plugins/** at the next start. A complete LV2 bundle goes into **Plugins/** by hand. If the ZIP holds a **Plugins** folder, copy only what is inside it, because a Mac would replace your whole folder. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
+1. Drop the plug-in's ZIP, unopened, into **updates/** on the stick. The launcher puts the plug-in in **Plugins/** at the next start. If the ZIP has no **package.txt** in it, extract it on the computer and copy the **.clap** file or the complete LV2 bundle into **Plugins/** by hand. If it holds a **Plugins** folder, copy only what is inside it, because a Mac would replace your whole folder. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
 2. Set an empty track to **PLUGIN**. In TRACK MENU choose **SELECT PLUGIN**, pick an instrument, then strike its pad. An audio effect belongs under SELECT FX > PLUGIN instead.
 3. Open the **PLUGIN** card for its controls or canvas. Choose **SET SCALE** in TRACK MENU to set the pad register and starting note. SHIFT gives fine steps or parameters 7 and 8 where supported. LV2 uses the encoders.
 4. A plug-in that plays your own files can open **BROWSE** for them. Push the selector to load a file into the plug-in. Tap the on-screen BACK button to return to it. Files it cannot read are greyed out.
@@ -1034,13 +1058,13 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-These fourteen plug-ins come with DriftOS, which puts them in **Plugins/** when it starts. An update replaces only unchanged copies of earlier versions. Any other plug-in stays as it is. On your stick, **apps/driftos/docs/PLUGINS.txt** lists the versions, and **apps/driftos/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+These fourteen plug-ins come with DriftOS. The launcher puts them in **Plugins/** when it installs a version. Any other plug-in stays as it is. Their manuals and the list of versions are a separate download on the release page, the file that ends in **-docs.zip**. In 0.0.7 they are on the stick, in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
 ### Save a sound you can reuse
 
-Open **PRESETS** on an instrument or effect. Moving the selector auditions entries as you land on them. **SAVE PRESET** writes a named USER sound in **Presets/Plugins/**. Copy the matching plug-in with its presets when moving a library. Saved projects also keep their own plug-in state.
+Open **PRESETS** on an instrument or effect. Moving the selector auditions entries as you land on them. **SAVE PRESET** writes a named USER sound in **data/presets/Plugins/** (**Presets/Plugins/** in 0.0.7). Copy the matching plug-in with its presets when moving a library. Saved projects also keep their own plug-in state.
 
 ## Freeze an instrument {freeze}
 
@@ -1400,7 +1424,7 @@ VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and
 
 A project saves the music and references to its audio. Copy the samples too when moving the work to another disk.
 
-1. Tap the paper icon for **PROJECT**. **SAVE** names a new project or confirms an overwrite. **SAVE AS** creates another native copy. **SAVE TO USB** writes in **Projects/** at the selected stick’s root.
+1. Tap the paper icon for **PROJECT**. **SAVE** names a new project or confirms an overwrite. **SAVE AS** creates another native copy. **SAVE TO USB** writes in **PIONEER DJ SAMPLER/Projects/** on the selected stick (**Projects/** in 0.0.7).
 2. **OPEN** scans storage in the background. Sort by NAME, SIZE, SCENES, LOCATION or TIME. SCENES counts populated scenes. Tap a heading again to reverse it. Drag to scroll. Tap once to select a project, again to open it. **ACTIONS** renames, duplicates or deletes.
 3. After changing a stick, tap **REFRESH**. CANCEL stops waiting. An import already writing can finish in the background while the current project stays open.
 4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit the project, but it has no file yet. Keep the DriftOS stick in, because removing it closes DriftOS and unsaved edits can be lost. Use SAVE once that stick can be written. SAVE TO USB helps if a second stick is connected at the same time.
@@ -1457,8 +1481,8 @@ RENDER AUDIO works offline. Use it for a finished stereo mix, separate tracks or
 
 1. Open **PROJECT > RENDER AUDIO**. Choose OUT1-2 MASTER or other routed stereo pairs. **INDIVIDUAL TRACKS** renders selected stems with their inserts.
 2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves a pattern's remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
-3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. EXTERNAL writes to **Samples/RenderedAudio/** on a USB stick, and RENDER asks which one if several are connected. TO TRACK needs one empty track per file, without steps: old steps would play the render. If none is free, choose LIBRARY. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
-4. Press **RENDER**, wait for analysis and audition the result. RENDER waits for samples that are still loading, and names those that are missing. Library renders appear under **Samples/RenderedAudio/** on the boot stick. Wait for the result before taking a stick out. The live mix is muted while rendering. CANCEL stops the operation.
+3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. EXTERNAL writes to **PIONEER DJ SAMPLER/RenderedAudio/** on a USB stick, and RENDER asks which one if several are connected. TO TRACK needs one empty track per file, without steps: old steps would play the render. If none is free, choose LIBRARY. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
+4. Press **RENDER**, wait for analysis and audition the result. RENDER waits for samples that are still loading, and names those that are missing. Library renders go to the same folder on the boot stick. Wait for the result before taking a stick out. The live mix is muted while rendering. CANCEL stops the operation.
 
 > Before delivering stems, line them up at the same start and compare with the mix. Earlier builds rendered every sliced sample as 16 equal pieces and left TIME STRETCH WAVE tracks silent. If your cuts differ or a track uses WAVE, render the mix and its stems again together. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
 
@@ -1607,7 +1631,7 @@ For interactive listening exercises and comparisons with the original SP-16 soft
 
 ### Credits and licence
 
-The stick includes LV2 and Serd notices in **apps/driftos/docs/licenses/**. The standalone executable comes with a separate notices file.
+The stick includes LV2 and Serd notices in **apps/driftos/LICENSES.txt**. The standalone executable comes with a separate notices file.
 
 This manual and the DriftOS imagery follow the repository's AGPL-3.0-only license. Inter and JetBrains Mono are distributed under the SIL Open Font License.
 
@@ -1730,7 +1754,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Track types | [[types]] |
 | Trance Gate | [[trance]] |
 | Undo and redo | [[project]], [[keys]] |
-| USB | [[install]], [[output]], [[storage]] |
+| USB | [[install]], [[stick]], [[output]], [[storage]] |
 | Velocity | [[setting]], [[keyboard]] |
 | Wavetable | [[wave]] |
 | Web Display | [[lan]] |

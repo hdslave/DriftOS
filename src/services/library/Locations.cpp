@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <fstream>
+#include <system_error>
 #include <vector>
 
 namespace services::library
@@ -132,7 +133,14 @@ std::optional<fs::path> resolveLocation(const SampleLocation& l, const SampleRoo
         const auto it = roots.externals.find(l.volume);
         if (it == roots.externals.end() || it->second.empty() || ! safeRelativePath(l.path))
             return std::nullopt;
-        return child(it->second, l.path);
+        const auto file = child(it->second, l.path);
+        std::error_code ec;
+        if (const auto older = roots.olderExternals.find(l.volume);
+            older != roots.olderExternals.end() && ! fs::exists(file, ec))
+            for (const auto& root : older->second)
+                if (const auto there = child(root, l.path); fs::exists(there, ec))
+                    return there;
+        return file;
     }
     case LocationKind::Absolute:
         if (l.path.empty() || l.path.find('\0') != std::string::npos || ! fs::path(l.path).is_absolute())

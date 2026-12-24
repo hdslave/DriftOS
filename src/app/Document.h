@@ -1,7 +1,7 @@
 // The open document (plan §4.3, §11.1): the command bus with its project, autosave and resume — what the UI loop ticks
 // every frame and what a shutdown saves (quit, a termination signal), and what a standby writes and checks first.
 //
-//   <data>/Projects/<name>.sixteen   the user's bundles
+//   <data>/Projects/<name>.sixteen   the user's bundles; on the stick, `PIONEER DJ SAMPLER/Projects`
 //   <data>/System/                   resume state, autosave copies (System/autosave/), crashed/
 //
 // Start-up follows Resume::atStartup: the last project reopens (from its resume copy when the bundle is gone); a newer
@@ -96,7 +96,8 @@ public:
         void operator()(const std::filesystem::path* folder) const;
     };
     using TemporaryFolder = std::unique_ptr<const std::filesystem::path, RemoveFolder>;
-    // Read on a worker, then apply on the UI thread. The existing project stays open until both steps succeed.
+    // Read on a worker, then apply on the UI thread. A bundle outside `ownFolders` (projectFolders()) is on a USB
+    // volume that can go away. The existing project stays open until both steps succeed.
     struct PreparedOpen
     {
         std::filesystem::path bundle;
@@ -106,8 +107,7 @@ public:
         TemporaryFolder temporary {}; // holds `bundle`, a stock import that could not be saved: it opens as unsaved
     };
     static base::Result<PreparedOpen> readProject(const std::filesystem::path& bundle,
-                                                 const std::filesystem::path& projectsDir,
-                                                 const std::filesystem::path& previousProjectsDir = {});
+                                                 const std::vector<std::filesystem::path>& ownFolders);
     base::Result<void> applyOpen(PreparedOpen prepared);
     void newProject();
     // Writes every chunk to `bundle` and makes it the document's file (SAVE AS; SAVE of a never-saved project).
@@ -163,11 +163,13 @@ public:
 
     const std::filesystem::path& dataDir() const noexcept { return config_.dataDir; }
     const std::filesystem::path& bootUsbRoot() const noexcept { return config_.bootUsbRoot; }
-    std::filesystem::path previousProjectsDir() const { return config_.dataDir / "Projects"; }
-    std::filesystem::path projectsDir() const
-    {
-        return config_.bootUsbRoot.empty() ? previousProjectsDir() : config_.bootUsbRoot / "Projects";
-    }
+    // Where new projects go.
+    std::filesystem::path projectsDir() const { return projectFolders().front(); }
+    // projectsDir(), then the folders earlier versions used on the stick: read and saved to in place, never moved.
+    std::vector<std::filesystem::path> projectFolders() const;
+    static bool isIn(const std::filesystem::path& bundle, const std::vector<std::filesystem::path>& folders);
+    // The data folder's own, on every kind of set-up.
+    std::filesystem::path dataProjectsDir() const { return config_.dataDir / "Projects"; }
     std::filesystem::path systemDir() const { return config_.dataDir / "System"; }
 
 private:

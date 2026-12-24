@@ -14,7 +14,7 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
 {
     libtest::TempDir temp("packaged-file");
     const fs::path stick = temp / "stick";
-    const auto library = stick / "driftos-data" / "driftos";
+    const auto library = stick / "data" / "driftos";
     const auto older = stick / "hdslaveos-sp16-data" / "hdslaveos-sp16";
     const auto put = [](const fs::path& path, const fs::path& source, const char* extra = "")
     {
@@ -44,6 +44,13 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
         put(stick / "apps/driftos/package.txt", {}, "end\n");
         CHECK(app::packagedFile(library, stick, name) == packaged);
         CHECK(app::packagedFile(older, stick, name) == packaged);
+
+        // An older launcher's data folder is read too, after the new one.
+        const auto before = stick / "driftos-data" / "driftos";
+        put(before / name, source, "older line\n");
+        CHECK(app::packagedFile(before, stick, name) == before / name);
+        CHECK(app::packagedFile(older, stick, name) == before / name);
+        fs::remove_all(before);
 
         // Edited by the user: it stays in use, wherever it is.
         put(library / name, source, "own line\n");

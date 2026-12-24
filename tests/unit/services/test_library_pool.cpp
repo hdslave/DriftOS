@@ -752,6 +752,28 @@ TEST_CASE("lib.locations: aliases split, join and resolve; unsafe paths never le
     CHECK_FALSE(contentIdOfFile("/nonexistent/file.wav").ok());
 }
 
+TEST_CASE("lib.locations: a volume's reference is also looked for in the folders its name stood for before",
+          "[library][locations]")
+{
+    libtest::TempDir tmp("older-roots");
+    const fs::path stick = tmp.dir();
+    const auto samples = stick / "PIONEER DJ SAMPLER" / "Samples";
+    SampleRoots roots;
+    roots.externals["USB"] = samples; // the stick had no such folder when the project was saved
+    roots.olderExternals["USB"] = {stick};
+    const auto touch = [](const fs::path& file)
+    {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << "x";
+    };
+    touch(stick / "Drums" / "kick.wav");
+    CHECK(resolveSamplePath("$Ext:USB/Drums/kick.wav", roots) == stick / "Drums" / "kick.wav");
+    CHECK(resolveSamplePath("$Ext:USB/Drums/gone.wav", roots) == samples / "Drums" / "gone.wav");
+    touch(samples / "Drums" / "kick.wav"); // both: today's folder
+    CHECK(resolveSamplePath("$Ext:USB/Drums/kick.wav", roots) == samples / "Drums" / "kick.wav");
+    CHECK_FALSE(resolveSamplePath("$Ext:USB/../kick.wav", roots).has_value());
+}
+
 TEST_CASE("lib.audiofile: the header probe reads a file; audio file names", "[library][decoder]")
 {
     libtest::TempDir tmp("probe");

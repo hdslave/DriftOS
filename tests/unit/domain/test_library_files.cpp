@@ -395,15 +395,18 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
     };
     for (const auto* name : {"apps/sampler/main", "AUTOEXEC.bin", "BootMenu.ini", "sampler.CONF",
                              "other-DATA/prefs", "skin-gui", "driftos-app", "DriftOS-App/plug-ins-to-install/new.wav",
-                             "sp16app-system/Plugins", "System Volume Information", ".hdslave-trash",
-                             "PIONEER DJ SAMPLER/sYstem/resume"})
+                             "sp16app-system/Plugins", "Data/driftos/System", "updates/driftos.zip", "kernel",
+                             "System Volume Information", ".hdslave-trash", "PIONEER DJ SAMPLER/sYstem/resume"})
         CHECK(usb(name) == Tree);
+    CHECK(usb("Plugins") == Item); // the user's own plug-ins go in and out
+    CHECK(usb("Plugins/Reverb.clap") == None);
     CHECK(usb("Music/private.conf") == None);
+    CHECK(usb("Music/data") == None);
     CHECK(usb("Music/skin-gui") == None);
     CHECK(usb("Music/kit-system") == None);
     CHECK(usb("Music/kit-app") == None);
     CHECK(usb("PIONEER DJ SAMPLER") == Item);
-    for (const auto* name : {"Samples", "Projects", "Midi", "SCENES"})
+    for (const auto* name : {"Samples", "Projects", "Midi", "SCENES", "RenderedAudio"})
         CHECK(internal(name) == Item);
     CHECK(internal("System/settings") == Tree);
     CHECK(internal("Samples/kit/kick.wav") == None);

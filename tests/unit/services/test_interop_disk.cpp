@@ -176,6 +176,9 @@ TEST_CASE("stock disk: the projects and the resume file; hidden staging copies a
     std::ofstream(root / "Projects" / "._Full.prj") << "metadata"; // macOS
     fs::create_directories(root / "Projects" / "Old");
     fs::copy_file(prj, root / "Projects" / "Old" / "nested.prj"); // a subfolder of Projects: still reached
+    fs::create_directories(root / "Projects" / "Song.sixteen" / "samples");
+    // in a DriftOS bundle: not listed
+    fs::copy_file(prj, root / "Projects" / "Song.sixteen" / "samples" / "source.prj");
     fs::copy_file(prj, disk / "Loose.prj");                       // at the disk's root: listed
     fs::copy_file(prj, root / "Samples" / "stray.prj");           // in the sample library: never entered
     fs::create_directories(root / ".Trashes");

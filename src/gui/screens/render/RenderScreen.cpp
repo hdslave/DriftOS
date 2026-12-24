@@ -271,7 +271,7 @@ private:
     {
         const auto* h = renderHost();
         if (h == nullptr)
-            return memory().destination == 1 ? std::string_view("USB / Samples / RenderedAudio")
+            return memory().destination == 1 ? std::string_view("USB / RenderedAudio")
                                              : std::string_view("Library / RenderedAudio");
         return h->destinationName(memory().destination == 1);
     }

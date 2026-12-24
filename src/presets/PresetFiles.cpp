@@ -459,27 +459,44 @@ bool PresetFiles::sameName(std::string_view a, std::string_view b) noexcept
     return asciiEqualNoCase(a, b);
 }
 
-std::string PresetFiles::folderOf(const std::string& family) const
+std::string PresetFiles::folderIn(const std::string& root, const std::string& family) const
 {
     if (folder_ == Folder::Plain)
-        return root_ + "/" + (plainFamily(family) ? family : std::string("_"));
+        return root + "/" + (plainFamily(family) ? family : std::string("_"));
     const auto* b = reinterpret_cast<const std::byte*>(family.data());
-    return root_ + "/" + base::Sha256::hex(base::Sha256::of({b, family.size()}));
+    return root + "/" + base::Sha256::hex(base::Sha256::of({b, family.size()}));
+}
+
+std::string PresetFiles::folderWith(const std::string& family, const std::string& name) const
+{
+    auto folder = folderOf(family);
+    if (! root_.older.empty() && existingFile(folder, name).empty())
+        if (auto older = folderIn(root_.older, family); ! existingFile(older, name).empty())
+            return older;
+    return folder;
 }
 
 std::vector<std::string> PresetFiles::names(const std::string& family) const
 {
     std::vector<std::string> out;
-    if (root_.empty())
-        return out;
-    std::error_code ec;
-    for (fs::directory_iterator it(folderOf(family), ec), end; ! ec && it != end; it.increment(ec))
+    const auto add = [&](const std::string& root)
     {
-        const std::string file = it->path().filename().string();
-        const auto name = nameOfFile(file);
-        if (! name.empty() && nameError(name).empty() && it->is_regular_file(ec))
-            out.emplace_back(name);
-    }
+        const auto before = static_cast<std::ptrdiff_t>(out.size());
+        std::error_code ec;
+        for (fs::directory_iterator it(folderIn(root, family), ec), end; ! ec && it != end; it.increment(ec))
+        {
+            const std::string file = it->path().filename().string();
+            const auto name = nameOfFile(file);
+            if (! name.empty() && nameError(name).empty() && it->is_regular_file(ec) &&
+                std::none_of(out.begin(), out.begin() + before,
+                             [&](const std::string& other) { return sameName(other, name); }))
+                out.emplace_back(name);
+        }
+    };
+    if (usable())
+        add(root_.path);
+    if (! root_.older.empty())
+        add(root_.older);
     auto lower = [](std::string s)
     {
         for (auto& c : s)
@@ -498,14 +515,14 @@ std::vector<std::string> PresetFiles::names(const std::string& family) const
 
 std::string PresetFiles::pathOf(const std::string& family, const std::string& name) const
 {
-    const std::string dir = folderOf(family);
+    const std::string dir = folderWith(family, name);
     auto found = existingFile(dir, name);
     return found.empty() ? dir + "/" + fileOf(name) : found;
 }
 
 bool PresetFiles::exists(const std::string& family, const std::string& name) const
 {
-    return ! root_.empty() && nameError(name).empty() && ! existingFile(folderOf(family), name).empty();
+    return usable() && nameError(name).empty() && ! existingFile(folderWith(family, name), name).empty();
 }
 
 base::Result<std::string> PresetFiles::read(const std::string& family, const std::string& name) const
@@ -513,9 +530,9 @@ base::Result<std::string> PresetFiles::read(const std::string& family, const std
     using R = base::Result<std::string>;
     if (auto why = nameError(name); ! why.empty())
         return R::failure(why, name);
-    if (root_.empty())
+    if (! usable())
         return R::failure("There is no preset folder");
-    const std::string path = existingFile(folderOf(family), name);
+    const std::string path = existingFile(folderWith(family, name), name);
     if (path.empty())
         return R::failure("The preset is missing", folderOf(family) + "/" + fileOf(name));
     auto bytes = base::os::readFile(path, kMaxFileBytes);
@@ -536,9 +553,9 @@ base::Result<bool> PresetFiles::save(const std::string& family, const std::strin
         return R::failure(why, name);
     if (family.empty() || family.find('\0') != std::string::npos || payload.empty())
         return R::failure("There is no state to save", family);
-    if (root_.empty())
+    if (! usable())
         return R::failure("There is no preset folder");
-    const std::string dir = folderOf(family);
+    const std::string dir = folderWith(family, name);
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (ec)
@@ -564,9 +581,9 @@ base::Result<void> PresetFiles::remove(const std::string& family, const std::str
     using R = base::Result<void>;
     if (auto why = nameError(name); ! why.empty())
         return R::failure(why, name);
-    if (root_.empty())
+    if (! usable())
         return R::failure("There is no preset folder");
-    const std::string dir = folderOf(family);
+    const std::string dir = folderWith(family, name);
     auto lock = base::os::FolderLock::acquire(dir);
     if (! lock)
         return R::failure("Cannot lock the preset folder", lock.error().detail);
@@ -586,16 +603,16 @@ base::Result<bool> PresetFiles::rename(const std::string& family, const std::str
         return R::failure(why, from);
     if (auto why = nameError(to); ! why.empty())
         return R::failure(why, to);
-    if (root_.empty())
+    if (! usable())
         return R::failure("There is no preset folder");
-    const std::string dir = folderOf(family);
+    const std::string dir = folderWith(family, from);
     auto lock = base::os::FolderLock::acquire(dir);
     if (! lock)
         return R::failure("Cannot lock the preset folder", lock.error().detail);
     const std::string source = existingFile(dir, from);
     if (source.empty())
         return R::failure("The preset is missing", dir + "/" + fileOf(from));
-    const std::string target = existingFile(dir, to);
+    const std::string target = existingFile(folderWith(family, to), to);
     if (! target.empty() && target != source)
         return false; // another preset has that name
     if (fs::path(source).filename() == fileOf(to))

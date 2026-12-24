@@ -46,6 +46,7 @@ struct Location
     std::string name;      // shown in the tree root ("" = derived from the alias)
     bool removable = false;
     bool readOnly = false; // the stock firmware's tree, a stick's TORAIZ folder (UI-315)
+    std::vector<std::filesystem::path> olderRoots {}; // SampleRoots::olderExternals
 };
 
 struct Entry

@@ -339,7 +339,8 @@ Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
                 }
                 if (it->is_directory(ec))
                 {
-                    if (name.starts_with('.') || it.depth() + 1 > kMaxProjectDepth) // its files would be deeper
+                    if (name.starts_with('.') || it.depth() + 1 > kMaxProjectDepth || // its files would be deeper
+                        iequals(it->path().extension().string(), ".sixteen")) // a bundle, with its source's copy
                         it.disable_recursion_pending();
                     continue;
                 }

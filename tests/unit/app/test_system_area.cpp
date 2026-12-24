@@ -387,13 +387,14 @@ TEST_CASE("FILES checks project references on a boot stick without a library Pro
     namespace fs = std::filesystem;
     const auto stick = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-boot-stick");
     fs::remove_all(stick);
-    const auto data = stick / "driftos-data" / "driftos";
-    fs::create_directories(stick / "Projects");
+    const auto data = stick / "data" / "driftos";
     fs::create_directories(data / "Samples");
     const auto sample = data / "Samples" / "old.wav";
     std::ofstream(sample) << "fixture";
     app::Document document({.dataDir = data, .resume = false, .autosave = false, .bootUsbRoot = stick});
-    REQUIRE_FALSE(fs::exists(document.previousProjectsDir())); // a new stick has none, and nothing to look at there
+    const auto projectFolders = [&]
+    { return std::ranges::count_if(document.projectFolders(), [](const auto& folder) { return fs::exists(folder); }); };
+    REQUIRE(projectFolders() == 0); // a new stick has none, and nothing to look at there
     app::AppContext context;
     context.document = &document;
     app::GuiHost app(document.bus(), nullptr, "", {}, context);
@@ -416,7 +417,7 @@ TEST_CASE("FILES checks project references on a boot stick without a library Pro
     CHECK(hasText("old.wav")); // the question, not an error about the missing folder
     CHECK(hasText("MOVE TO TRASH"));
     CHECK_FALSE(hasText("FILE IN USE"));
-    CHECK_FALSE(fs::exists(document.previousProjectsDir()));
+    CHECK(projectFolders() == 0);
     app.shell().home();
     fs::remove_all(stick);
 }

@@ -6,9 +6,9 @@
 // stock disk (INTERNAL), the removable volumes (a stick from the stock firmware) and the projects folder: OPEN imports
 // a .prj as a new project, its samples used where they are. A freesp16 v1 bundle (V1 badge) opens by importing its
 // stock source again. When the copy of either cannot be saved (a full or read-only disk), the project opens unsaved,
-// with a notice; a package or another app's project is refused. SAVE TO USB saves the bundle into
-// <stick>/driftos-projects (the open file from then on), and OPEN
-// lists both current and older USB bundles with the stick's badge. SAVE, SAVE AS and SAVE AS PACKAGE write in the
+// with a notice; a package or another app's project is refused. SAVE TO USB saves the bundle into the
+// stock software's projects folder too (the open file from then on), and OPEN lists the bundles there and in the
+// folders of earlier versions with the stick's badge. SAVE, SAVE AS and SAVE AS PACKAGE write in the
 // background. OPEN reads and imports on a worker before replacing the current document. OPEN and CREATE NEW are
 // refused while a take is armed, recording or finishing (AppContext::projectChangeBlocked), and IMPORT SCENE while
 // its scene has such a take or an unsaved one (sceneImportBlocked).
@@ -38,6 +38,7 @@
 
 #include "base/Limits.h"
 #include "base/Log.h"
+#include "base/StickFolders.h"
 #include "base/os/File.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
@@ -118,7 +119,7 @@ public:
 
     std::vector<ProjectEntry> list(ProjectSort sort) override
     {
-        return scanProjects(doc_.projectsDir(), doc_.previousProjectsDir(), stockVolumes(), sort);
+        return scanProjects(doc_.projectFolders(), stockVolumes(), sort);
     }
 
     void requestList(ProjectSort sort, bool scenes, Listed done) override
@@ -135,11 +136,11 @@ public:
         // Snapshot the locations here. The worker owns its paths and never touches the document,
         // the platform's volume list, or a screen that may have closed by the time it finishes.
         auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
-        samples_->workers().run([rows, sort, scenes, folder = scenes ? scenesDir() : doc_.projectsDir(),
-                                 previous = doc_.previousProjectsDir(), volumes = stockVolumes()] {
+        samples_->workers().run([rows, sort, scenes, folders = scenes ? sceneFolders() : doc_.projectFolders(),
+                                 volumes = stockVolumes()] {
             try
             {
-                rows->emplace(scenes ? scanScenes(folder, volumes) : scanProjects(folder, previous, volumes, sort));
+                rows->emplace(scenes ? scanScenes(folders, volumes) : scanProjects(folders, volumes, sort));
             }
             catch (...)
             {
@@ -155,12 +156,13 @@ public:
         });
     }
 
-    static std::vector<ProjectEntry> scanProjects(const fs::path& folder, const fs::path& previous,
+    // `folders`: Document::projectFolders().
+    static std::vector<ProjectEntry> scanProjects(const std::vector<fs::path>& folders,
                                                   const std::vector<hal::Volume>& volumes, ProjectSort sort)
     {
         std::vector<ProjectEntry> out;
         std::set<fs::path> listed;
-        for (const auto& local : {folder, previous})
+        for (const auto& local : folders)
         {
             if (! listed.insert(local.lexically_normal()).second)
                 continue;
@@ -176,8 +178,8 @@ public:
                     e.v1 = true;
                     e.location = "V1";
                 }
-                else if (local != folder)
-                    e.location = "LIBRARY";
+                else if (local != folders.front())
+                    e.location = local == folders.back() ? "LIBRARY" : "OLDER";
                 out.push_back(std::move(e));
             }
             for (auto& pkg : packages(local))
@@ -187,9 +189,10 @@ public:
             out.push_back(std::move(usb)); // native USB bundles open and save in place
         for (auto& stock : stockOnVolumes(volumes)) // the stock disk's and sticks' projects and packages (PRJ-060)
             out.push_back(std::move(stock));
-        for (auto& other : otherApps(volumes, folder)) // freesp16's and LiveSP16's projects (UNIVERSAL PROJECT LOADING)
+        // freesp16's and LiveSP16's projects (UNIVERSAL PROJECT LOADING)
+        for (auto& other : otherApps(volumes, folders.back()))
             out.push_back(std::move(other));
-        // The boot stick's Projects folder can also be discovered by the stock package scan.
+        // The boot stick's projects folder is also in the stock package scan.
         listed.clear();
         std::erase_if(out, [&](const ProjectEntry& entry) {
             return ! listed.insert(fs::path(entry.path).lexically_normal()).second;
@@ -318,23 +321,23 @@ public:
         if (doc_.saving())
             return done(false, "Wait for SAVE to finish", {});
 
-        const auto projectsDir = doc_.projectsDir();
         if (auto why = unavailable(entry, false); ! why.empty())
             return done(false, std::move(why), {});
         if (samples_ && ! samples_->workers().threads())
             return done(false, "No project worker available", {});
         const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
-        auto load = [entry, projectsDir, previous = doc_.previousProjectsDir(), disk = sampleDisk(),
+        auto load = [entry, folders = doc_.projectFolders(), disk = sampleDisk(),
                      unsavedFolder = importFolder(), projectsDisk = projectsDisk(),
                      volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
                      roots = sampleRoots()]() mutable
             -> base::Result<LoadedProject> {
             Unsaved unsaved {std::move(unsavedFolder), projectsDisk};
-            auto path = projectToRead(entry, projectsDir, volumes, roots, disk, unsaved);
+            auto path = projectToRead(entry, folders, volumes, roots, disk, unsaved);
             if (! path)
                 return path.error();
             // The temporary folder counts as a projects folder: it is not a USB volume.
-            auto prepared = Document::readProject(path.value(), unsaved.owner ? unsaved.folder : projectsDir, previous);
+            folders.push_back(unsaved.folder);
+            auto prepared = Document::readProject(path.value(), folders);
             if (! prepared)
                 return prepared.error();
             prepared->temporary = std::move(unsaved.owner);
@@ -584,7 +587,7 @@ public:
         if (auto why = fileBusy(); ! why.empty())
             return done(false, std::move(why));
         auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
-        auto pack = [snapshot, scene, name, roots = sampleRoots(), folder = scenesDir()] {
+        auto pack = [snapshot, scene, name, roots = sampleRoots(), folder = sceneFolders().front()] {
             return domain::packages::exportScene(
                 *snapshot, scene, name, folder,
                 [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
@@ -596,13 +599,18 @@ public:
                 self.exported(done, stockSaveMessage(report.value()));
             });
     }
-    std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes()); }
-    static std::vector<ProjectEntry> scanScenes(const fs::path& local, const std::vector<hal::Volume>& volumes)
+    std::vector<ProjectEntry> scenePacks() override { return scanScenes(sceneFolders(), stockVolumes()); }
+    static std::vector<ProjectEntry> scanScenes(const std::vector<fs::path>& folders,
+                                                const std::vector<hal::Volume>& volumes)
     {
-        auto out = filesIn(local, sp::kScenePackExtension);
-        for (auto& entry : out)
-            entry.location = "LOCAL";
-        std::set<fs::path> listed {local};
+        std::vector<ProjectEntry> out;
+        for (const auto& local : folders)
+            for (auto& entry : filesIn(local, sp::kScenePackExtension))
+            {
+                entry.location = "LOCAL";
+                out.push_back(std::move(entry));
+            }
+        std::set<fs::path> listed(folders.begin(), folders.end());
         for (const auto& volume : volumes)
         {
             auto mount = base::os::OpenDirectory::open(volume.mountPoint);
@@ -621,7 +629,7 @@ public:
                     {
                         const auto id = mount->identity();
                         entry.volumeId = {id.device, id.inode, id.mount};
-                        entry.sceneMount = volume.mountPoint;
+                        entry.mount = volume.mountPoint;
                     }
                     entry.location = volumeDisplayLabel(volume);
                     out.push_back(std::move(entry));
@@ -649,15 +657,15 @@ public:
         const auto history = bus.history().state();
         runFileJob<sp::ImportedScene>("Could not import the scene",
             [entry, root = sampleDisk()]() -> base::Result<sp::ImportedScene> {
-                if (entry.sceneMount.empty())
+                if (entry.mount.empty())
                     return sp::importScenePackageFile(entry.path, root);
-                auto mount = base::os::OpenDirectory::open(entry.sceneMount);
+                auto mount = base::os::OpenDirectory::open(entry.mount);
                 if (! mount)
                     return mount.error();
                 const auto id = mount->identity();
                 if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
                     return base::Result<sp::ImportedScene>::failure("The USB stick changed. Refresh the scene list.");
-                const auto path = fs::path(entry.path).lexically_relative(entry.sceneMount);
+                const auto path = fs::path(entry.path).lexically_relative(entry.mount);
                 if (path.empty() || *path.begin() == "..")
                     return base::Result<sp::ImportedScene>::failure("The scene is outside the selected USB stick");
                 return sp::importScenePackageFile(fs::path(mount->path()) / path, root);
@@ -737,14 +745,13 @@ public:
             [entry, path = pathOf(entry)]() -> base::Result<fs::path> {
                 if (! entry.external)
                     return pj::duplicate(path);
-                const auto folder = path.parent_path();
-                auto root = base::os::OpenDirectory::open(folder.parent_path().string());
+                auto root = base::os::OpenDirectory::open(entry.mount);
                 if (! root)
                     return root.error();
                 const auto id = root->identity();
                 if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
                     return base::Result<fs::path>::failure("The USB stick changed. Refresh the project list.");
-                return pj::duplicate(fs::path(root->path()) / folder.filename() / path.filename());
+                return pj::duplicate(fs::path(root->path()) / path.lexically_relative(entry.mount));
             }, [done = std::move(done)](DocumentProjects& self, base::Result<fs::path> copied) {
                 ++self.revision_;
                 done(copied.ok(), copied ? "Created " + copied->stem().string() : copied.error().message);
@@ -753,8 +760,8 @@ public:
     std::uint32_t revision() const override { return revision_; }
 
 private:
-    // Where SAVE AS PACKAGE puts a package on a stick: the one place the stock software opens it from, found whatever
-    // its case. Loose packages at the root of the stick would need moving there by hand.
+    // Where SAVE TO USB and SAVE AS PACKAGE put a project on a stick: the one place the stock software opens a package
+    // from, found whatever its case. Loose packages at the root of the stick would need moving there by hand.
     static fs::path packageFolder(const fs::path& mount)
     {
         auto folder = mount;
@@ -779,21 +786,25 @@ private:
     fs::path sampleDisk() const
     {
         if (! doc_.bootUsbRoot().empty())
-            return doc_.bootUsbRoot();
+            return doc_.bootUsbRoot() / base::stick::kPlayer;
         const auto roots = sampleRoots();
         return roots.library.empty() ? doc_.dataDir() : roots.library;
     }
-    fs::path scenesDir() const { return doc_.dataDir() / "Scenes"; }
+    // Where scene packages go, then the folder earlier versions used on the stick.
+    std::vector<fs::path> sceneFolders() const
+    {
+        const auto own = doc_.dataDir() / base::stick::kScenes;
+        if (doc_.bootUsbRoot().empty())
+            return {own};
+        return {base::stick::player(doc_.bootUsbRoot(), base::stick::kScenes), own};
+    }
     // What messages call the disk with the projects folder, and the one `bundle` is saved to: more than one stick can
     // be in, and a project opened from INTERNAL must not seem to blame INTERNAL.
     static constexpr std::string_view kBootStick = "the DriftOS stick";
     std::string_view projectsDisk() const { return doc_.bootUsbRoot().empty() ? "the disk" : kBootStick; }
     std::string_view diskOf(const fs::path& bundle) const
     {
-        const auto folder = bundle.parent_path().lexically_normal();
-        const bool own = folder == doc_.projectsDir().lexically_normal() ||
-                         folder == doc_.previousProjectsDir().lexically_normal();
-        return own ? projectsDisk() : "the USB stick";
+        return Document::isIn(bundle, doc_.projectFolders()) ? projectsDisk() : "the USB stick";
     }
     services::library::SampleRoots sampleRoots() const
     {
@@ -865,8 +876,7 @@ private:
     }
 
     std::vector<UsbStick> usbVolumes() const { return usbSticks(stockVolumes()); }
-    // Native projects go in Projects at the root of each USB stick.
-    static fs::path projectsOn(const UsbStick& usb) { return usb.root / pj::kUsbProjectsFolder; }
+    static fs::path projectsOn(const UsbStick& usb) { return packageFolder(usb.root); }
     // A row may outlive its stick, even if a new one appears at the same path.
     std::string unavailable(const ProjectEntry& entry, bool write) const
     {
@@ -874,11 +884,10 @@ private:
             return write ? "This project is read-only" : "";
         if (! entry.external)
             return {};
-        const auto root = fs::path(entry.path).parent_path().parent_path();
         for (const auto& usb : usbVolumes())
         {
             const auto& id = usb.identity;
-            if (usb.root == root && entry.volumeId == std::array {id.device, id.inode, id.mount})
+            if (usb.root == entry.mount && entry.volumeId == std::array {id.device, id.inode, id.mount})
                 return write && usb.readOnly ? "The USB stick is read-only" : "";
         }
         return "The USB stick changed. Refresh the project list.";
@@ -901,7 +910,8 @@ private:
         std::vector<ProjectEntry> out;
         for (const auto& usb : usbSticks(volumes))
         {
-            for (const auto& folder : {projectsOn(usb), usb.root / pj::kPreviousUsbProjectsFolder,
+            for (const auto& folder : {projectsOn(usb), usb.root / pj::kUsbProjectsFolder,
+                                       usb.root / pj::kPreviousUsbProjectsFolder,
                                        usb.root / pj::kLegacyUsbProjectsFolder})
             {
                 if (! listed.insert(folder.lexically_normal()).second)
@@ -914,6 +924,7 @@ private:
                     e.scenes = info.scenesWithContent;
                     e.path = info.path.string();
                     e.external = true;
+                    e.mount = usb.root.string();
                     e.volumeId = {usb.identity.device, usb.identity.inode, usb.identity.mount};
                     e.v1 = info.v1.has_value();
                     e.location = info.v1 ? std::string("V1") : usb.badge;
@@ -1016,11 +1027,12 @@ private:
         return fs::path(temp) / ("import-" + std::to_string(base::os::processId()) + "-" + std::to_string(++imports_));
     }
 
-    static base::Result<fs::path> projectToRead(const ProjectEntry& entry, const fs::path& projectsDir,
+    static base::Result<fs::path> projectToRead(const ProjectEntry& entry, const std::vector<fs::path>& folders,
                                                const std::vector<hal::Volume>& volumes,
                                                const services::library::SampleRoots& roots, const fs::path& disk,
                                                Unsaved& unsaved)
     {
+        const auto& projectsDir = folders.front();
         fs::path path = entry.path.empty() ? pj::bundleFor(projectsDir, entry.name) : fs::path(entry.path);
         if (! entry.foreign && ! entry.v1)
         {
@@ -1033,7 +1045,7 @@ private:
         const auto bundle = newBundle(projectsDir, entry.name);
         if (entry.v1)
         {
-            auto stock = v1Source(entry, projectsDir, volumes);
+            auto stock = v1Source(entry, folders, volumes);
             if (! stock)
                 return stock.error();
             return importStock(stock.value(), bundle, volumes, unsaved);
@@ -1117,7 +1129,7 @@ private:
     }
 
     // A freesp16 v1 bundle must be re-imported from its stock project.
-    static base::Result<fs::path> v1Source(const ProjectEntry& entry, const fs::path& projectsDir,
+    static base::Result<fs::path> v1Source(const ProjectEntry& entry, const std::vector<fs::path>& folders,
                                          const std::vector<hal::Volume>& volumes)
     {
         const auto v1 = pj::v1Bundle(entry.path);
@@ -1129,8 +1141,9 @@ private:
         for (const auto& v : volumes)
             for (auto& f : pj::stockFiles(v.mountPoint))
                 files.push_back(std::move(f));
-        for (const auto& prj : filesIn(projectsDir, ".prj"))
-            files.push_back({prj.name, prj.path, 0, false});
+        for (const auto& folder : folders)
+            for (const auto& prj : filesIn(folder, ".prj"))
+                files.push_back({prj.name, prj.path, 0, false});
         const auto source = pj::stockSourceOf(*v1, files);
         if (! source)
             return base::Result<fs::path>::failure(

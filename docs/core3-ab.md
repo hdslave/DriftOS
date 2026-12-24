@@ -31,7 +31,7 @@ filter stays on core 1. The remaining busy tracks go to whichever core is free, 
 `helper active (alternating)`, all plug-ins stay on core 1.
 
 Exit through **UTILITY → SYSTEM → EXIT TO BOOTMENU** after each run so the app writes
-the timing summary. On a fresh DriftOS stick the log is at `driftos-data/driftos/logs/driftos.log`.
+the timing summary. On a DriftOS stick the log is at `data/driftos/logs/driftos.log`.
 When using an existing library or a custom data location, look for `logs/driftos.log` inside that data directory.
 Save the startup and shutdown lines for each run.
 On a computer, from the packaged `audio-check` directory, run

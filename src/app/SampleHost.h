@@ -39,9 +39,9 @@ public:
     std::filesystem::path samplesDirectory() const;
     std::filesystem::path recordingsDirectory() const;
     std::filesystem::path rendersDirectory() const; // RENDER AUDIO
-    // On the unit the data root is the boot stick's driftos-data/driftos under another name, for as long as this app
-    // runs. A path that something else keeps (a plug-in's file) is the stick's own; here it is the library's again.
-    // Any other path stays as it is.
+    // On the unit the data root is the boot stick's data/driftos (an older menu's: driftos-data/driftos) under another
+    // name, for as long as this app runs. A path that something else keeps (a plug-in's file) is the stick's own; here
+    // it is the library's again. Any other path stays as it is.
     std::filesystem::path pathOnStick(const std::filesystem::path& file) const;
     std::filesystem::path pathInLibrary(const std::filesystem::path& file) const;
     SampleHost(const SampleHost&) = delete;

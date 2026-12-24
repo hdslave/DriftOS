@@ -178,8 +178,10 @@ std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPa
     return out;
 }
 
-void searchFolder(const fs::path& folder, const std::string& aliasPath, bool removable, std::string_view text,
-                  std::vector<Entry>& out, std::size_t maxResults, int depth, std::stop_token stop)
+// A folder that is a location itself is searched there only, so a file is found once.
+void searchFolder(const std::vector<Location>& locations, const fs::path& folder, const std::string& aliasPath,
+                  bool removable, std::string_view text, std::vector<Entry>& out, std::size_t maxResults, int depth,
+                  std::stop_token stop)
 {
     if (depth > SampleLibrary::kMaxSearchDepth)
         return;
@@ -187,10 +189,15 @@ void searchFolder(const fs::path& folder, const std::string& aliasPath, bool rem
     {
         if (stop.stop_requested() || out.size() >= maxResults)
             return;
+        const auto path = folder / item.name;
         if (item.folder)
-            searchFolder(folder / item.name, aliasPath + "/" + item.name, removable, text, out, maxResults, depth + 1, stop);
+        {
+            if (std::ranges::none_of(locations, [&](const Location& l) { return l.root == path; }))
+                searchFolder(locations, path, aliasPath + "/" + item.name, removable, text, out, maxResults, depth + 1,
+                             stop);
+        }
         else if (isAudioFileName(item.name) && containsNoCase(item.name, text))
-            out.push_back(fileEntry(folder / item.name, aliasPath + "/" + item.name, removable, true));
+            out.push_back(fileEntry(path, aliasPath + "/" + item.name, removable, true));
     }
 }
 
@@ -260,7 +267,7 @@ bool SampleLibrary::setRemovable(std::vector<Location> volumes)
     const bool same = next.size() == locations_.size() &&
                       std::equal(next.begin(), next.end(), locations_.begin(), [](const Location& a, const Location& b) {
                           return a.alias == b.alias && a.root == b.root && a.removable == b.removable &&
-                                 a.readOnly == b.readOnly;
+                                 a.readOnly == b.readOnly && a.olderRoots == b.olderRoots;
                       });
     locations_ = std::move(next);
     return ! same;
@@ -302,7 +309,12 @@ SampleRoots SampleLibrary::roots() const
     r.library = root_;
     for (const auto& l : locations_)
         if (std::string_view(l.alias).substr(0, kExtPrefix.size()) == kExtPrefix)
-            r.externals[l.alias.substr(kExtPrefix.size())] = l.root;
+        {
+            const auto name = l.alias.substr(kExtPrefix.size());
+            r.externals[name] = l.root;
+            if (! l.olderRoots.empty())
+                r.olderExternals[name] = l.olderRoots;
+        }
     return r;
 }
 
@@ -358,6 +370,8 @@ std::vector<Entry> SampleLibrary::listIn(const std::vector<Location>& locations,
             // On a boot stick the library only has folders that an earlier version filled (setRoot).
             if (l.alias == kLibPrefix && locations.size() > 1 && countChildren(l.root, true) == 0)
                 continue;
+            if (l.alias != kLibPrefix && ! l.removable && ! isDir(l.root)) // made by the first save into it
+                continue;
             out.push_back(folderEntry(displayName(l), l.root, l.alias, l.removable));
         }
         return out;
@@ -396,10 +410,11 @@ std::vector<Entry> SampleLibrary::searchIn(const std::vector<Location>& location
         {
             for (const char* sub : kAudioFolders)
                 if (isDir(l.root / sub))
-                    searchFolder(l.root / sub, l.alias + "/" + sub, l.removable, text, out, maxResults, 0, stop);
+                    searchFolder(locations, l.root / sub, l.alias + "/" + sub, l.removable, text, out, maxResults, 0,
+                                 stop);
         }
         else if (isDir(l.root))
-            searchFolder(l.root, l.alias, l.removable, text, out, maxResults, 0, stop);
+            searchFolder(locations, l.root, l.alias, l.removable, text, out, maxResults, 0, stop);
     }
     sortEntries(out, SortOrder::AToZ);
     return out;

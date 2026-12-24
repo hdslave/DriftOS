@@ -573,12 +573,12 @@ TEST_CASE("plugin page: a plug-in opens BROWSE for a file, gets the one the play
     const bool unit = GENERATE(false, true);
     CAPTURE(unit);
     Rig rig;
-    const auto stick = rig.dir / "stick", onStick = stick / "driftos-data" / "driftos";
+    const auto stick = rig.dir / "stick", onStick = stick / "data" / "driftos";
     const auto lib = unit ? rig.dir / "data" / "driftos" : rig.dir / "lib";
     if (unit)
     {
         fs::create_directories(onStick);
-        fs::create_directory_symlink(stick / "driftos-data", rig.dir / "data"); // (a bind mount there)
+        fs::create_directory_symlink(stick / "data", rig.dir / "data"); // (a bind mount there)
     }
     fs::create_directories(lib / "Samples" / "Drums");
     const auto wav = [](const fs::path& file) { // 100 frames, mono, 16 bits, 44.1 kHz

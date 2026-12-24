@@ -53,7 +53,7 @@ in C at octave 0, including the lifted pads 9–16. Mood uses transpose 0.
 | G major, A minor, C Dorian, F# Phrygian, D Lydian, C Mixolydian, E Locrian | Triads on 1–8 and the matching seventh chords on 9–16. Each half ends on the octave. |
 | Velvet, Afterglow, Suspended, Turnaround | Eight voicings each for soul, house, ambient and blues. Pads 9–16 are free for kept chords. |
 
-To add a set, create `Chords` beside `System` in the active library. On a fresh stick the file goes at `driftos-data/driftos/Chords/User.tsv`. Save it as UTF-8 with LF or CRLF line endings before launching DriftOS. The first line is `DriftOS Chords 1`. Each following line has a name, a category and exactly eight or sixteen pad fields separated by tabs. Each pad field has a symbol, root pitch class (0–11, C = 0, −1 for automatic) and 1–8 distinct MIDI pitches (0–127). Use ASCII punctuation. An empty symbol requests automatic naming.
+To add a set, create `Chords` beside `System` in the active library. On the stick the file goes at `data/driftos/Chords/User.tsv` (`driftos-data/driftos/Chords/User.tsv` up to 0.0.7). Save it as UTF-8 with LF or CRLF line endings before launching DriftOS. The first line is `DriftOS Chords 1`. Each following line has a name, a category and exactly eight or sixteen pad fields separated by tabs. Each pad field has a symbol, root pitch class (0–11, C = 0, −1 for automatic) and 1–8 distinct MIDI pitches (0–127). Use ASCII punctuation. An empty symbol requests automatic naming.
 
 ```text
 DriftOS Chords 1

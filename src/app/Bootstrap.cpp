@@ -2,7 +2,6 @@
 
 #include "app/AnalogFilterCv.h"
 
-#include "app/BundledPlugins.h"
 #include "app/ControllerHost.h"
 #include "app/DevConsole.h"
 #include "app/Document.h"
@@ -12,6 +11,7 @@
 #include "app/FirstFrameReceipt.h"
 #include "app/PackagedFile.h"
 #include "app/PowerHost.h"
+#include "app/PresetsRoot.h"
 #include "audio/bridge/MasterRateConverter.h"
 #include "app/GuiHost.h"
 #include "app/MidiHost.h"
@@ -184,6 +184,7 @@ int run(hal::PlatformSettings settings)
     const auto mount = std::filesystem::path(bootStick).lexically_normal();
     const auto bootUsbRoot = unit && mount.is_absolute() && mount != mount.root_path()
                                  ? mount : std::filesystem::path {};
+    const std::filesystem::path shared = paths.shared.empty() ? paths.data : paths.shared;
     std::map<std::string, std::string, std::less<>> audioOverrides;
     if (unit)
     {
@@ -337,7 +338,7 @@ int run(hal::PlatformSettings settings)
     WaveTables waveTables(samples.workers(), samples.tracks(), engine->bridge());
     // BROWSE's INTERNAL and USB sample folders (the unit's stock disk, sticks), before the resumed project loads its
     // samples; the frame below follows plugged / pulled volumes.
-    samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data), nullptr);
+    samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data, bootUsbRoot), nullptr);
     double volumesAtMs = 0;
 
     if (auto* panel = platform.panel())
@@ -384,7 +385,6 @@ int run(hal::PlatformSettings settings)
     // Finish USB discovery on the unit before audio starts. Even a worker's directory walks, probe processes
     // and cache sync can disrupt playback. The pickers and project recall share this scan for the session.
     std::unique_ptr<PluginHost> plugins;
-    std::vector<std::string> pluginNotice;
     if (get(settings, "plugins", "1") != "0")
     {
         PluginHost::Options o;
@@ -412,22 +412,18 @@ int run(hal::PlatformSettings settings)
         o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
         o.scan.abi.unit = unit;
         // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
-        // /root/data; the desktop's data folder), then the CLAP paths. User presets: <shared>/Presets/Plugins (the
-        // same standard, created when the first one is saved).
-        if (const auto& root = paths.shared.empty() ? paths.data : paths.shared; ! root.empty())
+        // /root/data; the desktop's data folder), then the CLAP paths. On the stick the boot menu files DriftOS's
+        // own plug-ins there.
+        if (! shared.empty())
         {
-            const auto folder = std::filesystem::path(root) / "Plugins";
+            const auto folder = shared / "Plugins";
             std::error_code ec;
             std::filesystem::create_directories(folder, ec);
             o.installFolder = folder.string();
-            pluginNotice = pluginInstallNotice(installBundledPlugins(
-                unit ? packageFolder(bootStick) : std::filesystem::path {}, paths.shared, paths.data.empty() ? std::filesystem::path {}
-                                                 : samples.pathOnStick(std::filesystem::path(paths.data) / "System" /
-                                                                       "replaced-plugins")));
             o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
             o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
-            o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
-            o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
+            o.scan.documentationFolder = shared / "PluginDocs";
+            o.presetsFolder = presetsRoot(shared, bootUsbRoot, "Plugins");
         }
         o.autosaveCopy = [&document] { return document ? document->autosaveCopy() : std::filesystem::path{}; };
         if (! settingsFile.empty())
@@ -613,9 +609,7 @@ int run(hal::PlatformSettings settings)
         context.power = &power;
         context.webDisplay = &web;
         context.plugins = plugins.get();
-        // Built-in effect presets live beside the shared plug-in presets.
-        if (const auto& root = paths.shared.empty() ? paths.data : paths.shared; ! root.empty())
-            context.fxPresetsFolder = (std::filesystem::path(root) / "Presets" / "FX").string();
+        context.fxPresetsFolder = presetsRoot(shared, bootUsbRoot, "FX");
         context.analogLoop = filterBoard;
         context.analogCv = hasCvWriter ? &filterCv : nullptr;
         if (unit && ! bootStick.empty())
@@ -629,8 +623,6 @@ int run(hal::PlatformSettings settings)
             notice.buttons = {{"OK", gui::ButtonStyle::Primary}};
             gui->shell().showMessage(std::move(notice));
         };
-        if (! pluginNotice.empty())
-            caution("PLUG-INS", std::move(pluginNotice));
         auto warning = document ? document->recoveryWarning() : std::string {};
         if (document && warning.empty())
             warning = document->startNotice();
@@ -910,7 +902,8 @@ int run(hal::PlatformSettings settings)
             if (nowMs - volumesAtMs >= 2000.0)
             {
                 volumesAtMs = nowMs;
-                samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data), &bus.project());
+                samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data, bootUsbRoot),
+                                   &bus.project());
             }
             samples.frame();
             waveTables.frame(bus.project());

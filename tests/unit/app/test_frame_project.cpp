@@ -43,6 +43,8 @@ namespace fs = std::filesystem;
 
 namespace
 {
+const fs::path kSamplerProjects = "PIONEER DJ SAMPLER/Projects";
+
 fs::path scratch(const std::string& name)
 {
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / ("frame-project-" + name);
@@ -188,13 +190,19 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
 
 TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists it and replaces the current scene")
 {
-    const auto dir = scratch("scenes");
+    const bool onStick = GENERATE(false, true);
+    CAPTURE(onStick);
+    const auto root = scratch("scenes");
+    const auto dir = onStick ? root / "PIONEER DJ SAMPLER" : root;
     app::Document::Config dc;
-    dc.dataDir = dir;
+    dc.dataDir = onStick ? root / "data" / "driftos" : root;
+    if (onStick)
+        dc.bootUsbRoot = root;
     dc.autosave = false;
     app::Document doc(dc);
     (void) doc.start(0);
-    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
+    app::SampleHost samples(base::threads::ThreadMap {}, dc.dataDir, [&] { return doc.bundle(); }, dc.bootUsbRoot);
+    CHECK(fs::exists(dir) != onStick); // the first save makes the sampler's folder
     app::AppContext context;
     context.bus = &doc.bus();
     context.document = &doc;
@@ -219,6 +227,12 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     const auto packs = src.scenePacks();
     REQUIRE(packs.size() == 1);
     CHECK(packs[0].name == "Intro");
+    if (onStick) // a scene that an earlier version exported is listed too
+    {
+        fs::create_directories(dc.dataDir / "Scenes");
+        fs::copy_file(dir / "Scenes" / "Intro.scn", dc.dataDir / "Scenes" / "Older.scn");
+        CHECK(src.scenePacks().size() == 2);
+    }
 
     ok = false;
     src.importScene(packs[0], [&](bool k, std::string t) { ok = k, text = std::move(t); });
@@ -830,9 +844,9 @@ TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists w
     rig.src->chooseUsbTarget(1);
     std::string error;
     REQUIRE(rig.save("Live Set", error));
-    const auto bundle = sticks[1] / "Projects" / "Live Set.sixteen";
+    const auto bundle = sticks[1] / kSamplerProjects / "Live Set.sixteen";
     CHECK(fs::is_regular_file(bundle / "manifest.cbor"));
-    CHECK_FALSE(fs::exists(sticks[0] / "Projects"));
+    CHECK(fs::is_empty(sticks[0]));
     CHECK(rig.doc->bundle() == bundle); // the open file: SAVE writes there from now on
     CHECK_FALSE(rig.src->wouldReplace(gui::screens::SaveTarget::SaveTo, "Live Set")); // the open bundle
     CHECK_FALSE(rig.src->wouldReplace(gui::screens::SaveTarget::SaveAs, "Live Set")); // no internal copy
@@ -867,7 +881,7 @@ TEST_CASE("Frame area: SAVE TO USB supports the boot stick and refuses unavailab
         UsbRig rig("save-to-usb-ro", sticks, true);
         CHECK_FALSE(rig.save("Live Set", error));
         CHECK(error == "The USB stick is read-only");
-        CHECK_FALSE(fs::exists(sticks[0] / "Projects"));
+        CHECK(fs::is_empty(sticks[0]));
         fs::remove_all(sticks[0]);
     }
     SECTION("the boot stick can hold a standalone copy beside the app data")
@@ -878,7 +892,7 @@ TEST_CASE("Frame area: SAVE TO USB supports the boot stick and refuses unavailab
         CHECK(rig.src->usbTargets(why) == std::vector<std::string>{"STICK 1"});
         REQUIRE(rig.doc->create(rig.doc->projectsDir() / "Internal.sixteen"));
         REQUIRE(rig.save("Live Set", error));
-        CHECK(rig.doc->bundle() == dir / "Projects" / "Live Set.sixteen");
+        CHECK(rig.doc->bundle() == dir / kSamplerProjects / "Live Set.sixteen");
         CHECK(fs::is_regular_file(rig.doc->bundle() / "manifest.cbor"));
         CHECK(fs::is_regular_file(rig.doc->projectsDir() / "Internal.sixteen" / "manifest.cbor"));
     }
@@ -1612,7 +1626,7 @@ TEST_CASE("Frame area: plain SAVE refuses a vanished USB project volume", "[usb-
     UsbRig rig("usb-disconnected", {mount});
     std::string error;
     REQUIRE(rig.save("Live Set", error));
-    const auto projectPath = fs::path("Projects") / "Live Set.sixteen";
+    const auto projectPath = fs::path(kSamplerProjects) / "Live Set.sixteen";
     REQUIRE(fs::is_regular_file(devices.front() / projectPath / "manifest.cbor"));
     fs::remove(mount);
     fs::create_directory(mount);
@@ -1683,10 +1697,13 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     dc.autosave = false;
     app::Document booted(dc);
     (void)booted.start(0);
-    REQUIRE(booted.projectsDir() == devices.front() / "Projects");
-    const auto legacy = booted.previousProjectsDir() / "Library Set.sixteen";
+    REQUIRE(booted.projectsDir() == devices.front() / kSamplerProjects);
+    const auto legacy = dc.dataDir / "Projects" / "Library Set.sixteen";
     fs::create_directories(legacy.parent_path());
     REQUIRE(services::store::saveBundle(*model::newProject(), legacy));
+    const auto older = devices.front() / "Projects" / "Older Set.sixteen"; // 0.0.7 saved here
+    fs::create_directories(older.parent_path());
+    REQUIRE(services::store::saveBundle(*model::newProject(), older));
     const auto previousExport = devices.front() / "driftos-projects" / "Previous USB Set.sixteen";
     fs::create_directories(previousExport.parent_path());
     REQUIRE(services::store::saveBundle(*model::newProject(), previousExport));
@@ -1704,7 +1721,13 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     REQUIRE(row != rows.end());
     CHECK(std::count_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == exported; }) == 1);
     CHECK(std::any_of(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == previousExport; }));
-    CHECK(std::any_of(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == legacy; }));
+    for (const auto& [path, badge] : {std::pair {legacy, "LIBRARY"}, std::pair {older, "OLDER"}})
+    {
+        REQUIRE(std::ranges::count(rows, path.string(), &gui::screens::ProjectEntry::path) == 1);
+        const auto& found = *std::ranges::find(rows, path.string(), &gui::screens::ProjectEntry::path);
+        CHECK(found.location == badge);
+        CHECK_FALSE(found.external); // saved and renamed where it is, as a project of the new folder
+    }
     bool opened = false;
     source.open(*row, {}, [&](bool ok, std::string, std::vector<std::string>) { opened = ok; });
     REQUIRE(opened);
@@ -1714,11 +1737,14 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     REQUIRE(booted.save());
     CHECK(booted.bundle() == legacy);
     CHECK(fs::is_regular_file(legacy / "manifest.cbor"));
+    REQUIRE(booted.open(older));
+    REQUIRE(booted.save());
+    CHECK(booted.bundle() == older);
     bool saved = false;
     source.save(gui::screens::SaveTarget::SaveAs, "New Root Set", {}, [&](bool ok, std::string) { saved = ok; });
     booted.waitForSave();
     CHECK(saved);
-    CHECK(fs::is_regular_file(devices.front() / "Projects/New Root Set.sixteen/manifest.cbor"));
+    CHECK(fs::is_regular_file(devices.front() / kSamplerProjects / "New Root Set.sixteen" / "manifest.cbor"));
     for (const auto& device : devices)
         fs::remove_all(device);
 }
@@ -1765,7 +1791,7 @@ TEST_CASE("Frame area: SAVE AS copies assets from the verified USB project", "[u
 
     // The same project can return under a new mount identity.
     const auto remounted = devices.front() / "remounted";
-    fs::create_directory(remounted);
+    fs::create_directories((remounted / original.parent_path()).parent_path());
     fs::rename(devices.front() / original.parent_path(), remounted / original.parent_path());
     REQUIRE(fs::remove(mount));
     fs::create_directory_symlink(remounted, mount);

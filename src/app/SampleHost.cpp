@@ -3,6 +3,7 @@
 #include "app/EngineHost.h"
 #include "base/Limits.h"
 #include "base/Log.h"
+#include "base/StickFolders.h"
 #include "domain/SliceEdits.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/voice/PreviewVoice.h"
@@ -14,6 +15,7 @@
 namespace app
 {
 namespace lib = services::library;
+namespace stick = base::stick;
 
 SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
                        std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot)
@@ -36,16 +38,17 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
             APP_LOG_WARN("samples", "library %s: %s", library_.string().c_str(), r.error().message.c_str());
     if (! bootUsbRoot_.empty())
     {
-        const auto folder = samplesDirectory();
         std::error_code ec;
-        std::filesystem::create_directories(folder, ec);
-        if (ec)
-            APP_LOG_WARN("samples", "USB Samples %s: %s", folder.string().c_str(), ec.message().c_str());
-        if (const auto data = bootUsbRoot_ / "driftos-data" / library_.filename();
-            std::filesystem::equivalent(data, library_, ec) && data != library_)
-            stickLibrary_ = data;
-        // Keep $Lib on the old data directory so its existing references still resolve.
-        browser_->addLocation({"$Ext:DriftOSBootSamples", folder, "USB SAMPLES", false, false});
+        for (const auto folder : {stick::kData, stick::kDataOld})
+            if (const auto data = bootUsbRoot_ / folder / library_.filename();
+                stickLibrary_.empty() && std::filesystem::equivalent(data, library_, ec) && data != library_)
+                stickLibrary_ = data;
+        // An alias keeps its folder for good, so the references of every earlier version still resolve: $Lib is the
+        // data directory, $Ext:DriftOSBootSamples the stick's own Samples folder. BROWSE shows those that exist.
+        browser_->addLocation({"$Ext:DriftOSSamples", samplesDirectory(), "USB SAMPLES", false, false});
+        browser_->addLocation({"$Ext:DriftOSRenders", rendersDirectory(), "USB RENDERS", false, false});
+        browser_->addLocation(
+            {"$Ext:DriftOSBootSamples", bootUsbRoot_ / stick::kSamples, "OLDER USB SAMPLES", false, false});
     }
     auto roots = browser_->roots();
     roots.library = library_;
@@ -57,8 +60,9 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
 
 std::filesystem::path SampleHost::samplesDirectory() const
 {
-    const auto& root = bootUsbRoot_.empty() ? library_ : bootUsbRoot_;
-    return root.empty() ? std::filesystem::path{} : root / "Samples";
+    if (! bootUsbRoot_.empty())
+        return stick::player(bootUsbRoot_, stick::kSamples);
+    return library_.empty() ? library_ : library_ / stick::kSamples;
 }
 
 std::filesystem::path SampleHost::recordingsDirectory() const
@@ -69,8 +73,9 @@ std::filesystem::path SampleHost::recordingsDirectory() const
 
 std::filesystem::path SampleHost::rendersDirectory() const
 {
-    const auto root = bootUsbRoot_.empty() ? library_ : samplesDirectory();
-    return root.empty() ? root : root / "RenderedAudio";
+    if (! bootUsbRoot_.empty())
+        return stick::player(bootUsbRoot_, stick::kRenders);
+    return library_.empty() ? library_ : library_ / stick::kRenders;
 }
 
 namespace

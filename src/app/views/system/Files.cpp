@@ -2159,17 +2159,21 @@ private:
         libfiles::Catalog c;
         c.projects = ctx_.document->projectsDir();
         c.roots.library = ctx_.document->dataDir();
-        const auto previous = ctx_.document->previousProjectsDir();
-        std::error_code previousError; // an unreadable folder must still stop a move, a missing one has no projects
-        if (previous != c.projects && fs::status(previous, previousError).type() != fs::file_type::not_found)
+        for (const auto& own : ctx_.document->projectFolders())
         {
-            c.nativeRoots.push_back(previous);
-            c.stockRoots.push_back(previous);
+            std::error_code ec; // an unreadable folder must still stop a move, a missing one has no projects
+            if (fs::status(own, ec).type() == fs::file_type::not_found)
+                continue;
+            c.nativeRoots.push_back(own);
+            c.stockRoots.push_back(own);
         }
         c.roots.bundle = ctx_.document->bundle();
         if (ctx_.samples != nullptr)
-            c.roots.externals = ctx_.samples->library().roots().externals;
-        c.stockRoots.push_back(c.projects);
+        {
+            auto roots = ctx_.samples->library().roots();
+            c.roots.externals = std::move(roots.externals);
+            c.roots.olderExternals = std::move(roots.olderExternals);
+        }
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
             {
@@ -2400,7 +2404,8 @@ private:
                     return ctx_.host->showToast("A source or destination is no longer writable");
                 const auto mounted = catalog();
                 if (mounted.nativeRoots != scan.nativeRoots || mounted.stockRoots != scan.stockRoots ||
-                    mounted.roots.externals != scan.roots.externals)
+                    mounted.roots.externals != scan.roots.externals ||
+                    mounted.roots.olderExternals != scan.roots.olderExternals)
                     return ctx_.host->showToast("Storage changed. Review the move again.");
                 if (ctx_.document->bundle() != scan.roots.bundle || (live && ctx_.document->readOnly()) ||
                     libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved) != live)

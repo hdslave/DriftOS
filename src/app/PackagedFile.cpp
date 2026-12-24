@@ -1,6 +1,7 @@
 #include "app/PackagedFile.h"
 
 #include "base/Sha256.h"
+#include "base/StickFolders.h"
 #include "base/os/File.h"
 #include "base/os/Process.h"
 
@@ -8,6 +9,7 @@
 #include <array>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace app
 {
@@ -40,16 +42,17 @@ fs::path packageFolder(const fs::path& stick)
 
 fs::path packagedFile(const fs::path& library, const fs::path& stick, const fs::path& name)
 {
-    std::array<fs::path, 2> own;
+    std::vector<fs::path> own;
     if (! library.empty())
-        own[0] = library / name;
-    if (! stick.empty())
-        own[1] = stick / "driftos-data" / "driftos" / name; // beside an hdslaveOS-SP16 library still in use
+        own.push_back(library / name);
+    if (! stick.empty()) // DriftOS's own data, beside an hdslaveOS-SP16 library still in use
+        for (const auto data : {base::stick::kData, base::stick::kDataOld})
+            own.push_back(stick / data / "driftos" / name);
     fs::path earlier;
     for (const auto& file : own)
     {
         std::error_code ec;
-        if (file.empty() || ! fs::is_regular_file(file, ec))
+        if (! fs::is_regular_file(file, ec))
             continue;
         if (! installedCopy(file))
             return file;
