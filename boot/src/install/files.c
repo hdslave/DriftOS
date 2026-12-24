@@ -4,17 +4,23 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mntent.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+#ifndef SYS_syncfs /* Linux has it since 2.6.39. The unit's own C library is older */
+#define SYS_syncfs 373
+#endif
 
 #ifdef BM_HOST
 /* The tests pull the stick before each change in turn: $BOOTMENU_PULL_AFTER changes are made. Of a file that was not
- * synced yet, only half is there afterwards. */
+ * synced yet, only half is there afterwards. With $BOOTMENU_PULL_SYNCS the stick is also pulled before each sync: on a
+ * real FAT drive a rename is then on it by half. */
 static int unsynced = -1;
 static void change(void)
 {
@@ -36,6 +42,10 @@ static void change(void)
 #define mkdir(path, mode) (change(), mkdir(path, mode))
 #define rmdir(path) (change(), rmdir(path))
 #define write(fd, data, size) (change(), write(fd, data, size))
+#define pwrite(fd, data, size, at) (change(), pwrite(fd, data, size, at))
+#define change_at_sync() ((void) (getenv("BOOTMENU_PULL_SYNCS") ? change() : (void) 0))
+#define fsync(fd) (change_at_sync(), fsync(fd))
+#define syscall(number, fd) (change_at_sync(), syscall(number, fd))
 #define NOTE_UNSYNCED(fd) (unsynced = (fd))
 #else
 #define NOTE_UNSYNCED(fd) ((void) 0)
@@ -88,7 +98,11 @@ int is_junk(const char* name)
 /* ---- the drive ----
  * A FAT drive has the names, with each file's place and size, and one table of which space is whose. Linux writes them in
  * any order, and what a pulled stick then says of a file can be wrong. So here: first the table, then a new name, and
- * when something goes, first the name, then the table. */
+ * when something goes, first the name, then the table.
+ *
+ * A name that is longer than 8.3 has several entries, and only the last one has the place and the size. If just that one
+ * gets there, the file has a name that nobody gave it. So a new name is on the drive with all its entries before it stands
+ * for anything. */
 static Path stick_path;
 
 void use_stick(const char* stick)
@@ -96,15 +110,44 @@ void use_stick(const char* stick)
     snprintf(stick_path, sizeof stick_path, "%s", stick);
 }
 
-/* Linux stops all writing to a FAT drive when it meets a file whose end is missing, even to delete that very file. */
+/* From its line in /proc/mounts. statvfs() would count the free space first, which takes many seconds on a large stick. */
+static int is_closed(unsigned long* options)
+{
+    static const struct
+    {
+        char name[12];
+        unsigned long flag;
+    } kept[] = {{"nosuid", MS_NOSUID}, {"nodev", MS_NODEV}, {"noexec", MS_NOEXEC}, {"noatime", MS_NOATIME}, {"nodiratime", MS_NODIRATIME}};
+    struct mntent* m;
+    int closed = 0;
+    FILE* f = setmntent("/proc/mounts", "r");
+    while (f && (m = getmntent(f)) != NULL)
+        if (! strcmp(m->mnt_dir, stick_path)) /* the last one is on top */
+        {
+            closed = hasmntopt(m, "ro") != NULL, *options = 0;
+            for (size_t i = 0; i < sizeof kept / sizeof *kept; i++)
+                *options |= hasmntopt(m, kept[i].name) ? kept[i].flag : 0;
+        }
+    if (f)
+        (void) endmntent(f);
+    return closed;
+}
+
+int stick_is_closed(void)
+{
+    unsigned long options;
+    return is_closed(&options);
+}
+
+/* A program may have made the stick read-only so that it can be pulled. Linux itself does it when it meets a file whose
+ * end is missing, even while it deletes that very file. */
 int stay_writable(void)
 {
-    struct statvfs drive;
-    if (statvfs(stick_path, &drive) != 0 || ! (drive.f_flag & ST_RDONLY))
+    unsigned long options = 0;
+    if (! is_closed(&options))
         return 0;
-    const unsigned long keep = MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME | MS_NODIRATIME; /* the same numbers there */
-    const int result = mount("none", stick_path, NULL, MS_REMOUNT | (drive.f_flag & keep), NULL);
-    boot_log("a damaged file closed the stick for writing: %s", result ? strerror(errno) : "open again");
+    const int result = mount("none", stick_path, NULL, MS_REMOUNT | options, NULL);
+    boot_log("the stick was read-only: %s", result ? strerror(errno) : "it is open for writing again");
     return result == 0;
 }
 
@@ -132,6 +175,17 @@ static void sync_table(void) /* what a sync of any file does at its end, and wit
         sync_path(menu);
 }
 
+/* All that waits for the stick. Linux writes by itself what has waited for 30 seconds, and in any order. After this nothing
+ * has waited. */
+void sync_stick(void)
+{
+    const int fd = open(stick_path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || syscall(SYS_syncfs, fd) != 0)
+        sync();
+    if (fd >= 0)
+        close(fd);
+}
+
 static void sync_parent(const char* path)
 {
     Path folder;
@@ -139,6 +193,25 @@ static void sync_parent(const char* path)
     char* slash = strrchr(folder, '/');
     if (slash && slash > folder)
         *slash = 0, sync_path(folder);
+}
+
+static int new_folder(const char* path)
+{
+    if (mkdir(path, 0777) != 0 && (! once_more() || mkdir(path, 0777) != 0))
+        return -1;
+    sync_table(), sync_parent(path), sync_path(path);
+    return 0;
+}
+
+static int new_file(const char* path) /* open for writing */
+{
+    const int how = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC;
+    int fd = open(path, how, 0666);
+    if (fd < 0 && once_more())
+        fd = open(path, how, 0666);
+    if (fd < 0)
+        boot_log("cannot write %s: %s", path, strerror(errno));
+    return fd;
 }
 
 int make_folders(const char* path)
@@ -152,8 +225,8 @@ int make_folders(const char* path)
         {
             const char end = *p;
             *p = 0;
-            if (! exists(part) && (mkdir(part, 0777) == 0 || (once_more() && mkdir(part, 0777) == 0)))
-                sync_table(), sync_path(part), sync_parent(part);
+            if (! exists(part))
+                (void) new_folder(part);
             if (! end)
                 break;
             *p = end;
@@ -171,17 +244,27 @@ int make_way(const char* path)
 
 int move_file(const char* from, const char* to)
 {
-    /* What `to` was stays whole until the new name is on the drive: an open file is not freed. */
-    const int before = is_file(to) ? open(to, O_RDONLY | O_CLOEXEC) : -1;
+    const int is_new = exists(from) && ! exists(to), folder = is_folder(from);
+    if (is_new && folder && new_folder(to) != 0)
+        boot_log("cannot make %s: %s", to, strerror(errno));
+    else if (is_new && ! folder)
+    {
+        const int fd = new_file(to);
+        if (fd >= 0)
+            close(fd);
+    }
+    sync_stick(); /* the rename is alone on its way */
+    /* What `to` was stays whole until it is something else on the drive: what is open is not freed. */
+    const int before = open(to, O_RDONLY | O_CLOEXEC);
     const int result = rename(from, to) == 0 || (once_more() && rename(from, to) == 0) ? 0 : -1;
-    const int error = errno;
-    if (result == 0) /* a renamed file is an empty one until its own sync: its size and place are beside its name */
+    if (result == 0) /* `to` is still what it was until its own sync: its size and place are beside its name */
         sync_table(), sync_path(to), sync_parent(to), sync_parent(from);
     else
-        boot_log("%s -> %s: %s", from, to, strerror(error));
+        boot_log("%s -> %s: %s", from, to, strerror(errno));
     if (before >= 0)
         close(before);
-    errno = error;
+    if (result != 0 && is_new)
+        (void) (folder ? remove_folder(to) : remove_file(to));
     return result;
 }
 
@@ -198,7 +281,7 @@ int remove_file(const char* path)
     return -1;
 }
 
-static int remove_folder(const char* path) /* an empty one */
+int remove_folder(const char* path)
 {
     if (rmdir(path) != 0 && (! once_more() || rmdir(path) != 0))
         return -1;
@@ -280,6 +363,18 @@ int remove_empty(const char* path)
     return remove_folder(path);
 }
 
+void remove_empty_folders(const char* folder)
+{
+    Path inner;
+    Names names = {NULL, 0};
+    names_of(&names, folder);
+    for (int i = 0; i < names.count; i++)
+        if (join(inner, folder, names.items[i]) == 0 && is_folder(inner))
+            remove_empty_folders(inner);
+    names_free(&names);
+    (void) remove_empty(folder);
+}
+
 void drop_shadow(const char* path)
 {
     Path shadow;
@@ -312,6 +407,14 @@ int free_name(char* to, const char* folder, const char* name)
     return -1;
 }
 
+int give_way(const char* path)
+{
+    Path folder;
+    snprintf(folder, sizeof folder, "%s", path);
+    *strrchr(folder, '/') = 0;
+    return free_name(folder, strdupa(folder), base_name(path)) != 0 ? -1 : move_file(path, folder);
+}
+
 int real_name(char* to, size_t size, const char* folder, const char* name)
 {
     DIR* d = opendir(folder);
@@ -330,22 +433,6 @@ typedef struct
     const char *from, *to;
     int count;
 } Pair;
-
-static int copy_one(void* to, const char* file, long long size)
-{
-    const Pair* pair = to;
-    Path a, b;
-    (void) size;
-    return join(a, pair->from, file) != 0 || join(b, pair->to, file) != 0 || make_way(b) != 0 || copy_file(a, b) != 0;
-}
-
-int copy_all(const char* from, const char* to)
-{
-    Pair pair = {from, to, 0};
-    if (! is_folder(from))
-        return copy_file(from, to);
-    return make_folders(to) != 0 || walk(from, 12, copy_one, &pair) != 0 ? -1 : 0;
-}
 
 static int compare_one(void* to, const char* file, long long size)
 {
@@ -372,19 +459,14 @@ int same_content(const char* a, const char* b)
     int count = 0;
     if (! is_folder(a))
         return is_file(a) && is_file(b) && stat(a, &st) == 0 && compare_one(&pair, "", (long long) st.st_size) == 0;
-    return is_folder(b) && walk(a, 12, compare_one, &pair) == 0 && walk(b, 12, count_one, &count) == 0 && count == pair.count;
+    return is_folder(b) && walk(a, DEEPEST, compare_one, &pair) == 0 && walk(b, DEEPEST, count_one, &count) == 0 && count == pair.count;
 }
 
 /* ---- contents ---- */
 int out_open(Out* out, const char* path)
 {
     snprintf(out->path, sizeof out->path, "%s", path);
-    const int how = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC;
-    out->fd = open(path, how, 0666);
-    if (out->fd < 0 && once_more())
-        out->fd = open(path, how, 0666);
-    if (out->fd < 0)
-        boot_log("cannot write %s: %s", path, strerror(errno));
+    out->fd = new_file(path);
     NOTE_UNSYNCED(out->fd);
     return out->fd < 0 ? -1 : 0;
 }
@@ -428,6 +510,7 @@ int copy_file(const char* from, const char* to)
     int result = out_open(&out, to);
     if (result == 0)
     {
+        sync_parent(to);
         while (result == 0 && (n = read(in, block, sizeof block)) != 0)
             result = n < 0 ? -1 : out_write(&out, block, (size_t) n);
         result |= out_close(&out);
@@ -436,6 +519,32 @@ int copy_file(const char* from, const char* to)
     }
     close(in);
     return result;
+}
+
+int put_byte(const char* path, long at, char byte)
+{
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0 && once_more())
+        fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    const int written = pwrite(fd, &byte, 1, at) == 1, synced = fsync(fd) == 0;
+    return close(fd) == 0 && written && synced ? 0 : -1;
+}
+
+int replace_text(const char* path, const char* text)
+{
+    Path next;
+    Out out;
+    if (snprintf(next, sizeof next, "%s.new", path) >= (int) sizeof next || finish_move(next, path) < 0 || remove_file(next) != 0 ||
+        out_open(&out, next) != 0)
+        return -1;
+    sync_parent(next);
+    int result = out_write(&out, text, strlen(text));
+    result |= out_close(&out);
+    if (result != 0)
+        (void) remove_file(next);
+    return result != 0 ? -1 : move_file(next, path);
 }
 
 char* read_text(const char* path, size_t most, size_t* size)
@@ -494,18 +603,23 @@ static int in_order(const void* a, const void* b) /* "0.0.9" before "0.0.10" */
     return strverscmp(*(char* const*) a, *(char* const*) b);
 }
 
-void names_of(Names* names, const char* folder)
+void all_names_of(Names* names, const char* folder, int junk)
 {
     DIR* d = opendir(folder);
     struct dirent* e;
     if (! d)
         return;
     while ((e = readdir(d)) != NULL)
-        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && ! is_junk(e->d_name))
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && (junk || ! is_junk(e->d_name)))
             (void) names_add(names, e->d_name);
     closedir(d);
     if (names->count)
         qsort(names->items, (size_t) names->count, sizeof *names->items, in_order);
+}
+
+void names_of(Names* names, const char* folder)
+{
+    all_names_of(names, folder, 0);
 }
 
 static int walk_from(const char* folder, const char* inner, int depth, FileUse use, void* to)
@@ -522,7 +636,7 @@ static int walk_from(const char* folder, const char* inner, int depth, FileUse u
         else if (lstat(path, &st) != 0)
             continue;
         else if (S_ISDIR(st.st_mode))
-            result = depth > 0 ? walk_from(folder, file, depth - 1, use, to) : 0;
+            result = depth > 0 ? walk_from(folder, file, depth - 1, use, to) : -1; /* never leave out a file and say nothing */
         else if (S_ISREG(st.st_mode))
             result = use(to, file, (long long) st.st_size);
     names_free(&names);

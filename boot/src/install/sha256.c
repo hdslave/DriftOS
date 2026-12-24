@@ -76,6 +76,12 @@ void sha256_end(Sha256* s, Hash hash)
         hash[i] = (uint8_t) (s->state[i / 4] >> (24 - 8 * (i % 4)));
 }
 
+void hash_text(char* to, const Hash hash)
+{
+    for (int i = 0; i < 32; i++)
+        snprintf(to + 2 * i, 3, "%02x", hash[i]);
+}
+
 void text_hash(char* to, const char* text, size_t size)
 {
     Sha256 sum;
@@ -83,6 +89,5 @@ void text_hash(char* to, const char* text, size_t size)
     sha256_start(&sum);
     sha256_add(&sum, text, size);
     sha256_end(&sum, hash);
-    for (int i = 0; i < 32; i++)
-        snprintf(to + 2 * i, 3, "%02x", hash[i]);
+    hash_text(to, hash);
 }

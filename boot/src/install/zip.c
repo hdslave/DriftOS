@@ -114,6 +114,11 @@ int zip_open(Zip* zip, const char* path)
         free(table);
         return refuse(zip, "is damaged.");
     }
+    Sha256 sum;
+    sha256_start(&sum);
+    sha256_add(&sum, table, (size_t) table_size);
+    sha256_end(&sum, zip->table);
+    zip->bytes = size;
     const char* why = NULL;
     long long at = 0;
     for (unsigned i = 0; i < count && ! why; i++)
@@ -142,6 +147,9 @@ int zip_open(Zip* zip, const char* path)
         else if ((u32(e + 38) >> 16 & 0170000) == 0120000)
             why = "holds links, which a stick cannot have.";
     }
+    /* The count has 16 bits: with 65,537 files it says one */
+    if (! why && at != table_size)
+        why = at + 4 <= table_size && u32(table + at) == 0x02014b50 ? "holds too many files for this menu." : "is damaged.";
     free(table);
     return why ? refuse(zip, why) : 0;
 }
@@ -206,4 +214,20 @@ void zip_close(Zip* zip)
     if (zip->fd >= 0)
         close(zip->fd);
     zip->files = NULL, zip->count = 0, zip->fd = -1;
+}
+
+int file_sum(const char* path, long long* bytes, char* sum)
+{
+    Zip zip;
+    Hash hash;
+    struct stat st;
+    if (stat(path, &st) != 0 || ! S_ISREG(st.st_mode))
+        return -1;
+    *bytes = (long long) st.st_size;
+    if (ends_with(path, ".zip") && zip_open(&zip, path) == 0) /* much faster than to read all of it */
+        memcpy(hash, zip.table, sizeof hash), zip_close(&zip);
+    else if (hash_file(path, hash, NULL) != 0)
+        return -1;
+    hash_text(sum, hash);
+    return 0;
 }
