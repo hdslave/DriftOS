@@ -260,8 +260,11 @@ struct Page
             sh.project().scenes[static_cast<std::size_t>(sh.scene())].tracks[static_cast<std::size_t>(sh.track())];
         const bool chosen = track.type == model::TrackType::Plugin && ! track.plugin.id.empty();
         Status status = Status::None;
-        if (chosen && node != nullptr)
+        const bool refused = node != nullptr && node->instance().startRefused(); // mounted, but it would not start
+        if (chosen && node != nullptr && ! refused)
             status = Status::Live;
+        else if (chosen && refused)
+            status = Status::Missing;
         else if (chosen)
             status = ! host->scanned() || host->scanning() ||
                              (host->tracks().mounted(sh.scene(), sh.track()) &&
@@ -287,6 +290,12 @@ struct Page
                 vendor = shownVendor;
                 ++changes;
             }
+            // An instrument has a main input only when it asked for the live one (plugin::clap::Instance).
+            if (const bool hears = node->instance().ports().mainIn >= 0; hears != view.lineIn)
+            {
+                view.lineIn = hears;
+                ++changes;
+            }
             texts(track.plugin.homePins);
             view.page = controls->pageIndex();
             view.pages = controls->pageCount();
@@ -307,7 +316,7 @@ struct Page
             view.pageName = {};
             view.slots = {};
             view.home = {};
-            view.shiftSlots = view.hasScreen = view.screenOpen = false;
+            view.shiftSlots = view.hasScreen = view.screenOpen = view.lineIn = false;
         }
         view.name = name;
         view.vendor = vendor;

@@ -10,9 +10,11 @@
 #include "edit/CommandBus.h"
 #include "gui/core/PluginLabel.h"
 #include "gui/core/Shell.h"
+#include "gui/core/Timing.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
 #include "gui/screens/utility/SettingsList.h"
+#include "gui/widgets/Progress.h"
 #include "model/Project.h"
 #include "platform/shared/display/MemorySurface.h"
 
@@ -171,6 +173,35 @@ TEST_CASE("GuiHost: quiet meters stop redrawing and wake on new audio", "[meter-
 
     CHECK(draw(5000)); // the clip indicator still clears after a delayed display frame
     CHECK_FALSE(draw(5020));
+}
+
+// A notice or popup can come while nothing has been drawn for a long time: it opens then, not at the last frame.
+TEST_CASE("GuiHost: a toast on a screen that has been still is shown for its whole time")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 2000));
+    REQUIRE_FALSE(host.frame(surface, 9000));
+    host.shell().showToast("USB audio disconnected");
+    CHECK(host.frame(surface, 9016));
+    CHECK(host.frame(surface, 10900)); // a toast on screen draws every tick
+    CHECK(host.frame(surface, 11200)); // the frame that takes it away
+    CHECK_FALSE(host.frame(surface, 11300));
+}
+
+TEST_CASE("GuiHost: a progress popup on a screen that has been still keeps its delay")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 9000));
+    const auto* progress = host.shell().showProgress({});
+    REQUIRE(progress != nullptr);
+    CHECK_FALSE(progress->visibleAt(9000 + gui::timing::progressDelayMs - 1));
+    CHECK(progress->visibleAt(9000 + gui::timing::progressDelayMs));
 }
 
 TEST_CASE("GuiHost: hidden meters do not redraw Utility", "[meter-redraw]")

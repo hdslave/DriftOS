@@ -32,6 +32,7 @@ struct FxPluginSlotView
     std::string_view id{}, format{}; // stored assignment and its plug-in format
     std::string_view name{}; // the plug-in's name; empty = none chosen (or the slot is not PLUGIN)
     bool loaded = false;     // the plug-in runs (else PLUGIN UNAVAILABLE: not installed, failed, not scanned yet)
+    bool refused = false;    // it is loaded but would not start: no audio runs through it (PLUGIN COULD NOT START)
     bool screen = false;     // it supplies a device editor
     bool editor = false;     // its EDITOR is open
     std::string_view page{}; // the encoders' page name ("" = none)

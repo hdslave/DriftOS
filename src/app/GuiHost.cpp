@@ -353,6 +353,7 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     const std::int64_t startNs = frameStats_ ? base::os::monotonicNs() : 0;
     const bool tickBeforeDrew = lastTickDrew_;
     lastTickDrew_ = false;
+    shell_->setNow(nowMs);
     auto& state = shell_->state();
     const bool wasPlaying = state.playing;
     // While a browser watches the Web Display, the screen draws at most 30 frames a second: a tick that comes sooner

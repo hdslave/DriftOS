@@ -546,6 +546,18 @@ bool assignFxPluginAxis(edit::CommandBus& bus, int slot, int scene, int track, i
     return bus.execute(std::make_unique<AssignFxAxis>(effectValue(slot, scene, track), axis, id, symbol));
 }
 
+std::unique_ptr<edit::Command> clearFxPluginAxis(const model::Project& project, int slot, int scene, int track, int axis,
+                                                 std::uint32_t id)
+{
+    if (! base::validFxSlot(slot) || axis < 0 || axis > 1)
+        return nullptr;
+    const auto& plugin = fxSlotOf(project, slot, scene, track).plugin;
+    if (id == UINT32_MAX || plugin.xyParams[static_cast<std::size_t>(axis)] != id ||
+        ! plugin.xySymbol(static_cast<std::size_t>(axis)).empty())
+        return nullptr;
+    return std::make_unique<AssignFxAxis>(effectValue(slot, scene, track), axis, UINT32_MAX, std::string_view {});
+}
+
 bool recordFxPluginState(edit::CommandBus& bus, int slot, int scene, int track, const std::string& stateId)
 {
     const auto& now = fxSlotOf(bus.project(), slot, scene, track);

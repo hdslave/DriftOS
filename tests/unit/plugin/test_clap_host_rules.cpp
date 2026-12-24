@@ -22,8 +22,10 @@
 #include <catch_amalgamated.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -32,6 +34,7 @@ using plugin::adapters::PluginInstrument;
 using plugin::clap::DsoRegistry;
 using plugin::clap::Instance;
 using plugin::clap::Role;
+using plugintest::Hosted;
 using NK = engine::notes::NoteKind;
 using P = ClapFixtureProbe;
 
@@ -82,6 +85,18 @@ public:
         REQUIRE(request != nullptr);
         request();
     }
+    void clearParam(std::uint32_t id, std::uint32_t flags) const
+    {
+        const auto clear = lib_.function<ClapFixtureClearFn>("clap_fixture_clear_param");
+        REQUIRE(clear != nullptr);
+        clear(id, flags);
+    }
+    void noteNamesChanged() const
+    {
+        const auto changed = lib_.function<ClapFixtureNoteNamesChangedFn>("clap_fixture_note_names_changed");
+        REQUIRE(changed != nullptr);
+        changed();
+    }
 
 private:
     static constexpr Count kCounts[] = {&P::inits,           &P::deinits,
@@ -92,7 +107,8 @@ private:
                                         &P::wrongThread,     &P::processCalls,
                                         &P::activeFlushes,   &P::activeFlushesOffAudio,
                                         &P::inactiveFlushes, &P::heldKeys,
-                                        &P::noteOns,         &P::chokes};
+                                        &P::noteOns,         &P::chokes,
+                                        &P::resets};
     base::os::DynLib lib_;
     P* probe_ = nullptr;
     std::vector<std::pair<Count, int>> was_;
@@ -449,6 +465,227 @@ TEST_CASE("clap rules: the transport declares the time signature it fills", "[pl
     CHECK(fx->tsigDenom == 4);
     CHECK(fx->tempo == 96.0);
     CHECK(fx->playing);
+}
+
+TEST_CASE("clap rules: the transport is finite and its tempo above 0, whatever the clock says", "[plugin][clap-rules]")
+{
+    Fixture fx;
+    Node n;
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    for (const double bad : {nan, inf, -inf, 0.0, -10.0})
+    {
+        n.ctx.bpm = bad;
+        n.ctx.ppqStart = std::isfinite(bad) ? 6.0 : bad;
+        n.block({plugintest::note(NK::On, 0, 60, 127, 1)});
+        CHECK(fx->tempo == 120.0);
+        CHECK(fx->songBeats == (std::isfinite(bad) ? 6.0 : 0.0));
+    }
+}
+
+TEST_CASE("clap rules: the warm-up's blocks have a transport too, stopped at the start", "[plugin][clap-rules][warmup]")
+{
+    Fixture fx;
+    DsoRegistry reg;
+    auto inst = make(reg, "test.instrument");
+    REQUIRE(inst->activate(44100.0));
+    fx->songBeats = -1.0;
+    REQUIRE(inst->warmUp(1));
+    CHECK(fx->tempo == 120.0);
+    CHECK(fx->songBeats == 0.0);
+    CHECK_FALSE(fx->playing);
+    fx.checkInTurn();
+}
+
+TEST_CASE("clap rules: a release that a full block has no room for opens the next one", "[plugin][clap-rules][held]")
+{
+    Fixture fx;
+    Node n;
+    const auto send = [&](const std::vector<engine::notes::NoteEvent>& events)
+    {
+        n.audio.run(
+            [&]
+            {
+                n.out = plugintest::Block();
+                for (const auto& e : events)
+                    n.node->push(e);
+                n.out.wrote = n.node->render(n.ctx, n.out.l.data(), n.out.r.data());
+            });
+    };
+    constexpr int kFull = static_cast<int>(plugin::clap::InputEvents::kCapacity);
+    // `count` held notes, and a block whose list is full before their releases come.
+    const auto holdThenFlood = [&](int count, std::vector<engine::notes::NoteEvent> releases)
+    {
+        std::vector<engine::notes::NoteEvent> ons;
+        for (int k = 0; k < count; ++k)
+            ons.push_back(plugintest::note(NK::On, 0, 20 + k, 100, k + 1));
+        send(ons);
+        REQUIRE(fx.delta(&P::heldKeys) == count);
+        std::vector<engine::notes::NoteEvent> flood;
+        for (int k = 0; k < kFull / 2; ++k)
+        {
+            flood.push_back(plugintest::note(NK::On, 0, 10, 100, 1000 + k));
+            flood.push_back(plugintest::note(NK::Off, 1, 10, 0, 1000 + k));
+        }
+        flood.insert(flood.end(), releases.begin(), releases.end());
+        send(flood);
+        CHECK(fx.delta(&P::heldKeys) == count); // no room
+        CHECK(n.inst().sounding());
+    };
+
+    SECTION("each of a few")
+    {
+        std::vector<engine::notes::NoteEvent> offs;
+        for (int k = 0; k < 7; ++k)
+            offs.push_back(plugintest::note(NK::Off, 2, 20 + k, 0, k + 1));
+        holdThenFlood(8, offs);
+        n.block();
+        CHECK(fx.delta(&P::heldKeys) == 1); // the eighth is still played
+        n.block({plugintest::note(NK::Off, 0, 27, 0, 8)});
+    }
+    SECTION("more than it keeps apart")
+    {
+        std::vector<engine::notes::NoteEvent> offs;
+        for (int k = 0; k < 90; ++k)
+            offs.push_back(plugintest::note(NK::Off, 2, 20 + k, 0, k + 1));
+        holdThenFlood(90, offs);
+        n.block();
+    }
+    SECTION("every note at once")
+    {
+        engine::notes::NoteEvent all;
+        all.kind = NK::AllOff;
+        holdThenFlood(80, {all});
+        n.block();
+    }
+    SECTION("a note-on left out never began")
+    {
+        holdThenFlood(1, {plugintest::note(NK::On, 2, 90, 100, 5000), plugintest::note(NK::Off, 3, 20, 0, 1)});
+        n.block({plugintest::note(NK::Off, 0, 90, 0, 5000)});
+    }
+    SECTION("an unmount in that block")
+    {
+        n.block();
+        holdThenFlood(8, {});
+        CHECK_FALSE(n.inst().detach());
+        std::vector<engine::notes::NoteEvent> flood;
+        for (int k = 0; k < kFull; ++k)
+            flood.push_back(plugintest::note(NK::On, 0, 10 + k % 4, 100, 2000 + k));
+        send(flood);
+        REQUIRE(n.inst().detach());
+        CHECK(fx.delta(&P::resets) > 0);
+        CHECK(fx.delta(&P::heldKeys) == 0);
+        fx.checkInTurn();
+        return;
+    }
+    CHECK(fx.delta(&P::heldKeys) == 0);
+    for (int k = 0; k < 4; ++k)
+        n.block();
+    CHECK(n.out.peak() == 0.0f);
+    fx.checkInTurn();
+}
+
+TEST_CASE("clap rules: more notes than the host tracks by id are all counted as held", "[plugin][clap-rules][held]")
+{
+    Hosted h(plugintest::behaviourFixture(), "test.synth.clap");
+    auto& info = plugintest::introspect(*h.inst);
+    info.reset();
+    info.statusMode = 3; // SLEEP: it may be put to sleep once nothing is held
+    info.releaseFrames = 0;
+    for (int k = 0; k < 100; ++k) // the voice sounds the last one, at no level
+    {
+        plugintest::Block out;
+        auto on = plugintest::note(NK::On, 0, 20 + k, 0, k + 1);
+        h.block({on}, out);
+    }
+    for (int k = 0; k < 64; ++k)
+    {
+        plugintest::Block out;
+        h.block({plugintest::note(NK::Off, 0, 20 + k, 0, k + 1)}, out);
+    }
+    for (int k = 0; k < 2000; ++k)
+        h.block();
+    CHECK(h.inst->processingNow()); // 36 are down
+    CHECK(h.inst->sounding());
+    for (int k = 64; k < 100; ++k)
+    {
+        plugintest::Block out;
+        h.block({plugintest::note(NK::Off, 0, 20 + k, 0, k + 1)}, out);
+    }
+    for (int k = 0; k < 2000; ++k)
+        h.block();
+    CHECK_FALSE(h.inst->sounding());
+    CHECK(info.noteOffs == 100);
+    info.reset();
+}
+
+TEST_CASE("clap rules: a plug-in stopped by its own error holds no note when it plays again",
+          "[plugin][clap-rules][held]")
+{
+    Fixture fx;
+    Node n;
+    CHECK(n.heard({plugintest::note(NK::On, 0, 60, 127, 1)}) > 0.1f);
+    fx->failProcess = true;
+    CHECK(n.heard() == 0.0f);
+    CHECK_FALSE(n.inst().processingNow());
+    CHECK(fx.delta(&P::heldKeys) == 0);
+    n.block({plugintest::note(NK::Off, 0, 60, 0, 1)}); // to a stopped plug-in
+    CHECK(n.heard({plugintest::note(NK::On, 0, 62, 127, 2)}) > 0.1f);
+    CHECK(fx.delta(&P::heldKeys) == 1);
+    CHECK(n.heard({plugintest::note(NK::Off, 0, 62, 0, 2)}) == 0.0f);
+    CHECK(fx.delta(&P::heldKeys) == 0);
+    fx.checkInTurn();
+}
+
+TEST_CASE("clap rules: a cleared parameter is handed to the app; unknown flags are not", "[plugin][clap-rules]")
+{
+    Fixture fx;
+    Node n;
+    CHECK(n.inst().takeParamClears().empty());
+    fx.clearParam(kGain, 0);
+    fx.clearParam(kGain, 1u << 9);
+    CHECK(n.inst().takeParamClears().empty());
+    fx.clearParam(kGain, CLAP_PARAM_CLEAR_AUTOMATIONS | 1u << 9);
+    fx.clearParam(7, CLAP_PARAM_CLEAR_ALL);
+    const auto clears = n.inst().takeParamClears();
+    REQUIRE(clears.size() == 2);
+    CHECK(clears[0].id == kGain);
+    CHECK(clears[0].flags == CLAP_PARAM_CLEAR_AUTOMATIONS);
+    CHECK(clears[1].id == 7);
+    CHECK(clears[1].flags == CLAP_PARAM_CLEAR_ALL);
+    CHECK(n.inst().takeParamClears().empty());
+}
+
+TEST_CASE("clap rules: the names a plug-in gives its keys are read, and read again when they change",
+          "[plugin][clap-rules][note-name]")
+{
+    Fixture fx;
+    struct Restore
+    {
+        P& p;
+        ~Restore()
+        {
+            p.noteNames = 0;
+            p.noteNamesOther = false;
+        }
+    } restore{fx.probe()};
+    {
+        Node plain;
+        CHECK(plain.inst().noteNames().empty());
+    }
+    fx->noteNames = 3;
+    Node n;
+    REQUIRE(n.inst().noteNames().size() == 3);
+    CHECK(n.inst().noteNames()[0].key == 40);
+    CHECK(n.inst().noteNames()[0].name == "Drum 1");
+    CHECK(n.inst().noteNames()[2].key == 42);
+    const auto serial = n.inst().noteNamesSerial();
+    fx->noteNamesOther = true;
+    n.inst().idle(0);
+    CHECK(n.inst().noteNames()[0].name == "Drum 1"); // it has not said so
+    fx.noteNamesChanged();
+    n.inst().idle(16);
+    CHECK(n.inst().noteNames()[0].name == "Other 1");
+    CHECK(n.inst().noteNamesSerial() != serial);
 }
 
 TEST_CASE("clap rules: a plug-in that cannot start processing is silent, takes its edits, is logged once",

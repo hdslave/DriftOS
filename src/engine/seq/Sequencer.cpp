@@ -765,19 +765,23 @@ void Sequencer::schedule(PendingOff o, notes::NoteRouter& router) noexcept
         return; // inside this block
     if (o.at < clock_)
         o.at = clock_; // refused: retried at the next block start
-    if (numOffs_ == kMaxPendingOffs)
-    {
-        const PendingOff first = heapPop(); // the earliest one goes now: never lose an Off
-        ++offsForced_;
-        if (! pushOff(first.track, first.noteId, 0, router, first.dry))
-            heapPush(first); // the router is full too: this one waits (the new one replaces nothing)
-        if (numOffs_ == kMaxPendingOffs)
-        {
-            pushOff(o.track, o.noteId, kBlockFrames - 1, router, o.dry); // no room at all: end it with this block
-            return;
-        }
-    }
-    heapPush(o);
+    if (numOffs_ >= kMaxPendingOffs)
+        forceOff(router); // refused by a router that is full too: this one waits in the spare room
+    if (numOffs_ == static_cast<int>(offs_.size()))
+        pushOff(o.track, o.noteId, kBlockFrames - 1, router, o.dry); // (a block's notes cannot fill the spare room)
+    else
+        heapPush(o);
+}
+
+// The earliest pending Off goes now, before its time.
+bool Sequencer::forceOff(notes::NoteRouter& router) noexcept
+{
+    const PendingOff& first = offs_[0];
+    if (! pushOff(first.track, first.noteId, 0, router, first.dry))
+        return false;
+    ++offsForced_;
+    heapPop();
+    return true;
 }
 
 // The steps' frames follow the tempo from block to block. So does the end of a note that still sounds, or the next
@@ -813,6 +817,9 @@ void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool al
         if (! pushOff(o.track, o.noteId, frame, router, o.dry))
             return; // the router is full: the rest go at the next block start
         heapPop();
+    }
+    while (numOffs_ > kMaxPendingOffs && forceOff(router))
+    {
     }
 }
 

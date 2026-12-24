@@ -23,6 +23,7 @@ struct Screen1Introspect
     std::atomic<bool> animate = false; // every render changes the picture
     // /2 calls (test.screen12)
     std::atomic<int> renders2 = 0;
+    std::atomic<bool> small2 = false; // it asks for a 400 x 200 canvas (get_extension gives another struct for it)
     // org.sixteen.sample-menu/1: askMenu() has the newest instance ask the host; the rest is what came back.
     bool (*askMenu)(std::uint32_t target, const char* label, const char* current, const char* types) = nullptr;
     std::atomic<int> menuLoads = 0, menuCloses = 0;
@@ -40,6 +41,7 @@ struct Screen1Introspect
             *a = 0;
         nowMs = 0;
         animate = false;
+        small2 = false;
         menuTarget = 0;
         menuRefuses = false;
         menuPath[0] = 0;

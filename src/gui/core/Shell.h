@@ -33,6 +33,7 @@
 #include "gui/widgets/RailItem.h"
 #include "gui/widgets/StatusRow.h"
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <limits>
@@ -67,6 +68,8 @@ public:
     Shell& operator=(const Shell&) = delete;
 
     void frame(DrawList&, double nowMs, float textScale = 0.625f, std::optional<TextScrollTick> scrollTick = {});
+    // The time now, also on a tick that draws nothing: a toast or popup raised before the next frame opens at it.
+    void setNow(double nowMs) noexcept { nowMs_ = std::max(nowMs_, nowMs); }
     void setRefresh(double ms) noexcept { refreshMs_ = ms; } // UiContext::refreshMs for the frames to come
     void dispatch(const hal::ControlEvent&, double nowMs);
     bool dirty(double nowMs, std::optional<TextScrollTick> scrollTick = {}) const;
