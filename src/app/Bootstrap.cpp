@@ -850,6 +850,8 @@ int run(hal::PlatformSettings settings)
                 }
                 APP_LOG_WARN("app", "%s cancelled: %s (%s)", standbyRequested ? "standby" : "exit to boot menu",
                              r.error().message.c_str(), r.error().detail.c_str());
+                if (gui) // the save can have taken seconds: what is shown now opens now
+                    gui->shell().setNow(static_cast<double>(base::os::monotonicNs()) / 1e6);
                 if (gui && byKey && persistFailed)
                 {
                     gui::MessageRequest message;
