@@ -389,8 +389,8 @@ template <typename Body> Ended endOf(Body&& body)
     REQUIRE(::waitpid(child, &ended.status, 0) == child);
     ended.seconds = static_cast<double>(monotonicNs() - started) / 1e9;
     const auto content = [](const std::string& path) {
-        std::ifstream file(path, std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(file), {});
+        const auto bytes = readFile(path);
+        return bytes ? std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size()) : std::string {};
     };
     ended.left = std::filesystem::is_regular_file(receipt);
     ended.receipt = content(receipt);

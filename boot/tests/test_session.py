@@ -132,6 +132,12 @@ class Session(unittest.TestCase):
         self.assertIn(old, script)
         (self.image / "runner.sh").write_text(script.replace(old, new))
 
+    def stand_in(self, file, name, body):
+        """A command for this script only. A function: some BusyBox shells look at their own commands before PATH."""
+        script = (self.image / file).read_text()
+        self.assertTrue(script.startswith("#!/bin/sh\n"))
+        (self.image / file).write_text(script.replace("\n", f'\n{name}() {{ {body}; command {name} "$@"; }}\n', 1))
+
     def program(self, name, body=LOOP, ini="", where="apps"):
         write(STICK / where / name / name, APP.format(name=name, body=body))
         write(STICK / where / name / "app.ini", f"exe={name}.sh\n{ini}")
@@ -279,9 +285,7 @@ class Session(unittest.TestCase):
         write(TEST / "menu-waits", "")  # until both have started
         write(TEST / "standby", "2")  # on again before the panel cut the power
         env = dict(os.environ, BOOTMENU_KEYS="w", PATH=f"{self.busybox}:{os.environ['PATH']}")
-        (self.busybox / "cp").unlink()  # a slow stick, so that the two are at it together
-        write(self.busybox / "cp", '#!/bin/sh\nsleep 0.5\nexec busybox cp "$@"\n')
-        (self.busybox / "cp").chmod(0o755)
+        self.stand_in("autoexec.sh", "cp", "sleep 0.5")  # a slow stick, so that the two are at it together
         both = [subprocess.Popen(["./autoexec.sh", STICK], cwd=self.image, env=env) for _ in range(2)]
         self.assertEqual([one.wait() for one in both], [0, 0])
         (TEST / "menu-waits").unlink()
@@ -369,9 +373,7 @@ class Session(unittest.TestCase):
         self.assertEqual(sh("pgrep -f [t]uner.sh"), "")
 
     def test_only_the_menu_writes_the_stick_while_it_renames_an_update(self):
-        (self.busybox / "sync").unlink()
-        write(self.busybox / "sync", f"#!/bin/sh\necho x >> {TEST}/syncs\nexec busybox sync\n")
-        (self.busybox / "sync").chmod(0o755)
+        self.stand_in("runner.sh", "sync", f"echo x >> {TEST}/syncs")
         plan = STICK / "data/bootmenu/update/plan.txt"
 
         def syncs(seconds):
