@@ -20,11 +20,12 @@ host)
     "${CC:-gcc}" -O1 -g -DBM_HOST $flags ${SANITIZE:-} -isystem "$zlib" "$here"/src/*.c "$here"/src/*/*.c $sources -o "$out" -lm -ldl
     ;;
 unit)
+    # The unit's librt has clock_gettime and needs libpthread, which the linker does not look for on its own
     cc=${CC:-arm-linux-gnueabi-gcc}
     # shellcheck disable=SC2086
     "$cc" -O2 $flags -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=softfp -fno-pie -no-pie \
         -ffunction-sections -fdata-sections -Wl,--gc-sections -static-libgcc ${SYSROOT:+--sysroot="$SYSROOT"} \
-        -isystem "$zlib" "$here"/src/*.c "$here"/src/*/*.c $sources -o "$out" -lm -lrt -ldl
+        -isystem "$zlib" "$here"/src/*.c "$here"/src/*/*.c $sources -o "$out" -lm -lrt -lpthread -ldl
     "${STRIP:-${cc%gcc}strip}" "$out"
     ;;
 iso)

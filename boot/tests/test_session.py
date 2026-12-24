@@ -48,6 +48,7 @@ class Session(unittest.TestCase):
         self.image.mkdir(exist_ok=True)
         for name in ("autoexec.sh", "runner.sh", "ctl.sh"):
             shutil.copy(BOOT / name, self.image)
+        self.edit_runner('up=$(cut -d. -f1 /proc/uptime 2>/dev/null)', "up=999")  # this PC may have just started
         shutil.copy(PROGRAM, self.image / "bootmenu")
         self.stock = subprocess.Popen([UNIT / "pdj/EP085_Main_R"])
 
@@ -72,6 +73,11 @@ class Session(unittest.TestCase):
     def stocks():
         return sh("for d in /proc/[0-9]*; do [ \"$(cat $d/comm 2>/dev/null)\" = EP085_Main_R ] && "
                   "! grep -q '^State:.Z' $d/status && echo ${d#/proc/}; done").split()
+
+    def edit_runner(self, old, new):
+        text = (self.image / "runner.sh").read_text()
+        self.assertIn(old, text)
+        (self.image / "runner.sh").write_text(text.replace(old, new))
 
     def program(self, name, body, ini="", where="apps"):
         write(STICK / where / name / name, APP.format(name=name, body=body))
@@ -112,6 +118,27 @@ class Session(unittest.TestCase):
         self.until(lambda: self.stocks() and not (STAGE / "runner.pid").exists())
         self.assertIn("units-own", sh("cat /tmp/launcher-test/stock-saw; ls /root/data"))
         self.assertEqual(sh("grep -c ' /root/data ' /proc/mounts"), "0")
+
+    def test_a_stick_that_is_in_at_power_on_waits_for_the_units_own_software(self):
+        # Its own software is there and has not opened the controls yet
+        panel = Path("/tmp/launcher-test/panel")
+        write(panel, "")
+        self.stock.kill()
+        self.stock.wait()
+        write(UNIT / "pdj/EP085_Main_R", f"#!/bin/sh\nwhile [ ! -e {panel}.go ]; do sleep 0.1; done\n"
+                                         f"exec 7<{panel}\nwhile :; do sleep 1; done\n")
+        self.stock = subprocess.Popen([UNIT / "pdj/EP085_Main_R"])
+        self.edit_runner("up=999", "up=5")
+        self.edit_runner("/dev/subucom_spi0.1", str(panel))
+        self.program("tuner", "while :; do sleep 0.1; done")
+        self.start()
+        time.sleep(3)
+        self.assertFalse((STICK / "tuner.env").exists())
+        self.assertNotEqual(self.stocks(), [])
+        write(f"{panel}.go", "")
+        self.until(lambda: (STICK / "tuner.env").exists())
+        self.assertIn("for its own software", self.log())
+        self.assertEqual(self.stocks(), [])
 
     def test_a_program_that_ends_at_once_comes_back_to_the_menu_and_then_to_the_unit(self):
         self.program("broken", "exit 9")
@@ -154,9 +181,7 @@ class Session(unittest.TestCase):
 
     def test_a_power_off_unmounts_the_stick_first(self):
         # A stick on a PC is no block device here, and the panel's program only says what it was asked
-        text = (self.image / "runner.sh").read_text()
-        self.assertGreater(text.count('-b "$DEV"'), 2)
-        (self.image / "runner.sh").write_text(text.replace('-b "$DEV"', '-e "$DEV"'))
+        self.edit_runner('-b "$DEV"', '-e "$DEV"')
         self.wrap('[ "$1" != --standby ] || { grep -c " $(cat /tmp/bootmenu/usb.path) " /proc/mounts > /tmp/launcher-test/asked; '
                   'echo "$@" >> /tmp/launcher-test/asked; exit 1; }')
         self.program("player", 'echo keep-timer > "$BOOTMENU_STANDBY_READY"; exit 76')
