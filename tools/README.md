@@ -10,7 +10,7 @@ run everything from the repository root.
 | `launch-transition/` | the VHS transition a launcher can play while DriftOS starts, and the first-frame handoff (`README.md`; C, built for its test only) |
 | `prj-dump/` | reference project reader / synthesiser (the interop tests' fixtures) |
 | `sixteen-dump/` | canonical JSON dump of a project (C++, built by `tools/CMakeLists.txt`) |
-| `universal-drift.py` | UNIVERSAL PROJECT LOADING: what changed in freesp16, LiveSP16 and SP-16 APP since the revisions in `src/services/universal/upstreams.tsv` (`--fetch`, `--bump APP`; [guide](../src/services/universal/README.md#when-another-app-changes)) |
+| `universal-drift.py` | UNIVERSAL PROJECT LOADING: what changed in freesp16, LiveSP16 and EMBER16 since the revisions in `src/services/universal/upstreams.tsv` (`--fetch`, `--bump APP`; [guide](../src/services/universal/README.md#when-another-app-changes)) |
 | `quick-tests.py` | the quick check: builds and runs only the tests a change touches (`--list` shows which, `--help` how they are chosen); the full suite stays `ctest --preset <preset>` |
 | [`driftos-setup/`](driftos-setup/README.md) | source of the desktop installer that shipped up to 0.0.7; no longer built or released |
 | `stick-package.py`, `bundled-plugins.tsv`, `shipped-plugins.tsv`, `bundled-bootmenu.tsv`, `retired-plugins.tsv` | package the unit executable, pinned VHS boot menu and CLAP releases and write checksums through `scripts/stick-package.sh` |

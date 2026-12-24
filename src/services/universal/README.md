@@ -7,7 +7,7 @@ whenever one of those apps changes.
 | --- | --- | --- |
 | [freesp16](https://github.com/freesp16/freesp16) | `.sixteen` bundles in its data folder on the stick, and SAVE TO USB's `freesp16-projects/` | `sources/Freesp16.cpp`, `sources/Freesp16Family.cpp` |
 | [LiveSP16](https://github.com/labestiaroot/livesp16) (labestiaroot) | `.sixteen` bundles in its data folder | `sources/LiveSp16.cpp`, `sources/Freesp16Family.cpp` |
-| EMBER16 (tristantinus) | stock `.prj` files with its extras inline and in `<name>.prj.sp16x` | `sp16app/TristanSidecar.cpp`, called by the stock importer in `services/interop/sp16` |
+| [EMBER16](https://github.com/spember16/ember16) (tristantinus) | stock `.prj` files with its extras inline and in `<name>.prj.sp16x`, and `.tpkg` and `.scn` packages | `sp16app/TristanSidecar.cpp`, called by the stock importer in `services/interop/sp16` |
 
 Only EMBER16's own-design features are read, ported with its author's permission.
 
@@ -40,16 +40,29 @@ with a note; a stock import of theirs keeps the stock file's number. Once this a
 (`ProjectSettings::stockSwing`) stays through their saves: a SWING changed there is read as the unit's %.
 
 EMBER16's extras add their notes to the stock import's report, from the `.prj` and from `<name>.prj.sp16x`. A note
-the second pass finds again is not repeated. The bundle keeps the original foreign sidecar in
+the second pass finds again is not repeated. Every setting of EMBER16 that this app does not use is in that report, by
+its name, also one that a later EMBER16 adds: any `sp16app…`, `sp16x…` or `Sp16x…` name the reader does not know. The
+screen says it once after opening, as "EMBER16 settings that DriftOS does not use: …". The bundle keeps the original foreign sidecar in
 `source/foreign.prj.sp16x` for SAVE AS PACKAGE. The separate `source/original.prj.sp16x` is the DriftOS copy used
 when refreshing an import. Its fingerprint accounts for the sample paths after unpacking. An unchanged foreign
 sidecar can still fail its own app's fingerprint check after stock fields or sample paths change.
 
-SAVE AS PACKAGE keeps the original properties of imported projects. It marks the DriftOS settings as
-`repacked`, even when every setting has returned to its default. On reopen, a matching DriftOS copy takes
-precedence over the imported properties. If the fingerprint no longer matches, the importer reads the
-other app's settings using its usual checks. Refreshing a native import also checks the archived project's
-content ID and keeps the existing save if that file changed or the archived settings could not be read.
+SAVE AS PACKAGE keeps the original properties of imported projects. `sp16app/TristanUpdate.cpp` then compares each of
+EMBER16's settings in the package with the project: one that DriftOS changed gets the new value, and one that cannot
+hold it is removed and counted in the save's message. Settings this app does not know stay as they are, and none is
+added that the original did not have.
+
+Both apps load the same CLAP plug-ins, so EMBER16's PLUGIN tracks open as PLUGIN tracks with their plug-in and its sound.
+`sp16app/TristanPlugins.cpp` reads them and writes a changed sound back into the package. EMBER16 finds a plug-in by its
+file, which this app does not store: a track whose plug-in was changed here has to be given one again there.
+
+The DriftOS settings go into the package as `driftosExtrasV1`, with a copy of the stock project they belong to. When the
+project comes back edited by EMBER16 or by stock firmware, the importer compares it with that copy: a part nobody else
+changed has DriftOS's settings, and a changed one its newest value. A package of an earlier release has no copy; the
+`.tpkg` beside the project serves as one. Without either, the settings of an edited project cannot be matched: they are
+left out, and the screen says so. EMBER16 also keeps a copy of `driftosExtrasV1` in its sidecar, which is read when the
+project itself has none. Refreshing a native import also checks the archived project's content ID and keeps the existing
+save if that file changed or the archived settings could not be read.
 
 ## How a bundle is read
 
@@ -107,12 +120,6 @@ Run the drift check from the checkout's root. `--fetch` adds a missing remote fe
 tools/universal-drift.py --fetch
 ```
 
-EMBER16 is read from a local checkout named by `SP16_APP_CHECKOUT`. Without that variable it is skipped.
-
-```sh
-SP16_APP_CHECKOUT=/path/to/sp16-app tools/universal-drift.py --app sp16-app
-```
-
 For each app with changes:
 
 1. Read the listed commits, then the diff of the watched paths (`--diff`). Look for new or renumbered tags in
@@ -155,7 +162,7 @@ A checkout that is behind the pin is reported, not compared, and `--bump` only m
 ## Rules for this folder
 
 - Only public sources, or what an app's author allows, go in. Nothing from firmware, disassembly or a private group.
-- EMBER16's code is private. Its checkout path comes from `SP16_APP_CHECKOUT` and never goes into this repository.
-  Only its own-design features are read, credited to tristantinus.
+- From EMBER16's public source only facts about its files are used, credited to tristantinus. Its code is not copied:
+  parts of it reproduce the stock firmware.
 - The stock importer's table (`services/interop/sp16`) is not changed from here.
 - Never write the other app's files. OPEN always imports a copy.
