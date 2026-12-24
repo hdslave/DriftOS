@@ -421,7 +421,7 @@ int run(hal::PlatformSettings settings)
             std::filesystem::create_directories(folder, ec);
             o.installFolder = folder.string();
             pluginNotice = pluginInstallNotice(installBundledPlugins(
-                paths.shared, paths.data.empty() ? std::filesystem::path {}
+                unit ? packageFolder(bootStick) : std::filesystem::path {}, paths.shared, paths.data.empty() ? std::filesystem::path {}
                                                  : samples.pathOnStick(std::filesystem::path(paths.data) / "System" /
                                                                        "replaced-plugins")));
             o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);

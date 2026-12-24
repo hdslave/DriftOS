@@ -43,10 +43,13 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
    For roster changes, check chapters 01 and 05 and the summary table in [Quest](docs/quest/README.md)
    and the [web manual](docs/quest/index.html). Keep the release and development lists distinct.
 4. Run `python3 tests/unit/app/test_stick_package.py` and package a matching unit executable with
-   `scripts/stick-package.sh`. Check `driftos-system/docs/PLUGINS.txt` inside the stick ZIP
+   `scripts/stick-package.sh`. Check `driftos-app/docs/PLUGINS.txt` inside the stick ZIP
    against the downloaded binaries and notices.
 
 ## Before tagging a release
+
+A release needs `boot/autoexec.bin` made from the current `boot/`, and that takes the unit's key. The tag's run stops
+without it. [How to make it](boot/README.md#build-autoexecbin)
 
 1. Check the version in `CMakeLists.txt` and the intended tag suffix. Run `scripts/stick-package.sh --identity`
    with that suffix in `SP16_RELEASE_SUFFIX`. Compare the README, both versions of Quest, the manual and
@@ -68,18 +71,18 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 Every new sampler release, including previews, has exactly three files. More files confused people.
 
 - `driftos-<version>-stick.zip`, the one file people need
-  It holds `driftos`, `autoexec.bin` and one folder, `driftos-system`. People update by dragging these onto a stick, and
-  Finder's Replace deletes a folder with everything in it. So never add a folder that can hold a user's files, and never
-  make DriftOS write to `driftos-system`. `scripts/stick-package.sh --check-zip <zip>` refuses anything else, in every
+  It holds `autoexec.bin` and one folder, `driftos-app`. People update by dragging these onto a stick, and
+  Finder's Replace deletes a folder with everything in it. So never add a folder that can hold a user's files, like `apps`
+  or `Plugins`, and never make DriftOS write to its own folder in `apps`. `scripts/stick-package.sh --check-zip <zip>` refuses anything else, in every
   build and again before a release.
 - `driftos-<version>-source.tar.gz`. The sampler's Web Display and `INSTALL.txt` link to it.
 - `driftos-<version>.sha256`, the checksums of both.
 
-The boot menu's source archive is only in the boot menu's own release, which `BOOTMENU.txt` on every stick links to.
-Never delete a boot menu release that a published DriftOS stick has pinned in `tools/bundled-bootmenu.tsv`.
+The launcher's source is `boot/` in the source archive. The sticks up to 0.0.7 carry an earlier boot menu, whose source is
+in its own release, as `BOOTMENU.txt` on those sticks says. Never delete a boot menu release.
 
 The tag's CI builds and tests the stick ZIP and creates the draft release. The standalone
-executable, its notices and the boot menu files stay in the run's **stick-package** artifact.
+executable and its notices stay in the run's **stick-package** artifact.
 Before publishing, check the draft contains exactly those three files. Follow the README's steps for a new stick
 and for an update on disposable sticks, and boot both on real SP-16 hardware.
 Keep the [README steps](README.md#run-on-the-sp-16), the [manual](docs/manual/Manual.md), the

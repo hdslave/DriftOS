@@ -2,7 +2,7 @@
 
 Internal SP-16 audio defaults to the adaptive split when both threads meet its scheduling requirements.
 The stick ZIP includes this guide, the [profiles](core3-ab/) and the Python log reader under
-`driftos-system/docs/audio-check/`. To build a kit from source, run
+`apps/driftos/docs/audio-check/`. To build a kit from source, run
 `scripts/unit-build.sh`, then `scripts/stick-package.sh`.
 
 ## Run the comparison

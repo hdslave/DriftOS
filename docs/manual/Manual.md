@@ -28,14 +28,16 @@ DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 
 1. On your computer, open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and download the file that ends in **-stick.zip**.
 2. Format the stick as **FAT32**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick, then **Erase** with **Master Boot Record** and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest.
-3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin** and **driftos** side by side at the top level, beside the folder **driftos-system** (**driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names.
+3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin** and the folder **driftos-app** side by side at the top level (**driftos**, **driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names.
 4. Copy your three sounds to **Samples/First Beat/** on the stick. Create the folders if necessary. Eject the stick from the computer.
 
 ### Update a stick
 
-Copy the whole stick to your computer first. Extract the new ZIP there. Drag **autoexec.bin**, **driftos** and **driftos-system** onto the stick, always all three, and choose **Replace** or **Merge**, not **Keep Both**. Nothing of yours is in them, so this is safe on a Mac too. Keep your own files out of **driftos-system**. The next start takes a little longer, because DriftOS updates its plug-ins in **Plugins/**.
+Copy the whole stick to your computer first. Extract the new ZIP there. Drag **autoexec.bin** and **driftos-app** onto the stick, always both, and choose **Replace** or **Merge**, not **Keep Both**. Nothing of yours is in them, so this is safe on a Mac too. The next start takes a little longer: **driftos-app** moves to **apps/driftos/**, where every program has its folder, and DriftOS updates its plug-ins in **Plugins/**.
 
-> **No driftos-system in the ZIP?** Then it is 0.0.7 or earlier. Don't drag it onto a stick with your files, because Finder on a Mac would replace your **driftos-data** and **Plugins** folders. For every step and help with a stick that won't start, see the [project guide](https://github.com/hdslave/DriftOS#run-on-the-sp-16).
+To add a plug-in or another program, see [[plugin]] and the [project guide](https://github.com/hdslave/DriftOS#ember16-and-other-programs).
+
+> **No driftos-app in the ZIP?** Then it is 0.0.7 or earlier. Don't drag it onto a stick with your files, because Finder on a Mac would replace your **driftos-data** and **Plugins** folders. For every step and help with a stick that won't start, see the [project guide](https://github.com/hdslave/DriftOS#run-on-the-sp-16).
 
 ## Start up and create a project {boot}
 
@@ -44,7 +46,7 @@ Start with the volume down. You’ll create a project called **First Beat** and 
 @booticon
 
 1. Connect headphones to **PHONES** or connect the main left and right outputs to a stereo monitor system. Keep the monitor level low.
-2. Start the SP-16 with the USB stick out. Wait for the original home screen. Insert the stick. Turn the large rotary selector to **DriftOS** in the boot menu and press it.
+2. Start the SP-16 with the USB stick out. Wait for the original home screen. Insert the stick. DriftOS starts. If the stick has other programs too, turn the large rotary selector to **DriftOS** in the menu and press it.
 3. Wait for HOME. If a previous project opens, save any changes you want to keep. The RESUME setting can reopen the last session.
 4. Tap the paper icon at the far left of HOME to open **PROJECT**. Choose **CREATE NEW**, enter **First Beat** and confirm. Return to HOME. Keep the internal clock and the default tempo.
 
@@ -52,9 +54,9 @@ Start with the volume down. You’ll create a project called **First Beat** and 
 
 Choose **PROJECT > SAVE**. Name the project or confirm the overwrite. This updates the file you’ll open next time. Recovery copies are a separate safeguard.
 
-With the bundled menu, hold the rear **POWER** switch while the menu checks the request. Releasing early can cancel it. If a write fails, **CANCEL** lets you fix the problem. **SWITCH OFF** discards unsaved changes. If the drive cannot unmount, the unit stays on.
+Hold the rear **POWER** switch while the launcher checks the request. Releasing early can cancel it. If a write fails, **CANCEL** lets you fix the problem. **SWITCH OFF** discards unsaved changes. If the drive cannot unmount, the unit stays on.
 
-> **Leave the boot stick in until power is off.** The boot menu still needs it. For ejecting other drives and returning to the menu, see [[storage]].
+> **Leave the boot stick in until power is off.** The launcher still needs it. For ejecting other drives and returning to the menu, see [[storage]].
 
 ## Pads, keys and knobs {panel}
 
@@ -907,7 +909,7 @@ Choose **EXTERNAL SYNTH** if you want a profile for the instrument and a return 
 3. Play a note. Use the AUDIO knobs for volume, pan, send and OUT ASSIGN. Insert effects process the return. The MIXER still shows the MIDI mixer for this track.
 4. If pitch changes work and knobs do nothing, inspect the hardware synth's CC receive setting. Access Virus profiles, for example, expect controller data on LoPage or Page A according to model.
 
-A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **driftos-data/driftos/**. Compare it with the one in **driftos-system/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
+A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **driftos-data/driftos/**. Compare it with the one in **apps/driftos/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
 
 ## Play from a MIDI keyboard {keyboard}
 
@@ -958,7 +960,7 @@ In TRACK MENU tap a slot once for its knobs and again to open the page. Choose *
 
 CLAP and LV2 add instruments and effects. Each platform needs builds made for its architecture and operating system.
 
-1. Place an SP-16 CLAP build or complete LV2 bundle under **Plugins/** at the stick root. If the ZIP holds a **Plugins** folder, copy only what is inside it, because a Mac would replace your whole folder. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
+1. Extract the plug-in's ZIP on the computer. Drag the **.clap** file, and the folder beside it if there is one, onto the stick. The launcher puts them in **Plugins/** at the next start. A complete LV2 bundle goes into **Plugins/** by hand. If the ZIP holds a **Plugins** folder, copy only what is inside it, because a Mac would replace your whole folder. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
 2. Set an empty track to **PLUGIN**. In TRACK MENU choose **SELECT PLUGIN**, pick an instrument, then strike its pad. An audio effect belongs under SELECT FX > PLUGIN instead.
 3. Open the **PLUGIN** card for its controls or canvas. Choose **SET SCALE** in TRACK MENU to set the pad register and starting note. SHIFT gives fine steps or parameters 7 and 8 where supported. LV2 uses the encoders.
 4. A plug-in that plays your own files can open **BROWSE** for them. Push the selector to load a file into the plug-in. Tap the on-screen BACK button to return to it. Files it cannot read are greyed out.
@@ -970,7 +972,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-These fourteen plug-ins come with DriftOS, which puts them in **Plugins/** when it starts. An update replaces only unchanged copies of earlier versions. Any other plug-in stays as it is. On your stick, **driftos-system/docs/PLUGINS.txt** lists the versions, and **driftos-system/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+These fourteen plug-ins come with DriftOS, which puts them in **Plugins/** when it starts. An update replaces only unchanged copies of earlier versions. Any other plug-in stays as it is. On your stick, **apps/driftos/docs/PLUGINS.txt** lists the versions, and **apps/driftos/docs/plug-ins/** has manuals and notices. In 0.0.7 they are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
@@ -1474,7 +1476,7 @@ In the [DriftOS issue tracker](https://github.com/hdslave/DriftOS/issues), inclu
 | Navigation | Home, Esc, Enter. Comma and period turn selector. |
 | Encoders | Left and right or Ctrl + 1-6 chooses. Up and down turns. Alt gives fine adjustments. |
 
-**DJS-1000.** The boot menu can select an experimental deck profile with stereo MAIN, PHONES and LINE IN and its own DJ controls. [Deck hardware integration](https://github.com/hdslave/DriftOS/blob/v0.0.7/UPSTREAM.md#deck-hardware-integration)
+**DJS-1000.** The bundled launcher is for the SP-16 only. With the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) there is an experimental deck profile with stereo MAIN, PHONES and LINE IN and its own DJ controls. [Deck hardware integration](https://github.com/hdslave/DriftOS/blob/v0.0.7/UPSTREAM.md#deck-hardware-integration)
 
 ## Panel shortcuts {keys}
 
@@ -1543,7 +1545,7 @@ For interactive listening exercises and comparisons with the original SP-16 soft
 
 ### Credits and licence
 
-The stick includes LV2 and Serd notices in **driftos-system/docs/licenses/**. The standalone executable comes with a separate notices file.
+The stick includes LV2 and Serd notices in **apps/driftos/docs/licenses/**. The standalone executable comes with a separate notices file.
 
 This manual and the DriftOS imagery follow the repository's AGPL-3.0-only license. Inter and JetBrains Mono are distributed under the SIL Open Font License.
 

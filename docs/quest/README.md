@@ -8,7 +8,7 @@ The **TORAIZ SP-16** ships with Pioneer DJ's stock software. **DriftOS** is an o
 
 **Before you start**
 
-- **Stock starts first.** You launch DriftOS from the boot menu on the stick, after the stock software has started.
+- **Stock starts first.** You launch DriftOS from the launcher on the stick, after the stock software has started.
 - **Your projects come along.** DriftOS opens projects and samples made with the stock software.
 - **It is independent, and unfinished.** DriftOS is a work in progress, maintained independently of Pioneer DJ and AlphaTheta.
 
@@ -44,13 +44,13 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 
 > Launch DriftOS from a USB stick.
 
-<img src="img/boot-stick.svg" alt="A USB stick slides into the SP-16. The screen goes from the stock software to a boot menu with DriftOS selected, through a burst of VHS tracking, to the DriftOS home screen." width="100%">
+<img src="img/boot-stick.svg" alt="A USB stick slides into the SP-16. The screen goes from the stock software to a menu with DriftOS selected, through a burst of VHS tracking, to the DriftOS home screen." width="100%">
 
-*Illustration.* The boot menu on the stick is what launches DriftOS.
+*Illustration.* The launcher on the stick is what starts DriftOS.
 
 | Stock | DriftOS |
 | --- | --- |
-| Built into the instrument. It starts when you switch on. | Lives on a FAT32 USB stick, next to its boot menu, your projects, your samples and your plug-ins. |
+| Built into the instrument. It starts when you switch on. | Lives on a FAT32 USB stick, next to its launcher, your projects, your samples and your plug-ins. |
 
 **Try it · Prepare the stick**
 
@@ -64,26 +64,27 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
    | Linux | In **Disks** or the file manager, format the stick and pick the type **FAT**. |
 
 3. Extract the ZIP on your computer. On Windows, right-click it and choose **Extract All…**. On a Mac, double-click it. On Linux, right-click it and choose **Extract**.
-4. Open the extracted folder, select everything *inside* it and drag that onto the stick. When you open the stick you must see `autoexec.bin`, `driftos` and `driftos-system` straight away, not one folder that holds them. (A 0.0.7 ZIP has `driftos-data`, `Plugins` and `PluginDocs` instead of `driftos-system`.) Don't rename anything.
+4. Open the extracted folder, select everything *inside* it and drag that onto the stick. When you open the stick you must see `autoexec.bin` and `driftos-app` straight away, not one folder that holds them. (A 0.0.7 ZIP has `driftos`, `driftos-data`, `Plugins` and `PluginDocs` instead of `driftos-app`.) Don't rename anything.
 5. Eject the stick on the computer, then pull it out.
 
 **Try it · Boot into DriftOS**
 
 1. Switch the SP-16 on *without* the stick and wait for the stock home screen.
-2. Insert the stick. When the boot menu appears, turn <kbd>SELECT</kbd> to DriftOS and press it. The first start creates your library folders on the stick. Check the version in UTILITY › INFORMATION.
-3. To finish, hold the rear <kbd>POWER</kbd> button until the unit switches off. Leave the stick in while DriftOS writes and the boot menu unmounts it.
+2. Insert the stick. DriftOS starts. If the stick has other programs too, a menu opens: turn <kbd>SELECT</kbd> to DriftOS and press it. At the first start `driftos-app` moves to `apps/driftos`, and DriftOS creates your library folders. Check the version in UTILITY › INFORMATION.
+3. To finish, hold the rear <kbd>POWER</kbd> button until the unit switches off. Leave the stick in while DriftOS writes and the launcher unmounts it.
 
-**Back to the stock software.** Nothing is installed on the SP-16. Switch it on without the stick and the stock software starts. From DriftOS, hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds for the boot menu, then press <kbd>BACK</kbd> twice.
+**Back to the stock software.** Nothing is installed on the SP-16. Switch it on without the stick and the stock software starts. From DriftOS, hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds for the menu, then press <kbd>BACK</kbd> twice.
 
-**It doesn't start?** If the stock software stays on the screen, check that the stick is FAT32 and that `autoexec.bin` is at its top level. If the menu shows no DriftOS row, `driftos` is missing beside it. The README has [every step and more checks](../../README.md#run-on-the-sp-16).
+**It doesn't start?** If the stock software stays on the screen, check that the stick is FAT32 and that `autoexec.bin` is at its top level. If the menu shows no DriftOS row, copy `autoexec.bin` and `driftos-app` again. The README has [every step and more checks](../../README.md#run-on-the-sp-16).
 
 **The stick, folder by folder**
 
 ```text
 USB stick/
-├── autoexec.bin            the boot menu, with the VHS launch   ┐
-├── driftos                 the DriftOS app                      ├ the ZIP. Updates replace these three
-├── driftos-system/         what comes with DriftOS              ┘
+├── autoexec.bin            the launcher
+├── apps/                   every program, one folder each
+│   ├── driftos/            DriftOS, its manuals and licenses
+│   └── sp16app/            EMBER16, if you add it
 │
 ├── Projects/               your projects
 ├── Samples/                your samples, with Recordings/ and RenderedAudio/
@@ -101,17 +102,17 @@ Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `Samples/` and
 
 **Also new**
 
-- **VHS launch.** The bundled boot menu plays rolling VHS tracking and static, then fades into HOME.
-- **POWER keeps your session.** Rear POWER shutdown needs boot menu 1.3.0 or later. DriftOS first writes unsaved changes to its recovery copy and notes the open project, so with RESUME on, the default, the next start reopens it as you left it. SAVE still updates the project file. If that write fails, CANCEL keeps the unit on and SWITCH OFF shuts down without the unsaved changes. With the bundled boot menu, releasing POWER early can cancel shutdown.
+- **VHS launch.** The launcher is EMBER16's, and each program chooses its own start animation. DriftOS's is rolling VHS tracking and static that fades into HOME. A program that says nothing gets its icon with a loading bar.
+- **POWER keeps your session.** Hold rear POWER to switch off. DriftOS first writes unsaved changes to its recovery copy and notes the open project, so with RESUME on, the default, the next start reopens it as you left it. SAVE still updates the project file. If that write fails, CANCEL keeps the unit on and SWITCH OFF shuts down without the unsaved changes. Releasing POWER early can cancel shutdown.
 - **A way back to the menu.** Hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds, choose UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds. With unsaved changes, choose OK to return with a recovery copy or CANCEL to stay.
-- **Apps side by side.** Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one stick.
-- **Coming from hdslaveOS-SP16.** Back up the stick before updating. The bundled boot menu can reuse your old library and settings. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
-- **Updates.** Back up the whole stick, then drag the new `autoexec.bin`, `driftos` and `driftos-system` onto it and choose Replace or Merge, not Keep Both. That is safe on a Mac too, because nothing of yours is in those three. If the ZIP has no `driftos-system`, it is 0.0.7 or earlier: don't drag it onto a stick with your files. Follow the [update steps](../../README.md#update-a-stick).
-- **Plug-ins on the stick.** The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. They are in `Plugins/` with the ones you add. After an update DriftOS brings its own copies up to date when it starts, and leaves yours alone. Add ARM builds as `.clap` files or whole `.lv2` bundles. If a plug-in's ZIP holds a `Plugins` folder, copy what is *inside* it: a Mac would replace your whole `Plugins/` with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
+- **Apps side by side.** Every program has its own folder in `apps/` and its own projects and settings, so DriftOS and EMBER16 share one stick and one menu. To add EMBER16, open the `apps` folder in its ZIP and drag `sp16app` into `apps/` on the stick. Don't drag its `apps` folder itself: a Mac would replace yours, with DriftOS in it. See [other programs](../../README.md#ember16-and-other-programs).
+- **Coming from hdslaveOS-SP16.** Back up the stick before updating. The launcher can reuse your old library and settings. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
+- **Updates.** Back up the whole stick, then drag the new `autoexec.bin` and `driftos-app` onto it and choose Replace or Merge, not Keep Both. That is safe on a Mac too, because nothing of yours is in those two. The launcher puts the new version in `apps/driftos` at the next start and keeps the one before until the new one is complete. If the ZIP has no `driftos-app`, it is 0.0.7 or earlier: don't drag it onto a stick with your files. Follow the [update steps](../../README.md#update-a-stick).
+- **Plug-ins on the stick.** The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. They are in `Plugins/` with the ones you add. After an update DriftOS brings its own copies up to date when it starts, and leaves yours alone. To add one made for the SP-16, drag its `.clap` file, and the folder beside it if there is one, to the top of the stick. The launcher puts them in `Plugins/` at the next start. Whole `.lv2` bundles go into `Plugins/` by hand. If a plug-in's ZIP holds a `Plugins` folder, copy what is *inside* it: a Mac would replace your whole `Plugins/` with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
 - **Stock work comes along.** FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.
 - **No auto standby with the stick in.** The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.
 - **Keep a spare.** Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.
-- **If something goes wrong.** The boot menu writes `bootmenu.log` on the stick, with the app's output in it. Attach it to a bug report.
+- **If something goes wrong.** The launcher writes `bootmenu.log` on the stick, with the app's output in it. Attach it to a bug report.
 
 <img src="img/divider.svg" alt="" width="100%">
 
@@ -365,7 +366,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 
 **Plug-ins on the stick**
 
-The updated **0.0.7 stick** includes all fourteen below. Early 0.0.7 downloads have thirteen, without Mist. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check `PLUGINS.txt` in `driftos-system/docs/` on your stick (`driftos-data/driftos-docs/` up to 0.0.7) for exact versions and license paths. The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
+The updated **0.0.7 stick** includes all fourteen below. Early 0.0.7 downloads have thirteen, without Mist. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. Check `PLUGINS.txt` in `apps/driftos/docs/` on your stick (`driftos-data/driftos-docs/` up to 0.0.7) for exact versions and license paths. The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
 
 | Plug-in | What it is |
 | --- | --- |
@@ -479,7 +480,7 @@ You record the track after its FX and fader, without the other tracks or the SEN
 3. Use **PAD PLAYS SELECTION** to change what the pad plays without writing a file. To export the selection, choose **EDIT › SAVE SELECTION**. On an already saved sample, **SAVE CHANGES** opens this dialog too.
 4. Choose **SAVE** to write the selection under `Samples/Saved/<project>/` and leave the pad alone. **SAVE & REPLACE** loads the new file on the pad.
 
-**Changing projects (on main).** Every finished take is already a file in `Recordings/`. OPEN and CREATE NEW keep those files and drop only unsaved project changes, including which pad plays the take. A take that is armed or recording has to stop first, as it does before the exit to the boot menu. In 0.0.7, save or unload pending live takes first.
+**Changing projects (on main).** Every finished take is already a file in `Recordings/`. OPEN and CREATE NEW keep those files and drop only unsaved project changes, including which pad plays the take. A take that is armed or recording has to stop first, as it does before the exit to the menu. In 0.0.7, save or unload pending live takes first.
 
 **Renaming later.** Connect the sticks containing projects that use the sound. In **BROWSE › SAMPLE ACTIONS › RENAME FILE**, review the links before tapping **APPLY**. DriftOS renames the tempo file too. Updating the open project clears its undo history. A stock project or recovery copy that uses the sample blocks the rename.
 
@@ -760,7 +761,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **MUTE MODE.** Per track, a mute either stops the sound or stops the steps.
 - **MUTE / SOLO MEMORY.** Mutes and solos stay with each pattern, or with the whole scene.
 - **Copy a scene.** Choose PROJECT › COPY CURRENT SCENE TO. Pick the destination and confirm which scene to replace. Undo restores it in one step. The clipboard stays available.
-- **Undo and redo.** Hold SHIFT and tap BACK to undo, or tap HOME to redo. You can step through four edits. Close any popup first. A two-second SHIFT + BACK hold returns to the boot menu when available.
+- **Undo and redo.** Hold SHIFT and tap BACK to undo, or tap HOME to redo. You can step through four edits. Close any popup first. A two-second SHIFT + BACK hold returns to the menu when available.
 - **Find a project.** In PROJECT › OPEN, tap NAME, TIME, SIZE, SCENES or LOCATION to sort. Tap the same heading to reverse it. TIME puts the newest first. Tap REFRESH after changing sticks. A moving waveform shows loading progress.
 - **Sort your samples.** In BROWSE and FILES, use SORT for A to Z, Z to A, smallest first, largest first or TIME (newest first). Folders stay at the top.
 - **Undo a track swap.** Stock swaps tracks too. In DriftOS, TRACK SETTING moves their pattern columns and plug-ins with them, in one undo step.
@@ -813,7 +814,7 @@ The ten chapters and selected smaller changes in one table.
 
 | What | Stock 1.60 | DriftOS |
 | --- | --- | --- |
-| Where it runs from | Built into the instrument | A USB stick, launched from its boot menu |
+| Where it runs from | Built into the instrument | A USB stick, started by its launcher |
 | Source code | Closed | **Open**, AGPL-3.0-only |
 | Steps in a pattern | 64 (four bars) | **128** (eight bars) |
 | Insert effects on a track | 2 (FX1, FX2) | **6** devices in a rack |

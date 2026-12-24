@@ -60,7 +60,7 @@ DriftOS Chords 1
 Example	Studio	C|0|48,52,55	Dm|2|50,53,57	Em|4|52,55,59	F|5|53,57,60	G|7|55,59,62	Am|9|57,60,64	Bdim|11|59,62,65	C|0|60,64,67
 ```
 
-Turn the selector or drag the list or scrollbar to scroll through the sets. Hold **SHIFT** and turn the selector to jump between categories. Search by set name, category or chord. The bundled Reverie bank is `driftos-system/Chords/MIDI.tsv`, uses the same format and is replaced by every update. A `MIDI.tsv` of your own beside `User.tsv` takes its place. Each file accepts up to 512 sets and 1 MiB. Malformed rows are skipped. Identical rows in both files are shown once. The project stores the resulting pitches and timing. It can play the steps without the bank. A stock project has four note fields a step, so the SP-16's own software plays the first four notes. SAVE AS PACKAGE keeps the other notes, STRUM and SAMPLE CHORD inside the `.tpkg`, and DriftOS restores them from there.
+Turn the selector or drag the list or scrollbar to scroll through the sets. Hold **SHIFT** and turn the selector to jump between categories. Search by set name, category or chord. The bundled Reverie bank is `apps/driftos/Chords/MIDI.tsv`, uses the same format and is replaced by every update. A `MIDI.tsv` of your own beside `User.tsv` takes its place. Each file accepts up to 512 sets and 1 MiB. Malformed rows are skipped. Identical rows in both files are shown once. The project stores the resulting pitches and timing. It can play the steps without the bank. A stock project has four note fields a step, so the SP-16's own software plays the first four notes. SAVE AS PACKAGE keeps the other notes, STRUM and SAMPLE CHORD inside the `.tpkg`, and DriftOS restores them from there.
 
 ## Instrument limits
 

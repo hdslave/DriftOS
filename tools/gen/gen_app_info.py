@@ -24,7 +24,7 @@ Note layout (little-endian, 4-byte aligned; the standard ELF note header, then t
        +120  u16 w, u16 h    icon size: a square power of two, 16 to 256
        +124  u32 = 1         pixel format: RGBA8, straight alpha, rows top to bottom
        +128  "FRM1"          the app creates the BOOTMENU_FRAME_READY receipt after its first frame
-                             (tools/launch-transition/README.md)
+                             (boot/README.md)
        +132  w*h*4 bytes     pixels
 
 The menu finds the pixels at the header length, so one that reads only the first 128 bytes still shows the icon.

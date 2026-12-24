@@ -27,7 +27,8 @@ new dependency and its license to this list when it is added to the project.
 | Design tokens and mockups | Sixteen spec, `07-ui-design/tokens.json`, `mockups/*.svg` (pinned copies listed with their SHA-256 in `resources/design/SPEC_VERSION`) | AGPL-3.0-only for the copy used by this project | `resources/design/` | theme generation, snapshot test |
 | VMPC2000XL's MPC2000XL amp envelope (`Mpc2000XlAmpEnvelope`, and its tests) | [e1cb01f1](https://github.com/izzyreal/mpc/tree/e1cb01f1b61730514da4286c516e71211e5ca313), ported to C++ real-time code, updated 2026-12-19 for the 0–100 controls and velocity response. VMPC models the instrument's firmware timing (its commit 04796bb4) | GPL-3.0-only (VMPC ships the GPLv3 text and names no version), combined with the application under GPLv3/AGPLv3 §13 ([license](licenses/VMPC2000XL-LICENSE.txt)); Copyright Izmar and the VMPC2000XL contributors | `src/model/Mode2000Envelope.{h,cpp}`, `src/engine/mod/Mode2000AmpEnvelope.{h,cpp}`, `tests/unit/engine/test_mode2000_envelope.cpp` → linked | 2000 MODE's amp envelope ([docs/2000-mode.md](docs/2000-mode.md)); the one firmware-derived part of the application, by the owner's exception in CONTRIBUTING.md |
 | MIDI Guide by Pencil Research and contributors | [215c64e8](https://github.com/pencilresearch/midi/tree/215c64e8d3b33e0b248f62f75531b409a002ea2f) | [CC BY-SA 4.0](resources/midi-guide/LICENSE.txt) | [bundled preset data and attribution](resources/midi-guide/NOTICE.txt) | External Synth controller presets |
-| freesp16 boot menu | [v1.3.0, 6c3b071](https://github.com/freesp16/bootmenu/tree/v1.3.0) with [the VHS patch](tools/launch-transition/bootmenu-v1.3.0.patch); the prebuilt image and its source archive are pinned by SHA-256 in `tools/bundled-bootmenu.tsv` | GPL-3.0-or-later (`licenses/BOOTMENU-LICENSE.txt`); the VHS additions AGPL-3.0-only; its Inter subsets SIL OFL 1.1 (notice in the source archive) | the stick ZIP's `autoexec.bin`: a separate program, not linked, not in this repository | starts the app from the stick, plays the launch transition, unmounts the stick before power-off |
+| EMBER16's boot launcher | [ed9680f](https://github.com/spember16/ember16/tree/ed9680f/boot), changed for DriftOS from 2026-12-24 (`boot/README.md` says what came from where) | AGPL-3.0, Copyright (C) 2026 the EMBER16 authors ([license text](LICENSE)) | `boot/` → the stick ZIP's `autoexec.bin`, a separate program that is not linked into the app | finds and starts the programs on the stick |
+| freesp16 boot menu | [v1.3.0, 6c3b071](https://github.com/freesp16/bootmenu/tree/v1.3.0), parts changed for DriftOS from 2026-12-24 | GPL-3.0-or-later ([license](licenses/BOOTMENU-LICENSE.txt)) | `boot/src/panel.c`, `boot/src/backlight.c`, `boot/src/programs.c`, `boot/runner.sh` → `autoexec.bin` | panel link, standby handoff, unmounting the stick before power-off |
 
 Time-stretch: no third-party library. The MASTER TEMPO backends are the project's own code
 in `src/dsp/stretch/`. They include `pvoc` (phase vocoder), `wsola` (time domain), `none` (resample only)
@@ -49,10 +50,10 @@ Anvil, Cortex Filter, Echelon, Foundry, Machine, Mist, MoonBass, Mystik, Nexus, 
 [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 Kerf's code uses the MIT license and its Inter font uses the SIL Open Font License 1.1.
 The stick ZIP keeps Kerf's [original notices](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt)
-in `driftos-system/docs/plug-ins/Kerf/LICENSES.txt`. Fonic and Zilla ship their original notices in
+in `driftos-app/docs/plug-ins/Kerf/LICENSES.txt`. Fonic and Zilla ship their original notices in
 the `Fonic` and `Zilla` folders beside `Kerf`.
 
 Each plug-in runs as a separate CLAP module. The stick ZIP brings the original binaries in
-`driftos-system/plug-ins-to-install/`, from where DriftOS moves them to `Plugins/`, and their manuals and licenses in
-`driftos-system/docs/plug-ins/`. The release assets and their SHA-256 pins are in
+`driftos-app/plug-ins-to-install/`, from where DriftOS moves them to `Plugins/`, and their manuals and licenses in
+`driftos-app/docs/plug-ins/`. The release assets and their SHA-256 pins are in
 [tools/bundled-plugins.tsv](tools/bundled-plugins.tsv).

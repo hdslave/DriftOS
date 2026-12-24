@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tools/gen/gen_app_info.py --check reads the app-info note as the boot menu does (src/apps.c elf_appinfo): the icon
 at the descriptor's header length, a header of 128 bytes or more. The FRM1 flag at +128 of a 132-byte header says the
-app creates the BOOTMENU_FRAME_READY receipt (tools/launch-transition/README.md); a 128-byte note is still a valid
+app creates the BOOTMENU_FRAME_READY receipt (boot/README.md); a 128-byte note is still a valid
 note without it. The programs here are hand-made 32-bit little-endian ELF files with one PT_NOTE segment."""
 import os
 import pathlib

@@ -38,7 +38,8 @@ struct Stick
 {
     libtest::TempDir temp {"bundled-plugins"};
     fs::path root = temp / "stick";
-    fs::path waiting = root / "driftos-system/plug-ins-to-install";
+    fs::path package = root / "apps/driftos";
+    fs::path waiting = package / "plug-ins-to-install";
     fs::path plugins = root / "Plugins";
     fs::path replaced = root / "driftos-data/driftos/System/replaced-plugins";
 
@@ -52,7 +53,7 @@ struct Stick
                                         hash("drum 3") + "\nshipped\t" + hash("drum 1") + "\nshipped\t" + hash("drum 2") +
                                         "\nend\n");
     }
-    app::PluginInstall start() const { return app::installBundledPlugins(root, replaced); }
+    app::PluginInstall start() const { return app::installBundledPlugins(package, root, replaced); }
     // Every file on the stick with its content.
     std::map<std::string, std::string> files() const
     {
@@ -70,14 +71,14 @@ TEST_CASE("bundled plug-ins: a new stick has them in Plugins after the first sta
 {
     Stick stick;
     stick.copyZip();
-    write(stick.root / "driftos-system/docs/INSTALL.txt", "steps");
+    write(stick.root / "apps/driftos/docs/INSTALL.txt", "steps");
     for (const auto* name : {"._Synth.clap", "._Drum.clap", "._list.tsv", ".DS_Store"}) // from a Mac
         write(stick.waiting / name, "mac");
     auto result = stick.start();
     CHECK(result.installed == Names {"Synth.clap", "Drum.clap"});
     CHECK(app::pluginInstallNotice(result).empty());
     const Files expected {{"Plugins/Synth.clap", "synth 3"}, {"Plugins/Drum.clap", "drum 3"},
-                          {"driftos-system/docs/INSTALL.txt", "steps"}};
+                          {"apps/driftos/docs/INSTALL.txt", "steps"}};
     CHECK(stick.files() == expected);
     CHECK_FALSE(fs::exists(stick.waiting));
 
@@ -223,8 +224,8 @@ TEST_CASE("bundled plug-ins: a file that someone put beside them stays there and
         const auto result = stick.start();
         CHECK(app::pluginInstallNotice(result).empty());
         CHECK(stick.files() == Files {{"Plugins/Synth.clap", "synth 3"},
-                                      {"driftos-system/plug-ins-to-install/Mine.clap", "mine"},
-                                      {"driftos-system/plug-ins-to-install/list.tsv", "end\n"}});
+                                      {"apps/driftos/plug-ins-to-install/Mine.clap", "mine"},
+                                      {"apps/driftos/plug-ins-to-install/list.tsv", "end\n"}});
     }
     stick.copyZip(); // the next ZIP
     CHECK(stick.start().installed == Names {"Drum.clap"});
@@ -344,6 +345,7 @@ TEST_CASE("bundled plug-ins: a library without a stick ZIP is left alone", "[app
     CHECK(stick.start().updated.empty());
     CHECK(stick.files() == before);
     CHECK_FALSE(fs::exists(stick.replaced));
-    CHECK(app::installBundledPlugins({}, stick.replaced).installed.empty());
-    CHECK(app::installBundledPlugins(stick.root, {}).installed.empty());
+    CHECK(app::installBundledPlugins({}, stick.root, stick.replaced).installed.empty());
+    CHECK(app::installBundledPlugins(stick.package, {}, stick.replaced).installed.empty());
+    CHECK(app::installBundledPlugins(stick.package, stick.root, {}).installed.empty());
 }

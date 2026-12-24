@@ -1,7 +1,6 @@
 #include "app/BundledPlugins.h"
 
 #include "base/Log.h"
-#include "base/PackageFolder.h"
 #include "base/Sha256.h"
 #include "base/os/File.h"
 
@@ -313,12 +312,12 @@ void shorten(const fs::path& folder, const std::string& lines)
 }
 } // namespace
 
-PluginInstall installBundledPlugins(const fs::path& shared, const fs::path& replaced)
+PluginInstall installBundledPlugins(const fs::path& package, const fs::path& shared, const fs::path& replaced)
 {
     PluginInstall result;
-    const Folders at {shared / base::kPackageFolder / kWaiting, shared / "Plugins", replaced};
+    const Folders at {package / kWaiting, shared / "Plugins", replaced};
     std::error_code ec;
-    if (shared.empty() || replaced.empty() || ! fs::is_directory(at.waiting, ec))
+    if (package.empty() || shared.empty() || replaced.empty() || ! fs::is_directory(at.waiting, ec))
         return result;
     const auto list = readList(at.waiting / kList);
     if (! list)
