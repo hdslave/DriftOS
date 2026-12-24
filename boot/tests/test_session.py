@@ -291,6 +291,28 @@ class Session(unittest.TestCase):
         self.assertEqual(len(self.stocks()), 1)
         self.assertEqual(sh("pgrep -f [t]uner.sh"), "")
 
+    def test_only_the_menu_writes_the_stick_while_it_renames_an_update(self):
+        (self.busybox / "sync").unlink()
+        write(self.busybox / "sync", f"#!/bin/sh\necho x >> {TEST}/syncs\nexec busybox sync\n")
+        (self.busybox / "sync").chmod(0o755)
+        plan = STICK / "data/bootmenu/update/plan.txt"
+
+        def syncs(seconds):
+            write(plan, "an update that is not finished\n")
+            time.sleep(1)
+            before = len(text(TEST / "syncs"))
+            time.sleep(seconds)
+            self.assertTrue(plan.exists())
+            return len(text(TEST / "syncs")) - before
+        self.start()
+        self.until(lambda: text(TEST / "syncs"))
+        self.assertEqual(syncs(11), 0)
+        self.assertEqual(text(STAGE / "state"), "menu\n")
+        self.program("tuner")
+        run(STAGE / "ctl.sh", "run", "tuner")
+        self.until(lambda: (STICK / "tuner.env").exists())
+        self.assertGreater(syncs(7), 0)  # what a program saves is written out, whatever became of the update
+
     def test_another_program_after_one_ends(self):
         self.edit_runner(self.LATE, "sleep 1; " + self.LATE)  # so that the next request comes before it
         self.program("one", "sleep 0.2")

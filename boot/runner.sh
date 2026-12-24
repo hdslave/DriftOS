@@ -79,6 +79,12 @@ flush_log() {
     : > "$RAM_LOG"; echo 0 > "$STAGE/run.log.off"
   fi
 } 2>/dev/null
+# The menu is putting an update in its place, by renaming. FAT keeps a name in two entries, and sync writes them in any
+# order: a stick that loses its power between them would have a file without a name. The menu writes them itself, in
+# order. An update that could not be finished leaves its plan there, so this counts only while the menu runs.
+changing_names() {
+  [ -f "$USB_RUN/data/bootmenu/update/plan.txt" ] && [ "$(cat "$STAGE/state" 2>/dev/null)" = menu ]
+}
 start_flush() {
   [ -f "$STAGE/log_moved" ] && return 0
   rm -f "$STAGE/flush.stop" "$STAGE/flush.wake"
@@ -103,7 +109,8 @@ start_flush() {
         break
       fi
       n=$((n + 1))
-      [ $((n % 5)) -eq 0 ] && [ ! -f "$STAGE/flush.stop" ] && { flush_log; sync; }
+      if [ $((n % 5)) -ne 0 ] || [ -f "$STAGE/flush.stop" ] || changing_names; then continue; fi
+      flush_log; sync
     done ) &
   FLUSH_PID=$!
 }
