@@ -684,6 +684,31 @@ TEST_CASE("seq.record: a stop forgets the hits recorded ahead of their steps, ta
     }
 }
 
+TEST_CASE("seq.record: a pad's start that never comes leaves step 1 to the next PLAY", "[seq][record][idle]")
+{
+    // The engine leaves the start to an external clock. On the pattern's grid and on a track's own.
+    const bool own = GENERATE(false, true);
+    INFO("own grid " << own);
+    Rig r;
+    auto p = pattern(16, 2, {}); // lint-ok: steps
+    if (own)
+        p.loops.length[2] = 12; // lint-ok: the loop's steps
+    r.setPattern(0, 0, p);
+    r.seq.setRecordArmed(true);
+    r.seq.setPadStartsSequence(true);
+    r.run(3); // stopped blocks: nothing is waiting any more
+    r.step({{.pad = 2, .track = 2, .velocity = 90}});
+    REQUIRE(r.seq.takeStartRequest());
+    p.cells[2][0].trig = model::Trig::Full; // the recorder's step
+    r.setPattern(0, 0, p);
+    r.run(3); // still stopped
+    r.clock.play();
+    r.run(4);
+    const auto ons = r.of(NoteKind::On, 2);
+    CHECK(std::count_if(ons.begin(), ons.end(),
+                        [](const auto& h) { return h.e.source == NoteSource::Sequencer; }) == 1);
+}
+
 TEST_CASE("seq.gate: a gated track pairs every On with an Off of its noteId LENGTH steps later", "[seq][gate]")
 {
     Rig r;

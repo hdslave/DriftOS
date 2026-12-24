@@ -172,6 +172,7 @@ private:
     void withhold(int track, std::int32_t id) noexcept;
     bool withheld(int track, std::int32_t id) noexcept; // and forgets it
     bool tracksIdle() const noexcept;                  // renderIdle's question, asked of every track
+    bool holds(int track) const noexcept;              // held_'s question, asked of one track
     std::uint16_t divert_ = 0, stepsMuted_ = 0;
     bool settled_ = false; // every track said it is idle, and nothing has reached one since
     bool held_ = true;     // a held print, a thaw, a carry, a handover or a withheld note may exist (chaseThaws)

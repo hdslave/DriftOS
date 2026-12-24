@@ -520,7 +520,13 @@ TEST_CASE("Analog filter mixer encoders keep editing the manual settings under a
     engine.setFxKnob(0, 0, type, 1, 0.5f);
     engine::AudioIO period {};
     period.frames = engine::kBlockFrames;
-    engine.process(period);
+    const auto snapshot = [&] // on the unit's channels the display gets a whole one every few periods
+    {
+        const auto before = host.feed().publishes;
+        for (int k = 0; k < 16 && host.feed().publishes == before; ++k)
+            engine.process(period);
+    };
+    snapshot();
     r.router.frame(1000);
     REQUIRE(board.cutoff == 767);
 
@@ -536,7 +542,7 @@ TEST_CASE("Analog filter mixer encoders keep editing the manual settings under a
         shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob1, -1}, 1001 + i);
         shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 1}, 1001 + i);
     }
-    engine.process(period);
+    snapshot();
     r.router.frame(1016);
     CHECK(board.cutoff == 767);
     CHECK(engine.fx().analogFilterControls().drive == 512);
@@ -544,7 +550,7 @@ TEST_CASE("Analog filter mixer encoders keep editing the manual settings under a
     CHECK(values.get("afs.hpCutoff", 0) == 124);
 
     engine.setFxBypass(0, 0, true);
-    engine.process(period);
+    snapshot();
     r.router.frame(1032);
     CHECK(board.cutoff == 124);
     CHECK(values.get("afs.drive", 0) == 176);

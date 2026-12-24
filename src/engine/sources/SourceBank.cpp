@@ -152,7 +152,17 @@ void SourceBank::chaseThaws(bool playing) noexcept
     }
     pendingCarry_ = 0;
     if (! held_) // most blocks: no track has any of it
+    {
+#if APP_RT_CHECKS
+        for (int t = 0; t < kTracks; ++t)
+            if (holds(t))
+            {
+                std::fprintf(stderr, "SourceBank: a track holds notes without held_ being set\n"); // rt-ok: aborts next
+                std::abort();
+            }
+#endif
         return;
+    }
     held_ = false;
     for (int t = 0; t < kTracks; ++t)
     {
@@ -166,9 +176,16 @@ void SourceBank::chaseThaws(bool playing) noexcept
         }
         if (h.thawing && ! carrying(t)) // (one carrying its print: at the top, handOver)
             chase(t);
-        held_ = held_ || h.thawing || h.count != 0 || carrying(t) || withheld_[idx(t)].count != 0 ||
-                split_[idx(t)] >= 0 || heldBack_[idx(t)].count != 0;
+        held_ = held_ || holds(t);
     }
+}
+
+bool SourceBank::holds(int track) const noexcept
+{
+    const auto t = idx(track);
+    const auto& h = heldPrints_[t];
+    return h.thawing || h.count != 0 || carrying(track) || withheld_[t].count != 0 || split_[t] >= 0 ||
+           heldBack_[t].count != 0;
 }
 
 void SourceBank::chase(int track) noexcept

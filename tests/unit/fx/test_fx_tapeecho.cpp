@@ -331,6 +331,39 @@ TEST_CASE("fx.tapeecho: process gives the original loop's bits", "[fx][tapeecho]
     }
 }
 
+TEST_CASE("fx.tapeecho: it falls asleep in the original loop's block, whichever frame the sound ended on",
+          "[fx][tapeecho][simd]")
+{
+    // The sleep counts from the last sound on the tape. Over a block's 64 last frames, one frame too many or too few
+    // moves the block it falls asleep in.
+    const base::os::ScopedDenormalsOff ftz; // the audio thread's numerics
+    const auto ctx = fxtest::context(44100.0, 120.0);
+    constexpr int kSound = 60; // blocks: the tape is recorded further back than the shortest TIME reads
+    for (int last = 0; last < N; ++last)
+    {
+        INFO("the sound's last frame " << last);
+        auto vector = make(0.0f, false, 0.0f, 0.6f, 0.0f, 0.0f), scalar = make(0.0f, false, 0.0f, 0.6f, 0.0f, 0.0f);
+        int slept = -1, reference = -1;
+        for (int b = 0; b < 1000 && (slept < 0 || reference < 0); ++b)
+        {
+            float l[N] {}, r[N] {}, sl[N] {}, sr[N] {};
+            const int sounding = b < kSound ? N : b == kSound ? last + 1 : 0;
+            std::fill_n(l, sounding, 0.25f);
+            std::fill_n(r, sounding, 0.25f);
+            std::fill_n(sl, sounding, 0.25f);
+            std::fill_n(sr, sounding, 0.25f);
+            vector.process(l, r, ctx);
+            scalar.processScalar(sl, sr, ctx);
+            if (b > kSound && slept < 0 && vector.asleep())
+                slept = b;
+            if (b > kSound && reference < 0 && scalar.asleep())
+                reference = b;
+        }
+        CHECK(reference > kSound);
+        CHECK(slept == reference);
+    }
+}
+
 TEST_CASE("fx.tapeecho: a read next to the record head still gives the original loop's bits", "[fx][tapeecho][simd]")
 {
     // At a very low rate the shortest TIME is the 4-frame floor and full FLUTTER moves the read onto the samples
