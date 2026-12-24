@@ -29,7 +29,7 @@ DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 1. On your computer, open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and download **driftos-** followed by the version, without **docs** or **source** in its name. In 0.0.7 it ends in **-stick.zip**.
 2. Format the stick as **FAT32**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick, then **Erase** with **Master Boot Record** and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest.
 3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin**, **package.txt** and the folders **app** and **plugins** side by side at the top level (**autoexec.bin**, **driftos**, **driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names. The first start puts everything in its place.
-4. Make a folder called **updates** on the stick, and in it a folder called **First Beat** with your three sounds. The launcher asks at the first start whether to add them to your samples: choose yes. Eject the stick from the computer.
+4. Make a folder called **updates** on the stick, and in it a folder called **First Beat** with your three sounds. The launcher asks at the first start whether to add them to your samples: choose **Add**. Eject the stick from the computer.
 
 ### Update a stick
 
