@@ -1702,6 +1702,23 @@ same way finds the same plug-ins and presets; copy `Presets/Plugins/` to another
 to take the library along. A project keeps its own copy of its plug-ins' settings when it is saved, so changing a
 preset later leaves saved projects as they were.
 
+## Slink's line in the piano roll
+
+Slink's sequencer can write its line into the pattern as notes you can edit. On Slink's page hold SHIFT, push the
+rotary and choose EXPORT TO PIANO ROLL (from mtslp's [fork](https://github.com/mtslp/DriftOS)). Set STEPS to REPLACE
+the loop's triggers or KEEP USED steps, REPEAT to FILL PATTERN or ONCE, and ACCENTS, SLIDES and SLINK SWING on or off.
+REVIEW counts the notes and says what else will change, and EXPORT writes them as one undo step.
+
+- Notes keep Slink's own timing, whatever the project's SWING. A note Slink slides to starts while the one before is
+  held. With Slide on TB-3PO, a step reached by an upward slide keeps the pitch before it, as Slink plays it.
+- Accented notes get velocity 127, so the track's VELOCITY goes on. The track's MIDI FX and GENERATE go off for the
+  pattern when the export replaces its triggers.
+- SWITCH TO NOTES sets Slink's Mode to Notes, which holds in every pattern. Undo takes the steps back but leaves the
+  Mode.
+- Keys round to semitones. Slink's first scale, Gunakri, has keys up to 14 cents off them.
+- Notes faster than the track's steps share a step, up to eight of different pitches. If two of the same pitch would
+  have to, choose a faster track RATE first. A Slink that takes a new seed at each reset exports the line it holds now.
+
 ## MOTION RECORD with plug-ins
 
 With MOTION RECORD on, REC armed and the pattern playing, a PLUGIN track records what you move on its instrument and on

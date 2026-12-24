@@ -1002,6 +1002,27 @@ These fourteen plug-ins come with DriftOS, which puts them in **Plugins/** when 
 
 Open **PRESETS** on an instrument or effect. Moving the selector auditions entries as you land on them. **SAVE PRESET** writes a named USER sound in **Presets/Plugins/**. Copy the matching plug-in with its presets when moving a library. Saved projects also keep their own plug-in state.
 
+## Turn Slink's line into notes {slink}
+
+Slink's own sequencer can write its line into the pattern. You can then edit it in the piano roll like any other notes.
+
+1. Let Slink play the line you want. On its page hold **SHIFT**, push the selector and choose **EXPORT TO PIANO ROLL**.
+2. Set the options below. **REVIEW** counts the notes and says what else will change. Nothing is written yet.
+3. Tap **EXPORT**, then open **TRACK MENU > SEQUENCE > ROLL**. **SHIFT + BACK** takes the steps back.
+
+| STEPS | REPLACE clears the loop's triggers first. KEEP USED writes only to empty steps. |
+| REPEAT | FILL PATTERN repeats the line to the end of the loop. ONCE writes it one time. |
+| ACCENTS | Accented notes get velocity 127, the others less. The track's VELOCITY goes on for this. |
+| SLIDES | A sliding note is held into the next one, which Slink then glides to. |
+| SLINK SWING | Keeps Slink's own swing. |
+| SWITCH TO NOTES | Slink plays the notes instead of its own line. This is its Mode, so it holds in every pattern. Undo leaves it. |
+
+### If the export stops
+
+NOTES TOO CLOSE means two notes of the same pitch would share a step. Choose a faster track RATE and export again. NO FREE STEPS means KEEP USED found nowhere to write.
+
+> Notes sit on semitones. Slink's scales with keys between them, its first one included, are rounded to the nearest semitone.
+
 ## Freeze an instrument {freeze}
 
 FREEZE renders the instrument into synchronized loops for its patterns. The live plug-in unloads. Racks and mixer controls still process the recording.
@@ -1648,7 +1669,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Pan | [[mixer]] |
 | Pattern changes | [[bars]], [[manage]], [[chain]] |
 | Paul Stretch | [[edit]] |
-| Piano roll | [[roll]], [[rolltime]] |
+| Piano roll | [[roll]], [[rolltime]], [[slink]] |
 | Pitch | [[scale]], [[repeat]] |
 | Play and pause | [[transport]] |
 | Plug-ins | [[plugin]], [[bundle]], [[freeze]], [[clips]] |
@@ -1676,6 +1697,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Settings | [[utility]], [[display]], [[audioprefs]] |
 | Shortcuts | [[keys]] |
 | Silence, diagnosis | [[silent]] |
+| Slink | [[bundle]], [[slink]] |
 | Solo | [[mute]] |
 | Sound modes | [[sound]] |
 | Spectrum and tuner | [[meter]] |
