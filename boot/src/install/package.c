@@ -258,7 +258,7 @@ int package_parse(Package* package, char* text)
     }
     if (! ended)
         return wrong("was not copied completely. Copy it again.", "");
-    if (package->type != PLUGIN && ! good_id(package->id) && package->type == APP)
+    if (package->type == APP && ! good_id(package->id))
         return wrong("has no usable id in its list.", "");
     int apps = 0, plugins = 0, samples = 0;
     for (int i = 0; i < package->count; i++)

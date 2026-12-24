@@ -49,7 +49,7 @@ Picture *png_decode(const uint8_t *d, size_t n)
             else if (ctype == 0 && len >= 2) trns_gray = c[0] << 8 | c[1];
             else if (ctype == 2 && len >= 6) { trns_r = c[0] << 8 | c[1]; trns_g = c[2] << 8 | c[3]; trns_b = c[4] << 8 | c[5]; }
         } else if (!memcmp(type, "IDAT", 4)) {
-            uint8_t *t = realloc(idat, nidat + len);
+            uint8_t *t = realloc(idat, nidat + len + 1); /* never 0 bytes, which would free it */
             if (!t) { free(idat); return NULL; }
             idat = t; memcpy(idat + nidat, c, len); nidat += len;
         } else if (!memcmp(type, "IEND", 4)) break;

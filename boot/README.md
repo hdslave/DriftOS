@@ -14,30 +14,42 @@ stick first. [Credits and licenses](#credits-and-licenses) are below.
 ```text
 autoexec.bin          this launcher
 apps/                 every program, one folder each
-├── driftos/
+├── driftos/          DriftOS
 └── sp16app/          EMBER16
-Projects/  Samples/  Plugins/  Presets/        the user's files, shared by the programs
-driftos-data/  sp16app-data/                   what each program saves for itself
-PIONEER DJ SAMPLER/                            the unit's own software
+data/                 the programs' settings, one folder each. No update touches them
+kernel/               kept free for EMBER16's shared Linux 6.12
+Plugins/              plug-ins, for every program
+updates/              put new files here
+PIONEER DJ SAMPLER/   the user's projects, samples, scenes, renders and MIDI files. The launcher only adds sample packs
 ```
 
 The rules for all of it are in sp16plugins' [STICK.md](https://github.com/hdslave/sp16plugins/blob/main/STICK.md).
 
-**A download never contains `apps/` or `Plugins/`.** When a folder is dragged onto a stick that has one of the same name,
-Finder replaces the old folder with everything in it. So a program's ZIP brings `<id>-app/`, a plug-in's ZIP brings its
-`.clap` and at most one folder, and the user drags them to the top of the stick. The launcher puts them away at the
-next start, before the menu ([`src/place.c`](src/place.c)):
+The launcher's own files are in `data/bootmenu/`: `log.txt` with what happened, `replaced/` with what the last update
+replaced, `plugins.txt` with the plug-ins that programs brought, and `update/` while it installs something.
 
-| At the top of the stick | Goes to | What it checks |
-| --- | --- | --- |
-| `<id>-app/` with a `package.txt` | `apps/<id>/` | Size and CRC-32 of every file in the list. The version before stays in use until the new one is whole. Then what its own list names is deleted, if unchanged. Files that the user added stay, in `apps/<id>-old/` |
-| `<Name>.clap` and its folder with a `docs/` | `Plugins/` | That it is a whole plug-in for the SP-16. A file it replaces is kept in `Plugins/.replaced/`, one version back |
+## Updates
 
-Every step is a rename. A stick that is pulled at any moment is put right by the next start, and
-[a test](tests/test_place.py) pulls it before every single change.
+Before the menu, the launcher installs what is in `updates/` ([`src/install/`](src/install)):
 
-`package.txt` has a line for each file, with tabs between: `file`, the CRC-32 as 8 hex digits, the size in bytes and the
-path. The last line is `end`. `work` in place of `file` names a file that the program itself moves or changes.
+| In `updates/` | |
+| --- | --- |
+| A ZIP with a `package.txt`, or the folder that Safari made of it | A program goes to `apps/<id>/`, its plug-ins to `Plugins/`. [The release ZIP](../docs/release-zip.md) says what such a ZIP is and what is checked |
+| An older ZIP without the list | One program in `apps/<id>/`, like EMBER16's stick ZIP, or plug-ins. Manuals are left out |
+| A folder or ZIP of sounds | Goes to `PIONEER DJ SAMPLER/Samples/<name>/` after a yes on the screen. A name that is taken gets a number |
+
+What is installed leaves `updates/`. What cannot be installed stays there, and the menu says why. A `package.txt` at the
+top of the stick is a release that somebody unpacked there to set up a new stick, and is put away in the same way.
+
+Everything is checked and unpacked first. Then a plan with every step is written to `data/bootmenu/update/plan.txt`, and
+only then do names change. If the stick is pulled, the next start either has not begun or finishes the plan.
+[A test](tests/test_updates.py) cuts an install before every single change.
+
+DriftOS's settings from before `data/` (`driftos-data/`) move there once. EMBER16's stay in `sp16app-data/` where a
+stick has that folder, because EMBER16's own launcher looks for them there. Manuals that DriftOS releases up to 0.0.7 put
+on the stick are deleted, and nothing that did not come with a release.
+
+A name in a ZIP that is not UTF-8 may not be possible on the unit's FAT32 driver. The ZIP is then refused as a whole.
 
 ## What starts
 
@@ -47,7 +59,7 @@ last and starts it after 8 seconds unless something is touched. After a program 
 `show_official=0`.
 
 A program that ends within 10 seconds with an error leaves a line in the menu. After three in a row the launcher starts
-the unit's own software. What happened is in `bootmenu.log` on the stick.
+the unit's own software. What happened is in `data/bootmenu/log.txt`.
 
 ## A program for this launcher
 
@@ -60,27 +72,41 @@ executable in the folder, and its name, version and icon come from its app-info 
 | `name`, `description` | shown in the menu |
 | `exe` | the program's file in this folder. `official`: the unit's own software |
 | `args`, `env` | arguments, and `VARIABLE=value`, one a line. `${STICK}` and `${APP_DIR}` are filled in |
-| `data` | the folder at the top of the stick that becomes `/root/data`. Without it: `<id>-data`. `none`: no folder |
+| `data` | the folder of the stick that becomes `/root/data`. Without it: `data/<id>`, or `<id>-data` where a stick has that. `none`: no folder |
 | `conf`, `prefix` | a file at the top of the stick whose `key=value` lines become variables with this prefix |
 | `run_from` | `ram` (the default: the stick can go while it runs) or `stick` |
 | `preload` | a library in this folder for `LD_PRELOAD` |
-| `icon` | a square PNG in this folder. Without it: the icon of the app-info note, else the first letter |
-| `animation` | what is on the screen while the program starts. See below |
+| `icon` | a square PNG in this folder. Without it: `icon.png`, else the icon of the app-info note, else the first letter |
+| `animation` | `vhs`: DriftOS's start animation. See below |
 | `hidden` | `1`: not in the menu |
+| `kernel` | anything but `stock`: the program needs a Linux of its own. The menu lists it, but this launcher cannot start it yet |
 
 EMBER16's `app.ini`, as its `tools/make_stick.sh` writes it, works as it is.
 
 ### The start animation
 
-| `animation=` | |
-| --- | --- |
-| `icon` | the default, also for a program that says nothing: its icon and name with a loading bar |
-| `vhs` | DriftOS's: the menu torn by a worn tape's tracking, then static |
-| `none` | the screen stays as it is |
-| `<file>.png` | a picture of the program's own, at most 800 x 480. With `animation_frames=N` the file holds N pictures of equal height below each other, shown 12 a second |
+The launcher shows a program's icon and name with a loading bar while it starts. The bar shows real progress: how much of
+the program has been copied from the stick to RAM. Then it is full and says "Starting", because no program tells how far
+its own start is.
 
-The bar shows real progress: how much of the program has been copied from the stick to RAM. Then it is full and says
-"Starting", because no program tells how far its own start is.
+For an animation of your own, put a file named `animation.gif` in the program's folder. That is all.
+
+- At most 800 x 480 pixels and 4 MB. It is shown in the middle of a dark screen, `#101010`, and starts again at its end.
+- The loading bar is drawn over it at the lower edge, from line 424. Keep that part quiet.
+- 10 to 15 frames a second are enough. If the stick is too slow for more, the animation gets slower, not jumpy.
+- To make one from a film of 800 x 480:
+
+  ```sh
+  ffmpeg -i film.mp4 -vf "fps=12,scale=800:480,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=none" animation.gif
+  ```
+
+- To see it, open the file in a browser. The SP-16 plays the same frames at the same speed.
+
+If the GIF is missing, damaged or too large, the icon and the bar are shown, and the log says why. A start never fails
+because of it.
+
+DriftOS has `animation=vhs` in its `app.ini`: the menu torn by a worn tape's tracking, then static. An animation in the
+launcher itself is one file in [`src/animation`](src/animation) with four functions. `animation.h` describes them.
 
 ### The first picture
 
@@ -144,6 +170,9 @@ done by hand, once for each change of the launcher:
 
 3. Commit `boot/autoexec.bin` and `boot/autoexec.txt`. Never commit the key.
 
+When the launcher changes, raise `LAUNCHER_VERSION` in `src/boot.h`: a launcher only lets itself be replaced by one with
+the same number or a higher one.
+
 `autoexec.txt` says which state of `boot/` the image was made from. `tools/stick-package.py` refuses to make a stick ZIP
 with a missing or older one, so a release always has the launcher whose source is beside it.
 
@@ -156,8 +185,8 @@ stick, and copy the old one back to return.
   order of a start, the stop of the unit's software and the PNG reader. Copyright (C) 2026 the EMBER16 authors, AGPL-3.0.
 - **The freesp16 boot menu** v1.3.0: the panel driver, the standby handoff and the app-info note. GPL-3.0-or-later
   ([license](../licenses/BOOTMENU-LICENSE.txt)).
-- **DriftOS**: the display, the loading screen, the VHS animation, the filing of new programs and plug-ins, the look, the tests and the
-  changes to the above. AGPL-3.0-only ([license](../LICENSE)).
+- **DriftOS**: the display, the loading screen and its animations, the updates, the look, the tests and the changes to
+  the above. AGPL-3.0-only ([license](../LICENSE)).
 - **Letters**: drawn from Inter, SIL OFL 1.1 ([license](../resources/fonts/INTER-LICENSE.txt)).
 - **zlib**: `third_party/zlib`, zlib license.
 

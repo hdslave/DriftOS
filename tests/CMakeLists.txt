@@ -149,13 +149,7 @@ target_compile_definitions(tests_snapshot PRIVATE APP_SOURCE_DIR="${PROJECT_SOUR
 app_target_defaults(tests_snapshot)
 catch_discover_tests(tests_snapshot TEST_PREFIX "snapshot: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
                      PROPERTIES LABELS "snapshot")
-# The launcher's VHS start animation (boot/): plain C, so the C++ warning set is not its; tests_app checks it.
-add_library(launcher_vhs STATIC ${PROJECT_SOURCE_DIR}/boot/src/vhs.c)
-target_include_directories(launcher_vhs PUBLIC ${PROJECT_SOURCE_DIR}/boot/src)
-target_compile_options(launcher_vhs PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion
-                                                 $<$<BOOL:${APP_WERROR}>:-Werror> ${APP_FP_FLAGS} ${APP_ARCH_FLAGS})
-target_link_libraries(launcher_vhs PUBLIC m)
-app_unit_tests(app DEPS app::app launcher_vhs)
+app_unit_tests(app DEPS app::app)
 if(TARGET tests_app AND TARGET clap_probe_tool)
     app_use_lv2_fixture(tests_app)
     add_dependencies(tests_app lv2_fixture_reindexed)

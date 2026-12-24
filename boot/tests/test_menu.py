@@ -223,6 +223,15 @@ class Load(Case):
                 self.assertEqual(self.load(ready=1, BM_ANIMATION=animation), "copied")
                 self.assertGreater(self.seconds, 0.95)
 
+    def test_an_icon_that_is_damaged(self):
+        icon = self.folder / "icon.png"
+        head = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBBI", 13, b"IHDR", 9, 7, 8, 6, 0, 0, 0, 0)
+        for name, broken in {"empty": b"", "only its head": head, "no pixels": head + struct.pack(">I4sI", 0, b"IDAT", 0) * 2,
+                             "too few": head + struct.pack(">I4s2sI", 2, b"IDAT", b"xx", 0)}.items():
+            with self.subTest(name):
+                write(icon, broken)
+                self.assertEqual(self.load(BM_ICON=str(icon)), "copied")
+
     def test_a_program_without_room_in_ram_runs_from_the_stick(self):
         self.assertEqual(self.load(to="no/such/folder"), "stick")
         self.assertEqual(self.load(to=""), "stick")
