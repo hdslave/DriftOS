@@ -1573,6 +1573,8 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 
 A row marked CONFIG is set at launch. Review **driftos.conf** before changing a value there. Keep a working copy of it. The MAIN and LINE IN default is 64 frames by two periods at 44.1 kHz. A bigger buffer gives more queue margin and adds delay.
 
+**UTILITY > SYSTEM > DEBUG** holds experimental features. All are OFF at first and work at once. EFFECTS REST BELOW lets effects rest under the hiss of an input.
+
 **STRETCH ENGINE** offers WSOLA, PVOC, TWO BAND and NONE. PVOC uses a frequency-domain stretcher. Compare sustained tones and percussive material at the same tempo. With NONE, a track relying on MASTER TEMPO can fall back to speed-changing playback. TWO BAND on the track has its own playback selection.
 
 ## Glossary {glossary}

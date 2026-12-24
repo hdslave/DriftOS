@@ -242,6 +242,7 @@ constexpr RowSpec kSystemRows[] = {
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
     {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},
+    {kAction, "DEBUG", {}, "utility.debug", "=EXPERIMENTAL"},
     {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},
 };
 constexpr SectionSpec kSystem[] = {{{}, kSystemRows}};
@@ -322,6 +323,10 @@ constexpr RowSpec kDriftNet[] = {
 constexpr SectionSpec kNetworkAudio[] = {{{}, kDriftNet, true}};
 constexpr SectionSpec kInternalPage[] = {kInternalSection};
 constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}};
+constexpr RowSpec kExperiments[] = {
+    {kValue, "EFFECTS REST BELOW", "dsp.fxRest"},
+};
+constexpr SectionSpec kDebug[] = {{"EXPERIMENTAL", kExperiments}};
 constexpr RowSpec kPorts[] = {
     {kValue, "MAIN", "audio.out.main"},           {kValue, "ASSIGN 3/4", "audio.out.assign34"},
     {kValue, "ASSIGN 5/6", "audio.out.assign56"}, {kValue, "ASSIGN 7/8", "audio.out.assign78"},
@@ -725,6 +730,8 @@ std::vector<SettingsRow> buildRows(std::string_view page, ParamSource& values, c
         addSections(kNetworkAudio, out, values, view);
     else if (page == "utility.internalAudio")
         addSections(kInternalPage, out, values, view);
+    else if (page == "utility.debug")
+        addSections(kDebug, out, values, view);
     else if (page == "utility.audioDevice")
         addSections(kAudioDevice, out, values, view);
     else if (page == "utility.outputMap")
@@ -744,6 +751,8 @@ std::string_view pageNote(std::string_view page)
         return "Occupied pairs swap";
     if (page == "utility.audioDevice")
         return "Starts on INTERNAL";
+    if (page == "utility.debug")
+        return "Experimental, OFF by default";
     return {};
 }
 
@@ -1792,5 +1801,6 @@ void registerUtility(ScreenRegistry& screens, BodyRegistry& bodies)
     screens.add(utility::page("utility.internalAudio", "SP-16 AUDIO", "SP-16 AUDIO", "utility.audio"));
     screens.add(utility::page("utility.dateTime", "DATE & TIME", "DATE & TIME", "utility.system"));
     screens.add(utility::page("utility.library", "LIBRARY LOCATIONS", "LIBRARY LOCATIONS", "utility.system"));
+    screens.add(utility::page("utility.debug", "DEBUG", "DEBUG", "utility.system"));
 }
 } // namespace gui::screens

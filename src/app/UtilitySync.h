@@ -63,6 +63,7 @@ public:
         bool followSceneBpm = true;                       // SCENE BPM: APPLY (else ASK / IGNORE)
         int clickMonitor = 0;                             // METRONOME MONITOR: mix::ClickMonitor
         int inputLatency = 0;                             // INPUT LATENCY, frames
+        int fxRest = 0;                                   // EFFECTS REST BELOW: 0 OFF, then −100, −90 and −80 dB
         // AT ATTACK (machine) and AT RELEASE (the project's, each AFTERTOUCH SETTING place's) in ms: −1 = AUTO / the
         // project's (model/AftertouchLaw.h).
         int atAttackMs = 0, atReleaseMs = -1;

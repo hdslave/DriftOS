@@ -4,12 +4,15 @@
 #include "fx/EffectRegistry.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxProcessor.h"
+#include "fx/Knobs.h"
 #include "fx/effects/Plugin.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace
@@ -195,5 +198,132 @@ TEST_CASE("fx sleep: a PLUGIN slot waits for the hosted effect's tail", "[fx][sl
         CHECK(loudNear(run, at) == c.echoes);
         CHECK(slot.asleep() == c.sleeps);
         plugin->setNode(nullptr);
+    }
+}
+
+TEST_CASE("fx sleep: EFFECTS REST BELOW lets an effect rest under a faint hiss, and OFF does not", "[fx][sleep]")
+{
+    const auto* d = fx::EffectRegistry::builtin().find("delay");
+    REQUIRE(d);
+    const auto ctx = context();
+    // Alternating samples at `level`: blocks until the slot is asleep, −1 if it never is.
+    const auto blocksToSleep = [&](fx::FxProcessor& slot, float level) {
+        for (int b = 0; b < 4000; ++b)
+        {
+            float l[N], r[N];
+            for (int i = 0; i < N; ++i)
+                l[i] = r[i] = i % 2 == 0 ? level : -level;
+            slot.process(l, r, ctx);
+            if (slot.asleep())
+                return b;
+        }
+        return -1;
+    };
+    const auto open = [&](fx::FxProcessor& slot, float rest) {
+        slot.build(fx::SlotKind::Insert, {&d, 1});
+        REQUIRE(slot.prepare(kFs, N));
+        slot.setSleepWhenSilent(true);
+        slot.setRestLevel(rest);
+        slot.setParam(0, 1, 0.0f); // no feedback
+        slot.requestType(0);
+    };
+    for (const auto& [rest, hiss, sleeps] :
+         {std::tuple {0.0f, 1.0e-5f, false}, {0.0f, 0.5e-7f, true}, {1.0e-4f, 3.0e-5f, true}, {1.0e-4f, 3.0e-4f, false}})
+    {
+        CAPTURE(rest, hiss);
+        fx::FxProcessor slot;
+        open(slot, rest);
+        CHECK((blocksToSleep(slot, hiss) >= 0) == sleeps);
+    }
+
+    // It wakes in the block of the first louder sample, wherever that is in the block, and OFF wakes it too.
+    fx::FxProcessor slot;
+    open(slot, 1.0e-4f);
+    REQUIRE(blocksToSleep(slot, 3.0e-5f) >= 0);
+    float l[N] {}, r[N] {};
+    r[N - 1] = 0.5f;
+    slot.process(l, r, ctx);
+    CHECK_FALSE(slot.asleep());
+    REQUIRE(blocksToSleep(slot, 3.0e-5f) >= 0);
+    slot.setRestLevel(0.0f);
+    std::fill_n(l, N, 3.0e-5f);
+    std::fill_n(r, N, 3.0e-5f);
+    slot.process(l, r, ctx);
+    CHECK_FALSE(slot.asleep());
+}
+
+TEST_CASE("fx sleep: with a raised rest level a compressor's release ends before the slot rests", "[fx]")
+{
+    const auto* d = fx::EffectRegistry::builtin().find("compressor");
+    REQUIRE(d);
+    const auto ctx = context();
+    // The peak of a quiet block after a loud second and `seconds` of hiss.
+    const auto hit = [&](bool sleeps, double seconds, bool& slept) {
+        fx::FxProcessor slot;
+        slot.build(fx::SlotKind::Insert, {&d, 1});
+        REQUIRE(slot.prepare(kFs, N));
+        slot.setSleepWhenSilent(sleeps);
+        slot.setRestLevel(1.0e-4f);                                            // -80 dB
+        for (const auto& [k, v] : {std::pair{0, 0.2f}, {1, 1.0f}, {2, 0.0f}, {3, 0.5f}, {5, 1.0f}}) // release: 2 s
+            slot.setParam(0, k, v);
+        slot.requestType(0);
+        const auto run = [&](int blocks, float level) {
+            float peak = 0.0f;
+            for (int b = 0; b < blocks; ++b)
+            {
+                float l[N], r[N];
+                for (int i = 0; i < N; ++i)
+                    l[i] = r[i] = level * std::sin(0.3f * static_cast<float>(i + b * N));
+                slot.process(l, r, ctx);
+                peak = *std::max_element(l, l + N);
+            }
+            return peak;
+        };
+        run(static_cast<int>(kFs / N), 0.9f);
+        run(static_cast<int>(seconds * kFs / N), 5.0e-5f); // hiss: -86 dB
+        slept = slot.asleep();
+        return run(1, 0.01f);
+    };
+    bool slept = false, never = false;
+    const float early = hit(true, 1.0, slept), earlyAwake = hit(false, 1.0, never);
+    CHECK_FALSE(slept);
+    CHECK(early == earlyAwake);
+    CHECK(early < 0.7f * hit(false, 30.0, never)); // the release was still going
+    const float late = hit(true, 30.0, slept);
+    CHECK(slept);
+    CHECK(late == Catch::Approx(hit(false, 30.0, never)).epsilon(0.02));
+}
+
+TEST_CASE("fx sleep: with a raised rest level DYNAMIC EQ rests under hiss", "[fx]")
+{
+    const auto* d = fx::EffectRegistry::builtin().find("dynamiceq");
+    REQUIRE(d);
+    const auto ctx = context();
+    for (const float level : {0.0f, 1.0e-4f})
+    {
+        CAPTURE(level);
+        fx::FxProcessor slot;
+        slot.build(fx::SlotKind::Insert, {&d, 1});
+        REQUIRE(slot.prepare(kFs, N));
+        slot.setSleepWhenSilent(true);
+        slot.setRestLevel(level);
+        for (const auto& p : fx::kDynamicEqParamSet.params) // a bare slot has every control at 0: bands at 20 Hz
+            slot.setParam(0, p.k, p.defInsert);
+        slot.requestType(0);
+        const auto run = [&](int blocks, float peak) {
+            for (int b = 0; b < blocks; ++b)
+            {
+                float l[N], r[N];
+                for (int i = 0; i < N; ++i)
+                    l[i] = r[i] = peak * std::sin(0.3f * static_cast<float>(i + b * N));
+                slot.process(l, r, ctx);
+            }
+        };
+        run(20, 0.5f);
+        CHECK_FALSE(slot.asleep());
+        run(static_cast<int>(5.0 * kFs / N), 5.0e-5f); // hiss: -86 dB
+        CHECK(slot.asleep() == (level > 0.0f));
+        run(1, 0.5f);
+        CHECK_FALSE(slot.asleep());
     }
 }

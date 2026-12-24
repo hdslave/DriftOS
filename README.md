@@ -1311,6 +1311,12 @@ line or environment and relaunch to edit the row in UTILITY. BUFFER SIZE offers 
 still uses `hdslaveos-sp16.conf`, copy it to `driftos.conf` before changing its settings.
 When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP_LTO=ON` to enable it.
 
+**UTILITY → SYSTEM → DEBUG** holds experimental features. Each one is OFF until you choose it and works at once.
+
+- EFFECTS REST BELOW: insert and SEND effects stop working once their input and their tail stay below the chosen level,
+  so the hiss of an input does not keep them awake. OFF rests them in digital silence only. MASTER effects never rest.
+  Gain after a resting effect also raises the end of its tail, so choose the lowest level that works.
+
 Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
 MAIN queue depth before writes, MAIN errors and recovery counts, and the number of tracks rendered
 by the helper. It also reports the codec thread's page faults, the engine's message drain and the

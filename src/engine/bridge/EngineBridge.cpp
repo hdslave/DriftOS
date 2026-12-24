@@ -900,6 +900,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
                               : v == 2 ? mix::ClickMonitor::Phones
                                        : mix::ClickMonitor::Both);
             break;
+        case ControlId::FxRestLevel: e.fx().setRestLevel(m.value); break;
         case ControlId::SamplingNewProject: smp.newProject(); break;
         case ControlId::LiveMode: smp.setLiveMode(m.flag); break;
         case ControlId::LiveInput: smp.setLiveInput(m.a, v); break;
