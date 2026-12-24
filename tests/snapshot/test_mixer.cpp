@@ -111,7 +111,9 @@ TEST_CASE("snapshot.mixer: one thin outline follows the selected strip in every 
         if (t == 10) // Solo the MIDI strip, then move selection to the dimmed tracks.
             fx.values.set("track.solo", state.trackScope(t), 1);
         fx.shell->selectTrack(t);
-        const auto strip = gui::ChannelStrip::mixerLayout(t, true, true).strip;
+        auto strip = gui::ChannelStrip::mixerLayout(t, true, true).strip;
+        if (state.skin == gui::theme::Skin::Classic)
+            strip.h -= 4 * gui::touch::kToCanvas; // ends above the lifted strip tab
         int outlines = 0;
         for (const auto& c : fx.settle().commands())
         {
