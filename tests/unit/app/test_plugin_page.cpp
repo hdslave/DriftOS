@@ -1042,6 +1042,41 @@ TEST_CASE("plugin page: the canvas opens with the page, renders on request with 
     CHECK_FALSE(page.command("plugin.selector", 1));
 }
 
+TEST_CASE("plugin page: the program closes with the page and its presets open", "[app][plugin][page][shutdown]")
+{
+    // Bootstrap's order. An open page closes its canvas through the plug-in host, so the GUI goes first.
+    for (const bool presets : {false, true})
+    {
+        Rig rig;
+        auto host = rig.host();
+        makePlugin(*rig.bus, rig.engine, kSynth, "Example Synth");
+        host->frame(0, 0, -1);
+        app::SettingsValues settings;
+        settings.attachProject(rig.bus);
+        app::AppContext ctx;
+        ctx.settings = &settings;
+        ctx.plugins = host.get();
+        auto gui = std::make_unique<app::GuiHost>(*rig.bus, nullptr, APP_SOURCE_DIR "/resources/atlas",
+                                                  fs::path {}, ctx);
+        auto& shell = gui->shell();
+        REQUIRE(shell.open("track.plugin"));
+        platform::shared::MemorySurface screen({800, 480});
+        gui->frame(screen, 1);
+        const auto* v = static_cast<const PluginPageView*>(gui->router().view("plugin.page"));
+        REQUIRE(v != nullptr);
+        REQUIRE(v->status == Status::Live);
+        REQUIRE(v->screenOpen);
+        if (presets)
+        {
+            REQUIRE(shell.open("plugin.presets"));
+            gui->frame(screen, 40);
+            REQUIRE(shell.popupOpen());
+        }
+        gui.reset();
+        host.reset();
+    }
+}
+
 TEST_CASE("plugin page: a busy audio period slows painting without deferring encoder edits",
           "[app][plugin][page][screen]")
 {

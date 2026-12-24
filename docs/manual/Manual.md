@@ -78,7 +78,7 @@ Start with the volume down. You’ll create a project called **First Beat** and 
 
 Choose **PROJECT > SAVE**. Name the project or confirm the overwrite. This updates the file you’ll open next time. Recovery copies are a separate safeguard.
 
-Hold the rear **POWER** switch while the launcher checks the request. Releasing early can cancel it. If a write fails, **CANCEL** lets you fix the problem. **SWITCH OFF** discards unsaved changes. If the drive cannot unmount, the unit stays on.
+Then switch the rear **POWER** off. DriftOS writes its recovery copy, the launcher releases the stick, and the unit goes off. The screen and lamps stay as they are until then. It always goes off: a running save is finished first, and a write that fails is noted in the log. Switch POWER back on before that and DriftOS carries on.
 
 > **Leave the boot stick in until power is off.** The launcher still needs it. For ejecting other drives and returning to the menu, see [[storage]].
 

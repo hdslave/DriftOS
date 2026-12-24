@@ -10,6 +10,7 @@
 #include "base/os/Paths.h"
 #include "base/os/Poller.h"
 #include "base/os/Process.h"
+#include "base/os/Signals.h"
 #include "base/os/Socket.h"
 #include "base/os/Thread.h"
 #include "base/os/Time.h"
@@ -20,6 +21,8 @@
 #include <csignal>
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -29,6 +32,9 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <span>
+#include <cstdint>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -336,6 +342,170 @@ TEST_CASE("Process: spawn, exit status, output capture, kill")
 
     REQUIRE(fs::path(executablePath()).is_absolute());
     REQUIRE(processId() > 0);
+}
+
+// With POWER off the launcher has to hear of it whatever happens to the program: a crash or a hang still leaves the
+// receipt and ends with the promised status. The report stays. Before exitOnCrash and after cancelExitOnCrash a crash
+// keeps the signal's own end.
+namespace
+{
+std::atomic<std::uint64_t> writtenForTest {0};
+std::uint64_t slowDisk() noexcept { return writtenForTest.load(); }
+std::uint64_t busyDisk() noexcept { return ++writtenForTest; }
+
+struct Ended
+{
+    int status = 0;
+    double seconds = 0;
+    std::string report; // what the crash reporter wrote
+    std::string receipt, why;
+    bool left = false; // the receipt is there
+};
+// Runs `body` in a child that reports to a pipe and has a receipt to leave.
+template <typename Body> Ended endOf(Body&& body)
+{
+    const auto receipt = scratch("receipt").string();
+    std::filesystem::remove(receipt);
+    std::filesystem::remove(receipt + ".power");
+    Ended ended;
+    int fds[2];
+    REQUIRE(::pipe(fds) == 0);
+    const auto started = monotonicNs();
+    const pid_t child = ::fork();
+    REQUIRE(child >= 0);
+    if (child == 0)
+    {
+        static const char* context = "shut-down";
+        installCrashReporter(fds[1], &context);
+        body(receipt.c_str());
+        ::raise(SIGSEGV);
+        ::_exit(1);
+    }
+    ::close(fds[1]);
+    char text[128];
+    for (ssize_t n; (n = ::read(fds[0], text, sizeof text)) > 0;)
+        ended.report.append(text, static_cast<std::size_t>(n));
+    ::close(fds[0]);
+    REQUIRE(::waitpid(child, &ended.status, 0) == child);
+    ended.seconds = static_cast<double>(monotonicNs() - started) / 1e9;
+    const auto content = [](const std::string& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    ended.left = std::filesystem::is_regular_file(receipt);
+    ended.receipt = content(receipt);
+    ended.why = content(receipt + ".power");
+    return ended;
+}
+[[noreturn]] void hang()
+{
+    for (;;)
+        ::pause();
+}
+} // namespace
+
+TEST_CASE("Signals: a crash while switching off ends with the promised status and receipt")
+{
+    const std::string report = "crash: signal 11\ncontext: shut-down\n";
+    auto e = endOf([](const char* receipt) {
+        (void) writeFileSynced(receipt, std::as_bytes(std::span("panel-power\n"))); // what was in it no longer holds
+        exitOnCrash(76, {60}, receipt);
+    });
+    REQUIRE(WIFEXITED(e.status));
+    CHECK(WEXITSTATUS(e.status) == 76);
+    CHECK((e.left && e.receipt.empty()));
+    CHECK(e.why == "it crashed\n");
+    CHECK(e.report == report);
+
+    e = endOf([](const char*) { exitOnCrash(76, {60}); }); // closing down: the complete receipt stays as it is
+    REQUIRE(WIFEXITED(e.status));
+    CHECK(WEXITSTATUS(e.status) == 76);
+    CHECK_FALSE(e.left);
+
+    for (const bool cancelled : {false, true}) // not switching off, or not any more
+    {
+        e = endOf([&](const char* receipt) {
+            if (! cancelled)
+                return;
+            exitOnCrash(76, {1}, receipt);
+            cancelExitOnCrash();
+            extendExitOnCrash(); // cannot bring it back
+            ::usleep(1'600'000);
+        });
+        REQUIRE(WIFSIGNALED(e.status));
+        CHECK(WTERMSIG(e.status) == SIGSEGV);
+        CHECK_FALSE(e.left);
+        CHECK(e.report == report);
+    }
+}
+
+TEST_CASE("Signals: a hang while switching off is ended, a write that goes on is waited for")
+{
+    auto e = endOf([](const char* receipt) {
+        sigset_t all;
+        sigfillset(&all);
+        ::pthread_sigmask(SIG_BLOCK, &all, nullptr); // no signal reaches a thread that waits for a dead drive
+        exitOnCrash(76, {1, 60, &slowDisk}, receipt);
+        hang();
+    });
+    REQUIRE(WIFEXITED(e.status));
+    CHECK(WEXITSTATUS(e.status) == 76);
+    CHECK((e.left && e.receipt.empty()));
+    CHECK(e.why == "switching off took too long\n");
+    CHECK(e.report.empty()); // it goes to the launcher: the log is on the drive
+    CHECK(e.seconds < 10);
+
+    e = endOf([](const char* receipt) { // written once more after 0.7 s: the second starts again
+        exitOnCrash(76, {1, 60, &slowDisk}, receipt);
+        ::usleep(700'000);
+        ++writtenForTest;
+        hang();
+    });
+    CHECK((WIFEXITED(e.status) && WEXITSTATUS(e.status) == 76));
+    CHECK(e.seconds >= 1.6);
+
+    e = endOf([](const char* receipt) { // extended by the program
+        exitOnCrash(76, {1, 60, &slowDisk}, receipt);
+        ::usleep(700'000);
+        extendExitOnCrash();
+        hang();
+    });
+    CHECK((WIFEXITED(e.status) && WEXITSTATUS(e.status) == 76));
+    CHECK(e.seconds >= 1.6);
+
+    e = endOf([](const char* receipt) { // extended while something keeps writing: the longest time starts again too
+        exitOnCrash(76, {1, 1, &busyDisk}, receipt);
+        ::usleep(700'000);
+        extendExitOnCrash();
+        hang();
+    });
+    CHECK((WIFEXITED(e.status) && WEXITSTATUS(e.status) == 76));
+    CHECK(e.seconds >= 1.6);
+    CHECK(e.seconds < 10);
+
+    e = endOf([](const char* receipt) { // writes that never end
+        exitOnCrash(76, {1, 3, &busyDisk}, receipt);
+        hang();
+    });
+    CHECK((WIFEXITED(e.status) && WEXITSTATUS(e.status) == 76));
+    CHECK(e.seconds >= 2.9);
+    CHECK(e.seconds < 15);
+
+    e = endOf([](const char*) { // nothing to leave: the log says it
+        exitOnCrash(76, {1});
+        hang();
+    });
+    CHECK((WIFEXITED(e.status) && WEXITSTATUS(e.status) == 76));
+    CHECK(e.report == "switching off took too long\n");
+}
+
+TEST_CASE("File: the disk traffic adds up what every disk read and wrote")
+{
+    CHECK(parseDiskTraffic("") == DiskTraffic {});
+    CHECK(parseDiskTraffic("   8       0 sda 10 1 200 5 7 3 40 9 0 14 14\n"
+                           " 179       1 mmcblk0p1 1 0 8 0 0 0 0 0 0 0 0\n") == DiskTraffic {208, 40});
+    CHECK(parseDiskTraffic("   8       0 sda 10 1 200 5 7 3 41 9 0 14 14\n").written == 41);
+    CHECK(parseDiskTraffic("   8       1 sda1 3 100\n   8       2 sda2 1 0 5 0 0 0 6 0 0 0 0\n") == DiskTraffic {5, 6}); // a short line
 }
 
 // The child starts with the caller's signal mask, as a forked child did: the app blocks the signals its signalfd

@@ -30,6 +30,7 @@
 #include "app/WebDisplay.h"
 #include "base/Log.h"
 #include "base/os/Cpu.h"
+#include "base/os/File.h"
 #include "base/os/Os.h"
 #include "base/os/Process.h"
 #include "base/os/Signals.h"
@@ -43,8 +44,10 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -52,6 +55,15 @@ namespace app
 {
 namespace
 {
+// POWER is off and the unit is not: past these the program ends as ready for the standby, wherever it hangs. Writes
+// that go on are waited for: a while until the UI takes the switch, as they can be anyone's (a recording), then as a
+// save.
+constexpr auto kWrittenToDisks = [] () noexcept { return base::os::diskTraffic().written; };
+constexpr base::os::ExitLimit kPowerUnansweredLimit {30, 60, kWrittenToDisks};
+constexpr base::os::ExitLimit kPowerLimit {30, 300, kWrittenToDisks};
+constexpr base::os::ExitLimit kPowerCloseLimit {15}; // closing down once everything is written: well under one normally
+constexpr int kPowerCutSeconds = 20;                 // from the panel's standby to the power cut, without a launcher
+
 std::string get(const hal::PlatformSettings& s, const std::string& key, std::string fallback = {})
 {
     const auto it = s.find(key);
@@ -341,8 +353,22 @@ int run(hal::PlatformSettings settings)
     samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data, bootUsbRoot), nullptr);
     double volumesAtMs = 0;
 
+    // The standby (POWER, AUTO STANDBY): saved, then the launcher switches the unit off.
+    StandbyHandoff standby(base::os::environment(StandbyHandoff::kVariable).value_or(""),
+                           djs1000 ? "" : base::os::environment(StandbyHandoff::kKeepTimerVariable).value_or(""));
     if (auto* panel = platform.panel())
     {
+        // On the panel's thread: POWER works while the UI hangs, or while the program is still starting.
+        if (platform.caps().standby)
+        {
+            base::os::startExitWatch();
+            panel->setPowerHook([receipt = standby.receipt()](bool off) {
+                if (off)
+                    base::os::exitOnCrash(StandbyHandoff::kExitCode, kPowerUnansweredLimit, receipt);
+                else
+                    base::os::cancelExitOnCrash();
+            });
+        }
         if (auto r = engine->attachPanel(*panel); ! r) // the pads' fast path to the engine (plan §7.3)
             APP_LOG_WARN("input", "panel: %s", r.error().message.c_str());
         else if (const auto usb = platform.storage().usbMedia(); ! usb.verified || ! usb.roots.empty())
@@ -558,9 +584,6 @@ int run(hal::PlatformSettings settings)
 
     // The GUI (gui=0: none, the loop's plain frame).
     StripLive strip; // the strip's live contact, for TOUCH STRIP SETTING
-    // The standby (the POWER key, AUTO STANDBY): saved and checked, then the boot menu switches the unit off.
-    StandbyHandoff standby(base::os::environment(StandbyHandoff::kVariable).value_or(""),
-                           djs1000 ? "" : base::os::environment(StandbyHandoff::kKeepTimerVariable).value_or(""));
     // SCREEN SAVER / AUTO STANDBY / LCD BRIGHTNESS (declared before the GUI, which calls it).
     PowerHost power(&platform, &utility, static_cast<double>(base::os::monotonicNs()) / 1e6);
     power.setStandbyHook([&standby] { standby.request(); });
@@ -631,7 +654,12 @@ int run(hal::PlatformSettings settings)
         gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
-            extAudio->setNotice([&gui](const std::string& text) { gui->shell().showToast(text); });
+            extAudio->setNotice(
+                [&gui](const std::string& text)
+                {
+                    if (gui) // it goes first at quit
+                        gui->shell().showToast(text);
+                });
         if (plugins) // why an edit's instrument check refused it, or what it did not restore, from any view or key
             plugins->setNotice(
                 [&gui](const std::string& text)
@@ -674,16 +702,13 @@ int run(hal::PlatformSettings settings)
     // a standby) asks for the standby, which the frame hook runs. Elsewhere Control::Power goes to the GUI like any key
     // (nothing binds it).
     const bool powerKey = platform.caps().standby;
-    bool standbyByKey = false;
-    bool standbyWithoutWrites = false;
     loop.setControlHook(
-        [&gui, &strip, &standby, &standbyByKey, powerKey](const hal::ControlEvent& e)
+        [&gui, &strip, &standby, powerKey](const hal::ControlEvent& e)
         {
             if (powerKey && e.control == hal::Control::Power && e.kind == hal::ControlEvent::Kind::Press)
             {
                 APP_LOG_INFO("app", "POWER key: saving, then standby");
-                standbyByKey = true;
-                standby.request();
+                standby.request(true);
                 return;
             }
             strip.observe(e);
@@ -757,24 +782,32 @@ int run(hal::PlatformSettings settings)
             APP_LOG_WARN("console", "%s", r.error().message.c_str());
     // Everything a standby writes, each write checked: the plug-in states (as a SAVE writes them: PluginHost::saveFor
     // into the session store, with the knob turns still queued for the audio thread, their ids into the project), the
-    // unsaved changes and the resume state (Document::prepareStandby), the preferences.
-    const auto saveForHandoff = [&]() -> base::Result<void>
+    // unsaved changes and the resume state (Document::prepareStandby), the preferences. One that fails does not stop
+    // the others; the first failure is returned.
+    const auto saveForHandoff = [&](bool powerOff) -> base::Result<void>
     {
+        base::Result<void> result;
+        const auto keep = [&result](base::Result<void> r)
+        {
+            if (! r)
+                APP_LOG_ERROR("app", "%s (%s)", r.error().message.c_str(), r.error().detail.c_str());
+            if (result)
+                result = std::move(r);
+        };
         if (document)
             document->waitForSave(); // a SAVE in flight first (its result, then the standby's own writes)
         if (plugins)
             if (auto r = plugins->saveFor(document ? document->bundle() : std::filesystem::path {}); ! r)
             {
                 const auto& e = r.error();
-                return base::Result<void>::failure("Could not write the plug-in states",
-                                                   e.detail.empty() ? e.message : e.message + ": " + e.detail);
+                keep(base::Result<void>::failure("Could not write the plug-in states",
+                                                 e.detail.empty() ? e.message : e.message + ": " + e.detail));
             }
         if (document)
-            if (auto r = document->prepareStandby(); ! r)
-                return r;
+            keep(document->prepareStandby(powerOff));
         if (! utility.save())
-            return base::Result<void>::failure("Could not write the preferences", settingsFile.string());
-        return {};
+            keep(base::Result<void>::failure("Could not write the preferences", settingsFile.string()));
+        return result;
     };
     ThermalWatch thermal;
     bool idleInhibited = false; // the screensaver is held off while the transport runs (plan §13.2 Power)
@@ -803,71 +836,79 @@ int run(hal::PlatformSettings settings)
             if (unit && gui)
                 if (const auto notice = thermal.poll(nowMs, [&] { return platform.sensors().socTemperatureC(); }))
                     gui->shell().showToast(*notice);
-            const bool standbyRequested = standby.takeRequest();
+            auto* panel = platform.panel();
+            const bool powerSwitch = powerKey && panel && panel->caps().powerSwitch;
+            const auto powerOn = [&] { return powerSwitch && ! panel->powerHeld(); };
+            if (powerSwitch && panel->powerHeld() && ! standby.requested())
+                standby.request(true); // its key event is lost when the queue overflows behind a long frame
+            const bool busy = document && (document->saving() || document->fileEditInProgress());
+            const bool waited = standby.waiting();
+            std::uint64_t activity = 0;
+            if (busy && standby.requested())
+            {
+                const auto traffic = base::os::diskTraffic();
+                activity = traffic.read + traffic.written;
+            }
+            const auto asked = standby.takeRequest(busy, powerOn(), activity, nowMs);
+            if (standby.waiting())
+            {
+                base::os::extendExitOnCrash();
+                if (! waited)
+                    APP_LOG_INFO("app", "standby: waiting for the running save or file operation");
+            }
             // A later input in the same batch can arm a take after the exit was accepted.
             const bool menuRequested = std::exchange(exitToBootmenu, false) && gui && gui->allowBootmenuExit();
-            if (standbyRequested || menuRequested)
+            if (asked != StandbyHandoff::Request::None)
             {
-                const bool byKey = std::exchange(standbyByKey, false);
-                const bool force = std::exchange(standbyWithoutWrites, false);
-                bool persistFailed = false;
-                const auto persist = [&]()
-                {
-                    if (auto check = platform.storage().checkStandby(); ! check)
-                        return check;
-                    if (force)
+                const bool byKey = asked == StandbyHandoff::Request::Power;
+                if (byKey)
+                    base::os::exitOnCrash(StandbyHandoff::kExitCode, kPowerLimit, standby.receipt());
+                const auto r = standby.prepare(
+                    [&]
                     {
-                        if (document)
-                            document->waitForSave();
-                        return base::Result<void>{};
-                    }
-                    auto result = saveForHandoff();
-                    persistFailed = ! result;
-                    // The UI thread cannot consume a release event while it is saving. The reader still can.
-                    if (result && byKey && standby.preservePanel())
-                    {
-                        const auto* panel = platform.panel();
-                        if (! panel || ! panel->powerHeld())
-                            return base::Result<void>::failure("POWER released during save");
-                    }
-                    return result;
-                };
-                const auto r = standbyRequested ? standby.prepare(persist, byKey) : saveForHandoff();
-                if (r)
+                        auto saved = saveForHandoff(byKey);
+                        if (! byKey)
+                            return saved;
+                        return powerOn() ? base::Result<void>::failure("POWER is on again") : base::Result<void> {};
+                    },
+                    byKey);
+                if (r && standby.alone()) // as the unit's own software does it: everything written out, then the switch
                 {
-                    if (! standbyRequested)
-                        platform.storage().syncAll();
+                    platform.storage().syncAll();
+                    log.sync();
+                    if (byKey && powerOn())
+                        standby.stayOn();
+                }
+                if (r && (standby.ready() || standby.alone()))
+                {
+                    if (standby.alone())
+                    {
+                        if (auto* display = platform.display())
+                            display->keepPicture();
+                        if (! panel || ! panel->switchOff())
+                            APP_LOG_ERROR("app", "standby: no panel link to ask");
+                    }
                     loop.quit();
                     return;
                 }
-                APP_LOG_WARN("app", "%s cancelled: %s (%s)", standbyRequested ? "standby" : "exit to boot menu",
-                             r.error().message.c_str(), r.error().detail.c_str());
-                if (gui) // the save can have taken seconds: what is shown now opens now
-                    gui->shell().setNow(static_cast<double>(base::os::monotonicNs()) / 1e6);
-                if (gui && byKey && persistFailed)
+                APP_LOG_WARN("app", "staying on: %s", r ? "POWER is on again" : r.error().message.c_str());
+                base::os::cancelExitOnCrash();
+                power.woke(nowMs); // AUTO STANDBY's four hours start again
+            }
+            else if (menuRequested)
+            {
+                if (const auto r = saveForHandoff(false); r)
                 {
-                    gui::MessageRequest message;
-                    message.icon = gui::glyph::Kind::Caution;
-                    message.title = "POWER";
-                    message.lines = {"Could not save before switching off:", r.error().message,
-                                     "Switch off anyway? Unsaved changes will be lost."};
-                    message.buttons = {{"CANCEL", gui::ButtonStyle::Plain},
-                                       {"SWITCH OFF", gui::ButtonStyle::Destructive}};
-                    message.defaultButton = 0;
-                    message.onResult = [&standby, &standbyWithoutWrites](int button)
-                    {
-                        if (button == 1)
-                        {
-                            standbyWithoutWrites = true;
-                            standby.request();
-                        }
-                    };
-                    gui->shell().showMessage(std::move(message));
+                    platform.storage().syncAll();
+                    loop.quit();
+                    return;
                 }
                 else if (gui)
+                {
+                    // the save can have taken seconds: what is shown now opens now
+                    gui->shell().setNow(static_cast<double>(base::os::monotonicNs()) / 1e6);
                     gui->shell().showToast(r.error().message);
-                if (standbyRequested)
-                    power.woke(nowMs); // AUTO STANDBY's four hours start again
+                }
             }
             // Controller ports first: their taps follow into this frame's MIDI settings.
             controllers.frame([&gui, &strip, nowMs](const hal::ControlEvent& e) {
@@ -912,9 +953,10 @@ int run(hal::PlatformSettings settings)
         });
 
     const auto result = loop.run();
-    // The boot menu switches the unit off only on the receipt and exit status 76 (a signal since then: a plain quit).
-    const bool powerOff = standby.ready() && result.signal == 0;
-    if (powerOff && ! standby.preservePanel())
+    // The launcher switches the unit off on the receipt and exit status 76 (a signal since then: a plain quit).
+    const bool handedOff = standby.ready() && result.signal == 0;
+    const bool powerOff = handedOff || standby.alone();
+    if (handedOff && ! standby.preservePanel())
         platform.power().muteOutputs(true); // older launchers use a fixed, muted standby frame
     if (const auto shot = get(settings, "screenshot"); gui && ! shot.empty())
     {
@@ -941,19 +983,21 @@ int run(hal::PlatformSettings settings)
         s->stop();
     if (idleInhibited)
         platform.power().inhibitIdle(false);
-    const bool keepTimer = powerOff && standby.keepTimer();
-    bool panelHandoffFailed = keepTimer;
-    if (auto* panel = platform.panel())
+    if (auto* panel = platform.panel(); panel && ! standby.alone()) // alone: its last frame switches the unit off
     {
-        if (keepTimer && standby.savePanel(panel->releaseForStandby()))
-            panelHandoffFailed = false;
+        if (handedOff && standby.keepTimer() && standby.handOver(panel->releaseForStandby()))
+            APP_LOG_INFO("app", "standby: leaving the panel link running for the launcher");
         else
             panel->stop();
     }
-    if (panelHandoffFailed)
-        APP_LOG_ERROR("app", "standby cancelled: could not hand off the running panel link");
-    else if (keepTimer)
-        APP_LOG_INFO("app", "standby: leaving the panel link running for Boot menu");
+    // Everything is written, and the launcher has what it needs. A crash or a hang in what is left must not leave the
+    // unit on.
+    if (handedOff)
+    {
+        if (auto* display = platform.display())
+            display->keepPicture();
+        base::os::exitOnCrash(StandbyHandoff::kExitCode, kPowerCloseLimit);
+    }
     if (audio)
     {
         audio->stop();
@@ -984,15 +1028,14 @@ int run(hal::PlatformSettings settings)
     engine.reset();
     const char* why = result.signal != 0    ? "signal"
                       : result.windowClosed ? "window closed"
-                      : panelHandoffFailed  ? "standby cancelled"
                       : powerOff            ? "standby"
                                             : "done";
     APP_LOG_INFO("app", "quit (%s) after %llu frames", why, static_cast<unsigned long long>(result.frames));
     platform.tuning().restore();
     log.drainRealtime();
     log.sync();
-    if (panelHandoffFailed)
-        return 1;
-    return powerOff ? StandbyHandoff::kExitCode : 0;
+    if (standby.alone()) // the power goes any moment: nobody else draws or answers until then
+        base::os::sleepForNs(std::int64_t {kPowerCutSeconds} * 1'000'000'000);
+    return handedOff ? StandbyHandoff::kExitCode : 0;
 }
 } // namespace app

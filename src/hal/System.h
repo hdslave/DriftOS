@@ -57,12 +57,10 @@ public:
     }
     // Flushes everything written so far to the media (before power-off).
     virtual void syncAll() noexcept {}
-    // Check whether the launcher can take control of the boot volume for power-off.
-    virtual base::Result<void> checkStandby() { return {}; }
 };
 
 // The standby itself is no platform call: on the unit the boot menu that started the program switches it off once the
-// program has saved and quit (app/StandbyHandoff.h), so nothing here can cut the power with the stick still mounted.
+// program has saved and quit (app/StandbyHandoff.h). Without such a menu the program asks hal::Panel::switchOff.
 class Power
 {
 public:

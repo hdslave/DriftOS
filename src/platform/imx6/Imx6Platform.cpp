@@ -29,6 +29,8 @@ std::unique_ptr<DeckPanel> makePanel(const hal::PlatformSettings& s, const base:
     if (inputWake != nullptr)
         o.inputReady = [inputWake] { inputWake->signal(); };
     o.powerActiveLow = shared::setting(s, "power_key") != "high";
+    // The boot menu sets it when it last read the POWER switch as on: one that is off now was switched off meanwhile.
+    o.powerReleasedBefore = base::os::environment("BOOTMENU_POWER_ON").value_or("") == "1";
     // The driver's transfer kthread exists once its timer runs: beside the panel thread.
     o.afterStart = [&tuning, &map] { (void) tuning.pinInputDriverThreads(map[base::threads::Role::Panel].cores); };
     return std::make_unique<DeckPanel>(map, std::move(o));

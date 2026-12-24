@@ -1,14 +1,14 @@
-// The unit's standby (the POWER key, AUTO STANDBY) through the launcher that started the program (boot/README.md,
+// The unit's standby (POWER switched off, AUTO STANDBY), through the launcher that started the program (boot/README.md,
 // "Power-off"): it passes a fresh receipt path in BOOTMENU_STANDBY_READY.
-// The program writes everything to storage and checks each write, creates the receipt, quits and exits with status
-// 76. The launcher needs both: it then releases the program's storage, syncs and unmounts the stick, and only then
-// sends the panel the standby that cuts the power. The program never cuts the power itself, with the stick mounted.
+// The program writes everything to storage, creates the receipt, quits and exits with status 76. The launcher then
+// releases the program's storage, syncs and unmounts the stick, and sends the panel the standby that cuts the power.
 // Timer protocol 1 keeps a muted frame running. Protocol 2 hands off the current panel frame in RAM alongside
 // the receipt, and distinguishes a physical POWER request (recheck after sync) from a software request.
 //
-// A request is refused, and the program stays on with the reason in the log and on the screen, when the launcher
-// offers no handoff (an older boot menu, or none), when a write fails (the project stays open and unsaved; the next
-// request writes again) or when the receipt cannot be created. Message thread.
+// POWER always switches the unit off, as with its own software, and shows no message: a failed write is logged and the
+// rest goes on, a running SAVE or file operation gets time only while the disks are busy, and without a launcher that
+// takes the request the program asks the panel itself (alone()). Only POWER switched back on keeps the unit on.
+// AUTO STANDBY stays on when a write fails. Message thread.
 #pragma once
 
 #include "base/Result.h"
@@ -28,7 +28,9 @@ public:
     static constexpr const char* kVariable = "BOOTMENU_STANDBY_READY";
     static constexpr const char* kKeepTimerVariable = "BOOTMENU_STANDBY_KEEP_TIMER";
     static constexpr int kExitCode = 76; // saved and the receipt written: the launcher switches the unit off
-    // Every write the standby needs, each one checked; the first failure is what the screen shows.
+    static constexpr double kQuietMs = 20'000; // a file operation that moved nothing for this long is given up
+    static constexpr double kMostMs = 240'000; // and one that never ends after this
+    // What has to be done first. A failure keeps the unit on.
     using Persist = std::function<base::Result<void>()>;
 
     // `receipt`: the variable's value; empty or relative = the launcher offers no handoff.
@@ -37,20 +39,39 @@ public:
     bool offered() const noexcept { return offered_ && mode_ != Mode::Unsupported; }
     bool keepTimer() const noexcept { return mode_ == Mode::Timer || mode_ == Mode::Panel; }
     bool preservePanel() const noexcept { return mode_ == Mode::Panel; }
-    // Called after the reader stops. A failed or missing handoff must prevent exit status 76.
-    bool savePanel(std::span<const std::uint8_t> frame) const;
-    // The POWER key or AUTO STANDBY asked; the next frame takes it (several asks before it are one).
-    void request() noexcept { requested_ = true; }
-    bool takeRequest() noexcept { return std::exchange(requested_, false); }
-    // Runs `persist`, then creates the receipt. Ok: quit and exit with kExitCode. A failure leaves no receipt.
+    // The receipt's path for base::os::exitOnCrash; null without a handoff. Valid as long as this object.
+    const char* receipt() const noexcept { return offered() ? receipt_.c_str() : nullptr; }
+
+    // POWER (`byKey`) or AUTO STANDBY asked; the next frame takes it (several asks before it are one).
+    void request(bool byKey = false) noexcept
+    {
+        requested_ = true;
+        byKey_ = byKey_ || byKey;
+    }
+    enum class Request { None, Software, Power };
+    // The request to act on now. POWER waits while a SAVE or file operation runs (`busy`) and `diskActivity` still
+    // changes, kMostMs at most. Switched back on meanwhile (`powerOn`), it is forgotten.
+    Request takeRequest(bool busy = false, bool powerOn = false, std::uint64_t diskActivity = 0, double nowMs = 0) noexcept;
+    bool requested() const noexcept { return requested_; }
+    bool waiting() const noexcept { return waiting_; }
+
+    // Runs `persist`, then creates the receipt. Ok: quit; ready() exits with kExitCode, alone() asks the panel itself.
     base::Result<void> prepare(const Persist& persist, bool byKey = false);
     bool ready() const noexcept { return ready_; }
+    bool alone() const noexcept { return alone_; }
+    void stayOn() noexcept { alone_ = false; } // alone, and POWER is back on
+    // Called after the panel's reader stops, with the frame that keeps running. False: the launcher got the plain
+    // receipt instead, and asks the panel over a link of its own (for POWER, `receipt`.power has it look at the
+    // switch once more).
+    bool handOver(std::span<const std::uint8_t> frame);
 
 private:
     std::string receipt_;
     bool offered_ = false;
     enum class Mode { Legacy, Timer, Panel, Unsupported };
     Mode mode_ = Mode::Legacy;
-    bool requested_ = false, ready_ = false;
+    bool requested_ = false, byKey_ = false, waiting_ = false, ready_ = false, alone_ = false, power_ = false;
+    std::uint64_t activity_ = 0;
+    double startedMs_ = 0, activeMs_ = 0;
 };
 } // namespace app

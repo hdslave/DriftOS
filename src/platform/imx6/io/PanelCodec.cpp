@@ -195,7 +195,7 @@ void PanelDecoder::decodePower(const std::uint8_t* f, std::int64_t t, EventBatch
     if (t - powerSinceNs_ < kPowerDebounceNs)
         return;
     const bool down = (level == 0) == config_.powerActiveLow;
-    if (down && powerUpSeen_ && ! powerDown_)
+    if (down && (powerUpSeen_ || config_.powerReleasedBefore) && ! powerDown_)
     {
         powerDown_ = true;
         powerUpSeen_ = false; // once per press

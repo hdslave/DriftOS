@@ -142,21 +142,4 @@ bool Imx6Storage::protectsVolume(const hal::Volume& volume) const
 {
     return holdsAppStorage(observed_, volume.mountPoint, boot_, data_);
 }
-
-base::Result<void> Imx6Storage::checkStandby()
-{
-    const auto mountPoint = bootMountPoint();
-    if (mountPoint.empty())
-        return {};
-    const auto isBootMount = [mountPoint](const auto& m) { return m.mountPoint == mountPoint; };
-    const auto current = mounts();
-    const auto boot = std::find_if(current.begin(), current.end(), isBootMount);
-    if (boot == current.end() || std::count_if(current.begin(), current.end(), isBootMount) != 1 || boot->major == 0)
-        return base::Result<void>::failure("Could not verify the boot stick mount", mountPoint);
-    for (const auto& m : current)
-        if (m.major == boot->major && m.minor == boot->minor && m.mountPoint != mountPoint &&
-            m.mountPoint != "/root/data" && m.mountPoint != "/root/gui") // the launcher owns these binds
-            return base::Result<void>::failure("The boot stick is still mounted elsewhere", m.mountPoint);
-    return {};
-}
 } // namespace platform::imx6

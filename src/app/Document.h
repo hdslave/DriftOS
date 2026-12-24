@@ -125,8 +125,9 @@ public:
     using BeforeSave = std::function<base::Result<void>(const std::filesystem::path& bundle)>;
     void setBeforeSave(BeforeSave hook) { beforeSave_ = std::move(hook); }
     // Before a standby (the POWER key, AUTO STANDBY; app/StandbyHandoff.h): the same writes, made here and each one
-    // checked. A failure keeps the project open and unsaved, and the next call writes again (the whole copy).
-    base::Result<void> prepareStandby();
+    // checked. A failure keeps the project open and unsaved, and the next call writes again (the whole copy). A file
+    // operation still running is a failure, but not for `powerOff`: the unit goes off whatever it does.
+    base::Result<void> prepareStandby(bool powerOff = false);
     // Writes the unsaved changes to the recovery copy now, on a worker, without waiting for the autosave interval.
     // `done` runs on the UI thread: at once when there is nothing to write, else from a later frame(). Ends the resume
     // watch: being cut off after this is no early exit.
