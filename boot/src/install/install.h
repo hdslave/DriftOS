@@ -26,6 +26,8 @@ typedef char Path[PATH_LEN];
 #define RECORD OWN "/plugins.txt"   /* the plug-ins that programs brought: one that is gone since was removed by the user */
 
 /* ---- files.c ---- */
+void use_stick(const char* stick); /* first of all */
+int stay_writable(void);            /* 1 when the stick was closed for writing, and is open again */
 int join(char* to, const char* folder, const char* name); /* 0 when it fits */
 int is_folder(const char* path);
 int is_file(const char* path);
@@ -34,11 +36,12 @@ int same_name(const char* a, const char* b); /* as FAT32 compares them */
 int ends_with(const char* name, const char* end);
 const char* base_name(const char* path);
 int is_junk(const char* name); /* what macOS and Windows write beside the files they copy */
-void sync_folder(const char* path);
 int make_folders(const char* path);
-int move_file(const char* from, const char* to); /* a file or a folder; on the drive the old name goes first */
+int make_way(const char* path); /* the folders above it */
+int move_file(const char* from, const char* to); /* a file or a folder; on the drive the new name comes first */
 int remove_file(const char* path);
 int remove_tree(const char* path);
+void clear_away(const char* inner); /* one of the launcher's own folders; what cannot be deleted gets out of the way */
 int remove_empty(const char* path);              /* the folder, when nothing but junk is in it */
 void drop_junk(const char* folder, int deep);
 void drop_shadow(const char* path);              /* the "._name" that macOS puts beside a file on FAT32 */
@@ -53,6 +56,8 @@ int out_open(Out* out, const char* path); /* a new file */
 int out_write(Out* out, const void* data, size_t size);
 int out_close(Out* out); /* 0: all of it is on the drive */
 int copy_file(const char* from, const char* to);
+int copy_all(const char* from, const char* to); /* a file or a folder */
+int same_content(const char* a, const char* b);
 char* read_text(const char* path, size_t most, size_t* size); /* free() it; NULL when it is not there or larger */
 
 /* Every file below a folder, junk left out. `use` gets the path from there; other than 0 ends the walk. */
@@ -80,6 +85,8 @@ typedef uint8_t Hash[32];
 void sha256_start(Sha256* s);
 void sha256_add(Sha256* s, const void* data, size_t size);
 void sha256_end(Sha256* s, Hash hash);
+#define HASH_TEXT 65
+void text_hash(char* to, const char* text, size_t size); /* HASH_TEXT characters */
 
 /* ---- zip.c ---- */
 typedef struct

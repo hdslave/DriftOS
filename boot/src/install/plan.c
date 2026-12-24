@@ -6,7 +6,7 @@
  *   over A B       the file A replaces the file B in one step
  *   delete A       the user's ZIP or folder, once everything is in its place
  *   tidy           the manuals and empty folders of earlier releases go (tidy.c)
- *   end
+ *   end SUM        the SHA-256 of all lines before it
  *
  * with tabs between and every path from the stick's top. Each step can tell from the stick whether it was done, so a
  * plan that was cut off anywhere is simply run again.
@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 typedef struct
 {
@@ -53,20 +54,23 @@ static void on_stick(Plan* plan, char* to, const char* path)
     path_of(plan, to, plan->stick, path);
 }
 
-/* From here on it counts: the file gets its name only when all of it is on the drive. */
+/* From here on it counts: the last line has the sum of all before it, so a plan that is not all on the drive is none. */
 static int plan_write(Plan* plan)
 {
-    Path folder, draft, path;
+    Path folder, path;
     Out out;
-    step(plan, "end", NULL, NULL);
-    on_stick(plan, folder, STAGING), on_stick(plan, draft, PLAN ".new"), on_stick(plan, path, PLAN);
-    int result = plan->failed || make_folders(folder) != 0 || remove_file(draft) != 0 || out_open(&out, draft) != 0 ? -1 : 0;
-    if (result == 0)
+    char sum[HASH_TEXT];
+    on_stick(plan, folder, STAGING), on_stick(plan, path, PLAN);
+    text_hash(sum, plan->text ? plan->text : "", plan->size);
+    step(plan, "end", sum, NULL);
+    int result = plan->failed || make_folders(folder) != 0 || remove_file(path) != 0 ? -1 : 0;
+    sync(); /* everything that the plan speaks of comes first */
+    if (result == 0 && (result = out_open(&out, path)) == 0)
     {
         result = out_write(&out, plan->text, plan->size);
         result |= out_close(&out);
-        if (result == 0)
-            result = move_file(draft, path);
+        if (result != 0)
+            (void) remove_file(path);
     }
     free(plan->text);
     return result;
@@ -122,9 +126,14 @@ static void shipped_files(const char* folder, Names* names)
 
 static void replace_folder(Plan* plan, const char* new, const char* place, const char* aside, int has_list)
 {
-    Path there;
+    Path there, path;
     Names shipped = {NULL, 0};
-    on_stick(plan, there, place);
+    on_stick(plan, there, place), on_stick(plan, path, new);
+    if (same_content(path, there)) /* apply.c tells an old version from a new one by what is in it */
+    {
+        step(plan, "delete", new, NULL);
+        return;
+    }
     const int replaces = exists(there);
     if (replaces)
         step(plan, "old", place, aside);
@@ -213,7 +222,11 @@ static void write_record(Plan* plan, const Names* had)
     }
     if (out_close(&out) != 0)
         plan->failed = 1;
-    step(plan, "over", STAGING "/plugins.txt", RECORD);
+    Path there;
+    Hash now, before;
+    on_stick(plan, there, RECORD);
+    if (hash_file(path, now, NULL) != 0 || hash_file(there, before, NULL) != 0 || memcmp(now, before, sizeof now))
+        step(plan, "over", STAGING "/plugins.txt", RECORD);
 }
 
 /* A program's plug-in replaces the copy that an earlier release brought, wherever in Plugins the user keeps it. Any other

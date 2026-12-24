@@ -86,13 +86,6 @@ static int on_stick(const Item* item, char* to, const char* path)
     return join(to, item->updates->stick, path);
 }
 
-static void forget_replaced(const Item* item)
-{
-    Path path;
-    if (on_stick(item, path, REPLACED) == 0)
-        (void) remove_tree(path);
-}
-
 /* What the last update replaced makes room first. */
 static int has_room(Item* item, long long bytes)
 {
@@ -105,7 +98,7 @@ static int has_room(Item* item, long long bytes)
         if ((long long) drive.f_bavail * unit >= bytes + SPARE)
             return 0;
         if (! second)
-            forget_replaced(item);
+            clear_away(REPLACED);
     }
     char size[32];
     snprintf(size, sizeof size, "%lld", (bytes + SPARE) / 1000000 + 1);
@@ -134,11 +127,9 @@ static int unpack(Item* item, const ZipFile* file, const char* place, Hash hash)
     Unpacked u;
     if (join(folder, item->root, place) != 0 || on_stick(item, path, folder) != 0)
         return problem(item, "has a path that is too long.", "");
-    snprintf(folder, sizeof folder, "%s", path);
-    *strrchr(folder, '/') = 0;
     u.work = &item->work;
     sha256_start(&u.sum);
-    if (make_folders(folder) != 0 || out_open(&u.out, path) != 0)
+    if (make_way(path) != 0 || out_open(&u.out, path) != 0)
         return problem(item, "could not be written to the stick.", "");
     const int result = zip_read(&item->zip, file, unpack_some, &u);
     if (out_close(&u.out) != 0 && result == 0)
@@ -348,7 +339,7 @@ static int install_release(Item* item)
     show(&item->work);
     if ((package->listed && check_against_list(item) != 0) || prepare_files(item) != 0 || check_programs(item) != 0)
         return -1;
-    forget_replaced(item);
+    clear_away(REPLACED);
     if (keep_list(item) != 0 || plan_package(&checked) != 0)
         return problem(item, "could not be written to the stick.", "");
     return carry_out(item);
@@ -555,8 +546,8 @@ static void install_item(Updates* updates, const char* name, int yes)
         (void) problem(&item, "is nothing this menu can install.", "");
     package_free(&item.package);
     zip_close(&item.zip);
-    if (! plan_waits(updates->stick) && on_stick(&item, path, STAGING) == 0)
-        (void) remove_tree(path);
+    if (! plan_waits(updates->stick))
+        clear_away(STAGING);
 }
 
 /* A new stick: the release's own files are at its top. */
@@ -596,6 +587,7 @@ void install_all(const char* stick, int ask_again, Progress progress, Notes* not
     Names names = {NULL, 0};
     Path path;
     memset(notes, 0, sizeof *notes);
+    use_stick(stick);
     if (join(path, stick, UPDATES) == 0)
         (void) make_folders(path);
     if (plan_waits(stick))
@@ -603,11 +595,13 @@ void install_all(const char* stick, int ask_again, Progress progress, Notes* not
         if (progress)
             progress("Finishing an update", 0);
         if (plan_apply(stick, notes) != 0)
+        {
+            (void) stay_writable();
             return;
+        }
         updates.installed += *notes->news != 0;
     }
-    if (join(path, stick, STAGING) == 0) /* what an update that was cut off before its plan was unpacking */
-        (void) remove_tree(path);
+    clear_away(STAGING); /* what an update that was cut off before its plan was unpacking */
     if (join(path, stick, LIST) == 0 && is_file(path))
         set_up_stick(&updates);
     if (! ask_again)
@@ -622,6 +616,7 @@ void install_all(const char* stick, int ask_again, Progress progress, Notes* not
         snprintf(notes->news, sizeof notes->news, "%d updates are installed", updates.installed);
     names_free(&names);
     names_free(&updates.asked);
+    (void) stay_writable();
 }
 
 void install_samples(const char* stick, int yes, Progress progress, Notes* notes)
@@ -633,6 +628,7 @@ void install_samples(const char* stick, int yes, Progress progress, Notes* notes
     if (yes)
     {
         install_item(&updates, name, 1);
+        (void) stay_writable();
         return;
     }
     Path path;

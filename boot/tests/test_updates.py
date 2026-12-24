@@ -482,6 +482,67 @@ class Updates(unittest.TestCase):
         self.good()
         self.is_installed(new)
 
+    def test_a_plan_that_is_not_all_on_the_drive_never_began(self):
+        new = driftos()
+        for plan in ("", "say\tDriftOS is installed\nnew\tapps/x\tapps/driftos\n", "delete\tholiday.jpg\nend\n", "delete\tholiday.jpg\nend\t" + "0" * 64 + "\n"):
+            self.drop(new)
+            write(self.stick / "data/bootmenu/update/plan.txt", plan)
+            self.assertIn("installed", self.good())
+            self.is_installed(new)
+            self.mine()
+
+    def test_a_rename_that_a_drive_did_only_half(self):
+        """On FAT the new name can reach the drive before the old one is gone. Then the same file is there twice."""
+        new, kerf = driftos(old={"plugins/Kerf.clap": [("Kerf.clap", plugin(b"kerf 0.0.7"))]}), plugin(b"kerf 0.0.7")
+        half = set()
+
+        def prepare():
+            put(self.stick, {"apps/driftos/driftos": program(version="0.0.7"), "Plugins/Kerf.clap": kerf,
+                             "driftos-data/driftos/Settings/ui.ini": b"mine"})
+            self.drop(new)
+
+        def twice(pull):
+            plan = self.stick / "data/bootmenu/update/plan.txt"
+            for line in plan.read_text().splitlines() if plan.is_file() else ():
+                what, *paths = line.split("\t")
+                if what not in ("old", "new", "over") or not (self.stick / paths[0]).exists() or \
+                        (what != "over" and (self.stick / paths[1]).exists()):
+                    continue
+                a, b = (self.stick / path for path in paths)
+                b.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(a, b) if a.is_dir() else shutil.copy(a, b)
+                half.add(line)
+                break
+
+        def complete(pull):
+            self.is_installed(new)
+            self.assertEqual(self.content("data/driftos/Settings/ui.ini"), b"mine", pull)
+            self.assertFalse(self.exists("data/bootmenu/update"), pull)
+        self.pull_everywhere(prepare, complete, twice)
+        self.assertGreater(len(half), 6, half)
+
+    def test_a_full_stick(self):
+        """Wherever the space runs out, the old version stays, and the update goes in once there is room."""
+        stick = self.folder / "small"
+        stick.mkdir()
+        if subprocess.run(["mount", "-t", "tmpfs", "-o", "size=12m", "small", str(stick)], capture_output=True, check=False).returncode:
+            self.skipTest("this needs root")
+        self.addCleanup(subprocess.run, ["umount", str(stick)], check=True)
+        self.stick, old = stick, program(version="0.0.7")
+        new = driftos(extra={"app/big.bin": os.urandom(2_500_000)})
+        put(stick, MINE | {"autoexec.bin": b"old menu", "apps/driftos/driftos": old})
+        self.drop(new)
+        said = set()
+        for free in (0, 4096, 100_000, 2_000_000, 2_400_000, 4_400_000):
+            room = shutil.disk_usage(stick).free
+            write(stick / "full", b"f" * (room - free))
+            said.add(self.bad())
+            (stick / "full").unlink()
+            self.assertEqual(self.content("apps/driftos/driftos"), old)
+        self.assertTrue(any("needs " in s for s in said), said)
+        self.good()
+        self.is_installed(new)
+
 
 if __name__ == "__main__":
     PROGRAM = str(Path(sys.argv.pop(1)).resolve())

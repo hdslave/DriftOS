@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #ifdef BM_HOST
@@ -83,7 +85,38 @@ int is_junk(const char* name)
            same_name(name, "desktop.ini");
 }
 
-void sync_folder(const char* path)
+/* ---- the drive ----
+ * A FAT drive has the names, with each file's place and size, and one table of which space is whose. Linux writes them in
+ * any order, and what a pulled stick then says of a file can be wrong. So here: first the table, then a new name, and
+ * when something goes, first the name, then the table. */
+static Path stick_path;
+
+void use_stick(const char* stick)
+{
+    snprintf(stick_path, sizeof stick_path, "%s", stick);
+}
+
+/* Linux stops all writing to a FAT drive when it meets a file whose end is missing, even to delete that very file. */
+int stay_writable(void)
+{
+    struct statvfs drive;
+    if (statvfs(stick_path, &drive) != 0 || ! (drive.f_flag & ST_RDONLY))
+        return 0;
+    const unsigned long keep = MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME | MS_NODIRATIME; /* the same numbers there */
+    const int result = mount("none", stick_path, NULL, MS_REMOUNT | (drive.f_flag & keep), NULL);
+    boot_log("a damaged file closed the stick for writing: %s", result ? strerror(errno) : "open again");
+    return result == 0;
+}
+
+static int once_more(void) /* after a change that failed */
+{
+    const int error = errno;
+    const int result = error == EROFS && stay_writable();
+    errno = error;
+    return result;
+}
+
+static void sync_path(const char* path) /* a file or a folder */
 {
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -92,13 +125,20 @@ void sync_folder(const char* path)
     close(fd);
 }
 
+static void sync_table(void) /* what a sync of any file does at its end, and with this one it is all */
+{
+    Path menu;
+    if (join(menu, stick_path, "autoexec.bin") == 0)
+        sync_path(menu);
+}
+
 static void sync_parent(const char* path)
 {
     Path folder;
     snprintf(folder, sizeof folder, "%s", path);
     char* slash = strrchr(folder, '/');
     if (slash && slash > folder)
-        *slash = 0, sync_folder(folder);
+        *slash = 0, sync_path(folder);
 }
 
 int make_folders(const char* path)
@@ -112,8 +152,8 @@ int make_folders(const char* path)
         {
             const char end = *p;
             *p = 0;
-            if (! exists(part) && mkdir(part, 0777) == 0)
-                sync_parent(part);
+            if (! exists(part) && (mkdir(part, 0777) == 0 || (once_more() && mkdir(part, 0777) == 0)))
+                sync_table(), sync_path(part), sync_parent(part);
             if (! end)
                 break;
             *p = end;
@@ -121,32 +161,55 @@ int make_folders(const char* path)
     return is_folder(path) ? 0 : -1;
 }
 
+int make_way(const char* path)
+{
+    Path folder;
+    snprintf(folder, sizeof folder, "%s", path);
+    *strrchr(folder, '/') = 0;
+    return make_folders(folder);
+}
+
 int move_file(const char* from, const char* to)
 {
-    if (rename(from, to) != 0)
-    {
-        const int error = errno;
+    /* What `to` was stays whole until the new name is on the drive: an open file is not freed. */
+    const int before = is_file(to) ? open(to, O_RDONLY | O_CLOEXEC) : -1;
+    const int result = rename(from, to) == 0 || (once_more() && rename(from, to) == 0) ? 0 : -1;
+    const int error = errno;
+    if (result == 0) /* a renamed file is an empty one until its own sync: its size and place are beside its name */
+        sync_table(), sync_path(to), sync_parent(to), sync_parent(from);
+    else
         boot_log("%s -> %s: %s", from, to, strerror(error));
-        errno = error;
-        return -1;
-    }
-    sync_parent(from);
-    sync_parent(to);
-    return 0;
+    if (before >= 0)
+        close(before);
+    errno = error;
+    return result;
 }
 
 int remove_file(const char* path)
 {
-    if (unlink(path) == 0 || errno == ENOENT)
+    if (unlink(path) == 0 || (once_more() && unlink(path) == 0))
+    {
+        sync_parent(path);
+        return 0;
+    }
+    if (errno == ENOENT)
         return 0;
     boot_log("cannot delete %s: %s", path, strerror(errno));
     return -1;
 }
 
+static int remove_folder(const char* path) /* an empty one */
+{
+    if (rmdir(path) != 0 && (! once_more() || rmdir(path) != 0))
+        return -1;
+    sync_parent(path);
+    return 0;
+}
+
 int remove_tree(const char* path)
 {
     if (! is_folder(path))
-        return exists(path) ? remove_file(path) : 0;
+        return remove_file(path);
     for (int left = 1; left;) /* a FAT folder that changes while it is read can skip entries: read it again */
     {
         Path inner;
@@ -159,7 +222,8 @@ int remove_tree(const char* path)
         {
             if (! strcmp(e->d_name, ".") || ! strcmp(e->d_name, ".."))
                 continue;
-            if (join(inner, path, e->d_name) != 0 || remove_tree(inner) != 0)
+            /* Linux finds no way into a folder whose place on the drive is lost, not even to delete it. */
+            if (join(inner, path, e->d_name) != 0 || ! exists(inner) || remove_tree(inner) != 0)
             {
                 closedir(d);
                 return -1;
@@ -168,7 +232,17 @@ int remove_tree(const char* path)
         }
         closedir(d);
     }
-    return rmdir(path);
+    return remove_folder(path);
+}
+
+void clear_away(const char* inner)
+{
+    Path path, damaged;
+    if (join(path, stick_path, inner) != 0 || ! exists(path) || remove_tree(path) == 0)
+        return;
+    boot_log("%s cannot be deleted. Repair the stick on a computer.", inner);
+    if (join(damaged, stick_path, OWN) == 0 && free_name(damaged, strdupa(damaged), "damaged") == 0)
+        (void) move_file(path, damaged);
 }
 
 void drop_junk(const char* folder, int deep)
@@ -187,7 +261,7 @@ void drop_junk(const char* folder, int deep)
                     drop_junk(path, deep);
             }
             else if (is_junk(e->d_name))
-                (void) unlink(path);
+                (void) remove_file(path);
         }
     closedir(d);
 }
@@ -203,7 +277,7 @@ int remove_empty(const char* path)
     if (count)
         return -1;
     drop_junk(path, 0);
-    return rmdir(path);
+    return remove_folder(path);
 }
 
 void drop_shadow(const char* path)
@@ -219,7 +293,7 @@ void drop_shadow(const char* path)
     const int ours = fread(magic, 1, 4, f) == 4 && magic[0] == 0 && magic[1] == 5 && magic[2] == 0x16 && magic[3] == 7;
     fclose(f);
     if (ours)
-        (void) unlink(shadow);
+        (void) remove_file(shadow);
 }
 
 int free_name(char* to, const char* folder, const char* name)
@@ -251,11 +325,64 @@ int real_name(char* to, size_t size, const char* folder, const char* name)
     return found ? 0 : -1;
 }
 
+typedef struct
+{
+    const char *from, *to;
+    int count;
+} Pair;
+
+static int copy_one(void* to, const char* file, long long size)
+{
+    const Pair* pair = to;
+    Path a, b;
+    (void) size;
+    return join(a, pair->from, file) != 0 || join(b, pair->to, file) != 0 || make_way(b) != 0 || copy_file(a, b) != 0;
+}
+
+int copy_all(const char* from, const char* to)
+{
+    Pair pair = {from, to, 0};
+    if (! is_folder(from))
+        return copy_file(from, to);
+    return make_folders(to) != 0 || walk(from, 12, copy_one, &pair) != 0 ? -1 : 0;
+}
+
+static int compare_one(void* to, const char* file, long long size)
+{
+    Pair* pair = to;
+    Path a, b;
+    Hash one, other;
+    struct stat st;
+    pair->count++;
+    return join(a, pair->from, file) != 0 || join(b, pair->to, file) != 0 || stat(b, &st) != 0 || (long long) st.st_size != size ||
+           hash_file(a, one, NULL) != 0 || hash_file(b, other, NULL) != 0 || memcmp(one, other, sizeof one) != 0;
+}
+
+static int count_one(void* to, const char* file, long long size)
+{
+    (void) file, (void) size;
+    ++*(int*) to;
+    return 0;
+}
+
+int same_content(const char* a, const char* b)
+{
+    Pair pair = {a, b, 0};
+    struct stat st;
+    int count = 0;
+    if (! is_folder(a))
+        return is_file(a) && is_file(b) && stat(a, &st) == 0 && compare_one(&pair, "", (long long) st.st_size) == 0;
+    return is_folder(b) && walk(a, 12, compare_one, &pair) == 0 && walk(b, 12, count_one, &count) == 0 && count == pair.count;
+}
+
 /* ---- contents ---- */
 int out_open(Out* out, const char* path)
 {
     snprintf(out->path, sizeof out->path, "%s", path);
-    out->fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    const int how = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC;
+    out->fd = open(path, how, 0666);
+    if (out->fd < 0 && once_more())
+        out->fd = open(path, how, 0666);
     if (out->fd < 0)
         boot_log("cannot write %s: %s", path, strerror(errno));
     NOTE_UNSYNCED(out->fd);
@@ -282,6 +409,7 @@ int out_write(Out* out, const void* data, size_t size)
 
 int out_close(Out* out)
 {
+    sync_table();
     const int synced = fsync(out->fd);
     NOTE_UNSYNCED(-1);
     const int closed = close(out->fd);
