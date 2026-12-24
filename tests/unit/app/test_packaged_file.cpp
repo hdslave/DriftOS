@@ -65,13 +65,12 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
         CHECK(app::packagedFile(library, {}, name).empty());
         CHECK(app::packagedFile(library, stick, name) == packaged);
 
-        // The launcher says where it started the program: from a copy that it could not move, or from the user's own
-        // folder.
-        ::setenv("BOOTMENU_APP_DIR", (stick / "driftos-app").c_str(), 1);
+        // The launcher says where it started the program, also when that is a folder of another name.
+        ::setenv("BOOTMENU_APP_DIR", (stick / "apps/driftos-test").c_str(), 1);
         CHECK(app::packagedFile(library, stick, name).empty());
-        put(stick / "driftos-app/package.txt", {}, "end\n");
-        put(stick / "driftos-app" / name, {}, "newest table");
-        CHECK(app::packagedFile(library, stick, name) == stick / "driftos-app" / name);
+        put(stick / "apps/driftos-test/package.txt", {}, "end\n");
+        put(stick / "apps/driftos-test" / name, {}, "newest table");
+        CHECK(app::packagedFile(library, stick, name) == stick / "apps/driftos-test" / name);
         CHECK(app::packagedFile(library, {}, name).empty());
         ::unsetenv("BOOTMENU_APP_DIR");
     }
