@@ -105,7 +105,8 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     {
         constexpr float px = 1.6f; // one panel pixel
         const auto ink = p.outlined ? theme::withOpacity(p.accent, 0.5f) : theme::withOpacity(p.text1, 0.3f);
-        dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px}, ink, px, p.noir ? 0 : tk::radiusS);
+        const float foot = p.classic && ! p.driftos ? 4 * px : 0; // clear of SP-16 CLASSIC's lifted strip tab
+        dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px - foot}, ink, px, p.noir ? 0 : tk::radiusS);
     }
     if (! m.midi || m.showMidiSend)
     {

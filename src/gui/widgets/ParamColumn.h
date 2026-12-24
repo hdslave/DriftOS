@@ -33,7 +33,7 @@ struct ParamColumnModel
     std::string_view subReadout{}; // second line below the value track
     std::string_view valueText{};  // replaces the ParamSpec's format (StripOwner, e.g. LFO SPEED in SYNC)
     bool stepped = false;          // discrete list walked by its owner
-    bool compactReadout = false;   // Classic Home: the caption in text-2
+    bool compactReadout = false;   // SP-16 CLASSIC: captions of discrete choices in text-3, other plain ones in text-2
     // The value the engine applies now (ParamSource::liveOf: a modulation or a step lock moving the knob), drawn as a
     // mod tick on the value track while it differs from `value`; the readout stays the set value.
     bool hasLive = false;
@@ -42,7 +42,6 @@ struct ParamColumnModel
     int motionLane = -1;           // the badge's lane (UiCommand motion.open's b)
     bool mappedName = false;       // named MIDI assignment, shown at full caption size
     bool pinned = false;           // keep this parameter on its HOME encoder
-    bool mutedCaption = false;     // use the muted label ink regardless of whether the parameter can be locked
 };
 
 class ParamColumn final : public Widget
