@@ -86,7 +86,8 @@ public:
     // was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& family, const std::string& name, std::string_view payload,
                             bool replace) const;
-    // Deletes preset `name` (a missing one is a failure).
+    // Deletes preset `name` (a missing one is a failure). An older place's preset of that name then counts; the browser
+    // says so. The same goes for rename().
     base::Result<void> remove(const std::string& family, const std::string& name) const;
     // Renames preset `from` to `to` (a change of case only is allowed). False: another preset is named `to`.
     base::Result<bool> rename(const std::string& family, const std::string& from, const std::string& to) const;
