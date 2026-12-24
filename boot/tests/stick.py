@@ -1,6 +1,8 @@
 """Made-up programs, plug-ins and sticks for the launcher's tests."""
 import io
 import struct
+import subprocess
+import tempfile
 import zipfile
 from hashlib import sha256
 from pathlib import Path
@@ -86,3 +88,54 @@ def put(folder, files):
 def tree(stick):
     """Every file of the stick with its content."""
     return {str(p.relative_to(stick)): p.read_bytes() for p in sorted(Path(stick).rglob("*")) if p.is_file()}
+
+
+def kernel(version="6.12.1"):
+    """What programs on Linux 6.12 share in kernel/: each file with its .sha256 beside it, as sha256sum writes it."""
+    files = {"zImage-sp16-dtb": b"Linux " + version.encode() * 700, "kexec_ram.ko": b"\x7fELF module " + version.encode() * 300}
+    return {"kernel/" + name: content for name, content in files.items()} | {
+        f"kernel/{name}.sha256": f"{sha256(content).hexdigest()}  {name}\n".encode() for name, content in files.items()}
+
+
+class Fat:
+    """A FAT32 stick in a file. A copy of the file while it is mounted is what a pulled stick has on it. Needs root."""
+    MEGABYTES = 36  # with the smallest clusters there are, the least that is FAT32
+
+    def __init__(self, image, folder):
+        self.image, self.folder = Path(image), Path(folder)
+
+    def format(self):
+        with open(self.image, "wb") as f:
+            f.truncate(self.MEGABYTES << 20)
+        subprocess.run(["mkfs.vfat", "-F", "32", "-s", "1", str(self.image)], check=True, capture_output=True)
+        return self
+
+    def mount(self, how="rw"):
+        self.folder.mkdir(exist_ok=True)
+        subprocess.run(["mount", "-t", "vfat", "-o", f"loop,utf8=1,{how}", str(self.image), str(self.folder)], check=True, capture_output=True)
+        return self
+
+    def unmount(self):
+        subprocess.run(["umount", str(self.folder)], check=True, capture_output=True)
+
+    def copy(self, image):
+        subprocess.run(["cp", "--sparse=always", str(self.image), str(image)], check=True)
+        return Fat(image, self.folder)
+
+    def faults(self):
+        """What a repair would find, except space that belongs to nobody, the rest of a long name that is gone, and the mark of
+        a stick that was not ejected."""
+        said = subprocess.run(["fsck.vfat", "-n", str(self.image)], capture_output=True, text=True, check=False).stdout
+        harmless = ("fsck.fat", "Dirty bit", " Automatically removing", "Free cluster summary", "Reclaimed", "Leaving filesystem",
+                    "There are differences", "Long filename fragment", "  (Maybe the start bit is missing", "This is mostly harmless", "  0x41", "  65:", "  Auto-", "  Not auto", str(self.image))
+        return [line for line in said.splitlines() if line.strip() and not line.startswith(harmless)]
+
+    @staticmethod
+    def why_not():
+        """Why this machine cannot have such a stick, or "" when it can."""
+        with tempfile.TemporaryDirectory() as folder:
+            try:
+                Fat(f"{folder}/image", f"{folder}/stick").format().mount().unmount()
+            except (OSError, subprocess.CalledProcessError) as error:
+                return f"no FAT32 image can be mounted here: {error}"
+        return ""
