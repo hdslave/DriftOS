@@ -48,6 +48,7 @@ struct Location
     bool readOnly = false; // the stock firmware's tree, a stick's TORAIZ folder (UI-315)
     // SampleRoots::olderExternals. "$Lib": olderLibraries, which are listed and searched with the root.
     std::vector<std::filesystem::path> olderRoots {};
+    std::vector<std::string_view> notSearched {}; // folders of the root with none of the user's audio (literals)
 };
 
 struct Entry

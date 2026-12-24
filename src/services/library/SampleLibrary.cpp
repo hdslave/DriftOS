@@ -2,6 +2,7 @@
 #include "services/library/SampleLibrary.h"
 
 #include "base/FileOrder.h"
+#include "base/Names.h"
 #include "base/os/File.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/library/AudioFile.h"
@@ -178,7 +179,8 @@ std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPa
     return out;
 }
 
-// A folder that is a location itself is searched there only, so a file is found once.
+// A folder that is a location itself is searched there only, so a file is found once. A project's own copies are not
+// the library's: its folder is not searched.
 void searchFolder(const std::vector<Location>& locations, const fs::path& folder, const std::string& aliasPath,
                   bool removable, std::string_view text, std::vector<Entry>& out, std::size_t maxResults, int depth,
                   std::stop_token stop)
@@ -192,7 +194,11 @@ void searchFolder(const std::vector<Location>& locations, const fs::path& folder
         const auto path = folder / item.name;
         if (item.folder)
         {
-            if (std::ranges::none_of(locations, [&](const Location& l) { return l.root == path; }))
+            if (! endsWithNoCase(item.name, ".sixteen") && std::ranges::none_of(locations, [&](const Location& l) {
+                    return l.root == path || (l.root == folder && std::ranges::any_of(l.notSearched, [&](auto name) {
+                                                  return base::sameName(name, item.name);
+                                              }));
+                }))
                 searchFolder(locations, path, aliasPath + "/" + item.name, removable, text, out, maxResults, depth + 1,
                              stop);
         }

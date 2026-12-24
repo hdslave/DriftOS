@@ -163,6 +163,20 @@ TEST_CASE("lib.library: text search across every location, hidden names skipped;
     CHECK(resolveSamplePath("$Ext:Stick/deep/er/KICK.aiff", roots) == file); // the pool resolves the same strings
 }
 
+TEST_CASE("lib.library: a search leaves out project folders and the ones a location names", "[library][tree]")
+{
+    Fixture f;
+    const fs::path stick = f.tmp.dir() / "Stick";
+    for (const auto* file : {"kick 1.wav", "Music/data/kick 2.wav", "DATA/driftos/Samples/kick 3.wav", "apps/x/kick 4.wav",
+                             "Sets/Live.SIXTEEN/samples/kick 5.wav"})
+        writeSample(stick / file, 10);
+    services::library::Location location {"$Ext:Stick", stick, {}, true, true};
+    location.notSearched = {"apps", "data"};
+    f.library.addLocation(std::move(location));
+    CHECK(names(f.library.searchNow("kick")) == std::vector<std::string> {"kick 1.wav", "kick 2.wav"});
+    CHECK(f.library.listNow("$Ext:Stick", SortOrder::AToZ).size() == 5); // BROWSE still opens them
+}
+
 TEST_CASE("lib.library: the folders the library had before are listed, counted and searched with it",
           "[library][tree][older-data]")
 {
