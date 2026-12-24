@@ -404,7 +404,7 @@ A note stays put when the step it should move to is full, already plays that pit
 
 With no note selected, knob 1 moves the pads' AREA through the scale and knob 4 rotates the pattern. Hold SHIFT for ROTATE on knob 1 and TRANSPOSE, for every note of the pattern, on knob 4. POLYMETER's knobs are on STEP.
 
-> On the pattern's first step a chord's notes go no earlier than the step, because PLAY starts there. RETRIGGER repeats the whole chord. A note that starts later than the next repeat is heard only after the last one.
+> PLAY starts on the pattern's first step and skips it when it begins early. One note of its chord therefore goes no earlier than the step; the whole chord can. RETRIGGER repeats the whole chord. A note that starts later than the next repeat is heard only after the last one.
 
 ## Copy in Scene Manager {manage}
 
@@ -537,7 +537,7 @@ One choice sets how every linked part plays together. Try it on a kick, snare, c
 
 A named rhythm keeps all its strokes, with accents that follow its long and short gaps. From GROOVE 70% hats, percussion and toms add a soft stroke at the end of its longer gaps. A track you have not used GENERATE on joins the kit already playing.
 
-## Change the beat and keep your own parts {beats}
+## Change the beat, keep your parts {beats}
 
 Every style but ORIGINAL has six named beats and 32 kit seeds, each with its own kick, backbeat, hats and percussion. Morph between any two, around anything you wrote yourself.
 

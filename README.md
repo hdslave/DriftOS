@@ -352,9 +352,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   its length and knob 6 its pitch. Each note of a chord has its own start, length and velocity, as played while
   recording. Drag up or down in the VEL lane to change a velocity. A drag on another chord's stem changes that whole
   chord. Double-tap a note to remove it. Push the rotary to remove the selected note or chord. With no note selected,
-  knob 1 moves the pads' AREA, and SHIFT gives ROTATE on knob 1 and TRANSPOSE for the whole pattern on knob 4. **QUANTIZE** offers grids
-  from 1/1 to 1/32 and 1/8T to 1/32T with swing. **ORIGINAL** brings the played timing back. The separate note
-  starts, the wider QUANTIZE with ORIGINAL and the knobs come from mtslp's [opensp](https://github.com/mtslp/opensp).
+  knob 1 moves the pads' AREA, and SHIFT gives ROTATE on knob 1 and TRANSPOSE for the whole pattern on knob 4.
+  **QUANTIZE** offers grids from 1/1 to 1/32 and 1/8T to 1/32T with swing. **ORIGINAL** brings the played timing back.
+  The separate note starts, the wider QUANTIZE with ORIGINAL and the knobs come from mtslp's
+  [opensp](https://github.com/mtslp/opensp).
   [Zoom, navigation and editing](docs/quest/README.md#edit-notes-in-the-piano-roll)
 - **Recorded motion** from tristantinus's EMBER16: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
