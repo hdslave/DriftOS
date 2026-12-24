@@ -306,6 +306,8 @@ Hold SHIFT first and tap a source step on HOME or SEQUENCE. Keep holding SHIFT w
 
 **SEQUENCE FOLLOW** uses AUTO for following in eight-bar mode and staying put in four. ON follows in either and OFF holds the page. When following, select a bar to pin it and select again to release. A held step keeps the page steady while you edit.
 
+**NOTE TRACKS OPEN IN** in the same list picks STEP or ROLL as the view SEQUENCE opens in on MIDI, External Synth and PLUGIN tracks. A drum plug-in's track always opens in ROLL.
+
 ## Track loops and polymeter {poly}
 
 A three-step figure against four beats keeps changing its point of contact with the kick. DriftOS calls independent track cycles POLYMETER.

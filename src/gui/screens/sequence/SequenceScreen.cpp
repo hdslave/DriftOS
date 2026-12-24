@@ -67,6 +67,7 @@
 #include <cstdio>
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace gui::screens
 {
@@ -263,7 +264,12 @@ int segmentAt(RectF r, int count, float x, float y) noexcept
 class SequenceBody final : public Widget, public StripOwner
 {
 public:
-    explicit SequenceBody(const BodyArgs& a) noexcept : host_(a.host) {}
+    explicit SequenceBody(const BodyArgs& a) : host_(a.host)
+    {
+        if (host_ != nullptr) // NOTE TRACKS OPEN IN; GENERATE's STEP button says which view it opens
+            rollMode_ = ! std::exchange(host_->state().sequenceOnStep, false) &&
+                        host_->values().get("seq.noteStart", 0) >= 0.5f;
+    }
 
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
 

@@ -1308,6 +1308,30 @@ TEST_CASE("piano roll: selection lines up across ruler, overlapping notes and ve
     CHECK(outline);
 }
 
+TEST_CASE("SEQUENCE opens a note track in the view NOTE TRACKS OPEN IN names", "[snapshot][roll]")
+{
+    const bool drum = GENERATE(false, true), roll = GENERATE(false, true);
+    CAPTURE(drum, roll);
+    RollFixture f(drum ? 36 : -1);
+    auto& shell = *f.fx.shell;
+    const auto onRoll = [&] { return f.textPresent("ZOOM +"); };
+    f.fx.values.set("seq.noteStart", 0, roll ? 1.0f : 0.0f);
+    CHECK(onRoll() == drum); // the open screen stays as it is
+    REQUIRE(shell.open("home"));
+    REQUIRE(shell.open("track.sequence"));
+    CHECK(onRoll() == (drum || roll));
+    REQUIRE(shell.open("track.generate"));
+    f.fx.settle();
+    f.tap(1204, 180); // GENERATE's STEP button
+    REQUIRE(shell.current().id == "track.sequence");
+    CHECK(onRoll() == drum);
+    REQUIRE(shell.open("home")); // that was for once
+    REQUIRE(shell.open("track.sequence"));
+    CHECK(onRoll() == (drum || roll));
+    f.seq.noteTrack = false; // a SAMPLE track has its steps only
+    CHECK_FALSE(onRoll());
+}
+
 TEST_CASE("piano roll: clipped notes and close neighbours in a later bar", "[roll]")
 {
     gui::PianoRollModel m;

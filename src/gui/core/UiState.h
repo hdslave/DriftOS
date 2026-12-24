@@ -107,6 +107,7 @@ struct UiState
     std::uint64_t stepGesture = 0;
     int stepHeld = 0;   // 1–16 for the held step shown in the knob strip, 0 = none
     bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
+    bool sequenceOnStep = false;      // the next SEQUENCE opens on STEP, whatever NOTE TRACKS OPEN IN says
     base::BarSelection bars;
     int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
     int generateTab = 0;       // GENERATE's last tab: the screen opens on it again

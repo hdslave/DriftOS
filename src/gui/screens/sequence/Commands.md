@@ -24,6 +24,10 @@ Hold SHIFT before tapping the source step key, then tap one or more destination 
 The target takes the trigger, timing, velocity, retrigger settings and locks with their end modes. A blank
 source clears those values. Releasing SHIFT ends the copy. Hold the step before SHIFT for the lock controls.
 
+UTILITY › PLAYBACK › NOTE TRACKS OPEN IN (`seq.noteStart`) picks the view a note track opens in, STEP by default. A drum
+plug-in's track always opens in ROLL. On the others GENERATE's STEP button opens STEP once whatever the setting
+(`UiState::sequenceOnStep`).
+
 ### ROLL
 
 On MIDI, External Synth and PLUGIN tracks, tap ROLL in STEP | ROLL | GENERATE to see stored triggers and NOTE locks.
