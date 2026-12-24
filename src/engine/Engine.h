@@ -163,6 +163,7 @@ struct UiFeed
     std::array<std::uint16_t, base::kTracks> genPlayed{}, genRolls{};
     bool genBarReady = false;
     int genPerformance = 0; // 1 queued, 2 fill playing, 3 caught
+    std::uint32_t genPerformancesEnded = 0;   // goes up when STOP, a scene or a pattern ends JAM's gestures
     std::uint64_t genSeed = 0, genStarts = 0; // GENERATE's chaos: the session seed and the transport starts since prepare
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
@@ -521,7 +522,8 @@ private:
     std::uint16_t stepProducers() noexcept;
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
-    void midiFxPluginOut(const notes::mfx::Ev&) noexcept;
+    // transpose: how much of the key is TRANSPOSE that the plug-in adds itself.
+    void midiFxPluginOut(const notes::mfx::Ev&, int transpose) noexcept;
     int midiFxPluginTranspose(int track) const noexcept;
     void midiFxEndDue(int track, int frame) noexcept; // −1 = every track
     void midiFxEndPluginNotes(int track, int frame, bool heldOnly = false) noexcept; // −1 = every track

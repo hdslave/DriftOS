@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace gui
@@ -223,7 +224,8 @@ public:
         t.textureBytes = 0;
         t.textureAllocs = 0;
         t.vertexBytes = 0;
-        const auto kind = damage_.compute(list, w_, h_, backing_ == Backing::Backdrop);
+        const bool namesApart = backing_ == Backing::Backdrop;
+        const auto kind = damage_.compute(list, w_, h_, namesApart);
         if (kind == FrameDamage::Kind::None)
         {
             // An off-screen command can move the name commands in the list without changing the window.
@@ -308,8 +310,26 @@ public:
             readBackBuffer(*xrgb);
         else if (raw != nullptr && ! afterShow)
             readBands(*raw, false);
+        // All of the window is copied, but the rest of it is as it was.
+        std::array<hal::Rect, DamageTracker::kMaxRects + kMaxMarqueesOnTop> changed;
+        std::size_t changes = 0;
+        const auto change = [&](const IRect& r)
+        {
+            if (changes < changed.size())
+                changed[changes] = {r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0};
+            ++changes;
+        };
+        if (sameBg && (includeNames || (! namesApart && kind != FrameDamage::Kind::Marquees)))
+        {
+            for (const auto& r : damage_.changed())
+                change(r);
+            for (std::size_t i = 0; includeNames && i < marqueeCount_; ++i)
+                change(nameArea(i));
+            if (changes > changed.size())
+                changes = 0; // all of it
+        }
         const double b = nowMs();
-        surface_.present({}); // waits for vsync where the platform does
+        surface_.present({changed.data(), changes}); // waits for vsync where the platform does
         t.rasterMs = b - a;
         t.presentMs = nowMs() - b;
         if (afterShow)
@@ -434,11 +454,16 @@ private:
             mark(r.y0, r.y1);
         if (includeNames)
             for (std::size_t i = 0; i < marqueeCount_; ++i)
-            {
-                const auto& r = damage_.commandBounds()[marqueeIndices_[i]];
-                mark(static_cast<int>(std::floor(r.y * atlas_.scale())) - 1,
-                     static_cast<int>(std::ceil(r.bottom() * atlas_.scale())) + 1);
-            }
+                mark(nameArea(i).y0, nameArea(i).y1);
+    }
+
+    // Where a name drawn over the backdrop can have ink, with a pixel around it.
+    IRect nameArea(std::size_t i) const noexcept
+    {
+        const auto& r = damage_.commandBounds()[marqueeIndices_[i]];
+        const float s = atlas_.scale();
+        return {static_cast<int>(std::floor(r.x * s)) - 1, static_cast<int>(std::floor(r.y * s)) - 1,
+                static_cast<int>(std::ceil(r.right() * s)) + 1, static_cast<int>(std::ceil(r.bottom() * s)) + 1};
     }
 
     bool drawnSince(std::uint64_t serial) const noexcept
@@ -983,6 +1008,56 @@ private:
         }
     }
 
+    // Where a bar's quad ends for an edge at `at`: with the pixels that the edge goes through (whose centres are less
+    // than half a pixel outside), and none beyond an edge that lies between two pixels. A column of a curve is one
+    // pixel wide: with a margin each side, the shader would work out three pixels for it and draw one.
+    static float reach(float at, float outward) noexcept
+    {
+        const auto whole = static_cast<float>(static_cast<int>(at + 0.5f));
+        return std::abs(at - whole) < 1.0f / 512 ? whole : at + outward * 0.625f;
+    }
+
+    // An Op::Fills: every bar as quad() has a fill without a radius, but for the reach of its margins.
+    void bars(std::span<const Bar> bars, float ox, float oy, const IRect* region)
+    {
+        const float s = atlas_.scale();
+        constexpr int corners[kQuadIndices] = {0, 1, 2, 2, 1, 3}; // as quad() has them without an index buffer
+        const auto count = static_cast<std::size_t>(indexed_ ? kQuadVertices : kQuadIndices);
+        const auto first = verts_.size();
+        verts_.resize(first + bars.size() * count);
+        auto* out = verts_.data() + first;
+        constexpr float kAnywhere = std::numeric_limits<float>::max();
+        const float fromX = region != nullptr ? static_cast<float>(region->x0) : -kAnywhere,
+                    fromY = region != nullptr ? static_cast<float>(region->y0) : -kAnywhere,
+                    toX = region != nullptr ? static_cast<float>(region->x1) : kAnywhere,
+                    toY = region != nullptr ? static_cast<float>(region->y1) : kAnywhere;
+        for (const auto& bar : bars)
+        {
+            const float x0 = ox + bar.rect.x * s, y0 = oy + bar.rect.y * s;
+            const float hw = bar.rect.w * s * 0.5f, hh = bar.rect.h * s * 0.5f;
+            const float left = reach(x0, -1), top = reach(y0, -1);
+            const float right = reach(x0 + 2 * hw, 1), bottom = reach(y0 + 2 * hh, 1);
+            if (left >= toX || right <= fromX || top >= toY || bottom <= fromY)
+                continue;
+            const float cx = x0 + hw, cy = y0 + hh;
+            const auto corner = [&](float x, float y) -> Vertex
+            {
+                return {x, y, -1, -1, x - cx, y - cy, hw, hh, 0, 0,
+                        {static_cast<std::uint8_t>(bar.argb >> 16), static_cast<std::uint8_t>(bar.argb >> 8),
+                         static_cast<std::uint8_t>(bar.argb), static_cast<std::uint8_t>(bar.argb >> 24)}, 0};
+            };
+            const Vertex four[kQuadVertices] = {corner(left, top), corner(right, top), corner(left, bottom),
+                                                corner(right, bottom)};
+            if (indexed_)
+                std::ranges::copy(four, out);
+            else
+                for (std::size_t i = 0; i < count; ++i)
+                    out[i] = four[corners[i]];
+            out += count;
+        }
+        verts_.resize(static_cast<std::size_t>(out - verts_.data()));
+    }
+
     struct Batch
     {
         int first = 0, count = 0;
@@ -1097,6 +1172,13 @@ private:
                             }
                     }
                 });
+                continue;
+            }
+            if (c.op == DrawCmd::Op::Fills)
+            {
+                if (visible(ox + c.rect.x * s - 1, oy + c.rect.y * s - 1, ox + c.rect.right() * s + 1,
+                            oy + c.rect.bottom() * s + 1))
+                    bars(list.barsOf(c), ox, oy, region);
                 continue;
             }
             const float x0 = ox + c.rect.x * s, y0 = oy + c.rect.y * s;

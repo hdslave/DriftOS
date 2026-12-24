@@ -25,6 +25,7 @@ struct Autosave::Job
     std::shared_ptr<const model::Project> snapshot;
     fs::path file;
     SaveOptions options;
+    std::function<Result<void>()> record; // Config::recordUntitled, for a project without a file
     edit::DirtyChunks taken;
     bool full = false;
     bool source = false;        // of an import never saved: its source files go along
@@ -44,6 +45,8 @@ struct Autosave::Job
             result = saveBundle(*snapshot, file, options);
             sourceLeftOut = result.ok();
         }
+        if (result && record)
+            result = record();
         done.store(true, std::memory_order_release);
     }
     void runInBackground()
@@ -207,6 +210,8 @@ std::shared_ptr<Autosave::Job> Autosave::prepare()
     copying_ = false;
     job->file = file();
     job->full = full_;
+    if (bundle_.empty())
+        job->record = config_.recordUntitled;
     job->taken = pending_;
     job->options.dirty = full_ ? Dirty::all() : Dirty {pending_.project, pending_.scenes};
     if (! recordingsFrom_.empty())
@@ -305,6 +310,12 @@ void Autosave::waitForWrite()
         job_->join();
         finish();
     }
+}
+
+void Autosave::hurry(bool on) noexcept
+{
+    if (job_)
+        job_->pace.hurry(on);
 }
 
 void Autosave::refreshBase() { base_ = stampOf(bundle_); }

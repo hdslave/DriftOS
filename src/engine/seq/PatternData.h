@@ -11,6 +11,7 @@
 #include "base/Limits.h"
 #include "base/PluginClips.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/seq/KitSteps.h"
 #include "model/Enums.h"
 #include "model/FollowRule.h"
 #include "model/PatternMidiProgram.h"
@@ -86,6 +87,7 @@ struct PatternData
     std::uint16_t clipTracks = 0;
     std::array<std::span<const base::PluginLane>, base::kTracks> clips {};
     std::uint16_t tracksWithSteps = 0;
+    KitSteps steps{}; // the same triggers folded into one bar, for MY PARTS
 
     const notes::LockSet* lockOf(const StepCell& c) const noexcept
     {

@@ -1680,6 +1680,40 @@ TEST_CASE("Touch Arp: a plug-in gets one matched release when stopped", "[midifx
     CHECK(f.ons().empty());
     f.r.e->setInstrument(0, 0, nullptr);
 }
+TEST_CASE("Touch Arp: TRANSPOSE moves its notes on a plug-in that adds it itself, as it moves the pads",
+          "[midifx][ribbon][plugin][transpose]")
+{
+    const bool takes = GENERATE(false, true);
+    CAPTURE(takes);
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.track().midi.notes = {60, 4, 7, 0};
+    f.track().seq.transpose = 5;
+    Recorder rec(*f.r.e);
+    rec.takes = takes;
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    engine::notes::LiveNote pad;
+    pad.velocity = 100;
+    REQUIRE(f.r.e->router().pushLive(pad));
+    f.r.blocks(1);
+    pad.velocity = 0;
+    REQUIRE(f.r.e->router().pushLive(pad));
+    f.r.blocks(4);
+    const auto pads = rec.of(NoteKind::On);
+    REQUIRE(pads.size() == 1);
+    auto& ribbon = armStrip(f);
+    ribbon.onStrip(127, true);
+    f.r.blocks(1);
+    ribbon.onStrip(0, false);
+    f.r.blocks(120);
+    const auto on = rec.of(NoteKind::On), off = rec.of(NoteKind::Off);
+    REQUIRE(on.size() == 2);
+    // Both leave without TRANSPOSE: the plug-in adds it to both, or a live note has none.
+    CHECK((on[1].e.semitones - pads[0].e.semitones) % 12 == 0);
+    CHECK(off.back().e.semitones == on[1].e.semitones);
+    f.r.e->setInstrument(0, 0, nullptr);
+}
 TEST_CASE("Touch Arp: a plug-in note's Off lands exactly at its gate at the fastest settings", "[midifx][ribbon][plugin]")
 {
     Fx f;

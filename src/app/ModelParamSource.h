@@ -39,6 +39,8 @@ public:
     void setTrackTypeGuard(std::function<bool(int, int)> guard) { trackTypeGuard_ = std::move(guard); }
     void setFallback(gui::ParamSource* f) noexcept { fallback_ = f; }
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // GENERATE's beats: true while the screen sets only the selected track's part of the kit.
+    std::function<bool()> generatePart;
     // MUTE / SOLO MEMORY: where track.mute / track.solo edits go (unset: the tracks' own flags). Either way they read
     // as the engine plays them in the current pattern: the track's flag or the pattern's.
     std::function<model::mutes::Memory()> muteMemory;
@@ -76,6 +78,7 @@ public:
     int motionLane(std::string_view key, std::uint16_t scope, int& mark) const override;
 
 private:
+    void setKit(const params::ParamSpec&, base::Scope, double value, std::uint64_t gesture = 0);
     // The catalogue parameter's lock at a 1-based step of the current pattern (null: none, or not a track lock).
     const model::StepLock* lockAt(const params::ParamSpec&, std::uint16_t scope, int step) const;
     edit::CommandBus& bus_;

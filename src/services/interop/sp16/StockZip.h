@@ -39,5 +39,7 @@ base::Result<std::vector<ZipEntry>> readZip(std::span<const std::byte> bytes, st
 // A non-empty suffix is case insensitive and must identify at most one entry.
 base::Result<std::vector<ZipEntry>> readZipEntries(std::span<const std::byte> bytes, std::size_t maxEntryBytes,
                                                    std::string_view suffix);
+// The entries' names alone: none for a damaged file.
+std::vector<std::string> zipNames(std::span<const std::byte> bytes);
 base::Result<std::vector<std::byte>> writeZip(std::span<const ZipEntry> entries);
 } // namespace services::interop::sp16

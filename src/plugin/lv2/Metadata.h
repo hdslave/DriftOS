@@ -31,6 +31,7 @@ struct Port
 struct Description
 {
     std::string uri, name, bundle, binary;
+    std::string version; // "minorVersion.microVersion"; "" = the bundle gives neither
     std::vector<Port> ports;
     std::vector<std::string> required;
     bool instrument = false, effect = false, notes = false, worker = false;

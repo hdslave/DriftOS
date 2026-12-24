@@ -611,6 +611,22 @@ TEST_CASE("bridge: 2000 MODE switches every SAMPLE track to linear interpolation
     CHECK_FALSE(e->sources().envelopes().mode2000());
 }
 
+TEST_CASE("bridge.param: BEAT and MORPH TO reach the last kit seed", "[engine][generative][beat]")
+{
+    auto e = makeEngine();
+    const auto scope = trackScope(1, 6);
+    const auto& g = e->sequencer().generative(1, 6);
+    REQUIRE(engine::bridge::applyParam(*e, ParamId::SeqGenOn, scope, 1.0f));
+    for (const auto& [value, beat] :
+         {std::pair{5.0f, 5}, std::pair{6.0f, 6}, std::pair{37.0f, 37}, std::pair{90.0f, 37}})
+    {
+        REQUIRE(engine::bridge::applyParam(*e, ParamId::SeqGenBeat, scope, value));
+        CHECK(g.beat == beat);
+        REQUIRE(engine::bridge::applyParam(*e, ParamId::SeqGenNextBeat, scope, value));
+        CHECK(g.nextBeat == beat);
+    }
+}
+
 TEST_CASE("bridge.param: GROOVE bypasses and restores a track's patch", "[engine][generative][groove]")
 {
     auto e = makeEngine();

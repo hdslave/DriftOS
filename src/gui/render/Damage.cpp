@@ -5,6 +5,7 @@
 #include "gui/theme/Theme.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -37,6 +38,26 @@ inline std::uint32_t bits(float f) noexcept
     std::uint32_t u;
     std::memcpy(&u, &f, 4);
     return u;
+}
+// Of thousands of them in a frame: words of 32 bits, which is what the unit multiplies in one go. Each goes into two
+// sums that turn as they go.
+std::uint64_t barsHash(std::span<const Bar> bars) noexcept
+{
+    std::uint32_t a = 0x9E3779B9u, b = 0x85EBCA6Bu;
+    const auto take = [&a, &b](std::uint32_t word)
+    {
+        a = std::rotl(a ^ word * 0xCC9E2D51u, 13) * 0x1B873593u;
+        b = std::rotl(b + word, 7) * 0xE6546B65u;
+    };
+    for (const auto& bar : bars)
+    {
+        take(bits(bar.rect.x));
+        take(bits(bar.rect.y));
+        take(bits(bar.rect.w));
+        take(bits(bar.rect.h));
+        take(bar.argb);
+    }
+    return mix(bars.size(), static_cast<std::uint64_t>(a) << 32 | b);
 }
 } // namespace
 
@@ -170,6 +191,8 @@ std::uint64_t FrameDiff::contentHash(const DrawList& list, const DrawCmd& c) noe
         h = mix(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(c.image)));
         h = mix(h, static_cast<std::uint64_t>(c.image->width) << 32 | c.image->height);
     }
+    if (c.op == DrawCmd::Op::Fills)
+        h = mix(h, barsHash(list.barsOf(c)));
     if (c.op == DrawCmd::Op::Text)
     {
         if (c.textClip.active())
@@ -198,6 +221,7 @@ RectF FrameDiff::bounds(const DrawList& list, const DrawCmd& c) const noexcept
     switch (c.op)
     {
     case DrawCmd::Op::Fill:
+    case DrawCmd::Op::Fills:
         return {c.rect.x - aa, c.rect.y - aa, c.rect.w + 2 * aa, c.rect.h + 2 * aa};
     case DrawCmd::Op::Stroke:
     {
@@ -417,6 +441,7 @@ FrameDamage::Kind FrameDamage::compute(const DrawList& list, int width, int heig
         h_ = height;
     }
     const bool forcedFull = ! enabled_ || list.invalidatedAll();
+    most_ = false;
     const auto noBackdropDamage = diff_.diff(list, tracker_, ! forcedFull && hasBackdrop) ? Kind::Marquees : Kind::None;
     sceneUnchanged_ = ! forcedFull && list.invalidated().empty() && diff_.sceneUnchanged();
     if (forcedFull)
@@ -439,6 +464,8 @@ FrameDamage::Kind FrameDamage::compute(const DrawList& list, int width, int heig
             return noBackdropDamage;
         if (static_cast<float>(pixels_) <= kFullShare * static_cast<float>(total))
             return Kind::Partial;
+        most_ = true;
+        changed_.swap(rects_);
     }
     rects_.assign(1, IRect{0, 0, width, height});
     pixels_ = total;

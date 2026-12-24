@@ -93,9 +93,11 @@ struct ImageRig : meterrig::Rig
     {
         std::vector<gui::RectF> out;
         for (const auto& c : dl.commands())
-            if (c.op == gui::DrawCmd::Op::Fill && c.argb == ink && c.rect.x > 700 && c.rect.x < 990 &&
-                c.rect.y > 280 && c.rect.bottom() < 550)
-                out.push_back(c.rect);
+            if (c.op == gui::DrawCmd::Op::Fills)
+                for (const auto& bar : dl.barsOf(c))
+                    if (bar.argb == ink && bar.rect.x > 700 && bar.rect.x < 990 && bar.rect.y > 280 &&
+                        bar.rect.bottom() < 550)
+                        out.push_back(bar.rect);
         return out;
     }
     // How far a trace goes from the middle of its lane.

@@ -356,6 +356,7 @@ struct ScopeRig : Rig
     double at = 0.0;
     bool analysing = false, plot = false;
     bool preview = false; // STEREO IMAGE is open, not the page itself
+    bool flowing = true;  // the engine hands samples over
 
     void play(int frames, bool open = true)
     {
@@ -376,7 +377,7 @@ struct ScopeRig : Rig
             auto& scope = host.engine().signalScope();
             for (engine::mix::ScopeChunk c; scope.chunks().pop(c);)
                 ;
-            for (int k = 0; k < 11 && scope.active(); ++k)
+            for (int k = 0; k < 11 && flowing && scope.active(); ++k)
             {
                 std::array<float, engine::kBlockFrames> x {}, y {};
                 for (std::size_t i = 0; i < x.size(); ++i, ++at)
@@ -558,6 +559,118 @@ TEST_CASE("OSCILLOSCOPE views: PHASE measures the pair, a held picture too", "[m
     REQUIRE(v.offsetValid);
     CHECK(v.offsetMs == Catch::Approx(1000.0 * 100.0 / 44100.0).margin(0.005));
     CHECK(v.correlated[0]);
+}
+
+TEST_CASE("OSCILLOSCOPE views: PHASE's measuring takes some frames, and ends right whatever comes in between",
+          "[meter][scope]")
+{
+    const auto chord = [](double n)
+    {
+        double x = 0.0;
+        for (const double hz : {61.0, 147.3, 338.1, 911.7, 1733.9})
+            x += 0.12 * std::sin(6.283185307179586 * hz * n / 44100.0 + hz);
+        return static_cast<float>(x);
+    };
+    const auto late = [](double samples) { return Catch::Approx(1000.0 * samples / 44100.0).margin(0.005); };
+    const auto open = [&](ScopeRig& r) -> const gui::screens::ScopeView&
+    {
+        r.router.values().set("meter.scope2", 0, 1.0f);
+        r.router.values().set("meter.scopeView", 0, 2.0f);
+        r.a = chord;
+        r.b = [&](double n) { return chord(n - 60.0); };
+        const auto& v = r.scope();
+        while (v.total - v.first < 12288)
+            r.play(1);
+        return v;
+    };
+    // It begins in the frame that has samples enough (sooner, there would be older ones among them) and has 19 pieces
+    // for this pair, two a frame.
+    constexpr int frames = 10;
+    {
+        ScopeRig r;
+        const auto& v = open(r);
+        r.play(frames - 1);
+        CHECK_FALSE(v.offsetValid);
+        r.play(1);
+        CHECK(v.offsetMs == late(60.0));
+        CHECK(v.offsetValid);
+        CHECK(v.phaseValid);
+        // Again every 250 ms, not as soon as it is done: every 16 of these frames.
+        r.b = [&](double n) { return chord(n - 60.0 - 0.0001 * n); };
+        int readings = 0;
+        for (int f = 0; f < 160; ++f)
+        {
+            const float last = v.offsetMs;
+            r.play(1);
+            readings += v.offsetMs != last ? 1 : 0;
+        }
+        CHECK(readings >= 9);
+        CHECK(readings <= 11);
+        // One of the two falls silent: there is nothing to compare.
+        r.b = [](double) { return 0.0f; };
+        r.play(60);
+        CHECK_FALSE(v.offsetValid);
+        CHECK_FALSE(v.phaseValid);
+    }
+    // The samples stop in the middle of it, or HOLD does: it is finished, of what was heard until then.
+    for (int into = 0; into <= frames; into += 2)
+    {
+        CAPTURE(into);
+        ScopeRig r;
+        const auto& v = open(r);
+        r.play(into);
+        r.flowing = false;
+        r.play(frames);
+        CHECK(v.offsetValid);
+        CHECK(v.offsetMs == late(60.0));
+    }
+    for (int into = 0; into <= frames; into += 2)
+    {
+        CAPTURE(into);
+        ScopeRig r;
+        auto& values = r.router.values();
+        const auto& v = open(r);
+        r.play(into);
+        r.router.command({"meter.holdScope", 0, 0, 0});
+        REQUIRE(v.held);
+        CHECK(v.offsetValid == (into == frames));
+        for (int f = 0; f < frames; ++f)
+        {
+            const bool had = v.offsetValid;
+            const auto drawn = v.serial;
+            r.play(1);
+            CHECK((v.serial != drawn || v.offsetValid == had)); // a reading that comes is drawn
+        }
+        CHECK(v.offsetValid);
+        CHECK(v.offsetMs == late(60.0));
+        const auto still = v.serial;
+        r.play(20);
+        CHECK(v.serial == still); // and then nothing more is drawn
+        // Let go with other signals, and an input changed in the middle of the next: only the new pair's comes.
+        r.router.command({"meter.holdScope", 0, 0, 0});
+        r.b = [&](double n) { return chord(n - 100.0); };
+        r.play(1);
+        CHECK_FALSE(v.offsetValid);
+        for (int f = 0; f < 60; ++f)
+        {
+            r.play(1);
+            if (v.offsetValid)
+                REQUIRE(v.offsetMs == late(100.0));
+        }
+        CHECK(v.offsetValid);
+        r.play(into);
+        values.set("meter.scope2", 0, 5.0f);
+        r.b = [&](double n) { return chord(n - 30.0); };
+        r.play(4);
+        CHECK_FALSE(v.offsetValid);
+        for (int f = 0; f < 60; ++f)
+        {
+            r.play(1);
+            if (v.offsetValid)
+                REQUIRE(v.offsetMs == late(30.0));
+        }
+        CHECK(v.offsetValid);
+    }
 }
 
 TEST_CASE("OSCILLOSCOPE views: STEREO IMAGE's small picture gets the samples, measures no PHASE and lets HOLD go",

@@ -47,7 +47,7 @@ Found removableRoot(const fs::path& mount)
     if (isDir(stock))
         return {stock, true};
     const auto old = mount / kStockFolderOld / "Samples";
-    if (isDir(old) && ! isDir(mount / kStockFolder))
+    if (isDir(old)) // also beside a new folder without samples, which a project saved for the stock app makes
         return {old, true};
     return {mount, false};
 }

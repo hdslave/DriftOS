@@ -223,6 +223,7 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createGles2()
     const hal::Size size {w, h};
     target.size = [size] { return size; };
     target.rgb565 = true;
+    target.showing = pages == 2 ? hal::Showing::Flipped : hal::Showing::AtOnce;
     auto s = gl::makeEglSurface(target, kVivanteFb);
     if (s)
         note_ = std::string("GLES2 ") + kVivanteFb.flavour + (pages == 2 ? ", 2 pages" : ", 1 page");
@@ -260,6 +261,12 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createSoft()
     note_ = "soft RGB565";
     return std::unique_ptr<hal::RenderSurface>(std::make_unique<FbSoftSurface>(
         fb_, map, fix.smem_len, static_cast<int>(fix.line_length / sizeof(std::uint16_t)), size_));
+}
+
+bool Imx6Display::waitForRefresh() noexcept
+{
+    int arg = 0;
+    return fb_ >= 0 && ! window_ && ::ioctl(fb_, FBIO_WAITFORVSYNC, &arg) == 0;
 }
 
 void Imx6Display::setBacklight(float level01)

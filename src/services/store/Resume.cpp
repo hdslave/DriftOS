@@ -107,12 +107,25 @@ Result<void> Resume::write(const Record& r) const
     return AtomicWriter::writeFileAtomically(resumeFile(), std::span<const std::byte>(bytes.data(), bytes.size()));
 }
 
-void Resume::quarantine()
+fs::path Resume::quarantine()
 {
+    const auto rec = read();
+    const auto untitled = Autosave::fileFor(config_.autosaveDir, "Untitled", true);
+    const bool only = rec && rec->project.empty() && rec->untitledAutosave && hasProject(untitled);
     std::error_code ec;
     fs::create_directories(crashedDir(), ec);
     replaceMove(resumeFile(), crashedDir() / "resume.cbor");
-    replaceMove(copyBundle(), crashedDir() / "resume.sixteen");
+    const auto kept = crashedDir() / "resume.sixteen";
+    if (! only)
+    {
+        replaceMove(copyBundle(), kept);
+        return {};
+    }
+    // A project without a file is nowhere but in its autosave copy, which the new project's would replace. It is not
+    // deleted when it cannot be moved (a full disk): the caller may find it a place.
+    fs::remove_all(kept, ec);
+    fs::rename(untitled, kept, ec);
+    return ec ? untitled : kept;
 }
 
 StartupDecision Resume::atStartup(bool resumeEnabled)
@@ -121,14 +134,15 @@ StartupDecision Resume::atStartup(bool resumeEnabled)
     StartupDecision d;
     std::error_code ec;
     auto rec = read();
+    if (rec)
+        d.identity = rec->project;
     if (fs::exists(guardDir(), ec))
     {
-        quarantine();
+        d.setAside = quarantine();
         fs::remove_all(guardDir(), ec);
         fs::remove(watchMarker(), ec);
         d.crashed = true;
-        d.message = "The last project was not reopened: the program stopped while loading it. Its resume copy was "
-                    "moved to System/crashed. A new project was started.";
+        d.message = "The last project was not reopened because DriftOS stopped while loading it.";
         return d;
     }
     if (fs::exists(watchMarker(), ec))
@@ -139,10 +153,9 @@ StartupDecision Resume::atStartup(bool resumeEnabled)
             ++rec->earlyExits;
             if (rec->earlyExits >= kMaxEarlyExits)
             {
-                quarantine();
+                d.setAside = quarantine();
                 d.crashed = true;
-                d.message = "The last project was not reopened: the program stopped twice soon after opening it. "
-                            "Its resume copy was moved to System/crashed. A new project was started.";
+                d.message = "The last project was not reopened because DriftOS stopped twice soon after opening it.";
                 return d;
             }
             (void) write(*rec);
@@ -151,7 +164,6 @@ StartupDecision Resume::atStartup(bool resumeEnabled)
     if (! resumeEnabled || ! rec)
         return d;
     d.selection = rec->selection;
-    d.identity = rec->project;
     if (rec->project.empty())
     {
         if (rec->untitledAutosave)
@@ -266,6 +278,14 @@ Result<void> Resume::updateSelection(const Selection& selection)
     return write(*rec);
 }
 
+Result<void> Resume::recordUntitled()
+{
+    std::lock_guard lock(mutex_);
+    if (const auto old = read(); old && old->project.empty() && old->untitledAutosave)
+        return {};
+    return write({.project = {}, .untitledAutosave = true});
+}
+
 Result<void> Resume::saveForStandby(const fs::path& bundle, const Selection& selection, bool dirty)
 {
     std::lock_guard lock(mutex_);
@@ -281,12 +301,13 @@ Result<void> Resume::saveForStandby(const fs::path& bundle, const Selection& sel
     return {};
 }
 
-void Resume::setAside()
+fs::path Resume::setAside()
 {
     std::lock_guard lock(mutex_);
-    quarantine();
+    auto kept = quarantine();
     std::error_code ec;
     fs::remove(watchMarker(), ec);
+    return kept;
 }
 
 void Resume::forget()
