@@ -280,6 +280,9 @@ class PackageTest(unittest.TestCase):
         with zipfile.ZipFile(self.output / DOCS_NAME) as archive:
             return {name: archive.read(name) for name in archive.namelist()}
 
+    # What was the content of a document that a release up to 0.0.7 put on the stick: boot/src/install/manuals.h has its sum.
+    MANUAL = b"audio_filter_return_headroom=0\n"
+
     # Files as they are on the sticks of earlier releases and of the apps DriftOS can take over from, beside a user's own.
     USER_FILES = {
         "Projects/Song/Song.sixteen": b"project", "Projects/Song/Samples/kick.wav": b"project sample",
@@ -294,8 +297,8 @@ class PackageTest(unittest.TestCase):
         "empty": {},
         "0.0.7": {
             BOOT_IMAGE: b"old menu", NAME: b"old app", "Plugins/Test.clap": b"old plug-in",
-            "Plugins/minitonic.clap": b"old name", "PluginDocs/Test-docs/README.md": b"old docs",
-            f"{NAME}-data/{NAME}-docs/INSTALL.txt": b"old notes",
+            "Plugins/minitonic.clap": b"old name", "PluginDocs/Test-docs/README.md": MANUAL,
+            f"{NAME}-data/{NAME}-docs/INSTALL.txt": MANUAL,
             f"{NAME}-data/{NAME}/MIDI/presets.tsv": b"edited presets", f"{NAME}-data/{NAME}/Chords/MIDI.tsv": b"chords",
             f"{NAME}-data/{NAME}/Chords/User.tsv": b"own chords", f"{NAME}-data/{NAME}/System/settings.txt": b"settings",
             f"{NAME}-data/{NAME}/Projects/Old.sixteen": b"older library", **USER_FILES},
@@ -346,7 +349,7 @@ class PackageTest(unittest.TestCase):
         installed |= {f"apps/{NAME}/{LIST}": files[LIST], "Plugins/Test.clap": self.clap}
 
         replaced = {BOOT_IMAGE, NAME, f"apps/{NAME}/{NAME}", f"apps/{NAME}/{LIST}"}
-        manuals = {f"{NAME}-data/{NAME}-docs/INSTALL.txt", "PluginDocs/Test-docs/README.md", "PluginDocs/Mine-docs/README.md"}
+        manuals = {f"{NAME}-data/{NAME}-docs/INSTALL.txt", "PluginDocs/Test-docs/README.md"}
         for name, before in self.STICKS.items():
             for unpacked in (False, True):
                 with self.subTest(stick=name, unpacked=unpacked):
