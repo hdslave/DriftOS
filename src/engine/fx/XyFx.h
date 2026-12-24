@@ -3,7 +3,8 @@
 // It sounds while it is played: a finger on the pad (Touch), the touch strip in XY mode (Strip on; position 0–127 = X
 // and Y together along the diagonal, contact = touch), or for kNudgeSeconds after X or Y changed without a touch (a
 // knob). Released, it fades out to the dry bus over RELEASE (0 = kFadeSeconds; the effect keeps running meanwhile, so a
-// reverb or a delay rings out) — unless HOLD is on: then the last position keeps sounding until HOLD goes off. Engaging
+// reverb or a delay rings out) — unless HOLD is on: then the last position keeps sounding until HOLD goes off (the touch
+// strip's own HOLD key does the same for a lift of the strip, apart from this HOLD). Engaging
 // is a kFadeSeconds crossfade from the dry bus; DRY / WET (Mix) scales the effect's share on top of the effect's own
 // MIX knob. The effects' options (FILTER TYPE / SLOPE, DELAY SYNC) arrive as XyField::Option. Silent and settled,
 // the effect is disabled (no processing, its tails dropped) and the hook only measures the bus.
@@ -169,10 +170,12 @@ public:
 
     // Audio thread, block start.
     void onField(XyField field, float value, int b = 0) noexcept;
-    void onStrip(int position, bool contact) noexcept; // the strip stream while stripEnabled()
+    void onStrip(int position, bool contact) noexcept; // the strip stream while it plays XY FX (STRIP, USER2 XY FX)
+    void setStripHold(bool on) noexcept;               // the strip's HOLD key: a lift plays on until it goes off
+    void releaseStrip() noexcept;                      // the strip plays something else now: its HOLD keeps nothing
     void stop() noexcept; // hard STOP: fade to dry and release the current gesture (GATE PLAY's: only when not held)
-    // Held on: a finger on the pad or on the strip, or HOLD's latch (not a release ringing out, nor a knob's moment).
-    bool held() const noexcept { return touch_ || stripTouch_ || (hold_ && latched_); }
+    // Held on: a finger on the pad or on the strip, or a HOLD's latch (not a release ringing out, nor a knob's moment).
+    bool held() const noexcept { return touch_ || stripTouch_ || latched(); }
     void routeOutput(std::uint16_t available, std::uint16_t groupB) noexcept; // before the strips are summed
     int routedTracks() const noexcept { return routedTracks_; } // resolved mask or base::xy::kOutput
     int output() const noexcept { return output_; }
@@ -234,6 +237,8 @@ private:
     void setKnob(int k, float v) noexcept; // 0–5 the first effect, 6–11 a pair's second
     void setDisabled(bool off) noexcept;   // both processors (the second idles unless a pair plays)
     void setContact(bool& contact, bool on) noexcept;
+    void dropStripLatch() noexcept;
+    bool latched() const noexcept { return (hold_ && latched_) || stripLatched_; }
     void roll() noexcept;
     void catchMarble() noexcept
     {
@@ -273,6 +278,7 @@ private:
     float blockSeconds_ = 0.0f, launchGain_ = 1.0f, releaseSeconds_ = 0.0f;
     std::uint32_t marbleSteps_ = 0;
     bool touch_ = false, stripTouch_ = false, hold_ = false, latched_ = false, strip_ = false;
+    bool stripHold_ = false, stripLatched_ = false; // the strip's HOLD key, and the lift it keeps
     int nudgeFrames_ = 0, nudgeLength_ = 28800;    // lint-ok: kNudgeSeconds at 48 kHz until prepare
     float gain_ = 0.0f, gainStep_ = 1.0f / 480.0f; // the wet share's ramp (0 = dry), per frame
     float releaseMs_ = 0.0f, releaseStep_ = 1.0f / 480.0f; // RELEASE and its fall per frame (full share → dry)

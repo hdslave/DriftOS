@@ -714,8 +714,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   chromatic scales and drum maps. The running transport supplies the grid. With playback stopped, the first
   hit sounds immediately and the repeats follow the current tempo.
 - **USER2 XY FX** (UTILITY › PADS & STRIP › TOUCH STRIP): turn it ON and the strip in USER2 mode plays the current
-  XY FX: its position moves X and Y together, as the XY FX screen's STRIP does, and letting go releases it. Other
-  strip modes and USER1 are unchanged.
+  XY FX: its position moves X and Y together, as the XY FX screen's STRIP does, and letting go releases it. With the
+  strip's HOLD on, the effect stays where you left it until HOLD goes off or the strip changes mode (from mtslp's
+  [fork](https://github.com/mtslp/DriftOS)). That holds for the screen's STRIP too, whatever the screen's own HOLD is
+  set to. Other strip modes and USER1 are unchanged.
 - **Touch-strip PITCH on plug-in tracks, and PITCH MODE**. The strip's PITCH now bends PLUGIN tracks too, on a fixed
   ±2 semitones. UTILITY › PADS & STRIP › TOUCH STRIP › PITCH MODE switches between BIPOLAR (the middle is 0,
   ±PITCH RANGE) and UP (the bottom is 0, up to +PITCH RANGE). Plug-in tracks always bend ±2 (UP: 0…+2) whatever PITCH RANGE the samples

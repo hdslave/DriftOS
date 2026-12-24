@@ -1902,3 +1902,152 @@ TEST_CASE("xyfx: a generator tail gives way to a new throw, ECHO off, bypass or 
     CHECK_FALSE(xy.running());
     CHECK_FALSE(xy.rolling());
 }
+
+TEST_CASE("xyfx: the strip's HOLD keeps XY FX on after a lift until it goes off, apart from XY FX's HOLD",
+          "[xyfx][strip-hold]")
+{
+    using engine::mod::RibbonMode;
+    const bool user2 = GENERATE(true, false); // USER2 XY FX, or XY FX's own STRIP
+    CAPTURE(user2);
+    Rig r;
+    const auto& xy = r.e->xyFx();
+    const auto hold = [&](bool on) { REQUIRE(r.b->control(ControlId::RibbonHold, 0, on)); };
+    const auto mode = [&](RibbonMode m) { REQUIRE(r.b->control(ControlId::RibbonMode, static_cast<float>(m))); };
+    const auto play = [&](int position)
+    {
+        r.strip(position, true);
+        r.run(1024);
+        r.strip(position, false);
+        r.run(1024);
+    };
+    r.set(XyField::Effect, static_cast<float>(engine::fxbank::xyIndexOf("NOISE SWEEP")));
+    mode(RibbonMode::User2);
+    if (user2)
+        REQUIRE(r.b->control(ControlId::RibbonUser2Xy, 0, true));
+    else
+        r.set(XyField::Strip, 1);
+
+    play(97);
+    CHECK_FALSE(xy.engaged()); // HOLD off
+    hold(true);
+    CHECK_FALSE(xy.engaged()); // nothing to keep
+    play(97);
+    CHECK(xy.held());
+    CHECK(xy.engaged());
+    CHECK(xy.x() == Catch::Approx(97.0f / 127.0f));
+    CHECK(r.peak() > 0.01f);
+
+    SECTION("HOLD off releases it, and keeps a finger's play")
+    {
+        hold(false);
+        r.run(1024);
+        CHECK_FALSE(xy.held());
+        CHECK_FALSE(xy.running());
+        hold(true);
+        r.strip(80, true);
+        hold(false);
+        r.run(1024);
+        CHECK(xy.engaged());
+        r.strip(80, false);
+        r.run(1024);
+        CHECK_FALSE(xy.running());
+    }
+    SECTION("the two HOLDs are apart")
+    {
+        r.set(XyField::Hold, 1);
+        play(80);
+        r.set(XyField::Hold, 0);
+        r.run(64);
+        CHECK(xy.engaged()); // the strip's
+        r.set(XyField::Hold, 1);
+        play(80);
+        hold(false);
+        r.run(64);
+        CHECK(xy.engaged()); // XY FX's
+        r.set(XyField::Hold, 0);
+        r.run(1024);
+        CHECK_FALSE(xy.running());
+    }
+    SECTION("a play on the pad leaves it on")
+    {
+        r.set(XyField::Touch, 1);
+        r.run(64);
+        r.set(XyField::Touch, 0);
+        r.run(1024);
+        CHECK(xy.engaged());
+    }
+    SECTION("another strip mode releases it")
+    {
+        mode(RibbonMode::Pitch);
+        r.run(1024);
+        CHECK_FALSE(xy.running());
+    }
+    SECTION("so does taking XY FX off the strip, and HOLD stays on for the next play")
+    {
+        const auto taken = [&](bool on)
+        {
+            if (user2)
+                REQUIRE(r.b->control(ControlId::RibbonUser2Xy, 0, on));
+            else
+                r.set(XyField::Strip, on ? 1.0f : 0.0f);
+            r.run(1024);
+        };
+        taken(false);
+        CHECK_FALSE(xy.running());
+        taken(true);
+        play(80);
+        CHECK(xy.engaged());
+    }
+    SECTION("the settings sent again leave it on")
+    {
+        r.set(XyField::Strip, user2 ? 0.0f : 1.0f);
+        r.set(XyField::Hold, 0);
+        mode(RibbonMode::User2);
+        r.run(1024);
+        CHECK(xy.engaged());
+    }
+    SECTION("GATE PLAY's release leaves it on, the second STOP ends it until the next touch")
+    {
+        REQUIRE(r.b->transport(engine::TransportCmd::Play));
+        r.run(1024);
+        REQUIRE(r.b->transport(engine::TransportCmd::HardStop, 1.0));
+        r.run(1024);
+        CHECK(xy.engaged());
+        REQUIRE(r.b->transport(engine::TransportCmd::HardStop));
+        r.run(1024);
+        CHECK_FALSE(xy.running());
+        play(80);
+        CHECK(xy.engaged());
+        r.strip(80, true);
+        REQUIRE(r.b->transport(engine::TransportCmd::HardStop));
+        r.run(1024);
+        r.strip(80, false); // the finger that was down lifts: nothing to keep
+        r.run(1024);
+        CHECK_FALSE(xy.running());
+    }
+}
+
+TEST_CASE("xyfx: XFADER taking the strip lets go of the finger playing XY FX on it", "[xyfx][strip-hold]")
+{
+    const bool held = GENERATE(false, true);
+    CAPTURE(held);
+    Rig r;
+    const auto& xy = r.e->xyFx();
+    const auto xfade = [&](engine::mix::XfField field)
+    { REQUIRE(r.b->control(ControlId::Xfade, 1, false, static_cast<int>(field))); };
+    r.set(XyField::Effect, static_cast<float>(engine::fxbank::xyIndexOf("NOISE SWEEP")));
+    REQUIRE(r.b->control(ControlId::RibbonMode, static_cast<float>(engine::mod::RibbonMode::User2)));
+    REQUIRE(r.b->control(ControlId::RibbonUser2Xy, 0, true));
+    REQUIRE(r.b->control(ControlId::RibbonHold, 0, held));
+    r.strip(97, true);
+    r.run(1024);
+    REQUIRE(xy.engaged());
+    xfade(engine::mix::XfField::Enable);
+    xfade(engine::mix::XfField::Strip);
+    r.strip(97, false); // XFADER's
+    r.run(1024);
+    CHECK(xy.engaged() == held);
+    REQUIRE(r.b->control(ControlId::RibbonHold, 0, false));
+    r.run(1024);
+    CHECK_FALSE(xy.running());
+}

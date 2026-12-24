@@ -229,7 +229,7 @@ bool XyFx::engaged() const noexcept
 void XyFx::stop() noexcept
 {
     catchMarble();
-    latched_ = false;
+    latched_ = stripLatched_ = false;
     nudgeFrames_ = 0;
     hardStopping_ = running_ || touch_ || stripTouch_;
 }
@@ -433,8 +433,8 @@ void XyFx::onField(XyField field, float value, int b) noexcept
             pushXY();
             break;
         case XyField::Strip:
-            if (! on && stripTouch_)
-                onStrip(0, false);
+            if (strip_ && ! on)
+                releaseStrip();
             strip_ = on;
             break;
         case XyField::Release:
@@ -477,7 +477,29 @@ void XyFx::onStrip(int position, bool contact) noexcept
         x_ = y_ = clamp01(static_cast<float>(position) / 127.0f); // along the diagonal
         pushXY();
     }
+    else if (stripTouch_ && stripHold_ && ! hardStopping_)
+        stripLatched_ = true;
     setContact(stripTouch_, contact);
+}
+
+void XyFx::setStripHold(bool on) noexcept
+{
+    stripHold_ = on;
+    if (! on)
+        dropStripLatch();
+}
+
+void XyFx::releaseStrip() noexcept
+{
+    dropStripLatch();
+    setContact(stripTouch_, false);
+}
+
+void XyFx::dropStripLatch() noexcept
+{
+    if (stripLatched_ && rolling_)
+        setLaunchGain(gain_);
+    stripLatched_ = false;
 }
 
 float XyFx::looperAxis(int knob, float otherwise) const noexcept
@@ -686,7 +708,7 @@ void XyFx::roll() noexcept
 {
     // The wet envelope is also the velocity envelope. Turning RELEASE mid-throw
     // changes the slope of both. HOLD and ZERO both preserve speed at the walls.
-    const bool held = (hold_ && latched_) || gravity_ == Gravity::Zero;
+    const bool held = latched() || gravity_ == Gravity::Zero;
     const float oldX = x_, oldY = y_;
     const float dt = held || launchGain_ == 0.0f ? blockSeconds_ : gain_ * releaseSeconds_;
     const float bounce = held ? 1.0f : 0.91f;

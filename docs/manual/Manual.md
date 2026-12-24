@@ -1306,7 +1306,7 @@ The touch strip has dedicated PITCH and REPEAT modes plus USER1 and USER2. Some 
 1. Hold strip **MODE**, then turn an assignable control on its normal page. A free place joins USER1, or USER2 if already selected. Repeat the gesture on the same control to remove it. Each control responds once per hold.
 2. Hold MODE and release without turning to open the editor. Tap a USER bank and choose **ASSIGN**. Select a slot and target or use ADD for a recently moved control. Each bank holds eight.
 3. Set bottom, top, curve, smoothing, direction and active state on the six knobs. With Touch Arp off, tap a meter on PLAY to edit that mapping. Presets leave mappings intact.
-4. In UTILITY > PADS & STRIP, **STRIP ACTS ON** chooses held pads, selected track or all tracks. USER2 XY FX sends that bank to XY. A strip assigned to XFADER or XY can take precedence over scratch or ordinary mapping.
+4. In UTILITY > PADS & STRIP, **STRIP ACTS ON** chooses held pads, selected track or all tracks. USER2 XY FX sends that bank to XY, where the strip's **HOLD** keeps the effect on after you let go. A strip assigned to XFADER or XY can take precedence over scratch or ordinary mapping.
 
 ## Bend, repeat and scratch {repeat}
 
