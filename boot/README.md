@@ -26,7 +26,8 @@ PIONEER DJ SAMPLER/   the user's projects, samples, scenes, renders and MIDI fil
 The rules for all of it are in sp16plugins' [STICK.md](https://github.com/hdslave/sp16plugins/blob/main/STICK.md).
 
 The launcher's own files are in `data/bootmenu/`: `log.txt` with what happened, `replaced/` with what the last update
-replaced, `plugins.txt` with the plug-ins that programs brought, and `update/` while it installs something.
+replaced (at the path it had: `replaced/apps/driftos/`), `plugins.txt` with the plug-ins that programs brought, and `update/`
+while it installs something.
 
 ## Updates
 
@@ -34,20 +35,26 @@ Before the menu, the launcher installs what is in `updates/` ([`src/install/`](s
 
 | In `updates/` | |
 | --- | --- |
-| A ZIP with a `package.txt`, or the folder that Safari made of it | A program goes to `apps/<id>/`, its plug-ins to `Plugins/`. [The release ZIP](../docs/release-zip.md) says what such a ZIP is and what is checked |
-| An older ZIP without the list | One program in `apps/<id>/`, like EMBER16's stick ZIP, or plug-ins. Manuals are left out |
+| A ZIP with a `package.txt`, or the folder that Safari made of it | Programs go to `apps/<id>/`, their plug-ins to `Plugins/`, Linux 6.12 to `kernel/`. [The release ZIP](../docs/release-zip.md) says what such a ZIP is and what is checked |
+| An older ZIP without the list | Programs in `apps/<id>/`, like EMBER16's stick ZIP, plug-ins, or `kernel/`. Manuals are left out |
 | A folder or ZIP of sounds | Goes to `PIONEER DJ SAMPLER/Samples/<name>/` after a yes on the screen. A name that is taken gets a number |
 
 What is installed leaves `updates/`. What cannot be installed stays there, and the menu says why. A `package.txt` at the
 top of the stick is a release that somebody unpacked there to set up a new stick, and is put away in the same way.
 
 Everything is checked and unpacked first. Then a plan with every step is written to `data/bootmenu/update/plan.txt`, and
-only then do names change. If the stick is pulled, the next start either has not begun or finishes the plan.
-[A test](tests/test_updates.py) cuts an install before every single change.
+only then do names change. The plan has a mark for each step that is done. If the stick is pulled, the next start finishes
+the plan from there, or begins again if nothing was done yet. A second copy, `data/bootmenu/plan.bak`, is there in case the
+cut damages the first. FAT32 can be left with one file under two names in between.
+[`twins.c`](src/install/twins.c) says how that is put right. [The tests](tests/test_updates.py) cut an install before every
+single change, and on a real FAT32 stick a second time while the next start repairs it.
+
+A stick that a program made read-only, as EMBER16's USB STOP does, is only opened for writing when there is something to
+install.
 
 DriftOS's settings from before `data/` (`driftos-data/`) move there once. EMBER16's stay in `sp16app-data/` where a
 stick has that folder, because EMBER16's own launcher looks for them there. Manuals that DriftOS releases up to 0.0.7 put
-on the stick are deleted, and nothing that did not come with a release.
+on the stick are deleted by their content ([`manuals.h`](src/install/manuals.h)). Any other document stays.
 
 A name in a ZIP that is not UTF-8 may not be possible on the unit's FAT32 driver. The ZIP is then refused as a whole.
 
