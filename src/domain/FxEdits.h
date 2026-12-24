@@ -28,6 +28,7 @@
 #include "model/Enums.h"
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -39,6 +40,7 @@ struct EffectParamSet;
 
 namespace edit
 {
+class Command;
 class CommandBus;
 }
 
@@ -95,6 +97,9 @@ bool selectFxPlugin(edit::CommandBus&, int slot, int scene, int track, const std
 // Assign a parameter to X (0) or Y (1). LV2 stores its stable port symbol as well. UINT32_MAX clears the axis.
 bool assignFxPluginAxis(edit::CommandBus&, int slot, int scene, int track, int axis, std::uint32_t id,
                         std::string_view symbol = {});
+// The axis cleared if it holds CLAP parameter `id`; null when it does not.
+std::unique_ptr<edit::Command> clearFxPluginAxis(const model::Project&, int slot, int scene, int track, int axis,
+                                                 std::uint32_t id);
 // False when the slot keeps no plug-in, or already holds `stateId` (a slot that holds another type now keeps it too).
 bool recordFxPluginState(edit::CommandBus&, int slot, int scene, int track, const std::string& stateId);
 // `presetRef`: the bundled preset the state came from ("" = none: a user preset, INIT, a state). False when the slot

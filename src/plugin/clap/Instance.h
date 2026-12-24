@@ -81,6 +81,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct clap_plugin_params;
@@ -177,8 +178,8 @@ public:
     bool active() const noexcept { return activated_; }
     // Before the engine has it (active, never installed, no other thread calling it): `blocks` silent blocks on this
     // thread, which is marked as the audio thread meanwhile (CLAP lets a host mark any thread, the main thread
-    // included, while no other thread is it). start_processing, process() with no events, no transport and no steady
-    // time, stop_processing: what a plug-in leaves to its first blocks (lazy set-up, the first touch of its buffers,
+    // included, while no other thread is it). start_processing, process() with no events, a stopped transport and no
+    // steady time, stop_processing: what a plug-in leaves to its first blocks (lazy set-up, the first touch of its buffers,
     // start_processing's own work) happens here, not on the audio thread; the audio thread starts it again on demand.
     // The output is dropped; parameter values it reports reach the cache as process() hands them on; a request_process
     // it makes is dropped. start_processing still runs on the audio thread when it wakes. False when it did not run
@@ -214,6 +215,23 @@ public:
     // Audio thread: lock-free lookup of a parameter's cookie from the latest published ParamSnapshot.
     bool rtParam(clap_id id, RtParamView& out) const noexcept;
     const lv2::Description* lv2Description() const noexcept { return lv2Description_; }
+    // clap.note-name: the plug-in's keys with a name of their own, in its order (a name for every key is left out).
+    // Read after init and again when it says that they changed: noteNamesSerial() counts the readings.
+    struct NoteName
+    {
+        int key = 0;
+        std::string name;
+    };
+    const std::vector<NoteName>& noteNames() const noexcept { return noteNames_; }
+    std::uint32_t noteNamesSerial() const noexcept { return noteNamesSerial_; }
+    // What the plug-in asked the host to forget with params.clear since the last call: the references the project keeps
+    // to a parameter (`flags`: CLAP_PARAM_CLEAR_*). Its queued edits are dropped here (CLAP_PARAM_CLEAR_ALL).
+    struct ParamClear
+    {
+        clap_id id = CLAP_INVALID_ID;
+        std::uint32_t flags = 0;
+    };
+    std::vector<ParamClear> takeParamClears() { return std::exchange(paramClears_, {}); }
     // Main-thread producer: the audio thread can only increase the room left during a batch of edits.
     bool hasEditRoom(std::size_t count) const noexcept
     {
@@ -363,7 +381,7 @@ public:
     // reset. An instance that is only fading out is given none, and so ends on the one it had.
     bool takesTranspose() const noexcept { return transposeExt_.load(std::memory_order_acquire) != nullptr; }
     void setTranspose(int semitones) noexcept { transpose_ = semitones; }
-    bool sounding() const noexcept { return processing_.load(std::memory_order_relaxed) || held_ > 0; }
+    bool sounding() const noexcept { return processing_.load(std::memory_order_relaxed) || notesHeld() > 0; }
     bool ringOutFinished() const noexcept
     {
         return ! processingNow() || releasedAndQuiet_.load(std::memory_order_acquire);
@@ -478,6 +496,7 @@ private:
     void queryExtensions();
     base::Result<void> queryPorts();
     void queryNotePorts();
+    void readNoteNames();
     void queryLatency();
     void refreshParams();
     void publishSnapshot() noexcept;
@@ -517,6 +536,9 @@ private:
     bool pushNote_(const engine::notes::NoteEvent& e, NoteDialect d) noexcept;
     void heldOn(std::int32_t noteId) noexcept;
     void heldOff(std::int32_t noteId) noexcept;
+    void heldNone() noexcept { held_ = heldMore_ = 0; }
+    int notesHeld() const noexcept { return held_ + heldMore_; }
+    void oweRelease(engine::notes::NoteEvent e) noexcept; // a release this block's list had no room for
 
     DsoRegistry* registry_ = nullptr;
     Dso* dso_ = nullptr;
@@ -558,6 +580,10 @@ private:
     std::atomic<const ParamSnapshot*> snapshotPub_ {nullptr};
     mutable std::atomic<int> inAudioCall_ {0};
     std::vector<clap_id> clearedParamIds_;
+    std::vector<ParamClear> paramClears_;
+    std::vector<NoteName> noteNames_;
+    std::uint32_t noteNamesSerial_ = 0;
+    std::atomic<bool> noteNamesChanged_ {false};
     std::uint32_t paramsSerial_ = 0;
     RecentParams recent_;
     // MOTION RECORD and the plug-in's gestures (Touch; main thread).
@@ -651,7 +677,10 @@ private:
     InputEvents events_;
     OutputEvents out_;
     std::array<std::int32_t, 64> heldIds_ {};
-    int held_ = 0;
+    int held_ = 0, heldMore_ = 0; // ids in heldIds_, and the notes held beyond them
+    static constexpr std::uint32_t kOwed = 32, kMidiChannels = 16;
+    std::array<engine::notes::NoteEvent, kOwed> owed_ {}; // releases a full event list refused
+    std::uint32_t owedCount_ = 0;
     std::uint32_t midiNoteChannels_ = 0;
     int voices_ = 0;
     bool noteEnded_ = false;

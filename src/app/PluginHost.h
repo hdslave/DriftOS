@@ -76,6 +76,7 @@ class CommandBus;
 namespace model
 {
 struct EffectSlot;
+struct MidiScale;
 struct Project;
 }
 namespace engine::bridge
@@ -162,6 +163,11 @@ public:
     // the turns since the last autosave, recorded in the project without an undo step, so the step that replaces it
     // brings them back. (A TRACK TYPE or FX type change does the same by itself: the slot keeps its plug-in.)
     void keepTrackState(int scene, int track);
+    // The player chose this instrument for the track just now: once it runs, the keys it names go on the pads of a
+    // track without a scale of its own, and one that hears the live input says so. Projects, undo and pastes keep the pads they have.
+    void trackPluginChosen(int scene, int track);
+    // The pad map the names of the track's instrument give (null: it names no keys, or has not run yet).
+    const model::MidiScale* padMap(int scene, int track) const;
     // True while the live effect still matches the current document and its requested sound.
     bool currentFx(int scene, int slot, int track) const;
     // Whether (scene, track)'s instrument (or `incoming`) can be brought back. A new edit also checks the DSP and
@@ -230,6 +236,11 @@ public:
 private:
     // The live plug-in in `insert` (-1: the instrument) of (scene, track), or null.
     plugin::clap::Instance* liveInsert(int scene, int track, int insert) noexcept;
+    // What the plug-ins of `scene` asked to have forgotten (params.clear): the project's references go, as undo steps.
+    void clearParams(int scene);
+    // The keys the instruments of `scene` name (clap.note-name), read anew when they change: onto the pads of a track
+    // that was just given its instrument, and of one that still has them as the last names gave them.
+    void readInstruments(int scene);
     // Paced loading: whether a slot of `scene` that needs `ref`'s binary is mounted this frame (its binary loaded by
     // the loader, or failed to; a mount left for this frame). Always true when paced loading is off.
     bool readyToMount(const plugin::host::PluginRef& ref, int scene);
@@ -298,5 +309,7 @@ private:
     ChangeGate<5> reconcileGate_;                         // reconcile() walks every plug-in place of every scene
     int mountsLeft_ = 0;                                  // of this frame's reconcile (Options::mountsPerFrame)
     std::vector<plugin::clap::ParamValue> moved_;         // takeMotion()'s
+    struct TrackInstrument;
+    std::unordered_map<int, TrackInstrument> instruments_; // by place (scene × tracks + track)
 };
 } // namespace app

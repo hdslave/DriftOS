@@ -24,15 +24,12 @@ void PluginScreen::syncExtensions()
     if (nextExt == ext_ && nextV1 == v1_)
         return;
     const bool wasOpen = open_;
-    const std::uint16_t prevW = surface_.width;
-    const std::uint16_t prevH = surface_.height;
     if (wasOpen)
         close();
     ext_ = nextExt;
     v1_ = nextV1;
     if (wasOpen && available())
-        open(prevW > 0 ? prevW : SIXTEEN_SCREEN_DEFAULT_WIDTH,
-             prevH > 0 ? prevH : SIXTEEN_SCREEN_DEFAULT_HEIGHT);
+        open(maxWidth_, maxHeight_); // the host's room, not the size the old screen chose in it
 }
 
 PluginScreen::~PluginScreen() { close(); }
@@ -44,6 +41,8 @@ bool PluginScreen::open(std::uint16_t maxWidth, std::uint16_t maxHeight)
         (v1_ == nullptr || maxWidth < SIXTEEN_SCREEN_V1_WIDTH || maxHeight < SIXTEEN_SCREEN_V1_HEIGHT))
         return false;
     close();
+    maxWidth_ = maxWidth;
+    maxHeight_ = maxHeight;
     inst_.startTouches();
     std::uint16_t w = maxWidth, h = maxHeight;
     if (v1_ != nullptr)

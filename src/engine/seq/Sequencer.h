@@ -28,7 +28,8 @@
 //              first). A tempo that moves while it sounds (a knob, a followed clock) moves its end with the steps. On
 //              stock MIDI / AS-1 tracks the gate's end stays on the straight grid as swing delays the onset. Pending
 //              Offs wait in a fixed min-heap of absolute frames; a refused push is retried at the next block start; a
-//              full heap sends its earliest Off at once. When the transport stops or pauses every pending Off goes out
+//              full heap sends its earliest Off at once, and keeps in spare room what a full router refuses, so that
+//              no note loses its Off. When the transport stops or pauses every pending Off goes out
 //              at frame 0 of that block: no stuck notes.
 //   generate   (GENERATE, model/Generative.h, engine/seq/Generative.h) a track with it on takes its triggers from a
 //              Euclidean cell instead of, or together with, the stored steps (PLAY / GATE / ADD). The cell and the
@@ -122,6 +123,7 @@ class Sequencer final : public notes::LiveHitSink
 public:
     static constexpr double kStepPpq = model::musictime::kQuartersPerStep;
     static constexpr int kMaxPendingOffs = kTracks * 16; // lint-ok: 16 overlapping notes per track
+    static constexpr int kSpareOffs = notes::NoteRouter::kMaxEvents; // a full heap's notes of one block
     static constexpr float kMaxGateSteps = 64.0f;        // MIDI LENGTH 0.25–64 steps
     static constexpr int kMaxSwing = model::musictime::kMaxSwing; // project.swing %
 
@@ -521,6 +523,7 @@ private:
     void flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept;
     bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router, bool dry) noexcept;
     void schedule(PendingOff, notes::NoteRouter& router) noexcept;
+    bool forceOff(notes::NoteRouter& router) noexcept;
     void retimeOffs(double p0, bool located) noexcept;
     void heapPush(const PendingOff&) noexcept;
     PendingOff heapPop() noexcept;
@@ -613,7 +616,7 @@ private:
     std::uint64_t routerDropped_ = 0, offsForced_ = 0;
 
     notes::NoteEvent blankStep_ {}; // what emit() starts each step's event from; never written
-    std::array<PendingOff, kMaxPendingOffs> offs_ {};
+    std::array<PendingOff, kMaxPendingOffs + kSpareOffs> offs_ {};
     int numOffs_ = 0;
     double offsPpf_ = 0.0, offsPpq_ = 0.0; // the tempo their frames are at, and where the next block starts by it
 
