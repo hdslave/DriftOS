@@ -298,6 +298,7 @@ constexpr RowSpec kDevice[] = {
     {kValue, "AFS RETURN", "audio.in.afsReturn", {}, "needs:desktop"},
 };
 constexpr RowSpec kInternalAudio[] = {
+    {kValue, "BUFFER SIZE", "audio_buffer"},
     {kValue, "FILTER RETURN HEADROOM", "audio_filter_return_headroom"},
     {kValue, "PHONES / SEND HEADROOM", "audio_aux_headroom"},
     {kValue, "DSP HELPER", "dsp_threads"},

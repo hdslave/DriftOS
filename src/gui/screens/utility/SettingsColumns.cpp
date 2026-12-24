@@ -157,6 +157,8 @@ constexpr std::string_view kRepeatVelocity[] = {"PRESSURE", "FIXED"};
 APP_LABELS(lRepeatVelocity, kRepeatVelocity)
 constexpr std::string_view kScratchLaw[] = {"VELOCITY", "DIRECT"};
 APP_LABELS(lScratchLaw, kScratchLaw)
+constexpr std::string_view kCodecBuffer[] = {"64 x 2", "64 x 3", "128 x 2", "128 x 3"}; // app::kCodecBuffers
+APP_LABELS(lCodecBuffer, kCodecBuffer)
 constexpr std::string_view kNetTransport[] = {"DriftNet", "VBAN / EMBERLINE"};
 APP_LABELS(lNetTransport, kNetTransport)
 constexpr std::string_view kDriftNet[] = {"OFF", "MAC IP", "MULTICAST", "AUTO"};
@@ -380,6 +382,8 @@ constexpr Setting kSettings[] = {
     choice("dsp_adaptive", "ADAPTIVE DSP SPLIT", lOffOn, 1),
     choice("dither", "PLAYBACK DITHER", lOffOn, 0),
     choice("audio_diagnostics", "AUDIO DIAGNOSTICS", lOffOn, 0),
+    // BUFFER SIZE of the SP-16's codecs, frames x periods (app::codecBuffer, at launch)
+    choice("audio_buffer", "BUFFER SIZE", lCodecBuffer, 0),
     // ---- OUTPUT CHANNEL MAP (MIX-032): the interface channel pair of each port
     choice("audio.out.main", "MAIN", lPairs, 1),
     choice("audio.out.assign34", "ASSIGN 3/4", lPairs, 2),

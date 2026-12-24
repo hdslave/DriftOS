@@ -225,6 +225,12 @@ TEST_CASE("snapshot.utility: SP-16 audio switches edit machine preferences", "[s
     turn(fx, 6);
     push(fx);
     REQUIRE(fx.shell->current().id == "utility.internalAudio");
+    REQUIRE(fx.values.get("audio_buffer", 0) == 0); // 64 x 2
+    push(fx);
+    turn(fx, 3);
+    push(fx);
+    CHECK(fx.values.get("audio_buffer", 0) == 3); // 128 x 3
+    turn(fx, 1);
     for (const auto key : {"audio_filter_return_headroom", "audio_aux_headroom", "dsp_threads", "dsp_adaptive"})
     {
         CAPTURE(key);
@@ -316,7 +322,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.audioDevice", {"AUDIO INTERFACE", "MASTER DEVICE", "RATE / BUFFER", "INPUT CHANNELS", "FILTER"}},
         {"utility.networkAudio", {"CONNECTION", "DESTINATION", "PROTOCOL", "NETWORK MASTER"}},
         {"utility.internalAudio",
-         {"FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER",
+         {"BUFFER SIZE", "FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER",
           "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",

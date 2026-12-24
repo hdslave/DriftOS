@@ -15,7 +15,8 @@ Values go through the ParamSource by key (gui/screens/utility/SettingsColumns.h)
   The next launch starts on INTERNAL. Select the interface again to recall its OUTPUT CHANNEL MAP.
   A confirmed assignment swaps occupied pairs. OFF disconnects that bus from USB. Direct track assignments
   take priority on their channels. The SP-16's physical outputs and analog filter loop keep their fixed wiring.
-- AUDIO › SP-16 AUDIO groups the internal audio options that take effect after relaunch.
+- AUDIO › SP-16 AUDIO groups the internal audio options that take effect after relaunch. BUFFER SIZE (`audio_buffer`) is
+  an index into `app::kCodecBuffers`; a launch `audio_period` or `audio_periods` replaces it and shows as CONFIG.
 - `library.selectLocation` — a = the index into the view's `savedLocations` of the location LIBRARY LOCATIONS is about to remove (sent just before the popup `utility.library.remove`); the view reports it as `selectedLocation`.
 - `library.removeLocation` — a = the index into `savedLocations`: removes it from the preference list `library.locations` (sent by REMOVE).
 - `midi.resetChannels` — a = 0 MIDI IN, 1 MIDI OUT: track t's channel = t + 1, one undo step (sent by RESET).

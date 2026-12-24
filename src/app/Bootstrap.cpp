@@ -260,6 +260,18 @@ int run(hal::PlatformSettings settings)
     request.rate = getNumber(settings, "audio_rate", 44100.0);
     request.periodFrames = static_cast<int>(getNumber(settings, "audio_period", sp16Codecs ? 64 : 256));
     request.periods = static_cast<int>(getNumber(settings, "audio_periods", sp16Codecs ? 2 : 3));
+    if (unit)
+    {
+        // UTILITY's BUFFER SIZE is for the SP-16's own codecs and gives way to a launch setting of either number.
+        if (sp16Codecs && ! settings.contains("audio_period") && ! settings.contains("audio_periods"))
+        {
+            const auto size = codecBuffer(utility.get("audio_buffer", 0));
+            request.periodFrames = size.frames;
+            request.periods = size.periods;
+        }
+        else
+            audioOverrides.emplace("audio_buffer", "NO AUDIO"); // what it opens with, below
+    }
     // Inputs: on the unit (a board with LINE IN) all of them (LINE IN, the filter's return); on a desktop (a
     // microphone) only when asked for.
     const bool boardInputs = unit && platform.board().has(hal::InputPort::LineIn);
@@ -292,6 +304,8 @@ int run(hal::PlatformSettings settings)
     {
         audio = std::move(opened.value());
         format = audio->format();
+        if (const auto it = audioOverrides.find("audio_buffer"); it != audioOverrides.end())
+            it->second = std::to_string(format.periodFrames) + " x " + std::to_string(format.periods);
     }
     else
         APP_LOG_ERROR("audio", "%s: %s (%s) — running without sound", request.id.c_str(),

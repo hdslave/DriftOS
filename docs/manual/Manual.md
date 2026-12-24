@@ -1564,13 +1564,14 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 
 **UTILITY > AUDIO > SP-16 AUDIO** groups machine settings that apply after a relaunch. Press the selector on a row, select a value and press again to save.
 
+| Buffer Size | Sets frames x periods on MAIN and LINE IN. 64 x 2 has the shortest delay. Try 64 x 3 or 128 x 2 if a heavy project crackles. |
 | Filter Return Headroom | Requests a deeper buffer for return capture. Keep it enabled for normal use. |
 | Phones / Send Headroom | Adds queue margin for the two auxiliary playback paths. |
 | DSP Helper and Adaptive DSP Split | Share track work with the helper thread when the platform can schedule it. Hosted plug-ins and the bus chains stay on the main audio thread. |
 | Playback Dither | Adds low-level noise during output quantization. Default OFF. |
 | Audio Diagnostics | Records timing and recovery statistics for comparison. Default OFF. |
 
-A row marked CONFIG is set at launch. Review **driftos.conf** before changing a value there. Keep a working copy of it. The MAIN and LINE IN default is 64 frames by two periods at 44.1 kHz. Period and period count are launch options. A bigger buffer gives more queue margin and can add delay.
+A row marked CONFIG is set at launch. Review **driftos.conf** before changing a value there. Keep a working copy of it. The MAIN and LINE IN default is 64 frames by two periods at 44.1 kHz. A bigger buffer gives more queue margin and adds delay.
 
 **STRETCH ENGINE** offers WSOLA, PVOC, TWO BAND and NONE. PVOC uses a frequency-domain stretcher. Compare sustained tones and percussive material at the same tempo. With NONE, a track relying on MASTER TEMPO can fall back to speed-changing playback. TWO BAND on the track has its own playback selection.
 

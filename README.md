@@ -1306,7 +1306,8 @@ On the unit, open **UTILITY → AUDIO → SP-16 AUDIO (AFTER RELAUNCH)**. FILTER
 HEADROOM, DSP HELPER and ADAPTIVE DSP SPLIT default to ON. PLAYBACK DITHER and AUDIO DIAGNOSTICS default to OFF.
 Press the selector on a row, turn it to ON or OFF, and press to save. Relaunch DriftOS to apply the selection.
 A row marked **CONFIG** shows an explicit launch setting. Remove that key from the stick configuration, command
-line or environment and relaunch to edit the row in UTILITY. Buffer sizes remain available in `driftos.conf`. If the stick
+line or environment and relaunch to edit the row in UTILITY. BUFFER SIZE offers 64 x 2 (the default), 64 x 3, 128 x 2 and
+128 x 3 frames x periods. `audio_period` or `audio_periods` in `driftos.conf` replaces it and takes other sizes. If the stick
 still uses `hdslaveos-sp16.conf`, copy it to `driftos.conf` before changing its settings.
 When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP_LTO=ON` to enable it.
 

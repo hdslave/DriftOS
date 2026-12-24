@@ -3,6 +3,9 @@
 #include "base/os/File.h"
 #include "base/os/Process.h"
 
+#include <cmath>
+#include <iterator>
+
 namespace app
 {
 namespace
@@ -112,6 +115,12 @@ base::Result<void> mergeConfigFile(const std::string& path, hal::PlatformSetting
     const auto& bytes = text.value();
     mergeConfigText(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), settings);
     return {};
+}
+
+CodecBuffer codecBuffer(float setting) noexcept
+{
+    const auto i = std::lround(setting);
+    return i >= 0 && i < std::ssize(kCodecBuffers) ? kCodecBuffers[i] : kCodecBuffers[0];
 }
 
 const char* usage() noexcept
