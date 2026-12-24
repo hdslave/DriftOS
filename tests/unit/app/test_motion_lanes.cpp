@@ -750,7 +750,7 @@ TEST_CASE("MOTION: TRACK MENU's SEQUENCE card underlines the shown bar's steps w
         return xs;
     };
     REQUIRE(shell.open("track.menu"));
-    const float ix = 32 + 32, iw = 1216 - 64; // SEQUENCE at x 32, 1216 wide: its steps 32 lpx inside each end
+    const float ix = 32 + 32, iw = 1016 - 64; // SEQUENCE at x 32, 1016 wide: its steps 32 lpx inside each end
     auto xs = lines();
     REQUIRE(xs.size() == 2); // steps 1 and 4 of bar 1
     CHECK(xs[0] == Catch::Approx(ix + 2));

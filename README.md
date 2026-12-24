@@ -411,65 +411,92 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   sets it, or with a step held, that step's PROBABILITY. A step that loses plays nothing: no note, locks or ratchets.
   This works on sample, THRU, MIDI, External Synth and PLUGIN tracks, and on a POLYMETER track's own steps. Every
   start rolls again. RENDER AUDIO rolls the same way on every render, so stems match the mix. Native projects and exported packages keep both values for DriftOS.
-- **GENERATE**, a rhythm generator for each track on SEQUENCE. Tap GENERATE beside STEP or ROLL, or tap the
-  knob strip tab. SHIFT + strip HOLD opens and closes it from any screen, and STEP or BACK returns. It starts as a
-  Euclidean rhythm of four hits in 16 steps. Turn knobs 1–3, or tap minus and plus, for HITS, LENGTH and ROTATE; a
-  LENGTH of 0 follows the track's loop, and tapping the ring sets the rotation. Tap GEN OFF or the ring's centre to
-  hear it. PLAY uses the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between
-  them. Tap PLAY, GATE or ADD on screen. **+ ZULARIC** opens a library of traditional timelines
-  (SON, RUMBA, BOSSA, BEMBE and more) and dance figures (TRESILLO, FOUR FLOOR, BACKBEAT and more), or RANDOM, which
-  gives each step a chance of HITS in LENGTH. Change CELL with the arrows or knob 1, and turn knob 4 for
-  BODY, ECHO (half a cycle later), GHOST (the rests) or HALF. Open **+ WOGGLE CLOCK MOD** and choose **GROOVE**
-  to keep the rhythm. Try SON, knob 5 at 45%, knob 6 at 1/4 and SEED 01. Knob 5 fades in accents on generated hits
-  and small timing shifts together. GROOVE leaves the start of each cell on time and lets weaker notes move by up to
-  1/8 of a track step. Programmed notes keep their velocity and, in ADD, their timing. VEL, EARLY and LATE show
-  the preview's velocity range and largest shifts as percentages of a step. Tap **LIBRARY** to try another rhythm
-  while Woggle plays. A **green loop** icon means the same steps play even if rolls, accents or timing vary.
-  A **color-shifting dice** icon means the pattern can change between passes. RANDOM still redraws hits in
-  GROOVE. Choose **PATCH** to return to the saved connections. Existing projects start on PATCH.
-  To play together, enable GENERATE on several tracks, tap **KIT**, then **LINK ACTIVE GEN**. AUTO assigns
-  parts by sample name. Try BODY with GROOVE. Leave your programmed drums as they are, even with GENERATE
-  off. A clap can catch a skipped snare, closed hats cover a muted open hat and percussion can move to a
-  quieter subdivision. The **dice** icon shows when another track can vary the part. The first two
-  drums with the same role get different parts. Use knob 1 to choose a role for an unfamiliar sample or
-  override AUTO. **LIBRARY** keeps all fourteen Zularic rhythms, EUCLID and RANDOM available while linked.
-  Choose **USE ROLE BEAT** to hear the suggested part again. OFF removes the role from one track.
-  **UNLINK ALL** clears the scene's roles in one undoable edit.
-  Tap **PERFORM** for PART, KIT, PHRASE, PATCH and JAM. In PART the six knobs control CELL, FUNKY ROLL,
-  ACTIVITY, POCKET, WOGGLE and RATE. SHIFT gives ROTATE, MAX COUNT, RESPONSE, DRIFT, SEED and CLOCK.
-  Try **LISTEN** on a drum that has programmed steps and choose ANSWER. **CATCH BAR** repeats the last full
-  sequenced bar with its rolls until RELEASE. [Open the eight-track listening lab](docs/quest/generator.html)
-  from an extracted checkout or see the [Quest walkthrough](docs/quest/README.md#generate-in-depth).
-  Turn **FUNKY ROLL** on knob 2 with a named rhythm, or knob 4 with Woggle alone. Tap its tile for 25% steps.
-  Start at 25% for quiet doubles. At 45–65% the part answers on offbeats. Above 75% listen for a four-stroke
-  pickup at the end of the phrase. The roll leaves the first pulse clear on multi-step cells. It reads nearby
-  programmed and generated hits. With a linked kit, even different rates and loop lengths contribute where
-  their steps line up. Otherwise the rates and lengths must match. Live mutes, solos, conditions and track
-  or step probability decide which hits count. The roll shortens around busy beats and swing. Muting
-  the rolling track cancels pending roll taps. Old BURST settings play as saved until you edit FUNKY ROLL.
-  Knob 6 sets the clock from 1/16 to 4 bars. Tap the clock line
-  under SEED to switch it from SYNC to FREE: knob 6 then sets FREE RATE, 0.05 to 20 Hz, which runs against the bar
-  and keeps its speed in seconds when the tempo changes; the line reads FREE 1.00 Hz. Tap the jacks beside
-  the scope in PATCH to move HITS, ROTATE and VEL in any mix. Presets show PRESET COUNT. All three start patched.
-  ROTATE turns the whole cell. VEL shapes velocity accents on generated notes, from 40 to 127 at full WOGGLE and
-  VEL depth. WOGGLE sets how far every patched destination moves; each destination's depth dial in PATCH scales
-  it further. Tap INPUT to feed them the WOGGLED value or the STEPPED one. With a named rhythm and Woggle, hold SHIFT for
-  SMOOTH, DISTURB, INPUT, DRIFT, SEED and CLOCK. With the library open on EUCLID or RANDOM, knob 2 sets HITS,
-  SHIFT + 3 sets FUNKY ROLL and SHIFT + 6 sets LENGTH. The INPUT and CLOCK tiles stay available on the panel.
-  SHIFT + knob 4 sets DRIFT,
-  which times every step that plays by the woggle's voltage at that moment, up to half a step early or late at 100%,
-  even with WOGGLE at zero. The voltage never sits still: at each clock it heads for the new sample, overshoots a
-  little and settles, so the timing keeps moving between clocks. SMOOTH sets how fast it settles (near 0 it jumps
-  almost straight to each sample; near 100 it is still moving when the next clock comes), and the scope draws it as
-  the DRIFT trace. It leaves the rhythm alone, and rolls move with their note. WRITE STEPS saves the roll count, speed and accents,
-  prints the timing into each step's OFFSET within its range and resets DRIFT. In GROOVE it also resets WOGGLE
-  so the timing is only applied once. DRIFT and FUNKY ROLL work in both modes.
-  SHIFT + knob 5 sets SEED.
-  At LINK (0) the tracks share one stream that is drawn again on every PLAY. SEED 1–16 gives the track its own
-  stream, which plays the same from every PLAY at the same place, after a reload and in RENDER AUDIO.
-  **WRITE STEPS** prints the current cycle into the pattern as one undo step, within the loop and BAR MODE.
-  GENERATE stays on after writing, so turn it off to hear the steps alone. Native projects and exported packages
-  keep the generator for DriftOS.
+- **GENERATE**, a rhythm generator for each track. Tap the **GENERATE card on TRACK MENU**, which also shows whether it
+  is on and what it plays (a THRU track has none), or GENERATE beside STEP or ROLL on SEQUENCE, or the knob strip tab
+  there. SHIFT + strip HOLD opens and closes it from any screen, and STEP or BACK returns. It starts as a Euclidean
+  rhythm of four hits in 16 steps. Tap GEN OFF or the ring's centre to hear it, and drag the ring to turn it. PLAY uses
+  the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between them. Seven tabs change
+  the panel beside the wheel and the knobs. Knobs 5 and 6 are WOGGLE and its RATE, with SEED and CLOCK on SHIFT, except
+  on BEAT, FEEL and JAM, which use them for the kit. A **green loop** in the top row means the same steps play even if
+  rolls, accents or timing vary. A **colour-shifting die** means the pattern can change between passes. Tap it to see
+  why. The **selector** reaches every control but the loop or die and the step cells on TRACKS: turn it to move, push to
+  press a key or take hold of a value, turn to set it, and push again or press BACK to let go. SHIFT + turn jumps from
+  group to group, and sets a value in fine steps while you hold it.
+  - **RHYTHM** has 84 named rhythms from around the world. Tap **LIBRARY** for its eight pages: BASICS, AFRICA,
+    CARIBBEAN, SOUTH AMERICA, MIDDLE EAST, EUROPE, SOUTH ASIA and EAST ASIA. BASICS also has EUCLID, and RANDOM, which
+    gives each step a chance of HITS in LENGTH. Rhythms in 5, 7, 9 and other counts are here too. Set the pattern or the
+    track's loop to a multiple of the rhythm's length, or it starts over early where the loop ends. Pick BODY, ECHO
+    (half a cycle later), GHOST (the rests) or HALF. Knobs 1–4 are CELL, HITS, LENGTH and ROTATE. A LENGTH of 0 follows
+    the track's loop. Named rhythms bring their own count and length.
+  - **MOTION** decides what moves. FIXED repeats the figure, REACT also answers the kit and plays the four-bar phrase,
+    and EVOLVE lets WOGGLE move the hits too. Try SON on REACT with WOGGLE at 45%, RATE at 1/4 and SEED 01: accents and
+    small timing shifts fade in together, the start of each cell stays on time and weaker notes move by up to 1/8 of a
+    track step. Programmed notes keep their velocity and, in ADD, their timing. RANDOM still redraws its hits. EARLY,
+    LATE and the VEL range show the largest moves. On EVOLVE, connect HITS, ROTATE and VEL beside the scope and drag
+    each one's depth. ROTATE turns the whole cell. VEL shapes accents on generated notes, from 40 to 127 at full WOGGLE
+    and depth. INPUT feeds them the WOGGLED value or the STEPPED one. CLOCK switches from SYNC, 1/16 to 4 bars, to FREE,
+    0.05 to 20 Hz, which keeps its speed in seconds when the tempo changes. **DRIFT** times every step that plays by the
+    woggle's voltage at that moment, up to half a step early or late at 100%, even with WOGGLE at zero. The voltage
+    never sits still: at each clock it heads for the new sample, overshoots a little and settles, at a speed SMOOTH
+    sets. It leaves the rhythm alone, and rolls move with their note. CLEAR takes all movement off in one undo.
+  - **BEAT** picks what the whole kit plays. **KIT STYLE** sets how it grooves. ORIGINAL plays it as DriftOS did before
+    styles, and new kits start there. The others are HATS (an open hat answering the closed hat over a tight kick and
+    snare), DRIVE (four on the floor), SHUFFLE, LAZY, HALF TIME, CLAVE (built around the rhythm one of its tracks
+    plays), NEW JACK (hard triplet swing), TRAIN (rolling in two on soft snare strokes), BOOGALOO (a Latin kick and
+    bell), FUNK (one drum at a time, with ghosts around the backbeat) and ELECTRO (a drum machine for breakers, dead on
+    the grid). Picking one brings GROOVE to 50% and a light FUNKY ROLL. Every style but ORIGINAL has **six beats** of
+    its own, each with its own kick, backbeat, hats and percussion. Tap a tile for BEAT A, then set TILES SET to BEAT B
+    and tap another. **MORPH** walks the kit from one to the other a step at a time, and every setting between them is a
+    beat that holds together. **AUTO MORPH** goes there and back by itself over 4 to 32 bars. **KIT SEED** gives every
+    part of the kit a new beat in one tap, 32 of them in every style, and MORPH works with those too. CHANGES says
+    whether a tap reaches the WHOLE KIT or only this track's part, so you can keep the drums and change the hats. With
+    **MY PARTS** on, steps you programmed, recorded or imported play as you wrote them and the rest of the kit fits
+    around them. The clap joins your snare, the kick stays off it (DRIVE keeps its four), the hats share the steps, and
+    percussion and toms answer in the gaps. Tracks without a generator count too, and stay bare. With one, GROOVE can
+    add soft strokes around your steps and a turn at the end of every fourth bar. Morphing to BEAT B hands your tracks
+    over a step at a time, and turning it back returns them. With MY PARTS off, PLAY puts the generated part in place of
+    your steps. Your steps stay in the pattern either way. The first style you pick for a kit turns it on.
+  - **FEEL** is a pad: up for busier, down for thinner, left to push, right to lay back. **GROOVE** sets how much of the
+    style you hear: accents, late weak sixteenths and soft ghost strokes. From 40% the kit holds its bar and leans into
+    the turn at the end of every fourth; FIXED repeats one. A named rhythm keeps all its strokes, with accents that
+    follow its long and short gaps. From 70% hats, percussion and toms add a soft stroke at the end of its longer gaps.
+    A track you have not used GENERATE on joins the style and amounts of the kit already playing. With GROOVE up,
+    **FUNKY ROLL** belongs to the hats, percussion and toms. Their rolls build into the next beat or die away after a
+    hit. Every roll keeps strict time, and one that builds lands on the next step. SHUFFLE, NEW JACK and TRAIN roll in
+    triplets. HATS, LAZY and ELECTRO keep to even strokes, and the other styles may gallop or drag. The snare rolls only
+    its ghost strokes, and the kick and the open hat stay single. Turn it up for more places over the four-bar phrase,
+    then for longer rolls. Without GROOVE it adds quiet doubles at 25%, answers on offbeats at 45–65% and four-stroke
+    pickups above 75%. The roll leaves the first pulse clear on multi-step cells. It reads nearby programmed and
+    generated hits. With a linked kit, even different rates and loop lengths contribute where their steps line up.
+    Otherwise the rates and lengths must match. Live mutes, solos, conditions and track or step probability decide which
+    hits count. The roll shortens around busy beats and swing. Muting the rolling track cancels pending roll taps. Old
+    BURST settings play as saved until you edit FUNKY ROLL. Tap a step below the pad to pin a hit, rest it or let it go.
+  - **KIT** lets generators play together. Enable GENERATE on several tracks and tap **LINK ACTIVE GEN**. AUTO assigns
+    parts by sample name. Leave your programmed drums as they are, even with GENERATE off. A clap can catch a skipped
+    snare, closed hats cover a muted open hat and percussion can move to a quieter subdivision. The first two drums with
+    the same role get different parts. Choose a role yourself for an unfamiliar sample. ROLE BEAT plays the suggested
+    part and MY RHYTHM the cell you chose. Under **LISTEN TO**, pick a drum that has programmed steps: the part answers
+    it at once. OFF removes the role from one track. **UNLINK ALL** clears the scene's roles in one undoable edit.
+  - **TRACKS** shows eight tracks at a time with their mutes, steps and chance.
+  - **JAM** shapes a four-bar phrase in one tap per bar and holds or latches live gestures. STRIP BACK leaves the kick,
+    the backbeat and an offbeat hat. LAY BACK drops the kit behind the kick. TRADE HITS keeps the closed hat's time
+    while the other parts answer the kick and snare. TURNAROUND runs into every next bar. **FILL** queues one bar whose
+    second half builds across the whole generated kit. **CATCH BAR** repeats the last full sequenced bar with its rolls
+    until RELEASE BAR. [Open the eight-track listening lab](docs/quest/generator.html) from an extracted checkout or see
+    the [Quest walkthrough](docs/quest/README.md#generate-in-depth).
+
+  WRITE STEPS saves the roll count, speed and accents, prints the timing into each step's OFFSET within its range and
+  resets DRIFT. GROOVE stays on: written steps keep the timing and level they were written with. On FIXED and REACT it
+  also resets WOGGLE so the timing is only applied once.
+  SEED at LINK (0) shares one stream between the tracks and draws it again on every PLAY. SEED 1–16 gives the track its
+  own stream, which plays the same from every PLAY at the same place, after a reload and in RENDER AUDIO.
+  **WRITE STEPS** prints the current cycle into the pattern as one undo step, within the loop and BAR MODE. GENERATE
+  stays on after writing, so turn it off to hear the steps alone. Native projects and exported packages keep the
+  generator for DriftOS.
+  On a **PLUGIN track whose plug-in has its own sequencer**, turning GENERATE on hands the plug-in the track's notes,
+  and turning it off gives its own pattern back unless the track has steps to play. After you close and reopen the
+  project, choose that pattern on the plug-in's own page. If the plug-in is playing its own pattern while GENERATE is
+  on, tap **PLAY … BY NOTES** above the wheel.
 - **Lock end modes** from tristantinus's EMBER16: hold a step and tap a locked
   column in the knob strip to change how the lock ends. STEP ends at the next step without a lock of that parameter.
   LATCH holds the value until the next lock of it, a transport start or stop, or another pattern or scene. On a rack

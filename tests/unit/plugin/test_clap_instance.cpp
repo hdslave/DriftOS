@@ -7,6 +7,7 @@
 #include "base/os/DynLib.h"
 #include "fixtures/clap/FixtureProbe.h"
 #include "plugin/clap/DsoRegistry.h"
+#include "plugin/clap/OwnSequencer.h"
 
 #include <clap/ext/params.h>
 
@@ -597,6 +598,53 @@ TEST_CASE("clap: library() is one key per loaded binary, null without one", "[pl
     CHECK(lv2.value()->library() == nullptr);
 }
 
+TEST_CASE("clap: a sequencer of the plug-in's own is found by what its control says", "[plugin][clap][params]")
+{
+    using plugin::clap::ParamInfo;
+    struct Row
+    {
+        ParamInfo info;
+        const char *low, *high;
+    };
+    const auto control = [](clap_id id, const char* module, const char* low, const char* high, double max = 1.0,
+                            std::uint32_t flags = CLAP_PARAM_IS_STEPPED)
+    { return Row{{.id = id, .name = "Control", .module = module, .maxValue = max, .flags = flags}, low, high}; };
+    const auto find = [](const std::vector<Row>& rows)
+    {
+        std::vector<ParamInfo> params;
+        for (const auto& r : rows)
+            params.push_back(r.info);
+        return plugin::clap::ownSequencer(params,
+                                          [&](clap_id id, double value) -> std::string
+                                          {
+                                              for (const auto& r : rows)
+                                                  if (r.info.id == id)
+                                                      return value == r.info.minValue ? r.low : r.high;
+                                              return {};
+                                          });
+    };
+    const auto mode = find({control(1, "Voice", "Saw", "Square"), control(9, "Sequencer", "Sequence", "Notes")});
+    CHECK(mode.param == 9);
+    CHECK(mode.pattern == 0.0);
+    CHECK(mode.notes == 1.0);
+    const auto run = find({control(4, "Main/SEQUENCER", "Stop", "Run")});
+    CHECK(run.param == 4);
+    CHECK(run.pattern == 1.0);
+    CHECK(run.notes == 0.0);
+    CHECK_FALSE(find({control(4, "LFO", "Stop", "Run")}).found());                  // an LFO that runs or stops
+    CHECK_FALSE(find({control(4, "Sequencer", "Off", "On")}).found());              // it does not say what it switches
+    CHECK_FALSE(find({control(4, "Sequencer", "Sequence", "Notes", 2.0)}).found()); // more than the two choices
+    CHECK_FALSE(find({control(4, "Sequencer", "Sequence", "Notes", 1.0, 0)}).found()); // a knob
+    CHECK_FALSE(
+        find({control(4, "Sequencer", "Sequence", "Notes", 1.0, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_READONLY)})
+            .found());
+
+    const plugintest::Hosted plain(plugintest::behaviourFixture(), "test.synth.clap");
+    CHECK_FALSE(plugin::clap::ownSequencer(*plain.inst).found());
+    const plugintest::Hosted own(plugintest::behaviourFixture(), "test.synth.sequencer");
+    CHECK(plugin::clap::ownSequencer(*own.inst).param == 7);
+}
+
 TEST_CASE("clap: a value the plug-in reports as derived (DONT_RECORD) changes its state, but is no edit",
           "[plugin][clap][params][state]")
 {
@@ -611,7 +659,7 @@ TEST_CASE("clap: a value the plug-in reports as derived (DONT_RECORD) changes it
         ~Restore() { fx.reset(); }
     } restore{fx};
     constexpr clap_id kSeed = 6;
-    REQUIRE(h.inst->params().size() == 4);
+    REQUIRE(h.inst->params().size() == 5);
     REQUIRE_FALSE(h.inst->param(kSeed)->readOnly());
     fx.seedEveryBar = true;
     h.ctx.bpm = 120.0;

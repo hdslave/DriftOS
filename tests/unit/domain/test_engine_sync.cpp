@@ -1143,35 +1143,37 @@ TEST_CASE("domain.sync: linked generators follow the assigned sample, GEN, role 
     tracks[0].seq.gen.kitRole = tracks[1].seq.gen.kitRole = Auto;
     r.bus.replaceProject(std::move(project));
     r.settle(16);
+    r.engine->transport().command(engine::TransportCmd{engine::TransportCmd::Play, 0.0}); // works the kit out
+    r.settle();
     const auto& hat = r.engine->sequencer().generative(0, 0);
     const auto& other = r.engine->sequencer().generative(0, 1);
     CHECK(hat.role == Closed);
-    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(std::popcount(hat.kit.now.hits) == 8);
     domain::SampleLoad sample;
     sample.ref = {"h2", "$Lib/OH_02.wav", "OH_02", {}};
     sample.frames = 44100;
     REQUIRE(domain::assignSample(r.bus, 0, 1, sample));
     r.settle();
     CHECK(other.role == Open);
-    CHECK(std::popcount(hat.kitHits) == 6);
-    CHECK((hat.kitHits & other.kitHits) == 0);
+    CHECK(std::popcount(hat.kit.now.hits) == 6);
+    CHECK((hat.kit.now.hits & other.kit.now.hits) == 0);
     REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, trackScope(0, 1), 0.0)));
     r.settle();
-    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(std::popcount(hat.kit.now.hits) == 8);
     REQUIRE(r.bus.undo());
     r.settle();
-    CHECK(std::popcount(hat.kitHits) == 6);
+    CHECK(std::popcount(hat.kit.now.hits) == 6);
     REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenKit, trackScope(0, 1), Snare)));
     r.settle();
     CHECK(other.role == Snare);
-    CHECK(other.kitHits == model::gencell::at({4, 12}));
+    CHECK(other.kit.now.hits == model::gencell::at({4, 12}));
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(other.role == Open);
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(other.role == Off);
-    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(std::popcount(hat.kit.now.hits) == 8);
     CHECK(r.sync.stats().failed == 0);
 }
 
@@ -1193,7 +1195,7 @@ TEST_CASE("domain.sync: programmed drums supply a role without enabling or linki
     r.settle();
     CHECK(lane.sampleRole == model::kit::Closed);
     CHECK(lane.role == model::kit::Off);
-    CHECK(lane.kitHits == 0);
+    CHECK(lane.kit.now.hits == 0);
     CHECK_FALSE(lane.enabled);
     REQUIRE(r.bus.undo());
     r.settle();
