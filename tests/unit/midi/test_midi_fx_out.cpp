@@ -2971,6 +2971,52 @@ TEST_CASE("An AS-1 arpeggio plays its notes at their own starts, one at a time",
     }
 }
 
+TEST_CASE("A late note alone on an AS-1 arpeggio's step keeps the step's LENGTH", "[midi][chord-notes][roll]")
+{
+    const bool chain = GENERATE(false, true);
+    CAPTURE(chain);
+    Fx f;
+    f.track().type = model::TrackType::As1;
+    f.track().midi.synthPreset = model::kAs1SynthPreset;
+    f.track().midi.strum = 40;
+    if (chain)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 1}});
+    f.step(0);
+    f.pattern().setLock({0, 0, LockSlot::NoteDelay1, 0.25});
+    f.pattern().setLock({0, 0, LockSlot::MidiLength, 2.0});
+    f.install();
+    f.play();
+    f.r.blocks(static_cast<int>(4.0 * kSps / engine::kBlockFrames));
+    const auto notes = notesOut(f);
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].at == Catch::Approx(0.25).margin(0.001));
+    CHECK(notes[0].steps == Catch::Approx(2.0).margin(0.001));
+}
+
+TEST_CASE("A late note that TRANSPOSE brings into the key range still sounds", "[midi][plugin][chord-notes][roll]")
+{
+    Fx f;
+    const auto r = route(f);
+    f.track().seq.transpose = -12;
+    f.step(0);
+    auto& p = f.pattern();
+    p.setLock({0, 0, LockSlot::MidiNote, 119.0});
+    p.setLock({0, 0, LockSlot::Note2, 12.0}); // 131, and 119 as it plays
+    p.setLock({0, 0, LockSlot::NoteDelay2, 3.0});
+    p.setLock({0, 0, LockSlot::MidiLength, 1.0});
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(6.0 * kSps / engine::kBlockFrames));
+    const auto notes = r.type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f);
+    f.r.e->setInstrument(0, 0, nullptr);
+    REQUIRE(notes.size() == 2);
+    CHECK(noteOn(notes, 107 + r.shift()).steps == Catch::Approx(1.0).margin(0.001));
+    CHECK(noteOn(notes, 119 + r.shift()).at == Catch::Approx(3.0).margin(0.001));
+    CHECK(noteOn(notes, 119 + r.shift()).steps == Catch::Approx(1.0).margin(0.001));
+}
+
 TEST_CASE("The start of a note that does not sound moves nothing: the chord strums on for its LENGTH",
           "[midi][plugin][chord-notes][roll]")
 {

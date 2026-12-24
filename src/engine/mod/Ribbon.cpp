@@ -135,7 +135,8 @@ void Ribbon::prepare(double sampleRate) noexcept
     heldCount_.fill(0);
     blockStart_ = 0.0;
     notes_ = {};
-    soundingPads_ = held_ = sticky_ = targets_ = sliceMask_ = 0;
+    held_ = sticky_ = targets_ = sliceMask_ = 0;
+    sounding_ = 0;
     heldPads_ = stoppedRepeats_ = deferred_ = catchUp_ = 0;
     padMappingsPublished_ = 0;
     padMappingLevel_.fill(0.0f);
@@ -458,14 +459,14 @@ std::uint32_t Ribbon::repeatsDue(const BlockContext& ctx, std::span<const notes:
                 catchUp_ &= ~bit;
             }
     const auto targets = engaged ? repeatVoices(repeatTargets(held_)) & ~stoppedRepeats_ : 0u;
-    activePads_ = static_cast<std::uint16_t>(targets >> kTracks);
+    activeVoices_ = targets >> kTracks << kTracks;
     // A gated track's repeat sounds while its pad is held, also after the strip is let go.
-    for (auto mask = static_cast<unsigned>(soundingPads_ & ~activePads_); mask; mask &= mask - 1)
+    for (auto mask = sounding_ & ~activeVoices_; mask; mask &= mask - 1)
     {
-        const int pad = std::countr_zero(mask);
-        const auto t = gates_[static_cast<std::size_t>(pad)].track;
+        const int voice = std::countr_zero(mask);
+        const auto t = gates_[static_cast<std::size_t>(voice)].track;
         if ((gatedTracks_ >> t & 1u) != 0 && ((held_ >> t & 1u) != 0 || notes_[t].tapEnd > blockStart_))
-            activePads_ = static_cast<std::uint16_t>(activePads_ | (1u << pad));
+            activeVoices_ |= 1u << voice;
     }
     const auto fire = targets | deferred_;
     if (fire == 0)
@@ -595,28 +596,35 @@ int Ribbon::collectHits(const BlockContext& ctx, std::uint32_t fire, std::span<n
 
 // The physical Off names the original press, not the generated strike. Pair the latter
 // on the same frame as a lift or re-trigger, or at block start when the strip disengages.
-unsigned Ribbon::padReleases(std::span<const notes::NoteEvent> pending, std::span<const notes::NoteEvent> hits) noexcept
+std::uint32_t Ribbon::padReleases(std::span<const notes::NoteEvent> pending,
+                                  std::span<const notes::NoteEvent> hits) noexcept
 {
-    const auto inactive = static_cast<unsigned>(soundingPads_ & ~activePads_);
-    for (auto mask = inactive; mask; mask &= mask - 1)
+    for (auto mask = sounding_ & ~activeVoices_; mask; mask &= mask - 1)
         gates_[static_cast<std::size_t>(std::countr_zero(mask))].end = 0;
-    auto endAt = [&](const notes::NoteEvent& e) {
-        if (e.pad < 0 || e.pad >= base::kPads || !(soundingPads_ & (1u << e.pad)))
-            return;
-        auto& gate = gates_[static_cast<std::size_t>(e.pad)];
-        gate.end = std::min(gate.end, e.frame);
+    const auto endAt = [&](int voice, const notes::NoteEvent& e) {
+        if (auto& gate = gates_[static_cast<std::size_t>(voice)]; gate.pad == e.pad)
+            gate.end = std::min(gate.end, e.frame);
     };
     for (const auto& e : pending)
-        if (e.source == notes::NoteSource::Pad && (e.kind == notes::NoteKind::Off || e.padReleased))
-            endAt(e);
+        if (e.source == notes::NoteSource::Pad && (e.kind == notes::NoteKind::Off || e.padReleased) && e.pad >= 0 &&
+            e.pad < base::kPads)
+        {
+            endAt(kTracks + e.pad, e);
+            if (e.track < kTracks)
+                endAt(e.track, e);
+        }
     for (const auto& e : hits)
-        endAt(e);
-    unsigned ends = 0;
-    for (auto mask = static_cast<unsigned>(soundingPads_); mask; mask &= mask - 1)
+        if (e.pad >= 0)
+        {
+            auto& end = gates_[static_cast<std::size_t>(voiceOf(e))].end;
+            end = std::min(end, e.frame);
+        }
+    std::uint32_t ends = 0;
+    for (auto mask = sounding_; mask; mask &= mask - 1)
     {
-        const auto pad = static_cast<std::size_t>(std::countr_zero(mask));
-        if (gates_[pad].end < kBlockFrames)
-            ends |= 1u << pad; // retry a release the router previously refused
+        const int voice = std::countr_zero(mask);
+        if (gates_[static_cast<std::size_t>(voice)].end < kBlockFrames)
+            ends |= 1u << voice; // retry a release the router previously refused
     }
     return ends;
 }
@@ -628,8 +636,9 @@ void Ribbon::observe(std::span<const notes::NoteEvent> events, const notes::PadS
         const bool pad = e.pad >= 0 && e.pad < base::kPads;
         if (e.source == notes::NoteSource::Repeat && pad && e.kind == notes::NoteKind::On)
         {
-            gates_[static_cast<std::size_t>(e.pad)] = {e.noteId, e.track, e.semitones};
-            soundingPads_ = static_cast<std::uint16_t>(soundingPads_ | (1u << e.pad));
+            const int voice = voiceOf(e);
+            gates_[static_cast<std::size_t>(voice)] = {e.noteId, e.track, e.semitones, e.pad};
+            sounding_ |= 1u << voice;
         }
         if (e.source != notes::NoteSource::Pad || e.track >= kTracks)
             continue;
@@ -808,12 +817,12 @@ void Ribbon::exchangeTracks(int a, int b) noexcept
         return;
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
     auto x = [i, j](auto& arr) noexcept { std::swap(arr[i], arr[j]); };
-    x(heldCount_), x(notes_), x(sliceValues_);
+    x(heldCount_), x(notes_), x(gates_), x(sliceValues_);
     for (auto& n : notes_)
         n.track = static_cast<std::uint8_t>(exchangedTrack(n.track, a, b));
     for (auto& g : gates_)
         g.track = static_cast<std::uint8_t>(exchangedTrack(g.track, a, b));
-    for (auto* m : {&stoppedRepeats_, &deferred_, &catchUp_})
+    for (auto* m : {&stoppedRepeats_, &deferred_, &catchUp_, &sounding_})
         *m = exchangeBits(*m, a, b);
     x(sliceLock_), x(pub_), x(pubCount_), x(bend_), x(bendPub_), x(padMappingLevel_), x(padMappingWeight_);
     for (auto k : {i, j}) // each slice lock points into its own values

@@ -24,6 +24,7 @@ constexpr double kLeadIn = 1.0 / kStartGrain; // a slide's first pitch sounds fo
 constexpr double kStepsPerBar = model::musictime::kStepsPerBar;
 constexpr int kAccented = 127, kPlain = 80;
 constexpr int kMaxKey = 119; // what NOTE holds
+constexpr double kLongest = 64; // … and LENGTH
 // A clock in 1/16 notes, by Clock Div.
 constexpr std::array<double, kDivisions> kPeriods {8, 4, 8.0 / 3, 2, 4.0 / 3, 1, 2.0 / 3, 0.5, 1.0 / 3, 0.25};
 
@@ -66,11 +67,16 @@ std::vector<Note> notesOf(const Score& score, const Options& opt, double span)
         const double at = clockAt(k), clock = clockAt(k + 1) - at;
         open = opt.slides && step.slide;
         const double length = open ? clock + kOverlap : clock * score.gate;
-        if (joined && notes.back().pitch == pitch)
-            notes.back().length = at + length - notes.back().at;
+        const bool tied = joined && notes.back().pitch == pitch;
+        if (const double held = tied ? at + length - notes.back().at : 0; tied && held <= kLongest + kOverlap + kHair)
+            notes.back().length = std::min(held, kLongest);
         else
+        {
+            if (tied) // a longer tie is struck again rather than cut short
+                notes.back().length = at - notes.back().at;
             notes.push_back({at, length, pitch, step.accent,
                              slidTo && ! joined && from.pitch != pitch ? from.pitch : -1});
+        }
     }
     if (open && ! opt.once && ! notes.empty() && notes.front().at == 0)
         notes.front().from = -1; // the loop's last note is held into it

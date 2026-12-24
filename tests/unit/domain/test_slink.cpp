@@ -156,6 +156,20 @@ TEST_CASE("Slink export: slides hold into the next note; up in TB-3PO they stay,
     CHECK(notes[2] == Heard {2, 52, 80, 0.5});
 }
 
+TEST_CASE("Slink export: a tie longer than LENGTH goes is struck again and never falls silent", "[slink]")
+{
+    Rig rig;
+    Score score;
+    score.count = 2;
+    score.steps[0] = score.steps[1] = {48, true, false, true};
+    REQUIRE(rig.print(score, {}, 32).error.empty());
+    CHECK(rig.heard(32) == std::vector<Heard> {{0, 48, 80, 32 + kOver}});
+    REQUIRE(rig.print(score, {}, 64).error.empty());
+    CHECK(rig.heard(64) == std::vector<Heard> {{0, 48, 80, 64}});
+    REQUIRE(rig.print(score, {}, 128).error.empty());
+    CHECK(rig.heard(128) == std::vector<Heard> {{0, 48, 80, 64}, {64, 48, 80, 64}});
+}
+
 TEST_CASE("Slink export: a slide out of a silent step starts at that step's pitch", "[slink]")
 {
     Rig rig;

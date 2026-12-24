@@ -313,7 +313,7 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     p->scenes[0].tracks[1].playback.sample = "sha256:abc";
     p->samples.push_back({"sha256:abc", "$Lib/a.wav", "a.wav", {}});
     auto& pat = p->scenes[0].patterns[0];
-    pat.cells[2][0] = {model::Trig::Full, 80, 3, 0};
+    pat.cells[2][0] = {model::Trig::Full, 80, 3, 2};
     pat.setLock({0, 2, LockSlot::LfoPhase, 10.0, model::LockChange::Revert});
     pat.setLock({0, 2, LockSlot::Volume, 10.0, model::LockChange::Glide});
     p->arrangement.sections.push_back({});
@@ -337,7 +337,7 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     CHECK(e.report.headline().starts_with("Exported 16 scenes, 256 tracks"));
     CHECK(e.report.toJson().find("\"direction\": \"export\"") != std::string::npos);
     CHECK(n.steps == 1);
-    CHECK(n.locks == 1);
+    CHECK(n.locks == 2); // VOLUME, and the step's start as OFFSET
     CHECK(n.droppedLocks == 1);
     CHECK(n.samples == 1);
     CHECK(n.samplesMissing == 1);

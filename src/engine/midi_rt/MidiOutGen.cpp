@@ -482,7 +482,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     auto ending = static_cast<std::uint16_t>(recalled ? mask : turned ? 0xFFFFu : 0u);
     if (as1SceneProgram_ == As1SceneProgram::Hold && ! forceProgram) // … but an AS-1 that takes no recall keeps its own
         for (int t = 0; t < base::kTracks; ++t)
-            if (router.settings(scene, t).type == model::TrackType::As1)
+            if (playsAs1(scene, t))
                 ending = static_cast<std::uint16_t>(ending & ~(1u << t));
     const auto endLocks = [&](std::uint32_t tracks) noexcept {
         for (auto left = tracks & ending; left != 0; left &= left - 1)
@@ -721,8 +721,8 @@ notes::Attack MidiStage::attack(const notes::NoteEvent& e, int scene, model::Tra
     else if (arpeggio)
     {
         const int count = static_cast<int>(std::count_if(keys.begin(), keys.end(), [](int k) { return k >= 0; }));
-        const int gap = notes::attackDelay(ticks, 1, count, sampleRate_);
-        return {keys, ticks, play.velocity, std::max(1, std::min(gap - 1, static_cast<int>(play.length))), play.own};
+        const int gap = notes::attackDelay(ticks, 1, count, sampleRate_), length = static_cast<int>(play.length);
+        return {keys, ticks, play.velocity, count > 1 ? std::max(1, std::min(gap - 1, length)) : length, play.own};
     }
     return {keys, ticks, play.velocity, static_cast<int>(play.length), play.own};
 }

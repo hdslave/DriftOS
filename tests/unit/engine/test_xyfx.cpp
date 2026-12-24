@@ -1930,6 +1930,8 @@ TEST_CASE("xyfx: the strip's HOLD keeps XY FX on after a lift until it goes off,
     play(97);
     CHECK_FALSE(xy.engaged()); // HOLD off
     hold(true);
+    r.strip(97, false); // a lift that comes twice
+    r.run(64);
     CHECK_FALSE(xy.engaged()); // nothing to keep
     play(97);
     CHECK(xy.held());

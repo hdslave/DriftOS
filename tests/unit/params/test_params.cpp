@@ -121,7 +121,7 @@ TEST_CASE("a chord note's own velocity, length and start exist only as step lock
         CHECK(length->clamp(100.0) == params::spec(ParamId::MidiLength).maxValue);
         CHECK(delay->clamp(1.0 / 120.0) == 1.0 / 120.0); // one tick of the roll
         CHECK(delay->clamp(-1.0) == 0.0);
-        CHECK(delay->clamp(6.0) == 5.0);
+        CHECK(delay->clamp(9.0) == 8.0); // the end of a 1/4 note step that SWING makes longer
     }
     CHECK(model::ownVelocity(120, 1.0f / 3.0f) == 40);
     CHECK(model::ownVelocity(127, 1.0f) == 127);

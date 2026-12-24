@@ -824,7 +824,9 @@ private:
         const int track = host_->state().selectedTrack - 1;
         if (&spec == &kRotateColumn)
         {
-            host_->command({"seq.shift", track, -1, detents});
+            const int length = view().length;
+            if (host_->command({"seq.shift", track, -1, detents}) && selValid_ && selStep_ < length)
+                showNote(((selStep_ + detents) % length + length) % length, selSlot_); // the note goes along
             return true;
         }
         if (&spec == &kTransposeColumn)

@@ -794,7 +794,7 @@ APP_PARAM(ProjectRetriggerSwing, APP_ON(Project, ProjectSettings, retriggerSwing
         .scope = ParamScope::Track, .lockSlot = model::LockSlot::NoteLen##n)                                             \
     APP_PARAM(Note##n##Delay, APP_LOCK_ONLY,                                                                             \
         .key = "midi.note" #n ".delay", .label = "NOTE" #n " DELAY", .shortLabel = "N" #n " DLY",                        \
-        .group = "MIDI NOTE", .type = ParamType::Continuous, .minValue = 0, .maxValue = 5, .defaultValue = 0,            \
+        .group = "MIDI NOTE", .type = ParamType::Continuous, .minValue = 0, .maxValue = 8, .defaultValue = 0,            \
         .unit = "STEP", .flags = kLockable | kLockOnly, .scope = ParamScope::Track,                                      \
         .lockSlot = model::LockSlot::NoteDelay##n)
 APP_CHORD_NOTE(1) APP_CHORD_NOTE(2) APP_CHORD_NOTE(3) APP_CHORD_NOTE(4)

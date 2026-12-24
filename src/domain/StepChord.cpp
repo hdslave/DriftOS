@@ -17,7 +17,8 @@ namespace
 constexpr double kPerStep = model::musictime::kOffsetsPerStep;
 constexpr int kMaxOffset = model::musictime::kMaxOffset;
 constexpr int kMaxNote = 119;      // NOTE's highest key
-constexpr double kMaxDelay = 5.0; // a note's own delay, 1/16 notes: from an early OFF SET to the end of a 1/4 note step
+// A note's own delay, 1/16 notes: from an early OFF SET to the end of a 1/4 note step that SWING makes longer.
+constexpr double kMaxDelay = 8.0;
 
 void lock(model::Pattern& p, int step, int track, model::LockSlot slot, double value)
 {

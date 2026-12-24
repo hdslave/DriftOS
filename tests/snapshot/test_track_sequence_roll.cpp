@@ -894,6 +894,54 @@ TEST_CASE("snapshot.track_sequence.roll: with a chord selected the knobs, the dr
     CHECK(f.textPresent("C6", true)); // the next note after it
 }
 
+TEST_CASE("snapshot.track_sequence.roll: ROTATE takes the selected note along, around the pattern's end",
+          "[snapshot][roll][chord-notes]")
+{
+    RollFixture f;
+    f.toRoll();
+    std::vector<gui::UiCommand> sent;
+    f.fx.onCommand = [&](const gui::UiCommand& c) {
+        sent.push_back(c);
+        if (c.id == "seq.shift")
+            for (auto& n : f.notes)
+            {
+                const int step = ((n.step + c.c) % f.seq.length + f.seq.length) % f.seq.length;
+                n.start += (step - n.step) * 120;
+                n.step = static_cast<decltype(n.step)>(step);
+            }
+        std::ranges::stable_sort(f.notes, {}, [](const auto& n) { return n.start; });
+        f.seq.notes = f.notes;
+        return true;
+    };
+    const auto turn = [&](hal::Control knob, int detents) {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Turn;
+        e.control = knob;
+        e.value = static_cast<std::int16_t>(detents);
+        f.fx.shell->dispatch(e, f.fx.now += 10);
+        f.fx.settle();
+    };
+    const auto rotate = [&](int detents) {
+        f.fx.shell->state().shift = true;
+        turn(hal::Control::Knob1, detents);
+        f.fx.shell->state().shift = false;
+        REQUIRE(sent.back().id == "seq.shift");
+    };
+    f.tap(tickX(180), noteY(67)); // step 2's second note
+    REQUIRE(f.ringStrokes() == 1);
+    int step = 1;
+    for (const int detents : {1, -3, 5, -20})
+    {
+        rotate(detents);
+        step = ((step + detents) % 16 + 16) % 16;
+        CAPTURE(detents, step);
+        CHECK(f.ringStrokes() == 1);
+        turn(hal::Control::Knob2, 1);
+        CHECK(sent.back().id == "seq.rollVelocity");
+        CHECK(sent.back().b == noteArg(step, 1));
+    }
+}
+
 TEST_CASE("snapshot.track_sequence.roll: the selection follows the note that SHIFT moved, past others of its pitch",
           "[snapshot][roll][chord-notes]")
 {

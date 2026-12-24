@@ -451,6 +451,55 @@ TEST_CASE("prj bundle: a step whose notes stayed the same in another program kee
     CHECK(whole->project->scenes[0].tracks[kChords].name == "KEYS");
 }
 
+TEST_CASE("prj bundle: the start of a step played or moved off the grid is the stock file's OFFSET",
+          "[services][interop][sp16x][chord-notes]")
+{
+    using model::LockSlot;
+    constexpr int kChords = 6, kPads = 0;
+    auto source = model::newProject();
+    source->scenes[0].tracks[kChords].type = model::TrackType::Midi;
+    auto& pattern = source->scenes[0].patterns[0];
+    const auto put = [&pattern](int track, std::size_t step, int offset) {
+        auto& cell = pattern.cells[static_cast<std::size_t>(track)][step];
+        cell.trig = model::Trig::Full;
+        cell.offset = static_cast<std::int8_t>(offset);
+    };
+    put(kChords, 4, 14); // a chord played 0.30 and 0.35 of a step late
+    pattern.setLock({4, kChords, LockSlot::MidiNote, 60});
+    pattern.setLock({4, kChords, LockSlot::Note2, 7});
+    pattern.setLock({4, kChords, LockSlot::NoteDelay1, 0.0083});
+    pattern.setLock({4, kChords, LockSlot::NoteDelay2, 0.0583});
+    put(kChords, 5, 14); // an OFF SET lock counts before the step's own
+    pattern.setLock({5, kChords, LockSlot::Offset, -3});
+    put(kPads, 2, -9);
+    pattern.cells[kPads][3].offset = 20; // nothing plays there
+    auto stock = exportTree(*source, nullptr);
+    REQUIRE(stock);
+    const auto offsetOf = [](const model::Project& p, int track, int step) {
+        const auto* lock = p.scenes[0].patterns[0].lock(step, track, LockSlot::Offset);
+        return lock != nullptr ? lock->value : 0.0;
+    };
+    const auto check = [&](const model::Project& p) {
+        CHECK(offsetOf(p, kChords, 4) == 14);
+        CHECK(offsetOf(p, kChords, 5) == -3);
+        CHECK(offsetOf(p, kPads, 2) == -9);
+        CHECK(p.scenes[0].patterns[0].lock(3, kPads, LockSlot::Offset) == nullptr);
+    };
+    auto theirs = importTree(stock->tree);
+    REQUIRE(theirs);
+    check(*theirs->project);
+
+    const auto sidecar = makeProjectSidecar(*source, stock->tree);
+    REQUIRE(sidecar);
+    auto back = importPrjBytes(writeContainer(stock->tree), "STARTS.prj", interop_test::runDir() / "starts.sixteen", {},
+                               sidecar.value());
+    REQUIRE(back);
+    check(*back->project);
+    const auto* second = back->project->scenes[0].patterns[0].lock(4, kChords, LockSlot::NoteDelay2);
+    REQUIRE(second != nullptr);
+    CHECK(second->value == 0.0583);
+}
+
 TEST_CASE("prj bundle: a sidecar's chord values outside what a step holds come back at its limits",
           "[services][interop][sp16x][chord-notes]")
 {

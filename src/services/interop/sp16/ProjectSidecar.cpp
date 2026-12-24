@@ -565,7 +565,7 @@ bool isDriftSidecar(std::span<const std::byte> bytes)
 }
 
 ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
-                                   MigrationReport& report)
+                                   MigrationReport& report, bool sameProject)
 {
     ProjectExtras result;
     const auto apply = [&](std::span<const std::byte> bytes, const char* where) {
@@ -609,7 +609,7 @@ ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte>
     result.restored = restoreTristanInline(stock, project, &report) > 0;
     if (! sidecar.empty() && ! nativeFirst && apply(sidecar, "Project sidecar"))
         return result;
-    if (! keepSteps(sidecar, "Project sidecar") && extra != nullptr && extra->t == Var::T::Binary)
+    if (! (sameProject && keepSteps(sidecar, "Project sidecar")) && extra != nullptr && extra->t == Var::T::Binary)
         keepSteps(extra->bin, "DriftOS inline settings");
     return result;
 }

@@ -1826,6 +1826,39 @@ TEST_CASE("A program lock holds until the next one, through the loop, and PLAY b
     r.e->sequencer().install(0, 0, nullptr);
 }
 
+TEST_CASE("AS-1 PROGRAM on SCENE = HOLD keeps a locked patch through PLAY only for an AS-1's own profile",
+          "[midi-program-scope][roll]")
+{
+    const bool as1 = GENERATE(false, true); // an AS-1 track can play another synth
+    CAPTURE(as1);
+    model::Pattern pattern;
+    pattern.length = 8;
+    pattern.cells[0][0].trig = pattern.cells[0][1].trig = model::Trig::Full;
+    pattern.setLock({1, 0, model::LockSlot::MidiProgram, 19.0});
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.program = 3;
+    tx.as1Profile = as1;
+    r.midi().setAs1SceneProgram(engine::midi_rt::As1SceneProgram::Hold);
+    midiTrack(r, 0, tx, TrackType::As1);
+    r.e->switcher().setPatternLength(0, 0, 8);
+    r.e->sequencer().install(0, 0, data.get());
+    r.play();
+    r.blocks(static_cast<int>(1.5 * 5512.5 / kBlock));
+    r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 0.0});
+    r.blocks(4);
+    r.clear();
+    r.play();
+    r.blocks(static_cast<int>(0.5 * 5512.5 / kBlock));
+    const auto sent = r.sent(0xC0);
+    REQUIRE(sent.size() == (as1 ? 0u : 1u));
+    if (! as1)
+        CHECK(sent[0].bytes[1] == 3);
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
 TEST_CASE("A program lock ends with its pattern", "[midi-program-scope][roll]")
 {
     const bool perPattern = GENERATE(false, true);

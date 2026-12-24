@@ -15,6 +15,16 @@ namespace engine::notes
 namespace
 {
 std::int8_t clampSemis(int s) noexcept { return static_cast<std::int8_t>(s < -127 ? -127 : (s > 127 ? 127 : s)); }
+// A step's own semitones and what its track adds as it plays: a PLUGIN track's PITCH lock and TRANSPOSE.
+std::int8_t stepSemitones(const NoteEvent& e, const TrackSettings& ts, bool ownTranspose) noexcept
+{
+    auto semitones = e.semitones;
+    float pitch = 0.0f;
+    if (ts.type == TrackType::Plugin && e.locks != nullptr && e.locks->values != nullptr &&
+        e.locks->get(kLockSlotPitch, pitch))
+        semitones = clampSemis(semitones + static_cast<int>(std::lround(pitch)));
+    return ownTranspose ? semitones : clampSemis(semitones + ts.transpose);
+}
 
 constexpr std::uint64_t kMixerLockSlots = 1u << mix::kLockVolume | 1u << mix::kLockPan | 1u << mix::kLockSend
                                           | 1u << mix::kLockMute;
@@ -585,7 +595,8 @@ bool NoteRouter::muted(int t) const noexcept
 
 NoteRouter::LastNote NoteRouter::lastNote(int scene, const NoteEvent& e) const noexcept
 {
-    const auto type = settings(scene, e.track).type;
+    const auto& ts = settings(scene, e.track);
+    const auto type = ts.type;
     if (type == TrackType::Sample && e.gate && e.locks)
     {
         float ticks = 0.0f;
@@ -595,7 +606,17 @@ NoteRouter::LastNote NoteRouter::lastNote(int scene, const NoteEvent& e) const n
     LastNote last;
     if (! attacks_ || ! isNoteTrack(type))
         return last;
-    const auto a = attacks_->attack(e, scene, type, 120.0);
+    // The keys as they will sound: `e` is still to go through process.
+    const auto semitones = stepSemitones(e, ts, (ownTranspose_ >> (e.track & (kTracks - 1)) & 1u) != 0);
+    Attack a;
+    if (semitones == e.semitones)
+        a = attacks_->attack(e, scene, type, 120.0);
+    else
+    {
+        NoteEvent moved = e;
+        moved.semitones = semitones;
+        a = attacks_->attack(moved, scene, type, 120.0);
+    }
     if (a.strum && std::count(a.keys.begin(), a.keys.end(), -1) < base::kMidiNotesPerStep - 1)
         last.frames = attackDelay(a.strum, 1, 2, rate_);
     if (a.own.delayed)
@@ -733,14 +754,11 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
         if (hit)
         {
             ++hits_[static_cast<std::size_t>(t)]; // the pad-flash feed (wraps)
-            float lockedPitch = 0.0f;
-            if (step && ts.type == TrackType::Plugin && e.locks != nullptr && e.locks->values != nullptr &&
-                e.locks->get(kLockSlotPitch, lockedPitch))
-                e.semitones = clampSemis(e.semitones + static_cast<int>(std::lround(lockedPitch)));
-            if (step && ts.transpose != 0 && ! e.ownTranspose)
+            if (step)
             {
-                e.semitones = clampSemis(e.semitones + ts.transpose);
-                e.transposed = ts.transpose;
+                e.semitones = stepSemitones(e, ts, e.ownTranspose);
+                if (! e.ownTranspose)
+                    e.transposed = ts.transpose;
             }
             if (step && ts.type == TrackType::Plugin && e.noteId != kNoNote && e.semitones != 0)
             {

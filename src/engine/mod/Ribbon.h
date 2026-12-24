@@ -180,19 +180,19 @@ public:
     void collect(const BlockContext& ctx, Sink& sink, std::span<const notes::NoteEvent> pending = {}) noexcept
     {
         const auto due = repeatsDue(ctx, pending);
-        if (due == 0 && soundingPads_ == 0)
+        if (due == 0 && sounding_ == 0)
             return; // before the hits: they take two kilobytes to set up
         std::array<notes::NoteEvent, kMaxHits> hits;
         const int n = due != 0 ? collectHits(ctx, due, hits, pending) : 0;
         // End each previous plug-in or gated strike before its replacement. If the router fills up,
         // retry the release next block and never overwrite the note ID that still needs it.
-        if (soundingPads_ != 0)
+        if (sounding_ != 0)
         {
             const auto ends = padReleases(pending, {hits.data(), static_cast<std::size_t>(n)});
             for (auto mask = ends; mask; mask &= mask - 1)
             {
-                const auto pad = static_cast<std::size_t>(std::countr_zero(mask));
-                const auto& gate = gates_[pad];
+                const auto voice = static_cast<std::size_t>(std::countr_zero(mask));
+                const auto& gate = gates_[voice];
                 notes::NoteEvent off {};
                 off.track = gate.track;
                 off.kind = notes::NoteKind::Off;
@@ -201,13 +201,13 @@ public:
                 off.semitones = gate.semitones;
                 off.frame = gate.end;
                 if (sink.push(off))
-                    soundingPads_ = static_cast<std::uint16_t>(soundingPads_ & ~(1u << pad));
+                    sounding_ &= ~(1u << voice);
             }
         }
         for (int i = 0; i < n; ++i)
         {
             const auto& hit = hits[static_cast<std::size_t>(i)];
-            if ((hit.pad >= 0 && (soundingPads_ & (1u << hit.pad))) || ! sink.push(hit))
+            if ((hit.pad >= 0 && (sounding_ >> voiceOf(hit) & 1u) != 0) || ! sink.push(hit))
                 ++dropped_;
         }
     }
@@ -328,13 +328,19 @@ private:
     {
         std::int32_t id = notes::kNoNote;
         std::uint8_t track = 0;
-        std::int8_t semitones = 0;
+        std::int8_t semitones = 0, pad = -1;
         std::uint8_t end = kBlockFrames;
     };
-    std::array<PadGate, base::kPads> gates_ {};
-    std::uint16_t soundingPads_ = 0;
-    unsigned padReleases(std::span<const notes::NoteEvent> pending, std::span<const notes::NoteEvent> hits) noexcept;
-    std::uint16_t activePads_ = 0;
+    // The voice (as notes_) of a repeat with a pad: a gated track's own, which another track can share the pad with.
+    int voiceOf(const notes::NoteEvent& repeat) const noexcept
+    {
+        return (gatedTracks_ >> repeat.track & 1u) != 0 ? repeat.track : kTracks + repeat.pad;
+    }
+    std::array<PadGate, kMaxHits> gates_ {};
+    std::uint32_t sounding_ = 0;
+    std::uint32_t padReleases(std::span<const notes::NoteEvent> pending,
+                              std::span<const notes::NoteEvent> hits) noexcept;
+    std::uint32_t activeVoices_ = 0;
     std::uint16_t gatedTracks_ = 0;
 
     std::uint16_t held_ = 0, sticky_ = 0, targets_ = 0;

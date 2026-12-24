@@ -11,6 +11,7 @@
 #include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
 #include "model/Project.h"
+#include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -135,6 +136,42 @@ TEST_CASE("domain: a note added to a chord that starts before the loop's top sta
         CHECK(startOf(step, 60) == Catch::Approx(-0.25));
         CHECK(startOf(step, 67) == Catch::Approx(step == 0 ? -0.25 : 0.0));
     }
+}
+
+TEST_CASE("domain: a track's early OFF SET does not take the first step from PLAY when a note is added",
+          "[domain][roll]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    trk(bus).seq.offset = -12;
+    for (const int step : {0, 4})
+    {
+        CAPTURE(step);
+        const auto at = static_cast<std::uint8_t>(step);
+        pat(bus).cells[5][at] = full(90);
+        pat(bus).setLock({at, 5, model::LockSlot::MidiNote, 60.0, {}});
+        pat(bus).setLock({at, 5, model::LockSlot::Offset, 0.0, {}}); // recorded on the line
+        REQUIRE(domain::addStepNote(bus, kAt, step, 67, model::Trig::Full));
+        const auto chord = domain::chordOf(pat(bus), trk(bus), 5, step, trk(bus).seq.offset);
+        REQUIRE(chord.count == 2);
+        CHECK(chord.find(60)->at == Catch::Approx(0.0));
+        CHECK(chord.find(67)->at == Catch::Approx(step == 0 ? 0.0 : -0.25));
+    }
+}
+
+TEST_CASE("domain: a note keeps a start as late as SWING makes a 1/4 note step", "[domain][roll]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    pat(bus).cells[5][4] = full(90);
+    domain::StepChord chord;
+    REQUIRE(chord.add({60, -1, -47.0 / 48.0, 90, 1}));
+    REQUIRE(chord.add({67, -1, 6.75, 90, 1}));
+    REQUIRE(domain::storeChord(pat(bus), trk(bus), 5, 4, chord, 0));
+    const auto kept = domain::chordOf(pat(bus), trk(bus), 5, 4, 0);
+    CHECK(kept.find(60)->at == Catch::Approx(-47.0 / 48.0));
+    CHECK(kept.find(67)->at == Catch::Approx(6.75).margin(0.005));
+    CHECK(params::clampLock(model::LockSlot::NoteDelay1, 7.7) == 7.7);
 }
 
 TEST_CASE("domain: ROLL adds a note, moves it with its locks, removes it; undo is exact", "[domain]")

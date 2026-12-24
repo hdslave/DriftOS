@@ -57,8 +57,9 @@ struct ProjectExtras
 
 // Apply verified extras against the archived tree before sample paths change. The native sidecar takes
 // precedence over its inline copy. Other apps' sidecars can coexist with the inline copy. When the stock project was
-// edited since, only the notes of untouched steps get their values back.
+// edited since, only the notes of untouched steps get their values back; never from another project's sidecar
+// (`sameProject` false).
 ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
-                                   MigrationReport& report);
+                                   MigrationReport& report, bool sameProject = true);
 bool isDriftSidecar(std::span<const std::byte> bytes);
 } // namespace services::interop::sp16

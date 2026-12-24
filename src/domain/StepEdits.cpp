@@ -825,12 +825,13 @@ bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, mo
         const auto levels = levelsOf(now, trk, track, step);
         ChordNote note {pitch, -1, static_cast<double>(trk.seq.offset) / model::musictime::kOffsetsPerStep,
                         std::ranges::max(levels.velocity), std::ranges::max(levels.length)};
-        // PLAY skips a chord that begins before the loop's top: on such a step the new note starts with the first one.
+        // PLAY skips a chord that begins before the loop's top: on such a step the new note starts with the first one,
+        // and on the step where the others are not early.
         if (const double first = std::ranges::min(std::span(chord.notes).first(static_cast<std::size_t>(chord.count)),
                                                   {}, &ChordNote::at)
                                      .at;
-            first < 0.0 && opensLoop(now, track, step))
-            note.at = first;
+            opensLoop(now, track, step))
+            note.at = first < 0.0 ? first : std::max(note.at, 0.0);
         if (! chord.add(note) || ! storeChord(next, trk, track, step, chord, trk.seq.offset))
             return false; // eight notes already
     }
