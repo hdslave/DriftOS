@@ -36,9 +36,9 @@ public:
     SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
                std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot = {});
     ~SampleHost();
-    std::filesystem::path samplesDirectory() const;
+    const std::filesystem::path& samplesDirectory() const noexcept { return samplesFolder_; }
     std::filesystem::path recordingsDirectory() const;
-    std::filesystem::path rendersDirectory() const; // RENDER AUDIO
+    const std::filesystem::path& rendersDirectory() const noexcept { return rendersFolder_; } // RENDER AUDIO
     // On the unit the data root is the boot stick's data/driftos (an older menu's: driftos-data/driftos) under another
     // name, for as long as this app runs. A path that something else keeps (a plug-in's file) is the stick's own; here
     // it is the library's again. Any other path stays as it is.
@@ -80,6 +80,7 @@ private:
 
     std::filesystem::path library_;
     std::filesystem::path bootUsbRoot_;
+    std::filesystem::path samplesFolder_, rendersFolder_; // the boot stick's, else the library's
     std::filesystem::path stickLibrary_; // the data root by its place on the boot stick; empty: it is not there
     std::function<std::filesystem::path()> bundle_;
     base::threads::ThreadMap threadMap_;

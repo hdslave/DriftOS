@@ -78,6 +78,9 @@ Document::Document(Config config)
                        .threads = config_.threads,
                        .recordUntitled = [this] { return resume_.recordUntitled(); }})
 {
+    if (const auto& stick = config_.bootUsbRoot; ! stick.empty())
+        stickProjects_ = {base::stick::player(stick, base::stick::kProjects),
+                          base::stick::listed(stick, base::stick::kProjects)};
     bus_.history().setMaxEntries(edit::UndoStack::kAppMaxEntries);
     autosave_.setEnabled(config_.autosave);
     autosave_.onWritten = [this](const base::Result<void>& r)
@@ -191,10 +194,9 @@ void Document::imported(TemporaryFolder folder, fs::path bundle)
 
 std::vector<fs::path> Document::projectFolders() const
 {
-    if (config_.bootUsbRoot.empty())
-        return {dataProjectsDir()};
-    return {base::stick::player(config_.bootUsbRoot, base::stick::kProjects),
-            config_.bootUsbRoot / base::stick::kProjects, dataProjectsDir()};
+    auto folders = stickProjects_;
+    folders.push_back(dataProjectsDir());
+    return folders;
 }
 
 bool Document::isIn(const fs::path& bundle, const std::vector<fs::path>& folders)

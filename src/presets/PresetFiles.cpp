@@ -313,23 +313,6 @@ private:
     std::size_t i_ = 0;
 };
 
-bool asciiEqualNoCase(std::string_view a, std::string_view b) noexcept
-{
-    if (a.size() != b.size())
-        return false;
-    for (std::size_t k = 0; k < a.size(); ++k)
-    {
-        auto x = static_cast<unsigned char>(a[k]), y = static_cast<unsigned char>(b[k]);
-        if (x >= 'A' && x <= 'Z')
-            x = static_cast<unsigned char>(x + ('a' - 'A'));
-        if (y >= 'A' && y <= 'Z')
-            y = static_cast<unsigned char>(y + ('a' - 'A'));
-        if (x != y)
-            return false;
-    }
-    return true;
-}
-
 // The preset name a file name holds ("" = not a preset file).
 std::string_view nameOfFile(std::string_view file) noexcept
 {
@@ -356,7 +339,7 @@ std::string existingFile(const std::string& dir, std::string_view name)
     {
         const std::string file = it->path().filename().string();
         const auto current = nameOfFile(file);
-        if (current.empty() || ! asciiEqualNoCase(current, name) || ! it->is_regular_file(ec))
+        if (current.empty() || ! base::sameName(current, name) || ! it->is_regular_file(ec))
             continue;
         if (current == name)
             return it->path().string();
@@ -456,7 +439,7 @@ std::string PresetFiles::nameError(std::string_view name)
 
 bool PresetFiles::sameName(std::string_view a, std::string_view b) noexcept
 {
-    return asciiEqualNoCase(a, b);
+    return base::sameName(a, b);
 }
 
 std::string PresetFiles::folderIn(const std::string& root, const std::string& family) const

@@ -618,9 +618,9 @@ public:
                 continue;
             for (const auto& root : sp::stockDiskRoots(volume.mountPoint))
             {
-                const auto folder = sp::stockChild(root / "Scenes");
+                const auto folder = base::stick::listed(root, base::stick::kScenes);
                 std::error_code ec;
-                if (folder.empty() || ! listed.insert(folder).second || fs::is_symlink(folder, ec))
+                if (! listed.insert(folder).second || fs::is_symlink(folder, ec))
                     continue;
                 for (auto& entry : filesIn(folder, sp::kScenePackExtension))
                 {
@@ -764,14 +764,7 @@ private:
     // from, found whatever its case. Loose packages at the root of the stick would need moving there by hand.
     static fs::path packageFolder(const fs::path& mount)
     {
-        auto folder = mount;
-        for (const auto& name : fs::path(sp::kStockProjectsFolder))
-        {
-            folder /= name;
-            if (auto found = sp::stockChild(folder); ! found.empty())
-                folder = std::move(found);
-        }
-        return folder;
+        return base::stick::player(mount, base::stick::kProjects);
     }
     // The .tpkg files in the projects folder (manual A p.74: packages are listed with the projects), and the stock .prj
     // files copied there.
@@ -786,7 +779,7 @@ private:
     fs::path sampleDisk() const
     {
         if (! doc_.bootUsbRoot().empty())
-            return doc_.bootUsbRoot() / base::stick::kPlayer;
+            return doc_.projectsDir().parent_path();
         const auto roots = sampleRoots();
         return roots.library.empty() ? doc_.dataDir() : roots.library;
     }

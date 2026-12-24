@@ -197,6 +197,7 @@ private:
     void imported(TemporaryFolder folder, std::filesystem::path bundle);
 
     Config config_;
+    std::vector<std::filesystem::path> stickProjects_; // the boot stick's, as it lists them; empty: no boot stick
     edit::CommandBus bus_;
     services::store::Resume resume_;
     // An import not saved yet, until it is or another project is open. It outlives the autosave, which reads it.

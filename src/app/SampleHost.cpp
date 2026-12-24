@@ -33,6 +33,16 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     workers_ = std::make_unique<lib::Workers>(libraryThreads);
     pool_ = std::make_unique<lib::SamplePool>(*workers_);
     browser_ = std::make_unique<lib::SampleLibrary>(*workers_);
+    if (! bootUsbRoot_.empty())
+    {
+        samplesFolder_ = stick::player(bootUsbRoot_, stick::kSamples);
+        rendersFolder_ = stick::player(bootUsbRoot_, stick::kRenders);
+    }
+    else if (! library_.empty())
+    {
+        samplesFolder_ = library_ / stick::kSamples;
+        rendersFolder_ = library_ / stick::kRenders;
+    }
     if (! library_.empty())
         if (auto r = browser_->setRoot(library_, ! bootUsbRoot_.empty()); ! r)
             APP_LOG_WARN("samples", "library %s: %s", library_.string().c_str(), r.error().message.c_str());
@@ -48,7 +58,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
         browser_->addLocation({"$Ext:DriftOSSamples", samplesDirectory(), "USB SAMPLES", false, false});
         browser_->addLocation({"$Ext:DriftOSRenders", rendersDirectory(), "USB RENDERS", false, false});
         browser_->addLocation(
-            {"$Ext:DriftOSBootSamples", bootUsbRoot_ / stick::kSamples, "OLDER USB SAMPLES", false, false});
+            {"$Ext:DriftOSBootSamples", stick::listed(bootUsbRoot_, stick::kSamples), "OLDER USB SAMPLES", false, false});
     }
     auto roots = browser_->roots();
     roots.library = library_;
@@ -58,24 +68,10 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     preview_ = std::make_unique<lib::PreviewService>(*pool_, *workers_, base::kEngineRate);
 }
 
-std::filesystem::path SampleHost::samplesDirectory() const
-{
-    if (! bootUsbRoot_.empty())
-        return stick::player(bootUsbRoot_, stick::kSamples);
-    return library_.empty() ? library_ : library_ / stick::kSamples;
-}
-
 std::filesystem::path SampleHost::recordingsDirectory() const
 {
-    const auto root = bootUsbRoot_.empty() ? library_ : samplesDirectory();
+    const auto& root = bootUsbRoot_.empty() ? library_ : samplesFolder_;
     return root.empty() ? root : root / "Recordings";
-}
-
-std::filesystem::path SampleHost::rendersDirectory() const
-{
-    if (! bootUsbRoot_.empty())
-        return stick::player(bootUsbRoot_, stick::kRenders);
-    return library_.empty() ? library_ : library_ / stick::kRenders;
 }
 
 namespace

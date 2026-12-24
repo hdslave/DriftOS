@@ -19,8 +19,10 @@ inline constexpr std::string_view kData = "data";
 inline constexpr std::string_view kDataOld = "driftos-data"; // before the programs shared one
 inline constexpr std::string_view kPresets = "presets";
 
-inline std::filesystem::path player(const std::filesystem::path& root, std::string_view folder)
-{
-    return root / kPlayer / folder;
-}
+// `parent`/`name` as the stick lists it. FAT opens "Pioneer DJ Sampler" by any case, but a folder known by two names
+// would be shown twice. The name as it is given when there is no such folder yet.
+std::filesystem::path listed(const std::filesystem::path& parent, std::string_view name);
+
+// One of the player's folders. Reads the stick, so who needs it often keeps it.
+std::filesystem::path player(const std::filesystem::path& root, std::string_view folder);
 } // namespace base::stick

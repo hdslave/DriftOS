@@ -762,6 +762,34 @@ TEST_CASE("Frame area: SAVE AS PACKAGE uses the stick's own stock folder, whatev
     CHECK_FALSE(fs::exists(stick / "PIONEER DJ SAMPLER"));
 }
 
+TEST_CASE("Frame area: the boot stick's folders are listed once, whatever their case", "[usb-project]")
+{
+    const auto stick = scratch("boot-stick-case");
+    const auto sampler = stick / "Pioneer DJ Sampler", projects = sampler / "projects", older = stick / "PROJECTS";
+    for (const auto& folder : {projects, older, sampler / "scenes"})
+        fs::create_directories(folder);
+    for (const auto& bundle : {projects / "Mine.sixteen", older / "Earlier.sixteen"})
+        REQUIRE(services::store::saveBundle(*model::newProject(), bundle));
+    std::ofstream(projects / "Theirs.prj") << "a stock project";
+    std::ofstream(older / "Pack.tpkg") << "a package";
+    std::ofstream(sampler / "scenes" / "Intro.scn") << "a scene";
+    UsbRig rig("boot-stick-case-data", {stick}, false, {}, stick);
+    CHECK(rig.doc->projectsDir().string() == projects.string());
+    const auto rows = rig.src->list(gui::screens::ProjectSort::Name);
+    for (const auto* name : {"Mine", "Earlier", "Theirs", "Pack"})
+    {
+        CAPTURE(name);
+        REQUIRE(std::ranges::count(rows, name, &gui::screens::ProjectEntry::name) == 1);
+        CHECK_FALSE(std::ranges::find(rows, name, &gui::screens::ProjectEntry::name)->external); // DriftOS's own
+    }
+    CHECK(rig.src->scenePacks().size() == 1);
+    std::string error;
+    rig.src->create("New", [&](bool, std::string why) { error = std::move(why); });
+    CHECK(error.empty());
+    CHECK(fs::is_directory(projects / "New.sixteen"));
+    CHECK(std::ranges::distance(fs::directory_iterator(stick), fs::directory_iterator()) == 2); // no second folder
+}
+
 TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB destination")
 {
     using gui::screens::PackageTarget;
