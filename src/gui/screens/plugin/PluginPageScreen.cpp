@@ -9,8 +9,8 @@
 //     cards with the encoders' parameters (SHIFT: slots 7–8 on the first two when the page has them); the rotary steps
 //     the page, a touch on a card turns its parameter by dragging (UI-123). PRESETS opens the plug-in's presets
 //     (popup plugin.presets, PluginPresets.h).
-//   - SHIFT + push opens the PLUGIN menu (SELECT PLUGIN, PRESETS, BYPASS) on both pages: over a canvas the only way
-//     to them.
+//   - SHIFT + push opens the PLUGIN menu (SELECT PLUGIN, PRESETS, BYPASS and Slink's export) on both pages: over a
+//     canvas the only way to them.
 //   - The six encoders: PluginKnobs (plugin.turn, through the plug-in's remote-controls pages).
 //   - No plug-in on the track: NO PLUGIN and SELECT PLUGIN; one that does not run: its name, why, SELECT PLUGIN.
 #include "gui/screens/plugin/PluginCanvas.h"
@@ -232,14 +232,15 @@ private:
         return true;
     }
 
-    // The PLUGIN menu: SELECT PLUGIN, PRESETS and BYPASS.
+    // The PLUGIN menu: SELECT PLUGIN, PRESETS, BYPASS and, on Slink, EXPORT TO PIANO ROLL.
     void menu()
     {
         enum : int
         {
             kSelectItem,
             kPresetsItem,
-            kBypassItem
+            kBypassItem,
+            kSlinkItem
         };
         ListRequest req;
         const auto* v = view();
@@ -248,6 +249,8 @@ private:
         req.items.push_back({"PRESETS", {}, {}, kPresetsItem});
         req.items.push_back(
             {bypassed() ? std::string_view("BYPASS: ON") : std::string_view("BYPASS: OFF"), {}, {}, kBypassItem});
+        if (v != nullptr && v->slink)
+            req.items.push_back({"EXPORT TO PIANO ROLL", {}, {}, kSlinkItem});
         req.current = -1;
         req.onChoose = [this](int, const ListItem& item)
         {
@@ -255,6 +258,8 @@ private:
                 host_->open("plugin.select");
             else if (item.value == kPresetsItem)
                 host_->open("plugin.presets");
+            else if (item.value == kSlinkItem)
+                host_->command({"plugin.slinkExport"});
             else
                 toggleBypass();
         };

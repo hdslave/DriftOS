@@ -1,9 +1,9 @@
-// The ROLL's QUANTIZE dialog (SEQUENCE, note tracks): a modal popup with the quantize grid, a swing amount and
-// APPLY / CANCEL. Command `seq.quantizeNotes` applies it to the screen's edit scope (the selected note's step, the
-// targets, else the shown bar).
+// The QUANTIZE dialog of a note track (SEQUENCE, STEP and ROLL): a modal popup with the quantize grid, a swing amount,
+// ORIGINAL (the notes as they were played) and CANCEL / APPLY. Command `seq.quantizeNotes` applies it to `steps` (the
+// selected note's step or the targets), or to every bar without any.
 #pragma once
 
-#include <cstdint>
+#include "base/StepMask.h"
 
 namespace gui
 {
@@ -12,5 +12,5 @@ class ScreenHost;
 
 namespace gui::screens
 {
-void openQuantizePopup(ScreenHost& host, int track, int bar, std::uint16_t mask);
+void openQuantizePopup(ScreenHost& host, int track, const base::StepMask& steps);
 } // namespace gui::screens

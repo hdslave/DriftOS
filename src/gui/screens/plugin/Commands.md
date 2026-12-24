@@ -13,6 +13,8 @@ on the selected track's plug-in in the current scene; the app ignores them (retu
 - `plugin.touch` — a = phase (0 down, 1 move, 2 up), b, c = canvas pixel: a touch on the canvas.
 - `plugin.selector` — a = detents: the rotary, to the canvas.
 - `plugin.push` — the rotary's push, to the canvas.
+- `plugin.slinkExport` — Slink only (`PluginPageView::slink`): opens EXPORT TO PIANO ROLL's options, then a summary to
+  confirm. The steps are one undo step; SWITCH TO NOTES sets Slink's own Mode, which undo leaves as it is.
 
 BYPASS uses the undoable track parameter `plugin.bypass`. The PRESET card and PRESETS button open the shared
 browser through the view `plugin.presets` (`PluginPresets.h`). The card's arrows step through the same list.

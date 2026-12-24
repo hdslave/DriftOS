@@ -198,7 +198,7 @@ def index(c, slug, items):
     for i, rows in enumerate((items[:boundary], items[boundary:])):
         x, last = M+i*(width+30), None
         for j, (term, refs) in enumerate(rows):
-            y = 609-j*18.25
+            y = 609-j*17.9
             targets = re.findall(r"\[\[(\w+)\]\]", refs)
             if last != term[0]:
                 last = term[0]

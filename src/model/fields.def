@@ -379,6 +379,8 @@ APP_FIELD(StepLock, slot,   3, "")
 APP_FIELD(StepLock, value,  4, "")
 APP_FIELD(StepLock, change, 5, "")
 APP_FIELD(StepLock, rollShape, 6, "")
+APP_FIELD(StepLock, takeAt,   7, "")
+APP_FIELD(StepLock, takeStep, 8, "")
 APP_MODEL_END(StepLock)
 
 APP_MODEL_STRUCT(FollowRule) // FOLLOW ACTIONS (ported from tristantinus's SP-16 APP)

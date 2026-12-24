@@ -22,6 +22,8 @@
 #include "domain/PluginState.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "gui/core/Layout.h"
+#include "gui/core/Touch.h"
 #include "gui/screens/browse/BrowseView.h"
 #include "gui/screens/motion/ClipEditor.h"
 #include "gui/screens/motion/MatrixView.h"
@@ -366,6 +368,36 @@ TEST_CASE("plugin clips: held encoders, SHIFT, editing and undo never edit the p
     CHECK(pat.pluginClips[1].paramId == sp16example::Width);
     CHECK(inst.value(sp16example::Width) == 0.5);
     CHECK_FALSE(shell.midiMap->active());
+    CHECK(pat.cells[0][0].empty());
+    // SHIFT + tap on a readout. Where SHIFT brings the upper bank's control (Width), it sets how that lock ends …
+    const auto lanes = pat.pluginClips;
+    const auto shiftTap = [&](int knob0, double ms) {
+        const int x =
+            static_cast<int>((gui::layout::columnX(knob0) + gui::layout::columnW / 2) / gui::touch::kToCanvas);
+        gui.touch({hal::TouchEvent::Kind::Down, x, 450}, ms);
+        gui.touch({hal::TouchEvent::Kind::Up, x, 450}, ms + 0.1);
+    };
+    gui.control({Kind::Press, Key::Step1}, 41);
+    gui.control({Kind::Press, Key::Shift}, 41.1);
+    shiftTap(0, 41.2);
+    REQUIRE(pat.pluginClips.size() == 2);
+    REQUIRE(pat.pluginClips[1].points.size() == 1);
+    CHECK(pat.pluginClips[1].points[0].latch);
+    REQUIRE(rig.bus->undo());
+    CHECK(pat.pluginClips == lanes);
+    // … and where the knob keeps its control (Attack), it takes the lock off. The same hold may set it anew.
+    gui.control({Kind::Turn, Key::Knob3, 1}, 42);
+    CHECK(pat.pluginClips.size() == 3);
+    shiftTap(2, 42.2);
+    CHECK(pat.pluginClips == lanes);
+    CHECK(inst.value(sp16example::Width) == 0.5);
+    gui.control({Kind::Turn, Key::Knob3, 1}, 42.6);
+    CHECK(pat.pluginClips.size() == 3);
+    for (int n = 0; n < 3; ++n)
+        REQUIRE(rig.bus->undo());
+    CHECK(pat.pluginClips == lanes);
+    gui.control({Kind::Release, Key::Step1}, 43);
+    gui.control({Kind::Release, Key::Shift}, 43.5);
     CHECK(pat.cells[0][0].empty());
     gui.control({Kind::Press, Key::Step7}, 45);
     CHECK(pat.cells[0][6].empty());

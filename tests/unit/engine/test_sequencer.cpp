@@ -400,6 +400,8 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     CHECK(rec[0].track == 0);
     CHECK(rec[0].step == 4);
     CHECK(rec[0].offset48 == 0);
+    CHECK(rec[0].plays == 0.0f); // on the line, and where it was played
+    CHECK(rec[0].played == Catch::Approx((r.clock.ppqAt(r.clock.block - 2) - 1.0) / 0.25).margin(0.0001));
     CHECK(rec[0].value == 90);
     CHECK_FALSE(rec[0].pitched);
     CHECK(r.seq.recordedThisPass(0)[4]);
@@ -420,6 +422,8 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     const double pos = (r.clock.ppqAt(r.clock.block - 1) - 4.0) / 0.25;
     CHECK(rec[0].step == static_cast<int>(std::floor(pos + 0.5)));
     CHECK(rec[0].offset48 == static_cast<int>(std::lround((pos - rec[0].step) * 48)));
+    CHECK(rec[0].played == Catch::Approx(pos - rec[0].step).margin(0.0001)); // exact, not in 1/48 steps
+    CHECK(rec[0].plays == rec[0].played);
     r.seq.setRecordArmed(false);
     r.events.events.clear();
     r.step({{.pad = 1, .track = 1, .velocity = 80}});
@@ -801,8 +805,10 @@ TEST_CASE("seq.gate: a step's LENGTH lock overrides the track's; overlapping not
     Rig r;
     auto p = pattern(16, 1, {0, 1, 2}); // lint-ok: steps
     p.setLock({.step = 1, .track = 1, .slot = model::LockSlot::MidiLength, .value = 0.5});
+    p.setLock(
+        {.step = 2, .track = 1, .slot = model::LockSlot::MidiLength, .value = 0.1}); // a take's, under the knob's least
     r.setPattern(0, 0, p);
-    r.seq.setGateSteps(0, 1, 8.0f); // 2 quarters: every note overlaps the next
+    r.seq.setGateSteps(0, 1, 8.0f); // 2 quarters: the first note overlaps the others
     r.clock.play();
     r.runUntilPpq(3.0);
     const auto ons = r.of(NoteKind::On, 1);
@@ -814,7 +820,7 @@ TEST_CASE("seq.gate: a step's LENGTH lock overrides the track's; overlapping not
     const double ppf = r.clock.ppqPerFrame();
     CHECK(offAt[ons[0].e.noteId] == ons[0].frame + std::llround(8 * 0.25 / ppf));
     CHECK(offAt[ons[1].e.noteId] == ons[1].frame + std::llround(0.5 * 0.25 / ppf));
-    CHECK(offAt[ons[2].e.noteId] == ons[2].frame + std::llround(8 * 0.25 / ppf));
+    CHECK(std::abs(offAt[ons[2].e.noteId] - ons[2].frame - std::llround(0.1 * 0.25 / ppf)) <= 1);
 }
 
 TEST_CASE("seq.gate: the imported 135 BPM groove keeps MIDI note-offs on the straight grid",

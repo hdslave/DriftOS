@@ -597,6 +597,30 @@ TEST_CASE("package: a project edited or renamed in stock firmware finds its pack
         save(*make("", "snare.wav", 3), "New", "[Imported]/New/"); // no package has this sample
         CHECK(nameIn(open("New")).empty());
     }
+    SECTION("another project under the package's name gets none of its notes' values")
+    {
+        const auto chord = [](model::Project& project, bool own) {
+            project.scenes[0].tracks[7].type = model::TrackType::Midi;
+            auto& pattern = project.scenes[0].patterns[1];
+            pattern.cells[7][0].trig = model::Trig::Full;
+            if (own)
+                pattern.setLock({0, 7, model::LockSlot::NoteVel1, 0.5});
+        };
+        const auto velocityIn = [](const PrjBundleImport& opened) {
+            return opened.project->scenes[0].patterns[1].lock(0, 7, model::LockSlot::NoteVel1);
+        };
+        auto live = make("LIVE", "", 3);
+        chord(*live, true);
+        pack(*live, "Live");
+        save(*live, "Live", "");
+        CHECK(velocityIn(open("Live")) != nullptr);
+        auto unrelated = make("", "", 1); // the step is the same: it plays the track's own NOTE
+        chord(*unrelated, false);
+        save(*unrelated, "Live", "");
+        const auto opened = open("Live");
+        CHECK(velocityIn(opened) == nullptr);
+        CHECK(opened.report.toText().find("their notes are unchanged") == std::string::npos);
+    }
     SECTION("the stock project that DriftOS imported stays as it is")
     {
         save(*edited, "Song", "[Imported]/Song/");

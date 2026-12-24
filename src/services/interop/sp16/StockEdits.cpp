@@ -3,6 +3,7 @@
 #include "model/Reflect.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StepMatrix.h"
+#include "services/interop/sp16/StepNotes.h"
 #include "services/store/ModelCodec.h"
 
 #include <algorithm>
@@ -240,6 +241,8 @@ Tracks takePattern(Pattern& ours, const Pattern& package, const Pattern& saved)
             return false;
         const int step = lock.step, track = lock.track;
         if (package.cells[lock.track][lock.step].empty() != saved.cells[lock.track][lock.step].empty())
+            return true;
+        if (stepLength(lock.slot) && ! sameLock(package, saved, step, track, LockSlot::MidiLength))
             return true;
         const bool chord = model::noteSlot(lock.slot) && lock.slot != LockSlot::MidiNote;
         return chord ? ! sameChord(package, saved, step, track)

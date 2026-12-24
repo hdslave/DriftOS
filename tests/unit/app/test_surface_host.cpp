@@ -31,6 +31,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
 
 using hal::Control;
 using Kind = hal::ControlEvent::Kind;
@@ -2859,4 +2863,136 @@ TEST_CASE("surface in the app: multi-step lock turns coalesce into 1 undo step, 
     CHECK(r.bus.project().midi.input.channels[0] == 1);
     r.tap(Control::Back); // inline editing was already cancelled, so BACK leaves at once
     CHECK(r.screen() == "home");
+}
+
+TEST_CASE("surface in the app: with a step held, TRACK MENU's knob 6 is its chance on every card", "[chance]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.menu"));
+    auto& values = shell.values();
+    gui::DrawList dl;
+    const auto knob = [&] { // knob 6's value as the strip shows it
+        dl.clear();
+        shell.frame(dl, r.now += 100);
+        return std::string(shell.strip().model().columns[5].valueText);
+    };
+    const auto lock = [&](std::string_view key, int step) { // -1 = none
+        float v = -1;
+        return values.lockOf(key, 0, step, v) ? static_cast<int>(std::lround(v)) : -1;
+    };
+    constexpr std::string_view probability = "seq.probability", condition = "seq.condition";
+    (void)knob();
+    r.tap(Control::Step2);
+    r.ev(Kind::Press, Control::Step2);
+    CHECK(knob() == "100%");
+    for (const auto& [text, saved] : {std::pair {"1ST", 1}, std::pair {"!1ST", 2}, std::pair {"1:2", 3}})
+    {
+        CAPTURE(text);
+        r.ev(Kind::Turn, Control::Knob6, 1);
+        CHECK(knob() == text);
+        CHECK(lock(condition, 2) == saved);
+        CHECK(lock(probability, 2) == 100);
+    }
+    r.ev(Kind::Turn, Control::Knob6, -4); // back through 100 % in one go
+    CHECK(knob() == "99%");
+    CHECK(lock(condition, 2) <= 0);
+    CHECK(lock(probability, 2) == 99);
+    r.ev(Kind::Release, Control::Step2, 0);
+    CHECK(values.get(probability, 0) == 100); // the track's own stay
+    CHECK(values.get(condition, 0) == 0);
+    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][1].trig == model::Trig::Full); // held, not tapped away
+    REQUIRE(r.bus.undo()); // the whole hold is one step
+    CHECK(lock(probability, 2) == -1);
+    CHECK(lock(condition, 2) == -1);
+    REQUIRE(r.bus.redo());
+
+    (void)knob();
+    const auto tab = std::string(shell.strip().model().tab);
+    r.ev(Kind::Turn, Control::Selector, 3); // another card under the rotary
+    (void)knob();
+    CHECK(shell.strip().model().tab != tab);
+    values.setLock(condition, 0, 2, 11);
+    r.ev(Kind::Press, Control::Step2);
+    CHECK(knob() == "99% 4:4"); // both, as SEQUENCE's own knobs can set them
+    r.ev(Kind::Turn, Control::Knob6, -49);
+    CHECK(knob() == "50% 4:4");
+    r.tap(Control::Step4); // a second held step turns from its own value
+    r.ev(Kind::Press, Control::Step4);
+    r.ev(Kind::Turn, Control::Knob6, 1);
+    CHECK(lock(probability, 2) == 51);
+    CHECK(lock(condition, 2) == 11);
+    CHECK(lock(probability, 4) == 100);
+    CHECK(lock(condition, 4) == 1);
+    r.ev(Kind::Release, Control::Step4, 0);
+    r.ev(Kind::Press, Control::Shift); // SHIFT: the card's own knob
+    r.ev(Kind::Turn, Control::Knob6, 5);
+    r.ev(Kind::Release, Control::Shift, 0);
+    CHECK(lock(probability, 2) == 51);
+    CHECK(lock(condition, 2) == 11);
+    r.ev(Kind::Turn, Control::Knob6, 1000);
+    CHECK(lock(condition, 2) == 37); // the last one
+    CHECK(knob() == "8:8");
+    r.ev(Kind::Release, Control::Step2, 0);
+
+    // A card without a SHIFT page of its own.
+    r.ev(Kind::Turn, Control::Selector, -40);
+    (void)knob();
+    for (int i = 0; i < 40 && shell.strip().model().tab != "PLAYBACK"; ++i)
+    {
+        r.ev(Kind::Turn, Control::Selector, 1);
+        (void)knob();
+    }
+    REQUIRE(shell.strip().model().tab == "PLAYBACK");
+    r.ev(Kind::Press, Control::Step2);
+    r.ev(Kind::Press, Control::Shift);
+    (void)knob();
+    r.ev(Kind::Turn, Control::Knob6, -5);
+    r.ev(Kind::Release, Control::Shift, 0);
+    (void)knob();
+    CHECK(lock(condition, 2) == 37);
+    r.ev(Kind::Turn, Control::Knob6, -5);
+    CHECK(lock(condition, 2) == 32);
+    r.ev(Kind::Release, Control::Step2, 0);
+}
+
+TEST_CASE("surface in the app: TRACK MENU's BANK SELECT and PROG CHANGE knobs lock on a held step",
+          "[midi-program-scope]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    auto& values = shell.values();
+    values.set("track.type", 0, static_cast<float>(model::TrackType::Midi));
+    REQUIRE(shell.open("track.menu"));
+    gui::DrawList dl;
+    const auto focus = [&](std::string_view tab) {
+        r.ev(Kind::Turn, Control::Selector, -40);
+        for (int i = 0; i < 40; ++i)
+        {
+            dl.clear();
+            shell.frame(dl, r.now += 100);
+            if (shell.strip().model().tab == tab)
+                return true;
+            r.ev(Kind::Turn, Control::Selector, 1);
+        }
+        return false;
+    };
+    float v = -1;
+    r.tap(Control::Step3);
+    for (const auto& [tab, knob, key] : {std::tuple {"BANK SELECT", Control::Knob1, "midi.bankMsb"},
+                                         std::tuple {"BANK SELECT", Control::Knob2, "midi.bankLsb"},
+                                         std::tuple {"PROG CHANGE", Control::Knob1, "midi.program"}})
+    {
+        CAPTURE(tab, key);
+        REQUIRE(focus(tab));
+        const float own = values.get(key, 0);
+        r.ev(Kind::Press, Control::Step3);
+        r.ev(Kind::Turn, knob, 5);
+        r.ev(Kind::Release, Control::Step3, 0);
+        REQUIRE(values.lockOf(key, 0, 3, v));
+        CHECK(v > own);
+        CHECK(values.get(key, 0) == own); // the track's stays
+        CHECK_FALSE(values.lockOf(key, 0, 4, v));
+    }
+    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][2].trig == model::Trig::Full);
 }

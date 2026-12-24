@@ -205,7 +205,7 @@ TEST_CASE("fx delay: KILL INPUT ends when its release cannot reach the panel", "
         case 1: REQUIRE(shell.open("mixer.meter")); break;
         case 2: shell.back(); break;
         case 3: r.gui.reset(); break; // the app closes
-        default: gui::screens::openQuantizePopup(shell, 0, 0, 1); break; // any popup over the panel
+        default: gui::screens::openQuantizePopup(shell, 0, base::stepBit(0)); break; // any popup over the panel
     }
     if (r.gui)
         (void) r.frame();

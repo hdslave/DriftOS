@@ -135,12 +135,13 @@ constexpr StripSpec kPlaybackStrip {"PLAYBACK",
                                     {"playback.pitch", "playback.start", "playback.loopStart", "playback.length",
                                      "playback.loop", "track.triggerMode"}};
 // The SEQUENCE card puts the track's trig PROBABILITY (seq.probability) on knob 6, where users' notes on the custom
-// stock firmware place trig chance (its 6th encoder); a held step locks that step's chance instead.
-constexpr StripSpec kLfoStrip{"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
-    kSeqStrip{"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
-    kGenerateStrip{"GENERATE",
-                   {"seq.gen.on", "seq.gen.style", "seq.gen.feel", "seq.gen.roll", "seq.gen.woggle", "seq.gen.route"}},
-    kChainStrip{"DEVICE CHAIN", {}}, kMixerStrip{"MIXER", {"track.volume", "track.pan", "send.amount"}};
+// stock firmware place trig chance (its 6th encoder). With a step held knob 6 is that step's chance on every card
+// (from mtslp's openSP): 0–100 %, then the pass conditions (1ST, !1ST, 1:2 … 8:8). SHIFT keeps the card's own knob 6.
+constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
+    kSeqStrip {"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
+    kGenerateStrip {"GENERATE",
+                    {"seq.gen.on", "seq.gen.style", "seq.gen.feel", "seq.gen.roll", "seq.gen.woggle", "seq.gen.route"}},
+    kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kNoteStrip {"NOTE", {"chords.lock", "chords.set", "chords.transpose", "chords.invert",
                                          "chords.voices", "chords.strum"}};
 constexpr std::array<ColumnSpec, base::kKnobs> kChordColumns {{
@@ -450,6 +451,20 @@ public:
     }
 
     // --- StripOwner: the focused card's encoders ---------------------------------------------------------------
+    const StripSpec* heldStrip() const override
+    {
+        if (! chanceHeld())
+            return nullptr;
+        if (heldSource_ != boundStrip_) // the shell binds a new strip object
+        {
+            heldSource_ = boundStrip_;
+            heldIndex_ ^= 1u;
+        }
+        auto& strip = heldStrips_[heldIndex_];
+        strip = boundStrip_ != nullptr ? *boundStrip_ : kSeqStrip;
+        strip.columns[kChanceColumn] = kProbability;
+        return &strip;
+    }
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
         if (boundStrip_ == &kNoteStrip)
@@ -462,6 +477,15 @@ public:
     }
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
+        if (column0 == kChanceColumn && chanceHeld())
+        {
+            const int step = state().heldPatternStep();
+            float lock = 0;
+            c.locked = c.locked || host_->values().lockOf(kCondition, state().trackScope(), step, lock);
+            chanceText(chanceOf(step), chanceText_);
+            c.valueText = chanceText_.view();
+            return;
+        }
         if (boundStrip_ == &kNoteStrip && host_ != nullptr)
         {
             if (const auto* v = host_->viewAs<ChordView>("chords"))
@@ -486,6 +510,11 @@ public:
     }
     bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
     {
+        if (column0 == kChanceColumn && chanceHeld())
+        {
+            turnChance(detents);
+            return true;
+        }
         if (boundStrip_ == &kNoteStrip && host_ != nullptr)
             return host_->command({"chords.edit", static_cast<int>(ChordAction::MenuTurn), column0, detents});
         if (boundStrip_ == &amp::kStrip && host_ != nullptr)
@@ -1770,6 +1799,70 @@ private:
         return out.view();
     }
 
+    // A held step's chance on knob 6: its PROBABILITY and, above 100 %, its CONDITION.
+    static constexpr int kChanceColumn = base::kKnobs - 1;
+    static constexpr std::string_view kProbability = "seq.probability", kCondition = "seq.condition";
+    struct Chance
+    {
+        int percent = 100, condition = 0; // 0 = ALWAYS
+        // The knob's position: 0–100 %, then the conditions in their order.
+        int position() const noexcept { return percent < 100 ? percent : 100 + condition; }
+    };
+    bool chanceHeld() const
+    {
+        return host_ != nullptr && state().stepHeld > 0 && ! state().shift && chain().sequence &&
+               ! frozenHeld(kSeqItem);
+    }
+    int lastCondition() const
+    {
+        const auto* spec = host_->values().spec(kCondition);
+        return spec != nullptr ? static_cast<int>(std::lround(spec->maxValue)) : 0;
+    }
+    Chance chanceOf(int step) const // step 0: the track's own
+    {
+        const auto scope = state().trackScope();
+        const auto value = [&](std::string_view key) {
+            float v = 0;
+            if (step <= 0 || ! host_->values().lockOf(key, scope, step, v))
+                v = host_->values().get(key, scope);
+            return static_cast<int>(std::lround(v));
+        };
+        return {std::clamp(value(kProbability), 0, 100), std::clamp(value(kCondition), 0, lastCondition())};
+    }
+    template <std::size_t N> void chanceText(Chance c, FixedText<N>& text) const
+    {
+        char condition[8]{}; // lint-ok: text size. "!1ST", "8:8"
+        if (const auto* spec = host_->values().spec(kCondition); spec != nullptr && c.condition > 0)
+            spec->formatValue(static_cast<float>(c.condition), condition, sizeof condition);
+        if (condition[0] == 0)
+            text.format("%d%%", c.percent);
+        else if (c.percent == 100)
+            text.set(condition);
+        else
+            text.format("%d%% %s", c.percent, condition);
+    }
+    void turnChance(int detents)
+    {
+        const auto steps = state().heldPatternSteps();
+        std::array<ParamSource::LockEdit, 2 * base::kStepsPerPattern> edits {};
+        std::size_t count = 0;
+        const int last = 100 + lastCondition();
+        for (int s = 0; s < base::kStepsPerPattern; ++s)
+        {
+            if (! steps[static_cast<std::size_t>(s)])
+                continue;
+            const int before = chanceOf(s + 1).position();
+            const int after = std::clamp(before + detents, 0, last);
+            if (after == before)
+                continue;
+            edits[count++] = {kProbability, s + 1, static_cast<float>(std::min(after, 100))};
+            if (before > 100 || after > 100)
+                edits[count++] = {kCondition, s + 1, static_cast<float>(std::max(after - 100, 0))};
+        }
+        if (count > 0)
+            host_->values().setLocks(state().trackScope(), {edits.data(), count}, state().stepGesture);
+    }
+
     void sequence(DrawList& dl, const UiContext& ctx, bool present) const
     {
         const auto& p = ctx.palette;
@@ -1782,12 +1875,13 @@ private:
         const bool held = frozenHeld(kSeqItem); // disabled: the print holds the notes
         draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kSeqItem);
         dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "SEQUENCE");
-        if (! held) // the track's trig PROBABILITY (knob 6 while the card has the focus)
+        if (! held) // the held step's chance, else the track's (knob 6)
         {
-            char prob[16]; // lint-ok: text size. "PROB 100%"
-            std::snprintf(prob, sizeof prob, "PROB %d%%",
-                          static_cast<int>(std::lround(trackParam(*host_, "seq.probability", state().selectedTrack, 100))));
-            dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, p.text2, prob);
+            FixedText<16> chance; // lint-ok: text size. "100% !1ST"
+            chanceText(chanceOf(state().heldPatternStep()), chance);
+            FixedText<24> prob;
+            prob.format("PROB %.*s", static_cast<int>(chance.view().size()), chance.view().data());
+            dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, p.text2, prob.view());
         }
         dl.fill({r.x + 16, r.y + 26, r.w - 32, 54}, p.surface1, tk::radiusS);
         const float ix = r.x + 32, iw = r.w - 64;
@@ -2035,6 +2129,10 @@ private:
     mutable std::uint32_t drawnMidiFx_ = 0;
     mutable std::array<std::array<char, 40>, kMidiFxSlots> midiFxSummary_ {};
     mutable const StripSpec* boundStrip_ = nullptr;
+    mutable std::array<StripSpec, 2> heldStrips_ {}; // boundStrip_ with the held step's chance on knob 6
+    mutable const StripSpec* heldSource_ = nullptr;
+    mutable std::size_t heldIndex_ = 0;
+    mutable FixedText<16> chanceText_ {}; // lint-ok: text size. "100% !1ST"
     mutable std::uint64_t pluginChanges_ = 0;
     mutable std::array<char, 96> pluginTitle_ {};
     mutable MidiMeter drawnMidi_ {};

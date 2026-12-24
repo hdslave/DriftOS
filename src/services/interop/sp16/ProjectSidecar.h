@@ -57,13 +57,15 @@ struct ProjectExtras
     StockProjectLayout layout;
     bool restored = false;
     bool keepSidecar = false; // never replace a foreign or unrecognized .sp16x with native settings
+    int noteSteps = 0;        // not restored, but this many steps got their notes' own values back (StepNotes.h)
 };
 
 // Apply verified extras against the archived tree before sample paths change. The native sidecar takes
 // precedence over its inline copy. Other apps' sidecars can coexist with the inline copy. When EMBER16 saved the project
-// since, its edits are merged with the inline copy, or with the copy EMBER16 keeps in its own sidecar. What could not be
-// kept is in the report, with a short sentence for the screen.
+// since, its edits are merged with the inline copy, or with the copy EMBER16 keeps in its own sidecar. Otherwise, when
+// the stock project was edited since, only the notes of untouched steps get their values back; never from another
+// project's sidecar (`sameProject` false). What could not be kept is in the report, with a short sentence for the screen.
 ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
-                                   MigrationReport& report);
+                                   MigrationReport& report, bool sameProject = true);
 bool isDriftSidecar(std::span<const std::byte> bytes);
 } // namespace services::interop::sp16

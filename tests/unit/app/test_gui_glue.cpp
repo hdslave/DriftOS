@@ -8,6 +8,7 @@
 
 #include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "gui/core/PluginLabel.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Timing.h"
@@ -381,6 +382,31 @@ TEST_CASE("ModelParamSource: LENGTH on held steps keeps the shape of a chord who
         CHECK(lengths(4) == Lengths {0.25, 0.25, 0.25});
         CHECK(own(4) == 0); // equal notes again
         CHECK(lengths(8) == Lengths {0.25, 1, 1}); // another step
+    }
+    SECTION("a take's lengths: the knob goes on in its quarter steps, and a tap shorter than those stays one")
+    {
+        const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, 4};
+        const auto put = [&](LockSlot slot, double v) {
+            REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(at, slot, edit::SetStepLock::Lock {v})));
+        };
+        put(LockSlot::MidiLength, 1.4);
+        put(LockSlot::NoteLen2, 0.1);
+        put(LockSlot::NoteLen3, 1.2);
+        REQUIRE(lengths(4) == Lengths {1.4, 0.1, 1.2});
+        src.setLock("midi.length", 0, 5, 1.65f); // a detent up
+        CHECK(lengths(4)[0] == 1.5); // the next quarter step
+        CHECK(lengths(4)[1] == Catch::Approx(0.2).margin(0.005));
+        CHECK(lengths(4)[2] == Catch::Approx(1.3).margin(0.005));
+        bus.undo();
+        REQUIRE(lengths(4) == Lengths {1.4, 0.1, 1.2});
+        src.setLock("midi.length", 0, 5, 1.15f); // … and down
+        CHECK(lengths(4)[0] == 1.25);
+        CHECK(lengths(4)[1] == 0.1);
+        src.setLock("midi.length", 0, 5, 0.25f);
+        CHECK(lengths(4) == Lengths {0.25, 0.1, 0.25});
+        put(LockSlot::MidiLength, 0.1);
+        src.setLock("midi.length", 0, 5, 0.25f); // a detent down from a tap: the knob's least is longer
+        CHECK(lengths(4)[0] == 0.1);
         src.setLock("midi.length", 0, 9, 3.0f);
         CHECK(lengths(8) == Lengths {2.25, 3, 3});
     }
