@@ -6,6 +6,7 @@
 #include "install/install.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -354,19 +355,53 @@ int program_in(const char* folder, const char* id, Program* p)
     return read_program(folder, id, 1, p) == 1 ? 0 : -1;
 }
 
-/* Settings live in data/<id>. A program that has them in the folder of an earlier layout, <id>-data, goes on there. One
- * without an app.ini was written to find a folder with its own name in /root/data, so it gets the one above. */
+/* Anything but logs and hidden files */
+static int has_settings(const char* folder)
+{
+    DIR* d = opendir(folder);
+    int found = 0;
+    for (struct dirent* e; d && ! found && (e = readdir(d));)
+    {
+        const size_t n = strlen(e->d_name);
+        found = *e->d_name != '.' && ! (n > 4 && strcasecmp(e->d_name + n - 4, ".log") == 0);
+    }
+    if (d)
+        closedir(d);
+    return found;
+}
+
+/* Settings live in data/<id>, and in earlier layouts in <id>-data: two names for one place. Whichever of them a program
+ * names, it goes on in the earlier one for as long as that has settings, so they never seem to be gone. EMBER16 writes a
+ * log to sp16app-data on every stick, and EMBER16 on Linux 6.12 names data/sp16app to share the settings.
+ * A program without an app.ini was written to find a folder with its own name in /root/data, so it gets the one above. */
 static void choose_data(const char* stick, Program* a, const char* id, int folder)
 {
-    Path now, older, ini;
-    snprintf(now, sizeof now, "%s/data/%s", stick, id);
-    snprintf(older, sizeof older, "%s/%s-data", stick, id);
+    char now[sizeof a->data], older[sizeof a->data];
+    Path at, ini;
+    const size_t n = strlen(a->data);
     snprintf(ini, sizeof ini, "%s/app.ini", a->dir);
-    const int has_ini = folder && is_file(ini);
-    if (is_folder(older) && ! (has_ini && is_folder(now)))
-        snprintf(a->data, sizeof a->data, "%s-data", id);
+    if (n == 0)
+    {
+        snprintf(now, sizeof now, folder && is_file(ini) ? "data/%s" : "data", id);
+        snprintf(older, sizeof older, "%s-data", id);
+    }
+    else if (strncmp(a->data, "data/", 5) == 0 && n > 5 && ! strchr(a->data + 5, '/'))
+    {
+        COPY(now, a->data);
+        snprintf(older, sizeof older, "%.*s-data", (int) sizeof older - 6, a->data + 5);
+    }
+    else if (n > 5 && strcmp(a->data + n - 5, "-data") == 0 && ! strchr(a->data, '/'))
+    {
+        COPY(older, a->data);
+        snprintf(now, sizeof now, "data/%.*s", (int) n - 5, a->data);
+    }
     else
-        snprintf(a->data, sizeof a->data, has_ini ? "data/%s" : "data", id);
+        return;
+    snprintf(at, sizeof at, "%s/%s", stick, older);
+    if (has_settings(at))
+        COPY(a->data, older);
+    else if (snprintf(at, sizeof at, "%s/%s", stick, now), n == 0 || is_folder(at))
+        COPY(a->data, now);
 }
 
 static void add(const char* stick, const char* path, const char* id, int folder)
@@ -389,8 +424,7 @@ static void add(const char* stick, const char* path, const char* id, int folder)
                                                                          : "no program for this unit");
         return;
     }
-    if (! *a->data)
-        choose_data(stick, a, id, folder);
+    choose_data(stick, a, id, folder);
     program_count++;
 }
 

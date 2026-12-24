@@ -294,11 +294,25 @@ class Menu(Case):
     def test_settings_go_where_the_program_expects_them(self):
         self.add("Alpha", "")
         self.assertEqual(self.menu()["BM_DATA"], "data/alpha")
-        (self.stick / "alpha-data").mkdir()  # EMBER16's release does it like this
+        write(self.stick / "alpha-data/alpha.log", "EMBER16 always keeps its log there")
+        self.assertEqual(self.menu()["BM_DATA"], "data/alpha")
+        write(self.stick / "alpha-data/settings", "of an earlier layout")
+        self.assertEqual(self.menu()["BM_DATA"], "alpha-data")
+        (self.stick / "data/alpha").mkdir(parents=True)
         self.assertEqual(self.menu()["BM_DATA"], "alpha-data")
         for value, used in (("other/place", "other/place"), ("../up", "alpha-data"), ("none", "none"), ("/root", "alpha-data")):
             write(self.stick / "apps/alpha/app.ini", f"data={value}\n")
             self.assertEqual(self.menu()["BM_DATA"], used, value)
+
+    def test_two_builds_of_a_program_share_their_settings(self):
+        self.add("Alpha", "data=alpha-data\n")
+        self.add("Alpha612", "data=data/alpha\n")
+        folders = lambda: [self.menu(keys)["BM_DATA"] for keys in ("uup", "uudp")]
+        self.assertEqual(folders(), ["alpha-data", "data/alpha"])  # a new stick: as each of them says
+        (self.stick / "data/alpha").mkdir(parents=True)
+        self.assertEqual(folders(), ["data/alpha"] * 2)
+        write(self.stick / "alpha-data/settings", "of an earlier layout")
+        self.assertEqual(folders(), ["alpha-data"] * 2)
 
     def test_what_a_program_says_about_itself_cannot_run_as_a_command(self):
         self.add("Evil", "name=a'; touch /tmp/launcher-was-here; '\nargs=$(touch /tmp/launcher-was-here)\n")

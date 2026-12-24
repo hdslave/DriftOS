@@ -195,7 +195,6 @@ class Session(unittest.TestCase):
         self.assertNotIn("sp16app-data/saved-by-sp16app", files)
         # A stick that EMBER16's own menu has used: its settings are found
         write(STICK / "sp16app-data/sp16app_resume", "x")
-        shutil.rmtree(STICK / "data/sp16app")
         run(STAGE / "ctl.sh", "run", "sp16app")
         self.until(lambda: (STICK / "sp16app-data/saved-by-sp16app").exists())
         self.assertEqual(files["PIONEER DJ SAMPLER/Projects/a.prj"], b"mine")

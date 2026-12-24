@@ -92,7 +92,7 @@ lines, `#` at the start of a line for a comment, and values of up to 255 bytes. 
 | `name`, `description`, `version` | shown in the menu |
 | `exe` | the program's file in this folder, or a script that ends in `.sh`. `official`: the unit's own software |
 | `args`, `env` | arguments, and `VARIABLE=value`, one a line. `${STICK}` and `${APP_DIR}` are filled in |
-| `data` | the folder of the stick that becomes `/root/data`. Without it: `data/<id>`, or `<id>-data` where a stick has that. `none`: no folder |
+| `data` | the folder of the stick that becomes `/root/data`. Without it: `data/<id>`. `data/<id>` and the earlier `<id>-data` count as one place: the earlier folder is used for as long as it has settings. `none`: no folder |
 | `conf`, `prefix` | a file at the top of the stick whose `key=value` lines become variables with this prefix |
 | `run_from` | `ram` (the default: the stick can go while it runs) or `stick` |
 | `preload` | a library in this folder for `LD_PRELOAD` |
