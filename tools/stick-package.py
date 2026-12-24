@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -511,9 +512,10 @@ def licenses_text(ident: dict, docs: dict[str, tuple[bytes, int]]) -> str:
     return "\n".join([
         f"{ident['DISPLAY_NAME']} {ident['VERSION']}, its launcher and the plug-ins that come with it: licenses and notices", "",
         "Find the source code at", source_url(ident) or REPOSITORY, "", "CONTENTS", "",
-        *(f"{number:>3}  {names}" for number, names in enumerate(contents, 1)),
+        *(textwrap.fill(names, 100, initial_indent=f"{number:>3}  ", subsequent_indent=" " * 5)
+          for number, names in enumerate(contents, 1)),
         *(part for (text, _), (number, names) in zip(texts.items(), enumerate(contents, 1))
-          for part in ("", "", line, f"{number}  {names}", line, "", text)), ""])
+          for part in ("", "", line, textwrap.fill(f"{number}  {names}", 100), line, "", text)), ""])
 
 
 def checked_source_url(source: str) -> str:
