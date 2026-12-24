@@ -3,7 +3,8 @@
 One ZIP sets up a new stick and updates one in use. This page is for whoever makes a program, a plug-in or a sample pack
 for the SP-16, and for whoever writes a start menu that installs them.
 
-- **New stick:** the user unpacks the ZIP on a computer and drags everything in it onto an empty FAT32 stick.
+- **New stick:** the user unpacks the ZIP on a computer and drags everything in it onto an empty FAT32 stick. The ZIP
+  needs an `autoexec.bin` for this. Without one it only updates a stick that has a start menu.
 - **Stick in use:** the user puts the ZIP, unopened, in the folder `updates`. The start menu installs it at the next start
   and deletes it.
 

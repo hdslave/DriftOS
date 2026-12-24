@@ -46,7 +46,9 @@ struct Location
     std::string name;      // shown in the tree root ("" = derived from the alias)
     bool removable = false;
     bool readOnly = false; // the stock firmware's tree, a stick's TORAIZ folder (UI-315)
-    std::vector<std::filesystem::path> olderRoots {}; // SampleRoots::olderExternals
+    // SampleRoots::olderExternals. "$Lib": olderLibraries, which are listed and searched with the root.
+    std::vector<std::filesystem::path> olderRoots {};
+    std::vector<std::string_view> notSearched {}; // folders of the root with none of the user's audio (literals)
 };
 
 struct Entry
@@ -60,6 +62,7 @@ struct Entry
     bool removable = false;
     std::string aliasPath; // "$Lib/Samples/kick.wav" — what a load stores as SampleRef::path
     std::filesystem::path file;
+    std::vector<std::filesystem::path> older {}; // a library folder's other places (Location::olderRoots)
     bool readable = true; // false: an audio name whose header does not parse (shown, never loaded)
 };
 
@@ -76,7 +79,8 @@ public:
     // LIB-001: creates the layout folders under `root` and makes it the "$Lib" location. `userFoldersElsewhere`: new
     // projects and samples go to folders of the stick's root, so only System is created here. A second, empty Projects
     // or Samples would only confuse. Folders that an earlier version filled keep working.
-    base::Result<void> setRoot(const std::filesystem::path& root, bool userFoldersElsewhere = false);
+    base::Result<void> setRoot(const std::filesystem::path& root, bool userFoldersElsewhere = false,
+                               std::vector<std::filesystem::path> older = {});
     const std::filesystem::path& root() const noexcept { return root_; }
 
     std::span<const Location> locations() const noexcept { return locations_; }
@@ -108,8 +112,9 @@ public:
         return searchIn(locations_, text, maxResults);
     }
 
-    // Count exactly the visible direct children without probing audio headers or sorting.
-    static std::optional<std::size_t> countChildren(const std::filesystem::path&, bool libraryRoot);
+    // Count exactly the visible direct children without probing audio headers or sorting. `older`: Entry::older.
+    static std::optional<std::size_t> countChildren(const std::filesystem::path&, bool libraryRoot,
+                                                    std::span<const std::filesystem::path> older = {});
     static std::vector<Entry> listIn(const std::vector<Location>&, std::string_view aliasPath, SortOrder,
                                      std::stop_token stop = {});
     static std::vector<Entry> searchIn(const std::vector<Location>&, std::string_view text, std::size_t maxResults,

@@ -774,6 +774,34 @@ TEST_CASE("lib.locations: a volume's reference is also looked for in the folders
     CHECK_FALSE(resolveSamplePath("$Ext:USB/../kick.wav", roots).has_value());
 }
 
+TEST_CASE("lib.locations: the library's files stay found in the folders it had before", "[library][locations][older-data]")
+{
+    libtest::TempDir tmp("older-library");
+    const auto now = tmp / "data", before = tmp / "driftos-data", first = tmp / "first-data";
+    SampleRoots roots;
+    roots.library = now;
+    roots.olderLibraries = {before, first};
+    roots.externals["stick"] = tmp.dir();
+    const auto touch = [](const fs::path& file)
+    {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << "x";
+    };
+    touch(before / "Samples" / "kick.wav");
+    touch(first / "Samples" / "kick.wav");
+    touch(first / "Samples" / "snare.wav");
+    CHECK(resolveSamplePath("$Lib/Samples/kick.wav", roots) == before / "Samples" / "kick.wav");
+    CHECK(resolveSamplePath("$Lib/Samples/snare.wav", roots) == first / "Samples" / "snare.wav");
+    CHECK(resolveSamplePath("$Lib/Samples/gone.wav", roots) == now / "Samples" / "gone.wav");
+    // The same reference either way, so it holds when a launcher moves the folder.
+    CHECK(modelPathOf(before / "Samples" / "kick.wav", roots) == "$Lib/Samples/kick.wav");
+    CHECK(modelPathOf(first / "Samples" / "snare.wav", roots) == "$Lib/Samples/snare.wav");
+    CHECK(modelPathOf(first / "Samples" / "kick.wav", roots) == "$Ext:stick/first-data/Samples/kick.wav"); // not that one
+    touch(now / "Samples" / "kick.wav");
+    CHECK(resolveSamplePath("$Lib/Samples/kick.wav", roots) == now / "Samples" / "kick.wav");
+    CHECK(modelPathOf(before / "Samples" / "kick.wav", roots) == "$Ext:stick/driftos-data/Samples/kick.wav");
+}
+
 TEST_CASE("lib.audiofile: the header probe reads a file; audio file names", "[library][decoder]")
 {
     libtest::TempDir tmp("probe");

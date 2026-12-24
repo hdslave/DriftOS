@@ -21,6 +21,7 @@ struct StoragePaths
     std::string logs;
     std::string temp;
     std::string shared; // Plugins/, shared by every app on the stick (platform/shared/system/SharedFolder.h); "" = data
+    std::vector<std::string> older {}; // earlier data folders, read in place (platform/shared/system/OlderData.h)
 };
 
 struct Volume

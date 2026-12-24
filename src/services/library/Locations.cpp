@@ -116,6 +116,21 @@ std::string joinLocation(const SampleLocation& l)
     return l.path;
 }
 
+namespace
+{
+// `rel` below `root`, else below the first of `older` that has it.
+fs::path childOf(const fs::path& root, const std::vector<fs::path>& older, std::string_view rel)
+{
+    auto file = child(root, rel);
+    std::error_code ec;
+    if (! older.empty() && ! fs::exists(file, ec))
+        for (const auto& folder : older)
+            if (auto there = child(folder, rel); fs::exists(there, ec))
+                return there;
+    return file;
+}
+} // namespace
+
 std::optional<fs::path> resolveLocation(const SampleLocation& l, const SampleRoots& roots)
 {
     switch (l.kind)
@@ -123,7 +138,7 @@ std::optional<fs::path> resolveLocation(const SampleLocation& l, const SampleRoo
     case LocationKind::Library:
         if (roots.library.empty() || ! safeRelativePath(l.path))
             return std::nullopt;
-        return child(roots.library, l.path);
+        return childOf(roots.library, roots.olderLibraries, l.path);
     case LocationKind::Bundle:
         if (roots.bundle.empty() || ! safeRelativePath(l.path))
             return std::nullopt;
@@ -133,14 +148,9 @@ std::optional<fs::path> resolveLocation(const SampleLocation& l, const SampleRoo
         const auto it = roots.externals.find(l.volume);
         if (it == roots.externals.end() || it->second.empty() || ! safeRelativePath(l.path))
             return std::nullopt;
-        const auto file = child(it->second, l.path);
-        std::error_code ec;
-        if (const auto older = roots.olderExternals.find(l.volume);
-            older != roots.olderExternals.end() && ! fs::exists(file, ec))
-            for (const auto& root : older->second)
-                if (const auto there = child(root, l.path); fs::exists(there, ec))
-                    return there;
-        return file;
+        const auto older = roots.olderExternals.find(l.volume);
+        return older == roots.olderExternals.end() ? child(it->second, l.path)
+                                                   : childOf(it->second, older->second, l.path);
     }
     case LocationKind::Absolute:
         if (l.path.empty() || l.path.find('\0') != std::string::npos || ! fs::path(l.path).is_absolute())
@@ -159,6 +169,10 @@ std::string modelPathOf(const fs::path& file, const SampleRoots& roots)
         fs::path root;
     };
     std::vector<Candidate> candidates {{LocationKind::Library, {}, roots.library}};
+    for (const auto& root : roots.olderLibraries) // unless a newer folder has another file there
+        if (const auto rel = below(file, root);
+            rel && resolveLocation({LocationKind::Library, {}, *rel}, roots) == file.lexically_normal())
+            candidates.push_back({LocationKind::Library, {}, root});
     if (! roots.bundle.empty())
         candidates.push_back({LocationKind::Bundle, {}, roots.bundle / std::string(kBundleSamplesFolder)});
     for (const auto& [name, root] : roots.externals)

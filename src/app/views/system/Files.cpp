@@ -190,12 +190,21 @@ private:
         return *worker_;
     }
 
+    // On a stick without a start menu a folder "data" or "updates" is the user's own.
+    libfiles::DriveKind stickKind(const fs::path& mount) const
+    {
+        std::error_code ec;
+        return mount == ctx_.document->bootUsbRoot() || fs::exists(mount / "autoexec.bin", ec)
+                   ? libfiles::DriveKind::BootUsb
+                   : libfiles::DriveKind::Usb;
+    }
+
     libfiles::DriveKind driveKind(const fs::path& root) const
     {
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
                 if (volume.removable && root == volume.mountPoint)
-                    return libfiles::DriveKind::Usb;
+                    return stickKind(root);
         return libfiles::DriveKind::Library;
     }
 
@@ -216,7 +225,7 @@ private:
                 {
                     available = true;
                     if (volume.removable)
-                        kind = libfiles::DriveKind::Usb;
+                        kind = stickKind(root);
                 }
             }
         return available && libfiles::reachableDrivePath(root, path) &&
@@ -1878,7 +1887,7 @@ private:
         const auto directory = ctx_.samples ? ctx_.samples->samplesDirectory() : ctx_.document->dataDir() / "Samples";
         job<chop::Output>("EXPORT CHOPS", [directory, file, options](chop::Progress& progress) {
             return chop::exportSlices(file, directory, options, progress);
-        }, [this, root = directory.parent_path(), file, options, batch, session](auto& result) {
+        }, [this, file, options, batch, session](auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
             auto status = std::to_string(result->files) + (result->files == 1 ? " slice exported" : " slices exported");
@@ -1890,8 +1899,11 @@ private:
                         session->keep(i);
                 status += " to " + result->folder.filename().string();
             }
-            else
-                folder(result->folder, root, false);
+            else // the drive it is on: FILES changes nothing below another folder
+            {
+                const auto root = writableRoot(result->folder);
+                folder(result->folder, root.empty() ? result->folder : root, root.empty());
+            }
             if (! batch || result->trackFiles.empty())
             {
                 const auto detail = ! result->notice.empty() ? result->notice :
@@ -2171,6 +2183,7 @@ private:
         if (ctx_.samples != nullptr)
         {
             auto roots = ctx_.samples->library().roots();
+            c.roots.olderLibraries = std::move(roots.olderLibraries);
             c.roots.externals = std::move(roots.externals);
             c.roots.olderExternals = std::move(roots.olderExternals);
         }

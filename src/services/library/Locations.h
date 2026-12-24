@@ -12,7 +12,7 @@
 // so a project can never make the app read outside its roots. A stock URL that the importer could not find stays in
 // the pool as "$Int0/…" (id "sp16:<url>"): not absolute, so it resolves to nothing (a missing sample, never an error).
 //
-// String work, but for contentIdOfFile (reads the file) and a volume with olderExternals (looks for it): any thread.
+// String work, but for contentIdOfFile (reads the file) and roots with older folders (look for it): any thread.
 #pragma once
 
 #include "base/Result.h"
@@ -61,6 +61,8 @@ std::string joinLocation(const SampleLocation&);
 struct SampleRoots
 {
     std::filesystem::path library;                          // $Lib
+    // The library's folders of earlier versions, read when `library` has no such file (platform/shared/system/OlderData.h)
+    std::vector<std::filesystem::path> olderLibraries {};
     std::filesystem::path bundle;                           // the open project's bundle ($Bundle = bundle/samples)
     std::map<std::string, std::filesystem::path> externals; // $Ext:<name>
     // Further folders of the same volume that $Ext:<name> stood for before, read when externals[name] has no such file:

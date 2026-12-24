@@ -61,4 +61,4 @@ The packager puts `boot/autoexec.bin` at the root of the ZIP. It refuses one tha
 checksum in `boot/autoexec.txt`, or that was made from another state of `boot/`
 ([how to make it](../boot/README.md#build-autoexecbin)). `LAUNCHER_FROM` names another folder with both files.
 `--without-launcher` makes `driftos-<version>-without-launcher.zip` for tests: CI does that for a branch, never for a
-tag.
+tag. It only updates a stick that has the launcher already, and `--check-zip` refuses it as a release.

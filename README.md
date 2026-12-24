@@ -1195,8 +1195,12 @@ stick.
 
 Sign in to GitHub, open a successful `main` run of
 [the CI workflow](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) and download
-**stick-package**. Unpack it once to find the DriftOS ZIP inside, then follow the steps above with that ZIP. Development
-builds keep the number of the last release.
+**stick-package**. Unpack it once to find the DriftOS ZIP inside. Development builds keep the number of the last release.
+
+- `driftos-<version>.zip` is complete: follow the steps above with it.
+- `driftos-<version>-without-launcher.zip` has no `autoexec.bin`, because that file is made by hand and was missing or
+  older than the launcher's source. It [updates a stick](#update-a-stick) that already starts with this launcher, from its
+  `updates` folder. It can't set up a new stick or one from 0.0.7 or earlier. Start with a release there.
 
 ### What is on the stick
 
@@ -1226,7 +1230,9 @@ with this name onto the stick and choose **Replace** on a Mac, everything in it 
 **On a stick from an earlier version** your work stays where it is. DriftOS still opens the projects in `Projects/`, the
 samples in `Samples/` and the presets in `Presets/` at the top of the stick. New ones go to the folders above. Your
 settings move from the old data folder to `data/driftos/` at the first start. EMBER16's stay in `sp16app-data/`, because
-that is where its own launcher looks for them.
+that is where its own launcher looks for them. If another start menu starts DriftOS, nothing is moved: DriftOS copies its
+settings and your own chord sets and MIDI guides to `data/driftos/` once, and opens the projects, scenes and samples in
+the old data folder where they are.
 
 The [SP-16 stick layout](https://github.com/hdslave/sp16plugins/blob/main/STICK.md) says where every kind of file goes and
 which program opens what. [The release ZIP](docs/release-zip.md) says how to make a ZIP for `updates/`.

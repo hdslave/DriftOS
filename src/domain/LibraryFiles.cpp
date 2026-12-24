@@ -346,15 +346,18 @@ Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path&
             return {WriteLock::Item, "The sampler expects this folder here"};
         return {};
     }
-    if (first == "autoexec.bin" || first == "apps" || first == "kernel" || first == "updates" ||
-        first.starts_with("bootmenu"))
-        return {WriteLock::Tree, "Boot menu files"};
-    if (first == "plugins" && it == relative.end())
-        return {WriteLock::Item, "The programs expect this folder here"};
-    if (first.ends_with("-app") || first.ends_with("-system")) // new for apps/, or an older layout's (sp16plugins STICK.md)
-        return {WriteLock::Tree, "Files that come with a program"};
-    if (first == "data" || first.ends_with("-data") || first.ends_with("-gui") || first.ends_with(".conf"))
-        return {WriteLock::Tree, "Application settings or resources"};
+    if (kind == DriveKind::BootUsb)
+    {
+        if (first == "autoexec.bin" || first == "apps" || first == "kernel" || first == "updates" ||
+            first.starts_with("bootmenu"))
+            return {WriteLock::Tree, "Boot menu files"};
+        if (first == "plugins" && it == relative.end())
+            return {WriteLock::Item, "The programs expect this folder here"};
+        if (first.ends_with("-app") || first.ends_with("-system")) // new for apps/, or an older layout's (sp16plugins STICK.md)
+            return {WriteLock::Tree, "Files that come with a program"};
+        if (first == "data" || first.ends_with("-data") || first.ends_with("-gui") || first.ends_with(".conf"))
+            return {WriteLock::Tree, "Application settings or resources"};
+    }
     if (first == "system volume information" || first == "lost+found")
         return {WriteLock::Tree, "Drive maintenance data"};
     if (it == relative.end())

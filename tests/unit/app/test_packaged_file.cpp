@@ -41,8 +41,16 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
         CHECK(app::packagedFile(older, stick, name) == library / name);
         put(packaged, {}, "newer table");
         CHECK(app::packagedFile(library, stick, name) == library / name); // a folder without its list is not DriftOS's
+        // DriftOS's own launcher puts the list there. A folder copied by hand has the other launchers' app.ini.
+        for (const auto* marker : {"apps/driftos/app.ini", "apps/driftos/package.txt"})
+        {
+            CAPTURE(marker);
+            put(stick / marker, {}, "end\n");
+            CHECK(app::packagedFile(library, stick, name) == packaged);
+            fs::remove(stick / marker);
+            CHECK(app::packagedFile(library, stick, name) == library / name);
+        }
         put(stick / "apps/driftos/package.txt", {}, "end\n");
-        CHECK(app::packagedFile(library, stick, name) == packaged);
         CHECK(app::packagedFile(older, stick, name) == packaged);
 
         // An older launcher's data folder is read too, after the new one.

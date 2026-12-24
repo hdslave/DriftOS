@@ -126,7 +126,11 @@ std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes,
             auto roots = removableRoots(v.mountPoint);
             boot = ! bootUsbRoot.empty() && roots.back().lexically_normal() == bootUsbRoot.lexically_normal();
             if (boot)
+            {
                 std::ranges::rotate(roots, roots.end() - 1);
+                // The programs and their settings. DriftOS's own samples there are $Lib's.
+                l.notSearched = {"apps", stick::kData, stick::kDataOld, "hdslaveos-sp16-data", "kernel", "updates"};
+            }
             sampler = ! boot && roots.size() > 1;
             l.alias = std::string(lib::kExtPrefix) + lib::safeFileName(label);
             l.root = roots.front();

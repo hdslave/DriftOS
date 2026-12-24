@@ -4,6 +4,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 
@@ -119,6 +120,9 @@ TEST_CASE("sample volumes: the stick DriftOS runs from is shown whole; a volume'
     CHECK(l[0].root == boot);
     CHECK(l[0].name == "USB");
     CHECK(l[0].olderRoots == std::vector<fs::path> {boot / "PIONEER DJ SAMPLER" / "Samples"});
+    for (const auto* programs : {"apps", "data", "driftos-data"}) // a search of the stick leaves the programs out
+        CHECK(std::ranges::count(l[0].notSearched, programs) == 1);
+    CHECK(l[1].notSearched.empty());
     CHECK(l[1].root == other / "PIONEER DJ SAMPLER" / "Samples");
     CHECK(l[1].name == "Samples");
     CHECK(l[1].olderRoots == std::vector<fs::path> {other}); // before it had that folder

@@ -4,6 +4,7 @@
 #include "base/Log.h"
 #include "base/os/Process.h"
 #include "platform/shared/Settings.h"
+#include "platform/shared/system/OlderData.h"
 #include "platform/shared/system/SharedFolder.h"
 
 #include <sys/mount.h>
@@ -33,18 +34,6 @@ std::string storageId()
     return *id;
 }
 
-hal::StoragePaths unitPaths(const hal::PlatformSettings& settings)
-{
-    hal::StoragePaths p;
-    p.data = shared::setting(settings, "data_dir", "/root/data/" + storageId());
-    p.config = p.data + "/config";
-    p.cache = p.data + "/cache";
-    p.logs = p.data + "/logs";
-    p.temp = "/tmp/driftos"; // tmpfs
-    p.shared = shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK"));
-    return p;
-}
-
 std::string bootMountPoint()
 {
     const auto stick = base::os::environment("BOOTMENU_STICK");
@@ -54,6 +43,26 @@ std::string bootMountPoint()
     if (path.has_relative_path() && ! path.has_filename())
         path = path.parent_path();
     return path.string();
+}
+
+hal::StoragePaths unitPaths(const hal::PlatformSettings& settings)
+{
+    hal::StoragePaths p;
+    p.data = shared::setting(settings, "data_dir", "/root/data/" + storageId());
+    p.config = p.data + "/config";
+    p.cache = p.data + "/cache";
+    p.logs = p.data + "/logs";
+    p.temp = "/tmp/driftos"; // tmpfs
+    p.shared = shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK"));
+    if (settings.contains("data_dir"))
+        return p;
+    p.older = shared::olderDataFolders(bootMountPoint(), storageId(), p.data);
+    if (const auto from = shared::takeOverData(p.data, p.older); ! from)
+        APP_LOG_WARN("storage", "the settings of an earlier version stay behind: %s (%s)", from.error().message.c_str(),
+                     from.error().detail.c_str());
+    else if (! from.value().empty())
+        APP_LOG_INFO("storage", "settings copied from %s", from.value().c_str());
+    return p;
 }
 
 std::vector<sys::MountEntry> mounts()

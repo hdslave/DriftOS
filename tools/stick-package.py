@@ -442,12 +442,17 @@ def check_layout(files: dict[str, bytes], app: str, *, launcher: bool = True) ->
     for path in sorted(allowed - ({BOOT_IMAGE} if not launcher else set())):
         if path not in files:
             raise Refused(f"release ZIP: {path} is missing")
-    lines = files[PACKAGE_LIST].decode("utf-8").splitlines()
-    listed = {path: (sha, int(size)) for kind, sha, size, path in
-              (line.split(" ", 3) for line in lines if line.startswith("file "))}
-    if lines[-1] != "end" or listed != {path: (hashlib.sha256(body).hexdigest(), len(body))
-                                         for path, body in files.items() if path != PACKAGE_LIST}:
+    lines = files[PACKAGE_LIST].decode("utf-8", "replace").splitlines()
+    listed = [re.fullmatch(r"file ([0-9a-f]{64}) ([0-9]{1,10}) (.+)", line) for line in lines if line.startswith("file ")]
+    if lines[-1:] != ["end"] or None in listed or \
+            sorted((entry[3], entry[1], int(entry[2])) for entry in listed) != \
+            sorted((path, hashlib.sha256(body).hexdigest(), len(body)) for path, body in files.items() if path != PACKAGE_LIST):
         raise Refused(f"release ZIP: {PACKAGE_LIST} does not list its files")
+    header = dict(line.split("=", 1) for line in lines if re.match("[a-z]+=", line))
+    for key, value in {"type": "app", "id": re.escape(app), "name": r"\S.*", "version": r"[0-9]\S*",
+                       "launcher": rf"{LAUNCHER_NAME} [0-9]+"}.items():
+        if not re.fullmatch(value, header.get(key, "")):
+            raise Refused(f"release ZIP: {PACKAGE_LIST} has no usable {key}")
 
 
 def app_ini(ident: dict) -> str:

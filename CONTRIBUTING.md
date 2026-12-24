@@ -59,8 +59,9 @@ without it. [How to make it](boot/README.md#build-autoexecbin)
 3. Check `gh run view RUN_ID --json headSha,event,conclusion` for that run. Confirm the exact SHA,
    a `workflow_dispatch` event and a successful result, including the full host and ARM suites.
    A branch push runs a smaller set of tests.
-4. Extract the run’s **stick-package** artifact and verify its versioned checksum file. Compare `INSTALL.txt` and
-   `PLUGINS.txt` in the `-docs.zip` with the candidate docs and [manifest](tools/bundled-plugins.tsv).
+4. Extract the run’s **stick-package** artifact and verify its versioned checksum file. Its ZIP must not be a
+   `-without-launcher.zip`: that run found `boot/autoexec.bin` missing or old, and the tag's would stop. Compare
+   `INSTALL.txt` and `PLUGINS.txt` in the `-docs.zip` with the candidate docs and [manifest](tools/bundled-plugins.tsv).
    Check both ISC notices in the ZIP's `app/LICENSES.txt` and the standalone executable’s `driftos-<version>-lv2-notices.txt`.
    The manual run uses the base version. The tag workflow supplies any `-alpha` or `-experimental` suffix.
 5. Tag the verified commit by SHA. If the candidate changes, run the checks again before tagging.
@@ -73,8 +74,8 @@ Every new sampler release, including previews, has exactly four files. More file
 - `driftos-<version>.zip`, the one file people need. [The release ZIP](docs/release-zip.md) says what is in it. It has to
   work in two ways: unpacked onto an empty stick, and unopened in the folder `updates` of a stick in use. So nothing goes
   into it that DriftOS does not need to run, no manual, and never a folder that can hold a user's files, like
-  `PIONEER DJ SAMPLER` or `data`. `scripts/stick-package.sh --check-zip <zip>` refuses anything else, in every build and
-  again before a release.
+  `PIONEER DJ SAMPLER` or `data`. The packager refuses anything else in every build, and
+  `scripts/stick-package.sh --check-zip <zip>` does again before a release.
 - `driftos-<version>-docs.zip`: the manual, `INSTALL.txt`, the plug-ins' manuals and the audio check. For the computer, not
   for the stick.
 - `driftos-<version>-source.tar.gz`. The sampler's Web Display and `INSTALL.txt` link to it.

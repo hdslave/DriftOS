@@ -36,8 +36,11 @@ fs::path packageFolder(const fs::path& stick)
         return {};
     const auto started = base::os::environment("BOOTMENU_APP_DIR").value_or("");
     const fs::path folder = started.empty() ? stick / "apps" / "driftos" : fs::path(started);
-    std::error_code ec; // the list of its files makes it that folder, and not one of the user's that holds the program
-    return fs::is_regular_file(folder / "package.txt", ec) ? folder : fs::path{};
+    // The list of its files, which DriftOS's own launcher puts there, makes it that folder, and not one of the user's
+    // that holds the program. One that was copied by hand, for another launcher, has app.ini instead.
+    std::error_code ec;
+    return fs::is_regular_file(folder / "package.txt", ec) || fs::is_regular_file(folder / "app.ini", ec) ? folder
+                                                                                                          : fs::path{};
 }
 
 fs::path packagedFile(const fs::path& library, const fs::path& stick, const fs::path& name)
