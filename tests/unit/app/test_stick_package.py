@@ -80,8 +80,10 @@ class PackageTest(unittest.TestCase):
         (self.root / "autoexec.txt").write_text(f"{hashlib.sha256(image if listed is None else listed).hexdigest()} {state}\n")
 
     def set_release(self, extra=(), license=True, clap_path="Plugins/Test.clap", docs_folder="Test-docs",
-                    docs_root="Plugins", licenses_sha256=None):
-        contents = [(clap_path, self.clap), (f"{docs_root}/Test-docs/README.md", b"Plug-in instructions")]
+                    docs_root="Plugins", licenses_sha256=None, manual=True):
+        contents = [(clap_path, self.clap)]
+        if manual:
+            contents.append((f"{docs_root}/Test-docs/README.md", b"Plug-in instructions"))
         if license:
             contents.append((docs_root + self.license_path[len("Plugins"):], self.license_text))
         with io.BytesIO() as stream:
@@ -672,6 +674,35 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(docs["plug-ins/Test/README.md"], b"Plug-in instructions")
         self.assertFalse(any("/Test/docs/" in name for name in docs))
         self.assertIn("plug-ins/Test/LICENSES.txt", docs["PLUGINS.txt"].decode().splitlines())
+
+    def test_accepts_a_release_with_its_licenses_beside_the_plugin(self):
+        notices = b"MIT and font notices"
+        for label, text, pin in (("pinned notices", notices, hashlib.sha256(notices).hexdigest()),
+                                 ("the hdslave license among others", b"One\n\n" + self.license_text + b"\nTwo\n", None)):
+            with self.subTest(label=label):
+                shutil.rmtree(self.output, ignore_errors=True)
+                self.set_release(license=False, clap_path="Test.clap", docs_root="Test/docs", docs_folder="Test-docs" if pin else "",
+                                 licenses_sha256=pin, manual=False,
+                                 extra=[("package.txt", b"type=plugin\nname=Test\nend\n"), ("LICENSES.txt", text)])
+                result = self.package(app_elf())
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+                    self.assertEqual([name for name in archive.namelist() if name.startswith("plugins/")], ["plugins/Test.clap"])
+                    self.assertIn(text.decode(), archive.read(LICENSES).decode())
+                    self.assertNotIn(b"type=plugin", archive.read(LIST))
+                docs = self.documents()
+                self.assertEqual([name for name in docs if name.startswith("plug-ins/")], ["plug-ins/Test/LICENSES.txt"])
+
+    def test_refuses_licenses_beside_the_plugin_that_are_not_the_right_ones(self):
+        for label, text, pin, message in (("changed", b"changed", hashlib.sha256(b"notices").hexdigest(), "does not match its SHA-256 pin"),
+                                          ("without the hdslave license", b"notices", None, "hdslave Plug-in License")):
+            with self.subTest(label=label):
+                self.set_release(license=False, clap_path="Test.clap", docs_root="Test/docs", docs_folder="Test-docs" if pin else "",
+                                 licenses_sha256=pin, manual=False, extra=[("LICENSES.txt", text)])
+                result = self.package(app_elf())
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.output.exists())
 
     def test_refuses_an_invalid_release_to_drag_into_plugins(self):
         for label, kwargs, message in [
