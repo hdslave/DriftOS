@@ -249,7 +249,8 @@ TEST_CASE("Slink export: a real Slink sounds the same from the piano roll", "[sl
         SKIP("SLINK_CLAP names no plug-in");
     const int seed = GENERATE(1, 7, 1234, 40000), slide = GENERATE(0, 1), division = GENERATE(3, 5, 7);
     const double swing = GENERATE(0.5, 0.6);
-    CAPTURE(seed, slide, division, swing);
+    const int transpose = seed == 7 ? 5 : seed == 1234 ? -7 : 0; // the track's: Slink adds it to its line and its notes
+    CAPTURE(seed, slide, division, swing, transpose);
     plugin::clap::DsoRegistry libraries;
     std::vector<std::byte> states[2];
     domain::slink::Score score;
@@ -283,6 +284,7 @@ TEST_CASE("Slink export: a real Slink sounds the same from the piano roll", "[sl
     scene.tracks[0].type = model::TrackType::Plugin;
     scene.tracks[0].plugin.id = slink::kId;
     scene.tracks[0].ampEnv.velocitySensitive = true;
+    scene.tracks[0].seq.transpose = transpose;
     scene.patterns[0].length = 32;
     auto exported = scene.patterns[0];
     if (division == 7)
