@@ -388,7 +388,10 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
     fs::create_directories(library / "Samples");
     fs::create_directories(stick / "Music");
     const auto usb = [&](const fs::path& name, const fs::path& source = {}) {
-        return files::driveProtection(stick, files::DriveKind::Usb, stick / name, source).lock;
+        return files::driveProtection(stick, files::DriveKind::BootUsb, stick / name, source).lock;
+    };
+    const auto plain = [&](const fs::path& name) {
+        return files::driveProtection(stick, files::DriveKind::Usb, stick / name).lock;
     };
     const auto internal = [&](const fs::path& name) {
         return files::driveProtection(library, files::DriveKind::Library, library / name).lock;
@@ -398,6 +401,11 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
                              "sp16app-system/Plugins", "Data/driftos/System", "updates/driftos.zip", "kernel",
                              "System Volume Information", ".hdslave-trash", "PIONEER DJ SAMPLER/sYstem/resume"})
         CHECK(usb(name) == Tree);
+    for (const auto* name : {"data/Kit 1/kick.wav", "updates", "kernel/loop.wav", "apps", "drums-app", "live-system",
+                             "tour-data", "Plugins", "notes.conf"}) // without a start menu these are the user's own
+        CHECK(plain(name) == None);
+    for (const auto* name : {"System Volume Information", ".hdslave-trash", "PIONEER DJ SAMPLER/sYstem/resume"})
+        CHECK(plain(name) == Tree);
     CHECK(usb("Plugins") == Item); // the user's own plug-ins go in and out
     CHECK(usb("Plugins/Reverb.clap") == None);
     CHECK(usb("Music/private.conf") == None);
