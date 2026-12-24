@@ -117,7 +117,7 @@ On a Mac, `shasum -a 256` stands for `sha256sum`.
 
 ## What a start menu does with it
 
-DriftOS's is in [`boot/src/install`](../boot/src/install), about 3,600 lines of C with nothing but zlib. AGPL-3.0, so
+DriftOS's is in [`boot/src/install`](../boot/src/install), about 3,700 lines of C with nothing but zlib. AGPL-3.0, so
 EMBER16 can take it as it is. Any menu that follows these rules works with the same ZIPs:
 
 1. **Check everything first.** Every file on the list is there with its size and SHA-256, nothing else is there, the
