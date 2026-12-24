@@ -329,8 +329,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
                 steps_.stepKey(step, true, shift_);
                 return;
             }
-            if ((cap & kCaptureSteps) == 0)
-                steps_.stepKey(step, true);
+            if ((cap & kCaptureSteps) == 0 && steps_.stepKey(step, true))
+                return; // copied destination: its release must not toggle or become a second source
             shellKeys |= key;
         }
         else

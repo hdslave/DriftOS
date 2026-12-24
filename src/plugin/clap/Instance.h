@@ -184,6 +184,11 @@ public:
     bool restartPending() const noexcept { return restartRequested_.load(std::memory_order_acquire) || restarting_; }
     std::uint32_t restarts() const noexcept { return restarts_; }
 
+    // Main-thread user changes since the last UI frame. Playback never feeds this list.
+    struct MotionEdit { clap_id id; double before, value; };
+    std::span<const MotionEdit> motionEdits() const noexcept { return motionEdits_; }
+    void clearMotionEdits() noexcept { motionEdits_.clear(); }
+    void monitorMotion(clap_id id, int step) noexcept { motionMonitor_.push({id, step}); }
     const RecentParams& recentParams() const noexcept { return recent_; }
     void restoreRecentParams(const RecentParams& recent) noexcept { recent_ = recent; }
     const std::vector<ParamInfo>& params() const noexcept { return params_; }
@@ -355,6 +360,8 @@ private:
         double value = 0;
         bool latch = false;
     };
+    struct RecordedPoint { clap_id id; int step; };
+    base::rt::SpscQueue<RecordedPoint, 64> motionMonitor_;
     std::array<HeldClip, base::kPluginLanes> clipHeld_ {};
     struct Offset { clap_id id = CLAP_INVALID_ID; double delta = 0; };
     std::array<Offset, base::kMatrixTargets> liveOffsets_ {};
@@ -474,6 +481,8 @@ private:
     mutable std::atomic<int> inAudioCall_ {0};
     std::vector<clap_id> clearedParamIds_;
     std::uint32_t paramsSerial_ = 0;
+    void rememberMotion(const ParamInfo&, double before, double value);
+    std::vector<MotionEdit> motionEdits_;
     RecentParams recent_;
 
     struct Timer

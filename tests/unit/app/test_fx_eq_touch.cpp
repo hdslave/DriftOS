@@ -361,7 +361,17 @@ TEST_CASE("fx eq touch: step locks (single, multi, partial CHANNEL EQ, FX3, lock
         CHECK(fxSlot.params[0] == Catch::Approx(baseF));
         CHECK(pat.lock(2, 0, model::LockSlot::Fx1P1)->value == Catch::Approx(lockedF3));
         b.up(x1 + 200.0f, y1 + 40.0f);
+        b.host.control({Press, Shift}, ++b.now);
+        b.render();
+        b.host.control({Turn, Knob2, 1}, ++b.now);
+        b.host.control({Release, Shift}, ++b.now);
         b.host.control({Release, Step3}, ++b.now);
+        CHECK_FALSE(pat.lock(2, 0, model::LockSlot::Fx1P1));
+        CHECK(pat.lock(2, 0, model::LockSlot::Fx1P2));
+        CHECK(pat.lock(4, 0, model::LockSlot::Fx1P1));
+        CHECK(fxSlot.params[0] == Catch::Approx(baseF));
+        REQUIRE(b.bus.undo());
+        CHECK(pat.lock(2, 0, model::LockSlot::Fx1P1));
     }
 
     SECTION("FX3 main band locks cleanly; SHIFT-only band and bus slots refuse without mutating base")
@@ -532,6 +542,13 @@ TEST_CASE("fx eq touch: step locks (single, multi, partial CHANNEL EQ, FX3, lock
         REQUIRE(pat.lock(3, 0, model::LockSlot::Volume) != nullptr);
         CHECK(pat.lock(3, 0, model::LockSlot::Fx1P1)->value == Catch::Approx(0.30));
         CHECK(pat.lock(3, 0, model::LockSlot::Volume)->value == Catch::Approx(64.0));
+        const gui::ParamSource::LockEdit eraseFx[] = {{"fx1.eq2.b1freq", 4, 0, true}};
+        values.setLocks(0, eraseFx);
+        CHECK_FALSE(pat.lock(3, 0, model::LockSlot::Fx1P1));
+        REQUIRE(pat.lock(3, 0, model::LockSlot::Volume));
+        const gui::ParamSource::LockEdit eraseVolume[] = {{"track.volume", 4, 0, true}};
+        values.setLocks(0, eraseVolume);
+        CHECK_FALSE(pat.lock(3, 0, model::LockSlot::Volume));
     }
 
     SECTION("CHANNEL EQ step hold locks L gain without touching SHIFT lofreq, and respects step-locked OUTPUT GAIN")

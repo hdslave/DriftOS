@@ -46,6 +46,7 @@ struct UiState;
 namespace domain
 {
 class Performer;
+class Recorder;
 }
 
 namespace app
@@ -88,6 +89,7 @@ struct AppContext
     // Why the open project may not be replaced now (OPEN, CREATE NEW): a live take not saved or unloaded, a take still
     // being recorded (the sampling session sets it). "" or null: it may.
     std::function<std::string()> projectChangeBlocked;
+    domain::Recorder* recorder = nullptr;
     domain::Performer* performer = nullptr; // panel transport, for a PLAY requested during OPEN
     std::map<std::string, std::string, std::less<>> audioOverrides;
     std::function<std::string()> driftnetStatus;

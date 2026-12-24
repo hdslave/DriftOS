@@ -436,7 +436,9 @@ void Shell::resolveStrip()
         selected = stripOwner_->contextualStrip();
     const auto& strip = selected != nullptr ? *selected : nav_.current().strip;
     const void* source = top != nullptr ? static_cast<const void*>(top) : static_cast<const void*>(&strip);
-    const bool shiftPage = top == nullptr && state_.shift && ! strip.shiftTab.empty();
+    // SEQUENCE owns STEP + SHIFT for condition and probability editing.
+    const bool shiftPage = top == nullptr && state_.shift && ! strip.shiftTab.empty() &&
+                           (! state_.stepHeld || nav_.current().id == "track.sequence");
     if (source == boundSource_ && shiftPage == boundShiftPage_)
         return;
     strip_.enableNumberMotion(false, 0); // a new binding starts with its own value
@@ -515,6 +517,23 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
         }
     if (state_.stepHeld > 0 && spec->lockable)
         state_.markStepKeysEdited();
+    if (state_.stepHeld && state_.shift && ! popupStrip_ && spec->lockable && nav_.current().id != "track.sequence")
+    {
+        const auto steps = state_.heldPatternSteps();
+        std::array<ParamSource::LockEdit, base::kStepsPerPattern> edits {};
+        std::size_t count = 0;
+        float value = 0;
+        for (int i = 0; i < base::kStepsPerPattern; ++i)
+            if (steps[i] && values_->lockOf(key, scope, i + 1, value))
+                edits[count++] = {key, i + 1, 0, true};
+        if (count)
+        {
+            values_->setLocks(scope, {edits.data(), count}, state_.stepGesture);
+            showToast("P-LOCK CLEARED");
+        }
+        changedSinceFrame_ = true;
+        return;
+    }
     if (stripOwner_ != nullptr && ! popupStrip_ && stripOwner_->stripTurn(n0, *spec, detents, fine))
     {
         touchedMs_[n] = nowMs;

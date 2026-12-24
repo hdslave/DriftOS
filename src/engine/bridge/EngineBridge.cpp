@@ -797,11 +797,17 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             constexpr int maxMode = static_cast<int>(mod::RibbonMode::Scratch);
             const int clamped = v < 0 ? 0 : (v > maxMode ? maxMode : v);
             e.ribbon().setMode(static_cast<mod::RibbonMode>(clamped));
+            if (! e.ribbon().hold())
+                e.xyFx().releaseStripHold();
             if (e.ribbon().user2Xy() && e.ribbon().mode() != mod::RibbonMode::User2)
                 e.xyFx().onStrip(0, false); // USER2 was playing XY FX: let it go
             break;
         }
-        case ControlId::RibbonHold: e.ribbon().setHold(m.flag); break;
+        case ControlId::RibbonHold:
+            e.ribbon().setHold(m.flag);
+            if (! m.flag)
+                e.xyFx().releaseStripHold();
+            break;
         case ControlId::RibbonApplyTo: e.ribbon().setApplyTo(static_cast<mod::RibbonApplyTo>(v)); break;
         case ControlId::RibbonRepeatZones: e.ribbon().setRepeatZones(model::ribbon::repeatZonesOf(v)); break;
         case ControlId::RibbonRepeatPriority: e.ribbon().setRepeatPriority(model::ribbon::repeatPriorityOf(v)); break;
@@ -816,7 +822,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             if (e.xfader().stripEnabled()) // XFADER plays the strip instead of the ribbon (freesp16)
                 e.xfader().onStrip(v, m.flag);
             else if (xyStrip)
-                e.xyFx().onStrip(v, m.flag);
+                e.xyFx().onStrip(v, m.flag, e.ribbon().hold());
             else
                 e.ribbon().onStrip(v, m.flag);
             break;
@@ -942,6 +948,8 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
     // Its next release may go to another owner. A scratch should restart only on a new touch.
     if ((m.id == ControlId::Xy || m.id == ControlId::Xfade) && (e.xyFx().stripEnabled() || e.xfader().stripEnabled()))
     {
+        if (e.xfader().stripEnabled())
+            e.xyFx().onStrip(0, false);
         if (e.ribbon().arpArmed())
             e.ribbon().cancelPerformance();
         else if (e.ribbon().mode() == mod::RibbonMode::Scratch && e.ribbon().scratchActive())

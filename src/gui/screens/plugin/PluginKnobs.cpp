@@ -60,7 +60,7 @@ void PluginKnobs::stripColumn(int column0, ParamColumnModel& c) const
     if (column0 < 0 || column0 >= base::kKnobs || c.spec != &knobs_[static_cast<std::size_t>(column0)].spec)
         return; // not one of ours
     const auto* v = view();
-    const bool shift = host_->state().shift;
+    const bool shift = host_->state().shift && ! host_->state().stepHeld;
     const int slot = v != nullptr ? pluginSlot(*v, column0, shift) : column0;
     const auto* p =
         v != nullptr && v->status == PluginPageView::Status::Live ? &v->slots[static_cast<std::size_t>(slot)] : nullptr;

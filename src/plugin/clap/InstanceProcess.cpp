@@ -149,6 +149,18 @@ bool Instance::clipActive(clap_id id) const noexcept
 void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
 {
     clipSynced_ = true;
+    // A previous LATCH would otherwise mask the knob until the next pass. Follow the
+    // newly recorded point and let normal reconciliation apply it and any matrix offset.
+    RecordedPoint move {};
+    for (auto n = motionMonitor_.sizeApprox(); n && motionMonitor_.pop(move); --n)
+        if (! block.reset)
+            for (unsigned i = 0; i < clipCount_; ++i)
+                if (clipHeld_[i].id == move.id)
+                {
+                    clipHeld_[i].step = move.step;
+                    clipRevision_ = 0;
+                    break;
+                }
     const bool modulation = ! block.offsets.empty() || offsetsCount_;
     if (! modulation && ! clipCount_ && block.count == 0)
         return;

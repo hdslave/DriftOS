@@ -228,6 +228,7 @@ bool XyFx::engaged() const noexcept
 
 void XyFx::stop() noexcept
 {
+    releaseStripHold();
     catchMarble();
     latched_ = false;
     nudgeFrames_ = 0;
@@ -469,8 +470,18 @@ void XyFx::onField(XyField field, float value, int b) noexcept
     }
 }
 
-void XyFx::onStrip(int position, bool contact) noexcept
+void XyFx::releaseStripHold() noexcept
 {
+    if (stripLatched_)
+        onStrip(0, false);
+}
+
+void XyFx::onStrip(int position, bool contact, bool stripHold) noexcept
+{
+    // Keep XY's own HOLD independent. Releasing strip HOLD under a finger must not lift it.
+    stripLatched_ = ! contact && stripHold && stripTouch_ && ! hardStopping_;
+    if (stripLatched_)
+        return;
     if (contact)
     {
         catchMarble();

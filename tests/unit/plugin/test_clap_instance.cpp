@@ -493,7 +493,8 @@ TEST_CASE("clip values precede notes and a save keeps the latest unmodulated bas
     auto inst = make(reg, plugintest::behaviourFixture(), "test.synth.clap");
     const auto* gain = inst->param(1);
     REQUIRE(gain);
-    const std::array points {base::PluginLane::Point {0, 0.5, false}, base::PluginLane::Point {2, 1.5, true}};
+    const std::array points {base::PluginLane::Point {0, 0.5, false}, base::PluginLane::Point {2, 1.5, true},
+                             base::PluginLane::Point {4, 0.6, true}};
     const std::array lanes {base::PluginLane {-1, inst->info().id, {}, 1, gain->minValue, gain->maxValue, false, points}};
     const auto ctx = context();
     Block out;
@@ -519,6 +520,9 @@ TEST_CASE("clip values precede notes and a save keeps the latest unmodulated bas
     CHECK(block(2, true) == Catch::Approx(0.75f));
     REQUIRE(inst->setValue(1, 0.8));
     CHECK(block(3, true) == Catch::Approx(0.75f));
+    inst->monitorMotion(1, 4);
+    CHECK(block(-1, true) == Catch::Approx(0.3f)); // recorded motion supersedes LATCH immediately
+    CHECK(block(5, true) == Catch::Approx(0.3f));
     auto saved = inst->saveSettledState(0);
     REQUIRE(saved);
     auto copy = make(reg, plugintest::behaviourFixture(), "test.synth.clap");

@@ -1902,3 +1902,25 @@ TEST_CASE("xyfx: a generator tail gives way to a new throw, ECHO off, bypass or 
     CHECK_FALSE(xy.running());
     CHECK_FALSE(xy.rolling());
 }
+
+TEST_CASE("USER2 strip HOLD sustains XY FX until released independently of XY HOLD", "[xyfx][strip-hold]")
+{
+    Rig r;
+    r.set(XyField::Effect, static_cast<float>(engine::fxbank::xyIndexOf("NOISE SWEEP")));
+    REQUIRE(r.b->control(ControlId::RibbonMode, static_cast<float>(engine::mod::RibbonMode::User2)));
+    REQUIRE(r.b->control(ControlId::RibbonUser2Xy, 0, true));
+    REQUIRE(r.b->control(ControlId::RibbonHold, 0, true));
+    r.strip(97, true);
+    r.run(1024);
+    r.strip(0, false);
+    r.run(8192);
+    CHECK(r.e->xyFx().held());
+    CHECK(r.e->xyFx().engaged());
+    REQUIRE(r.b->control(ControlId::RibbonHold, 0, false));
+    r.run(1024);
+    CHECK_FALSE(r.e->xyFx().held());
+    r.strip(80, true);
+    r.strip(80, false);
+    r.run(1024);
+    CHECK_FALSE(r.e->xyFx().held());
+}

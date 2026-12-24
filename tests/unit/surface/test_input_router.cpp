@@ -2479,3 +2479,39 @@ TEST_CASE("SHIFT + PATTERN twice: TRACK LENGTH sets the selected track's loop; B
     r.tap(Control::Back);
     CHECK(r.shell.forwardedControl(Control::Back));
 }
+
+TEST_CASE("One held trigger copies repeatedly with step and plug-in locks", "[step-copy]")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& pat = project->scenes[0].patterns[0];
+    pat.cells[2][4] = {model::Trig::Half, 93, -3, 2};
+    pat.cells[2][3].trig = model::Trig::Full;
+    const auto source = pat.cells[2][4];
+    pat.setLock({4, 2, model::LockSlot::Volume, 42, model::LockChange::Hold});
+    model::PluginClip clip;
+    clip.track = 2;
+    clip.pluginId = "test";
+    clip.paramId = 3;
+    clip.put({4, 0.6, true});
+    pat.pluginClips.push_back(clip);
+    r.bus.replaceProject(std::move(project));
+    r.shell.selected = 2;
+    r.press(Control::Step5);
+    r.tap(Control::Step7);
+    r.tap(Control::Step4);
+    r.tap(Control::Step9);
+    r.release(Control::Step5);
+    CHECK(pat.cells[2][3].trig == model::Trig::Full);
+    for (int step : {4, 6, 8})
+    {
+        CHECK(pat.cells[2][step] == source);
+        REQUIRE(pat.lock(step, 2, model::LockSlot::Volume));
+        CHECK(pat.lock(step, 2, model::LockSlot::Volume)->value == 42);
+        REQUIRE(pat.pluginClips[0].point(step));
+        CHECK(pat.pluginClips[0].point(step)->latch);
+    }
+    REQUIRE(r.bus.undo());
+    CHECK(pat.cells[2][8].empty());
+    CHECK(pat.cells[2][6] == source);
+}

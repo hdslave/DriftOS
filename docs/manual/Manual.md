@@ -348,7 +348,9 @@ A parameter lock recalls a control value at a particular step. The ordinary knob
 
 Built-in rack knobs generally offer all three modes. PLUGIN FX and ANALOG FILTER CTRL use STEP. Editing a value preserves its end mode.
 
-> The order of your fingers matters. Step then SHIFT edits that hit. SHIFT then step starts a copy.
+**Clear one lock.** Hold the step first, then hold SHIFT and turn the parameter you want to clear. The other locks and the underlying sound stay in place.
+
+**Copy a hit.** Hold an occupied step and tap empty steps one by one. Release the original when finished. SHIFT first, then step still uses the copy and paste clipboard.
 
 ## Motion recording and automation {motion}
 
@@ -940,6 +942,10 @@ A plug-in can use a different setting for one hit while keeping its saved sound.
 2. Open **TRACK MENU > AUTOMATION > CLIPS**. Filter by INSTRUMENT, effect slot or ALL USED. Choose the parameter and tap EDIT. Use GRID to place or inspect points and DETAILS for the focused route.
 3. Read BASE for the underlying value. Adjust **STEP**, **VALUE** or **END** where available. **CLEAR STEP** removes its point. Tap the clip's ON or OFF control to compare with the stored patch.
 
+**Record a pass.** Enable MOTION RECORD on the track, arm REC and play. Turn an instrument or insert parameter, then disarm REC to listen. CLIPS stores the last value on each step you changed and holds it until the next point. Each pattern has room for 32 parameters per track across its instrument and inserts. Bus effects have no track grid.
+
+**Clear a point.** Hold the step, hold SHIFT and turn the knob. Release the step before using SHIFT for the extra knobs on a plug-in page.
+
 ### Check what else moves the control
 
 The modulation matrix can show a destination that has both a clip and live routes. Use the parameter name and effect number to distinguish identical controls on two devices. See [[matrix]].
@@ -1196,7 +1202,7 @@ The touch strip has dedicated PITCH and REPEAT modes plus USER1 and USER2. Some 
 1. Hold strip **MODE**, then turn an assignable control on its normal page. A free place joins USER1, or USER2 if already selected. Repeat the gesture on the same control to remove it. Each control responds once per hold.
 2. Hold MODE and release without turning to open the editor. Tap a USER bank and choose **ASSIGN**. Select a slot and target or use ADD for a recently moved control. Each bank holds eight.
 3. Set bottom, top, curve, smoothing, direction and active state on the six knobs. With Touch Arp off, tap a meter on PLAY to edit that mapping. Presets leave mappings intact.
-4. In UTILITY > PADS & STRIP, **STRIP ACTS ON** chooses held pads, selected track or all tracks. USER2 XY FX sends that bank to XY. A strip assigned to XFADER or XY can take precedence over scratch or ordinary mapping.
+4. In UTILITY > PADS & STRIP, **STRIP ACTS ON** chooses held pads, selected track or all tracks. USER2 XY FX sends that bank to XY. Strip HOLD keeps the effect at the last position after you lift your finger. Turn strip HOLD off to release it. The XY screen has its own independent HOLD. A strip assigned to XFADER or XY can take precedence over scratch or ordinary mapping.
 
 ## Bend, repeat and scratch {repeat}
 

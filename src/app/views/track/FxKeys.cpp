@@ -354,6 +354,12 @@ void FxKeys::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std:
         if (e == nullptr || ! e->spec.lockable || item.step < 1 || item.step > base::kStepsPerPattern)
             continue;
         const edit::StepAt at {scene, pattern, track, item.step - 1};
+        if (item.erase)
+        {
+            if (lockAt(*e, scope, item.step))
+                cmds.push_back(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), std::nullopt, edit::Coalesce::No));
+            continue;
+        }
         edit::SetStepLock::Lock lock {};
         lock.value = static_cast<double>(e->spec.clamp(item.value));
         if (const auto* old = lockAt(*e, scope, item.step))

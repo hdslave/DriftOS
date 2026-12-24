@@ -8,6 +8,7 @@
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
+#include "app/SurfaceHost.h"
 #include "app/MidiHost.h"
 #include "app/ModelParamSource.h"
 #include "app/SettingsValues.h"
@@ -310,6 +311,59 @@ TEST_CASE("matrix: SHIFT links the displayed plugin bank, clips coexist and matr
     shell.home();
 }
 
+TEST_CASE("Plugin motion records a live encoder pass on the playing pattern", "[plugin-motion][app]")
+{
+    Rig rig;
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motionRec = true;
+    rig.bus->replaceProject(std::move(project));
+    auto plugins = rig.host();
+    makePlugin(*rig.bus, rig.engine, kSynth, "Example Synth");
+    plugins->frame(0, 0, -1);
+    app::SettingsValues settings;
+    settings.attachProject(rig.bus);
+    app::AppContext ctx;
+    ctx.settings = &settings;
+    ctx.plugins = plugins.get();
+    app::GuiHost gui(*rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas", {}, ctx);
+    REQUIRE(gui.shell().open("track.plugin"));
+    platform::shared::MemorySurface screen({800, 480});
+    gui.frame(screen, 1);
+    using Kind = hal::ControlEvent::Kind;
+    using Key = hal::Control;
+    const auto& pat = rig.bus->project().scenes[0].patterns[0];
+    gui.control({Kind::Turn, Key::Knob1, 1}, 5);
+    gui.frame(screen, 18);
+    REQUIRE(pat.pluginClips.empty());
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::Play));
+    engine::AudioIO io {};
+    io.frames = engine::kBlockFrames;
+    const auto run = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i)
+            rig.engine.engine().process(io);
+    };
+    run(32);
+    gui.frame(screen, 100);
+    REQUIRE(rig.engine.feed().playing);
+    REQUIRE(gui.shell().state().recArmed);
+    gui.control({Kind::Turn, Key::Knob2, 2}, 104);
+    gui.frame(screen, 117);
+    REQUIRE(pat.pluginClips.size() == 1);
+    CHECK(pat.pluginClips[0].paramId == sp16example::Cutoff);
+    REQUIRE(pat.pluginClips[0].points.size() == 1);
+    CHECK(pat.pluginClips[0].points[0].value == Catch::Approx(4318.0));
+    CHECK(pat.pluginClips[0].points[0].latch);
+    run(128);
+    gui.control({Kind::Turn, Key::Knob2, 2}, 350);
+    gui.frame(screen, 360);
+    CHECK(pat.pluginClips[0].points.size() == 2);
+    gui.surface().performer().toggleRecArm();
+    gui.frame(screen, 385);
+    REQUIRE(rig.bus->undo());
+    CHECK(pat.pluginClips.empty());
+}
+
 TEST_CASE("plugin clips: held encoders, SHIFT, editing and undo never edit the preset or triggers",
           "[plugin-clips][app]")
 {
@@ -354,11 +408,17 @@ TEST_CASE("plugin clips: held encoders, SHIFT, editing and undo never edit the p
     REQUIRE(rig.bus->undo());
     REQUIRE(pat.pluginClips[0].points.size() == 1);
     REQUIRE(rig.bus->redo());
-    // SHIFT then step is the existing clipboard shortcut. A held step followed by SHIFT reaches the upper bank.
-    lock(Key::Step1, Key::Knob1, 31, true);
-    gui.control({Kind::Release, Key::Shift}, 40);
+    // STEP then SHIFT clears just the selected point, even when SHIFT normally changes banks.
+    lock(Key::Step7, Key::Knob2, 31, true);
+    gui.control({Kind::Release, Key::Shift}, 36);
+    REQUIRE(pat.pluginClips.size() == 1);
+    CHECK_FALSE(pat.pluginClips[0].point(6));
+    CHECK(pat.pluginClips[0].point(11));
+    CHECK(inst.value(sp16example::Cutoff) == 4000.0);
+    REQUIRE(rig.bus->undo());
+    lock(Key::Step1, Key::Knob1, 38);
     REQUIRE(pat.pluginClips.size() == 2);
-    CHECK(pat.pluginClips[1].paramId == sp16example::Width);
+    CHECK(pat.pluginClips[1].paramId == sp16example::Wave);
     CHECK(inst.value(sp16example::Width) == 0.5);
     CHECK_FALSE(shell.midiMap->active());
     CHECK(pat.cells[0][0].empty());
@@ -515,6 +575,11 @@ TEST_CASE("plugin page: the encoders turn the live plug-in's remote-controls pag
     const auto cutoffText = std::string(v->slots[1].value);
     REQUIRE(page.command("plugin.turn", 1, 5, 0));
     CHECK(inst.value(sp16example::Cutoff) == Catch::Approx(4000.0 + 5 * 159.0));
+    REQUIRE(inst.motionEdits().size() == 1);
+    CHECK(inst.motionEdits()[0].id == sp16example::Cutoff);
+    CHECK(inst.motionEdits()[0].before == 4000.0);
+    CHECK(inst.motionEdits()[0].value == inst.value(sp16example::Cutoff));
+    inst.clearMotionEdits();
     v = page.view();
     CHECK(v->changes != changes);
     CHECK(v->slots[1].value != cutoffText);

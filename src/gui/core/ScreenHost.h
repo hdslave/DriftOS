@@ -80,6 +80,7 @@ public:
         std::string_view key;
         int step = 0; // 1–128
         float value = 0.0f;
+        bool erase = false;
     };
     // Writes one or more step locks at `scope` as a single coalescing edit; a nonzero `gesture` merges subsequent
     // ticks of the same continuous touch gesture into one undo step even across axes.
@@ -87,7 +88,8 @@ public:
     {
         (void) gesture;
         for (const auto& e : edits)
-            setLock(e.key, scope, e.step, e.value);
+            if (! e.erase)
+                setLock(e.key, scope, e.step, e.value);
     }
     // Apply an encoder turn to each held step, starting from its own lock or the track value.
     void turnStepLocks(std::string_view key, std::uint16_t scope, base::StepMask heldSteps, const ColumnSpec&,

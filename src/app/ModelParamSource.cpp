@@ -465,6 +465,12 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
         if (! s.isTrack())
             continue;
         edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, e.step - 1};
+        if (e.erase)
+        {
+            if (lockAt(*p, scope, e.step))
+                cmds.push_back(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, std::nullopt, edit::Coalesce::No));
+            continue;
+        }
         edit::SetStepLock::Lock lock;
         lock.value = p->clamp(static_cast<double>(e.value));
         if (const auto* old = lockAt(*p, scope, e.step))

@@ -711,6 +711,24 @@ Performer::StepCopyStatus Performer::stepCopyStatus() const noexcept
     return stepCopy_ && stepCopyGeneration_ == bus_.generation() ? stepCopyStatus_ : StepCopyStatus {};
 }
 
+bool Performer::duplicateTrigger(int scene, int pattern, int track, int source, int destination)
+{
+    const int length = patternLength(scene, pattern);
+    if (source < 0 || source >= length || destination < 0 || destination >= length ||
+        ! stepTrig(scene, pattern, track, source) || stepTrig(scene, pattern, track, destination))
+        return false;
+    const auto& pat = patternAt(bus_.project(), scene, pattern);
+    if (std::ranges::any_of(pat.midiNotes, [&](const auto& note) {
+            return note.track == track && note.valid() && note.step(length) == destination;
+        }))
+        return false;
+    // Keep the SHIFT clipboard independent, including the snapshot it already holds.
+    scenes::Clipboard copy;
+    if (! copy.copySteps(bus_.project(), scene, pattern, track, source, 1))
+        return false;
+    return bus_.execute(copy.pasteSteps(bus_.project(), scene, pattern, track, destination, maxPatternSteps()));
+}
+
 void Performer::copyOrPasteStep(int scene, int pattern, int track, int step)
 {
     if (! shift_ || track < 0 || track >= base::kTracks || step < 0 || step >= patternLength(scene, pattern))

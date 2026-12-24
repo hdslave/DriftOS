@@ -1547,3 +1547,42 @@ TEST_CASE("Recorded chord uses the release of each key even in reverse order", "
     bus.undo();
     CHECK(notes.empty());
 }
+
+TEST_CASE("Plugin motion records independent lanes and undo restores the entire pass", "[plugin-motion]")
+{
+    edit::CommandBus bus;
+    auto project = model::newProject();
+    auto& sc = project->scenes[0];
+    sc.tracks[0].motionRec = true;
+    sc.tracks[1].motionRec = false;
+    bus.replaceProject(std::move(project));
+    domain::Recorder rec(bus);
+    using R = domain::Recorder::PluginResult;
+    model::PluginClip c;
+    c.pluginId = "test";
+    c.paramId = 11;
+    c.track = 1;
+    CHECK(rec.pluginMove(0, 0, 3, c, .2) == R::Ignored);
+    CHECK_FALSE(rec.passOpen());
+    c.track = 0;
+    CHECK(rec.pluginMove(0, 0, 3, c, .2) == R::Written);
+    CHECK(rec.pluginMove(0, 0, 3, c, .7) == R::Written);
+    CHECK(rec.pluginMove(0, 0, 5, c, .4) == R::Written);
+    c.paramId = 12;
+    CHECK(rec.pluginMove(0, 0, 3, c, .8) == R::Written);
+    c.insert = 1;
+    c.symbol = "cutoff";
+    c.paramId = UINT32_MAX;
+    CHECK(rec.pluginMove(0, 0, 3, c, .9) == R::Written);
+    rec.update(false, false);
+    const auto& clips = sc.patterns[0].pluginClips;
+    REQUIRE(clips.size() == 3);
+    REQUIRE(clips[0].points.size() == 2);
+    CHECK(clips[0].points[0].value == .7);
+    CHECK(clips[0].points[0].latch);
+    CHECK(sc.patterns[1].pluginClips.empty());
+    REQUIRE(bus.undo());
+    CHECK(clips.empty());
+    REQUIRE(bus.redo());
+    CHECK(clips.size() == 3);
+}

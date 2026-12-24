@@ -1,4 +1,6 @@
 #include "domain/Recorder.h"
+#include "base/PluginClips.h"
+#include "base/FxSlot.h"
 #include "domain/ModelSlots.h"
 #include "edit/SetValue.h"
 #include "domain/NoteSteps.h"
@@ -476,6 +478,37 @@ bool motionRecordable(const model::Project& p, int scene, int track, std::string
 bool Recorder::motionRecordable(int scene, int track, std::string_view key) const noexcept
 {
     return domain::motionRecordable(bus_.project(), scene, track, key);
+}
+
+Recorder::PluginResult Recorder::pluginMove(int scene, int pattern, int step, const model::PluginClip& lane, double value)
+{
+    const int track = lane.track;
+    if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns ||
+        track < 0 || track >= base::kTracks || lane.insert < -1 || lane.insert >= base::kInsertsPerTrack ||
+        lane.pluginId.empty() || (lane.paramId == UINT32_MAX && lane.symbol.empty()) ||
+        ! std::isfinite(value) || ! (lane.low < lane.high))
+        return PluginResult::Ignored;
+    const auto& sc = bus_.project().scenes[static_cast<unsigned>(scene)];
+    const auto& pat = sc.patterns[static_cast<unsigned>(pattern)];
+    if (! sc.tracks[static_cast<unsigned>(track)].motionRec || step < 0 || step >= pat.length)
+        return PluginResult::Ignored;
+    const auto& clips = pat.pluginClips;
+    const auto it = std::ranges::find_if(clips, [&](const auto& c) { return c.matches(lane); });
+    if (it == clips.end() && std::ranges::count(clips, track, &model::PluginClip::track) >= base::kPluginLanes)
+        return PluginResult::Full;
+    auto c = it == clips.end() ? lane : *it;
+    if (c.low != lane.low || c.high != lane.high || c.stepped != lane.stepped)
+        return PluginResult::Ignored;
+    if (offLaneOn_)
+        c.enabled = true;
+    value = std::clamp(c.stepped ? std::round(value) : value, c.low, c.high);
+    if (const auto* old = c.point(step); old && old->value == value && old->latch && it != clips.end() && it->enabled == c.enabled)
+        return PluginResult::Ignored;
+    c.put({step, value, true});
+    begin();
+    const edit::StepAt at {base::SceneIndex{scene}, base::PatternIndex{pattern}, base::TrackIndex{track}, 0};
+    return bus_.execute(std::make_unique<edit::SetPluginClip>(at, std::move(c), 1)) ?
+        PluginResult::Written : PluginResult::Ignored;
 }
 
 bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value)

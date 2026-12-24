@@ -65,6 +65,7 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
     inst->mainToken_ = base::rt::threadToken();
     inst->undelivered_.reserve(2 * inst->toAudio_.capacity()); // the queue plus one block's worth being processed
     inst->gestures_.reserve(inst->toAudio_.capacity());
+    inst->motionEdits_.reserve(base::kPluginLanes + 1);
     initHost(inst->host_, *inst, inst->hostInfo_);
 
     const clap_plugin_descriptor_t* desc = nullptr;
@@ -600,6 +601,7 @@ void Instance::advanceRestart()
         // inactive plug-in.
         toAudio_.releaseOwnership();
         fromAudio_.releaseOwnership();
+        motionMonitor_.releaseOwnership();
         fadeIn_ = true;
     }
     if (auto r = activateAgain ? activate(sampleRate_, maxFrames_) : queryPorts(); ! r)
@@ -689,6 +691,7 @@ void Instance::drainFromAudio()
                 if (changed && ! p.derived)
                 {
                     ownEdit = true;
+                    rememberMotion(params_[it->second], values_[it->second], p.value);
                     recent_.remember(params_[it->second]);
                 }
                 cacheValue(it->second, p.value);
@@ -808,6 +811,7 @@ int Instance::adoptPluginValues(std::span<const double> before)
         if (! paramsExt_->get_value(plugin_, params_[k].id, &v) || v == before[k] || ! std::isfinite(v))
             continue;
         ++taken;
+        rememberMotion(params_[k], before[k], v);
         recent_.remember(params_[k]);
         if (params_[k].readOnly() || ! activated_ || ! queueParam(OutputEvents::Param::Value, params_[k].id, v))
         {
@@ -893,13 +897,31 @@ void RecentParams::remember(const ParamInfo& p) noexcept
     ids[newest] = p.id;
 }
 
+// Only user edits on the main thread. Playback and preset loads bypass this queue.
+void Instance::rememberMotion(const ParamInfo& p, double before, double value)
+{
+    if (! p.assignable() || ! std::isfinite(before) || ! std::isfinite(value) || before == value)
+        return;
+    for (auto& pending : motionEdits_)
+        if (pending.id == p.id)
+        {
+            pending.value = value;
+            return;
+        }
+    if (motionEdits_.size() <= base::kPluginLanes)
+        motionEdits_.push_back({p.id, before, value});
+}
+
 bool Instance::edit(clap_id id, double v) noexcept
 {
     const auto before = value(id);
     if (! queueParam(OutputEvents::Param::Value, id, v))
         return false;
     if (value(id) != before)
+    {
+        rememberMotion(*param(id), before, value(id));
         recent_.remember(*param(id));
+    }
     return true;
 }
 

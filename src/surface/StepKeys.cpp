@@ -118,6 +118,28 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
             if (press.patternStep < 0 && step < perf_.patternLength(scene, pattern))
             {
                 const int track = shell_.selectedTrack();
+                // An existing trigger held alone is the source. Never toggle it on release.
+                StepPress* source = nullptr;
+                for (auto& held : presses_)
+                    if (held.patternStep >= 0 && held.scene == scene && held.pattern == pattern && held.track == track)
+                    {
+                        if (source != nullptr)
+                        {
+                            source = nullptr;
+                            break;
+                        }
+                        source = &held;
+                    }
+                if (source && ! source->added && perf_.stepTrig(scene, pattern, track, source->patternStep))
+                {
+                    source->lockWritten = true;
+                    if (perf_.duplicateTrigger(scene, pattern, track, source->patternStep, step))
+                        return true;
+                    // An occupied target remains available for multi-step editing, without toggling either hit.
+                    press = {step, scene, pattern, track};
+                    press.lockWritten = true;
+                    return false;
+                }
                 press = {step, scene, pattern, track};
                 const int entry = 1 + std::clamp(shell_.stepEntry(), 0, 2);
                 if (shell_.deferStepEntry())

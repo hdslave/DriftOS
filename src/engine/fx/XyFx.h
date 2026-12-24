@@ -169,7 +169,8 @@ public:
 
     // Audio thread, block start.
     void onField(XyField field, float value, int b = 0) noexcept;
-    void onStrip(int position, bool contact) noexcept; // the strip stream while stripEnabled()
+    void releaseStripHold() noexcept;
+    void onStrip(int position, bool contact, bool stripHold = false) noexcept; // the strip stream while stripEnabled()
     void stop() noexcept; // hard STOP: fade to dry and release the current gesture (GATE PLAY's: only when not held)
     // Held on: a finger on the pad or on the strip, or HOLD's latch (not a release ringing out, nor a knob's moment).
     bool held() const noexcept { return touch_ || stripTouch_ || (hold_ && latched_); }
@@ -272,6 +273,7 @@ private:
     float dx_ = 0.0f, dy_ = 0.0f, floorSpeed_ = 0.0f; // pad spans per second
     float blockSeconds_ = 0.0f, launchGain_ = 1.0f, releaseSeconds_ = 0.0f;
     std::uint32_t marbleSteps_ = 0;
+    bool stripLatched_ = false;
     bool touch_ = false, stripTouch_ = false, hold_ = false, latched_ = false, strip_ = false;
     int nudgeFrames_ = 0, nudgeLength_ = 28800;    // lint-ok: kNudgeSeconds at 48 kHz until prepare
     float gain_ = 0.0f, gainStep_ = 1.0f / 480.0f; // the wet share's ramp (0 = dry), per frame

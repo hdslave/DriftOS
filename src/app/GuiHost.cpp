@@ -181,6 +181,7 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
     surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform,
                                              context_.document, context_.samples);
     context_.performer = &surface_->performer();
+    context_.recorder = &surface_->recorder();
     context_.stripMode = [this](int mode)
     {
         auto& performer = surface_->performer();

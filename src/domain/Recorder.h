@@ -84,6 +84,7 @@ struct EngineEvent;
 namespace model
 {
 struct Project;
+struct PluginClip;
 }
 
 namespace domain
@@ -139,6 +140,8 @@ public:
     void setMaxPatternSteps(int steps) noexcept { maxSteps_ = steps; }
     int maxPatternSteps() const noexcept { return maxSteps_; }
     bool motionRecordable(int scene, int track, std::string_view key) const noexcept; // in the current document
+    enum class PluginResult { Ignored, Written, Full };
+    PluginResult pluginMove(int scene, int pattern, int step, const model::PluginClip& lane, double value);
     // MOTION RECORD: `key` of `track` stands at `value` now (a change, or the same value still applied). False when
     // nothing records (MOTION RECORD off on the track, an unknown key).
     bool motionMove(const MotionClock&, int track, std::string_view key, double value, double nowMs);

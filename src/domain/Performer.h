@@ -242,6 +242,7 @@ public:
     bool toggleStep(int scene, int pattern, int track, int step);
     bool setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry);
     // The first step pressed under SHIFT is the source for every subsequent press until SHIFT is released.
+    bool duplicateTrigger(int scene, int pattern, int track, int source, int destination);
     void copyOrPasteStep(int scene, int pattern, int track, int step);
     struct StepCopyStatus
     {
