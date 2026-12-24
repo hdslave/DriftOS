@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -362,6 +363,49 @@ TEST_CASE("fx.tapeecho: it falls asleep in the original loop's block, whichever 
         CHECK(reference > kSound);
         CHECK(slept == reference);
     }
+}
+
+TEST_CASE("fx.tapeecho: a NaN from the effect before it is gone in the original loop's block", "[fx][tapeecho][simd]")
+{
+    // The filters and the tape hold a NaN until the tape is cleared, which the measured level must not put off.
+    const base::os::ScopedDenormalsOff ftz; // the audio thread's numerics
+    const auto ctx = fxtest::context(44100.0, 120.0);
+    constexpr int kBad = 60, kBlocks = 1000;
+    for (const bool sounding : {false, true}) // what follows the NaN: silence, or more sound
+        for (const int frame : {0, 13, N - 1})
+        {
+            INFO("sounding " << sounding << ", the NaN's frame " << frame);
+            auto vector = make(0.0f, false, 0.5f, 0.6f, 0.0f, 0.0f), scalar = make(0.0f, false, 0.5f, 0.6f, 0.0f, 0.0f);
+            int healed = -1, reference = -1, different = 0;
+            for (int b = 0; b < kBlocks; ++b)
+            {
+                float l[N], r[N], sl[N], sr[N];
+                std::fill_n(l, N, b <= kBad || sounding ? 0.25f : 0.0f);
+                if (b == kBad)
+                    l[frame] = std::numeric_limits<float>::quiet_NaN();
+                std::copy_n(l, N, r);
+                std::copy_n(l, N, sl);
+                std::copy_n(l, N, sr);
+                vector.process(l, r, ctx);
+                scalar.processScalar(sl, sr, ctx);
+                const auto finite = [](const float* x)
+                { return std::all_of(x, x + N, [](float v) { return std::isfinite(v); }); };
+                const bool good = finite(l) && finite(r), goodReference = finite(sl) && finite(sr);
+                if (! good)
+                    healed = -1;
+                else if (b > kBad && healed < 0)
+                    healed = b;
+                if (! goodReference)
+                    reference = -1;
+                else if (b > kBad && reference < 0)
+                    reference = b;
+                different +=
+                    good != goodReference || (good && (! std::equal(l, l + N, sl) || ! std::equal(r, r + N, sr)));
+            }
+            CHECK(reference > kBad + 1); // the NaN did stay for a while
+            CHECK(healed == reference);
+            CHECK(different == 0);
+        }
 }
 
 TEST_CASE("fx.tapeecho: a read next to the record head still gives the original loop's bits", "[fx][tapeecho][simd]")

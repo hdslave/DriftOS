@@ -560,7 +560,8 @@ void TapeEcho::loopVector(Run& s, float fb0, float dfb, float* left, float* righ
     for (int i = 0; i < n; i += 4)
     {
         const F32x4 l = F32x4::load(left + i);
-        peaks = max(peaks, abs(l));
+        const F32x4 a = abs(l);
+        peaks = select(greaterThan(a, peaks), a, peaks); // not max(), which keeps a NaN: the tape would never clear
         (l * mk).store(left + i);
         (F32x4::load(right + i) * mk).store(right + i);
     }
