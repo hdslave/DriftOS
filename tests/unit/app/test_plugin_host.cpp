@@ -19,6 +19,8 @@
 #include "base/os/Process.h"
 #include "base/rt/RealtimeContract.h"
 #include "domain/FxEdits.h"
+#include "domain/Performer.h"
+#include "domain/PluginState.h"
 #include "domain/Render.h"
 #include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
@@ -36,14 +38,18 @@
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/motion/MatrixView.h"
+#include "gui/screens/plugin/PluginView.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "unit/plugin/PluginTestUtil.h"
 
 #include "fixtures/clap/FixtureProbe.h"
+#include "fixtures/clap/Sp16Conformance.h"
 
+#include "plugin/clap/PluginScreen.h"
 #include "plugin/clap/RemoteControls.h"
 #include "plugin/clap/StateFiles.h"
+#include "plugin/scan/Scanner.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -1281,6 +1287,177 @@ struct PageHost final : gui::ScreenHost
 };
 } // namespace
 
+namespace
+{
+// The effect fixture's instrument ("test.instrument": sixteen drums when the test asks for their names) on track 1,
+// chosen as a player chooses it.
+struct ChosenRig : FxRig
+{
+    base::Result<base::os::DynLib> lib = base::os::DynLib::open((clapDir / "effects.clap").string());
+    ClapFixtureProbe* probe = nullptr;
+    std::unique_ptr<app::PluginHost> plugins;
+    app::AppContext ctx;
+    std::unique_ptr<app::UiRouter> pages = std::make_unique<app::UiRouter>();
+    app::UiRouter& router = *pages;
+    std::unique_ptr<app::track::Shared> shared;
+    std::vector<std::string> said;
+    ChosenRig()
+    {
+        REQUIRE(lib);
+        probe = lib.value().function<ClapFixtureProbeFn>("clap_fixture_probe")();
+        REQUIRE(probe != nullptr);
+        plugins = host();
+        plugins->requestScan();
+        plugins->setNotice([this](const std::string& text) { said.push_back(text); });
+        ctx.bus = &bus;
+        ctx.plugins = plugins.get();
+        shared = std::make_unique<app::track::Shared>(ctx);
+        app::track::registerPlugins(router, *shared);
+        app::track::registerPluginPage(router, *shared);
+        bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
+                                                     base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}),
+                                                     static_cast<double>(model::TrackType::Plugin)));
+        engine.engine().router().setTrackParam(0, 0, engine::notes::TrackField::Type,
+                                               static_cast<float>(model::TrackType::Plugin));
+    }
+    ~ChosenRig()
+    {
+        pages.reset(); // the page's part lets go of the instance before the host goes
+        plugins.reset();
+        probe->noteNames = 0;
+        probe->noteNamesOther = false;
+        probe->refuseStarts = false;
+    }
+    void choose(std::string_view id)
+    {
+        const auto* view = static_cast<const gui::popups::PluginSelectView*>(router.view("plugin.select"));
+        const auto at = std::find_if(view->plugins.begin(), view->plugins.end(), [&](const auto& p) { return p.id == id; });
+        REQUIRE(at != view->plugins.end());
+        REQUIRE(router.command({"plugin.select", 0, 0, static_cast<int>(at - view->plugins.begin())}));
+    }
+    void frames(int n = 4)
+    {
+        for (int k = 0; k < n; ++k)
+        {
+            plugins->frame(now += 16, 0, -1);
+            engine.engine().processBlock();
+        }
+    }
+    const model::Track& track() const { return bus.project().scenes[0].tracks[0]; }
+    std::uint32_t now = 0;
+};
+} // namespace
+
+TEST_CASE("PluginHost: the keys a chosen instrument names go on the pads, and follow its names",
+          "[plugin][pads][clap-rules]")
+{
+    ChosenRig rig;
+    rig.probe->noteNames = 16;
+    rig.choose("test.instrument");
+    CHECK(rig.track().midiScale == model::MidiScale {}); // not before it runs
+    rig.frames();
+    REQUIRE(rig.plugins->tracks().live(0, 0));
+    const auto& scale = rig.track().midiScale;
+    REQUIRE(scale.type == model::scales::kDrumMap);
+    CHECK(scale.drumNotes.front() == 40);
+    CHECK(scale.drumNotes.back() == 55);
+    CHECK(scale.drumNames[1] == "Drum 2");
+    CHECK(scale.drumMapName == "Instrument");
+
+    const auto changed = rig.lib.value().function<ClapFixtureNoteNamesChangedFn>("clap_fixture_note_names_changed");
+    REQUIRE(changed != nullptr);
+    SECTION("other names")
+    {
+        rig.probe->noteNamesOther = true;
+        changed();
+        rig.frames();
+        CHECK(scale.drumNames[1] == "Other 2");
+        REQUIRE(rig.bus.undo()); // still one step for the map
+        CHECK(scale == model::MidiScale {});
+        CHECK(rig.track().plugin.id == "test.instrument");
+        changed();
+        rig.frames();
+        CHECK(scale == model::MidiScale {}); // the player took it away
+        CHECK(rig.bus.canRedo());
+    }
+    SECTION("another instrument")
+    {
+        rig.choose("test.synth.clap");
+        CHECK(scale == model::MidiScale {});
+        rig.frames();
+        CHECK(scale == model::MidiScale {}); // it names no keys
+        REQUIRE(rig.bus.undo());
+        CHECK(scale.type == model::scales::kDrumMap);
+    }
+}
+
+TEST_CASE("PluginHost: a project opened with a plug-in that names its keys keeps its pads", "[plugin][pads][clap-rules]")
+{
+    ChosenRig rig;
+    rig.probe->noteNames = 16;
+    rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, 0, "test.instrument"));
+    rig.frames();
+    REQUIRE(rig.plugins->tracks().live(0, 0));
+    CHECK(rig.track().midiScale == model::MidiScale {});
+    CHECK_FALSE(rig.bus.canUndo());
+    rig.lib.value().function<ClapFixtureNoteNamesChangedFn>("clap_fixture_note_names_changed")();
+    rig.frames();
+    CHECK(rig.track().midiScale == model::MidiScale {});
+}
+
+TEST_CASE("PluginHost: a chosen instrument that hears the live input says so once", "[plugin][clap-rules]")
+{
+    ChosenRig rig;
+    rig.choose("test.live.clap");
+    rig.frames();
+    REQUIRE(rig.plugins->tracks().live(0, 0));
+    CHECK(rig.said == std::vector<std::string> {"Live stereo HEARS LINE IN"});
+    const auto* page = static_cast<const gui::screens::PluginPageView*>(rig.router.view("plugin.page"));
+    REQUIRE(page != nullptr);
+    CHECK(page->status == gui::screens::PluginPageView::Status::Live);
+    CHECK(page->lineIn);
+    rig.choose("test.synth.clap");
+    rig.frames();
+    CHECK(rig.said.size() == 1);
+    page = static_cast<const gui::screens::PluginPageView*>(rig.router.view("plugin.page"));
+    CHECK_FALSE(page->lineIn);
+}
+
+TEST_CASE("PluginHost: the page says when a plug-in refused to start", "[plugin][clap-rules]")
+{
+    ChosenRig rig;
+    rig.probe->refuseStarts = true;
+    rig.choose("test.instrument");
+    rig.frames();
+    REQUIRE(rig.plugins->tracks().live(0, 0));
+    REQUIRE(rig.plugins->tracks().node(0, 0)->instance().setValue(42, 40.0)); // the audio thread has something for it
+    rig.frames();
+    REQUIRE(rig.plugins->tracks().node(0, 0)->instance().startRefused());
+    const auto* page = static_cast<const gui::screens::PluginPageView*>(rig.router.view("plugin.page"));
+    CHECK(page->status == gui::screens::PluginPageView::Status::Missing);
+    CHECK(page->error == "COULD NOT START");
+}
+
+TEST_CASE("PluginHost: a parameter the plug-in asks to have forgotten leaves the project", "[plugin][clap-rules]")
+{
+    ChosenRig rig;
+    rig.choose("test.instrument");
+    rig.frames();
+    REQUIRE(rig.plugins->tracks().live(0, 0));
+    REQUIRE(domain::plugins::setHomePin(rig.bus, 0, 0, 0, "42"));
+    REQUIRE(domain::plugins::setHomePin(rig.bus, 0, 0, 1, "43"));
+    const auto clear = rig.lib.value().function<ClapFixtureClearFn>("clap_fixture_clear_param");
+    REQUIRE(clear != nullptr);
+    clear(42, CLAP_PARAM_CLEAR_AUTOMATIONS);
+    rig.frames(1);
+    CHECK(rig.track().plugin.homePins[0] == "42"); // a pin is no automation
+    clear(42, CLAP_PARAM_CLEAR_ALL);
+    rig.frames(1);
+    CHECK(rig.track().plugin.homePins == std::array<std::string, 2> {"", "43"});
+    REQUIRE(rig.bus.undo());
+    CHECK(rig.track().plugin.homePins[0] == "42");
+}
+
 TEST_CASE("Plugin XY edits only the assigned device and rejects a stale pad", "[device-rack][plugin-xy]")
 {
     FxRig rig;
@@ -2035,4 +2212,135 @@ TEST_CASE("PluginHost: a queued scene mounts every ready plug-in in its first fr
     CHECK(host.tracks().live(current, kTrack + 1));
 }
 
+// The sp16plugins conformance plug-in (sp16plugins/conformance) checks every call its host makes against SPEC.md. It
+// runs where it is installed on the plug-in search path (CLAP_PATH can point at the folder it was built in).
+TEST_CASE("PluginHost: the sp16plugins conformance plug-in sees no rule broken", "[plugin][clap-rules][conformance]")
+{
+    std::string kit;
+    for (const auto& path : plugin::scan::Scanner::findBinaries(plugin::scan::Scanner::defaultSearchPaths()))
+        if (fs::path(path).filename() == "sp16plugins-conformance.clap")
+            kit = path;
+    if (kit.empty())
+        SKIP("sp16plugins-conformance.clap is not installed (CLAP_PATH can point at its folder)");
+
+    base::os::DynLib lib; // outlives the host: the report is read once the host has let go of everything
+    sp16plugins_conformance_report_fn report = nullptr;
+    {
+        Rig rig;
+        const auto copy = rig.clapDir / "sp16plugins-conformance.clap"; // away from the kit's deliberately broken ones
+        fs::copy_file(kit, copy);
+        auto opened = base::os::DynLib::open(copy.string());
+        REQUIRE(opened);
+        lib = std::move(opened.value());
+        report = lib.function<sp16plugins_conformance_report_fn>(SP16PLUGINS_CONFORMANCE_REPORT_SYMBOL);
+        REQUIRE(report != nullptr);
+        auto p = withPlugin(rig.bus.project(), 0, 0, SP16PLUGINS_CONFORMANCE_INSTRUMENT_ID);
+        p = withPlugin(*p, 0, 1, SP16PLUGINS_CONFORMANCE_PARAMS_ONLY_ID);
+        p = withFxPlugin(*p, 0, 0, 0, SP16PLUGINS_CONFORMANCE_STEREO_FX_ID); // FX1 of track 1
+        p = withFxPlugin(*p, 1, 0, 1, SP16PLUGINS_CONFORMANCE_MONO_FX_ID);   // FX2 of track 2
+        for (int track = 0; track < 2; ++track)
+            for (std::size_t step = 0; step < 16; step += 3)
+                p->scenes[0].patterns[0].cells[static_cast<std::size_t>(track)][step].trig = model::Trig::Full;
+        rig.bus.replaceProject(std::move(p));
+        auto& sync = rig.engine.sync();
+        rig.bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& project) { sync.apply(c, project); });
+        sync.installScene(rig.bus.project(), 0);
+        sync.installPattern(rig.bus.project(), 0, 0);
+
+        plugintest::AudioThread audio; // process() is never on the main thread
+        app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                             rig.options());
+        std::uint32_t now = 0;
+        const auto run = [&](int frames) {
+            for (int f = 0; f < frames; ++f)
+            {
+                host.frame(now += 16, 0, -1);
+                rig.bus.flush();
+                audio.run([&] {
+                    for (int b = 0; b < 11; ++b) // 16 ms
+                        rig.engine.engine().processBlock();
+                });
+                rig.engine.collect();
+            }
+        };
+        run(8);
+        REQUIRE(host.tracks().live(0, 0));
+        REQUIRE(host.tracks().live(0, 1));
+        REQUIRE(host.fx().live(0, engine::fxbank::insertSlot(0, 0)));
+        REQUIRE(host.fx().live(0, engine::fxbank::insertSlot(1, 1)));
+        domain::Performer perf(rig.bus, &rig.engine.bridge());
+
+        for (int track = 0; track < 2; ++track)
+        {
+            perf.setSelected(track);
+            perf.setPadMode(domain::PadMode::Scale);
+            for (int pad = 0; pad < 16; ++pad)
+                perf.padPress(pad, 100);
+            run(4);
+            for (int pad = 0; pad < 16; ++pad)
+                perf.padRelease(pad);
+            run(4);
+        }
+        perf.play();
+        run(40);
+
+        auto& synth = host.tracks().node(0, 0)->instance();
+        {
+            plugin::clap::PluginScreen screen(synth);
+            REQUIRE(screen.version() == 2);
+            REQUIRE(screen.open());
+            for (int phase = 0; phase < 3; ++phase)
+            {
+                screen.frame(now);
+                screen.touch(phase, 100 + phase, 100);
+                run(3);
+            }
+            screen.selectorTurn(1);
+            screen.selectorPush();
+            screen.frame(now);
+            run(4);
+        }
+        for (auto* instance : {&synth, &host.tracks().node(0, 1)->instance()})
+            for (const auto& param : instance->params())
+                if (! param.readOnly())
+                {
+                    CHECK(instance->beginEdit(param.id));
+                    CHECK(instance->edit(param.id, param.minValue + 0.7 * (param.maxValue - param.minValue)));
+                    CHECK(instance->endEdit(param.id));
+                    run(1);
+                }
+        synth.requestRestart(); // with notes of the pattern held
+        run(20);
+        CHECK(host.save(true) > 0);
+
+        // Another instrument takes the track while everything sounds; the transport stops; Undo brings the first back.
+        REQUIRE(domain::plugins::setTrackPlugin(rig.bus, 0, 0, SP16PLUGINS_CONFORMANCE_PARAMS_ONLY_ID, "Params"));
+        run(200);
+        CHECK(host.tracks().live(0, 0));
+        perf.stop();
+        run(20);
+        REQUIRE(rig.bus.undo());
+        run(200);
+        REQUIRE(host.tracks().live(0, 0));
+    }
+
+    const auto* seen = report(SP16PLUGINS_CONFORMANCE_FINAL);
+    for (std::uint32_t i = 0; i < seen->violation_count; ++i)
+    {
+        const auto& v = seen->violations[i];
+        FAIL_CHECK("SPEC " << v.section << " " << v.code << " " << v.plugin_id << " x" << v.count << ": " << v.message);
+    }
+    for (std::uint32_t i = 0; i < seen->warning_count; ++i)
+        UNSCOPED_INFO("SPEC " << seen->warnings[i].section << ": " << seen->warnings[i].message);
+    CHECK(seen->violation_total == 0);
+    CHECK(seen->live_instances == 0);
+    CHECK(seen->held_notes == 0);
+    CHECK(seen->note_ons > 40);
+    CHECK(seen->note_ons <= seen->note_offs + seen->note_chokes);
+    CHECK(seen->param_values > 0);
+    CHECK(seen->renders_v2 > 0);
+    CHECK(seen->state_saves > 0);
+    CHECK(seen->state_loads > 0);
+    CHECK(seen->max_block <= 64);
+}
 #endif

@@ -13,6 +13,7 @@
 
 #include <clap/ext/audio-ports.h>
 #include <clap/ext/latency.h>
+#include <clap/ext/note-name.h>
 #include <clap/ext/note-ports.h>
 #include <clap/ext/params.h>
 #include <clap/ext/preset-load.h>
@@ -126,6 +127,7 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
     if (role == Role::Instrument && inst->dialect_ == NoteDialect::None && info.instrument && inst->notePortsExt_ != nullptr)
         APP_LOG_INFO(kTag, "%s has no note input: it plays without notes", info.id.c_str());
     inst->refreshParams();
+    inst->readNoteNames();
     return inst;
 }
 
@@ -333,6 +335,29 @@ base::Result<void> Instance::queryPorts()
     }
     ports_ = p;
     return {};
+}
+
+void Instance::readNoteNames()
+{
+    checkMain("note_name");
+    if (role_ != Role::Instrument)
+        return;
+    const auto* ext = static_cast<const clap_plugin_note_name_t*>(extension(CLAP_EXT_NOTE_NAME));
+    std::vector<NoteName> names;
+    if (ext != nullptr && ext->count != nullptr && ext->get != nullptr)
+    {
+        constexpr std::uint32_t kMost = 1024; // a name for each key of a few ports and channels
+        const std::uint32_t n = std::min(ext->count(plugin_), kMost);
+        for (std::uint32_t k = 0; k < n; ++k)
+        {
+            clap_note_name_t name {};
+            if (! ext->get(plugin_, k, &name) || name.key < 0 || name.key > 127)
+                continue;
+            names.push_back({name.key, std::string(name.name, std::find(name.name, name.name + CLAP_NAME_SIZE, '\0'))});
+        }
+    }
+    noteNames_ = std::move(names);
+    ++noteNamesSerial_;
 }
 
 void Instance::queryNotePorts()
@@ -700,6 +725,8 @@ void Instance::idle(std::uint32_t nowMs)
         if (stateExt_ == nullptr)
             noteStateChange(); // its values may have moved: the host keeps them
     }
+    if (noteNamesChanged_.exchange(false, std::memory_order_acq_rel))
+        readNoteNames();
     if (rescanNotePorts_.exchange(false, std::memory_order_acq_rel))
     {
         if (activated_)

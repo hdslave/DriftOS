@@ -109,6 +109,24 @@ private:
     int scene_, track_;
     std::string id_;
 };
+
+class FollowPadMap final : public edit::Command
+{
+public:
+    FollowPadMap(int scene, int track, model::MidiScale map)
+        : Command(edit::CommandKind::Other), slot_(midiScaleValue(scene, track)), map_(std::move(map))
+    {
+    }
+    std::string_view label() const override { return "DRUM MAP"; }
+    void apply(model::Project& p) override { slot_.get(p, slot_.where) = map_; }
+    std::unique_ptr<edit::Command> inverse(const model::Project&) const override { return nullptr; } // no undo step
+    void collectChanges(edit::ChangeSet& c) const override { c.add(slot_.where); }
+    std::size_t sizeBytes() const override { return sizeof(*this); }
+
+private:
+    edit::ExchangeSlot<model::MidiScale> slot_;
+    model::MidiScale map_;
+};
 } // namespace
 
 std::unique_ptr<edit::Command> setFrozenLoop(int scene, int track, std::optional<model::FrozenLoop> clip)
@@ -158,7 +176,8 @@ bool recordPluginState(edit::CommandBus& bus, int scene, int track, const std::s
     return true;
 }
 
-bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::string& id, const std::string& name)
+bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::string& id, const std::string& name,
+                    const model::MidiScale* given)
 {
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return false;
@@ -175,16 +194,39 @@ bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::stri
     auto select = edit::makeSetValue("SELECT PLUGIN", slot, std::move(next), edit::Coalesce::No);
     // Give each SCALE pad one drum regardless of the track's chord or strum. A scale the player changed stays.
     const bool give = id == kFoundryId && target.midiScale == model::MidiScale {};
-    const bool take = now.id == kFoundryId && model::drums::isFoundryPadMap(target.midiScale);
+    const bool take = (now.id == kFoundryId && model::drums::isFoundryPadMap(target.midiScale)) ||
+                      (given != nullptr && target.midiScale == *given && target.midiScale != model::MidiScale {});
     if (give || take)
     {
         auto group = std::make_unique<edit::CommandGroup>("SELECT PLUGIN");
         group->add(std::move(select));
         group->add(edit::makeSetValue("DRUM MAP", midiScaleValue(scene, track),
-                                      give ? model::drums::foundryPadMap() : model::MidiScale {}, edit::Coalesce::No));
+                                      id == kFoundryId ? model::drums::foundryPadMap() : model::MidiScale {}, edit::Coalesce::No));
         return bus.execute(std::move(group));
     }
     return bus.execute(std::move(select));
+}
+
+bool givePadMap(edit::CommandBus& bus, int scene, int track, const model::MidiScale& map)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return false;
+    const model::MidiScale untouched;
+    if (map == untouched || bus.project().scenes[scene].tracks[track].midiScale != untouched)
+        return false;
+    return bus.execute(edit::makeSetValue("DRUM MAP", midiScaleValue(scene, track), map, edit::Coalesce::No));
+}
+
+bool followPadMap(edit::CommandBus& bus, int scene, int track, const model::MidiScale& was,
+                  const model::MidiScale& now)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return false;
+    if (was == model::MidiScale {} || was == now || bus.project().scenes[scene].tracks[track].midiScale != was)
+        return false;
+    bus.execute(std::make_unique<FollowPadMap>(scene, track, now));
+    bus.markModified({}); // dirty without an undo step (the change came from the plug-in)
+    return true;
 }
 
 std::unique_ptr<edit::Command> chooseDrumMap(const model::Project& project, int scene, int track)

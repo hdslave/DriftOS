@@ -242,7 +242,8 @@ private:
             kBypassItem
         };
         ListRequest req;
-        req.title = "PLUGIN";
+        const auto* v = view();
+        req.title = v != nullptr && v->lineIn ? "PLUGIN \xC2\xB7 LINE IN" : "PLUGIN"; // (over a canvas too)
         req.items.push_back({"SELECT PLUGIN", {}, {}, kSelectItem});
         req.items.push_back({"PRESETS", {}, {}, kPresetsItem});
         req.items.push_back(
@@ -303,8 +304,14 @@ private:
         dl.text(40, 184, Align::Left, TextStyleId::Title, p.text1,
                 TrackTile::middleTruncate(v.name.empty() ? std::string_view("CLAP PLUGIN") : v.name, kPrev.x - 56,
                                           TextStyleId::Title, ctx.measure, buf, sizeof buf));
+        float creditX = 40;
         if (! v.vendor.empty())
-            dl.text(40, 214, Align::Left, TextStyleId::Caption, p.text2, v.vendor);
+        {
+            dl.text(creditX, 214, Align::Left, TextStyleId::Caption, p.text2, v.vendor);
+            creditX += (ctx.measure ? ctx.measure(TextStyleId::Caption, v.vendor) : 0.0f) + 16;
+        }
+        if (v.lineIn) // what it plays is not only its own
+            dl.text(creditX, 214, Align::Left, TextStyleId::Caption, p.warn, "LINE IN");
         const int pages = std::max(1, v.pages);
         const int page = std::clamp(v.page, 0, pages - 1);
         Button::draw(dl, ctx, kPrev, {"\xE2\x80\xB9", ButtonStyle::Plain, page <= 0, false, false});         // ‹

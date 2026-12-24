@@ -72,6 +72,7 @@ private:
     std::vector<std::uint32_t> pixels_;
     sixteen_screen_surface_t surface_ {};
     sixteen_screen_surface_v1_t surfaceV1_ = {};
+    std::uint16_t maxWidth_ = SIXTEEN_SCREEN_DEFAULT_WIDTH, maxHeight_ = SIXTEEN_SCREEN_DEFAULT_HEIGHT; // open()'s
     std::vector<double> before_; // /1: the plug-in's values before an input
     std::vector<sixteen_screen_rect_t> dirty_;
     bool open_ = false, full_ = true, pending_ = true;

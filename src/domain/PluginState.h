@@ -37,8 +37,16 @@ std::unique_ptr<edit::Command> relinkMissingLoop(const model::Project&, int scen
 bool recordPluginState(edit::CommandBus& bus, int scene, int track, const std::string& stateId);
 // SELECT PLUGIN: the track's plug-in in that scene (id "" = none), starting from the plug-in's defaults; one undo step.
 // Foundry puts its drums on the SCALE pads of a track whose SET SCALE was never touched, and the next plug-in takes them
-// away again if they are still as Foundry put them. False when (scene, track) is out of range or already holds `id`.
-bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::string& id, const std::string& name);
+// away again if they are still as Foundry put them; so with `given`, the map the leaving plug-in's key names gave (null:
+// none). False when (scene, track) is out of range or already holds `id`.
+bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::string& id, const std::string& name,
+                    const model::MidiScale* given = nullptr);
+// The pads of a track whose SET SCALE was never touched get `map` (model::drums::namedPadMap), one undo step. False
+// when the player has set a scale, or there is no map to give.
+bool givePadMap(edit::CommandBus& bus, int scene, int track, const model::MidiScale& map);
+// The plug-in named its keys anew: pads still as `was` gave them follow to `now`, without an undo step.
+bool followPadMap(edit::CommandBus& bus, int scene, int track, const model::MidiScale& was,
+                  const model::MidiScale& now);
 // DRUM MAP chosen on a Foundry track that has no map of its own yet: its drums, not the General MIDI ones. Null on any
 // other track.
 std::unique_ptr<edit::Command> chooseDrumMap(const model::Project&, int scene, int track);
