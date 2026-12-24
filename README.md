@@ -1317,6 +1317,8 @@ When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP
   so the hiss of an input does not keep them awake. OFF rests them in digital silence only. MASTER effects never rest.
   Gain after a resting effect also raises the end of its tail, so choose the lowest level that works.
 
+The log has one `start:` line with the milliseconds each step of the start took.
+
 Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
 MAIN queue depth before writes, MAIN errors and recovery counts, and the number of tracks rendered
 by the helper. It also reports the codec thread's page faults, the engine's message drain and the

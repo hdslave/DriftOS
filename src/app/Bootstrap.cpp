@@ -10,6 +10,7 @@
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/FirstFrameReceipt.h"
+#include "app/StartLog.h"
 #include "app/PackagedFile.h"
 #include "app/PowerHost.h"
 #include "audio/bridge/MasterRateConverter.h"
@@ -41,6 +42,7 @@
 #include "plugin/lv2/Metadata.h"
 #include "services/store/FreezeFiles.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <filesystem>
@@ -143,6 +145,7 @@ std::string atlasDirectory(const hal::PlatformSettings& settings)
 
 int run(hal::PlatformSettings settings)
 {
+    StartLog startLog;
     if (settings.contains("help"))
     {
         std::fputs(usage(), stdout);
@@ -221,6 +224,7 @@ int run(hal::PlatformSettings settings)
                      freezeRoot.empty() ? "system temp folder" : freezeRoot.c_str(), stale);
     }
 
+    startLog.step("platform");
     if (settings.contains("list_audio"))
     {
         listAudio(platform);
@@ -249,6 +253,7 @@ int run(hal::PlatformSettings settings)
         text = nl == std::string_view::npos ? std::string_view {} : text.substr(nl + 1);
     }
     APP_LOG_DEBUG("tuning", "thread map: %s", map.describe().c_str());
+    startLog.step("tuning");
 
     // Audio.
     hal::AudioRequest request;
@@ -310,6 +315,7 @@ int run(hal::PlatformSettings settings)
     else
         APP_LOG_ERROR("audio", "%s: %s (%s) — running without sound", request.id.c_str(),
                       opened.error().message.c_str(), opened.error().detail.c_str());
+    startLog.step("audio open");
     // A master off 44.1 kHz (a 48 kHz-only card, a JACK server at 48/96 kHz) gets the fixed-ratio converter in front of
     // the engine (plan §8.6), which then runs at 44.1 kHz as everywhere.
     std::unique_ptr<audio::MasterRateConverter> converter;
@@ -346,6 +352,7 @@ int run(hal::PlatformSettings settings)
         APP_LOG_INFO("audio", "the device runs at %.0f Hz: fixed-ratio converter to the %.0f Hz engine", format.rate,
                      base::kEngineRate);
     }
+    startLog.step("engine");
     samples.attach(*engine);
     // TIME STRETCH WAVE's tables: built on the samples' workers, installed per scene and track (app/WaveTables.h).
     WaveTables waveTables(samples.workers(), samples.tracks(), engine->bridge());
@@ -395,6 +402,7 @@ int run(hal::PlatformSettings settings)
     bus.setApplyHook([sync = &engine->sync()](const edit::ChangeSet& c, const model::Project& p)
                      { sync->apply(c, p); });
 
+    startLog.step("samples");
     // Finish USB discovery on the unit before audio starts. Even a worker's directory walks, probe processes
     // and cache sync can disrupt playback. The pickers and project recall share this scan for the session.
     std::unique_ptr<PluginHost> plugins;
@@ -455,6 +463,7 @@ int run(hal::PlatformSettings settings)
             plugins->scanAtBoot();
     }
 
+    startLog.step("plug-ins");
     // Start the project's early-exit watch after discovery. Slow probes must not consume its recovery window.
     if (document)
     {
@@ -466,6 +475,7 @@ int run(hal::PlatformSettings settings)
     }
     if (engine->sync().stats().scenes == 0) // start() opened nothing through the bus: install the project as it is
         engine->sync().installProject(bus.project());
+    startLog.step("project");
 
     if (audio)
     {
@@ -526,6 +536,7 @@ int run(hal::PlatformSettings settings)
         }
     }
 
+    startLog.step("audio start");
     crashContext = "running";
     LoopOptions loopOptions;
     loopOptions.runSeconds = getNumber(settings, "run_seconds", 0.0);
@@ -536,7 +547,11 @@ int run(hal::PlatformSettings settings)
     FirstFrameReceipt firstFrame(base::os::environment(FirstFrameReceipt::kVariable).value_or(""));
     loopOptions.showStartupFrame = unit && ! firstFrame.wanted();
     Loop loop(platform, loopOptions, &termination);
-    loop.setFirstFrameHook([&firstFrame] { firstFrame.send(); });
+    loop.setFirstFrameHook([&firstFrame, &startLog] {
+        firstFrame.send();
+        startLog.picture();
+    });
+    startLog.step("screen");
 
     utility.attachProject(&bus);
     UtilitySync utilitySync(engine->bridge(), utility, &bus); // the strip's USER sets, metronome volume, …
@@ -555,6 +570,7 @@ int run(hal::PlatformSettings settings)
         extAudio = std::make_unique<ExtAudioHost>(platform.audio(), *engine, utility, &bus, master, audio->info().id);
         extAudio->describeMaster({audio->info().id, audio->info().name, format, audio->analogLoop() != nullptr});
     }
+    startLog.step("interfaces");
     // MIDI ports and PRO DJ LINK (midi=0: none).
     std::unique_ptr<MidiHost> midi;
     if (get(settings, "midi", "1") != "0")
@@ -574,6 +590,7 @@ int run(hal::PlatformSettings settings)
         pluginExchange = engine->sync().addExchangeHook(
             [p = plugins.get()](int scene, int a, int b) { p->exchange(scene, a, b); });
 
+    startLog.step("MIDI");
     // The GUI (gui=0: none, the loop's plain frame).
     StripLive strip; // the strip's live contact, for TOUCH STRIP SETTING
     // The standby (the POWER key, AUTO STANDBY): saved and checked, then the boot menu switches the unit off.
@@ -800,6 +817,7 @@ int run(hal::PlatformSettings settings)
     };
     ThermalWatch thermal;
     bool idleInhibited = false; // the screensaver is held off while the transport runs (plan §13.2 Power)
+    int updates = 0; // passes of the loop, up to 2
     loop.setFrameHook(
         [&]
         {
@@ -902,10 +920,22 @@ int run(hal::PlatformSettings settings)
                 keysSaved = keys->revision();
                 utility.setText("keyboard.map", keys->save());
             }
-            if (midi)
+            // The first pass of the loop leaves the sound cards alone: asking them for ports and interfaces takes long on
+            // the unit, and the first picture waits for this pass. The next one attaches them.
+            const int pass = std::exchange(updates, std::min(updates + 1, 2));
+            if (pass == 0)
+                startLog.step("pages");
+            if (midi && pass != 0)
                 midi->frame(nowMs);
-            if (extAudio)
+            if (pass == 1)
+                startLog.step("MIDI ports");
+            if (extAudio && pass != 0)
                 extAudio->frame(nowMs);
+            if (pass == 1)
+            {
+                startLog.step("audio interfaces");
+                APP_LOG_INFO("start", "%s", startLog.text().c_str());
+            }
             if (machineRevision != utility.revision())
             {
                 syncMachineSettings();
@@ -930,6 +960,8 @@ int run(hal::PlatformSettings settings)
             }
             samples.frame();
             waveTables.frame(bus);
+            if (pass == 0)
+                startLog.step("first update");
         });
 
     const auto result = loop.run();

@@ -8,9 +8,16 @@
 #include "platform/shared/linux/system/Uevent.h"
 
 #include <string>
+#include <vector>
 
 namespace platform::imx6
 {
+struct UnitMidiPort
+{
+    hal::MidiPortInfo info;
+    std::string device; // its ALSA name
+};
+
 class Imx6MidiSystem final : public hal::MidiSystem
 {
 public:
@@ -24,5 +31,6 @@ public:
 
 private:
     shared::linux_sys::HotplugWatch watch_ {"sound"};
+    std::vector<UnitMidiPort> listed_; // by the last list(): open() asks every sound card again only for another id
 };
 } // namespace platform::imx6

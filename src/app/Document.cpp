@@ -5,6 +5,7 @@
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
 #include "base/os/Thread.h"
+#include "base/os/Time.h"
 #include "base/threads/Spawn.h"
 #include "model/Project.h"
 #include "services/store/AtomicWriter.h"
@@ -294,7 +295,9 @@ std::vector<std::string> Document::start(double nowMs)
     }
     if (auto r = resume_.beginLoad(); ! r)
         log.push_back(r.error().message);
+    const auto openingNs = base::os::monotonicNs();
     auto opened = store::openBundle(d.source);
+    const auto openedNs = base::os::monotonicNs();
     resume_.endLoad(opened.ok());
     if (! opened)
     {
@@ -315,6 +318,9 @@ std::vector<std::string> Document::start(double nowMs)
     auto manifest = volume ? store::bundleManifestId(d.source) : std::string {};
     target(d.identity, std::move(volume), std::move(manifest)); // before loading $Bundle samples
     bus_.replaceProject(std::move(opened.value().project));
+    APP_LOG_INFO("doc", "read in %lld ms, handed to the engine in %lld ms",
+                 static_cast<long long>((openedNs - openingNs) / 1'000'000),
+                 static_cast<long long>((base::os::monotonicNs() - openedNs) / 1'000'000));
     selection_ = d.selection;
     log.push_back("resumed " + (d.identity.empty() ? name_ : d.identity.string()));
     if (d.identity.empty())
