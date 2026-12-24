@@ -1,22 +1,28 @@
 /* The panel link /dev/subucom_spi0.1: 128-byte frames with the buttons, the encoder counters and the LCD's touch.
  *
  * From the freesp16 boot menu 1.3.0 (src/panel.c, GPL-3.0-or-later) with DriftOS's standby hand-off. Changed here: the
- * DJS-1000 layout is gone, and MODE is reported while it is held, for EMBER16's "hold MODE for the menu".
+ * DJS-1000 layout is gone, and the POWER switch is read.
  *
  * Header byte 0 = 0x01, CRC-16/X-25 over bytes 0..123 stored little-endian at 124. Buttons: byte 1 bit 1 = SELECT push,
- * bit 2 = BACK, bit 3 = HOME; byte 2 bit 3 = PLAY, bit 5 = MODE. Written from the sp16-emulator's public documentation
+ * bit 2 = BACK, bit 3 = HOME; byte 2 bit 3 = PLAY. Written from the sp16-emulator's public documentation
  * (panel_map.py, hardware_stub.c), never from firmware code:
  *   - SELECT encoder: cumulative big-endian 16-bit counter at 0x3c (+ = clockwise); knob 1 at 0x30;
  *   - LCD touch: raw big-endian X at 0x2c, Y at 0x2e, contact inside X 45..967 / Y 45..908, (0, 0) = released;
  *     screen = round((940 - rawX) * 720 / 868) + 40, round((rawY - 87) * 405 / 779) + 29;
+ *   - byte 5 bit 4 = POWER, active low: 0 is off. The menu ends when it goes to 0, and the launcher does the standby. A
+ *     switch that is off from the first frame on counts when it was seen on earlier in the session (the mark of
+ *     panel_power_mark) and stays off for POWER_OFF_FRAMES, or when it stays off for a second (panel_power_off), so a
+ *     stale reply cannot keep the menu away;
  *   - normal open() resets and starts the timer. --standby --keep-timer requires a running link from the sampler.
  *     Only --standby sends a TX frame. A panel receipt keeps the sampler's lamps and HardMute state. For a
- *     physical POWER request verify the active-low input again just before setting the standby bit. */
+ *     physical POWER request verify the active-low input again just before setting the standby bit;
+ *   - TX byte 102 bit 0 = HardMute. It ends about a second after the frames do. */
 #include "boot.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +36,13 @@
 #define KNOB1 0x30
 #define TOUCH_X 0x2c
 #define TOUCH_Y 0x2e
+#define POWER_BYTE 5
+#define POWER_BIT 0x10
+#define POWER_OFF_FRAMES 40 /* 0.12 s at 3 ms a frame */
+#ifndef HUNG_S
+#define HUNG_S 3        /* the menu has not read the panel for this long: it hangs */
+#define HUNG_POWER_S 20 /* and gets this long once POWER is off: a large, full stick can take 18 s to save a file */
+#endif
 
 enum {
     REQ_MESSAGE = 0x40107000UL, REQ_SET_TIMER = 0x40017001UL, REQ_GET_TIMER = 0x80017001UL,
@@ -46,7 +59,11 @@ static struct {
     uint8_t buttons[7];     /* bytes 0..6 of the previous frame */
     int touch_down, touch_good, last_rx, last_ry, tx, ty;
     long frames, bad;
-} P = {-1, 0, 0, 0, {0}, 0, 0, 0, 0, 0, 0, 0, 0};
+    const char *mark;       /* panel_power_mark */
+    int marked, power_seen_on, power_off_frames;
+    double polled;          /* boot_now() at the last panel_poll; 0: nobody polls */
+} P = {.fd = -1};
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* P, between the menu's loop and power_watch */
 
 static uint16_t crc_x25(const uint8_t *d, int n) {
     uint16_t crc = 0xffff;
@@ -59,6 +76,13 @@ static uint16_t crc_x25(const uint8_t *d, int n) {
 
 static int step(int fd, const char *what, unsigned long req, void *arg, char *info, size_t infolen) {
     if (ioctl(fd, req, arg) == 0) return 0;
+    /* A transfer under way as the timer went off starts it again, and the set-up is refused: off once more. */
+    for (int i = 0; i < 5 && errno == EBUSY && (req == REQ_SET_BITS || req == REQ_SET_BYTES); i++) {
+        uint8_t off = 0;
+        (void)ioctl(fd, REQ_SET_TIMER, &off);
+        usleep(10000);
+        if (ioctl(fd, req, arg) == 0) return 0;
+    }
     snprintf(info, infolen, "panel: %s (0x%08lx) failed: %s", what, req, strerror(errno));
     return -1;
 }
@@ -113,11 +137,16 @@ static int open_panel(char *info, size_t infolen, int keep_timer) {
     return 0;
 }
 
-int panel_open(char *info, size_t infolen) { return open_panel(info, infolen, 0); }
+int panel_is_open(void) { return P.fd >= 0; }
 
 int panel_frames(void) { return (int)P.frames; }
 
-int panel_mode_held(void) { return P.have && (P.buttons[2] & 0x20); }
+void panel_power_mark(const char *path) {
+    P.mark = path && *path ? path : NULL;
+    P.marked = P.mark && access(P.mark, F_OK) == 0;
+}
+
+int panel_power_off(void) { return P.fd >= 0 && !P.power_seen_on && P.power_off_frames >= POWER_OFF_FRAMES; }
 
 static uint16_t word(const uint8_t *p) {
     return (uint16_t)(p[0] << 8 | p[1]);
@@ -140,6 +169,21 @@ static int decode(const uint8_t *f, InputEvent *out, int n, int max) {
         if (pressed2 & 0x08) n = add(out, n, max, IN_PUSH, 0, 0, 0); /* PLAY launches too */
         if (pressed1 & 0x04) n = add(out, n, max, IN_BACK, 0, 0, 0);
         if (pressed1 & 0x08) n = add(out, n, max, IN_HOME, 0, 0, 0);
+        /* POWER: when its bit goes to 0, as the unit's own software does */
+        if (P.buttons[POWER_BYTE] & ~f[POWER_BYTE] & POWER_BIT) n = add(out, n, max, IN_POWER, 0, 0, 0);
+    }
+    if (f[POWER_BYTE] & POWER_BIT) {
+        P.power_seen_on = 1;
+        P.power_off_frames = 0;
+        if (P.mark && !P.marked) {
+            FILE *made = fopen(P.mark, "w");
+            if (made) fclose(made);
+            P.marked = 1;
+        }
+    } else if (P.power_off_frames < POWER_OFF_FRAMES && ++P.power_off_frames == POWER_OFF_FRAMES && P.marked &&
+               !P.power_seen_on) {
+        boot_log("panel: POWER was switched off before the menu came up");
+        n = add(out, n, max, IN_POWER, 0, 0, 0);
     }
     /* Buttons held in the first frame (the push that started nothing) are the reference, never a press. */
     P.selector = sel, P.knob1 = k1;
@@ -166,8 +210,7 @@ static int decode(const uint8_t *f, InputEvent *out, int n, int max) {
     return n;
 }
 
-int panel_poll(InputEvent *out, int max) {
-    if (P.fd < 0) return 0;
+static int poll_frames(InputEvent *out, int max) {
     uint8_t f[FRAME];
     int n = 0;
     /* At most 32 frames a call (the driver delivers one every few ms; the loop calls this every frame). */
@@ -187,12 +230,23 @@ int panel_poll(InputEvent *out, int max) {
     return n;
 }
 
+int panel_poll(InputEvent *out, int max) {
+    pthread_mutex_lock(&lock);
+    int n = P.fd < 0 ? 0 : poll_frames(out, max);
+    P.polled = boot_now();
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
 void panel_close(void) {
     if (P.fd < 0) return;
+    pthread_mutex_lock(&lock);
     uint8_t off = 0;
     (void)ioctl(P.fd, REQ_SET_TIMER, &off);
     close(P.fd);
     P.fd = -1;
+    P.polled = 0;
+    pthread_mutex_unlock(&lock);
     boot_log("panel: closed (frames=%ld bad_crc=%ld)", P.frames, P.bad);
 }
 
@@ -208,16 +262,95 @@ static int saved_frame(const char *path, uint8_t *f) {
     return 1;
 }
 
-/* The first reply can predate the handoff. Wait for a new exchange with a valid header and CRC.
- * A missing or corrupt sample cannot authorize a power cut. */
+/* POWER now: 1 off, 0 on, -1 unreadable. The first reply can predate the handoff, and one with a wrong header or CRC
+ * says nothing. The answer is what four in a row agree on. */
 static int power_held(void) {
     uint8_t f[FRAME];
-    for (int i = 0; i < 2; ++i) {
+    int last = -1, same = 0;
+    for (int i = 0; i < 40 && same < 4; i++) {
         struct pollfd p = {P.fd, POLLIN, 0};
         if (poll(&p, 1, 100) != 1 || p.revents != POLLIN || read(P.fd, f, FRAME) != FRAME) return -1;
+        if (i == 0 || f[0] != 0x01 || crc_x25(f, 124) != (uint16_t)(f[124] | f[125] << 8)) continue;
+        int held = !(f[POWER_BYTE] & POWER_BIT);
+        same = held == last ? same + 1 : 1;
+        last = held;
     }
-    if (f[0] != 0x01 || crc_x25(f, 124) != (uint16_t)(f[124] | f[125] << 8)) return -1;
-    return !(f[5] & 0x10);
+    return same < 4 ? -1 : last;
+}
+
+/* The menu hangs (a stick that no longer answers holds whoever reads or writes it) and POWER is off: it cannot do its
+ * part any more, so this thread ends the program as POWER does. The mark tells the runner, for the case that the kernel
+ * does not let the program go either. */
+static void *power_watch(void *arg) {
+    (void)arg;
+    double off_since = 0;
+    for (;;) {
+        usleep(500000);
+        pthread_mutex_lock(&lock);
+        double now = boot_now();
+        int hung = P.fd >= 0 && P.polled > 0 && now - P.polled > HUNG_S && (P.power_seen_on || P.marked);
+        int off = hung && power_held() == 1;
+        pthread_mutex_unlock(&lock);
+        if (!off) off_since = 0;
+        else if (off_since == 0) off_since = now;
+        else if (now - off_since > HUNG_POWER_S) {
+            char path[300];
+            snprintf(path, sizeof path, "%s.hung", P.mark);
+            FILE *made = fopen(path, "w");
+            if (made) fclose(made);
+            _exit(EXIT_POWER);
+        }
+    }
+    return NULL;
+}
+
+int panel_open(char *info, size_t infolen) {
+    static int watched;
+    pthread_mutex_lock(&lock);
+    int bad = open_panel(info, infolen, 0);
+    P.polled = boot_now();
+    pthread_mutex_unlock(&lock);
+    pthread_t t;
+    if (!bad && !watched && P.mark && pthread_create(&t, NULL, power_watch, NULL) == 0) {
+        pthread_detach(t);
+        watched = 1;
+    }
+    return bad;
+}
+
+int panel_power_state(void) {
+    char info[160];
+    if (open_panel(info, sizeof info, 0)) {
+        boot_log("%s", info);
+        return 1;
+    }
+    int held = power_held();
+    panel_close();
+    return held == 1 ? 0 : held == 0 ? 2 : 1;
+}
+
+/* A frame for the driver to repeat until it gets another one or its timer stops. */
+static int send_frame(uint8_t *frame, char *info, size_t infolen) {
+    uint16_t c = crc_x25(frame, 124);
+    frame[124] = (uint8_t)c, frame[125] = (uint8_t)(c >> 8);
+    struct transfer t;
+    memset(&t, 0, sizeof t);
+    t.part_num = 1;
+    t.bytes = FRAME;
+    t.tx_buf = (uintptr_t)frame;
+    return step(P.fd, "TX", REQ_MESSAGE, &t, info, infolen);
+}
+
+int panel_mute(void) {
+    char info[160];
+    uint8_t frame[FRAME] = {[0] = 0x02, [102] = 1, [110] = 4, [119] = 0xaa};
+    if (open_panel(info, sizeof info, 0) || send_frame(frame, info, sizeof info)) {
+        boot_log("%s", info);
+        panel_close();
+        return -1;
+    }
+    usleep(50000); /* a few frames on the way */
+    return 0;
 }
 
 int panel_standby_now(int keep_timer, const char *frame_path, int check_power) {
@@ -228,6 +361,7 @@ int panel_standby_now(int keep_timer, const char *frame_path, int check_power) {
     }
     boot_log("%s", info);
     uint8_t frame[FRAME] = {[0] = 0x02, [102] = 1, [103] = 1, [110] = 4, [119] = 0xaa};
+    if (check_power) frame[102] = 0; /* nothing plays by now, and the unit's own standby does not mute either */
     if (frame_path) {
         if (!saved_frame(frame_path, frame)) {
             boot_log("panel: invalid sampler frame, standby refused");
@@ -237,13 +371,6 @@ int panel_standby_now(int keep_timer, const char *frame_path, int check_power) {
         }
         frame[103] |= 1;
     }
-    uint16_t c = crc_x25(frame, 124);
-    frame[124] = (uint8_t)c, frame[125] = (uint8_t)(c >> 8);
-    struct transfer t;
-    memset(&t, 0, sizeof t);
-    t.part_num = 1;
-    t.bytes = FRAME;
-    t.tx_buf = (uintptr_t)frame;
     if (check_power) {
         int held = power_held();
         if (held != 1) {
@@ -257,7 +384,7 @@ int panel_standby_now(int keep_timer, const char *frame_path, int check_power) {
     /* The panel cuts the power within a few frames; the request is repeated until then. */
     double deadline = boot_now() + 20.0;
     do {
-        if (step(P.fd, "standby TX", REQ_MESSAGE, &t, info, sizeof info)) {
+        if (send_frame(frame, info, sizeof info)) {
             boot_log("%s", info);
             panel_close();
             return 1;

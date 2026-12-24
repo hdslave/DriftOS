@@ -21,15 +21,30 @@ Settings settings;
 /* ---- the two text formats: key=value lines, # for a comment ---- */
 typedef void (*IniLine)(void* to, const char* key, const char* value);
 
-static void ini_read(const char* path, IniLine use, void* to)
+#define LONGEST_VALUE 255
+
+/* -1: a value is too long. That line is left out, never cut. */
+static int ini_read(const char* path, IniLine use, void* to)
 {
     char line[640];
+    int result = 0, inside = 0, first = 1;
     FILE* f = fopen(path, "r");
     if (! f)
-        return;
+        return 0;
     while (fgets(line, sizeof line, f))
     {
         size_t n = strlen(line);
+        const int whole = (n && line[n - 1] == '\n') || feof(f), rest = inside;
+        inside = ! whole;
+        if (first && ! strncmp(line, "\xef\xbb\xbf", 3)) /* what Windows' editor puts before a text */
+            memmove(line, line + 3, (n -= 3) + 1);
+        first = 0;
+        if (rest || ! whole)
+        {
+            if (! rest && *line != '#')
+                result = -1;
+            continue;
+        }
         while (n && isspace((unsigned char) line[n - 1]))
             line[--n] = 0;
         char *key = line, *value = strchr(line, '='), *p;
@@ -46,24 +61,55 @@ static void ini_read(const char* path, IniLine use, void* to)
             continue; /* a comment, or no key */
         while (isspace((unsigned char) *value))
             value++;
-        use(to, key, value);
+        if (strlen(value) > LONGEST_VALUE)
+            result = -1;
+        else
+            use(to, key, value);
     }
     fclose(f);
+    return result;
 }
 
 #define COPY(to, from) snprintf(to, sizeof(to), "%s", from)
+
+/* A comment after a value of bootmenu.conf ("last   # last | none | ..."): from a # behind a tab or two spaces, or behind
+ * one of the fixed words. A file name may hold " #". From the freesp16 boot menu. */
+static size_t value_length(const char* v)
+{
+    for (const char* h = strchr(v, '#'); h; h = strchr(h + 1, '#'))
+    {
+        const char* e = h;
+        while (e > v && (e[-1] == ' ' || e[-1] == '\t'))
+            e--;
+        const size_t n = (size_t) (e - v);
+        if (n && e < h && (h - e > 1 || *e == '\t' || (n == 4 && (! strncmp(v, "last", 4) || ! strncmp(v, "none", 4))) ||
+                           (n == 8 && ! strncmp(v, "official", 8))))
+            return n;
+    }
+    return strlen(v);
+}
 
 static void settings_line(void* to, const char* k, const char* v)
 {
     Settings* s = to;
     if (! strcmp(k, "default"))
-        COPY(s->start, v);
+        snprintf(s->start, sizeof s->start, "%.*s", (int) value_length(v), v);
     else if (! strcmp(k, "timeout"))
-        s->timeout = atoi(v), s->timeout_set = 1;
+        s->timeout = atoi(v);
+    else if (! strcmp(k, "power_on_timeout"))
+        s->power_on_timeout = atoi(v);
     else if (! strcmp(k, "show_official") || ! strcmp(k, "show_stock"))
         s->show_official = atoi(v) != 0;
 }
 
+/* The words for a kernel: letters, digits and ._,:=/+- with spaces between */
+static int good_words(const char* v)
+{
+    for (; *v; v++)
+        if (! isalnum((unsigned char) *v) && ! strchr("._,:=/+- ", *v))
+            return 0;
+    return 1;
+}
 
 static void program_line(void* to, const char* k, const char* v)
 {
@@ -72,6 +118,8 @@ static void program_line(void* to, const char* k, const char* v)
         COPY(a->name, v);
     else if (! strcmp(k, "description"))
         COPY(a->description, v);
+    else if (! strcmp(k, "version"))
+        COPY(a->version, v);
     else if (! strcmp(k, "args"))
         COPY(a->args, v);
     else if (! strcmp(k, "data") && good_path(v))
@@ -90,8 +138,14 @@ static void program_line(void* to, const char* k, const char* v)
         snprintf(a->icon_file, sizeof a->icon_file, "%s/%s", a->dir, v);
     else if (! strcmp(k, "animation") && good_path(v))
         COPY(a->animation, v);
+    else if (! strcmp(k, "splash") && good_path(v))
+        COPY(a->splash, v);
     else if (! strcmp(k, "kernel"))
-        a->other_system = strcmp(v, "stock") != 0;
+        a->kernel = ! *v || ! strcmp(v, "stock") ? KERNEL_STOCK : ! strcmp(v, "6.12") ? KERNEL_612 : KERNEL_UNKNOWN;
+    else if (! strcmp(k, "image") && good_path(v))
+        COPY(a->image, v);
+    else if (! strcmp(k, "cmdline") && good_words(v))
+        COPY(a->cmdline, v);
     else if (! strcmp(k, "exe"))
     {
         if (! strcmp(v, "official"))
@@ -104,6 +158,8 @@ static void program_line(void* to, const char* k, const char* v)
         const size_t n = strlen(a->env);
         if (n + strlen(v) + 2 < sizeof a->env)
             snprintf(a->env + n, sizeof a->env - n, "%s%s", n ? "\n" : "", v);
+        else
+            boot_log("%s: too many env= lines, left out: %.40s", a->id, v);
     }
 }
 
@@ -215,11 +271,24 @@ static int have_stock(void)
 #endif
 }
 
+static int is_script(const char* path)
+{
+    char start[3] = "";
+    FILE* f = ends_with(path, ".sh") ? fopen(path, "rb") : NULL;
+    if (f)
+    {
+        if (fread(start, 1, 2, f) != 2)
+            *start = 0;
+        fclose(f);
+    }
+    return ! strcmp(start, "#!");
+}
+
 /* `folder`: `path` is a program's own folder. Otherwise it is the program itself. 1: this unit can run it. 0: it can not.
- * -1: its end is missing. */
+ * -1: its end is missing. -2: its app.ini has a line that is too long. */
 static int read_program(const char* path, const char* id, int folder, Program* a)
 {
-    char name[sizeof a->name] = "";
+    char name[sizeof a->name] = "", version[sizeof a->version] = "";
     memset(a, 0, sizeof *a);
     COPY(a->id, id);
     COPY(a->source, "stick");
@@ -230,8 +299,9 @@ static int read_program(const char* path, const char* id, int folder, Program* a
         snprintf(a->exe, sizeof a->exe, "%s/%s", path, id);
         char ini[PATH_LEN + 16];
         snprintf(ini, sizeof ini, "%s/app.ini", path);
-        ini_read(ini, program_line, a);
-        COPY(name, a->name);
+        if (ini_read(ini, program_line, a) != 0)
+            return -2;
+        COPY(name, a->name), COPY(version, a->version);
     }
     else
     {
@@ -241,16 +311,19 @@ static int read_program(const char* path, const char* id, int folder, Program* a
     }
     if (a->official) /* exe=official: the unit's own software with this program's library or variables */
         COPY(a->exe, STOCK_EXE);
-    int library = 0;
-    const int arm = a->official       ? have_stock()
-                    : a->other_system ? is_folder(path)
-                                      : program_is_arm(a->exe, &a->size, &a->mtime, &library);
+    int library = 0, arm = a->official ? have_stock() : program_is_arm(a->exe, &a->size, &a->mtime, &library);
+    if (! arm && ! a->official && is_file(a->exe) && (a->kernel != KERNEL_STOCK || is_script(a->exe)))
+        arm = 1; /* what another Linux can run is its own affair */
     if (arm != 1 || (library && ! folder))
         return arm < 0 ? -1 : 0;
-    if (! a->official && ! a->other_system)
+    if (! a->official)
         (void) program_note(a->exe, a);
+    if (is_script(a->exe)) /* it looks for its files where it is */
+        COPY(a->run_from, "stick");
     if (*name) /* app.ini has the last word */
         COPY(a->name, name);
+    if (*version)
+        COPY(a->version, version);
     if (! *a->name)
         COPY(a->name, id);
     if (! *a->conf)
@@ -264,6 +337,14 @@ static int read_program(const char* path, const char* id, int folder, Program* a
         snprintf(a->icon_file, sizeof a->icon_file, "%s/icon.png", path);
         if (access(a->icon_file, R_OK) != 0)
             *a->icon_file = 0;
+    }
+    if (folder && ! *a->splash)
+    {
+        static const char* const names[] = {"splash.bmp", "splash.png"};
+        Path own;
+        for (int i = 0; i < 2 && ! *a->splash; i++)
+            if (join(own, path, names[i]) == 0 && is_file(own))
+                COPY(a->splash, names[i]);
     }
     return 1;
 }
@@ -303,13 +384,30 @@ static void add(const char* stick, const char* path, const char* id, int folder)
     if (good != 1)
     {
         if (folder || good < 0)
-            boot_log("skip %s: %s", a->exe, good < 0 ? "not copied completely" : "no program for this unit");
+            boot_log("skip %s: %s", *a->exe ? a->exe : path, good == -2 ? "a line of its app.ini is too long"
+                                                             : good < 0  ? "not copied completely"
+                                                                         : "no program for this unit");
         return;
     }
     if (! *a->data)
         choose_data(stick, a, id, folder);
-    if (! a->hidden)
-        program_count++;
+    program_count++;
+}
+
+/* The name of a program's folder is its id: ^[a-z0-9_-]{1,32}$. FAT32 does not tell A from a, so neither does this. */
+static int folder_id(char* id, size_t size, const char* name)
+{
+    static const char* const taken[] = {"default", "last", "none", "menu", "official", "stock"};
+    if (strlen(name) > 32 || strlen(name) >= size)
+        return -1;
+    for (size_t i = 0; i <= strlen(name); i++)
+        id[i] = (char) tolower((unsigned char) name[i]);
+    if (! *id || id[strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-")])
+        return -1;
+    for (size_t i = 0; i < sizeof taken / sizeof *taken; i++)
+        if (! strcmp(id, taken[i]))
+            return -1;
+    return 0;
 }
 
 /* apps/<id>/ and apps/<file>, and a program file at the top of the stick, as DriftOS up to 0.0.7 was */
@@ -320,64 +418,183 @@ static void add_folder(const char* stick, const char* folder, int top)
     for (int i = 0; i < names.count; i++)
     {
         const char* name = names.items[i];
+        char id[sizeof programs[0].id];
         Path path;
-        if (*name == '.' || strlen(name) >= sizeof programs[0].id || join(path, folder, name) != 0)
+        if (*name == '.' || join(path, folder, name) != 0)
             continue;
-        if (is_folder(path) ? ! top : is_file(path) && ! ends_with(name, ".bin") && ! ends_with(name, ".clap") && ! ends_with(name, ".so"))
-            add(stick, path, name, is_folder(path));
+        if (is_folder(path) && ! top)
+        {
+            if (folder_id(id, sizeof id, name) == 0)
+                add(stick, path, id, 1);
+            else
+                boot_log("skip %s: a program's folder has up to 32 of a-z, 0-9, _ and - for a name", path);
+        }
+        else if (is_file(path) && strlen(name) < sizeof id && ! ends_with(name, ".bin") && ! ends_with(name, ".clap") &&
+                 ! ends_with(name, ".so"))
+            add(stick, path, name, 0);
     }
     names_free(&names);
 }
 
-static int by_name(const void* a, const void* b)
+static int by_name(const void* a, const void* b) /* the hidden ones last */
 {
-    return strcasecmp(((const Program*) a)->name, ((const Program*) b)->name);
+    const Program *x = a, *y = b;
+    return x->hidden != y->hidden ? x->hidden - y->hidden : strcasecmp(x->name, y->name);
 }
+
+static int hidden_count;
 
 void programs_find(const char* stick)
 {
-    char path[PATH_LEN];
+    char path[PATH_LEN], left[PATH_LEN + 8];
     memset(&settings, 0, sizeof settings);
-    settings.show_official = 1;
+    settings.show_official = 1, settings.timeout = 8, settings.power_on_timeout = -1;
     snprintf(path, sizeof path, "%s/bootmenu.conf", stick);
-    ini_read(path, settings_line, &settings);
-    program_count = 0;
+    snprintf(left, sizeof left, "%s.new", path); /* settings_save() lost its power between its last two steps */
+    if (! exists(path) && exists(left))
+        (void) move_file(left, path);
+    (void) ini_read(path, settings_line, &settings);
+    if (settings.timeout < 0)
+        settings.timeout = 0;
+    if (settings.power_on_timeout < 0)
+        settings.power_on_timeout = settings.timeout;
+    program_count = hidden_count = 0;
     snprintf(path, sizeof path, "%s/apps", stick);
     add_folder(stick, path, 0);
     add_folder(stick, stick, 1);
     qsort(programs, (size_t) program_count, sizeof programs[0], by_name);
-    if (settings.show_official && program_count < MAX_PROGRAMS)
+    for (int i = 0; i < program_count; i++)
+        hidden_count += programs[i].hidden;
+    program_count -= hidden_count;
+    if (settings.show_official && have_stock() && program_count + hidden_count < MAX_PROGRAMS)
     {
         Program* a = &programs[program_count];
+        memmove(a + 1, a, (size_t) hidden_count * sizeof *a);
         memset(a, 0, sizeof *a);
-        if (have_stock())
-        {
-            COPY(a->id, "official");
-            COPY(a->name, "Pioneer DJ software");
-            COPY(a->description, "What the sampler came with");
-            COPY(a->source, "official");
-            COPY(a->exe, STOCK_EXE);
-            COPY(a->dir, "/root/pdj");
-            COPY(a->data, "none");
-            COPY(a->run_from, "stick");
-            a->official = 1;
-            program_count++;
-        }
+        COPY(a->id, "official");
+        COPY(a->name, "Pioneer DJ software");
+        COPY(a->description, "What the sampler came with");
+        COPY(a->source, "official");
+        COPY(a->exe, STOCK_EXE);
+        COPY(a->dir, "/root/pdj");
+        COPY(a->data, "none");
+        COPY(a->run_from, "stick");
+        a->official = 1;
+        program_count++;
     }
 }
 
 int programs_resolve(const char* spec)
 {
-    if (! spec || ! *spec || ! strcmp(spec, "none"))
-        return -1;
-    if (! strcmp(spec, "default"))
-        return strcmp(settings.start, "default") ? programs_resolve(settings.start) : -1;
     const size_t n = strcspn(spec, "@");
-    for (int i = 0; i < program_count; i++)
+    for (int i = 0; n && i < program_count + hidden_count; i++)
         if (strlen(programs[i].id) == n && ! strncasecmp(programs[i].id, spec, n) &&
             (! spec[n] || ! strcmp(spec + n + 1, programs[i].source) || ! strcmp(spec + n + 1, "embedded")))
             return i;
     return -1;
+}
+
+int programs_first(const char* stick, int* alone, int* missing)
+{
+    static const char* const files[] = {LAUNCHER_FOLDER "/last", "bootmenu.last"}; /* the second: EMBER16's menu */
+    const int last = ! *settings.start || ! strcmp(settings.start, "last") || ! strcmp(settings.start, "default");
+    int i = -1, own = 0;
+    *missing = *alone = 0;
+    if (! last && strcmp(settings.start, "none"))
+    {
+        i = programs_resolve(settings.start);
+        *missing = i < 0 || i >= program_count;
+        if (! *missing)
+        {
+            *alone = 1;
+            return i;
+        }
+    }
+    for (int k = 0; k < 2 && (i < 0 || i >= program_count); k++)
+    {
+        Path path;
+        char* text = join(path, stick, files[k]) == 0 ? read_text(path, 80, NULL) : NULL;
+        if (text)
+            text[strcspn(text, "\r\n")] = 0, i = programs_resolve(text);
+        free(text);
+    }
+    for (int k = 0; k < program_count; k++)
+        own += ! programs[k].official || strcmp(programs[k].source, "official");
+    /* A stick with a choice waits for the first one. With one program, or none, there is none to make. */
+    *alone = last && (own < 2 || (i >= 0 && i < program_count));
+    return i >= 0 && i < program_count ? i : 0;
+}
+
+/* ---- bootmenu.conf: what the menu's settings page changes ---- */
+/* One line of the file with its value replaced: the text around it, a comment behind it and the line end stay. */
+static void put_value(FILE* out, const char* line, const char* value)
+{
+    const char* v = strchr(line, '=') + 1;
+    while (*v == ' ' || *v == '\t')
+        v++;
+    char old[640];
+    snprintf(old, sizeof old, "%.*s", (int) strcspn(v, "\r\n"), v);
+    fprintf(out, "%.*s%s%s", (int) (v - line), line, value, v + value_length(old));
+}
+
+/* Lines that it does not know stay as they are. From the freesp16 boot menu, with its way to survive a power cut. */
+int settings_save(const char* stick, const Settings* new, char* why, size_t size)
+{
+    static const char* const keys[] = {"default", "timeout", "power_on_timeout"};
+    char value[3][80], line[640], path[PATH_LEN], next[PATH_LEN + 8];
+    const char* eol = "\n";
+    int done[3] = {0, 0, 0}, inside = 0;
+    snprintf(value[0], sizeof value[0], "%s", *new->start ? new->start : "last");
+    snprintf(value[1], sizeof value[1], "%d", new->timeout);
+    snprintf(value[2], sizeof value[2], "%d", new->power_on_timeout);
+    snprintf(path, sizeof path, "%s/bootmenu.conf", stick), snprintf(next, sizeof next, "%s.new", path);
+    (void) stay_writable();
+    FILE* in = fopen(path, "r");
+    int error = in || errno == ENOENT ? 0 : errno;
+    FILE* out = error ? NULL : fopen(next, "w");
+    if (! error && ! out)
+        error = errno;
+    while (out && in && fgets(line, sizeof line, in))
+    {
+        const int start = ! inside;
+        const size_t n = strlen(line);
+        int k = 3;
+        inside = ! (n && line[n - 1] == '\n');
+        if (n > 1 && ! strcmp(line + n - 2, "\r\n"))
+            eol = "\r\n";
+        const char* key = line + strspn(line, " \t");
+        if (start && strchr(key, '='))
+            for (k = 0; k < 3; k++)
+                if (! strncmp(key, keys[k], strlen(keys[k])) && key[strlen(keys[k]) + strspn(key + strlen(keys[k]), " \t")] == '=')
+                    break;
+        if (k < 3)
+            put_value(out, line, value[k]), done[k] = 1;
+        else
+            fputs(line, out);
+    }
+    if (out)
+    {
+        if (inside)
+            fputs(eol, out);
+        for (int k = 0; k < 3; k++)
+            if (! done[k])
+                fprintf(out, "%s=%s%s", keys[k], value[k], eol);
+        if (in && ferror(in))
+            error = EIO;
+        if (! error && (fflush(out) != 0 || ferror(out) || fsync(fileno(out)) != 0))
+            error = errno;
+        if (fclose(out) != 0 && ! error)
+            error = errno;
+        if (! error && rename(next, path) != 0)
+            error = errno;
+        if (error)
+            unlink(next);
+    }
+    if (in)
+        fclose(in);
+    snprintf(why, size, "%s", error == EROFS ? "the stick is read-only" : error == ENOSPC ? "the stick is full" : error ? strerror(error) : "");
+    boot_log("bootmenu.conf: %s%s", error ? "not saved: " : "saved", why);
+    return error ? -1 : 0;
 }
 
 /* ---- the choice, for boot/runner.sh ---- */
@@ -389,7 +606,67 @@ static void put(FILE* f, const char* key, const char* value) /* KEY='value' for 
     fputs("'\n", f);
 }
 
-int programs_choose(int index, const char* stick, const char* out)
+/* A small file whose old version stays when the new one cannot be written. */
+static int put_text(const char* stick, const char* name, const char* text)
+{
+    Path path, next;
+    Out out;
+    if (join(path, stick, name) != 0 || snprintf(next, sizeof next, "%s.new", path) >= (int) sizeof next)
+        return -1;
+    char* before = read_text(path, 200, NULL);
+    const int same = before && ! strcmp(before, text);
+    free(before);
+    if (same)
+        return 0;
+    (void) remove_file(next);
+    if (out_open(&out, next) != 0)
+        return -1;
+    int result = out_write(&out, text, strlen(text));
+    result |= out_close(&out);
+    if (result == 0)
+        result = rename(next, path);
+    if (result != 0)
+        (void) remove_file(next);
+    return result;
+}
+
+/* ---- Linux 6.12 ---- */
+/* How often it was started without anybody there since it last came up well. It resets this to 0 itself, and so does a
+ * choice by hand. After three the menu waits: a kernel that does not come up would restart the unit for ever. */
+#define BOOTS "k612.boots"
+#define MOST_BOOTS 3
+static int boots(const char* stick)
+{
+    Path path;
+    char* text = join(path, stick, BOOTS) == 0 ? read_text(path, 16, NULL) : NULL;
+    const int n = text ? atoi(text) : 0;
+    free(text);
+    return n;
+}
+
+const char* programs_refusal(int index, const char* stick, int alone)
+{
+    static char text[256];
+    const Program* a = &programs[index];
+    const char* const files[] = {*a->image ? a->image : KERNEL_IMAGE, KERNEL_LOADER};
+    if (a->kernel == KERNEL_UNKNOWN)
+        return snprintf(text, sizeof text, "%.60s needs a Linux that this menu does not know.", a->name), text;
+    if (a->kernel != KERNEL_612)
+        return "";
+    for (int i = 0; i < 4; i++) /* each has its check sum beside it */
+    {
+        Path path;
+        char name[256];
+        snprintf(name, sizeof name, "%s%s", files[i / 2], i % 2 ? ".sha256" : "");
+        if (join(path, i < 2 && *a->image ? a->dir : stick, name) != 0 || ! is_file(path))
+            return snprintf(text, sizeof text, "%.60s needs %.100s, which is not on this stick.", a->name, name), text;
+    }
+    if (alone && boots(stick) >= MOST_BOOTS)
+        return snprintf(text, sizeof text, "%.60s did not come up %d times. Choose it to try again.", a->name, MOST_BOOTS), text;
+    return "";
+}
+
+int programs_choose(int index, const char* stick, const char* out, int alone)
 {
     const Program* a = &programs[index];
     char path[PATH_LEN], text[64];
@@ -402,16 +679,26 @@ int programs_choose(int index, const char* stick, const char* out)
             boot_log("cannot write %s: %s", path, strerror(errno));
             return -1;
         }
-        put(f, "BM_KIND", ! strcmp(a->source, "official") ? "official" : "app");
+        put(f, "BM_KIND", ! strcmp(a->source, "official") ? "official" : a->kernel == KERNEL_612 ? "linux" : "app");
         put(f, "BM_ID", a->id), put(f, "BM_NAME", a->name), put(f, "BM_EXE", a->exe), put(f, "BM_DIR", a->dir);
         put(f, "BM_ARGS", a->args), put(f, "BM_DATA", a->data), put(f, "BM_CONF", a->conf), put(f, "BM_PREFIX", a->prefix);
         put(f, "BM_RUN_FROM", a->run_from), put(f, "BM_ENV", a->env), put(f, "BM_PRELOAD", a->preload);
         put(f, "BM_OFFICIAL_EXE", a->official ? "1" : "0"), put(f, "BM_ANIMATION", a->animation);
+        put(f, "BM_SPLASH", a->splash), put(f, "BM_IMAGE", a->image), put(f, "BM_CMDLINE", a->cmdline);
         put(f, "BM_ICON", a->icon_file), put(f, "BM_FRAME_RECEIPT", a->frame_receipt ? "1" : "0");
         snprintf(text, sizeof text, "%ld %ld", a->size, a->mtime), put(f, "BM_STAMP", text);
         if (fclose(f) != 0 || rename(path, out) != 0)
         {
             boot_log("cannot write %s: %s", out, strerror(errno));
+            return -1;
+        }
+    }
+    if (a->kernel == KERNEL_612)
+    {
+        snprintf(text, sizeof text, "%d\n", alone ? boots(stick) + 1 : 0);
+        if (put_text(stick, BOOTS, text) != 0 && alone)
+        {
+            boot_log("%s cannot start by itself: the stick does not take " BOOTS, a->id);
             return -1;
         }
     }
@@ -424,15 +711,7 @@ int programs_choose(int index, const char* stick, const char* out)
     {
         char now[80];
         snprintf(now, sizeof now, "%s@%s\n", a->id, a->source);
-        snprintf(path, sizeof path, "%s/" LAUNCHER_FOLDER "/last", stick);
-        char* before = read_text(path, sizeof now, NULL);
-        FILE* f = ! before || strcmp(before, now) ? fopen(path, "w") : NULL;
-        if (f)
-        {
-            fputs(now, f);
-            fclose(f);
-        }
-        free(before);
+        (void) put_text(stick, LAUNCHER_FOLDER "/last", now);
         snprintf(path, sizeof path, "%s/bootmenu.last", stick); /* where EMBER16's menu keeps it */
         (void) remove_file(path);
     }

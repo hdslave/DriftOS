@@ -33,7 +33,36 @@ const Animation* animation_for(const Program* p)
 {
     char own[PATH_LEN];
     snprintf(own, sizeof own, "%s/animation.gif", p->dir);
-    return ! strcmp(p->animation, "vhs") ? &vhs_animation : access(own, R_OK) == 0 ? &gif_animation : &icon_animation;
+    return ! strcmp(p->animation, "vhs") ? &vhs_animation
+           : access(own, R_OK) == 0      ? &gif_animation
+           : *p->splash                  ? &still_animation
+                                         : &icon_animation;
+}
+
+const Animation* animation_open(const Program* p)
+{
+    const Animation* animation = animation_for(p);
+    if (animation->open(p) == 0)
+        return animation;
+    animation->close();
+    (void) icon_animation.open(p);
+    return &icon_animation;
+}
+
+void program_of_choice(Program* p)
+{
+    memset(p, 0, sizeof *p);
+    snprintf(p->exe, sizeof p->exe, "%s", choice("BM_EXE"));
+    if (strcmp(choice("BM_OFFICIAL_EXE"), "1"))
+        (void) program_note(p->exe, p);
+    snprintf(p->id, sizeof p->id, "%s", choice("BM_ID"));
+    snprintf(p->name, sizeof p->name, "%s", choice("BM_NAME"));
+    snprintf(p->dir, sizeof p->dir, "%s", choice("BM_DIR"));
+    snprintf(p->icon_file, sizeof p->icon_file, "%s", choice("BM_ICON"));
+    snprintf(p->animation, sizeof p->animation, "%s", choice("BM_ANIMATION"));
+    snprintf(p->splash, sizeof p->splash, "%s", choice("BM_SPLASH"));
+    snprintf(p->image, sizeof p->image, "%s", choice("BM_IMAGE"));
+    snprintf(p->cmdline, sizeof p->cmdline, "%s", choice("BM_CMDLINE"));
 }
 
 typedef struct
@@ -103,8 +132,7 @@ static int in_folder(const char* folder, const char* name)
 
 static int over(const char* folder, pid_t runner) /* the program ended, or the stick is gone */
 {
-    const char* session = getenv("BM_SESSION");
-    return stopping || kill(runner, 0) != 0 || in_folder(folder, "cancel") || in_folder(session ? session : "/tmp/bootmenu", "gone");
+    return stopping || kill(runner, 0) != 0 || in_folder(folder, "cancel") || in_folder(session_folder(), "gone");
 }
 
 /* bootmenu load TO FOLDER, with the choice file's variables in the environment. Copies $BM_EXE to TO (empty: only reads
@@ -119,14 +147,7 @@ int load_program(int argc, char** argv)
     const int waits = ! strcmp(choice("BM_FRAME_RECEIPT"), "1");
     const pid_t runner = getppid();
     Program p;
-    memset(&p, 0, sizeof p);
-    snprintf(p.exe, sizeof p.exe, "%s", choice("BM_EXE"));
-    if (strcmp(choice("BM_OFFICIAL_EXE"), "1"))
-        (void) program_note(p.exe, &p);
-    snprintf(p.name, sizeof p.name, "%s", choice("BM_NAME"));
-    snprintf(p.dir, sizeof p.dir, "%s", choice("BM_DIR"));
-    snprintf(p.icon_file, sizeof p.icon_file, "%s", choice("BM_ICON"));
-    snprintf(p.animation, sizeof p.animation, "%s", choice("BM_ANIMATION"));
+    program_of_choice(&p);
 
     signal(SIGTERM, stop), signal(SIGINT, stop), signal(SIGHUP, stop);
     struct stat st;
@@ -144,14 +165,8 @@ int load_program(int argc, char** argv)
     if (child < 0)
         copy(p.exe, to, c);
 
-    const Animation* animation = animation_for(&p);
     const int no_screen = screen_open() < 0;
-    if (animation->open(&p) != 0)
-    {
-        animation->close();
-        animation = &icon_animation;
-        (void) animation->open(&p);
-    }
+    const Animation* animation = animation_open(&p);
 
     const double begun = boot_now();
     Moment m = {0, -1, 0, "Loading"};
