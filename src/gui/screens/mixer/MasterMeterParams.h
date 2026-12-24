@@ -99,7 +99,7 @@ bool scopePaired(float index) noexcept;           // INPUT 2 is not OFF
 MeterOutput scopeSecond(float index) noexcept;    // what it picks then
 ScopeMode scopeMode(float index) noexcept;        // VIEW
 // 1 FRAME: one display refresh, about 17 ms on the unit's 59.5 Hz panel and 8.3 ms at 120 Hz. The oscilloscope
-// page resolves it to the frame interval it measured, so the last frame is gone before the next is shown.
+// page resolves it to the refresh it measured (ScopePace.h), so the last frame is gone before the next is shown.
 inline constexpr float kScopeTrailFrame = 0.0f;
 float scopeTrailSeconds(float index) noexcept;    // TRAIL, for the oscilloscope; kScopeTrailFrame = 1 FRAME
 double scopeSeconds(float index) noexcept;        // TIME

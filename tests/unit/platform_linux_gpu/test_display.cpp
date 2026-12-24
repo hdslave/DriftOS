@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <optional>
 #include <vector>
 
 using namespace platform::shared;
@@ -575,6 +576,122 @@ TEST_CASE("gles2 partial redraws without scrolling names match full frames")
             CHECK(timing.damagedPixels == 0);
         if (f == 0 || (f >= 8 && f <= 10) || f == 13)
             CHECK(timing.damagedPixels == screen);
+    }
+}
+
+// Many fills as one command (DrawList::Together) have quads of their own, with no margin where an edge lies between two
+// pixels: the driver has to draw every pixel that it draws for the fills one by one, as strong, but for the last bit
+// of a weight that it works out along another quad. (None of these fills lies over another: there, two last bits could
+// add up.) Where only a part is redrawn, not even that may differ.
+TEST_CASE("gles2 fills drawn together match fills one by one")
+{
+    const std::string path = GENERATE("buffered", "indexed-client", "triangles");
+    const float scale = GENERATE(0.625f, 1.0f);
+    CAPTURE(path, scale);
+    const hal::Size size = scale == 1.0f ? hal::Size {1280, 768} : hal::Size {800, 480};
+    auto window = openTestWindow(size.width, size.height);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    if (surface.value()->size() != size)
+        SKIP("display did not provide the requested canvas size");
+    GeometrySurface s(*surface.value(), path);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(s, rendertest::atlas(scale), error);
+    INFO(error);
+    REQUIRE(renderer);
+
+    const float px = 1.0f / scale;
+    gui::DrawList dl;
+    const auto build = [&](int f, bool together)
+    {
+        std::uint32_t seed = 77u + static_cast<std::uint32_t>(f / 3); // the curve moves every third frame
+        const auto part = [&seed](float most)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            return most * static_cast<float>(seed >> 16) / 65536.0f;
+        };
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff0b0d10u);
+        dl.fill({96, 328, 1100, px}, 0x38ffffffu);
+        {
+            std::optional<gui::DrawList::Together> one;
+            if (together)
+                one.emplace(dl);
+            for (int c = 0; c < 600; ++c) // a curve: columns of the screen, some see-through
+            {
+                const float top = 180 + part(140), high = part(c % 11 == 0 ? 150 : 7);
+                dl.fill({96 + px * static_cast<float>(c), top, px, high}, c % 5 == 0 ? 0x80ff9e40u : 0xffff9e40u);
+            }
+            for (int i = 0; i < 80; ++i) // and below it anywhere in a cell each, with edges between the pixels
+            {
+                const float x = 79.0f * static_cast<float>(i % 16) + part(20);
+                const float y = 480 + 57.0f * static_cast<float>(i / 16) + part(24), w = part(55);
+                dl.fill({x, y, w, part(30)}, 0xa0408060u + static_cast<std::uint32_t>(i));
+            }
+        }
+        dl.fill({150 + 90.0f * static_cast<float>(f), 250, 40, 60}, 0x8040a0ffu, 6); // something else over it
+    };
+    struct Difference
+    {
+        int most = 0; // of a channel
+        long pixels = 0, first = -1;
+    };
+    const auto between = [](const std::vector<std::uint32_t>& x, const std::vector<std::uint32_t>& y)
+    {
+        Difference d;
+        for (std::size_t i = 0; i < x.size(); ++i)
+        {
+            int most = 0;
+            for (const int shift : {16, 8, 0})
+                most = std::max(most, std::abs(static_cast<int>(x[i] >> shift & 255u) -
+                                               static_cast<int>(y[i] >> shift & 255u)));
+            if (most > 0 && d.pixels++ == 0)
+                d.first = static_cast<long>(i);
+            d.most = std::max(d.most, most);
+        }
+        return d;
+    };
+    auto soft = gui::makeCpuRenderer(gui::makeSoftRasterizer(rendertest::atlas(scale)),
+                                     gui::makeMemoryPresenter(size.width, size.height), &rendertest::atlas(scale));
+    constexpr int frames = 9;
+    std::vector<std::vector<std::uint32_t>> together(frames);
+    std::vector<std::uint32_t> single, exact, redrawn;
+    gui::FrameTiming t;
+    for (int f = 0; f < frames; ++f)
+    {
+        CAPTURE(f);
+        auto& joined = together[static_cast<std::size_t>(f)];
+        build(f, true);
+        renderer->invalidate();
+        REQUIRE(renderer->renderAndRead(dl, t, joined));
+        build(f, false);
+        renderer->invalidate();
+        REQUIRE(renderer->renderAndRead(dl, t, single));
+        soft->invalidate();
+        REQUIRE(soft->render(dl, t));
+        REQUIRE(soft->readPixels(exact));
+        REQUIRE((joined.size() == single.size() && joined.size() == exact.size()));
+        const auto d = between(joined, single), j = between(joined, exact), o = between(single, exact);
+        INFO("joined and single: " << d.most << " in " << d.pixels << " pixels, the first at " << d.first % size.width
+                                   << ", " << d.first / size.width);
+        INFO("joined and soft: " << j.most << " in " << j.pixels << "; single and soft: " << o.most << " in "
+                                 << o.pixels);
+        CHECK(d.most <= 1);
+        CHECK(d.pixels < 100);
+        CHECK(j.most <= o.most);
+    }
+    renderer->invalidate();
+    for (int f = 0; f < frames; ++f)
+    {
+        CAPTURE(f);
+        build(f, true);
+        REQUIRE(renderer->renderAndRead(dl, t, redrawn));
+        CHECK(between(redrawn, together[static_cast<std::size_t>(f)]).pixels == 0);
+        if (f % 3 != 0)
+            CHECK(t.damagedPixels < static_cast<long>(size.width) * size.height / 20);
     }
 }
 
