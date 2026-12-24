@@ -8,8 +8,10 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 
 using namespace voicetest;
 using engine::voice::TrackVoice;
@@ -581,6 +583,99 @@ TEST_CASE("voice.stock: contiguous pitch-down reads match the bounded reader", "
             for (int c = 0; c < 2; ++c)
                 CHECK(std::equal(a[c], a[c] + kBlockFrames, std::rbegin(r[c])));
         }
+}
+
+namespace
+{
+// The SP16 reader's law, one frame at a time: a source frame, a midpoint of the windowed sinc's six pairs, or the
+// four points around the place on that double-rate grid.
+float stockFrame(const dsp::SampleBuffer& b, int c, engine::voice::kernels::Fixed pos)
+{
+    constexpr float kHalf[] = {0.6187816370f,  -0.1641083815f, 0.0611150669f,
+                               -0.0201215610f, 0.0046988549f,  -0.0003656163f};
+    const auto frame = [&](std::int64_t i) { return i >= 0 && i < b.frames ? dsp::sampleAt(b, c, i) : 0.0f; };
+    const auto midpoint = [&](std::int64_t i) {
+        float sum = 0.0f;
+        for (int k = 0; k < 6; ++k)
+            sum += kHalf[k] * (frame(i - k) + frame(i + 1 + k));
+        return sum;
+    };
+    const auto place = [&](std::int64_t h) { return (h & 1) != 0 ? midpoint(h >> 1) : frame(h >> 1); };
+    const auto h = pos >> 31;
+    const auto rest = static_cast<std::uint32_t>(pos) & 0x7fffffffu;
+    if (rest == 0)
+        return place(h);
+    const float x = static_cast<float>(rest) * (1.0f / 2147483648.0f);
+    const float w[] = {-x * (x - 1.0f) * (x - 2.0f) / 6.0f, (x + 1.0f) * (x - 1.0f) * (x - 2.0f) * 0.5f,
+                       -(x + 1.0f) * x * (x - 2.0f) * 0.5f, (x + 1.0f) * x * (x - 1.0f) / 6.0f};
+    return w[0] * place(h - 1) + w[1] * place(h) + w[2] * place(h + 1) + w[3] * place(h + 2);
+}
+} // namespace
+
+TEST_CASE("voice.stock: every place, rate, direction and format reads what one frame at a time does",
+          "[voice][stock-playback]")
+{
+    using namespace engine::voice::kernels;
+    std::uint64_t random = 0x9e3779b97f4a7c15u;
+    const auto draw = [&](std::int64_t below) {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        return static_cast<std::int64_t>(random % static_cast<std::uint64_t>(below));
+    };
+    int wrong = 0, reads = 0;
+    for (const auto format : {dsp::SampleFormat::Float32, dsp::SampleFormat::Int16, dsp::SampleFormat::Int24})
+        for (const int channels : {1, 2})
+            for (const std::int64_t length : {5, 300})
+            {
+                const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> b(
+                    dsp::allocateSampleBuffer(length, channels, kRate, format));
+                REQUIRE(b != nullptr);
+                for (int c = 0; c < channels; ++c)
+                    for (std::int64_t i = 0; i < length; ++i)
+                    {
+                        const auto v = static_cast<std::int32_t>(draw(1 << 24)) - (1 << 23);
+                        if (format == dsp::SampleFormat::Float32)
+                            dsp::writableChannel(b.get(), c)[i] =
+                                (v & 7) == 0 ? -0.0f : static_cast<float>(v) * (1.0f / 8388608.0f);
+                        else if (format == dsp::SampleFormat::Int16)
+                            dsp::writableInt16(b.get(), c)[i] = static_cast<std::int16_t>(v >> 8);
+                        else
+                            dsp::writableInt24(b.get(), c)[i] = {{static_cast<std::uint8_t>(v),
+                                                                  static_cast<std::uint8_t>(v >> 8),
+                                                                  static_cast<std::uint8_t>(v >> 16)}};
+                    }
+                // Down, unity, up to an octave and past it (several passes), far past it, and standing still.
+                for (const Fixed rate : {kOne / 4, kOne / 2, kOne - 1, kOne, kOne + 1, 3 * kOne / 2, 2 * kOne,
+                                         2 * kOne + 1, 5 * kOne + 12345, 400 * kOne, Fixed {0}})
+                    for (const Fixed step : {rate, -rate})
+                        for (const int frames : {kBlockFrames, 1, 7, kBlockFrames + 9})
+                            for (const Fixed phase : {Fixed {0}, kOne / 2, kOne / 2 - 1, Fixed {1}, draw(kOne)})
+                            {
+                                Fixed pos = (draw(length + 40) - 20) * kOne + phase;
+                                float out[2][kBlockFrames + 10];
+                                for (auto& channel : out)
+                                    std::fill(std::begin(channel), std::end(channel), 9.0f);
+                                float* to[] = {out[0], channels == 2 ? out[1] : nullptr};
+                                const auto next = engine::voice::readStockFrames(*b, pos, step, to, frames);
+                                for (int i = 0; i < frames; ++i, pos += step)
+                                {
+                                    for (int c = 0; c < channels; ++c)
+                                        wrong += std::bit_cast<std::uint32_t>(out[c][i]) !=
+                                                         std::bit_cast<std::uint32_t>(stockFrame(*b, c, pos))
+                                                     ? 1
+                                                     : 0;
+                                    // A forward return to unity settles onto whole frames.
+                                    const auto rest = static_cast<std::uint32_t>(pos);
+                                    if (step == kOne)
+                                        pos -= rest < static_cast<std::uint32_t>(kOne / 10000) ? rest : rest / 16u;
+                                }
+                                wrong += next != pos || out[0][frames] != 9.0f || out[1][frames] != 9.0f ? 1 : 0;
+                                ++reads;
+                            }
+            }
+    CHECK(wrong == 0);
+    CHECK(reads == 3 * 2 * 2 * 11 * 2 * 4 * 5);
 }
 
 TEST_CASE("voice.stock: a settled gain carries its exact value through pitch changes", "[voice][stock-playback]")

@@ -84,7 +84,8 @@ public:
     // Audio thread. Wake during block setup if the previous block had work for the helper, or if the notes queued for
     // this one will bring it some.
     void wakeHelper() noexcept;
-    // Earlier, from the notes just queued to be routed: enough of them to need the helper whatever the rest does.
+    // Earlier, from the notes just queued to be routed, by the same estimate: the helper wakes while they are routed and
+    // prepared, and stays up until process().
     void wakeForNotes(std::span<const notes::NoteEvent> pending) noexcept;
     void setSerialTracks(std::uint32_t mask) noexcept { serial_ = mask; }
 
@@ -143,8 +144,8 @@ public:
     std::uint32_t helperHomes() const noexcept { return helperHome_; }
     // Will the queued notes take the last block's work to a fork? (wakeHelper(); public for the tests)
     bool startsNeedHelper() const noexcept;
-    // Are so many tracks about to start a note that their allowances alone are worth a fork? (wakeForNotes())
-    static bool notesNeedHelper(std::span<const notes::NoteEvent> pending) noexcept;
+    // The same, asked of the notes still to be routed. (wakeForNotes())
+    bool notesNeedHelper(std::span<const notes::NoteEvent> pending) const noexcept;
 
 private:
     static void job(void* self, std::uint32_t mask) noexcept;
@@ -164,6 +165,8 @@ private:
         bool fork = false;
     };
     Plan planAdaptive() noexcept;
+    // Would notes starting on these tracks take the last block's work to a fork?
+    bool worthFork(std::uint32_t starting) const noexcept;
 
     sources::SourceBank* sources_ = nullptr;
     fxbank::FxSlotBank* fx_ = nullptr;

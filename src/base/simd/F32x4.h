@@ -609,6 +609,22 @@ APP_ALWAYS_INLINE void storeInTurn(float* p, F32x4 a, F32x4 b, F32x4 c, F32x4 d)
     d.store(p + 12);
 #endif
 }
+// a0 b0 a1 b1 … b3.
+APP_ALWAYS_INLINE void storeInTurn(float* p, F32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    vst2q_f32(p, (float32x4x2_t {{a.v, b.v}}));
+#elif APP_SIMD_SSE2
+    _mm_storeu_ps(p, _mm_unpacklo_ps(a.v, b.v));
+    _mm_storeu_ps(p + 4, _mm_unpackhi_ps(a.v, b.v));
+#else
+    for (int i = 0; i < 4; ++i)
+    {
+        p[2 * i] = a.v[i];
+        p[2 * i + 1] = b.v[i];
+    }
+#endif
+}
 // The bits in which they differ.
 APP_ALWAYS_INLINE I32x4 operator^ (I32x4 a, I32x4 b) noexcept
 {
