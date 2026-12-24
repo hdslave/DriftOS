@@ -648,9 +648,10 @@ public:
         const auto generation = bus.generation();
         const auto history = bus.history().state();
         runFileJob<sp::ImportedScene>("Could not import the scene",
-            [entry, root = sampleDisk()]() -> base::Result<sp::ImportedScene> {
+            [entry, root = sampleDisk(), volumes = stockVolumes()]() -> base::Result<sp::ImportedScene> {
+                const auto disks = stockDisksOf(entry.path, volumes);
                 if (entry.sceneMount.empty())
-                    return sp::importScenePackageFile(entry.path, root);
+                    return sp::importScenePackageFile(entry.path, root, disks);
                 auto mount = base::os::OpenDirectory::open(entry.sceneMount);
                 if (! mount)
                     return mount.error();
@@ -660,7 +661,7 @@ public:
                 const auto path = fs::path(entry.path).lexically_relative(entry.sceneMount);
                 if (path.empty() || *path.begin() == "..")
                     return base::Result<sp::ImportedScene>::failure("The scene is outside the selected USB stick");
-                return sp::importScenePackageFile(fs::path(mount->path()) / path, root);
+                return sp::importScenePackageFile(fs::path(mount->path()) / path, root, disks);
             },
             [done = std::move(done), scene, name = entry.name, generation, history](
                 DocumentProjects& self, base::Result<sp::ImportedScene> imported) {
@@ -1069,34 +1070,41 @@ private:
         return pj::bundleFor(projectsDir, name);
     }
 
+    // The disks that "$Int0" and "$Ext0" mean in the sample paths of the stock file at `path`.
+    static std::vector<sp::StockVolume> stockDisksOf(const fs::path& path, const std::vector<hal::Volume>& volumes)
+    {
+        std::vector<sp::StockVolume> out;
+        const auto file = path.lexically_normal();
+        const auto onDisk = [&](const hal::Volume& v) {
+            const auto relative = file.lexically_relative(fs::path(v.mountPoint).lexically_normal());
+            return ! relative.empty() && *relative.begin() != "..";
+        };
+        const auto disk = std::find_if(volumes.begin(), volumes.end(), onDisk);
+        if (disk == volumes.end()) // self-contained backups outside the mounted volumes use their own disk layout
+            return out;
+        const auto sticks = std::count_if(volumes.begin(), volumes.end(), [](const auto& v) { return v.removable; });
+        for (const auto& volume : volumes)
+            if (volume.id == "internal" ||
+                (volume.removable && (sticks == 1 || (disk->removable && volume.id == disk->id))))
+            {
+                const auto name = volume.removable ? "$Ext0" : "$Int0";
+                const auto root = volume.id == disk->id ? sp::inferDiskRoot(file) : fs::path {};
+                if (! root.empty())
+                    out.push_back({name, root});
+                for (auto& other : sp::stockDiskRoots(volume.mountPoint))
+                    if (other != root)
+                        out.push_back({name, std::move(other)});
+            }
+        return out;
+    }
+
     // Stock projects keep using samples on the source volume. One that cannot be saved as `bundle` is imported into
     // the temporary folder instead: opening it needs no copy.
     static base::Result<fs::path> importStock(const fs::path& path, const fs::path& bundle,
                                              const std::vector<hal::Volume>& volumes, Unsaved& unsaved)
     {
         sp::PrjBundleOptions options;
-        const auto projectPath = path.lexically_normal();
-        const auto onDisk = [&](const hal::Volume& v) {
-            const auto relative = projectPath.lexically_relative(fs::path(v.mountPoint).lexically_normal());
-            return ! relative.empty() && *relative.begin() != "..";
-        };
-        const auto disk = std::find_if(volumes.begin(), volumes.end(), onDisk);
-        if (disk != volumes.end()) // self-contained backups outside the mounted volumes use their own disk layout
-        {
-            const auto sticks = std::count_if(volumes.begin(), volumes.end(), [](const auto& v) { return v.removable; });
-            for (const auto& volume : volumes)
-                if (volume.id == "internal" ||
-                    (volume.removable && (sticks == 1 || (disk->removable && volume.id == disk->id))))
-                {
-                    const auto name = volume.removable ? "$Ext0" : "$Int0";
-                    const auto projectRoot = volume.id == disk->id ? sp::inferDiskRoot(projectPath) : fs::path {};
-                    if (! projectRoot.empty())
-                        options.disk.volumes.push_back({name, projectRoot});
-                    for (auto& root : sp::stockDiskRoots(volume.mountPoint))
-                        if (root != projectRoot)
-                            options.disk.volumes.push_back({name, std::move(root)});
-                }
-        }
+        options.disk.volumes = stockDisksOf(path, volumes);
         const auto imported = sp::importPrjFile(path, bundle, options);
         if (imported)
             return bundle;
