@@ -38,6 +38,7 @@ public:
     // AUTO STANDBY's dimmed screen: a tenth of the brightness, back to it when off.
     void setDimmed(bool on);
     void restore() noexcept override;
+    void keepPicture() noexcept override { keepPicture_ = true; }
 
     bool hasBacklight() const noexcept { return backlightMax_ > 0; }
     bool onX11() const noexcept { return window_ != nullptr; }
@@ -52,7 +53,7 @@ private:
     std::string fbDevice_, backlightDir_, note_;
     std::unique_ptr<shared::linux_x11::X11Window> window_; // display=x11
     int fb_ = -1; // kept open for restore()
-    bool framebufferUsed_ = false;
+    bool framebufferUsed_ = false, keepPicture_ = false;
     hal::Size size_ {800, 480};
     int backlightMax_ = 0;
     float level_ = 1.0f;

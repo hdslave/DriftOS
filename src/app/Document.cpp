@@ -807,9 +807,9 @@ void Document::sampleLinksUpdated(const fs::path& bundle, const std::string& bef
     unknownValues_[0] = 0; // scene chunks were carried over unchanged
 }
 
-base::Result<void> Document::prepareStandby()
+base::Result<void> Document::prepareStandby(bool powerOff)
 {
-    if (fileEditInProgress_)
+    if (fileEditInProgress_ && ! powerOff)
         return base::Result<void>::failure("A file operation is still in progress");
     waitForSave(); // a failed save stays unsaved: written below
     endAutosave();

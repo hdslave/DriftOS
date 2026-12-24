@@ -6,6 +6,7 @@
 #include "deck/platforms/sp16/io/PanelMap.h"
 
 #include <array>
+#include <atomic>
 #include <utility>
 
 namespace platform::imx6
@@ -56,16 +57,22 @@ static_assert(mappedRoles(djs::kButtons) && mappedRoles(djs::kCounters) && mappe
 class DeckPanel::Backend final : public deck::hal::TriggerSink
 {
 public:
-    explicit Backend(Options options) : link(map, linkOptions(std::move(options))) {}
+    explicit Backend(Options options)
+        : djs1000(options.djsAudio != nullptr), link(map, linkOptions(std::move(options)))
+    {
+    }
 
     deck::base::threads::ThreadMap map;
     hal::TriggerSink* triggers = nullptr;
     io::PanelLampCache lamps;
     int threshold = kDefaultPadSetting, sensitivity = kDefaultPadSetting;
+    const bool djs1000;
+    std::atomic<bool> powerOff {false}; // debounced, unlike the link's raw level
+    std::function<void(bool off)> powerHook;
     deck::platform::imx6::io::PanelLink link;
 
 private:
-    static deck::platform::imx6::io::PanelLinkOptions linkOptions(Options options)
+    deck::platform::imx6::io::PanelLinkOptions linkOptions(Options options)
     {
         deck::platform::imx6::io::PanelLinkOptions out;
         // UTILITY's two defaults must reproduce the original Deck pressure and velocity tables exactly.
@@ -74,6 +81,7 @@ private:
         pads.thresholdStep = kDefaultPadSetting;
         pads.sensitivity = pads.neutralSensitivity = kDefaultPadSetting;
         out.decoder.powerActiveLow = options.powerActiveLow;
+        out.decoder.powerReleasedBefore = options.powerReleasedBefore;
         if (options.djsAudio != nullptr)
         {
             out.decoder.unit = deck::platform::imx6::io::Unit::Djs1000;
@@ -82,6 +90,12 @@ private:
         }
         out.afterStart = std::move(options.afterStart);
         out.inputReady = std::move(options.inputReady);
+        out.powerChanged = [this](bool off)
+        {
+            powerOff.store(off, std::memory_order_release);
+            if (powerHook)
+                powerHook(off);
+        };
         return out;
     }
 
@@ -103,6 +117,8 @@ DeckPanel::DeckPanel(const base::threads::ThreadMap& map, Options options)
 
 DeckPanel::~DeckPanel() = default;
 
+hal::PanelCaps DeckPanel::caps() const noexcept { return {true, true, true, true, ! backend_->djs1000}; }
+
 base::Result<void> DeckPanel::start(hal::TriggerSink* triggers)
 {
     if (backend_->link.running())
@@ -123,7 +139,10 @@ void DeckPanel::stop()
     backend_->triggers = nullptr;
 }
 
-bool DeckPanel::powerHeld() const noexcept { return backend_->link.powerHeld(); }
+bool DeckPanel::powerHeld() const noexcept { return backend_->powerOff.load(std::memory_order_acquire); }
+void DeckPanel::setPowerHook(std::function<void(bool off)> hook) { backend_->powerHook = std::move(hook); }
+
+bool DeckPanel::switchOff() { return backend_->link.switchOff(); }
 
 std::vector<std::uint8_t> DeckPanel::releaseForStandby()
 {

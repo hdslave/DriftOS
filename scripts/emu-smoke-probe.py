@@ -1,6 +1,7 @@
 """Exercise the public emulator's panel and inspect its audio and lamp packets."""
 
 import argparse
+import os
 import re
 import socket
 import struct
@@ -72,7 +73,8 @@ class DeckLink:
 def wait_for(link, check, message, seconds=3):
     deadline = time.monotonic() + seconds
     while not check():
-        if time.monotonic() >= deadline or not link.read(0.1):
+        # The app may close the link right after what is waited for.
+        if (time.monotonic() >= deadline or not link.read(0.1)) and not check():
             raise AssertionError(message)
 
 
@@ -203,7 +205,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--unit", choices=("sp16", "djs1000"), default="sp16")
-    parser.add_argument("--standby", choices=("allow", "panel", "refuse"), default="allow")
+    parser.add_argument("--standby", default="allow",
+                        choices=("allow", "panel", "starting", "failing", "frozen", "alone", "quit"))
     parser.add_argument("--tone", action="store_true")
     parser.add_argument("--high-pads", action="store_true")
     parser.add_argument("--display", choices=("x11", "fb"), default="x11")
@@ -211,6 +214,12 @@ def main():
     with connect(args.out / "run.log", 15) as sock:
         sp16 = args.unit == "sp16"
         link = DeckLink(sock, 0x66 if sp16 else 0x6C)
+        if args.standby == "starting":
+            # The switch reads off from the first frame, and the launcher had seen it on.
+            link.read(8)
+            assert b"POWER key: saving, then standby" in (args.out / "run.log").read_bytes(), "POWER was missed"
+            print("POWER switched off while DriftOS started was acted on", flush=True)
+            return
         link.read(2)
         if not sp16:
             wait_for(link, lambda: link.lamp_packets and not link.lamps[0x6C] & 0x05,
@@ -250,33 +259,58 @@ def main():
             print("MAIN tone stayed on MAIN", flush=True)
         elif not sp16:
             dj_section(link, args.out)
-        if not sp16 and args.standby == "refuse":
+        if not sp16 and args.standby == "quit":
             dj_interrupts_back(link, args.out / "run.log")
         if args.display == "x11":
             (args.out / "screen.xwd").write_bytes((args.out / "Xvfb_screen0").read_bytes())
         link.muted = False
-        if args.standby == "panel":
-            # Hold the idle level through debounce, then keep POWER asserted through the save.
-            link.send("bit 5 4 1")
+        if args.standby == "quit":
+            console("quit")
+            return
+        if args.standby == "failing":
+            data = Path("/root/data/driftos")
+            data.rename("/root/data/gone")
+            data.write_text("not a folder\n")
+        if args.standby == "frozen":
+            os.mkfifo("/tmp/frozen")
+            console("shot /tmp/frozen")  # nobody reads it: the UI thread waits for ever
+            link.read(1)
+        if sp16:
+            # The switch stays where it is put. Hold the idle level through debounce first.
+            idle, off = (0, 1) if args.standby == "allow" else (1, 0)
+            link.send(f"bit 5 4 {idle}")
             link.read(0.25)
-            link.send("bit 5 4 0")
+            link.send(f"bit 5 4 {off}")
         else:
             link.send("tap 5 4")
-        link.read(2)
-        if args.standby == "panel":
-            receipt = Path("/tmp/bootmenu-power/ready")
-            assert receipt.read_bytes() == b"panel-power\n", "Missing physical POWER receipt"
-            frame = receipt.with_suffix(".panel").read_bytes()
-            assert len(frame) == 128 and frame[0] == 2 and any(frame[1:102]), "Missing panel lamps"
-            assert not link.muted and not (frame[102] & 1), "POWER introduced HardMute"
-            assert not (frame[103] & 1), "Sampler requested standby before launcher unmount"
-            print("POWER left the SP-16 lamps and mute state for the launcher", flush=True)
-        elif args.standby == "allow":
-            assert link.muted, "The panel did not receive HardMute after POWER"
+        receipt = Path("/tmp/bootmenu-power/ready")
+        if args.standby == "frozen":
+            # 30 seconds after the last write to a disk. Other jobs on this machine write too: a minute at the latest.
+            deadline = time.monotonic() + 75
+            while time.monotonic() < deadline and not receipt.exists():
+                if not link.read(0.2):
+                    break
+            assert receipt.exists() and receipt.read_bytes() == b"", "A frozen DriftOS kept the unit on"
+            print("POWER ended a DriftOS whose UI hangs", flush=True)
+            return
+        if args.standby == "allow":
+            wait_for(link, lambda: link.muted, "The panel did not receive HardMute after POWER", 15)
             print("Panel received HardMute after POWER", flush=True)
-        else:
-            assert not link.muted, "The panel muted despite refusing standby"
-            console("quit")
+            return
+        if args.standby == "alone":
+            wait_for(link, lambda: link.lamps[0x67] & 1, "DriftOS did not ask the panel for the standby", 15)
+            assert not link.lamps[0x66] & 1 and any(link.lamps[1:102]), "The standby frame changed the lamps or the mute"
+            print("DriftOS asked for the standby itself, with the lamps as they were", flush=True)
+            return
+        wait_for(link, receipt.with_suffix(".panel").exists, "Missing physical POWER receipt", 15)
+        link.read(2)
+        assert not link.muted, "POWER introduced HardMute"
+        assert receipt.read_bytes() == b"panel-power\n", "Missing physical POWER receipt"
+        frame = receipt.with_suffix(".panel").read_bytes()
+        assert len(frame) == 128 and frame[0] == 2 and any(frame[1:102]), "Missing panel lamps"
+        assert not frame[102] & 1, "POWER introduced HardMute"
+        assert not frame[103] & 1, "Sampler requested standby before launcher unmount"
+        print("POWER left the SP-16 lamps and mute state for the launcher", flush=True)
 
 
 if __name__ == "__main__":

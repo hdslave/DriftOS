@@ -1007,9 +1007,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   handoff, and return to the boot menu, adapted for DriftOS.
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **EMBER16's boot launcher**: starts DriftOS, EMBER16 and the stock software from one stick, installs the ZIPs that you
-  drop into `updates/`, and lets each program choose its start animation. [The launcher](boot/README.md)
-- **Shutdown through the launcher**: rear POWER saves the open project for the next start, checks the writes, and
-  lets the launcher unmount the stick before cutting power ([below](#run-on-the-sp-16)).
+  drop into `updates/`, and gives each program its own start screen. [The launcher](boot/README.md)
+- **Shutdown through the launcher**: rear POWER saves the open project for the next start and lets the launcher
+  unmount the stick before cutting power. It always switches off ([below](#run-on-the-sp-16)).
 - **VHS launch transition**: DriftOS's own start animation. The launcher plays rolling VHS tracking and static, then
   fades into HOME when the sampler's first frame is ready. [Set up a stick](#run-on-the-sp-16).
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
@@ -1119,7 +1119,7 @@ countdown. **Keep the stick in for as long as DriftOS runs.**
 
 ### Shut down, or go back to the stock software
 
-- **Switch off:** Save your project. Hold the rear **POWER** switch until the unit is off, and only then take the
+- **Switch off:** Save your project. Switch the rear **POWER** off, wait until the unit is off, and only then take the
   stick out.
 - **Next time in the stock software:** Switch the unit on without the stick.
 - **Straight to the stock software:** Hold **SHIFT + BACK** for 2 seconds to return to the menu. Then press **BACK**
@@ -1247,11 +1247,10 @@ SAVE AS PACKAGE and EXPORT SCENE write the recovery copy too, before they finish
 computer, and the project is open again at the next start, even if you have never saved it.
 Leave the stick connected while DriftOS writes and the launcher unmounts it.
 The [launcher](boot/README.md#power-off)
-keeps the panel link running and checks POWER again before requesting standby. Releasing POWER early can
-cancel shutdown.
-If that write fails, DriftOS names the reason and offers CANCEL, which keeps the unit on, or SWITCH OFF, which
-shuts down without the unsaved changes. If the unmount fails, the unit stays on. The boot stick counts as a connected
-USB device, so **AUTO STANDBY** is inhibited while the stick is inserted.
+keeps the panel link running and checks POWER again before requesting standby. POWER always switches the unit off, without
+a message: a write that fails is logged, and a stick that cannot be unmounted is written out first. Only switching POWER
+back on keeps the unit on. The boot stick counts as a connected USB device, so **AUTO STANDBY** is inhibited while the
+stick is inserted.
 
 To return to the menu, hold **SHIFT + BACK** together for **2 seconds**. You can also choose
 **UTILITY › SYSTEM › EXIT TO BOOTMENU** or hold **SHIFT + USB STOP** for 1.5 seconds.

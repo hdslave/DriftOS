@@ -4,8 +4,24 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <vector>
 
 using namespace platform::imx6::io;
+
+TEST_CASE("imx6 screen: the picture shown at power-off is moved to the page the next program draws on")
+{
+    std::vector<std::byte> memory(12);
+    for (std::size_t i = 0; i < memory.size(); ++i)
+        memory[i] = static_cast<std::byte>(i);
+    CHECK(copyPageToFront(memory, 0, 6));
+    CHECK(memory[0] == std::byte{0});
+    CHECK(copyPageToFront(memory, 6, 6));
+    CHECK(memory[0] == std::byte{6});
+    CHECK(memory[5] == std::byte{11});
+    CHECK_FALSE(copyPageToFront(memory, 7, 6));
+    CHECK_FALSE(copyPageToFront(memory, 13, 0));
+    CHECK(memory[0] == std::byte{6});
+}
 
 TEST_CASE("The Vivante framebuffer uses only pages that fit the existing mode and allocation")
 {

@@ -317,3 +317,29 @@ TEST_CASE("imx6 panel: a power key that reads pressed when the link opens never 
     frames(100);
     CHECK(presses == 1);
 }
+
+TEST_CASE("imx6 panel: POWER switched off while the program was starting is a press, once")
+{
+    DecoderConfig config;
+    config.powerReleasedBefore = true; // the boot menu saw the switch on
+    PanelDecoder d(config);
+    paneltest::RxFrame f;
+    std::int64_t t = 0;
+    int presses = 0;
+    auto frames = [&](int ms) {
+        for (const std::int64_t end = t + ms * kMs; t < end; t += 3 * kMs)
+            for (const auto& e : run(d, f, t))
+                presses += e.control == hal::Control::Power && e.kind == Kind::Press;
+    };
+    f.button(kPowerKeyByte, kPowerKeyBit, false);
+    frames(30);
+    CHECK(presses == 0); // not yet 50 ms
+    frames(400);
+    CHECK(presses == 1);
+    f.button(kPowerKeyByte, kPowerKeyBit, true);
+    frames(100);
+    CHECK(presses == 1);
+    f.button(kPowerKeyByte, kPowerKeyBit, false);
+    frames(100);
+    CHECK(presses == 2);
+}
