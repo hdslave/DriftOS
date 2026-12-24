@@ -1144,8 +1144,8 @@ the next start finishes the job. What an update replaced is kept in `data/bootme
 
 An update never touches your projects, samples, settings and presets, and it leaves the plug-ins that you added as they
 are. The [plug-ins that come with DriftOS](#install-clap-plug-ins) get their new versions. One that you deleted stays
-deleted. The first start with this launcher also takes the old manuals of 0.0.7 and earlier off the stick: only the files that came with a
-DriftOS release, never one of yours.
+deleted. The first start with this launcher also takes the old manuals of 0.0.7 and earlier off the stick: only the files
+that came with a DriftOS release, never one of yours.
 
 > **Don't unpack a ZIP onto a stick in use.** On a Mac, Finder's **Replace** deletes the old folder with everything in it.
 > With `plugins` from the ZIP it would delete your whole `Plugins` folder, and with a ZIP of 0.0.7 or earlier your settings
@@ -1166,6 +1166,10 @@ What can't be installed stays in `updates`, and the menu says why.
 | The menu, with both on one stick | The start of a program that brings no animation of its own |
 | --- | --- |
 | ![The launcher's menu with DriftOS, EMBER16 and the Pioneer DJ software](.github/screenshots/launcher/menu.png) | ![EMBER16's icon and name over a loading bar](.github/screenshots/launcher/default-ember16.gif) |
+
+| After a plug-in's ZIP in `updates` | With a folder of sounds in `updates` |
+| --- | --- |
+| ![The menu with the line "Kerf 0.7.0 is installed"](.github/screenshots/launcher/installed.png) | ![The question whether to add "Dusty Drums" to the samples](.github/screenshots/launcher/samples.png) |
 
 *Pictures of the launcher running on a PC.*
 
