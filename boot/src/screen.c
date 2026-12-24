@@ -40,9 +40,8 @@ static const char* session_file(const char* name)
 {
     static char path[2][PATH_LEN];
     static int turn;
-    const char* session = getenv("BM_SESSION");
     turn = ! turn;
-    snprintf(path[turn], sizeof path[turn], "%s/%s", session && *session ? session : "/tmp/bootmenu", name);
+    snprintf(path[turn], sizeof path[turn], "%s/%s", session_folder(), name);
     return path[turn];
 }
 

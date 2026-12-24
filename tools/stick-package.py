@@ -205,21 +205,24 @@ def fetch_release(pin: dict[str, str], local: pathlib.Path | None, cache: pathli
 
 
 def is_dragged_form(archive: zipfile.ZipFile) -> bool:
-    """Whether a release ZIP holds what the user drags into Plugins/: <File>.clap and at most one folder (sp16plugins
-    SPEC 2.5). Releases made before that rule unzip at the root of the stick, under Plugins/ and PluginDocs/."""
+    """Whether a release ZIP is made for updates/: <File>.clap and LICENSES.txt, or the same with documents in <Folder>/docs/
+    as in releases up to December 2026 (sp16plugins SPEC 2.5). Older ones unzip at the root of the stick, under Plugins/
+    and PluginDocs/."""
     return not {info.orig_filename.split("/")[0] for info in archive.infolist()} & {"Plugins", PLUGIN_DOCS}
 
 
 def check_plugin_path(info: zipfile.ZipInfo, used: dict[str, tuple[str, bool]], name: str,
-                      dragged: bool = False) -> list[str]:
+                      dragged: bool = False, licenses_folder: str = "") -> list[str]:
     """The member's place under Plugins/ or PluginDocs/. In the dragged form <Folder>/docs/ becomes
-    PluginDocs/<Folder>-docs/."""
+    PluginDocs/<Folder>-docs/, and a LICENSES.txt beside the .clap goes into `licenses_folder` there."""
     path = info.orig_filename
     directory = info.is_dir()
     parts = (path[:-1] if directory else path).split("/")
     if dragged:
         if len(parts) > (1 if directory else 2) and parts[1] == "docs":
             parts = [PLUGIN_DOCS, f"{parts[0]}-docs", *parts[2:]]
+        elif path == "LICENSES.txt":
+            parts = [PLUGIN_DOCS, licenses_folder, path]
         else:
             parts = ["Plugins", *parts]
     mode = stat.S_IFMT(info.external_attr >> 16) if info.create_system in (3, 19) else 0
@@ -277,7 +280,10 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
             if dragged and len(tops) > 1:
                 raise Refused(f"{name}: other files must be under one folder, not {', '.join(sorted(tops))}")
             for info in archive.infolist():
-                parts = check_plugin_path(info, used, name, dragged)
+                if dragged and info.orig_filename == PACKAGE_LIST:
+                    continue  # for the launcher, when the plug-in is installed by itself
+                parts = check_plugin_path(info, used, name, dragged,
+                                          docs_folder or f"{next(iter(tops), name.replace(' ', ''))}-docs")
                 if parts[0] == PLUGIN_DOCS and (len(parts) > 1 or not info.is_dir()):
                     if (len(parts) < (2 if info.is_dir() else 3)
                             or len(parts[1]) <= 5 or not parts[1].endswith("-docs")
@@ -317,6 +323,8 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
                     license_path = path
                 elif not licenses_sha and parts[-1] == "LICENSE-hdslave-plugin.txt" and body == license_text:
                     license_path = path
+                elif not licenses_sha and license_path is None and parts[-1] == "LICENSES.txt" and license_text in body:
+                    license_path = path
                 elif not licenses_sha and license_path is None and parts[-1] == "LICENSE.txt" and body == license_text:
                     license_path = path
                 if target := bundled_docs_path(path, name):
@@ -330,7 +338,8 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
                   f"https://github.com/{pin['repository']}/releases/tag/{pin['tag']}",
                   f"Plugins/{clap.rsplit('/', 1)[1]}  SHA-256 {pin['clap_sha256']}",
                   f"{pin['asset']}  SHA-256 {pin['zip_sha256']}", bundled_docs_path(license_path, name)]
-    head = [f"The plug-ins that come with DriftOS, in Plugins on the stick. Their manuals are in {BUNDLED_DOCS}.",
+    head = [f"The plug-ins that come with DriftOS, in Plugins on the stick. Their documents are in {BUNDLED_DOCS}.",
+            "A manual that is not there is on the plug-in's release page.",
             "", f"{'Plug-in':<15}{'File':<20}Version", *table, "", "", "RELEASES, CHECKSUMS AND LICENSES"]
     return "\n".join([*head, *lines, ""])
 

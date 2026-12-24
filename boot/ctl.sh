@@ -3,7 +3,7 @@
 #   ctl.sh status | menu | run ID | official | stop | list | log [LINES] | follow
 #
 # From EMBER16's boot/ctl.sh, Copyright (C) 2026 the EMBER16 authors, AGPL-3.0. Changed for DriftOS.
-S=/tmp/bootmenu
+S=${0%/*}; [ -f "$S/runner.sh" ] || S=/dev/bootmenu
 F=$(cat $S/usb.path 2>/dev/null)
 LOG=$S/run.log # the whole session; the stick's data/bootmenu/log.txt is up to 5 seconds behind
 die() { echo "ctl: $*" >&2; exit 1; }

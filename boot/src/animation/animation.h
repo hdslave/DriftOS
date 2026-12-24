@@ -25,8 +25,12 @@ typedef struct
 
 extern const Animation icon_animation; /* the program's icon and a loading bar: what every program has by default */
 extern const Animation gif_animation;  /* animation.gif in the program's folder, over the same bar */
+extern const Animation still_animation; /* splash= in app.ini, or splash.bmp or splash.png beside it: a picture, over the bar */
 extern const Animation vhs_animation;  /* animation=vhs in app.ini: DriftOS's */
-const Animation* animation_for(const Program* p); /* in load.c */
+/* in load.c */
+const Animation* animation_for(const Program* p);
+const Animation* animation_open(const Program* p); /* the same, open. One that cannot play is replaced by the icon */
+void program_of_choice(Program* p);                /* from the choice file's variables, in the environment */
 
 /* icon.c, for the others too */
 void draw_bar(int y, int permille, const char* text);
