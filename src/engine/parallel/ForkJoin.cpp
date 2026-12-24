@@ -24,8 +24,9 @@ void ForkJoin::workerLoop() noexcept
         if (bell_.exchange(kAwake, std::memory_order_acquire) == kNotified)
         {
             // A head start overlaps wake-up with engine preparation. Park again if work still isn't ready.
-            for (int i = 0; i < kEarlyLoads && state_.load(std::memory_order_relaxed) == 0; ++i)
-                if (stop_.load(std::memory_order_relaxed))
+            for (int i = 0; state_.load(std::memory_order_relaxed) == 0; ++i)
+                if (i >= (expected_.load(std::memory_order_relaxed) ? kExpectedLoads : kEarlyLoads) ||
+                    stop_.load(std::memory_order_relaxed))
                     break;
             if (state_.load(std::memory_order_relaxed) == 0)
                 ++idleWakes_; // woken with nothing to render yet (or everything taken back already)
@@ -68,6 +69,12 @@ void ForkJoin::wake() noexcept
         base::os::wakeOne(bell_);
 }
 
+void ForkJoin::expect() noexcept
+{
+    expected_.store(true, std::memory_order_relaxed); // the bell's release publishes it
+    wake();
+}
+
 void ForkJoin::stop() noexcept
 {
     stop_.store(true, std::memory_order_release);
@@ -87,6 +94,7 @@ void ForkJoin::run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB)
     width_.store(1, std::memory_order_relaxed);
     state_.store(maskB, std::memory_order_release);
     wake();
+    release();
     ++forks_;
     job(ctx, maskA);
 
@@ -118,6 +126,7 @@ void ForkJoin::share(Job job, void* ctx, std::uint32_t mine, std::uint32_t pinne
     width_.store(width, std::memory_order_relaxed);
     state_.store(pinned | shared, std::memory_order_release);
     wake();
+    release();
     ++forks_;
     pinnedForks_ += pinned != 0 ? 1u : 0u;
     if (mine != 0)
