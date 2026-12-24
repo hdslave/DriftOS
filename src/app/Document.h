@@ -58,6 +58,7 @@ public:
         double autosaveIdleMs = services::store::Autosave::kIdleIntervalMs;
         const base::threads::ThreadMap* threads = nullptr;
         std::filesystem::path bootUsbRoot {};
+        std::vector<std::filesystem::path> olderData {}; // hal::StoragePaths::older
     };
 
     explicit Document(Config config);
@@ -163,6 +164,7 @@ public:
 
     const std::filesystem::path& dataDir() const noexcept { return config_.dataDir; }
     const std::filesystem::path& bootUsbRoot() const noexcept { return config_.bootUsbRoot; }
+    const std::vector<std::filesystem::path>& olderData() const noexcept { return config_.olderData; }
     // Where new projects go.
     std::filesystem::path projectsDir() const { return projectFolders().front(); }
     // projectsDir(), then the folders earlier versions used on the stick: read and saved to in place, never moved.

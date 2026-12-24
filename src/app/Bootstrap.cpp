@@ -184,6 +184,7 @@ int run(hal::PlatformSettings settings)
     const auto mount = std::filesystem::path(bootStick).lexically_normal();
     const auto bootUsbRoot = unit && mount.is_absolute() && mount != mount.root_path()
                                  ? mount : std::filesystem::path {};
+    const std::vector<std::filesystem::path> olderData(paths.older.begin(), paths.older.end());
     const std::filesystem::path shared = paths.shared.empty() ? paths.data : paths.shared;
     std::map<std::string, std::string, std::less<>> audioOverrides;
     if (unit)
@@ -284,7 +285,7 @@ int run(hal::PlatformSettings settings)
     std::unique_ptr<Document> document;
     SampleHost samples(map, std::filesystem::path(paths.data), // $Lib = the data root (Samples/, Recordings/, …)
                        [&document]
-                       { return document ? document->bundle() : std::filesystem::path {}; }, bootUsbRoot);
+                       { return document ? document->bundle() : std::filesystem::path {}; }, bootUsbRoot, olderData);
     // The CLAP libraries (app/PluginHost) outlive the engine: its queues may still hold plug-ins to release.
     plugin::clap::DsoRegistry clapLibraries;
     std::unique_ptr<EngineHost> engine;
@@ -371,6 +372,7 @@ int run(hal::PlatformSettings settings)
         Document::Config dc;
         dc.dataDir = paths.data;
         dc.bootUsbRoot = bootUsbRoot;
+        dc.olderData = olderData;
         dc.resume = resumesLastProject(&utility, get(settings, "resume", "1") != "0");
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));

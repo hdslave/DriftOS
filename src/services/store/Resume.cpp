@@ -128,14 +128,26 @@ fs::path Resume::quarantine()
     return ec ? untitled : kept;
 }
 
-StartupDecision Resume::atStartup(bool resumeEnabled)
+fs::path Resume::projectNow(const Record& r, const std::vector<fs::path>& folders) const
+{
+    // A manifest id is of a project on another stick: that one waits for its stick.
+    if (r.project.empty() || ! r.manifestId.empty() || hasProject(r.project) || ! hasProject(copyBundle()))
+        return r.project;
+    const auto saved = bundleManifestId(copyBundle());
+    for (const auto& folder : folders)
+        if (const auto there = folder / r.project.filename(); hasProject(there) && bundleManifestId(there) == saved)
+            return there;
+    return r.project;
+}
+
+StartupDecision Resume::atStartup(bool resumeEnabled, const std::vector<fs::path>& folders)
 {
     std::lock_guard lock(mutex_);
     StartupDecision d;
     std::error_code ec;
     auto rec = read();
     if (rec)
-        d.identity = rec->project;
+        d.identity = projectNow(*rec, folders);
     if (fs::exists(guardDir(), ec))
     {
         d.setAside = quarantine();
@@ -174,10 +186,10 @@ StartupDecision Resume::atStartup(bool resumeEnabled)
             }
         return d;
     }
-    const bool present = hasProject(rec->project);
-    const bool changed = present && ! rec->manifestId.empty() && bundleManifestId(rec->project) != rec->manifestId;
+    const bool present = hasProject(d.identity);
+    const bool changed = present && ! rec->manifestId.empty() && bundleManifestId(d.identity) != rec->manifestId;
     if (present && ! changed)
-        d.source = rec->project;
+        d.source = d.identity;
     else if (hasProject(copyBundle()) &&
              (rec->manifestId.empty() || bundleManifestId(copyBundle()) == rec->manifestId))
     {
@@ -192,7 +204,8 @@ StartupDecision Resume::atStartup(bool resumeEnabled)
     }
     d.kind = StartupDecision::Kind::Resume;
     if (! changed)
-        d.newerAutosave = Autosave::newerThan(config_.autosaveDir, rec->project.stem().string(), rec->project);
+        d.newerAutosave =
+            Autosave::newerThan(config_.autosaveDir, rec->project.stem().string(), d.identity, rec->project);
     return d;
 }
 

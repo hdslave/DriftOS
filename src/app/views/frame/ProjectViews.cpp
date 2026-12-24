@@ -783,13 +783,16 @@ private:
         const auto roots = sampleRoots();
         return roots.library.empty() ? doc_.dataDir() : roots.library;
     }
-    // Where scene packages go, then the folder earlier versions used on the stick.
+    // Where scene packages go, then the folders earlier versions used on the stick.
     std::vector<fs::path> sceneFolders() const
     {
-        const auto own = doc_.dataDir() / base::stick::kScenes;
-        if (doc_.bootUsbRoot().empty())
-            return {own};
-        return {base::stick::player(doc_.bootUsbRoot(), base::stick::kScenes), own};
+        std::vector<fs::path> folders;
+        if (! doc_.bootUsbRoot().empty())
+            folders.push_back(base::stick::player(doc_.bootUsbRoot(), base::stick::kScenes));
+        folders.push_back(doc_.dataDir() / base::stick::kScenes);
+        for (const auto& data : doc_.olderData())
+            folders.push_back(data / base::stick::kScenes);
+        return folders;
     }
     // What messages call the disk with the projects folder, and the one `bundle` is saved to: more than one stick can
     // be in, and a project opened from INTERNAL must not seem to blame INTERNAL.

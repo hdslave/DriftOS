@@ -2171,6 +2171,7 @@ private:
         if (ctx_.samples != nullptr)
         {
             auto roots = ctx_.samples->library().roots();
+            c.roots.olderLibraries = std::move(roots.olderLibraries);
             c.roots.externals = std::move(roots.externals);
             c.roots.olderExternals = std::move(roots.olderExternals);
         }

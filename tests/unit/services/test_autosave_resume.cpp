@@ -134,6 +134,47 @@ TEST_CASE("autosave: a copy of edits on an older save is not offered", "[service
     CHECK_FALSE(fs::exists(a2.file()));
 }
 
+TEST_CASE("resume: the last project is found again when another start menu gives its folder another path",
+          "[services][resume][older-data]")
+{
+    const auto dir = scratch("moved");
+    const auto recorded = dir / "was" / "Song.sixteen";
+    const auto now = dir / "now" / "Song.sixteen";
+    const std::vector<fs::path> folders {dir / "none", dir / "other", dir / "now"};
+    edit::CommandBus bus;
+    REQUIRE(saveBundle(bus.project(), recorded).ok());
+    const Resume::Config config {.systemDir = dir / "System", .autosaveDir = dir / "System" / "autosave"};
+    Resume resume(config);
+    REQUIRE(resume.markLoaded(recorded, {2, 5, 9, "seq"}).ok());
+    Autosave autosave(bus, {.folder = config.autosaveDir});
+    autosave.setTarget("Song", recorded);
+    volume(bus, 0, 0, 3);
+    REQUIRE(autosave.writeBlocking().ok());
+    fs::create_directories(now.parent_path());
+    fs::rename(recorded, now);
+    auto other = model::newProject(); // one of the same name with other content is another project
+    other->settings.tempo = 99;
+    REQUIRE(saveBundle(*other, dir / "other" / "Song.sixteen").ok());
+
+    auto d = resume.atStartup(true, folders);
+    CHECK(d.kind == StartupDecision::Kind::Resume);
+    CHECK(d.source == now);
+    CHECK(d.identity == now);
+    CHECK(d.selection == Selection {2, 5, 9, "seq"});
+    CHECK(d.newerAutosave == autosave.file()); // with its unsaved changes
+    CHECK(d.message.empty());
+
+    d = resume.atStartup(true, {dir / "other"});
+    CHECK(d.source == resume.copyBundle());
+    CHECK(d.identity == recorded);
+
+    // A project on another stick waits for that stick.
+    REQUIRE(resume.markLoaded(recorded, {}, now, bundleManifestId(now)).ok());
+    d = resume.atStartup(true, folders);
+    CHECK(d.source == resume.copyBundle());
+    CHECK(d.identity == recorded);
+}
+
 TEST_CASE("resume: the last project reopens with its selection, from its copy when gone", "[services][resume]")
 {
     const auto dir = scratch("resume");

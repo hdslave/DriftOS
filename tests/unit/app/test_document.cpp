@@ -13,6 +13,7 @@
 #include "edit/SetValue.h"
 #include "model/Project.h"
 #include "params/Params.h"
+#include "platform/shared/system/OlderData.h"
 #include "services/library/Locations.h"
 #include "services/store/Bundle.h"
 #include "services/store/FreezeFiles.h"
@@ -225,6 +226,43 @@ TEST_CASE("document: unsaved changes at shutdown come back at the next start", "
     d.start(0);
     CHECK(tempo(d) == 150);
     CHECK_FALSE(d.bus().dirty());
+}
+
+TEST_CASE("document: another launcher's new data folder still opens the last project with its unsaved changes",
+          "[app][document][older-data]")
+{
+    const auto dir = scratch("another-launcher");
+    const auto stick = dir / "stick", bound = dir / "root-data"; // the start menu binds a folder of the stick here
+    fs::create_directories(stick / "driftos-data");
+    fs::create_directory_symlink(stick / "driftos-data", bound);
+    {
+        app::Document d(config(bound / "driftos")); // an earlier version
+        d.start(0);
+        setTempo(d, 101);
+        REQUIRE(d.save().ok());
+        setTempo(d, 150);
+        d.shutdown();
+    }
+    fs::remove(bound);
+    fs::create_directories(stick / "data");
+    fs::create_directory_symlink(stick / "data", bound);
+    const auto data = (bound / "driftos").string();
+    const auto older = platform::shared::olderDataFolders(stick.string(), "driftos", data);
+    REQUIRE(platform::shared::takeOverData(data, older));
+
+    auto options = config(data);
+    options.bootUsbRoot = stick;
+    options.olderData.assign(older.begin(), older.end());
+    app::Document d(options);
+    d.start(0);
+    const auto project = stick / "driftos-data/driftos/Projects/Untitled.sixteen";
+    CHECK(d.startNotice().empty());
+    CHECK(d.bundle() == project); // read and saved where it is
+    CHECK(tempo(d) == 150);
+    CHECK(d.bus().dirty());
+    REQUIRE(d.save().ok());
+    CHECK(services::store::openBundle(project)->project->settings.tempo == 150);
+    CHECK(fs::is_regular_file(stick / "driftos-data/driftos/System/resume.cbor")); // the older folder keeps its own
 }
 
 TEST_CASE("document: resume=0 starts a new project, frame() settles the resume watch", "[app][document]")

@@ -124,11 +124,13 @@ std::optional<Autosave::Header> Autosave::readHeader(const fs::path& copy)
     return h;
 }
 
-std::optional<fs::path> Autosave::newerThan(const fs::path& folder, const std::string& name, const fs::path& bundle)
+std::optional<fs::path> Autosave::newerThan(const fs::path& folder, const std::string& name, const fs::path& bundle,
+                                            const fs::path& before)
 {
     const auto copy = fileFor(folder, name, bundle.empty());
     const auto header = readHeader(copy);
-    if (! header || header->project != bundle || header->base != stampOf(bundle))
+    if (! header || (header->project != bundle && (before.empty() || header->project != before)) ||
+        header->base != stampOf(bundle))
         return std::nullopt;
     std::error_code ec;
     if (! fs::is_regular_file(copy / "manifest.cbor", ec))

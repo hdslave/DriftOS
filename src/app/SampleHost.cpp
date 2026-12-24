@@ -18,7 +18,8 @@ namespace lib = services::library;
 namespace stick = base::stick;
 
 SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
-                       std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot)
+                       std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot,
+                       std::vector<std::filesystem::path> olderLibraries)
     : library_(std::move(library)), bootUsbRoot_(std::move(bootUsbRoot)), bundle_(std::move(bundle)), threadMap_(threads),
       sliceSettings_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesSent_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
@@ -44,7 +45,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
         rendersFolder_ = library_ / stick::kRenders;
     }
     if (! library_.empty())
-        if (auto r = browser_->setRoot(library_, ! bootUsbRoot_.empty()); ! r)
+        if (auto r = browser_->setRoot(library_, ! bootUsbRoot_.empty(), std::move(olderLibraries)); ! r)
             APP_LOG_WARN("samples", "library %s: %s", library_.string().c_str(), r.error().message.c_str());
     if (! bootUsbRoot_.empty())
     {

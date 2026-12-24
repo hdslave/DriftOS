@@ -195,6 +195,9 @@ void Document::imported(TemporaryFolder folder, fs::path bundle)
 std::vector<fs::path> Document::projectFolders() const
 {
     auto folders = stickProjects_;
+    if (! folders.empty())
+        for (const auto& data : config_.olderData)
+            folders.push_back(data / base::stick::kProjects);
     folders.push_back(dataProjectsDir());
     return folders;
 }
@@ -293,7 +296,7 @@ std::vector<std::string> Document::start(double nowMs)
         store::AtomicWriter::recoverLeftovers(folder); // a save the last session did not finish
     for (const auto& copies : {systemDir() / "autosave", systemDir() / "autosave" / "untitled"})
         store::AtomicWriter::recoverLeftovers(copies); // cut off while it replaced a copy
-    const auto d = resume_.atStartup(config_.resume);
+    const auto d = resume_.atStartup(config_.resume, projectFolders());
     startNotice_ = d.message;
     if (! d.setAside.empty())
         startNotice_ += keepSetAside(d.setAside);

@@ -2,7 +2,7 @@
 // between the model and the engine. domain::EngineSync's sample hook asks for a (scene, track) whenever the model's
 // choice may have changed (a project open, a track's sample, a scene copy); TrackSamples loads it on a worker and, on
 // the message thread, the new buffer goes to EngineBridge::installSample (the engine takes its own reference; the old
-// buffer plays until then). Roots: $Lib = the data root (its Samples/, Recordings/, RenderedAudio/), $Bundle = the open project's bundle (asked for per sync).
+// buffer plays until then). Roots: $Lib = the data root (its Samples/, Recordings/, RenderedAudio/) with the earlier ones, $Bundle = the open project's bundle (asked for per sync).
 //
 // The engine's slice maps follow too (SLC-003/004/010): a track's slice table is built from its slice settings
 // (cached at each sync) and the frame count of the buffer it plays, and installed when either changes.
@@ -34,7 +34,8 @@ class SampleHost
 {
 public:
     SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
-               std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot = {});
+               std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot = {},
+               std::vector<std::filesystem::path> olderLibraries = {});
     ~SampleHost();
     const std::filesystem::path& samplesDirectory() const noexcept { return samplesFolder_; }
     std::filesystem::path recordingsDirectory() const;

@@ -197,7 +197,7 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     app::Document::Config dc;
     dc.dataDir = onStick ? root / "data" / "driftos" : root;
     if (onStick)
-        dc.bootUsbRoot = root;
+        dc.bootUsbRoot = root, dc.olderData = {root / "driftos-data" / "driftos"};
     dc.autosave = false;
     app::Document doc(dc);
     (void) doc.start(0);
@@ -229,9 +229,12 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     CHECK(packs[0].name == "Intro");
     if (onStick) // a scene that an earlier version exported is listed too
     {
-        fs::create_directories(dc.dataDir / "Scenes");
-        fs::copy_file(dir / "Scenes" / "Intro.scn", dc.dataDir / "Scenes" / "Older.scn");
-        CHECK(src.scenePacks().size() == 2);
+        for (const auto& data : {dc.dataDir, dc.olderData.front()})
+        {
+            fs::create_directories(data / "Scenes");
+            fs::copy_file(dir / "Scenes" / "Intro.scn", data / "Scenes" / "Older.scn");
+        }
+        CHECK(src.scenePacks().size() == 3);
     }
 
     ok = false;
@@ -1722,6 +1725,7 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     app::Document::Config dc;
     dc.dataDir = devices.front() / "app-data";
     dc.bootUsbRoot = devices.front();
+    dc.olderData = {devices.front() / "driftos-data" / "driftos"};
     dc.autosave = false;
     app::Document booted(dc);
     (void)booted.start(0);
@@ -1732,6 +1736,9 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     const auto older = devices.front() / "Projects" / "Older Set.sixteen"; // 0.0.7 saved here
     fs::create_directories(older.parent_path());
     REQUIRE(services::store::saveBundle(*model::newProject(), older));
+    const auto before = dc.olderData.front() / "Projects" / "Recovered.sixteen"; // the data folder of an older version
+    fs::create_directories(before.parent_path());
+    REQUIRE(services::store::saveBundle(*model::newProject(), before));
     const auto previousExport = devices.front() / "driftos-projects" / "Previous USB Set.sixteen";
     fs::create_directories(previousExport.parent_path());
     REQUIRE(services::store::saveBundle(*model::newProject(), previousExport));
@@ -1749,7 +1756,7 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     REQUIRE(row != rows.end());
     CHECK(std::count_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == exported; }) == 1);
     CHECK(std::any_of(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == previousExport; }));
-    for (const auto& [path, badge] : {std::pair {legacy, "LIBRARY"}, std::pair {older, "OLDER"}})
+    for (const auto& [path, badge] : {std::pair {legacy, "LIBRARY"}, std::pair {older, "OLDER"}, std::pair {before, "OLDER"}})
     {
         REQUIRE(std::ranges::count(rows, path.string(), &gui::screens::ProjectEntry::path) == 1);
         const auto& found = *std::ranges::find(rows, path.string(), &gui::screens::ProjectEntry::path);
