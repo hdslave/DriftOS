@@ -32,7 +32,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     pool_ = std::make_unique<lib::SamplePool>(*workers_);
     browser_ = std::make_unique<lib::SampleLibrary>(*workers_);
     if (! library_.empty())
-        if (auto r = browser_->setRoot(library_); ! r)
+        if (auto r = browser_->setRoot(library_, ! bootUsbRoot_.empty()); ! r)
             APP_LOG_WARN("samples", "library %s: %s", library_.string().c_str(), r.error().message.c_str());
     if (! bootUsbRoot_.empty())
     {
@@ -65,6 +65,12 @@ std::filesystem::path SampleHost::recordingsDirectory() const
 {
     const auto root = bootUsbRoot_.empty() ? library_ : samplesDirectory();
     return root.empty() ? root : root / "Recordings";
+}
+
+std::filesystem::path SampleHost::rendersDirectory() const
+{
+    const auto root = bootUsbRoot_.empty() ? library_ : samplesDirectory();
+    return root.empty() ? root : root / "RenderedAudio";
 }
 
 namespace

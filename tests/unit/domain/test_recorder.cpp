@@ -1328,6 +1328,8 @@ TEST_CASE("A pad played at a pitch (SCALE pad mode) is recorded as the step's NO
     scene.tracks[2].midi.notes[0] = 48; // NOTE
     scene.tracks[2].seq.transpose = 1;  // playback adds it to the step, so it is taken off
     scene.tracks[3].type = model::TrackType::Midi;
+    scene.tracks[1].seq.transpose = 3;
+    scene.patterns[0].setLock({1, 2, LockSlot::Pitch, 4.0});      // would move the note
     scene.patterns[0].setLock({1, 2, LockSlot::Note2, 7.0});      // what step 2 held before the take: its own chord
     scene.patterns[0].setLock({1, 2, LockSlot::MidiLength, 3.0}); // goes (the pad sounded the track's), LENGTH stays
     edit::CommandBus bus(std::move(project));
@@ -1345,6 +1347,7 @@ TEST_CASE("A pad played at a pitch (SCALE pad mode) is recorded as the step's NO
     CHECK(cell(bus, 0, 0, 2, 1).velocity == 90);
     CHECK(lockValue(bus, 2, 1, LockSlot::MidiNote) == 52.0); // 48 + 5 − 1
     CHECK(lockOf(bus, 2, 1, LockSlot::Note2) == nullptr);    // the track's NOTE2–4 play, as the pad sounded them
+    CHECK(lockOf(bus, 2, 1, LockSlot::Pitch) == nullptr);
     CHECK(lockValue(bus, 2, 1, LockSlot::MidiLength) == 3.0);
     REQUIRE(rec.onEvent(pad(2, 5, 100), 0, 0)); // 147: no step can hold it
     CHECK(cell(bus, 0, 0, 2, 5).trig == model::Trig::Off);
@@ -1355,8 +1358,10 @@ TEST_CASE("A pad played at a pitch (SCALE pad mode) is recorded as the step's NO
     CHECK(cell(bus, 0, 0, 3, 1).trig == model::Trig::Full);
     CHECK(lockValue(bus, 3, 1, LockSlot::MidiNote) == 65.0); // the track's NOTE 60 + 5
     CHECK(lockOf(bus, 3, 1, LockSlot::Note2) == nullptr);
-    REQUIRE(rec.onEvent(pad(0, 1, 5), 0, 0)); // a SAMPLE track: its PITCH, as before
+    REQUIRE(rec.onEvent(pad(0, 1, 5), 0, 0)); // a SAMPLE track: its PITCH
     CHECK(lockValue(bus, 0, 1, LockSlot::Pitch) == 5.0);
+    REQUIRE(rec.onEvent(pad(1, 1, 5), 0, 0)); // … less the TRANSPOSE that playback adds
+    CHECK(lockValue(bus, 1, 1, LockSlot::Pitch) == 2.0);
 }
 
 // The bug report: a progression played as chords on several SCALE pads of a MIDI (external synth) or PLUGIN track
@@ -1552,6 +1557,15 @@ TEST_CASE("Foundry drum overdubs keep the hits of previous recording passes", "[
     REQUIRE(rec.onEvent(key(track, 4, 80, 42 - 60), 0, 0));
     CHECK(lockValue(bus, track, 4, LockSlot::MidiNote) == 42.0);
     CHECK(lockValue(bus, track, 4, LockSlot::Note2) == 0.0);
+
+    // A PITCH the step had moved its drums: they stay where they sounded, and the new one lands where it was played.
+    const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {track}, 4};
+    REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(at, LockSlot::Pitch, edit::SetStepLock::Lock {2.0})));
+    rec.update(true, false);
+    REQUIRE(rec.onEvent(key(track, 4, 80, 48 - 60), 0, 0));
+    CHECK(lockValue(bus, track, 4, LockSlot::MidiNote) == 44.0);
+    CHECK(lockValue(bus, track, 4, LockSlot::Note2) == 4.0);
+    CHECK(lockOf(bus, track, 4, LockSlot::Pitch) == nullptr);
 }
 
 TEST_CASE("end to end: a chord on three SCALE pads records all three on MIDI and PLUGIN tracks",
@@ -1618,7 +1632,7 @@ TEST_CASE("end to end: a step entered after a SCALE pad holds what REC stores fo
     };
     constexpr int kDrums = model::scales::kDrumMap, kFoundry = -1;
     const auto c = GENERATE_COPY(values<Case>({
-        {"SAMPLE", TrackType::Sample, {60, 0, 0}, 2, -1, 0, 3, 0, 16},
+        {"SAMPLE", TrackType::Sample, {60, 0, 0}, 2, -1, 0, 3, 5, 16},
         {"MIDI chromatic", TrackType::Midi, {60, 0, 0}, 0, 0, 0, 60, 0, 16},
         {"MIDI past the notes a step holds", TrackType::Midi, {48, 0, 0}, 0, 1, 3, 90, -5, 6}, // 114–119, then none
         {"MIDI DRUM MAP", TrackType::Midi, {60, 4, 7}, kDrums, 0, 0, 60, 0, 15}, // pad 6 is OFF

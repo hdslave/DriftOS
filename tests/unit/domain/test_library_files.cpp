@@ -394,11 +394,13 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
         return files::driveProtection(library, files::DriveKind::Library, library / name).lock;
     };
     for (const auto* name : {"apps/sampler/main", "AUTOEXEC.bin", "BootMenu.ini", "sampler.CONF",
-                             "other-DATA/prefs", "skin-gui", "System Volume Information", ".hdslave-trash",
+                             "other-DATA/prefs", "skin-gui", "driftos-system", "DriftOS-System/Plugins/new.wav",
+                             "sp16app-system/Plugins", "System Volume Information", ".hdslave-trash",
                              "PIONEER DJ SAMPLER/sYstem/resume"})
         CHECK(usb(name) == Tree);
     CHECK(usb("Music/private.conf") == None);
     CHECK(usb("Music/skin-gui") == None);
+    CHECK(usb("Music/kit-system") == None);
     CHECK(usb("PIONEER DJ SAMPLER") == Item);
     for (const auto* name : {"Samples", "Projects", "Midi", "SCENES"})
         CHECK(internal(name) == Item);

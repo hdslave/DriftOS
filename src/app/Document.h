@@ -65,6 +65,7 @@ public:
 
     // Opens what the resume state says (or starts a new project). Returns what happened, for the log.
     std::vector<std::string> start(double nowMs);
+    std::filesystem::path pluginSessionDir() const { return systemDir() / "plugin-session"; } // PluginHost's store
     // UTILITY's AUTOSAVE (UI thread): off stops the timed copies. Leaving still keeps the unsaved changes in one.
     void setAutosave(const AutosaveChoice& choice) noexcept;
     // UI thread, once per frame: observers, autosave, the resume watch.
@@ -126,6 +127,10 @@ public:
     // Before a standby (the POWER key, AUTO STANDBY; app/StandbyHandoff.h): the same writes, made here and each one
     // checked. A failure keeps the project open and unsaved, and the next call writes again (the whole copy).
     base::Result<void> prepareStandby();
+    // Writes the unsaved changes to the recovery copy now, on a worker, without waiting for the autosave interval.
+    // `done` runs on the UI thread: at once when there is nothing to write, else from a later frame(). Ends the resume
+    // watch: being cut off after this is no early exit.
+    void writeRecovery(std::function<void(const base::Result<void>&)> done);
     // File moves and Trash check recovery copies before changing paths or saved references.
     void setFileEditInProgress(bool active);
     bool fileEditInProgress() const noexcept { return fileEditInProgress_; }
@@ -149,6 +154,8 @@ public:
     bool readOnly() const noexcept { return protection_.readOnly; }
     // Empty on a clean open. Damaged projects remain editable, with SAVE AS to a new file only.
     std::string recoveryWarning() const;
+    // Why start() did not open the last project as it was, for the user ("" = it did, or there was none).
+    const std::string& startNotice() const noexcept { return startNotice_; }
     // How many values the last save replaced by their defaults (0 when it failed): values this build does not name (a
     // newer version's) that the file held in the chunks the save rewrote. SAVE says so.
     int replacedByLastSave() const noexcept { return replacedByLastSave_; }
@@ -172,6 +179,8 @@ private:
     base::Result<void> prepareSave(const std::filesystem::path& bundle, bool as,
                                    std::optional<UsbVolume> volume = {});
     base::Result<void> finishSave(bool notify);
+    std::string keepSetAside(const std::filesystem::path& copy) const;
+    void endAutosave(); // before the exit's own writes
     struct SaveRequest // of saveInBackground, until its snapshot is complete
     {
         std::filesystem::path bundle;
@@ -206,6 +215,8 @@ private:
     std::array<int, 1 + base::kScenes> unknownValues_ {};
     int replacedByLastSave_ = 0;
     bool fileEditInProgress_ = false;
+    std::string startNotice_;
+    std::function<void(const base::Result<void>&)> recoveryDone_; // of writeRecovery, while its copy is written
     BeforeSave beforeSave_;
     Companions companions_;
     double startedMs_ = 0;

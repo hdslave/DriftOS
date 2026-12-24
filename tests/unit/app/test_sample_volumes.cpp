@@ -66,9 +66,14 @@ TEST_CASE("sample volumes: the internal disk's and sticks' stock Samples folders
     CHECK(l[1].name == "Samples (USB)");
     CHECK(l[2].root == old / "TORAIZ" / "Samples");
     CHECK(l[2].name == "Samples (USB 2)");
+    fs::create_directories(old / "PIONEER DJ SAMPLER" / "Projects"); // a package was saved to it: its samples stay found
+    CHECK(app::sampleLocations(vols, data)[2].root == old / "TORAIZ" / "Samples");
     CHECK(l[3].alias == "$Ext:MYSTICK");
     CHECK(l[3].root == bare);
     CHECK(l[3].name == "MYSTICK");
+    // SAVE AS PACKAGE makes this folder on such a stick. Its samples stay where projects look for them.
+    fs::create_directories(old / "PIONEER DJ SAMPLER" / "Projects");
+    CHECK(app::sampleLocations(vols, data).at(2).root == old / "TORAIZ" / "Samples");
     vols.back().label = "sda2";
     CHECK(app::volumeDisplayLabel(vols.back()) == "USB 1.2");
     vols.back().label = "sda1 music";
