@@ -147,7 +147,7 @@ public:
             if (p.rollShape != 0)
             {
                 const int gain = base::retrig::stroke(p.rollShape, p.next).velocity;
-                e.velocity = static_cast<std::uint8_t>(std::max(1, (p.velocity * gain + 50) / 100));
+                e.velocity = static_cast<std::uint8_t>(std::clamp((p.velocity * gain + 50) / 100, 1, 127));
             }
             e.semitones = p.semitones;
             e.key = p.key;

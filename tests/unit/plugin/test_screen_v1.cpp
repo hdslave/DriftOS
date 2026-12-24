@@ -173,6 +173,29 @@ TEST_CASE("screen v1: a plug-in with /1 and /2 is hosted through /2", "[plugin][
     CHECK(rc.pageCount() == 2);
 }
 
+TEST_CASE("screen v2: a canvas that comes back after a restart gets the host's whole room", "[plugin][screen][clap-rules]")
+{
+    Hosted h(screen1Fixture(), "test.screen12");
+    auto& fx = info(*h.inst);
+    fx.reset();
+    fx.small2 = true;
+    PluginScreen screen(*h.inst);
+    REQUIRE(screen.open());
+    CHECK((screen.width() == 400 && screen.height() == 200));
+
+    fx.small2 = false; // the screen it has after the restart names no size
+    h.inst->requestRestart();
+    for (std::uint32_t t = 0; t < 8 && h.inst->restarts() == 0; ++t)
+    {
+        h.block();
+        h.inst->idle(t);
+    }
+    REQUIRE(h.inst->restarts() == 1);
+    REQUIRE(screen.frame(1000).size() == 1);
+    CHECK((screen.width() == SIXTEEN_SCREEN_DEFAULT_WIDTH && screen.height() == SIXTEEN_SCREEN_DEFAULT_HEIGHT));
+    fx.reset();
+}
+
 TEST_CASE("remote controls: repeated page requests follow a manual change or a track switch", "[plugin][remote]")
 {
     Hosted h(screen1Fixture(), "test.screen12");

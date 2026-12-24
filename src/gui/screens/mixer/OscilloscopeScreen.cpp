@@ -26,6 +26,7 @@
 #include "gui/screens/mixer/MasterMeterParams.h"
 #include "gui/screens/mixer/MasterMeterParts.h"
 #include "gui/screens/mixer/MasterMeterRamp.h"
+#include "gui/screens/mixer/ScopePace.h"
 #include "gui/screens/mixer/ScopeRing.h"
 #include "gui/screens/mixer/ScopeTrace.h"
 #include "gui/screens/mixer/ScopeView.h"
@@ -40,6 +41,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 namespace gui::screens
 {
@@ -112,15 +114,16 @@ public:
         const auto s = settingsOf(host_);
         const double sinceMs = ctx.nowMs - steppedMs_;
         const double elapsed = std::clamp(sinceMs, 0.0, MasterMeterMotion::kStallMs);
-        const bool frozenArt = s.mode == ScopeMode::XY && now.held;
-        const bool snap = now.first != take_ || s.mode != drawnSettings_.mode ||
-                          (! frozenArt && sinceMs > MasterMeterMotion::kStallMs);
+        // From the start after a while without a picture. On HOLD the picture stands however long that was; only PHASE
+        // is drawn anew there, when a setting changes.
+        const bool taken = now.first != take_;
+        const bool snap = taken || s.mode != drawnSettings_.mode ||
+                          (now.held ? s.mode == ScopeMode::Phase && s != drawnSettings_
+                                    : sinceMs > MasterMeterMotion::kStallMs);
         steppedMs_ = ctx.nowMs;
         take_ = now.first;
         drawnSerial_ = now.serial;
         moving_ = false;
-        if (sinceMs > 0.0 && sinceMs <= MasterMeterMotion::kStallMs)
-            lastFrameSeconds_ = static_cast<float>(sinceMs * 0.001);
         if (snap || ctx.nowMs - readMs_ >= kReadoutMs || now.held != read_.held || now.live != read_.live)
         {
             read_ = now;
@@ -128,15 +131,21 @@ public:
         }
         draw::plotPanel(dl, ctx.palette, kPanel, tokens::radiusM);
         const auto seconds = static_cast<float>(elapsed * 0.001);
-        // 1 FRAME: the measured display frame interval, so the last frame fades below a display level
-        // (1/256) just as the next one is drawn. Before the first measured frame, assume 60 Hz.
-        const auto trail = s.trailSeconds > kScopeTrailFrame
-                               ? s.trailSeconds
-                               : (lastFrameSeconds_ > 0.0f ? lastFrameSeconds_ : static_cast<float>(1.0 / 60.0));
+        // The samples this picture ends at (ScopePace.h); the rest are a later one's. On HOLD they are the same ones in
+        // every view and however long it lasts.
+        View shown = now;
+        shown.total = pace_.step(now.first, now.total, now.rate, ctx.refreshMs > 0.0 ? ctx.refreshMs : ctx.nowMs,
+                                 now.held, taken || (snap && ! now.held));
+        moving_ = ! now.held && pace_.behind(now.total);
+        // 1 FRAME: the refreshes since the last picture, so that its light is below a display level (1/256) just as
+        // this one is drawn.
+        const float trail = s.trailSeconds > kScopeTrailFrame ? s.trailSeconds
+                            : now.held                        ? pace_.refresh()
+                                                              : std::max(pace_.seconds(), pace_.refresh());
         if (s.mode == ScopeMode::Phase || s.mode == ScopeMode::XY)
-            phase(dl, ctx, now, s, seconds, trail, snap);
+            phase(dl, ctx, shown, s, seconds, trail, snap);
         else
-            wave(dl, ctx, now, s, seconds, snap);
+            wave(dl, ctx, shown, s, seconds, snap);
         drawnSettings_ = s;
     }
 
@@ -223,10 +232,10 @@ private:
         const auto& p = ctx.palette;
         const float px = pixelOf(ctx);
         const int columns = std::min(static_cast<int>(std::lround(kPlot.w / px)), ScopeTrace::kMaxColumns);
-        trace_.step(v, {s.seconds, columns, s.trigger});
-        auto& gain = gains_[0]; // one for both lanes
-        glideGain(gain, s, trace_.peak(), kAutoReach, seconds, snap);
         const bool overlay = s.mode == ScopeMode::Overlay;
+        auto& gain = gains_[0]; // one for both lanes
+        trace_.step(v, {s.seconds, columns, s.trigger, gain.linear() * kPlot.h / (overlay ? 2 : 4) / px});
+        glideGain(gain, s, trace_.peak(), kAutoReach, seconds, snap);
         const auto lane = [&](int t) -> RectF {
             constexpr float half = kPlot.h / 2;
             return overlay ? kPlot : RectF {kPlot.x, kPlot.y + static_cast<float>(t) * half, kPlot.w, half};
@@ -358,7 +367,7 @@ private:
         if (ring_.fresh() || ! v.held) // held, the light stays as it is
         {
             const float x = gains_[0].linear(), y = gains_[1].linear();
-            ring_.draw(v, {s.flipX ? -x : x, s.flipY ? -y : y}, seconds, trailSeconds);
+            ring_.draw(v, {s.flipX ? -x : x, s.flipY ? -y : y}, snap ? seconds : pace_.seconds(), trailSeconds);
         }
         moving_ = moving_ || (ring_.glowing() && ! v.held);
         if (xy)
@@ -484,7 +493,7 @@ private:
     mutable std::uint64_t drawnSerial_ = ~0ull, take_ = ~0ull;
     mutable Settings drawnSettings_ {};
     mutable double keptAliveMs_ = -1e18, steppedMs_ = -1e18, readMs_ = -1e18;
-    mutable float lastFrameSeconds_ = 0.0f; // the display's interval, for TRAIL = 1 FRAME
+    mutable ScopePace pace_;
     mutable ScopeTrace trace_;
     mutable ScopeRing ring_;
     mutable MasterMeterRamp ramp_;

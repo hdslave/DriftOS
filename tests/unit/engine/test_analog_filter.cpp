@@ -342,7 +342,7 @@ TEST_CASE("afs.scene: the stock DaveSmith settings resolve to the slot's point",
     CHECK(of(true, AfsRouteMode::Off, 0, -1) == AfsConfig {.active = true, .track = -1});
     CHECK(of(true, AfsRouteMode::Pre, 1, 4) == AfsConfig {.active = true, .track = 4, .postFx = false});
     CHECK(of(false, AfsRouteMode::Post, 0, 4) == AfsConfig {.active = false, .track = 4, .postFx = true});
-    CHECK(of(true, AfsRouteMode::Off, 1, 15) == AfsConfig {.active = true, .track = 15, .postFx = true}); // send mode
+    CHECK(of(true, AfsRouteMode::Off, 1, 15) == AfsConfig {.active = true, .track = -1}); // never set = MASTER
     CHECK(of(true, AfsRouteMode::Pre, 0, 16) == AfsConfig {.active = true, .track = -1});                // out of range
 }
 

@@ -1674,10 +1674,14 @@ TEST_CASE("Without a patch lock the mix goes out before the notes that play with
     r.clear();
     r.play();
     r.blocks(1);
-    const auto at = [&](const std::vector<std::uint8_t>& start) {
-        return std::find_if(r.out.begin(), r.out.end(), [&](const auto& s) {
-            return s.port == 0 && s.bytes.size() >= start.size() && std::equal(start.begin(), start.end(), s.bytes.begin());
-        });
+    const auto at = [&](const std::vector<std::uint8_t>& start)
+    {
+        return std::find_if(r.out.begin(), r.out.end(),
+                            [&](const auto& s)
+                            {
+                                return s.port == 0 && s.bytes.size() >= start.size() &&
+                                       std::equal(start.begin(), start.end(), s.bytes.begin());
+                            });
     };
     REQUIRE(at({0xB0, 7, 90}) != r.out.end());
     REQUIRE(at({0x90}) != r.out.end());
@@ -1686,7 +1690,8 @@ TEST_CASE("Without a patch lock the mix goes out before the notes that play with
     r.e->sequencer().install(0, 0, nullptr);
 }
 
-TEST_CASE("A patch lock at a recall reloads what the synth has only where the recall would", "[midi-program-scope][roll]")
+TEST_CASE("A patch lock at a recall reloads what the synth has only where the recall would",
+          "[midi-program-scope][roll]")
 {
     using Policy = engine::midi_rt::As1SceneProgram;
     const auto policy = GENERATE(Policy::Changed, Policy::Always, Policy::Hold);
@@ -1716,7 +1721,8 @@ TEST_CASE("A patch lock at a recall reloads what the synth has only where the re
     r.e->sequencer().install(0, 0, nullptr);
 }
 
-TEST_CASE("A patch a step chose while its track was muted goes out with the first note after it", "[midi-program-scope][roll]")
+TEST_CASE("A patch a step chose while its track was muted goes out with the first note after it",
+          "[midi-program-scope][roll]")
 {
     model::Pattern pattern;
     for (const int s : {0, 2, 4, 6})

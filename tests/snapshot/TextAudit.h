@@ -157,7 +157,7 @@ inline void rows(std::FILE* f, const gui::GlyphAtlas& atlas, std::string_view sc
         for (std::size_t k = i; k-- > 0;)
         {
             const auto& r = cmds[k];
-            if (r.op == gui::DrawCmd::Op::Text)
+            if (r.op == gui::DrawCmd::Op::Text || r.op == gui::DrawCmd::Op::Fills) // a curve is no panel
                 continue;
             const Box b{r.rect.x * kScale, r.rect.y * kScale, r.rect.right() * kScale, r.rect.bottom() * kScale};
             if (! b.holds(ink, 0.6f))

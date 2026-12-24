@@ -2007,7 +2007,8 @@ TEST_CASE("ribbon.repeat: a late GATE press plays at once and ends with its pad"
         CHECK(kit.step(n, true).empty());
 }
 
-TEST_CASE("ribbon.repeat: a TOGGLE pad stays latched until its first repeat takes the note over", "[ribbon][repeat-gate]")
+TEST_CASE("ribbon.repeat: a TOGGLE pad stays latched until its first repeat takes the note over",
+          "[ribbon][repeat-gate]")
 {
     TrackRoll kit;
     setTrigger(kit, model::TriggerMode::Toggle);
@@ -2060,7 +2061,8 @@ TEST_CASE("ribbon.repeat: STRIP ACTS ON keeps repeating its track after a GATE p
     CHECK(hits >= 1);
 }
 
-TEST_CASE("ribbon.repeat: in the engine, a looped GATE or TOGGLE sample stops with its pad after a repeat", "[ribbon][repeat-gate]")
+TEST_CASE("ribbon.repeat: in the engine, a looped GATE or TOGGLE sample stops with its pad after a repeat",
+          "[ribbon][repeat-gate]")
 {
     const int mode = GENERATE(0, 1, 2); // ONE SHOT, GATE, TOGGLE
     CAPTURE(mode);

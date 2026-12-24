@@ -298,10 +298,9 @@ afs::AfsConfig afsConfigOf(const model::AfsSettings& a) noexcept
 {
     afs::AfsConfig c;
     c.active = a.enabled;
-    const bool master = a.routeMode == model::AfsRouteMode::Master || a.sendTrack < 0 || a.sendTrack >= base::kTracks;
+    const bool master = a.route() == model::AfsRouteMode::Master || a.sendTrack < 0 || a.sendTrack >= base::kTracks;
     c.track = static_cast<std::int8_t>(master ? -1 : a.sendTrack);
-    c.postFx = ! master && (a.routeMode == model::AfsRouteMode::Post ||
-                            (a.routeMode != model::AfsRouteMode::Pre && a.sendMode == 1));
+    c.postFx = ! master && a.route() == model::AfsRouteMode::Post;
     return c;
 }
 } // namespace engine::scene

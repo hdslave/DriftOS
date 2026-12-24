@@ -39,7 +39,8 @@ std::int64_t markOf(const model::Scene& scene, const model::Pattern& pattern, in
         const auto* lock = pattern.lock(step, track, slot);
         return lock != nullptr ? lock->value : own;
     };
-    const auto bits = [](double v, int count) { return std::int64_t {std::clamp(std::lround(v), 0L, (1L << count) - 1)}; };
+    const auto bits = [](double v, int count)
+    { return std::int64_t{std::clamp(std::lround(v), 0L, (1L << count) - 1)}; };
     constexpr LockSlot kNotes[] = {LockSlot::MidiNote, LockSlot::Note2, LockSlot::Note3, LockSlot::Note4};
     std::int64_t mark = pattern.cells[t][static_cast<std::size_t>(step)].empty() ? 0 : 1;
     for (std::size_t i = 0; i < std::size(kNotes); ++i)

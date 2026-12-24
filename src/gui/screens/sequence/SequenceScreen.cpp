@@ -29,14 +29,15 @@
 //     selects a note, another its whole chord (an empty tap adds the step's note at that pitch), a double-tap removes
 //     it, a drag pans the pitches, a drag on the keys' strip zooms them, a tap there refits them. The SELECTOR walks
 //     the notes once one is selected (or from QUANTIZE on to the right) and its push removes the selection; the step
-//     keys select the chords of their bar's steps, then each note. With a chord selected the knobs change all of it. The knobs follow mtslp's opensp (AGPL-3.0-only): AREA (the pads' window of the scale), the
-//     selected note's VELOCITY (else RETRIGGER CNT), RETRIGGER SPD, SHIFT, LENGTH and NOTE. SHIFT moves the selected
-//     note a step per detent, with SHIFT held one tick (1/120 step); without a selection it rotates the whole pattern,
-//     with SHIFT held it transposes every note. SHIFT held also gives ROTATE, CONDITION and PROBABILITY; POLYMETER's
-//     columns are STEP's. A vertical drag on a stem of the velocity lane sets its notes' velocity, or the selected
-//     note's (laneDown). Touch holds the step only in STEP mode. A recorded note's bar grows to the playhead while its
-//     pad or key is held, then takes the held length on release. QUANTIZE applies to the selected note's step, the
-//     targets, else every bar. The roll shows the stored triggers; GENERATE paints the grid only.
+//     keys select the chords of their bar's steps, then each note. With a chord selected the knobs change all of it.
+//     The knobs follow mtslp's opensp (AGPL-3.0-only): AREA (the pads' window of the scale), the selected note's
+//     VELOCITY (else RETRIGGER CNT), RETRIGGER SPD, SHIFT, LENGTH and NOTE. SHIFT moves the selected note a step per
+//     detent, with SHIFT held one tick (1/120 step); without a selection it rotates the whole pattern, with SHIFT held
+//     it transposes every note. SHIFT held also gives ROTATE, CONDITION and PROBABILITY; POLYMETER's columns are
+//     STEP's. A vertical drag on a stem of the velocity lane sets its notes' velocity, or the selected note's
+//     (laneDown). Touch holds the step only in STEP mode. A recorded note's bar grows to the playhead while its pad or
+//     key is held, then takes the held length on release. QUANTIZE applies to the selected note's step, the targets,
+//     else every bar. The roll shows the stored triggers; GENERATE paints the grid only.
 // The pattern's cells and the playing step come from the "sequence" view (SequenceView.h); commands in Commands.md.
 // seq.shift and seq.triggerType have no catalogue row (v1 kept them as parameters): screen-local columns / state.
 #include "gui/screens/sequence/QuantizePopup.h"
@@ -83,7 +84,7 @@ struct BarButtons
 {
     int first = 0, count = 0, available = 0;
 };
-constexpr RectF kModeSwitch{960, 304, 256, 56}; // in the open band between StepGrid (y 288) and StepRuler (y 376)
+constexpr RectF kModeSwitch{872, 298, 384, 68}; // in the open band between StepGrid (y 288) and StepRuler (y 376)
 constexpr RectF kRollPanel{16, 152, 1248, 300}; // ROLL: the piano roll's panel (the switch row below it)
 constexpr RectF kZoomOut{16, 456, 104, 56}, kFit{128, 456, 76, 56}, kZoomIn{212, 456, 104, 56};
 constexpr RectF kRollRange{328, 456, 192, 56}, kRollDone{776, 456, 88, 56};
@@ -219,11 +220,9 @@ bool isLoopColumn(const ColumnSpec* spec) noexcept { return spec == &kLoopColumn
 constexpr const char* kGenPartNames[4] = {"BODY", "ECHO", "GHOST", "HALF"};
 constexpr const char* kGenRouteNames[3] = {"PLAY", "GATE", "ADD"};
 
-constexpr RectF modeSwitch(bool roll, bool noteTrack)
+constexpr RectF modeSwitch(bool roll)
 {
-    if (roll)
-        return kRollSwitch;
-    return noteTrack ? RectF {kRollSwitch.x, kModeSwitch.y, kRollSwitch.w, kModeSwitch.h} : kModeSwitch;
+    return roll ? kRollSwitch : kModeSwitch;
 }
 
 void drawModeSwitch(DrawList& dl, const UiContext& ctx, RectF r, bool genActive, std::uint32_t trackInk,
@@ -300,7 +299,7 @@ public:
         const int genFocus = canRandomize ? 5 : 4;
         if (host_ == nullptr || ! host_->state().shift)
         {
-            const RectF sw = modeSwitch(roll, v.noteTrack);
+            const RectF sw = modeSwitch(roll);
             if (! roll)
                 drawStatus(dl, ctx, v, m, sw);
             drawModeSwitch(dl, ctx, sw, v.generative, m.colour, focus_ == genFocus, v.noteTrack, roll);
@@ -683,7 +682,8 @@ private:
     }
     static int notesOf(const SequenceView& v, int step) noexcept
     {
-        return static_cast<int>(std::ranges::count(v.notes, step, [](const RollNote& n) { return static_cast<int>(n.step); }));
+        return static_cast<int>(
+            std::ranges::count(v.notes, step, [](const RollNote& n) { return static_cast<int>(n.step); }));
     }
 
     void selectNote(int step, int slot) const // the selection mirrors into the targets (columns 1–3, CLEAR)
@@ -725,7 +725,8 @@ private:
     {
         const RollNote* found = nullptr;
         for (const auto& n : view().notes)
-            if (n.note == pitch && (before[static_cast<std::size_t>(n.step)] != n.start || (found == nullptr && n.step == step)))
+            if (n.note == pitch &&
+                (before[static_cast<std::size_t>(n.step)] != n.start || (found == nullptr && n.step == step)))
                 found = &n;
         if (found != nullptr)
             showNote(found->step, chord ? kWholeChord : found->slot);
@@ -835,7 +836,8 @@ private:
         {
             const int next =
                 std::clamp(area() + detents * sc::kMidiAreaStep, sc::kMinMidiAreaDegree, sc::kMaxMidiAreaDegree);
-            host_->values().set(kAreaKey, host_->state().trackScope(), static_cast<float>(next - areaPage() * sc::kPads));
+            host_->values().set(kAreaKey, host_->state().trackScope(),
+                                static_cast<float>(next - areaPage() * sc::kPads));
             return true;
         }
         if (&spec == &kVelocityColumn)
@@ -899,7 +901,8 @@ private:
         std::array<bool, 128> sounded {}; // the step's pitches before
         for (const auto& n : view().notes)
             sounded[n.note] |= n.step == note.step;
-        if (! host_->command({"seq.rollPitch", host_->state().selectedTrack - 1, noteArg(note.step, note.slot), detents}))
+        if (! host_->command(
+                {"seq.rollPitch", host_->state().selectedTrack - 1, noteArg(note.step, note.slot), detents}))
             return;
         for (const auto& n : view().notes)
             if (n.step == note.step && ! sounded[n.note])
@@ -1522,7 +1525,7 @@ private:
             std::snprintf(badge, sizeof badge, "%.*s %d/%d%s%s \xC2\xB7 %s%s%s", static_cast<int>(v.genCell.size()),
                           v.genCell.data(), v.genHits, v.genLength, v.genPart == 0 ? "" : " ", part,
                           kGenRouteNames[std::clamp(v.genRoute, 0, 2)], woggle, burst);
-            dl.fill({StepGrid::kCellX0, sw.y + 16, 5, 24}, m.colour, 2);
+            dl.fill({StepGrid::kCellX0, sw.y + sw.h * 0.5f - 12, 5, 24}, m.colour, 2);
             dl.text(StepGrid::kCellX0 + 16, mid, Align::Left, TextStyleId::Label, ctx.palette.text1, badge);
         }
         if (targets_.any())
@@ -1760,7 +1763,7 @@ private:
         rollDown_ = false; // a popup may have taken the previous lift
         if (tv.noteTrack && ! host_->state().shift) // STEP | ROLL | GENERATE
         {
-            const RectF sw = modeSwitch(roll, tv.noteTrack);
+            const RectF sw = modeSwitch(roll);
             if (const int seg = segmentAt(sw, 3, x, y); seg >= 0)
             {
                 lastTapMs_ = -10000;

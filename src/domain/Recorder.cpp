@@ -51,8 +51,8 @@ double inSteps(int offset48) noexcept
     return static_cast<double>(offset48) / model::musictime::kOffsetsPerStep;
 }
 
-// Where a note track's hit plays, in 1/16 notes after its step's grid point: as it was played, or on PAD QUANTIZE's line.
-// On the loop's first step (`opens`) one less than half a 1/48 step early is on it: PLAY could not start with it.
+// Where a note track's hit plays, in 1/16 notes after its step's grid point: as it was played, or on PAD QUANTIZE's
+// line. On the loop's first step (`opens`) one less than half a 1/48 step early is on it: PLAY could not start with it.
 double startOf(const engine::EngineEvent& e, bool opens) noexcept
 {
     const double at = grained(static_cast<double>(e.plays));
@@ -60,7 +60,8 @@ double startOf(const engine::EngineEvent& e, bool opens) noexcept
 }
 int offsetBefore(double at) noexcept // the OFF SET (1/48 step) at or just before `at`; the notes hold the rest
 {
-    return std::clamp(static_cast<int>(std::floor(at * model::musictime::kOffsetsPerStep + 1e-6)), -kMaxOffset, kMaxOffset);
+    return std::clamp(static_cast<int>(std::floor(at * model::musictime::kOffsetsPerStep + 1e-6)), -kMaxOffset,
+                      kMaxOffset);
 }
 
 std::optional<Take> takeOf(const engine::EngineEvent& e) noexcept // PAD QUANTIZE moved the hit
@@ -410,8 +411,8 @@ bool Recorder::Chord::isOn(const model::Pattern& pat, int step, int track, bool 
     return holds(0, root);
 }
 
-// The keys' own starts after the step's OFF SET, and where a quantized one was played. The notes the track adds to a pad
-// (its NOTE2–8) start with the first key.
+// The keys' own starts after the step's OFF SET, and where a quantized one was played. The notes the track adds to a
+// pad (its NOTE2–8) start with the first key.
 void Recorder::writeStarts(const edit::StepAt& at, const Chord& sorted, int offset48)
 {
     const auto t = static_cast<std::size_t>(at.track.value());

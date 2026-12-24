@@ -125,7 +125,8 @@ public:
         {
             const auto slot = slotOf(g.keys[index(i)]);
             g.velocities[index(i)] = static_cast<std::uint8_t>(a.own.velocity(slot, a.velocity));
-            if (const int own = a.own.lengths[slot]; own != 0 && (g.lengths[index(i)] == 0 || own < g.lengths[index(i)]))
+            if (const int own = a.own.lengths[slot];
+                own != 0 && (g.lengths[index(i)] == 0 || own < g.lengths[index(i)]))
                 g.lengths[index(i)] = own;
         }
         g.count = count;

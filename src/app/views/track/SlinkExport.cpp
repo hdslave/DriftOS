@@ -1,6 +1,6 @@
 // EXPORT TO PIANO ROLL (PLUGIN menu, SHIFT + push on Slink): Slink's own line as steps of the pattern on screen
-// (domain/Slink.h; from mtslp's DriftOS fork). Options, then a summary to confirm: the steps are one undo step. The plan
-// is made for the summary and dropped if the project, the track or its plug-in changed before EXPORT.
+// (domain/Slink.h; from mtslp's DriftOS fork). Options, then a summary to confirm: the steps are one undo step. The
+// plan is made for the summary and dropped if the project, the track or its plug-in changed before EXPORT.
 #include "app/PluginHost.h"
 #include "app/views/track/SlinkReader.h"
 #include "app/views/track/TrackShared.h"

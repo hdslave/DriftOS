@@ -52,12 +52,19 @@ constexpr std::string_view kGenFreeRateLabels[] = {
     "0.67 Hz", "0.80 Hz", "1.00 Hz", "1.25 Hz", "1.50 Hz", "2.00 Hz", "2.50 Hz", "3.00 Hz",
     "4.00 Hz", "5.00 Hz", "6.00 Hz", "8.00 Hz", "10.0 Hz", "12.0 Hz", "16.0 Hz", "20.0 Hz"};
 static_assert(std::size(kGenFreeRateLabels) == model::kGenFreeHz.size());
-constexpr auto kGenCellLabels = [] {
+constexpr auto kGenCellLabels = []
+{
+    // model::genRhythm()'s order. GCC's sanitizer build cannot compare its pointer with nullptr in a constant.
     std::array<std::string_view, model::kGenCells> labels {};
+    labels.fill("RANDOM");
     labels.front() = "EUCLID";
-    for (std::size_t i = 0; i < model::kGenRhythms.size(); ++i)
-        labels[i + 1] = model::kGenRhythms[i].name;
-    labels.back() = "RANDOM";
+    std::size_t cell = 1;
+    for (const auto& rhythm : model::kGenRhythms)
+    {
+        if (cell == static_cast<std::size_t>(model::kGenCellRandom))
+            ++cell;
+        labels[cell++] = rhythm.name;
+    }
     return labels;
 }();
 constexpr std::string_view kConditionLabels[] = {
@@ -394,6 +401,31 @@ GenCellPreview genCellPreview(int cell) noexcept
     if (const auto* rhythm = model::genRhythm(cell))
         return {rhythm->steps, rhythm->hits};
     return {};
+}
+
+std::span<const std::string_view> genRegions() noexcept
+{
+    return model::kGenRegions;
+}
+
+std::span<const std::uint8_t> genRegionCells(int region) noexcept
+{
+    const auto r = static_cast<std::size_t>(std::clamp(region, 0, static_cast<int>(model::kGenRegions.size()) - 1));
+    const auto& library = model::kGenLibrary;
+    return std::span{library.cells}.subspan(library.starts[r], std::size_t{library.starts[r + 1]} - library.starts[r]);
+}
+
+int genCellRegion(int cell) noexcept
+{
+    const auto* rhythm = model::genRhythm(cell);
+    return rhythm != nullptr ? static_cast<int>(rhythm->region) : 0;
+}
+
+int genCellTurn(int cell, int detents) noexcept
+{
+    const auto& library = model::kGenLibrary;
+    const int from = library.places[static_cast<std::size_t>(std::clamp(cell, 0, model::kGenCells - 1))];
+    return library.cells[static_cast<std::size_t>(std::clamp(from + detents, 0, model::kGenCells - 1))];
 }
 
 // ---- ParamSpec

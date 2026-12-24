@@ -140,7 +140,8 @@ void modeLamps(const ModeLamps& m, LampFrame& f) noexcept
     const LampState playBlink {LampMode::BlinkSlow, lampcolour::green, 0};
     f[Control::Rec] = m.recWaiting ? recBlink : m.recArmed ? on(lampcolour::red) : dim(lampcolour::red);
     f[Control::Play] = m.paused ? playBlink : lit(m.playing, lampcolour::green);
-    f[Control::Stop] = m.playing || m.paused || m.recWaiting ? dim(lampcolour::white) : on(lampcolour::white); // stopped
+    f[Control::Stop] =
+        m.playing || m.paused || m.recWaiting ? dim(lampcolour::white) : on(lampcolour::white); // stopped
     f[Control::Scene] = lit(m.sceneMode, lampcolour::white);
     f[Control::Pattern] = lit(m.patternMode, lampcolour::white);
     f[Control::StripHold] = lit(m.hold, lampcolour::white);

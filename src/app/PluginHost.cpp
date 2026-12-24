@@ -10,8 +10,11 @@
 #include "base/os/Process.h"
 #include "base/os/Time.h"
 #include "domain/FxEdits.h"
+#include "domain/ParamReferences.h"
 #include "domain/PluginState.h"
 #include "edit/CommandBus.h"
+#include "gui/core/PluginLabel.h"
+#include "model/DrumPads.h"
 #include "model/PluginMotion.h"
 #include "model/PluginStates.h"
 #include "model/Project.h"
@@ -112,6 +115,17 @@ bool PluginHost::sameProject()
     held_.clear(); // the project before's (never saved): it went with it
     return false;
 }
+
+// What was last read of the instrument at a place.
+struct PluginHost::TrackInstrument
+{
+    std::string plugin;                           // the plug-in at that place when it was last looked at
+    bool announce = false;                        // the player just chose it: say so when it hears LINE IN
+    bool wantsPads = false;                       // the player chose it, and no names have reached the pads yet
+    const plugin::clap::Instance* read = nullptr; // the instance and the reading `map` is from
+    std::uint32_t serial = 0;
+    model::MidiScale map;
+};
 
 PluginHost::~PluginHost()
 {
@@ -435,6 +449,85 @@ plugin::clap::Instance* PluginHost::liveInsert(int scene, int track, int insert)
         return tracks_.live(scene, track) ? &tracks_.node(scene, track)->instance() : nullptr;
     const int slot = engine::fxbank::insertSlot(track, insert);
     return fx_.live(scene, slot) ? &fx_.node(scene, slot)->instance() : nullptr;
+}
+
+void PluginHost::clearParams(int scene)
+{
+    if (scene < 0 || scene >= base::kScenes)
+        return;
+    const auto take = [&](plugin::clap::Instance* inst, const domain::plugins::PluginPlace& place) {
+        if (inst == nullptr)
+            return;
+        for (const auto& c : inst->takeParamClears())
+            if (auto change = domain::plugins::clearParamReferences(
+                    bus_.project(), place, inst->info().id, c.id,
+                    {(c.flags & CLAP_PARAM_CLEAR_AUTOMATIONS) != 0, (c.flags & CLAP_PARAM_CLEAR_MODULATIONS) != 0,
+                     (c.flags & CLAP_PARAM_CLEAR_ALL) != 0}))
+                bus_.execute(std::move(change));
+    };
+    for (int t = 0; t < base::kTracks; ++t)
+        for (int insert = -1; insert < base::kInsertsPerTrack; ++insert)
+            take(liveInsert(scene, t, insert),
+                 {scene, t, insert < 0 ? std::nullopt : std::optional(base::insertFxSlot(insert))});
+    for (int slot = engine::fxbank::kSendSlot; slot < engine::fxbank::kFxSlots; ++slot)
+        if (fx_.live(scene, slot))
+            take(&fx_.node(scene, slot)->instance(), {scene, 0, engine::fxbank::busAddress(slot)});
+}
+
+void PluginHost::trackPluginChosen(int scene, int track)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return;
+    auto& pads = instruments_[scene * base::kTracks + track];
+    pads = {};
+    pads.plugin = bus_.project().scenes[scene].tracks[track].plugin.id;
+    pads.announce = pads.wantsPads = true;
+}
+
+const model::MidiScale* PluginHost::padMap(int scene, int track) const
+{
+    const auto at = instruments_.find(scene * base::kTracks + track);
+    if (at == instruments_.end() || at->second.map == model::MidiScale {} ||
+        at->second.plugin != bus_.project().scenes[scene].tracks[track].plugin.id)
+        return nullptr;
+    return &at->second.map;
+}
+
+void PluginHost::readInstruments(int scene)
+{
+    if (scene < 0 || scene >= base::kScenes)
+        return;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto& track = bus_.project().scenes[scene].tracks[t];
+        const auto* inst = liveInsert(scene, t, -1);
+        if (inst == nullptr || track.type != model::TrackType::Plugin || inst->info().id != track.plugin.id ||
+            model::drums::isFoundry(track)) // (Foundry's pads come with the choice: domain::plugins::setTrackPlugin)
+            continue;
+        auto& pads = instruments_[scene * base::kTracks + t];
+        if (pads.plugin != track.plugin.id)
+        {
+            pads = {};
+            pads.plugin = track.plugin.id;
+        }
+        if (std::exchange(pads.announce, false) && notice_ && inst->ports().mainIn >= 0)
+            notice_(std::string(gui::pluginName(track.plugin.id, track.plugin.name)) + " HEARS LINE IN");
+        if (pads.read == inst && pads.serial == inst->noteNamesSerial())
+            continue;
+        pads.read = inst;
+        pads.serial = inst->noteNamesSerial();
+        std::vector<model::drums::NamedKey> keys;
+        for (const auto& n : inst->noteNames())
+            keys.push_back({n.key, n.name});
+        auto map = model::drums::namedPadMap(track.plugin.name, keys);
+        const auto was = std::exchange(pads.map, map);
+        if (keys.empty())
+            domain::plugins::followPadMap(bus_, scene, t, was, map);
+        else if (std::exchange(pads.wantsPads, false))
+            domain::plugins::givePadMap(bus_, scene, t, map);
+        else
+            domain::plugins::followPadMap(bus_, scene, t, was, map);
+    }
 }
 
 void PluginHost::takeMotion(int scene, const Moved& moved)
@@ -1098,6 +1191,7 @@ void PluginHost::frame(std::uint32_t nowMs, int currentScene, int queuedScene)
                     m = {};
                 }
         }
+        instruments_.clear();
         project_ = bus_.generation();
         adopted_ = false;
     }
@@ -1114,6 +1208,13 @@ void PluginHost::frame(std::uint32_t nowMs, int currentScene, int queuedScene)
     reconcile();
     fx_.idle(nowMs);
     tracks_.idle(nowMs); // and the bridge's collect
+    clearParams(currentScene);
+    readInstruments(currentScene);
+    if (queuedScene != currentScene)
+    {
+        clearParams(queuedScene);
+        readInstruments(queuedScene);
+    }
     if (nowMs - savedMs_ >= opt_.autosaveMs)
     {
         savedMs_ = nowMs;

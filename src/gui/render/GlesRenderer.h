@@ -4,7 +4,8 @@
 //
 // Drawing: the whole DrawList becomes one vertex array and one glDrawArrays per frame (one more per image). Rounded
 // rectangles and their outlines are quads whose fragment shader evaluates a rounded-box signed distance (anti-aliased,
-// any radius); glyphs are quads sampling the 8-bit atlas (an ALPHA texture); an image (DrawCmd::Op::Image) is a quad
+// any radius), many of them in one command (DrawCmd::Op::Fills) with quads no larger than the pixels they can reach;
+// glyphs are quads sampling the 8-bit atlas (an ALPHA texture); an image (DrawCmd::Op::Image) is a quad
 // sampling an RGBA texture (nearest, as the soft path), uploaded when its serial changes — only its dirty rectangles
 // when the texture holds the serial before. A persistent image (static theme art) keeps a texture of its own, up to
 // eight, the least recently drawn replaced first; every other image shares one. Client-side vertex arrays, no

@@ -188,16 +188,6 @@ bool stockDropsSteps(const model::Pattern& p)
            });
 }
 
-// The analog filter's route is OFF in a scene that never used it. Stock makes it MASTER in every scene that is selected
-// in the first project after power-on.
-bool routeOff(const model::AfsSettings& afs) { return afs.routeMode == model::AfsRouteMode::Off; }
-
-// A scene without settings of its own is exported with the project's.
-const model::AfsSettings& afsOf(const model::Project& project, std::size_t scene)
-{
-    return project.scenes[scene].afs ? *project.scenes[scene].afs : project.settings.afs;
-}
-
 // Whether `stock`, the project as read from a stock file, has stock firmware's replacement for a value of `project`.
 bool replacedByStock(const model::Project& project, const model::Project& stock)
 {
@@ -205,8 +195,6 @@ bool replacedByStock(const model::Project& project, const model::Project& stock)
     forEachStockRewrite(project, stock, [&found](const auto& a, const auto& b, const auto&) {
         found = found || a != b;
     });
-    for (std::size_t s = 0; s < project.scenes.size() && ! found; ++s)
-        found = routeOff(afsOf(project, s)) && ! routeOff(afsOf(stock, s));
     for (std::size_t s = 0; s < project.scenes.size() && ! found; ++s)
         for (std::size_t p = 0; p < project.scenes[s].patterns.size() && ! found; ++p)
             found = stockStepsEmpty(stock.scenes[s].patterns[p]) && ! stockStepsEmpty(project.scenes[s].patterns[p]);
@@ -460,8 +448,9 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
             pattern.printedGenerator = source.printedGenerator;
             pattern.printedStepLfo = source.printedStepLfo;
         }
-        // Every lock the stock file has no word for on its track's kind, and a LENGTH it has only a quarter step for. The
-        // sidecar's own tracks do not repeat the kind, so a restore takes it from the project read from the stock file.
+        // Every lock the stock file has no word for on its track's kind, and a LENGTH it has only a quarter step for.
+        // The sidecar's own tracks do not repeat the kind, so a restore takes it from the project read from the stock
+        // file.
         const auto& kinds = restore ? to.tracks : from.tracks;
         for (auto lock : source.locks)
         {
@@ -559,8 +548,8 @@ void asStockSaves(model::Project& project)
                 clearStockSteps(pattern);
         single(scene.sendFx);
         single(scene.masterFx);
-        if (scene.afs && routeOff(*scene.afs))
-            scene.afs->routeMode = model::AfsRouteMode::Master;
+        if (scene.afs) // earlier exports say OFF: stock changes it in scenes selected in the first project after power-on
+            scene.afs->routeMode = scene.afs->route();
         for (auto& track : scene.tracks)
         {
             leaf(track.playback.sample);
@@ -675,7 +664,6 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     {
         alone = std::make_unique<model::Project>();
         alone->scenes.front() = project.scenes[static_cast<std::size_t>(sourceScene)];
-        alone->settings.afs = project.settings.afs;
     }
     const auto& ours = alone ? *alone : project;
     if (! repacked && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
@@ -689,9 +677,6 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     // This app's values of the settings a stock save replaces. Earlier releases ignore them and the second hash.
     auto own = std::make_unique<model::Project>();
     forEachStockRewrite(ours, *own, [](const auto& value, auto& kept, const auto&) { kept = value; });
-    for (std::size_t s = 0; s < ours.scenes.size(); ++s)
-        if (routeOff(afsOf(ours, s)))
-            own->scenes[s].afs = afsOf(ours, s);
     for (std::size_t s = 0; s < ours.scenes.size(); ++s)
         for (std::size_t p = 0; p < ours.scenes[s].patterns.size(); ++p)
             if (const auto& pattern = ours.scenes[s].patterns[p]; stockDropsSteps(pattern))
@@ -929,9 +914,6 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
             if (replaced(ours) != ours && value == replaced(ours))
                 value = ours;
         });
-        for (std::size_t s = 0; s < project.scenes.size(); ++s)
-            if (project.scenes[s].afs && own->scenes[s].afs)
-                project.scenes[s].afs = own->scenes[s].afs;
         for (std::size_t s = 0; s < project.scenes.size(); ++s) // an older package's falling saw, see asStockReads
             for (std::size_t t = 0; t < project.scenes[s].tracks.size(); ++t)
                 if (auto& shape = project.scenes[s].tracks[t].lfo.shape;

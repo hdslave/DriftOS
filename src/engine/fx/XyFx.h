@@ -3,11 +3,11 @@
 // It sounds while it is played: a finger on the pad (Touch), the touch strip in XY mode (Strip on; position 0–127 = X
 // and Y together along the diagonal, contact = touch), or for kNudgeSeconds after X or Y changed without a touch (a
 // knob). Released, it fades out to the dry bus over RELEASE (0 = kFadeSeconds; the effect keeps running meanwhile, so a
-// reverb or a delay rings out) — unless HOLD is on: then the last position keeps sounding until HOLD goes off (the touch
-// strip's own HOLD key does the same for a lift of the strip, apart from this HOLD). Engaging
-// is a kFadeSeconds crossfade from the dry bus; DRY / WET (Mix) scales the effect's share on top of the effect's own
-// MIX knob. The effects' options (FILTER TYPE / SLOPE, DELAY SYNC) arrive as XyField::Option. Silent and settled,
-// the effect is disabled (no processing, its tails dropped) and the hook only measures the bus.
+// reverb or a delay rings out) — unless HOLD is on: then the last position keeps sounding until HOLD goes off (the
+// touch strip's own HOLD key does the same for a lift of the strip, apart from this HOLD). Engaging is a kFadeSeconds
+// crossfade from the dry bus; DRY / WET (Mix) scales the effect's share on top of the effect's own MIX knob. The
+// effects' options (FILTER TYPE / SLOPE, DELAY SYNC) arrive as XyField::Option. Silent and settled, the effect is
+// disabled (no processing, its tails dropped) and the hook only measures the bus.
 // MARBLE carries a pad flick through the wet fade. GRAVITY adds a downward pull, ZERO sustains a straight
 // throw without HOLD until caught or switched off. With HOLD on, changing the effect keeps a rolling marble
 // in motion; without HOLD the change catches it and releases.

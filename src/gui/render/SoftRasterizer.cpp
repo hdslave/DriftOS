@@ -88,6 +88,10 @@ public:
             case DrawCmd::Op::Image:
                 image(c);
                 break;
+            case DrawCmd::Op::Fills:
+                for (const auto& bar : list.barsOf(c))
+                    fill(bar.rect, 0, bar.argb);
+                break;
             }
         }
     }

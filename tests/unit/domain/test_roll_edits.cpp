@@ -1,6 +1,6 @@
 // domain/RollEdits: QUANTIZE puts the roll's notes on a grid and ORIGINAL brings back where each was played; SHIFT and
-// NOTE move one note, out of its chord and into another, or a whole chord; TRANSPOSE moves them all. What a step already plays is never
-// replaced, and every edit undoes to the exact pattern.
+// NOTE move one note, out of its chord and into another, or a whole chord; TRANSPOSE moves them all. What a step
+// already plays is never replaced, and every edit undoes to the exact pattern.
 #include "domain/RollEdits.h"
 
 #include "domain/StepChord.h"
@@ -250,7 +250,8 @@ TEST_CASE("roll: every grid and swing takes each note to its nearest line, and O
                 CHECK(std::abs(n->at) < 120.0 * 47.5 / 48.0);
                 const double time = n->step * 120 + n->at, from = was.step * 120 + was.at;
                 const double late = swing * grid / 200.0;
-                const auto offLine = [&](double t, double shift) { return std::abs(std::remainder(t - shift, 2.0 * grid)); };
+                const auto offLine = [&](double t, double shift)
+                { return std::abs(std::remainder(t - shift, 2.0 * grid)); };
                 CHECK(std::min(offLine(time, 0.0), offLine(time, grid + late)) <= 0.5); // half ticks
                 CHECK(std::abs(std::remainder(time - from, 32.0 * 120)) <= grid / 2.0 + std::abs(late) + 0.5);
             }
@@ -620,7 +621,8 @@ TEST_CASE("roll: QUANTIZE takes a note at the loop's end to its start, whatever 
     CHECK(places(bus) == Places {{6, 60, 100}});
 }
 
-TEST_CASE("roll: an AS-1 step with STRUM is an arpeggio: its notes move on their own, and none is lost", "[domain][roll]")
+TEST_CASE("roll: an AS-1 step with STRUM is an arpeggio: its notes move on their own, and none is lost",
+          "[domain][roll]")
 {
     edit::CommandBus bus;
     trk(bus).type = model::TrackType::As1;

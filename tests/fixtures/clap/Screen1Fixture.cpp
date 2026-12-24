@@ -199,6 +199,18 @@ const sixteen_plugin_screen_t kScreen2{sizeof(sixteen_plugin_screen_t),
                                        nullptr,
                                        nullptr,
                                        nullptr};
+// The same screen at a size of its own.
+const sixteen_plugin_screen_t kSmallScreen2 = []
+{
+    auto small = kScreen2;
+    small.preferred_size = [](const void*, std::uint16_t* w, std::uint16_t* h)
+    {
+        *w = 400;
+        *h = 200;
+        return true;
+    };
+    return small;
+}();
 
 // ---- org.sixteen.sample-menu/1 ----
 bool askMenu(std::uint32_t target, const char* label, const char* current, const char* types)
@@ -252,7 +264,7 @@ const void* getExtension(const clap_plugin_t* p, const char* id)
     if (std::strcmp(id, SIXTEEN_EXT_SCREEN_V1) == 0)
         return &kScreen1;
     if (std::strcmp(id, SIXTEEN_EXT_SCREEN) == 0 && static_cast<Plugin*>(p->plugin_data)->both)
-        return &kScreen2;
+        return gInfo.small2 ? &kSmallScreen2 : &kScreen2;
     if (std::strcmp(id, SIXTEEN_EXT_SAMPLE_MENU) == 0)
         return &kSampleMenu;
     if (std::strcmp(id, SCREEN1_EXT_INTROSPECT) == 0)

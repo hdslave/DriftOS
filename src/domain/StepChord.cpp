@@ -17,7 +17,7 @@ namespace
 constexpr double kPerStep = model::musictime::kOffsetsPerStep;
 constexpr int kMaxOffset = model::musictime::kMaxOffset;
 constexpr int kMaxNote = 119;      // NOTE's highest key
-constexpr double kMaxDelay = 5.0;  // a note's own delay, 1/16 notes: from an early OFF SET to the end of a 1/4 note step
+constexpr double kMaxDelay = 5.0; // a note's own delay, 1/16 notes: from an early OFF SET to the end of a 1/4 note step
 
 void lock(model::Pattern& p, int step, int track, model::LockSlot slot, double value)
 {
@@ -49,7 +49,8 @@ void storeStarts(model::Pattern& p, int track, int step, std::span<const ChordNo
     {
         const bool inherits = offset == 0 && trackOffset != 0; // a plain 0 would play at the track's OFF SET
         p.clearLock(step, track, model::LockSlot::Offset);
-        p.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)].offset = static_cast<std::int8_t>(offset);
+        p.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)].offset =
+            static_cast<std::int8_t>(offset);
         if (inherits)
             lock(p, step, track, model::LockSlot::Offset, 0.0);
     }
@@ -61,8 +62,8 @@ void storeStarts(model::Pattern& p, int track, int step, std::span<const ChordNo
         const bool moved = n.take && (n.take->step != 0 || grain(n.take->at) != grain(n.at));
         if (delay == 0.0 && ! moved)
             continue;
-        model::StepLock own {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(track),
-                             model::kNoteDelaySlots[static_cast<std::size_t>(n.slot)], delay, model::LockChange::Revert};
+        model::StepLock own{static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(track),
+                            model::kNoteDelaySlots[static_cast<std::size_t>(n.slot)], delay, model::LockChange::Revert};
         if (moved)
         {
             own.takeAt = static_cast<std::int16_t>(grain(n.take->at));
@@ -164,8 +165,8 @@ const ChordNote* StepChord::bySlot(int slot) const noexcept
 void StepChord::remove(int pitch) noexcept
 {
     auto* end = notes.data() + count;
-    count = static_cast<int>(std::remove_if(notes.data(), end, [pitch](const ChordNote& n) { return n.pitch == pitch; }) -
-                             notes.data());
+    count = static_cast<int>(
+        std::remove_if(notes.data(), end, [pitch](const ChordNote& n) { return n.pitch == pitch; }) - notes.data());
 }
 
 bool StepChord::add(const ChordNote& n) noexcept

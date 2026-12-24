@@ -11,6 +11,7 @@
 #include <clap/ext/audio-ports.h>
 #include <clap/ext/latency.h>
 #include <clap/ext/log.h>
+#include <clap/ext/note-name.h>
 #include <clap/ext/note-ports.h>
 #include <clap/ext/params.h>
 #include <clap/ext/preset-load.h>
@@ -121,7 +122,19 @@ struct HostCallbacks
     {
         if (auto* i = main(h, "params.clear"))
         {
-            // The app has no persistent automation or modulation assignments to CLAP parameter IDs.
+            constexpr clap_param_clear_flags kKnown =
+                CLAP_PARAM_CLEAR_ALL | CLAP_PARAM_CLEAR_AUTOMATIONS | CLAP_PARAM_CLEAR_MODULATIONS;
+            if ((flags & kKnown) == 0)
+                return;
+            try
+            {
+                i->paramClears_.push_back({id, flags & kKnown}); // what the project holds: the app's (takeParamClears)
+            }
+            catch (...)
+            {
+                APP_LOG_ERROR("clap", "%s: could not clear a parameter's references", i->info_.id.c_str());
+                return;
+            }
             if ((flags & CLAP_PARAM_CLEAR_ALL) == 0)
                 return;
             i->rescanParams_.store(true, std::memory_order_release);
@@ -178,6 +191,13 @@ struct HostCallbacks
     {
         if (auto* i = main(h, "note_ports.rescan"))
             i->rescanNotePorts_.store(true, std::memory_order_release);
+    }
+
+    // ---- note-name ----
+    static void noteNamesChanged(const clap_host_t* h) noexcept
+    {
+        if (auto* i = main(h, "note_name.changed"))
+            i->noteNamesChanged_.store(true, std::memory_order_release);
     }
 
     // ---- tail ----
@@ -280,6 +300,7 @@ struct HostCallbacks
         static const clap_host_latency_t kLatency {&latencyChanged};
         static const clap_host_audio_ports_t kPorts {&portsFlagSupported, &portsRescan};
         static const clap_host_note_ports_t kNotePorts {&supportedDialects, &notePortsRescan};
+        static const clap_host_note_name_t kNoteNames {&noteNamesChanged};
         static const clap_host_tail_t kTail {&tailChanged};
         static const clap_host_timer_support_t kTimers {&registerTimer, &unregisterTimer};
         static const clap_host_preset_load_t kPresets {&presetError, &presetLoaded};
@@ -305,6 +326,8 @@ struct HostCallbacks
             return &kPorts;
         if (is(CLAP_EXT_NOTE_PORTS))
             return &kNotePorts;
+        if (is(CLAP_EXT_NOTE_NAME))
+            return &kNoteNames;
         if (is(CLAP_EXT_TAIL))
             return &kTail;
         if (is(CLAP_EXT_TIMER_SUPPORT))

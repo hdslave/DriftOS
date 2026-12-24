@@ -34,7 +34,8 @@ inline constexpr int kOriginalTiming = 0;
 // QUANTIZE: each note that sounds on `steps` goes to the nearest line of `gridTicks` (480 to the quarter note), the
 // later of two as near. The lines start with the track's loop and keep their note value at every RATE; past the loop's
 // end is its start. swingPercent −50…+50 moves every odd line by swing% × grid / 2. A note remembers where it was
-// played (model::StepLock::takeAt), and another QUANTIZE starts from there. kOriginalTiming brings the notes back to it.
+// played (model::StepLock::takeAt), and another QUANTIZE starts from there. kOriginalTiming brings the notes back to
+// it.
 QuantizeResult quantizeNotes(edit::CommandBus&, TrackPattern, base::StepMask steps, int gridTicks, int swingPercent,
                              int maxSteps = base::kStepsPerPattern);
 
@@ -43,8 +44,8 @@ QuantizeResult quantizeNotes(edit::CommandBus&, TrackPattern, base::StepMask ste
 bool moveNoteSteps(edit::CommandBus&, TrackPattern, RollPlace note, int steps, int maxSteps = base::kStepsPerPattern);
 bool moveNoteTicks(edit::CommandBus&, TrackPattern, RollPlace note, int ticks, int maxSteps = base::kStepsPerPattern);
 
-// NOTE: the note by semitones; the step's other notes keep their pitches, and it steps over those. A whole chord goes as
-// far as all its notes have room.
+// NOTE: the note by semitones; the step's other notes keep their pitches, and it steps over those. A whole chord goes
+// as far as all its notes have room.
 bool moveNotePitch(edit::CommandBus&, TrackPattern, RollPlace note, int semitones);
 // Every note of the track in the pattern as it plays, by the same interval: as far as all of them have room.
 bool transposeNotes(edit::CommandBus&, TrackPattern, int semitones, int maxSteps = base::kStepsPerPattern);

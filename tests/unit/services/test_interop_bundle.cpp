@@ -348,9 +348,10 @@ TEST_CASE("prj bundle: a step whose notes stayed the same in another program kee
     source->scenes[0].tracks[kChords].type = model::TrackType::Midi;
     source->scenes[0].tracks[kChords].name = "KEYS";
     source->scenes[2].tracks[kChords] = source->scenes[0].tracks[kChords];
-    const std::vector<std::pair<LockSlot, double>> own {
-        {LockSlot::NoteVel1, 0.5}, {LockSlot::NoteVel2, 0.75}, {LockSlot::NoteLen2, 1.3},      {LockSlot::NoteDelay1, 0.0125},
-        {LockSlot::NoteDelay2, 0.4}, {LockSlot::Note5, -12},   {LockSlot::MidiLength, 1.9375}, {LockSlot::MidiProgram, 40}};
+    const std::vector<std::pair<LockSlot, double>> own{{LockSlot::NoteVel1, 0.5},      {LockSlot::NoteVel2, 0.75},
+                                                       {LockSlot::NoteLen2, 1.3},      {LockSlot::NoteDelay1, 0.0125},
+                                                       {LockSlot::NoteDelay2, 0.4},    {LockSlot::Note5, -12},
+                                                       {LockSlot::MidiLength, 1.9375}, {LockSlot::MidiProgram, 40}};
     enum { Kept, Turned, Longer, Cleared, Louder }; // the steps, by what the other program does to them
     const auto put = [&](model::Pattern& pattern, int step) {
         const auto at = static_cast<std::uint8_t>(step);
@@ -390,8 +391,9 @@ TEST_CASE("prj bundle: a step whose notes stayed the same in another program kee
     const auto values = [&](const model::Project& p, int scene, int at, int step) {
         std::vector<std::pair<LockSlot, double>> found;
         for (const auto& [slot, value] : own)
-            if (const auto* lock = p.scenes[static_cast<std::size_t>(scene)].patterns[static_cast<std::size_t>(at)].lock(
-                    step, kChords, slot))
+            if (const auto* lock =
+                    p.scenes[static_cast<std::size_t>(scene)].patterns[static_cast<std::size_t>(at)].lock(step, kChords,
+                                                                                                          slot))
                 found.emplace_back(slot, lock->value);
         return found;
     };
@@ -441,8 +443,8 @@ TEST_CASE("prj bundle: a step whose notes stayed the same in another program kee
     }
 
     // Without an edit everything comes back, exact lengths included.
-    auto whole = importPrjBytes(writeContainer(stock->tree), "CHORDS.prj", interop_test::runDir() / "step-notes-2.sixteen", {},
-                                sidecar.value());
+    auto whole = importPrjBytes(writeContainer(stock->tree), "CHORDS.prj",
+                                interop_test::runDir() / "step-notes-2.sixteen", {}, sidecar.value());
     REQUIRE(whole);
     for (const int step : {Kept, Turned, Longer, Cleared, Louder})
         CHECK(values(*whole->project, 0, 1, step) == own);

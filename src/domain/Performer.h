@@ -12,7 +12,8 @@
 //               also fades looping voices unless FIRST PRESS CUTS LOOPS is off, and stops REPEAT unless FIRST PRESS
 //               CUTS REPEAT is off), Stopped → HardStop (every voice, FX tail and REPEAT cut); with FIRST PRESS CUTS
 //               ALL (setStopCutsAll) every press is the HardStop. GATE PLAY (gateStart / gateEnd): PLAY pressed while
-//               STOP is held plays from step 1. PLAY let go first cuts the cue (HardStop); STOP let go first latches it.
+//               STOP is held plays from step 1. PLAY let go first cuts the cue (HardStop); STOP let go first latches
+//               it.
 //               REC toggles the record arm (ControlId::RecordArm). TAP → the project tempo through the bus (SYN-003);
 //               NUDGE −1 / +1 while held (ControlId::Nudge); ERASE held for a track (SEQ-046)
 //   strip       MODE cycles PITCH → REPEAT → USER1 → USER2 and cancels HOLD (RIB-001/005), HOLD toggles, the strip's

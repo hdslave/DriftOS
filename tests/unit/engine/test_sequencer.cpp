@@ -805,7 +805,8 @@ TEST_CASE("seq.gate: a step's LENGTH lock overrides the track's; overlapping not
     Rig r;
     auto p = pattern(16, 1, {0, 1, 2}); // lint-ok: steps
     p.setLock({.step = 1, .track = 1, .slot = model::LockSlot::MidiLength, .value = 0.5});
-    p.setLock({.step = 2, .track = 1, .slot = model::LockSlot::MidiLength, .value = 0.1}); // a take's, under the knob's least
+    p.setLock(
+        {.step = 2, .track = 1, .slot = model::LockSlot::MidiLength, .value = 0.1}); // a take's, under the knob's least
     r.setPattern(0, 0, p);
     r.seq.setGateSteps(0, 1, 8.0f); // 2 quarters: the first note overlaps the others
     r.clock.play();
@@ -984,6 +985,53 @@ TEST_CASE("seq.gate: a full Off heap sends its earliest Off early; every On stil
         unpaired += n != 0;
     CHECK(unpaired == 0);
     CHECK(ons.size() == offs.size());
+}
+
+TEST_CASE("seq.gate: a full Off heap beside a full router loses no Off", "[seq][gate]")
+{
+    Rig r;
+    model::Pattern p;
+    p.length = 64; // lint-ok: steps
+    for (int t = 0; t < engine::kTracks; ++t)
+    {
+        for (int s = 0; s < p.length; ++s)
+            p.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(s)].trig = model::Trig::Full;
+        r.seq.setGateSteps(0, t, 64.0f); // lint-ok: steps
+    }
+    r.setPattern(0, 0, p);
+    r.clock.bpm = 300.0;
+    r.clock.play();
+    // Other senders leave the sequencer an odd number of places in each block: its last On finds none for the Off it
+    // forces.
+    int most = 0;
+    const auto crowded = [&]
+    {
+        for (int k = 0; k <= engine::notes::NoteRouter::kMaxEvents - engine::kTracks; ++k)
+        {
+            NoteEvent e;
+            e.kind = NoteKind::Expr;
+            REQUIRE(r.router.push(e));
+        }
+        r.step();
+        most = std::max(most, r.seq.pendingOffs());
+    };
+    while (r.clock.ppqAt(r.clock.block) < 12.0) // 48 steps x 16 tracks = 768 overlapping notes
+        crowded();
+    CHECK(most > engine::seq::Sequencer::kMaxPendingOffs);
+    CHECK(most <= engine::seq::Sequencer::kMaxPendingOffs + engine::seq::Sequencer::kSpareOffs);
+    r.clock.stop();
+    r.run(40);
+    CHECK(r.seq.pendingOffs() == 0);
+    std::map<std::int32_t, int> paired;
+    for (const auto& h : r.of(NoteKind::On))
+        ++paired[h.e.noteId];
+    CHECK(paired.size() > static_cast<std::size_t>(engine::seq::Sequencer::kMaxPendingOffs));
+    for (const auto& h : r.of(NoteKind::Off))
+        --paired[h.e.noteId];
+    int unpaired = 0;
+    for (const auto& [id, n] : paired)
+        unpaired += n != 0;
+    CHECK(unpaired == 0);
 }
 
 TEST_CASE("seq.record: a bar 8 overdub suppresses the same step for the current pass", "[seq][record]")

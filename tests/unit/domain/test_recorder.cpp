@@ -1727,8 +1727,9 @@ TEST_CASE("end to end: a step entered after a SCALE pad holds what REC stores fo
             {
                 // PAD QUANTIZE moved the recorded pad and the notes its track adds: starts of 0 that only remember
                 // where they were played.
-                const bool remembers = std::ranges::find(model::kNoteDelaySlots, l.slot) != model::kNoteDelaySlots.end() &&
-                                       l.value == 0.0 && l.takeAt != model::StepLock::kNoTake;
+                const bool remembers =
+                    std::ranges::find(model::kNoteDelaySlots, l.slot) != model::kNoteDelaySlots.end() &&
+                    l.value == 0.0 && l.takeAt != model::StepLock::kNoTake;
                 if (l.track == kTrack && l.slot != LockSlot::MidiLength && ! remembers) // LENGTH: the pad's hold
                     out.emplace_back(l.slot, l.value);
             }
@@ -2273,8 +2274,9 @@ TEST_CASE("A hit late in a step of RATE 1/4 is recorded where it was played", "[
     CHECK(startsOn(bus, 2, 8) == Starts {{60, 720}});
 }
 
-TEST_CASE("A take of a note track holds each hit's own time: a tap shorter than a quarter step, a start between OFF SETs",
-          "[midi-in-tracks][chord-notes][roll]")
+TEST_CASE(
+    "A take of a note track holds each hit's own time: a tap shorter than a quarter step, a start between OFF SETs",
+    "[midi-in-tracks][chord-notes][roll]")
 {
     auto project = model::newProject();
     auto& scene = project->scenes[0];
@@ -2396,7 +2398,8 @@ TEST_CASE("end to end: with PAD QUANTIZE OFF a take plays back when and for as l
     std::sort(messages.begin(), messages.end());
     for (const auto& [frame, note, velocity] : messages)
     {
-        while (static_cast<long long>(r.eng->blocks()) * engine::kBlockFrames < start + frame - 2 * engine::kBlockFrames)
+        while (static_cast<long long>(r.eng->blocks()) * engine::kBlockFrames <
+               start + frame - 2 * engine::kBlockFrames)
             r.run(1);
         engine::midi_rt::MidiInEvent m;
         m.size = 3;
@@ -2421,7 +2424,8 @@ TEST_CASE("end to end: with PAD QUANTIZE OFF a take plays back when and for as l
     REQUIRE(again.count == played.size());
     std::sort(again.notes.begin(), again.notes.begin() + static_cast<std::ptrdiff_t>(again.count));
     std::sort(live.notes.begin(), live.notes.begin() + static_cast<std::ptrdiff_t>(live.count));
-    // Half a 1/240 step at 97 BPM is 14.2 frames, a third of a millisecond, and the engine rounds down to a frame twice.
+    // Half a 1/240 step at 97 BPM is 14.2 frames, a third of a millisecond, and the engine rounds down to a frame
+    // twice.
     for (std::size_t i = 0; i < played.size(); ++i)
     {
         CAPTURE(live.notes[i][0], live.notes[i][1] - start, live.notes[i][2] - start);

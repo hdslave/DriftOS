@@ -23,6 +23,8 @@ struct ClapFixtureProbe
     // Set by a test: the next process() sets the gain itself and reports it (an output event), as its interface would.
     std::atomic<int> outputGain = -1;
     std::atomic<int> processCalls = 0;
+    std::atomic<bool> failProcess = false; // set by a test: the next process() reads its events, then reports an error
+    std::atomic<int> resets = 0;
     std::atomic<int> processSpinUs = 0; // set by a test: each process() busy-waits this long (microseconds)
     std::atomic<int> activeFlushes = 0;         // params.flush on an active instance (CLAP: the audio thread's)
     std::atomic<int> activeFlushesOffAudio = 0; // … of them not on the audio thread
@@ -30,11 +32,14 @@ struct ClapFixtureProbe
     // Set by a test: an active instance's params.flush waits (inFlush) until it is cleared, so the test can act on the
     // host while the audio thread is inside the plug-in. A deactivate meanwhile counts as outOfTurn.
     std::atomic<bool> holdFlush = false, inFlush = false;
+    // clap.note-name of test.instrument: "Drum 1" … on the keys 40, 41, … (0: it names none)
+    std::atomic<int> noteNames = 0;
+    std::atomic<bool> noteNamesOther = false; // "Other 1" … instead
     std::atomic<int> heldKeys = 0;              // instrument keys a NOTE_ON holds until their NOTE_OFF or a choke
     std::atomic<int> noteOns = 0, chokes = 0;
     // The last process() call's transport as a plug-in that follows its flags reads it (0 when not declared).
     std::atomic<std::int64_t> steadyTime = -1;
-    std::atomic<double> tempo = 0.0;
+    std::atomic<double> tempo = 0.0, songBeats = -1.0;
     std::atomic<int> tsigNum = 0, tsigDenom = 0;
     std::atomic<bool> playing = false;
     std::atomic<const void*> host = nullptr; // the newest instance's clap_host_t (clap_fixture_request_flush)
@@ -47,3 +52,7 @@ struct ClapFixtureProbe
 // The probe and "the plug-in's own interface changed a parameter": request_flush on the newest instance's host.
 using ClapFixtureProbeFn = ClapFixtureProbe* (*)();
 using ClapFixtureRequestFlushFn = void (*)();
+// The newest instance asks its host to forget its references to a parameter (params.clear) / says that its keys have
+// other names (note_name.changed); main thread.
+using ClapFixtureClearFn = void (*)(std::uint32_t id, std::uint32_t flags);
+using ClapFixtureNoteNamesChangedFn = void (*)();

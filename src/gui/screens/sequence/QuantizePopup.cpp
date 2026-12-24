@@ -60,7 +60,8 @@ public:
         const auto& p = ctx.palette;
         const auto b = bounds();
         draw::panel(dl, p, b);
-        draw::titleBand(dl, p, b, 48, steps_.none() ? "QUANTIZE  /  ALL BARS" : "QUANTIZE  /  SELECTION", true, true, true);
+        draw::titleBand(dl, p, b, 48, steps_.none() ? "QUANTIZE  /  ALL BARS" : "QUANTIZE  /  SELECTION", true, true,
+                        true);
         dl.text(b.x + 24, b.y + 80, Align::Left, TextStyleId::BodyStrong, p.text2, "GRID");
         for (int i = 0; i < kGridCount; ++i)
             Button::draw(dl, ctx, gridButton(i),

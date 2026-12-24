@@ -94,8 +94,13 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const float spacing = c.mappedName ? 0 : noir::tracking(ctx, captionStyle, label, captionRoom);
     const float labelWidth = scrollCaption ? captionRoom : spacedTextWidth(ctx.measure, captionStyle, label, spacing);
     const float captionY = L::columnCaptionY + (p.noir ? 1.6f : 0.0f);
-    const auto captionInk = s.lockable ? p.mod : (c.compactReadout ? p.text2 : p.text1);
-    const auto labelInk = c.mutedCaption || c.disabled || (c.inactive && ! c.mappedName) ? p.text3 : captionInk;
+    // Discrete choices show their value alone, without a value track.
+    const bool choice = s.kind == ColumnSpec::Kind::Bool || s.kind == ColumnSpec::Kind::Enum || c.stepped;
+    const auto captionInk = c.compactReadout && choice ? p.text3
+                            : s.lockable               ? p.mod
+                            : c.compactReadout         ? p.text2
+                                                       : p.text1;
+    const auto labelInk = c.disabled || (c.inactive && ! c.mappedName) ? p.text3 : captionInk;
     if (scrollCaption)
         TrackTile::drawName(dl, ctx, cx - captionRoom / 2, captionY + capMidAboveCentre(captionStyle), captionRoom,
                             captionStyle, labelInk, label);
@@ -153,8 +158,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     // Value track 115.2 × 2 (72 panel pixels) centred under the readout.
     constexpr float tw = 115.2f;
     const float tx = cx - tw / 2, ty = c.subReadout.empty() ? L::columnTrackY : L::columnTrackTightY;
-    if (s.kind == ColumnSpec::Kind::Bool || s.kind == ColumnSpec::Kind::Enum || c.stepped)
-        return; // Discrete choices show their value alone.
+    if (choice)
+        return;
     // A calibrated scale and a round index distinguish the setting from the live mark's vertical line.
     if (! p.noir)
         for (int i = 0; i <= 8; ++i)

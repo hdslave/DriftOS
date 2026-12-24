@@ -2849,6 +2849,38 @@ TEST_CASE("A tempo that rises before a note's own start still lets it sound", "[
     CHECK(f.r.e->midi().out().soundingCount() == 0);
 }
 
+TEST_CASE("… also in a bar that GENERATE holds", "[midi][plugin][chord-notes][roll]")
+{
+    Fx f;
+    const auto r = route(f);
+    f.step(0);
+    auto& p = f.pattern();
+    p.setLock({0, 0, LockSlot::NoteDelay1, 3.0});
+    p.setLock({0, 0, LockSlot::MidiLength, 0.1});
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    engine::seq::GenSpec generator;
+    generator.enabled = true;
+    f.r.e->sequencer().setGenerative(0, 5, generator);
+    const auto steps = [&](double n) { f.r.blocks(static_cast<int>(n * kSps / engine::kBlockFrames)); };
+    f.play();
+    steps(18.0);
+    f.r.e->sequencer().perform(3, 0); // CATCH BAR
+    steps(8.0);
+    REQUIRE(f.r.e->sequencer().performanceStatus() == 3);
+    steps(7.0); // one step into the held bar's second time round
+    f.r.e->transport().setTempo(240.0);
+    steps(3.0);
+    const auto notes = r.type == model::TrackType::Plugin ? notesOut(rec, f.start) : notesOut(f);
+    f.r.e->setInstrument(0, 0, nullptr);
+    REQUIRE(notes.size() == 3);
+    for (const auto& n : notes)
+        CHECK(n.steps > 0.0);
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+    CHECK(f.r.e->midi().out().soundingCount() == 0);
+}
+
 TEST_CASE("A chord's repeats keep each note's own start", "[midi][plugin][chord-notes][roll]")
 {
     Fx f;
@@ -2976,7 +3008,8 @@ TEST_CASE("The start of a note that does not sound moves nothing: the chord stru
     CHECK(play(true) == plain);
 }
 
-TEST_CASE("A chord whose notes all start as late strums from there, for its LENGTH", "[midi][plugin][chord-notes][roll]")
+TEST_CASE("A chord whose notes all start as late strums from there, for its LENGTH",
+          "[midi][plugin][chord-notes][roll]")
 {
     const auto type = GENERATE(model::TrackType::Midi, model::TrackType::Plugin, model::TrackType::As1);
     const double strum = GENERATE(40.0, -40.0);

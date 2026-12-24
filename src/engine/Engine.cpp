@@ -772,6 +772,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.runStartPpq = sequencer_.runStart();
     feedAcc_.genSeed = sequencer_.chanceSeed();
     feedAcc_.genPerformance = sequencer_.performanceStatus();
+    feedAcc_.genPerformancesEnded = sequencer_.performancesEnded();
     const auto* bar = sequencer_.lastGenBar();
     feedAcc_.genBarReady = bar != nullptr;
     if (bar)

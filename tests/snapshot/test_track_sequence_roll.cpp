@@ -154,7 +154,8 @@ TEST_CASE("snapshot.track_sequence.roll: Foundry opens on the drum pitches with 
     CHECK(f.textPresent("C3"));
 }
 
-TEST_CASE("snapshot.track_sequence.roll: a tap selects the tapped note, the next its chord, then nothing", "[snapshot][roll]")
+TEST_CASE("snapshot.track_sequence.roll: a tap selects the tapped note, the next its chord, then nothing",
+          "[snapshot][roll]")
 {
     RollFixture f;
     f.toRoll();
@@ -191,7 +192,8 @@ TEST_CASE("snapshot.track_sequence.roll: a tap that drifts on the resistive pane
     CHECK(! f.textPresent("C5"));
 }
 
-TEST_CASE("snapshot.track_sequence.roll: the step keys take a step's chord, then each note, then nothing", "[snapshot][roll]")
+TEST_CASE("snapshot.track_sequence.roll: the step keys take a step's chord, then each note, then nothing",
+          "[snapshot][roll]")
 {
     using Kind = hal::ControlEvent::Kind;
     RollFixture f;
@@ -527,8 +529,8 @@ TEST_CASE("snapshot.track_sequence.roll: LENGTH shows and turns the selected cho
         int quarters; // 0: no edit
     };
     f.tap(820, 484); // DONE
-    for (const auto& c : {Case {164, 1, true, 6}, Case {164, -1, true, 5}, Case {164, 1, false, 9}, Case {164, -1, false, 2},
-                          Case {12, 1, true, 1}, Case {12, -1, true, 0}, Case {12, -1, false, 0}})
+    for (const auto& c : {Case{164, 1, true, 6}, Case{164, -1, true, 5}, Case{164, 1, false, 9},
+                          Case{164, -1, false, 2}, Case{12, 1, true, 1}, Case{12, -1, true, 0}, Case{12, -1, false, 0}})
     {
         CAPTURE(c.ticks, c.detents, c.shift);
         f.notes[2].length = c.ticks;
@@ -715,8 +717,9 @@ TEST_CASE("snapshot.track_sequence.roll: CLEAR and QUANTIZE act on the selected 
     CHECK_FALSE(f.textPresent("APPLY"));    // APPLY closed the dialog
 }
 
-TEST_CASE("snapshot.track_sequence.roll: QUANTIZE without a selection takes every bar, in STEP too; ORIGINAL and CANCEL",
-          "[snapshot][roll]")
+TEST_CASE(
+    "snapshot.track_sequence.roll: QUANTIZE without a selection takes every bar, in STEP too; ORIGINAL and CANCEL",
+    "[snapshot][roll]")
 {
     const bool roll = GENERATE(true, false);
     CAPTURE(roll);

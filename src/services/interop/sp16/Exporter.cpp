@@ -781,7 +781,7 @@ void afsToIr(const model::AfsSettings& a, ir::B& enabled, ir::S& route, ir::S& s
 {
     const ir::S oRoute = route, oSend = send;
     enabled = a.enabled;
-    route = styled(*spelling(a.routeMode, kAfsRoutes), "DaveSmithRouteMode_", oRoute, true);
+    route = styled(*spelling(a.route(), kAfsRoutes), "DaveSmithRouteMode_", oRoute, true);
     send = styled(*spelling(std::clamp(a.sendMode, 0, 1), kAfsSends), "DaveSmithSendMode_", oSend, true);
     track = a.sendTrack;
 }

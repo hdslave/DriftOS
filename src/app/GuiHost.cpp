@@ -208,6 +208,7 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         surface_->motionGesture(key, scope, value);
     };
     values_.motionGesture = context_.motionGesture;
+    values_.generatePart = [this] { return shell_->state().generatePart; };
     values_.muteMemory = [this] {
         return model::mutes::memoryOf(static_cast<int>(std::lround(context_.settings->get("seq.muteMemory", 0))));
     };
@@ -352,6 +353,7 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     const std::int64_t startNs = frameStats_ ? base::os::monotonicNs() : 0;
     const bool tickBeforeDrew = lastTickDrew_;
     lastTickDrew_ = false;
+    shell_->setNow(nowMs);
     auto& state = shell_->state();
     const bool wasPlaying = state.playing;
     // While a browser watches the Web Display, the screen draws at most 30 frames a second: a tick that comes sooner

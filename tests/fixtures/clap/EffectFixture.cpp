@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <bitset>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <thread>
 
@@ -160,6 +161,9 @@ void readTransport(const clap_event_transport_t* transport)
     probe.tsigNum = signature ? transport->tsig_num : 0;
     probe.tsigDenom = signature ? transport->tsig_denom : 0;
     probe.playing = (flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
+    probe.songBeats = (flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) != 0
+                          ? static_cast<double>(transport->song_pos_beats) / CLAP_BEATTIME_FACTOR
+                          : -1.0;
 }
 
 clap_process_status playInstrument(const clap_plugin_t* p, const clap_process_t* block)
@@ -185,6 +189,8 @@ clap_process_status playInstrument(const clap_plugin_t* p, const clap_process_t*
         if (event->type == CLAP_EVENT_NOTE_OFF || event->type == CLAP_EVENT_NOTE_CHOKE)
             hold(in, key, false);
     }
+    if (probe.failProcess.exchange(false))
+        return CLAP_PROCESS_ERROR;
     std::fill_n(block->audio_outputs[0].data32[0], block->frames_count, in.held.any() ? 0.25f : 0.0f);
     return CLAP_PROCESS_CONTINUE;
 }
@@ -201,6 +207,19 @@ clap_process_status applyGain(const clap_plugin_t* p, const clap_process_t* bloc
             out.data32[c][i] = in.data32[c][i] * (static_cast<float>(instance(p).gain) / 100.0f);
     return CLAP_PROCESS_SLEEP;
 }
+
+const clap_plugin_note_name_t noteNames{
+    [](const clap_plugin_t*) -> uint32_t { return static_cast<uint32_t>(probe.noteNames.load()); },
+    [](const clap_plugin_t*, uint32_t i, clap_note_name_t* name)
+    {
+        if (i >= static_cast<uint32_t>(probe.noteNames.load()))
+            return false;
+        *name = {};
+        std::snprintf(name->name, sizeof(name->name), "%s %u", probe.noteNamesOther ? "Other" : "Drum", i + 1);
+        name->port = name->channel = -1;
+        name->key = static_cast<int16_t>(40 + i);
+        return true;
+    }};
 
 // test.mono's screen: 64 x 32, every render a full one in the gain's grey; touches and the selector counted.
 const sixteen_plugin_screen_t screen{
@@ -332,7 +351,12 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                     --probe.processing;
                     ++probe.stops;
                 },
-                .reset = [](const clap_plugin_t* p) { hold(instance(p), -1, false); },
+                .reset =
+                    [](const clap_plugin_t* p)
+                {
+                    ++probe.resets;
+                    hold(instance(p), -1, false);
+                },
                 .process = [](const clap_plugin_t* p, const clap_process_t* block) -> clap_process_status
                 {
                     ++probe.processCalls;
@@ -367,6 +391,8 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                 {
                     if (std::strcmp(ext, CLAP_EXT_PARAMS) == 0)
                         return &params;
+                    if (p->desc == &descriptors[3] && std::strcmp(ext, CLAP_EXT_NOTE_NAME) == 0)
+                        return &noteNames;
                     if (p->desc == &descriptors[1] && std::strcmp(ext, SIXTEEN_EXT_SCREEN) == 0)
                         return &screen;
                     if (p->desc != &descriptors[3] && std::strcmp(ext, CLAP_EXT_STATE) == 0)
@@ -424,4 +450,22 @@ extern "C" CLAP_EXPORT void clap_fixture_request_flush()
         return;
     if (const auto* hostParams = static_cast<const clap_host_params_t*>(host->get_extension(host, CLAP_EXT_PARAMS)))
         hostParams->request_flush(host);
+}
+
+extern "C" CLAP_EXPORT void clap_fixture_clear_param(uint32_t id, uint32_t flags)
+{
+    const auto* host = static_cast<const clap_host_t*>(probe.host.load());
+    if (host == nullptr)
+        return;
+    if (const auto* hostParams = static_cast<const clap_host_params_t*>(host->get_extension(host, CLAP_EXT_PARAMS)))
+        hostParams->clear(host, id, flags);
+}
+
+extern "C" CLAP_EXPORT void clap_fixture_note_names_changed()
+{
+    const auto* host = static_cast<const clap_host_t*>(probe.host.load());
+    if (host == nullptr)
+        return;
+    if (const auto* names = static_cast<const clap_host_note_name_t*>(host->get_extension(host, CLAP_EXT_NOTE_NAME)))
+        names->changed(host);
 }

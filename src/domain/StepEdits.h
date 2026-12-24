@@ -20,6 +20,7 @@
 
 #include "base/Types.h"
 #include "model/Enums.h"
+#include "params/ParamSpec.h"
 
 #include <array>
 #include <cstdint>
@@ -118,7 +119,8 @@ bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry, co
 // addStepNote: pitch 0–127 sounds on the step (an empty or PARAM step gets a trigger of the entry type and a NOTE
 // lock, a silenced trigger the NOTE lock, and the step loses any NOTE2–8 lock and a MidiVelocity lock of 0; a sounding
 // step takes the pitch as a chord member when a slot is free, starting on the step's line whatever the others do —
-// false when the step is full, the pitch already sounds there, or the track plays the AS-1 profile with a note already).
+// false when the step is full, the pitch already sounds there, or the track plays the AS-1 profile with a note
+// already).
 // removeStepNote: the slot's note stops sounding (a chord member takes a NOTE lock of 0 = OFF; without its root, a
 // chord's lowest note becomes its NOTE; the last note, or kWholeChord, clears the step's trigger and locks).
 inline constexpr int kWholeChord = -1; // in place of a slot: every note of the step
@@ -127,8 +129,9 @@ bool removeStepNote(edit::CommandBus&, TrackPattern, int step, int slot);
 // One sounding note's own velocity (1–127) or length (0.25–64 steps); the others keep what they sound with. The step's
 // VELOCITY and LENGTH become its loudest and its longest note's (model::kNoteVelSlots), so on a step of one note they
 // are the note's. With kWholeChord the value is the loudest or the longest note's, and the others keep their share of
-// its velocity or stay as much shorter as they were. The changes of one knob turn or drag are one undo step. False when nothing changed: the slot is silent, or every note of the track plays at 127 (a PLUGIN
-// track with TRACK SETTING VELOCITY OFF).
+// its velocity or stay as much shorter as they were. The changes of one knob turn or drag are one undo step. False when
+// nothing changed: the slot is silent, or every note of the track plays at 127 (a PLUGIN track with TRACK SETTING
+// VELOCITY OFF).
 bool setNoteVelocity(edit::CommandBus&, TrackPattern, int step, int slot, int velocity);
 bool setNoteLength(edit::CommandBus&, TrackPattern, int step, int slot, double steps);
 // LENGTH set on a step by hand: adds the edits that move the notes with a length of their own as far as the step's
@@ -164,4 +167,30 @@ int writeGenerative(edit::CommandBus&, TrackPattern, const engine::seq::GenPosit
 void rotateTrack(model::Pattern&, int track, StepRange, int detents) noexcept;
 int clearSteps(model::Pattern&, int track, base::StepMask steps);
 int zeroOffsets(model::Pattern&, int track, base::StepMask steps);
+
+// Edits that belong to a generator's GROOVE, for the caller to run as one undo step.
+struct GenerateEdit
+{
+    base::Scope track;
+    params::ParamId id{};
+    int value = 0;
+};
+// What the first edit of an untouched generator brings: the groove, style, beats and rolls of the kit already playing
+// in the scene, and its MY PARTS. Empty without one, and once the generator has been used: it then plays ORIGINAL,
+// without GROOVE.
+std::vector<GenerateEdit> firstGenerateEdits(const model::Project&, base::Scope track);
+// KIT STYLE belongs to the whole kit: every generating track of the scene takes it, and so does one whose generator is
+// off but has a style. GROOVE and a few rolls come on where GROOVE was off on the selected track, and on all of them
+// when none of them had any, with MY PARTS. ORIGINAL takes away what is still as it came on.
+std::vector<GenerateEdit> kitStyleEdits(const model::Project&, base::Scope track, int style);
+// So do BEAT, MORPH TO, MORPH, AUTO MORPH and MY PARTS. `part`: only the selected track's own part of the kit (the
+// kick; snare and clap; the hats; shaker, percussion and toms).
+struct KitBeatEdits
+{
+    std::vector<GenerateEdit> first; // what has to change before it: GROOVE comes up, AUTO MORPH hands over to MORPH
+    std::vector<GenerateEdit> kit;   // the value, the same tracks each time, so a turn of the knob is one undo step
+};
+bool isKitBeat(params::ParamId) noexcept;
+std::string_view kitSectionName(const model::Project&, const model::Track&) noexcept; // the part `part` changes
+KitBeatEdits kitBeatEdits(const model::Project&, base::Scope track, params::ParamId, int value, bool part);
 } // namespace domain

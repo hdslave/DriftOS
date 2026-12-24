@@ -638,8 +638,8 @@ void Shell::updateStripModel(double nowMs)
     else
         m.tab = t;
     const auto scope = state_.trackScope();
-    const bool homeReadout = state_.skin == theme::Skin::Classic && focus_.screen == "home" && ! popupStrip_;
-    m.borderBelowTab = homeReadout;
+    const bool compact = state_.skin == theme::Skin::Classic; // one readout style on every SP-16 CLASSIC strip
+    m.borderBelowTab = compact;
     const bool mode2000 = values_ != nullptr && screens::amp2000::on(*this, state_.selectedTrack);
     bool live = false;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
@@ -651,9 +651,7 @@ void Shell::updateStripModel(double nowMs)
             continue;
         const auto key = boundKey_[n];
         c.spec = mode2000 ? screens::amp2000::column(key, spec) : spec;
-        c.compactReadout = homeReadout;
-        c.mutedCaption = homeReadout &&
-                         (key == "playback.stretch" || key == "playback.loop" || key == "track.triggerMode");
+        c.compactReadout = compact;
         c.value = values_->get(key, scope);
         if (state_.stepHeld > 0)
         {
@@ -1059,6 +1057,12 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                 dl.stroke(r, c.argb, c.strokeWidth, c.radius);
             else if (c.op == DrawCmd::Op::Image)
                 dl.image(r, *c.image, c.argb);
+            else if (c.op == DrawCmd::Op::Fills)
+            {
+                const DrawList::Together one(dl);
+                for (const auto& bar : slideList_.barsOf(c))
+                    dl.fill({bar.rect.x + slide, bar.rect.y, bar.rect.w, bar.rect.h}, bar.argb);
+            }
             else
             {
                 const auto clip =
@@ -1082,12 +1086,12 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     // A popup that covers the knob strip, or whose panel runs into it, hides the strip. Otherwise the strip's
     // captions and values show below the panel's lower edge, cut in half (SELECT FX, PRESETS, BPM/QUANTIZE). A popup
     // that binds the strip to its own columns (UID-125) keeps it.
-    const auto overlapsStrip = [](const std::unique_ptr<PopupWidget>& p)
+    const auto overlapsStrip = [this](const std::unique_ptr<PopupWidget>& p)
     {
         if (p->coversStrip())
             return true;
         const auto b = p->bounds();
-        return p->bindings().empty() && b.w > 0 && b.bottom() > L::stripY + 8;
+        return p->bindings().empty() && b.w > 0 && b.bottom() > strip_.bounds().y + 8;
     };
     const bool covered = std::any_of(stack_.begin(), stack_.end(), overlapsStrip) ||
                          std::any_of(closing_.begin(), closing_.end(), overlapsStrip);
@@ -1610,6 +1614,13 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     {
         log("INPUT take chip");
         openTake();
+        return;
+    }
+    // SP-16 CLASSIC lifts the tab above the strip: its top edge answers a tap too.
+    if (y < L::stripY && y >= strip_.bounds().y && x < L::tabW && state_.stepHeld == 0 && stripOwner_ != nullptr &&
+        stripOwner_->activateStripTab())
+    {
+        touchOwner_ = TouchOwner::Strip;
         return;
     }
     if (y >= L::stripY)

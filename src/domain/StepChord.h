@@ -46,7 +46,7 @@ struct Take
 struct ChordNote
 {
     int pitch = 60, slot = 0;            // slot: 0 = NOTE, 1–7 = NOTE2–8; −1 = a new note, any free slot
-    double at = 0.0;                     // its start in 1/16 notes after the step's grid point (OFF SET and its own delay)
+    double at = 0.0; // its start in 1/16 notes after the step's grid point (OFF SET and its own delay)
     double velocity = 100.0, length = 1; // 1–127, its fraction kept; steps
     std::optional<Take> take {};
 };

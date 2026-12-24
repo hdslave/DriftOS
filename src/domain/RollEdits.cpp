@@ -148,7 +148,8 @@ bool sameSound(const model::Pattern& p, int track, int a, int b)
             if (! shared(l, one))
                 return true;
             const auto* twin = p.lock(other, track, l.slot);
-            return twin != nullptr && twin->value == l.value && twin->change == l.change && twin->rollShape == l.rollShape;
+            return twin != nullptr && twin->value == l.value && twin->change == l.change &&
+                   twin->rollShape == l.rollShape;
         });
     };
     return covers(a, b) && covers(b, a);
@@ -186,13 +187,15 @@ model::Pattern rearranged(const Where& w, std::vector<Moving>& notes, int top)
                 if ((n.to == n.from) != home)
                     continue;
                 auto& there = steps[static_cast<std::size_t>(n.to)];
-                const bool room = voiced[static_cast<std::size_t>(n.to)] || cells[static_cast<std::size_t>(n.to)].empty();
+                const bool room =
+                    voiced[static_cast<std::size_t>(n.to)] || cells[static_cast<std::size_t>(n.to)].empty();
                 const auto clashes = [&](const Moving* o) {
                     return o->note.pitch == n.note.pitch || (n.to == top && early(o->at) != early(n.at));
                 };
-                if (home || (room && there.size() < most((there.empty() ? &n : there.front())->from) &&
-                             std::ranges::none_of(there, clashes) &&
-                             (there.empty() ? n.note.pitch <= kMaxNote : sameSound(now, w.t, there.front()->from, n.from))))
+                if (home ||
+                    (room && there.size() < most((there.empty() ? &n : there.front())->from) &&
+                     std::ranges::none_of(there, clashes) &&
+                     (there.empty() ? n.note.pitch <= kMaxNote : sameSound(now, w.t, there.front()->from, n.from))))
                     there.push_back(&n);
                 else
                 {
@@ -306,8 +309,9 @@ std::uint32_t othersOf(const std::vector<Moving>& notes, const Chosen& chosen) n
         if (! among(chosen, n))
         {
             const auto at = static_cast<std::uint64_t>(std::lround(n.note.at * kStartGrain) + 4 * kStartGrain);
-            const auto x = (at << 16 | static_cast<std::uint64_t>(n.from) << 8 | static_cast<std::uint64_t>(n.note.pitch)) *
-                           0x9E3779B97F4A7C15ULL; // lint-ok: a hash's odd constant
+            const auto x =
+                (at << 16 | static_cast<std::uint64_t>(n.from) << 8 | static_cast<std::uint64_t>(n.note.pitch)) *
+                0x9E3779B97F4A7C15ULL; // lint-ok: a hash's odd constant
             sum += x ^ x >> 29;
         }
     return static_cast<std::uint32_t>(sum >> 32);
@@ -428,13 +432,16 @@ bool moveNoteTicks(edit::CommandBus& bus, TrackPattern where, RollPlace note, in
                     return false; // the loop's ends
             if (notes.size() == 1)
                 return grid.place(timeOf(*notes.front()), notes.front()->to, notes.front()->at);
-            const auto reached = [&](int step) {
+            const auto reached = [&](int step)
+            {
                 return step >= 0 && step < base::kStepsPerPattern && grid.plays(step) == grid.plays(from) &&
                        (step == from || grid.plays(step) || step < grid.length) &&
-                       std::ranges::all_of(notes, [&](const Moving* n) { return grid.reaches(timeOf(*n) - grid.lineOf(step)); });
+                       std::ranges::all_of(
+                           notes, [&](const Moving* n) { return grid.reaches(timeOf(*n) - grid.lineOf(step)); });
             };
             // It stays on its step while all its notes reach that, then goes to the one nearest to its first note.
-            const double first = timeOf(**std::ranges::min_element(notes, {}, [&](const Moving* n) { return timeOf(*n); }));
+            const double first =
+                timeOf(**std::ranges::min_element(notes, {}, [&](const Moving* n) { return timeOf(*n); }));
             const int near = grid.loop.start + static_cast<int>(std::floor(first / grid.spacing + 0.5));
             for (const int step : {from, near, near + 1, near - 1})
                 if (reached(step))

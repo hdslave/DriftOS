@@ -241,8 +241,8 @@ bool MidiStage::playsAs1(int scene, int track) const noexcept
 
 // BANK MSB / BANK LSB / PROG CHANGE step locks: the patch goes out just before the step's notes, the fields the step
 // leaves free from the stored patch. The synth then keeps it: the steps after it send nothing until another one locks a
-// patch, or a recall, PLAY or a pattern change ends it and the track's next step brings the stored patch back. A channel
-// that has the patch already gets nothing, so a loop does not reload the synth.
+// patch, or a recall, PLAY or a pattern change ends it and the track's next step brings the stored patch back. A
+// channel that has the patch already gets nothing, so a loop does not reload the synth.
 bool MidiStage::lockPatch(const notes::NoteEvent& e, int scene, int pattern, std::uint32_t ports, std::int64_t at,
                           bool force) noexcept
 {
@@ -474,8 +474,8 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     if (! loadingPrograms_ && (recall || recallPorts != 0 || outSched_.hasProgramRetries()))
         sendBankProgram(scene, static_cast<std::uint16_t>(mask & ~lockedAtRecall), activePorts, recallFrame,
                         recallPorts, recall, forceProgram);
-    // Their steps' patches end there. Without a recall PLAY and a pattern change end them too, and the track's next step
-    // brings its own back: a pattern sounds the same whatever played before it.
+    // Their steps' patches end there. Without a recall PLAY and a pattern change end them too, and the track's next
+    // step brings its own back: a pattern sounds the same whatever played before it.
     const bool recalled = recall && ! loadingPrograms_, turned = ctx.startedThisBlock || timing.pattern != oldPattern;
     const auto lockEnd = recalled || ctx.startedThisBlock || ! timing.boundary.has ? recallFrame
                                                                                   : blockStart_ + timing.boundary.frame;
@@ -529,7 +529,8 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             const bool after = at >= recallFrame;
             if (at >= lockEnd)
                 endLocks(1u << t);
-            const int from = engine_->midiSceneAt(e.frame), pattern = after || oldPattern < 0 ? timing.pattern : oldPattern;
+            const int from = engine_->midiSceneAt(e.frame),
+                      pattern = after || oldPattern < 0 ? timing.pattern : oldPattern;
             // The recall left this one to the step. Like the recall, it reloads a patch an AS-1 has only when ALWAYS.
             const bool reloads = forceProgram || as1SceneProgram_ == As1SceneProgram::Always || ! playsAs1(from, t);
             const bool recalls = after && ((lockedAtRecall >> t) & 1u) != 0 && reloads;
@@ -686,8 +687,8 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     }
     endLocks(ending);
     midiFxOut(ports, audible);
-    // A step's patch brings its own mix, so ours goes out again. After the notes: on a serial port each message holds up
-    // the ones behind it, and a mix is not worth a late attack.
+    // A step's patch brings its own mix, so ours goes out again. After the notes: on a serial port each message holds
+    // up the ones behind it, and a mix is not worth a late attack.
     if (patchedAt >= 0)
         sendMixer(scene, mask, ports, patchedAt);
     laneOut(scene, audible, ports, recallFrame);
@@ -1181,8 +1182,9 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     if (arp.cut() || loadingPrograms_ || ! out_[static_cast<std::size_t>(Enable::NoteCc)])
         outSched_.endStrip(blockStart_);
     // The clock and transport first: a patch or a burst of controllers at a start must not hold up Start and the ticks.
-    const ClockOutSettings s {out_[static_cast<std::size_t>(Enable::Clock)], out_[static_cast<std::size_t>(Enable::StartStop)],
-                              out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};
+    const ClockOutSettings s{out_[static_cast<std::size_t>(Enable::Clock)],
+                             out_[static_cast<std::size_t>(Enable::StartStop)],
+                             out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};
     const double from = ctx.startedThisBlock ? tr.startPpq() : ctx.ppqStart;
     const auto spp16 = static_cast<std::int64_t>(std::llround(from * 4.0));
     const ClockOutEdges edges{ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock(),

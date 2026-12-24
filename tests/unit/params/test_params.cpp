@@ -1,3 +1,4 @@
+#include "model/Generative.h"
 #include "model/Project.h"
 #include "model/StepCondition.h"
 #include "params/Params.h"
@@ -428,4 +429,18 @@ TEST_CASE("CONDITION labels select the corresponding pass of every cycle", "[par
         }
     CHECK(id == kLast + 1);
     CHECK(plays(id, 1));
+}
+
+TEST_CASE("CELL names every rhythm at its saved number", "[params][generative]")
+{
+    const auto labels = params::spec(ParamId::SeqGenCell).enumLabels;
+    REQUIRE(labels.size() == static_cast<std::size_t>(model::kGenCells));
+    CHECK(labels.front() == "EUCLID");
+    CHECK(labels[static_cast<std::size_t>(model::kGenCellRandom)] == "RANDOM");
+    for (int cell = 1; cell < model::kGenCells; ++cell)
+    {
+        const auto* rhythm = model::genRhythm(cell);
+        CAPTURE(cell);
+        CHECK(labels[static_cast<std::size_t>(cell)] == (rhythm ? rhythm->name : "RANDOM"));
+    }
 }
