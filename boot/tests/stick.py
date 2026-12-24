@@ -1,6 +1,8 @@
 """Made-up programs, plug-ins and sticks for the launcher's tests."""
+import io
 import struct
-import zlib
+import zipfile
+from hashlib import sha256
 from pathlib import Path
 
 ICON = 32
@@ -52,20 +54,33 @@ def write(path, content):
     path.write_bytes(content if isinstance(content, bytes) else content.encode())
 
 
-def package(files, work=()):
-    """package.txt, as tools/stick-package.py writes it."""
-    lines = []
-    for name, content in sorted(files.items()):
-        content = content if isinstance(content, bytes) else content.encode()
-        lines.append(f"{'work' if name in work else 'file'}\t{zlib.crc32(content):08x}\t{len(content)}\t{name}\n")
-    return "".join(lines) + "end\n"
+def as_bytes(files):
+    return {name: content if isinstance(content, bytes) else content.encode() for name, content in files.items()}
 
 
-def drop(stick, folder, files, work=()):
-    """What a ZIP's program folder is on the stick after a complete copy."""
+def package(files, type_="app", id_="driftos", name="DriftOS", version="0.0.8", launcher="", old=()):
+    """A release's files with their list, package.txt (docs/release-zip.md). old: {plug-in's file: [(name then, content then)]}"""
+    files, old = as_bytes(files), dict(old)
+    text = f"type={type_}\nid={id_}\nname={name}\nversion={version}\n" + (f"launcher={launcher}\n" if launcher else "") + "\n"
+    for path, content in sorted(files.items()):
+        text += f"file {sha256(content).hexdigest()} {len(content)} {path}\n"
+        for before, was in old.get(path, ()):
+            text += f"old {sha256(was).hexdigest()} plugins/{before}\n"
+    return {"package.txt": (text + "end\n").encode(), **files}
+
+
+def zipped(files, method=zipfile.ZIP_DEFLATED):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", method) as z:
+        for name, content in as_bytes(files).items():
+            z.writestr(name, content)
+    return out.getvalue()
+
+
+def put(folder, files):
+    """The files as they are after unpacking."""
     for name, content in files.items():
-        write(stick / folder / name, content)
-    write(stick / folder / "package.txt", package(files, work))
+        write(Path(folder) / name, content)
 
 
 def tree(stick):

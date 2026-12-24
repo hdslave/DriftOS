@@ -15,7 +15,7 @@
 STAGE=/tmp/bootmenu
 STOCK=/root/pdj/EP085_Main_R
 USB_RUN=$1
-LOG_RUN="$USB_RUN/bootmenu.log"
+LOG_RUN="$USB_RUN/data/bootmenu/log.txt"
 RAM_LOG="$STAGE/run.log"
 UNIT_KEY=sp16
 MOUNT_MODE=global # this unit's BusyBox has no unshare
@@ -84,15 +84,7 @@ stock_pids() { # the running ones; a zombie does not count
 }
 boot_running() { grep -q -E 'rc\.d/rcS|rc\.local|apl_start' /proc/[0-9]*/cmdline 2>/dev/null; }
 
-# The official application has the panel link open: it is past its start-up, and its own set-up of the link is done.
-official_has_panel() {
-  for p in $(official_pids); do
-    for fd in /proc/"$p"/fd/*; do
-      [ "$(readlink "$fd" 2>/dev/null)" = /dev/subucom_spi0.1 ] && return 0
-    done
-  done
-  return 1
-}
+# It has the panel link open: it is past its start-up, and its own set-up of the link is done.
 stock_has_panel() {
   for p in $(stock_pids); do
     for fd in /proc/"$p"/fd/*; do
@@ -307,29 +299,22 @@ stop_child() {
   kill -9 "$c" 2>/dev/null
 }
 
-# DriftOS was called hdslaveOS-SP16. A stick from then keeps its data folder until DriftOS has one with something in it.
+# DriftOS was called hdslaveOS-SP16. Settings from then are used until DriftOS has some of its own.
 driftos_data_uninitialized() {
-  [ ! -L "$1" ] || return 1
-  [ ! -e "$1" ] || [ -d "$1" ] || return 1
-  for entry in "$1"/* "$1"/.[!.]* "$1"/..?* "$1"/MIDI/* "$1"/MIDI/.[!.]* "$1"/MIDI/..?*; do
-    [ ! -L "$entry" ] || return 1
-    [ -e "$entry" ] || continue
-    case "$entry" in
-      "$1"/MIDI) [ -d "$entry" ] || return 1 ;;
-      "$1"/.DS_Store|"$1"/._MIDI|"$1"/MIDI/.DS_Store|"$1"/MIDI/._presets.tsv|"$1"/MIDI/presets.tsv)
-        [ -f "$entry" ] || return 1 ;;
-      *) return 1 ;;
-    esac
-  done
+  [ -d "$1" ] || return 0
+  files=$(find "$1" -type f) || return 1
+  # The two lists came with DriftOS 0.0.7
+  ! printf '%s\n' "$files" | grep -v -e '/\._[^/]*$' -e '/\.DS_Store$' -e '/MIDI/presets\.tsv$' -e '/Chords/MIDI\.tsv$' | grep -q .
 }
 choose_app_storage() {
   STORAGE_ID="$BM_ID"
   [ "$BM_ID" = driftos ] || return 0
-  if [ "$BM_DATA" = driftos-data ] && [ -d "$USB_RUN/hdslaveos-sp16-data/hdslaveos-sp16" ] &&
-     driftos_data_uninitialized "$USB_RUN/driftos-data/driftos"; then
-    BM_DATA=hdslaveos-sp16-data
+  if driftos_data_uninitialized "$USB_RUN/$BM_DATA/driftos"; then
+    for folder in data hdslaveos-sp16-data; do
+      [ -d "$USB_RUN/$folder/hdslaveos-sp16" ] || continue
+      BM_DATA=$folder; STORAGE_ID=hdslaveos-sp16; break
+    done
   fi
-  if [ "$BM_DATA" = hdslaveos-sp16-data ]; then STORAGE_ID=hdslaveos-sp16; fi
   if [ "$BM_CONF" = driftos.conf ] && [ ! -e "$USB_RUN/$BM_CONF" ] && [ -f "$USB_RUN/hdslaveos-sp16.conf" ]; then
     BM_CONF=hdslaveos-sp16.conf
   fi
@@ -443,7 +428,7 @@ ENV
     [ $wake -eq 2 ] && NEXT=app
   elif [ $rc -ne 0 ] && [ $secs -lt 10 ] && [ ! -f "$STAGE/request" ]; then
     crashes=$((crashes + 1))
-    MSG="$BM_NAME stopped right away (exit code $rc, see bootmenu.log)"
+    MSG="$BM_NAME stopped right away (exit code $rc, see data/bootmenu/log.txt)"
     say "$MSG"
     [ $crashes -lt 3 ] || { say "three times in a row: the unit's own software"; NEXT=official; crashes=0; }
   else

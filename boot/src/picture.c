@@ -55,22 +55,21 @@ void draw_box(int x, int y, int w, int h, int radius, uint32_t argb)
 }
 
 /* Each screen pixel is the average of the picture's pixels below it, or a blend of the nearest four when enlarged. */
-void draw_picture(const Picture* p, int row, int rows, int x, int y, int w, int h)
+void draw_picture(const Picture* p, int x, int y, int w, int h)
 {
-    if (! p || rows < 1 || w <= 0 || h <= 0)
+    if (! p || w <= 0 || h <= 0)
         return;
-    const int ph = p->h / rows, top = row * ph;
-    if (p->w == w && ph == h)
+    if (p->w == w && p->h == h)
     {
         for (int j = 0; j < h; j++)
             for (int i = 0; i < w; i++)
             {
-                const uint32_t c = p->px[(top + j) * w + i];
+                const uint32_t c = p->px[j * w + i];
                 dot(x + i, y + j, c, (int) (c >> 24));
             }
         return;
     }
-    const float sx = (float) p->w / (float) w, sy = (float) ph / (float) h;
+    const float sx = (float) p->w / (float) w, sy = (float) p->h / (float) h;
     const float rx = sx > 1 ? sx : 1, ry = sy > 1 ? sy : 1;
     for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++)
@@ -81,11 +80,11 @@ void draw_picture(const Picture* p, int row, int rows, int x, int y, int w, int 
             for (int v = (int) floorf(y0); (float) v < y1; v++)
             {
                 const float cy = fminf(y1, (float) v + 1) - fmaxf(y0, (float) v);
-                const int pv = v < 0 ? 0 : v >= ph ? ph - 1 : v;
+                const int pv = v < 0 ? 0 : v >= p->h ? p->h - 1 : v;
                 for (int u = (int) floorf(x0); (float) u < x1; u++)
                 {
                     const float cover = cy * (fminf(x1, (float) u + 1) - fmaxf(x0, (float) u));
-                    const uint32_t c = p->px[(top + pv) * p->w + (u < 0 ? 0 : u >= p->w ? p->w - 1 : u)];
+                    const uint32_t c = p->px[pv * p->w + (u < 0 ? 0 : u >= p->w ? p->w - 1 : u)];
                     const float ca = cover * (float) (c >> 24);
                     a += ca, area += cover;
                     r += ca * (float) (c >> 16 & 255), g += ca * (float) (c >> 8 & 255), b += ca * (float) (c & 255);

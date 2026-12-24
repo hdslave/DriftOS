@@ -6,10 +6,12 @@
 F=${1%/}
 IMG=$(pwd)
 S=${BM_STAGE:-/tmp/bootmenu} # BM_STAGE: the tests
-LOG="$F/bootmenu.log"
+LOG="$F/data/bootmenu/log.txt"
 [ -n "$F" ] && [ -d "$F" ] || exit 0
+mkdir -p "${LOG%/*}"
+if [ -f "$F/bootmenu.log" ]; then mv -f "$F/bootmenu.log" "${LOG%.txt}-before.txt"; fi # where earlier menus had it
 # About 8 MB of log at most: this one and the one before
-if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 4194304 ]; then mv -f "$LOG" "$LOG.1"; fi
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 4194304 ]; then mv -f "$LOG" "${LOG%.txt}-before.txt"; fi
 {
   echo "==== DriftOS $(cat "$IMG/version" 2>/dev/null), $(date '+%Y-%m-%d %H:%M:%S'), $F"
   r=$(cat "$S/runner.pid" 2>/dev/null)

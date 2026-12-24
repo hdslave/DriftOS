@@ -3,10 +3,9 @@
  * Discovery, app.ini, bootmenu.conf and the choice file are EMBER16's (boot/ember16boot.c, Copyright (C) 2026 the EMBER16
  * authors, AGPL-3.0). DriftOS added single-file programs, the app-info note (the freesp16 boot menu's, docs/apps.md),
  * icons, the start animation and the checks for cut-off copies. */
-#include "boot.h"
+#include "install/install.h"
 
 #include <ctype.h>
-#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,10 +64,6 @@ static void settings_line(void* to, const char* k, const char* v)
         s->show_official = atoi(v) != 0;
 }
 
-static int plain_name(const char* v) /* a name in the program's own folder or at the top of the stick */
-{
-    return *v && *v != '.' && ! strchr(v, '/');
-}
 
 static void program_line(void* to, const char* k, const char* v)
 {
@@ -79,29 +74,29 @@ static void program_line(void* to, const char* k, const char* v)
         COPY(a->description, v);
     else if (! strcmp(k, "args"))
         COPY(a->args, v);
-    else if (! strcmp(k, "data") && plain_name(v))
+    else if (! strcmp(k, "data") && good_path(v))
         COPY(a->data, v);
     else if (! strcmp(k, "run_from"))
         COPY(a->run_from, strcmp(v, "stick") ? "ram" : "stick");
-    else if (! strcmp(k, "conf") && plain_name(v))
+    else if (! strcmp(k, "conf") && good_path(v))
         COPY(a->conf, v);
     else if (! strcmp(k, "prefix"))
         COPY(a->prefix, v);
     else if (! strcmp(k, "hidden"))
         a->hidden = atoi(v) != 0;
-    else if (! strcmp(k, "preload") && plain_name(v))
+    else if (! strcmp(k, "preload") && good_path(v))
         snprintf(a->preload, sizeof a->preload, "%s/%s", a->dir, v);
-    else if (! strcmp(k, "icon") && plain_name(v))
+    else if (! strcmp(k, "icon") && good_path(v))
         snprintf(a->icon_file, sizeof a->icon_file, "%s/%s", a->dir, v);
-    else if (! strcmp(k, "animation") && plain_name(v))
+    else if (! strcmp(k, "animation") && good_path(v))
         COPY(a->animation, v);
-    else if (! strcmp(k, "animation_frames"))
-        a->animation_frames = atoi(v);
+    else if (! strcmp(k, "kernel"))
+        a->other_system = strcmp(v, "stock") != 0;
     else if (! strcmp(k, "exe"))
     {
         if (! strcmp(v, "official"))
             a->official = 1;
-        else if (plain_name(v))
+        else if (good_path(v))
             snprintf(a->exe, sizeof a->exe, "%s/%s", a->dir, v);
     }
     else if (! strcmp(k, "env")) /* one VARIABLE=value a line, any number of lines */
@@ -211,17 +206,6 @@ int program_note(const char* path, Program* p)
     return found ? 0 : -1;
 }
 
-static int same_name(const char* a, const char* b) /* as FAT32 compares file names */
-{
-    return ! strcasecmp(a, b);
-}
-
-static int ends_with(const char* s, const char* end)
-{
-    const size_t n = strlen(s), m = strlen(end);
-    return n > m && same_name(s + n - m, end);
-}
-
 static int have_stock(void)
 {
 #ifdef BM_HOST
@@ -231,24 +215,15 @@ static int have_stock(void)
 #endif
 }
 
-/* `folder`: a program's own folder. Otherwise `path` is the program itself. */
-static void add(const char* path, const char* id, int folder)
+/* `folder`: `path` is a program's own folder. Otherwise it is the program itself. 1: this unit can run it. 0: it can not.
+ * -1: its end is missing. */
+static int read_program(const char* path, const char* id, int folder, Program* a)
 {
-    if (program_count == MAX_PROGRAMS)
-        return;
-    for (int i = 0; i < program_count; i++)
-        if (same_name(programs[i].id, id))
-        {
-            boot_log("skip %s: %s is used instead", path, programs[i].dir);
-            return;
-        }
-    Program* a = &programs[program_count];
+    char name[sizeof a->name] = "";
     memset(a, 0, sizeof *a);
     COPY(a->id, id);
     COPY(a->source, "stick");
     COPY(a->run_from, "ram");
-    COPY(a->animation, "icon");
-    char name[sizeof a->name] = "";
     if (folder)
     {
         COPY(a->dir, path);
@@ -267,21 +242,17 @@ static void add(const char* path, const char* id, int folder)
     if (a->official) /* exe=official: the unit's own software with this program's library or variables */
         COPY(a->exe, STOCK_EXE);
     int library = 0;
-    const int arm = a->official ? have_stock() : program_is_arm(a->exe, &a->size, &a->mtime, &library);
+    const int arm = a->official       ? have_stock()
+                    : a->other_system ? is_folder(path)
+                                      : program_is_arm(a->exe, &a->size, &a->mtime, &library);
     if (arm != 1 || (library && ! folder))
-    {
-        if (folder || arm < 0)
-            boot_log("skip %s: %s", a->exe, arm < 0 ? "not copied completely" : "no program for this unit");
-        return;
-    }
-    if (! a->official)
+        return arm < 0 ? -1 : 0;
+    if (! a->official && ! a->other_system)
         (void) program_note(a->exe, a);
     if (*name) /* app.ini has the last word */
         COPY(a->name, name);
     if (! *a->name)
         COPY(a->name, id);
-    if (! *a->data)
-        snprintf(a->data, sizeof a->data, "%s-data", id);
     if (! *a->conf)
         snprintf(a->conf, sizeof a->conf, "%s.conf", id);
     if (! *a->prefix)
@@ -294,41 +265,68 @@ static void add(const char* path, const char* id, int folder)
         if (access(a->icon_file, R_OK) != 0)
             *a->icon_file = 0;
     }
+    return 1;
+}
+
+int program_in(const char* folder, const char* id, Program* p)
+{
+    return read_program(folder, id, 1, p) == 1 ? 0 : -1;
+}
+
+/* Settings live in data/<id>. A program that has them in the folder of an earlier layout, <id>-data, goes on there. One
+ * without an app.ini was written to find a folder with its own name in /root/data, so it gets the one above. */
+static void choose_data(const char* stick, Program* a, const char* id, int folder)
+{
+    Path now, older, ini;
+    snprintf(now, sizeof now, "%s/data/%s", stick, id);
+    snprintf(older, sizeof older, "%s/%s-data", stick, id);
+    snprintf(ini, sizeof ini, "%s/app.ini", a->dir);
+    const int has_ini = folder && is_file(ini);
+    if (is_folder(older) && ! (has_ini && is_folder(now)))
+        snprintf(a->data, sizeof a->data, "%s-data", id);
+    else
+        snprintf(a->data, sizeof a->data, has_ini ? "data/%s" : "data", id);
+}
+
+static void add(const char* stick, const char* path, const char* id, int folder)
+{
+    if (program_count == MAX_PROGRAMS)
+        return;
+    for (int i = 0; i < program_count; i++)
+        if (same_name(programs[i].id, id))
+        {
+            boot_log("skip %s: %s is used instead", path, programs[i].dir);
+            return;
+        }
+    Program* a = &programs[program_count];
+    const int good = read_program(path, id, folder, a);
+    if (good != 1)
+    {
+        if (folder || good < 0)
+            boot_log("skip %s: %s", a->exe, good < 0 ? "not copied completely" : "no program for this unit");
+        return;
+    }
+    if (! *a->data)
+        choose_data(stick, a, id, folder);
     if (! a->hidden)
         program_count++;
 }
 
-static void add_folder(const char* folder, int top)
+/* apps/<id>/ and apps/<file>, and a program file at the top of the stick, as DriftOS up to 0.0.7 was */
+static void add_folder(const char* stick, const char* folder, int top)
 {
-    DIR* d = opendir(folder);
-    struct dirent* e;
-    if (! d)
-        return;
-    while ((e = readdir(d)) != NULL)
+    Names names = {NULL, 0};
+    names_of(&names, folder);
+    for (int i = 0; i < names.count; i++)
     {
-        char path[PATH_LEN], id[sizeof programs[0].id];
-        struct stat st;
-        const int new_copy = ends_with(e->d_name, "-app");
-        if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof id ||
-            snprintf(path, sizeof path, "%s/%s", folder, e->d_name) >= (int) sizeof path || stat(path, &st))
+        const char* name = names.items[i];
+        Path path;
+        if (*name == '.' || strlen(name) >= sizeof programs[0].id || join(path, folder, name) != 0)
             continue;
-        COPY(id, e->d_name);
-        if (ends_with(id, "-old"))
-            continue; /* what place_all() left of an earlier version */
-        if (S_ISREG(st.st_mode))
-        {
-            if (! ends_with(id, ".bin") && ! ends_with(id, ".clap") && ! ends_with(id, ".so"))
-                add(path, id, 0);
-        }
-        else if (S_ISDIR(st.st_mode) && new_copy && place_stays(path))
-        {
-            id[strlen(id) - 4] = 0;
-            add(path, id, 1);
-        }
-        else if (S_ISDIR(st.st_mode) && ! new_copy && ! top)
-            add(path, id, 1);
+        if (is_folder(path) ? ! top : is_file(path) && ! ends_with(name, ".bin") && ! ends_with(name, ".clap") && ! ends_with(name, ".so"))
+            add(stick, path, name, is_folder(path));
     }
-    closedir(d);
+    names_free(&names);
 }
 
 static int by_name(const void* a, const void* b)
@@ -345,8 +343,8 @@ void programs_find(const char* stick)
     ini_read(path, settings_line, &settings);
     program_count = 0;
     snprintf(path, sizeof path, "%s/apps", stick);
-    add_folder(path, 0);
-    add_folder(stick, 1);
+    add_folder(stick, path, 0);
+    add_folder(stick, stick, 1);
     qsort(programs, (size_t) program_count, sizeof programs[0], by_name);
     if (settings.show_official && program_count < MAX_PROGRAMS)
     {
@@ -362,7 +360,6 @@ void programs_find(const char* stick)
             COPY(a->dir, "/root/pdj");
             COPY(a->data, "none");
             COPY(a->run_from, "stick");
-            COPY(a->animation, "none");
             a->official = 1;
             program_count++;
         }
@@ -411,7 +408,6 @@ int programs_choose(int index, const char* stick, const char* out)
         put(f, "BM_RUN_FROM", a->run_from), put(f, "BM_ENV", a->env), put(f, "BM_PRELOAD", a->preload);
         put(f, "BM_OFFICIAL_EXE", a->official ? "1" : "0"), put(f, "BM_ANIMATION", a->animation);
         put(f, "BM_ICON", a->icon_file), put(f, "BM_FRAME_RECEIPT", a->frame_receipt ? "1" : "0");
-        snprintf(text, sizeof text, "%d", a->animation_frames), put(f, "BM_ANIMATION_FRAMES", text);
         snprintf(text, sizeof text, "%ld %ld", a->size, a->mtime), put(f, "BM_STAMP", text);
         if (fclose(f) != 0 || rename(path, out) != 0)
         {
@@ -423,23 +419,22 @@ int programs_choose(int index, const char* stick, const char* out)
     int others = 0;
     for (int i = 0; i < program_count; i++)
         others += strcmp(programs[i].source, "official") != 0;
-    if (others > 1)
+    snprintf(path, sizeof path, "%s/" LAUNCHER_FOLDER, stick);
+    if (others > 1 && make_folders(path) == 0)
     {
-        char now[80], before[80] = "";
+        char now[80];
         snprintf(now, sizeof now, "%s@%s\n", a->id, a->source);
-        snprintf(path, sizeof path, "%s/bootmenu.last", stick);
-        FILE* f = fopen(path, "r");
+        snprintf(path, sizeof path, "%s/" LAUNCHER_FOLDER "/last", stick);
+        char* before = read_text(path, sizeof now, NULL);
+        FILE* f = ! before || strcmp(before, now) ? fopen(path, "w") : NULL;
         if (f)
-        {
-            if (! fgets(before, sizeof before, f))
-                *before = 0;
-            fclose(f);
-        }
-        if (strcmp(before, now) && (f = fopen(path, "w")) != NULL)
         {
             fputs(now, f);
             fclose(f);
         }
+        free(before);
+        snprintf(path, sizeof path, "%s/bootmenu.last", stick); /* where EMBER16's menu keeps it */
+        (void) remove_file(path);
     }
     boot_log("choice: %s@%s (%s)", a->id, a->source, a->exe);
     return 0;
@@ -486,7 +481,7 @@ void draw_icon(const Program* p, Picture* icon, int x, int y, int size)
     if (icon)
     {
         const int w = icon->w >= icon->h ? size : size * icon->w / icon->h, h = icon->h >= icon->w ? size : size * icon->h / icon->w;
-        draw_picture(icon, 0, 1, x + (size - w) / 2, y + (size - h) / 2, w, h);
+        draw_picture(icon, x + (size - w) / 2, y + (size - h) / 2, w, h);
         return;
     }
     const char letter[2] = {(char) toupper((unsigned char) p->name[0]), 0};

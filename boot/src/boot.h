@@ -35,7 +35,7 @@ enum
 extern uint32_t canvas[SCREEN_W * SCREEN_H];
 void draw_fill(int x, int y, int w, int h, uint32_t argb);
 void draw_box(int x, int y, int w, int h, int radius, uint32_t argb);
-void draw_picture(const Picture* p, int row, int rows, int x, int y, int w, int h); /* one of `rows` stacked pictures */
+void draw_picture(const Picture* p, int x, int y, int w, int h);
 int text_width(int font, const char* s);
 int text_capital(int font);
 /* `s` on the baseline `y`, cut off with dots at `max` pixels; align 0 left, 1 centred on x, 2 right */
@@ -54,7 +54,7 @@ void screen_present(void);           /* canvas -> the plane, at its next refresh
 uint16_t* screen_draw(int* stride);  /* a buffer in the plane's own format, then screen_show() */
 void screen_show(void);
 int screen_alpha(int alpha);         /* 0..255 */
-int screen_capture(uint8_t* rgba);   /* what is on the display now, bottom row first */
+int screen_capture(uint8_t* rgba);   /* what the display showed before screen_open(), bottom row first */
 void screen_paint_under(void);       /* canvas -> the main plane, so nothing flashes when ours goes */
 void screen_close(int give_back);    /* 0 leaves the picture up */
 int screen_give_back(void);          /* undo what an earlier command left; 0 when there is nothing left to undo */
@@ -63,12 +63,12 @@ int screen_give_back(void);          /* undo what an earlier command left; 0 whe
 typedef struct
 {
     char id[48], name[64], description[96], source[12]; /* source: stick | official */
-    char dir[PATH_LEN], exe[PATH_LEN], args[128], data[64], conf[96], prefix[64], preload[PATH_LEN], env[512];
+    char dir[PATH_LEN], exe[PATH_LEN], args[128], data[128], conf[96], prefix[64], preload[PATH_LEN], env[512];
     char run_from[8];
-    char animation[96]; /* icon | vhs | none | a PNG in the program's folder */
-    int animation_frames;
+    char animation[16]; /* animation= in app.ini: "vhs", or "" */
     char icon_file[PATH_LEN], app_id[41], version[25];
     int official, hidden, frame_receipt;
+    int other_system; /* kernel= in app.ini: it needs another Linux, which this launcher cannot start */
     long icon_at, size, mtime;
     int icon_w, icon_h;
 } Program;
@@ -89,15 +89,24 @@ Picture* program_icon(const Program* p);
 void draw_icon(const Program* p, Picture* icon, int x, int y, int size);
 #define STOCK_EXE "/root/pdj/EP085_Main_R"
 
-/* ---- place.c: files a dropped program or plug-in where it belongs ---- */
-/* `progress` gets a line of text and 0..1000. Returns the number of things moved; `message` gets one line for the
- * user when they have something to do. */
-int place_all(const char* stick, void (*progress)(const char* what, int permille), char* message, size_t message_len);
-int place_stays(const char* path); /* a whole <id>-app folder that could not be moved: it runs where it is */
+int program_in(const char* folder, const char* id, Program* p); /* a program's folder: 0 when this unit can run it */
 
-/* ---- load.c: the RAM copy and the start animation ---- */
+/* ---- install/: the stick's `updates` folder ---- */
+#define LAUNCHER "driftos"
+#define LAUNCHER_VERSION 1 /* one more with every change to the launcher: an update never puts an older one in its place */
+#define LAUNCHER_FOLDER "data/bootmenu"
+typedef void (*Progress)(const char* what, int permille);
+typedef struct
+{
+    char problem[256];           /* something for the user to do, or "" */
+    char news[256];              /* what was installed, or "" */
+    char samples[256], pack[128]; /* a sample pack that waits for a yes, and what to call it */
+} Notes;
+void install_all(const char* stick, int ask_again, Progress progress, Notes* notes);
+void install_samples(const char* stick, int yes, Progress progress, Notes* notes); /* the answer about notes->samples */
+
+/* ---- load.c: the RAM copy, with a start animation (animation/) ---- */
 int load_program(int argc, char** argv);
-void draw_start(const Program* p, Picture* icon, Picture* own, int frame, int permille, const char* text, const char* hint);
 
 /* ---- panel.c ---- */
 typedef enum

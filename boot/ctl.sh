@@ -5,7 +5,7 @@
 # From EMBER16's boot/ctl.sh, Copyright (C) 2026 the EMBER16 authors, AGPL-3.0. Changed for DriftOS.
 S=/tmp/bootmenu
 F=$(cat $S/usb.path 2>/dev/null)
-LOG=$S/run.log # the whole session; the stick's bootmenu.log is up to 5 seconds behind
+LOG=$S/run.log # the whole session; the stick's data/bootmenu/log.txt is up to 5 seconds behind
 die() { echo "ctl: $*" >&2; exit 1; }
 runner=$(cat $S/runner.pid 2>/dev/null)
 alive() { [ -n "$runner" ] && kill -0 "$runner" 2>/dev/null; }
@@ -22,7 +22,7 @@ request() {
   echo "ctl: $* -> $(cat $S/state 2>/dev/null)"
 }
 case "$1" in
-  status) echo "launcher: $(alive && cat $S/state || echo "not running"), stick: $F, last program: $(cat "$F/bootmenu.last" 2>/dev/null)" ;;
+  status) echo "launcher: $(alive && cat $S/state || echo "not running"), stick: $F, last program: $(cat "$F/data/bootmenu/last" 2>/dev/null)" ;;
   menu|official|stop) request "$1" ;;
   run) [ -n "$2" ] || die "ctl.sh run ID"; request run "$2" ;;
   list) $S/bin/bootmenu list --stick "$F" ;;

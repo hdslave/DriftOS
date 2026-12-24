@@ -7,24 +7,24 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 what=${1:-} out=${2:-}
-id() { (cd "$here" && cat autoexec.sh runner.sh ctl.sh build.sh src/*.c src/*.h) | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12; }
+id() { (cd "$here" && cat autoexec.sh runner.sh ctl.sh build.sh src/*.[ch] src/*/*.[ch]) | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12; }
 [ "$what" != id ] || { id; exit; }
 [ -n "$out" ] || { sed -n '2,6p' "$0"; exit 2; }
 mkdir -p "$(dirname "$out")"
 zlib=$here/../third_party/zlib
 sources="$zlib/adler32.c $zlib/crc32.c $zlib/inffast.c $zlib/inflate.c $zlib/inftrees.c $zlib/uncompr.c $zlib/zutil.c"
-warnings="-Wall -Wextra -Wshadow -Wno-format-truncation -Werror"
+flags="-std=gnu99 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Wshadow -Wno-format-truncation -Werror"
 case $what in
 host)
     # shellcheck disable=SC2086
-    "${CC:-gcc}" -std=gnu99 -O1 -g -DBM_HOST $warnings ${SANITIZE:-} -isystem "$zlib" "$here"/src/*.c $sources -o "$out" -lm -ldl
+    "${CC:-gcc}" -O1 -g -DBM_HOST $flags ${SANITIZE:-} -isystem "$zlib" "$here"/src/*.c "$here"/src/*/*.c $sources -o "$out" -lm -ldl
     ;;
 unit)
     cc=${CC:-arm-linux-gnueabi-gcc}
     # shellcheck disable=SC2086
-    "$cc" -std=gnu99 -O2 $warnings -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=softfp -fno-pie -no-pie \
+    "$cc" -O2 $flags -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=softfp -fno-pie -no-pie \
         -ffunction-sections -fdata-sections -Wl,--gc-sections -static-libgcc ${SYSROOT:+--sysroot="$SYSROOT"} \
-        -isystem "$zlib" "$here"/src/*.c $sources -o "$out" -lm -lrt -ldl
+        -isystem "$zlib" "$here"/src/*.c "$here"/src/*/*.c $sources -o "$out" -lm -lrt -ldl
     "${STRIP:-${cc%gcc}strip}" "$out"
     ;;
 iso)

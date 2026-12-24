@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from stick import drop, tree, write
+from stick import package, program, tree, write, zipped
 
 BOOT = Path(__file__).resolve().parent.parent
 STAGE = Path("/tmp/bootmenu")
@@ -59,7 +59,7 @@ class Session(unittest.TestCase):
                 subprocess.run(["kill", "-9", pid], check=False, stderr=subprocess.DEVNULL)
         self.stock.wait()
         time.sleep(1.2)  # the flusher and the watcher see that the session is gone
-        text = sh(f"cat {STICK}/bootmenu.log")
+        text = sh(f"cat {STICK}/data/bootmenu/log.txt")
         for mount in ("/root/data", STAGE / "run", STICK):
             subprocess.run(["umount", "-l", mount], check=False, stderr=subprocess.DEVNULL)
         self.assertEqual((UNIT / "data/units-own").read_text(), "do not touch")
@@ -88,7 +88,7 @@ class Session(unittest.TestCase):
             if what():
                 return
             time.sleep(0.05)
-        self.fail(f"nothing after {seconds} s\n" + sh(f"cat {STAGE}/run.log {STICK}/bootmenu.log"))
+        self.fail(f"nothing after {seconds} s\n" + sh(f"cat {STAGE}/run.log {STICK}/data/bootmenu/log.txt"))
 
     def log(self):
         return sh(f"cat {STAGE}/run.log")
@@ -97,16 +97,16 @@ class Session(unittest.TestCase):
         self.program("tuner", "while :; do sleep 0.1; done", "env=EXTRA=${STICK}/x\n")
         write(STICK / "tuner.conf", "level=3\r\n# no\nBad=1\n")
         self.start()
-        self.until(lambda: (STICK / "tuner.env").exists() and (STICK / "tuner-data/saved-by-tuner").exists())
+        self.until(lambda: (STICK / "tuner.env").exists() and (STICK / "data/tuner/saved-by-tuner").exists())
         self.assertEqual(self.stocks(), [])
         env = dict(line.split("=", 1) for line in (STICK / "tuner.env").read_text().splitlines())
         receipt = env.pop("BOOTMENU_STANDBY_READY")
         self.assertRegex(receipt, r"^/tmp/bootmenu/power\.\w+/ready$")
         self.assertEqual(env, {"BOOTMENU_STICK": str(STICK), "BOOTMENU_APP_ID": "tuner", "BOOTMENU_UNIT": "sp16",
-                               "BOOTMENU_APP_DIR": f"{STICK}/apps/tuner", "HOME": f"{STICK}/tuner-data",
+                               "BOOTMENU_APP_DIR": f"{STICK}/apps/tuner", "HOME": f"{STICK}/data/tuner",
                                "BOOTMENU_STANDBY_KEEP_TIMER": "2", "EXTRA": f"{STICK}/x"}
                          | {"BOOTMENU_KEYS": ""})
-        self.until(lambda: "app output tuner" in sh(f"cat {STICK}/bootmenu.log"))
+        self.until(lambda: "app output tuner" in sh(f"cat {STICK}/data/bootmenu/log.txt"))
         # The stick is pulled: the program ends and the unit's own software is back, with the unit's own data
         subprocess.run(["umount", "-l", STICK], check=True)
         self.until(lambda: self.stocks() and not (STAGE / "runner.pid").exists())
@@ -118,7 +118,7 @@ class Session(unittest.TestCase):
         self.start()
         self.until(lambda: self.stocks() and "own software" in self.log(), 30)
         log = self.log()
-        self.assertEqual(log.count("broken stopped right away (exit code 9, see bootmenu.log)"), 3, log)
+        self.assertEqual(log.count("broken stopped right away (exit code 9, see data/bootmenu/log.txt)"), 3, log)
         self.assertFalse((STAGE / "mounts").exists())
 
     def test_the_menu_offers_the_other_program_after_one_ends(self):
@@ -139,10 +139,10 @@ class Session(unittest.TestCase):
         self.start()
         self.until(lambda: (STAGE / "log_moved").exists() and (STAGE / "log_moved.watch").exists())
         self.assertEqual(sh("cat /tmp/bootmenu/log.path"), "/tmp/bootmenu/run.log")
-        end = sh(f"wc -c < {STICK}/bootmenu.log")
+        end = sh(f"wc -c < {STICK}/data/bootmenu/log.txt")
         time.sleep(6)
-        self.assertEqual(sh(f"wc -c < {STICK}/bootmenu.log"), end)
-        holders = sh(f"ls -l /proc/[0-9]*/fd 2>/dev/null | grep {STICK}/bootmenu.log")
+        self.assertEqual(sh(f"wc -c < {STICK}/data/bootmenu/log.txt"), end)
+        holders = sh(f"ls -l /proc/[0-9]*/fd 2>/dev/null | grep {STICK}/data/bootmenu/log.txt")
         self.assertEqual(holders, "")
 
     def test_a_power_off_receipt_that_cannot_be_kept_leaves_the_power_on(self):
@@ -185,17 +185,22 @@ class Session(unittest.TestCase):
         (self.image / "autoexec.sh").write_text(text.replace('  mkdir -p "$S/bin" "$S/run"\n',
                                                              '  mkdir -p "$S/bin" "$S/run"\n  cp "$IMG/real" "$S/bin/real"\n'))
 
-    def test_a_dropped_release_is_put_away_and_started(self):
-        app = APP.format(name="driftos", body="while :; do sleep 0.1; done")
-        drop(STICK, "driftos-app", {"driftos": app, "app.ini": "exe=driftos\ndata=driftos-data\nconf=driftos.conf\nprefix=DRIFTOS_\n"})
-        write(STICK / "hdslaveos-sp16-data/hdslaveos-sp16/Projects/old.txt", "mine")
+    def test_a_release_in_updates_is_installed_and_started_with_its_earlier_settings(self):
+        write(STICK / "updates/driftos-0.0.8.zip", zipped(package({
+            "app/driftos": program(), "app/app.ini": "data=data\nconf=driftos.conf\nprefix=DRIFTOS_\n"})))
+        write(STICK / "hdslaveos-sp16-data/hdslaveos-sp16/Settings/old.txt", "mine")
+        # The made-up program is one for the SP-16, which a PC cannot run
+        self.wrap('/tmp/bootmenu/bin/real "$@"; rc=$?; [ "$1" != menu ] || { cp /tmp/launcher-test/script /tmp/bootmenu/script; chmod 755 /tmp/bootmenu/script; '
+                  'sed -i "s#^BM_EXE=.*#BM_EXE=/tmp/bootmenu/script#" /tmp/bootmenu/choice.sh; }; exit $rc')
+        write("/tmp/launcher-test/script", APP.format(name="driftos", body="while :; do sleep 0.1; done"))
         self.start()
         self.until(lambda: (STICK / "driftos.env").exists())
         env = (STICK / "driftos.env").read_text()
         self.assertIn(f"BOOTMENU_APP_DIR={STICK}/apps/driftos\n", env)
-        self.assertIn(f"HOME={STICK}/hdslaveos-sp16-data\n", env)
+        self.assertIn(f"HOME={STICK}/data\n", env)
         self.assertIn("BOOTMENU_STORAGE_ID=hdslaveos-sp16\n", env)
-        self.assertFalse((STICK / "driftos-app").exists())
+        self.assertTrue((STICK / "data/hdslaveos-sp16/Settings/old.txt").exists())
+        self.assertFalse((STICK / "updates/driftos-0.0.8.zip").exists() or (STICK / "hdslaveos-sp16-data").exists())
 
 
 if __name__ == "__main__":

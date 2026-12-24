@@ -1,17 +1,18 @@
 /* bootmenu: the boot launcher's program. boot/runner.sh runs it a command at a time and starts the programs.
  *
  *   bootmenu menu --stick DIR --choice FILE [--always] [--message TEXT]
- *       Files what was dropped on the stick, stops the unit's own software and picks a program: the only one at once,
- *       else from the menu. Holding MODE opens the menu too. Exit 0: FILE says what to start. 1: nothing. 6: no stick.
+ *       Installs what is in the stick's `updates`, stops the unit's own software and picks a program: the only one at
+ *       once, else from the menu. Holding MODE opens the menu too. Exit 0: FILE says what to start. 1: nothing. 6: no stick.
  *   bootmenu choose --stick DIR --choice FILE ID       the same without a menu
- *   bootmenu list --stick DIR | place --stick DIR      what it finds | only the filing
+ *   bootmenu list --stick DIR | install --stick DIR    what it finds | only the updates
  *   bootmenu load TO FOLDER                            load.c
  *   bootmenu screen-off | stop-stock | wake-backlight | cursor-off SECONDS
  *   bootmenu --standby [--keep-timer | --panel-power FILE | --panel-software FILE]      panel.c
  *
  * The order of a start and the MODE button are EMBER16's (boot/ember16boot.c, Copyright (C) 2026 the EMBER16 authors,
  * AGPL-3.0). DriftOS changed the look, and added icons, touch, the countdown and HOME. */
-#include "boot.h"
+#include "animation/animation.h"
+#include "install/install.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -48,7 +49,9 @@ void boot_log(const char* fmt, ...)
     fprintf(stderr, "[bootmenu] %s\n", line);
 }
 
-static char message[256];
+static char message[256]; /* something to tell, over the programs */
+static int message_waits;  /* and something to do about it, so the menu opens */
+static Notes notes;
 static Picture* icons[MAX_PROGRAMS];
 
 static void forget_icons(void)
@@ -119,7 +122,7 @@ static int mode_held(void)
 }
 
 /* ---- pictures ---- */
-static void draw_filing(const char* what, int permille)
+static void draw_working(const char* what, int permille)
 {
     static double last;
     if (permille > 0 && permille < 1000 && boot_now() - last < 0.05)
@@ -161,7 +164,7 @@ static void draw_menu(int selected, int top, int seconds, int back)
     if (back)
         draw_text(FONT_BODY, "Push BACK again to start the Pioneer DJ software", 32, 452, 736, 0, 0xf0b35a);
     else if (*message)
-        draw_text(FONT_BODY, message, 32, 452, 736, 0, 0xf0b35a);
+        draw_text(FONT_BODY, message, 32, 452, 736, 0, message_waits ? 0xf0b35a : TEXT);
     else
         draw_text(FONT_SMALL, "SELECT or a tap starts a program.  HOME looks at the stick again.  BACK twice starts the Pioneer DJ software.",
                   32, 452, 736, 0, DIM);
@@ -179,24 +182,91 @@ static int programs_of_the_stick(void)
     return n;
 }
 
-/* `default=` in bootmenu.conf, else what ran last, else the first program. */
+/* `default=` in bootmenu.conf, else what ran last (with EMBER16's menu too), else the first program. */
 static int first_choice(const char* stick)
 {
-    char path[PATH_LEN], last[80] = "";
+    static const char* const files[] = {LAUNCHER_FOLDER "/last", "bootmenu.last"};
+    char path[PATH_LEN];
     int i = programs_resolve("default");
-    if (i >= 0)
-        return i;
-    snprintf(path, sizeof path, "%s/bootmenu.last", stick);
-    FILE* f = fopen(path, "r");
-    if (f)
+    for (int k = 0; k < 2 && i < 0; k++)
     {
-        if (! fgets(last, sizeof last, f))
-            *last = 0;
-        fclose(f);
-        last[strcspn(last, "\r\n")] = 0;
-        i = programs_resolve(last);
+        char* last = join(path, stick, files[k]) == 0 ? read_text(path, 80, NULL) : NULL;
+        if (last)
+            last[strcspn(last, "\r\n")] = 0, i = programs_resolve(last);
+        free(last);
     }
     return i >= 0 ? i : 0;
+}
+
+static void look_at_stick(const char* stick, int again)
+{
+    install_all(stick, again, draw_working, &notes);
+    programs_find(stick);
+}
+
+/* What there is to say, the most urgent first. `ended`: why the last program ended */
+static void choose_message(const char* ended)
+{
+    const char* none = programs_of_the_stick() ? "" : "No program on this stick. Put one's ZIP in the updates folder, then push HOME.";
+    const char* said = *notes.problem ? notes.problem : *ended ? ended : none;
+    message_waits = *said != 0;
+    snprintf(message, sizeof message, "%s", message_waits ? said : notes.news);
+}
+
+/* Samples only go to the user's own folder when they say so. */
+static void ask_about_samples(const char* stick, const char* ended)
+{
+    char line[300];
+    Notes more;
+    int answer = -1, down = -1;
+    while (*notes.samples)
+    {
+        snprintf(line, sizeof line, "Add \"%s\" to your samples?", notes.pack);
+        draw_fill(0, 0, SCREEN_W, SCREEN_H, 0xff101010);
+        draw_text(FONT_TITLE, line, SCREEN_W / 2, 176, 740, 1, TEXT);
+        draw_text(FONT_BODY, "It gets a folder of its own in Samples. Nothing there is replaced.", SCREEN_W / 2, 212, 740, 1, DIM);
+        draw_box(170, 262, 220, 56, 8, 0xff1a1d22), draw_box(410, 262, 220, 56, 8, 0xffe6e8ec);
+        draw_text(FONT_NAME, "Not now", 280, 298, 200, 1, TEXT), draw_text(FONT_NAME, "Add", 520, 298, 200, 1, DARK);
+        draw_text(FONT_SMALL, "BACK: not now.  SELECT: add.", SCREEN_W / 2, 360, 740, 1, DIM);
+        screen_present();
+        for (answer = -1; answer < 0;)
+        {
+            InputEvent e[16] = {{IN_TURN, 0, 0, 0}};
+            const int n = next_input(e, 16);
+            for (int i = 0; i < n && answer < 0; i++)
+            {
+                const int on = e[i].y < 262 || e[i].y >= 318 ? -1 : e[i].x >= 170 && e[i].x < 390 ? 0 : e[i].x >= 410 && e[i].x < 630 ? 1 : -1;
+                if (e[i].kind == IN_PUSH || e[i].kind == IN_BACK)
+                    answer = e[i].kind == IN_PUSH;
+                else if (e[i].kind == IN_TOUCH_DOWN)
+                    down = on;
+                else if (e[i].kind == IN_TOUCH_UP && on >= 0 && on == down)
+                    answer = on;
+            }
+            if (! exists(stick))
+                return;
+            if (n == 0)
+            {
+#ifdef BM_HOST
+                return;
+#endif
+                usleep(15000);
+            }
+        }
+        install_samples(stick, answer, draw_working, &notes);
+        install_all(stick, 0, draw_working, &more); /* and the next pack */
+        memcpy(notes.samples, more.samples, sizeof notes.samples), memcpy(notes.pack, more.pack, sizeof notes.pack);
+        choose_message(ended);
+    }
+}
+
+static int can_start(int i)
+{
+    if (i >= program_count)
+        return 0;
+    if (programs[i].other_system)
+        snprintf(message, sizeof message, "%.60s needs another Linux, which its own start menu brings.", programs[i].name), message_waits = 1;
+    return ! programs[i].other_system;
 }
 
 /* The index of the choice, -1 for none, -2 when the stick is gone. */
@@ -211,7 +281,12 @@ static int run_menu(const char* stick, int seconds)
         struct stat st;
         const int left = end > 0 ? (int) (end - boot_now() + 0.999) : 0;
         if (end > 0 && left <= 0)
-            return selected;
+        {
+            end = 0;
+            if (can_start(selected))
+                return selected;
+            changed = 1;
+        }
         if (selected < top)
             top = selected;
         if (selected >= top + ROWS)
@@ -235,7 +310,7 @@ static int run_menu(const char* stick, int seconds)
                     selected = selected < 0 || program_count == 0 ? 0 : selected >= program_count ? program_count - 1 : selected;
                     break;
                 case IN_PUSH:
-                    if (selected < program_count)
+                    if (can_start(selected))
                         return selected;
                     break;
                 case IN_BACK:
@@ -244,8 +319,9 @@ static int run_menu(const char* stick, int seconds)
                     back = 1;
                     break;
                 case IN_HOME:
-                    (void) place_all(stick, draw_filing, message, sizeof message);
-                    programs_find(stick);
+                    look_at_stick(stick, 1);
+                    choose_message("");
+                    ask_about_samples(stick, "");
                     load_icons();
                     selected = first_choice(stick), top = 0;
                     break;
@@ -254,7 +330,7 @@ static int run_menu(const char* stick, int seconds)
                         selected = on;
                     break;
                 case IN_TOUCH_UP:
-                    if (down >= 0 && down == on)
+                    if (down >= 0 && down == on && can_start(on))
                         return on;
                     down = -1;
                     break;
@@ -279,22 +355,18 @@ static int run_menu(const char* stick, int seconds)
 
 static int menu(const char* stick, const char* out, int always)
 {
-    char info[200], said[sizeof message];
-    memcpy(said, message, sizeof said); /* from the runner: why the last program ended */
+    char info[200], ended[sizeof message];
+    snprintf(ended, sizeof ended, "%s", message); /* from the runner */
     (void) screen_open();
-    (void) place_all(stick, draw_filing, message, sizeof message);
-    if (! *message)
-        memcpy(message, said, sizeof message);
-    programs_find(stick);
+    look_at_stick(stick, 0);
+    choose_message(ended);
     const int count = programs_of_the_stick(), first = first_choice(stick);
-    if (count == 0 && ! *message)
-        snprintf(message, sizeof message, "No program on this stick. Copy one onto it, then push HOME.");
-    /* One program needs no menu, unless there is something to tell. */
-    int at_once = ! always && count == 1 && ! *message && ! settings.timeout_set;
+    /* One program needs no menu, unless there is something to do or to choose. */
+    int at_once = ! always && count == 1 && ! message_waits && ! *notes.samples && ! settings.timeout_set && ! programs[first].other_system;
     if (at_once)
     {
         Picture* icon = program_icon(&programs[first]);
-        draw_start(&programs[first], icon, NULL, 0, -1, "", "Hold MODE for the menu");
+        draw_start(&programs[first], icon, -1, "", *message ? message : "Hold MODE for the menu");
         screen_present();
         picture_free(icon);
     }
@@ -314,6 +386,7 @@ static int menu(const char* stick, const char* out, int always)
     if (panel_frames() == 0 && seconds == 0 && ! always)
         seconds = COUNTDOWN; /* nothing can be chosen without the panel */
 #endif
+    ask_about_samples(stick, ended);
     const int choice = at_once ? first : run_menu(stick, seconds);
     panel_close();
     int rc = choice == -2 ? 6 : choice < 0 || programs_choose(choice, stick, out) != 0;
@@ -376,15 +449,20 @@ int main(int argc, char** argv)
         return usage();
     if (! strcmp(command, "menu"))
         return menu(stick, out, always);
-    if (! strcmp(command, "place") || ! strcmp(command, "choose"))
-        (void) place_all(stick, NULL, message, sizeof message);
-    if (! strcmp(command, "place"))
-        return 0;
+    if (! strcmp(command, "install") || ! strcmp(command, "choose"))
+        install_all(stick, 0, NULL, &notes);
+    if (! strcmp(command, "install"))
+    {
+        if (*id && *notes.samples) /* for the tests: `install yes` */
+            install_samples(stick, ! strcmp(id, "yes"), NULL, &notes);
+        printf("problem\t%s\nnews\t%s\nsamples\t%s\n", notes.problem, notes.news, notes.pack);
+        return *notes.problem != 0;
+    }
     programs_find(stick);
     if (! strcmp(command, "list"))
         for (int i = 0; i < program_count; i++)
             printf("%s@%s\t%s\t%s\t%s\t%s\n", programs[i].id, programs[i].source, programs[i].name, programs[i].version,
-                   programs[i].animation, programs[i].exe);
+                   programs[i].data, programs[i].exe);
     else if (! strcmp(command, "choose"))
     {
         const int i = programs_resolve(id);

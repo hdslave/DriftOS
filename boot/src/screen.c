@@ -29,7 +29,7 @@ struct plane_pos
 #define IMX_BLANK _IOR('F', 0x2b, uint32_t)
 #define IMX_VSYNC _IOW('F', 0x20, uint32_t)
 
-static int plane_fd = -1, front;
+static int plane_fd = -1, front, was_up; /* was_up: an earlier picture was on it when it was opened */
 static struct fb_var_screeninfo mode;
 static uint16_t *plane, *picture;
 static size_t plane_bytes;
@@ -163,7 +163,7 @@ int screen_open(void)
         if (ioctl(fg, IMX_POS, &pos) || ioctl(fg, IMX_ALPHA, &opaque))
             goto undo;
     }
-    plane_fd = fg;
+    plane_fd = fg, was_up = up;
     close(bg);
     return up;
 undo:
@@ -309,7 +309,7 @@ int screen_capture(uint8_t* rgba)
     uint8_t* base;
     size_t bytes;
     int fd, pixel;
-    if (plane_fd >= 0)
+    if (plane_fd >= 0 && was_up)
     {
         for (int y = 0; y < SCREEN_H; y++)
             for (int x = 0; x < SCREEN_W; x++)

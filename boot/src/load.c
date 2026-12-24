@@ -1,18 +1,6 @@
-/* The start of a program: its file is copied to RAM, so that the stick can go once it runs, and a picture covers the
- * screen until the program shows its own.
- *
- * Which picture is the program's choice (`animation=` in its app.ini):
- *   icon          its icon and a loading bar. Also what a program gets that says nothing
- *   vhs           the picture that is on the screen tears like a worn tape (DriftOS)
- *   <file>.png    a picture from the program's folder, over the bar. With animation_frames=N it holds N pictures, one
- *                 below the other, that play 12 a second
- *   none          nothing
- * The bar shows the bytes that have arrived. What a program then does before its first picture cannot be measured: the
- * bar stays full and says "Starting".
- *
- * DriftOS, AGPL-3.0-only. */
-#include "boot.h"
-#include "vhs.h"
+/* The start of a program: its file is copied to RAM, so that the stick can go once it runs, and an animation (animation/)
+ * covers the screen until the program shows its own picture. DriftOS, AGPL-3.0-only. */
+#include "animation/animation.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -26,7 +14,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define FRAMES_PER_SECOND 12
 #define LONGEST_START 60 /* seconds: then the screen is uncovered, whatever the program says */
 
 static volatile sig_atomic_t stopping;
@@ -42,36 +29,11 @@ static const char* choice(const char* key)
     return v ? v : "";
 }
 
-/* `permille` below 0: no bar. `hint` is the line at the bottom. */
-void draw_start(const Program* p, Picture* icon, Picture* own, int frame, int permille, const char* text, const char* hint)
+const Animation* animation_for(const Program* p)
 {
-    int bar = 356;
-    draw_fill(0, 0, SCREEN_W, SCREEN_H, 0xff101010);
-    if (own)
-    {
-        const int frames = p->animation_frames > 1 && own->h / p->animation_frames > 0 ? p->animation_frames : 1;
-        int w = own->w, h = own->h / frames;
-        if (w > SCREEN_W)
-            h = h * SCREEN_W / w, w = SCREEN_W;
-        if (h > SCREEN_H)
-            w = w * SCREEN_H / h, h = SCREEN_H;
-        draw_picture(own, frame % frames, frames, (SCREEN_W - w) / 2, (SCREEN_H - h) / 2, w, h);
-        bar = 424;
-    }
-    else
-    {
-        draw_icon(p, icon, (SCREEN_W - 144) / 2, 116, 144);
-        draw_text(FONT_TITLE, p->name, SCREEN_W / 2, 312, 700, 1, 0xe6e8ec);
-    }
-    if (permille >= 0)
-    {
-        draw_box(240, bar, 320, 8, 4, own ? 0xc02a2e36 : 0xff2a2e36);
-        const int w = 8 + (320 - 8) * (permille > 1000 ? 1000 : permille) / 1000;
-        draw_box(240, bar, w, 8, 4, 0xffe6e8ec);
-        draw_text(FONT_SMALL, text, SCREEN_W / 2, bar + 34, 700, 1, 0x8b9099);
-    }
-    if (hint)
-        draw_text(FONT_SMALL, hint, SCREEN_W / 2, 456, 760, 1, 0x8b9099);
+    char own[PATH_LEN];
+    snprintf(own, sizeof own, "%s/animation.gif", p->dir);
+    return ! strcmp(p->animation, "vhs") ? &vhs_animation : access(own, R_OK) == 0 ? &gif_animation : &icon_animation;
 }
 
 typedef struct
@@ -139,16 +101,22 @@ static int in_folder(const char* folder, const char* name)
     return access(path, F_OK) == 0;
 }
 
+static int over(const char* folder, pid_t runner) /* the program ended, or the stick is gone */
+{
+    const char* session = getenv("BM_SESSION");
+    return stopping || kill(runner, 0) != 0 || in_folder(folder, "cancel") || in_folder(session ? session : "/tmp/bootmenu", "gone");
+}
+
 /* bootmenu load TO FOLDER, with the choice file's variables in the environment. Copies $BM_EXE to TO (empty: only reads
  * it) and prints "copied", "stick" (run it from where it is) or "failed" when the program can start. With
- * $BM_FRAME_RECEIPT the picture then stays until the program has made FOLDER/ready, else it goes first. FOLDER/cancel
- * ends it at once. */
+ * $BM_FRAME_RECEIPT the animation then goes on until the program has made FOLDER/ready, else it goes first.
+ * FOLDER/cancel ends it at once. */
 int load_program(int argc, char** argv)
 {
     if (argc < 2)
         return 2;
-    const char *to = argv[0], *folder = argv[1], *kind = choice("BM_ANIMATION"), *session = getenv("BM_SESSION");
-    const int waits = ! strcmp(choice("BM_FRAME_RECEIPT"), "1"), vhs = ! strcmp(kind, "vhs"), none = ! strcmp(kind, "none");
+    const char *to = argv[0], *folder = argv[1];
+    const int waits = ! strcmp(choice("BM_FRAME_RECEIPT"), "1");
     const pid_t runner = getppid();
     Program p;
     memset(&p, 0, sizeof p);
@@ -156,8 +124,9 @@ int load_program(int argc, char** argv)
     if (strcmp(choice("BM_OFFICIAL_EXE"), "1"))
         (void) program_note(p.exe, &p);
     snprintf(p.name, sizeof p.name, "%s", choice("BM_NAME"));
+    snprintf(p.dir, sizeof p.dir, "%s", choice("BM_DIR"));
     snprintf(p.icon_file, sizeof p.icon_file, "%s", choice("BM_ICON"));
-    p.animation_frames = atoi(choice("BM_ANIMATION_FRAMES"));
+    snprintf(p.animation, sizeof p.animation, "%s", choice("BM_ANIMATION"));
 
     signal(SIGTERM, stop), signal(SIGINT, stop), signal(SIGHUP, stop);
     struct stat st;
@@ -175,97 +144,44 @@ int load_program(int argc, char** argv)
     if (child < 0)
         copy(p.exe, to, c);
 
-    Tape* tape = NULL;
-    uint8_t* before = vhs ? malloc((size_t) SCREEN_W * SCREEN_H * 4) : NULL;
-    int captured = before && screen_capture(before) == 0; /* the main plane, unless ours is up */
-    const int up = none && ! in_folder(session ? session : "/tmp/bootmenu", "plane.saved") ? -1 : screen_open();
-    if (before)
+    const Animation* animation = animation_for(&p);
+    const int no_screen = screen_open() < 0;
+    if (animation->open(&p) != 0)
     {
-        if (up == 1)
-            captured = screen_capture(before) == 0;
-        if (! captured)
-            memset(before, 0, (size_t) SCREEN_W * SCREEN_H * 4);
-        if ((tape = malloc(sizeof *tape)) != NULL)
-        {
-            tape_record(tape, before);
-            tape->start = boot_now();
-        }
-        free(before);
-    }
-    Picture *icon = NULL, *own = NULL;
-    if (! none && ! tape)
-    {
-        const char* dot = strrchr(kind, '.');
-        char path[PATH_LEN];
-        snprintf(path, sizeof path, "%s/%s", choice("BM_DIR"), kind);
-        if (dot && ! strcasecmp(dot, ".png") && (own = png_load(path)) == NULL)
-            boot_log("load: %s is no picture this launcher can show", path);
-        if (! own)
-            icon = program_icon(&p);
+        animation->close();
+        animation = &icon_animation;
+        (void) animation->open(&p);
     }
 
     const double begun = boot_now();
-    double said = 0, ready = -1;
-    int told = 0, rc = 0, last = -1;
-    for (;;)
+    Moment m = {0, -1, 0, "Loading"};
+    double told = -1; /* the age at which the runner heard that the program can start */
+    while (! over(folder, runner))
     {
-        const double now = boot_now();
-        if (! told && c->state)
+        m.age = boot_now() - begun;
+        m.permille = c->total > 0 ? (int) ((double) c->done * 1000 / (double) c->total) : 1000;
+        if (told < 0 && c->state)
         {
-            told = 1, said = now;
-            boot_log("load: %s, %ld bytes in %.1f s", c->state == 1 ? "copied to RAM" : c->state == 2 ? "read" : "failed", c->done,
-                     now - begun);
+            told = m.age, m.text = "Starting";
+            boot_log("load: %s, %ld bytes in %.1f s", c->state == 1 ? "copied to RAM" : c->state == 2 ? "read" : "failed", c->done, m.age);
             if (! waits || c->state < 0)
                 break;
             puts(c->state == 1 ? "copied" : "stick");
             fflush(stdout);
         }
-        if (stopping || kill(runner, 0) != 0 || in_folder(folder, "cancel") ||
-            in_folder(session ? session : "/tmp/bootmenu", "gone") || (told && now - said > LONGEST_START))
+        if (told >= 0 && m.age - told > LONGEST_START)
             break;
-        if (told && ready < 0 && in_folder(folder, "ready"))
+        if (told >= 0 && m.ready < 0 && in_folder(folder, "ready"))
         {
-            boot_log("load: first picture after %.1f s", now - begun);
-            ready = now;
+            boot_log("load: first picture after %.1f s", m.age);
+            m.ready = m.age;
         }
-        if (up < 0)
-        {
-#ifndef BM_HOST
-            if (ready >= 0)
-                break;
-            usleep(20000);
-            continue;
-#endif
-        }
-        int alpha = 255;
-        if (tape)
-        {
-            int stride;
-            uint16_t* px = screen_draw(&stride);
-            alpha = tape_opacity(now - tape->start, ready < 0 ? -1 : ready - tape->start);
-            if (alpha && px)
-                tape_frame_with_ready(tape, now - tape->start, ready < 0 ? -1 : ready - tape->start, px, stride);
-        }
-        else if (ready >= 0)
-            alpha = none ? 0 : (int) (255 * (1 - (now - ready) / 0.25));
-        if (alpha <= 0)
+        const int opacity = m.ready < 0 ? 255 : animation->opacity ? animation->opacity(&m) : (int) (255 * (1 - (m.age - m.ready) / 0.25));
+        if (opacity <= 0)
             break;
-        (void) screen_alpha(alpha);
-        if (tape)
-            screen_show();
-        else if (! none)
-        {
-            const int permille = c->total > 0 ? (int) ((double) c->done * 1000 / (double) c->total) : 1000;
-            const int frame = own ? (int) ((now - begun) * FRAMES_PER_SECOND) : 0;
-            const int look = (permille * 320 / 1000) * 100000 + frame * 2 + told;
-            if (look != last)
-            {
-                draw_start(&p, icon, own, frame, permille, told ? "Starting" : "Loading", NULL);
-                screen_present();
-                last = look;
-            }
-        }
-        usleep(tape ? 1000 : 15000);
+        (void) screen_alpha(opacity);
+        animation->draw(&m);
+        usleep(no_screen ? 20000 : 2000);
     }
     if (child > 0)
     {
@@ -274,24 +190,20 @@ int load_program(int argc, char** argv)
         while (waitpid(child, NULL, 0) < 0 && errno == EINTR)
             ;
     }
-    if (! waits || ! told || c->state < 0)
+    int failed = 0;
+    if (told < 0 || ! waits || c->state < 0)
     {
         /* The program draws when it is ready. Until then the last picture stands on the main plane. */
-        if (up >= 0 && told && c->state > 0)
+        if (told >= 0 && c->state > 0)
         {
-            if (none || tape)
-                draw_fill(0, 0, SCREEN_W, SCREEN_H, 0xff000000);
-            else
-                draw_start(&p, icon, own, 0, 1000, "Starting", NULL);
+            draw_fill(0, 0, SCREEN_W, SCREEN_H, 0xff000000);
+            animation->draw(&m);
             screen_paint_under();
         }
-        screen_close(1);
         puts(c->state == 1 ? "copied" : c->state == 2 ? "stick" : "failed");
-        rc = c->state < 0;
+        failed = c->state < 0;
     }
-    else
-        screen_close(1);
-    picture_free(icon), picture_free(own);
-    free(tape);
-    return rc;
+    screen_close(1);
+    animation->close();
+    return failed;
 }
