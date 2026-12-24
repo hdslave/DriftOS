@@ -2650,6 +2650,7 @@ private:
         }
         if (contains(kStepBtn, x, y))
         {
+            host_->state().sequenceOnStep = true;
             host_->open("track.sequence");
             return true;
         }

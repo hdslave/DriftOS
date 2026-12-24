@@ -11,6 +11,7 @@
 #include "model/PluginMotion.h"
 #include "model/Project.h"
 #include "model/RibbonLaw.h"
+#include "model/TrackLoop.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -24,8 +25,7 @@ namespace domain
 namespace
 {
 constexpr int kMaxOffset = model::musictime::kMaxOffset; // StepCell::offset: −47…+47 of 1/48 step
-constexpr double kLengthStep = 0.25; // MIDI LENGTH resolution and minimum, steps
-constexpr double kMaxLength = 64.0;  // MIDI LENGTH maximum, steps
+constexpr double kMaxLength = 64.0; // MIDI LENGTH maximum, steps
 
 constexpr double kCentsPerSemitone = 100.0;
 
@@ -34,9 +34,40 @@ bool noteOut(model::TrackType t) noexcept
     return t == model::TrackType::Midi || t == model::TrackType::As1;
 }
 
-double quarterSteps(float held) noexcept // a hold as a LENGTH
+// A take's times are kept to 1/240 of a step (kStartGrain), a quarter of a millisecond either way at 120 BPM.
+double grained(double steps) noexcept { return std::round(steps * kStartGrain) / kStartGrain; }
+
+double lengthOf(float held) noexcept // a hold as a LENGTH
 {
-    return std::clamp(std::round(static_cast<double>(held) / kLengthStep) * kLengthStep, kLengthStep, kMaxLength);
+    return std::clamp(grained(static_cast<double>(held)), model::kShortestNote, kMaxLength);
+}
+
+int offsetOf(const engine::EngineEvent& e) noexcept
+{
+    return std::clamp<int>(e.offset48, -kMaxOffset, kMaxOffset);
+}
+double inSteps(int offset48) noexcept
+{
+    return static_cast<double>(offset48) / model::musictime::kOffsetsPerStep;
+}
+
+// Where a note track's hit plays, in 1/16 notes after its step's grid point: as it was played, or on PAD QUANTIZE's
+// line. On the loop's first step (`opens`) one less than half a 1/48 step early is on it: PLAY could not start with it.
+double startOf(const engine::EngineEvent& e, bool opens) noexcept
+{
+    const double at = grained(static_cast<double>(e.plays));
+    return opens && at < 0.0 && e.offset48 == 0 ? 0.0 : at;
+}
+int offsetBefore(double at) noexcept // the OFF SET (1/48 step) at or just before `at`; the notes hold the rest
+{
+    return std::clamp(static_cast<int>(std::floor(at * model::musictime::kOffsetsPerStep + 1e-6)), -kMaxOffset,
+                      kMaxOffset);
+}
+
+std::optional<Take> takeOf(const engine::EngineEvent& e) noexcept // PAD QUANTIZE moved the hit
+{
+    constexpr float kHair = 0.5f / kStartGrain;
+    return std::abs(e.played - e.plays) > kHair ? std::optional(Take {0, static_cast<double>(e.played)}) : std::nullopt;
 }
 
 bool flagOn(const model::Project& p, base::Scope scope, std::string_view key)
@@ -189,8 +220,28 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     model::StepCell cell;
     cell.trig = model::Trig::Full;
     cell.velocity = static_cast<std::uint8_t>(std::clamp<int>(e.value, 1, 127)); // lint-ok: the MIDI velocity range
-    cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset48, -kMaxOffset, kMaxOffset));
-    bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
+    cell.offset = static_cast<std::int8_t>(offsetOf(e)); // all a SAMPLE step can hold
+    if (noteOut(track.type) || plugin)
+    {
+        const auto& pat = bus_.project().scenes[static_cast<std::size_t>(s.value())]
+                              .patterns[static_cast<std::size_t>(p.value())];
+        Chord hit; // the notes the step plays, all at once
+        hit.count = 1;
+        hit.line = e.plays == 0.0f ? inSteps(track.seq.offset) : 0.0; // on the step: it plays at the track's OFF SET
+        hit.keys[0].at = hit.line + startOf(e, opensLoop(pat, t.value(), step));
+        hit.keys[0].take = takeOf(e);
+        const int offset = offsetBefore(hit.keys[0].at);
+        cell.offset = static_cast<std::int8_t>(e.plays == 0.0f ? 0 : offset);
+        bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
+        // An older OFF SET lock would play over the cell's, and a plain 0 at the track's.
+        bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Offset,
+                                                         e.plays != 0.0f && offset == 0 && track.seq.offset != 0
+                                                             ? std::optional(edit::SetStepLock::Lock {0.0})
+                                                             : std::nullopt));
+        writeStarts(at, hit, offset);
+    }
+    else
+        bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
     if ((noteOut(track.type) || plugin) && e.origin == engine::EngineEvent::kOriginLive)
         holds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f); // its release sets LENGTH
     if (e.pitched && track.type == model::TrackType::Sample)
@@ -234,48 +285,75 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
         longest = 0.0f;
         fresh = true;
     }
+    if (! fresh)
+    {
+        // The chord is still coming in, but QUANTIZE, ORIGINAL or the roll may have moved its notes: they stay there.
+        const auto chord = chordOf(pat, track, t.value(), step, track.seq.offset);
+        for (auto& k : std::span(c.keys).first(static_cast<std::size_t>(c.count)))
+            if (const auto* now = chord.find(k.note))
+            {
+                k.at = now->at;
+                k.take = now->take;
+            }
+    }
     const auto& stored = pat.cells[static_cast<std::size_t>(t.value())][static_cast<std::size_t>(step)];
     if (fresh && plugins::isFoundry(track))
     {
         // A later drum take adds to the step's sounding hits. Use the pitches as stored, before track transpose.
         std::array<StepNote, base::kMidiNotesPerStep> notes {};
         c.count = keptNotes(pat, track, t.value(), step, notes);
+        const auto chord = chordOf(pat, track, t.value(), step, track.seq.offset);
         for (std::size_t i = 0; i < static_cast<std::size_t>(c.count); ++i)
         {
             const int slot = notes[i].slot;
             const int loudest = std::clamp<int>(stored.velocity, 1, 127); // lint-ok: the MIDI velocity range
             const auto* share = pat.lock(step, t.value(), model::kNoteVelSlots[static_cast<std::size_t>(slot)]);
-            const float held = static_cast<float>(stepNoteLengthTicks(pat, track.midi, t.value(), step, slot)) / 120.0f;
-            c.keys[i] = {notes[i].pitch,
-                         share ? model::ownVelocity(loudest, static_cast<float>(share->value)) : loudest, held};
-            longest = std::max(longest, held);
+            auto& kept = c.keys[i];
+            kept = {notes[i].pitch, share ? model::ownVelocity(loudest, static_cast<float>(share->value)) : loudest};
+            if (const auto* own = chord.bySlot(slot))
+            {
+                kept.length = static_cast<float>(own->length);
+                kept.at = own->at;
+                kept.take = own->take;
+            }
+            longest = std::max(longest, kept.length);
         }
     }
     const bool startsStep = fresh && c.count == 0;
+    const bool onStep = e.plays == 0.0f; // a step without an OFF SET plays at the track's
+    if (fresh)
+        c.line = onStep ? inSteps(track.seq.offset) : 0.0;
+    const bool opens = opensLoop(pat, t.value(), step);
+    const Key played {key, velocity, 0.0f, mono && c.count > 0 ? c.keys[0].at : c.line + startOf(e, opens), takeOf(e)};
     const auto kept = std::span(c.keys).first(static_cast<std::size_t>(c.count));
     if (const auto same = std::ranges::find(kept, key, &Key::note); same != kept.end())
         same->velocity = std::max(same->velocity, velocity);
     else if (mono || c.count == 0)
     {
-        c.keys[0] = {key, velocity, 0.0f}; // AS-1: the latest key is the one it plays
+        c.keys[0] = played; // AS-1: the latest key is the one it plays
         c.count = 1;
     }
     else if (kept.size() < c.keys.size())
-        c.keys[static_cast<std::size_t>(c.count++)] = {key, velocity, 0.0f};
+        c.keys[static_cast<std::size_t>(c.count++)] = played;
     else
     {
         auto& softest = *std::ranges::min_element(c.keys, {}, &Key::velocity);
         if (softest.velocity >= velocity)
             return; // eight keys at least as loud already: this one is not kept (the step stays)
-        softest = {key, velocity, 0.0f};
+        softest = played;
     }
     const int loudest = std::ranges::max(c.keys, {}, &Key::velocity).velocity;
 
     model::StepCell cell;
-    if (startsStep)
-        cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset48, -kMaxOffset, kMaxOffset)); // the first key's
-    else
+    if (! startsStep)
         cell = stored;
+    const auto first = std::ranges::min(std::span(c.keys).first(static_cast<std::size_t>(c.count)), {}, &Key::at).at;
+    const int offset = offsetBefore(first);
+    // The step keeps the OFF SET it has while that is where its first note plays.
+    const bool moves = startsStep || offset != playedOffset(pat, t.value(), step, track.seq.offset);
+    const bool atTracks = startsStep && onStep; // no OFF SET of its own
+    if (moves)
+        cell.offset = static_cast<std::int8_t>(atTracks ? 0 : offset);
     cell.trig = model::Trig::Full;
     cell.velocity = static_cast<std::uint8_t>(loudest);
     bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
@@ -301,6 +379,10 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
         lock(model::LockSlot::MidiLength, std::nullopt);
     if (fresh && type == model::TrackType::Plugin) // it adds to the notes: the take's would sound elsewhere
         lock(model::LockSlot::Pitch, std::nullopt);
+    if (moves) // an older OFF SET lock would play over the cell's, and a plain 0 at the track's
+        lock(model::LockSlot::Offset,
+             ! atTracks && offset == 0 && track.seq.offset != 0 ? std::optional(0.0) : std::nullopt);
+    writeStarts(at, c.sorted(), offset);
     writeOwnValues(stepKey, c);
     ++recorded_;
 }
@@ -329,6 +411,35 @@ bool Recorder::Chord::isOn(const model::Pattern& pat, int step, int track, bool 
     return holds(0, root);
 }
 
+// The keys' own starts after the step's OFF SET, and where a quantized one was played. The notes the track adds to a
+// pad (its NOTE2–8) start with the first key.
+void Recorder::writeStarts(const edit::StepAt& at, const Chord& sorted, int offset48)
+{
+    const auto t = static_cast<std::size_t>(at.track.value());
+    const auto& scene = bus_.project().scenes[static_cast<std::size_t>(at.scene.value())];
+    const auto& track = scene.tracks[t];
+    const auto& pattern = scene.patterns[static_cast<std::size_t>(at.pattern.value())];
+    std::array<StepNote, base::kMidiNotesPerStep> notes {};
+    const int n = stepNotes(pattern, track.midi, track.type, at.track.value(), at.step, notes);
+    std::array<std::optional<edit::SetStepLock::Lock>, base::kMidiNotesPerStep> own {};
+    for (int k = 0; k < n; ++k)
+    {
+        const auto slot = static_cast<std::size_t>(notes[static_cast<std::size_t>(k)].slot);
+        const auto& key = sorted.keys[static_cast<int>(slot) < sorted.count ? slot : 0];
+        const double delay = std::max(0.0, grained(key.at - inSteps(offset48)));
+        if (delay == 0.0 && ! key.take)
+            continue;
+        own[slot] = edit::SetStepLock::Lock {delay};
+        if (key.take)
+        {
+            own[slot]->takeAt = static_cast<std::int16_t>(std::lround(key.take->at * kStartGrain));
+            own[slot]->takeStep = static_cast<std::int16_t>(key.take->step);
+        }
+    }
+    for (std::size_t i = 0; i < own.size(); ++i)
+        bus_.execute(std::make_unique<edit::SetStepLock>(at, model::kNoteDelaySlots[i], own[i]));
+}
+
 // The softer keys' velocities and the shorter keys' lengths, over what the step's notes had before.
 void Recorder::writeOwnValues(const StepKey& key, const Chord& chord)
 {
@@ -340,7 +451,7 @@ void Recorder::writeOwnValues(const StepKey& key, const Chord& chord)
     const Chord c = chord.sorted();
     const int count = track.usesAs1() ? 0 : c.count; // the AS-1's one note is the step's
     const int loudest = std::ranges::max(c.keys, {}, &Key::velocity).velocity;
-    const double longest = quarterSteps(holds_[key]);
+    const double longest = lengthOf(holds_[key]);
     const auto write = [&](model::LockSlot slot, bool own, double value) {
         bus_.execute(std::make_unique<edit::SetStepLock>(
             at, slot, own ? std::optional(edit::SetStepLock::Lock {value}) : std::nullopt));
@@ -351,7 +462,7 @@ void Recorder::writeOwnValues(const StepKey& key, const Chord& chord)
         const bool plays = static_cast<int>(i) < count;
         write(model::kNoteVelSlots[i], plays && dynamics && note.velocity < loudest,
               static_cast<double>(note.velocity) / loudest);
-        const double length = quarterSteps(note.length);
+        const double length = lengthOf(note.length);
         write(model::kNoteLenSlots[i], plays && note.length > 0.0f && length < longest, length);
     }
 }
@@ -418,7 +529,7 @@ bool Recorder::recordLength(const engine::EngineEvent& e)
     hold->second = std::max(hold->second, e.amount); // the longest hold on the step this pass
     const edit::StepAt at {base::SceneIndex {e.scene}, base::PatternIndex {e.pattern}, base::TrackIndex {track}, step};
     bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::MidiLength,
-                                                     edit::SetStepLock::Lock {quarterSteps(hold->second)}));
+                                                     edit::SetStepLock::Lock {lengthOf(hold->second)}));
     const auto it = chords_.find(key);
     if (it == chords_.end())
         return true;

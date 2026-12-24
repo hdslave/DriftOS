@@ -258,11 +258,11 @@ A sequencer can be stopped while a cymbal decays. The second STOP is the quickes
 | PLAY in motion | Pauses and fades ordinary loops. On resume they wait for a new trigger. A LOOP AFTER REC take follows the phrase. One-shots, tails and strip REPEAT can continue. |
 | First STOP | Ends the run. By default loops fade and strip REPEAT stops. A fresh pad hit restarts repeat. One-shots and effect tails can finish naturally. |
 | Second STOP | Cuts voices and tails. Use this after testing a long delay or a latched effect. |
-| GATE PLAY | From stop, hold STOP and press PLAY on the same device. Hear step 1 immediately, without count-in. Release PLAY to cut and return to the start. You can release STOP first. |
+| GATE PLAY | From stop, hold STOP and press PLAY on the same device. Hear step 1 immediately, without count-in. Release PLAY to cut and return to the start. Release STOP first instead and the song plays on. |
 
 ### Rehearse a drop
 
-Hold STOP and tap PLAY repeatedly. Try releasing on the third kick. A held XY gesture or its HOLD latch can carry across these cues. A second STOP clears it.
+Hold STOP and tap PLAY repeatedly. Try releasing on the third kick. When a cue lands well, let go of STOP before PLAY to keep it running. A held XY gesture or its HOLD latch can carry across these cues. A second STOP clears it.
 
 **UTILITY > PLAYBACK > STOP BUTTON** remembers three machine preferences. Disable FIRST PRESS CUTS LOOPS or REPEAT to let that part continue. Enable FIRST PRESS CUTS ALL for a hard first stop. A received MIDI Stop behaves like a pause and can leave loops and repeats running.
 
@@ -313,7 +313,7 @@ A hit can sit on step 13 in the score and still arrive slightly before beat four
 
 ### Repair a loose performance
 
-On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. On a note track's ROLL, QUANTIZE opens a dialog instead: choose the grid (1/16, 1/32 or 1/16T) and SWING, then tap APPLY. 1/16T moves straight sixteenths onto the beat's triplets, a shuffle. Hold SHIFT and tap CLEAR to clear every bar of the track's pattern. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
+On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. On a MIDI, External Synth or PLUGIN track QUANTIZE opens a dialog instead: choose the grid (1/1 to 1/32, 1/8T to 1/32T) and SWING, then tap APPLY. With no targets it covers every bar. 1/16T moves straight sixteenths onto the beat's triplets, a shuffle. ORIGINAL brings back the timing you played. Hold SHIFT and tap CLEAR to clear every bar of the track's pattern. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
 
 > For a roll that grows into the last beat, give the earlier hat two strokes and the next four faster strokes. Listen for the next kick. Too many repeats can obscure its attack.
 
@@ -331,6 +331,8 @@ The 16 keys are a window onto one bar. Selecting a bar moves the window. Selecti
 Hold SHIFT first and tap a source step on HOME or SEQUENCE. Keep holding SHIFT while tapping destinations. You can change bar or track. Release SHIFT to finish. This replaces the trigger, timing, velocity, repeats and locks with their end modes. Copying an empty step erases those details. Leave SCENE, PATTERN and length modes first.
 
 **SEQUENCE FOLLOW** uses AUTO for following in eight-bar mode and staying put in four. ON follows in either and OFF holds the page. When following, select a bar to pin it and select again to release. A held step keeps the page steady while you edit.
+
+**NOTE TRACKS OPEN IN** in the same list picks STEP or ROLL as the view SEQUENCE opens in on MIDI, External Synth and PLUGIN tracks. A drum plug-in's track always opens in ROLL.
 
 ## Track loops and polymeter {poly}
 
@@ -355,6 +357,7 @@ A condition chooses eligible passes. Probability makes a fresh decision on eligi
 1. Enter a snare on step 16. Open SEQUENCE, hold **step 16 first**, then press **SHIFT**. Turn knob 2 to **4:4** and knob 3 to **100%**. Play from the beginning. Listen at the end of pass four.
 2. Lower probability to **50%**. That fill now has one chance in two each fourth pass. You may hear it twice in succession eight bars into a run, or miss both opportunities.
 3. To change several steps, target them together. Without held or selected steps the same controls change the defaults for that track. Use ALWAYS on a step that should escape the track condition.
+4. For speed, stay on TRACK MENU: hold the step and turn **knob 6**, whichever card has the focus. It runs from 0 to 100% and on through 1ST, !1ST, 1:2 and the rest to 8:8.
 
 | 1ST | Play on the first pass after a start or pattern change. Try a crash that announces the new section. |
 | !1ST | Play after the opening pass. Leave room for the crash before the hats enter. |
@@ -369,7 +372,8 @@ A parameter lock recalls a control value at a particular step. The ordinary knob
 
 1. Select the snare on HOME. **Hold its occupied step 13 first** and turn PITCH a little higher. Release. Let the bar run twice. Step 5 should keep its original pitch.
 2. Open TRACK MENU > AUTOMATION. Find the pitch lane. Push the selector to enlarge a lockable lane. Select the point and use **CLEAR STEP** to remove it. A push on an occupied point clears it. BACK returns to the lanes.
-3. For a longer change, hold a step with a mixer lock and tap its locked strip column. Read the end mode under the value. Each tap cycles the available choices.
+3. To take off one lock from any page, hold its step, then hold SHIFT and tap the locked readout on the knob strip. With several steps held, that control's lock comes off each of them. The other locks, the trigger and the step's own notes stay. On a second page of knobs that SHIFT opens, a lock with end modes, such as MIX of DYNAMIC EQ, changes its mode instead. Clear that one in AUTOMATION, as in step 2. External Synth tracks have no lanes for their effects there.
+4. For a longer change, hold a step with a mixer lock and tap its locked strip column. Read the end mode under the value. Each tap cycles the available choices.
 
 | STEP | Return at the next local step without a lock for that control. Note-specific changes use this behaviour. |
 | LATCH | Keep the setting until the next lock on that control, a transport start or stop, or a pattern or scene change. Try it on VOLUME, PAN, SEND AMOUNT or MUTE. |
@@ -400,13 +404,36 @@ Use ROLL on a MIDI, External Synth or PLUGIN track. Time runs across the page an
 ![Read the three notes at step 1 vertically. They start together. The yellow bar below shows velocity.](images/roll.png)
 
 1. Open **TRACK MENU > SEQUENCE > ROLL**. Tap an empty cell to add a pitch. On the same step add two more, leaving a few rows between them. A step holds up to eight pitches. The AS-1 profile takes one.
-2. Tap a note for pitch, bar, step, velocity and length. Repeatedly press its step key to move through a chord. Knob 6 changes the selected pitch. Moving the root transposes the whole stack.
-3. Knob 4 moves the step to an empty position. Knob 5 adjusts the selected note's gate, the time before release. Drag up or down in the VEL lane to change its velocity, or on another chord's stem to change that whole chord. Each note keeps its own length and velocity; timing is the step's. For the whole chord's length, hold the step on NOTE and turn LENGTH.
+2. Tap a note for pitch, bar, step, velocity and length. Tap it again to take its whole chord. A step key takes the chord first, then each of its notes. Turn the selector to walk the notes in time.
+3. Turn the knobs below to change what you selected. A chord's notes keep their differences when you turn it as a whole.
 4. For a close view, choose **1 BAR** and the BAR keys. Drag vertically to pan. ZOOM + and - centre on the selection. FIT restores the pitch range. ALL restores the full pattern.
 
-**DONE** deselects. Double-tap a chord member or a single note to remove it. To clear the entire chord including the root, select the step and use CLEAR TRIGGERS. Hold **SHIFT** and tap CLEAR to clear every bar of the track's pattern.
+| KNOB 2 | Velocity. You can also drag up or down in the VEL lane, or on another chord's stem to change that whole chord. |
+| KNOB 4 | Move by a step. A note leaves its chord or joins another. A whole chord goes to a step without notes. |
+| KNOB 5 | The gate, the time before release. |
+| KNOB 6 | Pitch, a semitone at a time. The chord's other notes stay. |
 
-While **REC** records a pad or MIDI key on a note track, its note's bar grows in the roll until you let go. Each note of a chord keeps the length you held it. On a note track **QUANTIZE** opens a dialog: tap the grid (1/16, 1/32 or 1/16T), set SWING from −50 % early to +50 % late, then tap **APPLY**. It snaps the selected step, the targets or the shown bar; CANCEL or BACK leaves the notes alone.
+**DONE** deselects. Double-tap a note to remove it, or push the selector to remove the selected note or chord. Hold **SHIFT** and tap CLEAR to clear every bar of the track's pattern.
+
+## Timing in the piano roll {rolltime}
+
+Each note has its own start, length and velocity, so a chord can be rolled instead of struck. Select a note, hold **SHIFT** and turn knob 4 to move it by a tick, 1/480 of a quarter note.
+
+While **REC** records a pad or MIDI key on a note track, its note's bar grows in the roll until you let go. The note keeps the time you played it and the length you held it, to a tick or closer.
+
+### Quantize and return
+
+1. Select a step or targets, or nothing to take every bar. Tap **QUANTIZE**. On these tracks it opens a dialog.
+2. Tap the grid, 1/1 to 1/32 or 1/8T to 1/32T. Set SWING from −50 % early to +50 % late. Tap **APPLY**. CANCEL or BACK leaves the notes alone.
+3. Listen, then try another grid. It starts from the timing you played. **ORIGINAL** puts the notes back there, also after recording on a QUANTIZE grid.
+
+A note stays put when the step it should move to is full, already plays that pitch or has locks of its own.
+
+### Shift the whole part
+
+With no note selected, knob 1 moves the pads' AREA through the scale and knob 4 rotates the pattern. Hold SHIFT for ROTATE on knob 1 and TRANSPOSE, for every note of the pattern, on knob 4. POLYMETER's knobs are on STEP.
+
+> PLAY starts on the pattern's first step and skips it when it begins early. One note of its chord therefore goes no earlier than the step; the whole chord can. RETRIGGER repeats the whole chord. A note that starts later than the next repeat is heard only after the last one.
 
 ## Copy in Scene Manager {manage}
 
@@ -976,7 +1003,7 @@ MIDI carries messages for playing an instrument. Connect an audio cable from tha
 1. Connect a MIDI output to the receiver's MIDI input. Check **UTILITY > MIDI > MIDI PORTS**. Enable the intended port. In the project's MIDI OUT settings enable **NOTE/CC**.
 2. Set a track to **MIDI** and use **SELECT CH** to match the receiver. Press its pad. Check the receiving instrument before adding a second port or a second track on the same channel.
 3. Open **NOTE** for root pitch, velocity, gate length and chord intervals. Use NOTE touch keys to audition. Drag the overview through octaves. Hold a step to set individual notes, or use [[roll]].
-4. Use **BANK SELECT** and **PROG CHANGE** for patches. Under MIDI OUT, PROGRAM CHANGE selects SCENE or PATTERN scope. In PATTERN, untouched settings inherit the scene. Choose **USE SCENE** to return a picker to inheritance.
+4. Use **BANK SELECT** and **PROG CHANGE** for patches. Under MIDI OUT, PROGRAM CHANGE selects SCENE or PATTERN scope. In PATTERN, untouched settings inherit the scene. Choose **USE SCENE** to return a picker to inheritance. Hold a step and turn the knobs of either one to lock a patch to that step. It goes out just before the step's notes and stays until another step locks a patch. PLAY and a change of pattern or scene bring the track's own patch back. A lock passed while the track is muted goes out before its next note that sounds. With MUTE MODE on STOP STEPS, a muted track's locks do nothing. Many synths need a moment to load a patch, so try it on a step with space before it.
 
 ### Move a control on the receiving synth
 
@@ -1065,6 +1092,27 @@ These fourteen plug-ins come with DriftOS. The launcher puts them in **Plugins/*
 ### Save a sound you can reuse
 
 Open **PRESETS** on an instrument or effect. Moving the selector auditions entries as you land on them. **SAVE PRESET** writes a named USER sound in **data/presets/Plugins/** (**Presets/Plugins/** in 0.0.7). Copy the matching plug-in with its presets when moving a library. Saved projects also keep their own plug-in state.
+
+## Turn Slink's line into notes {slink}
+
+Slink's own sequencer can write its line into the pattern. You can then edit it in the piano roll like any other notes.
+
+1. Let Slink play the line you want. On its page hold **SHIFT**, push the selector and choose **EXPORT TO PIANO ROLL**.
+2. Set the options below. **REVIEW** counts the notes and says what else will change. Nothing is written yet.
+3. Tap **EXPORT**, then open **TRACK MENU > SEQUENCE > ROLL**. **SHIFT + BACK** takes the steps back.
+
+| STEPS | REPLACE clears the loop's triggers first. KEEP USED writes only to empty steps. |
+| REPEAT | FILL PATTERN repeats the line to the end of the loop. ONCE writes it one time. |
+| ACCENTS | Accented notes get velocity 127, the others less. The track's VELOCITY goes on for this. |
+| SLIDES | A sliding note is held into the next one, which Slink then glides to. |
+| SLINK SWING | Keeps Slink's own swing. |
+| SWITCH TO NOTES | Slink plays the notes instead of its own line. This is its Mode, so it holds in every pattern. Undo leaves it. |
+
+### If the export stops
+
+NOTES TOO CLOSE means two notes of the same pitch would share a step. Choose a faster track RATE and export again. NO FREE STEPS means KEEP USED found nowhere to write.
+
+> Notes sit on semitones. Slink's scales with keys between them, its first one included, are rounded to the nearest semitone.
 
 ## Freeze an instrument {freeze}
 
@@ -1349,14 +1397,14 @@ The touch strip has dedicated PITCH and REPEAT modes plus USER1 and USER2. Some 
 1. Hold strip **MODE**, then turn an assignable control on its normal page. A free place joins USER1, or USER2 if already selected. Repeat the gesture on the same control to remove it. Each control responds once per hold.
 2. Hold MODE and release without turning to open the editor. Tap a USER bank and choose **ASSIGN**. Select a slot and target or use ADD for a recently moved control. Each bank holds eight.
 3. Set bottom, top, curve, smoothing, direction and active state on the six knobs. With Touch Arp off, tap a meter on PLAY to edit that mapping. Presets leave mappings intact.
-4. In UTILITY > PADS & STRIP, **STRIP ACTS ON** chooses held pads, selected track or all tracks. USER2 XY FX sends that bank to XY. A strip assigned to XFADER or XY can take precedence over scratch or ordinary mapping.
+4. In UTILITY > PADS & STRIP, **STRIP ACTS ON** chooses held pads, selected track or all tracks. USER2 XY FX sends that bank to XY, where the strip's **HOLD** keeps the effect on after you let go. A strip assigned to XFADER or XY can take precedence over scratch or ordinary mapping.
 
 ## Bend, repeat and scratch {repeat}
 
 Make three short tests on a held sound. Each starts with a different strip mode.
 
 | PITCH | Set range and BIPOLAR or UP in TOUCH STRIP. Bipolar centres at zero. UP starts at zero at the bottom. Plug-ins use a nominal two semitones either way, or zero to +2 in UP. MIDI-dialect instruments can interpret bend with their own range. |
-| REPEAT | Hold a pad and slide to choose speed. Pick four original zones, six including triplets, or eight from 1/2 to 1/64. PRESSURE follows continuing pressure. FIXED keeps the first hit's velocity. HOLD keeps the rate for held pads. |
+| REPEAT | Hold a pad and slide to choose speed. Pick four original zones, six including triplets, or eight from 1/2 to 1/64. PRESSURE follows continuing pressure. FIXED keeps the first hit's velocity. HOLD keeps the rate for held pads. On a GATE or TOGGLE track lifting the pad ends the last repeat. On ONE SHOT it rings out. |
 | SCRATCH | SHIFT + MODE enters or leaves. Start a sample and scrub. VELOCITY and DIRECT position are the two scratch laws. HOLD retains the platter position after lift. |
 
 REPEAT PRIORITY determines whether held pads or STRIP ACTS ON wins. In plug-in SCALE mode each held pad can repeat its own note. Release just one to hear the others continue. With playback stopped, the first hit sounds immediately and repeats use the current tempo.
@@ -1469,7 +1517,7 @@ Keep a native **.sixteen** project as the working master. Export a package to mo
 
 ### What carries over
 
-The original SP-16 software plays the first four bars and offers four MIDI note fields per step. DriftOS additions may travel in inline data and a matched sidecar. Another editor can change the fingerprint or strip settings. Keep the native copy and a rendered reference.
+The original SP-16 software plays the first four bars and offers four MIDI note fields per step. DriftOS additions may travel in inline data and a matched sidecar. Another editor can change the fingerprint or strip settings. After an edit there, a step whose notes stayed the same still gets back its notes' own velocity, length and start. Keep the native copy and a rendered reference.
 
 GRAIN and WAVE export as stretch OFF for stock playback. TWO BAND maps to MASTER TEMPO. Unfamiliar values in a newer native file can fall back to defaults or be skipped. SAVE AS preserves the original for comparison.
 
@@ -1576,6 +1624,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | SHIFT + BAR 1-4 | Reach bars 5-8 in eight-bar mode. |
 | SHIFT then step | Copy a step, then paste to following keys while SHIFT remains held. |
 | Held step then knob | Set a lock. Add SHIFT after the step for the alternate strip. |
+| Held step, then SHIFT + tap a locked readout | Take that lock off. |
 | SLICE: held step then pad | Put that slice on the step. |
 | SCALE: held step then pad | Put that pitch on the step. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
@@ -1712,14 +1761,14 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Pan | [[mixer]] |
 | Pattern changes | [[bars]], [[manage]], [[chain]] |
 | Paul Stretch | [[edit]] |
-| Piano roll | [[roll]] |
+| Piano roll | [[roll]], [[rolltime]], [[slink]] |
 | Pitch | [[scale]], [[repeat]] |
 | Play and pause | [[transport]] |
 | Plug-ins | [[plugin]], [[bundle]], [[freeze]], [[clips]] |
 | Polymeter | [[poly]], [[retro]] |
 | Probability | [[chance]], [[lfo]] |
 | Project files | [[project]], [[storage]], [[interop]] |
-| Quantize | [[tempo]], [[offset]], [[chain]], [[take]] |
+| Quantize | [[tempo]], [[offset]], [[rolltime]], [[chain]], [[take]] |
 | Randomize slices | [[random]] |
 | Record audio | [[take]], [[selection]], [[live]] |
 | Record events | [[record]], [[motion]], [[roll]] |
@@ -1741,13 +1790,14 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Settings | [[utility]], [[display]], [[audioprefs]] |
 | Shortcuts | [[keys]] |
 | Silence, diagnosis | [[silent]] |
+| Slink | [[bundle]], [[slink]] |
 | Solo | [[mute]] |
 | Sound modes | [[sound]] |
 | Spectrum and tuner | [[meter]] |
 | Step keys | [[panel]], [[beat]], [[step]] |
 | Stop | [[transport]] |
 | Stretch | [[stretch]], [[edit]], [[audioprefs]] |
-| Swing | [[tempo]], [[midifx]] |
+| Swing | [[tempo]], [[rolltime]], [[midifx]] |
 | Sync | [[sync]], [[lan]] |
 | Tempo | [[tempo]], [[stretch]] |
 | Touch strip | [[strip]], [[repeat]], [[arp]] |

@@ -134,6 +134,12 @@ void UiRouter::Values::setParams(std::uint16_t scope, std::span<const ParamEdit>
         gui::ParamSource::setParams(scope, edits, gesture);
 }
 
+int UiRouter::Values::clearLocks(std::string_view key, std::uint16_t scope, base::StepMask steps, bool apply)
+{
+    auto* s = find(key);
+    return s != nullptr ? s->clearLocks(key, scope, steps, apply) : 0;
+}
+
 int UiRouter::Values::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
 {
     const auto* s = find(key);

@@ -807,11 +807,15 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             constexpr int maxMode = static_cast<int>(mod::RibbonMode::Scratch);
             const int clamped = v < 0 ? 0 : (v > maxMode ? maxMode : v);
             e.ribbon().setMode(static_cast<mod::RibbonMode>(clamped));
+            e.xyFx().setStripHold(e.ribbon().hold()); // a new mode cancels it
             if (e.ribbon().user2Xy() && e.ribbon().mode() != mod::RibbonMode::User2)
-                e.xyFx().onStrip(0, false); // USER2 was playing XY FX: let it go
+                e.xyFx().releaseStrip(); // USER2 was playing XY FX: let it go
             break;
         }
-        case ControlId::RibbonHold: e.ribbon().setHold(m.flag); break;
+        case ControlId::RibbonHold:
+            e.ribbon().setHold(m.flag);
+            e.xyFx().setStripHold(m.flag);
+            break;
         case ControlId::RibbonApplyTo: e.ribbon().setApplyTo(static_cast<mod::RibbonApplyTo>(v)); break;
         case ControlId::RibbonRepeatZones: e.ribbon().setRepeatZones(model::ribbon::repeatZonesOf(v)); break;
         case ControlId::RibbonRepeatPriority: e.ribbon().setRepeatPriority(model::ribbon::repeatPriorityOf(v)); break;
@@ -847,7 +851,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::RibbonUser2Xy:
             e.ribbon().setUser2Xy(m.flag);
             if (! m.flag && e.ribbon().mode() == mod::RibbonMode::User2)
-                e.xyFx().onStrip(0, false); // the strip is the ribbon's again
+                e.xyFx().releaseStrip(); // the strip is the ribbon's again
             break;
         case ControlId::LiveQuant: e.liveQuant().set(m.flag, static_cast<int>(std::lround(v))); break;
         case ControlId::AftertouchAttack: e.pressureFollow().setAttackMs(m.value); break;
@@ -957,6 +961,8 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
     // Its next release may go to another owner. A scratch should restart only on a new touch.
     if ((m.id == ControlId::Xy || m.id == ControlId::Xfade) && (e.xyFx().stripEnabled() || e.xfader().stripEnabled()))
     {
+        if (e.xfader().stripEnabled())
+            e.xyFx().onStrip(0, false);
         if (e.ribbon().arpArmed())
             e.ribbon().cancelPerformance();
         else if (e.ribbon().mode() == mod::RibbonMode::Scratch && e.ribbon().scratchActive())

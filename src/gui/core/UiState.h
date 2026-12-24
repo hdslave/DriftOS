@@ -107,6 +107,7 @@ struct UiState
     std::uint64_t stepGesture = 0;
     int stepHeld = 0;   // 1–16 for the held step shown in the knob strip, 0 = none
     bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
+    bool sequenceOnStep = false;      // the next SEQUENCE opens on STEP, whatever NOTE TRACKS OPEN IN says
     base::BarSelection bars;
     int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
     int generateTab = 0;       // GENERATE's last tab: the screen opens on it again
@@ -147,6 +148,8 @@ struct UiState
     enum class PadMuteView : std::uint8_t { None, Mute, Solo, Latch, Armed } padMuteView = PadMuteView::None;
     // Which THRU / sampling SOURCE the running devices deliver: the view "audio.inputs" (gui/popups/InputSourcesView.h);
     // a THRU track's `missing` is set by the app from it.
+
+    base::StepMask quantizeSteps; // the steps a `seq.quantizeNotes` of more than one bar takes (sequence/Commands.md)
 
     int heldPatternStep() const noexcept { return focusedStep_; }
     base::StepMask heldPatternSteps() const noexcept

@@ -187,6 +187,7 @@ private:
         bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
         void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
         void setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture = 0) override;
+        int clearLocks(std::string_view key, std::uint16_t scope, base::StepMask steps, bool apply = true) override;
         int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
         unsigned lockEnds(std::string_view key) const override;
         void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;

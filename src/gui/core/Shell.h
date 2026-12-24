@@ -154,6 +154,8 @@ private:
     std::string_view muteModeSummary();
     void turnEncoder(int n0, int detents, double nowMs);
     bool tapLockEnd(int n0); // a tap on a held step's locked column: its lock end mode cycles (true = changed)
+    // The held steps' locks of the parameter column n0 shows: how many there are; `clear` takes them off, one undo step.
+    int heldLocks(int n0, bool clear);
     void resetColumn(int n0);
     bool shiftTapHeld() const noexcept; // a SHIFT + tap on a column is under the finger
     void finishShiftTap();
@@ -280,6 +282,7 @@ private:
     // column's encoder turned under it, or the step whose lock it was on was let go of.
     bool stripDragged_ = false;
     bool stripShiftTap_ = false; // SHIFT was already held when the column touch started
+    bool stripLockTap_ = false; // a SHIFT touch that landed on a held step's lock: its tap clears the lock
     int stripTouchQuickSource_ = 0;
     std::uint16_t stripTouchScope_ = 0;
     UiCommand stripTap_{};

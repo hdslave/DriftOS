@@ -62,6 +62,9 @@ class StripOwner
 {
 public:
     virtual ~StripOwner() = default;
+    // While a step is held: the strip that stands in for the bound one (TRACK MENU: knob 6 = the step's chance), or
+    // null.
+    virtual const StripSpec* heldStrip() const { return nullptr; }
     virtual const StripSpec* contextualStrip() const { return nullptr; }
     virtual std::string_view stripTab() const { return {}; }
     virtual bool activateStripTab() { return false; }

@@ -239,6 +239,44 @@ TEST_CASE("poly: unquantized recording can pick a closer swung point across a re
     CHECK(1.75 + rec[0].offset48 * offsetUnit == Catch::Approx(hit).margin(offsetUnit / 2));
 }
 
+TEST_CASE("poly: at a slow RATE a note track's hit out of OFF SET's reach belongs to the point before it",
+          "[seq][poly][record]")
+{
+    struct Case
+    {
+        bool notes;     // a note track: its notes can start steps late
+        double before;  // 1/16 notes before the grid point at `point`
+        double point;   // quarter notes
+        int step;       // recorded there …
+        double played;  // … so many 1/16 notes after it
+    };
+    const auto c = GENERATE(Case {true, 1.5, 2.0, 1, 2.5}, Case {true, 0.9, 2.0, 2, -0.9},
+                            Case {true, 1.5, 4.0, 3, 2.5}, // the loop's first step is the next point
+                            Case {false, 1.5, 2.0, 2, -1.5});
+    CAPTURE(c.notes, c.before, c.point);
+    const auto reset = GENERATE(model::PhaseReset::Free, model::PhaseReset::Pattern);
+    Rig r;
+    auto p = pattern(16, 0, {}); // lint-ok: steps
+    p.loops.rate[0] = model::TrackRate::Quarter;
+    p.loops.length[0] = 4;
+    p.loops.reset = reset;
+    r.setPattern(0, 0, p);
+    if (c.notes)
+        r.seq.setGateSteps(0, 0, 1.0f);
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Off);
+    r.clock.play();
+    r.runUntilPpq(c.point - c.before * 0.25);
+    const double hit = r.clock.ppqAt(r.clock.block);
+    r.step({{.pad = 0, .track = 0, .velocity = 90}});
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    CHECK(rec[0].step == c.step % 4);
+    CHECK(static_cast<double>(rec[0].played) ==
+          Catch::Approx((hit - c.point) / engine::seq::Sequencer::kStepPpq + (c.played > 0 ? 4 : 0)).margin(0.001));
+    CHECK(static_cast<double>(rec[0].played) == Catch::Approx(c.played).margin(0.02));
+}
+
 TEST_CASE("poly: hits recorded before the points they land on play (OFF SET late) each sound once", "[seq][poly][record]")
 {
     Rig r;

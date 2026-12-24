@@ -34,6 +34,9 @@ struct EngineEvent
     std::uint8_t track = 0, step = 0;
     std::int16_t value = 0;   // velocity, scene × kPatterns + pattern, mark index … per kind
     std::int8_t offset48 = 0; // micro-timing of a recorded hit, −47…+47 in 1/48 step (SEQ-005)
+    // RecordedHit, in 1/16 notes after the step's (swung) grid point, as offset48 but exact: where the hit plays, and
+    // where it was played before PAD QUANTIZE moved it.
+    float plays = 0.0f, played = 0.0f;
     std::uint8_t origin = 0;  // RecordedHit: kOriginLive (a pad), kOriginRepeat (strip REPEAT), kOriginMidi (MIDI IN)
     static constexpr std::uint8_t kOriginLive = 0, kOriginRepeat = 1, kOriginMidi = 2;
     static constexpr std::uint8_t kLatchLanded = 0, kLatchCanceled = 1; // MuteLatch's origin

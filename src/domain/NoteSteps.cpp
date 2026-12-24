@@ -34,6 +34,15 @@ const model::StepLock* ownLock(const model::Pattern& pat, int step, std::size_t 
 }
 } // namespace
 
+bool oneVoice(const model::Pattern& pat, const model::MidiTrack& midi, model::TrackType type, int track,
+              int step) noexcept
+{
+    // Mono only where the engine sends the AS-1 profile (MidiStage: as1Profile, the AS-1 synth preset); an AS-1 track
+    // set to another synth plays its chords.
+    return type == model::TrackType::As1 && model::isAs1SynthPreset(midi.synthPreset) &&
+           lockPitch(pat, step, track, model::LockSlot::Strum, midi.strum) == 0;
+}
+
 int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::TrackType type, int track, int step,
               std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept
 {
@@ -49,11 +58,8 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
     if (type != model::TrackType::Plugin && vel != nullptr && std::lround(vel->value) == 0)
         return 0;
     const int root = lockPitch(pat, step, static_cast<int>(t), model::LockSlot::MidiNote, midi.notes[0]);
-    // Mono only where the engine sends the AS-1 profile (MidiStage: as1Profile, the AS-1 synth preset); an AS-1 track
-    // set to another synth plays its chords.
-    const bool mono = type == model::TrackType::As1 && model::isAs1SynthPreset(midi.synthPreset) &&
-                      lockPitch(pat, step, track, model::LockSlot::Strum, midi.strum) == 0;
-    const int count = mono ? 1 : static_cast<int>(base::kMidiNotesPerStep);
+    const int count =
+        oneVoice(pat, midi, type, static_cast<int>(t), step) ? 1 : static_cast<int>(base::kMidiNotesPerStep);
     int n = 0;
     for (int i = 0; i < count; ++i)
     {

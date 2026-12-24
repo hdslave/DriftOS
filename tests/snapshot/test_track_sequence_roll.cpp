@@ -154,15 +154,27 @@ TEST_CASE("snapshot.track_sequence.roll: Foundry opens on the drum pitches with 
     CHECK(f.textPresent("C3"));
 }
 
-TEST_CASE("snapshot.track_sequence.roll: a tap selects the tapped note, again deselects it", "[snapshot][roll]")
+TEST_CASE("snapshot.track_sequence.roll: a tap selects the tapped note, the next its chord, then nothing",
+          "[snapshot][roll]")
 {
     RollFixture f;
     f.toRoll();
     f.tap((tickX(120) + tickX(240)) / 2, noteY(64) + 1); // the step-2 bar of pitch 64
     f.fx.settle();
     CHECK(f.ringStrokes() == 1);
+    f.fx.now += 1000; // no double tap
     f.tap((tickX(120) + tickX(240)) / 2, noteY(64) + 1);
     f.fx.settle();
+    CHECK(f.ringStrokes() == 2);
+    CHECK(f.textPresent("CHORD", true));
+    f.fx.now += 1000;
+    f.tap((tickX(120) + tickX(240)) / 2, noteY(67) + 1); // any note of it
+    f.fx.settle();
+    CHECK(f.ringStrokes() == 0);
+    f.tap(tickX(360), noteY(72)); // a note on its own
+    CHECK(f.ringStrokes() == 1);
+    f.fx.now += 1000;
+    f.tap(tickX(360), noteY(72));
     CHECK(f.ringStrokes() == 0);
 }
 
@@ -180,7 +192,8 @@ TEST_CASE("snapshot.track_sequence.roll: a tap that drifts on the resistive pane
     CHECK(! f.textPresent("C5"));
 }
 
-TEST_CASE("snapshot.track_sequence.roll: the step keys walk a step's chord, then nothing", "[snapshot][roll]")
+TEST_CASE("snapshot.track_sequence.roll: the step keys take a step's chord, then each note, then nothing",
+          "[snapshot][roll]")
 {
     using Kind = hal::ControlEvent::Kind;
     RollFixture f;
@@ -190,11 +203,18 @@ TEST_CASE("snapshot.track_sequence.roll: the step keys walk a step's chord, then
         f.fx.shell->dispatch({Kind::Release, c}, f.fx.now + 20);
         f.fx.settle();
     };
-    key(hal::Control::Step2); // step 2's chord: 64, then 67
-    CHECK(f.ringStrokes() == 1);
+    key(hal::Control::Step2); // step 2's chord, then 64, then 67
+    CHECK(f.ringStrokes() == 2);
     key(hal::Control::Step2);
     CHECK(f.ringStrokes() == 1);
     key(hal::Control::Step2);
+    CHECK(f.ringStrokes() == 1);
+    key(hal::Control::Step2);
+    CHECK(f.ringStrokes() == 0);
+    key(hal::Control::Step3); // a single note
+    CHECK(f.ringStrokes() == 1);
+    CHECK_FALSE(f.textPresent("CHORD", true));
+    key(hal::Control::Step3);
     CHECK(f.ringStrokes() == 0);
     key(hal::Control::Step4); // an empty step: nothing to select
     CHECK(f.ringStrokes() == 0);
@@ -215,6 +235,8 @@ TEST_CASE("snapshot.track_sequence.roll: a step key selects all eight chord voic
         f.fx.shell->dispatch({Kind::Release, hal::Control::Step2}, f.fx.now + 20);
         f.fx.settle();
     };
+    press();
+    CHECK(f.ringStrokes() == 8);
     for (auto note : {"C4", "E4", "G4", "B4", "D5", "F5", "A5", "C6"})
     {
         CAPTURE(note);
@@ -498,6 +520,33 @@ TEST_CASE("snapshot.track_sequence.roll: LENGTH shows and turns the selected cho
     REQUIRE(edits.sent.size() == 2);
     CHECK(edits.sent[1].b == noteArg(1, 0));
     CHECK(edits.sent[1].c == 1); // 0.25, the shortest
+
+    // A length as it was played goes to the knob's quarter steps, never back up on the way down.
+    struct Case
+    {
+        int ticks, detents;
+        bool shift;
+        int quarters; // 0: no edit
+    };
+    f.tap(820, 484); // DONE
+    for (const auto& c : {Case{164, 1, true, 6}, Case{164, -1, true, 5}, Case{164, 1, false, 9},
+                          Case{164, -1, false, 2}, Case{12, 1, true, 1}, Case{12, -1, true, 0}, Case{12, -1, false, 0}})
+    {
+        CAPTURE(c.ticks, c.detents, c.shift);
+        f.notes[2].length = c.ticks;
+        f.seq.notes = f.notes;
+        f.fx.settle();
+        f.tap(tickX(120) + 2, noteY(67));
+        REQUIRE(f.ringStrokes() == 1);
+        edits.sent.clear();
+        f.fx.shell->state().shift = c.shift;
+        turn(c.detents);
+        f.fx.shell->state().shift = false;
+        REQUIRE(edits.sent.size() == (c.quarters > 0 ? 1u : 0u));
+        if (c.quarters > 0)
+            CHECK(edits.sent[0].c == c.quarters);
+        f.tap(820, 484);
+    }
 }
 
 TEST_CASE("piano roll: each note of a chord has its own velocity mark, the selected one's stem in the accent",
@@ -586,6 +635,9 @@ TEST_CASE("snapshot.track_sequence.roll: zoom centres a selection, FIT restores 
     f.tap(64, 300);
     CHECK(f.textPresent("C6"));
     CHECK(f.textPresent("C5"));
+    f.tap(tickX(180), noteY(64)); // the chord, then nothing
+    CHECK(f.ringStrokes() == 2);
+    f.fx.now += 1000;
     f.tap(tickX(180), noteY(64));
     CHECK(f.ringStrokes() == 0);
 }
@@ -655,14 +707,397 @@ TEST_CASE("snapshot.track_sequence.roll: CLEAR and QUANTIZE act on the selected 
     CHECK(f.textPresent("APPLY"));
     CHECK(f.textPresent("SWING"));
     CHECK(edit.id == "seq.confirmClear"); // nothing sent yet
-    f.tap(640, 342); // grid 1/32
+    f.tap(830, 284); // grid 1/32
     f.tap(880, 450); // SWING +
     f.tap(840, 514); // APPLY
     CHECK(edit.id == "seq.quantizeNotes");
     CHECK(edit.a == 0);
-    CHECK(edit.b == (24 | ((5 + 50) << 8))); // 1/32 = 24/48 of a step, swing +5 %
+    CHECK(edit.b == (60 | ((5 + 50) << 8))); // 1/32 = 60 ticks, swing +5 %
     CHECK(edit.c == ((1 << 16) | 2));       // bar 2, the selected step 17's bar bit
     CHECK_FALSE(f.textPresent("APPLY"));    // APPLY closed the dialog
+}
+
+TEST_CASE(
+    "snapshot.track_sequence.roll: QUANTIZE without a selection takes every bar, in STEP too; ORIGINAL and CANCEL",
+    "[snapshot][roll]")
+{
+    const bool roll = GENERATE(true, false);
+    CAPTURE(roll);
+    RollFixture f;
+    f.fx.shell->state().bars.setCount(2);
+    if (roll)
+        f.toRoll();
+    RollEdits edits(f);
+    f.tap(1204, 580);
+    for (auto text : {"QUANTIZE  /  ALL BARS", "1/1", "1/32", "1/8T", "1/32T", "ORIGINAL", "CANCEL", "APPLY"})
+    {
+        CAPTURE(text);
+        CHECK(f.textPresent(text));
+    }
+    f.tap(648, 514); // CANCEL
+    CHECK_FALSE(f.textPresent("ORIGINAL"));
+    CHECK(edits.sent.empty());
+    f.tap(1204, 580);
+    f.tap(452, 514); // ORIGINAL: at once, no APPLY
+    CHECK_FALSE(f.textPresent("ORIGINAL"));
+    REQUIRE(edits.sent.size() == 1);
+    CHECK(edits.sent[0].id == "seq.quantizeNotes");
+    CHECK(edits.sent[0].b == 50 << 8);
+    CHECK(edits.sent[0].c == -1);
+    f.tap(1204, 580);
+    const auto turn = [&](hal::Control knob, int detents) {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Turn;
+        e.control = knob;
+        e.value = static_cast<std::int16_t>(detents);
+        f.fx.shell->dispatch(e, f.fx.now += 10);
+    };
+    turn(hal::Control::Knob1, -9); // the dialog opens as it was last applied
+    turn(hal::Control::Knob1, 4);
+    turn(hal::Control::Knob2, -20);
+    turn(hal::Control::Knob2, 10);
+    f.tap(840, 514); // APPLY: 1/16, no swing
+    REQUIRE(edits.sent.size() == 2);
+    CHECK(edits.sent[1].b == (120 | 50 << 8));
+    CHECK(edits.sent[1].c == -1);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: the knobs are AREA, VELOCITY, SHIFT, LENGTH and NOTE of the selected note",
+          "[snapshot][roll][chord-notes]")
+{
+    RollFixture f;
+    f.toRoll();
+    RollEdits edits(f);
+    const auto label = [&](std::size_t column) {
+        f.fx.settle();
+        const auto* spec = f.fx.shell->strip().model().columns[column].spec;
+        return spec != nullptr ? std::string(spec->label) : std::string();
+    };
+    const auto turn = [&](hal::Control knob, int detents) {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Turn;
+        e.control = knob;
+        e.value = static_cast<std::int16_t>(detents);
+        f.fx.shell->dispatch(e, f.fx.now += 10);
+    };
+    const auto last = [&](std::string_view id, int b, int c) {
+        REQUIRE_FALSE(edits.sent.empty());
+        const auto cmd = edits.sent.back();
+        CAPTURE(id, cmd.id, cmd.b, cmd.c);
+        CHECK((cmd.id == id && cmd.a == 0 && cmd.b == b && cmd.c == c));
+    };
+    auto& shift = f.fx.shell->state().shift;
+    const auto scope = f.fx.shell->state().trackScope();
+    CHECK(label(0) == "AREA");
+    CHECK(label(1) != "VELOCITY"); // no note yet
+    turn(hal::Control::Knob1, 1);
+    CHECK(f.fx.values.get("midi.scale.degreeOffset", scope) != 0);
+    CHECK(edits.sent.empty());
+    turn(hal::Control::Knob4, 2);
+    last("seq.shift", -1, 2); // no selection: the whole pattern
+    shift = true;
+    CHECK(label(0) == "ROTATE");
+    CHECK(label(3) == "TRANSPOSE");
+    turn(hal::Control::Knob1, -1);
+    last("seq.shift", -1, -1);
+    turn(hal::Control::Knob4, 3);
+    last("seq.transposeNotes", 0, 3);
+    shift = false;
+
+    f.tap(tickX(180), noteY(67)); // the chord's second note
+    REQUIRE(f.ringStrokes() == 1);
+    CHECK(label(1) == "VELOCITY");
+    CHECK(f.fx.shell->strip().model().columns[1].value == 80);
+    turn(hal::Control::Knob2, 3);
+    last("seq.rollVelocity", noteArg(1, 1), 83);
+    turn(hal::Control::Knob4, 1);
+    last("seq.rollShift", noteArg(1, 1), 1);
+    turn(hal::Control::Knob6, 2);
+    last("seq.rollPitch", noteArg(1, 1), 2);
+    shift = true;
+    CHECK(label(3) == "SHIFT");
+    turn(hal::Control::Knob4, -1);
+    last("seq.rollShift", noteArg(1, 1) | 1 << 16, -1); // ticks
+    shift = false;
+    f.fx.shell->state().stepHeld = 2; // a held step: its RETRIGGER CNT
+    CHECK(label(1) != "VELOCITY");
+}
+
+TEST_CASE("snapshot.track_sequence.roll: with a chord selected the knobs, the drag and the push take all of its notes",
+          "[snapshot][roll][chord-notes]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    RollFixture f;
+    f.notes[1].length = 60; // the second note is the longer one
+    f.seq.notes = f.notes;
+    f.toRoll();
+    RollEdits edits(f);
+    const auto send = [&](Kind kind, hal::Control control, int value) {
+        hal::ControlEvent e;
+        e.kind = kind;
+        e.control = control;
+        e.value = static_cast<std::int16_t>(value);
+        f.fx.shell->dispatch(e, f.fx.now += 10);
+        f.fx.settle();
+    };
+    const auto last = [&](std::string_view id, int b, int c) {
+        REQUIRE_FALSE(edits.sent.empty());
+        const auto cmd = edits.sent.back();
+        CAPTURE(id, cmd.id, cmd.b, cmd.c);
+        CHECK((cmd.id == id && cmd.a == 0 && cmd.b == b && cmd.c == c));
+    };
+    const auto chord = [&] {
+        send(Kind::Press, hal::Control::Step2, 0);
+        send(Kind::Release, hal::Control::Step2, 0);
+        REQUIRE(f.ringStrokes() == 2);
+    };
+    chord();
+    CHECK(f.textPresent("VEL 90", true)); // the loudest
+    CHECK(f.textPresent("LEN 1.00", true)); // the longest
+    CHECK(f.fx.shell->strip().model().columns[1].value == 90);
+    CHECK(f.fx.shell->strip().model().columns[4].value == 1.0f);
+    send(Kind::Turn, hal::Control::Knob2, 3);
+    last("seq.rollVelocity", noteArg(1, -1), 93);
+    send(Kind::Turn, hal::Control::Knob5, 1);
+    last("seq.rollLength", noteArg(1, -1), 8);
+    send(Kind::Turn, hal::Control::Knob6, -2);
+    last("seq.rollPitch", noteArg(1, -1), -2);
+    CHECK(f.ringStrokes() == 2);
+    f.fx.shell->state().shift = true;
+    send(Kind::Turn, hal::Control::Knob4, 5);
+    last("seq.rollShift", noteArg(1, -1) | 1 << 16, 5); // ticks
+    f.fx.shell->state().shift = false;
+    CHECK(f.ringStrokes() == 2);
+    send(Kind::Turn, hal::Control::Knob4, 1);
+    last("seq.rollShift", noteArg(1, -1), 1);
+    CHECK(f.ringStrokes() == 2);
+    const auto stems = f.stems();
+    f.drag(stems[1], 426, stems[1], 426 - 60);
+    last("seq.rollVelocity", noteArg(1, -1), 100);
+    CHECK(f.ringStrokes() == 2); // still selected
+
+    // The SELECTOR goes on to its notes, or back to the note before it. Its push removes the chord.
+    send(Kind::Turn, hal::Control::Selector, 1);
+    CHECK(f.ringStrokes() == 1);
+    CHECK(f.textPresent("E5", true));
+    f.tap(820, 484); // DONE
+    chord();
+    send(Kind::Turn, hal::Control::Selector, -1);
+    CHECK(f.textPresent("C5", true));
+    f.tap(820, 484);
+    chord();
+    send(Kind::Press, hal::Control::SelectorPush, 0);
+    send(Kind::Release, hal::Control::SelectorPush, 0);
+    CHECK(edits.sent.back().id == "seq.rollDelete");
+    CHECK(edits.sent.back().b == 1);
+    CHECK(edits.sent.back().c == -1);
+    CHECK(f.textPresent("C6", true)); // the next note after it
+}
+
+TEST_CASE("snapshot.track_sequence.roll: ROTATE takes the selected note along, around the pattern's end",
+          "[snapshot][roll][chord-notes]")
+{
+    RollFixture f;
+    f.toRoll();
+    std::vector<gui::UiCommand> sent;
+    f.fx.onCommand = [&](const gui::UiCommand& c) {
+        sent.push_back(c);
+        if (c.id == "seq.shift")
+            for (auto& n : f.notes)
+            {
+                const int step = ((n.step + c.c) % f.seq.length + f.seq.length) % f.seq.length;
+                n.start += (step - n.step) * 120;
+                n.step = static_cast<decltype(n.step)>(step);
+            }
+        std::ranges::stable_sort(f.notes, {}, [](const auto& n) { return n.start; });
+        f.seq.notes = f.notes;
+        return true;
+    };
+    const auto turn = [&](hal::Control knob, int detents) {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Turn;
+        e.control = knob;
+        e.value = static_cast<std::int16_t>(detents);
+        f.fx.shell->dispatch(e, f.fx.now += 10);
+        f.fx.settle();
+    };
+    const auto rotate = [&](int detents) {
+        f.fx.shell->state().shift = true;
+        turn(hal::Control::Knob1, detents);
+        f.fx.shell->state().shift = false;
+        REQUIRE(sent.back().id == "seq.shift");
+    };
+    f.tap(tickX(180), noteY(67)); // step 2's second note
+    REQUIRE(f.ringStrokes() == 1);
+    int step = 1;
+    for (const int detents : {1, -3, 5, -20})
+    {
+        rotate(detents);
+        step = ((step + detents) % 16 + 16) % 16;
+        CAPTURE(detents, step);
+        CHECK(f.ringStrokes() == 1);
+        turn(hal::Control::Knob2, 1);
+        CHECK(sent.back().id == "seq.rollVelocity");
+        CHECK(sent.back().b == noteArg(step, 1));
+    }
+}
+
+TEST_CASE("snapshot.track_sequence.roll: the selection follows the note that SHIFT moved, past others of its pitch",
+          "[snapshot][roll][chord-notes]")
+{
+    RollFixture f;
+    f.notes = {{60, 100, 0, 120, 0, 0},
+               {67, 90, 120, 120, 1, 0},
+               {67, 90, 480, 120, 4, 0},
+               {67, 90, 840, 120, 7, 0},
+               {72, 100, 1800, 120, 15, 0}}; // the first and last hold the pitches in view
+    f.seq.notes = f.notes;
+    f.toRoll();
+    std::vector<gui::UiCommand> sent;
+    bool room = true;
+    f.fx.onCommand = [&](const gui::UiCommand& c) {
+        sent.push_back(c);
+        if (c.id != "seq.rollShift" || ! room)
+            return false;
+        for (auto& n : f.notes)
+            if (n.step == (c.b & 0xFF))
+            {
+                n.step += c.c;
+                n.start += c.c * 120;
+                break;
+            }
+        f.seq.notes = f.notes;
+        return true;
+    };
+    const auto turn = [&](hal::Control knob, int detents) {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Turn;
+        e.control = knob;
+        e.value = static_cast<std::int16_t>(detents);
+        f.fx.shell->dispatch(e, f.fx.now += 10);
+        f.fx.dl.clear();
+        f.fx.shell->frame(f.fx.dl, f.fx.now += 100); // a toast still shows here
+        const bool occupied = std::ranges::any_of(f.fx.dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && f.fx.dl.textOf(c) == "Step occupied";
+        });
+        f.fx.settle();
+        return occupied;
+    };
+    const auto selected = [&] { // the step a knob acts on
+        turn(hal::Control::Knob6, 1);
+        REQUIRE(sent.back().id == "seq.rollPitch");
+        return sent.back().b & 0xFF;
+    };
+    f.tap(tickX(540), noteY(67)); // the middle one
+    REQUIRE(selected() == 4);
+    CHECK_FALSE(turn(hal::Control::Knob4, 2));
+    CHECK(selected() == 6);
+    turn(hal::Control::Knob4, -4);
+    CHECK(selected() == 2);
+    // No room: it says why.
+    room = false;
+    f.seq.cells[3].kind = gui::StepKind::Full;
+    f.seq.programmed.set(3);
+    f.fx.settle();
+    CHECK(turn(hal::Control::Knob4, 1));
+    CHECK(selected() == 2);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: QUANTIZE takes the targets of every bar", "[snapshot][roll]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    RollFixture f;
+    f.seq.length = f.seq.loopLength = 32;
+    f.fx.shell->state().bars.setCount(2);
+    RollEdits edits(f);
+    const auto target = [&](int bar, hal::Control key) {
+        f.fx.shell->state().bars.select(bar);
+        f.fx.shell->dispatch({Kind::Press, key}, f.fx.now += 10);
+        f.fx.shell->dispatch({Kind::Release, key}, f.fx.now += 10);
+        f.fx.settle();
+    };
+    const auto apply = [&] {
+        edits.sent.clear();
+        f.tap(1204, 580); // QUANTIZE
+        CHECK(f.textPresent("QUANTIZE  /  SELECTION"));
+        f.tap(840, 514); // APPLY
+        REQUIRE(edits.sent.size() == 1);
+        CHECK(edits.sent[0].id == "seq.quantizeNotes");
+        return edits.sent[0].c;
+    };
+    target(1, hal::Control::Step3);
+    CHECK(apply() == (1 << 16 | 1 << 2)); // one bar's
+    target(0, hal::Control::Step2);
+    CHECK(apply() == -2);
+    CHECK(f.fx.shell->state().quantizeSteps == (base::stepBit(1) | base::stepBit(18)));
+}
+
+TEST_CASE("snapshot.track_sequence.roll: a drum plug-in's roll has no AREA", "[snapshot][roll][foundry]")
+{
+    RollFixture f(36);
+    f.fx.settle();
+    const auto& column = f.fx.shell->strip().model().columns[0];
+    REQUIRE(column.spec != nullptr);
+    CHECK(column.spec->label == "AREA");
+    CHECK(column.disabled);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: the SELECTOR walks the notes and removes any of them, a chord's root too",
+          "[snapshot][roll][chord-notes]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    RollFixture f;
+    f.toRoll();
+    RollEdits edits(f);
+    const auto turn = [&](int detents) {
+        hal::ControlEvent e;
+        e.kind = Kind::Turn;
+        e.control = hal::Control::Selector;
+        e.value = static_cast<std::int16_t>(detents);
+        f.fx.shell->dispatch(e, f.fx.now += 10);
+        f.fx.settle();
+    };
+    turn(3); // QUANTIZE, the last button
+    CHECK(f.ringStrokes() == 0);
+    for (auto note : {"C5", "E5", "G5", "C6"})
+    {
+        CAPTURE(note);
+        turn(1);
+        CHECK(f.ringStrokes() == 1);
+        CHECK(f.textPresent(note, true));
+    }
+    turn(-2);
+    CHECK(f.textPresent("E5", true));
+    f.fx.shell->dispatch({Kind::Press, hal::Control::SelectorPush}, f.fx.now += 10);
+    f.fx.shell->dispatch({Kind::Release, hal::Control::SelectorPush}, f.fx.now += 10);
+    REQUIRE(edits.sent.size() == 1);
+    CHECK(edits.sent[0].id == "seq.rollDelete");
+    CHECK(edits.sent[0].b == 1);
+    CHECK(edits.sent[0].c == 0); // the root
+    f.tap(tickX(360), noteY(72));
+    REQUIRE(f.textPresent("C6", true));
+    turn(1); // past the last note
+    CHECK(f.ringStrokes() == 0);
+}
+
+TEST_CASE("snapshot.track_sequence.roll: a chord's notes that start apart have stems, and velocity drags, of their own",
+          "[snapshot][roll][chord-notes]")
+{
+    RollFixture f;
+    f.notes[2].start = 180; // the chord's second note half a step late
+    f.seq.notes = f.notes;
+    f.toRoll();
+    const auto stems = f.stems();
+    REQUIRE(stems.size() == 4);
+    CHECK(stems[2] - stems[1] == Catch::Approx(tickX(180) - tickX(120)).margin(1.0));
+    RollEdits edits(f);
+    f.drag(stems[2], 426, stems[2], 426 - 60);
+    REQUIRE(edits.sent.size() == 1);
+    CHECK(edits.sent[0].b == noteArg(1, 1));
+    f.drag(stems[1], 426, stems[1], 426 - 60);
+    CHECK(edits.sent.back().b == noteArg(1, 0));
+    f.drag(stems[0], 426, stems[0], 426 - 60);
+    CHECK(edits.sent.back().b == noteArg(0, -1)); // a single note: its step
 }
 
 TEST_CASE("snapshot.track_sequence.roll: SHIFT + CLEAR clears every bar of the pattern", "[snapshot][roll]")
@@ -871,6 +1306,30 @@ TEST_CASE("piano roll: selection lines up across ruler, overlapping notes and ve
     CHECK(ruler);
     CHECK(lane);
     CHECK(outline);
+}
+
+TEST_CASE("SEQUENCE opens a note track in the view NOTE TRACKS OPEN IN names", "[snapshot][roll]")
+{
+    const bool drum = GENERATE(false, true), roll = GENERATE(false, true);
+    CAPTURE(drum, roll);
+    RollFixture f(drum ? 36 : -1);
+    auto& shell = *f.fx.shell;
+    const auto onRoll = [&] { return f.textPresent("ZOOM +"); };
+    f.fx.values.set("seq.noteStart", 0, roll ? 1.0f : 0.0f);
+    CHECK(onRoll() == drum); // the open screen stays as it is
+    REQUIRE(shell.open("home"));
+    REQUIRE(shell.open("track.sequence"));
+    CHECK(onRoll() == (drum || roll));
+    REQUIRE(shell.open("track.generate"));
+    f.fx.settle();
+    f.tap(1204, 180); // GENERATE's STEP button
+    REQUIRE(shell.current().id == "track.sequence");
+    CHECK(onRoll() == drum);
+    REQUIRE(shell.open("home")); // that was for once
+    REQUIRE(shell.open("track.sequence"));
+    CHECK(onRoll() == (drum || roll));
+    f.seq.noteTrack = false; // a SAMPLE track has its steps only
+    CHECK_FALSE(onRoll());
 }
 
 TEST_CASE("piano roll: clipped notes and close neighbours in a later bar", "[roll]")

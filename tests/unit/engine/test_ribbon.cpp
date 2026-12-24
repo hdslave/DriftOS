@@ -1621,6 +1621,7 @@ struct TrackRoll
     std::vector<NoteEvent> step(long n, bool playing)
     {
         const auto ctx = block(n, 120.0, playing);
+        ribbon.setGatedTracks(router.gatedTracks());
         ribbon.quantizePadHits(ctx, router);
         ribbon.collect(ctx, router, router.pendingEvents());
         router.process();
@@ -1865,5 +1866,336 @@ TEST_CASE("ribbon.repeat: in the engine, VELOCITY ON repeats follow the pad's pr
     {
         CHECK(soft == Catch::Approx(strike).epsilon(0.02));
         CHECK(hard == Catch::Approx(strike).epsilon(0.02));
+    }
+}
+
+namespace
+{
+void setTrigger(TrackRoll& kit, model::TriggerMode mode)
+{
+    for (int t = 0; t < engine::kTracks; ++t)
+        kit.router.setTrackParam(0, t, engine::notes::TrackField::TriggerMode, static_cast<float>(mode));
+}
+// The Offs REPEAT sent for `id` in the block just processed.
+int repeatOffs(const TrackRoll& kit, int id)
+{
+    return static_cast<int>(std::ranges::count_if(kit.router.blockEvents(), [id](const NoteEvent& e) {
+        return e.kind == NoteKind::Off && e.source == NoteSource::Repeat && e.noteId == id;
+    }));
+}
+} // namespace
+
+TEST_CASE("ribbon.repeat: on a GATE track lifting the pad ends the last repeat", "[ribbon][repeat-gate]")
+{
+    TrackRoll kit;
+    setTrigger(kit, model::TriggerMode::Gate);
+    kit.pad(0, 100);
+    kit.ribbon.onStrip(127, true); // 1/32: a hit each 43 blocks
+    int id = 0, hits = 0, ended = 0;
+    for (long n = 0; n < 100; ++n)
+    {
+        const auto repeats = kit.step(n, false);
+        if (id != 0)
+            ended += repeatOffs(kit, id);
+        for (const auto& e : repeats)
+        {
+            CHECK(e.gate);
+            id = e.noteId;
+            ++hits;
+        }
+    }
+    REQUIRE(hits >= 2);
+    CHECK(ended == hits - 1); // each repeat ends the one before it
+
+    SECTION("the pad is lifted first")
+    {
+        kit.pad(0, 0);
+        CHECK(kit.step(100, false).empty());
+        CHECK(repeatOffs(kit, id) == 1);
+    }
+    SECTION("the strip is let go first: the note sounds on until the pad is lifted")
+    {
+        kit.ribbon.onStrip(127, false);
+        for (long n = 100; n < 200; ++n)
+        {
+            CHECK(kit.step(n, false).empty());
+            CHECK(repeatOffs(kit, id) == 0);
+        }
+        kit.pad(0, 0);
+        kit.step(200, false);
+        CHECK(repeatOffs(kit, id) == 1);
+    }
+    for (long n = 201; n < 330; ++n)
+        CHECK(kit.step(n, false).empty());
+}
+
+TEST_CASE("ribbon.repeat: on a ONE SHOT track the last repeat rings out", "[ribbon][repeat-gate]")
+{
+    TrackRoll kit;
+    setTrigger(kit, model::TriggerMode::OneShot);
+    kit.pad(0, 100);
+    kit.ribbon.onStrip(127, true);
+    int id = 0;
+    for (long n = 0; n < 100; ++n)
+        for (const auto& e : kit.step(n, false))
+        {
+            CHECK_FALSE(e.gate);
+            id = e.noteId;
+        }
+    REQUIRE(id != 0);
+    kit.pad(0, 0);
+    for (long n = 100; n < 230; ++n)
+    {
+        CHECK(kit.step(n, false).empty());
+        CHECK(repeatOffs(kit, id) == 0);
+    }
+}
+
+TEST_CASE("ribbon.repeat: a GATE press lifted before its line plays for one repeat", "[ribbon][repeat-gate]")
+{
+    TrackRoll kit;
+    setTrigger(kit, model::TriggerMode::Gate);
+    kit.ribbon.onStrip(127, true);
+    for (long n = 0; n < 20; ++n)
+        kit.step(n, true);
+    kit.pad(0, 100); // block 20 of 43: past the quarter of the grid in which a late press plays at once
+    CHECK(kit.step(20, true).empty());
+    kit.pad(0, 0);
+    int id = 0;
+    long on = -1, off = -1;
+    for (long n = 21; n < 200; ++n)
+    {
+        for (const auto& e : kit.step(n, true))
+        {
+            CHECK(on < 0); // once
+            on = n;
+            id = e.noteId;
+        }
+        if (id != 0 && repeatOffs(kit, id) != 0)
+        {
+            CHECK(off < 0);
+            off = n;
+        }
+    }
+    REQUIRE(on >= 0);
+    REQUIRE(off >= 0);
+    CHECK(on == 43); // the line at 1/32, 120 BPM: frame 2756
+    CHECK(off - on >= 43);
+    CHECK(off - on <= 45);
+}
+
+TEST_CASE("ribbon.repeat: a late GATE press plays at once and ends with its pad", "[ribbon][repeat-gate]")
+{
+    TrackRoll kit;
+    setTrigger(kit, model::TriggerMode::Gate);
+    kit.ribbon.onStrip(127, true);
+    for (long n = 0; n < 5; ++n)
+        kit.step(n, true);
+    kit.pad(0, 100); // five blocks after the line
+    const auto hit = kit.step(5, true);
+    REQUIRE(hit.size() == 1);
+    CHECK(hit[0].gate);
+    for (long n = 6; n < 20; ++n)
+    {
+        CHECK(kit.step(n, true).empty());
+        CHECK(repeatOffs(kit, hit[0].noteId) == 0);
+    }
+    kit.pad(0, 0);
+    CHECK(kit.step(20, true).empty());
+    CHECK(repeatOffs(kit, hit[0].noteId) == 1);
+    for (long n = 21; n < 100; ++n)
+        CHECK(kit.step(n, true).empty());
+}
+
+TEST_CASE("ribbon.repeat: a TOGGLE pad stays latched until its first repeat takes the note over",
+          "[ribbon][repeat-gate]")
+{
+    TrackRoll kit;
+    setTrigger(kit, model::TriggerMode::Toggle);
+    kit.ribbon.onStrip(127, true);
+    kit.pad(0, 100);
+    kit.step(0, false);
+    CHECK(kit.router.latched(0) != engine::notes::kNoNote);
+
+    SECTION("lifted before the first repeat: a plain TOGGLE press, which the next press ends")
+    {
+        kit.pad(0, 0);
+        for (long n = 1; n < 100; ++n)
+            CHECK(kit.step(n, false).empty());
+        CHECK(kit.router.latched(0) != engine::notes::kNoNote);
+        kit.pad(0, 100);
+        kit.step(100, false);
+        CHECK(kit.router.latched(0) == engine::notes::kNoNote);
+    }
+    SECTION("held into the repeats: the lift ends the note and the next press latches a new one")
+    {
+        int id = 0;
+        for (long n = 1; n < 100; ++n)
+            for (const auto& e : kit.step(n, false))
+                id = e.noteId;
+        REQUIRE(id != 0);
+        CHECK(kit.router.latched(0) == engine::notes::kNoNote);
+        kit.pad(0, 0);
+        CHECK(kit.step(100, false).empty());
+        CHECK(repeatOffs(kit, id) == 1);
+        kit.pad(0, 100);
+        kit.step(101, false);
+        CHECK(kit.router.latched(0) != engine::notes::kNoNote);
+    }
+}
+
+TEST_CASE("ribbon.repeat: STRIP ACTS ON keeps repeating its track after a GATE pad is lifted", "[ribbon][repeat-gate]")
+{
+    TrackRoll kit;
+    setTrigger(kit, model::TriggerMode::Gate);
+    kit.ribbon.setApplyTo(ApplyTo::AllTracks);
+    kit.pad(0, 100);
+    kit.ribbon.onStrip(127, true);
+    for (long n = 0; n < 60; ++n)
+        kit.step(n, false);
+    kit.pad(0, 0);
+    int hits = 0;
+    for (long n = 60; n < 150; ++n)
+        for (const auto& e : kit.step(n, false))
+            hits += e.track == 0 ? 1 : 0;
+    CHECK(hits >= 1);
+}
+
+TEST_CASE("ribbon.repeat: in the engine, a looped GATE or TOGGLE sample stops with its pad after a repeat",
+          "[ribbon][repeat-gate]")
+{
+    const int mode = GENERATE(0, 1, 2); // ONE SHOT, GATE, TOGGLE
+    CAPTURE(mode);
+    RepeatEngine r(false); // LOOP is on
+    REQUIRE(r.b->setParam(ParamId::TrackTriggerMode, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}),
+                          static_cast<float>(mode)));
+    r.run(1024);
+    r.pad(100, false);
+    int repeats = 0;
+    REQUIRE(r.run(16384, &repeats) > 0.01f);
+    REQUIRE(repeats >= 3);
+    r.pad(0, false);
+    r.run(44100); // past the release
+    repeats = 0;
+    const float after = r.run(22050, &repeats);
+    CHECK(repeats == 0);
+    if (mode == 0) // ONE SHOT with LOOP plays on until STOP, as a plain press does
+        CHECK(after > 0.01f);
+    else
+    {
+        CHECK(after < 1e-4f);
+        r.pad(100, false); // TOGGLE: no latch is left over, so the next press plays
+        CHECK(r.run(4096) > 0.01f);
+    }
+}
+
+TEST_CASE("ribbon.repeat: two GATE tracks that share a pad each end their own repeats", "[ribbon][repeat-gate]")
+{
+    TrackRoll kit;
+    setTrigger(kit, model::TriggerMode::Gate);
+    kit.router.setPadMode(engine::notes::PadMode::Slice);
+    std::map<int, int> on; // note ID to Ons minus Offs
+    std::array<int, 2> hits {};
+    const auto run = [&](long from, long to) {
+        for (long n = from; n < to; ++n)
+        {
+            for (const auto& e : kit.step(n, false))
+            {
+                ++on[e.noteId];
+                ++hits[e.track == 5 ? 0 : 1];
+            }
+            for (const auto& e : kit.router.blockEvents())
+                if (e.kind == NoteKind::Off && e.source == NoteSource::Repeat)
+                    --on[e.noteId];
+        }
+    };
+    const auto pad = [&](int track, int index, int velocity) {
+        kit.router.setSelected(track);
+        kit.pad(index, velocity);
+    };
+    pad(5, 0, 100);
+    run(0, 1);
+    pad(5, 1, 100); // a tap: the last pad that track 6 remembers
+    run(1, 2);
+    pad(5, 1, 0);
+    run(2, 3);
+    pad(6, 1, 100);
+    run(3, 4);
+    kit.ribbon.onStrip(127, true); // 1/32: a hit each 43 blocks
+    run(4, 200);
+    REQUIRE(hits[0] >= 3);
+    REQUIRE(hits[1] >= 3);
+    CHECK(std::ranges::count_if(on, [](const auto& n) { return n.second != 0; }) == 2); // one sounds on each
+    const auto before = hits;
+    pad(6, 1, 0);
+    run(200, 300);
+    CHECK(hits[1] == before[1]);
+    CHECK(hits[0] > before[0]);
+    CHECK(std::ranges::count_if(on, [](const auto& n) { return n.second != 0; }) == 1);
+    pad(5, 0, 0);
+    run(300, 400);
+    for (const auto& [id, count] : on)
+        CHECK(count == 0);
+}
+
+TEST_CASE("ribbon.repeat: lifting a GATE track's other pad leaves the repeating one sounding", "[ribbon][repeat-gate]")
+{
+    TrackRoll kit;
+    setTrigger(kit, model::TriggerMode::Gate);
+    kit.router.setSelected(2);
+    kit.router.setPadMode(engine::notes::PadMode::Slice);
+    kit.pad(3, 100);
+    kit.step(0, false);
+    kit.pad(5, 100); // the last press is the one that repeats
+    kit.step(1, false);
+    kit.ribbon.onStrip(127, true); // 1/32: a hit each 43 blocks
+    int id = 0;
+    long n = 2;
+    for (long last = 0; n < 200 && (id == 0 || n < last + 10); ++n) // between two hits
+        for (const auto& e : kit.step(n, false))
+            id = e.noteId, last = n;
+    REQUIRE(id != 0);
+    int ended = 0;
+    kit.pad(3, 0);
+    for (int i = 0; i < 5; ++i)
+    {
+        CHECK(kit.step(n++, false).empty());
+        ended += repeatOffs(kit, id);
+    }
+    CHECK(ended == 0);
+    kit.pad(5, 0);
+    for (int i = 0; i < 5; ++i)
+    {
+        CHECK(kit.step(n++, false).empty());
+        ended += repeatOffs(kit, id);
+    }
+    CHECK(ended == 1);
+}
+
+TEST_CASE("ribbon.repeat: a GATE pad lifted around a repeat's line leaves no note on", "[ribbon][repeat-gate]")
+{
+    for (long lift = 80; lift < 92; ++lift) // the second repeat's line is in block 86
+    {
+        CAPTURE(lift);
+        TrackRoll kit;
+        setTrigger(kit, model::TriggerMode::Gate);
+        kit.pad(0, 100);
+        kit.ribbon.onStrip(127, true);
+        std::map<int, int> on; // note ID to Ons minus Offs
+        for (long n = 0; n < 200; ++n)
+        {
+            if (n == lift)
+                kit.pad(0, 0);
+            const auto repeats = kit.step(n, false);
+            for (const auto& e : repeats)
+                ++on[e.noteId];
+            CHECK((n < lift || repeats.empty()));
+            for (const auto& e : kit.router.blockEvents())
+                if (e.kind == NoteKind::Off && e.source == NoteSource::Repeat)
+                    --on[e.noteId];
+        }
+        CHECK_FALSE(on.empty());
+        for (const auto& [id, count] : on)
+            CHECK(count == 0);
     }
 }

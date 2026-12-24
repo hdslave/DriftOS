@@ -4,7 +4,8 @@
 - `seq.shift` — a = track 0–15, b = bar 0–7 (SHIFT AREA BAR) or −1 (ALL = the pattern), c = detents (±): rotates the track's triggers one step per detent, locks travel with the cells; consecutive detents one undo step (SEQ-036, v1 `core::perf::shiftSteps`).
 - `seq.confirmClear` — a = track, b = bar 0–7, c = step mask of the bar (bit n = step n + 1; the targets, else all 16), or b = −1 for every step of the pattern (all bars, SHIFT + CLEAR): asks the destructive message "CLEAR TRIGGERS" / "Clear N trigger(s) on track T, bar B?" (or "…, all bars?") with CANCEL (default) / CLEAR and, on CLEAR, clears those steps' triggers (undoable). Only sent when the steps hold at least one trigger (else the screen toasts "No triggers to clear").
 - `seq.quantize` — a = track, b = bar, c = step mask as above: zeroes the steps' OFF SET (strength 100 %, v1 `quantizeOffsets`), undoable, no question. The screen toasts "Quantized N trigger(s)".
-- `seq.quantizeNotes` — the ROLL's QUANTIZE dialog (note tracks): a = track, b = grid | ((swing + 50) << 8), c = (bar << 16) | mask. `grid` counts 1/48 of a 1/16 step (48 = 1/16, 24 = 1/32, 32 = 1/16T) and its lines start with the track's loop. Each triggered step moves to the nearest line its OFF SET can reach (±47), the later of two as near, so straight sixteenths on 1/16T become a shuffle. Swing −50…+50 % shifts the odd lines. A moved step's OFF SET lock is dropped. Returns false when nothing moved (no undo step). The dialog toasts "Quantized notes" or "Nothing to quantize".
+- `seq.quantizeNotes` — the QUANTIZE dialog of a note track, in STEP and ROLL: a = track, b = grid & 255 | (swing + 50) << 8 | (grid >> 8) << 16, c = (bar << 16) | mask for one bar's targets, −2 for targets in several bars (`UiState::quantizeSteps`), or −1 for every playing bar. `grid` counts roll ticks, 480 to a quarter note (1/1 = 1920, 1/16 = 120, 1/32T = 40), and 0 is ORIGINAL. Its lines start with the track's loop. A step's notes that start together move together to the nearest line, the later of two as near; a chord's notes with a start of their own each find their own line. Swing −50…+50 % shifts the odd lines. A note that lands on another step moves there with its locks and joins the notes it finds; it stays where it is when that step has no room, plays that pitch already, or holds other locks, and when it would start before the loop's first step with the rest of its chord on it. Every moved note remembers where it was played, and another QUANTIZE starts from there: ORIGINAL puts the masked notes back there, also those PAD QUANTIZE moved while recording. An OFF SET lock becomes the step's own offset. One undo step; false when nothing moved. Toasts "Quantized notes", "Original timing", "Occupied steps kept", "No change" or "No original timing".
+- `seq.transposeNotes` — a = track, c = semitones: every note of the pattern, by as much of c as the highest and lowest leave room for. Consecutive turns coalesce.
 - `seq.randomizeSlices` — a = track, b = bar, c = step mask as above. On a sample track this appears when the shown bar contains a FULL trigger with a playable slice lock. It picks a different playable slice for each masked slice lock on a FULL trigger, in one undo step. The trigger cells and all other locks stay as set.
 
 - `seq.loop` — a = track, b = the loop's first step 0–127, c = its steps 1–128 (POLYMETER, ported from tristantinus's SP-16 APP): the track plays steps [b, b + c) of the pattern and wraps on them; a loop that is the whole pattern is stored as "the pattern's LENGTH". Turns of one pattern coalesce into one undo step.
@@ -23,28 +24,48 @@ Hold SHIFT before tapping the source step key, then tap one or more destination 
 The target takes the trigger, timing, velocity, retrigger settings and locks with their end modes. A blank
 source clears those values. Releasing SHIFT ends the copy. Hold the step before SHIFT for the lock controls.
 
+UTILITY › PLAYBACK › NOTE TRACKS OPEN IN (`seq.noteStart`) picks the view a note track opens in, STEP by default. A drum
+plug-in's track always opens in ROLL. On the others GENERATE's STEP button opens STEP once whatever the setting
+(`UiState::sequenceOnStep`).
+
 ### ROLL
 
 On MIDI, External Synth and PLUGIN tracks, tap ROLL in STEP | ROLL | GENERATE to see stored triggers and NOTE locks.
-A step holds up to eight pitches (`base::kMidiNotesPerStep`). The TORAIZ AS-1 profile is monophonic.
+A step holds up to eight pitches (`base::kMidiNotesPerStep`), each with its own velocity, length and start. The
+TORAIZ AS-1 profile is monophonic.
 GENERATE paints the STEP grid only. ALL shows the full pattern. On longer patterns, 1 BAR expands the selected
 note's bar or the current edit bar. It uses the same BAR buttons and follow setting as the step keys. A short
 last bar fills the grid. A touch interrupted by a page change writes nothing.
 
-Tap an empty cell to add a pitch. Tap a note to select it, tap DONE to deselect, or double-tap the note to
-remove it. Pressing SELECTOR removes the selection and selects the next note. The step keys cycle through a
-step's chord and then deselect. Drag the grid vertically to pan. Drag the keys to zoom or tap ZOOM + or ZOOM -
+Tap an empty cell to add a pitch. Tap a note to select it, tap it again for its whole chord and once more (or DONE) to
+deselect, or double-tap the note to remove it. When the note that is the step's NOTE goes, the chord's lowest other
+note takes its place. NOTE goes up to B9 (119), so the last note up to there cannot leave higher ones behind. The SELECTOR walks the notes in time once one is selected, or to the right of QUANTIZE; from a whole chord it goes
+to the chord's first note. Pressing it removes the note, or the whole chord, and selects the next. A step key selects
+the step's whole chord, then each of its notes, then nothing. Drag the grid vertically to pan. Drag the keys to zoom or tap ZOOM + or ZOOM -
 to zoom around the selected pitch or the middle of the view. FIT or a tap on the keys restores the full pitch
 range of the phrase.
 
 The highlighted key, step and velocity stem identify the selection. The readout shows its pitch, bar,
-step within the bar, velocity and gate length in steps. Each note of a chord has its own velocity and length;
+step within the bar, velocity and gate length in steps. For a whole chord it says CHORD with the loudest velocity and
+the longest length, and every note is ringed. Each note of a chord has its own velocity and length;
 the step's VELOCITY is its loudest note's and its LENGTH its longest note's. LENGTH turned on a held step (NOTE,
-HOME) moves all its notes by the same amount, within 0.25–64 steps. Timing belongs to the whole step.
-Columns 1–3, CLEAR and QUANTIZE target the selected step, even across bars. SHIFT moves it to an empty step
-(fine adjusts micro timing by 1/48 step). Without a selection, SHIFT rotates the whole pattern. LENGTH adjusts
-the selected note's gate or the track default. NOTE changes pitch by octaves or, in fine mode, semitones.
-Chord members store an offset from the root, so changing the root transposes the chord.
+HOME) moves all its notes by the same amount, within 0.25–64 steps. A recorded note keeps the length it was held for,
+down to one tick (1/120 of a 1/16 note). LENGTH turned on such a note goes to a quarter step again, on a held step
+the next one the way it is turned.
+
+The knobs, after mtslp's opensp:
+
+| Column | No note selected | A note or a whole chord selected | SHIFT held |
+|---|---|---|---|
+| 1 | AREA: the pads' window of the scale (`midi.scale.degreeOffset`; off on a drum plug-in) | the same | ROTATE: `seq.shift` for the whole pattern |
+| 2 | RETRIGGER CNT | VELOCITY of the note, or of the chord with its balance kept (a held step: its RETRIGGER CNT) | CONDITION |
+| 3 | RETRIGGER SPD | the same, of its step | PROBABILITY |
+| 4 | SHIFT rotates the whole pattern | SHIFT moves the note or chord a step (`seq.rollShift`) | TRANSPOSE (`seq.transposeNotes`); the selected note or chord: one tick, 1/120 of a 1/16 note |
+| 5 | LENGTH, the track's | LENGTH of the note, or of the chord's longest with the others moving along | the same |
+| 6 | NOTE, off | NOTE: a semitone a detent (`seq.rollPitch`) | the same |
+
+POLYMETER's RESET, RATE and LENGTH stay on STEP's SHIFT page. CLEAR takes the selected step, the targets or the shown
+bar. QUANTIZE takes the selected step, the targets or every playing bar.
 
 Drag up or down in the VEL lane to set velocity, two canvas units for each value after the first 40. The drag sets
 the chord of the stem nearest to where it starts, at most 40 units or one step's width away, and keeps the balance
@@ -57,24 +78,33 @@ softer one. A tap there does nothing. On a PLUGIN track with VELOCITY OFF the no
 
 While REC records pads or MIDI keys on a note track, the note of each one held grows to the playhead until its own
 release. CLEAR with SHIFT held clears every bar of the pattern (`seq.confirmClear` b = −1).
-QUANTIZE opens the QUANTIZE dialog: GRID 1/16 · 1/32 · 1/16T, SWING −50…+50 % (odd grid lines early or late)
-and APPLY / CANCEL; APPLY sends `seq.quantizeNotes` for the selected step, the targets or the shown bar.
+QUANTIZE opens the QUANTIZE dialog on a note track, in STEP too: GRID 1/1 to 1/32 and 1/8T to 1/32T (knob 1), SWING
+−50…+50 % (odd grid lines early or late, knob 2), ORIGINAL, CANCEL and APPLY. Its title says SELECTION or ALL BARS.
+APPLY and ORIGINAL send `seq.quantizeNotes`.
 
 - `seq.rollAdd` — a = track, b = step 0–127, c = pitch 0–127. An empty or PARAM step gets a trigger of the entry
 type (FULL for PARAM entry) and a NOTE lock. A sounding step takes a chord member when a slot is free.
 The screen refuses a silenced step ("Step silenced"). One undo step. False for an existing pitch or a full
 step, including a second note on an AS-1 track with the AS-1 synth preset.
-- `seq.rollMove` — a = track, b = from step, c = to step: the trigger and its locks move to an empty step. One undo
-step; consecutive moves coalesce. False when the target holds a trigger; the target's own locks give way to the moved
-ones.
-- `seq.rollDelete` — a = track, b = step, c = chord slot 0–7 (0 is the root): the slot's note stops sounding (a chord member takes a
-NOTE lock of 0 = OFF; the root of an otherwise silent step clears the step's trigger and locks). One undo step. False
-for the root of a sounding chord: clear the step instead.
+- `seq.rollShift` — a = track, b = step | (chord slot + 1) << 8, with bit 16 for ticks, c = steps or ticks: moves one
+note in time. It leaves its chord, joins the notes of the step it reaches, and keeps its velocity and length; a note alone
+on its step takes the step's other locks along. False at the pattern's ends and where the step it reaches has no room
+(eight notes, the same pitch, other locks), or when a chord would start before the loop's first step, which PLAY would
+skip whole (a step's only note may). Slot part 0 moves the step's whole chord as one: its notes keep their distances,
+and it goes to a step without notes of its own or not at all. Consecutive turns of one note or chord coalesce.
+- `seq.rollPitch` — a = track, b as above, c = semitones: one note's pitch. The chord's other notes keep theirs, and a
+pitch the step already plays is stepped over. Slot part 0 moves every note of the step by the same interval, as far as
+all of them have room. Consecutive turns of one note or chord coalesce.
+- `seq.rollDelete` — a = track, b = step, c = chord slot 0–7, or −1 for the whole chord: that note stops sounding. When it is slot 0 of a chord, the
+lowest other note becomes the step's NOTE and the rest keep their pitches; the last note clears the step's trigger and
+locks. False when only notes over 119 would be left.
+One undo step.
 - `seq.rollVelocity` — a = track, b = step | (chord slot + 1) << 8 (slot part 0 = every note of the step), c = velocity
 1–127. The step keeps the loudest note's velocity and each softer note its share of it. One undo step; consecutive
 turns coalesce. False on a PLUGIN track with VELOCITY OFF.
-- `seq.rollLength` — a = track, b as above with a slot, c = length in quarter steps (1–256). The step keeps the longest
-note's length. One undo step; consecutive turns coalesce.
+- `seq.rollLength` — a = track, b as above, c = length in quarter steps (1–256). With a slot it sets that note, and the
+step keeps the longest note's length. Slot part 0 sets the chord's longest note and moves the others by as much. One
+undo step; consecutive turns coalesce.
 
 ### GENERATE
 

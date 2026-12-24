@@ -56,6 +56,7 @@ const ParamSpec& spec(ParamId id) noexcept;
 std::span<const ParamSpec> catalogue() noexcept; // in ParamId order
 const ParamSpec* find(std::string_view key) noexcept;
 const ParamSpec* forLock(model::LockSlot slot) noexcept; // the parameter a step lock of this slot locks
+double clampLock(model::LockSlot slot, double value) noexcept; // to what a step can hold; without a parameter, as it is
 const ParamSpec* forMidiCc(int cc) noexcept;             // the stock's fixed CC (null: none or out of range)
 
 std::optional<double> get(const model::Project& project, ParamId id, base::Scope scope) noexcept;

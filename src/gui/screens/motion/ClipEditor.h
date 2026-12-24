@@ -29,5 +29,8 @@ struct ClipEditor
     virtual void edit(int index, int step, Action action, int amount = 0, unsigned stroke = 0) const = 0;
     virtual bool accepts(std::string_view key) const = 0;
     virtual bool held(std::string_view key, int knob, ParamColumnModel* column, int delta, bool fine) const = 0;
+    // How many held steps lock the parameter that knob shows; `clear` takes those points off as one undo step.
+    // −1 = the key is not a plug-in's.
+    virtual int heldLocks(std::string_view key, int knob, bool clear) const = 0;
 };
 } // namespace gui::screens

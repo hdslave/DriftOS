@@ -327,6 +327,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   PATTERN. Use BANK SELECT and PROG CHANGE in TRACK MENU to set a MIDI or External Synth track's patch for the pattern.
   Unedited values use the scene settings. Choose USE SCENE in either picker to restore inheritance. The patch is
   recalled on pattern entry or when you press PLAY. SCENE is the default, and the choice is saved with the project.
+  Hold a step and turn the knobs of BANK SELECT or PROG CHANGE to lock a patch to that step. It goes out just before
+  the step's notes and stays until another step locks a patch. PLAY and a change of pattern or scene bring
+  the track's own patch back. A lock passed while the track is muted goes out before its next note that sounds;
+  with MUTE MODE on STOP STEPS a muted track's steps do nothing, patch locks included.
 - **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or
   solo. Muting a MIDI or External Synth track in STOP SOUND mode ends its external notes immediately, as does soloing another
   track. The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output
@@ -343,11 +347,16 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Open MOTION to switch individual recordings on or off without losing their curves.
   Step pitches, velocity, length and strum stay in the sequencer when you clear automation.
 - **Piano roll**. On a MIDI, External Synth or PLUGIN track, open **TRACK MENU › SEQUENCE › ROLL**.
-  Tap an empty cell to add a pitch. Tap a note to select it, or press a step key repeatedly to cycle through
-  the chord. Knob 4 moves the step to an empty position, knob 5 changes the selected note's length and knob 6
-  its pitch. Drag up or down in the VEL lane to change its velocity. A drag on another chord's stem changes
-  that whole chord. Moving the root transposes the whole chord. Double-tap a chord member to remove it. Use
-  **CLEAR TRIGGERS** on the selected step to remove the whole chord.
+  Tap an empty cell to add a pitch. Tap a note to select it, and again for its whole chord. A step key selects
+  the chord first, then each of its notes. The rotary walks the notes in time. Knob 2 changes the velocity of the
+  selected note or chord, knob 4 moves it by a step (with SHIFT by a tick, 480 to the quarter note), knob 5 changes
+  its length and knob 6 its pitch. Each note of a chord has its own start, length and velocity, as played while
+  recording. Drag up or down in the VEL lane to change a velocity. A drag on another chord's stem changes that whole
+  chord. Double-tap a note to remove it. Push the rotary to remove the selected note or chord. With no note selected,
+  knob 1 moves the pads' AREA, and SHIFT gives ROTATE on knob 1 and TRANSPOSE for the whole pattern on knob 4.
+  **QUANTIZE** offers grids from 1/1 to 1/32 and 1/8T to 1/32T with swing. **ORIGINAL** brings the played timing back.
+  The separate note starts, the wider QUANTIZE with ORIGINAL and the knobs come from mtslp's
+  [opensp](https://github.com/mtslp/opensp).
   [Zoom, navigation and editing](docs/quest/README.md#edit-notes-in-the-piano-roll)
 - **Recorded motion** from tristantinus's EMBER16: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
@@ -409,7 +418,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   to play, from 0 to 100 %, and each track has a default (100 %, always). On SEQUENCE, hold SHIFT and turn knob 3.
   With a step held, it sets that step's PROBABILITY. With target steps it sets those steps; otherwise it sets the
   track's default. TRACK MENU shows the track's default as PROB on the SEQUENCE card; with the card focused, knob 6
-  sets it, or with a step held, that step's PROBABILITY. A step that loses plays nothing: no note, locks or ratchets.
+  sets it. With a step held on TRACK MENU, knob 6 sets that step's chance whichever card has the focus: 0 to 100 %,
+  then the CONDITIONs from 1ST to 8:8 (from mtslp's [opensp](https://github.com/mtslp/opensp)). A step that loses
+  plays nothing: no note, locks or ratchets.
   This works on sample, THRU, MIDI, External Synth and PLUGIN tracks, and on a POLYMETER track's own steps. Every
   start rolls again. RENDER AUDIO rolls the same way on every render, so stems match the mix. Native projects and exported packages keep both values for DriftOS.
 - **GENERATE**, a rhythm generator for each track. Tap the **GENERATE card on TRACK MENU**, which also shows whether it
@@ -504,8 +515,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   device's effect knob a third tap gives RING: at the next step the effect's input goes back to the knob value while
   its tail keeps ringing with the locked values, so a delay throw keeps echoing. The mode is shown under the value.
   VOLUME, PAN, SEND AMOUNT and MUTE take STEP and LATCH; the effect knobs of all six devices take all three (PLUGIN FX
-  and ANALOG FILTER CTRL end as STEP). A value edit keeps the mode, and each tap is one undo step. When an insert knob's lock ends, a continuous knob
-  glides back over about 11 ms instead of jumping.
+  and ANALOG FILTER CTRL end as STEP). A value edit keeps the mode, and each tap is one undo step. To take a lock off,
+  hold the step, then hold SHIFT and tap the locked column: only that parameter's lock goes, from every held step.
+  The step's own notes stay. On a second page of knobs that SHIFT opens, a lock with end modes, such as DYNAMIC EQ's
+  MIX, changes its mode instead. AUTOMATION clears that one, except on External Synth tracks, whose effects have no
+  lanes there.
+  When an insert knob's lock ends, a continuous knob glides back over about 11 ms instead of jumping.
 - **MUTE / SOLO MEMORY** in UTILITY, from tristantinus's EMBER16: PATTERN, the
   default, keeps mutes and solos with the playing pattern. SCENE keeps them for the whole scene. Saved projects play
   the same in both modes; the setting only decides where the next mute or solo is stored. In SCENE, unmuting a track
@@ -732,8 +747,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   chromatic scales and drum maps. The running transport supplies the grid. With playback stopped, the first
   hit sounds immediately and the repeats follow the current tempo.
 - **USER2 XY FX** (UTILITY › PADS & STRIP › TOUCH STRIP): turn it ON and the strip in USER2 mode plays the current
-  XY FX: its position moves X and Y together, as the XY FX screen's STRIP does, and letting go releases it. Other
-  strip modes and USER1 are unchanged.
+  XY FX: its position moves X and Y together, as the XY FX screen's STRIP does, and letting go releases it. With the
+  strip's HOLD on, the effect stays where you left it until HOLD goes off or the strip changes mode (from mtslp's
+  [fork](https://github.com/mtslp/DriftOS)). That holds for the screen's STRIP too, whatever the screen's own HOLD is
+  set to. Other strip modes and USER1 are unchanged.
 - **Touch-strip PITCH on plug-in tracks, and PITCH MODE**. The strip's PITCH now bends PLUGIN tracks too, on a fixed
   ±2 semitones. UTILITY › PADS & STRIP › TOUCH STRIP › PITCH MODE switches between BIPOLAR (the middle is 0,
   ±PITCH RANGE) and UP (the bottom is 0, up to +PITCH RANGE). Plug-in tracks always bend ±2 (UP: 0…+2) whatever PITCH RANGE the samples
@@ -844,6 +861,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   imported project tree, including unfamiliar properties and nodes. DriftOS stores bars 5–8, track names, extra
   effects, modulation, Master Key, Drum Maps and CC3/CC4 in the project's `driftosExtrasV1` property and, when
   available, its `.prj.sp16x` sidecar. DriftOS restores these settings only when the stock fingerprint matches.
+  After an edit in the stock software, each step whose notes stayed the same still gets back its notes' own
+  velocity, length and start, notes 5–8, STRUM, BANK and PROGRAM.
   When you reopen a matching package, settings you switched off in DriftOS stay off even if the imported
   project still contains the other app's original values.
   Stock firmware saves an opened package as a `.prj` without these settings. Keep the package beside the `.prj` or in
@@ -945,8 +964,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Track swap**: TRACK SETTING swaps two tracks of a scene, with their patterns' columns, as one undo step and
   without a break in what plays; PLUGIN instruments and inserts move with their tracks.
 - **Pads and keys**: every track's pad lights, empty or not, and a muted one is off (MUTE LED BRIGHTNESS in
-  UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped;
-  TRACKS goes back to HOME from any other screen.
+  UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped,
+  and REC and STOP keep a dim light while they are off; TRACKS goes back to HOME from any other screen.
 - **STOP BUTTON** (UTILITY › PLAYBACK): the first STOP press stops the sequence, fades looping samples and stops a
   held touch strip REPEAT, and a LOOP AFTER REC take starts again with the next PLAY. One-shots, release tails and
   effect tails go on until the second press, which cuts every voice and tail. Turn **FIRST PRESS CUTS LOOPS** off to
@@ -959,10 +978,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   says. After the next PLAY they stay silent until their next step or pad hit, while a LOOP AFTER REC take resumes
   its position in the phrase. One-shots, effect tails and the touch strip's REPEAT go on as before.
 - **GATE PLAY**, the DJS-1000's STOP/GATE played like a CDJ's CUE: from stop, hold STOP and press PLAY to play from
-  step 1 at once, without the count-in, for as long as PLAY stays down. STOP can be let go first. PLAY and STOP must
-  come from the same device. Releasing PLAY cuts voices, ordinary effect tails, REPEAT and plug-in notes and returns
-  to step 1. XY FX stays active while HOLD is latched or a finger is on the XY pad or touch strip in XY mode. A
-  second STOP still clears held XY FX. To keep a held effect between cues, keep STOP held and tap PLAY again.
+  step 1 at once, without the count-in, for as long as PLAY stays down. Let go of STOP first and the song plays on
+  (from mtslp's [opensp](https://github.com/mtslp/opensp)). PLAY and STOP must come from the same device. Releasing
+  PLAY first cuts voices, ordinary effect tails, REPEAT and plug-in notes and returns to step 1. XY FX stays active
+  while HOLD is latched or a finger is on the XY pad or touch strip in XY mode. A second STOP still clears held XY FX.
+  To keep a held effect between cues, keep STOP held and tap PLAY again.
 - **Pad colors** match the LEDs in CLASSIC, DRIFTOS, DARK and LIGHT. NOIR shows the assigned hue
   on the selected swatch in TRACK SETTING and leaves the LEDs unchanged. SP-16
   CLASSIC's track strips and the LED colors are made from the shared palette by `tools/gen/gen_track_palette.py`,
@@ -1746,6 +1766,23 @@ named after an app, so any app on the stick that hosts CLAP plug-ins the same wa
 it to another stick, with the matching plug-ins, to take the library along. Presets in `Presets/Plugins/`, where they were up
 to 0.0.7, still load. A project keeps its own copy of its plug-ins' settings when it is saved, so changing a
 preset later leaves saved projects as they were.
+
+## Slink's line in the piano roll
+
+Slink's sequencer can write its line into the pattern as notes you can edit. On Slink's page hold SHIFT, push the
+rotary and choose EXPORT TO PIANO ROLL (from mtslp's [fork](https://github.com/mtslp/DriftOS)). Set STEPS to REPLACE
+the loop's triggers or KEEP USED steps, REPEAT to FILL PATTERN or ONCE, and ACCENTS, SLIDES and SLINK SWING on or off.
+REVIEW counts the notes and says what else will change, and EXPORT writes them as one undo step.
+
+- Notes keep Slink's own timing, whatever the project's SWING. A note Slink slides to starts while the one before is
+  held. With Slide on TB-3PO, a step reached by an upward slide keeps the pitch before it, as Slink plays it.
+- Accented notes get velocity 127, so the track's VELOCITY goes on. The track's MIDI FX and GENERATE go off for the
+  pattern when the export replaces its triggers.
+- SWITCH TO NOTES sets Slink's Mode to Notes, which holds in every pattern. Undo takes the steps back but leaves the
+  Mode.
+- Keys round to semitones. Slink's first scale, Gunakri, has keys up to 14 cents off them.
+- Notes faster than the track's steps share a step, up to eight of different pitches. If two of the same pitch would
+  have to, choose a faster track RATE first. A Slink that takes a new seed at each reset exports the line it holds now.
 
 ## MOTION RECORD with plug-ins
 

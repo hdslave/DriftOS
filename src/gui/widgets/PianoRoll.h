@@ -13,7 +13,8 @@
 // The time window uses absolute pattern ticks, including the clipped tails of earlier notes.
 //
 // DriftOS notes are step-anchored (engine/midi_rt/MidiOutGen.cpp pitchesOf): each note sounds on one step's trigger,
-// so a note's identity is its (step, slot), stable across re-sorts.
+// so a note's identity is its (step, slot), stable across re-sorts. Each can start later than its step's others; the
+// notes come by step, each step's by their start.
 #pragma once
 
 #include "gui/core/Widget.h"
@@ -35,6 +36,7 @@ struct RollNote
     int length = 120;            // ticks, ≥ 1
     int step = 0;                // the 0-based pattern step it sounds on
     int slot = 0;                // the chord slot 0–7 (0 = the root)
+    bool sharesStem(const RollNote& o) const noexcept { return step == o.step && start == o.start; }
 };
 
 // A key or pad being recorded that is still held: its note draws this length, not the stored gate.
@@ -56,12 +58,20 @@ struct PianoRollModel
     // The pitch view (the body owns it across frames): the pitch at the grid's top edge and a row's height. The
     // defaults are the view of a roll with nothing to fit (no notes yet).
     static constexpr float kDefaultTop = 71.0f, kDefaultRowH = 14.0f;
-    static constexpr int kMinHoldTicks = 30; // the shortest gate, 0.25 step (MidiLength's minimum)
+    static constexpr int kMinHoldTicks = 30; // a note being held is drawn a quarter step long at least
     std::span<const RollHold> held {};       // the notes being recorded now
     float topNote = kDefaultTop; // the pitch of the grid's top edge
     float rowH = kDefaultRowH;   // a row's height in lpx
     float fitRowH = 8.0f;        // the fitted height (the host computes it from the notes' range)
     int selected = -1;           // index into notes, −1 = none (the selection ring + the bottom row)
+    bool wholeChord = false;     // … and every note of its step with it
+    bool isSelected(const RollNote& n) const noexcept
+    {
+        if (selected < 0 || selected >= static_cast<int>(notes.size()))
+            return false;
+        const auto& s = notes[static_cast<std::size_t>(selected)];
+        return n.step == s.step && (wholeChord || n.slot == s.slot);
+    }
     // The panel on the canvas (the host sets it before drawing).
     RectF panel {16, 152, 1248, 300};
     static constexpr float kRulerH = 22, kGap = 4, kLaneH = 40, kKeyW = 64;

@@ -35,6 +35,10 @@ struct StepLock
     double value = 0.0; // the locked parameter's value, in its ParamSpec unit (frames stay exact)
     LockChange change = LockChange::Revert;
     std::uint8_t rollShape = 0; // only on a printed RETRIGGER SPD lock, 0 = ordinary equal repeats
+    // Only on a note's own start (kNoteDelaySlots): where it was played before QUANTIZE moved it, which ORIGINAL brings
+    // back: takeAt 1/240ths of a 1/16 after the grid point of the step `takeStep` steps from this one.
+    static constexpr std::int16_t kNoTake = INT16_MIN;
+    std::int16_t takeAt = kNoTake, takeStep = 0;
     friend bool operator== (const StepLock&, const StepLock&) = default;
     // The order locks are kept in: by step, track, slot.
     static bool before(const StepLock& a, const StepLock& b) noexcept
