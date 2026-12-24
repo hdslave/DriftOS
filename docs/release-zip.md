@@ -72,8 +72,8 @@ end
 | `end` | the last line, so that a list that was cut off is noticed |
 
 UTF-8, `/` in paths, and any keys a menu does not know are skipped. A path has at most 200 characters. No part of it starts
-with a dot, starts or ends with a space, ends with a dot, or has one of `\ : * ? " < > |`. The ZIP itself is an ordinary one, stored or deflated, with no
-password and no ZIP64. It may have one folder around everything.
+with a dot, starts or ends with a space, ends with a dot, or has one of `\ : * ? " < > |`. The ZIP itself is an ordinary
+one, stored or deflated, with no password and no ZIP64. It may have one folder around everything.
 
 **The `old` lines matter for a program that brings plug-ins.** A menu replaces a plug-in in `Plugins/` only if it is one
 that an earlier release brought, and these lines are how it knows. Without them the plug-in counts as the user's own, and

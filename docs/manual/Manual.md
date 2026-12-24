@@ -26,10 +26,10 @@ DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 
 ### Format and fill a new stick
 
-1. On your computer, open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and download the file that ends in **-stick.zip**.
+1. On your computer, open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and download **driftos-** followed by the version, without **docs** or **source** in its name. In 0.0.7 it ends in **-stick.zip**.
 2. Format the stick as **FAT32**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick, then **Erase** with **Master Boot Record** and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest.
 3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin**, **package.txt** and the folders **app** and **plugins** side by side at the top level (**autoexec.bin**, **driftos**, **driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names. The first start puts everything in its place.
-4. Make a folder called **First Beat** on the stick and copy your three sounds into it. Eject the stick from the computer.
+4. Make a folder called **updates** on the stick, and in it a folder called **First Beat** with your three sounds. The launcher asks at the first start whether to add them to your samples: choose yes. Eject the stick from the computer.
 
 ### Update a stick
 
@@ -37,7 +37,7 @@ Copy the whole stick to your computer first. Then drop the new ZIP, unopened, in
 
 A stick from 0.0.7 or earlier, or one with another program on it, has no **updates** folder yet. Make it and put the ZIP in it. Then extract the ZIP on the computer and copy only **autoexec.bin** from it to the top level of the stick.
 
-To add a plug-in or another program, see [[plugin]] and the [project guide](https://github.com/hdslave/DriftOS#ember16-and-other-programs).
+To add a plug-in or another program, see [[plugin]] and the [project guide](https://github.com/hdslave/DriftOS#programs-plug-ins-and-samples).
 
 > **Never unpack a ZIP onto a stick that is in use.** Finder on a Mac would replace your **Plugins** folder, and with a ZIP of 0.0.7 or earlier your **driftos-data** folder too. For every step and help with a stick that won't start, see the [project guide](https://github.com/hdslave/DriftOS#run-on-the-sp-16).
 
@@ -55,11 +55,11 @@ Your work is in one folder, and it is the one the original SP-16 software uses. 
 
 ### Samples from a computer
 
-Put them in a folder of your own at the top level of the stick, or on a second stick. BROWSE shows both. Leave **PIONEER DJ SAMPLER** alone on the computer: Finder on a Mac replaces a folder of the same name, with everything in it.
+Put a folder or a ZIP of sounds in **updates/**. The launcher asks at the next start, then adds them to the samples in BROWSE and never replaces a sound. You can also bring them on a second stick. Leave **PIONEER DJ SAMPLER** alone on the computer: Finder on a Mac replaces a folder of the same name, with everything in it.
 
 ### A stick from an earlier version
 
-Your files stay where they are. DriftOS still opens the projects in **Projects/** and the samples in **Samples/** at the top level, and it saves a project from there in the same place. New projects, takes and renders go to **PIONEER DJ SAMPLER/**. Presets in **Presets/** still load, and new ones go to **data/presets/**. The launcher moves **driftos-data/driftos/** to **data/driftos/**.
+Your files stay where they are. DriftOS still opens the projects in **Projects/** and the samples in **Samples/** at the top level, and it saves a project from there in the same place. New projects, takes and renders go to **PIONEER DJ SAMPLER/**. Presets in **Presets/** still load, and new ones go to **data/presets/**. The launcher moves your settings from the old data folder to **data/driftos/**.
 
 > 0.0.7 and earlier have the older folders: **Projects**, **Samples** and **Presets** at the top level, and **driftos-data** in place of **data**.
 
@@ -117,7 +117,7 @@ HOME shows the 16 tracks in one scene. Use it to select a sound, check levels or
 The easiest first test is one kick. It should play once, at the same pitch each time, whenever you strike pad 1.
 
 1. On HOME turn the selector to track **1**. Push it. Check **TRACK TYPE > SAMPLE**. Tap **BROWSE**. On a Sample track you can also hold SHIFT and push the selector on HOME.
-2. Set **FILTER TYPE** to **FOLDER** and **LOAD TO** to **TRACK**. Keep PREVIEW VOLUME low. Turn the selector to a location and push to expand it. Open the stick by its name, then **First Beat**.
+2. Set **FILTER TYPE** to **FOLDER** and **LOAD TO** to **TRACK**. Keep PREVIEW VOLUME low. Turn the selector to a location and push to expand it. Open **USB SAMPLES**, then **First Beat**. (In 0.0.7, copy the folder to the top level of the stick and open the stick by its name.)
 3. Turn **PREVIEW** on to listen as you move between files. Highlight the kick and push the selector to load. Check for the assigned-file mark. A preview alone leaves the pad unchanged.
 4. Return HOME. Leave TRACK, MUTE, SLICE and SCALE modes off. Strike pad 1 and raise your listening level gradually. Look for activity on track 1 and MASTER. If only the preview worked, see [[silent]].
 5. Select track **2** on the screen and load the snare the same way. Put the closed hat on track **3**. Play the bottom row from left to right. You should hear three distinct sounds.
@@ -539,7 +539,7 @@ One choice sets how every linked part plays together. Try it on a kick, snare, c
 
 A named rhythm keeps all its strokes, with accents that follow its long and short gaps. From GROOVE 70% hats, percussion and toms add a soft stroke at the end of its longer gaps. A track you have not used GENERATE on joins the kit already playing.
 
-## Change the beat and keep your own parts {beats}
+## Change the beat, keep your parts {beats}
 
 Every style but ORIGINAL has six named beats and 32 kit seeds, each with its own kick, backbeat, hats and percussion. Morph between any two, around anything you wrote yourself.
 

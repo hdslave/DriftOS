@@ -30,7 +30,7 @@ source revision for an older release.
   lists the modules distributed under the
   [hdslave Plug-in License](LICENSE-hdslave-plugins.txt). Kerf's code is MIT licensed. Its
   [license file](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) also covers the Inter font.
-  Fonic and Zilla carry their own notices in `driftos-app/docs/plug-ins/`.
+  Fonic and Zilla carry their own notices. All of them are in `apps/driftos/LICENSES.txt` on the stick.
 
 Each sampler release includes the corresponding DriftOS source archive, with the build scripts, editable
 resources, and license notices. See [LICENSE](LICENSE) for source obligations when distributing

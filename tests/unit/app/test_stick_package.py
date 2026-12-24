@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check reproducibility, contents, and input validation of the stick package."""
+"""Check reproducibility, contents, and input validation of the release ZIPs."""
 import hashlib
 import importlib.util
 import io
@@ -16,7 +16,6 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 import zipfile
-import zlib
 
 ROOT = pathlib.Path(os.environ.get("APP_SOURCE_DIR", pathlib.Path(__file__).resolve().parents[3]))
 spec = importlib.util.spec_from_file_location("stick_package", ROOT / "tools/stick-package.py")
@@ -26,15 +25,13 @@ CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 NAME, VERSION = re.search(r"^project\((\S+) VERSION (\S+)", CMAKE, re.M).groups()
 DISPLAY = re.search(r'^set\(APP_DISPLAY_NAME "([^"]+)"\)$', CMAKE, re.M)[1]
 APP_ID = re.search(r'^set\(APP_INFO_ID "([^"]+)"\)$', CMAKE, re.M)[1]
-ZIP_NAME = f"{NAME}-{VERSION}-stick.zip"
+ZIP_NAME = f"{NAME}-{VERSION}.zip"
+DOCS_NAME = f"{NAME}-{VERSION}-docs.zip"
 SUM_NAME = f"{NAME}-{VERSION}.sha256"
 LV2_NOTICES_NAME = f"{NAME}-{VERSION}-lv2-notices.txt"
-FOLDER = f"{NAME}-app"
-PROGRAM = f"{FOLDER}/{NAME}"
-DOCS = f"{FOLDER}/docs"
-INSTALL = f"{FOLDER}/{packager.NEW_PLUGINS}"
-NOTES = f"{FOLDER}/INSTALL.txt"
-LIST = f"{FOLDER}/package.txt"
+PROGRAM = f"app/{NAME}"
+LICENSES = "app/LICENSES.txt"
+LIST = "package.txt"
 BOOT_IMAGE = "autoexec.bin"
 LAUNCHER = subprocess.run(["sh", str(ROOT / "boot/build.sh"), "id"], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -146,18 +143,18 @@ class PackageTest(unittest.TestCase):
             packager.check_retired(broken, {})
 
     def test_texts_agree_on_how_to_prepare_and_update_a_stick(self):
-        install = " ".join(packager.install_text(packager.identity(), []).split())
-        texts = {"INSTALL.txt": install}
+        texts = {"INSTALL.txt": " ".join(packager.install_text(packager.identity()).split())}
         for path in ("README.md", "docs/manual/Manual.md", "docs/quest/README.md", "docs/quest/index.html"):
             texts[path] = (ROOT / path).read_text(encoding="utf-8")
         for name, text in texts.items():
             with self.subTest(text=name):
-                self.assertNotRegex(text, r"DriftOS[ -]Setup")
-                for step in (r"FAT32", r"[Ee]verything (<em>|\*)?inside", r"MS-DOS \(FAT\)", FOLDER,
+                self.assertEqual(re.findall(r"DriftOS[ -]Setup", text), [])
+                # The names of the old layout only where a line is about an old stick
+                now = "\n".join(line for line in text.splitlines() if not re.search(r"0\.0\.7|[Oo]lder|[Ee]arlier", line))
+                self.assertEqual(re.findall(r"driftos-app|driftos-data|-stick\.zip", now), [])
+                for step in (r"FAT32", r"[Ee]verything (<em>|\*)?inside", r"MS-DOS \(FAT\)", r"\bupdates\b", r"[Dd]o not unpack it|unopened",
                              r"(without|\*without\*|<em>without</em>|with) the (USB )?stick"):
-                    self.assertRegex(text, step)
-                # No step may rely on a warning about replacing folders: the layout makes it safe.
-                self.assertNotRegex(text, r"[Nn]ever replace the whole|RETIRED\.tsv")
+                    self.assertTrue(re.search(step, text), step)
 
     @patch("sys.stderr", new_callable=io.StringIO)
     @patch.dict(os.environ, OFFLINE="0")
@@ -213,80 +210,57 @@ class PackageTest(unittest.TestCase):
         app = app_elf()
         result = self.package(app)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual({p.name for p in self.output.iterdir()},
-                         {NAME, ZIP_NAME, SUM_NAME, LV2_NOTICES_NAME})
-        expected = {
-            "LICENSE": "LICENSE",
-            "LICENSING.md": "LICENSING.md",
-            "THIRD_PARTY.md": "THIRD_PARTY.md",
-            "LICENSE-hdslave-plugins.txt": "LICENSE-hdslave-plugins.txt",
-            "licenses/CLAP-LICENSE.txt": "third_party/clap/LICENSE",
-            "licenses/LV2-LICENSE.txt": "third_party/lv2/LICENSE",
-            "licenses/SERD-LICENSE.txt": "third_party/serd/LICENSE",
-            "licenses/ZLIB-LICENSE.txt": "third_party/zlib/LICENSE",
-            "licenses/DR-LIBS-LICENSE.txt": "third_party/dr_libs/LICENSE",
-            "licenses/ABLETON-LINK-LICENSE.txt": "third_party/ableton-link/LICENSE.md",
-            "licenses/ABLETON-LINK-GPL-2.0.txt": "third_party/ableton-link/GNU-GPL-v2.0.md",
-            "licenses/ASIO-LICENSE.txt": "third_party/ableton-link/modules/asio-standalone/LICENSE_1_0.txt",
-            "licenses/MIDI-GUIDE-LICENSE.txt": "resources/midi-guide/LICENSE.txt",
-            "MIDI-GUIDE.txt": "resources/midi-guide/NOTICE.txt",
-            "licenses/FDLIBM-LICENSE.txt": "licenses/FDLIBM-LICENSE.txt",
-            "licenses/BOOTMENU-LICENSE.txt": "licenses/BOOTMENU-LICENSE.txt",
-            "licenses/VMPC2000XL-LICENSE.txt": "licenses/VMPC2000XL-LICENSE.txt",
-            "licenses/DEJAVU-LICENSE.txt": "resources/fonts/DEJAVU-LICENSE.txt",
-            "licenses/INTER-LICENSE.txt": "resources/fonts/INTER-LICENSE.txt",
-            "licenses/JETBRAINSMONO-LICENSE.txt": "resources/fonts/JETBRAINSMONO-LICENSE.txt",
-        }
+        self.assertEqual({p.name for p in self.output.iterdir()}, {NAME, ZIP_NAME, DOCS_NAME, SUM_NAME, LV2_NOTICES_NAME})
         with zipfile.ZipFile(self.output / ZIP_NAME) as z:
-            presets = f"{FOLDER}/MIDI/presets.tsv"
-            self.assertEqual(z.read(presets), (ROOT / "resources/midi-guide/presets.tsv").read_bytes())
-            chord_bank = f"{FOLDER}/Chords/MIDI.tsv"
-            self.assertEqual(z.read(chord_bank), (ROOT / "resources/chords/Reverie.tsv").read_bytes())
-            checks = f"{DOCS}/audio-check"
-            profiles = ["A-one-core.conf", "B-core-3-helper.conf", "C-main-64x3.conf", "D-main-128x3.conf",
-                        "E-filter-return.conf"]
-            comparison = {f"{checks}/core3-ab/{name}": ROOT / "docs/core3-ab" / name for name in profiles}
-            comparison[f"{checks}/core3-ab.md"] = ROOT / "docs/core3-ab.md"
-            comparison[f"{checks}/bench_sp16_codec.py"] = ROOT / "tests/bench/bench_sp16_codec.py"
-            for path, source in comparison.items():
-                self.assertEqual(z.read(path), source.read_bytes())
-            license_path = f"{DOCS}/plug-ins/Test/licenses/LICENSE-hdslave-plugin.txt"
-            names = [PROGRAM, BOOT_IMAGE, presets, chord_bank, *comparison, NOTES, LIST, f"{FOLDER}/app.ini",
-                     f"{DOCS}/PLUGINS.txt", f"{DOCS}/BOOTMENU.txt",
-                     *(f"{DOCS}/{p}" for p in expected)]
-            self.assertCountEqual(z.namelist(),
-                                  [*names, *(f"{INSTALL}/{p}" for p in ("Test.clap", "list.tsv")),
-                                   f"{DOCS}/plug-ins/Test/README.md", license_path])
-            self.assertEqual(z.read(f"{INSTALL}/Test.clap"), self.clap)
-            self.assertRegex(z.read(f"{INSTALL}/list.tsv").decode(),
-                             rf"\A# .*\nplug-in\tTest\.clap\t{hashlib.sha256(self.clap).hexdigest()}\nend\n\Z")
-            self.assertEqual(z.read(license_path), self.license_text)
-            self.assertIn("https://github.com/owner/test/releases/tag/v1.0", z.read(f"{DOCS}/PLUGINS.txt").decode())
-            self.assertEqual(z.read(PROGRAM), app)
+            files = {name: z.read(name) for name in z.namelist()}
             self.assertEqual((z.getinfo(PROGRAM).external_attr >> 16) & 0o777, 0o755)
-            # The launcher compares the folder on the stick with this list. DriftOS uses the plug-ins up.
-            *lines, end = z.read(LIST).decode().splitlines()
-            self.assertEqual(end, "end")
-            self.assertEqual({(kind, crc, int(size), f"{FOLDER}/{path}") for kind, crc, size, path in (line.split("\t") for line in lines)},
-                             {("work" if name.startswith(INSTALL) else "file", f"{zlib.crc32(z.read(name)):08x}", len(z.read(name)), name)
-                              for name in z.namelist() if name not in (BOOT_IMAGE, LIST)})
-            ini = dict(line.split("=") for line in z.read(f"{FOLDER}/app.ini").decode().splitlines() if not line.startswith("#"))
-            self.assertEqual(ini, {"name": DISPLAY, "exe": NAME, "data": f"{NAME}-data", "conf": f"{NAME}.conf",
-                                   "prefix": "DRIFTOS_", "animation": "vhs"})
-            self.assertEqual(z.read(BOOT_IMAGE), self.boot_image)
-            note = z.read(f"{DOCS}/BOOTMENU.txt").decode()
-            self.assertIn("https://github.com/spember16/ember16", note)
-            self.assertIn(f"{FOLDER}, or another", note)
-            install = z.read(NOTES).decode()
-            self.assertIn(f"{DISPLAY} {VERSION}", install)
-            self.assertIn(BOOT_IMAGE, install)
-            self.assertNotIn("DriftOS Setup", install)
-            for step in ("FAT32", "without the stick", "turn SELECT to", f"Drag {BOOT_IMAGE} and {FOLDER}",
-                         "Do not format the stick", "NOT THERE? STOP", "Do not choose Keep Both", f"{NAME}-data"):
-                self.assertIn(step, install)
-            self.assertIn("Find the source code at\nhttps://github.com/hdslave/DriftOS\n", install)
-            for relative, source in expected.items():
-                self.assertEqual(z.read(f"{DOCS}/{relative}"), (ROOT / source).read_bytes())
+        self.assertCountEqual(files, [LIST, BOOT_IMAGE, PROGRAM, "app/app.ini", LICENSES, "app/MIDI/presets.tsv",
+                                      "app/Chords/MIDI.tsv", "plugins/Test.clap"])
+        self.assertEqual(files[PROGRAM], app)
+        self.assertEqual(files[BOOT_IMAGE], self.boot_image)
+        self.assertEqual(files["plugins/Test.clap"], self.clap)
+        self.assertEqual(files["app/MIDI/presets.tsv"], (ROOT / "resources/midi-guide/presets.tsv").read_bytes())
+        self.assertEqual(files["app/Chords/MIDI.tsv"], (ROOT / "resources/chords/Reverie.tsv").read_bytes())
+        ini = dict(line.split("=") for line in files["app/app.ini"].decode().splitlines() if not line.startswith("#"))
+        self.assertEqual(ini, {"name": DISPLAY, "exe": NAME, "data": "data", "conf": f"{NAME}.conf",
+                               "prefix": "DRIFTOS_", "animation": "vhs"})
+
+        lines = [line for line in files[LIST].decode().splitlines() if not line.startswith("#")]
+        launcher = re.search(r"^#define LAUNCHER_VERSION (\d+)", (ROOT / "boot/src/boot.h").read_text(), re.M)[1]
+        self.assertEqual(lines[:5], ["type=app", f"id={NAME}", f"name={DISPLAY}", f"version={VERSION}", f"launcher=driftos {launcher}"])
+        self.assertEqual(lines[5:], [*(f"file {hashlib.sha256(files[name]).hexdigest()} {len(files[name])} {name}"
+                                       for name in sorted(files) if name != LIST), "end"])
+
+        # One file has the text of every license, each once.
+        licenses = files[LICENSES].decode()
+        self.assertIn("Find the source code at\nhttps://github.com/hdslave/DriftOS\n", licenses)
+        for source in ("LICENSE", "LICENSING.md", "THIRD_PARTY.md", "LICENSE-hdslave-plugins.txt", "third_party/clap/LICENSE",
+                       "third_party/lv2/LICENSE", "third_party/serd/LICENSE", "third_party/zlib/LICENSE",
+                       "third_party/dr_libs/LICENSE", "third_party/ableton-link/LICENSE.md",
+                       "third_party/ableton-link/GNU-GPL-v2.0.md",
+                       "third_party/ableton-link/modules/asio-standalone/LICENSE_1_0.txt",
+                       "resources/midi-guide/LICENSE.txt", "resources/midi-guide/NOTICE.txt", "licenses/FDLIBM-LICENSE.txt",
+                       "licenses/BOOTMENU-LICENSE.txt", "licenses/VMPC2000XL-LICENSE.txt",
+                       "resources/fonts/DEJAVU-LICENSE.txt", "resources/fonts/INTER-LICENSE.txt",
+                       "resources/fonts/JETBRAINSMONO-LICENSE.txt"):
+            with self.subTest(license=source):
+                self.assertEqual(licenses.count((ROOT / source).read_text(encoding="utf-8").strip("\n")), 1)
+        self.assertIn("LICENSE-hdslave-plugins.txt, Test: LICENSE-hdslave-plugin.txt\n", licenses)
+
+        docs = self.documents()
+        self.assertEqual({name.split("/")[0] for name in docs},
+                         {"INSTALL.txt", "PLUGINS.txt", "LICENSES.txt", f"{DISPLAY} User Manual.pdf", "audio-check", "plug-ins"})
+        self.assertEqual(docs["LICENSES.txt"], files[LICENSES])
+        self.assertEqual({name for name in docs if name.startswith("plug-ins/")},
+                         {"plug-ins/Test/README.md", "plug-ins/Test/licenses/LICENSE-hdslave-plugin.txt"})
+        for name in ("A-one-core", "B-core-3-helper", "C-main-64x3", "D-main-128x3", "E-filter-return"):
+            self.assertEqual(docs[f"audio-check/core3-ab/{name}.conf"], (ROOT / f"docs/core3-ab/{name}.conf").read_bytes())
+        self.assertEqual(docs["audio-check/core3-ab.md"], (ROOT / "docs/core3-ab.md").read_bytes())
+        self.assertEqual(docs["audio-check/bench_sp16_codec.py"], (ROOT / "tests/bench/bench_sp16_codec.py").read_bytes())
+        self.assertIn("https://github.com/owner/test/releases/tag/v1.0", docs["PLUGINS.txt"].decode())
+        self.assertIn(f"{DISPLAY} {VERSION}", docs["INSTALL.txt"].decode())
+        self.assertIn(ZIP_NAME, docs["INSTALL.txt"].decode())
+
         self.assertEqual((self.output / NAME).read_bytes(), app)
         notices = (self.output / LV2_NOTICES_NAME).read_bytes()
         for library in ("lv2", "serd"):
@@ -294,11 +268,15 @@ class PackageTest(unittest.TestCase):
         sums = (self.output / SUM_NAME).read_text().splitlines()
         self.assertEqual(sums, [
             f"{hashlib.sha256((self.output / item).read_bytes()).hexdigest()}  {item}"
-            for item in (NAME, ZIP_NAME, LV2_NOTICES_NAME)
+            for item in (NAME, ZIP_NAME, DOCS_NAME, LV2_NOTICES_NAME)
         ])
-        first = (self.output / ZIP_NAME).read_bytes()
+        first = [(self.output / name).read_bytes() for name in (ZIP_NAME, DOCS_NAME)]
         self.assertEqual(self.package(app).returncode, 0)
-        self.assertEqual((self.output / ZIP_NAME).read_bytes(), first)
+        self.assertEqual([(self.output / name).read_bytes() for name in (ZIP_NAME, DOCS_NAME)], first)
+
+    def documents(self):
+        with zipfile.ZipFile(self.output / DOCS_NAME) as archive:
+            return {name: archive.read(name) for name in archive.namelist()}
 
     # Files as they are on the sticks of earlier releases and of the apps DriftOS can take over from, beside a user's own.
     USER_FILES = {
@@ -326,10 +304,8 @@ class PackageTest(unittest.TestCase):
         "freesp16": {BOOT_IMAGE: b"menu", "freesp16": b"app", "freesp16-data/project.json": b"project", **USER_FILES},
         "this layout": {
             BOOT_IMAGE: b"old launcher", f"apps/{NAME}/{NAME}": b"old app", f"apps/{NAME}/package.txt": b"end\n",
-            f"apps/{NAME}/mine.txt": b"put there by the user", f"{NAME}-data/{NAME}/System/settings.txt": b"settings", **USER_FILES},
-        "this layout, before the first start": {
-            BOOT_IMAGE: b"old launcher", PROGRAM: b"old app", f"{INSTALL}/Gone.clap": b"no longer shipped", NOTES: b"old notes",
-            **USER_FILES},
+            f"data/{NAME}/System/settings.txt": b"settings", "data/presets/FX/Echo.fx": b"preset",
+            "data/sp16app/sp16app_settings.xml": b"settings", **USER_FILES},
         # EMBER16 1.1.3's stick ZIP, the settings it writes and the stock program's folders (STICK.md of sp16plugins).
         "DriftOS, EMBER16 and the stock program": {
             BOOT_IMAGE: b"Ember16 boot", f"apps/{NAME}/{NAME}": b"old app",
@@ -345,79 +321,84 @@ class PackageTest(unittest.TestCase):
     def tree(root):
         return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
-    def test_copying_the_zip_never_touches_a_users_file(self):
-        """Drag the contents of the ZIP onto a stick as Finder (replaces folders) and Windows and Linux (merge them) do,
-        in any selection, stopped after any file. Everything but the two items of the ZIP stays byte for byte."""
+    def write_stick(self, name):
+        stick = self.root / "stick"
+        shutil.rmtree(stick, ignore_errors=True)
+        for path, data in self.STICKS[name].items():
+            (stick / path).parent.mkdir(parents=True, exist_ok=True)
+            (stick / path).write_bytes(data)
+        return stick
+
+    # Where files of the user's are after the first start with this layout; everything else stays where it is.
+    MOVED = [("driftos-data/driftos/Projects/Old.sixteen", None), ("driftos-data/", "data/"), ("hdslaveos-sp16-data/", "data/")]
+
+    def test_the_launcher_installs_the_package(self):
+        """The whole way on this PC: the ZIP in updates on every kind of stick, and its files on a new stick, with the
+        launcher of boot/. Every file of the user's stays, byte for byte."""
+        launcher = self.root / "launcher"
+        subprocess.run(["sh", str(ROOT / "boot/build.sh"), "host", str(launcher)], check=True)
         self.assertEqual(self.package(app_elf()).returncode, 0)
-        new = self.root / "extracted"
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            archive.extractall(new)
-        shipped = self.tree(new)
-        items = sorted(path.name for path in new.iterdir())
-        self.assertEqual(items, sorted([BOOT_IMAGE, FOLDER]))
+            files = {name: archive.read(name) for name in archive.namelist()}
+        installed = {f"apps/{NAME}/{path[4:]}": data for path, data in files.items() if path.startswith("app/")}
+        installed |= {f"apps/{NAME}/{LIST}": files[LIST], "Plugins/Test.clap": self.clap}
 
-        class Unplugged(Exception):
-            pass
-
-        def copy(stick, selection, replace, stop):
-            written = 0
-            for item in selection:
-                target = stick / item
-                if replace and target.exists():
-                    shutil.rmtree(target) if target.is_dir() else target.unlink()
-                for path in sorted(name for name in shipped if name == item or name.startswith(item + "/")):
-                    (stick / path).parent.mkdir(parents=True, exist_ok=True)
-                    if written == stop:
-                        (stick / path).write_bytes(shipped[path][:len(shipped[path]) // 2])
-                        raise Unplugged
-                    (stick / path).write_bytes(shipped[path])
-                    written += 1
-
-        selections = [items, items[::-1], *([item] for item in items)]
+        replaced = {BOOT_IMAGE, NAME, f"apps/{NAME}/{NAME}", f"apps/{NAME}/{LIST}"}
+        manuals = {f"{NAME}-data/{NAME}-docs/INSTALL.txt", "PluginDocs/Test-docs/README.md", "PluginDocs/Mine-docs/README.md"}
         for name, before in self.STICKS.items():
-            mine = {path: data for path, data in before.items() if path.split("/")[0] not in items}
-            for replace in (True, False):
-                for selection in selections:
-                    # The cut in every file for the whole ZIP; a completed copy for each selection.
-                    for stop in ([None, *range(len(shipped))] if selection == items else [None]):
-                        with self.subTest(stick=name, replace=replace, selection=selection, stop=stop):
-                            stick = self.root / "stick"
-                            shutil.rmtree(stick, ignore_errors=True)
-                            stick.mkdir()
-                            for path, data in before.items():
-                                (stick / path).parent.mkdir(parents=True, exist_ok=True)
-                                (stick / path).write_bytes(data)
-                            try:
-                                copy(stick, selection, replace, stop)
-                            except Unplugged:
-                                pass
-                            after = self.tree(stick)
-                            self.assertEqual({p: d for p, d in after.items() if p.split("/")[0] not in items}, mine)
-                            copy(stick, items, replace, None)  # the update, or its repeat after an interruption
-                            after = self.tree(stick)
-                            self.assertEqual({p: d for p, d in after.items() if p.split("/")[0] not in items}, mine)
-                            self.assertEqual({p: after[p] for p in shipped}, shipped)
+            for unpacked in (False, True):
+                with self.subTest(stick=name, unpacked=unpacked):
+                    if unpacked and name != "empty":
+                        continue
+                    stick = self.write_stick(name)
+                    stick.mkdir(exist_ok=True)
+                    if unpacked:
+                        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+                            archive.extractall(stick)
+                    else:
+                        (stick / "updates").mkdir()
+                        shutil.copy(self.output / ZIP_NAME, stick / "updates")
+                    run = subprocess.run([str(launcher), "install", "--stick", str(stick)], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, run.stdout)
+                    after = self.tree(stick)
+                    own = {path: data for path, data in after.items() if not path.startswith("data/bootmenu/")}
+                    test_clap = before.get("Plugins/Test.clap")  # one that no release brought is the user's
+                    expected = {**installed, **({"Plugins/Test.clap": test_clap} if test_clap else {})}
+                    if unpacked or name != "empty":
+                        expected[BOOT_IMAGE] = self.boot_image
+                    self.assertEqual({path: own.get(path) for path in expected}, expected)
+                    for path, data in before.items():
+                        if path in replaced or path in manuals:
+                            continue
+                        places = [path, *(new + path[len(old):] for old, new in self.MOVED if new and path.startswith(old))]
+                        self.assertIn(data, [after.get(place) for place in places], path)
+                    self.assertFalse(manuals & set(after) if name != "this layout" else set())
+                    self.assertEqual([p for p in after if p.startswith(("updates/", "app/", "plugins/"))], [])
+                    found = subprocess.run([str(launcher), "list", "--stick", str(stick)], check=True, capture_output=True, text=True).stdout
+                    self.assertIn(f"{NAME}@stick\t{DISPLAY}\t{VERSION}\t", found)
 
-    def test_refuses_a_zip_that_shares_a_folder_with_user_files(self):
-        good = [PROGRAM, BOOT_IMAGE, f"{FOLDER}/app.ini", NOTES, LIST, f"{INSTALL}/list.tsv", f"{INSTALL}/A.clap", f"{FOLDER}/"]
+    @staticmethod
+    def tree(root):
+        return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    def test_refuses_a_zip_with_a_file_in_the_wrong_place(self):
+        self.assertEqual(self.package(app_elf()).returncode, 0)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            good = {name: archive.read(name) for name in archive.namelist()}
         packager.check_layout(good, NAME)
-        for sticks in self.STICKS.values():
-            for path in sticks:
-                if path.split("/")[0] not in (BOOT_IMAGE, FOLDER):
-                    with self.subTest(path=path), self.assertRaisesRegex(packager.Refused, f"outside {FOLDER}/"):
-                        packager.check_layout([*good, path], NAME)
-        for path, message in [("Projects/", "outside"), ("README.txt", "outside"), (NAME, "outside"), ("Driftos-App/x", "outside"), ("apps/", "outside"),
-                              (f"{FOLDER}/Projects/a", "unexpected"), (f"{FOLDER}/loose", "unexpected"), (f"{FOLDER}/docs/.hidden", "invalid path"), (f"{FOLDER}/docs/{'x' * 200}", "invalid path"),
-                              (f"{FOLDER}/Plugins/A.clap", "unexpected"), (INSTALL, "unexpected"),
-                              (f"{INSTALL}/readme.txt", "unexpected"), (f"{INSTALL}/More/B.clap", "unexpected"), (FOLDER, "unexpected"),
-                              (f"{FOLDER}/../Projects/a", "invalid path"), ("/x", "invalid path"),
-                              (f"{FOLDER}\\Plugins", "invalid path"), (PROGRAM.upper(), "appears twice")]:
+        for path, message in [
+                *((path, "does not belong") for path in ("Projects/a", "README.txt", NAME, "apps/x", "data/x", "updates/x",
+                  "PIONEER DJ SAMPLER/x", "app/loose", "app/docs/a", "plugins/a.txt", "plugins/More/B.clap", "kernel/x", "app/")[:-1]),
+                ("app/", "invalid path"), ("app/.hidden", "invalid path"), (f"app/{'x' * 200}", "invalid path"), ("app/../x", "invalid path"),
+                ("/x", "invalid path"), ("app\\x", "invalid path"), (PROGRAM.upper(), "appears twice"), ("plugins/More.clap", "does not list its files")]:
             with self.subTest(path=path), self.assertRaisesRegex(packager.Refused, message):
-                packager.check_layout([*good, path], NAME)
-        for missing in good[:6]:
-            with self.subTest(missing=missing), self.assertRaisesRegex(packager.Refused, "is missing"):
-                packager.check_layout([path for path in good if path != missing], NAME)
-        packager.check_layout([path for path in good if path != BOOT_IMAGE], NAME, launcher=False)
+                packager.check_layout({**good, path: b"x"}, NAME)
+        for missing in good:
+            message = "does not list its files" if missing == "plugins/Test.clap" else "is missing"
+            with self.subTest(missing=missing), self.assertRaisesRegex(packager.Refused, message):
+                packager.check_layout({path: data for path, data in good.items() if path != missing}, NAME)
+        with self.assertRaisesRegex(packager.Refused, "does not list its files"):
+            packager.check_layout({**good, PROGRAM: b"changed"}, NAME)
 
     def test_check_zip_checks_a_finished_package(self):
         self.assertEqual(self.package(app_elf()).returncode, 0)
@@ -428,13 +409,12 @@ class PackageTest(unittest.TestCase):
             archive.writestr("Plugins/Test.clap", b"x")
         run = subprocess.run([*command, str(good)], capture_output=True, text=True)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("could delete a user's files", run.stderr)
+        self.assertIn("a file appears twice", run.stderr)
 
     def test_program_reads_the_folder_the_package_installs(self):
         installed = (ROOT / "src/app/PackagedFile.cpp").read_text(encoding="utf-8")
         self.assertIn(f'stick / "apps" / "{NAME}"', installed)
         self.assertIn(f'folder / "{packager.PACKAGE_LIST}"', installed)
-        self.assertIn(f'"{packager.NEW_PLUGINS}"', (ROOT / "src/app/BundledPlugins.cpp").read_text(encoding="utf-8"))
         # The copies that ZIPs up to 0.0.7 left in the library. Nothing is added here: later ZIPs leave none.
         self.assertEqual(len(re.findall(r'"sha256:[0-9a-f]{64}"', installed)), 2)
 
@@ -447,9 +427,7 @@ class PackageTest(unittest.TestCase):
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as z:
-            chord_root = f"{FOLDER}/Chords/"
-            self.assertEqual(z.read(chord_root + "MIDI.tsv").decode("utf-8"), data)
-            self.assertNotIn(chord_root + "User.tsv", z.namelist())
+            self.assertEqual(z.read("app/Chords/MIDI.tsv").decode("utf-8"), data)
         bank.write_bytes(b"DriftOS Chords 1\n\xff")
         result = self.package(app_elf())
         self.assertNotEqual(result.returncode, 0)
@@ -461,9 +439,9 @@ class PackageTest(unittest.TestCase):
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            install = archive.read(NOTES).decode()
-            self.assertIn(f"Find the source code at\nhttps://github.com/owner/DriftOS/tree/{revision}\n", install)
-            self.assertNotIn("/releases/download/", install)
+            licenses = archive.read(LICENSES).decode()
+            self.assertIn(f"Find the source code at\nhttps://github.com/owner/DriftOS/tree/{revision}\n", licenses)
+            self.assertNotIn("/releases/download/", licenses)
 
     def test_custom_and_archived_source_links(self):
         ident = packager.identity()
@@ -502,12 +480,12 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         stem = f"{NAME}-{version}"
         self.assertEqual({p.name for p in self.output.iterdir()},
-                         {NAME, f"{stem}-stick.zip", f"{stem}.sha256", f"{stem}-lv2-notices.txt"})
-        with zipfile.ZipFile(self.output / f"{stem}-stick.zip") as archive:
+                         {NAME, f"{stem}.zip", f"{stem}-docs.zip", f"{stem}.sha256", f"{stem}-lv2-notices.txt"})
+        with zipfile.ZipFile(self.output / f"{stem}.zip") as archive:
             self.assertEqual(archive.read(PROGRAM), app)
-            install = archive.read(NOTES).decode()
-            self.assertIn(f"{DISPLAY} {version}", install)
-            self.assertIn(f"/releases/download/v{version}/{stem}-source.tar.gz", install)
+            licenses = archive.read(LICENSES).decode()
+            self.assertIn(f"\nversion={version}\n", archive.read(LIST).decode())
+            self.assertIn(f"/releases/download/v{version}/{stem}-source.tar.gz", licenses)
 
     def test_rejects_wrong_executable(self):
         for label, app, message in [
@@ -555,46 +533,20 @@ class PackageTest(unittest.TestCase):
         # A build for the tests can do without. Its name keeps it from being taken for a release.
         result = self.package(app_elf(), "--without-launcher")
         self.assertEqual(result.returncode, 0, result.stderr)
-        with zipfile.ZipFile(self.output / f"{NAME}-{VERSION}-stick-without-launcher.zip") as archive:
-            self.assertEqual({path.split("/")[0] for path in archive.namelist()}, {FOLDER})
+        with zipfile.ZipFile(self.output / f"{NAME}-{VERSION}-without-launcher.zip") as archive:
+            self.assertEqual({path.split("/")[0] for path in archive.namelist()}, {LIST, "app", "plugins"})
         self.assertFalse((self.output / ZIP_NAME).exists())
 
-    def test_the_launcher_puts_the_package_away(self):
-        """The whole way: a stick of 0.0.7, both items of the ZIP dropped on it, and the launcher of boot/ on this PC."""
-        launcher = self.root / "launcher"
-        subprocess.run(["sh", str(ROOT / "boot/build.sh"), "host", str(launcher)], check=True)
-        self.assertEqual(self.package(app_elf()).returncode, 0)
-        stick = self.root / "stick"
-        for path, data in self.STICKS["0.0.7"].items():
-            (stick / path).parent.mkdir(parents=True, exist_ok=True)
-            (stick / path).write_bytes(app_elf(version="0.0.7") if path == NAME else data)
-        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            archive.extractall(stick)
-            shipped = {path: archive.read(path) for path in archive.namelist()}
-        before = self.tree(stick)
-        subprocess.run([str(launcher), "place", "--stick", str(stick)], check=True, capture_output=True)
-        after = self.tree(stick)
-        self.assertEqual({path: data for path, data in after.items() if path.startswith(f"apps/{NAME}/")},
-                         {f"apps/{NAME}{path[len(FOLDER):]}": data for path, data in shipped.items() if path != BOOT_IMAGE})
-        self.assertEqual({path for path in before if path not in after}, {NAME, *(path for path in shipped if path != BOOT_IMAGE)})
-        for path, data in after.items():
-            if not path.startswith(f"apps/{NAME}/"):
-                self.assertEqual(data, before[path], path)
-        found = subprocess.run([str(launcher), "list", "--stick", str(stick)], check=True, capture_output=True, text=True).stdout
-        self.assertIn(f"{NAME}@stick\t{DISPLAY}\t{VERSION}\tvhs\t", found)
-
-    def test_installs_a_single_file_for_each_plugin(self):
-        """DriftOS moves a bundled plug-in into Plugins/ with one rename, so it cannot have a folder beside it."""
+    def test_brings_a_single_file_for_each_plugin(self):
         for clap, docs in (("Plugins/Test.clap", "Plugins"), ("Plugins/Test/Test.clap", "PluginDocs")):
             with self.subTest(clap=clap):
                 self.set_release(clap_path=clap, docs_root=docs)
                 result = self.package(app_elf())
                 self.assertEqual(result.returncode, 0, result.stderr)
                 with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-                    self.assertEqual(sorted(path for path in archive.namelist() if path.startswith(INSTALL)),
-                                     [f"{INSTALL}/Test.clap", f"{INSTALL}/list.tsv"])
-                    self.assertIn(f"Plugins/Test.clap  SHA-256 {hashlib.sha256(self.clap).hexdigest()}",
-                                  archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+                    self.assertEqual([path for path in archive.namelist() if path.startswith("plugins")], ["plugins/Test.clap"])
+                self.assertIn(f"Plugins/Test.clap  SHA-256 {hashlib.sha256(self.clap).hexdigest()}",
+                              self.documents()["PLUGINS.txt"].decode().splitlines())
                 shutil.rmtree(self.output)
         self.set_release(extra=[("Plugins/Test/factory.preset", b"factory data")], docs_root="PluginDocs")
         result = self.package(app_elf())
@@ -604,16 +556,18 @@ class PackageTest(unittest.TestCase):
     def test_list_names_every_file_an_earlier_zip_brought(self):
         clap = hashlib.sha256(b"new").hexdigest()
         pin = {"plugin": "Slink", "version": "2", "clap_sha256": clap}
-        files = {"Plugins/New.clap": (b"new", 0o755), "docs/plug-ins/Slink/README.md": (b"", 0o644)}
+        plugins = packager.single_files({"Plugins/New.clap": (b"new", 0o755)}, [pin])
+        self.assertEqual(plugins, {"plugins/New.clap": (b"new", 0o755)})
         retired = [["Plugins/Old.clap", "Plugins/New.clap", "1", "1" * 64], ["PluginDocs/a", "PluginDocs/b", "1", "1" * 64],
                    ["Plugins/Other.clap", "Plugins/Another.clap", "1", "1" * 64]]
         shipped = [["Slink", "1", "2" * 64], ["Mist", "1", "3" * 64], ["Slink", "2", clap]]
-        out = packager.plugins_to_install(files, [pin], retired, shipped)
-        self.assertEqual(sorted(out), [f"{packager.NEW_PLUGINS}/New.clap", f"{packager.NEW_PLUGINS}/list.tsv"])
-        self.assertEqual(out[f"{packager.NEW_PLUGINS}/list.tsv"][0].decode().splitlines()[1:],
-                         [f"plug-in\tNew.clap\t{clap}", "name\tOld.clap", f"shipped\t{'2' * 64}", f"shipped\t{clap}", "end"])
+        earlier = packager.earlier_plugins([pin], plugins, retired, shipped)
+        self.assertEqual(earlier, {"plugins/New.clap": [("2" * 64, "plugins/New.clap"), ("1" * 64, "plugins/Old.clap")]})
+        text = packager.package_list(packager.identity(), plugins, earlier).splitlines()
+        self.assertEqual(text[-4:], [f"file {clap} 3 plugins/New.clap", f"old {'2' * 64} plugins/New.clap",
+                                     f"old {'1' * 64} plugins/Old.clap", "end"])
         with self.assertRaisesRegex(packager.Refused, "Slink 2: add its line to tools/shipped-plugins.tsv"):
-            packager.plugins_to_install(files, [pin], retired, shipped[:2])
+            packager.earlier_plugins([pin], plugins, retired, shipped[:2])
 
     def test_every_pinned_plugin_is_in_the_shipped_list(self):
         shipped = packager.read_table(ROOT / "tools/shipped-plugins.tsv", packager.SHIPPED_COLUMNS)
@@ -627,16 +581,16 @@ class PackageTest(unittest.TestCase):
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            paths = [path for path in archive.namelist() if path.endswith(".clap")]
-            self.assertEqual(paths, [f"{INSTALL}/Test.clap"])
-            self.assertEqual(archive.read(paths[0]), self.clap)
-            self.assertEqual(archive.read(f"{DOCS}/plug-ins/Test/README.md"), b"Plug-in instructions")
-            self.assertFalse(any("Test-docs" in path or path.startswith(f"{FOLDER}/PluginDocs") for path in archive.namelist()))
-            # Its steps are for a plug-in that is not on the stick yet, and end in another folder.
-            self.assertNotIn(f"{DOCS}/plug-ins/Test/INSTALL.txt", archive.namelist())
-            license_path = f"docs/plug-ins/Test/{self.license_path.split('/', 2)[2]}"
-            self.assertEqual(archive.read(f"{FOLDER}/{license_path}"), self.license_text)
-            self.assertIn(license_path, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+            self.assertEqual([path for path in archive.namelist() if path.endswith((".clap", ".md"))], ["plugins/Test.clap"])
+            self.assertEqual(archive.read("plugins/Test.clap"), self.clap)
+        docs = self.documents()
+        self.assertEqual(docs["plug-ins/Test/README.md"], b"Plug-in instructions")
+        self.assertFalse(any("Test-docs" in path for path in docs))
+        # Its steps are for a plug-in that is not on the stick yet, and end in another folder.
+        self.assertNotIn("plug-ins/Test/INSTALL.txt", docs)
+        license_path = f"plug-ins/Test/{self.license_path.split('/', 2)[2]}"
+        self.assertEqual(docs[license_path], self.license_text)
+        self.assertIn(license_path, docs["PLUGINS.txt"].decode().splitlines())
 
     def test_only_moves_separate_documentation(self):
         data = "Plugins/Test-docs/factory.preset"
@@ -659,11 +613,11 @@ class PackageTest(unittest.TestCase):
         self.set_release(extra=[("PluginDocs/", b"")], docs_folder="Test-docs", docs_root="PluginDocs")
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
-        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            self.assertEqual(archive.read(f"{DOCS}/plug-ins/Test/README.md"), b"Plug-in instructions")
-            shared_license = "docs/plug-ins/Test" + self.license_path[len("Plugins/Test-docs"):]
-            self.assertEqual(archive.read(f"{FOLDER}/{shared_license}"), self.license_text)
-            self.assertIn(shared_license, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+        docs = self.documents()
+        self.assertEqual(docs["plug-ins/Test/README.md"], b"Plug-in instructions")
+        shared_license = "plug-ins/Test" + self.license_path[len("Plugins/Test-docs"):]
+        self.assertEqual(docs[shared_license], self.license_text)
+        self.assertIn(shared_license, docs["PLUGINS.txt"].decode().splitlines())
 
     def test_pinned_release_notices(self):
         path = "PluginDocs/Test-docs/LICENSES.txt"
@@ -674,10 +628,11 @@ class PackageTest(unittest.TestCase):
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            path = "docs/plug-ins/Test/LICENSES.txt"
-            self.assertEqual(archive.read(f"{FOLDER}/{path}"), notices)
-            self.assertIn(path, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
-            self.assertIn("DriftOS comes with Test.", archive.read(NOTES).decode())
+            self.assertIn("  Test: LICENSES.txt\n", archive.read(LICENSES).decode())
+            self.assertIn(notices.decode(), archive.read(LICENSES).decode())
+        docs = self.documents()
+        self.assertEqual(docs["plug-ins/Test/LICENSES.txt"], notices)
+        self.assertIn("plug-ins/Test/LICENSES.txt", docs["PLUGINS.txt"].decode().splitlines())
 
     def test_release_notices_require_matching_pin_and_path(self):
         path = "PluginDocs/Test-docs/LICENSES.txt"
@@ -712,10 +667,11 @@ class PackageTest(unittest.TestCase):
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            self.assertEqual(archive.read(f"{INSTALL}/Test.clap"), self.clap)
-            self.assertEqual(archive.read(f"{DOCS}/plug-ins/Test/README.md"), b"Plug-in instructions")
-            self.assertFalse(any("/Test/docs/" in name for name in archive.namelist()))
-            self.assertIn("docs/plug-ins/Test/LICENSES.txt", archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+            self.assertEqual(archive.read("plugins/Test.clap"), self.clap)
+        docs = self.documents()
+        self.assertEqual(docs["plug-ins/Test/README.md"], b"Plug-in instructions")
+        self.assertFalse(any("/Test/docs/" in name for name in docs))
+        self.assertIn("plug-ins/Test/LICENSES.txt", docs["PLUGINS.txt"].decode().splitlines())
 
     def test_refuses_an_invalid_release_to_drag_into_plugins(self):
         for label, kwargs, message in [
@@ -791,19 +747,17 @@ class PackageTest(unittest.TestCase):
                          docs_folder="Test-docs", docs_root="PluginDocs")
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
-        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            root_path = "docs/plug-ins/Test/LICENSE.txt"
-            self.assertEqual(archive.read(f"{FOLDER}/{root_path}"), self.license_text)
-            self.assertIn(root_path, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+        docs = self.documents()
+        self.assertEqual(docs["plug-ins/Test/LICENSE.txt"], self.license_text)
+        self.assertIn("plug-ins/Test/LICENSE.txt", docs["PLUGINS.txt"].decode().splitlines())
 
         self.set_release(extra=[(root_license, self.license_text), (named_license, self.license_text)],
                          license=False, docs_folder="Test-docs", docs_root="PluginDocs")
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
-        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            plugins_txt = archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines()
-            self.assertIn("docs/plug-ins/Test/licenses/LICENSE-hdslave-plugin.txt", plugins_txt)
-            self.assertNotIn("docs/plug-ins/Test/LICENSE.txt", plugins_txt)
+        plugins_txt = self.documents()["PLUGINS.txt"].decode().splitlines()
+        self.assertIn("plug-ins/Test/licenses/LICENSE-hdslave-plugin.txt", plugins_txt)
+        self.assertNotIn("plug-ins/Test/LICENSE.txt", plugins_txt)
 
 
 if __name__ == "__main__":

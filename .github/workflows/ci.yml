@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Menu, filing, loading screens and whole sessions on this PC (boot/tests/run.sh)
+      - name: Menu, updates, start animations and whole sessions on this PC (boot/tests/run.sh)
         shell: bash  # with pipefail
         run: boot/tests/run.sh | tee launcher-tests.log
       - name: No test was skipped
@@ -208,8 +208,8 @@ jobs:
           test "$(wc -l < "$name-$version.sha256")" -eq "$(find . -type f ! -name "$name-$version.sha256" | wc -l)"
           source_url=$("$GITHUB_WORKSPACE/scripts/stick-package.sh" --source-url)
           test -n "$source_url"
-          zip="$name-$version-stick.zip"
-          test "$GITHUB_REF_TYPE" = tag || test -f "$zip" || zip="$name-$version-stick-without-launcher.zip"
+          zip="$name-$version.zip"
+          test "$GITHUB_REF_TYPE" = tag || test -f "$zip" || zip="$name-$version-without-launcher.zip"
           python3 - "$name" "$zip" "$source_url" <<'PY'
           from html import escape
           from pathlib import Path
@@ -219,9 +219,9 @@ jobs:
           executable = Path(sys.argv[1]).read_bytes()
           with zipfile.ZipFile(sys.argv[2]) as stick:
               if "without-launcher" not in sys.argv[2] and "autoexec.bin" not in stick.namelist():
-                  sys.exit("The stick ZIP is missing autoexec.bin")
-              if stick.read(f"{sys.argv[1]}-app/{sys.argv[1]}") != executable:
-                  sys.exit("The standalone and stick executables differ")
+                  sys.exit("The ZIP is missing autoexec.bin")
+              if stick.read(f"app/{sys.argv[1]}") != executable:
+                  sys.exit("The standalone executable and the one in the ZIP differ")
           offer = f'<a href="{escape(sys.argv[3], quote=False)}"'.encode()
           if offer not in executable:
               sys.exit("Web Display does not link to the matching source")
@@ -254,17 +254,17 @@ jobs:
           read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
           sha256sum --check --strict "$name-$version.sha256"
       - name: Keep the release to the files people download
-        # The standalone executable and notices are in the stick ZIP, and the launcher's source is in the source archive.
+        # The standalone executable and notices are in the ZIP, and the launcher's source is in the source archive.
         # Copies of DriftOS Setup already installed offer this version but refuse its ZIP before they write to the stick.
         run: |
           read -r name version < <(scripts/stick-package.sh --identity)
           stem="$name-$version"
           mkdir release-assets
-          # Dragging this ZIP onto a stick must never replace a folder that can hold a user's files.
-          scripts/stick-package.sh --check-zip "stick-package/$stem-stick.zip"
-          mv "stick-package/$stem-stick.zip" "stick-package/$stem-source.tar.gz" release-assets/
+          # Nothing in this ZIP may be missing from its list, or be called like a folder with a user's files.
+          scripts/stick-package.sh --check-zip "stick-package/$stem.zip"
+          files=("$stem.zip" "$stem-docs.zip" "$stem-source.tar.gz")
+          mv "${files[@]/#/stick-package/}" release-assets/
           cd release-assets
-          files=("$stem-stick.zip" "$stem-source.tar.gz")
           sha256sum "${files[@]}" > "$stem.sha256"
           test "$(find . -type f | wc -l)" -eq "$((${#files[@]} + 1))"
       - name: Create draft with matching source
@@ -274,4 +274,4 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "DriftOS ${GITHUB_REF_NAME#v}"
           ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
-          --notes "Download the file that ends in -stick.zip. It holds DriftOS, its launcher and the bundled CLAP plug-ins. Format a USB flash drive as FAT32 (this erases it), extract the ZIP on your computer and drag everything inside it onto the stick, so that autoexec.bin and the folder driftos-app are side by side. Start the SP-16 without the stick, wait for the stock home screen, insert the stick, and DriftOS starts. The launcher moves driftos-app to apps/driftos, where every program has its folder. Already have DriftOS on a stick? Do not format it. Back it up, drag the same two onto it and choose Replace or Merge, not Keep Both. That is safe on a Mac too, because your projects, samples, settings and added plug-ins are never in them. DriftOS Setup, the desktop installer of 0.0.7 and earlier, cannot install this version. Every step for Windows, Mac and Linux, and help: https://github.com/${GITHUB_REPOSITORY}#run-on-the-sp-16. The .sha256 file has the checksums, and the source archive is the matching source code."
+          --notes "Download ${GITHUB_REPOSITORY#*/}'s ZIP that has only the version in its name. It holds DriftOS, its launcher and the bundled CLAP plug-ins. New stick: format a USB flash drive as FAT32 (this erases it), unpack the ZIP on your computer and drag everything inside it onto the stick, so that autoexec.bin is at the top. Already have DriftOS on a stick? Do not format it and do not unpack anything onto it. Back it up, then put the ZIP, unopened, in the folder updates on the stick. A stick from 0.0.7 or earlier has no such folder yet: make it, put the ZIP in it, and copy the one file autoexec.bin from the unpacked ZIP to the top of the stick, over the old one. Start the SP-16 without the stick, wait for the stock home screen and insert the stick. Projects, samples, settings and added plug-ins stay as they are. The manuals are in the ZIP that ends in -docs.zip, for the computer and not for the stick. DriftOS Setup, the desktop installer of 0.0.7 and earlier, cannot install this version. Every step for Windows, Mac and Linux, and help: https://github.com/${GITHUB_REPOSITORY}#run-on-the-sp-16. The .sha256 file has the checksums, and the source archive is the matching source code."

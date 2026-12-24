@@ -41,7 +41,7 @@ Choose **CHORD PADS**, tap the set name and search by name, category or chord. P
 
 On a plug-in track, hold a pad or a key on the screen to sustain the audition. A new chord replaces the previous one. Releasing the previous pad leaves the new chord playing. A quick touchscreen tap plays a timed preview. The **Length** control sets the length written to the step.
 
-DriftOS has 12 built-in sets. The stick package adds all 272 pad sets from
+DriftOS has 12 built-in sets. The release ZIP adds all 272 pad sets from
 [Reverie 0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29)
 in three categories, **Reverie Original** (46), **Reverie Factory** (208) and **Reverie Mood** (18).
 Each matches Reverie’s 16-pad layout. The two progression banks use the default Neo Soul voicing

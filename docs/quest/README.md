@@ -98,7 +98,7 @@ USB stick/
     └── RenderedAudio/
 ```
 
-Add samples on a computer: make a folder of your own at the top of the stick, copy WAV, AIFF, FLAC or MP3 files into it and find it in <kbd>BROWSE</kbd> under the stick's name. Leave `PIONEER DJ SAMPLER` alone on the computer: a Mac replaces a folder of the same name with everything in it. DriftOS makes the folders in there when you first save into them. A second stick works too. If it has a `PIONEER DJ SAMPLER/Samples` folder, DriftOS shows that folder. If not, it looks for `TORAIZ/Samples`, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to `PIONEER DJ SAMPLER/Projects/` on the stick you choose. An optional `driftos.conf` at the top of the stick holds launch settings, one key=value per line.
+Add samples from a computer: put a folder or a ZIP of WAV, AIFF, FLAC or MP3 files in `updates/`. The launcher asks at the next start, then adds it to the samples in <kbd>BROWSE</kbd> and never replaces a sound. Leave `PIONEER DJ SAMPLER` alone on the computer: a Mac replaces a folder of the same name with everything in it. DriftOS makes the folders in there when you first save into them. A second stick works too. If it has a `PIONEER DJ SAMPLER/Samples` folder, DriftOS shows that folder. If not, it looks for `TORAIZ/Samples`, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> in SAVE AS writes native projects to `PIONEER DJ SAMPLER/Projects/` on the stick you choose. An optional `driftos.conf` at the top of the stick holds launch settings, one key=value per line.
 
 **A stick from 0.0.7 or earlier.** Your files stay where they are: `Projects/`, `Samples/` and `Presets/` at the top level still open, and new work goes to the folders above.
 
@@ -107,14 +107,14 @@ Add samples on a computer: make a folder of your own at the top of the stick, co
 - **VHS launch.** The launcher is EMBER16's, and each program chooses its own start animation. DriftOS's is rolling VHS tracking and static that fades into HOME. A program that says nothing gets its icon with a loading bar.
 - **POWER keeps your session.** Hold rear POWER to switch off. DriftOS first writes unsaved changes to its recovery copy and notes the open project, so with RESUME on, the default, the next start reopens it as you left it. On main, RESUME OFF makes each start a new project, so SAVE first. In 0.0.7, RESUME OFF does nothing. SAVE still updates the project file. If that write fails, CANCEL keeps the unit on and SWITCH OFF shuts down without the unsaved changes. Releasing POWER early can cancel shutdown.
 - **A way back to the menu.** Hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds, choose UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds. With unsaved changes, choose OK to return with a recovery copy or CANCEL to stay.
-- **Apps side by side.** Every program has its own folder in `apps/` and its own projects and settings, so DriftOS and EMBER16 share one stick and one menu. To add EMBER16, open the `apps` folder in its ZIP and drag `sp16app` into `apps/` on the stick. Don't drag its `apps` folder itself: a Mac would replace yours, with DriftOS in it. See [other programs](../../README.md#ember16-and-other-programs).
+- **Apps side by side.** Every program has its own folder in `apps/` and its own projects and settings, so DriftOS and EMBER16 share one stick and one menu. To add EMBER16, drop its ZIP, unopened, into `updates/` on the stick. You keep the menu you have. See [programs, plug-ins and samples](../../README.md#programs-plug-ins-and-samples).
 - **Coming from hdslaveOS-SP16.** Back up the stick before updating. The launcher can reuse your old library and settings. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
 - **Updates.** Back up the whole stick, then drop the new ZIP, unopened, into `updates/` on it. The launcher installs it at the next start and keeps the version before until the new one is complete. Nothing of yours is in the way: settings, projects, samples and your own plug-ins stay. A stick from 0.0.7 or earlier has no `updates` folder: make it, put the ZIP in it, and copy only the `autoexec.bin` from inside the ZIP to the top of the stick. Never unpack a ZIP onto a stick that is in use. Follow the [update steps](../../README.md#update-a-stick).
 - **Plug-ins on the stick.** The updated 0.0.7 stick includes fourteen plug-ins. Chapter 05 shows which six also ship with 0.0.6-alpha. They are in `Plugins/` with the ones you add. An update brings its own copies up to date and leaves yours alone. To add one made for the SP-16, drop its ZIP, unopened, into `updates/`: the launcher puts it in `Plugins/` at the next start. If the ZIP has no `package.txt` in it, extract it and copy its `.clap` file or whole `.lv2` bundle into `Plugins/` by hand. If a plug-in's ZIP holds a `Plugins` folder, copy what is *inside* it: a Mac would replace your whole `Plugins/` with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
 - **Stock work comes along.** FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.
 - **No auto standby with the stick in.** The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.
 - **Keep a spare.** Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.
-- **If something goes wrong.** The launcher writes `bootmenu.log` on the stick, with the app's output in it. Attach it to a bug report.
+- **If something goes wrong.** The launcher writes `data/bootmenu/log.txt` on the stick (`bootmenu.log` up to 0.0.7), with the app's output in it. Attach it to a bug report.
 
 <img src="img/divider.svg" alt="" width="100%">
 
@@ -862,7 +862,7 @@ Get the stick ZIP from the [DriftOS 0.0.7 release](https://github.com/hdslave/Dr
 [Full README](../../README.md) ·
 [Report a bug](https://github.com/hdslave/DriftOS/issues)
 
-Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) as a `stick-package` artifact. GitHub asks you to sign in for that download. Use the stick ZIP and checksum from the same run.
+Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) as a `stick-package` artifact. GitHub asks you to sign in for that download. Use the ZIP and checksum from the same run.
 
 ## Contributors
 

@@ -67,7 +67,7 @@ What decides the route:
    The unit's firmware may be newer than v1.30; if vermagic differs, find the matching source drop or stop here.
    Note: Pioneer's composite gadgets may hard-code one function per UDC, so MIDI and network at once may need a
    `g_multi`-style composite. Start with network alone.
-2. **Ship it.** Put the `.ko` in the stick package (see `tools/stick-package.py`) and load it with `insmod`, not by
+2. **Ship it.** Put the `.ko` in the release ZIP (see `tools/stick-package.py`) and load it with `insmod`, not by
    changing system files. Do not edit `/root/pdj/usb_gadget.sh`; add a third DriftOS mode instead.
 3. **Add a USB-B NETWORK mode in DriftOS.** Extend `hal::UsbDeviceMode` with `Network`, teach `usbGadgetCommand` to
    remove `g_midi2` / `g_mass_storage2` and load the network gadget, and keep the existing rule of never switching while

@@ -14,23 +14,20 @@ run everything from the repository root.
 | [`driftos-setup/`](driftos-setup/README.md) | source of the desktop installer that shipped up to 0.0.7; no longer built or released |
 | `stick-package.py`, `bundled-plugins.tsv`, `shipped-plugins.tsv`, `retired-plugins.tsv` | package the unit executable, the [launcher](../boot/README.md) and the pinned CLAP releases and write checksums through `scripts/stick-package.sh` |
 
-## Stick package and documentation
+## The release ZIPs
 
 Run `scripts/stick-package.sh --identity` to print the app name and version. After a unit build,
-`scripts/stick-package.sh` creates the stick ZIP, sampler, LV2 and Serd notices and checksum file in
-`deliverables/package/`. The [README](../README.md#development-builds) explains
-how to use the `stick-package` CI artifact.
+`scripts/stick-package.sh` creates the DriftOS ZIP, the manuals' ZIP, the sampler program, the LV2 and Serd notices and a
+checksum file in `deliverables/package/`. The [README](../README.md#development-builds) explains how to use the
+`stick-package` CI artifact.
 
-The ZIP holds two items: `autoexec.bin`, the launcher, and one folder, `driftos-app`, with the program, `app.ini`,
-`INSTALL.txt`, `docs/`, `MIDI/`, `Chords/` and `plug-ins-to-install/`. People update by dragging the two onto a stick, and
-Finder's Replace deletes a folder with everything in it, so nothing of the ZIP may be in a folder a user can have files
-in. The launcher moves `driftos-app` to `apps/driftos` at the next start. It compares every file with `package.txt`, which
-the packager writes there, and removes only files that an earlier `package.txt` names. DriftOS writes nothing to that
-folder, except to empty `plug-ins-to-install/`. The packager refuses any other path, and
-`scripts/stick-package.sh --check-zip <zip>` checks a finished ZIP; CI runs it again on the release.
+`driftos-<version>.zip` holds `package.txt`, `autoexec.bin` (the launcher), `app/` and `plugins/`.
+[The release ZIP](../docs/release-zip.md) says what each is and what the launcher does with it. `app/` has the program,
+`app.ini`, `LICENSES.txt`, `MIDI/presets.tsv` and `Chords/MIDI.tsv`, and `plugins/` only `.clap` files. The packager refuses
+any other path, and `scripts/stick-package.sh --check-zip <zip>` checks a finished ZIP; CI runs it again on the release.
 
-The packager writes `INSTALL.txt`, and `BOOTMENU.txt` and `PLUGINS.txt` under `docs/`.
-Check the generated instructions against the [README](../README.md#run-on-the-sp-16) and
+`driftos-<version>-docs.zip` holds the manual, `INSTALL.txt`, `PLUGINS.txt`, `LICENSES.txt`, the audio check and a folder
+with the documents of each plug-in. Check the generated instructions against the [README](../README.md#run-on-the-sp-16) and
 [Quest](../docs/quest/README.md#chapter-01-start-from-a-stick). The interactive manual lives in the source tree.
 
 The source link in Web Display and `INSTALL.txt` uses the matching release archive for a tagged build
@@ -40,31 +37,28 @@ matching source when configuring CMake or running `scripts/unit-build.sh`. Set t
 packaging. Use `scripts/stick-package.sh --source-url` to check the resolved link.
 
 The stick packager verifies the ZIP and CLAP SHA-256 pins, validates all paths against the sp16plugins stick rules,
-and puts the release's `.clap` in `driftos-app/plug-ins-to-install/` and its documents in
-`driftos-app/docs/plug-ins/<plug-in>/`. It leaves out a plug-in's own `INSTALL.txt`, which is about adding the plug-in by
-hand.
+and puts the release's `.clap` in `plugins/`, its documents in the manuals' ZIP and its licenses in `LICENSES.txt`. It
+leaves out a plug-in's own `INSTALL.txt`, which is about adding the plug-in by hand.
 For older releases, the optional `docs_folder` column identifies a separate `Plugins/<Name>-docs/` folder
 with the documents. It accepts the release's install,
 readme and third-party notices and its `licenses/` tree there. A bundled plug-in has to be a single `.clap` file: the
 packager refuses one that needs other files beside it. The verified download cache is in `build/plugins/`.
 Set `PLUGINS_FROM` to a folder containing the named release ZIPs, or set `OFFLINE=1` to build from local ZIPs and
-the cache. The stick includes Reverie’s [Chord Pads](../docs/chords.md) as `driftos-app/Chords/MIDI.tsv`.
+the cache. The ZIP includes Reverie’s [Chord Pads](../docs/chords.md) as `app/Chords/MIDI.tsv`.
 Set `MIDI_CHORD_SETS` to use a different bank in a custom build.
-An update replaces the bundled file. Personal sets in `Chords/User.tsv` are in the library, `driftos-data/driftos/`.
+An update replaces the bundled file. Personal sets in `Chords/User.tsv` are in the library, `data/driftos/`.
 
-Plug-ins belong in the stick's shared `Plugins/`, but the ZIP can't hold that folder. So at its
-next start DriftOS moves the `.clap` files in `plug-ins-to-install/` there (`src/app/BundledPlugins.cpp`). The packager
-writes `list.tsv` beside them: for each plug-in its file, SHA-256 and the earlier versions it may replace. These come from
-two lists.
+The launcher puts the plug-ins in the stick's shared `Plugins/`. In `package.txt` the packager writes for each its SHA-256
+and the earlier versions it may replace, as `old` lines. These come from two lists.
 
 - `shipped-plugins.tsv` has the SHA-256 of every version that was ever pinned. A file in `Plugins/` with any other content
-  is the user's own, and DriftOS leaves it alone. The packager refuses a pin that is missing from this list.
+  is the user's own, and the launcher leaves it alone. The packager refuses a pin that is missing from this list.
 - `retired-plugins.tsv` has the old file names of plug-ins and their documents, with their replacements and the SHA-256 of
   the released versions. A package may still hold a file under its old name, but never beside its replacement. The scanner
   ranks the old names last (`kRetiredFiles` in `src/plugin/scan/Scanner.cpp`).
 
-The packager puts `boot/autoexec.bin` at the root of the stick ZIP. It refuses one that is missing, that differs from the
+The packager puts `boot/autoexec.bin` at the root of the ZIP. It refuses one that is missing, that differs from the
 checksum in `boot/autoexec.txt`, or that was made from another state of `boot/`
 ([how to make it](../boot/README.md#build-autoexecbin)). `LAUNCHER_FROM` names another folder with both files.
-`--without-launcher` makes `driftos-<version>-stick-without-launcher.zip` for tests: CI does that for a branch, never for a
+`--without-launcher` makes `driftos-<version>-without-launcher.zip` for tests: CI does that for a branch, never for a
 tag.
