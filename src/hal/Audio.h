@@ -104,6 +104,8 @@ public:
     virtual ~AudioCallback() = default;
     virtual void prepare(const AudioFormat& format) = 0; // [message] before start
     virtual void process(const AudioIO& io) noexcept = 0; // [rt]
+    // [rt] after process(): false while nothing needs the internal device's analog filter loop.
+    virtual bool filterLoopInUse() const noexcept { return true; }
     // Internal device, after OS scheduling is applied and before its first process() call.
     virtual void audioThreadReady(bool) noexcept {}
     virtual void stopped() noexcept {}                    // [rt] or [message]: the device stopped (unplug, error)
@@ -187,6 +189,6 @@ public:
     virtual ~AnalogLoop() = default;
     virtual void setRouting(bool viaFilter) = 0;
     virtual void setLimiter(bool on) = 0;
-    virtual void setHighpassCv(std::uint16_t value12bit) = 0;
+    virtual bool setHighpassCv(std::uint16_t value12bit) = 0; // false: it did not arrive, try again soon
 };
 } // namespace hal

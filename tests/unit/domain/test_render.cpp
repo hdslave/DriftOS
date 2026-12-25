@@ -479,7 +479,8 @@ TEST_CASE("render: a song of many scenes, patterns, repeats and tempos plays eac
         double a = 0, b = 0;
         for (int i = 0; i < 4410; ++i)
         {
-            const double v = r.left.at(static_cast<std::size_t>(from + i)), w = 2.0 * std::numbers::pi * f * i / 44100.0;
+            const auto v = static_cast<double>(r.left.at(static_cast<std::size_t>(from + i)));
+            const double w = 2.0 * std::numbers::pi * f * i / 44100.0;
             a += v * std::sin(w);
             b += v * std::cos(w);
         }

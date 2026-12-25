@@ -41,6 +41,9 @@ public:
     virtual void alignDryForMix(float*, float*, bool /*active*/, bool /*usesDry*/) noexcept {}
     // Sidechain events and unfinished envelopes may require processing even when the input is silent.
     virtual bool needsSilentInput(const ProcessContext&) const noexcept { return false; }
+    // The same for a slot that rests below `level` (FxProcessor::setRestLevel). A gain on its way back to 1 also counts,
+    // or the first sound after the rest would start with the old reduction.
+    virtual bool needsQuietInput(float /*level*/, const ProcessContext& ctx) const noexcept { return needsSilentInput(ctx); }
     virtual int latencySamples() const noexcept { return 0; }     // non-zero only with look-ahead (2 ms)
     virtual void retrigger() noexcept {}                          // FX-089/090: transport start, pad/step retrigger
     // FX sleep (FxProcessor): frames of silent output this instance can hold before more sound is due (an echo, a

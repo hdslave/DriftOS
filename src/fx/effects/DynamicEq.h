@@ -19,6 +19,7 @@ public:
     void process(float* left, float* right, const ProcessContext&) noexcept override;
     float telemetry(int which) const noexcept override;
     bool needsSilentInput(const ProcessContext&) const noexcept override;
+    bool needsQuietInput(float level, const ProcessContext&) const noexcept override;
 
 private:
     struct Band

@@ -465,6 +465,7 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
         }
         if (! waits)
         {
+            suppressed_ = true;
             waiting.at[static_cast<std::size_t>(slot)] = gridAt;
             waiting.used = static_cast<std::uint8_t>(waiting.used | (1u << slot));
         }

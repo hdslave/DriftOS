@@ -6,6 +6,7 @@
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace fx
@@ -209,12 +210,31 @@ bool ChannelEq::idleTail() noexcept
     return true;
 }
 
+// No knob moves a filter during this block, and neither cut is fading in or out.
+bool ChannelEq::settled() const noexcept
+{
+    const auto moves = [](const dsp::strip::Glide& g) { return g.moving(); };
+    return ! std::ranges::any_of(gain_, moves) && ! std::ranges::any_of(frequency_, moves) && ! midQ_.moving() &&
+           changedCuts() == 0 && cutMix_[0] == (band_[0].on ? 1.0f : 0.0f) && cutMix_[1] == (band_[4].on ? 1.0f : 0.0f);
+}
+
 template <bool Vector> void ChannelEq::run(float* left, float* right) noexcept
 {
     using dsp::strip::Svf;
     constexpr int n = base::kBlockFrames;
     if (dsp::strip::silent(left, right, n) && idleTail())
         return; // idle: zeros in, zeros out
+    if (Vector && settled())
+    {
+        Svf* active[kStages];
+        int count = 0;
+        for (auto& b : band_)
+            if (b.on)
+                active[count++] = &b;
+        Svf::cascadeBlock(active, count, left, right);
+        out_.apply(left, right, n);
+        return;
+    }
     for (int s = 0; s < n; s += dsp::strip::kSub)
     {
         unsigned changed = changedCuts();

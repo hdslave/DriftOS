@@ -36,7 +36,7 @@ public:
     void setLimiter(bool on) override;
     // `value12bit`: the afs.hpCutoff value 0…1023 scaled by the caller, or a raw code; values above 1023 are taken as
     // DAC codes, the others go through the board's law (CodecMap.h hpCutoffDacCode).
-    void setHighpassCv(std::uint16_t value12bit) override;
+    bool setHighpassCv(std::uint16_t value12bit) override;
 
 private:
     bool writeLine(int line, unsigned char level, const char* what) noexcept;

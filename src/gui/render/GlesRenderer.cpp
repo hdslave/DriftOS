@@ -625,14 +625,29 @@ private:
         }
         else
         {
-            g.enable(gl::kScissorTest);
+            // Every rectangle's vertices go to the driver together. A buffer filled again for the next rectangle, with
+            // the draw before it still queued, makes a driver wait for that draw or keep a copy.
+            verts_.clear();
+            batches_.clear();
+            regionEnds_.clear();
             for (const auto& r : rects)
             {
+                append(list, &r, pass);
+                regionEnds_.push_back(batches_.size());
+            }
+            const bool buffered = beginGeometry();
+            g.enable(gl::kScissorTest);
+            std::size_t from = 0;
+            for (std::size_t i = 0; i < rects.size(); ++i)
+            {
+                const auto& r = rects[i];
                 g.scissor(r.x0, h_ - r.y1, r.x1 - r.x0, r.y1 - r.y0);
-                build(list, &r, pass);
-                draw();
+                clearBackground();
+                drawBatches(from, regionEnds_[i], buffered);
+                from = regionEnds_[i];
             }
             g.disable(gl::kScissorTest);
+            endGeometry(buffered);
         }
         g.bindFramebuffer(gl::kFramebuffer, 0);
     }
@@ -721,25 +736,51 @@ private:
         g.vertexAttribPointer(4, 4, gl::kUnsignedByte, 1, stride, pointer(offsetof(Vertex, rgba)));
     }
 
-    void draw(bool clear = true)
+    void clearBackground()
     {
         const auto& g = *api_;
+        g.clearColor(static_cast<float>((bg_ >> 16) & 0xFF) / 255.0f, static_cast<float>((bg_ >> 8) & 0xFF) / 255.0f,
+                     static_cast<float>(bg_ & 0xFF) / 255.0f, 1.0f);
+        g.clear(gl::kColorBufferBit);
+    }
+
+    void draw(bool clear = true)
+    {
         if (clear)
-        {
-            g.clearColor(static_cast<float>((bg_ >> 16) & 0xFF) / 255.0f,
-                         static_cast<float>((bg_ >> 8) & 0xFF) / 255.0f, static_cast<float>(bg_ & 0xFF) / 255.0f, 1.0f);
-            g.clear(gl::kColorBufferBit);
-        }
+            clearBackground();
+        const bool buffered = beginGeometry();
+        drawBatches(0, batches_.size(), buffered);
+        endGeometry(buffered);
+    }
+
+    // Hands the built vertices to the driver, once for all the draws up to endGeometry. True: they are in a buffer.
+    bool beginGeometry()
+    {
         if (verts_.empty())
-            return;
+            return false;
         uploads_.vertexBytes += verts_.size() * sizeof(Vertex); // the VBO upload, or what the client-array draws read
         const bool buffered = uploadVertices();
         if (indexBuffer_ != 0)
-            g.bindBuffer(gl::kElementArrayBuffer, indexBuffer_);
+            api_->bindBuffer(gl::kElementArrayBuffer, indexBuffer_);
         bindVertices(0, buffered);
-        int vertexBase = 0;
-        for (const auto& b : batches_)
+        vertexBase_ = 0;
+        return buffered;
+    }
+
+    void endGeometry(bool buffered)
+    {
+        if (indexBuffer_ != 0)
+            api_->bindBuffer(gl::kElementArrayBuffer, 0);
+        if (buffered)
+            api_->bindBuffer(gl::kArrayBuffer, 0); // the backing-copy triangle still uses a client pointer
+    }
+
+    void drawBatches(std::size_t from, std::size_t to, bool buffered)
+    {
+        const auto& g = *api_;
+        for (std::size_t i = from; i < to; ++i)
         {
+            const auto& b = batches_[i];
             if (b.count <= 0)
                 continue;
             if (b.image != nullptr)
@@ -755,10 +796,10 @@ private:
             for (int first = b.first; first < end;)
             {
                 const int chunk = first - first % chunkVertices;
-                if (chunk != vertexBase)
+                if (chunk != vertexBase_)
                 {
                     bindVertices(chunk, buffered);
-                    vertexBase = chunk;
+                    vertexBase_ = chunk;
                 }
                 const int count = std::min(end, chunk + chunkVertices) - first;
                 const auto index = static_cast<std::size_t>((first - chunk) / kQuadVertices * kQuadIndices);
@@ -769,10 +810,6 @@ private:
                 first += count;
             }
         }
-        if (indexBuffer_ != 0)
-            g.bindBuffer(gl::kElementArrayBuffer, 0);
-        if (buffered)
-            g.bindBuffer(gl::kArrayBuffer, 0); // the backing-copy triangle still uses a client pointer
     }
 
     // What an image texture holds: an image's pixels at a serial, and the frame that last drew it.
@@ -1078,7 +1115,14 @@ private:
     {
         verts_.clear();
         batches_.clear();
-        cut(nullptr);
+        append(list, region, pass);
+    }
+
+    // The list's vertices after those already built, in batches of their own.
+    void append(const DrawList& list, const IRect* region, Pass pass)
+    {
+        const std::size_t firstBatch = batches_.size();
+        batches_.push_back({static_cast<int>(verts_.size()), 0, nullptr});
         // The canvas at the atlas's scale (glyph metrics are surface pixels at that scale), centred like the soft path.
         const float s = atlas_.scale();
         const float ox = std::round((static_cast<float>(w_) - 1280.0f * s) * 0.5f); // lint-ok: the canvas size
@@ -1090,6 +1134,13 @@ private:
                    (left < region->x1 && right > region->x0 && top < region->y1 && bottom > region->y0);
         };
         const auto commands = list.commands();
+        // The area each command can touch, as the damage was found from: outside the region, a text is not laid out.
+        const auto bounds = damage_.commandBounds();
+        const bool bounded = region != nullptr && bounds.size() == commands.size();
+        const auto touches = [&](const RectF& r)
+        {
+            return visible(ox + r.x * s - 1, oy + r.y * s - 1, ox + (r.x + r.w) * s + 1, oy + (r.y + r.h) * s + 1);
+        };
         const std::size_t count = pass == Pass::Marquees ? marqueeCount_ : commands.size();
         for (std::size_t index = 0; index < count; ++index)
         {
@@ -1111,6 +1162,8 @@ private:
             }
             if (c.op == DrawCmd::Op::Text)
             {
+                if (bounded && ! touches(bounds[pass == Pass::Marquees ? marqueeIndices_[index] : index]))
+                    continue;
                 const auto& m = atlas_.metrics(c.style);
                 const float centreY = oy + c.rect.y * s;
                 if (region != nullptr && (centreY - 2 * m.sizePx >= region->y1 || centreY + 2 * m.sizePx <= region->y0))
@@ -1191,7 +1244,7 @@ private:
             if (visible(left, top, right, bottom))
                 quad(left, top, right, bottom, -1, -1, -1, -1, cx, cy, hw, hh, r, sw, c.argb);
         }
-        for (std::size_t k = 0; k < batches_.size(); ++k)
+        for (std::size_t k = firstBatch; k < batches_.size(); ++k)
             batches_[k].count =
                 (k + 1 < batches_.size() ? batches_[k + 1].first : static_cast<int>(verts_.size())) - batches_[k].first;
     }
@@ -1208,6 +1261,8 @@ private:
     bool indexed_ = false, streamVertices_ = false;
     std::vector<Vertex> verts_;
     std::vector<Batch> batches_;
+    std::vector<std::size_t> regionEnds_; // paintBacking: where each rectangle's batches end
+    int vertexBase_ = 0;                  // the vertex the attributes are bound from
     Held shared_ {0, nullptr, 1, 1, 0, 0, 0}; // starts as one white pixel
     std::array<Held, kPersistentTextures> persistent_ {};
     std::uint64_t frames_ = 0;

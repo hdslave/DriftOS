@@ -1594,13 +1594,12 @@ TEST_CASE("tracks: settled silence and the first note match rendering every stri
 TEST_CASE("tracks: THRU wakes before its first nonzero sample and stays awake through its fade", "[engine][idle]")
 {
     auto rig = notetest::makeRig();
-    auto& thru = rig->sources.thru(14);
     REQUIRE(rig->sources.renderIdle());
-    thru.setActive(true);
+    rig->sources.thru(14).setActive(true);
     CHECK_FALSE(rig->sources.renderIdle());
     const auto input = notetest::dc(engine::kBlockFrames);
     rig->block(input.data());
-    thru.setActive(false);
+    rig->sources.thru(14).setActive(false);
     CHECK_FALSE(rig->sources.renderIdle());
     for (int i = 0; i < 4; ++i)
         rig->block(input.data());

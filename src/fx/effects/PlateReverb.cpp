@@ -3,6 +3,7 @@
 // the reference. runBlockVector() gives the same bits four frames at a time (see it).
 #include "fx/effects/PlateReverb.h"
 
+#include "base/Compiler.h"
 #include "base/simd/F32x4.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
@@ -103,6 +104,7 @@ constexpr int kGroup = 4; // frames taken together by runBlockVector()
 APP_ALWAYS_INLINE F32x4 take4(const Ring& b, std::uint32_t first) noexcept
 {
     const std::uint32_t i = first & b.mask;
+    APP_PREFETCH_AHEAD(b.p + i, 64); // 26 reads in as many places, none of them still in the first-level cache
     if (i + (kGroup - 1) <= b.mask)
         return F32x4::load(b.p + i);
     return F32x4::set(b.p[i], b.p[(first + 1) & b.mask], b.p[(first + 2) & b.mask], b.p[(first + 3) & b.mask]);

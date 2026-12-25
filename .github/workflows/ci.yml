@@ -142,7 +142,8 @@ jobs:
     # The release waits for every job.
     needs: lint
     runs-on: ubuntu-24.04
-    # Longest run: 59 minutes (the full ARM suite); building the toolchain image cold adds about 13.
+    # The ARM suite took 110 to 128 minutes with one test program after another, and over 140 on a slow runner. They run
+    # side by side since. Building the toolchain image cold adds about 13.
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7

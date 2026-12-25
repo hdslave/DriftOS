@@ -8,6 +8,8 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
+#include <string>
 
 namespace fs = std::filesystem;
 using Request = app::StandbyHandoff::Request;
@@ -25,7 +27,9 @@ fs::path scratch(const std::string& name)
 std::string text(const fs::path& path)
 {
     std::ifstream file(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(file), {}};
+    std::ostringstream all; // (not istreambuf_iterator: GCC 13 -O3 sees a null streambuf in its inlined sbumpc)
+    all << file.rdbuf();
+    return all.str();
 }
 
 base::Result<void> written() { return {}; }

@@ -50,6 +50,7 @@ void CommandBus::publish(const ChangeSet& changes)
 {
     if (changes.empty())
         return;
+    ++changes_;
     if (hook_)
         hook_(changes, *project_);
     recordDirty(changes.dirty(), &changes);

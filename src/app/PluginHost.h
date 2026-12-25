@@ -41,6 +41,7 @@
 // this host's libraries, the binaries the slots run, and the states as the user hears them now.
 #pragma once
 
+#include "app/ChangeGate.h"
 #include "app/PluginPresets.h"
 #include "domain/Recorder.h"
 #include "domain/Render.h"
@@ -305,6 +306,7 @@ private:
     Notice notice_;
     std::uint64_t project_; // the bus's generation the slots were reconciled with
     std::unique_ptr<plugin::clap::LibraryLoader> loader_; // paced loading (Options::pacedLoading)
+    ChangeGate<5> reconcileGate_;                         // reconcile() walks every plug-in place of every scene
     int mountsLeft_ = 0;                                  // of this frame's reconcile (Options::mountsPerFrame)
     std::vector<plugin::clap::ParamValue> moved_;         // takeMotion()'s
     struct TrackInstrument;

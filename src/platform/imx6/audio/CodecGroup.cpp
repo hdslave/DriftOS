@@ -59,6 +59,17 @@ struct CodecGroup::Pcm
         counts.localRestarts += ! restart;
     }
 
+    // Playback stops (and capture overruns) once this much of the ring is free.
+    int stopAt(snd_pcm_uframes_t frames) noexcept
+    {
+        snd_pcm_sw_params_t* sw = nullptr;
+        snd_pcm_sw_params_alloca(&sw);
+        int e = snd_pcm_sw_params_current(pcm, sw);
+        if (e >= 0)
+            e = snd_pcm_sw_params_set_stop_threshold(pcm, sw, frames);
+        return e < 0 ? e : snd_pcm_sw_params(pcm, sw);
+    }
+
     // A successful prepare/start can still leave the same handle unable to transfer audio.
     bool recordTransferFault() noexcept { return ++faultsSinceTransfer >= 3; }
 
@@ -68,7 +79,7 @@ struct CodecGroup::Pcm
     unsigned channels;
     bool requestHeadroom;
     snd_pcm_t* pcm = nullptr;
-    snd_pcm_uframes_t bufferFrames = 0, startFrames = 0;
+    snd_pcm_uframes_t bufferFrames = 0, startFrames = 0, boundary = 0;
     CodecRoute route = CodecRoute::Main;
     bool usingHeadroom = false;
     bool restart = false;
@@ -136,7 +147,6 @@ int CodecGroup::Pcm::configure(snd_pcm_uframes_t period, unsigned periods) noexc
 
     snd_pcm_sw_params_t* sw = nullptr;
     snd_pcm_sw_params_alloca(&sw);
-    snd_pcm_uframes_t boundary = 0;
     e = snd_pcm_sw_params_current(pcm, sw);
     if (e >= 0)
         e = snd_pcm_sw_params_get_boundary(sw, &boundary);
@@ -316,7 +326,9 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
             p->faultsSinceTransfer = p->repairAttempts = p->reopens = 0;
             p->retryAt = p->retryDelay = 0;
         }
-    sendHealthy_ = true;
+    sendHealthy_ = returnHealthy_ = loopUsed_ = true;
+    loopRests_ = loopRestPeriods_ = 0;
+    loopRest_.reset(send_ ? static_cast<int>(send_->bufferFrames) / format_.periodFrames : 0);
     groupWork_.store(Idle);
     using base::threads::Role;
     auto worker = base::threads::spawn(map_, Role::Worker, [this] { repairLoop(); }, "codec-repair");
@@ -357,7 +369,12 @@ void CodecGroup::stop()
             if (p->repairing.load(std::memory_order_relaxed))
                 p->close();
             else
+            {
                 snd_pcm_drop(p->pcm);
+                // A stream that rested ignores its underruns. The same handle may start again, so take that back.
+                if (loopRest_.resting() && (p == send_.get() || p == return_.get()) && p->stopAt(p->bufferFrames) < 0)
+                    p->close();
+            }
         }
     if (options_.diagnostics)
     {
@@ -551,7 +568,8 @@ int CodecGroup::startStreams() noexcept
     return 0;
 }
 
-int CodecGroup::writeMain() noexcept
+// early: the ring filled so recently that it cannot have room yet, so wait before the first try.
+int CodecGroup::writeMain(bool early) noexcept
 {
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
     snd_pcm_uframes_t done = 0;
@@ -561,7 +579,10 @@ int CodecGroup::writeMain() noexcept
     {
         if (quit_.load(std::memory_order_acquire))
             return -ECANCELED;
-        auto n = snd_pcm_writei(main_->pcm, tdm_.data() + done * boards::kMainPcmChannels, period - done);
+        snd_pcm_sframes_t n = -EAGAIN;
+        if (! early)
+            n = snd_pcm_writei(main_->pcm, tdm_.data() + done * boards::kMainPcmChannels, period - done);
+        early = false;
         if (n > 0)
         {
             if (trace_)
@@ -649,7 +670,75 @@ bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noex
     return false;
 }
 
-int CodecGroup::writePeriod(bool starting, std::int64_t periodStart) noexcept
+// Let both filter streams run on over the silence in their rings, with no underrun or overrun in the meantime.
+void CodecGroup::beginLoopRest() noexcept
+{
+    // A failed write may have handed the stream to the repair thread: leave both alone and count again.
+    const bool failed =
+        sendHealthy_ && (send_->stopAt(send_->boundary) < 0 || return_->stopAt(return_->boundary) < 0);
+    if (failed)
+        endLoopRest();
+    if (failed || ! sendHealthy_)
+    {
+        loopRest_.reset(static_cast<int>(send_->bufferFrames) / format_.periodFrames);
+        return;
+    }
+    ++loopRests_;
+    // The engine reads silence from the return until it is served again.
+    for (int side = 2; side < 4; ++side)
+    {
+        std::fill_n(buffers_.input(side), format_.periodFrames, 0.0f);
+        lastCap_[static_cast<std::size_t>(side)] = 0.0f;
+    }
+    return_->fadeIn = true;
+}
+
+// Move each stream past the periods it missed, then watch for underruns again. A stream that cannot do either is
+// restarted like any other fault.
+void CodecGroup::endLoopRest() noexcept
+{
+    const auto resume = [this](Pcm& p, int missed)
+    {
+        const auto frames = static_cast<snd_pcm_sframes_t>(missed) * format_.periodFrames;
+        if ((frames != 0 && snd_pcm_forward(p.pcm, static_cast<snd_pcm_uframes_t>(frames)) != frames) ||
+            p.stopAt(p.bufferFrames) < 0)
+        {
+            snd_pcm_drop(p.pcm); // it still runs, and a running stream cannot be prepared again
+            p.restart = true;
+            ++p.counts.xruns;
+        }
+    };
+    resume(*send_, loopRest_.missedWrites());
+    resume(*return_, loopRest_.missedReads());
+}
+
+void CodecGroup::writeLoop(bool starting) noexcept
+{
+    using Step = io::LoopRest::Step;
+    auto step = Step::Serve;
+    if (options_.loopRest && ! starting && return_)
+    {
+        const bool silent = ! loopUsed_ && (loopRest_.resting() ||
+                                            std::all_of(sendBytes_.begin(), sendBytes_.end(),
+                                                        [](std::int32_t word) { return word == 0; }));
+        step = loopRest_.next(silent, sendHealthy_ && returnHealthy_);
+    }
+    if (step == Step::Rest)
+    {
+        ++loopRestPeriods_;
+        return;
+    }
+    if (step == Step::Leave)
+        endLoopRest();
+    sendHealthy_ = writeAux(*send_, sendBytes_.data(), starting);
+    send_->counts.drops += ! sendHealthy_;
+    if (! sendHealthy_ && trace_)
+        trace_->fault(CodecRoute::Send);
+    if (step == Step::Enter)
+        beginLoopRest();
+}
+
+int CodecGroup::writePeriod(bool starting, std::int64_t periodStart, bool early) noexcept
 {
     if (quit_.load(std::memory_order_acquire))
         return -ECANCELED;
@@ -668,7 +757,7 @@ int CodecGroup::writePeriod(bool starting, std::int64_t periodStart) noexcept
     // they get serviced after MAIN's wait for playback to make room. On startup all writes
     // still happen before any playback stream starts.
     const auto writeStart = options_.diagnostics ? base::os::monotonicNs() : 0;
-    const int e = writeMain();
+    const int e = writeMain(early && ! starting);
     const auto auxStart = options_.diagnostics ? base::os::monotonicNs() : 0;
     if (options_.diagnostics)
     {
@@ -687,12 +776,7 @@ int CodecGroup::writePeriod(bool starting, std::int64_t periodStart) noexcept
         }
     }
     if (send_)
-    {
-        sendHealthy_ = writeAux(*send_, sendBytes_.data(), starting);
-        send_->counts.drops += ! sendHealthy_;
-        if (! sendHealthy_ && trace_)
-            trace_->fault(CodecRoute::Send);
-    }
+        writeLoop(starting);
     if (options_.diagnostics)
     {
         const auto ns = base::os::monotonicNs() - auxStart;
@@ -711,6 +795,9 @@ bool CodecGroup::recoverPeriod(int error) noexcept
         xruns_.fetch_add(1, std::memory_order_relaxed);
     lastMainError_ = error;
 
+    // The filter loop starts again with the group, whether it rested or not.
+    if (send_)
+        loopRest_.reset(static_cast<int>(send_->bufferFrames) / format_.periodFrames);
     // Reopen the codec group after a MAIN fault. Preparing the same handle can leave DMA
     // at the position where it stopped, causing another underrun as soon as MAIN starts.
     // Restart behind a silence prefill and retry the whole packed period on the new handles.
@@ -919,6 +1006,9 @@ void CodecGroup::reportTiming() const noexcept
     };
     capture("LINE IN", lineIn_.get());
     capture("FILTER RETURN", return_.get());
+    if (options_.loopRest)
+        APP_LOG_INFO("audio", "FILTER loop rests=%llu periods=%llu", static_cast<unsigned long long>(loopRests_),
+                     static_cast<unsigned long long>(loopRestPeriods_));
     for (auto* p : {phones_.get(), send_.get(), lineIn_.get(), return_.get()})
         if (p && p->repairAttempts)
             APP_LOG_INFO("audio", "%s %s repair attempts=%u reopens=%u", p->name.c_str(),
@@ -963,9 +1053,11 @@ void CodecGroup::run() noexcept
         auto periodIo = buffers_.io(index, wake);
         periodIo.discontinuity = recovered;
         recovered = false;
-        if (started && return_)
-            periodIo.filterTransportHealthy =
-                readCapture(*return_, returnBytes_.data(), 2, options_.returnGain) && sendHealthy_;
+        if (started && return_ && ! loopRest_.resting())
+        {
+            returnHealthy_ = readCapture(*return_, returnBytes_.data(), 2, options_.returnGain);
+            periodIo.filterTransportHealthy = returnHealthy_ && sendHealthy_;
+        }
         // The audio callback fills every output sample.
         const std::int64_t begin = base::os::monotonicNs();
         {
@@ -979,7 +1071,8 @@ void CodecGroup::run() noexcept
         if (phones_)
             phonesOutput_.pack(buffers_.output(io::kPhonesFirst), buffers_.output(io::kPhonesFirst + 1), frames,
                                -options_.phonesGain, phonesBytes_.data(), dither);
-        if (send_)
+        loopUsed_ = ! options_.loopRest || callback_->filterLoopInUse();
+        if (send_ && (loopUsed_ || ! loopRest_.resting()))
             io::packS24(buffers_.output(io::kSendFirst), buffers_.output(io::kSendFirst + 1), frames,
                         options_.sendGain, sendBytes_.data(), dither);
         if (options_.diagnostics)
@@ -993,7 +1086,9 @@ void CodecGroup::run() noexcept
             timing_.packing.add(ready - packedStart);
         }
 
-        const int e = startupStatus < 0 ? startupStatus : writePeriod(! started, periodStart);
+        // The last write filled MAIN's ring. Half a period later there is no room yet.
+        const bool early = packedStart - wake < periodNs / 2;
+        const int e = startupStatus < 0 ? startupStatus : writePeriod(! started, periodStart, early);
         bool lost = false;
         if (e < 0)
         {

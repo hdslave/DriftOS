@@ -171,6 +171,12 @@ public:
             if (p)
                 p->setSleepWhenSilent(on);
     }
+    void setRestLevel(float level) noexcept // FxProcessor::setRestLevel. Audio thread, from the next block
+    {
+        for (auto& p : owned_)
+            if (p)
+                p->setRestLevel(level);
+    }
     bool sendIdle() const noexcept { return busIdle(base::kSendFxSlots); }
     bool masterIdle() const noexcept { return busIdle(base::kMasterFxSlots); }
     // The MASTER FX's own delay in frames (a look-ahead: COMPRESSOR's LOOK AHEAD, a plug-in's reported latency): every

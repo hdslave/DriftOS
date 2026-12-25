@@ -160,7 +160,7 @@ public:
             {
                 // Encoders edit the panel setting even while the insert owns the DAC.
                 const auto cutoff = control_.highpass >= 0 ? control_.highpass : std::lround(get("afs.hpCutoff", 0));
-                board->setHighpassCv(static_cast<std::uint16_t>(cutoff));
+                (void) board->setHighpassCv(static_cast<std::uint16_t>(cutoff)); // the next frame writes again
             }
         }
         else if (c_.settings != nullptr)
@@ -228,7 +228,7 @@ struct FrameState
             return {(st->scene - 1) & (base::kScenes - 1), (st->pattern - 1) & (base::kPatterns - 1)};
         return {project().settings.currentScene, project().settings.currentPattern};
     }
-    bool playing() const { return ctx.engine != nullptr && ctx.engine->feed().playing; }
+    bool playing() const { return ctx.engine != nullptr && ctx.engine->playing(); }
     bool songMode() const { return project().settings.playArrangement && arr::rowCount(project()) > 0; }
 
     // ---- scene / pattern switch
@@ -357,7 +357,7 @@ struct FrameState
         if (ctx.engine == nullptr)
             return;
         const int grid = domain::frame::recordQuantizeIndex(project().settings.padQuantize);
-        const std::uint64_t blocks = ctx.engine->feed().blocks;
+        const std::uint64_t blocks = ctx.engine->blocks();
         if (liveQuantPosted && blocks >= liveQuantBlocks && grid == liveQuantGrid)
         {
             liveQuantBlocks = blocks;

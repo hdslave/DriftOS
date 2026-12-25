@@ -1,6 +1,7 @@
 // StretcherBank (engine/voice/stretch/StretcherBank.h): the per-voice set of the selected backend, the RT-safe swap
 // (base::rt::ObjectSwap), the priming budget, the sample tempos, the governor wiring.
 #include "base/rt/RealtimeContract.h"
+#include "dsp/stretch/GrainStretcher.h"
 #include "engine/voice/stretch/StretcherBank.h"
 #include "unit/dsp/StretchHarness.h"
 
@@ -120,6 +121,40 @@ TEST_CASE("stretch bank: the governor sees last block's players", "[stretch][ban
     bank.beginBlock({});
     CHECK_FALSE(bank.holdNew());
     CHECK(bank.tierNow() == 0);
+}
+
+TEST_CASE("stretch bank: every lane follows the tier, and a set installed under a lower one starts there",
+          "[stretch][bank][idle]")
+{
+    StretcherBank bank;
+    bank.prepare(44100.0, 64);
+    const auto lanesAt = [&](int tier) { // a lane takes the tier at its next note
+        int at = 0;
+        for (int t = 0; t < StretcherBank::kLanes; ++t)
+            if (auto* grain = dynamic_cast<dsp::stretch::GrainStretcher*>(bank.lane(t)))
+            {
+                grain->reset();
+                at += grain->quality() == tier;
+            }
+        return at;
+    };
+    const engine::voice::stretch::GovernorInput busy {1, 33, 0};
+    CHECK(lanesAt(0) == StretcherBank::kLanes);
+    for (int round = 0; round < 2; ++round)
+    {
+        for (int b = 0; b < 3; ++b)
+            bank.beginBlock(busy);
+        REQUIRE(bank.tierNow() == 1);
+        CHECK(lanesAt(1) == StretcherBank::kLanes);
+        REQUIRE(bank.select(round == 0 ? "pvoc" : "wsola"));
+        bank.beginBlock(busy);
+        REQUIRE(bank.tierNow() == 1);
+        CHECK(lanesAt(1) == StretcherBank::kLanes);
+        bank.collect();
+        bank.beginBlock({});
+        REQUIRE(bank.tierNow() == 0);
+        CHECK(lanesAt(0) == StretcherBank::kLanes);
+    }
 }
 
 TEST_CASE("stretch bank: grain staggering moves the work, not the output", "[stretch][bank]")
