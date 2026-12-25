@@ -10,6 +10,7 @@
 #include <fstream>
 #include <map>
 #include <span>
+#include <sstream>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -20,7 +21,9 @@ namespace
 std::string text(const fs::path& path)
 {
     std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), {}};
+    std::ostringstream all; // (not istreambuf_iterator: GCC 13 -O3 sees a null streambuf in its inlined sbumpc)
+    all << in.rdbuf();
+    return all.str();
 }
 
 void write(const fs::path& path, const std::string& content)
