@@ -26,6 +26,9 @@
 //            keeps its strokes and takes its accents, ghosts and rolls from them. GROOVE 0 plays none of it.
 //   beat     BEAT picks one of the style's beats (GenBeats.h). MORPH takes the kit to a second one, one step of the bar
 //            at a time, so each place always belongs to one of the two. AUTO MORPH does it by itself, there and back.
+//   drums    DRUM MACHINE: the track is a whole kit instead of one voice. Its eight drums play on a sequencer of their
+//   own
+//            (DrumMachine.h), and this track's own generator stays out of it.
 //   mine     MY PARTS: the steps written on a generated track are its part, and the generator only adds to them. The
 //            kit is arranged around those and around every track the player wrote (arrangeKit). MORPH leads away from
 //            them.
@@ -148,10 +151,17 @@ struct GenSpec
     std::uint8_t morph = 0;              // 0–100, how far between the two
     std::uint8_t travel = 0;             // AUTO MORPH, one of model::kGenTravels
     bool mine = false;                   // MY PARTS
+    bool drums = false;                  // DRUM MACHINE: DrumMachine.h plays the track's kit
     bool phraseReact = false;            // the phrase plays in REACT too
     std::int16_t pocketUnits = 0; // 1/960 sixteenth at the current tempo
     // After a change of GROOVE or KIT STYLE.
     void refeel() noexcept { feel = style == style::Original ? std::uint8_t{0} : amount; }
+    // One voice of the kit on this track. DRUM MACHINE plays its own eight elsewhere.
+    constexpr bool plays() const noexcept { return enabled && ! drums; }
+    // DRUM MACHINE: the written notes play too with MY PARTS and in ADD. PLAY and GATE only read them.
+    constexpr bool playsWritten() const noexcept { return route == 2 || (mine && route == 0); }
+    // The track's own steps are GENERATE's to decide: a voice's, or the written notes beside a kit's drums.
+    constexpr bool decides() const noexcept { return enabled && (! drums || playsWritten()); }
     bool linked() const noexcept { return role > model::kit::Auto || kit.now.hits != 0; }
     // What the voice is: its KIT role, or the role its sample suggests while it plays on its own.
     model::kit::Role voice() const noexcept { return linked() ? role : sampleRole; }
@@ -341,7 +351,7 @@ inline bool restyled(const GenSpec& a, const GenSpec& b) noexcept
 {
     return (a.feel != 0) != (b.feel != 0) || (a.feel >= style::kPhrase) != (b.feel >= style::kPhrase) ||
            a.style != b.style || a.beat != b.beat || a.nextBeat != b.nextBeat || a.mine != b.mine || a.cell != b.cell ||
-           a.rotate != b.rotate || a.part != b.part || a.enabled != b.enabled;
+           a.rotate != b.rotate || a.part != b.part || a.plays() != b.plays();
 }
 
 // The parts a player wrote for the other tracks, by role, on the steps of the voice that listens.
@@ -371,7 +381,8 @@ inline Players playersAround(const Tracks& tracks, const KitSteps& steps, std::s
         const auto at = i++;
         const auto bit = 1u << at;
         const bool written = ! g.enabled || (steps.printed & bit) || (g.kit.keeps && ! (next && g.kit.morphs));
-        if (at == listener || ! written || (steps.loose & bit) || ! steps.any[at])
+        const bool machine = g.enabled && g.drums; // a kit of its own
+        if (at == listener || ! written || machine || (steps.loose & bit) || ! steps.any[at])
             continue;
         const auto role = model::kit::checked(g.role > model::kit::Auto ? g.role : g.sampleRole);
         const auto part = unturned(steps.any[at], tracks[listener].rotate);
@@ -516,7 +527,7 @@ inline void arrangeBeat(Tracks& tracks, const KitSteps& steps, bool anyWritten, 
         }
         if (g.kitCell)
             voice.hits = 0;
-        if (g.enabled)
+        if (g.plays())
         {
             occupied |= voice.hits;
             played[role] |= voice.hits;
@@ -550,10 +561,10 @@ template <class Tracks> inline void arrangeKit(Tracks& tracks, const KitSteps& s
         const auto at = i++;
         const bool printed = (steps.printed >> at & 1u) != 0;
         g.kit = {};
-        g.kit.keeps = g.enabled && g.mine && g.route != 1 && ! printed && steps.any[at] != 0;
+        g.kit.keeps = g.plays() && g.mine && g.route != 1 && ! printed && steps.any[at] != 0;
         g.kit.morphs = g.feel && g.role > Auto && ! g.kitCell && (g.nextBeat != g.beat || g.kit.keeps);
         morphs = morphs || g.kit.morphs;
-        if (g.enabled)
+        if (g.plays())
         {
             present |= 1u << checked(g.role);
             const auto* rhythm = timeline || (g.role && ! g.kitCell) ? nullptr : model::genRhythm(g.cell);
@@ -700,6 +711,8 @@ constexpr bool movesCell(const GenSpec& spec) noexcept
 // WOGGLE's groove, GROOVE and DRIFT are independent and add up.
 constexpr double timingReach(const GenSpec& spec) noexcept
 {
+    if (spec.drums)
+        return spec.drift != 0 ? 0.5 : 0.0; // the written notes beside the kit (decide())
     return (grooves(spec) ? static_cast<double>(kGenGrooveReach) / kGenDriftUnits : 0.0) +
            (spec.feel != 0 ? static_cast<double>(kGenFeelReach) / kGenDriftUnits : 0.0) +
            (spec.drift != 0 || spec.pocket != 0 ? 0.5 : 0.0);
@@ -715,7 +728,7 @@ constexpr int mostEarly(const GenSpec& spec) noexcept
 }
 constexpr bool timesOffGrid(const GenSpec& spec) noexcept
 {
-    return spec.enabled && timingReach(spec) != 0.0;
+    return spec.decides() && timingReach(spec) != 0.0;
 }
 
 // The 16th sounding at `heardPpq` since the run began at `runStartPpq`.
@@ -2184,6 +2197,13 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     if (! spec.enabled)
     {
         d.play = stored;
+        return d;
+    }
+    if (spec.drums)
+    {
+        // DRUM MACHINE: the written notes alone, which DRIFT times as it does every step. DrumMachine.h has the drums.
+        d.play = d.kept = stored;
+        d.drift = stored ? driftAt(spec, clock, seed, starts) : 0;
         return d;
     }
     // GROOVE and unmodulated rolls only shade notes that can actually

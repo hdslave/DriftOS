@@ -153,6 +153,9 @@ public:
         notes::OwnNotes own {}; // of the keys
     };
     NotePlay notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept;
+    // The keys and velocity of a written step in any scene. On a PLUGIN track the MIDI velocity value and its locks
+    // don't count (pluginPlay).
+    NotePlay stepPlay(const notes::NoteEvent& e, int scene, model::TrackType) const noexcept;
     // A PLUGIN track's trigger as its instrument plays it (notes::PluginPlaySource): the same NOTE … NOTE8 with the
     // step's locks, in the playing scene; a held MIDI IN key plays NOTE + its semitones alone, as on a MIDI track.
     // TRACK SETTING VELOCITY selects the trigger's own velocity or full strength before MIDI FX. The MIDI NOTE

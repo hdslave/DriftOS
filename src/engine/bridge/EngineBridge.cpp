@@ -234,6 +234,17 @@ int EngineBridge::prefetchFxScene(const fxbank::FxSlotState& scene) // rt-ok: me
     return sent;
 }
 
+void EngineBridge::makeDrumMachines(std::uint16_t tracks) // rt-ok: message thread (allocates)
+{
+    for (unsigned left = tracks; left != 0; left &= left - 1)
+        engine_.makeDrumMachine(std::countr_zero(left));
+}
+
+std::uint16_t EngineBridge::drumMachines() const noexcept
+{
+    return engine_.drumMachines().players();
+}
+
 bool EngineBridge::sendSpare(int slot, int type) // rt-ok: message thread (allocates and prepares the instance)
 {
     auto& sent = spareSent_[static_cast<std::size_t>(slot)];
@@ -437,6 +448,11 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
             [&](const PluginKeyMsg& p) noexcept {
                 if (validScene(p.scene) && p.track >= 0 && p.track < kTracks)
                     e.setPluginKey(p.scene, p.track, p.key);
+                return true;
+            },
+            [&](const DrumKitMsg& p) noexcept {
+                if (validScene(p.scene) && p.track >= 0 && p.track < kTracks)
+                    e.setDrumKit(p.scene, p.track, p.kit);
                 return true;
             },
             [&](const AnalogFilterMsg& p) noexcept {
@@ -934,7 +950,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
                 e.motion().setTaken(m.a, static_cast<params::ParamId>(v), m.flag);
             break;
         case ControlId::GenPerformance:
-            e.sequencer().perform(m.a, v);
+            e.performGenerators(m.a, v);
             break;
         case ControlId::KitSampleRole:
         {

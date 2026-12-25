@@ -14,9 +14,11 @@ struct GenPerformance
     {
         double time;
         float gate;
-        std::uint8_t track, step, velocity, count, speed, shape;
+        std::uint8_t track, step, velocity, count, speed, shape, rests;
         notes::NoteKind kind;
         bool dry;
+        bool drums; // DRUM MACHINE: `keys` are its notes. Another pattern's step at its place has other drums
+        std::array<std::int8_t, base::kMidiNotesPerStep> keys;
     };
     struct Bar
     {
@@ -75,6 +77,17 @@ struct GenPerformance
         dirty = true;
     }
 
+    // CATCH BAR as someone else caught it: whatever this one has of that bar.
+    void catchBar(long long number) noexcept
+    {
+        prepareBar(number);
+        bank(number).overflow = false;
+        held = number;
+        gesture = ribbon = 0;
+        fill = -1;
+        dirty = true;
+    }
+
     void prepareBar(long long number) noexcept
     {
         auto& b = bank(number);
@@ -123,7 +136,7 @@ struct GenPerformance
             return;
         live = tracks;
         using namespace model::kit;
-        const auto generates = [](const GenSpec& g) { return g.enabled && g.route != 1; };
+        const auto generates = [](const GenSpec& g) { return g.plays() && g.route != 1; };
         // TRADE HITS follows a programmed kick and snare, or the generated ones when the whole kit generates.
         int kick = 0, snare = 0, voices = 0;
         std::array<int, Count> first{}; // the first generated track of each role, 1-based
@@ -247,7 +260,8 @@ struct GenPerformance
         }
     }
 
-    void remember(double ppq, const notes::NoteEvent& e, int step, float gate) noexcept
+    void remember(double ppq, const notes::NoteEvent& e, int step, float gate,
+                  const std::array<int, base::kMidiNotesPerStep>* keys = nullptr) noexcept
     {
         const auto n = barOf(ppq);
         if (n < 0 || held >= 0)
@@ -273,9 +287,12 @@ struct GenPerformance
             b.hits[i] = b.hits[i - 1];
             --i;
         }
-        b.hits[i] = {at,         gate,      e.track,        static_cast<std::uint8_t>(step),
-                     e.velocity, e.ratchet, e.ratchetSpeed, e.rollShape,
-                     e.kind,     e.dry};
+        b.hits[i] = {at,          gate,      e.track,        static_cast<std::uint8_t>(step),
+                     e.velocity,  e.ratchet, e.ratchetSpeed, e.rollShape,
+                     e.restNotes, e.kind,    e.dry,          keys != nullptr,
+                     {}};
+        for (std::size_t k = 0; keys != nullptr && k < keys->size(); ++k)
+            b.hits[i].keys[k] = static_cast<std::int8_t>((*keys)[k]);
     }
 };
 } // namespace engine::seq

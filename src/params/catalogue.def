@@ -828,3 +828,17 @@ APP_PARAM(SeqGenTravel, APP_ON(Track, GenerativeSettings, travel, seq.gen.travel
 APP_PARAM(SeqGenMine, APP_ON(Track, GenerativeSettings, mine, seq.gen.mine),
     .key = "seq.gen.mine", .label = "MY PARTS", .shortLabel = "MY PARTS", .group = "GENERATE", .type = ParamType::Bool,
     .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(SeqGenDrums, APP_ON(Track, GenerativeSettings, drums, seq.gen.drums),
+    .key = "seq.gen.drums", .label = "DRUM MACHINE", .shortLabel = "DRUMS", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(SeqGenDrumsOff, APP_ON(Track, GenerativeSettings, drumsOff, seq.gen.drumsOff),
+    .key = "seq.gen.drumsOff", .label = "DRUMS OFF", .shortLabel = "OFF", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = (1 << model::kGenDrums) - 1, .scope = ParamScope::Track)
+#define APP_GEN_DRUM_NOTE(Index, Label)                                                                                  \
+    APP_PARAM(SeqGenDrumNote##Label, APP_ON(Track, GenerativeSettings, drumNotes, seq.gen.drumNotes[Index]),             \
+        .key = "seq.gen.drumNote.p" #Label, .label = "DRUM NOTE", .shortLabel = "NOTE", .group = "GENERATE",             \
+        .type = ParamType::Note, .minValue = 0, .maxValue = model::kGenDrumAuto, .defaultValue = model::kGenDrumAuto,     \
+        .specialValue = model::kGenDrumAuto, .specialLabel = "AUTO", .scope = ParamScope::Track)
+APP_GEN_DRUM_NOTE(0, 1) APP_GEN_DRUM_NOTE(1, 2) APP_GEN_DRUM_NOTE(2, 3) APP_GEN_DRUM_NOTE(3, 4)
+APP_GEN_DRUM_NOTE(4, 5) APP_GEN_DRUM_NOTE(5, 6) APP_GEN_DRUM_NOTE(6, 7) APP_GEN_DRUM_NOTE(7, 8)
+#undef APP_GEN_DRUM_NOTE
