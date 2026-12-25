@@ -58,10 +58,10 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     {
         if (bootUsbRoot_.empty() || ! stick::ofStick(path))
             return false;
-        const auto& bundle = tracks_->roots().bundle;
-        if (bundle.empty())
+        const auto& project = tracks_->roots().bundle;
+        if (project.empty())
             return place_->startedInside();
-        const auto below = bundle.lexically_relative(place_->stickRoot());
+        const auto below = project.lexically_relative(place_->stickRoot());
         return below.empty() || *below.begin() == "..";
     };
     tracks_->onVerified = [this](const model::SampleRef& ref, const std::string& name, bool same)
