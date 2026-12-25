@@ -217,7 +217,7 @@ class PackageTest(unittest.TestCase):
             files = {name: z.read(name) for name in z.namelist()}
             self.assertEqual((z.getinfo(PROGRAM).external_attr >> 16) & 0o777, 0o755)
         self.assertCountEqual(files, [LIST, BOOT_IMAGE, PROGRAM, "app/app.ini", LICENSES, "app/MIDI/presets.tsv",
-                                      "app/Chords/MIDI.tsv", "plugins/Test.clap"])
+                                      "app/Chords/MIDI.tsv", "app/splash.png", "plugins/Test.clap"])
         self.assertEqual(files[PROGRAM], app)
         self.assertEqual(files[BOOT_IMAGE], self.boot_image)
         self.assertEqual(files["plugins/Test.clap"], self.clap)
@@ -225,7 +225,9 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(files["app/Chords/MIDI.tsv"], (ROOT / "resources/chords/Reverie.tsv").read_bytes())
         ini = dict(line.split("=") for line in files["app/app.ini"].decode().splitlines() if not line.startswith("#"))
         self.assertEqual(ini, {"name": DISPLAY, "exe": NAME, "data": "data", "conf": f"{NAME}.conf",
-                               "prefix": "DRIFTOS_", "animation": "vhs"})
+                               "prefix": "DRIFTOS_", "animation": "vhs", "splash": "splash.png"})
+        # EMBER16's start menu shows no picture of another size
+        self.assertEqual(files["app/splash.png"][:8] + files["app/splash.png"][12:24], b"\x89PNG\r\n\x1a\nIHDR" + struct.pack(">II", 800, 480))
 
         lines = [line for line in files[LIST].decode().splitlines() if not line.startswith("#")]
         launcher = re.search(r"^#define LAUNCHER_VERSION (\d+)", (ROOT / "boot/src/boot.h").read_text(), re.M)[1]

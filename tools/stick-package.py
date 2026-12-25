@@ -37,7 +37,8 @@ PACKAGE_LIST = "package.txt"
 APP_FOLDER = "app"          # becomes apps/driftos
 PLUGIN_FOLDER = "plugins"   # goes into Plugins
 LICENSES = "LICENSES.txt"
-APP_FILES = ("app.ini", LICENSES, "MIDI/presets.tsv", "Chords/MIDI.tsv")
+SPLASH = "splash.png"        # its start picture where a start menu does not know animation=vhs
+APP_FILES = ("app.ini", LICENSES, SPLASH, "MIDI/presets.tsv", "Chords/MIDI.tsv")
 LAUNCHER_NAME = "driftos"   # LAUNCHER and LAUNCHER_VERSION in boot/src/boot.h
 BUNDLED_LIST = "PLUGINS.txt" # there too: their versions, releases and checksums
 BUNDLED_DOCS = "plug-ins"   # in the ZIP with the manuals: a folder for each plug-in
@@ -464,6 +465,7 @@ data=data
 conf={name}.conf
 prefix={name.upper()}_
 animation=vhs
+splash={SPLASH}
 """
 
 
@@ -698,7 +700,8 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict, *, launc
 
     files = {f"{APP_FOLDER}/{name}": (app, 0o755), **plugins}
     for path, body in {"app.ini": app_ini(ident).encode(), LICENSES: licenses, "Chords/MIDI.tsv": chord_bank(),
-                       "MIDI/presets.tsv": (ROOT / "resources/midi-guide/presets.tsv").read_bytes()}.items():
+                       "MIDI/presets.tsv": (ROOT / "resources/midi-guide/presets.tsv").read_bytes(),
+                       SPLASH: (ROOT / "resources/boot" / SPLASH).read_bytes()}.items():
         files[f"{APP_FOLDER}/{path}"] = (body, 0o644)
     if image:
         files[BOOT_IMAGE] = (image, 0o644)
