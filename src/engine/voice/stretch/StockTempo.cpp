@@ -20,6 +20,60 @@ constexpr int kSearch = 512;
 constexpr int kStride = 23;
 constexpr int kProbe = 12 * kStride;
 
+// The best place around `center` for what plays at `first`. at(c, i) and near(c, i): channel c's value i frames into the
+// note's direction, `near` only for the places searched.
+template <typename At, typename Near>
+Fixed bestMatch(Fixed target, std::int64_t first, std::int64_t center, int firstLag, int lastLag, int channels,
+                const At& at, const Near& near) noexcept
+{
+    float reference[2][kProbe / kStride] {};
+    float referenceEnergy = 0.0f;
+    for (int c = 0; c < channels; ++c)
+        for (int i = 0; i < kProbe; i += kStride)
+        {
+            const float value = at(c, first + i);
+            reference[c][i / kStride] = value;
+            referenceEnergy += value * value;
+        }
+    if (referenceEnergy < 1.0e-12f)
+        return target;
+
+    float best = -2.0f;
+    int shift = 0;
+    const auto scoreLag = [&](int lag) {
+        const auto start = center + lag;
+        float dot = 0.0f, energy = 0.0f;
+        for (int c = 0; c < channels; ++c)
+            for (int i = 0; i < kProbe; i += kStride)
+            {
+                const float sample = near(c, start + i);
+                dot += reference[c][i / kStride] * sample;
+                energy += sample * sample;
+            }
+        // Signed squared correlation preserves the ranking without a square root at every lag.
+        const float score = dot * std::abs(dot) / (referenceEnergy * energy + 1.0e-12f) -
+                            1.0e-6f * static_cast<float>(std::abs(lag));
+        if (score > best)
+        {
+            best = score;
+            shift = lag;
+        }
+    };
+    // Coarse, then fine. The wider search takes at most 48 correlations per splice.
+    scoreLag(0);
+    for (int lag = firstLag; lag <= lastLag; lag += 32)
+        scoreLag(lag);
+    for (int step : {4, 1})
+    {
+        const int radius = step == 4 ? 16 : 2;
+        const int centerLag = shift;
+        for (int lag = std::max(firstLag, centerLag - radius); lag <= std::min(lastLag, centerLag + radius); lag += step)
+            if (lag != centerLag)
+                scoreLag(lag);
+    }
+    return target + shift * kOne;
+}
+
 // Match at source rate ahead of the splice. Weight both sides alike and favor the requested position on ties.
 Fixed match(const Head& h, Fixed from, Fixed target, Fixed lo, Fixed hi) noexcept
 {
@@ -34,54 +88,31 @@ Fixed match(const Head& h, Fixed from, Fixed target, Fixed lo, Fixed hi) noexcep
     const int firstLag = static_cast<int>(std::max<std::int64_t>(-kSearch, lower - center));
     const int lastLag = static_cast<int>(std::min<std::int64_t>(kSearch, upper - kProbe - center));
     const int channels = b.channels == 2 ? 2 : 1;
+    if (b.streamed()) // both stretches of it at once: a value at a time would ask 2,000 times whether it is there
+    {
+        constexpr int span = 2 * kSearch + kProbe + 1;
+        alignas(16) float reference[2][kProbe], around[2][span];
+        const auto begin = center + firstLag;
+        const int length = lastLag - firstLag + kProbe;
+        const auto read = [&](int c, std::int64_t start, int count, float* out) {
+            // Against the note's direction the last place read is the first frame.
+            dsp::readFrames(b, c, h.dir > 0 ? start : -(start + count - 1), count, out);
+            if (h.dir < 0)
+                std::reverse(out, out + count);
+        };
+        for (int c = 0; c < channels; ++c)
+        {
+            read(c, first, kProbe, reference[c]);
+            read(c, begin, length, around[c]);
+        }
+        return bestMatch(target, first, center, firstLag, lastLag, channels,
+                         [&](int c, std::int64_t i) { return reference[c][i - first]; },
+                         [&](int c, std::int64_t i) { return around[c][i - begin]; });
+    }
     return dsp::visitChannels(b, [&](const auto* left, const auto* right) {
         const decltype(left) samples[] = {left, right};
-        float reference[2][kProbe / kStride] {};
-        float referenceEnergy = 0.0f;
-        for (int c = 0; c < channels; ++c)
-            for (int i = 0; i < kProbe; i += kStride)
-            {
-                const float value = dsp::toFloat(samples[c][h.dir * (first + i)]);
-                reference[c][i / kStride] = value;
-                referenceEnergy += value * value;
-            }
-        if (referenceEnergy < 1.0e-12f)
-            return target;
-
-        float best = -2.0f;
-        int shift = 0;
-        const auto scoreLag = [&](int lag) {
-            const auto start = center + lag;
-            float dot = 0.0f, energy = 0.0f;
-            for (int c = 0; c < channels; ++c)
-                for (int i = 0; i < kProbe; i += kStride)
-                {
-                    const float sample = dsp::toFloat(samples[c][h.dir * (start + i)]);
-                    dot += reference[c][i / kStride] * sample;
-                    energy += sample * sample;
-                }
-            // Signed squared correlation preserves the ranking without a square root at every lag.
-            const float score = dot * std::abs(dot) / (referenceEnergy * energy + 1.0e-12f) -
-                                1.0e-6f * static_cast<float>(std::abs(lag));
-            if (score > best)
-            {
-                best = score;
-                shift = lag;
-            }
-        };
-        // Coarse, then fine. The wider search takes at most 48 correlations per splice.
-        scoreLag(0);
-        for (int lag = firstLag; lag <= lastLag; lag += 32)
-            scoreLag(lag);
-        for (int step : {4, 1})
-        {
-            const int radius = step == 4 ? 16 : 2;
-            const int centerLag = shift;
-            for (int lag = std::max(firstLag, centerLag - radius); lag <= std::min(lastLag, centerLag + radius); lag += step)
-                if (lag != centerLag)
-                    scoreLag(lag);
-        }
-        return target + shift * kOne;
+        const auto at = [&](int c, std::int64_t i) { return dsp::toFloat(samples[c][h.dir * i]); };
+        return bestMatch(target, first, center, firstLag, lastLag, channels, at, at);
     });
 }
 } // namespace

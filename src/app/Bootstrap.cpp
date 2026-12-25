@@ -31,6 +31,7 @@
 #include "base/Log.h"
 #include "base/os/Cpu.h"
 #include "base/os/Os.h"
+#include "base/os/PagedFile.h"
 #include "base/os/Process.h"
 #include "base/os/Signals.h"
 #include "base/os/Thread.h"
@@ -749,6 +750,18 @@ int run(hal::PlatformSettings settings)
                       static_cast<unsigned long long>(st.patterns), static_cast<unsigned long long>(st.failed));
         return std::string(text);
     });
+    console.add("samples", "the samples in memory and those that play from the drive", [&](std::string_view) {
+        const auto& s = samples.streamer();
+        char text[200];
+        std::snprintf(text, sizeof text,
+                      "loaded %.1f MB; from the drive: files of %.1f MB open (%.1f MB at most), %.1f MB read ahead, "
+                      "%llu chunks too late\n",
+                      static_cast<double>(samples.pool().residentBytes()) / 1e6,
+                      static_cast<double>(base::os::PagedFile::openBytes()) / 1e6, static_cast<double>(s.mostOpen()) / 1e6,
+                      static_cast<double>(s.heldBytes()) / 1e6,
+                      static_cast<unsigned long long>(s.lateChunks()));
+        return std::string(text);
+    });
     console.add("shot", "shot <file.ppm>: write the last GUI frame", [&](std::string_view file) {
         if (! gui)
             return std::string("no GUI\n");
@@ -915,6 +928,8 @@ int run(hal::PlatformSettings settings)
                 samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data), &bus.project());
             }
             samples.frame();
+            const auto feed = engine->feed();
+            samples.followStarts(bus.project(), bus.generation(), feed.scene, feed.pendingScene);
             waveTables.frame(bus.project());
         });
 

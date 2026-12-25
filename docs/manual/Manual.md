@@ -594,6 +594,8 @@ Choose sounds in **BROWSE** and manage files in **FILES**. Both use the same pre
 
 Browse Samples, Recordings, RenderedAudio and other mounted locations. Preview or load WAV, AIFF, FLAC and MP3. Hidden files stay hidden. You can browse during loading.
 
+Samples of up to 40 seconds load into memory. A longer one plays from the drive and takes a few megabytes at most, however long it is. All long samples in use can be 1 GB together, about 100 minutes in 16-bit stereo. One more is loaded into memory if it fits. A WAV on the boot stick or the internal disk plays as it is when it has 44.1 kHz, one or two channels, and 16, 24 or 32-bit float samples. DriftOS copies any other long sample to **System/LongSamples/** on the boot stick first, which takes a while the first time you load it. The copies take 2 GB at most, and the ones not used for longest go first. You can delete them while DriftOS is off.
+
 > **UNLOAD TRACK** in SAMPLE ACTIONS clears a pad for a new take. **MOVE TO TRASH** acts on the file itself.
 
 ## Set the part that plays {playback}

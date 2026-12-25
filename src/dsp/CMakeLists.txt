@@ -12,6 +12,7 @@ app_module(dsp
         Oscillator.cpp
         Ramps.cpp
         SampleBuffer.cpp
+        SampleStream.cpp
         stretch/Backends.cpp
         stretch/GrainStretcher.cpp
         stretch/NoneStretcher.cpp
