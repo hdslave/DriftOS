@@ -15,9 +15,9 @@ namespace gui::screens
 struct RenderRequest
 {
     bool mix = false;         // OUT1-2 MASTER: the pattern (or the song) with the send / master FX
-    bool arrangement = false; // RENDER MODE: the song instead of the current pattern (MIX only)
+    bool arrangement = false; // RENDER MODE: the song instead of the current pattern, for every target
     std::uint32_t tracks = 0; // bit t-1: track t through its insert FX on a direct output
-    int repeats = 1;          // 1, 2, 4, 8 (PATTERN)
+    int repeats = 1;          // 1, 2, 4, 8 (PATTERN; the song plays once)
     int destination = 0;      // 0 LIBRARY, 1 EXTERNAL, 2 TO TRACK (one empty track without steps per file, undoable)
     int scene = 0, pattern = 0; // 0-based, the current ones
     std::uint8_t directOutputs = 0; // bits 0…2: OUT 3–4, 5–6, 7–8
@@ -50,6 +50,8 @@ public:
     virtual const RenderStatus& status() const = 0;
     // The tracks of a scene (0-based) TO TRACK may use: SAMPLE tracks without a sample that no step plays.
     virtual int freeTracks(int scene) const = 0;
+    // The tracks with something on them in any scene of the song (bit t-1: track t): what ARRANGEMENT can render.
+    virtual std::uint16_t songTracks() const = 0;
     // Where the files go, for the summary ("Library / RenderedAudio").
     virtual std::string_view destinationName(bool external) const = 0;
     // EXTERNAL's places (the USB sticks), by name; empty: none, `why` says why. The screen asks which one when there are

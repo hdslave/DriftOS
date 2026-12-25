@@ -296,7 +296,7 @@ void SamplePool::start(const Key& key, const Request& r, bool reload, bool idOnl
     job->reload = reload;
     job->idOnly = idOnly;
     job->engineRate = r.engineRate;
-    job->limitBytes = std::max<std::int64_t>(1, config_.limitBytes - residentBytes() + cachedBytes());
+    job->limitBytes = std::max<std::int64_t>(1, availableBytes());
     if (auto it = files_.find(key); reload && it != files_.end())
     {
         job->previousModified = it->second.modified;

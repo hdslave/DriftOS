@@ -598,6 +598,38 @@ TEST_CASE("Render with plug-ins: one that cannot be loaded renders as missing, a
     CHECK(bare.left == r.left);
 }
 
+TEST_CASE("Render with plug-ins: a track of a song plays its instrument and inserts through all its scenes")
+{
+    Rig rig;
+    auto p = song("test.synth.clap", "test.stereo", "");
+    p->scenes[1] = p->scenes[0];
+    for (const int scene : {0, 1, 0})
+        p->arrangement.sections.push_back({scene, 0, 1, {}, {}});
+    const auto with = fixturePlugins(rig.libraries);
+    rd::Job job;
+    job.source = rd::Source::Arrangement;
+    const auto mix = render(*p, job, with);
+    REQUIRE(mix.missing.empty());
+    REQUIRE(std::llabs(mix.nominalFrames - 3 * 88200) <= 2 * engine::kBlockFrames);
+    job.source = rd::Source::SongTrack;
+    job.track = kSynth;
+    const auto stem = render(*p, job, with);
+    CHECK(stem.missing.empty());
+    REQUIRE(peak(stem.left) > 0.01f);
+    CHECK(stem.left == mix.left); // the song has nothing else in it
+    CHECK(stem.right == mix.right);
+    // Another track's hosts none of them.
+    job.track = kSynth + 1;
+    rd::OfflineRender other(*p, job, {}, {});
+    while (other.step(256))
+    {
+    }
+    const auto silent = other.take();
+    CHECK(silent.missing.empty());
+    CHECK(silent.left.size() == mix.left.size());
+    CHECK(peak(silent.left) == 0.0f);
+}
+
 TEST_CASE("Render with plug-ins: RENDER AUDIO through the router hosts the PLUGIN track's instrument")
 {
     Rig rig;

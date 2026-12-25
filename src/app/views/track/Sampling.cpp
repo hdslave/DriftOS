@@ -1554,8 +1554,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 
     bool hasRoom(const SampleRender& render)
     {
-        auto& pool = sh.ctx.samples->pool();
-        const auto available = pool.limitBytes() - pool.residentBytes() + pool.cachedBytes();
+        const auto available = sh.ctx.samples->pool().availableBytes();
         if (render.fits(available))
             return true;
         if (! render.wavBytes())
