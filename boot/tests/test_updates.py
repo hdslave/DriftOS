@@ -1207,6 +1207,7 @@ class UpdatesOnFat(Updates):
         self.run_it()
         self.assertIn("Repair the stick on a computer", self.said["problem"])
         self.assertTrue(self.is_closed())
+        os.sync()  # what was written before the error can still be on its way
         return self.fat.copy(self.folder / "left").image.read_bytes()
 
     def test_an_update_stops_at_an_error_on_the_stick(self):
