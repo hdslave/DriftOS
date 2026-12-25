@@ -20,6 +20,8 @@
 #include <cstdio>
 #include <set>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace
 {
@@ -776,6 +778,60 @@ TEST_CASE("snapshot.theme: Classic HOME scrolls a full sample title beside its t
     const auto* afterModal = textCmd(fx.dl, sample.name);
     REQUIRE(afterModal != nullptr);
     CHECK(afterModal->scrollPixels == 0);
+}
+
+TEST_CASE("snapshot.theme: a page opens and closes in its place in every theme, with no slide", "[snapshot][theme]")
+{
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
+    CAPTURE(static_cast<int>(skin));
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = skin;
+    fx.settle();
+    struct Placed
+    {
+        std::string text;
+        float x, y;
+        bool operator== (const Placed&) const = default;
+    };
+    const auto texts = [&fx]
+    {
+        std::vector<Placed> out;
+        for (const auto& c : fx.dl.commands())
+            if (c.op == DrawCmd::Op::Text)
+                out.push_back({std::string(fx.dl.textOf(c)), c.rect.x, c.rect.y});
+        return out;
+    };
+    const auto check = [&](std::string_view page)
+    {
+        CAPTURE(page);
+        REQUIRE(fx.shell->current().id == page);
+        std::vector<std::vector<Placed>> fading;
+        const double entered = fx.now;
+        for (const double ms : {0.0, 30.0, 60.0, 120.0}) // the fade takes motion.slow
+        {
+            fx.dl.clear();
+            fx.shell->frame(fx.dl, entered + ms);
+            fading.push_back(texts());
+        }
+        fx.settle();
+        const auto settled = texts();
+        for (const auto& frame : fading)
+            for (const auto& t : frame)
+            {
+                CAPTURE(t.text, t.x, t.y);
+                CHECK(std::find(settled.begin(), settled.end(), t) != settled.end());
+            }
+        CHECK(fading.back().size() == settled.size()); // the body was drawn, not only the bars around it
+    };
+    REQUIRE(fx.shell->open("track.menu")); // deeper, which came in from the right
+    check("track.menu");
+    REQUIRE(fx.shell->open("track.playback"));
+    check("track.playback");
+    hal::ControlEvent back; // and back up, which came in from the left
+    back.kind = Kind::Press;
+    back.control = hal::Control::Back;
+    fx.shell->dispatch(back, fx.now);
+    check("track.menu");
 }
 
 TEST_CASE("snapshot.theme: a take on its way has a chip in the status row and a badge on its tile", "[snapshot][theme]")

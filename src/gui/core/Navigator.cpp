@@ -25,7 +25,7 @@ bool isPeerTab(std::string_view a, std::string_view b) noexcept
 
 Navigator::Navigator(const ScreenRegistry& screens) : screens_(screens)
 {
-    setCurrent(resolve(kRoot), 0);
+    setCurrent(resolve(kRoot));
 }
 
 const ScreenSpec* Navigator::parentOf(const ScreenSpec* s) const
@@ -33,12 +33,11 @@ const ScreenSpec* Navigator::parentOf(const ScreenSpec* s) const
     return s == nullptr || s->parent.empty() ? nullptr : resolve(s->parent);
 }
 
-void Navigator::setCurrent(const ScreenSpec* s, int direction)
+void Navigator::setCurrent(const ScreenSpec* s)
 {
     if (s == nullptr)
         return;
     current_ = s;
-    direction_ = direction;
     ++changes_;
     std::array<const ScreenSpec*, kMaxDepth> chain {};
     std::size_t n = 0;
@@ -60,7 +59,6 @@ bool Navigator::open(std::string_view id, int returnTrack)
             return true;
         returnFromHome_ = nullptr;
         lastReturnTrack_ = 0;
-        int dir = 0;
         std::size_t cycleIdx = historyCount_;
         for (std::size_t i = 0; i < historyCount_; ++i)
             if (history_[i].screen == s)
@@ -69,13 +67,10 @@ bool Navigator::open(std::string_view id, int returnTrack)
                 break;
             }
         if (cycleIdx < historyCount_)
-        {
             historyCount_ = cycleIdx;
-            dir = -1;
-        }
         else if (current_ != nullptr && isPeerTab(current_->id, s->id))
         {
-            dir = 0;
+            // one tab takes the other's place: BACK still leaves both
         }
         else if (current_ != nullptr && ! current_->transient)
         {
@@ -86,18 +81,12 @@ bool Navigator::open(std::string_view id, int returnTrack)
                 --historyCount_;
             }
             history_[historyCount_++] = {current_, returnTrack};
-            for (const ScreenSpec* c = s; c != nullptr; c = parentOf(c))
-                if (c == current_)
-                {
-                    dir = 1;
-                    break;
-                }
         }
         else if (returnTrack > 0 && historyCount_ > 0) // past a transient screen: its parent gets the track back
             history_[historyCount_ - 1].returnTrack = returnTrack;
         if (presenter_ != nullptr)
             presenter_->dismissAll();
-        setCurrent(s, dir);
+        setCurrent(s);
         return true;
     }
     return presenter_ != nullptr && presenter_->present(id);
@@ -121,7 +110,7 @@ void Navigator::back()
             returnFromHome_ = nullptr;
             historyCount_ = 0;
             history_[historyCount_++] = {current_, 0};
-            setCurrent(target, 1);
+            setCurrent(target);
         }
         return;
     }
@@ -129,11 +118,11 @@ void Navigator::back()
     {
         const HistoryEntry prev = history_[--historyCount_];
         lastReturnTrack_ = prev.returnTrack;
-        setCurrent(prev.screen, -1);
+        setCurrent(prev.screen);
         return;
     }
     if (! current_->parent.empty())
-        setCurrent(parentOf(current_), -1);
+        setCurrent(parentOf(current_));
 }
 
 void Navigator::backTo(std::string_view id)
@@ -146,7 +135,7 @@ void Navigator::backTo(std::string_view id)
     for (std::size_t i = historyCount_; i-- > 0;)
         if (history_[i].screen == s)
             historyCount_ = i;
-    setCurrent(s, -1);
+    setCurrent(s);
 }
 
 void Navigator::home()
@@ -159,7 +148,7 @@ void Navigator::home()
     {
         returnFromHome_ = current_ != nullptr && current_->transient ? parentOf(current_) : current_;
         historyCount_ = 0;
-        setCurrent(root, 0);
+        setCurrent(root);
     }
     else if (current_ == root)
     {

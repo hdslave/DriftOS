@@ -1,6 +1,6 @@
 // The PLUGIN page (gui/screens/plugin/PluginPageScreen.cpp) and a PLUGIN track's TRACK MENU in the real shell, over a
 // demo plugin.page view: the host's parameter page (name, vendor, ‹ PG n/m ›, PRESETS, SELECT PLUGIN, BYPASS, six
-// cards), the plug-in's canvas as a DrawList image (also through the screen slide) with touches, the rotary and its
+// cards), the plug-in's canvas as a DrawList image (also while the page fades in) with touches, the rotary and its
 // push sent to the plug-in, SHIFT + push's PLUGIN menu, the empty state; the six encoders as the plug-in's parameters
 // (SHIFT: slots 7–8) sending plugin.turn; the PLUGIN card opening the page; BYPASS through the page, the
 // menu and the TRACK MENU's BYPASS mode (the parameter plugin.bypass); PRESETS (gui/screens/plugin/PluginPresets.cpp)
@@ -352,11 +352,12 @@ TEST_CASE("plugin page: the plug-in's canvas fills the body; input goes to the p
     PageFixture fx;
     fx.withCanvas();
     REQUIRE(fx.shell->open("track.plugin"));
-    // Mid-slide: the image slides with the body.
+    // While the page fades in, the image is already in its place.
     fx.dl.clear();
     fx.shell->frame(fx.dl, fx.now + 16);
     REQUIRE(fx.image() != nullptr);
     CHECK(fx.image()->image == &fx.page.screen);
+    CHECK(fx.image()->rect.x == 16);
     fx.settle();
     const auto* img = fx.image();
     REQUIRE(img != nullptr);
