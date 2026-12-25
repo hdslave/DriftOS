@@ -35,6 +35,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -265,13 +266,17 @@ TEST_CASE("SAVE TO: renders go there, and the summary names the place", "[save-t
     request.mix = true;
     const auto run = [&] {
         for (int frame = 0; frame < 10000 && host.status().busy; ++frame)
+        {
             rig.router->frame(frame);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1)); // the file is completed on another thread
+        }
     };
     const auto& to = internal ? rig.inside : rig.stick;
     const auto& other = internal ? rig.stick : rig.inside;
     REQUIRE(host.start(request));
     run();
     INFO(host.status().error);
+    CHECK_FALSE(host.status().busy);
     CHECK_FALSE(host.status().failed);
     CHECK(fs::is_regular_file(to / kPlayer / "RenderedAudio" / "Untitled_01_01_1.wav"));
     CHECK_FALSE(fs::exists(other / kPlayer));
