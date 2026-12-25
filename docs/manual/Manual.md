@@ -197,9 +197,9 @@ Tap TRACK TYPE in TRACK MENU. Choose by what must travel into and out of the tra
 ![Changing the type also changes which controls appear in TRACK MENU.](images/types.png)
 
 | SAMPLE | Play recorded audio. Load a file, record a take or cut a loop into slices. Start at [[load]]. |
-| THRU | Process an incoming sound continuously. Use it to mix a synth you play by hand. See [[thru]]. |
-| EXTERNAL MIDI | Play another instrument over MIDI. See [[midi]]. It can also bring that instrument's audio back through the same track. See [[external]]. |
 | PLUGIN | Run an installed instrument inside DriftOS. Use a plug-in effect in a rack for processing instead. See [[plugin]]. |
+| EXTERNAL MIDI | Play another instrument over MIDI. See [[midi]]. It can also bring that instrument's audio back through the same track. See [[external]]. |
+| THRU | Process an incoming sound continuously. Use it to mix a synth you play by hand. See [[thru]]. |
 
 > Changing type drops that track's recorded motion lanes in this scene. Decide on the source before automating it.
 
