@@ -861,20 +861,29 @@ TEST_CASE("SAVE TO: DELETE and RENAME touch only the preset that was listed", "[
     rig.start(true);
     const presets::PresetFiles files(app::presetsRoot(rig.session, rig.place, "FX"), "effect",
                                      presets::PresetFiles::Folder::Plain);
-    REQUIRE(files.save("reverb", "Hall", "stick", false));
-    rig.platform->insert({});
+    const auto pull = [&] { // its folder goes with it
+        rig.platform->insert({});
+        fs::rename(rig.stick, rig.dir / "pulled");
+    };
+    const auto putBack = [&] {
+        fs::rename(rig.dir / "pulled", rig.stick);
+        rig.platform->insert({rig.stick});
+    };
+    REQUIRE(files.save("reverb", "Hall", "stick", false).value());
+    pull();
     rig.internal = true;
-    REQUIRE(files.save("reverb", "Hall", "inside", false));
+    REQUIRE(files.save("reverb", "Hall", "inside", false).value());
     rig.internal = false;
-    rig.platform->insert({rig.stick});
+    putBack();
     const auto listed = files.listed("reverb");
     REQUIRE(listed.size() == 1);
     CHECK(files.read("reverb", "Hall").value() == "stick");
-    rig.platform->insert({}); // out while the question is open: INTERNAL's Hall has the name now
+    pull(); // while the question is open: INTERNAL's Hall has the name now
     CHECK_FALSE(files.remove("reverb", "Hall", listed.front().file));
     CHECK_FALSE(files.rename("reverb", "Hall", "Mine", listed.front().file));
+    REQUIRE(files.exists("reverb", "Hall"));
     CHECK(files.read("reverb", "Hall").value() == "inside");
-    rig.platform->insert({rig.stick});
+    putBack();
     CHECK(files.rename("reverb", "Hall", "Mine", listed.front().file).value());
     CHECK(files.read("reverb", "Mine").value() == "stick");
     CHECK(files.read("reverb", "Hall").value() == "inside");

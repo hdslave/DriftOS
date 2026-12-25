@@ -890,8 +890,6 @@ public:
     std::uint32_t revision() const override { return revision_; }
 
 private:
-    // Where SAVE TO USB and SAVE AS PACKAGE put a project on a stick: the one place the stock software opens a package
-    // from, found whatever its case. Loose packages at the root of the stick would need moving there by hand.
     // Fails when there is a file of that name: only the player's REPLACE writes over one.
     static base::Result<void> unusedName(const fs::path& file, const std::string& what)
     {
@@ -902,6 +900,8 @@ private:
             return base::Result<void>::failure("Cannot check for a " + what + " with this name", ec.message());
         return {};
     }
+    // Where SAVE TO USB and SAVE AS PACKAGE put a project on a stick: the one place the stock software opens a package
+    // from, found whatever its case. Loose packages at the root of the stick would need moving there by hand.
     static fs::path packageFolder(const fs::path& mount)
     {
         return base::stick::player(mount, base::stick::kProjects);
