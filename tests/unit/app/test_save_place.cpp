@@ -13,6 +13,7 @@
 #include "base/os/File.h"
 #include "domain/FxEdits.h"
 #include "domain/LibraryFiles.h"
+#include "edit/Commands.h"
 #include "gui/screens/project/ProjectSource.h"
 #include "gui/screens/render/RenderHost.h"
 #include "hal/Platform.h"
@@ -117,6 +118,16 @@ struct PlaceRig
     {
         platform->insert(std::move(sticks));
         volumes();
+    }
+    void pull() // its files go with it
+    {
+        fs::rename(stick, dir / "pulled");
+        insert({});
+    }
+    void putBack()
+    {
+        fs::rename(dir / "pulled", stick);
+        insert({stick});
     }
     auto result()
     {
@@ -409,24 +420,31 @@ TEST_CASE("SAVE TO: REPLACE for a package or a scene is for the stick it was ask
     rig.start(true);
     const bool scene = GENERATE(false, true), swapped = GENERATE(false, true);
     CAPTURE(scene, swapped);
+    const auto tempo = [&](double value) {
+        rig.doc->bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), value));
+    };
+    tempo(90);
     scene ? rig.scene("Beat") : rig.package("Beat");
     REQUIRE(rig.ok);
     const auto file = rig.stick / kPlayer / (scene ? "Scenes/Beat.scn" : "Projects/Beat.tpkg");
-    std::ofstream(file) << "first";
+    const auto bytes = [&] { return base::os::readFile(file.string()).value(); };
+    const auto first = bytes();
+    tempo(133);
     using gui::screens::PackageTarget;
     REQUIRE((scene ? rig.src->wouldReplaceScene("Beat") : rig.src->wouldReplacePackage(PackageTarget::Projects, "Beat")));
     if (swapped)
     {
         fs::rename(rig.stick, rig.dir / "first-stick");
         fs::create_directories(file.parent_path());
-        std::ofstream(file) << "other";
+        REQUIRE(base::os::writeFileSynced(file.string(), first));
     }
     scene ? rig.src->exportScene("Beat", rig.result(), -1, true)
           : rig.src->savePackage("Beat", rig.result(), PackageTarget::ReplaceProjects);
     rig.samples->workers().drain();
     INFO(rig.why);
     CHECK(rig.ok == ! swapped);
-    CHECK((fs::file_size(file) == 5) == swapped);
+    CHECK((bytes() == first) == swapped);
 }
 
 TEST_CASE("SAVE TO: a project is replaced only after the question about that one", "[save-to]")
@@ -708,6 +726,7 @@ TEST_CASE("SAVE TO: FILES changes a project's link only for the recording it has
         CHECK(others.size() == (file == named && file != used ? 1u : 0u));
         const auto other = [&](const model::SampleRef& ref) { return ! others.empty() && others.front() == ref; };
         CHECK(files::uses(open, catalog.roots, {&rename, 1}, other) == (which != Older && file == used));
+        CHECK(files::uses(open, catalog.roots, {&trash, 1}) == (file == named || file == used));
         CHECK(files::rebind(open, catalog.roots, {&rename, 1}, other) == (file == named && file == used));
 
         // Nothing that could be a project's goes to the Trash.
@@ -861,29 +880,21 @@ TEST_CASE("SAVE TO: DELETE and RENAME touch only the preset that was listed", "[
     rig.start(true);
     const presets::PresetFiles files(app::presetsRoot(rig.session, rig.place, "FX"), "effect",
                                      presets::PresetFiles::Folder::Plain);
-    const auto pull = [&] { // its folder goes with it
-        rig.platform->insert({});
-        fs::rename(rig.stick, rig.dir / "pulled");
-    };
-    const auto putBack = [&] {
-        fs::rename(rig.dir / "pulled", rig.stick);
-        rig.platform->insert({rig.stick});
-    };
     REQUIRE(files.save("reverb", "Hall", "stick", false).value());
-    pull();
+    rig.pull();
     rig.internal = true;
     REQUIRE(files.save("reverb", "Hall", "inside", false).value());
     rig.internal = false;
-    putBack();
+    rig.putBack();
     const auto listed = files.listed("reverb");
     REQUIRE(listed.size() == 1);
     CHECK(files.read("reverb", "Hall").value() == "stick");
-    pull(); // while the question is open: INTERNAL's Hall has the name now
+    rig.pull(); // while the question is open: INTERNAL's Hall has the name now
     CHECK_FALSE(files.remove("reverb", "Hall", listed.front().file));
     CHECK_FALSE(files.rename("reverb", "Hall", "Mine", listed.front().file));
     REQUIRE(files.exists("reverb", "Hall"));
     CHECK(files.read("reverb", "Hall").value() == "inside");
-    putBack();
+    rig.putBack();
     CHECK(files.rename("reverb", "Hall", "Mine", listed.front().file).value());
     CHECK(files.read("reverb", "Mine").value() == "stick");
     CHECK(files.read("reverb", "Hall").value() == "inside");
@@ -925,7 +936,7 @@ TEST_CASE("SAVE TO: SAVE asks before it writes over a preset that the sound is n
     const auto mine = files.read("delay", "Bass").value();
 
     // The stick is out, and track 2 has INTERNAL's preset of that name.
-    rig.platform->insert({});
+    rig.pull();
     rig.internal = true;
     select(1);
     turn(0.8);
@@ -942,7 +953,7 @@ TEST_CASE("SAVE TO: SAVE asks before it writes over a preset that the sound is n
     CHECK(files.read("delay", "Bass").value() == other);
 
     // Both have one: each sound's own needs no question.
-    rig.platform->insert({rig.stick});
+    rig.putBack();
     CHECK_FALSE(source->savesInPlace(token, "Bass"));
     rig.internal = false;
     CHECK(source->savesInPlace(token, "Bass"));

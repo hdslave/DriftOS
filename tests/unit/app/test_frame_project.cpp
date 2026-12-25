@@ -161,6 +161,11 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
     auto& src = *view->source;
     bool ok = false;
     std::string text;
+    const auto tempo = [&](double value) {
+        doc.bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), value));
+    };
+    tempo(90);
     src.savePackage("Live Set", [&](bool k, std::string t) { ok = k, text = std::move(t); });
     INFO(text);
     REQUIRE(ok);
@@ -171,20 +176,21 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
     using gui::screens::PackageTarget;
     CHECK_FALSE(src.wouldReplacePackage(PackageTarget::Projects, "Other Set"));
     CHECK(src.wouldReplacePackage(PackageTarget::Projects, "Live Set"));
-    const auto size = fs::file_size(package);
-    std::ofstream(package) << "theirs";
+    const auto bytes = [&] { return base::os::readFile(package.string()).value(); };
+    const auto first = bytes();
+    tempo(133);
     const auto done = [&](bool k, std::string t) { ok = k, text = std::move(t); };
     src.savePackage("Live Set", done);
     CHECK_FALSE(ok);
     CHECK(text == "There is a package with this name already");
-    CHECK(fs::file_size(package) == 6);
+    CHECK(bytes() == first);
     src.savePackage("Live Set", done, PackageTarget::ReplaceProjects); // the answer to no question
     CHECK_FALSE(ok);
-    CHECK(fs::file_size(package) == 6);
+    CHECK(bytes() == first);
     CHECK(src.wouldReplacePackage(PackageTarget::Projects, "Live Set"));
     src.savePackage("Live Set", done, PackageTarget::ReplaceProjects);
     CHECK(ok);
-    CHECK(fs::file_size(package) == size);
+    CHECK(bytes() != first); // opened below
     src.savePackage("a:b", [&](bool k, std::string) { ok = k; });
     CHECK_FALSE(ok);
 
@@ -200,6 +206,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
     REQUIRE(ok);
     CHECK(missing.empty());
     CHECK(src.currentName() == "Live Set");
+    CHECK(doc.bus().project().settings.tempo == 133);
     CHECK(fs::is_directory(doc.projectsDir() / "Live Set.sixteen"));
     src.open(rows[0], {}, [&](bool k, std::string, std::vector<std::string>) { ok = k; }); // again: a second copy
     REQUIRE(ok);
@@ -234,6 +241,11 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     CHECK(src.scenePacks().empty());
     bool ok = false;
     std::string text;
+    const auto tempo = [&](double value) {
+        doc.bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), value));
+    };
+    tempo(90);
     src.exportScene("Intro", [&](bool k, std::string t) { ok = k, text = std::move(t); });
     CHECK_FALSE(ok);
     CHECK(doc.fileEditInProgress());
@@ -244,10 +256,11 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     CHECK(text == "Saved Intro.scn");
     const auto written = dir / "Scenes" / "Intro.scn";
     REQUIRE(fs::is_regular_file(written));
-    const auto size = fs::file_size(written);
     // One of that name stays until the player says REPLACE.
+    const auto bytes = [&] { return base::os::readFile(written.string()).value(); };
+    const auto first = bytes();
     CHECK_FALSE(src.wouldReplaceScene("Outro"));
-    std::ofstream(written) << "theirs";
+    tempo(120);
     for (const bool replace : {false, true})
     {
         CHECK(src.wouldReplaceScene("Intro"));
@@ -255,7 +268,7 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
         samples.workers().drain();
         CHECK(ok == replace);
         CHECK(text == (replace ? "Saved Intro.scn" : "There is a scene with this name already"));
-        CHECK(fs::file_size(written) == (replace ? size : 6));
+        CHECK((bytes() == first) == ! replace);
     }
     const auto packs = src.scenePacks();
     REQUIRE(packs.size() == 1);

@@ -155,8 +155,9 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
     const std::size_t at = slotOf_[static_cast<std::size_t>(index(s, t))];
     // An unresolvable path goes through the pool too (an empty path is never a file): the error then arrives on the
     // message thread like every other result.
+    const bool identify = needContentId || ! expected.empty(); // here: the call below may move `expected` first
     sl.request = pool_.request(
-        {std::move(file), engineRate, needContentId || ! expected.empty()},
+        {std::move(file), engineRate, identify},
         [this, alive, at, generation, epoch = bundleEpoch_, needContentId, expected = std::move(expected),
          done = std::move(done)](Result<SampleHandle> r, const LoadInfo& info)
         {

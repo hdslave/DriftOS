@@ -502,10 +502,16 @@ Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path&
 bool uses(std::span<const model::SampleRef> samples, const lib::SampleRoots& roots, std::span<const Change> changes,
           const SampleTest& other)
 {
+    // Opening a project settled which file an older name means; only the Trash counts both, to be sure.
+    const bool trash = std::ranges::any_of(changes, [](const Change& change) { return change.target.empty(); });
     Paths paths;
     for (const auto& ref : samples)
         if (! other || ! other(ref))
-            add(paths, {&ref, 1}, roots);
+        {
+            add(paths, lib::resolveSamplePath(ref.path, roots));
+            if (trash)
+                add(paths, olderInside(ref, roots));
+        }
     return contains(paths, changes);
 }
 
