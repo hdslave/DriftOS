@@ -1,4 +1,4 @@
-// app/StickPlugins: the sticks' Plugins folders when DriftOS runs from the internal storage.
+// app/StickPlugins: the other storage's Plugins folders, for a DriftOS on the internal storage and for one on a stick.
 #include "app/StickPlugins.h"
 
 #include <catch_amalgamated.hpp>
@@ -38,4 +38,20 @@ TEST_CASE("the sticks' plug-ins are searched when DriftOS runs from the internal
     CHECK(app::stickPluginFolders(drives).empty());
     drives.startedFrom = "/media/usb1/sda1";
     CHECK(app::stickPluginFolders(drives).empty());
+}
+
+TEST_CASE("plug-ins installed on the internal storage are searched when DriftOS runs from a stick", "[app][plugin][storage]")
+{
+    Drives drives;
+    drives.startedFrom = "/media/usb1/sda1";
+    drives.mounted = {{"data", "DATA", "/root/data/driftos", "vfat", false, false},
+                      {"media:/media/usb1/sda1", "sda1", "/media/usb1/sda1", "vfat", true, false}};
+    CHECK(app::internalPluginFolder(drives).empty()); // the internal storage is not mounted
+
+    drives.mounted.push_back({"internal", "INTERNAL", "/mnt/emmc", "vfat", false, false});
+    CHECK(app::internalPluginFolder(drives) == "/mnt/emmc/sp16boot/Plugins");
+    CHECK(app::stickPluginFolders(drives).empty()); // the shared folder is this stick's
+
+    drives.startedFrom = "/mnt/emmc"; // the shared folder is this one already
+    CHECK(app::internalPluginFolder(drives).empty());
 }
