@@ -179,7 +179,7 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
             shell_->showMessage(std::move(message));
         };
     surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform,
-                                             context_.document, context_.samples);
+                                             context_.document, context_.samples, context_.plugins);
     context_.performer = &surface_->performer();
     context_.stripMode = [this](int mode)
     {

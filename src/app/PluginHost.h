@@ -221,6 +221,8 @@ public:
     const std::string& installFolder() const noexcept { return opt_.installFolder; }
 
     bool scanned() const noexcept { return scanner_ != nullptr; }
+    // Whether a plug-in's program from `folder` is loaded: a stick that holds one cannot be unmounted.
+    bool loadedFrom(const std::filesystem::path& folder) const;
     bool scanning() const noexcept { return worker_.joinable(); }
     plugin::host::PluginTracks& tracks() noexcept { return tracks_; }
     plugin::host::PluginFxSlots& fx() noexcept { return fx_; } // PLUGIN FX slots (engine::fxbank slot order)

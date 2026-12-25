@@ -2,6 +2,7 @@
 
 #include "app/Document.h"
 #include "app/EngineHost.h"
+#include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiSync.h"
@@ -55,8 +56,8 @@ class SurfaceHost::Port final : public surface::ShellPort
 {
 public:
     Port(gui::Shell& shell, const domain::Performer& perf, hal::Platform* platform, const Document* document,
-         SampleHost* samples, const std::function<void()>& exitToBootmenu)
-        : shell_(shell), perf_(perf), platform_(platform), document_(document), samples_(samples),
+         SampleHost* samples, const PluginHost* plugins, const std::function<void()>& exitToBootmenu)
+        : shell_(shell), perf_(perf), platform_(platform), document_(document), samples_(samples), plugins_(plugins),
           exitToBootmenu_(exitToBootmenu)
     {
     }
@@ -243,6 +244,8 @@ public:
                 {
                     lastError = r.error().message;
                     APP_LOG_WARN("surface", "eject %s: %s", v.id.c_str(), lastError.c_str());
+                    if (plugins_ != nullptr && plugins_->loadedFrom(v.mountPoint))
+                        lastError = "Plug-ins in use. Keep the stick inserted";
                 }
             }
         // The platform flushes before unmounting. Refresh the lamp immediately, even on partial success.
@@ -311,14 +314,16 @@ private:
     hal::Platform* platform_;
     const Document* document_;
     SampleHost* samples_;
+    const PluginHost* plugins_;
     const std::function<void()>& exitToBootmenu_;
 };
 
 SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* engine, SettingsValues* settings,
-                         hal::Platform* platform, const Document* document, SampleHost* samples)
+                         hal::Platform* platform, const Document* document, SampleHost* samples,
+                         const PluginHost* plugins)
     : shell_(shell), engine_(engine), settings_(settings), platform_(platform),
       perf_(bus, engine != nullptr ? &engine->bridge() : nullptr), recorder_(bus),
-      port_(std::make_unique<Port>(shell, perf_, platform, document, samples, exitToBootmenu)),
+      port_(std::make_unique<Port>(shell, perf_, platform, document, samples, plugins, exitToBootmenu)),
       router_(perf_, *port_)
 {
     if (platform_ != nullptr && platform_->board().id == "djs1000")

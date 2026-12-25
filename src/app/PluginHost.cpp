@@ -22,6 +22,7 @@
 #include "plugin/clap/StateFiles.h"
 #include "plugin/host/PluginRef.h"
 #include "plugin/lv2/Metadata.h"
+#include "plugin/scan/SearchFolder.h"
 
 #include <algorithm>
 #include <cmath>
@@ -304,6 +305,27 @@ void PluginHost::rescan()
         return; // one is running
     scanner_.reset();
     requestScan();
+}
+
+bool PluginHost::loadedFrom(const std::filesystem::path& folder) const
+{
+    if (scanner_ == nullptr)
+        return false;
+    const auto mounted = [this](const std::string& id)
+    {
+        const auto has = [&id](const Mounted& m) { return m.id == id && ! m.failed; };
+        return std::ranges::any_of(mounted_, [&](const auto& scene) { return std::ranges::any_of(scene, has); }) ||
+               std::ranges::any_of(mountedFx_, [&](const auto& scene) { return std::ranges::any_of(scene, has); });
+    };
+    return std::ranges::any_of(scanner_->files(), [&](const plugin::scan::ScannedFile& f)
+    {
+        if (! plugin::scan::containsPath(folder, f.path))
+            return false;
+        // A CLAP binary stays loaded once it has been used, an LV2 one as long as its plug-in runs.
+        return registry_.holds(f.path, true) ||
+               std::ranges::any_of(f.plugins, [&](const auto& p)
+                                   { return p.info.id.starts_with(plugin::lv2::kIdPrefix) && mounted(p.info.id); });
+    });
 }
 
 bool PluginHost::readyToMount(const plugin::host::PluginRef& ref, int scene)
