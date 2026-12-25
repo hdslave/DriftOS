@@ -1952,13 +1952,23 @@ TEST_CASE("export: stock's own AS-1 track stays AS-1 until its synth preset or t
         CHECK(midimodeOf(e.tree, 0) == 0);
         CHECK(midimodeOf(e.tree, 1) == 1);
         CHECK(midimodeOf(e.tree, 4) == 1);
-        const auto extra = makeProjectSidecar(*moved, e.tree);
+        const auto none = makeProjectSidecar(*moved, e.tree);
+        REQUIRE(none);
+        CHECK(none.value().empty()); // the stock file holds all of it
+        // With a setting that needs the sidecar the track still has no key, so it is stock's own the next time too.
+        to[4].synthInput = in::kSynthInputStereo;
+        const auto withAudio = exportOf(*moved, &stock);
+        const auto extra = makeProjectSidecar(*moved, withAudio.tree);
         REQUIRE(extra);
-        auto again = importOf(e.tree);
-        REQUIRE(restoreProjectSidecar(extra.value(), e.tree, *again));
-        CHECK(again->scenes[0].tracks[4].usesAs1());
-        CHECK(again->scenes[0].tracks[4].midi.synthPreset.empty()); // still stock's own the next time
-        CHECK(midimodeOf(exportOf(*again, &e.tree).tree, 4) == 1);
+        REQUIRE_FALSE(extra.value().empty());
+        auto again = importOf(withAudio.tree);
+        REQUIRE(restoreProjectSidecar(extra.value(), withAudio.tree, *again));
+        auto& copy = again->scenes[0].tracks[4];
+        CHECK(copy.usesAs1());
+        CHECK(copy.midi.synthPreset.empty());
+        CHECK(copy.synthInput == in::kSynthInputStereo);
+        copy.synthInput = in::kSynthInputOff;
+        CHECK(midimodeOf(exportOf(*again, &withAudio.tree).tree, 4) == 1);
     }
     tracks[0].synthInput = in::kSynthInputStereo; // AUDIO on, and off again
     CHECK(modes(&stock).first == 1);
