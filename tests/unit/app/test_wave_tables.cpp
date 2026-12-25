@@ -21,10 +21,12 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -334,13 +336,19 @@ TEST_CASE("app: the RENDER AUDIO screen plays the tables the live engine has", "
     req.mix = true;
     req.tracks = 1u;
     REQUIRE(host.start(req));
-    bool shared = true; // by the mix and by the stem, from their first block to their last
+    // Shared by the mix and by the stem, one after the other, until its last block (the file is completed after that).
+    bool one = true;
+    int users = 0;
     for (int frame = 0; frame < 10000 && host.status().busy; ++frame)
     {
-        shared = shared && table.use_count() == held + 1;
+        const auto count = table.use_count();
+        one = one && (count == held + 1 || count == held);
+        users = std::max(users, static_cast<int>(count - held));
         router.frame(frame);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    CHECK(shared);
+    CHECK(one);
+    CHECK(users == 1);
     CHECK(table.use_count() == held); // each file lets go of it
     CHECK_FALSE(host.status().failed);
     CHECK(host.status().written == 2);

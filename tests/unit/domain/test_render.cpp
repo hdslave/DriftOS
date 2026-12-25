@@ -19,8 +19,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <numbers>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -954,7 +956,9 @@ TEST_CASE("render: WAV encoding and file names")
     job.pattern = 2;
     const auto f = fileFor(dir, "My Song", job);
     CHECK(f.filename() == "My Song_02_03_1.wav");
-    REQUIRE(writeWav(f, r, 16, false, peakDb));
+    WavStream stream(f, 16, false);
+    REQUIRE(stream.add(r.left, r.right));
+    REQUIRE(stream.commit(f, r.sampleRate, peakDb));
     CHECK(fs::file_size(f) == 52);
     CHECK(fileFor(dir, "My Song", job).filename() == "My Song_02_03_2.wav");
     job.source = Source::Arrangement;
@@ -1127,4 +1131,143 @@ TEST_CASE("render: SP-16 STOCK uses the stock playback gain in the offline engin
     p->settings.stockPlayback = true;
     const float stock = peak(run(*p, job, b).left, 512, 1024);
     CHECK(stock / normal == Catch::Approx(0.867f).margin(0.002f));
+}
+
+namespace
+{
+std::vector<std::byte> bytesOf(const fs::path& f)
+{
+    std::ifstream in(f, std::ios::binary);
+    std::vector<std::byte> all(static_cast<std::size_t>(fs::file_size(f)));
+    in.read(reinterpret_cast<char*>(all.data()), static_cast<std::streamsize>(all.size()));
+    return all;
+}
+std::size_t filesIn(const fs::path& dir)
+{
+    return static_cast<std::size_t>(std::distance(fs::directory_iterator(dir), fs::directory_iterator()));
+}
+} // namespace
+
+// A whole song used to be in memory, with its file beside it at the end: some twenty minutes ended the program.
+TEST_CASE("render: a file written while its audio is made is the one made afterwards, byte for byte", "[render][stream]")
+{
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "domain" / "render-stream";
+    fs::remove_all(dir);
+    Burst b(20000); // the last hit rings past the end
+    auto p = project();
+    p->settings.tempo = 121.7; // no whole number of blocks
+    p->scenes[0].patterns[0].cells[0][15].trig = model::Trig::Full;
+    p->arrangement.sections.push_back({0, 0, 2, {}, {}});
+    p->arrangement.sections.push_back({1, 0, 1, {}, {}});
+    const auto lookup = [&](int s, int t) { return RenderSample {s == 0 && t == 0 ? b.buffer : nullptr}; };
+    for (const auto source : {Source::Pattern, Source::Track, Source::Arrangement, Source::SongTrack})
+        for (const auto remainder : {Remainder::Cut, Remainder::Leave, Remainder::Wrap})
+            for (const int depth : {16, 24, 32})
+                for (const bool normalize : {false, true})
+                {
+                    CAPTURE(static_cast<int>(source), static_cast<int>(remainder), depth, normalize);
+                    Job job;
+                    job.source = source;
+                    job.remainder = remainder;
+                    const auto whole = run(*p, job, b);
+                    double wholeDb = 0, streamDb = 0;
+                    const auto expected = encodeWav(whole, depth, normalize, wholeDb);
+
+                    const auto file = dir / "x.wav";
+                    WavStream wav(file, depth, normalize);
+                    std::size_t most = 0, calls = 0;
+                    OfflineRender r(*p, job, lookup, {}, {}, [&](std::span<const float> l, std::span<const float> right) {
+                        most = std::max(most, l.size());
+                        ++calls;
+                        return wav.add(l, right);
+                    });
+                    while (r.step(8))
+                    {
+                    }
+                    const auto rest = r.take();
+                    CHECK(rest.left.empty());
+                    CHECK_FALSE(rest.cancelled);
+                    CHECK(rest.nominalFrames == whole.nominalFrames);
+                    CHECK(rest.tailFrames == whole.tailFrames);
+                    CHECK(rest.bpm == whole.bpm);
+                    const bool wraps = remainder == Remainder::Wrap && ! playsSong(source);
+                    CHECK(most <= (wraps ? whole.left.size() : 8 * 64 + 2205 + 64)); // LEAVE holds its silence back
+                    CHECK(calls > (wraps ? 0u : 50u));
+
+                    CHECK_FALSE(fs::exists(file)); // it has its name once it is whole
+                    CHECK(filesIn(dir) == 1);
+                    REQUIRE(wav.commit(file, rest.sampleRate, streamDb));
+                    CHECK(filesIn(dir) == 1);
+                    CHECK(bytesOf(file) == expected);
+                    CHECK(streamDb == wholeDb);
+                    CHECK(WavStream::bytesFor(static_cast<std::int64_t>(whole.left.size()), depth) == expected.size());
+                    fs::remove(file);
+                }
+}
+
+TEST_CASE("render: a file that is not completed leaves nothing", "[render][stream]")
+{
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "domain" / "render-stream-gone";
+    fs::remove_all(dir);
+    const std::vector<float> tone(5000, 0.5f);
+    {
+        WavStream wav(dir / "x.wav", 24, false);
+        REQUIRE(wav.add(tone, tone));
+        CHECK(filesIn(dir) == 1);
+    }
+    CHECK(filesIn(dir) == 0);
+
+    Burst b(2000);
+    const auto p = project();
+    OfflineRender r(*p, {}, [&](int, int) { return RenderSample {b.buffer}; }, {}, {},
+                    [](std::span<const float>, std::span<const float>) { return false; });
+    int steps = 0;
+    while (r.step(4) && steps < 1000)
+        ++steps;
+    CHECK(steps < 20); // the first frames it is offered end the job
+    CHECK(r.take().cancelled);
+}
+
+// The render's engine makes the effects that the job's scenes have and no others. One that is missing would be silent.
+TEST_CASE("render: every effect of every scene a job plays is heard", "[render][song]")
+{
+    Burst b(12000);
+    const auto dry = [&](const model::Project& p, const Job& job) {
+        OfflineRender r(p, job, [&](int, int t) { return RenderSample {t == 0 ? b.buffer : nullptr}; });
+        while (r.step(256))
+        {
+        }
+        return r.take();
+    };
+    auto p = project();
+    p->scenes[1].patterns[0] = p->scenes[0].patterns[0];
+    p->scenes[0].tracks[0].playback = p->scenes[1].tracks[0].playback;
+    p->arrangement.sections.push_back({0, 0, 1, {}, {}});
+    p->arrangement.sections.push_back({1, 0, 1, {}, {}});
+    Job job;
+    job.source = Source::Arrangement;
+    job.scene = 5; // the one on the screen, in no row
+    const auto reference = dry(*p, job);
+    const auto half = reference.left.size() / 2;
+    const auto differs = [&](const Rendered& r) {
+        REQUIRE(r.left.size() == reference.left.size());
+        CHECK(std::equal(r.left.begin(), r.left.begin() + static_cast<std::ptrdiff_t>(half) - 64, reference.left.begin()));
+        return ! std::equal(r.left.begin() + static_cast<std::ptrdiff_t>(half), r.left.end(),
+                            reference.left.begin() + static_cast<std::ptrdiff_t>(half));
+    };
+    using T = model::EffectType;
+    for (const auto type : {T::Distortion, T::Tremolo, T::RingMod, T::PlateReverb, T::PingPong})
+    {
+        CAPTURE(static_cast<int>(type));
+        model::EffectSlot fx;
+        fx.type = type;
+        fx.params.fill(0.8);
+        auto& scene = p->scenes[1];
+        for (auto* slot : {&scene.tracks[0].insertFx[0], &scene.tracks[0].insertFx[1], &scene.masterFx, &scene.masterFxExtra[0]})
+        {
+            *slot = fx;
+            CHECK(differs(dry(*p, job)));
+            *slot = {};
+        }
+    }
 }

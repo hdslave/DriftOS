@@ -26,6 +26,7 @@
 #pragma once
 
 #include "base/Result.h"
+#include "base/os/File.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -33,6 +34,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace services::store
@@ -126,5 +129,29 @@ private:
     std::optional<base::Error> initError_; // no staging folder: every call fails with it
     std::vector<Path> synced_; // staged files already synced by writeFile
     std::function<Fault(Step)> faultHook_;
+};
+
+// A single file too long to hold in memory, as safe as with writeFileAtomically: it grows as <file>.tmp-<pid>-<random> in
+// the file's folder and gets its name once it is whole and synced. One that is not committed is removed. A power cut can
+// leave it behind: removeLeftovers().
+class StagedFile
+{
+public:
+    using Path = std::filesystem::path;
+    static base::Result<StagedFile> create(const Path& target);
+    ~StagedFile();
+    StagedFile(StagedFile&& other) noexcept : path_(std::exchange(other.path_, {})), file_(std::move(other.file_)) {}
+    StagedFile& operator= (StagedFile&&) = delete;
+
+    base::os::OutputFile& file() noexcept { return file_; }
+    base::Result<void> commit(const Path& target); // in the folder it was created in
+
+    // Removes what interrupted writers left of files with this extension (".wav"). None may be running in the folder.
+    static void removeLeftovers(const Path& folder, std::string_view extension);
+
+private:
+    StagedFile(Path path, base::os::OutputFile file) : path_(std::move(path)), file_(std::move(file)) {}
+    Path path_; // empty once committed (or moved from)
+    base::os::OutputFile file_;
 };
 } // namespace services::store
