@@ -23,6 +23,15 @@ elseif(APP_ARCH STREQUAL "armv7")
     list(APPEND APP_ARCH_FLAGS -mfpu=neon)
 endif()
 
+# GCC on arm64 writes a wrong unwind entry for a function with a very large stack frame (over 320 KB) when
+# -fstack-clash-protection is on, which is the default of Ubuntu's GCC (GCC bug 119610). An exception cannot leave such
+# a function: the program ends, whatever catches it further up. The sanitizer builds have such frames in many tests,
+# where a skip or a failed REQUIRE is an exception, and Release builds in the project import and export. So arm64 does
+# without the option. tests/unit/base/test_exceptions.cpp checks it.
+if(APP_ARCH STREQUAL "aarch64" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    list(APPEND APP_ARCH_FLAGS -fno-stack-clash-protection)
+endif()
+
 function(app_target_defaults target)
     target_compile_options(${target} PRIVATE ${APP_WARNINGS} ${APP_FP_FLAGS} ${APP_ARCH_FLAGS}
                                              -ffunction-sections -fdata-sections)

@@ -3,6 +3,7 @@
 #include "app/MidiPresetDefaults.h"
 #include "app/SampleHost.h"
 #include "base/os/File.h"
+#include "domain/ExternalMidi.h"
 #include "domain/ModelSlots.h"
 #include "edit/CommandBus.h"
 #include "edit/SetValue.h"
@@ -131,7 +132,7 @@ struct Presets : std::enable_shared_from_this<Presets>
     using Addresses = std::array<std::array<int, base::kKnobs>, 4>;
     Addresses namedAddresses {};
     std::string namedPreset;
-    bool namesReady = false, namedAs1 = false;
+    bool namesReady = false;
     std::string cachedKey;
     std::vector<midi::PresetControl> cachedControls;
     std::vector<std::pair<int, std::string_view>> labels;
@@ -213,11 +214,11 @@ struct Presets : std::enable_shared_from_this<Presets>
     const gui::screens::SynthPresetView* fill()
     {
         const auto& selected = track(sh.scene(), sh.track());
-        if (selected.type != model::TrackType::As1)
+        if (! model::isExternalMidi(selected.type))
             return nullptr;
-        ensureCatalog(); // Warm the picker while the selected External Synth track is visible.
+        ensureCatalog(); // Warm the picker while the selected EXTERNAL MIDI track is visible.
         view.as1 = selected.usesAs1();
-        const auto& key = selected.midi.synthPreset;
+        const auto key = domain::externalMidi::preset(selected);
         view.name = view.as1 ? midi::toraizAs1().name : key == kGenericKey ? "Generic MIDI" : deviceName(key);
         return &view;
     }
@@ -225,13 +226,12 @@ struct Presets : std::enable_shared_from_this<Presets>
     const gui::screens::SynthCcNames* fillNames()
     {
         const auto& selected = track(sh.scene(), sh.track());
-        if (selected.type != model::TrackType::As1 && selected.type != model::TrackType::Midi)
-            return nullptr;
         const auto* preset = fill();
-        const auto& m = selected.midi;
-        if (preset == nullptr && m.guideLabels.empty())
+        if (preset == nullptr)
             return nullptr;
-        const bool mapped = preset != nullptr && ! preset->as1 && m.synthPreset != kGenericKey;
+        const auto& m = selected.midi;
+        const auto presetKey = domain::externalMidi::preset(selected);
+        const bool as1 = preset->as1, mapped = ! as1 && presetKey != kGenericKey;
         Addresses assignments {};
         assignments[0].fill(-1); // the first two cards are Pitch Bend and After Touch
         for (std::size_t i = 0; i < m.cc1.size(); ++i)
@@ -242,12 +242,9 @@ struct Presets : std::enable_shared_from_this<Presets>
             assignments[2][i] = address(m.cc3[i].mode, m.cc3[i].number);
             assignments[3][i] = address(m.cc4[i].mode, m.cc4[i].number);
         }
-        const std::string_view presetKey = preset != nullptr ? m.synthPreset : std::string_view {};
-        const bool as1 = preset != nullptr && preset->as1;
-        if (! namesReady || namedAs1 != as1 || namedPreset != presetKey || namedAddresses != assignments)
+        if (! namesReady || namedPreset != presetKey || namedAddresses != assignments)
         {
             namesReady = ! mapped || catalog != nullptr;
-            namedAs1 = as1;
             namedPreset = presetKey;
             namedAddresses = assignments;
             presetNames = {};
@@ -286,8 +283,7 @@ struct Presets : std::enable_shared_from_this<Presets>
     void apply(int scene, int index, std::string_view key)
     {
         const auto& selected = track(scene, index);
-        if (selected.type != model::TrackType::As1 || selected.midi.synthPreset == key ||
-            (selected.usesAs1() && model::isAs1SynthPreset(key)))
+        if (! model::isExternalMidi(selected.type) || domain::externalMidi::preset(selected) == key)
             return;
         auto next = selected.midi;
         next.synthPreset = key;
@@ -301,10 +297,7 @@ struct Presets : std::enable_shared_from_this<Presets>
             mapPreset(next, definitions);
             next.guideLabels.clear();
         }
-        if (next == selected.midi)
-            return;
-        sh.bus().execute(edit::makeSetValue("SYNTH PRESET", domain::midiControlsValue(scene, index),
-                                           std::move(next), edit::Coalesce::No));
+        sh.bus().execute(domain::externalMidi::setPreset(sh.project(), scene, index, std::move(next)));
         sh.toast("Synth preset loaded. Enable controls with ACTIVE.");
     }
 
@@ -313,8 +306,7 @@ struct Presets : std::enable_shared_from_this<Presets>
         const auto generation = sh.bus().generation();
         const auto scope = host.state().trackScope();
         whenReady(host, [this, &host, generation, scope] {
-            if (sh.bus().generation() == generation && host.state().trackScope() == scope &&
-                track(sh.scene(), sh.track()).type == model::TrackType::As1)
+            if (sh.bus().generation() == generation && host.state().trackScope() == scope && externalMidi())
                 showPresets(host, generation, scope);
         });
     }
@@ -331,13 +323,14 @@ struct Presets : std::enable_shared_from_this<Presets>
             request.items.push_back({"LIBRARY / USB GUIDES", {}, {}, kLocalGuides});
         request.items.push_back({"TORAIZ AS-1", {}, {}, Search::kAs1Item, true, "Pioneer DJ"});
         request.items.push_back({"Generic MIDI", {}, {}, Search::kGenericItem});
+        const auto key = domain::externalMidi::preset(current);
         request.current = current.usesAs1() ? Search::kAs1Item + itemOffset
-                          : current.midi.synthPreset == kGenericKey ? Search::kGenericItem + itemOffset : -1;
+                          : key == kGenericKey ? Search::kGenericItem + itemOffset : -1;
         for (std::size_t i = 0; i < devices.size(); ++i)
         {
             const auto& device = devices[i];
             const int item = static_cast<int>(i) + Search::kFirstDeviceItem;
-            if (device.key == current.midi.synthPreset)
+            if (device.key == key)
                 request.current = item + itemOffset;
             request.items.push_back({device.name, device.maker, {}, item, true, device.maker});
         }
@@ -370,24 +363,20 @@ struct Presets : std::enable_shared_from_this<Presets>
         host.showList(std::move(request));
     }
 
-    bool guideTrack() const
-    {
-        const auto type = track(sh.scene(), sh.track()).type;
-        return type == model::TrackType::As1 || type == model::TrackType::Midi;
-    }
+    bool externalMidi() const { return model::isExternalMidi(track(sh.scene(), sh.track()).type); }
 
     bool chooseGuide(gui::ScreenHost& host, int page, std::size_t column)
     {
-        if (! guideTrack())
+        if (! externalMidi())
             return false;
         const auto generation = sh.bus().generation();
         const auto scope = host.state().trackScope();
         whenReady(host, [this, &host, generation, scope, page, column] {
-            if (sh.bus().generation() != generation || host.state().trackScope() != scope || ! guideTrack())
+            if (sh.bus().generation() != generation || host.state().trackScope() != scope || ! externalMidi())
                 return;
             auto request = deviceList(track(sh.scene(), sh.track()), "INSTRUMENT GUIDE", true);
             request.onChoose = [this, &host, scope, generation, page, column](int, const gui::ListItem& item) {
-                if (sh.bus().generation() != generation || host.state().trackScope() != scope || ! guideTrack())
+                if (sh.bus().generation() != generation || host.state().trackScope() != scope || ! externalMidi())
                     return;
                 if (item.value == kLocalGuides)
                     host.command({"midi.guideFiles", page, static_cast<int>(column)});
@@ -401,17 +390,15 @@ struct Presets : std::enable_shared_from_this<Presets>
 
     bool chooseControl(gui::ScreenHost& host, int page, std::size_t column)
     {
-        const auto& selected = track(sh.scene(), sh.track());
-        if (selected.type != model::TrackType::As1)
+        if (! externalMidi())
             return false;
         const auto generation = sh.bus().generation();
         const auto scope = host.state().trackScope();
         whenReady(host, [this, &host, scope, page, column, generation] {
             const auto& current = track(sh.scene(), sh.track());
             if (sh.bus().generation() == generation && host.state().trackScope() == scope &&
-                current.type == model::TrackType::As1)
-                showControls(host, page, column, current.usesAs1() ? model::kAs1SynthPreset : current.midi.synthPreset,
-                             "SYNTH PARAMETERS");
+                model::isExternalMidi(current.type))
+                showControls(host, page, column, domain::externalMidi::preset(current), "SYNTH PARAMETERS");
         });
         return true;
     }
@@ -459,14 +446,13 @@ struct Presets : std::enable_shared_from_this<Presets>
             return;
         }
         const auto generation = sh.bus().generation();
-        const auto presetKey = selected.midi.synthPreset;
-        const auto trackType = selected.type;
-        request.onChoose = [this, &host, scope, page, column, scene, index, definitions, presetKey, trackType, generation](
+        const std::string presetKey(domain::externalMidi::preset(selected));
+        request.onChoose = [this, &host, scope, page, column, scene, index, definitions, presetKey, generation](
                                int, const gui::ListItem& item) {
             if (sh.bus().generation() != generation || host.state().trackScope() != scope)
                 return;
             const auto& current = track(scene, index);
-            if (current.type == trackType && current.midi.synthPreset == presetKey)
+            if (model::isExternalMidi(current.type) && domain::externalMidi::preset(current) == presetKey)
             {
                 const auto& c = (*definitions)[static_cast<std::size_t>(item.value)];
                 assignMidiControl(sh, page, static_cast<int>(column), static_cast<model::MidiControlMode>(c.type),
@@ -532,7 +518,7 @@ void registerSynthPresets(UiRouter& router, Shared& sh)
     router.addView(gui::screens::kSynthCcNamesView, [presets] { return static_cast<const void*>(presets->fillNames()); });
     router.addCommand(gui::screens::kSynthPresetCommand, [presets](const gui::UiCommand&) {
         auto& context = presets->sh;
-        if (context.ctx.host == nullptr || presets->track(context.scene(), context.track()).type != model::TrackType::As1)
+        if (context.ctx.host == nullptr || ! presets->externalMidi())
             return false;
         presets->choosePreset(*context.ctx.host);
         return true;

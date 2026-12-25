@@ -7,17 +7,16 @@
 //
 // Per 64-frame block (in place, wet only; shell: dry 0 / wet 1, gate 0, no HPF):
 //   host rule (FX-1242/1243, F201): TRIGGER = ctx.triggerMask bit of Source, OFFSET = ctx.triggerOffset[Source],
-//   BPM = ctx.bpm (the processor clamps it to 1…999, FX-049/1244); a MIDI-track Source never ducks (FX-1241) unless
-//   the FX-1263 option kOptFollowMidi is set. The engine's TriggerRouter sets the mask only for Full/Half hits of an
-//   unmuted track (FX-1240/1241) and the engine clears it every block.
+//   BPM = ctx.bpm (the processor clamps it to 1…999, FX-049/1244); a Source of any track type ducks, an EXTERNAL
+//   MIDI track too (stock's MIDI tracks do not, FX-1241). The engine's TriggerRouter sets the mask only for Full/Half
+//   hits of an unmuted track (FX-1240/1241) and the engine clears it every block.
 //   update → state machine idle / attack / release (FX-1220…1224) → the gain trace of the block (scalar: the trace is
 //   a serial recurrence) → out = g·in on both channels (vectorised). An idle block returns at once (FX-1260).
 //
 // Parameters (k): k0 Attack (free: A = fs·v samples, v on [0, 10001) = 0.1 ms steps; sync: q·T_A[rint(127 v)]),
 // k1 Attack curve, k2 Release (free: 8·fs·v; sync: q·T_R[rint(127 v)]), k3 Release curve, k4 unused (FX-062),
 // k5 Depth. Options (codes = positions in kDuckerOptions): 0 SYNC, 1 Source (type1: track 0…15, FX-1262: a new Ducker
-// follows its own track — core::SelectFxType sets it); own code kOptFollowMidi = 2 (FX-1263, flag fx.ducker.followMidi,
-// not in the descriptor: the model has no field for it yet).
+// follows its own track — core::SelectFxType sets it).
 // Sync tables: Sixteen's own by formula (FX-1210, engine/fx/dsp/ducker_tables.h).
 //
 // Quirks (FX-052/053, per-effect bits of the quirk mask): kQuirkEdgeTrigger = FX-1280 (TRIGGER acts on an off → on
@@ -40,7 +39,6 @@
 namespace fx::effects
 {
 inline constexpr std::string_view kDuckerOptions[] = {"fx.ducker.sync", "fx.ducker.type1"};
-inline constexpr std::string_view kDuckerFollowMidiFlag = "fx.ducker.followMidi"; // FX-1263
 
 class Ducker final : public EffectBase
 {
@@ -48,8 +46,7 @@ public:
     enum Option : int
     {
         kOptSync = 0,      // "fx.ducker.sync"
-        kOptSource = 1,    // "fx.ducker.type1": track 0…15
-        kOptFollowMidi = 2 // FX-1263 (P3, off by default)
+        kOptSource = 1     // "fx.ducker.type1": track 0…15
     };
     enum Telemetry : int
     {
@@ -100,8 +97,7 @@ private:
     template <bool Vec> void run(float* left, float* right, float bpm, bool trigger, int offset) noexcept;
     bool triggeredBy(const ProcessContext& ctx) const noexcept
     {
-        const auto bit = 1u << source_;
-        return (ctx.triggerMask & bit) != 0 && (followMidi_ || (ctx.midiTrackMask & bit) == 0);
+        return (ctx.triggerMask & (1u << source_)) != 0;
     }
     void update() noexcept;
     int attackSeg(int pos, int n) noexcept;  // returns the new pos (n consumed through n_)
@@ -116,7 +112,7 @@ private:
     int trigLast_ = 0, trigCur_ = 0;
     int offsetCur_ = 0;
     int source_ = 0;
-    bool followMidi_ = false, edgeTrigger_ = false, clampGain_ = true;
+    bool edgeTrigger_ = false, clampGain_ = true;
 
     bool legacyRetrigger_ = false;
     float startReduction01_ = 0.0f; // fraction of DEPTH already reached at the start of this attack

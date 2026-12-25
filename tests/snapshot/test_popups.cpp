@@ -83,7 +83,7 @@ TEST_CASE("snapshot.popup track.type: the picker matches its reference frame", "
     check(popupDiff("track.type"));
 }
 
-TEST_CASE("snapshot.popup track.type: v1's rows in v1's order, then PLUGIN", "[snapshot][popup]")
+TEST_CASE("snapshot.popup track.type: one EXTERNAL MIDI row, PLUGIN last", "[snapshot][popup]")
 {
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("track.type"));
@@ -91,12 +91,12 @@ TEST_CASE("snapshot.popup track.type: v1's rows in v1's order, then PLUGIN", "[s
     std::vector<std::string> rows;
     for (const auto& c : mine.commands())
         if (c.op == gui::DrawCmd::Op::Text)
-            for (const char* want : {"SAMPLE", "THRU", "MIDI", "EXTERNAL SYNTH", "PLUGIN"})
+            for (const char* want : {"SAMPLE", "THRU", "MIDI", "EXTERNAL MIDI", "EXTERNAL SYNTH", "PLUGIN"})
                 if (mine.textOf(c) == want)
                     rows.emplace_back(want);
-    REQUIRE(rows.size() >= 5); // HOME behind the popup draws type badges too: the popup's rows come last
-    CHECK(std::vector<std::string>(rows.end() - 5, rows.end()) ==
-          std::vector<std::string> {"SAMPLE", "THRU", "MIDI", "EXTERNAL SYNTH", "PLUGIN"});
+    REQUIRE(rows.size() >= 4); // HOME behind the popup draws type badges too: the popup's rows come last
+    CHECK(std::vector<std::string>(rows.end() - 4, rows.end()) ==
+          std::vector<std::string> {"SAMPLE", "THRU", "EXTERNAL MIDI", "PLUGIN"});
     CHECK(std::count(rows.begin(), rows.end(), "PLUGIN") == 1);
 }
 
@@ -114,7 +114,7 @@ TEST_CASE("snapshot.popup track.type: choosing PLUGIN makes the track a PLUGIN t
         fx.shell->dispatch(e, fx.now);
         fx.settle();
     };
-    send(hal::Control::Selector, hal::ControlEvent::Kind::Turn, 4); // SAMPLE → … → PLUGIN
+    send(hal::Control::Selector, hal::ControlEvent::Kind::Turn, 3); // SAMPLE → … → PLUGIN
     send(hal::Control::SelectorPush, hal::ControlEvent::Kind::Press, 0);
     CHECK(fx.values.get("track.type", fx.shell->state().trackScope()) == 4.0f);
     CHECK(fx.shell->popupDepth() == 0);

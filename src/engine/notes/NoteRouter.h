@@ -79,7 +79,7 @@ public:
     virtual void push(const NoteEvent&) noexcept = 0;              // in frame order, after the rules
     virtual void setType(int track, TrackType) noexcept = 0;       // TRK-002: the old source fades out
     virtual void setInput(int track, int inputCode) noexcept = 0;  // THRU SOURCE
-    virtual void setSynthInput(int track, int mode) noexcept = 0;  // External Synth AUDIO IN (model/InputCodes.h)
+    virtual void setSynthInput(int track, int mode) noexcept = 0;  // EXTERNAL MIDI AUDIO IN (model/InputCodes.h)
 };
 
 class LiveHitSink
