@@ -30,7 +30,7 @@ plug-in's track always opens in ROLL. On the others GENERATE's STEP button opens
 
 ### ROLL
 
-On MIDI, External Synth and PLUGIN tracks, tap ROLL in STEP | ROLL | GENERATE to see stored triggers and NOTE locks.
+On EXTERNAL MIDI and PLUGIN tracks, tap ROLL in STEP | ROLL | GENERATE to see stored triggers and NOTE locks.
 A step holds up to eight pitches (`base::kMidiNotesPerStep`), each with its own velocity, length and start. The
 TORAIZ AS-1 profile is monophonic.
 GENERATE paints the STEP grid only. ALL shows the full pattern. On longer patterns, 1 BAR expands the selected

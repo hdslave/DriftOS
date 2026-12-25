@@ -268,7 +268,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     }
     to.insertOrder = base::validInsertOrder(from.insertOrder);
     to.sendB = from.sendB;
-    to.synthInput = from.synthInput; // External Synth AUDIO IN: the stock format has no place for it
+    to.synthInput = from.synthInput; // EXTERNAL MIDI AUDIO IN: the stock format has no place for it
     if (! from.name.empty())
         to.name = from.name;
     if (from.send.postFader)

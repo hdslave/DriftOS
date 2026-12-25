@@ -151,7 +151,7 @@ touchstrip::TouchStripView::Target stripTarget(const params::ParamSpec& p, const
             std::string_view name;
             if (names != nullptr)
                 name = (*names)[static_cast<std::size_t>(page - 1)][column];
-            if (name.empty() && selected.type != model::TrackType::As1)
+            if (name.empty() && (selected.type != model::TrackType::As1 || m.synthPreset == model::kGenericSynthPreset))
                 name = midi::ccName(midi::genericMidi(), cc);
             std::string label = "CC " + std::to_string(cc);
             if (! name.empty())

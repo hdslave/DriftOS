@@ -148,9 +148,6 @@ void Ducker::setOption(int which, int value) noexcept
     case kOptSource:
         source_ = value < 0 ? 0 : (value > base::kTracks - 1 ? base::kTracks - 1 : value); // FX-1282: clamped
         break;
-    case kOptFollowMidi:
-        followMidi_ = value != 0;
-        break;
     case kClearState:
         if (value != 0)
             clear();
@@ -591,8 +588,8 @@ void Ducker::processVector(float* left, float* right, float bpm, bool trigger, i
 
 void Ducker::process(float* left, float* right, const ProcessContext& ctx) noexcept
 {
-    // The host rule (F201): this block's trigger slot of the Source track (FX-1242/1243); MIDI sources never duck
-    // unless FX-1263 is on (FX-1241). BPM as fed by the processor (clamped, FX-049).
+    // The host rule (F201): this block's trigger slot of the Source track (FX-1242/1243), whatever its
+    // type. BPM as fed by the processor (clamped, FX-049).
     const int s = source_;
     const bool trigger = triggeredBy(ctx);
     int offset = trigger ? ctx.triggerOffset[static_cast<std::size_t>(s)] : 0;

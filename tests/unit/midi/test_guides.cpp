@@ -120,6 +120,14 @@ TEST_CASE("bundled synth name index finds partial manufacturer and device terms"
     catalog.search("generic midi", hits);
     REQUIRE_FALSE(hits.empty());
     CHECK(hits.front() == midi::PresetCatalog::kGenericItem);
+    // The TORAIZ AS-1 is first of the list and of every search it matches as well as another device does.
+    for (const auto query : {"", "a", "as", "as1", "as-1", "AS-1", "to", "toraiz", "pioneer"})
+    {
+        CAPTURE(query);
+        catalog.search(query, hits);
+        REQUIRE_FALSE(hits.empty());
+        CHECK(hits.front() == midi::PresetCatalog::kAs1Item);
+    }
     catalog.search("roland minilogue", hits);
     CHECK(hits.empty());
     catalog.search("", hits);

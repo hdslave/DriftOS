@@ -243,7 +243,7 @@ private:
         m.faderDb = volumeDb(trackParam(h, "track.volume", t, 100));
         m.pan = trackParam(h, "track.pan", t) / 64.0f;
         m.mute = trackFlag(h, "track.mute", t) || s.muted;
-        m.midi = midiMixed(h, t); // an External Synth playing AUDIO IN has an output
+        m.midi = midiMixed(h, t); // an EXTERNAL MIDI track playing AUDIO IN has an output
         // The badge carries the short form (`3-4`, `5`), the knob the full one (`OUT3-4`).
         auto& buf = outText_[static_cast<std::size_t>((t - 1) & (kTracks - 1))];
         const int out = iv("track.output", t);

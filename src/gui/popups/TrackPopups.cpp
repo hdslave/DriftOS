@@ -30,15 +30,14 @@ namespace gui::popups
 {
 namespace
 {
-// TRACK TYPE items in the mockup's order, valued by the catalogue's track.type (SAMPLE 0, THRU 1, MIDI 2, AS-1 3,
-// PLUGIN 4); the AS-1 item is named as in the manual ("Turn the rotary selector to select [TORAIZ AS-1]", p.40), PLUGIN
-// (a CLAP instrument, freesp16 PR #16) last: choosing it switches the type only, SELECT PLUGIN picks the plug-in.
+// TRACK TYPE items in the mockup's order, valued by the catalogue's track.type. EXTERNAL MIDI is one row for the two
+// stored types (2 MIDI, 3 AS-1; domain/ExternalMidi.h): the TORAIZ AS-1 is one of its synth presets. PLUGIN (a CLAP
+// instrument, freesp16 PR #16) last: choosing it switches the type only, SELECT PLUGIN picks the plug-in.
 void trackTypes(std::string_view, std::vector<ListItem>& out)
 {
     out.push_back({"SAMPLE", {}, {}, 0});
     out.push_back({"THRU", {}, {}, 1});
-    out.push_back({"MIDI", {}, {}, 2});
-    out.push_back({"EXTERNAL SYNTH", {}, {}, 3});
+    out.push_back({"EXTERNAL MIDI", {}, {}, 2});
     out.push_back({"PLUGIN", {}, {}, 4});
 }
 constexpr ListSpec kTrackTypeList {

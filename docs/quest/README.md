@@ -373,7 +373,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 
 <img src="img/shot-track-type.webp" alt="The TRACK TYPE list open over TRACK MENU. It offers SAMPLE, THRU, MIDI, EXTERNAL SYNTH and PLUGIN. SAMPLE is ticked." width="100%">
 
-*Screenshot.* The TRACK TYPE list, with EXTERNAL SYNTH and PLUGIN after the three types DriftOS shares with stock.
+*Screenshot.* The TRACK TYPE list in 0.0.7, with EXTERNAL SYNTH and PLUGIN after the three types DriftOS shares with stock. On main, EXTERNAL MIDI replaces MIDI and EXTERNAL SYNTH.
 
 **Plug-ins on the stick**
 
@@ -576,7 +576,7 @@ Once slices are on the steps, one button deals them again.
 | --- | --- |
 | MIDI tracks, plus a track type made for one synth, the TORAIZ AS-1. Two CC pages: CC1 and CC2. | External Synth tracks with more than 470 device profiles, three MIDI FX slots and two more CC pages that also speak 14-bit CC and NRPN. |
 
-**Try it.** Set <kbd>TRACK TYPE</kbd> to <kbd>EXTERNAL SYNTH</kbd>, then choose <kbd>SYNTH PRESET</kbd> in TRACK MENU and type part of your synth's name.
+**Try it.** Set <kbd>TRACK TYPE</kbd> to <kbd>EXTERNAL SYNTH</kbd>, then choose <kbd>SYNTH PRESET</kbd> in TRACK MENU and type part of your synth's name. On main, <kbd>MIDI</kbd> and <kbd>EXTERNAL SYNTH</kbd> are one type, <kbd>EXTERNAL MIDI</kbd>. It starts on Generic MIDI, and TORAIZ AS-1 is first in the SYNTH PRESET list. Projects made with the two old types open as they were.
 
 <img src="img/shot-midi-fx.webp" alt="The DriftOS MIDI FX screen for an External Synth track. Three slots read FX1 ARP UP, FX2 NOTE ECHO x3 and FX3 VELOCITY 100%. FX1 is selected, with MODE UP, RATE 1/16, OCTAVES 1, GATE 50% and LATCH OFF. Buttons on the left read SLOT FX1, SELECT FX ARP, BYPASS, PATTERN OFF and FREEZE TO PATTERN." width="100%">
 
@@ -835,7 +835,7 @@ The ten chapters and selected smaller changes in one table.
 | Effect types | The stock set | The stock set **plus 19 more** |
 | Plug-ins | None | **CLAP and LV2** instruments and effects. The updated 0.0.7 stick includes thirteen instruments and one effect. |
 | MIDI notes per step | 4 | **8** with adjustable strum, Chord Mode and a piano roll |
-| Track types | SAMPLE, THRU, MIDI, TORAIZ AS-1 | SAMPLE, THRU, MIDI, **EXTERNAL SYNTH** (with an AS-1 preset), **PLUGIN** |
+| Track types | SAMPLE, THRU, MIDI, TORAIZ AS-1 | SAMPLE, THRU, MIDI, **EXTERNAL SYNTH** (with an AS-1 preset), **PLUGIN**. On main, **EXTERNAL MIDI** replaces MIDI and EXTERNAL SYNTH |
 | TIME STRETCH modes | OFF, RESAMPLE, MASTER TEMPO | Those plus **GRAIN**, **WAVE** and **TWO BAND** |
 | Sample files | WAV, AIFF | Those plus **FLAC** and **MP3** |
 | Randomize sequenced slices | Not available | **RANDOMIZE SLICES**: one press, new slices, same triggers |
