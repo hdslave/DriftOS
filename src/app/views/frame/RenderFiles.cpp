@@ -1,5 +1,6 @@
 #include "app/views/frame/RenderFiles.h"
 
+#include "base/StickFolders.h"
 #include "services/library/Locations.h"
 #include "services/store/AtomicWriter.h"
 
@@ -33,7 +34,8 @@ struct RenderFiles::Piece
 
 struct RenderFiles::Disk
 {
-    fs::path shown;
+    fs::path folder; // the files go there: on a stick by way of its open folder
+    fs::path shown;  // the same folder as the screen and the project call it
     std::optional<Stick> stick;
     std::string project;
     rd::Job job;
@@ -85,20 +87,19 @@ void RenderFiles::refuse(const base::Error& why)
     refused_.store(running_, std::memory_order_release);
 }
 
-// The folder the files go to, there and ready: the batch's own way to the stick's.
+// The folder the files go to, there and ready.
 base::Result<fs::path> RenderFiles::folder() const
 {
     if (! disk_->stick)
-        return disk_->shown;
+        return disk_->folder;
     if (const auto there = openStick(disk_->stick->chosen); ! there)
         return there.error();
     std::error_code ec;
-    auto folder = fs::path(disk_->stick->folder.path()) / kStickFolder;
-    fs::create_directories(folder, ec);
+    fs::create_directories(disk_->folder, ec);
     if (ec)
-        return base::Error {"The USB stick has a file where the folder Samples/RenderedAudio goes", ec.message(),
+        return base::Error {"The USB stick has a file where the folder RenderedAudio goes", ec.message(),
                             ec == std::errc::file_exists || ec == std::errc::not_a_directory ? 0 : ec.value()};
-    return folder;
+    return disk_->folder;
 }
 
 namespace
@@ -124,14 +125,19 @@ void RenderFiles::begin(fs::path folder, std::uint64_t need, std::optional<Stick
 {
     settled_.store(0, std::memory_order_relaxed);
     auto disk = std::make_shared<Disk>();
-    disk->shown = std::move(folder);
+    disk->folder = disk->shown = std::move(folder);
     disk->stick = std::move(stick);
     thread_->run([this, disk] { disk_ = std::make_unique<Disk>(std::move(*disk)); });
     run([this, need] {
-        const auto real = disk_->stick ? fs::path(disk_->stick->folder.path()) / kStickFolder : disk_->shown;
-        if (const auto room = fitsOnDisk(real, need); ! room)
+        if (disk_->stick)
+        {
+            const fs::path root = disk_->stick->folder.path();
+            disk_->folder = base::stick::player(root, base::stick::kRenders);
+            disk_->shown = disk_->stick->chosen.root / disk_->folder.lexically_relative(root);
+        }
+        if (const auto room = fitsOnDisk(disk_->folder, need); ! room)
             return refuse(room.error());
-        services::store::StagedFile::removeLeftovers(real, ".wav");
+        services::store::StagedFile::removeLeftovers(disk_->folder, ".wav");
     });
 }
 

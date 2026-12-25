@@ -1,0 +1,23 @@
+diff --git a/src/deck/platforms/sp16/io/PanelCodec.cpp b/src/deck/platforms/sp16/io/PanelCodec.cpp
+index 5f168e2..17515bb 100644
+--- a/src/deck/platforms/sp16/io/PanelCodec.cpp
++++ b/src/deck/platforms/sp16/io/PanelCodec.cpp
+@@ -212,5 +212,5 @@ void PanelDecoder::decodePower(const std::uint8_t* f, std::int64_t t, EventBatch
+         return;
+     const bool down = (level == 0) == config_.powerActiveLow;
+-    if (down && powerUpSeen_ && ! powerDown_)
++    if (down && (powerUpSeen_ || config_.powerReleasedBefore) && ! powerDown_)
+     {
+         powerDown_ = true;
+diff --git a/src/deck/platforms/sp16/io/PanelCodec.h b/src/deck/platforms/sp16/io/PanelCodec.h
+index 6482aab..a7b9d00 100644
+--- a/src/deck/platforms/sp16/io/PanelCodec.h
++++ b/src/deck/platforms/sp16/io/PanelCodec.h
+@@ -81,4 +81,7 @@ struct DecoderConfig
+     int analogEndZone = 2;
+     bool powerActiveLow = true; // the power key's bit reads 0 when pressed (the hardware); false for the emulator
++    // The key's released level was seen before this link opened (the boot menu read it): held from the first frame on is
++    // then a press that came while the program was starting.
++    bool powerReleasedBefore = false;
+     Unit unit = Unit::Sp16;     // whose map the frames follow (PanelMap.h)
+ };

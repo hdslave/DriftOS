@@ -21,6 +21,7 @@
 #include "params/MidiFxTarget.h"
 #include "params/Params.h"
 #include "services/store/ModelCodec.h"
+#include "unit/app/StickPlatform.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -387,13 +388,14 @@ TEST_CASE("FILES checks project references on a boot stick without a library Pro
     namespace fs = std::filesystem;
     const auto stick = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-boot-stick");
     fs::remove_all(stick);
-    const auto data = stick / "driftos-data" / "driftos";
-    fs::create_directories(stick / "Projects");
+    const auto data = stick / "data" / "driftos";
     fs::create_directories(data / "Samples");
     const auto sample = data / "Samples" / "old.wav";
     std::ofstream(sample) << "fixture";
     app::Document document({.dataDir = data, .resume = false, .autosave = false, .bootUsbRoot = stick});
-    REQUIRE_FALSE(fs::exists(document.previousProjectsDir())); // a new stick has none, and nothing to look at there
+    const auto projectFolders = [&]
+    { return std::ranges::count_if(document.projectFolders(), [](const auto& folder) { return fs::exists(folder); }); };
+    REQUIRE(projectFolders() == 0); // a new stick has none, and nothing to look at there
     app::AppContext context;
     context.document = &document;
     app::GuiHost app(document.bus(), nullptr, "", {}, context);
@@ -416,9 +418,35 @@ TEST_CASE("FILES checks project references on a boot stick without a library Pro
     CHECK(hasText("old.wav")); // the question, not an error about the missing folder
     CHECK(hasText("MOVE TO TRASH"));
     CHECK_FALSE(hasText("FILE IN USE"));
-    CHECK_FALSE(fs::exists(document.previousProjectsDir()));
+    CHECK(projectFolders() == 0);
     app.shell().home();
     fs::remove_all(stick);
+}
+
+TEST_CASE("FILES protects the programs' folders only on a stick with a start menu", "[files-ui]")
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-start-menu");
+    fs::remove_all(root);
+    const auto boot = root / "boot", menu = root / "menu", plain = root / "plain";
+    for (const auto& stick : {boot, menu, plain})
+    {
+        fs::create_directories(stick / "data");
+        std::ofstream(stick / "data" / "loop.wav") << "fixture";
+    }
+    std::ofstream(menu / "autoexec.bin") << "a start menu";
+    auto created = hal::createPlatform({{"data_root", (root / "library").string()}});
+    REQUIRE(created.ok());
+    StickPlatform platform(std::move(created.value()), {boot, menu, plain}, false);
+    app::Document document({.dataDir = root / "library", .resume = false, .autosave = false, .bootUsbRoot = boot});
+    app::AppContext context;
+    context.document = &document;
+    context.platform = &platform;
+    app::GuiHost app(document.bus(), nullptr, "", {}, context);
+    CHECK_FALSE(app.context().trashSample(boot / "data" / "loop.wav", {}));
+    CHECK_FALSE(app.context().trashSample(menu / "data" / "loop.wav", {}));
+    CHECK(app.context().trashSample(plain / "data" / "loop.wav", {})); // the user's own folder
+    fs::remove_all(root);
 }
 
 TEST_CASE("FILES: TRASH AUTO-EMPTY (UTILITY > SYSTEM) empties old Trash entries on the FILES worker", "[files-ui]")

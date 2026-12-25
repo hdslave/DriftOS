@@ -65,24 +65,52 @@ public:
     // Any thread.
     T load() const noexcept
     {
-        std::array<Word, kWords> words {};
+        T value;
+        load(value);
+        return value;
+    }
+    // Into a value the reader keeps: one copy, for a large T read often.
+    void load(T& value) const noexcept { read<0, sizeof(T)>(reinterpret_cast<unsigned char*>(&value)); }
+
+    // One field, `Offset` bytes into T (offsetof), without copying the rest.
+    template <std::size_t Offset, typename Field> Field loadField() const noexcept
+    {
+        static_assert(std::is_trivially_copyable_v<Field> && Offset + sizeof(Field) <= sizeof(T));
+        constexpr std::size_t first = Offset / sizeof(Word) * sizeof(Word);
+        constexpr std::size_t bytes = Offset + sizeof(Field) - first;
+        std::array<unsigned char, bytes> raw;
+        read<first, bytes>(raw.data());
+        Field field;
+        std::memcpy(static_cast<void*>(&field), raw.data() + (Offset - first), sizeof(Field));
+        return field;
+    }
+
+private:
+    // Bytes [First, First + Bytes) of the value, First on a word. Again while a write overlaps, so `out` ends whole.
+    template <std::size_t First, std::size_t Bytes> void read(unsigned char* out) const noexcept
+    {
+        constexpr std::size_t from = First / sizeof(Word), whole = Bytes / sizeof(Word);
         for (;;)
         {
             const auto before = sequence_.load(std::memory_order_acquire);
             if ((before & 1u) != 0)
                 continue;
-            for (std::size_t i = 0; i < kWords; ++i)
-                words[i] = words_[i].load(std::memory_order_relaxed);
+            for (std::size_t i = 0; i < whole; ++i)
+            {
+                const Word w = words_[from + i].load(std::memory_order_relaxed);
+                std::memcpy(out + i * sizeof(Word), &w, sizeof(w));
+            }
+            if constexpr (Bytes % sizeof(Word) != 0)
+            {
+                const Word w = words_[from + whole].load(std::memory_order_relaxed);
+                std::memcpy(out + whole * sizeof(Word), &w, Bytes % sizeof(Word));
+            }
             std::atomic_thread_fence(std::memory_order_acquire);
             if (sequence_.load(std::memory_order_relaxed) == before)
-                break;
+                return;
         }
-        T value;
-        std::memcpy(static_cast<void*>(&value), words.data(), sizeof(T)); // trivially copyable (asserted)
-        return value;
     }
 
-private:
     std::atomic<std::uint32_t> sequence_ {0};
     std::array<std::atomic<Word>, kWords> words_ {};
 };

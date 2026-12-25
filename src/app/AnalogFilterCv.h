@@ -14,11 +14,13 @@ class AnalogFilterCv
 {
 public:
     ~AnalogFilterCv() { stop(); }
-    bool start(const base::threads::ThreadMap&, const engine::Engine&, hal::AnalogLoop&);
+    bool start(const base::threads::ThreadMap&, engine::Engine&, hal::AnalogLoop&);
     void stop();
-    void setPanelCutoff(int value) noexcept { panel_.store(value, std::memory_order_relaxed); }
+    void setPanelCutoff(int value) noexcept;
 
 private:
+    void wake() noexcept;
+    engine::Engine* engine_ = nullptr;
     std::atomic<int> panel_ {0};
     std::atomic<bool> stopping_ {false};
     base::os::Thread writer_;

@@ -5,7 +5,7 @@
 // checks the CRC, decodes the controls (PanelDecoder: pad hits go straight to the TriggerSink, the < 1 ms path) into
 // an SPSC queue the UI thread drains with pop(), decodes the LCD touch (TouchDecoder, 4-sample debounce) into the
 // touch queue, and between frames sends the TX frame the LampSchedule says is due (on change ≤ 100/s, else the 4 Hz
-// heartbeat). hardMute() and enterStandby() mark every following frame. The app uses only HardMute: its standby is the
+// heartbeat). hardMute() and enterStandby() mark every following frame. The app uses HardMute: its standby is the
 // boot menu's handoff (app/StandbyHandoff.h), whose launcher sends the standby flag after the stick is unmounted.
 // Only one process may own the link: this replaces the stock application. Never open M1 (/dev/subucom_spi0.0).
 #pragma once

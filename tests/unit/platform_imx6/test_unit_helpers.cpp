@@ -71,7 +71,7 @@ TEST_CASE("imx6 USB STOP protects aliases and checks mount identity again after 
     const Table before {{8, 1, path, "rw", "vfat", "/dev/sda1", 42}};
     CHECK(sameEjectTarget(before, before, path));
     CHECK_FALSE(holdsAppStorage(before, path, "/media/usb10", "/root/data/driftos"));
-    CHECK(holdsAppStorage(before, path, "", path + "/driftos-data"));
+    CHECK(holdsAppStorage(before, path, "", path + "/data"));
     CHECK_FALSE(sameEjectTarget(before, {}, path));
     auto after = before;
     after.front().mountId++;

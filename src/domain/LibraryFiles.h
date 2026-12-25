@@ -18,7 +18,12 @@ namespace domain::libraryFiles
 {
 namespace fs = std::filesystem;
 
-enum class DriveKind { Library, Usb };
+enum class DriveKind
+{
+    Library,
+    Usb,
+    BootUsb // a start menu's: the names of its files and of its programs' folders are taken
+};
 enum class WriteLock { None, Item, Tree };
 struct Protection
 {

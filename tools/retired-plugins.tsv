@@ -1,6 +1,6 @@
 # Old file names of released plug-ins and their documents, each with the name that replaces it. One line per released
 # version whose SHA-256 is known.
-# DriftOS replaces an old plug-in file itself when it installs the new one. Projects and presets keep working, because
+# The launcher replaces an old plug-in file when it installs the new one. Projects and presets keep working, because
 # the plug-in's ID stays the same. The SHA-256 identifies the released versions of the old file. DriftOS Setup,
 # the desktop installer of earlier releases, reads this list too.
 # old file	replacement	release	sha256

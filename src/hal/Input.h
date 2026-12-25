@@ -9,6 +9,7 @@
 #include "hal/Controls.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,6 +69,7 @@ struct PanelCaps
     bool lamps = false;
     bool absoluteKnobs = false; // AFS knobs, MAIN VOLUME
     bool hardMute = false;
+    bool powerSwitch = false; // POWER stays where it is put (the SP-16's switch): it can be read again later
 };
 
 class Panel
@@ -78,8 +80,13 @@ public:
     // Starts the device's reader thread. `triggers` may be null (no engine yet). [message]
     virtual base::Result<void> start(TriggerSink* triggers) = 0;
     virtual void stop() = 0;
-    // Latest valid POWER level, including changes while the UI is saving. [message]
+    // POWER is switched off, including changes while the UI is saving. [message]
     virtual bool powerHeld() const noexcept { return false; }
+    // Called on the panel's thread when POWER goes off or back on, however busy the UI is. Set before start().
+    virtual void setPowerHook(std::function<void(bool off)> /*hook*/) {}
+    // Asks the unit to switch off, everything being written: for a program that no boot menu helps. The lamps stay as
+    // they are. False: no panel link. [message]
+    virtual bool switchOff() { return false; }
     // Leave the exchange running and return the queued frame for the launcher. Empty on failure. [message]
     virtual std::vector<std::uint8_t> releaseForStandby() { return {}; }
     virtual bool pop(ControlEvent& out) noexcept = 0; // [ui]

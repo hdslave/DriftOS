@@ -216,6 +216,22 @@ std::string MigrationReport::toJson() const
     return out;
 }
 
+std::vector<std::string> MigrationReport::notices() const
+{
+    auto out = notices_;
+    if (unused_.empty())
+        return out;
+    constexpr std::size_t kNamed = 4; // as many as the screen has room for
+    std::string text = "EMBER16 settings that DriftOS does not use: ";
+    const auto named = unused_.size() > kNamed ? kNamed - 1 : unused_.size();
+    for (std::size_t i = 0; i < named; ++i)
+        text += (i == 0 ? "" : ", ") + unused_[i];
+    if (unused_.size() > named)
+        text += " and " + std::to_string(unused_.size() - named) + " more";
+    out.push_back(text + ".");
+    return out;
+}
+
 std::string scenePath(int scene0) { return "Scene " + std::to_string(scene0 + 1); }
 std::string trackPath(int scene0, int track0)
 {

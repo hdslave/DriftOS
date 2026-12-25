@@ -44,6 +44,7 @@ public:
 
     float ceiling() const noexcept { return ceil_; }
     float gain() const noexcept { return g_; }
+    bool needsQuietInput(float, const ProcessContext&) const noexcept override { return g_ < 0.99f; }
     float lastReductionDb() const noexcept { return grDb_; }
 
 private:

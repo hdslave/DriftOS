@@ -14,8 +14,13 @@
 #   EMU_TONE=1 runs the diagnostic tone and checks that it stays on MAIN.
 #   EMU_PAD_CHECK=1 checks the saved high pad threshold and sensitivity in the disposable container.
 #   EMU_STANDBY=panel checks the SP-16 running-panel handoff with an active-low POWER input.
-#   EMU_STANDBY=refuse simulates a launcher with an unverified boot-stick mount.
-#   EMU_APP_BINARY / EMU_OUTPUT_DIR override the executable or evidence directory.
+#   EMU_STANDBY=starting checks POWER switched off between the boot menu and DriftOS's first panel reading.
+#   EMU_STANDBY=failing takes the data folder away before POWER: the unit still switches off.
+#   EMU_STANDBY=frozen blocks the UI before POWER: the unit still switches off.
+#   EMU_STANDBY=alone starts without a boot menu that takes the request: DriftOS asks the panel for the standby itself.
+#   EMU_STANDBY=quit leaves by the console, without POWER.
+#   EMU_APP_BINARY / EMU_OUTPUT_DIR override the executable or evidence directory. The default executable is the one for
+#   the stick, deliverables/unit-armel/driftos: build/unit-armel can hold an older one when another machine built it.
 #   EMU_APP_ARGS="--audio_inputs=-1 …" adds arguments to the app's command line.
 #
 # The emulator checkout is mounted read-only; only its shim/djsdev.c is compiled (against the sysroot's glibc 2.13).
@@ -30,8 +35,13 @@ emu=$(cd "${1:?usage: scripts/emu-smoke.sh <djs1000-emulator checkout> [seconds]
 secs=${2:-30}
 image=${3:-sp16-toolchain:v2-gcc13}
 root=$(cd "$(dirname "$0")/.." && pwd)
-app=${EMU_APP_BINARY:-"$root/build/unit-armel/src/app/driftos"}
-test -x "$app" || { echo "no unit build: run scripts/unit-build.sh first" >&2; exit 1; }
+app=${EMU_APP_BINARY:-"$root/deliverables/unit-armel/driftos"}
+test -x "$app" || { echo "no unit build at $app: run scripts/unit-build.sh first" >&2; exit 1; }
+echo "testing $app ($(ls -l "$app" | awk '{ print $6, $7, $8 }'), SHA-256 $( (sha256sum "$app" 2>/dev/null || shasum -a 256 "$app") | cut -c1-12))"
+if [ -z "${EMU_APP_BINARY:-}" ]; then
+  newer=$(find "$root/src" "$root/cmake" "$root/CMakeLists.txt" -type f -newer "$app" -print -quit)
+  [ -z "$newer" ] || echo "note  the source changed after this build: ${newer#"$root"/}. Run scripts/unit-build.sh to test it." >&2
+fi
 test -f "$emu/shim/djsdev.c" || { echo "no shim/djsdev.c in $emu" >&2; exit 1; }
 unit=${EMU_UNIT:-sp16}
 case "$unit" in
@@ -43,9 +53,9 @@ display=${EMU_DISPLAY:-x11}
 case "$display" in x11|fb) ;; *) echo "EMU_DISPLAY must be x11 or fb" >&2; exit 2 ;; esac
 standby=${EMU_STANDBY:-allow}
 case "$standby" in
-  allow|refuse) ;;
-  panel) [ "$unit" = sp16 ] || { echo "panel handoff requires sp16" >&2; exit 2; } ;;
-  *) echo "EMU_STANDBY must be allow, panel or refuse" >&2; exit 2 ;;
+  allow|quit) ;;
+  panel|starting|failing|frozen|alone) [ "$unit" = sp16 ] || { echo "EMU_STANDBY=$standby requires sp16" >&2; exit 2; } ;;
+  *) echo "EMU_STANDBY must be allow, panel, starting, failing, frozen, alone or quit" >&2; exit 2 ;;
 esac
 out=${EMU_OUTPUT_DIR:-"$root/build/$smoke"}
 mkdir -p "$out"
@@ -56,7 +66,8 @@ docker run --rm -v "$app":/application:ro -v "$root/scripts/emu-smoke-probe.py":
   arm-linux-gnueabi-gcc -O2 -fPIC -shared -nostdlib -DDJSDEV_SP16="$PROFILE" -mfloat-abi=softfp -marm -o /out/libdjsdev.so \
     /emu/shim/djsdev.c "$L/libdl.so.2" "$L/libc.so.6" "$L/libpthread.so.0"
   mkdir -p /root/data /mnt/emmc /media/usb1 /tmp/bootmenu-power
-  rm -f /out/screen.xwd /out/screen.ppm /out/before-touch.ppm /out/Xvfb_screen0 /out/run.log /out/probe.log
+  rm -f /out/screen.xwd /out/screen.ppm /out/before-touch.ppm /out/Xvfb_screen0 /out/run.log /out/probe.log \
+    /out/after-exit.txt
   if [ "$TEST_DISPLAY" = x11 ]; then
     command -v Xvfb >/dev/null || { apt-get update >/dev/null && apt-get install -y --no-install-recommends xvfb >/dev/null; }
     Xvfb :77 -screen 0 800x480x24 -nolisten tcp -fbdir /out >/out/xvfb.log 2>&1 &
@@ -80,18 +91,19 @@ docker run --rm -v "$app":/application:ro -v "$root/scripts/emu-smoke-probe.py":
   app_status=0
   expected_status=76
   power_key=high
-  if [ "$STANDBY" = panel ]; then
-    power_key=low
-    export BOOTMENU_STANDBY_KEEP_TIMER=2
-  elif [ "$STANDBY" = refuse ]; then
-    expected_status=0
-    export BOOTMENU_STICK=/media/unverified-stick
-  fi
+  export BOOTMENU_STANDBY_READY=/tmp/bootmenu-power/ready
+  case "$STANDBY" in
+    panel|starting|failing|frozen) power_key=low; export BOOTMENU_STANDBY_KEEP_TIMER=2 ;;
+    alone) power_key=low; expected_status=0; unset BOOTMENU_STANDBY_READY ;;
+    quit) expected_status=0 ;;
+  esac
+  [ "$STANDBY" != starting ] || export BOOTMENU_POWER_ON=1
+  case "$STANDBY" in alone) SECS=$((SECS + 40)) ;; frozen) SECS=$((SECS + 80)) ;; esac # for the power cut, or the UI
   timeout "$SECS" qemu-arm -L "$SYS" -E BOOTMENU_UNIT="$UNIT" -E LD_PRELOAD=/out/libdjsdev.so \
-    -E BOOTMENU_STANDBY_READY=/tmp/bootmenu-power/ready \
     /application --display="$TEST_DISPLAY" --power_key="$power_key" --log_level=debug --console=1 $tone_arg $APP_ARGS <&4 >/out/run.log 2>&1 \
     || app_status=$?
   echo "exit status $app_status" >>/out/run.log
+  if [ "$TEST_DISPLAY" = fb ]; then tr -d "\000" </tmp/djsdev-fb0 | wc -c >/out/after-exit.txt; fi # what is still drawn
   if [ "$app_status" -ne "$expected_status" ]; then
     kill "$probe" 2>/dev/null || true
     tail -40 /out/run.log >&2
@@ -104,6 +116,7 @@ docker run --rm -v "$app":/application:ro -v "$root/scripts/emu-smoke-probe.py":
   fi
   cat /out/probe.log
   test -f /tmp/bootmenu-power/ready && echo "the standby receipt exists" >>/out/run.log
+  test -s /tmp/bootmenu-power/ready.power && sed "s/^/the receipt says: /" /tmp/bootmenu-power/ready.power >>/out/run.log
   rm -f /out/Xvfb_screen0'
 log="$out/run.log"
 status=0
@@ -133,28 +146,52 @@ else
     check "FX ON is pressed"           'input: press fx.on'
   fi
 fi
+if [ "$standby" = starting ]; then
+  check "POWER is acted on at once"     'POWER key: saving, then standby'
+  check "the receipt is written"        'the standby receipt exists'
+  check "exit status 76 for the launcher" '^exit status 76$'
+  exit $status
+fi
+if [ "$standby" = frozen ]; then
+  check "the time limit ended it"       'the receipt says: switching off took too long'
+  check "the receipt is written"        'the standby receipt exists'
+  check "exit status 76 for the launcher" '^exit status 76$'
+  if grep -q 'POWER key: saving' "$log"; then echo "FAIL  the UI was not frozen"; status=1; fi
+  exit $status
+fi
 check "an encoder turns"                'input: turn sel 3'
 check "USB STOP is pressed"             'input: press usb.stop'
 check "pad 4 is hit"                    'input: press pad.4 [0-9]+'
 check "pad 4 is released"               'input: release pad.4'
 check "the touch strip is touched"      'input: touch strip [0-9]+ \(source 3\)'
 check "the touch strip is released"     'input: release strip [0-9]+ \(source 3\)'
-check "POWER is pressed"                'POWER key: saving, then standby'
-if [ "$standby" != refuse ]; then
-  check "the standby is handed over"    'standby: storage checks complete'
-  if [ "$standby" = panel ]; then
-    check "Deck kept the panel running" 'standby: leaving the panel link running'
-  fi
-  check "the receipt is written"        'the standby receipt exists'
-  check "the app quits for standby"     'app: quit \(standby\)'
-  check "exit status 76 for the launcher" '^exit status 76$'
+if [ "$standby" = quit ]; then
+  check "the app quits by the console"  'app: quit \(done\)'
+  check "an ordinary exit status"       '^exit status 0$'
 else
-  check "unverified boot mount blocks standby" 'standby cancelled: Could not verify the boot stick mount'
-  check "ordinary exit after refused standby" '^exit status 0$'
-  if grep -qE 'receipt exists|app: quit \(standby\)' "$log"; then
-    echo "FAIL  refused standby handed off to the launcher"; status=1
-  fi
+  check "POWER is switched off"         'POWER key: saving, then standby'
+  check "the app quits for standby"     'app: quit \(standby\)'
+  if grep -qE 'staying on:' "$log"; then echo "FAIL  DriftOS stayed on"; status=1; fi
 fi
+case "$standby" in
+  allow|panel|failing)
+    check "the standby is handed over"  'standby: storage checks complete'
+    [ "$standby" = allow ] || check "Deck kept the panel running" 'standby: leaving the panel link running'
+    [ "$standby" != failing ] || check "the failed writes are in the log" 'Could not write'
+    check "the receipt is written"      'the standby receipt exists'
+    check "exit status 76 for the launcher" '^exit status 76$' ;;
+  alone)
+    check "DriftOS switches off itself" 'switching off without it'
+    check "an ordinary exit status"     '^exit status 0$' ;;
+esac
 check "the audio loop ran, no xruns"    'audio: stopped after [1-9][0-9]* periods, 0 xruns'
+if [ "$display" = fb ]; then
+  drawn=$(tr -dc 0-9 <"$out/after-exit.txt")
+  if [ "$standby" = quit ]; then
+    if [ "$drawn" = 0 ]; then echo "ok    an ordinary exit clears the screen"
+    else echo "FAIL  an ordinary exit leaves its picture ($drawn bytes)"; status=1; fi
+  elif [ "${drawn:-0}" -gt 10000 ]; then echo "ok    the picture stays until the power goes"
+  else echo "FAIL  the screen went black before the power ($drawn bytes left)"; status=1; fi
+fi
 if [ -s "$out/$screen" ]; then echo "ok    the screen was saved ($out/$screen)"; else echo "FAIL  no screen"; status=1; fi
 exit $status

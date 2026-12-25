@@ -4,6 +4,7 @@
 // bundle as source/import-report.json, and its headline counts are MIDI-aware.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -58,6 +59,21 @@ public:
         items_.push_back({s, std::move(path), std::move(stock), std::move(mapped), std::move(rule), e});
     }
 
+    // A short sentence to show once after opening: something the user made is not there. The items have the details.
+    void notice(std::string sentence)
+    {
+        if (std::find(notices_.begin(), notices_.end(), sentence) == notices_.end())
+            notices_.push_back(std::move(sentence));
+    }
+    // A part of another app's project that is not used here, as the screen calls it.
+    void unused(std::string part)
+    {
+        if (std::find(unused_.begin(), unused_.end(), part) == unused_.end())
+            unused_.push_back(std::move(part));
+    }
+    // Both, as sentences.
+    std::vector<std::string> notices() const;
+
     const std::vector<MigrationItem>& items() const noexcept { return items_; }
     int count(Severity s) const noexcept;
     MigrationCounts counts;
@@ -75,6 +91,7 @@ public:
 
 private:
     std::vector<MigrationItem> items_;
+    std::vector<std::string> notices_, unused_;
 };
 
 // Report path prefixes, 1-based as the unit shows them: trackPath(2, 4) + " › MidiCc2Data.param4Value".

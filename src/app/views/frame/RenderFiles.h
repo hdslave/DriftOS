@@ -31,7 +31,6 @@ class RenderFiles
 {
 public:
     static constexpr const char* kNoMemory = "Not enough memory: remove samples or plug-ins from the project";
-    static constexpr const char* kStickFolder = "Samples/RenderedAudio"; // where the boot stick has its renders too
 
     struct Stick
     {
@@ -50,8 +49,8 @@ public:
     RenderFiles(const RenderFiles&) = delete;
     RenderFiles& operator= (const RenderFiles&) = delete;
 
-    // A batch of `need` bytes into `folder`, on `stick` if there is one: the disk has to have room for them, and what
-    // interrupted renders left in the folder goes.
+    // A batch of `need` bytes into `folder`, or into the player's RenderedAudio folder on `stick`: the disk has to have
+    // room for them, and what interrupted renders left in the folder goes.
     void begin(std::filesystem::path folder, std::uint64_t need, std::optional<Stick> stick = {});
     void open(std::string project, const domain::render::Job& job); // the next file; it gets its name in finish()
     bool add(std::vector<float> left, std::vector<float> right);    // false once refused

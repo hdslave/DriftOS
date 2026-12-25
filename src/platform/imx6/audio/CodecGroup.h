@@ -26,6 +26,7 @@
 #include "platform/imx6/boards/Sp16Board.h"
 #include "platform/imx6/io/CodecMap.h"
 #include "platform/imx6/io/CodecTrace.h"
+#include "platform/imx6/io/LoopRest.h"
 #include "platform/shared/audio/PlanarBuffers.h"
 
 #include <array>
@@ -50,6 +51,7 @@ struct CodecOptions
     std::string pcmTraceDirectory; // optional USB folder, written after stop
     bool auxPlaybackHeadroom = true;
     bool filterReturnHeadroom = true;
+    bool loopRest = false; // no transfers on the filter loop while nothing uses it (io/LoopRest.h)
     bool dither = false;
     float mainGain = 0.5f, phonesGain = 0.5f;
     float sendGain = 0.5f;      // FILTER SEND pack gain (−6.02 dB)
@@ -87,8 +89,11 @@ private:
     int primePlayback(Pcm& pcm) noexcept;
     int primeStreams() noexcept;
     int startStreams() noexcept;
-    int writeMain() noexcept;
-    int writePeriod(bool starting, std::int64_t periodStart = 0) noexcept;
+    int writeMain(bool early) noexcept;
+    int writePeriod(bool starting, std::int64_t periodStart = 0, bool early = false) noexcept;
+    void writeLoop(bool starting) noexcept;
+    void beginLoopRest() noexcept;
+    void endLoopRest() noexcept;
     bool recoverPeriod(int error) noexcept;
     bool writeAux(Pcm& pcm, const std::int32_t* bytes, bool starting) noexcept;
     void requestRepair(Pcm& pcm) noexcept;
@@ -121,7 +126,10 @@ private:
     base::os::Thread thread_, repairThread_;
     std::atomic<std::uint32_t> repairEpoch_{0}, groupWork_{Idle};
     int groupResult_ = 0;
-    bool sendHealthy_ = true;
+    bool sendHealthy_ = true, returnHealthy_ = true;
+    io::LoopRest loopRest_;
+    bool loopUsed_ = true; // this period's answer of the callback (with loopRest)
+    std::uint64_t loopRests_ = 0, loopRestPeriods_ = 0;
     std::atomic<bool> quit_ {false}, lost_ {false};
     std::atomic<std::uint64_t> periods_ {0}, xruns_ {0};
     std::atomic<int> mainBufferFrames_ {0};

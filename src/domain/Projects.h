@@ -1,6 +1,6 @@
 // The projects folder (PRJ-001…061; v1 services/store/ProjectStore's file side): the bundles <name>.sixteen in
-// <data>/Projects, their names (PRJ-004), listing with the modification time and the scenes with content, rename,
-// duplicate ("<name> COPY", "<name> COPY 2", …) and delete (into the trash folder, never unlinked). The open
+// app::Document::projectsDir(), their names (PRJ-004), listing with the modification time and the scenes with content,
+// rename, duplicate ("<name> COPY", "<name> COPY 2", …) and delete (into the trash folder, never unlinked). The open
 // document itself (open / save / save as) is app::Document. Blocking file I/O. The project browser scans on a worker.
 #pragma once
 
@@ -17,6 +17,7 @@
 namespace domain::projects
 {
 inline constexpr std::string_view kExtension = ".sixteen";
+// On a USB stick bundles go to the stock unit's projects folder. The folders at its root that earlier versions used:
 inline constexpr std::string_view kUsbProjectsFolder = "Projects";
 inline constexpr std::string_view kPreviousUsbProjectsFolder = "driftos-projects";
 inline constexpr std::string_view kLegacyUsbProjectsFolder = "hdslaveos-sp16-projects";

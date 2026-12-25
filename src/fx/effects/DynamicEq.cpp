@@ -707,10 +707,15 @@ void DynamicEq::process(float* left, float* right, const ProcessContext&) noexce
     output_.apply(left, right, base::kBlockFrames);
 }
 
-bool DynamicEq::needsSilentInput(const ProcessContext&) const noexcept
+bool DynamicEq::needsSilentInput(const ProcessContext& ctx) const noexcept
+{
+    return needsQuietInput(1.0e-6f, ctx);
+}
+
+bool DynamicEq::needsQuietInput(float level, const ProcessContext&) const noexcept
 {
     for (const auto& b : bands_)
-        if (b.peak > 1.0e-6f || b.change != static_cast<double>(b.targetDb()) || b.currentShape != b.shape)
+        if (b.peak > level || b.change != static_cast<double>(b.targetDb()) || b.currentShape != b.shape)
             return true;
     return false;
 }

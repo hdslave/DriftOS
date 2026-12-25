@@ -78,6 +78,9 @@ struct DecoderConfig
     int analogDeadband = 4;
     int analogEndZone = 2;
     bool powerActiveLow = true; // the power key's bit reads 0 when pressed (the hardware); false for the emulator
+    // The key's released level was seen before this link opened (the boot menu read it): held from the first frame on is
+    // then a press that came while the program was starting.
+    bool powerReleasedBefore = false;
 };
 
 // RX frame → events. Stateful (counters are cumulative, buttons and pads report levels). Reader thread only.
@@ -91,7 +94,8 @@ public:
     void setTriggers(hal::TriggerSink* triggers) noexcept { triggers_ = triggers; }
     // `frame` must have passed rxFrameOk(). The first frame is the reference for the counters; buttons, pads and pots
     // held at the first frame are reported. The POWER key is Press / Release of Control::Power once its level held
-    // 50 ms, and only after its released level was seen (a key misread as held when the link opens never fires).
+    // 50 ms, and only after its released level was seen, here or before (a key misread as held when the link opens never
+    // fires).
     void decode(const std::uint8_t* frame, std::int64_t timeNs, EventBatch& out) noexcept;
     void reset() noexcept;
     int powerLevel() const noexcept { return powerLevel_; } // the bit's raw level (−1 before the first frame)

@@ -1,12 +1,15 @@
 // UNIVERSAL PROJECT LOADING › SP-16 APP: its TRANSIENT keeps MIX as knob 5 and CLIP (0 / 1) as knob 6; here MIX is
 // knob 6 and CLIP the option (type1), and a step lock on its MIX follows MIX. What it plays differently here is in the
 // stock import's report.
+#include "model/FollowRule.h"
 #include "model/LockEnds.h"
 #include "services/interop/sp16/Importer.h"
+#include "services/interop/sp16/StepMatrix.h"
 #include "services/universal/sp16app/TristanSidecar.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -306,23 +309,169 @@ TEST_CASE("sp16app: a drum map's machine names are noted", "[universal][sp16app]
     CHECK(quiet.items().empty());
 }
 
-TEST_CASE("EMBER16: unsupported fields are reported once per feature", "[universal][sp16app][shared]")
+namespace
 {
-    const Node pattern {"PatternData0", {{"sp16appPatternLength", Var::ofInt(160)},
-                                         {"sp16appSteps", Var::ofBinary({})},
-                                         {"sp16appMutes", Var::ofInt(1)},
-                                         {"sp16appSolos", Var::ofInt(2)},
-                                         {"sp16appEuclid", Var::ofInt(3)}}, {}};
-    const Node stock {"ProjectData", {{"sp16xPluginFx0", Var::ofString("Other")},
-                                       {"sp16xPluginFx1", Var::ofString("Another")}},
-                      {{"SceneData0", {}, {pattern}}, {"sp16xBanks", {}, {}}}};
+bool reported(const MigrationReport& report, Severity severity, std::string_view key)
+{
+    return std::ranges::any_of(report.items(), [&](const auto& item) { return item.severity == severity && item.stockValue == key; });
+}
+
+// sp16appSteps: `steps` steps after 64 for each of the 16 tracks, all empty but those `fill` sets.
+template <typename Fill>
+Var laterSteps(int steps, Fill&& fill)
+{
+    std::vector<std::byte> raw;
+    for (int track = 0; track < base::kTracks; ++track)
+        for (int first = 0; first < steps; first += 64)
+        {
+            auto part = std::vector<StepRecord>(1024, StepRecord::emptyRecord());
+            for (int step = 0; step < 64; ++step)
+                fill(part[static_cast<std::size_t>(step)], track, first + step);
+            const auto bytes = encodeStepsRaw(part);
+            const auto count = static_cast<std::size_t>(std::min(64, steps - first)) * 152;
+            raw.insert(raw.end(), bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(count));
+        }
+    return Var::ofBinary(deflateZlib(raw, 6));
+}
+} // namespace
+
+TEST_CASE("EMBER16: every setting that is not used is reported once, and named for the screen", "[universal][sp16app][shared]")
+{
+    const Node pattern {"PatternData0", {{"sp16appMutes", Var::ofInt(0x10001)},
+                                         {"sp16appSolos", Var::ofInt(0x10002)},
+                                         {"sp16appEuclid", Var::ofInt(3)},
+                                         {"sp16appGen", Var::ofString("1")},
+                                         {"sp16appSeed", Var::ofString("2")},
+                                         {"sp16appRhythm", Var::ofString("0:x")},
+                                         {"sp16appMixLocks", Var::ofBinary({std::byte {1}})}}, {}};
+    const Node lfo {"LfoData", {{"sp16appMod", Var::ofString("1")}}, {}};
+    const Node pads {"ScaleSetting", {{"sp16appPadChords", Var::ofString("1")}, {"sp16appChords", Var::ofString("1")}}, {}};
+    const Node control {"MidiCc1Data", {{"sp16Param1Guide", Var::ofString("Synth")}, {"sp16Param1Bind", Var::ofString("3,1,2,0,16383,0,0")}}, {}};
+    const Node track {"TrackData0", {{"sp16xPluginFx", Var::ofString("org.test.fx")}, {"sp16Guide", Var::ofString("Guide")}},
+                      {lfo, pads, {"MidiTrackData", {}, {control}}}};
+    const Node played {"Sp16xPatternData16", {}, {{"PlaybackData", {{"audioSourceUrl", Var::ofString("$Int0/%Smp/a.wav")}}, {}}}};
+    const Node opened {"Sp16xPatternData17", {{"Steps", Var::ofBinary(emptySteps())}}, {}}; // empty: nothing to miss
+    const Node further {"Sp16xSceneData16", {}, {{"TrackData0", {}, {{"PlaybackData", {{"audioSourceUrl", Var::ofString("x.wav")}}, {}}}}}};
+    const Node ribbon {"RibbonData", {}, {{"Item", {{"sp16Target", Var::ofInt(3)}}, {}}}};
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}, {"sp16appXyRoute", Var::ofString("1")},
+                                      {"sp16xBanks", Var::ofBinary({std::byte {1}})}, {"sp16xSceneIndex", Var::ofInt(17)},
+                                      {"sp16appNewThing", Var::ofInt(1)}},
+                      {{"SceneData0", {{"sp16xImportFollow", Var::ofString("1")}}, {pattern, track, played, opened}}, further, ribbon}};
     auto project = model::newProject();
     MigrationReport report;
     for (int pass = 0; pass < 2; ++pass)
         restoreTristanInline(stock, *project, &report);
-    CHECK(report.count(Severity::Lost) == 7);
-    for (const auto* key : {"sp16appPatternLength", "sp16appSteps", "sp16appMutes", "sp16appSolos", "sp16appEuclid",
-                            "sp16xPluginFx", "sp16xBanks"})
-        CHECK(report.toText().find(key) != std::string::npos);
+    for (const auto* key : {"sp16appMutes", "sp16appSolos", "sp16appEuclid", "sp16appGen", "sp16appSeed", "sp16appRhythm",
+                            "sp16appMixLocks", "sp16appMod", "sp16appChords", "sp16appPadChords", "sp16appXyRoute", "sp16Target",
+                            "sp16xBanks", "Sp16xSceneData", "Sp16xPatternData", "sp16xPluginFx", "sp16ParamBind",
+                            "sp16appNewThing"})
+    {
+        INFO(key);
+        CHECK(reported(report, Severity::Lost, key));
+        CHECK(std::ranges::count(report.items(), std::string(key), &MigrationItem::stockValue) == 1);
+    }
+    for (const auto* key : {"sp16Guide", "sp16ParamGuide", "sp16xSceneIndex", "sp16xImportFollow"}) // labels and places in the app
+        CHECK(reported(report, Severity::Info, key));
     CHECK(report.toText().find("step word 25") == std::string::npos);
+    const auto notices = report.notices();
+    REQUIRE(notices.size() == 1);
+    CHECK(notices[0].starts_with("EMBER16 settings that DriftOS does not use: "));
+    CHECK(notices[0].find(" more.") != std::string::npos);
+    CHECK(notices[0].size() < 180);
+
+    // A project without any of them says nothing.
+    MigrationReport quiet;
+    restoreTristanInline({"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {}}}}, *project, &quiet);
+    CHECK(quiet.items().empty());
+    CHECK(quiet.notices().empty());
+}
+
+TEST_CASE("EMBER16: the steps after 64 are read, up to step 128", "[universal][sp16app]")
+{
+    const auto fill = [](StepRecord& r, int track, int step) {
+        if (track == 2 && (step == 0 || step == 40 || step == 70))
+        {
+            r.trigger = track;
+            r.value2 = 64 + step;
+            if (step == 40)
+                r.slots[0].value22 = 700, r.slots[0].empty = false; // pitch, in cents
+        }
+    };
+    const auto pattern = [&](int length, int steps) {
+        return Node {"PatternData0", {{"Length", Var::ofInt(64)}, {"sp16appPatternLength", Var::ofInt(length)},
+                                      {"sp16appSteps", laterSteps(steps, fill)}, {"Steps", Var::ofBinary(emptySteps())}}, {}};
+    };
+    auto stock = project({pattern(128, 64), {"TrackData2", {{"trackMode", Var::ofString("Sample")}}, {}}});
+    auto imported = importTree(stock);
+    REQUIRE(imported);
+    CHECK(imported->project->scenes[0].patterns[0].length == 64); // what stock firmware plays
+    MigrationReport report;
+    REQUIRE(restoreTristanInline(stock, *imported->project, &report) >= 2);
+    const auto& read = imported->project->scenes[0].patterns[0];
+    CHECK(read.length == 128);
+    CHECK_FALSE(read.cells[2][64].empty());
+    CHECK_FALSE(read.cells[2][104].empty());
+    CHECK(read.cells[2][65].empty());
+    CHECK(read.cells[1][64].empty());
+    REQUIRE(read.lock(104, 2, model::LockSlot::Pitch) != nullptr);
+    CHECK(read.lock(104, 2, model::LockSlot::Pitch)->value == Catch::Approx(7.0));
+    CHECK(report.notices().empty());
+    const auto once = read;
+    restoreTristanInline(stock, *imported->project, &report);
+    CHECK(read == once);
+
+    // 256 steps: a pattern ends at 128 here, and the screen says so.
+    stock = project({pattern(256, 192)});
+    imported = importTree(stock);
+    REQUIRE(imported);
+    MigrationReport cut;
+    restoreTristanInline(stock, *imported->project, &cut);
+    CHECK(imported->project->scenes[0].patterns[0].length == 128);
+    REQUIRE(cut.notices().size() == 1);
+    CHECK(cut.notices()[0].find("pattern bars 9–16") != std::string::npos);
+}
+
+TEST_CASE("EMBER16: an effect of FX3 keeps its options, and an unknown one is reported", "[universal][sp16app]")
+{
+    const Node filter {"InsertFx2", {{"effectType", Var::ofString("FxType_MultiModeFilter")}, {"bType1", Var::ofString("FilterTypeHighPass")},
+                                     {"bType2", Var::ofString("FilterOrder4")}, {"params", knobs({0.5, 0.5, 0.5, 0.5, 0.5, 1.0})}}, {}};
+    const Node duck {"InsertFx2", {{"effectType", Var::ofString("FxType_Ducker")}, {"bType1", Var::ofString("SourceTrack5")}}, {}};
+    const Node future {"InsertFx2", {{"effectType", Var::ofString("Sp16Future")}}, {}};
+    const auto stock = project({{"TrackData0", {}, {filter}}, {"TrackData1", {}, {duck}}, {"TrackData2", {}, {future}}});
+    auto imported = importTree(stock);
+    REQUIRE(imported);
+    MigrationReport report;
+    restoreTristanInline(stock, *imported->project, &report);
+    const auto& tracks = imported->project->scenes[0].tracks;
+    CHECK(tracks[0].insertFx[2].type == model::EffectType::MultiModeFilter);
+    CHECK(tracks[0].insertFx[2].type1 == 1);
+    CHECK(tracks[0].insertFx[2].type2 == 1);
+    CHECK(tracks[1].insertFx[2].type1 == 4);
+    CHECK(tracks[2].insertFx[2].type == model::EffectType::Off);
+    CHECK(reported(report, Severity::Lost, "Sp16Future"));
+    CHECK(report.notices().size() == 1);
+}
+
+TEST_CASE("EMBER16: motion and follow actions without a place here are reported", "[universal][sp16app]")
+{
+    // Two lanes of one point: PITCH, and a knob of FX1.
+    std::vector<std::byte> motion {std::byte {'M'}, std::byte {1}};
+    for (const int id : {10, 105})
+        for (const int b : {0, id, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0})
+            motion.push_back(static_cast<std::byte>(b));
+    model::FollowRule rule;
+    rule.action = model::FollowAction::Goto;
+    const auto packed = static_cast<std::uint32_t>(model::packFollow(rule)) | 20u << 24;
+    const auto stock = project({{"PatternData0", {{"sp16appMotion", Var::ofBinary(motion)},
+                                                 {"sp16xFollow", Var::ofInt(static_cast<int>(packed))}}, {}}});
+    auto imported = importTree(stock);
+    REQUIRE(imported);
+    MigrationReport report;
+    restoreTristanInline(stock, *imported->project, &report);
+    CHECK(imported->project->scenes[0].tracks[0].motion.size() == 1);
+    CHECK(reported(report, Severity::Lost, "sp16appMotion"));
+    CHECK(reported(report, Severity::Lost, "sp16xFollow"));
+    REQUIRE(report.notices().size() == 1);
+    CHECK(report.notices()[0].find("some recorded motion") != std::string::npos);
+    CHECK(report.notices()[0].find("follow actions to banks B–D") != std::string::npos);
 }

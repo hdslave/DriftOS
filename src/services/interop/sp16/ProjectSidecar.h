@@ -39,6 +39,11 @@ Result<std::vector<std::byte>> packageSidecar(std::span<const std::byte> bytes, 
 Result<std::vector<std::byte>> editedSidecar(std::span<const std::byte> bytes, const Node& package, const Node& saved,
                                              const InCommon& least, InCommon* found = nullptr);
 
+// `settings` with the stock project they were made for. When another app saves the package, its edits are then told from
+// what was there before, and only what was edited changes. Left out when it would pass the size limit.
+std::vector<std::byte> withPackagedTree(std::vector<std::byte> settings, const Node& package);
+bool hasPackagedTree(std::span<const std::byte> settings);
+
 // Makes the changes that a save in stock firmware brings without an edit.
 void asStockSaves(model::Project& project);
 // The same text for a stock project before and after such a save, and the one a sidecar was made for ("" = none).
@@ -56,9 +61,10 @@ struct ProjectExtras
 };
 
 // Apply verified extras against the archived tree before sample paths change. The native sidecar takes
-// precedence over its inline copy. Other apps' sidecars can coexist with the inline copy. When the stock project was
-// edited since, only the notes of untouched steps get their values back; never from another project's sidecar
-// (`sameProject` false).
+// precedence over its inline copy. Other apps' sidecars can coexist with the inline copy. When EMBER16 saved the project
+// since, its edits are merged with the inline copy, or with the copy EMBER16 keeps in its own sidecar. Otherwise, when
+// the stock project was edited since, only the notes of untouched steps get their values back; never from another
+// project's sidecar (`sameProject` false). What could not be kept is in the report, with a short sentence for the screen.
 ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
                                    MigrationReport& report, bool sameProject = true);
 bool isDriftSidecar(std::span<const std::byte> bytes);

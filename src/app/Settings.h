@@ -34,5 +34,14 @@ void mergeEnvironment(std::span<const std::pair<std::string, std::string>> vars,
 // Merges the process environment, with the custom boot id first and the old app prefix as a fallback.
 void mergeSettingsEnvironment(hal::PlatformSettings& out);
 
+// UTILITY › AUDIO › SP-16 AUDIO › BUFFER SIZE: what the SP-16's codecs are asked for, in the setting's order. The
+// first is the default. The engine renders 64 frames at a time, so there is no smaller period.
+struct CodecBuffer
+{
+    int frames = 64, periods = 2;
+};
+inline constexpr CodecBuffer kCodecBuffers[] = {{64, 2}, {64, 3}, {128, 2}, {128, 3}};
+CodecBuffer codecBuffer(float setting) noexcept; // an unknown value: the default
+
 const char* usage() noexcept;
 } // namespace app

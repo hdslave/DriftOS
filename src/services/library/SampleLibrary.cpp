@@ -2,6 +2,7 @@
 #include "services/library/SampleLibrary.h"
 
 #include "base/FileOrder.h"
+#include "base/Names.h"
 #include "base/os/File.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/library/AudioFile.h"
@@ -178,8 +179,11 @@ std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPa
     return out;
 }
 
-void searchFolder(const fs::path& folder, const std::string& aliasPath, bool removable, std::string_view text,
-                  std::vector<Entry>& out, std::size_t maxResults, int depth, std::stop_token stop)
+// A folder that is a location itself is searched there only, so a file is found once. A project's own copies are not
+// the library's: its folder is not searched.
+void searchFolder(const std::vector<Location>& locations, const fs::path& folder, const std::string& aliasPath,
+                  bool removable, std::string_view text, std::vector<Entry>& out, std::size_t maxResults, int depth,
+                  std::stop_token stop)
 {
     if (depth > SampleLibrary::kMaxSearchDepth)
         return;
@@ -187,10 +191,19 @@ void searchFolder(const fs::path& folder, const std::string& aliasPath, bool rem
     {
         if (stop.stop_requested() || out.size() >= maxResults)
             return;
+        const auto path = folder / item.name;
         if (item.folder)
-            searchFolder(folder / item.name, aliasPath + "/" + item.name, removable, text, out, maxResults, depth + 1, stop);
+        {
+            if (! endsWithNoCase(item.name, ".sixteen") && std::ranges::none_of(locations, [&](const Location& l) {
+                    return l.root == path || (l.root == folder && std::ranges::any_of(l.notSearched, [&](auto name) {
+                                                  return base::sameName(name, item.name);
+                                              }));
+                }))
+                searchFolder(locations, path, aliasPath + "/" + item.name, removable, text, out, maxResults, depth + 1,
+                             stop);
+        }
         else if (isAudioFileName(item.name) && containsNoCase(item.name, text))
-            out.push_back(fileEntry(folder / item.name, aliasPath + "/" + item.name, removable, true));
+            out.push_back(fileEntry(path, aliasPath + "/" + item.name, removable, true));
     }
 }
 
@@ -198,6 +211,34 @@ bool isDir(const fs::path& p)
 {
     std::error_code ec;
     return fs::is_directory(p, ec);
+}
+
+// The folders that `rest` of the library stands for, the newest first.
+std::vector<fs::path> libraryFolders(const Location& library, const std::string& rest)
+{
+    std::vector<fs::path> out {below(library.root, rest)};
+    for (const auto& root : library.olderRoots)
+        out.push_back(below(root, rest));
+    std::erase_if(out, [](const fs::path& folder) { return ! isDir(folder); });
+    return out;
+}
+
+// A name that a newer folder of the library has too means the file there: the older one is left out.
+void dropReplaced(const Location& library, std::vector<Entry>& entries)
+{
+    SampleRoots roots;
+    roots.library = library.root;
+    roots.olderLibraries = library.olderRoots;
+    std::erase_if(entries, [&](const Entry& e) {
+        return e.aliasPath.starts_with(kLibPrefix) && resolveSamplePath(e.aliasPath, roots) != e.file;
+    });
+}
+
+Entry libraryEntry(std::string name, const std::vector<fs::path>& folders, std::string aliasPath)
+{
+    auto e = folderEntry(std::move(name), folders.front(), std::move(aliasPath), false);
+    e.older.assign(folders.begin() + 1, folders.end());
+    return e;
 }
 } // namespace
 
@@ -213,7 +254,7 @@ void sortEntries(std::vector<Entry>& entries, SortOrder sort)
     });
 }
 
-base::Result<void> SampleLibrary::setRoot(const fs::path& root, bool userFoldersElsewhere)
+base::Result<void> SampleLibrary::setRoot(const fs::path& root, bool userFoldersElsewhere, std::vector<fs::path> older)
 {
     for (const std::string_view sub : kLayout)
     {
@@ -225,7 +266,7 @@ base::Result<void> SampleLibrary::setRoot(const fs::path& root, bool userFolders
             return base::Error {"Cannot create the library folder", (root / sub).string()};
     }
     root_ = root;
-    addLocation({std::string(kLibPrefix), root, {}, false, false});
+    addLocation({std::string(kLibPrefix), root, {}, false, false, std::move(older)});
     return {};
 }
 
@@ -260,7 +301,7 @@ bool SampleLibrary::setRemovable(std::vector<Location> volumes)
     const bool same = next.size() == locations_.size() &&
                       std::equal(next.begin(), next.end(), locations_.begin(), [](const Location& a, const Location& b) {
                           return a.alias == b.alias && a.root == b.root && a.removable == b.removable &&
-                                 a.readOnly == b.readOnly;
+                                 a.readOnly == b.readOnly && a.olderRoots == b.olderRoots;
                       });
     locations_ = std::move(next);
     return ! same;
@@ -279,7 +320,7 @@ std::optional<fs::path> SampleLibrary::resolve(std::string_view aliasPath) const
     const Location* l = findLocation(split->first);
     if (l == nullptr)
         return std::nullopt;
-    return below(l->root, split->second);
+    return split->second.empty() ? l->root : resolveSamplePath(aliasPath, roots());
 }
 
 std::optional<std::string> SampleLibrary::aliasPathOf(const fs::path& f) const
@@ -287,7 +328,7 @@ std::optional<std::string> SampleLibrary::aliasPathOf(const fs::path& f) const
     SampleRoots r;
     for (const auto& l : locations_)
         if (l.alias == kLibPrefix)
-            r.library = l.root;
+            r.library = l.root, r.olderLibraries = l.olderRoots;
         else if (std::string_view(l.alias).substr(0, kExtPrefix.size()) == kExtPrefix)
             r.externals[l.alias.substr(kExtPrefix.size())] = l.root;
     const std::string p = modelPathOf(f, r);
@@ -300,9 +341,16 @@ SampleRoots SampleLibrary::roots() const
 {
     SampleRoots r;
     r.library = root_;
+    if (const auto* library = findLocation(kLibPrefix))
+        r.olderLibraries = library->olderRoots;
     for (const auto& l : locations_)
         if (std::string_view(l.alias).substr(0, kExtPrefix.size()) == kExtPrefix)
-            r.externals[l.alias.substr(kExtPrefix.size())] = l.root;
+        {
+            const auto name = l.alias.substr(kExtPrefix.size());
+            r.externals[name] = l.root;
+            if (! l.olderRoots.empty())
+                r.olderExternals[name] = l.olderRoots;
+        }
     return r;
 }
 
@@ -311,39 +359,58 @@ bool SampleLibrary::isReadOnly(const fs::path& f) const
     const Location* owner = nullptr;
     std::size_t ownerDepth = 0;
     const auto file = f.lexically_normal();
-    for (const auto& location : locations_)
-    {
-        if (location.root.empty())
-            continue;
-        const auto root = location.root.lexically_normal();
+    const auto claim = [&](const Location& location, const fs::path& folder) {
+        if (folder.empty())
+            return;
+        const auto root = folder.lexically_normal();
         const auto rel = file.lexically_relative(root);
         if (rel.empty() || *rel.begin() == "..")
-            continue;
+            return;
         const auto depth = static_cast<std::size_t>(std::distance(root.begin(), root.end()));
         if (! owner || depth > ownerDepth || (depth == ownerDepth && location.readOnly))
         {
             owner = &location;
             ownerDepth = depth;
         }
+    };
+    for (const auto& location : locations_)
+    {
+        claim(location, location.root);
+        if (location.alias == kLibPrefix)
+            for (const auto& older : location.olderRoots)
+                claim(location, older);
     }
     return owner && owner->readOnly;
 }
 
-std::optional<std::size_t> SampleLibrary::countChildren(const fs::path& folder, bool libraryRoot)
+std::optional<std::size_t> SampleLibrary::countChildren(const fs::path& folder, bool libraryRoot,
+                                                        std::span<const fs::path> older)
 {
     if (libraryRoot)
     {
         if (! isDir(folder))
             return {};
-        return std::count_if(std::begin(kAudioFolders), std::end(kAudioFolders),
-                             [&](const char* name) { return isDir(folder / name); });
+        return std::count_if(std::begin(kAudioFolders), std::end(kAudioFolders), [&](const char* name) {
+            return isDir(folder / name) ||
+                   std::ranges::any_of(older, [&](const fs::path& root) { return isDir(root / name); });
+        });
     }
     std::size_t count = 0;
-    if (! visitFolder(folder, [&](const DirItem& item) {
-            if (item.folder || isAudioFileName(item.name))
+    std::vector<fs::path> newer;
+    const auto add = [&](const fs::path& from) {
+        const bool read = visitFolder(from, [&](const DirItem& item) {
+            std::error_code ec;
+            if ((item.folder || isAudioFileName(item.name)) &&
+                std::ranges::none_of(newer, [&](const fs::path& other) { return fs::exists(other / item.name, ec); }))
                 ++count;
-        }))
+        });
+        newer.push_back(from);
+        return read;
+    };
+    if (! add(folder))
         return {};
+    for (const auto& other : older)
+        (void) add(other);
     return count;
 }
 
@@ -356,9 +423,13 @@ std::vector<Entry> SampleLibrary::listIn(const std::vector<Location>& locations,
         for (const auto& l : locations) // locations keep their order: library first
         {
             // On a boot stick the library only has folders that an earlier version filled (setRoot).
-            if (l.alias == kLibPrefix && locations.size() > 1 && countChildren(l.root, true) == 0)
+            if (l.alias == kLibPrefix && locations.size() > 1 && countChildren(l.root, true, l.olderRoots) == 0)
+                continue;
+            if (l.alias != kLibPrefix && ! l.removable && ! isDir(l.root)) // made by the first save into it
                 continue;
             out.push_back(folderEntry(displayName(l), l.root, l.alias, l.removable));
+            if (l.alias == kLibPrefix)
+                out.back().older = l.olderRoots;
         }
         return out;
     }
@@ -371,8 +442,20 @@ std::vector<Entry> SampleLibrary::listIn(const std::vector<Location>& locations,
     if (l->alias == kLibPrefix && split->second.empty()) // only the audio folders of the library root
     {
         for (const char* sub : kAudioFolders)
-            if (isDir(l->root / sub))
-                out.push_back(folderEntry(sub, l->root / sub, std::string(aliasPath) + "/" + sub, false));
+            if (const auto folders = libraryFolders(*l, sub); ! folders.empty())
+                out.push_back(libraryEntry(sub, folders, std::string(aliasPath) + "/" + sub));
+        return out;
+    }
+    if (l->alias == kLibPrefix && ! l->olderRoots.empty())
+    {
+        for (const auto& folder : libraryFolders(*l, split->second))
+            for (auto& e : listFolder(folder, std::string(aliasPath), false, sort, stop))
+                out.push_back(std::move(e));
+        dropReplaced(*l, out);
+        for (auto& e : out)
+            if (e.folder)
+                e = libraryEntry(e.name, libraryFolders(*l, split->second + "/" + e.name), e.aliasPath);
+        sortEntries(out, sort);
         return out;
     }
     const fs::path folder = below(l->root, split->second);
@@ -395,11 +478,13 @@ std::vector<Entry> SampleLibrary::searchIn(const std::vector<Location>& location
         if (l.alias == kLibPrefix)
         {
             for (const char* sub : kAudioFolders)
-                if (isDir(l.root / sub))
-                    searchFolder(l.root / sub, l.alias + "/" + sub, l.removable, text, out, maxResults, 0, stop);
+                for (const auto& folder : libraryFolders(l, sub))
+                    searchFolder(locations, folder, l.alias + "/" + sub, l.removable, text, out, maxResults, 0, stop);
+            if (! l.olderRoots.empty())
+                dropReplaced(l, out);
         }
         else if (isDir(l.root))
-            searchFolder(l.root, l.alias, l.removable, text, out, maxResults, 0, stop);
+            searchFolder(locations, l.root, l.alias, l.removable, text, out, maxResults, 0, stop);
     }
     sortEntries(out, SortOrder::AToZ);
     return out;

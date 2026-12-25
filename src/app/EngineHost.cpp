@@ -20,6 +20,8 @@ namespace
 constexpr engine::OutPort kPairs[] = {engine::OutPort::Main,  engine::OutPort::Out34,  engine::OutPort::Out56,
                                       engine::OutPort::Out78, engine::OutPort::Phones, engine::OutPort::FilterSend};
 constexpr int kDesktopPairs = 4;
+// The unit's whole UI snapshots, 172 a second: almost three for each frame of its 60 Hz screen.
+constexpr int kFeedFrames = 4 * engine::kBlockFrames;
 constexpr engine::OutPort kMainPhones[] = {engine::OutPort::Main, engine::OutPort::Phones};
 } // namespace
 
@@ -39,7 +41,10 @@ EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, Chann
     config.sampleRate = base::kEngineRate;
     config.fxSleep = unit_;
     if (unit_)
+    {
         config.fxInstances = fx::Instances::OnDemand; // retain only the types a project is using or preparing
+        config.feedFrames = kFeedFrames;
+    }
     if (std::abs(rate - base::kEngineRate) > 0.5)
         APP_LOG_WARN("engine", "the device runs at %.0f Hz, the engine at %.0f Hz: pitch and tempo are off until the "
                                "device rate converter exists",

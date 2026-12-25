@@ -2,14 +2,17 @@
 
 #include "app/SettingsValues.h"
 #include "base/Log.h"
+#include "base/StickFolders.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
 #include "base/os/Thread.h"
+#include "base/os/Time.h"
 #include "base/threads/Spawn.h"
 #include "model/Project.h"
 #include "services/store/AtomicWriter.h"
 #include "services/store/Bundle.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <memory>
@@ -76,6 +79,9 @@ Document::Document(Config config)
                        .threads = config_.threads,
                        .recordUntitled = [this] { return resume_.recordUntitled(); }})
 {
+    if (const auto& stick = config_.bootUsbRoot; ! stick.empty())
+        stickProjects_ = {base::stick::player(stick, base::stick::kProjects),
+                          base::stick::listed(stick, base::stick::kProjects)};
     bus_.history().setMaxEntries(edit::UndoStack::kAppMaxEntries);
     autosave_.setEnabled(config_.autosave);
     autosave_.onWritten = [this](const base::Result<void>& r)
@@ -187,13 +193,27 @@ void Document::imported(TemporaryFolder folder, fs::path bundle)
     autosave_.setImport(name_, importedBundle_);
 }
 
+std::vector<fs::path> Document::projectFolders() const
+{
+    auto folders = stickProjects_;
+    if (! folders.empty())
+        for (const auto& data : config_.olderData)
+            folders.push_back(data / base::stick::kProjects);
+    folders.push_back(dataProjectsDir());
+    return folders;
+}
+
+bool Document::isIn(const fs::path& bundle, const std::vector<fs::path>& folders)
+{
+    const auto folder = bundle.parent_path().lexically_normal();
+    return std::ranges::any_of(folders, [&](const fs::path& f) { return f.lexically_normal() == folder; });
+}
+
 std::optional<Document::UsbVolume> Document::externalVolume(const fs::path& bundle, bool available) const
 {
-    const auto folder = bundle.parent_path();
-    const auto normalized = folder.lexically_normal();
-    if (bundle.empty() || normalized == projectsDir().lexically_normal() ||
-        normalized == previousProjectsDir().lexically_normal())
+    if (bundle.empty() || isIn(bundle, projectFolders()))
         return std::nullopt;
+    const auto folder = bundle.parent_path();
     UsbVolume volume {folder, std::nullopt};
     if (available)
         if (auto directory = base::os::OpenDirectory::open(folder.string()))
@@ -250,7 +270,7 @@ std::string Document::recoveryWarning() const
 // the boot menu, projectsDir() is another mount.
 std::string Document::keepSetAside(const fs::path& copy) const
 {
-    const auto folder = previousProjectsDir();
+    const auto folder = dataProjectsDir();
     std::error_code ec;
     fs::create_directories(folder, ec);
     std::string name = "Recovered";
@@ -271,13 +291,13 @@ std::vector<std::string> Document::start(double nowMs)
     std::vector<std::string> log;
     startedMs_ = nowMs;
     std::error_code ec;
-    fs::create_directories(projectsDir(), ec);
-    store::AtomicWriter::recoverLeftovers(projectsDir()); // a save the last session did not finish
-    if (previousProjectsDir() != projectsDir())
-        store::AtomicWriter::recoverLeftovers(previousProjectsDir());
+    if (config_.bootUsbRoot.empty()) // on the stick the first save makes it
+        fs::create_directories(projectsDir(), ec);
+    for (const auto& folder : projectFolders())
+        store::AtomicWriter::recoverLeftovers(folder); // a save the last session did not finish
     for (const auto& copies : {systemDir() / "autosave", systemDir() / "autosave" / "untitled"})
         store::AtomicWriter::recoverLeftovers(copies); // cut off while it replaced a copy
-    const auto d = resume_.atStartup(config_.resume);
+    const auto d = resume_.atStartup(config_.resume, projectFolders());
     startNotice_ = d.message;
     if (! d.setAside.empty())
         startNotice_ += keepSetAside(d.setAside);
@@ -294,7 +314,9 @@ std::vector<std::string> Document::start(double nowMs)
     }
     if (auto r = resume_.beginLoad(); ! r)
         log.push_back(r.error().message);
+    const auto openingNs = base::os::monotonicNs();
     auto opened = store::openBundle(d.source);
+    const auto openedNs = base::os::monotonicNs();
     resume_.endLoad(opened.ok());
     if (! opened)
     {
@@ -315,6 +337,9 @@ std::vector<std::string> Document::start(double nowMs)
     auto manifest = volume ? store::bundleManifestId(d.source) : std::string {};
     target(d.identity, std::move(volume), std::move(manifest)); // before loading $Bundle samples
     bus_.replaceProject(std::move(opened.value().project));
+    APP_LOG_INFO("doc", "read in %lld ms, handed to the engine in %lld ms",
+                 static_cast<long long>((openedNs - openingNs) / 1'000'000),
+                 static_cast<long long>((base::os::monotonicNs() - openedNs) / 1'000'000));
     selection_ = d.selection;
     log.push_back("resumed " + (d.identity.empty() ? name_ : d.identity.string()));
     if (d.identity.empty())
@@ -440,21 +465,19 @@ void Document::newProject()
 base::Result<void> Document::open(const fs::path& bundle)
 {
     waitForSave();
-    auto prepared = readProject(bundle, projectsDir(), previousProjectsDir());
+    auto prepared = readProject(bundle, projectFolders());
     return prepared ? applyOpen(std::move(prepared).value()) : prepared.error();
 }
 
-base::Result<Document::PreparedOpen> Document::readProject(const fs::path& bundle, const fs::path& projectsDir,
-                                                           const fs::path& previousProjectsDir)
+base::Result<Document::PreparedOpen> Document::readProject(const fs::path& bundle,
+                                                           const std::vector<fs::path>& ownFolders)
 {
     std::optional<UsbVolume> volume;
     std::optional<base::os::OpenDirectory> directory;
     auto path = bundle;
-    const auto folder = bundle.parent_path();
-    const auto normalized = folder.lexically_normal();
-    if (! bundle.empty() && normalized != projectsDir.lexically_normal() &&
-        normalized != previousProjectsDir.lexically_normal())
+    if (! bundle.empty() && ! isIn(bundle, ownFolders))
     {
+        const auto folder = bundle.parent_path();
         auto parent = base::os::OpenDirectory::open(folder.string());
         if (! parent)
             return parent.error();
@@ -807,9 +830,9 @@ void Document::sampleLinksUpdated(const fs::path& bundle, const std::string& bef
     unknownValues_[0] = 0; // scene chunks were carried over unchanged
 }
 
-base::Result<void> Document::prepareStandby()
+base::Result<void> Document::prepareStandby(bool powerOff)
 {
-    if (fileEditInProgress_)
+    if (fileEditInProgress_ && ! powerOff)
         return base::Result<void>::failure("A file operation is still in progress");
     waitForSave(); // a failed save stays unsaved: written below
     endAutosave();

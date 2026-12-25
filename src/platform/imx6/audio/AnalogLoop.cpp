@@ -53,18 +53,18 @@ void Imx6AnalogLoop::setLimiter(bool on)
         lastLimiter_ = on ? 1 : 0;
 }
 
-void Imx6AnalogLoop::setHighpassCv(std::uint16_t value)
+bool Imx6AnalogLoop::setHighpassCv(std::uint16_t value)
 {
     if (dacFailed_)
-        return;
+        return true; // given up: another try changes nothing
     const unsigned code = value > 1023 ? std::min<unsigned>(value, io::kDacMax) : io::hpCutoffDacCode(value);
     if (lastCode_ == static_cast<int>(code))
-        return;
+        return true;
     if (dacFd_ < 0 && (dacFd_ = ::open(dacPath_.c_str(), O_WRONLY | O_CLOEXEC)) < 0)
     {
         dacFailed_ = true;
         APP_LOG_WARN("afs", "hp cutoff: cannot open %s: %s", dacPath_.c_str(), std::strerror(errno));
-        return;
+        return true;
     }
     const unsigned char bytes[2] = {static_cast<unsigned char>(code & 0xFF),
                                     static_cast<unsigned char>((code >> 8) & 0x0F)}; // lint-ok: the DAC word's 12-bit high nibble
@@ -75,9 +75,10 @@ void Imx6AnalogLoop::setHighpassCv(std::uint16_t value)
             dacFailed_ = true;
             APP_LOG_WARN("afs", "hp cutoff: %s keeps failing: %s", dacPath_.c_str(), std::strerror(errno));
         }
-        return;
+        return dacFailed_;
     }
     dacErrors_ = 0;
     lastCode_ = static_cast<int>(code);
+    return true;
 }
 } // namespace platform::imx6

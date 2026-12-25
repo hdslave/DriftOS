@@ -41,6 +41,7 @@
 // this host's libraries, the binaries the slots run, and the states as the user hears them now.
 #pragma once
 
+#include "app/ChangeGate.h"
 #include "app/PluginPresets.h"
 #include "domain/Recorder.h"
 #include "domain/Render.h"
@@ -101,7 +102,7 @@ public:
         bool background = true;                                              // scan on a worker thread
         std::uint32_t autosaveMs = 2000;                                     // how often changed states are written
         std::string installFolder;                                           // shown where to put .clap files
-        std::string presetsFolder; // the user presets' root (<shared>/Presets/Plugins; "" = none can be saved)
+        presets::Root presetsFolder; // the user presets' root (app/PresetsRoot.h, "Plugins")
         std::string sessionFolder; // the session store ("" = one in the temp directory: tools, tests)
         // The open project's autosave copy (null or empty: none). It holds the recordings of frozen tracks that the
         // project's own bundle may lack (frozen since its last SAVE, then restored from the copy).
@@ -305,6 +306,7 @@ private:
     Notice notice_;
     std::uint64_t project_; // the bus's generation the slots were reconciled with
     std::unique_ptr<plugin::clap::LibraryLoader> loader_; // paced loading (Options::pacedLoading)
+    ChangeGate<5> reconcileGate_;                         // reconcile() walks every plug-in place of every scene
     int mountsLeft_ = 0;                                  // of this frame's reconcile (Options::mountsPerFrame)
     std::vector<plugin::clap::ParamValue> moved_;         // takeMotion()'s
     struct TrackInstrument;

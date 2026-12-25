@@ -4,10 +4,15 @@
 // REPLACE; rename follows the slot; delete removes the file; a list made for another effect is refused.
 #include "app/FxPresetSource.h"
 
+#include "app/ModelParamSource.h"
 #include "base/FxSlot.h"
 #include "domain/FxEdits.h"
 #include "domain/FxPresets.h"
 #include "edit/CommandBus.h"
+#include "gui/core/Shell.h"
+#include "gui/screens/Screens.h"
+#include "gui/widgets/Message.h"
+#include "gui/widgets/PresetBrowser.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -102,6 +107,60 @@ TEST_CASE("app: an FX slot's presets: card, list, load, modified", "[app][preset
     rig.track = 6;
     CHECK_FALSE(rig.source.load(token, 0, message));
     CHECK(message == "Effect selection changed");
+}
+
+TEST_CASE("app: the PRESETS browser says when an older preset of the same name comes up", "[app][presets]")
+{
+    Rig rig;
+    const auto dir = rig.dir.string();
+    const presets::PresetFiles older(dir + "/older", "effect", presets::PresetFiles::Folder::Plain);
+    app::FxPresetSource source(rig.bus, presets::Root {dir + "/new", dir + "/older"}, 0,
+                               [&](int& s, int& t) { s = rig.scene, t = rig.track; });
+    REQUIRE(domain::selectFxType(rig.bus, 0, 0, 5, EffectType::InsertDelay));
+    const presets::PresetFiles newer(dir + "/new", "effect", presets::PresetFiles::Folder::Plain);
+    for (const auto* name : {"Dub", "Wide"})
+    {
+        REQUIRE(older.save("delay", name, "old", false).value());
+        REQUIRE(newer.save("delay", name, "new", false).value());
+    }
+
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    const int pattern = 0;
+    app::ModelParamSource values(rig.bus, &pattern);
+    std::string toast;
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &values, .log = [&](const std::string& line) {
+        if (line.starts_with("TOAST "))
+            toast = line.substr(6);
+    }});
+    gui::openPresetBrowser(shell, &source);
+    auto* browser = dynamic_cast<gui::PresetBrowser*>(shell.topPopup());
+    REQUIRE(browser != nullptr);
+    const auto erase = [&](std::string_view name) {
+        browser->select(Rig::indexOf(browser->items(), name));
+        browser->act(gui::PresetBrowser::Action::Delete);
+        auto* sure = dynamic_cast<gui::Message*>(shell.topPopup());
+        REQUIRE(sure != nullptr);
+        sure->press(1);
+        gui::DrawList dl;
+        shell.frame(dl, 1000);
+    };
+    erase("Dub");
+    CHECK(toast == "Deleted Dub. An older Dub is in the list now");
+    CHECK(older.exists("delay", "Dub")); // the user's file: not deleted unseen
+    CHECK(Rig::indexOf(browser->items(), "Dub") >= 0);
+    erase("Dub");
+    CHECK(toast == "Deleted Dub");
+    CHECK(Rig::indexOf(browser->items(), "Dub") < 0);
+
+    browser->select(Rig::indexOf(browser->items(), "Wide"));
+    browser->act(gui::PresetBrowser::Action::Rename);
+    shell.textKey(gui::TextKey::End);
+    shell.typeText(" 2");
+    shell.textKey(gui::TextKey::Return);
+    CHECK(toast == "Renamed to Wide 2. An older Wide is in the list now");
+    CHECK(newer.exists("delay", "Wide 2"));
 }
 
 TEST_CASE("app: an FX slot's user presets: save, replace, rename, delete", "[app][presets]")
