@@ -13,6 +13,7 @@
 // detach() before the engine goes. Message thread only.
 #pragma once
 
+#include "app/SaveFolder.h"
 #include "app/SavePlace.h"
 #include "model/SliceTable.h"
 #include "model/Track.h"
@@ -47,8 +48,11 @@ public:
     // Why nothing can be saved there now (empty: it can). Asked before a write: it looks for the stick, and the folders
     // above are right after it.
     std::string cannotSave();
-    // For a take whose stick went out while it was recorded: the Recordings folder of the internal storage.
+    // For a take whose stick went out while it was recorded: the Recordings folder of the internal storage, when DriftOS
+    // was started there. Empty: started from the stick, or it cannot be written.
     std::filesystem::path recordingsInside() const;
+    // `path`, one of the folders above or below them, for a file that is written now.
+    SaveFolder folder(std::filesystem::path path) const;
     // The folders above, after SAVE TO or the sticks changed.
     void followPlace();
     // On the unit the data root is the boot stick's data/driftos (an older menu's: driftos-data/driftos) under another

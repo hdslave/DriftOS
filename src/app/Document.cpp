@@ -115,6 +115,7 @@ struct Document::SaveJob
     std::uint64_t state = 0;     // the bus's state in the snapshot: the clean one once written
     store::Selection selection {};
     bool fresh = false, as = false, installed = false, replacedOpenUsb = false;
+    bool withoutOpen = false; // SAVE AS while the open project's stick is out: what only that stick holds is left out
     SaveDone done;
     base::Result<void> result;
     // Someone waits for a SAVE: it works in the pieces of an autosave, a fifth of the time instead of a tenth.
@@ -548,6 +549,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
 {
     waitForSave();
     replacedByLastSave_ = 0;
+    leftByLastSave_ = false;
     if (fileEditInProgress_)
         return base::Result<void>::failure("A file operation is still in progress");
     if (readOnly())
@@ -577,15 +579,17 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     if (usbVolume_)
     {
         auto directory = openUsbProject();
-        if (! directory)
+        if (! directory && ! as)
             return directory.error();
-        job->openBundle = onUsb(directory.value(), *usbVolume_, bundle_);
+        job->withoutOpen = ! directory;
+        job->openBundle = directory ? onUsb(directory.value(), *usbVolume_, bundle_) : fs::path {};
         if (! as)
         {
             job->volume->identity = directory->identity();
             job->writeBundle = job->openBundle;
         }
-        job->sourceDirectory = std::move(directory).value();
+        if (directory)
+            job->sourceDirectory = std::move(directory).value();
     }
     if (as && job->volume)
     {
@@ -665,6 +669,7 @@ base::Result<void> Document::finishSave(bool notify)
         bus_.checkpointAt(job->state);
         autosave_.onSaved(bus_.dirty() ? bus_.dirtyChunks() : edit::DirtyChunks {}); // edits made meanwhile
         replacedByLastSave_ = job->replaced;
+        leftByLastSave_ = job->withoutOpen;
         for (std::size_t i = 0; i < unknownValues_.size(); ++i) // the written chunks hold the defaults now
             if (rewrites(job->options.dirty, i))
                 unknownValues_[i] = 0;

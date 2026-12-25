@@ -112,9 +112,10 @@ public:
 
 private:
     std::string folderIn(const std::string& root, const std::string& family) const;
-    // The folder that holds preset `name`: folderOf(), or the first other place's that has it when that one has not.
-    std::string folderWith(const std::string& family, const std::string& name) const;
-    std::string noFolder() const; // the message
+    // The folder that holds preset `name`: the one of at.path, or the first other place's that has it when that one has
+    // not. Empty: no place has it, and none can be written.
+    std::string folderWith(const Places& at, const std::string& family, const std::string& name) const;
+    static std::string noFolder(const Places& at); // the message
 
     Root root_;
     std::string idMember_;

@@ -227,12 +227,16 @@ public:
     }
     bool wouldReplace(SaveTarget target, std::string_view name) override
     {
+        replaceOn_.reset();
         const auto place = placeOf(target);
         if (! place)
             return false;
         const auto bundle = pj::bundleFor(place->folder, name);
         std::error_code ec;
-        return fs::exists(bundle, ec) && ! doc_.isCurrentBundle(bundle);
+        if (! fs::exists(bundle, ec) || doc_.isCurrentBundle(bundle))
+            return false;
+        replaceOn_ = place->usb;
+        return true;
     }
     std::vector<std::string> usbTargets(std::string& why) override
     {
@@ -472,6 +476,9 @@ public:
     void save(SaveTarget target, const std::string& name, std::function<void(float)> progress,
               std::function<void(bool, std::string)> done) override
     {
+        if (const auto asked = std::exchange(replaceOn_, std::nullopt)) // REPLACE was about a project on this stick
+            if (const auto still = openStick(*asked); ! still)
+                return done(false, still.error().message);
         fs::path bundle; // empty: the current file
         std::optional<Document::UsbVolume> volume;
         if (target != SaveTarget::Save || ! hasFile())
@@ -495,7 +502,9 @@ public:
                                       progress(1.0f);
                                   ++revision_;
                                   if (r)
-                                      return done(true, replacedMessage(doc_.replacedByLastSave()));
+                                      return done(true, doc_.leftByLastSave()
+                                                            ? "Saved without the files that only the missing USB stick has."
+                                                            : replacedMessage(doc_.replacedByLastSave()));
                                   const auto& error = r.error();
                                   APP_LOG_WARN("project", "could not save %s: %s (%s)", what.c_str(),
                                                error.message.c_str(), error.detail.c_str());
@@ -708,6 +717,24 @@ public:
         gui::screens::sortProjects(out, ProjectSort::Sequence);
         return out;
     }
+    // Worker thread: the package's scene, its samples unpacked below `root`.
+    template <class Disks>
+    static base::Result<sp::ImportedScene> readScene(const ProjectEntry& entry, const fs::path& root, const Disks& disks)
+    {
+        using R = base::Result<sp::ImportedScene>;
+        if (entry.mount.empty())
+            return sp::importScenePackageFile(entry.path, root, disks);
+        auto mount = base::os::OpenDirectory::open(entry.mount);
+        if (! mount)
+            return mount.error();
+        const auto id = mount->identity();
+        if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
+            return R::failure("The USB stick changed. Refresh the scene list.");
+        const auto path = fs::path(entry.path).lexically_relative(entry.mount);
+        if (path.empty() || *path.begin() == "..")
+            return R::failure("The scene is outside the selected USB stick");
+        return sp::importScenePackageFile(fs::path(mount->path()) / path, root, disks);
+    }
     void importScene(const ProjectEntry& entry, std::function<void(bool, std::string)> done, int scene) override
     {
         if (scene < 0)
@@ -716,26 +743,21 @@ public:
             return done(false, "Invalid scene");
         if (auto why = importBlocked(scene); ! why.empty())
             return done(false, std::move(why));
-        if (const auto why = doc_.place().problem(); ! why.empty()) // its samples go there
+        if (const auto why = doc_.place().problem(); ! why.empty())
             return done(false, std::string(why));
+        const SaveFolder to(doc_.place(), sampleDisk()); // its samples go there
         const auto& bus = doc_.bus();
         const auto generation = bus.generation();
         const auto history = bus.history().state();
         runFileJob<sp::ImportedScene>("Could not import the scene",
-            [entry, root = sampleDisk(), volumes = stockVolumes()]() -> base::Result<sp::ImportedScene> {
-                const auto disks = stockDisksOf(entry.path, volumes);
-                if (entry.mount.empty())
-                    return sp::importScenePackageFile(entry.path, root, disks);
-                auto mount = base::os::OpenDirectory::open(entry.mount);
-                if (! mount)
-                    return mount.error();
-                const auto id = mount->identity();
-                if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
-                    return base::Result<sp::ImportedScene>::failure("The USB stick changed. Refresh the scene list.");
-                const auto path = fs::path(entry.path).lexically_relative(entry.mount);
-                if (path.empty() || *path.begin() == "..")
-                    return base::Result<sp::ImportedScene>::failure("The scene is outside the selected USB stick");
-                return sp::importScenePackageFile(fs::path(mount->path()) / path, root, disks);
+            [entry, root = sampleDisk(), to, volumes = stockVolumes()]() -> base::Result<sp::ImportedScene> {
+                if (const auto there = to.check(); ! there)
+                    return there.error();
+                auto scenePack = readScene(entry, root, stockDisksOf(entry.path, volumes));
+                if (scenePack)
+                    if (const auto still = to.check(); ! still)
+                        return still.error();
+                return scenePack;
             },
             [done = std::move(done), scene, name = entry.name, generation, history](
                 DocumentProjects& self, base::Result<sp::ImportedScene> imported) {
@@ -1368,6 +1390,7 @@ private:
     std::uint32_t revision_ = 1;
     std::vector<UsbStick> usbChoices_;
     std::optional<UsbStick> usbChoice_;
+    std::optional<UsbStick> replaceOn_; // the stick that wouldReplace() found the project on, until the save
 };
 
 struct ProjectState

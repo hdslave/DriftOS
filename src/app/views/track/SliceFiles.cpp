@@ -265,10 +265,12 @@ struct SliceFilesPart : std::enable_shared_from_this<SliceFilesPart>
             job->popup = sh.ctx.host->showProgress(std::move(request));
         }
         sh.ctx.samples->edits().run(
-            [job, dir, stem, folder = slice < 0] {
+            [job, place = sh.ctx.samples->folder(dir), stem, folder = slice < 0] {
                 try
                 {
-                    job->result = job->render.write(dir, stem, folder, job->progress);
+                    job->result = place.write([&](const fs::path& to) {
+                        return job->render.write(to, stem, folder, job->progress);
+                    });
                 }
                 catch (...)
                 {
@@ -282,9 +284,7 @@ struct SliceFilesPart : std::enable_shared_from_this<SliceFilesPart>
                 part->active.reset();
                 if (job->popup != nullptr)
                     std::exchange(job->popup, nullptr)->done();
-                if (const auto why = part->sh.ctx.samples->cannotSave(); job->result && ! why.empty())
-                    part->sh.toast(why); // it went out meanwhile
-                else if (job->result)
+                if (job->result)
                     part->sh.toast("Saved " + job->result.value().filename().string() + " in Samples" + (wave ? ", without WAVE" : ""));
                 else if (! job->progress.cancelled)
                     part->sh.toast(job->result.error().message);

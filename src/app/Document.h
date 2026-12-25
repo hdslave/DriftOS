@@ -164,6 +164,9 @@ public:
     // How many values the last save replaced by their defaults (0 when it failed): values this build does not name (a
     // newer version's) that the file held in the chunks the save rewrote. SAVE says so.
     int replacedByLastSave() const noexcept { return replacedByLastSave_; }
+    // The last save was a SAVE AS of a project whose stick is out: the samples, recordings and plug-in states that only
+    // that stick holds are not in it. SAVE says so.
+    bool leftByLastSave() const noexcept { return leftByLastSave_; }
     std::string describe() const;
 
     const std::filesystem::path& dataDir() const noexcept { return config_.dataDir; }
@@ -229,6 +232,7 @@ private:
     // a chunk replaces its values by the defaults the model holds.
     std::array<int, 1 + base::kScenes> unknownValues_ {};
     int replacedByLastSave_ = 0;
+    bool leftByLastSave_ = false;
     bool fileEditInProgress_ = false;
     std::string startNotice_;
     std::function<void(const base::Result<void>&)> recoveryDone_; // of writeRecovery, while its copy is written

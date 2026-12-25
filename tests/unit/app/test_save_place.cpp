@@ -5,6 +5,7 @@
 #include "app/PresetsRoot.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
+#include "app/SaveFolder.h"
 #include "app/SavePlace.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -324,6 +325,89 @@ TEST_CASE("SAVE TO: a stick that went out is not written by its old name", "[sav
     CHECK(rig.doc->bundle() == rig.project(rig.stick, "Live")); // still the open project, still to save
 }
 
+TEST_CASE("SAVE TO: a project whose stick went out is saved inside with SAVE AS", "[save-to]")
+{
+    PlaceRig rig("rescue");
+    rig.start(true);
+    rig.save("Live");
+    REQUIRE(rig.ok);
+    const auto samples = rig.project(rig.stick, "Live") / "samples";
+    fs::create_directories(samples);
+    std::ofstream(samples / "kick.wav") << "kick";
+    const bool in = GENERATE(true, false);
+    CAPTURE(in);
+    if (! in)
+    {
+        fs::rename(rig.stick, rig.dir / "pulled-stick");
+        fs::create_directories(rig.stick);
+        rig.insert({});
+    }
+    rig.doc->bus().markModified(edit::DirtyChunks::all());
+    rig.save("Live", SaveTarget::Internal);
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    CHECK(rig.why == (in ? "" : "Saved without the files that only the missing USB stick has."));
+    CHECK(rig.doc->bundle() == rig.project(rig.inside, "Live"));
+    CHECK(fs::exists(rig.project(rig.inside, "Live") / "samples" / "kick.wav") == in);
+    CHECK_FALSE(rig.doc->bus().dirty());
+    rig.save({}, SaveTarget::Save); // it is the open project now
+    CHECK(rig.ok);
+    CHECK(rig.why.empty());
+    CHECK(fs::is_empty(rig.stick) == ! in);
+}
+
+TEST_CASE("SAVE TO: REPLACE is for the stick it was asked about", "[save-to]")
+{
+    PlaceRig rig("replace");
+    rig.start(true);
+    for (const char* name : {"One", "Two"})
+    {
+        rig.save(name);
+        REQUIRE(rig.ok);
+    }
+    REQUIRE(rig.src->wouldReplace(SaveTarget::SaveAs, "One"));
+    const bool swapped = GENERATE(false, true);
+    CAPTURE(swapped);
+    if (swapped)
+    {
+        fs::rename(rig.stick, rig.dir / "first-stick");
+        fs::create_directories(rig.stick);
+    }
+    rig.save("One");
+    CHECK(rig.ok == ! swapped);
+    if (swapped)
+    {
+        CHECK(fs::is_empty(rig.stick));
+        CHECK_FALSE(rig.src->wouldReplace(SaveTarget::SaveAs, "One")); // asked again: nothing to replace there
+    }
+}
+
+TEST_CASE("SAVE TO: a scene whose stick goes out while it is imported is not imported", "[save-to]")
+{
+    PlaceRig rig("import-scene");
+    rig.start(true);
+    rig.internal = true;
+    rig.scene("Intro");
+    REQUIRE(rig.ok);
+    rig.internal = false;
+    rig.volumes();
+    const auto rows = rig.src->scenePacks();
+    REQUIRE(rows.size() == 1);
+    const bool swapped = GENERATE(false, true);
+    CAPTURE(swapped);
+    rig.src->importScene(rows.front(), rig.result(), 1);
+    if (swapped)
+    {
+        fs::rename(rig.stick, rig.dir / "first-stick");
+        fs::create_directories(rig.stick);
+    }
+    rig.samples->workers().drain();
+    INFO(rig.why);
+    CHECK(rig.ok == ! swapped);
+    if (swapped)
+        CHECK(rig.why == app::SaveFolder::kWentOut);
+}
+
 TEST_CASE("SAVE TO: a read-only stick is named before anything is written", "[save-to]")
 {
     PlaceRig rig("read-only", true);
@@ -409,6 +493,40 @@ TEST_CASE("SAVE TO: a sample keeps its name in the project from both starts", "[
         CHECK(library.resolve("$Ext:DriftOSInternalSamples/kick.wav") == in);
         CHECK(library.resolve("$Ext:DriftOSBootSamples/kick.wav") == rig.stick / "Samples" / "kick.wav"); // from before
     }
+    // An earlier DriftOS that was started inside kept these there, under the stick's names.
+    const auto player = rig.inside / kPlayer;
+    const std::vector<std::pair<std::string, fs::path>> kept {
+        {"$Ext:DriftOSSamples/snare.wav", player / "Samples" / "snare.wav"},
+        {"$Ext:DriftOSRenders/mix.wav", player / "RenderedAudio" / "mix.wav"},
+        {"$Ext:DriftOSBootSamples/hat.wav", rig.inside / "Samples" / "hat.wav"}};
+    for (const auto& [alias, file] : kept)
+    {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << alias;
+    }
+    for (const bool startedInside : {false, true})
+    {
+        CAPTURE(startedInside);
+        rig.start(startedInside);
+        for (const auto& [alias, file] : kept)
+            CHECK(rig.samples->library().resolve(alias) == file);
+    }
+}
+
+TEST_CASE("SAVE TO: started inside, the stick's names follow the port it is in", "[save-to]")
+{
+    PlaceRig rig("ports");
+    const auto second = rig.dir / "usb2";
+    const auto file = second / kPlayer / "Samples" / "kick.wav";
+    fs::create_directories(file.parent_path());
+    std::ofstream(file) << "kick";
+    rig.start(true);
+    rig.insert({second});
+    const auto& library = rig.samples->library();
+    CHECK(library.resolve("$Ext:DriftOSSamples/kick.wav") == file);
+    CHECK(library.aliasPathOf(file) == "$Ext:DriftOSSamples/kick.wav");
+    rig.insert({rig.stick});
+    CHECK(library.resolve("$Ext:DriftOSSamples/kick.wav") == rig.stick / kPlayer / "Samples" / "kick.wav");
 }
 
 TEST_CASE("SAVE TO: a stock project opens as a copy in the chosen place, and without the stick unsaved", "[save-to]")
@@ -455,12 +573,37 @@ TEST_CASE("SAVE TO: presets are saved in the chosen place and read from both", "
     CHECK_FALSE(fs::exists(file(rig.stick, "Hall")));
     rig.internal = false;
     rig.platform->insert({});
-    CHECK(files.exists("reverb", "Room") == ! startedInside);
+    CHECK(files.exists("reverb", "Room")); // inside: it needs no stick
+    CHECK(files.read("reverb", "Room").value() == "{}");
     const auto saved = files.save("reverb", "Plate", "{}", false);
     CHECK(saved.ok() == ! startedInside); // started from the stick, the session is the stick
     if (startedInside)
         CHECK(saved.error().message == app::SavePlace::kNoStick);
     CHECK(files.names("reverb").front() == (startedInside ? "Room" : "Plate"));
+    CHECK(files.rename("reverb", "Room", "Cave").value());
+    CHECK(fs::is_regular_file(file(rig.inside, "Cave")));
+    REQUIRE(files.remove("reverb", "Cave"));
+    CHECK_FALSE(files.exists("reverb", "Cave"));
+}
+
+TEST_CASE("SAVE TO: a preset is not reported as saved when its place went out", "[save-to]")
+{
+    const auto dir = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "save-place-preset-out");
+    fs::remove_all(dir);
+    int reads = 0;
+    bool out = false;
+    const presets::PresetFiles files(presets::Root([&] {
+                                         ++reads;
+                                         return out && reads > 1 ? presets::Places {{}, {}, "No stick"}
+                                                                 : presets::Places {dir.string()};
+                                     }),
+                                     "effect", presets::PresetFiles::Folder::Plain);
+    CHECK(files.save("reverb", "Hall", "{}", false));
+    reads = 0, out = true;
+    const auto saved = files.save("reverb", "Room", "{}", false);
+    REQUIRE_FALSE(saved);
+    CHECK(saved.error().message == "No stick");
+    CHECK_FALSE(fs::exists("/reverb")); // never below no folder at all
 }
 
 TEST_CASE("SAVE TO is offered only with a start menu and an internal storage that can be written", "[save-to]")
@@ -486,6 +629,58 @@ TEST_CASE("SAVE TO is offered only with a start menu and an internal storage tha
         CHECK_FALSE(place->now().stick);
     }
     CHECK(app::SavePlace().root().empty());
+    // Started inside, the choice is there whatever state that storage is in, and it is not written.
+    for (const auto& now : {volumes(true, true), volumes(false, false)})
+    {
+        bool internal = false;
+        const app::SavePlace place("/mnt/emmc/sp16boot", now, [&] { return internal; });
+        CHECK(place.startedInside());
+        CHECK_FALSE(place.insideReady());
+        CHECK(place.problem() == app::SavePlace::kNoStick);
+        internal = true;
+        CHECK(place.problem() == app::SavePlace::kNoInternal);
+        CHECK(place.root().empty());
+    }
+}
+
+TEST_CASE("SaveFolder writes on the disk it was made for", "[save-to]")
+{
+    const auto dir = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "save-folder");
+    fs::remove_all(dir);
+    const auto stick = dir / "usb1", inside = dir / "emmc" / "sp16boot";
+    fs::create_directories(stick);
+    bool in = true;
+    const app::SavePlace place(inside, [&] {
+        std::vector<hal::Volume> all {{"internal", "INTERNAL", (dir / "emmc").string(), "vfat"}};
+        if (in)
+            all.push_back({"sda1", "STICK", stick.string(), "vfat", true});
+        return all;
+    }, [] { return false; }, stick);
+    const auto write = [](const fs::path& folder) -> base::Result<fs::path> {
+        fs::create_directories(folder);
+        std::ofstream(folder / "a.wav") << "a";
+        return folder / "a.wav";
+    };
+    const app::SaveFolder folder(place, stick / "Samples"), internal(place, inside / "Samples");
+    REQUIRE(folder.problem().empty());
+    CHECK(folder.write(write).value() == stick / "Samples" / "a.wav"); // its lasting name
+    CHECK(fs::is_regular_file(stick / "Samples" / "a.wav"));
+    CHECK(folder.check());
+    const auto pulled = folder.write([&](const fs::path& there) {
+        auto made = write(there);
+        fs::rename(stick, dir / "first-stick");
+        fs::create_directories(stick); // another one in its place
+        return made;
+    });
+    REQUIRE_FALSE(pulled);
+    CHECK(pulled.error().message == app::SaveFolder::kWentOut);
+    CHECK_FALSE(folder.write(write));
+    CHECK_FALSE(folder.check());
+    CHECK(fs::is_empty(stick));
+    CHECK(internal.write(write).value() == inside / "Samples" / "a.wav");
+    in = false;
+    CHECK(app::SaveFolder(place, stick / "Samples").problem() == app::SavePlace::kNoStick);
+    CHECK_FALSE(app::SaveFolder(place, stick / "Samples").write(write));
 }
 
 TEST_CASE("SAVE TO takes the first port's stick, else one that can be written", "[save-to]")

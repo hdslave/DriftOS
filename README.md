@@ -1270,7 +1270,10 @@ written.
 - Projects, samples and presets from both places are always listed. A project stays where it is, and SAVE writes it there.
 - A project can use samples from both. Without the stick, those on the stick are missing until you put it in again.
 - With SAVE TO on **USB STICK** and no stick in, SAVE, SAVE AS and CREATE NEW say so and offer INTERNAL for that project.
-  Recording, slices, renders and presets ask for the stick. If you pull it while you record, the take is kept on INTERNAL.
+  Recording, slices, renders and presets ask for the stick. If you pull it while you record, or it cannot be written, the
+  take is kept on INTERNAL.
+- If you pull the stick that the open project is on, SAVE AS on INTERNAL keeps a copy. Samples in the project's own folder
+  on that stick are not in the copy, and DriftOS says so.
 - DriftOS's settings and recovery copies stay where DriftOS was started from. POWER never asks for the stick.
 
 ### More about the launcher and shutdown

@@ -63,14 +63,20 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
 // shows those that exist.
 void SampleHost::addOwnLocations()
 {
-    const auto& usb = place_->stickRoot();
-    browser_->addLocation({"$Ext:DriftOSSamples", stick::player(usb, stick::kSamples), "USB SAMPLES", false, false});
-    browser_->addLocation({"$Ext:DriftOSRenders", stick::player(usb, stick::kRenders), "USB RENDERS", false, false});
-    browser_->addLocation(
-        {"$Ext:DriftOSBootSamples", stick::listed(usb, stick::kSamples), "OLDER USB SAMPLES", false, false});
+    const auto usb = place_->stickRoot();
+    // An earlier DriftOS that was started inside kept its files there under the stick's names.
+    const auto older = [this](const std::filesystem::path& folder) {
+        return place_->offered() ? std::vector {folder} : std::vector<std::filesystem::path> {};
+    };
+    const auto& inside = place_->inside();
+    browser_->addLocation({"$Ext:DriftOSSamples", stick::player(usb, stick::kSamples), "USB SAMPLES", false, false,
+                           older(stick::player(inside, stick::kSamples))});
+    browser_->addLocation({"$Ext:DriftOSRenders", stick::player(usb, stick::kRenders), "USB RENDERS", false, false,
+                           older(stick::player(inside, stick::kRenders))});
+    browser_->addLocation({"$Ext:DriftOSBootSamples", stick::listed(usb, stick::kSamples), "OLDER USB SAMPLES", false,
+                           false, older(inside / stick::kSamples)});
     if (! place_->offered())
         return;
-    const auto& inside = place_->inside();
     browser_->addLocation(
         {"$Ext:DriftOSInternalSamples", stick::player(inside, stick::kSamples), "INTERNAL SAMPLES", false, false});
     browser_->addLocation(
@@ -102,8 +108,12 @@ std::string SampleHost::cannotSave()
 
 std::filesystem::path SampleHost::recordingsInside() const
 {
-    return place_->insideReady() ? stick::player(place_->inside(), stick::kSamples) / "Recordings" : std::filesystem::path {};
+    if (! place_->startedInside() || ! place_->insideReady())
+        return {};
+    return stick::player(place_->inside(), stick::kSamples) / "Recordings";
 }
+
+SaveFolder SampleHost::folder(std::filesystem::path path) const { return {*place_, std::move(path)}; }
 
 std::filesystem::path SampleHost::recordingsDirectory() const
 {

@@ -1902,13 +1902,19 @@ private:
         if (const auto why = ctx_.samples ? ctx_.samples->cannotSave() : std::string(); ! why.empty())
             return ctx_.host->showToast(why);
         const auto directory = ctx_.samples ? ctx_.samples->samplesDirectory() : ctx_.document->dataDir() / "Samples";
-        job<chop::Output>("EXPORT CHOPS", [directory, file, options](chop::Progress& progress) {
-            return chop::exportSlices(file, directory, options, progress);
+        const SaveFolder place(ctx_.document->place(), directory);
+        job<chop::Output>("EXPORT CHOPS", [directory, place, file, options](chop::Progress& progress) {
+            using R = base::Result<chop::Output>;
+            if (const auto there = place.check(); ! there)
+                return R(there.error());
+            auto output = chop::exportSlices(file, directory, options, progress);
+            if (output)
+                if (const auto still = place.check(); ! still) // it went out meanwhile
+                    return R(still.error());
+            return output;
         }, [this, file, options, batch, session](auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
-            if (const auto why = ctx_.samples ? ctx_.samples->cannotSave() : std::string(); ! why.empty())
-                return ctx_.host->showToast(why); // it went out meanwhile
             auto status = std::to_string(result->files) + (result->files == 1 ? " slice exported" : " slices exported");
             if (session)
             {

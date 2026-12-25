@@ -43,6 +43,8 @@ public:
         for (const auto& v : volumes_())
             if (writableInside(v))
                 inside_ = std::filesystem::path(v.mountPoint) / kInsideFolder;
+        if (session_.filename() == kInsideFolder) // started inside, also while that storage cannot be written
+            inside_ = session_;
     }
 
     bool offered() const noexcept { return ! inside_.empty(); }
@@ -51,7 +53,13 @@ public:
     // The folder on the internal storage that holds what is saved there; empty: not offered.
     const std::filesystem::path& inside() const noexcept { return inside_; }
     // The stick's root, also while it is out: for the names that projects keep of files on it.
-    const std::filesystem::path& stickRoot() const noexcept { return startedInside() ? stickMount_ : session_; }
+    std::filesystem::path stickRoot() const
+    {
+        if (! startedInside())
+            return session_;
+        const auto in = stick();
+        return in ? std::filesystem::path(in->mountPoint) : stickMount_;
+    }
 
     bool toInternal() const { return offered() && internal_(); } // chosen, whether it can be written or not
     // Whether the internal storage can be written now. Unmounted, its folder is the unit's own flash: never write there.
@@ -71,7 +79,44 @@ public:
             return insideReady() ? Now {inside_} : Now {{}, kNoInternal};
         if (! startedInside())
             return {session_};
-        std::optional<hal::Volume> found; // the first port's, else the first one that can be written
+        auto found = stick();
+        if (! found || found->readOnly)
+            return {{}, found ? kReadOnly : kNoStick};
+        const std::filesystem::path root = found->mountPoint;
+        return {root, {}, std::move(found)};
+    }
+    // The same for a folder that was chosen earlier: its disk, and whether a file can be written there now.
+    Now at(const std::filesystem::path& folder) const
+    {
+        if (! offered())
+            return {folder};
+        auto volumes = volumes_();
+        if (below(folder, inside_))
+            return insideReady(volumes) ? Now {inside_} : Now {{}, kInsideGone};
+        if (! startedInside())
+            return {session_};
+        for (auto& v : volumes)
+            if (v.removable && ! v.mountPoint.empty() && below(folder, v.mountPoint))
+            {
+                if (v.readOnly)
+                    return {{}, kReadOnly};
+                const std::filesystem::path root = v.mountPoint;
+                return {root, {}, std::move(v)};
+            }
+        return {{}, kNoStick};
+    }
+    std::filesystem::path root() const { return now().root; }
+    std::string_view problem() const { return now().problem; }
+
+private:
+    static bool below(const std::filesystem::path& folder, const std::filesystem::path& root)
+    {
+        const auto rest = folder.lexically_relative(root);
+        return ! rest.empty() && *rest.begin() != "..";
+    }
+    std::optional<hal::Volume> stick() const // the first port's, else the first one that can be written
+    {
+        std::optional<hal::Volume> found;
         for (auto& v : volumes_())
         {
             if (! v.removable || v.mountPoint.empty())
@@ -82,15 +127,8 @@ public:
             if (first)
                 break;
         }
-        if (! found || found->readOnly)
-            return {{}, found ? kReadOnly : kNoStick};
-        const std::filesystem::path root = found->mountPoint;
-        return {root, {}, std::move(found)};
+        return found;
     }
-    std::filesystem::path root() const { return now().root; }
-    std::string_view problem() const { return now().problem; }
-
-private:
     static bool writableInside(const hal::Volume& v)
     {
         return v.id == "internal" && ! v.readOnly && ! v.mountPoint.empty();

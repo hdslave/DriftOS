@@ -2456,29 +2456,173 @@ TEST_CASE("live take: recordings and named sample copies go in the sampler's fol
     CHECK_FALSE(fs::exists(lib / "Recordings")); // no second folder for the same thing
 }
 
+namespace
+{
+// DriftOS started from the internal storage, with SAVE TO on USB STICK.
+struct InsideRig
+{
+    explicit InsideRig(const std::string& name)
+        : root(scratch(name)), emmc(root / "emmc"), inside(emmc / "sp16boot"), stick(root / "usb1")
+    {
+        fs::create_directories(stick);
+        place = std::make_shared<const app::SavePlace>(inside, [this] {
+            std::vector<hal::Volume> all {{"internal", "INTERNAL", emmc.string(), "vfat"}};
+            if (in)
+                all.push_back({"sda1", "STICK", stick.string(), "vfat", true});
+            return all;
+        }, [] { return false; }, stick);
+        app::Document::Config cfg;
+        cfg.dataDir = inside / "data" / "driftos";
+        cfg.bootUsbRoot = inside;
+        cfg.place = place;
+        cfg.resume = false;
+        cfg.autosave = false;
+        doc.emplace(cfg);
+        (void) doc->start(0);
+        rig.emplace(cfg.dataDir, &doc->bus(), &*doc, place);
+    }
+    static fs::path recordings(const fs::path& disk) { return disk / "PIONEER DJ SAMPLER" / "Samples" / "Recordings"; }
+    static std::vector<std::string> wavs(const fs::path& disk)
+    {
+        std::vector<std::string> names;
+        std::error_code ec;
+        for (fs::directory_iterator it(recordings(disk), ec), end; ! ec && it != end; it.increment(ec))
+            if (it->path().extension() == ".wav")
+                names.push_back(it->path().filename().string());
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+    void pull() // the empty mount point is left, and the mount table still has the stick
+    {
+        fs::rename(stick, root / "pulled");
+        fs::create_directories(stick);
+    }
+    void edits()
+    {
+        rig->samples.edits().drain();
+        rig->settle();
+    }
+    fs::path root, emmc, inside, stick;
+    bool in = true;
+    std::shared_ptr<const app::SavePlace> place;
+    std::optional<app::Document> doc;
+    std::optional<Rig> rig;
+};
+} // namespace
+
+TEST_CASE("live take: a stick that cannot be written costs no take", "[save-to]")
+{
+    InsideRig t("save-to-failed");
+    auto& r = *t.rig;
+    fs::create_directories(t.recordings(t.stick).parent_path());
+    std::ofstream(t.recordings(t.stick)) << "a file where the folder goes: every write fails";
+    r.sampleTake(0, 1);
+    CHECK(t.wavs(t.inside) == std::vector<std::string> {"REC S01 T02 001.wav"});
+    const auto* ref = r.bus().project().sample(r.track(0, 1).playback.sample);
+    REQUIRE(ref != nullptr);
+    CHECK(ref->path == "$Ext:DriftOSInternalSamples/Recordings/REC S01 T02 001.wav");
+}
+
+TEST_CASE("live take: an edit whose stick goes out is not reported as saved", "[save-to]")
+{
+    InsideRig t("save-to-edit");
+    auto& r = *t.rig;
+    r.sampleTake(0, 1);
+    REQUIRE(t.wavs(t.stick).size() == 1);
+    const auto take = r.track(0, 1).playback.sample;
+    SECTION("while it is written")
+    {
+        REQUIRE(r.cmd("sampling.saveRecording.COPY", 1, 0, 1));
+        t.pull();
+        t.edits();
+        CHECK(fs::is_empty(t.stick));
+    }
+    SECTION("before it is written: another name for a take goes where a take can go now")
+    {
+        t.in = false;
+        CHECK_FALSE(r.cmd("sampling.saveRecording.COPY", 1, 0, 1));
+        CHECK_FALSE(r.cmd("sampling.reverse", 1, 0));
+        t.edits();
+    }
+    CHECK(r.track(0, 1).playback.sample == take);
+    CHECK_FALSE(fs::exists(t.inside / "PIONEER DJ SAMPLER"));
+}
+
+TEST_CASE("live take: a take on the internal storage gets its name there while the stick is out", "[save-to]")
+{
+    InsideRig t("save-to-named");
+    auto& r = *t.rig;
+    REQUIRE(r.cmd("sampling.record", 1, 0));
+    t.in = false; // pulled while it is recorded
+    r.fillRing();
+    auto& st = r.status();
+    st.takeStart = 100;
+    st.takeEnd = 10100;
+    st.takeTrack = 1;
+    st.takeChannels = 1;
+    st.takeSeq = st.takeSeq + 1;
+    st.state = static_cast<std::int32_t>(cap::RecState::Done);
+    r.settle();
+    REQUIRE(t.wavs(t.inside).size() == 1);
+    REQUIRE(r.cmd("sampling.saveRecording.KICK", 1, 0, 1));
+    t.edits();
+    CHECK(t.wavs(t.inside) == std::vector<std::string> {"KICK.wav", "REC S01 T02 001.wav"});
+}
+
+TEST_CASE("live take: ZERO SNAP writes no file and needs no stick", "[save-to]")
+{
+    const bool in = GENERATE(true, false);
+    CAPTURE(in);
+    InsideRig t("save-to-snap");
+    auto& r = *t.rig;
+    REQUIRE(r.cmd("sampling.screen", 1));
+    r.sampleTake(0, 0);
+    REQUIRE(r.cmd("sampling.select", 0, 1000, 5000));
+    t.in = in;
+    CHECK(r.cmd("sampling.zeroSnap", 0, 0));
+}
+
+TEST_CASE("live take: an overdub pass is kept when the stick goes out", "[save-to]")
+{
+    enum class Out { No, Before, Unwritable };
+    const auto out = GENERATE(Out::No, Out::Before, Out::Unwritable);
+    CAPTURE(static_cast<int>(out));
+    InsideRig t("save-to-overdub");
+    auto& r = *t.rig;
+    r.arm(0, 3);
+    r.finishLive();
+    const auto take = r.track(0, 3).playback.sample;
+    REQUIRE_FALSE(take.empty());
+    if (out == Out::Before)
+        t.in = false;
+    else if (out == Out::Unwritable)
+    {
+        fs::remove_all(t.recordings(t.stick));
+        std::ofstream(t.recordings(t.stick)) << "every write fails";
+    }
+    auto& l = r.lane(3);
+    l.overdubStart = 2000;
+    l.overdubNudge = 0;
+    l.overdubChannels = 1;
+    l.overdubSide = 0;
+    l.overdubSeq = l.overdubSeq + 1;
+    l.overdubState = static_cast<std::int32_t>(cap::OverdubState::Done);
+    r.settle();
+    r.settle();
+    CHECK(r.track(0, 3).playback.sample != take); // the pass is on the track
+    const auto& disk = out == Out::No ? t.stick : t.inside;
+    CHECK(std::ranges::count(t.wavs(disk), "LIVE OVERDUB.wav") == 1);
+    CHECK(fs::exists(t.inside / "PIONEER DJ SAMPLER") == (out != Out::No));
+}
+
 TEST_CASE("live take: without SAVE TO's stick no recording starts, and a stick pulled meanwhile loses no take",
           "[save-to]")
 {
-    const auto root = scratch("save-to");
-    const auto emmc = root / "emmc", inside = emmc / "sp16boot", stick = root / "usb1";
-    const auto lib = inside / "data" / "driftos";
-    fs::create_directories(stick);
-    bool in = false;
-    const auto place = std::make_shared<const app::SavePlace>(inside, [&] {
-        std::vector<hal::Volume> all {{"internal", "INTERNAL", emmc.string(), "vfat"}};
-        if (in)
-            all.push_back({"sda1", "STICK", stick.string(), "vfat", true});
-        return all;
-    }, [] { return false; }, stick);
-    app::Document::Config cfg;
-    cfg.dataDir = lib;
-    cfg.bootUsbRoot = inside;
-    cfg.place = place;
-    cfg.resume = false;
-    cfg.autosave = false;
-    app::Document doc(cfg);
-    (void) doc.start(0);
-    Rig r(lib, &doc.bus(), &doc, place);
+    InsideRig t("save-to");
+    auto& r = *t.rig;
+    const auto &inside = t.inside, &stick = t.stick;
+    auto& in = t.in;
+    in = false;
     CHECK_FALSE(r.cmd("live.arm", 0, 1));
     CHECK_FALSE(r.cmd("sampling.record", 1, 0));
     in = true;
