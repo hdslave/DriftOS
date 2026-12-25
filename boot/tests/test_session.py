@@ -676,7 +676,9 @@ class Session(unittest.TestCase):
     # ---- switching off ----
     def switch_off(self, body, *wanted):
         """A program that ends with `body` switches the unit off: the panel is asked once the stick is unmounted."""
-        self.program("player", f'if [ ! -e "$BOOTMENU_STICK/asked" ]; then : > "$BOOTMENU_STICK/asked"; {body}\nfi\n{LOOP}')
+        self.program("player", f'if [ ! -e "$BOOTMENU_STICK/asked" ]; then : > "$BOOTMENU_STICK/asked"; {body}\nfi\n'
+                               f': > {TEST}/goes-on\n{LOOP}')
+        (TEST / "goes-on").unlink(missing_ok=True)
         (TEST / "asked").unlink(missing_ok=True)
         (STICK / "asked").unlink(missing_ok=True)
         run(STAGE / "ctl.sh", "run", "player")
@@ -704,7 +706,8 @@ class Session(unittest.TestCase):
                 self.switch_off(body, *wanted)
                 self.until_log("the boot stick is back; resuming")
                 if "exit 76" in body:  # it was only closed for the switch-off
-                    self.until(lambda: text(STAGE / "state").strip() == "app player")
+                    self.until((TEST / "goes-on").exists)  # or it would take the next one's turn
+                    self.assertEqual(text(STAGE / "state").strip(), "app player")
         self.assertNotIn("--message player", text(TEST / "menus"))
 
     def test_a_program_that_crashes_while_power_goes_off(self):
@@ -810,7 +813,7 @@ class Session(unittest.TestCase):
         self.until(self.asked, 40)
         self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
         self.until(lambda: "--start again" in text(TEST / "menus"))
-        self.assertEqual(self.stocks(), [])
+        self.until(lambda: not self.stocks())  # that menu stops it, once it has no file open
 
     def test_power_goes_off_while_a_program_loads(self):
         """The program does not look at the switch as it starts. In the first case the stick stalls."""
