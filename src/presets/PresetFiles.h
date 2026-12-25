@@ -94,7 +94,7 @@ public:
     struct Listed
     {
         std::string name;
-        std::string file; // which file it is: its path and when it was written
+        std::string file {}; // which file it is: its path and when it was written
     };
     std::vector<Listed> listed(const std::string& family) const; // names(), with their files
     std::vector<std::string> names(const std::string& family) const;

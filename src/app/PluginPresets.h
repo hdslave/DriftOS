@@ -88,7 +88,7 @@ public:
         std::string name;                 // as listed
         std::string ref;                  // Factory: clap::presetRef (what the project records); else ""
         plugin::clap::PresetEntry preset; // Factory: what preset-load gets
-        std::string file;                 // User: which file it is (PresetFiles::Listed)
+        std::string file {};              // User: which file it is (PresetFiles::Listed)
     };
     static constexpr std::string_view kInitName = "INIT (parameter defaults)";
 
