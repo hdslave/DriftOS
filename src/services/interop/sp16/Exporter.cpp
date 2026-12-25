@@ -53,8 +53,7 @@ bool isMidi(TrackType t) { return t == TrackType::Midi || t == TrackType::As1; }
 // Stock has two types for an EXTERNAL MIDI track, and stock and EMBER16 read them from the same field (midimode). An AS-1
 // track there plays one note at a time, so only the AS-1 preset is written as one, while its AUDIO IN is on. Generic MIDI
 // and every other preset are MIDI tracks, which play chords, with AUDIO IN on too. An empty key is an AS-1 track that
-// stock made, or DriftOS 0.0.7 on its default preset: it stays AS-1, also as a copy or in a scene of its own. A preset
-// or type picked since has written a key.
+// stock made: it stays AS-1, also as a copy or in a scene of its own. A type or preset picked in DriftOS writes a key.
 bool stockAs1(const model::Track& t)
 {
     return t.usesAs1() && (t.synthInput != 0 || t.midi.synthPreset.empty());

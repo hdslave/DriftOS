@@ -568,7 +568,7 @@ TEST_CASE("external synths export as stock MIDI and recover their preset from th
     CHECK(result[0].type == model::TrackType::Midi);
     CHECK(result[0].midi.notes[1] == 7);
     CHECK(result[0].midi.cc1[0] == tracks[0].midi.cc1[0]);
-    CHECK(result[1].usesAs1()); // no key: as stock and 0.0.7 made it
+    CHECK(result[1].usesAs1()); // no key: as stock made it
     CHECK(result[1].midi.bankLsb == 5);
     const auto extra = makeProjectSidecar(*source, stock.tree);
     REQUIRE(extra);
@@ -1861,7 +1861,7 @@ TEST_CASE("export: only the AS-1 preset with AUDIO IN on is AS-1 on stock, every
         {As1, kSynth, in::kSynthInputIn2, 0},
         {As1, model::kAs1SynthPreset, in::kSynthInputOff, 0},
         {As1, model::kAs1SynthPreset, in::kSynthInputIn1, 1},
-        {As1, "", in::kSynthInputOff, 1}, // stock's own AS-1, or EXTERNAL SYNTH of 0.0.7 on its default preset
+        {As1, "", in::kSynthInputOff, 1}, // stock's own AS-1
         {As1, "", in::kSynthInputStereo, 1},
         {Sample, "", in::kSynthInputStereo, -1},
         {Thru, "", in::kSynthInputStereo, -1},

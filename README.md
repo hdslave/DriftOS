@@ -913,9 +913,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **EXTERNAL MIDI on stock and EMBER16**. Both read the same project file, which has two types: MIDI and TORAIZ AS-1.
   SAVE AS PACKAGE writes a track as TORAIZ AS-1 only when its SYNTH PRESET is TORAIZ AS-1 and its AUDIO is on. That
   type plays one note at a time there and shows the AS-1's control names. Generic MIDI and every other preset are
-  written as MIDI, with AUDIO on too, so chords of up to four notes play there. A track that stock made as AS-1, or
-  0.0.7 as EXTERNAL SYNTH on its default preset, stays AS-1 until you change its synth preset or type, also as a copy
-  and in EXPORT SCENE. DriftOS gets its own preset and AUDIO setting back from the package.
+  written as MIDI, with AUDIO on too, so chords of up to four notes play there. A track that stock made as AS-1 stays
+  AS-1 until you change its synth preset or type, also as a copy and in EXPORT SCENE. DriftOS gets its own preset and
+  AUDIO setting back from the package.
 - **EXTERNAL MIDI synth presets**. Choose SYNTH PRESET in TRACK MENU. The list opens with TORAIZ AS-1 and Generic MIDI,
   and the AS-1 also comes first in searches such as `as` or `toraiz`. The offline catalog includes 473 device profiles
   from MIDI Guide and Access Virus controller tables. Search for `Access Virus` to find the A, B, Classic,
