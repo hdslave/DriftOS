@@ -48,6 +48,8 @@ case "$1" in
   --standby)
     if grep -q " /media/usb1/sda1 " /proc/mounts; then on=mounted; else on=unmounted; fi
     echo "$on $*" >> $T/asked
+    cut -d' ' -f1 /proc/uptime >> $T/asked-at
+    sleep "$(cat $T/standby-takes 2>/dev/null || echo 0)"
     exit "$(cat $T/standby 2>/dev/null || echo 1)" ;;
   menu)
     echo "$*" >> $T/menus
@@ -281,6 +283,112 @@ class Session(unittest.TestCase):
                 self.until(self.ended)
                 self.plug_in()
 
+    def test_a_helper_does_not_write_into_the_units_own_data(self):
+        """The program has ended, and its folder is taken off /root/data: for the menu, or to switch off."""
+        self.start()
+        self.until(lambda: text(TEST / "menus"))
+        for i, end in enumerate(("exit 0", ': > "$BOOTMENU_STANDBY_READY"; exit 76')):  # this panel never switches off
+            with self.subTest(end):
+                self.program("player", f"sh -c 'while :; do date > /root/data/late; sleep 0.1; done # helper' &\nsleep 1; {end}")
+                run(STAGE / "ctl.sh", "run", "player")
+                self.until(lambda n=i + 1: text(TEST / "menus").count("--start again") == n, 40)
+                time.sleep(0.5)
+                self.assertEqual(sh("pgrep -f '[#] helper'"), "")
+                self.assertEqual(os.listdir(UNIT / "data"), ["units-own"])
+
+    def restart_stock(self, body):
+        Path("/mnt/emmc").mkdir(exist_ok=True)
+        sh(f"kill -9 {' '.join(self.stocks())}")
+        self.write_stock(f"exec 7<{PANEL_DEVICE} 8<{SOUND}\n{body}\n{LOOP}\n")
+        self.stock = subprocess.Popen([STOCK])
+
+    SAVE = "\n".join(f"exec 9> /mnt/emmc/{name}; for i in 1 2 3 4 5 6 7 8; do echo $i >&9; sleep 0.2; done; exec 9>&-; sleep 0.1"
+                     for name in ("song", "song.settings"))
+
+    def saved(self):
+        self.assertEqual([text(f"/mnt/emmc/{name}").split() for name in ("song", "song.settings")], [list("12345678")] * 2)
+
+    def test_the_units_software_finishes_a_save_before_it_is_stopped(self):
+        self.restart_stock(f"while [ ! -e {TEST}/menus ]; do sleep 0.05; done\n{self.SAVE}")
+        self.start()
+        self.until(lambda: text(TEST / "menus"))
+        self.until(lambda: not self.stocks())
+        self.saved()
+
+    def test_a_file_that_the_units_software_keeps_open(self):
+        """Then it is stopped after a few seconds, and after ten when it never comes to an end."""
+        for body, least, most in (("exec 9> /mnt/emmc/history", 2.5, 8),
+                                  ("exec 9> /mnt/emmc/take\nwhile :; do echo x >&9; sleep 0.1; done", 9, 16)):
+            with self.subTest(body):
+                (TEST / "menus").unlink(missing_ok=True)
+                self.restart_stock(body)
+                self.start()
+                self.until(lambda: text(TEST / "menus"))
+                begun = time.time()
+                self.until(lambda: not self.stocks(), 25)
+                self.assertGreater(time.time() - begun, least)
+                self.assertLess(time.time() - begun, most)
+                self.pull()
+                self.until(self.ended)
+                self.plug_in()
+
+    def test_the_units_software_as_a_program_finishes_a_save(self):
+        write(STICK / "apps/own/app.ini", "exe=official\nname=Own\n")
+        self.start()
+        self.until(lambda: text(TEST / "menus"))
+        Path("/mnt/emmc").mkdir(exist_ok=True)
+        self.write_stock(f"exec 7<{PANEL_DEVICE} 8<{SOUND}\n{self.SAVE}\n{LOOP}\n")
+        run(STAGE / "ctl.sh", "run", "own")
+        self.until(lambda: text("/mnt/emmc/song"))
+        run(STAGE / "ctl.sh", "menu")
+        self.assertEqual(self.stocks(), [])
+        self.saved()
+
+    def test_two_that_start_the_units_software_at_once(self):
+        """The watcher and the session, when the unit takes a while to start it."""
+        self.edit_runner('exec setsid "$STOCK"', 'sleep 3; exec setsid "$STOCK"')
+        self.edit_runner("restore_stock # first: the unit is usable again at once", "sleep 2; restore_stock")
+        self.start()
+        self.until(lambda: text(TEST / "menus"))
+        self.until(lambda: not self.stocks())
+        self.pull()
+        self.until(lambda: self.stocks() and self.ended())
+        time.sleep(4)
+        self.assertEqual(len(self.stocks()), 1)
+
+    def test_a_program_without_a_folder_has_one_in_ram(self):
+        self.program("tool", ini="data=none\n")
+        self.start("p")
+        self.until(lambda: (STICK / "tool.env").exists() and "saved" in text(UNIT / "data/saved-by-tool"))
+        self.assertEqual(os.listdir(UNIT / "data"), ["saved-by-tool"])
+        self.assertIn("HOME=/root/data\n", text(STICK / "tool.env"))
+        self.assertNotIn("WARNING", self.log())
+        self.assertFalse((STICK / "data/tool").exists())
+        self.pull()
+        self.until(lambda: self.stocks() and self.ended())
+        self.assertEqual(os.listdir(UNIT / "data"), ["units-own"])
+
+    def test_a_stick_that_takes_no_log_still_has_a_menu(self):
+        """It is write-protected, or full."""
+        self.program("tuner")
+        for full in (True, False):
+            with self.subTest(full=full):
+                (TEST / "menus").unlink(missing_ok=True)
+                if full:
+                    sh(f"dd if=/dev/zero of={STICK}/fill bs=64k; dd if=/dev/zero of={STICK}/fill2 bs=512")
+                else:
+                    (STICK / "fill").unlink()
+                    run("mount", "-o", "remount,ro", STICK)
+                self.start()
+                self.until(lambda: "--message This stick is full or write-protected: nothing can be saved on it." in text(TEST / "menus"))
+                self.assertFalse(LOG.exists())
+                with open(STAGE / "run.log", "a", encoding="ascii") as log:
+                    log.write("x" * 1_200_000)
+                self.until(lambda: (STAGE / "run.log").stat().st_size < 100_000)  # it does not fill the RAM
+                self.pull()
+                self.until(lambda: self.stocks() and self.ended())
+                self.plug_in()
+
     def test_a_stick_with_two_partitions(self):
         """The unit mounts both on the same folder, and may start the launcher twice."""
         self.program("tuner")
@@ -473,6 +581,7 @@ class Session(unittest.TestCase):
         self.addCleanup(sh, f"umount -l /mnt/iso; [ \"$(cat {limit})\" != {size} ] || losetup -d {device}")
         Path("/mnt/iso").mkdir()
         run("mount", "-t", "vfat", device, "/mnt/iso")
+        return lambda: text(limit).strip() == str(size)  # is it still set up?
 
     def test_the_image_that_the_unit_left_mounted(self):
         self.leave_image_mounted()
@@ -481,6 +590,19 @@ class Session(unittest.TestCase):
         self.until(self.asked, 30)
         self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
         self.assertIn("a start menu's image was still mounted", self.log())
+
+    def test_a_device_that_is_not_let_go_at_once(self):
+        """The unit's Linux refuses while anything else has it open, and the stick could then not be closed."""
+        set_up = self.leave_image_mounted()
+        umount = shutil.which("umount")  # this one leaves the device to losetup
+        self.stand_in("runner.sh", "umount", f'[ "$1" != /mnt/iso ] || {{ {umount} /mnt/iso; return; }}')
+        self.stand_in("runner.sh", "losetup", f'echo x >> {TEST}/tries; [ "$(wc -l < {TEST}/tries)" -gt 2 ] || return 1')
+        write(TEST / "menu-power", "")
+        self.start()
+        self.until(self.asked, 30)
+        self.assertEqual(len(text(TEST / "tries").split()), 3)
+        self.assertFalse(set_up())
+        self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
 
     def test_two_images_that_the_unit_left_mounted(self):
         self.leave_image_mounted()
@@ -554,7 +676,9 @@ class Session(unittest.TestCase):
     # ---- switching off ----
     def switch_off(self, body, *wanted):
         """A program that ends with `body` switches the unit off: the panel is asked once the stick is unmounted."""
-        self.program("player", f'if [ ! -e "$BOOTMENU_STICK/asked" ]; then : > "$BOOTMENU_STICK/asked"; {body}\nfi\n{LOOP}')
+        self.program("player", f'if [ ! -e "$BOOTMENU_STICK/asked" ]; then : > "$BOOTMENU_STICK/asked"; {body}\nfi\n'
+                               f': > {TEST}/goes-on\n{LOOP}')
+        (TEST / "goes-on").unlink(missing_ok=True)
         (TEST / "asked").unlink(missing_ok=True)
         (STICK / "asked").unlink(missing_ok=True)
         run(STAGE / "ctl.sh", "run", "player")
@@ -582,7 +706,8 @@ class Session(unittest.TestCase):
                 self.switch_off(body, *wanted)
                 self.until_log("the boot stick is back; resuming")
                 if "exit 76" in body:  # it was only closed for the switch-off
-                    self.until(lambda: text(STAGE / "state").strip() == "app player")
+                    self.until((TEST / "goes-on").exists)  # or it would take the next one's turn
+                    self.assertEqual(text(STAGE / "state").strip(), "app player")
         self.assertNotIn("--message player", text(TEST / "menus"))
 
     def test_a_program_that_crashes_while_power_goes_off(self):
@@ -625,7 +750,7 @@ class Session(unittest.TestCase):
         self.assertEqual(sh("grep -c ' /root/data ' /proc/mounts"), "0")
 
     def test_storage_that_a_program_left_busy(self):
-        self.program("player", '( exec sleep 300 > /root/data/late ) &')
+        self.program("player", 'setsid sleep 300 > /root/data/late &')  # one of its group would be ended
         self.program("tuner")
         self.start("p")
         self.until_log("player ended with code 0")
@@ -638,7 +763,7 @@ class Session(unittest.TestCase):
         self.assertEqual(sh("grep -c ' /root/data ' /proc/mounts"), "1")
 
     def test_a_helper_that_a_program_left_behind_is_ended(self):
-        self.program("player", '( trap "" TERM; exec sleep 300 < "$BOOTMENU_STICK/apps/player/app.ini" ) &\n'
+        self.program("player", '( trap "" TERM; exec setsid sleep 300 < "$BOOTMENU_STICK/apps/player/app.ini" ) &\nsleep 0.5\n'
                                'echo keep-timer > "$BOOTMENU_STANDBY_READY"; exit 76')
         self.start("p")
         self.until(self.asked, 40)
@@ -646,7 +771,8 @@ class Session(unittest.TestCase):
         self.assertIn("still uses the stick: SIGKILL", self.log())
 
     def test_a_helper_with_a_file_in_the_programs_data_is_ended(self):
-        self.program("player", '( cd /; exec sleep 300 > /root/data/late ) &\nsleep 0.5\necho keep-timer > "$BOOTMENU_STANDBY_READY"; exit 76')
+        self.program("player", '( cd /; exec setsid sleep 300 > /root/data/late ) &\nsleep 0.5\n'
+                               'echo keep-timer > "$BOOTMENU_STANDBY_READY"; exit 76')
         self.start("p")
         self.until(self.asked, 40)
         self.assertEqual(self.asked()[0], "unmounted --standby --keep-timer")
@@ -687,7 +813,7 @@ class Session(unittest.TestCase):
         self.until(self.asked, 40)
         self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
         self.until(lambda: "--start again" in text(TEST / "menus"))
-        self.assertEqual(self.stocks(), [])
+        self.until(lambda: not self.stocks())  # that menu stops it, once it has no file open
 
     def test_power_goes_off_while_a_program_loads(self):
         """The program does not look at the switch as it starts. In the first case the stick stalls."""
@@ -715,8 +841,77 @@ class Session(unittest.TestCase):
                 self.plug_in()
                 (STICK / "tuner.env").unlink()
 
+    def test_a_stick_that_stalls_does_not_keep_the_unit_on(self):
+        """As a program's folder is made, and as it is taken off /root/data."""
+        stalls = f"echo x > {TEST}/stalled; while [ -e {TEST}/stalls ]; do sleep 0.1; done"
+        self.stand_in("runner.sh", "mkdir", f'case "$*" in *{STICK}/data/new) {stalls} ;; esac')
+        self.stand_in("runner.sh", "umount", f'case "$*" in /root/data) {stalls} ;; esac')
+        write(TEST / "standby", "2")
+        write(TEST / "power", "2")
+        self.program("one", "sleep 1", "data=data/new\n")
+        self.program("two", "sleep 1")
+        self.start()
+        self.until(lambda: text(TEST / "menus"))
+        for name in ("one", "two"):
+            with self.subTest(name):
+                for file in ("asked", "stalled"):
+                    (TEST / file).unlink(missing_ok=True)
+                write(TEST / "stalls", "")
+                run(STAGE / "ctl.sh", "run", name)
+                self.until(lambda: (TEST / "stalled").exists())
+                time.sleep(5)
+                self.assertEqual(self.asked(), [])
+                write(TEST / "power", "0")
+                self.until(self.asked, 40)
+                self.assertRegex(self.asked()[0], "mounted --standby --check-power$")
+                (TEST / "stalls").unlink()
+                write(TEST / "power", "2")
+                self.until(lambda: text(STAGE / "state").strip() == "menu", 40)
+                self.until(lambda: sh("grep -c ' /root/data ' /proc/mounts") == "0")
+
+    def test_no_room_for_the_mark_of_a_power_off(self):
+        """RAM can be full. The session goes on all the same."""
+        write(TEST / "menu-waits", "")
+        write(TEST / "menu-power", "")
+        write(TEST / "standby", "2")
+        self.start()
+        self.until(lambda: text(TEST / "menus"))
+        (STAGE / "standby-in-progress").symlink_to("/nowhere/at-all")
+        write(TEST / "standby-takes", "4")
+        (TEST / "menu-waits").unlink()
+        self.until(self.asked)
+        self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
+        self.until(lambda: "--start again" in text(TEST / "menus"))
+        self.assertNotIn("the stick is gone", self.log())  # not taken for a pulled one
+
+    def test_the_session_dies_while_a_program_runs(self):
+        """The watcher does the rest: for a program that ends to be switched off, and for one that hangs then."""
+        self.edit_runner("late=$((late + 1)); most=30", "late=$((late + 1)); most=3")
+        off = f'while [ "$(cat {TEST}/power)" != 0 ]; do sleep 0.1; done; : > "$BOOTMENU_STANDBY_READY"; '
+        for body in (off + "exit 76", f"trap '' TERM; {off}{LOOP}"):
+            with self.subTest(body):
+                write(TEST / "power", "2")
+                (TEST / "asked").unlink(missing_ok=True)
+                (STICK / "player.env").unlink(missing_ok=True)
+                self.program("player", body)
+                write(STICK / "bootmenu.next", "player\n")
+                self.start()
+                self.until(lambda: (STICK / "player.env").exists())
+                sh(f"kill -9 $(cat {STAGE}/runner.pid)")
+                time.sleep(3)
+                self.assertEqual(self.asked(), [])
+                self.assertEqual(self.stocks(), [])  # not beside the program
+                write(TEST / "power", "0")
+                self.until(self.asked, 40)
+                self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
+                self.until(self.ended, 60)  # this panel never switches off
+                self.assertEqual(len(self.asked()), 5)
+                self.assertEqual(len(self.stocks()), 1)
+                self.assertEqual(sh("grep -c ' /root/data ' /proc/mounts"), "0")
+
     def test_power_at_the_menu(self):
         self.program("tuner")
+        self.stand_in("runner.sh", "sync", f"cut -d' ' -f1 /proc/uptime >> {TEST}/syncs")
         write(STICK / "bootmenu.conf", "timeout=1\n")
         write(TEST / "menu-power", "")
         write(TEST / "standby", "2")  # on again before the panel cut the power
@@ -727,6 +922,8 @@ class Session(unittest.TestCase):
         self.assertFalse((STICK / "tuner.env").exists())  # and nothing starts by itself the second time
         self.assertEqual(sh(f"grep -c ' {STICK} ' /proc/mounts"), "1")
         self.assertIn("releasing", text(LOG))  # the log got there before the unmount
+        asked = float(text(TEST / "asked-at"))
+        self.assertGreater(asked - max(t for t in map(float, text(TEST / "syncs").split()) if t < asked), 0.9)  # time to land
 
     # ---- Linux 6.12 ----
     def ember612(self):
@@ -863,6 +1060,34 @@ class Session(unittest.TestCase):
         (TEST / "menus").unlink()
         self.start("p", **env)
         self.until(lambda: "kexec_ram.ko is damaged" in text(TEST / "menus"))
+
+    def test_a_file_that_is_open_a_moment_longer_than_linux_612_waits(self):
+        root, env = self.ember612()
+        with open(STICK / "held", "w", encoding="ascii"):
+            self.start("p", **env)
+            self.until_log(f"{STICK} stays writable")
+            self.assertFalse((root / "loaded").exists())
+        self.until(lambda: (root / "loaded").exists())
+        self.assertFalse(self.writable())
+
+    def test_linux_612_does_not_start_while_a_computer_has_the_storage(self):
+        root, env = self.ember612()
+        (root / "sys/module/g_mass_storage2").mkdir(parents=True)
+        self.start("p", **env)
+        self.until(lambda: "did not start: a computer uses the storage" in text(TEST / "menus"))
+        self.assertFalse((root / "loaded").exists())
+        self.assertTrue(self.writable())
+
+    def test_power_goes_off_while_a_stick_stalls_linux_612(self):
+        root, env = self.ember612()
+        write(TEST / "power", "2")
+        self.start("p", BOOTMENU_FAILS="stall", **env)
+        self.until((root / "panel").exists)
+        time.sleep(3)
+        write(TEST / "power", "0")
+        self.until(self.asked, 40)
+        self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
+        self.assertFalse((root / "loaded").exists())
 
     def test_power_goes_off_while_linux_612_starts(self):
         root, env = self.ember612()

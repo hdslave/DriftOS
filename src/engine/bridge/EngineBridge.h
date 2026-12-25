@@ -106,6 +106,9 @@ public:
     bool prefetchFx(int slot, int type, std::span<const float> initial = {});
     // D7: prefetchFx for every slot of a scene's FX (before its install or a switch to it). Returns the number sent.
     int prefetchFxScene(const fxbank::FxSlotState& scene);
+    // DRUM MACHINE: the players these tracks need, before the kit, image or track exchange that uses them is posted.
+    void makeDrumMachines(std::uint16_t tracks);
+    std::uint16_t drumMachines() const noexcept; // the tracks that have one
     // D7: posts the instances the slots wait for, and the RING spares the insert slots ask for (fx/FxProcessor.h
     // spareWanted). Returns the number posted (collect() calls it).
     int serviceFx();

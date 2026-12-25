@@ -159,6 +159,7 @@ int panel_standby_now(int keep_timer, const char* frame_path, int check_power); 
 int backlight_wake(const char* settings_file, char* info, size_t infolen);
 
 /* ---- stock.c ---- */
-int stock_stop(void); /* SIGKILL only; the number stopped, -1 when one stays */
+int stock_stop(void); /* SIGKILL only, and not in the middle of a save; the number stopped, -1 when one stays */
+int stock_running(void);
 int cursor_hide(int seconds);
 #endif

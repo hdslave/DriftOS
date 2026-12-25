@@ -53,7 +53,8 @@ inline constexpr int kGenRollStart = 25;       // and its FUNKY ROLL: about two 
 inline constexpr std::array<std::string_view, 12> kGenStyles{"ORIGINAL", "HATS",      "DRIVE", "SHUFFLE",
                                                              "LAZY",     "HALF TIME", "CLAVE", "NEW JACK",
                                                              "TRAIN",    "BOOGALOO",  "FUNK",  "ELECTRO"};
-inline constexpr int kGenStyleOriginal = 0;
+inline constexpr int kGenStyleOriginal = 0, kGenStyleElectro = 11; // lint-ok: its place in the list
+static_assert(kGenStyles[static_cast<std::size_t>(kGenStyleElectro)] == "ELECTRO");
 // The beats of each style (engine/seq/GenBeats.h), then its kit seeds: whole beats without a name (GenSeeds.h). Saved
 // as the index: append, never reorder.
 inline constexpr int kGenBeats = 6, kGenKitSeeds = 32, kGenBeatPicks = kGenBeats + kGenKitSeeds;
@@ -259,6 +260,9 @@ static_assert(
     }(),
     "a region of the library no longer fits its page");
 
+// DRUM MACHINE plays a drum for each KIT role. A note above the keys is AUTO: the track's own map decides (KitNotes.h).
+inline constexpr int kGenDrums = 8, kGenDrumAuto = 120; // lint-ok: one above a step's highest NOTE
+
 // Saved KIT choices. Auto is resolved from the assigned sample on the message thread.
 namespace kit
 {
@@ -334,6 +338,18 @@ struct GenerativeSettings
     // MY PARTS: the track plays the steps written on it, and the generator grooves around them and around the parts
     // written on the other tracks. Off, as in every project saved before it, PLAY replaces them.
     bool mine = false;
+    // DRUM MACHINE: the track plays the whole kit, each drum on a note of its own (one instrument, many sounds). Off,
+    // as in every project saved before it, the track is one voice of a kit.
+    bool drums = false;
+    std::array<std::uint8_t, kGenDrums> drumNotes = everyDrum(kGenDrumAuto); // KICK to TOM
+    int drumsOff = 0;                                                        // bit d: drum d rests
+    static constexpr std::array<std::uint8_t, kGenDrums> everyDrum(int note) noexcept
+    {
+        std::array<std::uint8_t, kGenDrums> notes{};
+        for (auto& n : notes)
+            n = static_cast<std::uint8_t>(note);
+        return notes;
+    }
     Unknown unknown {};
     friend bool operator==(const GenerativeSettings&, const GenerativeSettings&) = default;
 };
