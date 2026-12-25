@@ -1,0 +1,222 @@
+// The header's bar counter (gui/widgets/BarCounter.h), below BAR:BEAT:STEP in every theme: which bars the pattern
+// plays, how far the last one runs, the bar being heard and the bar in view.
+#include "snapshot/Fixture.h"
+
+#include "gui/core/Layout.h"
+#include "gui/screens/lfo/LfoView.h"
+#include "gui/widgets/BarCounter.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <string_view>
+
+namespace
+{
+using gui::BarCounter;
+using gui::DrawCmd;
+using gui::theme::Skin;
+namespace L = gui::layout;
+
+constexpr Skin kSkins[] = {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir};
+constexpr float kPixel = 1.6f; // one of the panel's, in canvas units
+
+bool hasText(const gui::DrawList& dl, std::string_view text)
+{
+    return std::any_of(dl.commands().begin(), dl.commands().end(),
+                       [&](const DrawCmd& c) { return c.op == DrawCmd::Op::Text && dl.textOf(c) == text; });
+}
+bool onPixels(float v)
+{
+    return std::abs(v / kPixel - std::round(v / kPixel)) < 0.01f;
+}
+// The state under test: `steps` long, bar `shown` in view, bar `play` heard (-1 = stopped).
+void setBars(gui::UiState& st, int steps, int shown, int play, int maxBars = base::kBarsPerPattern, bool playing = true)
+{
+    st.patternSteps = steps;
+    st.maxBars = maxBars;
+    st.playBar = play;
+    st.playing = playing && play >= 0;
+    st.bars = {};
+    st.bars.setFollows(false, false);
+    st.bars.setCount(base::barCount(steps));
+    st.bars.select(shown);
+}
+// The canvas colour at the middle of `r`, `render`ed at the unit's own size.
+std::uint32_t inkAt(const snapshot::Image& img, gui::RectF r)
+{
+    const auto x = static_cast<int>((r.x + r.w / 2) / kPixel), y = static_cast<int>((r.y + r.h / 2) / kPixel);
+    return img.px[static_cast<std::size_t>(y * img.w + x)];
+}
+std::uint32_t rgb(std::uint32_t argb)
+{
+    return argb & 0x00FFFFFFu;
+}
+// SHIFT's AT and LFO keys show where the app offers their routes.
+struct NoRoutes final : gui::screens::QuickRoutes
+{
+    Result route(std::string_view, bool, int) const override { return {}; }
+    void unlink(std::string_view, bool) const override {}
+};
+} // namespace
+
+TEST_CASE("snapshot.bars: the counter stays clear of the readout; only NOIR drops the BAR:BEAT:STEP caption",
+          "[snapshot][theme][bar-counter]")
+{
+    for (const auto skin : kSkins)
+        for (const std::string_view screen : {"home", "track.menu"})
+        {
+            CAPTURE(static_cast<int>(skin), screen);
+            snapshot::ShellFixture fx;
+            fx.shell->state().skin = skin;
+            if (screen != "home")
+                REQUIRE(fx.shell->open(screen));
+            const auto slot = screen == "home" ? L::menuPosition : L::slotD;
+            const auto top = static_cast<int>(std::lround(BarCounter::cell(slot, 8, 0).y / kPixel));
+            fx.shell->state().position.set("003:02:04");
+            CHECK(hasText(fx.settle(), "003:02:04"));
+            CHECK(hasText(fx.dl, "BAR:BEAT:STEP") == (skin != Skin::Noir)); // NOIR shows the figures alone
+            CHECK_FALSE(hasText(fx.dl, "POSITION"));
+            const auto digits = snapshot::render(fx.dl, 800, 480);
+            fx.shell->state().position.set("888:08:08");
+            const auto wide = snapshot::render(fx.settle(), 800, 480);
+            // The lowest pixel row the figures touch ends at least two pixels above the cells.
+            int lowest = 0;
+            for (int y = 0; y < 90; ++y)
+                for (int x = 0; x < digits.w; ++x)
+                    if (const auto i = static_cast<std::size_t>(y * digits.w + x); digits.px[i] != wide.px[i])
+                        lowest = y;
+            CHECK(lowest > top - 20);
+            CHECK(lowest <= top - 3);
+        }
+}
+
+TEST_CASE("snapshot.bars: the cells stand apart on whole pixels inside every header layout", "[snapshot][bar-counter]")
+{
+    // The menu's and the track screens' slot, then both while SHIFT shows the AT and LFO keys (ContextBar.cpp).
+    const gui::RectF slots[] = {L::menuPosition, L::slotD, {475, L::ctlY, 122, L::ctlH}, {523, L::ctlY, 138, L::ctlH}};
+    for (const auto& slot : slots)
+        for (const int bars : {base::kStockBarsPerPattern, base::kBarsPerPattern})
+        {
+            CAPTURE(slot.x, slot.w, bars);
+            float right = slot.x;
+            for (int bar = 0; bar < bars; ++bar)
+            {
+                const auto c = BarCounter::cell(slot, bars, bar);
+                const auto mark = BarCounter::viewMark(c);
+                CHECK(c.x >= right + (bar == 0 ? 0 : 1.9f * kPixel));
+                CHECK(c.w >= 6.9f * kPixel);
+                CHECK(mark.y > c.bottom());
+                CHECK(mark.bottom() < slot.bottom());
+                for (const float edge : {c.x, c.y, c.right(), c.bottom(), mark.y, mark.bottom()})
+                    CHECK(onPixels(edge));
+                right = c.right();
+            }
+            CHECK(right <= slot.right());
+            // Centred to a pixel.
+            const float left = BarCounter::cell(slot, bars, 0).x;
+            CHECK(std::abs((left - slot.x) - (slot.right() - right)) <= 1.01f * kPixel);
+        }
+    // 4 BARS spans the same width, and bars 5–8 stand a little apart from 1–4.
+    const auto at = [](int bars, int bar) { return BarCounter::cell(L::menuPosition, bars, bar); };
+    CHECK(at(4, 0).x == at(8, 0).x);
+    CHECK(at(4, 3).right() == Catch::Approx(at(8, 7).right()));
+    CHECK(at(8, 4).x - at(8, 3).right() > at(8, 3).x - at(8, 2).right());
+}
+
+TEST_CASE("snapshot.bars: a last bar cut short is filled as far as it plays", "[snapshot][bar-counter]")
+{
+    const auto c = BarCounter::cell(L::menuPosition, base::kBarsPerPattern, 2);
+    CHECK(BarCounter::filled(c, 32, 2) == 0);
+    CHECK(BarCounter::filled(c, 33, 2) == Catch::Approx(kPixel)); // one step still shows
+    CHECK(BarCounter::filled(c, 40, 2) == Catch::Approx(4 * kPixel));
+    CHECK(BarCounter::filled(c, 48, 2) == Catch::Approx(c.w));
+    CHECK(BarCounter::filled(c, 128, 2) == Catch::Approx(c.w));
+    for (int steps = 33; steps < 48; ++steps)
+        CHECK(BarCounter::filled(c, steps, 2) <= BarCounter::filled(c, steps + 1, 2));
+}
+
+TEST_CASE("snapshot.bars: length, the bar heard and the bar in view read apart on the panel in every theme",
+          "[snapshot][theme][bar-counter]")
+{
+    for (const auto skin : kSkins)
+    {
+        CAPTURE(static_cast<int>(skin));
+        const auto& p = gui::theme::palette(skin);
+        snapshot::ShellFixture fx;
+        auto& st = fx.shell->state();
+        st.skin = skin;
+        const auto cell = [&](int bar) { return BarCounter::cell(L::menuPosition, st.maxBars, bar); };
+        const auto mark = [&](int bar) { return BarCounter::viewMark(cell(bar)); };
+        const auto picture = [&] { return snapshot::render(fx.settle(), 800, 480); };
+
+        setBars(st, 80, 3, 1); // five bars, bar 4 in view, bar 2 heard
+        auto img = picture();
+        const auto inside = inkAt(img, cell(0));
+        CHECK(inkAt(img, cell(1)) == rgb(p.play));
+        CHECK(inside != rgb(p.play));
+        for (const int bar : {2, 3, 4})
+            CHECK(inkAt(img, cell(bar)) == inside);
+        for (const int bar : {5, 6, 7})
+        {
+            CHECK(inkAt(img, cell(bar)) != inside);
+            CHECK(inkAt(img, cell(bar)) != rgb(p.bg)); // still counted
+        }
+        for (int bar = 0; bar < base::kBarsPerPattern; ++bar)
+            CHECK((inkAt(img, mark(bar)) == rgb(p.accent)) == (bar == 3));
+
+        setBars(st, 80, 1, 1); // the bar in view is the one heard: both marks
+        img = picture();
+        CHECK(inkAt(img, cell(1)) == rgb(p.play));
+        CHECK(inkAt(img, mark(1)) == rgb(p.accent));
+
+        setBars(st, 80, 1, 1, base::kBarsPerPattern, false); // paused in it
+        const auto paused = skin == Skin::Classic ? p.text2 : p.text1; // SP-16 CLASSIC mutes HOME's header
+        CHECK(inkAt(picture(), cell(1)) == rgb(paused));
+        setBars(st, 80, 1, -1); // stopped
+        CHECK(inkAt(picture(), cell(1)) == inside);
+
+        setBars(st, 48, 0, 2, base::kStockBarsPerPattern); // 4 BARS: four cells, three of them in the pattern
+        img = picture();
+        CHECK(inkAt(img, cell(0)) == inside);
+        CHECK(inkAt(img, cell(1)) == inside);
+        CHECK(inkAt(img, cell(2)) == rgb(p.play));
+        CHECK(inkAt(img, cell(3)) != inside);
+    }
+}
+
+// Hidden: the header in each theme and state for a person to judge (`tests_snapshot '[bar-gallery]'`), written as
+// <artifacts>/bars-<skin>-<screen>-<state>.ppm at the unit's 800 × 480.
+TEST_CASE("snapshot.bars gallery", "[.][bar-gallery]")
+{
+    struct State
+    {
+        std::string_view name, position;
+        int steps, shown, play, maxBars;
+    };
+    constexpr State states[] = {{"full", "003:02:04", 128, 2, 2, 8},
+                                {"partial", "002:01:03", 88, 4, 1, 8},
+                                {"stopped", "001:01:01", 16, 0, -1, 8},
+                                {"four", "001:04:02", 48, 1, 0, 4}};
+    constexpr std::string_view names[] = {"dark", "light", "driftos", "classic", "noir"};
+    for (std::size_t i = 0; i < std::size(kSkins); ++i)
+        for (const std::string_view screen : {"home", "track.menu", "shift"})
+            for (const auto& s : states)
+            {
+                snapshot::ShellFixture fx;
+                const NoRoutes routes;
+                fx.views["mod.quick"] = &routes;
+                auto& st = fx.shell->state();
+                st.skin = kSkins[i];
+                st.position.set(s.position);
+                setBars(st, s.steps, s.shown, s.play, s.maxBars);
+                if (screen == "track.menu")
+                    REQUIRE(fx.shell->open(screen));
+                st.shift = screen == "shift";
+                snapshot::writePpm(snapshot::render(fx.settle(), 800, 480),
+                                   std::string(APP_ARTIFACT_DIR) + "/bars-" + std::string(names[i]) + "-" +
+                                       std::string(screen) + "-" + std::string(s.name) + ".ppm");
+            }
+}

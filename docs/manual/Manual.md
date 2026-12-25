@@ -329,6 +329,8 @@ The 16 keys are a window onto one bar. Selecting a bar moves the window. Selecti
 3. Use **SHIFT + BAR 1 through 4** to reach bars 5 through 8. In LENGTH mode those combinations also set length. To end partway through the last bar, press the step key that should finish that bar while still in LENGTH.
 4. In **UTILITY > PLAYBACK > SEQUENCE**, BAR MODE at 4 BARS hides and skips bars 5 through 8. The saved steps return when you choose 8 BARS.
 
+The strip below the position digits shows all of this at a glance. Solid cells are bars in the pattern and thin lines are past its end. The playing bar takes the play colour and the mark underneath shows the bar you are viewing.
+
 ### Copy one event
 
 Hold SHIFT first and tap a source step on HOME or SEQUENCE. Keep holding SHIFT while tapping destinations. You can change bar or track. Release SHIFT to finish. This replaces the trigger, timing, velocity, repeats and locks with their end modes. Copying an empty step erases those details. Leave SCENE, PATTERN and length modes first.

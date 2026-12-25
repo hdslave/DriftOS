@@ -109,6 +109,9 @@ struct UiState
     bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
     bool sequenceOnStep = false;      // the next SEQUENCE opens on STEP, whatever NOTE TRACKS OPEN IN says
     base::BarSelection bars;
+    // The playing pattern for the header's bar counter, read as the panel's BAR lamps are (the composition root, each
+    // frame): the steps it plays, the bars BAR MODE allows, and the 0-based bar being heard (-1 = stopped).
+    int patternSteps = base::kStepsPerBar, maxBars = base::kBarsPerPattern, playBar = -1;
     int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
     int generateTab = 0;       // GENERATE's last tab: the screen opens on it again
     bool generatePart = false; // its beats go to the selected track's part of the kit, not to all of it
