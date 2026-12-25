@@ -351,6 +351,51 @@ TEST_CASE("Render with plug-ins: the MIX and a stem equal the live engine's outp
     CHECK(heard.right == offline.right);
 }
 
+TEST_CASE("Render with plug-ins: a plug-in that listens to a track hears it in the MIX as live, not in its "
+          "stem or its Freeze",
+          "[track-input][pluginfreeze]")
+{
+    constexpr int kListener = 5;
+    Rig rig;
+    auto full = song("test.synth.clap", "", "");
+    full->scenes[0].tracks[kSynth].volume = 0; // what is heard is the listener's
+    auto& t = full->scenes[0].tracks[kListener];
+    t.type = model::TrackType::Plugin;
+    t.plugin.id = "test.tracks";
+    rig.open(std::make_unique<model::Project>(*full));
+    REQUIRE(rig.host->tracks().live(0, kListener));
+    auto& fx = plugintest::introspect(rig.host->tracks().node(0, kListener)->instance());
+    fx.reset();
+    fx.wantTrack[0] = kSynth + 1;
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+
+    auto copy = std::make_unique<model::Project>(*full);
+    const auto mix = render(*copy, rd::Job {}, rig.host->forRender(*copy));
+    CHECK(mix.missing.empty());
+    REQUIRE(peak(mix.left) > 0.01f);
+    const auto live = rig.take(mix.left.size());
+    CHECK(live.left == mix.left);
+    CHECK(live.right == mix.right);
+
+    rd::Job job;
+    job.source = rd::Source::Track;
+    job.track = kListener;
+    for (const bool freeze : {false, true})
+    {
+        CAPTURE(freeze);
+        job.instrumentOnly = freeze;
+        auto alone = std::make_unique<model::Project>(*full);
+        const auto stem = render(*alone, job, rig.host->forRender(*alone));
+        CHECK(stem.missing.empty());
+        REQUIRE_FALSE(stem.left.empty());
+        CHECK(peak(stem.left) == 0.0f);
+    }
+    CHECK(fx.wantedMain == 0);
+    CHECK(fx.wrongThread == 0);
+    fx.reset();
+}
+
 TEST_CASE("Render with plug-ins: CLAP and LV2 instruments and effects render through the same host")
 {
     Rig rig;

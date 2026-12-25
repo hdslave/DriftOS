@@ -103,7 +103,7 @@ void PluginEffect::process(const engine::BlockContext& ctx, float* l, float* r) 
 
     // A block the plug-in did not run (asleep on silence, detached for a restart) is a bypassed one: silence into
     // the wet line, the dry path faded in.
-    const bool ran = instance_->process(ctx, inL, inR, outL, outR);
+    const bool ran = instance_->process(ctx, inL, inR, outL, outR, tracks_);
     if (! ran)
     {
         std::memset(outL, 0, frames * sizeof(float));

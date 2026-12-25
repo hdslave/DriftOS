@@ -546,6 +546,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   extension receive LINE IN L/R alongside pad, sequencer and MIDI notes. Choose the input channel in the
   instrument. A separate THRU track can double the dry signal. As a chain effect the same plug-in receives
   the track audio. Other instruments keep silent inputs.
+- **Listening to other tracks.** A plug-in that supports the optional `org.sixteen.track-input/1` extension, such as
+  a vocoder, can take the sound of any other track on its own inputs. Choose the track in the plug-in. It works on a
+  PLUGIN track, as a chain effect and in the SEND and MASTER slots. The plug-in hears the track after its effects, pan
+  and mute and before its fader, one 64-frame block (1.5 ms) late, so turn the track down with its fader to hear it
+  through the plug-in alone. A muted track gives nothing. FREEZE and INDIVIDUAL TRACKS renders print one track by
+  itself, so the plug-in hears no other track there.
 - **TRANSPOSE on PLUGIN tracks.** An instrument that supports the optional `org.sixteen.transpose/1` extension
   adds the track's TRANSPOSE itself: to the steps, to the notes you play live and, while it runs, to a sequence of
   its own. Any other instrument gets the steps' keys transposed.

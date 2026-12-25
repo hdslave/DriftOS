@@ -1178,7 +1178,8 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
         CHECK(view->plugins[i].id != "test.synth.clap");
         CHECK(view->plugins[i].id != "test.unsupported"); // 6 channels
     }
-    CHECK(names == std::vector<std::string>{"Live stereo", "LV2 Gain", "Mono gain", "Stereo gain"}); // A→Z
+    CHECK(names == std::vector<std::string>{"Live stereo", "LV2 Gain", "Mono gain", "Stereo gain",
+                                            "Track listener"}); // A→Z
     peek = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect.peek"));
     CHECK(peek->scanned); // after the scan, the caption's view lists the same effects
     CHECK(peek->plugins.size() == names.size());

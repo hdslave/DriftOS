@@ -31,6 +31,7 @@ public:
     // ---- message thread ----
     void prepare(double sampleRate, int maxBlock);
     void setContext(const BlockContext* ctx) noexcept { ctx_ = ctx; } // the engine's block context (render reads it)
+    void setTrackFeed(base::TrackFeed* feed) noexcept { feed_ = feed; } // what PLUGIN instruments hear tracks through
 
     // ---- audio thread ----
     void push(const notes::NoteEvent&) noexcept override;
@@ -225,5 +226,6 @@ private:
     std::array<InstrumentSource*, kTracks> instruments_ {};
     std::array<std::array<FadingInstrument, kFading>, kTracks> fading_ {};
     const BlockContext* ctx_ = nullptr;
+    base::TrackFeed* feed_ = nullptr;
 };
 } // namespace engine::sources

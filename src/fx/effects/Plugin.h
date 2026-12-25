@@ -12,6 +12,7 @@
 #pragma once
 
 #include "base/PluginClips.h"
+#include "base/TrackFeed.h"
 
 #include "fx/EffectBase.h"
 #include "fx/effects/Effects.h"
@@ -37,6 +38,11 @@ public:
     // not known (every null key counts as one binary). Any thread.
     virtual void syncClips(const base::ClipBlock&, int) noexcept {}
     virtual const void* library() const noexcept { return nullptr; }
+    // The tracks it may listen to and the one it is on. Audio thread, when a slot takes it and after a track exchange.
+    virtual void setTracks(const base::TrackInputs&) noexcept {}
+    // A track it listens to sounds: its slot does not sleep, or wakes. It asks for its tracks in this call too, so one
+    // that nothing runs hears them start. Audio thread.
+    virtual bool hearsTracks() noexcept { return false; }
 
 protected:
     ~HostedEffect() = default; // owned above fx (refcounted by the plug-in host and the bridge)
@@ -64,6 +70,10 @@ public:
     void process(float* left, float* right, const ProcessContext& ctx) noexcept override;
     int latencySamples() const noexcept override { return node_ != nullptr ? node_->latencySamples() : 0; }
     int quietWindowFrames() const noexcept override;
+    bool needsSilentInput(const ProcessContext&) const noexcept override
+    {
+        return node_ != nullptr && node_->hearsTracks();
+    }
 
     // The slot's hosted effect (FxSlotBank; null = none), given the slot's MIX and BYPASS. The one it replaces is not
     // called again here (the bank drops it).

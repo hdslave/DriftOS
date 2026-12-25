@@ -10,6 +10,7 @@
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_cue       all 16 dry taps with stereo line input in PHONES
 //   engine_16_voices_cue_switch  the same voices while changing the cue input every block
+//   engine_16_voices_feed      all 16 tracks copied for plug-ins that listen to them (this − engine_16_voices)
 //   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
 //   engine_16_voices_*_mixed*  16 independent sources at different pitches (SP16 OFF or Drift / 2000 RESAMPLE)
 //   engine_16_voices_drift_pitch*  16 independent pitched stereo samples with stretch OFF
@@ -957,6 +958,30 @@ static void benchCue(bench::State& state, bool switchInput)
 
 BENCH(engine_16_voices_cue, 111000) { benchCue(state, false); }
 BENCH(engine_16_voices_cue_switch, 111000) { benchCue(state, true); }
+
+// The budget is engine_16_voices', until the unit measures this one.
+BENCH(engine_16_voices_feed, 111000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        voices(*e, b, buf, 1, io);
+        // Asked for here, as a plug-in on every track would: the engine's own buffers, which it shows read-only.
+        auto& feed = const_cast<base::TrackFeed&>(e->buffers().trackFeed);
+        state.run([&] {
+            for (int t = 0; t < base::kTracks; ++t)
+                feed.want(t);
+            e->process(io.io);
+            bench::doNotOptimize(feed);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
 
 BENCH(engine_16_voices_stock, 350000)
 {

@@ -297,6 +297,10 @@ void PluginFxSlots::exchange(int scene, int a, int b) noexcept
         if (y.screen)
             y.screen->close();
         std::swap(x, y);
+        if (x.node != nullptr) // one that is not live yet is told as it comes up
+            x.node->instance().setTrack(a + 1);
+        if (y.node != nullptr)
+            y.node->instance().setTrack(b + 1);
         x.generation = y.generation = std::max(x.generation, y.generation) + 1; // differs from both slots' before
     }
 }
@@ -375,6 +379,7 @@ void PluginFxSlots::bringUp(int scene, int slot)
             APP_LOG_WARN(kTag, "%d/%d %s: preset %s not loaded: %s", scene, slot, s.pluginId.c_str(),
                          s.presetRef.c_str(), r.error().message.c_str());
     }
+    inst.setTrack(engine::fxbank::trackOf(slot) + 1);
     if (auto r = inst.activate(sampleRate_); ! r)
     {
         // Not retried every frame (a plug-in that refuses to start would be created and dropped for ever).
