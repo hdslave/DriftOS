@@ -6,8 +6,8 @@
 
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <map>
+#include <sstream>
 #include <string>
 
 #include <unistd.h>
@@ -38,7 +38,9 @@ struct Stick
                 if (e.is_regular_file())
                 {
                     std::ifstream in(e.path(), std::ios::binary);
-                    out[e.path().lexically_relative(root / folder).generic_string()] = {std::istreambuf_iterator(in), {}};
+                    std::ostringstream text; // (not istreambuf_iterator: GCC 13 -O3 sees a null streambuf in its inlined sbumpc)
+                    text << in.rdbuf();
+                    out[e.path().lexically_relative(root / folder).generic_string()] = text.str();
                 }
         return out;
     }
