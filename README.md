@@ -1719,6 +1719,10 @@ On the SP-16 and DJS-1000, DriftOS scans for CLAP and LV2 plug-ins before audio 
 the list in memory. Restart DriftOS to pick up changes to `Plugins/`. The first start after installing or
 updating plug-ins can take longer. Loading a selected plug-in or preset can still read the stick.
 
+A start menu can also install DriftOS on the SP-16's internal storage. The plug-ins stay on the stick, so have it in when
+DriftOS starts. The plug-ins you use then run from it: leave the stick in until you quit. USB STOP doesn't eject it while
+one is loaded.
+
 To scan in the background on first use, set `plugin_scan=lazy` in `driftos.conf`. This is the desktop
 default. Set `plugin_scan=boot` to scan at startup or `plugins=0` to disable plug-ins entirely.
 
