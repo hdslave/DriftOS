@@ -349,7 +349,7 @@ public:
         if (samples_ && ! samples_->workers().threads())
             return done(false, "No project worker available", {});
         const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
-        std::string why; // no place for the copy that an import makes
+        std::string noPlace; // why there is none for the copy that an import makes
         Place place;
         if (entry.foreign || entry.v1)
         {
@@ -357,17 +357,17 @@ public:
             if (there)
                 place = std::move(there).value();
             else
-                why = there.error().message;
+                noPlace = there.error().message;
         }
         else
             place.folder = doc_.projectsDir();
-        auto load = [entry, folders = doc_.projectFolders(), place, why, disk = sampleDisk(),
+        auto load = [entry, folders = doc_.projectFolders(), place, noPlace, disk = sampleDisk(),
                      unsavedFolder = importFolder(), projectsDisk = projectsDisk(),
                      volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
                      roots = sampleRoots()]() mutable
             -> base::Result<LoadedProject> {
             Unsaved unsaved {std::move(unsavedFolder), projectsDisk};
-            unsaved.why = std::move(why);
+            unsaved.why = std::move(noPlace);
             if (place.usb)
                 if (const auto there = openStick(*place.usb); ! there)
                     return there.error();
