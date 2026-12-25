@@ -41,7 +41,10 @@ echo saved > /root/data/saved-by-{name}
 PANEL = """#!/bin/sh
 T=/run/launcher-test
 case "$1" in
-  --power) exit "$(cat $T/power 2>/dev/null || echo 1)" ;;
+  --power)
+    sleep "$(cat $T/power-takes 2>/dev/null || echo 0)"
+    [ ! -e $T/sys-root/panel ] || echo "$*" >> $T/two-at-the-panel
+    exit "$(cat $T/power 2>/dev/null || echo 1)" ;;
   --standby)
     if grep -q " /media/usb1/sda1 " /proc/mounts; then on=mounted; else on=unmounted; fi
     echo "$on $*" >> $T/asked
@@ -234,6 +237,9 @@ class Session(unittest.TestCase):
         self.assertEqual(text(TEST / "session-found"), text(STAGE / "runner.pid"))
         self.assertEqual(self.stocks(), [])
         self.assertEqual(os.readlink("/tmp/bootmenu"), str(STAGE))
+        self.pull()
+        self.until(self.ended)
+        self.assertFalse(os.path.lexists("/tmp/bootmenu"))  # the next stick can have another launcher, with a folder there
 
     def test_the_stick_is_pulled_during_power_on(self):
         self.kill_stock()
@@ -474,7 +480,16 @@ class Session(unittest.TestCase):
         self.start()
         self.until(self.asked, 30)
         self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
-        self.assertIn("the launcher's image was still mounted", self.log())
+        self.assertIn("a start menu's image was still mounted", self.log())
+
+    def test_two_images_that_the_unit_left_mounted(self):
+        self.leave_image_mounted()
+        run("mount", "-t", "tmpfs", "tmpfs", "/mnt/iso")  # of a start menu inside the unit
+        write(TEST / "menu-power", "")
+        self.start()
+        self.until(self.asked, 30)
+        self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
+        self.assertEqual(sh("grep -c ' /mnt/iso ' /proc/mounts"), "0")
 
     def test_usb_stop_leaves_no_open_file_on_the_stick(self):
         self.program("sp16app", f"touch /tmp/bootmenu/release_log\n{LOOP}")
@@ -770,7 +785,9 @@ class Session(unittest.TestCase):
 
     def test_linux_612_does_not_wait_for_a_count_that_stays(self):
         root, env = self.ember612()
-        write(root / "proc/uptime", "151.00 9.10\n")
+        time.sleep(max(0, 151 - float(text("/proc/uptime").split()[0])))
+        (root / "proc").mkdir()
+        (root / "proc/uptime").symlink_to("/proc/uptime")  # the kernel's own, a file with the size 0
         write(root / "mnt/emmc/sp16boot/bootfail", "3\n")
         self.start("p", **env)
         self.until(lambda: (root / "loaded").exists(), 10)
@@ -778,17 +795,32 @@ class Session(unittest.TestCase):
         self.assertIn("counts 3", text(LOG))
 
     def test_power_goes_off_while_linux_612_waits(self):
+        """Two that ask the panel at once stop each other's timer: the runner does it while the files are read, which takes
+        longer here than it waits before it asks, and Linux's starter from then on."""
         root, env = self.ember612()
         write(root / "proc/uptime", "31.20 9.10\n")
         write(root / "mnt/emmc/sp16boot/bootfail", "1\n")
         write(TEST / "power", "2")
-        self.start("p", **env)
-        self.until_log("start sp16app612 with Linux 6.12")
-        time.sleep(1)
-        write(TEST / "power", "0")
-        self.until(self.asked, 15)
+        write(TEST / "power-takes", "2")
+        self.start("p", BOOTMENU_FAILS="slow", **env)
+        self.until((root / "panel").exists)
+        time.sleep(8)
+        self.assertEqual(text(TEST / "two-at-the-panel"), "")
+        self.assertEqual(self.asked(), [])
+        write(root / "power-off", "")
+        self.until(self.asked, 5)
         self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
         self.assertFalse((root / "loaded").exists())
+
+    def test_power_goes_off_while_linux_612_is_read(self):
+        root, env = self.ember612()
+        write(TEST / "power", "2")
+        self.start("p", BOOTMENU_FAILS="slow", **env)
+        self.until_log("start sp16app612 with Linux 6.12")
+        write(TEST / "power", "0")
+        self.until(self.asked, 10)
+        self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
+        self.assertFalse((root / "panel").exists())
 
     def test_linux_612_does_not_start(self):
         root, env = self.ember612()

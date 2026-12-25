@@ -108,8 +108,8 @@ comes in through `updates/` never replaces a start menu with one that is not thi
 
 EMBER16's menu can also be installed inside the unit. This launcher installs nothing there and starts nothing from there. With
 the stick in at power-on, the stick's menu comes up and the one inside the unit stays away: a link in `/tmp/bootmenu`, where
-that one looks for a session, is there before it looks. With the stick plugged in later, that menu has the session already,
-and the stick is only read for its programs.
+that one looks for a session, is there before it looks, and goes with the session. With the stick plugged in later, that menu
+has the session already, and the stick is only read for its programs.
 
 ## A program for this launcher
 
@@ -200,9 +200,9 @@ step fails, it takes back what it did, and the menu says why. The new Linux find
 A program with a picture keeps it on the screen until its Linux draws the same one, when the kernel and `kexec_ram.ko` can do
 that. An older `kexec_ram.ko` is not asked to, because it would refuse to load.
 
-EMBER16's start menu inside the unit counts each power-on as a bad one until half a minute after the unit has come up, and
-stays away after three. So a start of Linux 6.12 waits until that count is back at 0, for 45 seconds at most and only in the
-first two and a half minutes after power-on. The count itself is never written.
+EMBER16's start menu inside the unit counts each power-on as a bad one until half a minute after the unit has come up, or
+about a minute and a half when it did not see that, and stays away after three. So a start of Linux 6.12 waits until that
+count is back at 0, or until two and a half minutes after power-on. POWER works meanwhile. The count itself is never written.
 
 `k612.boots` at the top of the stick counts the starts that nobody chose by hand. Linux 6.12 sets it back to 0 when it has
 come up. After three in a row that did not, the menu waits, so that a kernel that hangs cannot restart the unit for ever.

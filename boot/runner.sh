@@ -242,6 +242,9 @@ link_tmp() {
   fi
   ln -sfn "$STAGE" /tmp/bootmenu
 }
+# At the end of the session. The next stick can have another launcher, which would put its files behind the link and then
+# not find its RAM disk at the place where it looks for it.
+unlink_tmp() { [ "$(readlink /tmp/bootmenu 2>/dev/null)" != "$STAGE" ] || rm -f /tmp/bootmenu; }
 
 # ---- storage ----
 # A lazy detach can hide a program that still writes, so only once the stick has gone.
@@ -319,12 +322,14 @@ unmount_stick() { umount "$USB_RUN" > "$STAGE/unmount-error" 2>&1; }
 # The unit mounts autoexec.bin to run it. That can stay behind (seen by EMBER16's authors on 2026-12-18), and its loop
 # device has the file open for writing: the stick could then neither be unmounted nor made read-only.
 release_image() {
-  local device
-  device=$(awk '$2 == "/mnt/iso" { d=$1 } END { print d }' /proc/mounts)
-  [ -n "$device" ] || return 0
-  umount /mnt/iso 2>/dev/null || umount -l /mnt/iso
-  case "$device" in /dev/loop*) losetup -d "$device" 2>/dev/null ;; esac
-  echo "runner: the launcher's image was still mounted ($device): released"
+  local device try
+  for try in 1 2 3 4; do # one can be over another, such as the one of a start menu inside the unit
+    device=$(awk '$2 == "/mnt/iso" { d=$1 } END { print d }' /proc/mounts)
+    [ -n "$device" ] || return 0
+    umount /mnt/iso 2>/dev/null || umount -l /mnt/iso || return 0
+    case "$device" in /dev/loop*) losetup -d "$device" 2>/dev/null ;; esac
+    echo "runner: a start menu's image was still mounted ($device): released"
+  done
 }
 
 # ---- power-off ----
@@ -406,6 +411,7 @@ standby() {
   drop_receipt
   end_loader
   restore_stock
+  unlink_tmp
   rm -f "$STAGE/runner.pid"
   exit 1
 }
@@ -712,6 +718,10 @@ run_linux() {
     rm -rf "$dir" "$STAGE/child.pid"
     standby --check-power; return
   fi
+  if [ "$word" = loaded ]; then # from here on it reads POWER itself, and nothing here may ask the panel meanwhile
+    touch "$dir/panel"
+    word=""; read -r word <&7
+  fi
   if [ "$word" = ready ]; then # only the jump is left: the last chance for the log
     stop_flush; flush_log
     if write_out; then touch "$dir/go"; else kill $pid; fi
@@ -810,5 +820,6 @@ restore_stock # first: the unit is usable again at once
 [ ! -f "$STAGE/gone" ] || wait "$WATCHER_PID" 2>/dev/null # it may be the one that does it
 stop_flush
 say "the session ended"
+unlink_tmp
 # Last: a stick that is put in now must not find the log and its offset while this session still writes them
 rm -f "$STAGE/runner.pid" "$STAGE/state"

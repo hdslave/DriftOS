@@ -242,6 +242,7 @@ static void corners(int left, int right, int top, int bottom) {
 /* The menu is touched where the unit's own software would be, and what it cannot use changes nothing */
 static void test_touch(void) {
     static const int good[8] = {960, 60, 60, 70, 950, 880, 70, 870}, others[8] = {900, 120, 110, 120, 900, 800, 110, 800};
+    static const int low[8] = {900, 40, 20, 40, 900, 800, 20, 800};
     char folder[] = "/tmp/panel-touch-XXXXXX", user[64], factory[64], text[1024], shorter[1024];
     assert(mkdtemp(folder));
     snprintf(user, sizeof user, "%s/userTouchCalibration.xml", folder);
@@ -271,6 +272,10 @@ static void test_touch(void) {
         panel_calibrate(folder); /* the factory's then */
         corners(900, 110, 120, 800);
     }
+    calibration(text, sizeof text, low), write_text(user, text);
+    panel_calibrate(folder);
+    corners(900, 20, 40, 800);
+    pressed(0, 0, -1, 0); /* no finger, and not one at the top right */
     write_text(factory, ""), write_text(user, "<CALIBRATION/>");
     panel_calibrate(folder);
     corners(940, 72, 87, 866);

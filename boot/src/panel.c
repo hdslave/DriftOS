@@ -231,7 +231,9 @@ static int decode(const uint8_t *f, InputEvent *out, int n, int max) {
     P.have = 1;
 
     int rx = word(f + TOUCH_X), ry = word(f + TOUCH_Y);
-    int inside = rx >= touch.right - 27 && rx <= touch.left + 27 && ry >= touch.top - 42 && ry <= touch.bottom + 42;
+    /* Without a finger both are 0, which a low calibration would have on the screen */
+    int inside = rx >= 10 && ry >= 10 && rx >= touch.right - 27 && rx <= touch.left + 27 && ry >= touch.top - 42 &&
+                 ry <= touch.bottom + 42;
     if (!inside) {
         if (P.touch_down) n = add(out, n, max, IN_TOUCH_UP, 0, P.tx, P.ty);
         P.touch_down = P.touch_good = 0;

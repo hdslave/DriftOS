@@ -196,6 +196,10 @@ class Menu(Case):
         (self.stick / "data/bootmenu/last").unlink()
         self.menu("p")
         self.assertFalse((self.stick / "data/bootmenu/last").exists())  # it would decide nothing
+        write(self.stick / "bootmenu.last", "official@official\n")  # nor does this one after the next choice
+        self.assertEqual(self.menu("p")["BM_KIND"], "official")
+        self.assertFalse((self.stick / "bootmenu.last").exists())
+        self.assertEqual(self.menu("p")["BM_ID"], "beta")
 
     # ---- the controls ----
     def test_back_twice_starts_the_units_own_software_and_once_does_not(self):

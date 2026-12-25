@@ -326,32 +326,85 @@ static void wake_everything(void)
     panel_close(); /* the sound comes back with it */
 }
 
+static int power_went_off(void)
+{
+    static int off;
+    InputEvent events[16] = {{IN_TURN, 0, 0, 0}};
+    const int n = panel_poll(events, 16);
+    for (int i = 0; i < n; i++)
+        off |= events[i].kind == IN_POWER;
+#ifdef BM_HOST
+    Path path;
+    snprintf(path, sizeof path, "%s/power-off", sys_root());
+    off |= fails("power") || exists(path);
+#endif
+    return off;
+}
+
+/* Two programs must not ask the panel at once: the one that ends first stops its timer for both. The runner does it while
+ * the files are read, because a stick that stalls holds this program up. It hears "loaded", and FOLDER/panel is there when
+ * it has stopped. From then on POWER is read here, and nothing here waits for the stick. */
+static int take_panel(const char* folder)
+{
+    Path mine;
+    snprintf(mine, sizeof mine, "%s/panel", folder);
+    puts("loaded");
+    fflush(stdout);
+    for (int i = 0; i < 3000 && ! exists(mine); i++) /* it can be asking the panel, a few times */
+        usleep(10000);
+    if (! exists(mine))
+        return failed("the launcher does not answer");
+#ifdef BM_HOST
+    snprintf(mine, sizeof mine, "%s/panel", sys_root());
+    FILE* f = fopen(mine, "w");
+    if (f)
+        fclose(f);
+#else
+    if (panel_mute() != 0) /* or the outputs would crack at the jump */
+        return failed("the outputs cannot be muted");
+#endif
+    return 0;
+}
+
+static double since_power_on(void) /* read_text() goes by a file's size, which is 0 in /proc */
+{
+    Path path;
+    double seconds = 1e9;
+    snprintf(path, sizeof path, "%s/proc/uptime", sys_root());
+    FILE* f = fopen(path, "r");
+    if (f && fscanf(f, "%lf", &seconds) != 1)
+        seconds = 1e9;
+    if (f)
+        fclose(f);
+    return seconds;
+}
+
 /* EMBER16's start menu can also be inside the unit. Its starter there adds one to a number at each power-on and sets it
- * back to 0 half a minute after the unit's own software is up. After three power-ons without that it never starts again,
- * and a jump to the other Linux comes before it. So the number gets the time to go back. Nothing is written there. */
-#define LONGEST_COUNT 45
-static void wait_for_counter(void)
+ * back to 0 half a minute after the unit's own software opened the panel, or after it has looked for that for a minute:
+ * this launcher ends that software soon after. Three power-ons without the 0, and it never starts again. A jump to the
+ * other Linux ends it, so the number gets the time to go back. LAST_COUNT is when that is over in every case. Nothing is
+ * written there. Returns 0, or EXIT_POWER. */
+#define LAST_COUNT 150
+static int wait_for_counter(void)
 {
     Path path;
     const double from = boot_now();
+    snprintf(path, sizeof path, "%s/mnt/emmc/sp16boot/bootfail", sys_root());
     for (int first = 1;; first = 0)
     {
-        snprintf(path, sizeof path, "%s/proc/uptime", sys_root());
         char* text = read_text(path, 200, NULL);
-        const double up = text ? atof(text) : 1e9;
-        free(text);
-        snprintf(path, sizeof path, "%s/mnt/emmc/sp16boot/bootfail", sys_root());
-        text = read_text(path, 200, NULL);
         const int count = text ? atoi(text) : 0;
         free(text);
-        if (count == 0 || up > 150 || boot_now() - from > LONGEST_COUNT)
+        if (count == 0 || since_power_on() > LAST_COUNT)
         {
             if (count != 0 || ! first)
                 boot_log("linux: the start menu inside the unit counts %d, after %.0f s", count, boot_now() - from);
-            return;
+            return 0;
         }
         show(1000, "Waiting for the SP-16 to finish starting");
-        usleep(200000);
+        for (int i = 0; i < 20; i++, usleep(10000))
+            if (power_went_off())
+                return EXIT_POWER;
     }
 }
 
@@ -377,22 +430,10 @@ static int jump(const uint8_t* loader, size_t size, const char* image)
 #endif
 }
 
-static int power_went_off(void)
-{
-    static int off;
-    InputEvent events[16] = {{IN_TURN, 0, 0, 0}};
-    const int n = panel_poll(events, 16);
-    for (int i = 0; i < n; i++)
-        off |= events[i].kind == IN_POWER;
-#ifdef BM_HOST
-    off |= fails("power");
-#endif
-    return off;
-}
-
-/* bootmenu linux STICK FOLDER, with the choice file's variables in the environment. Prints "ready" when only the jump is
- * left and waits for FOLDER/go: the runner writes the log out until then. Does not come back when it works. Otherwise
- * everything is as before, and it prints "failed" and why, or ends with 76 because POWER went off. */
+/* bootmenu linux STICK FOLDER, with the choice file's variables in the environment. Prints "loaded" when it has read all it
+ * needs from the stick and waits for FOLDER/panel, then "ready" when only the jump is left and waits for FOLDER/go: the
+ * runner writes the log out until then. Does not come back when it works. Otherwise everything is as before, and it prints
+ * "failed" and why, or ends with 76 because POWER went off. */
 int linux_start(int argc, char** argv)
 {
     if (argc < 2)
@@ -430,12 +471,14 @@ int linux_start(int argc, char** argv)
     if (rc == 0)
     {
         boot_log("linux: %s, %zu bytes, and its loader, %zu bytes, are good", image, image_size, loader_size);
-        wait_for_counter(); /* the runner watches POWER until "ready" */
-        show(1000, "Starting Linux 6.12");
-#ifndef BM_HOST
-        if (panel_mute() != 0) /* or the outputs would crack */
-            rc = failed("the outputs cannot be muted");
+#ifdef BM_HOST
+        if (fails("slow"))
+            sleep(5);
 #endif
+        rc = take_panel(folder);
+        if (rc == 0)
+            rc = wait_for_counter();
+        show(1000, "Starting Linux 6.12");
     }
     if (rc == 0)
     {

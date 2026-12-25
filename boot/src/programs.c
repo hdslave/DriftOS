@@ -735,9 +735,9 @@ int programs_choose(int index, const char* stick, const char* out, int alone)
         char now[80];
         snprintf(now, sizeof now, "%s@%s\n", a->id, a->source);
         (void) put_text(stick, LAUNCHER_FOLDER "/last", now);
-        snprintf(path, sizeof path, "%s/bootmenu.last", stick); /* where EMBER16's menu keeps it */
-        (void) remove_file(path);
     }
+    snprintf(path, sizeof path, "%s/bootmenu.last", stick); /* where EMBER16's menu keeps it: that was before this choice */
+    (void) remove_file(path);
     boot_log("choice: %s@%s (%s)", a->id, a->source, a->exe);
     return 0;
 }
