@@ -15,6 +15,7 @@
 //   frame     UTILITY › CPU TEMP: the status row's temperature readout (app/TemperatureReadout)
 //
 // The values of the pages are the settings layer's (app/SettingsValues, domain/SystemSettings), not served here.
+#include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/MidiHost.h"
@@ -224,6 +225,7 @@ public:
             v.clockStatus = clock_.status();
             v.clockSyncing = clock_.syncing();
         }
+        v.savePlace = ctx_.document != nullptr && ctx_.document->place().offered();
         v.bootmenu = static_cast<bool>(ctx_.exitToBootmenu);
         v.files = ctx_.document != nullptr;
         fillLibrary(v, now);

@@ -114,6 +114,9 @@ TEST_CASE("sample volumes: the stick DriftOS runs from is shown whole; a volume'
         fs::create_directories(stick / "PIONEER DJ SAMPLER" / "Samples");
     const std::vector<hal::Volume> vols {volume("media:sda1", "sda1", boot, true),
                                          volume("media:sdb1", "sdb1", other, true)};
+    // A stick without programs, in a DriftOS started from the internal storage: every folder is the user's.
+    CHECK(app::sampleLocations(vols, "/root/data/driftos", boot)[0].notSearched.empty());
+    fs::create_directories(boot / "apps");
     const auto l = app::sampleLocations(vols, "/root/data/driftos", boot);
     REQUIRE(l.size() == 2);
     CHECK(l[0].alias == "$Ext:sda1");

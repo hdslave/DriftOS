@@ -206,7 +206,7 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             StepCell c = pd.cells[static_cast<std::size_t>(s)][ti];
             const auto& spec = playingGenerators(w.scene)[static_cast<std::size_t>(t)];
-            const bool generate = spec.enabled && (pd.frozenGenerators & track) == 0;
+            const bool generate = spec.decides() && (pd.frozenGenerators & track) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart, g.step);
             // GENERATE decides the point before the block places it (DRIFT and GROOVE time the note off its step,
             // in the track's own step) and keeps that decision until the point's time comes: Sequencer.h GenStep.
@@ -253,7 +253,7 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
                 if (clipFrame < frameEnd)
                     clipEdge = clips_[static_cast<unsigned>(t)].add(s, clipFrame, ! stored);
             }
-            const bool play = gs != nullptr ? d.play || d.option : stored;
+            const bool play = gs != nullptr ? d.play || d.option : stored && ! restsWritten(w.scene, pd, t, c.kind);
             const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
             if ((! stored && ! play) || (future && ! zeroVelocity))
                 continue;
@@ -288,6 +288,10 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
                 }
             }
             if (! play)
+                continue;
+            const auto rests = restingNotes(w.scene, t, spec, gs != nullptr ? &d : nullptr,
+                                            stored && c.kind != notes::NoteKind::LockOnly, clock, pd.lockOf(c));
+            if (rests == notes::kEveryNote && (drumMachines_ != nullptr || gs == nullptr))
                 continue;
             const int frame = std::max(firstFrame_, frameAt(at, p0, ppf));
             if (! future && frame >= frameEnd)
@@ -326,6 +330,7 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             e.ratchet = c.retrigCount;
             e.ratchetSpeed = c.retrigSpeed;
             e.rollShape = c.rollShape();
+            e.restNotes = rests;
             float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
             std::int32_t lastNote = 0; // frames after the trigger
             if (gate > 0.0f)
@@ -345,8 +350,8 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
                 continue;
             }
             ++pushed_;
-            if (genEnabled_[static_cast<std::size_t>(w.scene)] && ! zeroVelocity && router.stepAudible(t, e.locks))
-                performance_.remember(at - w.runStart, e, s, gate);
+            if (generators(w.scene) != 0 && ! zeroVelocity && router.stepAudible(t, e.locks))
+                rememberHit(w, spec, at, e, s, gate);
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)

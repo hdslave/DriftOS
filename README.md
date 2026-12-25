@@ -490,6 +490,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
     the same role get different parts. Choose a role yourself for an unfamiliar sample. ROLE BEAT plays the suggested
     part and MY RHYTHM the cell you chose. Under **LISTEN TO**, pick a drum that has programmed steps: the part answers
     it at once. OFF removes the role from one track. **UNLINK ALL** clears the scene's roles in one undoable edit.
+    **DRUM MACHINE** on KIT plays the whole kit from one PLUGIN or EXTERNAL MIDI track, each drum on a note of
+    its own: for Foundry, or a drum machine on a MIDI cable. AUTO finds the notes by the plug-in's pad names or uses
+    the General MIDI drum map. Tap a drum to hear it, see its part, change its note or switch it off. It is off by
+    default.
   - **TRACKS** shows eight tracks at a time with their mutes, steps and chance.
   - **JAM** shapes a four-bar phrase in one tap per bar and holds or latches live gestures. STRIP BACK leaves the kick,
     the backbeat and an offbeat hat. LAY BACK drops the kit behind the kick. TRADE HITS keeps the closed hat's time
@@ -1271,6 +1275,23 @@ the old data folder where they are.
 
 The [SP-16 stick layout](https://github.com/hdslave/sp16plugins/blob/main/STICK.md) says where every kind of file goes and
 which program opens what. [The release ZIP](docs/release-zip.md) says how to make a ZIP for `updates/`.
+
+### Save on the stick or inside the SP-16
+
+What you make goes to the USB stick. That is so too when a start menu installed DriftOS on the SP-16's internal storage.
+**UTILITY › SYSTEM › SAVE TO** changes it to **INTERNAL**: new projects, recordings, samples, slices, renders, scenes and
+presets then go to `sp16boot/` on the internal storage, in the same folders as on a stick. DriftOS saves nothing in the
+stock software's own folder there; only FILES works in it, when you do. The row is shown when a start menu started DriftOS
+and the internal storage can be written.
+
+- Projects, samples and presets from both places are always listed. A project stays where it is, and SAVE writes it there.
+- A project can use samples from both. Without the stick, those on the stick are missing until you put it in again.
+- With SAVE TO on **USB STICK** and no stick in, SAVE, SAVE AS and CREATE NEW say so and offer INTERNAL for that project.
+  Recording, slices, renders and presets ask for the stick. If you pull it while you record, or it cannot be written, the
+  take is kept on INTERNAL.
+- If you pull the stick that the open project is on, SAVE AS on INTERNAL keeps a copy. Samples in the project's own folder
+  on that stick are not in the copy, and DriftOS says so.
+- DriftOS's settings and recovery copies stay where DriftOS was started from. POWER never asks for the stick.
 
 ### More about the launcher and shutdown
 

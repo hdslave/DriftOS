@@ -81,7 +81,22 @@ void importSceneWithProgress(ScreenHost& host, const ProjectEntry& entry, int sc
 
 void exportSceneWithProgress(ScreenHost& host, const std::string& name, int scene)
 {
-    projectSource(&host).exportScene(name, sceneProgress(host, "EXPORTING SCENE", name), scene);
+    const auto write = [&host, name, scene](bool replace) {
+        projectSource(&host).exportScene(name, sceneProgress(host, "EXPORTING SCENE", name), scene, replace);
+    };
+    if (! projectSource(&host).wouldReplaceScene(name))
+        return write(false);
+    MessageRequest ask;
+    ask.icon = glyph::Kind::Caution;
+    ask.title = "EXPORT SCENE";
+    ask.lines = {"Replace the existing scene " + name + "?"};
+    ask.buttons = {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}};
+    ask.defaultButton = 0;
+    ask.onResult = [write](int button) {
+        if (button == 1)
+            write(true);
+    };
+    host.showMessage(std::move(ask));
 }
 
 void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool reverse)

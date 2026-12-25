@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +41,9 @@ struct Catalog
     fs::path projects;
     services::library::SampleRoots roots;
     std::vector<fs::path> stockRoots, nativeRoots;
+    // The stick with DriftOS's own folders. Takes are numbered on every stick, so a project elsewhere can meet another
+    // recording by the name of its own: such a file is not the project's.
+    fs::path stick {};
 };
 
 struct Change
@@ -73,6 +77,7 @@ struct References
     std::vector<FileSource> sources;
     std::vector<base::os::OpenDirectory::Identity> destinations;
     std::vector<fs::path> native, stock, recovery;
+    std::vector<fs::path> others; // native projects with another recording by the name of a source: not changed
     // Values this build does not name (a newer version's) in the project.cbor of `native`: a move rewrites that chunk
     // with the defaults (the scenes are carried over), and the review says so.
     int replaced = 0;
@@ -89,8 +94,14 @@ struct TrashItem
 base::Result<bool> recordingNameFree(const fs::path& file);
 base::Result<FileSource> inspectRecording(const fs::path& file);
 base::Result<References> references(const Catalog&, std::span<const Change>);
-bool rebind(std::vector<model::SampleRef>&, const services::library::SampleRoots&, std::span<const Change>);
-bool uses(std::span<const model::SampleRef>, const services::library::SampleRoots&, std::span<const Change>);
+// For the open project. `other`: its samples that otherRecordings() gave. That reads the files.
+std::vector<model::SampleRef> otherRecordings(const Catalog&, std::span<const model::SampleRef> open,
+                                              std::span<const Change>);
+using SampleTest = std::function<bool(const model::SampleRef&)>;
+bool rebind(std::vector<model::SampleRef>&, const services::library::SampleRoots&, std::span<const Change>,
+            const SampleTest& other = {});
+bool uses(std::span<const model::SampleRef>, const services::library::SampleRoots&, std::span<const Change>,
+          const SampleTest& other = {});
 
 // PRJ-040/041: the samples a SAMPLE track plays (any scene) whose file is gone: the names OPEN shows under MISSING
 // SAMPLES, each once, in pool order. A pool entry no track plays is never listed (the pool keeps every sample the
@@ -113,6 +124,8 @@ base::Result<TrashSource> inspectTrashSource(const fs::path& root, const fs::pat
 base::Result<void> trash(const TrashSource&);
 // Inspect and move in a single operation when the caller has no separate confirmation step.
 base::Result<void> trash(const fs::path& root, const fs::path& file);
+// DELETE of the project `bundle` below `root`: the whole folder moves into root's Trash, on the same disk.
+base::Result<void> trashProject(const fs::path& root, const fs::path& bundle);
 base::Result<std::vector<TrashItem>> trashed(const fs::path& root);
 base::Result<void> restore(const fs::path& root, const TrashItem&);
 

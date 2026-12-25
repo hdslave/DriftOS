@@ -51,6 +51,13 @@ public:
             ProjectSource::requestList(sort, scenes, std::move(done));
     }
     bool exists(std::string_view) override { return false; }
+    std::string problem; // SAVE TO's stick is not in
+    std::string saveProblem() override { return problem; }
+    void createIn(scr::SaveTarget target, const std::string& name, std::function<void(bool, std::string)> done) override
+    {
+        destination = target;
+        create(name, std::move(done));
+    }
     std::string validateName(std::string_view utf8) const override
     {
         return utf8.empty() ? std::string("Enter a name") : std::string();
@@ -477,6 +484,48 @@ TEST_CASE("First SAVE can go straight to a USB stick by touch", "[file-workflows
     CHECK(source.written == "Outside");
     touch(fx, 250, 218, gui::touch::kDown); // return the remembered menu focus to CREATE NEW
     touch(fx, 250, 218, gui::touch::kUp);
+}
+
+TEST_CASE("Without SAVE TO's stick, SAVE and CREATE NEW say so and offer INTERNAL", "[file-workflows][save-to]")
+{
+    const bool saving = GENERATE(true, false), agree = GENERATE(true, false);
+    CAPTURE(saving, agree);
+    snapshot::ShellFixture fx;
+    FakeSource source;
+    source.saved = false;
+    source.problem = "No USB stick: insert it, or set SAVE TO to INTERNAL";
+    source.destination = scr::SaveTarget::SaveTo; // neither of the two that can follow
+    scr::ProjectView view {&source};
+    fx.views["project"] = &view;
+    REQUIRE(fx.shell->open("project"));
+    fx.settle();
+    const float row = saving ? 306.0f : 218.0f;
+    for (int i = 0; i < 2 && ! fx.shell->topPopup(); ++i)
+    {
+        touch(fx, 250, row, gui::touch::kDown);
+        touch(fx, 250, row, gui::touch::kUp);
+        fx.settle();
+    }
+    REQUIRE(fx.shell->topPopup());
+    push(fx); // the name's SAVE or CREATE
+    fx.settle();
+    CHECK(shows(fx, "No USB stick"));
+    CHECK(shows(fx, "SAVE TO INTERNAL"));
+    CHECK(source.written.empty());
+    CHECK(source.created == 0);
+    if (! agree)
+        turn(fx, -1); // CANCEL
+    push(fx);
+    fx.settle();
+    CHECK(source.destination == (agree ? scr::SaveTarget::Internal : scr::SaveTarget::SaveTo));
+    CHECK(source.created == (agree && ! saving ? 1 : 0));
+    CHECK(source.written.empty() == ! (agree && saving));
+    if (fx.shell->current().id == "project")
+    {
+        touch(fx, 250, 218, gui::touch::kDown); // return the remembered menu focus to CREATE NEW
+        touch(fx, 250, 218, gui::touch::kUp);
+        fx.shell->home();
+    }
 }
 
 TEST_CASE("Leaving an open project scan drops the late results", "[file-workflows]")

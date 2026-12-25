@@ -97,10 +97,12 @@ public:
     // write in flight keeps its pace. True once none is.
     bool standAside();
     ProjectCopy& snapshot() noexcept { return snapshot_; } // for that save too
-    void refreshBase();                     // a maintenance edit changed the saved bundle
+    // The saved state that the edits start from is the one in `saved` now: a maintenance edit changed the bundle, or the
+    // project came from a copy because its stick is out. One that cannot be read changes nothing.
+    void refreshBase(const std::filesystem::path& saved);
     // The user saved the bundle: the copy is stale. `since`: chunks edited after the save's snapshot (a background
-    // save), still unsaved, so the next copy holds them.
-    void onSaved(const edit::DirtyChunks& since = {});
+    // save), still unsaved, so the next copy holds them. `stamp`: the saved bundle's, else it is read now.
+    void onSaved(const edit::DirtyChunks& since = {}, std::uint32_t stamp = 0);
     // Another copy that may hold recordings the project names (the one a restore came from): each write takes from it
     // what it finds nowhere else, as a SAVE does. "" = none.
     void keepRecordingsFrom(std::filesystem::path copy) { recordingsFrom_ = std::move(copy); }
@@ -117,10 +119,11 @@ public:
     // The CRC-32C of the bundle's manifest (0 when there is none): changes with every save that changes anything.
     static std::uint32_t stampOf(const std::filesystem::path& bundle);
     // The copy of `name` when it holds edits made on `bundle` as it is now. `before`: another path that the bundle had
-    // when the copy was written.
+    // when the copy was written. `saved`: where the bundle's saved state is when it cannot be read at its own place.
     static std::optional<std::filesystem::path> newerThan(const std::filesystem::path& folder, const std::string& name,
                                                           const std::filesystem::path& bundle,
-                                                          const std::filesystem::path& before = {});
+                                                          const std::filesystem::path& before = {},
+                                                          const std::filesystem::path& saved = {});
 
 private:
     struct Job;

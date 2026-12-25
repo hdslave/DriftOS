@@ -68,8 +68,8 @@ std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, co
     {
         const auto index = static_cast<std::size_t>(i);
         const int offset = i == 0 ? 0 : lockOr(e, kNoteLocks[index], static_cast<int>(track.notes[index]));
-        if (i > 0 && offset == 0)
-            continue; // NOTE2–8 OFF
+        if ((i > 0 && offset == 0) || (e.restNotes >> i & 1) != 0)
+            continue; // NOTE2–8 OFF, or a note that rests
         const int note = root + offset;
         if (note >= 0 && note <= 127 && std::find(pitches.begin(), pitches.end(), note) == pitches.end())
             pitches[index] = note;
@@ -756,6 +756,16 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
         r.length = e.memberLength;
     r.keys = pitchesOf(e, s, mono);
     r.own = ownNotes(e, r.velocity, bpm, sampleRate_);
+    return r;
+}
+
+MidiStage::NotePlay MidiStage::stepPlay(const notes::NoteEvent& e, int scene, model::TrackType type) const noexcept
+{
+    if (type != model::TrackType::Plugin)
+        return notePlay(e, scene, 0.0);
+    NotePlay r;
+    r.velocity = e.velocity;
+    r.keys = pitchesOf(e, track(scene, e.track), false);
     return r;
 }
 

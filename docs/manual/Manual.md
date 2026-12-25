@@ -53,6 +53,10 @@ Your work is in one folder, and it is the one the original SP-16 software uses. 
 | PIONEER DJ SAMPLER/ | What you make: **Projects**, **Samples** with **Recordings**, **RenderedAudio** and **Scenes**. DriftOS makes each folder when you first save into it. |
 | kernel/ | Kept for the launcher. Most sticks don't have it. |
 
+### Save inside the SP-16
+
+What you make goes to the stick, also when DriftOS itself is installed inside. Set **UTILITY › SYSTEM › SAVE TO** to **INTERNAL** to keep new work on the internal storage. Projects and samples from both are listed, and a project stays where it is. Without the stick, SAVE offers INTERNAL.
+
 ### Samples from a computer
 
 Put a folder or a ZIP of sounds in **updates/**. The launcher asks at the next start, then adds them to the samples in BROWSE and never replaces a sound. You can also bring them on a second stick. Leave **PIONEER DJ SAMPLER** alone on the computer: Finder on a Mac replaces a folder of the same name, with everything in it.
@@ -535,7 +539,7 @@ A repeating figure can change its accents without losing its identity. Start wit
 
 A linked kit can leave space for its neighbours. A programmed rim shot can tell a generated conga where to reply.
 
-1. Enable GENERATE on a kick, snare and hat. Open the **KIT** tab and tap **LINK ACTIVE GEN**. AUTO uses the sample names. Tap another role, or turn knob 1, if the suggested part seems odd. A second drum of the same role gets a variation.
+1. Enable GENERATE on a kick, snare and hat. Open the **KIT** tab and tap **LINK ACTIVE GEN**. It reads **LINK GEN** on a track that also has the DRUM MACHINE key. AUTO uses the sample names. Tap another role, or turn knob 1, if the suggested part seems odd. A second drum of the same role gets a variation.
 2. Choose BODY on RHYTHM and REACT on MOTION. On **FEEL**, drag the snare's ACTIVITY near 50 and then 75. Listen for the quiet extra notes. Programmed tracks still participate when their generators are off. Muting an open hat can invite a closed hat into its place.
 3. On **KIT**, choose a programmed source under **LISTEN TO**. The part starts on **ANSWER**. WITH reinforces the source, ANSWER looks for the next gap and AVOID leaves its position clear. AUTO hands the decision back to the kit. Drag RESPONSE to change how strongly it reacts.
 4. On **FEEL** or **JAM**, tap the bottom grid to pin a position, force a rest or release it. This override repeats every 16 local steps. On the other tabs the grid edits your programmed steps. FIXED repeats one bar, REACT responds to neighbours and plays the four-bar phrase, and EVOLVE also lets WOGGLE move the hits.
@@ -543,6 +547,22 @@ A linked kit can leave space for its neighbours. A programmed rim shot can tell 
 ### Control the conversation
 
 Knobs 5 and 6 are WOGGLE and RATE on most tabs, with SEED and CLOCK on SHIFT. On FEEL and JAM, knobs 1 to 4 are GROOVE, FUNKY ROLL, ACTIVITY and POCKET, and SHIFT gives ROTATE, MAX COUNT, RESPONSE and DRIFT. Knob 6 is KIT STYLE there and, with a style, knob 5 is MORPH. POCKET shifts placement in milliseconds. Choosing a rhythm retains the role. ROLE BEAT on KIT recalls its suggestion. Set one role OFF or use UNLINK ALL for the scene.
+
+## Play a whole kit on one track {drummachine}
+
+One PLUGIN or EXTERNAL MIDI track can play the whole generated kit, each drum on its own note. Use it for Foundry, or for a drum machine at the end of a MIDI cable. The TORAIZ AS-1 plays one note at a time, so a track with that preset has no DRUM MACHINE key.
+
+![DRUM MACHINE on a Foundry track. The kick is selected, so the wheel and the steps are the kick's.](images/drummachine.png)
+
+1. Load Foundry on a PLUGIN track, or give an EXTERNAL MIDI track the channel your drum machine listens on. Open GENERATE and its **KIT** tab.
+2. Tap **DRUM MACHINE**, then **GEN OFF** to turn the generator on. Pick a KIT STYLE on BEAT.
+3. Tap a drum. It sounds while the pattern is stopped, and the wheel and the steps show its part.
+4. If the wrong sound answers, change its **NOTE**. AUTO finds notes by the names of the plug-in's pads. An EXTERNAL MIDI track gets the General MIDI drum notes.
+5. Tap **KICK ON** to rest the kick. Every drum has its own switch.
+
+| STEPS | A tap adds or removes the selected drum's note. ADD and MY PARTS play your notes with the kit. PLAY replaces them. GATE plays only the drums that fall on your steps. |
+| PERC | ROLE BEAT plays the style's percussion, MY RHYTHM the rhythm you pick on RHYTHM. |
+| WRITE STEPS | Writes all eight drums into the pattern as notes you can edit. |
 
 ## Give the kit a groove {kitstyle}
 
@@ -1528,9 +1548,9 @@ RENDER AUDIO works offline. Use it for a finished stereo mix, separate tracks or
 ![These settings send a 24-bit stereo mix of the pattern to the library.](images/render.png)
 
 1. Open **PROJECT > RENDER AUDIO**. Choose OUT1-2 MASTER or other routed stereo pairs. **INDIVIDUAL TRACKS** renders selected stems with their inserts.
-2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves a pattern's remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts. **ARRANGEMENT** renders the whole song once, individual tracks too, with its mutes and solos. A pattern's stem ignores its track's mute.
-3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. EXTERNAL writes to **PIONEER DJ SAMPLER/RenderedAudio/** on a USB stick, and RENDER asks which one if several are connected. TO TRACK needs memory for the files and one empty track each, without steps: old steps would play the render. If none is free, choose LIBRARY. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off to keep the levels of separate stems.
-4. Press **RENDER**, wait for analysis and audition the result. RENDER waits for samples that are still loading, and names those that are missing. Library renders go to the same folder on the boot stick. Wait for the result before taking a stick out. The live mix is muted while rendering. CANCEL stops the operation. A song's length takes no memory: its files are written while they are made. RENDER starts only with room for all of them on the disk, and says how much is missing.
+2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves the remainder to the front for looping and **LEAVE** keeps the tail. **ARRANGEMENT** renders the whole song once, individual tracks too, with its mutes and solos. A pattern's stem ignores its track's mute.
+3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. LIBRARY writes to **PIONEER DJ SAMPLER/RenderedAudio/** on the boot stick. EXTERNAL uses the same folder on a USB stick, and RENDER asks which one if several are connected. TO TRACK needs memory for the files and an empty track for each, without steps: old steps would play the render. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off to keep each stem at its own level.
+4. Press **RENDER**. It waits for samples that are still loading and names those that are missing. The disk needs room for all the files, or RENDER shows the space needed and free and does not start. A long song takes no extra memory. The live mix is muted while rendering, and CANCEL stops it. Wait for the result before taking a stick out, then audition it.
 
 > Before delivering stems, line them up at the same start and compare with the mix. Earlier builds cut slices wrongly and left WAVE tracks silent: render those again. Record a live input or synth as audio first: it is not in an offline render.
 
@@ -1548,7 +1568,7 @@ Open the gear on HOME. Read **INFORMATION** for build and disk space before repo
 | PADS & STRIP | Velocity response, sensitivity, mode select timing, lamps, slice colours, aftertouch and strip settings. |
 | AUDIO | Sound Mode, stretch backend, input latency, per-scene master, audio device, USB map, SP-16 audio and network audio. |
 | DISPLAY | Theme, brightness, screen saver, waveform, activity, calibration and Web Display. |
-| SYSTEM | Resume, autosave, standby, date and time, library, files, trash, keyboard map and boot menu exit. |
+| SYSTEM | Resume, autosave, save to stick or internal, standby, date and time, library, files, trash, keyboard map and boot menu exit. |
 
 Theme, pad feel and stop behaviour live on the machine. Live sampler inputs and waveform zoom belong to the session. Keep a native project when transferring stored musical settings.
 
@@ -1675,7 +1695,7 @@ hdslave and the [DriftOS contributors](https://github.com/hdslave/DriftOS#contri
 
 ### How the examples were checked
 
-The screenshots use the SP-16 CLASSIC software renderer at revision 4a1e4eec with generated sounds. Those of TRACK MENU, SEQUENCE and GENERATE are newer. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
+The screenshots use the SP-16 CLASSIC software renderer at revision 4a1e4eec with generated sounds. Those of TRACK MENU, SEQUENCE, GENERATE and DRUM MACHINE are newer. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
 
 ### More listening practice
 
@@ -1723,6 +1743,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Delay | [[timefx]] |
 | Display | [[lan]], [[display]] |
 | DriftNet | [[network]] |
+| Drum machine | [[drummachine]], [[plugin]] |
 | Dynamic EQ | [[eqfx]], [[dynamic]] |
 | Effects | [[rack]], [[eqfx]], [[timefx]], [[xy]] |
 | Envelopes | [[amp]], [[modenv]] |
@@ -1732,7 +1753,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Files and Trash | [[storage]] |
 | Follow actions | [[chain]] |
 | Freeze | [[midifx]], [[freeze]] |
-| Generate | [[generate]], [[rhythms]], [[woggle]], [[kit]], [[kitstyle]], [[beats]], [[jam]] |
+| Generate | [[generate]], [[rhythms]], [[woggle]], [[kit]], [[drummachine]], [[kitstyle]], [[beats]], [[jam]] |
 | Glossary | [[glossary]] |
 | Grain | [[grain]] |
 | HOME | [[home]], [[track]] |

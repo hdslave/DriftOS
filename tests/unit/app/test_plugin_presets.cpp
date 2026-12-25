@@ -58,6 +58,7 @@ struct Rig
 {
     fs::path dir = fs::path(base::os::tempDirectory()) / ("plugin-presets-" + std::to_string(base::os::processId()));
     fs::path clapDir = dir / "clap", bundle = dir / "Song.sixteen", presets = dir / "Presets" / "Plugins";
+    std::string older; // another place with presets
     plugin::clap::DsoRegistry libraries;
     app::EngineHost engine{2, 0, 44100.0};
     edit::CommandBus ownBus;
@@ -81,7 +82,7 @@ struct Rig
         o.searchPaths = {clapDir.string()};
         o.background = false;
         o.autosaveMs = 1u << 30; // only the saves the test asks for
-        o.presetsFolder = presets.string();
+        o.presetsFolder = presets::Root(presets.string(), older);
         o.sessionFolder = (dir / "session").string();
         return std::make_unique<app::PluginHost>(libraries, engine.bridge(), 44100.0, *bus, where, o);
     }
@@ -425,6 +426,40 @@ TEST_CASE("plugin presets: a user preset keeps a queued turn; other tracks and p
         CHECK(live(*host).value(sp16example::Release) == 2500.0);
         fs::remove_all(other.dir);
     }
+}
+
+TEST_CASE("plugin presets: SAVE asks when the preset of that name is no longer the one the sound is from",
+          "[app][plugin][presets][user]")
+{
+    Rig rig;
+    rig.older = (rig.dir / "Older").string();
+    auto host = rig.host();
+    Page page(*rig.bus, *host);
+    makePlugin(*rig.bus, rig.engine, 0, kSynth);
+    makePlugin(*rig.bus, rig.engine, 1, kSynth);
+    host->frame(0, 0, -1);
+    std::uint64_t token = 0;
+    std::string why;
+    listOf(page.source(), token);
+    CHECK_FALSE(page.source().savesInPlace(token, "Bass"));
+    REQUIRE(live(*host).setValue(sp16example::Release, 3210.0));
+    REQUIRE(page.source().save(token, "Bass", false, why) == Saved::Done);
+    CHECK(page.source().savesInPlace(token, "bass"));
+    REQUIRE(live(*host).setValue(sp16example::Release, 2500.0));
+    CHECK(page.source().savesInPlace(token, "Bass")); // edited since, but the file is still the one
+
+    REQUIRE(live(*host, 1).setValue(sp16example::Release, 100.0)); // track 2 saves another one by that name
+    REQUIRE(host->presets().save(*host->presetSlot(0, 1), "Bass", true).value());
+    CHECK_FALSE(page.source().savesInPlace(token, "Bass"));
+    CHECK(page.source().save(token, "Bass", false, why) == Saved::Exists);
+    REQUIRE(page.source().save(token, "Bass", true, why) == Saved::Done);
+    CHECK(page.source().savesInPlace(token, "Bass"));
+
+    REQUIRE(host->presets().save(*host->presetSlot(0, 1), "Bass", true).value());
+    const int bass = indexOf(listOf(page.source(), token), "Bass");
+    REQUIRE(bass >= 0);
+    REQUIRE(page.source().load(token, static_cast<std::size_t>(bass), why));
+    CHECK(page.source().savesInPlace(token, "Bass")); // loaded from it
 }
 
 TEST_CASE("plugin presets: the list stays bound across a load and a second preset loads before the first settles",

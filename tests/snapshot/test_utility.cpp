@@ -710,6 +710,30 @@ TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by 
     }
 }
 
+TEST_CASE("snapshot.utility: SYSTEM offers SAVE TO where there are two places, USB STICK by default",
+          "[snapshot][save-to]")
+{
+    namespace u = gui::screens::utility;
+    snapshot::TableSource values;
+    u::UtilityView view;
+    const auto offered = [&] {
+        const auto rows = u::rowLabels("utility.system", values, &view);
+        return std::find(rows.begin(), rows.end(), "SAVE TO") != rows.end();
+    };
+    CHECK_FALSE(offered());
+    view.savePlace = true;
+    CHECK(offered());
+    const auto* s = u::findSetting("storage.saveTo");
+    REQUIRE(s != nullptr);
+    CHECK(s->defaultValue == 0.0f);
+    char text[16];
+    for (const auto& [v, label] : {std::pair {0.0f, "USB STICK"}, {1.0f, "INTERNAL"}})
+    {
+        s->column.format(s->column.ctx, v, text, sizeof text);
+        CHECK(std::string(text) == label);
+    }
+}
+
 TEST_CASE("snapshot.utility: the clock sits to the right of the activity and meter readouts", "[snapshot][wall-clock]")
 {
     namespace u = gui::screens::utility;

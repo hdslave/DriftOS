@@ -203,9 +203,9 @@ StartupDecision Resume::atStartup(bool resumeEnabled, const std::vector<fs::path
         return d;
     }
     d.kind = StartupDecision::Kind::Resume;
-    if (! changed)
-        d.newerAutosave =
-            Autosave::newerThan(config_.autosaveDir, rec->project.stem().string(), d.identity, rec->project);
+    // From the resume copy too: its unsaved changes are nowhere else, and the first quiet moment would delete them.
+    d.newerAutosave = Autosave::newerThan(config_.autosaveDir, rec->project.stem().string(), d.identity, rec->project,
+                                          d.source);
     return d;
 }
 

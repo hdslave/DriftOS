@@ -100,6 +100,8 @@ class LfoStage;
 
 namespace engine::seq
 {
+class DrumMachines;
+
 struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitones), a SLICE pad's slice (slice)
 {
     bool pitched = false;
@@ -134,6 +136,14 @@ public:
     // ---- message thread (set-up) ----
     void prepare(double sampleRate) noexcept;
     void setStepLfos(const mod::LfoStage* lfos) noexcept { stepLfos_ = lfos; }
+    void setDrumMachines(DrumMachines* kits) noexcept { drumMachines_ = kits; }
+    // DRUM MACHINE (DrumMachine.h): this sequencer plays the drums of one track of `main` on its own tracks. Each
+    // block, before either collects: that track's settings on all of them. `join`: also the place in the run `main` is
+    // at.
+    void followTrack(const Sequencer& main, int track, int scene, bool join) noexcept;
+    // It was not run while the transport stood still: the place `main` is at by now.
+    void wakeWith(const Sequencer& main) noexcept;
+    void endGestures() noexcept { performance_.reset(); }           // JAM's, as a track exchange ends them
     void setEventSink(EventSink* sink) noexcept { events_ = sink; } // EngineEvents out (null = none)
 
     // ---- audio thread ----
@@ -155,6 +165,19 @@ public:
             }
         slot = p;
         ++rowRevision_;
+        installedAt_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)] =
+            ++installs_;
+    }
+    // For the step at `clock`, once decided: a written note of the track plays, not dropped by MORPH, BREAK or a fill.
+    bool keepsWritten(int scene, int track, GenClock clock) const noexcept;
+    std::uint32_t generatorChanges() const noexcept { return kitRevision_; } // counts them, for a copy of the kit
+    bool midiFxOff(int scene, int pattern, int track) const noexcept { return mfxOff(scene, pattern, track); }
+    // Counts the installs, so a copy of a pattern knows its age: all of them, and the count at that pattern's last one.
+    std::uint32_t installs() const noexcept { return installs_; }
+    std::uint32_t installedAt(int scene, int pattern) const noexcept
+    {
+        return installedAt_[static_cast<std::size_t>(scene & kSceneMask)]
+                           [static_cast<std::size_t>(pattern & kPatternMask)];
     }
     const PatternData* installed(int scene, int pattern) const noexcept
     {
@@ -214,6 +237,9 @@ public:
         return gen_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
     }
     void perform(int key, int value) noexcept { performance_.control(key, value); }
+    void catchBar(const Sequencer& main) noexcept { performance_.catchBar(main.performance_.held); }
+    bool filled() const noexcept { return performance_.fill >= 0; } // FILL is on: in this bar or for the next
+    bool caught() const noexcept { return performance_.held >= 0; } // CATCH BAR
     const GenPerformance::Bar* lastGenBar() const noexcept
     {
         const auto n = performance_.held >= 0 ? performance_.held : performance_.bar - 1;
@@ -309,6 +335,30 @@ public:
     // pattern sources[t] of the scene (−1 = its own); the next set replaces any set not yet taken over.
     void setTrackSources(int scene, int pattern, const std::array<std::int8_t, kTracks>& sources, double at) noexcept;
     int trackSource(int track) const noexcept { return src_[static_cast<std::size_t>(track & kTrackMask)] - 1; }
+    // The patterns the track can play steps of in this block besides the current one, -1 = none: the one it follows,
+    // the one it follows from here on, and the one a switch leaves behind.
+    struct SourcePatterns
+    {
+        int scene = -1, now = -1, next = -1;
+    };
+    SourcePatterns sourcePatterns(int track) const noexcept
+    {
+        const auto t = static_cast<std::size_t>(track & kTrackMask);
+        return {srcScene_, src_[t] - 1, cutPending_ ? srcNext_[t] - 1 : -1};
+    }
+    bool hasRun() const noexcept { return hasPrev_; }
+    int runScene() const noexcept { return cur_.scene; } // the last block's
+    int runPattern() const noexcept { return cur_.pattern; }
+    // The scene's GENERATE tracks, and those that play as a DRUM MACHINE.
+    unsigned generators(int scene) const noexcept
+    {
+        const auto s = static_cast<std::size_t>(scene & kSceneMask);
+        return unsigned{genEnabled_[s]} | genDrums_[s];
+    }
+    std::uint16_t drumMachines(int scene) const noexcept
+    {
+        return genDrums_[static_cast<std::size_t>(scene & kSceneMask)];
+    }
     void clearTrackSources() noexcept { clearSources(); } // every track back on its own steps now (song mode, restart)
     void fenceAt(double ppq) noexcept // a follow STOP: nothing of this block from `ppq` on
     {
@@ -481,6 +531,8 @@ private:
             return r;
         }
     } lull_{};
+    std::uint32_t installs_ = 0;
+    std::array<std::array<std::uint32_t, base::kPatterns>, kScenes> installedAt_{};
     std::uint32_t rowRevision_ = 0; // counts the changes of patterns, track sources, SWING and OFF SET
     void workAhead(const Where&, const PatternData&, unsigned tracks) noexcept;
     void replayBar(const Where&, double, double, notes::NoteRouter&, int) noexcept;
@@ -531,6 +583,13 @@ private:
 
     EventSink* events_ = nullptr;
     const mod::LfoStage* stepLfos_ = nullptr;
+    DrumMachines* drumMachines_ = nullptr; // DRUM MACHINE: the kits beside this sequencer
+    int lfoTrack_ = -1; // a kit's sequencer: the track whose drums it plays, and whose LFO moves them. -1 = none
+    std::uint8_t restingNotes(int scene, int track, const GenSpec& spec, const GenDecision* d, bool stored,
+                              GenClock clock, const notes::LockSet* locks) const noexcept;
+    void rememberHit(const Where& w, const GenSpec& spec, double at, const notes::NoteEvent& e, int step,
+                     float gate) noexcept; // for CATCH BAR
+    int lfoTrack(int track) const noexcept { return lfoTrack_ < 0 ? track : lfoTrack_; }
     bool starting_ = false;
     std::array<std::array<const PatternData*, base::kPatterns>, kScenes> patterns_ {};
     std::array<std::array<std::int8_t, kTracks>, kScenes> trackOffset_ {};
@@ -545,6 +604,16 @@ private:
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
     std::array<std::uint16_t, kScenes> genMine_{};   // bit t: GENERATE plays around the pattern's steps (MY PARTS)
     std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: DRIFT or GROOVE can time a note off its step
+    std::array<std::uint16_t, kScenes> genDrums_{};    // bit t: a DRUM MACHINE, whose kit DrumMachine.h plays
+    std::array<std::uint16_t, kScenes> genRests_{};    // ... whose written notes rest (GenSpec::playsWritten)
+    // A written note of a DRUM MACHINE that rests: the kit plays there instead. PARAM steps still set their locks, and
+    // a pattern that holds the printed kit plays it.
+    bool restsWritten(int scene, const PatternData& pd, int track, notes::NoteKind kind) const noexcept
+    {
+        return (genRests_[static_cast<std::size_t>(scene)] & ~static_cast<unsigned>(pd.frozenGenerators)) >> track &
+                   1u &&
+               kind != notes::NoteKind::LockOnly;
+    }
     std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
     std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern

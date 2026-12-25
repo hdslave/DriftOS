@@ -19,6 +19,7 @@
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
+#include "app/SavePlace.h"
 #include "app/SettingsValues.h"
 #include "app/StandbyHandoff.h"
 #include "app/StickPlugins.h"
@@ -197,9 +198,18 @@ int run(hal::PlatformSettings settings)
 
     const bool unit = platform.id() == "imx6";
     const auto bootStick = base::os::environment("BOOTMENU_STICK").value_or("");
-    const auto mount = std::filesystem::path(bootStick).lexically_normal();
+    auto mount = std::filesystem::path(bootStick).lexically_normal();
+    if (! mount.has_filename()) // "/mnt/emmc/sp16boot/" is the same folder
+        mount = mount.parent_path();
     const auto bootUsbRoot = unit && mount.is_absolute() && mount != mount.root_path()
                                  ? mount : std::filesystem::path {};
+    // SAVE TO (UTILITY › SYSTEM): what follows asks it where new files go.
+    const auto savePlace = std::make_shared<const SavePlace>(
+        bootUsbRoot, [&platform] { return platform.storage().volumes(); },
+        [&utility] { return utility.get(SavePlace::kSetting, 0) > 0.5f; });
+    const auto volumeLocations = [&platform, &paths, &savePlace] {
+        return sampleLocations(platform.storage().volumes(), paths.data, savePlace->stickRoot());
+    };
     const std::vector<std::filesystem::path> olderData(paths.older.begin(), paths.older.end());
     const std::filesystem::path shared = paths.shared.empty() ? paths.data : paths.shared;
     std::map<std::string, std::string, std::less<>> audioOverrides;
@@ -315,7 +325,7 @@ int run(hal::PlatformSettings settings)
     std::unique_ptr<Document> document;
     SampleHost samples(map, std::filesystem::path(paths.data), // $Lib = the data root (Samples/, Recordings/, …)
                        [&document]
-                       { return document ? document->bundle() : std::filesystem::path {}; }, bootUsbRoot, olderData);
+                       { return document ? document->bundle() : std::filesystem::path {}; }, bootUsbRoot, olderData, savePlace);
     // The CLAP libraries (app/PluginHost) outlive the engine: its queues may still hold plug-ins to release.
     plugin::clap::DsoRegistry clapLibraries;
     std::unique_ptr<EngineHost> engine;
@@ -373,7 +383,7 @@ int run(hal::PlatformSettings settings)
     WaveTables waveTables(samples.workers(), samples.tracks(), engine->bridge());
     // BROWSE's INTERNAL and USB sample folders (the unit's stock disk, sticks), before the resumed project loads its
     // samples; the frame below follows plugged / pulled volumes.
-    samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data, bootUsbRoot), nullptr);
+    samples.setVolumes(volumeLocations(), nullptr);
     double volumesAtMs = 0;
 
     // The standby (POWER, AUTO STANDBY): saved, then the launcher switches the unit off.
@@ -421,6 +431,7 @@ int run(hal::PlatformSettings settings)
         dc.dataDir = paths.data;
         dc.bootUsbRoot = bootUsbRoot;
         dc.olderData = olderData;
+        dc.place = savePlace;
         dc.resume = resumesLastProject(&utility, get(settings, "resume", "1") != "0");
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));
@@ -483,7 +494,7 @@ int run(hal::PlatformSettings settings)
             o.searchPaths.insert(o.searchPaths.begin(), folders.begin(), folders.end());
             o.lv2Paths.insert(o.lv2Paths.begin(), folders.begin(), folders.end());
             o.scan.documentationFolder = shared / "PluginDocs";
-            o.presetsFolder = presetsRoot(shared, bootUsbRoot, "Plugins");
+            o.presetsFolder = presetsRoot(shared, savePlace, "Plugins");
         }
         o.autosaveCopy = [&document] { return document ? document->autosaveCopy() : std::filesystem::path{}; };
         if (! settingsFile.empty())
@@ -675,7 +686,7 @@ int run(hal::PlatformSettings settings)
         context.power = &power;
         context.webDisplay = &web;
         context.plugins = plugins.get();
-        context.fxPresetsFolder = presetsRoot(shared, bootUsbRoot, "FX");
+        context.fxPresetsFolder = presetsRoot(shared, savePlace, "FX");
         context.analogLoop = filterBoard;
         context.analogCv = hasCvWriter ? &filterCv : nullptr;
         if (unit && ! bootStick.empty())
@@ -989,6 +1000,7 @@ int run(hal::PlatformSettings settings)
             {
                 syncMachineSettings();
                 syncAutosave();
+                samples.followPlace();
                 machineRevision = utility.revision();
             }
             stretchBank.collect();
@@ -1005,8 +1017,8 @@ int run(hal::PlatformSettings settings)
             if (nowMs - volumesAtMs >= 2000.0)
             {
                 volumesAtMs = nowMs;
-                samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data, bootUsbRoot),
-                                   &bus.project());
+                samples.setVolumes(volumeLocations(), &bus.project());
+                samples.followPlace();
             }
             samples.frame();
             waveTables.frame(bus);
