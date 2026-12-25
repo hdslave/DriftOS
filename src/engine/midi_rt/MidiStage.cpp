@@ -168,9 +168,10 @@ void MidiStage::setTrack(int scene, int track, const TxTrack& t) noexcept
 
 bool MidiStage::setTrackParam(int scene, int track, params::ParamId id, float value) noexcept
 {
-    return applyTxParam(
-        tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(track & kTracksMask)], id,
-        value);
+    auto& tx = tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(track & kTracksMask)];
+    if (id == params::ParamId::TrackType && value == static_cast<float>(model::TrackType::Midi))
+        tx.as1Profile = false; // Generic MIDI, as its scene image has it: a preset picked later brings its own profile
+    return applyTxParam(tx, id, value);
 }
 
 const TxTrack& MidiStage::track(int scene, int t) const noexcept
@@ -400,6 +401,11 @@ void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
         return;
     std::swap(sustainPort_[static_cast<std::size_t>(a)], sustainPort_[static_cast<std::size_t>(b)]);
     std::swap(liftOwed_[static_cast<std::size_t>(a)], liftOwed_[static_cast<std::size_t>(b)]);
+    // The synths stay on the lanes' channels: after a step's own patch, each track makes sure of its patch on the new
+    // one.
+    auto &x = lockedPatch_[static_cast<std::size_t>(a)], &y = lockedPatch_[static_cast<std::size_t>(b)];
+    std::swap(x, y);
+    x.check = y.check = x.on || x.check || y.on || y.check;
     allOffOwed_ = exchangeBits(allOffOwed_, a, b);
     chokeOwed_ = exchangeBits(chokeOwed_, a, b);
     // Receive channels belong to the lanes. Lift a moved pedal if its original release can no longer reach it.

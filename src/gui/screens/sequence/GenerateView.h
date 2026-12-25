@@ -12,14 +12,15 @@
 
 namespace gui::screens
 {
-// "generate.controls" is also available during input dispatch, between draws. Reading it never
-// evaluates the rhythm, scans step locks or advances the Woggle scope.
+// "generate.controls" is also available during input dispatch, between draws. Reading it never evaluates the rhythm or
+// advances the Woggle scope. It scans the pattern's steps only while a track has MY PARTS on.
 struct GenerateControls
 {
     std::uint64_t projectGeneration = 0;
 
     // Settings
     int performance = 0;
+    std::uint32_t performancesEnded = 0; // another value: the gestures sent before are over
     bool barReady = false;
     int currentBar = 0;
     bool kitCell = false;
@@ -37,11 +38,44 @@ struct GenerateControls
     int hitDepth = 100;
     int turnDepth = 100;
     int velDepth = 100; // VEL: velocity accents, scaled by WOGGLE
+    int feel = 0;       // GROOVE: role accents and timing (seq.gen.feel)
+    int style = 0;      // KIT STYLE: model::kGenStyles, heard while GROOVE is up (seq.gen.style)
+    // The style's beats: BEAT, MORPH TO, how far between the two, and AUTO MORPH (model::kGenTravels). The named beats
+    // come first, then the kit seeds.
+    static constexpr int kBeats = 6, kSeeds = 32, kBeatPicks = kBeats + kSeeds;
+    struct Beat
+    {
+        std::string_view name{};           // static text
+        std::uint16_t kick = 0, snare = 0; // what it lays down, bit i = step i of the bar
+    };
+    int beat = 0, nextBeat = 1, morph = 0, travel = 0;
+    int morphNow = 0;                 // where the kit is now: `morph`, or AUTO MORPH's place in its journey
+    std::array<Beat, kBeats> beats{}; // empty in ORIGINAL, which has none
+    std::array<Beat, 2> ends{};       // what BEAT and MORPH TO play, named or a seed
+    bool mine = false;                // MY PARTS (seq.gen.mine)
+    bool keeps = false;               // this track plays the steps written on it, as its part
+    int partsAround = 0;              // the tracks whose steps the kit fits around
+    std::string_view section{};       // the part of the kit THIS PART changes
+    bool phraseReact = false;         // the phrase was edited where REACT can play it (seq.gen.phraseReact)
+    bool single = false;              // GROOVE keeps this voice's hits single: FUNKY ROLL does nothing on it
+    // DRUM MACHINE: the track plays its whole kit, each drum on a note of its own. The ring, the steps and the rhythm
+    // are the selected drum's.
+    static constexpr int kDrums = 8, kPerc = 6; // PERC is the drum MY RHYTHM gives the library's rhythm to
+    bool drumsFit = false;                      // the track can: it sends its notes to one instrument
+    bool drums = false;
+    int drum = 0;      // the selected one
+    int drumsOff = 0;  // bit d: drum d rests
+    int drumNote = -1; // the selected drum's note, -1 = the instrument has none
+    std::string_view drumName{};
+    bool drumRests() const noexcept { return drums && (drumNote < 0 || (drumsOff >> drum & 1) != 0); }
+    bool roled() const noexcept { return kit != 0 || drums; } // the rhythm comes from a part in the kit
     int kit = 0; // saved role selector, 1 follows the sample
     std::string_view roleName{}; // resolved role, empty for the manual cell
     int linked = 0;
     bool enabled = false;
+    std::string_view ownPattern{}; // the track's plug-in, while it plays its own pattern and not the track's notes
     bool frozen = false; // this pattern plays the take printed by MIDI FX
+    bool clip = false;   // the track plays a frozen clip in place of its notes
     int hits = 4;
     int length = 16;          // 0 = LOOP
     int effectiveLength = 16; // resolved 1..128
@@ -67,7 +101,10 @@ struct GenerateControls
     int clock = 0;     // 0 SYNC (RATE), 1 FREE (FREE RATE) (seq.gen.clock)
     int freeRate = 10; // index into model::kGenFreeHz (seq.gen.freeRate)
 
-    bool hasZularic() const noexcept { return kit != 0 || cell != 0 || part != 0; }
+    bool turns = false; // GROOVE's kit figure changes from bar to bar over its four-bar phrase
+
+    // FIXED repeats one bar. An older project's phrase waits in REACT until it is edited; four BODY bars are the cell.
+    bool phraseLive() const noexcept { return ! groove || (! fixed && (phraseReact || phrase == 0)); }
     bool hasWoggle() const noexcept { return woggle != 0 || burst != 0 || drift != 0; }
     bool fixedRhythm() const noexcept { return ! roleName.empty() || (cell != 0 && cellName != "RANDOM"); }
 
@@ -86,8 +123,24 @@ struct GenerateKitView
     bool played = false;
     std::array<std::uint16_t, base::kTracks> notes{}, rolls{};
     std::array<std::string_view, base::kTracks> names{};
-    std::array<bool, base::kTracks> muted{}, enabled{};
+    std::array<bool, base::kTracks> muted{}, enabled{}, keeps{};
+    std::array<bool, base::kTracks> drums{}; // DRUM MACHINE: the row is a whole kit
     std::array<int, base::kTracks> chance{};
+};
+
+// "generate.drums": KIT's tiles on a DRUM MACHINE track, over the bar on show.
+struct GenerateDrumsView
+{
+    struct Drum
+    {
+        std::string_view name;  // static text
+        std::string_view sound; // what the instrument calls the note
+        int note = -1;
+        std::uint16_t notes = 0, rolls = 0; // bit i = step i of the bar
+    };
+    std::array<Drum, GenerateControls::kDrums> drums{};
+    std::string_view plugin{}; // the instrument, empty = MIDI on `channel`
+    int channel = 1;
 };
 
 struct GenerateView : GenerateControls

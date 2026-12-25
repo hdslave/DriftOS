@@ -5,8 +5,11 @@
 
 #include "base/Limits.h"
 
+#include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstdio>
+#include <span>
 
 namespace gui
 {
@@ -118,6 +121,13 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
     const auto* selection = m.selected >= 0 && m.selected < static_cast<int>(m.notes.size())
                                 ? &m.notes[static_cast<std::size_t>(m.selected)]
                                 : nullptr;
+    std::array<RectF, base::kMidiNotesPerStep> selectedKeys {};
+    std::size_t selectedCount = 0;
+    std::bitset<128> selectedPitch; // the keys and rows of the selected notes
+    if (selection)
+        for (const auto& n : m.notes)
+            if (m.isSelected(n))
+                selectedPitch.set(n.note & 127u);
 
     dl.fill(m.panel, p.surface1, tk::radiusM);
     // Give the grid and velocity lane the same beat shading and timing guides.
@@ -142,7 +152,7 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
         if (y + m.rowH <= g.y || y >= g.y + g.h)
             continue;
         const float y0 = std::max(y, g.y), y1 = std::min(y + m.rowH, g.bottom());
-        if (selection && n == selection->note)
+        if (selectedPitch[static_cast<std::size_t>(n)])
             dl.fill({g.x, y0, g.w, y1 - y0}, p.accentWeak);
         else if (isBlack(n))
             dl.fill({g.x, y0, g.w, y1 - y0}, theme::withOpacity(0xFF000000u, 0.20f));
@@ -164,7 +174,6 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
 
     // Keep narrow rows readable and separate adjacent onsets, even at the same pitch.
     const float mutedA = m.muted ? 0.4f : 1.0f;
-    RectF selectedKey {};
     for (std::size_t i = 0; i < m.notes.size(); ++i)
     {
         const auto& n = m.notes[i];
@@ -183,27 +192,30 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
             continue;
         const float gap = x1 - x0 >= 8 && x1 < g.right() ? 1.6f : 0;
         const RectF key {x0, top, x1 - x0 - gap, bottomEdge - top};
-        const bool selected = &n == selection;
+        const bool selected = selection && m.isSelected(n);
         const auto ink = selected ? p.accent : theme::mix(m.colour, p.text1, 0.12f + 0.38f * n.velocity / 127.0f);
         dl.fill(key, theme::withOpacity(ink, mutedA), std::min(3.0f, key.h / 2));
-        if (selected)
-            selectedKey = key;
+        if (selected && selectedCount < selectedKeys.size())
+            selectedKeys[selectedCount++] = key;
     }
     // A later onset on the same pitch must not cover the selection outline.
-    if (selectedKey.w > 0)
-        dl.stroke({selectedKey.x - 1, selectedKey.y - 1, selectedKey.w + 2, selectedKey.h + 2},
-                  p.text1, 2, std::min(3.0f, selectedKey.h / 2));
+    for (const auto& key : std::span(selectedKeys).first(selectedCount))
+        dl.stroke({key.x - 1, key.y - 1, key.w + 2, key.h + 2}, p.text1, 2, std::min(3.0f, key.h / 2));
 
     dl.fill({lane.x, lane.bottom() - 4, lane.w, 1}, p.borderStrong);
     dl.text(keys.x + keys.w / 2, CapMid {lane.y + lane.h / 2}, Align::Centre, TextStyleId::Label, p.text2, "VEL");
-    // A chord shares one stem, as tall as its loudest note, with a mark across it at each softer note's velocity. The
-    // selected note's own stem stands in front.
+    // The notes of a chord that start together share one stem, as tall as the loudest, with a mark across it at each
+    // softer note's velocity. The selected note's own stem stands in front.
     for (std::size_t i = 0, next = 0; i < m.notes.size(); i = next)
     {
         const auto& first = m.notes[i];
-        int loudest = 0;
-        for (next = i; next < m.notes.size() && m.notes[next].step == first.step; ++next)
+        int loudest = 0, chosen = 0;
+        for (next = i; next < m.notes.size() && first.sharesStem(m.notes[next]); ++next)
+        {
             loudest = std::max(loudest, static_cast<int>(m.notes[next].velocity));
+            if (selection && m.isSelected(m.notes[next]))
+                chosen = std::max(chosen, static_cast<int>(m.notes[next].velocity));
+        }
         if (! m.stemShown(first))
             continue;
         const auto column = m.stemColumn(first);
@@ -215,13 +227,12 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
             const float h = height(velocity);
             dl.fill({x, lane.bottom() - 4 - h, w, h}, theme::withOpacity(ink, mutedA), 1);
         };
-        const int chosen = selection && selection->step == first.step ? selection->velocity : 0;
         if (loudest > chosen)
             stem(loudest, theme::mix(m.colour, p.text1, 0.4f));
         if (chosen > 0)
             stem(chosen, p.accent);
         for (std::size_t k = i; k < next; ++k)
-            if (const int v = m.notes[k].velocity; v < loudest && &m.notes[k] != selection)
+            if (const int v = m.notes[k].velocity; v < loudest && (m.wholeChord || &m.notes[k] != selection))
                 dl.fill({x, lane.bottom() - 4 - height(v), w, 2}, theme::withOpacity(p.text1, mutedA));
     }
     dl.fill({g.x, lane.y - 0.5f, g.w, 1}, p.border);
@@ -239,7 +250,7 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
         if (y + m.rowH <= keys.y || y >= keys.y + keys.h)
             continue;
         const float y0 = std::max(y, keys.y), y1 = std::min(y + m.rowH, keys.y + keys.h);
-        const bool selected = selection && selection->note == n;
+        const bool selected = selectedPitch[static_cast<std::size_t>(n)];
         const bool black = isBlack(n);
         const float w = black && ! selected ? keys.w * 0.75f : keys.w;
         if (black || selected)
@@ -261,7 +272,7 @@ void PianoRoll::draw(DrawList& dl, const UiContext& ctx, const PianoRollModel& m
             if (y + m.rowH <= keys.y || y >= keys.bottom())
                 continue;
             const float cy = std::clamp(y + m.rowH / 2, keys.y + 7, keys.bottom() - 7);
-            const bool selected = selection && selection->note == n;
+            const bool selected = selectedPitch[static_cast<std::size_t>(n)];
             dl.fill({keys.x, cy - 7, keys.w - 8, 14}, selected ? p.accent : whiteKey);
             dl.text(keys.x + keys.w / 2, CapMid {cy}, Align::Centre, TextStyleId::Caption,
                     selected ? p.onAccent : blackKey, noteName(n));

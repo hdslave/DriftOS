@@ -201,7 +201,7 @@ bool EngineBridge::prefetchFx(int slot, int type, std::span<const float> initial
     // read after it already shows it (read the other way round, an adoption between the two reads looked like
     // "handled and gone" and a second instance was sent).
     const bool handled = fxHandled_[static_cast<std::size_t>(slot)].load(std::memory_order_acquire) >= sent.seq;
-    if (p.instances() != ::fx::Instances::OnDemand || type >= p.typeCount() || ((p.presentMask() >> type) & 1u) != 0)
+    if (p.instances() == ::fx::Instances::AllTypes || type >= p.typeCount() || ((p.presentMask() >> type) & 1u) != 0)
         return false;
     if (sent.type == type && ! handled && block_.load(std::memory_order_acquire) < sent.block + kFxResendBlocks)
         return false;
@@ -234,6 +234,17 @@ int EngineBridge::prefetchFxScene(const fxbank::FxSlotState& scene) // rt-ok: me
     return sent;
 }
 
+void EngineBridge::makeDrumMachines(std::uint16_t tracks) // rt-ok: message thread (allocates)
+{
+    for (unsigned left = tracks; left != 0; left &= left - 1)
+        engine_.makeDrumMachine(std::countr_zero(left));
+}
+
+std::uint16_t EngineBridge::drumMachines() const noexcept
+{
+    return engine_.drumMachines().players();
+}
+
 bool EngineBridge::sendSpare(int slot, int type) // rt-ok: message thread (allocates and prepares the instance)
 {
     auto& sent = spareSent_[static_cast<std::size_t>(slot)];
@@ -256,7 +267,7 @@ int EngineBridge::serviceFx() // rt-ok: message thread
     for (int s = 0; s < fxbank::kFxSlots; ++s)
     {
         const auto& p = engine_.fx().slot(s);
-        if (p.instances() != ::fx::Instances::OnDemand)
+        if (p.instances() == ::fx::Instances::AllTypes)
             return posted; // one policy for the whole bank
         const int want = p.missing();
         if (want < 0)
@@ -437,6 +448,11 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
             [&](const PluginKeyMsg& p) noexcept {
                 if (validScene(p.scene) && p.track >= 0 && p.track < kTracks)
                     e.setPluginKey(p.scene, p.track, p.key);
+                return true;
+            },
+            [&](const DrumKitMsg& p) noexcept {
+                if (validScene(p.scene) && p.track >= 0 && p.track < kTracks)
+                    e.setDrumKit(p.scene, p.track, p.kit);
                 return true;
             },
             [&](const AnalogFilterMsg& p) noexcept {
@@ -807,11 +823,15 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             constexpr int maxMode = static_cast<int>(mod::RibbonMode::Scratch);
             const int clamped = v < 0 ? 0 : (v > maxMode ? maxMode : v);
             e.ribbon().setMode(static_cast<mod::RibbonMode>(clamped));
+            e.xyFx().setStripHold(e.ribbon().hold()); // a new mode cancels it
             if (e.ribbon().user2Xy() && e.ribbon().mode() != mod::RibbonMode::User2)
-                e.xyFx().onStrip(0, false); // USER2 was playing XY FX: let it go
+                e.xyFx().releaseStrip(); // USER2 was playing XY FX: let it go
             break;
         }
-        case ControlId::RibbonHold: e.ribbon().setHold(m.flag); break;
+        case ControlId::RibbonHold:
+            e.ribbon().setHold(m.flag);
+            e.xyFx().setStripHold(m.flag);
+            break;
         case ControlId::RibbonApplyTo: e.ribbon().setApplyTo(static_cast<mod::RibbonApplyTo>(v)); break;
         case ControlId::RibbonRepeatZones: e.ribbon().setRepeatZones(model::ribbon::repeatZonesOf(v)); break;
         case ControlId::RibbonRepeatPriority: e.ribbon().setRepeatPriority(model::ribbon::repeatPriorityOf(v)); break;
@@ -847,7 +867,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::RibbonUser2Xy:
             e.ribbon().setUser2Xy(m.flag);
             if (! m.flag && e.ribbon().mode() == mod::RibbonMode::User2)
-                e.xyFx().onStrip(0, false); // the strip is the ribbon's again
+                e.xyFx().releaseStrip(); // the strip is the ribbon's again
             break;
         case ControlId::LiveQuant: e.liveQuant().set(m.flag, static_cast<int>(std::lround(v))); break;
         case ControlId::AftertouchAttack: e.pressureFollow().setAttackMs(m.value); break;
@@ -900,6 +920,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
                               : v == 2 ? mix::ClickMonitor::Phones
                                        : mix::ClickMonitor::Both);
             break;
+        case ControlId::FxRestLevel: e.fx().setRestLevel(m.value); break;
         case ControlId::SamplingNewProject: smp.newProject(); break;
         case ControlId::LiveMode: smp.setLiveMode(m.flag); break;
         case ControlId::LiveInput: smp.setLiveInput(m.a, v); break;
@@ -929,7 +950,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
                 e.motion().setTaken(m.a, static_cast<params::ParamId>(v), m.flag);
             break;
         case ControlId::GenPerformance:
-            e.sequencer().perform(m.a, v);
+            e.performGenerators(m.a, v);
             break;
         case ControlId::KitSampleRole:
         {
@@ -957,6 +978,8 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
     // Its next release may go to another owner. A scratch should restart only on a new touch.
     if ((m.id == ControlId::Xy || m.id == ControlId::Xfade) && (e.xyFx().stripEnabled() || e.xfader().stripEnabled()))
     {
+        if (e.xfader().stripEnabled())
+            e.xyFx().onStrip(0, false);
         if (e.ribbon().arpArmed())
             e.ribbon().cancelPerformance();
         else if (e.ribbon().mode() == mod::RibbonMode::Scratch && e.ribbon().scratchActive())

@@ -44,8 +44,22 @@ jobs:
         run: python3 tools/lint/check-readme-themes.py
       - name: Stick package contents
         run: python3 tests/unit/app/test_stick_package.py
-      - name: Desktop installer safety tests
+      - name: Desktop installer safety tests (copies already installed still update sticks)
         run: python3 tools/driftos-setup/test_setup.py
+
+  launcher:
+    name: launcher tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: What the sessions run with
+        run: .github/scripts/install-ubuntu-deps.sh busybox-static dosfstools
+      - name: Menu, updates, start animations and whole sessions on this PC (boot/tests/run.sh)
+        shell: bash  # with pipefail
+        run: boot/tests/run.sh | tee launcher-tests.log
+      - name: No test was skipped
+        run: "! grep SKIPPED launcher-tests.log"
 
   build:
     name: ${{ matrix.preset }}
@@ -78,6 +92,11 @@ jobs:
           build/headless/tests/tests_services '[project-io]'
           build/headless/tests/tests_universal '[universal][import]'
           build/headless/tests/tests_base 'MpscQueue:*'
+      - name: The whole program starts, quits and switches off
+        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless'
+        run: |
+          cmake --build --preset headless --target tests_platform_headless
+          build/headless/tests/tests_platform_headless
       - name: Full unit tests
         if: env.FULL_TEST_SUITE == 'true'
         run: ctest --preset ${{ matrix.preset }}
@@ -123,7 +142,8 @@ jobs:
     # The release waits for every job.
     needs: lint
     runs-on: ubuntu-24.04
-    # Longest run: 59 minutes (the full ARM suite); building the toolchain image cold adds about 13.
+    # The ARM suite took 110 to 128 minutes with one test program after another, and over 140 on a slow runner. They run
+    # side by side since. Building the toolchain image cold adds about 13.
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
@@ -136,6 +156,19 @@ jobs:
           load: true
           cache-from: type=gha,scope=toolchain-v2
           cache-to: type=gha,mode=max,scope=toolchain-v2
+      - name: The launcher for the unit, ready to be encrypted (boot/README.md, "Build autoexec.bin")
+        run: |
+          .github/scripts/install-ubuntu-deps.sh xorriso
+          mkdir -p build/launcher
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/w -w /w sp16-toolchain:v2-gcc13 sh -ec '
+            boot/build.sh unit build/launcher/bootmenu
+            sh toolchain/check-glibc.sh build/launcher/bootmenu'
+          boot/build.sh iso build/launcher/launcher.iso build/launcher/bootmenu
+      - uses: actions/upload-artifact@v7
+        with:
+          name: launcher
+          path: build/launcher/launcher.iso
+          if-no-files-found: error
       - name: Unit build (scripts/unit-build.sh)
         run: scripts/unit-build.sh sp16-toolchain:v2-gcc13 -j4
       - name: ARM runtime smoke (Cortex-A9 under QEMU)
@@ -144,7 +177,14 @@ jobs:
         if: env.FULL_TEST_SUITE == 'true'
         run: scripts/armel-check.sh sp16-toolchain:v2-gcc13
       - name: Stick package (scripts/stick-package.sh)
-        run: scripts/stick-package.sh
+        # boot/autoexec.bin is made by hand, because it takes the unit's key. A branch may be ahead of it, a release not.
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ] || scripts/stick-package.sh --check-launcher; then
+            scripts/stick-package.sh
+          else
+            echo "::warning title=No launcher in the release ZIP::boot/autoexec.bin is missing or older than boot/. A release needs it. boot/README.md says how to make it from this run's launcher artifact."
+            scripts/stick-package.sh --without-launcher
+          fi
       - name: Archive the matching source for a version tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -163,8 +203,7 @@ jobs:
           tar -czf "deliverables/package/$stem-source.tar.gz" -C "$stage" "$stem"
           cd deliverables/package
           sha256sum "$stem-source.tar.gz" >> "$stem.sha256"
-      - name: Check package checksums, boot menu and source link
-        # The packager writes the boot menu's own ZIP and source archive beside the stick ZIP (tools/bundled-bootmenu.tsv).
+      - name: Check package checksums, launcher and source link
         working-directory: deliverables/package
         run: |
           read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
@@ -172,7 +211,9 @@ jobs:
           test "$(wc -l < "$name-$version.sha256")" -eq "$(find . -type f ! -name "$name-$version.sha256" | wc -l)"
           source_url=$("$GITHUB_WORKSPACE/scripts/stick-package.sh" --source-url)
           test -n "$source_url"
-          python3 - "$name" "$name-$version-stick.zip" "$source_url" <<'PY'
+          zip="$name-$version.zip"
+          test "$GITHUB_REF_TYPE" = tag || test -f "$zip" || zip="$name-$version-without-launcher.zip"
+          python3 - "$name" "$zip" "$source_url" <<'PY'
           from html import escape
           from pathlib import Path
           import sys
@@ -180,10 +221,10 @@ jobs:
 
           executable = Path(sys.argv[1]).read_bytes()
           with zipfile.ZipFile(sys.argv[2]) as stick:
-              if "autoexec.bin" not in stick.namelist():
-                  sys.exit("The stick ZIP is missing autoexec.bin")
-              if stick.read(sys.argv[1]) != executable:
-                  sys.exit("The standalone and stick executables differ")
+              if "without-launcher" not in sys.argv[2] and "autoexec.bin" not in stick.namelist():
+                  sys.exit("The ZIP is missing autoexec.bin")
+              if stick.read(f"app/{sys.argv[1]}") != executable:
+                  sys.exit("The standalone executable and the one in the ZIP differ")
           offer = f'<a href="{escape(sys.argv[3], quote=False)}"'.encode()
           if offer not in executable:
               sys.exit("Web Display does not link to the matching source")
@@ -194,76 +235,10 @@ jobs:
           path: deliverables/package/*
           if-no-files-found: error
 
-  setup:
-    name: Setup (${{ matrix.runner }})
-    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    # Each application carries the stick package from this same run, so it can install without internet.
-    needs: stick
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, windows-2022, ubuntu-22.04]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - name: Linux display dependencies
-        if: runner.os == 'Linux'
-        run: .github/scripts/install-ubuntu-deps.sh xvfb xauth libtk8.6
-      - run: python -m pip install -r tools/driftos-setup/requirements-build.txt
-      - run: python tools/driftos-setup/test_setup.py
-      - name: Window workflow tests (Mac/Windows)
-        if: runner.os != 'Linux'
-        run: python tools/driftos-setup/test_gui.py
-      - name: Window workflow tests (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a python tools/driftos-setup/test_gui.py
-      - uses: actions/download-artifact@v8
-        with:
-          name: stick-package
-          path: stick-package
-      - name: Universal Mac application
-        if: runner.os == 'macOS'
-        run: python tools/driftos-setup/build.py --universal-mac --stick-package stick-package
-      - name: Native Windows/Linux application
-        if: runner.os != 'macOS'
-        run: python tools/driftos-setup/build.py --stick-package stick-package
-      - name: Install from the finished download with no network
-        shell: bash
-        run: python tools/driftos-setup/offline_check.py deliverables/setup/DriftOS-Setup-* --stick-package stick-package
-      - uses: actions/upload-artifact@v7
-        with:
-          name: setup-${{ matrix.runner }}
-          path: deliverables/setup/*
-          if-no-files-found: error
-
-  setup-intel:
-    name: Setup (Intel Mac smoke)
-    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    needs: setup
-    runs-on: macos-15-intel
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: setup-macos-15
-          path: setup-test
-      - name: Launch the exact same Mac app on Intel
-        run: |
-          ditto -x -k setup-test/DriftOS-Setup-macOS-universal.zip setup-test
-          codesign --verify --deep --strict "setup-test/DriftOS Setup.app"
-          "setup-test/DriftOS Setup.app/Contents/MacOS/DriftOS Setup" --smoke-test
-      - name: Install from it with no network
-        run: python3 tools/driftos-setup/offline_check.py setup-test/DriftOS-Setup-macOS-universal.zip
-
   release:
     name: draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, build, release-build, sdk, stick, setup, setup-intel]
+    needs: [lint, launcher, build, release-build, sdk, stick]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -281,21 +256,18 @@ jobs:
         run: |
           read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
           sha256sum --check --strict "$name-$version.sha256"
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: setup-*
-          merge-multiple: true
-          path: release-assets
       - name: Keep the release to the files people download
-        # The standalone executable and notices are in the stick ZIP, and the boot menu has its own release.
-        # Setup offers a version only when its stick ZIP and this checksum file are both attached.
+        # The standalone executable and notices are in the ZIP, and the launcher's source is in the source archive.
+        # Copies of DriftOS Setup already installed offer this version but refuse its ZIP before they write to the stick.
         run: |
           read -r name version < <(scripts/stick-package.sh --identity)
           stem="$name-$version"
-          mv "stick-package/$stem-stick.zip" "stick-package/$stem-source.tar.gz" release-assets/
+          mkdir release-assets
+          # Nothing in this ZIP may be missing from its list, or be called like a folder with a user's files.
+          scripts/stick-package.sh --check-zip "stick-package/$stem.zip"
+          files=("$stem.zip" "$stem-docs.zip" "$stem-source.tar.gz")
+          mv "${files[@]/#/stick-package/}" release-assets/
           cd release-assets
-          files=(DriftOS-Setup-macOS-universal.zip DriftOS-Setup-Windows-x64.exe DriftOS-Setup-Linux-x64.tar.gz
-                 "$stem-stick.zip" "$stem-source.tar.gz")
           sha256sum "${files[@]}" > "$stem.sha256"
           test "$(find . -type f | wc -l)" -eq "$((${#files[@]} + 1))"
       - name: Create draft with matching source
@@ -305,4 +277,4 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "DriftOS ${GITHUB_REF_NAME#v}"
           ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
-          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. If you already have DriftOS Setup, download the copy from this release before upgrading. Setup includes this version and installs it without internet. Open it, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. The stick ZIP holds the same files for a manual install: DriftOS, the VHS boot menu and the bundled CLAP plug-ins. For a new stick, unzip it at the root of a FAT32 USB stick. The .sha256 file has the checksums, and the source archive is the matching source code. See driftos-data/driftos-docs/INSTALL.txt for setup and PLUGINS.txt beside it for the exact plug-in versions."
+          --notes "Download ${GITHUB_REPOSITORY#*/}'s ZIP that has only the version in its name. It holds DriftOS, its launcher and the bundled CLAP plug-ins. New stick: format a USB flash drive as FAT32 (this erases it), unpack the ZIP on your computer and drag everything inside it onto the stick, so that autoexec.bin is at the top. Already have DriftOS on a stick? Do not format it and do not unpack anything onto it. Back it up, then put the ZIP, unopened, in the folder updates on the stick. A stick from 0.0.7 or earlier has no such folder yet: make it, put the ZIP in it, and copy the one file autoexec.bin from the unpacked ZIP to the top of the stick, over the old one. Start the SP-16 without the stick, wait for the stock home screen and insert the stick. Projects, samples, settings and added plug-ins stay as they are. The manuals are in the ZIP that ends in -docs.zip, for the computer and not for the stick. DriftOS Setup, the desktop installer of 0.0.7 and earlier, cannot install this version. Every step for Windows, Mac and Linux, and help: https://github.com/${GITHUB_REPOSITORY}#run-on-the-sp-16. The .sha256 file has the checksums, and the source archive is the matching source code."

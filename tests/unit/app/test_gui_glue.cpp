@@ -8,11 +8,14 @@
 
 #include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "gui/core/PluginLabel.h"
 #include "gui/core/Shell.h"
+#include "gui/core/Timing.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
 #include "gui/screens/utility/SettingsList.h"
+#include "gui/widgets/Progress.h"
 #include "model/Project.h"
 #include "platform/shared/display/MemorySurface.h"
 
@@ -54,7 +57,7 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
         CHECK(s.get("lamps.motionSteps", 0) == 0);
         s.set("lamps.motionSteps", 0, 1);
         CHECK(s.get("sequence.follow", 0) == 0); // AUTO on older settings files
-        CHECK(s.get("lamps.slicePadColour", 0) == 0); // SLICE PAD COLOR: PER SLICE on older settings files
+        CHECK(s.get("lamps.slicePadColour", 0) == 1); // SLICE PAD COLOR: TRACK COLOR unless PER SLICE was saved
         CHECK(s.get("lamps.trigFlash", 0) == 1);      // PAD TRIG FLASH: ON unless explicitly saved
         CHECK(s.get("ui.trackTrigFlash", 0) == 1);    // TRACK TRIG FLASH: ON on older settings files
         s.set("sequence.follow", 0, 2); // ON
@@ -171,6 +174,35 @@ TEST_CASE("GuiHost: quiet meters stop redrawing and wake on new audio", "[meter-
 
     CHECK(draw(5000)); // the clip indicator still clears after a delayed display frame
     CHECK_FALSE(draw(5020));
+}
+
+// A notice or popup can come while nothing has been drawn for a long time: it opens then, not at the last frame.
+TEST_CASE("GuiHost: a toast on a screen that has been still is shown for its whole time")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 2000));
+    REQUIRE_FALSE(host.frame(surface, 9000));
+    host.shell().showToast("USB audio disconnected");
+    CHECK(host.frame(surface, 9016));
+    CHECK(host.frame(surface, 10900)); // a toast on screen draws every tick
+    CHECK(host.frame(surface, 11200)); // the frame that takes it away
+    CHECK_FALSE(host.frame(surface, 11300));
+}
+
+TEST_CASE("GuiHost: a progress popup on a screen that has been still keeps its delay")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 9000));
+    const auto* progress = host.shell().showProgress({});
+    REQUIRE(progress != nullptr);
+    CHECK_FALSE(progress->visibleAt(9000 + gui::timing::progressDelayMs - 1));
+    CHECK(progress->visibleAt(9000 + gui::timing::progressDelayMs));
 }
 
 TEST_CASE("GuiHost: hidden meters do not redraw Utility", "[meter-redraw]")
@@ -350,6 +382,31 @@ TEST_CASE("ModelParamSource: LENGTH on held steps keeps the shape of a chord who
         CHECK(lengths(4) == Lengths {0.25, 0.25, 0.25});
         CHECK(own(4) == 0); // equal notes again
         CHECK(lengths(8) == Lengths {0.25, 1, 1}); // another step
+    }
+    SECTION("a take's lengths: the knob goes on in its quarter steps, and a tap shorter than those stays one")
+    {
+        const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, 4};
+        const auto put = [&](LockSlot slot, double v) {
+            REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(at, slot, edit::SetStepLock::Lock {v})));
+        };
+        put(LockSlot::MidiLength, 1.4);
+        put(LockSlot::NoteLen2, 0.1);
+        put(LockSlot::NoteLen3, 1.2);
+        REQUIRE(lengths(4) == Lengths {1.4, 0.1, 1.2});
+        src.setLock("midi.length", 0, 5, 1.65f); // a detent up
+        CHECK(lengths(4)[0] == 1.5); // the next quarter step
+        CHECK(lengths(4)[1] == Catch::Approx(0.2).margin(0.005));
+        CHECK(lengths(4)[2] == Catch::Approx(1.3).margin(0.005));
+        bus.undo();
+        REQUIRE(lengths(4) == Lengths {1.4, 0.1, 1.2});
+        src.setLock("midi.length", 0, 5, 1.15f); // … and down
+        CHECK(lengths(4)[0] == 1.25);
+        CHECK(lengths(4)[1] == 0.1);
+        src.setLock("midi.length", 0, 5, 0.25f);
+        CHECK(lengths(4) == Lengths {0.25, 0.1, 0.25});
+        put(LockSlot::MidiLength, 0.1);
+        src.setLock("midi.length", 0, 5, 0.25f); // a detent down from a tap: the knob's least is longer
+        CHECK(lengths(4)[0] == 0.1);
         src.setLock("midi.length", 0, 9, 3.0f);
         CHECK(lengths(8) == Lengths {2.25, 3, 3});
     }

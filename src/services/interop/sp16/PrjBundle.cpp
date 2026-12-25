@@ -7,6 +7,7 @@
 #include "services/interop/sp16/StockPackage.h"
 #include "services/interop/sp16/StockZip.h"
 #include "services/store/ModelCodec.h"
+#include "services/universal/sp16app/TristanSidecar.h"
 
 #include <algorithm>
 #include <map>
@@ -152,6 +153,7 @@ struct Settings
 {
     Bytes bytes;
     std::string note; // for the import report, when they come from a package
+    bool otherProject = false; // PrjBundleOptions::otherProject
 };
 
 // Stock firmware opens a package and saves it as a .prj without the settings that only the package has. They come from
@@ -258,8 +260,35 @@ Settings settingsFor(const fs::path& prj, std::span<const std::byte> bytes, Byte
     if (! best.bytes.empty())
         return best;
     if (own.empty() && ! named.empty()) // the import reports why they do not apply
-        return {std::move(named.front().settings), {}};
+        return {std::move(named.front().settings), {}, true};
     return {std::move(own), {}};
+}
+
+// Packages of earlier releases do not hold the project their settings were made for. If EMBER16 saved such a package as a
+// project, the package itself has it. Returns the project with it added to the settings, to be merged with the edits.
+std::optional<Node> withPackageOf(const fs::path& prj, std::span<const std::byte> bytes, const std::vector<StockVolume>& volumes)
+{
+    auto tree = readContainer(bytes);
+    const auto* settings = tree ? tree->prop(kInlineExtras) : nullptr;
+    if (settings == nullptr || settings->t != Var::T::Binary || ! isDriftSidecar(settings->bin) || hasPackagedTree(settings->bin))
+        return {};
+    const auto folders = packageFolders(prj, volumes);
+    std::vector<fs::path> files;
+    for (const auto& folder : folders)
+        if (auto named = stockChild(folder / (prj.stem().string() + std::string(kPackageExtension))); ! named.empty())
+            files.push_back(std::move(named));
+    for (auto& file : newestPackages(folders))
+        if (std::ranges::find(files, file) == files.end())
+            files.push_back(std::move(file));
+    for (const auto& file : files)
+        if (const auto package = readSettingsOf(file); package && package->settings == settings->bin)
+        {
+            for (auto& [name, value] : tree->props)
+                if (name == kInlineExtras)
+                    value.bin = withPackagedTree(package->settings, package->tree);
+            return std::move(tree.value());
+        }
+    return {};
 }
 
 std::vector<std::byte> bytesOf(std::string_view s)
@@ -275,10 +304,12 @@ bool missing(const model::SampleRef& s) { return s.id.starts_with("sp16:") && s.
 
 Result<void> save(const model::Project& p, const MigrationReport& report, const fs::path& bundle,
                   const PrjBundleOptions& options, const std::vector<std::byte>* original,
-                  std::vector<std::byte> sidecar = {}, std::span<const std::byte> foreign = {})
+                  std::vector<std::byte> sidecar = {}, std::span<const std::byte> foreign = {},
+                  std::vector<std::pair<std::string, std::vector<std::byte>>> pluginStates = {})
 {
     store::SaveOptions so;
     so.appVersion = options.appVersion;
+    so.extraFiles = std::move(pluginStates);
     if (original != nullptr)
     {
         so.extraFiles.emplace_back(std::string(kOriginalPrjFile), *original);
@@ -346,8 +377,10 @@ Result<PrjBundleImport> importPrjFile(const fs::path& prj, const fs::path& bundl
         auto settings = settingsFor(prj, bytes.value(), std::move(sidecar.value()), o.disk.volumes);
         sidecar = std::move(settings.bytes);
         o.settingsNote = std::move(settings.note);
+        o.otherProject = settings.otherProject;
     }
-    return importPrjBytes(bytes.value(), prj.filename().string(), bundle, o, sidecar.value());
+    const auto merging = withPackageOf(prj, bytes.value(), o.disk.volumes);
+    return importPrjBytes(bytes.value(), prj.filename().string(), bundle, o, sidecar.value(), merging ? &*merging : nullptr);
 }
 
 Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const std::string& file, const fs::path& bundle,
@@ -368,11 +401,12 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
     const auto& extensionTree = sidecarTree != nullptr ? *sidecarTree : tree.value();
     if (sidecar.size() > kMaxProjectSidecarBytes)
         return Result<PrjBundleImport>::failure("The project sidecar exceeds its size limit");
-    const auto extensions = restoreProjectExtras(extensionTree, sidecar, p, im.value().report);
+    const auto extensions =
+        restoreProjectExtras(extensionTree, sidecar, p, im.value().report, ! options.otherProject);
     std::vector<std::byte> extra;
-    if (extensions.restored)
+    if (extensions.restored || extensions.noteSteps > 0)
     {
-        if (! options.settingsNote.empty())
+        if (extensions.restored && ! options.settingsNote.empty())
             im.value().report.add(Severity::Info, "DriftOS settings", "not in the stock file", "restored", options.settingsNote,
                                   Evidence::Observed);
         auto rebased = makeProjectSidecar(p, tree.value(), -1, extensions.layout);
@@ -382,7 +416,8 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
     }
     const std::vector<std::byte> original(bytes.begin(), bytes.end());
     const auto foreign = extensions.keepSidecar ? sidecar : std::span<const std::byte> {};
-    if (auto r = save(p, im.value().report, bundle, options, &original, std::move(extra), foreign); ! r)
+    if (auto r = save(p, im.value().report, bundle, options, &original, std::move(extra), foreign,
+                      tristanPluginStates(tree.value(), sidecar, p)); ! r)
         return r.error();
     return PrjBundleImport {std::move(im.value().project), std::move(im.value().report)};
 }
@@ -442,15 +477,25 @@ Result<Refreshed> refreshImport(store::OpenedProject& opened, const fs::path& bu
         return im.error();
     auto& p = *im.value().project;
     setOrigin(p, old.origin.file, original.value());
-    if (! sidecar.value().empty())
+    auto tree = readContainer(original.value());
+    if (! tree)
+        return tree.error();
+    const auto foreign = readOptionalSidecar(bundle / kForeignSidecarFile);
+    if (! foreign)
+        return foreign.error();
+    if (sidecar->empty()) // nothing was restored then: this importer may read more
     {
-        auto tree = readContainer(original.value());
-        if (! tree)
-            return tree.error();
+        restoreProjectExtras(tree.value(), foreign.value(), p, im.value().report);
+    }
+    else
+    {
         if (auto restored = restoreProjectSidecar(sidecar.value(), tree.value(), p, &im.value().report); ! restored)
             return restored.error(); // leave the saved native project and its settings intact
+        restoreTristanPlugins(tree.value(), p, &im.value().report);
+        noteTristanSettings(tree.value(), p, im.value().report);
     }
-    if (auto r = save(p, im.value().report, bundle, options, nullptr); ! r)
+    if (auto r = save(p, im.value().report, bundle, options, nullptr, {}, {}, tristanPluginStates(tree.value(), foreign.value(), p));
+        ! r)
         return r.error();
     opened.project = std::move(im.value().project);
     out.what = Refresh::Reimported;

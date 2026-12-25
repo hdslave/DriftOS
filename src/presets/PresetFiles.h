@@ -33,10 +33,19 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace presets
 {
+// New presets go to `path` ("" = none can be saved). `older`, the place an earlier version kept them, is read too, and
+// a preset there is replaced, renamed and deleted where it is.
+struct Root
+{
+    Root(std::string newer = {}, std::string old = {}) : path(std::move(newer)), older(std::move(old)) {}
+    std::string path, older;
+};
+
 class PresetFiles
 {
 public:
@@ -50,20 +59,21 @@ public:
         Plain   // the family itself (a plain identifier: letters, digits, '-', '_', '.')
     };
 
-    PresetFiles(std::string root, std::string idMember, Folder folder = Folder::Sha256)
+    PresetFiles(Root root, std::string idMember, Folder folder = Folder::Sha256)
         : root_(std::move(root)), idMember_(std::move(idMember)), folder_(folder)
     {
     }
-    const std::string& root() const noexcept { return root_; }
+    const std::string& root() const noexcept { return root_.path; }
     const std::string& idMember() const noexcept { return idMember_; }
-    bool usable() const noexcept { return ! root_.empty(); }
+    bool usable() const noexcept { return ! root_.path.empty(); }
 
     // Why `name` cannot be a preset name ("" = it can).
     static std::string nameError(std::string_view name);
     // Two names are the same preset (ASCII case ignored, FAT's rule).
     static bool sameName(std::string_view a, std::string_view b) noexcept;
 
-    std::string folderOf(const std::string& family) const;
+    // The family's folder under the root's path.
+    std::string folderOf(const std::string& family) const { return folderIn(root_.path, family); }
     // The names of the family's presets, sorted (ASCII case ignored, then byte order); files whose name breaks the
     // rule are left out.
     std::vector<std::string> names(const std::string& family) const;
@@ -76,7 +86,8 @@ public:
     // was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& family, const std::string& name, std::string_view payload,
                             bool replace) const;
-    // Deletes preset `name` (a missing one is a failure).
+    // Deletes preset `name` (a missing one is a failure). An older place's preset of that name then counts; the browser
+    // says so. The same goes for rename().
     base::Result<void> remove(const std::string& family, const std::string& name) const;
     // Renames preset `from` to `to` (a change of case only is allowed). False: another preset is named `to`.
     base::Result<bool> rename(const std::string& family, const std::string& from, const std::string& to) const;
@@ -86,7 +97,12 @@ public:
     base::Result<std::string> decode(std::string_view text, const std::string& family) const;
 
 private:
-    std::string root_, idMember_;
+    std::string folderIn(const std::string& root, const std::string& family) const;
+    // The folder that holds preset `name`: folderOf(), or the older place's when only that one has it.
+    std::string folderWith(const std::string& family, const std::string& name) const;
+
+    Root root_;
+    std::string idMember_;
     Folder folder_;
 };
 

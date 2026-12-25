@@ -170,54 +170,102 @@ struct Clips final : gui::screens::ClipEditor
                (PluginFx::parse(key, slot, control) && base::insertFxUnit(static_cast<base::FxSlot>(slot)) >= 0);
     }
     bool held(std::string_view key, int knob, gui::ParamColumnModel* column, int delta, bool fine) const override;
+    int heldLocks(std::string_view key, int knob, bool clear) const override;
+
+private:
+    // The plug-in parameter a knob shows (`param` null: none that can be locked) and its lane in the pattern, if any.
+    struct Target
+    {
+        bool plugin = false, instrument = false;
+        Instance* inst = nullptr;
+        const plugin::clap::ParamInfo* param = nullptr;
+        std::string_view group;
+        Clip clip;
+        const Clip* lane = nullptr;
+    };
+    Target target(std::string_view key, int knob, bool& fine) const;
 };
+
+Clips::Target Clips::target(std::string_view key, int knob, bool& fine) const
+{
+    using namespace gui::screens;
+    Target t;
+    int slot = -1, control = -1;
+    t.instrument = PluginKnobs::isKey(key);
+    t.plugin = t.instrument || PluginFx::parse(key, slot, control);
+    if (! t.plugin)
+        return t;
+    const int insert = t.instrument ? -1 : base::insertFxUnit(static_cast<base::FxSlot>(slot));
+    if (! t.instrument && insert < 0)
+        return t; // bus effects have no track-local step grid
+    t.inst = livePlugin(sh.ctx, sh.scene(), sh.track(), slot);
+    if (! t.inst || ! sh.ctx.host)
+        return t;
+    const auto* p = visibleControl(sh, *t.inst, slot, t.instrument ? knob : control, t.group, fine);
+    if (! assignable(p))
+        return t;
+    t.clip.track = sh.track();
+    t.clip.insert = insert;
+    t.clip.pluginId = t.inst->info().id;
+    if (const auto* desc = t.inst->lv2Description())
+    {
+        t.clip.symbol = portSymbol(*desc, p->id);
+        if (t.clip.symbol.empty())
+            return t;
+    }
+    else
+        t.clip.paramId = p->id;
+    const auto it = std::ranges::find_if(lanes(), [&](const auto& l) { return t.clip.matches(l); });
+    if (it != lanes().end())
+    {
+        if (it->low != p->minValue || it->high != p->maxValue || it->stepped != p->stepped())
+            return t;
+        t.lane = &*it;
+    }
+    t.param = p;
+    return t;
+}
+
+int Clips::heldLocks(std::string_view key, int knob, bool clear) const
+{
+    bool fine = true;
+    const auto t = target(key, knob, fine);
+    if (! t.plugin)
+        return -1;
+    if (t.param == nullptr || t.lane == nullptr || ! fine) // not fine: a control of the upper bank
+        return 0;
+    const auto steps = sh.ctx.state()->heldPatternSteps();
+    Clip c = *t.lane;
+    const auto n = std::erase_if(c.points, [&](const auto& point) {
+        return point.step >= 0 && point.step < base::kStepsPerPattern && steps[static_cast<std::size_t>(point.step)];
+    });
+    if (clear && n > 0 && save(std::move(c)))
+        lastHold = 0; // the same hold may lock it again: a new undo step
+    return static_cast<int>(n);
+}
 
 bool Clips::held(std::string_view key, int knob, gui::ParamColumnModel* column, int delta, bool fine) const
 {
-    using namespace gui::screens;
-    int slot = -1, control = -1;
-    const bool instrument = PluginKnobs::isKey(key);
-    if (! instrument && ! PluginFx::parse(key, slot, control))
+    const auto t = target(key, knob, fine);
+    if (! t.plugin)
         return false;
-    const auto& state = *sh.ctx.state();
     if (column)
         column->disabled = true;
-    const int insert = instrument ? -1 : base::insertFxUnit(static_cast<base::FxSlot>(slot));
-    if (! instrument && insert < 0)
-        return true; // bus effects have no track-local step grid
-    auto* inst = livePlugin(sh.ctx, sh.scene(), sh.track(), slot);
-    if (! inst || ! sh.ctx.host)
-        return true;
-    std::string_view group;
-    const auto* p = visibleControl(sh, *inst, slot, instrument ? knob : control, group, fine);
-    if (! assignable(p))
-        return true;
-    const auto id = p->id;
-    Clip c;
-    c.track = sh.track();
-    c.insert = insert;
-    c.pluginId = inst->info().id;
-    if (const auto* desc = inst->lv2Description())
-    {
-        c.symbol = portSymbol(*desc, id);
-        if (c.symbol.empty())
-            return true;
-    }
-    else
-        c.paramId = id;
-    const auto it = std::ranges::find_if(lanes(), [&](const auto& l) { return c.matches(l); });
+    const auto& state = *sh.ctx.state();
     const int step = state.heldPatternStep() - 1;
-    if (step < 0 || step >= base::kStepsPerPattern)
+    if (t.param == nullptr || step < 0 || step >= base::kStepsPerPattern)
         return true;
-    if (it != lanes().end() && (it->low != p->minValue || it->high != p->maxValue || it->stepped != p->stepped()))
-        return true;
+    auto* inst = t.inst;
+    const auto* p = t.param;
+    const auto id = p->id;
+    const int insert = t.clip.insert;
     if (column)
     {
         column->disabled = false;
-        if (it != lanes().end())
-            if (const auto* point = it->point(step))
+        if (t.lane != nullptr)
+            if (const auto* point = t.lane->point(step))
             {
-                column->value = instrument ? norm(*it, point->value) : static_cast<float>(point->value);
+                column->value = t.instrument ? norm(*t.lane, point->value) : static_cast<float>(point->value);
                 column->locked = true;
                 auto& label = text[static_cast<unsigned>(knob)];
                 label = inst->valueText(id, point->value);
@@ -226,11 +274,10 @@ bool Clips::held(std::string_view key, int knob, gui::ParamColumnModel* column, 
             }
         return true;
     }
-    if (it != lanes().end())
-        c = *it;
-    else if (! delta)
+    Clip c = t.lane != nullptr ? *t.lane : t.clip;
+    if (t.lane == nullptr && ! delta)
         return true;
-    else if (count() >= base::kPluginLanes)
+    if (t.lane == nullptr && count() >= base::kPluginLanes)
     {
         sh.toast("PLUGIN CLIPS FULL");
         return true;
@@ -244,7 +291,7 @@ bool Clips::held(std::string_view key, int knob, gui::ParamColumnModel* column, 
     }
     c.device = inst->info().name;
     c.name = p->name;
-    c.group = group.empty() ? std::string_view(p->module) : group;
+    c.group = t.group.empty() ? std::string_view(p->module) : t.group;
     c.low = p->minValue;
     c.high = p->maxValue;
     c.stepped = p->stepped();

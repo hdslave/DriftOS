@@ -21,6 +21,7 @@
 #include "params/MidiFxTarget.h"
 #include "params/Params.h"
 #include "services/store/ModelCodec.h"
+#include "unit/app/StickPlatform.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -379,6 +380,72 @@ TEST_CASE("FILES protects System through the UI and BACK walks up to locations",
     REQUIRE(hasText("LIBRARY"));
     shell.home();
     CHECK(shell.topPopup() == nullptr);
+    fs::remove_all(root);
+}
+
+TEST_CASE("FILES checks project references on a boot stick without a library Projects folder", "[files-ui]")
+{
+    namespace fs = std::filesystem;
+    const auto stick = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-boot-stick");
+    fs::remove_all(stick);
+    const auto data = stick / "data" / "driftos";
+    fs::create_directories(data / "Samples");
+    const auto sample = data / "Samples" / "old.wav";
+    std::ofstream(sample) << "fixture";
+    app::Document document({.dataDir = data, .resume = false, .autosave = false, .bootUsbRoot = stick});
+    const auto projectFolders = [&]
+    { return std::ranges::count_if(document.projectFolders(), [](const auto& folder) { return fs::exists(folder); }); };
+    REQUIRE(projectFolders() == 0); // a new stick has none, and nothing to look at there
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost app(document.bus(), nullptr, "", {}, context);
+    app.shell().state().reduceMotion = true;
+    double now = 1000;
+    const auto hasText = [&](std::string_view text) {
+        gui::DrawList draw;
+        app.shell().frame(draw, ++now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
+        });
+    };
+    REQUIRE(app.context().trashSample(sample, [] {}));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (! hasText("old.wav") && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        app.router().frame(++now);
+    }
+    CHECK(hasText("old.wav")); // the question, not an error about the missing folder
+    CHECK(hasText("MOVE TO TRASH"));
+    CHECK_FALSE(hasText("FILE IN USE"));
+    CHECK(projectFolders() == 0);
+    app.shell().home();
+    fs::remove_all(stick);
+}
+
+TEST_CASE("FILES protects the programs' folders only on a stick with a start menu", "[files-ui]")
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-start-menu");
+    fs::remove_all(root);
+    const auto boot = root / "boot", menu = root / "menu", plain = root / "plain";
+    for (const auto& stick : {boot, menu, plain})
+    {
+        fs::create_directories(stick / "data");
+        std::ofstream(stick / "data" / "loop.wav") << "fixture";
+    }
+    std::ofstream(menu / "autoexec.bin") << "a start menu";
+    auto created = hal::createPlatform({{"data_root", (root / "library").string()}});
+    REQUIRE(created.ok());
+    StickPlatform platform(std::move(created.value()), {boot, menu, plain}, false);
+    app::Document document({.dataDir = root / "library", .resume = false, .autosave = false, .bootUsbRoot = boot});
+    app::AppContext context;
+    context.document = &document;
+    context.platform = &platform;
+    app::GuiHost app(document.bus(), nullptr, "", {}, context);
+    CHECK_FALSE(app.context().trashSample(boot / "data" / "loop.wav", {}));
+    CHECK_FALSE(app.context().trashSample(menu / "data" / "loop.wav", {}));
+    CHECK(app.context().trashSample(plain / "data" / "loop.wav", {})); // the user's own folder
     fs::remove_all(root);
 }
 

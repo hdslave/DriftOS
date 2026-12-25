@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 
 namespace platform::imx6
@@ -26,18 +27,12 @@ std::string cardIdOf(const std::string& device) // "hw:CARD=<id>,DEV=…"
     return device.substr(at + 5, end == std::string::npos ? std::string::npos : end - at - 5);
 }
 
-struct Port
+std::vector<UnitMidiPort> ports()
 {
-    hal::MidiPortInfo info;
-    std::string device;
-};
-
-std::vector<Port> ports()
-{
-    std::vector<Port> out;
+    std::vector<UnitMidiPort> out;
     for (auto& e : alsa::listRawMidi())
     {
-        Port p {e.info, e.device};
+        UnitMidiPort p {e.info, e.device};
         switch (io::classifyMidiCard(cardIdOf(e.device), e.info.name))
         {
         case io::UnitPort::Din:
@@ -105,20 +100,26 @@ private:
 
 std::vector<hal::MidiPortInfo> Imx6MidiSystem::list()
 {
+    listed_ = ports();
     std::vector<hal::MidiPortInfo> out;
-    for (auto& p : ports())
-        out.push_back(std::move(p.info));
+    for (const auto& p : listed_)
+        out.push_back(p.info);
     return out;
 }
 
 base::Result<std::unique_ptr<hal::MidiPort>> Imx6MidiSystem::open(const std::string& id)
 {
-    for (auto& p : ports())
+    const auto wanted = [&id](const UnitMidiPort& p) { return p.info.id == id; };
+    auto it = std::find_if(listed_.begin(), listed_.end(), wanted);
+    if (it == listed_.end())
     {
-        if (p.info.id != id)
-            continue;
-        auto port = alsa::openRawMidi(p.info, p.device);
-        if (! port || p.info.kind != hal::MidiPortKind::DinUart)
+        listed_ = ports();
+        it = std::find_if(listed_.begin(), listed_.end(), wanted);
+    }
+    if (it != listed_.end())
+    {
+        auto port = alsa::openRawMidi(it->info, it->device);
+        if (! port || it->info.kind != hal::MidiPortKind::DinUart)
             return port;
         return std::unique_ptr<hal::MidiPort>(std::make_unique<DinPort>(std::move(port.value())));
     }

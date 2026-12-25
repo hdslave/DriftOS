@@ -10,6 +10,8 @@ namespace model
 {
 // Track types (plan §10.1). Stock: (Sample, −1), (Thru, −1), (Midi, 0), (Midi, 1) = AS-1; PLUGIN is ours (CLAP).
 enum class TrackType : std::uint8_t { Sample, Thru, Midi, As1, Plugin };
+// The screens show both as one type, EXTERNAL MIDI (domain/ExternalMidi.h).
+constexpr bool isExternalMidi(TrackType type) noexcept { return type == TrackType::Midi || type == TrackType::As1; }
 // Pad hits (M p.18, p.38); Toggle is freesp16's E11 (latch on, latch off). Steps always play one shot.
 enum class TriggerMode : std::uint8_t { OneShot, Gate, Toggle };
 enum class MuteMode : std::uint8_t { Sound, Steps };            // freesp16: MUTE silences the sound or the steps
@@ -207,8 +209,12 @@ enum class LockSlot : std::uint8_t
     Condition, // pattern pass, independent of probability
     Note5, Note6, Note7, Note8, Strum,
     // A chord note's own velocity and length (kNoteVelSlots, kNoteLenSlots; NOTE's first). Locks only.
+    // MidiBankMsb … MidiProgram: the patch a MIDI / AS-1 track's step selects. Then a chord note's own start
+    // (kNoteDelaySlots). Files store a slot as its number: append only.
     NoteVel1, NoteVel2, NoteVel3, NoteVel4, NoteVel5, NoteVel6, NoteVel7, NoteVel8,
     NoteLen1, NoteLen2, NoteLen3, NoteLen4, NoteLen5, NoteLen6, NoteLen7, NoteLen8,
+    MidiBankMsb, MidiBankLsb, MidiProgram,
+    NoteDelay1, NoteDelay2, NoteDelay3, NoteDelay4, NoteDelay5, NoteDelay6, NoteDelay7, NoteDelay8,
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);
@@ -219,14 +225,26 @@ inline constexpr std::array<LockSlot, base::kMidiNotesPerStep> kNoteSlots {
 // What the note of the same place in kNoteSlots plays instead of the step's values; no lock = as the step. A note may
 // only be softer or shorter: the step's VELOCITY is its loudest note's, its LENGTH its longest note's.
 //   kNoteVelSlots   a share of the step's velocity (0–1), so accents and repeats keep the chord's balance
-//   kNoteLenSlots   steps, no longer than the step's LENGTH
+//   kNoteLenSlots   steps, no longer than the step's LENGTH, kShortestNote at least
+//   kNoteDelaySlots how much later than the step (with its OFF SET) the note starts, in 1/16 notes at every RATE
 inline constexpr std::array<LockSlot, base::kMidiNotesPerStep> kNoteVelSlots {
     LockSlot::NoteVel1, LockSlot::NoteVel2, LockSlot::NoteVel3, LockSlot::NoteVel4,
     LockSlot::NoteVel5, LockSlot::NoteVel6, LockSlot::NoteVel7, LockSlot::NoteVel8};
 inline constexpr std::array<LockSlot, base::kMidiNotesPerStep> kNoteLenSlots {
     LockSlot::NoteLen1, LockSlot::NoteLen2, LockSlot::NoteLen3, LockSlot::NoteLen4,
     LockSlot::NoteLen5, LockSlot::NoteLen6, LockSlot::NoteLen7, LockSlot::NoteLen8};
-constexpr bool ownNoteSlot(LockSlot s) noexcept { return s >= LockSlot::NoteVel1 && s <= LockSlot::NoteLen8; }
+inline constexpr std::array<LockSlot, base::kMidiNotesPerStep> kNoteDelaySlots {
+    LockSlot::NoteDelay1, LockSlot::NoteDelay2, LockSlot::NoteDelay3, LockSlot::NoteDelay4,
+    LockSlot::NoteDelay5, LockSlot::NoteDelay6, LockSlot::NoteDelay7, LockSlot::NoteDelay8};
+// The shortest gate a step or a note of it holds, in steps: a tick of the piano roll. A track's LENGTH and the knobs
+// go down to a quarter step; a take can be shorter.
+inline constexpr double kShortestNote = 1.0 / 120.0;
+constexpr bool ownNoteSlot(LockSlot s) noexcept
+{
+    return (s >= LockSlot::NoteVel1 && s <= LockSlot::NoteLen8) ||
+           (s >= LockSlot::NoteDelay1 && s <= LockSlot::NoteDelay8);
+}
+constexpr bool programSlot(LockSlot s) noexcept { return s >= LockSlot::MidiBankMsb && s <= LockSlot::MidiProgram; }
 constexpr int ownVelocity(int step, float share) noexcept // 1–127, the same in the engine and on the screens
 {
     const int v = static_cast<int>(static_cast<float>(step) * share + 0.5f);
@@ -234,7 +252,8 @@ constexpr int ownVelocity(int step, float share) noexcept // 1–127, the same i
 }
 constexpr bool noteSlot(LockSlot s) noexcept
 {
-    return (s >= LockSlot::MidiNote && s <= LockSlot::Note4) || (s >= LockSlot::Note5 && s <= LockSlot::NoteLen8);
+    return (s >= LockSlot::MidiNote && s <= LockSlot::Note4) || (s >= LockSlot::Note5 && s <= LockSlot::Strum) ||
+           ownNoteSlot(s);
 }
 inline constexpr int kStrumStepMs = 5, kMaxStrum = 200 / kStrumStepMs;
 

@@ -688,6 +688,45 @@ Result<void> AtomicWriter::writeFileAtomically(const Path& target, std::string_v
     return writeFileAtomically(target, bytesOf(text));
 }
 
+base::Result<StagedFile> StagedFile::create(const Path& target)
+{
+    auto path = target.parent_path() / (target.filename().string() + ".tmp-" + uniqueSuffix());
+    auto file = base::os::OutputFile::create(str(path));
+    if (! file)
+        return failure("write", file.error()).error();
+    return StagedFile(std::move(path), std::move(file.value()));
+}
+
+StagedFile::~StagedFile()
+{
+    std::error_code ec;
+    if (! path_.empty())
+        fs::remove(path_, ec);
+}
+
+Result<void> StagedFile::commit(const Path& target)
+{
+    if (auto r = file_.sync(); ! r)
+        return failure("write", r.error());
+    if (auto r = base::os::replaceFile(str(path_), str(target)); ! r)
+        return failure("replace", r.error());
+    path_.clear();
+    if (auto r = base::os::syncDirectory(str(target.parent_path())); ! r)
+        return failure("sync", r.error());
+    return {};
+}
+
+void StagedFile::removeLeftovers(const Path& folder, std::string_view extension)
+{
+    std::error_code ec;
+    std::vector<Path> stale;
+    for (const auto& entry : fs::directory_iterator(folder, ec))
+        if (Path(tmpBase(entry.path().filename().string())).extension() == extension && isPlainFile(entry.path()))
+            stale.push_back(entry.path());
+    for (const auto& path : stale)
+        fs::remove(path, ec);
+}
+
 AtomicWriter::Mode AtomicWriter::detectMode(const Path& folder)
 {
     const auto type = base::os::fileSystemType(str(folder));

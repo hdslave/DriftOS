@@ -1,7 +1,7 @@
 // The open document (plan §4.3, §11.1): the command bus with its project, autosave and resume — what the UI loop ticks
 // every frame and what a shutdown saves (quit, a termination signal), and what a standby writes and checks first.
 //
-//   <data>/Projects/<name>.sixteen   the user's bundles
+//   <data>/Projects/<name>.sixteen   the user's bundles; on the stick, `PIONEER DJ SAMPLER/Projects`
 //   <data>/System/                   resume state, autosave copies (System/autosave/), crashed/
 //
 // Start-up follows Resume::atStartup: the last project reopens (from its resume copy when the bundle is gone); a newer
@@ -58,6 +58,7 @@ public:
         double autosaveIdleMs = services::store::Autosave::kIdleIntervalMs;
         const base::threads::ThreadMap* threads = nullptr;
         std::filesystem::path bootUsbRoot {};
+        std::vector<std::filesystem::path> olderData {}; // hal::StoragePaths::older
     };
 
     explicit Document(Config config);
@@ -65,6 +66,7 @@ public:
 
     // Opens what the resume state says (or starts a new project). Returns what happened, for the log.
     std::vector<std::string> start(double nowMs);
+    std::filesystem::path pluginSessionDir() const { return systemDir() / "plugin-session"; } // PluginHost's store
     // UTILITY's AUTOSAVE (UI thread): off stops the timed copies. Leaving still keeps the unsaved changes in one.
     void setAutosave(const AutosaveChoice& choice) noexcept;
     // UI thread, once per frame: observers, autosave, the resume watch.
@@ -95,7 +97,8 @@ public:
         void operator()(const std::filesystem::path* folder) const;
     };
     using TemporaryFolder = std::unique_ptr<const std::filesystem::path, RemoveFolder>;
-    // Read on a worker, then apply on the UI thread. The existing project stays open until both steps succeed.
+    // Read on a worker, then apply on the UI thread. A bundle outside `ownFolders` (projectFolders()) is on a USB
+    // volume that can go away. The existing project stays open until both steps succeed.
     struct PreparedOpen
     {
         std::filesystem::path bundle;
@@ -105,8 +108,7 @@ public:
         TemporaryFolder temporary {}; // holds `bundle`, a stock import that could not be saved: it opens as unsaved
     };
     static base::Result<PreparedOpen> readProject(const std::filesystem::path& bundle,
-                                                 const std::filesystem::path& projectsDir,
-                                                 const std::filesystem::path& previousProjectsDir = {});
+                                                 const std::vector<std::filesystem::path>& ownFolders);
     base::Result<void> applyOpen(PreparedOpen prepared);
     void newProject();
     // Writes every chunk to `bundle` and makes it the document's file (SAVE AS; SAVE of a never-saved project).
@@ -124,8 +126,14 @@ public:
     using BeforeSave = std::function<base::Result<void>(const std::filesystem::path& bundle)>;
     void setBeforeSave(BeforeSave hook) { beforeSave_ = std::move(hook); }
     // Before a standby (the POWER key, AUTO STANDBY; app/StandbyHandoff.h): the same writes, made here and each one
-    // checked. A failure keeps the project open and unsaved, and the next call writes again (the whole copy).
-    base::Result<void> prepareStandby();
+    // checked. A failure keeps the project open and unsaved, and the next call writes again (the whole copy). A file
+    // operation still running is a failure, but not for `powerOff`: the unit goes off whatever it does.
+    base::Result<void> prepareStandby(bool powerOff = false);
+    // Writes the unsaved changes to the recovery copy now, on a worker, without waiting for the autosave interval.
+    // `done` runs on the UI thread: at once when there is nothing to write, else from a later frame(). An older copy that
+    // is still being written is not waited for here: this one follows it, and a file edit that began meanwhile. Ends the
+    // resume watch: being cut off after this is no early exit.
+    void writeRecovery(std::function<void(const base::Result<void>&)> done);
     // File moves and Trash check recovery copies before changing paths or saved references.
     void setFileEditInProgress(bool active);
     bool fileEditInProgress() const noexcept { return fileEditInProgress_; }
@@ -149,6 +157,8 @@ public:
     bool readOnly() const noexcept { return protection_.readOnly; }
     // Empty on a clean open. Damaged projects remain editable, with SAVE AS to a new file only.
     std::string recoveryWarning() const;
+    // Why start() did not open the last project as it was, for the user ("" = it did, or there was none).
+    const std::string& startNotice() const noexcept { return startNotice_; }
     // How many values the last save replaced by their defaults (0 when it failed): values this build does not name (a
     // newer version's) that the file held in the chunks the save rewrote. SAVE says so.
     int replacedByLastSave() const noexcept { return replacedByLastSave_; }
@@ -156,11 +166,14 @@ public:
 
     const std::filesystem::path& dataDir() const noexcept { return config_.dataDir; }
     const std::filesystem::path& bootUsbRoot() const noexcept { return config_.bootUsbRoot; }
-    std::filesystem::path previousProjectsDir() const { return config_.dataDir / "Projects"; }
-    std::filesystem::path projectsDir() const
-    {
-        return config_.bootUsbRoot.empty() ? previousProjectsDir() : config_.bootUsbRoot / "Projects";
-    }
+    const std::vector<std::filesystem::path>& olderData() const noexcept { return config_.olderData; }
+    // Where new projects go.
+    std::filesystem::path projectsDir() const { return projectFolders().front(); }
+    // projectsDir(), then the folders earlier versions used on the stick: read and saved to in place, never moved.
+    std::vector<std::filesystem::path> projectFolders() const;
+    static bool isIn(const std::filesystem::path& bundle, const std::vector<std::filesystem::path>& folders);
+    // The data folder's own, on every kind of set-up.
+    std::filesystem::path dataProjectsDir() const { return config_.dataDir / "Projects"; }
     std::filesystem::path systemDir() const { return config_.dataDir / "System"; }
 
 private:
@@ -172,6 +185,8 @@ private:
     base::Result<void> prepareSave(const std::filesystem::path& bundle, bool as,
                                    std::optional<UsbVolume> volume = {});
     base::Result<void> finishSave(bool notify);
+    std::string keepSetAside(const std::filesystem::path& copy) const;
+    void endAutosave(); // before the exit's own writes
     struct SaveRequest // of saveInBackground, until its snapshot is complete
     {
         std::filesystem::path bundle;
@@ -186,6 +201,7 @@ private:
     void imported(TemporaryFolder folder, std::filesystem::path bundle);
 
     Config config_;
+    std::vector<std::filesystem::path> stickProjects_; // the boot stick's, as it lists them; empty: no boot stick
     edit::CommandBus bus_;
     services::store::Resume resume_;
     // An import not saved yet, until it is or another project is open. It outlives the autosave, which reads it.
@@ -206,6 +222,9 @@ private:
     std::array<int, 1 + base::kScenes> unknownValues_ {};
     int replacedByLastSave_ = 0;
     bool fileEditInProgress_ = false;
+    std::string startNotice_;
+    std::function<void(const base::Result<void>&)> recoveryDone_; // of writeRecovery, while its copy is written
+    std::function<void(const base::Result<void>&)> recoveryNext_; // while an older copy is
     BeforeSave beforeSave_;
     Companions companions_;
     double startedMs_ = 0;

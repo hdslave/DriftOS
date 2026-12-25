@@ -2,6 +2,7 @@
 // UID-311): y 648–768 on surface-1 with a 1 lpx border top edge; the trapezoid tab (x 0–248, y 648–672) names the
 // owner of the bindings ("TRACK 1", "PLAYBACK") or reads "STEP n" on a mod fill during a step hold; six ParamColumns,
 // column n = encoder n; dividers between populated columns, stronger between groups. Never hidden.
+// SP-16 CLASSIC lifts the tab five panel pixels, onto the strip's divider, to clear the captions (borderBelowTab).
 #pragma once
 
 #include "base/Limits.h"
@@ -20,7 +21,7 @@ struct KnobStripModel
     std::string_view tab{};
     int stepHeld = 0;           // > 0: tab "STEP n" on mod (UID-166)
     std::uint8_t groupMask = 0; // bit n set = separator before column n (1…5), e.g. MIXER 1–3 | 4–6 = bit 3
-    bool borderBelowTab = false; // Classic Home joins the tab to the strip's top border
+    bool borderBelowTab = false; // SP-16 CLASSIC lifts the tab onto the strip's top border
     std::array<ParamColumnModel, base::kKnobs> columns{};
 };
 

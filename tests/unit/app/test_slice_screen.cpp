@@ -1159,7 +1159,7 @@ TEST_CASE("SLICE says what a track without slices is, and what to do", "[slice-s
     {
         on(3);
         CHECK(s.shows("Slices belong to SAMPLE tracks."));
-        CHECK(s.shows("Track 3 is a MIDI track."));
+        CHECK(s.shows("Track 3 is an EXTERNAL MIDI track."));
         s.push(kPlay);
         CHECK(s.says("Slices belong to SAMPLE tracks")); // the toast
         CHECK_FALSE(s.shows("LOAD A SAMPLE"));
@@ -1168,7 +1168,7 @@ TEST_CASE("SLICE says what a track without slices is, and what to do", "[slice-s
         on(5);
         CHECK(s.shows("Track 5 is a THRU track."));
         on(6);
-        CHECK(s.shows("Track 6 is an AS-1 track."));
+        CHECK(s.shows("Track 6 is an EXTERNAL MIDI track."));
     }
     SECTION("a sample that is missing")
     {

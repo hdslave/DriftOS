@@ -43,11 +43,10 @@ void meterBlock(float (&peaks)[2], const float* l, const float* r) noexcept
 #endif
 }
 
-// A block below the sleep threshold for the output (−120 dBFS) on both sides.
-bool quietBlock(const float* l, const float* r) noexcept
+// A block at or below `level` on both sides.
+bool quietBlock(const float* l, const float* r, float level) noexcept
 {
-    return dsp::vec::peakAbs(l, base::kBlockFrames) <= FxProcessor::kSleepOutput &&
-           dsp::vec::peakAbs(r, base::kBlockFrames) <= FxProcessor::kSleepOutput;
+    return dsp::vec::peakAbs(l, base::kBlockFrames) <= level && dsp::vec::peakAbs(r, base::kBlockFrames) <= level;
 }
 } // namespace
 
@@ -422,9 +421,8 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     if (idle_)
         return kind_ != SlotKind::Send;
     // One loud sample rules out sleep. Keep the full stereo check for quiet onsets.
-    const bool quietIn = sleepEnabled_ && kind_ != SlotKind::Master && std::abs(l[0]) <= kSleepInput &&
-                         dsp::vec::peakAbs(l, base::kBlockFrames) <= kSleepInput &&
-                         dsp::vec::peakAbs(r, base::kBlockFrames) <= kSleepInput && ! needsSilentInput(ctx);
+    const bool quietIn = sleepEnabled_ && kind_ != SlotKind::Master && std::abs(l[0]) <= restInput_ &&
+                         quietBlock(l, r, restInput_) && ! needsSilentInput(ctx);
     if (asleep_)
     {
         if (quietIn)
@@ -459,7 +457,7 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
         run(l, r, c);
         if (crossfade)
         {
-            wetQuiet = ! quietIn || quietBlock(l, r);
+            wetQuiet = ! quietIn || quietBlock(l, r, restOutput_);
             ms_.crossfade(l, r, dryL_, dryR_, base::kBlockFrames);
         }
         if (tailFx_)
@@ -498,7 +496,7 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
         run(l, r, c);
         if (crossfade)
         {
-            wetQuiet = ! quietIn || quietBlock(l, r);
+            wetQuiet = ! quietIn || quietBlock(l, r, restOutput_);
             byp_.crossfade(l, r, dryL_, dryR_, base::kBlockFrames);
         }
         break;
@@ -523,7 +521,7 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
                                                          : ms_.state() == dsp::MuteSmoother::Open;
         const bool steady = ! idle_ && ! tailFx_ && killPhase_ == 0 && cur_ >= 0 && pend_ == cur_ && hasInstance(cur_) &&
                             mixSteady && byp_.state() != dsp::MuteSmoother::Ramp;
-        const bool quietOut = wetQuiet && quietBlock(l, r);
+        const bool quietOut = wetQuiet && quietBlock(l, r, restOutput_);
         quietBlocks_ = steady && quietOut ? std::min(quietBlocks_ + 1, kQuietBlocksCap) : 0;
         if (quietBlocks_ >= kSleepBlocks)
         {

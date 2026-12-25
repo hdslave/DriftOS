@@ -23,6 +23,23 @@
  #define APP_SCHEDULE_AFTER_RELOAD
 #endif
 
+// GCC's 32-bit ARM header writes the NEON float comparisons as C operators, and without fast-math it compares such
+// vectors one lane at a time through the status register: some 40 instructions instead of one (base/simd/F32x4.h).
+#if defined(__GNUC__) && ! defined(__clang__) && defined(__arm__)
+ #define APP_SPLITS_FLOAT_COMPARES 1
+#else
+ #define APP_SPLITS_FLOAT_COMPARES 0
+#endif
+
+// Ask for the cache line `bytes` past p ahead of its use, in loops that walk sample data in order. On the SP-16's
+// Cortex-A9 every first-level miss holds up the vector instructions behind it. Reads nothing: any address will do.
+// APP_NO_PREFETCH leaves the hints out, to time a build with them against one without.
+#if defined(__arm__) && ! defined(APP_NO_PREFETCH)
+ #define APP_PREFETCH_AHEAD(p, bytes) __builtin_prefetch(reinterpret_cast<const char*>(p) + (bytes))
+#else
+ #define APP_PREFETCH_AHEAD(p, bytes) static_cast<void>(0)
+#endif
+
 // The size of the cache line used to keep producer and consumer data apart (Cortex-A9: 32 bytes; 64 is safe on every
 // CPU we build for and is what x86-64 and Cortex-A53/A72 use).
 inline constexpr unsigned kCacheLine = 64;

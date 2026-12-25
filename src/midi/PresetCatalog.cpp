@@ -210,6 +210,16 @@ void PresetCatalog::search(std::string_view query, std::vector<int>& matches)
         const auto index = static_cast<std::size_t>(item);
         const auto name = searchNames_[index];
         const auto& model = searchModels_[index];
+        if (item == kAs1Item) // also known by "AS-1" alone; first among equal matches
+        {
+            constexpr std::string_view kShort = "as1";
+            const auto starts = [&](std::string_view text) { return text.starts_with(term_); };
+            return {name == term_ || model == term_ || kShort == term_          ? 0
+                    : starts(name) || starts(model) || starts(kShort)           ? 1
+                    : name.find(term_) != name.npos                             ? 2
+                                                                                : 3,
+                    0};
+        }
         if (name == term_ || model == term_)
             return {0, model.size()};
         if (name.starts_with(term_) || model.starts_with(term_))

@@ -34,9 +34,15 @@ struct StepNote
 {
     int pitch = 60, slot = 0;
 };
-// The step's sounding keys in slot order (an AS-1 track with the AS-1 synth preset: the root only), empty when the step plays nothing (no FULL / HALF
+// An AS-1 track with the AS-1 synth preset plays NOTE alone, unless STRUM makes the step an arpeggio.
+bool oneVoice(const model::Pattern&, const model::MidiTrack&, model::TrackType, int track, int step) noexcept;
+// The step's sounding keys in slot order (oneVoice: the root only), empty when the step plays nothing (no FULL / HALF
 // trigger, a MidiVelocity lock of 0 on a MIDI / AS-1 track). `out` takes up to kMidiNotesPerStep; returns the count.
 int stepNotes(const model::Pattern&, const model::MidiTrack&, model::TrackType, int track, int step,
+              std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept;
+// The stepNotes a PLUGIN step keeps when pads add to it, moved by its PITCH, which a pad's notes take off the step. One
+// that no NOTE can hold is left out.
+int keptNotes(const model::Pattern&, const model::Track&, int track, int step,
               std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept;
 // The NOTE that replays a key or a SCALE pad as it was heard (EngineEvent::semitones): the track's NOTE + its
 // semitones, less the TRANSPOSE that playback adds to steps only (ownTranspose: the track's plug-in adds it itself, to
@@ -51,7 +57,8 @@ int stepNoteVelocity(const model::Pattern&, const model::Track&, int track, int 
 int stepNoteLengthTicks(const model::Pattern&, const model::MidiTrack&, int track, int step, int slot = -1) noexcept;
 // recordedPitch, or none when a step cannot hold it as its NOTE (0–119): the step would play another note.
 std::optional<int> stepKeyOf(const model::Track&, int semitones, bool ownTranspose);
-// The PITCH with which a SAMPLE step replays a pad heard `semitones` above the track's PITCH (−24…+24).
+// The PITCH with which a SAMPLE step replays a pad heard `semitones` above the track's PITCH (−24…+24), less the
+// TRANSPOSE that playback adds to steps only.
 double stepPitchOf(const model::Project&, base::Scope track, int semitones);
 
 // NOTE, STRUM and NOTE2–8 of a step that replays `keys` (1–8 different stepKeyOf notes, any order): NOTE = the lowest,

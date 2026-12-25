@@ -54,6 +54,7 @@
 #include "fx/FxShell.h"
 #include "dsp/Ramps.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -67,7 +68,8 @@ namespace fx
 enum class Instances : std::uint8_t
 {
     AllTypes, // one instance of every type, built up front (v1)
-    OnDemand  // D7: the live, the fading/pending and one prefetched instance
+    OnDemand, // D7: the live, the fading/pending and one prefetched instance
+    Held      // none up front: the owner adopts what will play before the first block, and none is let go
 };
 
 class FxProcessor
@@ -127,6 +129,13 @@ public:
     static constexpr float kSleepInput = 1.0e-7f, kSleepOutput = 1.0e-6f; // −140 / −120 dBFS
     static constexpr int kSleepBlocks = 345;                              // 0.5 s of 64-frame blocks
     static constexpr int kQuietBlocksCap = 0x3fffffff;                    // the quiet count stops here (no overflow)
+    // EFFECTS REST BELOW (UTILITY › SYSTEM › DEBUG): a higher level for both, so that the hiss of an open input does
+    // not keep an effect awake. 0, the default: the two above. What rests is then below `level`, not below −120 dBFS.
+    void setRestLevel(float level) noexcept
+    {
+        restInput_ = std::max(kSleepInput, level);
+        restOutput_ = std::max(kSleepOutput, level);
+    }
     void setSleepWhenSilent(bool on) noexcept { sleepEnabled_ = on, asleep_ = false, quietBlocks_ = 0, sleptFrames_ = 0; }
     bool asleep() const noexcept { return asleep_; }
     // The mixer can skip a silent track entirely. Count that block just as process() would.
@@ -138,7 +147,8 @@ public:
     bool needsSilentInput(const ProcessContext& ctx) const noexcept
     {
         const auto* e = effect(cur_);
-        return e != nullptr && e->needsSilentInput(ctx);
+        return e != nullptr &&
+               (restInput_ > kSleepInput ? e->needsQuietInput(restInput_, ctx) : e->needsSilentInput(ctx));
     }
 
     SlotKind kind() const noexcept { return kind_; }
@@ -262,6 +272,7 @@ private:
     // Wakes a sleeping slot; its effect first moves any LFO on by the frames it slept (EffectBase::advance).
     void wake() noexcept;
     bool sleepEnabled_ = false, asleep_ = false;
+    float restInput_ = kSleepInput, restOutput_ = kSleepOutput; // setRestLevel()
     int quietBlocks_ = 0;
     std::int64_t sleptFrames_ = 0; // asleep: the silent frames skipped since it fell asleep or was last retriggered
     dsp::MuteSmoother ms_{};     // Insert: bypass crossfade; Send: input mute

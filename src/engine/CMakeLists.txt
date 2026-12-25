@@ -57,6 +57,7 @@ app_module(engine
         seq/ArrangementPlan.cpp
         seq/Arranger.cpp
         seq/ChainPlayer.cpp
+        seq/DrumMachine.cpp
         seq/PatternBuilder.cpp
         seq/PerfStage.cpp
         seq/Retrigger.cpp

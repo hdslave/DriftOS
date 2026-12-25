@@ -14,7 +14,8 @@
 // Backends: dsp::stretch::backends() — "wsola", "pvoc", "two-band" and "none" (resample only =
 // MASTER TEMPO plays as RESAMPLE). The default, provisional until a device bench and a listening test decide:
 // kDefaultBackend. Priming: at most kMaxPrimesPerBlock MASTER TEMPO note starts per block; further starts wait for the
-// next block (≤ 1.45 ms late).
+// next block (≤ 1.45 ms late). An offline render has no deadline (setOffline): every note starts on time, stretched, at
+// the normal quality, however many play.
 #pragma once
 
 #include "base/Limits.h"
@@ -52,6 +53,7 @@ public:
     void collect();
     std::string selected() const { return selected_; } // rt-ok: message thread
     void setGovernorConfig(const GovernorConfig& c) noexcept { config_ = c; } // before the device starts
+    void setOffline() noexcept { offline_ = true; } // before the first block: no governor and no priming budget
     // ---- any thread ----
     void setSampleTempo(int scene, int track, float bpm) noexcept;
     float sampleTempo(int scene, int track) const noexcept
@@ -100,6 +102,7 @@ private:
     bool prepared_ = false;
     std::string selected_ {kDefaultBackend}; // rt-ok: message thread only
     GovernorConfig config_ {};
+    bool offline_ = false;
 
     // Stable across preference changes. Also used by MASTER TEMPO when the preference is TWO BAND.
     std::array<std::unique_ptr<TimeStretcher>, kLanes> twoBand_;
@@ -112,6 +115,8 @@ private:
     std::uint32_t generation_ = 0;
 
     GovernorDecision decision_ {};
+    int lanesTier_ = -1;                // the tier every lane was last told (−1 none)
+    std::uint32_t lanesGeneration_ = 0; // of the set they are in
     std::atomic<int> players_ {0};
     int primes_ = kMaxPrimesPerBlock;
     std::atomic<bool> holdFlag_ {false};

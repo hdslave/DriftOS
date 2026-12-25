@@ -88,6 +88,7 @@ private:
     void saveNamed(const std::string& name, bool replace);
     void renameSelected();
     void deleteSelected();
+    std::string olderNote(std::string_view name) const;
     void toast(std::string text) const;
     float rowsHeight(int from, int to) const noexcept;
 

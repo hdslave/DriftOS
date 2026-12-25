@@ -9,7 +9,7 @@
 //             processPair() runs two filters in series as the four lanes of one F32x4, the second one frame behind
 //             the first (its input is the first one's output). Each value goes through the reference's operations
 //             in the reference's order, so all three give the same bits (tests/unit/fx/test_fx_channeleq.cpp);
-//             cascade() runs a chain of filters two at a time
+//             cascade() runs a chain of filters two at a time, cascadeBlock() a chain that stands still for a block
 //   Glide     one parameter moving 55 % of the way to its target per sub-block (about 15 ms for a full move at 16
 //             frames per sub-block and 44.1 kHz), landing exactly on the target, so "flat" is bit-exact again once a
 //             knob stops
@@ -17,6 +17,7 @@
 //             apply() lays the reference's running gain out first, then multiplies four frames at a time
 #pragma once
 
+#include "base/Limits.h"
 #include "base/simd/F32x2.h"
 #include "dsp/Vec.h"
 
@@ -154,7 +155,9 @@ struct Svf
     {
         processPair<R>(first, second, Planar{left, right}, n, start1, start2);
     }
-    template <Ramp R, class Stereo>
+    // Whole: n is a multiple of kSub, and each filter's state is flushed after every kSub frames, as one call for
+    // each sub-block does.
+    template <Ramp R, bool Whole = false, class Stereo>
     static void processPair(Svf& first, Svf& second, Stereo block, int n, Mix start1, Mix start2) noexcept
     {
         using base::simd::F32x2;
@@ -209,6 +212,25 @@ struct Svf
         }
         else
 #endif
+        if constexpr (Whole)
+        {
+            const F32x2 tiny = F32x2::splat(kTiny), keepAll = F32x2::splat(0.0f);
+            const F32x4 firstTiny = join(tiny, keepAll), secondTiny = join(keepAll, tiny);
+            for (int t = 1;;)
+            {
+                for (const int next = (t | (kSub - 1)) + 1; t < next; ++t)
+                    processFrame(t);
+                if (t >= n)
+                    break;
+                // The first filter has ended a sub-block. The second ends it with the next frame.
+                c1 = zeroBelow(c1, firstTiny);
+                c2 = zeroBelow(c2, firstTiny);
+                processFrame(t++);
+                c1 = zeroBelow(c1, secondTiny);
+                c2 = zeroBelow(c2, secondTiny);
+            }
+        }
+        else
         {
             for (int t = 1; t < n; ++t)
                 processFrame(t);
@@ -234,6 +256,18 @@ struct Svf
             processPair(*filters[i], *filters[i + 1], left, right, n);
         if (i < count)
             filters[i]->process(left, right, n);
+    }
+    // cascade() for each sub-block in turn, over filters that no knob moves during the block: the same bits, set up once.
+    static void cascadeBlock(Svf* const* filters, int count, float* left, float* right) noexcept
+    {
+        constexpr int n = base::kBlockFrames;
+        static_assert(n % kSub == 0);
+        int i = 0;
+        for (; i + 2 <= count; i += 2)
+            processPair<Ramp::None, true>(*filters[i], *filters[i + 1], Planar{left, right}, n, {}, {});
+        if (i < count)
+            for (int s = 0; s < n; s += kSub)
+                filters[i]->process(left + s, right + s, kSub);
     }
     static void cascadeScalar(Svf* const* filters, int count, float* left, float* right, int n) noexcept
     {

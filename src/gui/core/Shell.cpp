@@ -432,6 +432,9 @@ void Shell::resolveStrip()
             top = it->get();
     popupStrip_ = top != nullptr;
     const auto* selected = stripOverride_;
+    if (top == nullptr && state_.stepHeld > 0 && stripOwner_ != nullptr)
+        if (const auto* held = stripOwner_->heldStrip())
+            selected = held;
     if (selected == nullptr && stripOwner_ != nullptr && top == nullptr)
         selected = stripOwner_->contextualStrip();
     const auto& strip = selected != nullptr ? *selected : nav_.current().strip;
@@ -565,14 +568,47 @@ void Shell::resetColumn(int n0)
 
 bool Shell::shiftTapHeld() const noexcept
 {
-    return dragColumn_ >= 0 && stripShiftTap_ && ! stripDragged_ && state_.shift && state_.stepHeld == 0;
+    return dragColumn_ >= 0 && stripShiftTap_ && ! stripDragged_ && state_.shift &&
+           (state_.stepHeld == 0 || stripLockTap_);
 }
 
-// The finger lifted, or SHIFT did just before it. The rest of the touch does nothing.
+int Shell::heldLocks(int n0, bool clear)
+{
+    if (values_ == nullptr || popupStrip_ || n0 < 0 || n0 >= base::kKnobs || state_.stepHeld <= 0 ||
+        state_.heldStepsMoved())
+        return 0;
+    updateStripModel(nowMs_);
+    const auto n = static_cast<std::size_t>(n0);
+    const auto& col = strip_.model().columns[n];
+    if (col.spec == nullptr || col.disabled || col.readOnly)
+        return 0;
+    const auto key = boundKey_[n];
+    const bool shiftPage = ! col.fine; // the control is only there with SHIFT, so the tap sets how its lock ends
+    if (const auto* clips = viewAs<screens::ClipEditor>("plugin.clips"))
+        if (const int found = clips->heldLocks(key, n0, clear && ! shiftPage); found >= 0)
+            return shiftPage ? 0 : found; // a plug-in's knob
+    if (shiftPage && (values_->lockEnds(key) >> ParamSource::kLockLatch) != 0)
+        return 0;
+    return values_->clearLocks(key, state_.trackScope(), state_.heldPatternSteps(), clear);
+}
+
+// The finger lifted, or SHIFT or the held step did just before it. The rest of the touch does nothing.
 void Shell::finishShiftTap()
 {
     const int column = std::exchange(dragColumn_, -1);
     touchOwner_ = TouchOwner::None;
+    if (stripLockTap_)
+    {
+        const int cleared = heldLocks(column, true);
+        if (cleared == 0)
+            return;
+        touchedMs_[static_cast<std::size_t>(column)] = nowMs_;
+        strip_.lastTouchMs = nowMs_;
+        changedSinceFrame_ = true;
+        const auto key = boundKey_[static_cast<std::size_t>(column)];
+        log("INPUT lock clear %.*s, %d steps", static_cast<int>(key.size()), key.data(), cleared);
+        return;
+    }
     if (stripTouchQuickSource_ != state_.quickSource)
         return;
     if (! state_.quickSource)
@@ -635,8 +671,8 @@ void Shell::updateStripModel(double nowMs)
     else
         m.tab = t;
     const auto scope = state_.trackScope();
-    const bool homeReadout = state_.skin == theme::Skin::Classic && focus_.screen == "home" && ! popupStrip_;
-    m.borderBelowTab = homeReadout;
+    const bool compact = state_.skin == theme::Skin::Classic; // one readout style on every SP-16 CLASSIC strip
+    m.borderBelowTab = compact;
     const bool mode2000 = values_ != nullptr && screens::amp2000::on(*this, state_.selectedTrack);
     bool live = false;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
@@ -648,9 +684,7 @@ void Shell::updateStripModel(double nowMs)
             continue;
         const auto key = boundKey_[n];
         c.spec = mode2000 ? screens::amp2000::column(key, spec) : spec;
-        c.compactReadout = homeReadout;
-        c.mutedCaption = homeReadout &&
-                         (key == "playback.stretch" || key == "playback.loop" || key == "track.triggerMode");
+        c.compactReadout = compact;
         c.value = values_->get(key, scope);
         if (state_.stepHeld > 0)
         {
@@ -901,7 +935,7 @@ void Shell::updateFrameModels(double nowMs)
     cb.typeBadge = tr.typeBadge;
     // TRACK MENU (UI-225): the type's full name; the badges stay short.
     cb.trackType = tr.typeBadge == "SMPL"   ? std::string_view("SAMPLE")
-                   : (tr.typeBadge == "SYNTH" || tr.typeBadge == "AS-1") ? std::string_view("EXTERNAL SYNTH")
+                   : tr.typeBadge == "MIDI" ? std::string_view("EXTERNAL MIDI")
                    : tr.typeBadge == "PLUG" ? std::string_view("PLUGIN")
                                             : tr.typeBadge;
     cb.stretchBadge = tr.hasContent ? tr.stretchBadge : std::string_view{};
@@ -1056,6 +1090,12 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                 dl.stroke(r, c.argb, c.strokeWidth, c.radius);
             else if (c.op == DrawCmd::Op::Image)
                 dl.image(r, *c.image, c.argb);
+            else if (c.op == DrawCmd::Op::Fills)
+            {
+                const DrawList::Together one(dl);
+                for (const auto& bar : slideList_.barsOf(c))
+                    dl.fill({bar.rect.x + slide, bar.rect.y, bar.rect.w, bar.rect.h}, bar.argb);
+            }
             else
             {
                 const auto clip =
@@ -1079,12 +1119,12 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     // A popup that covers the knob strip, or whose panel runs into it, hides the strip. Otherwise the strip's
     // captions and values show below the panel's lower edge, cut in half (SELECT FX, PRESETS, BPM/QUANTIZE). A popup
     // that binds the strip to its own columns (UID-125) keeps it.
-    const auto overlapsStrip = [](const std::unique_ptr<PopupWidget>& p)
+    const auto overlapsStrip = [this](const std::unique_ptr<PopupWidget>& p)
     {
         if (p->coversStrip())
             return true;
         const auto b = p->bounds();
-        return p->bindings().empty() && b.w > 0 && b.bottom() > L::stripY + 8;
+        return p->bindings().empty() && b.w > 0 && b.bottom() > strip_.bounds().y + 8;
     };
     const bool covered = std::any_of(stack_.begin(), stack_.end(), overlapsStrip) ||
                          std::any_of(closing_.begin(), closing_.end(), overlapsStrip);
@@ -1563,7 +1603,10 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         else if (dragColumn_ >= 0 && ! stripDragged_ && touchOwner_ == TouchOwner::Strip)
         {
             if (state_.stepHeld > 0)
-                tapLockEnd(dragColumn_);
+            {
+                if (! stripLockTap_) // SHIFT went long before the finger: neither tap
+                    tapLockEnd(dragColumn_);
+            }
             else if (stripOwner_ != nullptr && ! popupStrip_ && ! state_.shift && ! state_.quickSource &&
                      ! stripShiftTap_ &&
                      strip_.columnAt(x, y) == dragColumn_ && std::abs(y - touchY_) < 8 * touch::kToCanvas)
@@ -1593,6 +1636,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     stripDragged_ = false;
     stripTap_ = {};
     stripShiftTap_ = state_.shift;
+    stripLockTap_ = false;
     touchDownMs_ = nowMs_;
     stripTouchQuickSource_ = state_.quickSource;
     stripTouchScope_ = state_.trackScope();
@@ -1618,6 +1662,13 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         openTake();
         return;
     }
+    // SP-16 CLASSIC lifts the tab above the strip: its top edge answers a tap too.
+    if (y < L::stripY && y >= strip_.bounds().y && x < L::tabW && state_.stepHeld == 0 && stripOwner_ != nullptr &&
+        stripOwner_->activateStripTab())
+    {
+        touchOwner_ = TouchOwner::Strip;
+        return;
+    }
     if (y >= L::stripY)
     {
         touchOwner_ = TouchOwner::Strip;
@@ -1627,6 +1678,11 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         dragColumn_ = strip_.columnAt(x, y);
         if (mapColumn(dragColumn_))
             return;
+        if (state_.shift && dragColumn_ >= 0)
+        {
+            stripLockTap_ = heldLocks(dragColumn_, false) > 0;
+            state_.markStepKeysEdited(); // the step key's release keeps the trigger, a lock there or not
+        }
         if (dragColumn_ >= 0 && stripOwner_ && ! popupStrip_ && ! state_.shift && ! state_.stepHeld &&
             ! state_.quickSource)
             stripTap_ = stripOwner_->stripTapCommand(dragColumn_);
@@ -1764,6 +1820,8 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         const int n = hal::indexOf(e.control);
         if (e.kind == Kind::Press)
             state_.setStepKeyHeld(n, true);
+        else if (stripLockTap_ && shiftTapHeld() && nowMs_ - touchDownMs_ < kShiftTapMs)
+            finishShiftTap(); // while the step still counts as held
         if (body_)
             body_->handle(e, ctx);
         if (e.kind == Kind::Release)

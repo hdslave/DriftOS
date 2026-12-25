@@ -283,6 +283,16 @@ TEST_CASE("Frame area: MIXER, ANALOG FILTER and BPM/QUANTIZE")
     REQUIRE(r.bus.undo());
     CHECK(r.p().settings.afs.routeMode != model::AfsRouteMode::Post);
 
+    // A stock file may name a track beside a route that was never set: the filter is on MASTER.
+    p = model::newProject();
+    p->settings.afs.sendTrack = 0;
+    r.bus.replaceProject(std::move(p));
+    CHECK(values.get("afs.insertTrack", 0) == 0.0f);
+    values.set("afs.active", 0, 1.0f);
+    CHECK(r.p().settings.afs.enabled);
+    CHECK(r.p().settings.afs.routeMode == model::AfsRouteMode::Master);
+    CHECK(values.get("afs.insertTrack", 0) == 0.0f);
+
     const auto& b = r.view<gui::screens::BpmQuantizeView>("bpmQuantize");
     CHECK(b.recordQuantize == 3); // 1/16 = the default PAD QUANTIZE (STEP)
     REQUIRE(r.cmd("seq.recordQuantize", 0));
@@ -431,8 +441,14 @@ TEST_CASE("Analog filter CV writer follows FX and panel changes between display 
     {
         void setRouting(bool) override {}
         void setLimiter(bool) override {}
-        void setHighpassCv(std::uint16_t v) override { cutoff.store(v); }
-        std::atomic<int> cutoff {-1};
+        bool setHighpassCv(std::uint16_t v) override
+        {
+            if (failures.load() > 0 && failures.fetch_sub(1) > 0)
+                return false;
+            cutoff.store(v);
+            return true;
+        }
+        std::atomic<int> cutoff {-1}, failures {3}; // the first writes after the start fail
     } board;
     app::EngineHost host(2, 0, 44100.0);
     app::AnalogFilterCv writer;
@@ -451,6 +467,11 @@ TEST_CASE("Analog filter CV writer follows FX and panel changes between display 
             base::os::sleepForNs(1'000'000);
         return board.cutoff.load() == value;
     };
+
+    // A write that failed comes again within milliseconds, although nothing has changed since.
+    const auto started = base::os::monotonicNs();
+    REQUIRE(reaches(0));
+    CHECK(base::os::monotonicNs() - started < 500'000'000);
 
     auto& e = host.engine();
     const int type = fx::typeIndexOf(e.fx().types(fx::SlotKind::Insert), "afsControl");
@@ -486,7 +507,11 @@ TEST_CASE("Analog filter mixer encoders keep editing the manual settings under a
     {
         void setRouting(bool) override {}
         void setLimiter(bool) override {}
-        void setHighpassCv(std::uint16_t value) override { cutoff = value; }
+        bool setHighpassCv(std::uint16_t value) override
+        {
+            cutoff = value;
+            return true;
+        }
         int cutoff = -1;
     } board;
     app::EngineHost host(12, 4, 44100.0, app::EngineHost::ChannelMap::UnitCodecs);
@@ -505,7 +530,13 @@ TEST_CASE("Analog filter mixer encoders keep editing the manual settings under a
     engine.setFxKnob(0, 0, type, 1, 0.5f);
     engine::AudioIO period {};
     period.frames = engine::kBlockFrames;
-    engine.process(period);
+    const auto snapshot = [&] // on the unit's channels the display gets a whole one every few periods
+    {
+        const auto before = host.feed().publishes;
+        for (int k = 0; k < 16 && host.feed().publishes == before; ++k)
+            engine.process(period);
+    };
+    snapshot();
     r.router.frame(1000);
     REQUIRE(board.cutoff == 767);
 
@@ -521,7 +552,7 @@ TEST_CASE("Analog filter mixer encoders keep editing the manual settings under a
         shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob1, -1}, 1001 + i);
         shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 1}, 1001 + i);
     }
-    engine.process(period);
+    snapshot();
     r.router.frame(1016);
     CHECK(board.cutoff == 767);
     CHECK(engine.fx().analogFilterControls().drive == 512);
@@ -529,7 +560,7 @@ TEST_CASE("Analog filter mixer encoders keep editing the manual settings under a
     CHECK(values.get("afs.hpCutoff", 0) == 124);
 
     engine.setFxBypass(0, 0, true);
-    engine.process(period);
+    snapshot();
     r.router.frame(1032);
     CHECK(board.cutoff == 124);
     CHECK(values.get("afs.drive", 0) == 176);

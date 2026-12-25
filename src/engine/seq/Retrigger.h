@@ -33,6 +33,7 @@
 #include "base/RetriggerRates.h"
 #include "engine/Block.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/notes/OwnNotes.h"
 #include "model/Enums.h"
 
 #include <array>
@@ -79,11 +80,12 @@ public:
     static constexpr int kTracks = engine::kTracks;
     static constexpr int kMaxRepeats = kMaxRetrigCount - 1;
 
-    // Drops everything pending and restarts the clock (message thread or audio thread).
-    void reset() noexcept
+    // Drops everything pending and restarts the clock, at another scheduler's to run beside it (message thread or audio
+    // thread).
+    void reset(std::int64_t clock = 0) noexcept
     {
         active_ = 0;
-        blockStart_ = 0;
+        blockStart_ = clock;
         unlatchAt_ = kNever;
     }
 
@@ -146,10 +148,11 @@ public:
             if (p.rollShape != 0)
             {
                 const int gain = base::retrig::stroke(p.rollShape, p.next).velocity;
-                e.velocity = static_cast<std::uint8_t>(std::max(1, (p.velocity * gain + 50) / 100));
+                e.velocity = static_cast<std::uint8_t>(std::clamp((p.velocity * gain + 50) / 100, 1, 127));
             }
             e.semitones = p.semitones;
             e.key = p.key;
+            e.restNotes = p.rests;
             e.kind = p.kind;
             e.source = notes::NoteSource::Retrigger;
             e.frame = static_cast<std::uint8_t>(rel < 0 ? 0 : rel);
@@ -167,7 +170,11 @@ public:
             const bool last = p.next + 1 >= p.count;
             const std::int64_t following = last ? 0 : p.origin + offsetOf(p, p.next + 1);
             if (p.gate > 0)
+            {
                 e.noteId = sink.newNoteId();
+                if (notes::hasOwnStarts(e.locks)) // the gate of the note that starts last: the others end before it
+                    e.gateFrames = static_cast<std::int32_t>(p.gate);
+            }
             if (sink.push(e) && p.gate > 0)
             {
                 // The repeat's Off: its gate, but never past the next repeat (one key, no overlap).
@@ -222,7 +229,7 @@ private:
         std::int64_t origin = 0, nextAt = 0; // absolute frames: the step, the next repeat
         double step = 0.0, divisor = 1.0, swing = 0.0;
         std::uint8_t next = 0, count = 0;    // index of the next repeat (1 …), the step's count
-        std::uint8_t velocity = 0, rollShape = 0;
+        std::uint8_t velocity = 0, rollShape = 0, rests = 0; // rests: NoteEvent::restNotes of the step
         std::int8_t semitones = 0;
         std::uint8_t key = 60;
         notes::NoteKind kind = notes::NoteKind::On;

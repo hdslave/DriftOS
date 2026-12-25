@@ -23,6 +23,7 @@
 #include "engine/mod/AmpEnvelopeParams.h"
 #include "engine/mod/LfoStage.h"
 #include "engine/notes/mfx/MidiFxStage.h"
+#include "engine/seq/DrumKit.h"
 #include "engine/seq/Generative.h"
 #include "engine/seq/Retrigger.h"
 #include "engine/voice/PlaybackParams.h"
@@ -57,6 +58,8 @@ struct TrackModulation
 TrackModulation modulationOf(const model::Track& track) noexcept;
 notes::mfx::TrackImage midiFxOf(const model::Track& track) noexcept;
 std::uint64_t pluginKeyOf(const model::Track& track) noexcept;
+// DRUM MACHINE: the drums and notes of a track that plays a whole kit, off for any other.
+seq::drums::Kit drumKitOf(const model::Track& track) noexcept;
 
 struct TrackImage
 {
@@ -64,7 +67,7 @@ struct TrackImage
     model::TriggerMode triggerMode = model::TriggerMode::OneShot;
     std::uint8_t chokeGroup = 0;
     std::uint8_t input = 0; // model/InputCodes.h
-    std::uint8_t synthInput = 0; // External Synth AUDIO IN (model/InputCodes.h kSynthInput*)
+    std::uint8_t synthInput = 0; // EXTERNAL MIDI AUDIO IN (model/InputCodes.h kSynthInput*)
     std::uint8_t scaleType = 0, midiScaleType = 0, midiScaleRoot = 60;
     std::int8_t keyShift = 0, scaleArea = 0, midiScaleArea = 0, midiScaleDegreeOffset = 0, transpose = 0;
     std::uint8_t midiNote = 60;
@@ -89,6 +92,7 @@ struct TrackImage
     // or not; 0 for other types. UNFREEZE plays the notes held for it on only onto the plug-in the frozen track holds
     // (SourceBank::freezeState).
     std::uint64_t pluginKey = 0;
+    seq::drums::Kit drumKit{}; // DRUM MACHINE (drumKitOf)
 };
 
 struct SceneImage

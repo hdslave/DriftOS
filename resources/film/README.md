@@ -3,6 +3,10 @@
 `driftos-boot.film` plays when DriftOS starts on the SP-16: six and a half seconds from VHS static to HOME, silent. Artwork by
 hdslave, under the project's licence. **UTILITY › DISPLAY › BOOT FILM** switches it off, and any press or touch ends it.
 
+- The release ZIP has it as `app/film/driftos-boot.film`, so it is beside the program in `apps/driftos/`, on the stick or
+  in the SP-16. DriftOS looks for it there, whichever start menu started it.
+- Under DriftOS's launcher, whose own static fades over to the first picture, the film's static lasts until that is gone.
+  Any other start menu goes straight to the film.
 - `src/gui/film/` plays it. `Player.h` says how, `Film.h` describes the file and `Mixer.h` how the splash bends the
   user's own HOME.
 - `tools/gen/gen_film.py` packs it from finished pictures with `ffmpeg`. A build only copies the file.

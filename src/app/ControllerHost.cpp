@@ -255,6 +255,12 @@ void ControllerHost::frame(const Sink& sink)
 {
     if (midi_ == nullptr)
         return;
+    if (configured_ == changes_ && mappers_.empty() &&
+        std::ranges::none_of(saved_, [this](const auto& s) { return isController(s.second); }))
+    {
+        midi_->setTapped(0); // no port is a controller
+        return;
+    }
     const auto in = inputs();
     std::uint32_t mask = 0;
     for (const auto& [slot, name] : in)

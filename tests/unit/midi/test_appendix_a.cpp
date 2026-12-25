@@ -11,6 +11,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -1557,6 +1558,460 @@ TEST_CASE("Pattern bank and program are sent at the quantized switch before the 
     }
 }
 
+TEST_CASE("PLAY sends Start and the first clock, then the step's patch, then its notes and the mix",
+          "[midi-program-scope][roll]")
+{
+    model::Pattern pattern;
+    pattern.cells[0][0].trig = model::Trig::Full;
+    pattern.setLock({0, 0, model::LockSlot::Note2, 7.0});
+    pattern.setLock({0, 0, model::LockSlot::MidiBankMsb, 4.0});
+    pattern.setLock({0, 0, model::LockSlot::MidiBankLsb, 9.0});
+    pattern.setLock({0, 0, model::LockSlot::MidiProgram, 17.0});
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    midiTrack(r, 0);
+    REQUIRE(r.midi().setTrackParam(0, 0, params::ParamId::MidiMixVolume, 90));
+    r.e->sequencer().install(0, 0, data.get());
+    r.blocks(10); // the mix is out
+    r.clear();
+    r.play();
+    r.blocks(1);
+    std::vector<std::vector<std::uint8_t>> sent;
+    for (const auto& s : r.out)
+        if (s.port == 0 && s.bytes[0] != 0xF2) // where it starts from
+            sent.push_back(s.bytes);
+    using Bytes = std::vector<std::uint8_t>;
+    REQUIRE(sent.size() == 8);
+    CHECK(sent[0] == Bytes {0xFA});
+    CHECK(sent[1] == Bytes {0xF8});
+    CHECK(sent[2] == Bytes {0xB0, 0, 4});
+    CHECK(sent[3] == Bytes {0xB0, 32, 9});
+    CHECK(sent[4] == Bytes {0xC0, 17});
+    CHECK(sent[5][0] == 0x90);
+    CHECK(sent[6][0] == 0x90);
+    CHECK(sent[7] == Bytes {0xB0, 7, 90}); // the new patch gets the track's volume again
+    CHECK(r.sent(0xC0).size() == 1);
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
+TEST_CASE("A step's program lock on the downbeat replaces the pattern's recall: the synth loads one patch",
+          "[midi-program-scope][roll]")
+{
+    model::Pattern pattern;
+    pattern.midiPrograms[0] = {.bankLsb = 7, .program = 41};
+    pattern.cells[0][0].trig = model::Trig::Full;
+    pattern.setLock({0, 0, model::LockSlot::MidiBankMsb, 5.0});
+    pattern.setLock({0, 0, model::LockSlot::MidiProgram, 19.0});
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    midiTrack(r, 0);
+    r.e->sequencer().install(0, 0, data.get());
+    r.midi().setProgramPerPattern(true);
+    r.blocks(1);
+    r.clear();
+    r.play();
+    r.blocks(1);
+    for (int port : {0, 1})
+    {
+        const auto pcs = r.sent(0xC0, port);
+        REQUIRE(pcs.size() == 1);
+        CHECK(pcs.front().bytes[1] == 19);
+        const auto ccs = r.sent(0xB0, port);
+        REQUIRE(ccs.size() >= 2);
+        CHECK(ccs[0].bytes == std::vector<std::uint8_t> {0xB0, 0, 5});
+        CHECK(ccs[1].bytes == std::vector<std::uint8_t> {0xB0, 32, 7}); // the pattern's
+        REQUIRE(r.sent(0x90, port).size() == 1);
+        CHECK(r.sent(0x90, port).front().frame == pcs.front().frame);
+    }
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
+TEST_CASE("A patch that a step locks gets the track's mix again, once", "[midi-program-scope][midi-mix][roll]")
+{
+    model::Pattern pattern;
+    pattern.length = 16;
+    for (const std::uint8_t at : {4, 8})
+    {
+        pattern.cells[0][at].trig = model::Trig::Full;
+        pattern.setLock({at, 0, model::LockSlot::MidiProgram, 17.0});
+    }
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    midiTrack(r, 0);
+    REQUIRE(r.midi().setTrackParam(0, 0, params::ParamId::MidiMixVolume, 90));
+    r.e->sequencer().install(0, 0, data.get());
+    r.blocks(10);
+    r.play();
+    r.blocks(static_cast<int>(3.0 * 5512.5 / kBlock)); // the mix went out with PLAY
+    r.clear();
+    r.blocks(static_cast<int>(3.0 * 5512.5 / kBlock)); // step 5: another patch
+    REQUIRE(r.sent(0xC0).size() == 1);
+    REQUIRE(r.sent(0xB0).size() == 3); // its bank, then the volume
+    CHECK(r.sent(0xB0).back().bytes == std::vector<std::uint8_t> {0xB0, 7, 90});
+    r.clear();
+    r.blocks(static_cast<int>(4.0 * 5512.5 / kBlock)); // step 9: the synth has it
+    CHECK(r.sent(0x90).size() == 1);
+    CHECK(r.sent(0xC0).empty());
+    CHECK(r.sent(0xB0).empty());
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
+TEST_CASE("Without a patch lock the mix goes out before the notes that play with it", "[midi-program-scope][midi-mix]")
+{
+    model::Pattern pattern;
+    pattern.cells[0][0].trig = model::Trig::Full;
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    midiTrack(r, 0);
+    r.midi().setProgramPerPattern(true); // PLAY recalls the patch, which resets its mix
+    REQUIRE(r.midi().setTrackParam(0, 0, params::ParamId::MidiMixVolume, 90));
+    r.e->sequencer().install(0, 0, data.get());
+    r.blocks(10);
+    r.clear();
+    r.play();
+    r.blocks(1);
+    const auto at = [&](const std::vector<std::uint8_t>& start)
+    {
+        return std::find_if(r.out.begin(), r.out.end(),
+                            [&](const auto& s)
+                            {
+                                return s.port == 0 && s.bytes.size() >= start.size() &&
+                                       std::equal(start.begin(), start.end(), s.bytes.begin());
+                            });
+    };
+    REQUIRE(at({0xB0, 7, 90}) != r.out.end());
+    REQUIRE(at({0x90}) != r.out.end());
+    CHECK(at({0xC0}) < at({0xB0, 7, 90}));
+    CHECK(at({0xB0, 7, 90}) < at({0x90}));
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
+TEST_CASE("A patch lock at a recall reloads what the synth has only where the recall would",
+          "[midi-program-scope][roll]")
+{
+    using Policy = engine::midi_rt::As1SceneProgram;
+    const auto policy = GENERATE(Policy::Changed, Policy::Always, Policy::Hold);
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    CAPTURE(policy, static_cast<int>(type));
+    model::Pattern pattern;
+    pattern.cells[0][0].trig = model::Trig::Full;
+    pattern.setLock({0, 0, model::LockSlot::MidiProgram, 19.0});
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    midiTrack(r, 0, {}, type);
+    r.midi().setAs1SceneProgram(policy);
+    r.midi().setProgramPerPattern(true);
+    r.e->sequencer().install(0, 0, data.get());
+    r.play();
+    r.blocks(4);
+    REQUIRE_FALSE(r.sent(0xC0).empty());
+    CHECK(r.sent(0xC0).back().bytes[1] == 19);
+    r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 0.0});
+    r.blocks(4);
+    r.clear();
+    r.play();
+    r.blocks(4);
+    const bool reloads = type == TrackType::Midi || policy == Policy::Always;
+    CHECK(r.sent(0xC0).size() == (reloads ? 1u : 0u));
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
+TEST_CASE("A patch a step chose while its track was muted goes out with the first note after it",
+          "[midi-program-scope][roll]")
+{
+    model::Pattern pattern;
+    for (const int s : {0, 2, 4, 6})
+        pattern.cells[0][static_cast<std::size_t>(s)].trig = model::Trig::Full;
+    pattern.setLock({2, 0, model::LockSlot::MidiProgram, 19.0});
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    midiTrack(r, 0);
+    r.e->sequencer().install(0, 0, data.get());
+    const auto mute = [&](bool on) {
+        auto strip = r.e->mixer().strip(0, 0);
+        strip.mute = on;
+        r.e->mixer().setStrip(0, 0, strip, 0);
+    };
+    const auto steps = [&](double n) { r.blocks(static_cast<int>(n * 5512.5 / kBlock)); };
+    r.play();
+    steps(1.0);
+    mute(true);
+    r.clear();
+    steps(2.0); // step 3
+    CHECK(r.sent(0xC0).empty());
+    CHECK(r.sent(0x90).empty());
+    mute(false);
+    steps(1.5); // step 5, without a lock
+    const auto pcs = r.sent(0xC0);
+    REQUIRE(pcs.size() == 1);
+    CHECK(pcs[0].bytes[1] == 19);
+    REQUIRE_FALSE(r.sent(0x90).empty());
+    CHECK(pcs[0].frame == r.sent(0x90).front().frame);
+    r.clear();
+    steps(2.0); // step 7: the synth has it
+    CHECK(r.sent(0xC0).empty());
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
+TEST_CASE("A program lock holds until the next one, through the loop, and PLAY brings the track's own back",
+          "[midi-program-scope][roll]")
+{
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    CAPTURE(static_cast<int>(type));
+    model::Pattern pattern;
+    pattern.length = 8;
+    for (const int s : {0, 1, 2, 4, 5, 6, 7})
+        pattern.cells[0][static_cast<std::size_t>(s)].trig = model::Trig::Full;
+    pattern.cells[0][5].trig = model::Trig::Param; // sounds nothing: it selects nothing
+    pattern.setLock({1, 0, model::LockSlot::MidiProgram, 19.0});
+    pattern.setLock({2, 0, model::LockSlot::MidiProgram, 19.0});
+    pattern.setLock({3, 0, model::LockSlot::MidiProgram, 60.0}); // a step without a trigger
+    pattern.setLock({4, 0, model::LockSlot::MidiBankLsb, 5.0});  // the program it leaves free is the track's
+    pattern.setLock({6, 0, model::LockSlot::MidiProgram, 20.0});
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.bankLsb = 2;
+    tx.program = 3;
+    midiTrack(r, 0, tx, type);
+    r.e->switcher().setPatternLength(0, 0, 8);
+    r.e->sequencer().install(0, 0, data.get());
+    r.blocks(1);
+    r.clear();
+    auto start = r.frame();
+    using Got = std::vector<std::pair<int, int>>; // {step, program}
+    const auto programs = [&] {
+        Got got;
+        for (const auto& s : r.sent(0xC0))
+            got.emplace_back(static_cast<int>(std::lround((s.at - static_cast<double>(start)) / 5512.5)), s.bytes[1]);
+        return got;
+    };
+    r.play();
+    r.blocks(static_cast<int>(11.5 * 5512.5 / kBlock)); // a pass, and three steps of the next
+    const auto pcs = r.sent(0xC0);
+    const auto first = programs();
+    REQUIRE_FALSE(first.empty());
+    CHECK(first.front() == std::pair {0, 3}); // the first PLAY recalls
+    CHECK(Got(first.begin() + 1, first.end()) == Got {{1, 19}, {4, 3}, {6, 20}, {9, 19}}); // step 1 again: still 20
+    const auto banks = r.sent(0xB0);
+    CHECK(std::any_of(banks.begin(), banks.end(), [&](const auto& s) { // step 5
+        return s.bytes == std::vector<std::uint8_t> {0xB0, 32, 5} && s.at > static_cast<double>(start) + 3.9 * 5512.5;
+    }));
+    for (const auto& pc : pcs) // each before the notes of its step
+    {
+        const auto at = std::find_if(r.out.begin(), r.out.end(), [&](const auto& e) {
+            return e.port == 0 && e.bytes[0] == 0xC0 && e.frame == pc.frame;
+        });
+        const auto note = std::find_if(r.out.begin(), r.out.end(), [&](const auto& e) {
+            return e.port == 0 && e.bytes[0] == 0x90 && e.bytes[2] > 0 && e.frame == pc.frame;
+        });
+        REQUIRE(note != r.out.end());
+        CHECK(at < note);
+    }
+
+    r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 0.0}); // on step 4, which plays 19
+    r.blocks(4);
+    r.clear();
+    start = r.frame();
+    r.play();
+    r.blocks(static_cast<int>(1.5 * 5512.5 / kBlock));
+    CHECK(programs() == Got {{0, 3}, {1, 19}}); // as the first time
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
+TEST_CASE("AS-1 PROGRAM on SCENE = HOLD keeps a locked patch through PLAY only for an AS-1's own profile",
+          "[midi-program-scope][roll]")
+{
+    const bool as1 = GENERATE(false, true); // an AS-1 track can play another synth
+    CAPTURE(as1);
+    model::Pattern pattern;
+    pattern.length = 8;
+    pattern.cells[0][0].trig = pattern.cells[0][1].trig = model::Trig::Full;
+    pattern.setLock({1, 0, model::LockSlot::MidiProgram, 19.0});
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.program = 3;
+    tx.as1Profile = as1;
+    r.midi().setAs1SceneProgram(engine::midi_rt::As1SceneProgram::Hold);
+    midiTrack(r, 0, tx, TrackType::As1);
+    r.e->switcher().setPatternLength(0, 0, 8);
+    r.e->sequencer().install(0, 0, data.get());
+    r.play();
+    r.blocks(static_cast<int>(1.5 * 5512.5 / kBlock));
+    r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 0.0});
+    r.blocks(4);
+    r.clear();
+    r.play();
+    r.blocks(static_cast<int>(0.5 * 5512.5 / kBlock));
+    const auto sent = r.sent(0xC0);
+    REQUIRE(sent.size() == (as1 ? 0u : 1u));
+    if (! as1)
+        CHECK(sent[0].bytes[1] == 3);
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
+TEST_CASE("A program lock ends with its pattern", "[midi-program-scope][roll]")
+{
+    const bool perPattern = GENERATE(false, true);
+    const bool locked = GENERATE(false, true); // the next pattern's first step has one of its own
+    CAPTURE(perPattern, locked);
+    model::Pattern a, b;
+    a.length = b.length = 4;
+    a.cells[0][0].trig = a.cells[0][3].trig = b.cells[0][0].trig = b.cells[0][2].trig = model::Trig::Full;
+    a.setLock({0, 0, model::LockSlot::MidiProgram, 19.0});
+    if (locked)
+        b.setLock({0, 0, model::LockSlot::MidiProgram, 19.0});
+    using Data = std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)>;
+    const Data first(engine::seq::buildPattern(a), &engine::seq::destroyPattern);
+    const Data second(engine::seq::buildPattern(b), &engine::seq::destroyPattern);
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.program = 3;
+    midiTrack(r, 0, tx);
+    r.midi().setProgramPerPattern(perPattern);
+    r.e->switcher().setPatternLength(0, 0, 4);
+    r.e->switcher().setPatternLength(0, 1, 4);
+    r.e->sequencer().install(0, 0, first.get());
+    r.e->sequencer().install(0, 1, second.get());
+    r.blocks(1);
+    r.play();
+    r.blocks(static_cast<int>(2.0 * 5512.5 / kBlock));
+    r.clear();
+    r.e->switcher().request(0, 1);
+    r.blocks(static_cast<int>(5.0 * 5512.5 / kBlock)); // step 4, and three steps of the second pattern
+    std::vector<int> got;
+    for (const auto& s : r.sent(0xC0))
+        got.push_back(s.bytes[1]);
+    if (locked && ! perPattern)
+        CHECK(got.empty()); // the synth has it
+    else
+        CHECK(got == std::vector<int> {locked ? 19 : 3});
+    r.e->sequencer().install(0, 0, nullptr);
+    r.e->sequencer().install(0, 1, nullptr);
+}
+
+TEST_CASE("A step's program lock follows its track through a track exchange", "[midi-program-scope][track-exchange]")
+{
+    model::Pattern pattern;
+    pattern.length = 8;
+    pattern.cells[0][0].trig = pattern.cells[0][4].trig = model::Trig::Full;
+    pattern.cells[1][4].trig = model::Trig::Full;
+    pattern.setLock({0, 0, model::LockSlot::MidiProgram, 19.0});
+    using Data = std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)>;
+    const Data before(engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    std::swap(pattern.cells[0], pattern.cells[1]);
+    for (auto& l : pattern.locks)
+        l.track = 1;
+    const Data after(engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    engine::midi_rt::TxTrack a, b;
+    a.program = 3;
+    b.program = 8;
+    midiTrack(r, 0, a);
+    midiTrack(r, 1, b);
+    r.e->sequencer().install(0, 0, before.get());
+    r.blocks(1);
+    r.play();
+    r.blocks(static_cast<int>(2.0 * 5512.5 / kBlock));
+    r.e->exchangeTracks(0, 0, 1);
+    r.midi().setTrack(0, 0, b);
+    r.midi().setTrack(0, 1, a);
+    r.e->sequencer().install(0, 0, after.get());
+    r.clear();
+    r.blocks(static_cast<int>(3.0 * 5512.5 / kBlock)); // step 5 of both tracks
+    const auto pcs = r.sent(0xC0);
+    REQUIRE(pcs.size() == 2); // the lock holds on its track's new channel, and the synth it left has the other's patch
+    CHECK(pcs[0].bytes == std::vector<std::uint8_t> {0xC0, 8});
+    CHECK(pcs[1].bytes == std::vector<std::uint8_t> {0xC1, 19});
+    r.e->sequencer().install(0, 0, nullptr);
+}
+
+TEST_CASE("A program lock goes out again when its channel plays another patch", "[midi-program-scope][roll]")
+{
+    model::Pattern pattern;
+    pattern.length = 16;
+    const auto step = [&](int track, int at, double program) {
+        pattern.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(at)].trig = model::Trig::Full;
+        pattern.setLock({static_cast<std::uint8_t>(at), static_cast<std::uint8_t>(track), model::LockSlot::MidiProgram,
+                         program});
+    };
+    step(0, 0, 19.0);
+    step(0, 4, 19.0);
+    step(0, 8, 19.0);
+    Rig r;
+    midiTrack(r, 0);
+    const auto play = [&](const engine::seq::PatternData* data) {
+        r.e->sequencer().install(0, 0, data);
+        r.blocks(1);
+        r.clear();
+        r.play();
+        r.blocks(static_cast<int>(2.0 * 5512.5 / kBlock));
+    };
+    const auto on = [&](int port) {
+        std::vector<std::vector<std::uint8_t>> got;
+        for (const auto& s : r.sent(0xC0, port))
+            got.push_back(s.bytes);
+        r.clear();
+        return got;
+    };
+    const auto on4Steps = [&] { r.blocks(static_cast<int>(4.0 * 5512.5 / kBlock)); };
+    using Sent = std::vector<std::vector<std::uint8_t>>;
+    using Data = std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)>;
+    SECTION("another track of the channel")
+    {
+        midiTrack(r, 1);
+        r.midi().setOutChannel(1, 1);
+        step(1, 2, 20.0);
+        const Data data(engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+        play(data.get());
+        on(0);
+        on4Steps(); // steps 3 to 6
+        CHECK(on(0) == Sent {{0xC0, 20}, {0xC0, 19}});
+        on4Steps(); // to step 10: it has it
+        CHECK(on(0).empty());
+        r.e->sequencer().install(0, 0, nullptr);
+    }
+    SECTION("the track's OUT channel, and a synth plugged in")
+    {
+        const Data data(engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+        r.midi().hub().setOutputMask(1);
+        play(data.get());
+        CHECK(on(0).back() == std::vector<std::uint8_t> {0xC0, 19});
+        r.midi().setOutChannel(0, 5);
+        on4Steps();
+        CHECK(on(0).back() == std::vector<std::uint8_t> {0xC4, 19});
+        r.midi().hub().setOutputMask(3);
+        r.midi().hub().bumpGeneration(1);
+        on4Steps();
+        const auto plugged = on(1);
+        REQUIRE_FALSE(plugged.empty());
+        CHECK(plugged.back() == std::vector<std::uint8_t> {0xC4, 19});
+        r.e->sequencer().install(0, 0, nullptr);
+    }
+    SECTION("PROGRAM CHANGE PATTERN: a synth plugged in gets the patch the track plays at once")
+    {
+        const Data data(engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+        r.midi().setProgramPerPattern(true);
+        r.midi().hub().setOutputMask(1);
+        play(data.get()); // steps 1 and 2
+        on(0);
+        r.midi().hub().setOutputMask(3);
+        r.blocks(4); // no step
+        CHECK(on(1) == Sent {{0xC0, 19}});
+        CHECK(on(0).empty());
+        r.e->sequencer().install(0, 0, nullptr);
+    }
+}
+
 TEST_CASE("MIDI patch recall covers all scene and pattern slots, with all AS-1 policies", "[midi-program-scope]")
 {
     using Policy = engine::midi_rt::As1SceneProgram;
@@ -1577,7 +2032,7 @@ TEST_CASE("MIDI patch recall covers all scene and pattern slots, with all AS-1 p
         r.midi().setTrack(scene, 0, tx);
         r.midi().setTrack(scene, 1, tx);
         tx.as1Profile = false;
-        r.setType(2, TrackType::As1, scene); // External Synth with a non-AS-1 profile
+        r.setType(2, TrackType::As1, scene); // EXTERNAL MIDI with a non-AS-1 profile
         r.midi().setTrack(scene, 2, tx);
         for (int pattern = 0; pattern < base::kPatterns; ++pattern)
         {

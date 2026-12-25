@@ -47,6 +47,9 @@ public:
         std::filesystem::path folder; // <data>/System/autosave
         double idleIntervalMs = kIdleIntervalMs, playingIntervalMs = kPlayingIntervalMs;
         const base::threads::ThreadMap* threads = nullptr; // the Worker role's scheduling (null: inherited)
+        // Runs on the writing thread once a copy of a project without a file is on the disk. Nothing else leads back
+        // to that copy at the next start, so a failure here fails the write, which is then made again.
+        std::function<base::Result<void>()> recordUntitled {};
         Pace::Rate pace {};                                // of a write in the background
     };
 
@@ -87,6 +90,9 @@ public:
     bool writeNow();                       // starts a write; false when nothing is unsaved or one runs
     base::Result<void> writeBlocking();    // waits for a write in flight, then writes on the caller if needed
     void waitForWrite();                    // finish the current write, keeping pending edits
+    void hurry(bool on) noexcept;           // the write in flight without its rests, for whoever waits to see it done
+    // The project setTarget() was told of has these unsaved changes, in no copy yet.
+    void setUnsaved(const edit::DirtyChunks& changes) { pending_ = changes; }
     // Another save of the project comes first: no copy starts while this is called every frame instead of tick(). A
     // write in flight keeps its pace. True once none is.
     bool standAside();
@@ -100,20 +106,24 @@ public:
     void keepRecordingsFrom(std::filesystem::path copy) { recordingsFrom_ = std::move(copy); }
 
     bool busy() const noexcept { return copying_ || job_ != nullptr; } // taking a snapshot or writing it
+    bool writing() const noexcept { return job_ != nullptr; }
     int writes() const noexcept { return writes_; }
     std::filesystem::path file() const { return fileFor(config_.folder, name_, bundle_.empty()); }
+    // Where the copy of the project `name` is, `untitled` when it has no file.
+    static std::filesystem::path fileFor(const std::filesystem::path& folder, const std::string& name, bool untitled);
     std::function<void(const base::Result<void>&)> onWritten; // message thread, after each write
 
     static std::optional<Header> readHeader(const std::filesystem::path& copy);
     // The CRC-32C of the bundle's manifest (0 when there is none): changes with every save that changes anything.
     static std::uint32_t stampOf(const std::filesystem::path& bundle);
-    // The copy of `name` when it holds edits made on `bundle` as it is now.
+    // The copy of `name` when it holds edits made on `bundle` as it is now. `before`: another path that the bundle had
+    // when the copy was written.
     static std::optional<std::filesystem::path> newerThan(const std::filesystem::path& folder, const std::string& name,
-                                                          const std::filesystem::path& bundle);
+                                                          const std::filesystem::path& bundle,
+                                                          const std::filesystem::path& before = {});
 
 private:
     struct Job;
-    static std::filesystem::path fileFor(const std::filesystem::path& folder, const std::string& name, bool untitled);
     bool unsaved() const noexcept;
     std::shared_ptr<Job> prepare();
     void finish();

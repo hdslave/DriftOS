@@ -272,7 +272,7 @@ base::Result<MidiImportStats> importMidiFile(edit::CommandBus& bus, std::span<co
     const bool midi = type == model::TrackType::Midi || type == model::TrackType::As1 || type == model::TrackType::Plugin;
     const bool polyphonic = midi && ! target.usesAs1();
     if (! midi && type != model::TrackType::Sample)
-        return R::failure("Select a sample, MIDI, External Synth, or plug-in track");
+        return R::failure("Select a sample, EXTERNAL MIDI or plug-in track");
     auto parsed = readSong(bytes);
     if (! parsed)
         return parsed.error();

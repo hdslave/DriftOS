@@ -1,0 +1,54 @@
+diff --git a/src/deck/platforms/sp16/io/PanelLink.cpp b/src/deck/platforms/sp16/io/PanelLink.cpp
+index 82e450f..c37f81a 100644
+--- a/src/deck/platforms/sp16/io/PanelLink.cpp
++++ b/src/deck/platforms/sp16/io/PanelLink.cpp
+@@ -139,4 +139,23 @@ bool PanelLink::enterStandby() noexcept
+ }
+ 
++bool PanelLink::switchOff() noexcept
++{
++    if (options_.decoder.unit != Unit::Sp16)
++        return enterStandby();
++    if (! running())
++        return false;
++    stopReader();
++    TxFrame frame = staged_;
++    frame.setHardMute(lamps_.hardMuted());
++    frame.setStandby(true);
++    frame.finish();
++    const bool sent = device_.transmit(frame.data(), kFrameBytes);
++    if (sent)
++        device_.closeKeepingTimer();
++    else
++        device_.close();
++    return sent;
++}
++
+ void PanelLink::sendDue(std::int64_t& waitNs) noexcept
+ {
+@@ -206,4 +225,6 @@ void PanelLink::run() noexcept
+                 {
+                     const auto& e = batch_.events[static_cast<std::size_t>(i)];
++                    if (e.control == sp16::Control::Power && options_.powerChanged)
++                        options_.powerChanged(e.kind == hal::ControlEvent::Kind::Press);
+                     if (options_.phonesLevel != nullptr && e.control == sp16::Control::PhonesLevel)
+                     {
+diff --git a/src/deck/platforms/sp16/io/PanelLink.h b/src/deck/platforms/sp16/io/PanelLink.h
+index 59b91df..b224825 100644
+--- a/src/deck/platforms/sp16/io/PanelLink.h
++++ b/src/deck/platforms/sp16/io/PanelLink.h
+@@ -41,4 +41,6 @@ struct PanelLinkOptions
+     const std::atomic<bool>* audioLive = nullptr;
+     TouchContact touch {};
++    // Called on the reader thread when the power key goes down (true) or up again. May be null.
++    std::function<void(bool down)> powerChanged;
+     // Called on the starting thread once the driver's timer runs (the unit pins the driver's kthread then). May be null.
+     std::function<void()> afterStart;
+@@ -94,4 +96,7 @@ public:
+     // standby. False when the link is not running (nothing would carry the flag). The app never sets it: the tests do.
+     bool enterStandby() noexcept;
++    // Asks for the power cut and leaves the asking to the driver: the SP-16 keeps its lamps and mute state. The DJS-1000's
++    // link stays open for its standby. False when the link is not running.
++    bool switchOff() noexcept;
+     bool running() const noexcept { return running_.load(std::memory_order_acquire); }
+     PanelStats stats() const noexcept;

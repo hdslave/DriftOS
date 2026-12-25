@@ -268,10 +268,10 @@ TEST_CASE("lamp frame: STOP lights white while stopped; PLAY blinks while paused
     {
         const auto f = r.frame();
         CHECK(f[Control::Play].mode == play);
-        CHECK(f[Control::Stop].mode == (stopLit ? LampMode::On : LampMode::Off));
+        CHECK(f[Control::Stop].mode == (stopLit ? LampMode::On : LampMode::Dim));
         apply(f, 0.0, LampBrightness::Normal, panel);
         REQUIRE(panel.lamps.count(Control::Stop) == 1);
-        CHECK(panel.lamps[Control::Stop].second == (stopLit ? 255 : 0));
+        CHECK(panel.lamps[Control::Stop].second == (stopLit ? 255 : kDimLevel));
     };
     check(true, LampMode::Off); // stopped at start
     r.tap(Control::Play);
@@ -500,6 +500,7 @@ TEST_CASE("lamp frame: PAD TRIG FLASH flashes a triggered track's pad", "[trig-f
     r.tap(Control::PadModeSlice);
     feed.sliceColours[0] = 7;
     feed.sliceColours[2] = 3;
+    feed.sliceColoursPicked = 0b101; // given a PAD COLOR
     f = lamps(true);
     CHECK(f[Control::Pad1].mode == LampMode::Dim);
     CHECK(f[Control::Pad1].rgb == ledColour(7));
@@ -540,4 +541,30 @@ TEST_CASE("apply reports timed lamp work until a flash settles")
     f[Control::Play].settle = LampMode::Pulse;
     f[Control::Play].level = kDimLevel;
     CHECK(active(start + kFlashMs));
+}
+
+TEST_CASE("REC and STOP never go dark: dim while off, and between REC's blinks in the count-in", "[lamps]")
+{
+    LampFrame frame {};
+    ModeLamps state {};
+    state.playing = true;
+    modeLamps(state, frame);
+    CHECK(resolve(frame[Control::Rec], 0).level == kDimLevel);
+    CHECK(resolve(frame[Control::Stop], 0).level == kDimLevel);
+    state.recArmed = true;
+    modeLamps(state, frame);
+    CHECK(resolve(frame[Control::Rec], 0).level == 255);
+    state = {};
+    state.recWaiting = true;
+    modeLamps(state, frame);
+    int full = 0, low = 0;
+    for (int ms = 0; ms < 1000; ms += 50)
+    {
+        const int level = resolve(frame[Control::Rec], ms).level;
+        full += level == 255 ? 1 : 0;
+        low += level == kDimLevel ? 1 : 0;
+        CHECK(resolve(frame[Control::Stop], ms).level == kDimLevel);
+    }
+    CHECK(full == 10);
+    CHECK(low == 10);
 }

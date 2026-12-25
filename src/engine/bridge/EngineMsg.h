@@ -18,6 +18,7 @@
 #include "base/Types.h"
 #include "engine/BlockContext.h"
 #include "engine/notes/Strum.h"
+#include "engine/seq/DrumKit.h"
 #include "params/Params.h"
 
 #include <cstdint>
@@ -166,6 +167,7 @@ enum class ControlId : std::uint8_t
     SignalScope,          // OSCILLOSCOPE: a = mix::ScopeField, value
     KitSampleRole,        // a = scene, b = track, value = detected instrument, flag = follow it in AUTO
     GenPerformance,       // a = gesture, roll strip, fill or catch, value = setting
+    FxRestLevel,          // value = EFFECTS REST BELOW, a linear level (0: OFF; fx::FxProcessor::setRestLevel)
     Count
 };
 
@@ -237,6 +239,11 @@ struct PluginKeyMsg
     int scene, track;
     std::uint64_t key;
 };
+struct DrumKitMsg // DRUM MACHINE (seq/DrumMachine.h)
+{
+    int scene, track;
+    seq::drums::Kit kit;
+};
 struct AnalogFilterMsg
 {
     int scene;
@@ -247,6 +254,6 @@ struct AnalogFilterMsg
 
 using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg,
                                MuteArmMsg, notes::Preview, InsertOrderMsg, BusOrderMsg, PluginKeyMsg,
-                               AnalogFilterMsg>;
+                               DrumKitMsg, AnalogFilterMsg>;
 static_assert(std::is_trivially_copyable_v<EngineMsg>);
 } // namespace engine::bridge

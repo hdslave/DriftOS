@@ -62,8 +62,8 @@ if(TARGET app_platform_imx6_io)
 endif()
 
 # The boot menu's app-info note in the program (tools/gen/gen_app_info.py): read back as the menu reads it, with the
-# FRM1 flag (the first-frame receipt, tools/launch-transition/README.md). A file check, so cross builds run it on the
-# host too. The menu displays the name and the 128 x 128 version of the icon in resources/icons/app-icon.png.
+# FRM1 flag (the first-frame receipt, boot/README.md). A file check, so cross builds run it on the host too. The
+# menu displays the name and the 128 x 128 version of the icon in resources/icons/app-icon.png.
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 add_test(NAME "app: app-info note" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:${PROJECT_NAME}>)
@@ -96,6 +96,7 @@ app_clap_fixture(clap_behaviour_fixture fixtures/clap/BehaviourFixture.cpp)
 app_clap_fixture(clap_delay_fixture fixtures/clap/DelayFixture.cpp)
 app_clap_fixture(clap_screen1_fixture fixtures/clap/Screen1Fixture.cpp)
 app_clap_fixture(clap_pad_fixture fixtures/clap/PadFixture.cpp)
+app_clap_fixture(clap_slink_fixture fixtures/clap/SlinkFixture.cpp)
 app_clap_fixture(clap_crash_fixture fixtures/clap/BadFixture.cpp)
 target_compile_definitions(clap_crash_fixture PRIVATE FIXTURE_CRASH=1)
 app_clap_fixture(clap_hang_fixture fixtures/clap/BadFixture.cpp)
@@ -149,21 +150,14 @@ target_compile_definitions(tests_snapshot PRIVATE APP_SOURCE_DIR="${PROJECT_SOUR
 app_target_defaults(tests_snapshot)
 catch_discover_tests(tests_snapshot TEST_PREFIX "snapshot: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
                      PROPERTIES LABELS "snapshot")
-# The launch transition's renderer (tools/launch-transition): plain C for launchers, so the C++ warning set is not
-# its; tests_app checks it.
-add_library(launch_transition STATIC ${PROJECT_SOURCE_DIR}/tools/launch-transition/vhs.c)
-target_include_directories(launch_transition PUBLIC ${PROJECT_SOURCE_DIR}/tools)
-target_compile_options(launch_transition PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion
-                                                 $<$<BOOL:${APP_WERROR}>:-Werror> ${APP_FP_FLAGS} ${APP_ARCH_FLAGS})
-target_link_libraries(launch_transition PUBLIC m)
-app_unit_tests(app DEPS app::app launch_transition)
+app_unit_tests(app DEPS app::app)
 if(TARGET tests_app AND TARGET clap_probe_tool)
     app_use_lv2_fixture(tests_app)
     add_dependencies(tests_app lv2_fixture_reindexed)
     # app/PluginHost mounts the CLAP test plug-ins through the scanner's probe (an instrument, the effects; the SDK's
     # example synth: remote controls and a screen; the org.sixteen.screen/1 fixture: a knob bank; for the PLUGIN page).
     add_dependencies(tests_app clap_behaviour_fixture clap_effect_fixture sp16_example_synth clap_screen1_fixture
-                     clap_pad_fixture clap_probe_tool)
+                     clap_pad_fixture clap_slink_fixture clap_probe_tool)
     target_compile_definitions(tests_app PRIVATE CLAP_PROBE_TOOL="$<TARGET_FILE:clap_probe_tool>"
                                                  CLAP_FIXTURE_DIR="${APP_CLAP_FIXTURE_DIR}")
     target_include_directories(tests_app PRIVATE ${PROJECT_SOURCE_DIR}/sdk/sp16-clap/example)

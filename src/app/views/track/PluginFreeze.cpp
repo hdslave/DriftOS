@@ -344,8 +344,7 @@ struct Part : std::enable_shared_from_this<Part>
 
     bool fits(const Take& job, std::size_t nextFrames) const
     {
-        const auto& pool = sh.ctx.samples->pool();
-        const auto available = pool.limitBytes() - pool.residentBytes() + pool.cachedBytes();
+        const auto available = sh.ctx.samples->pool().availableBytes();
         // Budget for each retained seam as well as both copies of the stereo frames during encoding.
         const auto frames = job.frames + nextFrames;
         const auto seams = (job.captures.size() + 1) * rd::kPrintSeamFrames;

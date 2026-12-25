@@ -9,6 +9,10 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <span>
+#include <string>
+#include <vector>
+
 TEST_CASE("domain: SELECT PLUGIN sets the track's plug-in in one undo step", "[domain][plugin]")
 {
     edit::CommandBus bus;
@@ -64,6 +68,74 @@ TEST_CASE("domain: SELECT PLUGIN aligns Foundry pads on a fresh track in one und
     CHECK(t.midiScale.degreeOffset == 8);
     REQUIRE(domain::plugins::setTrackPlugin(bus, 1, 6, "org.example.synth", "Synth"));
     CHECK(t.midiScale.degreeOffset == 8); // a scale the player changed stays, either way
+}
+
+TEST_CASE("domain: the keys a plug-in names go on the pads of a track without a scale of its own", "[domain][plugin][pads]")
+{
+    edit::CommandBus bus;
+    const auto& t = bus.project().scenes[1].tracks[6];
+    std::vector<std::string> names;
+    for (int k = 0; k < 20; ++k)
+        names.push_back("Drum " + std::to_string(k + 1));
+    std::vector<model::drums::NamedKey> keys;
+    for (int k = 0; k < 20; ++k)
+        keys.push_back({60 - k, names[static_cast<std::size_t>(k)]});
+    const auto full = model::drums::namedPadMap("Kit", keys);
+    const auto few = model::drums::namedPadMap("Kit", std::span(keys).first(3));
+    CHECK(full.type == model::scales::kDrumMap);
+    CHECK(full.drumMapName == "Kit");
+    CHECK(full.drumNotes.front() == 60); // the plug-in's order, the first sixteen
+    CHECK(full.drumNotes.back() == 45);
+    CHECK(full.drumNames.back() == "Drum 16");
+    CHECK(few.drumNotes[2] == 58);
+    CHECK(few.drumNotes[3] == model::scales::kDrumOff);
+    CHECK(few.drumNames[3].empty());
+    CHECK(model::drums::namedPadMap("Kit", {}) == model::MidiScale {});
+
+    REQUIRE(domain::plugins::setTrackPlugin(bus, 1, 6, "org.example.kit", "Kit"));
+    CHECK_FALSE(domain::plugins::givePadMap(bus, 1, 6, model::MidiScale {}));
+    CHECK_FALSE(domain::plugins::givePadMap(bus, 16, 6, full));
+    REQUIRE(domain::plugins::givePadMap(bus, 1, 6, full)); // one undo step
+    CHECK(t.midiScale == full);
+    REQUIRE(bus.undo());
+    CHECK(t.midiScale == model::MidiScale {});
+    CHECK(t.plugin.id == "org.example.kit");
+    REQUIRE(bus.redo());
+
+    SECTION("other names later")
+    {
+        REQUIRE(bus.undo());
+        REQUIRE(bus.canRedo());
+        CHECK_FALSE(domain::plugins::followPadMap(bus, 1, 6, full, few)); // the pads are not on the names
+        CHECK_FALSE(domain::plugins::followPadMap(bus, 1, 6, model::MidiScale {}, full)); // nor ever were
+        CHECK(t.midiScale == model::MidiScale {});
+        REQUIRE(bus.redo());
+        REQUIRE(domain::plugins::followPadMap(bus, 1, 6, full, few));
+        CHECK(t.midiScale == few);
+        REQUIRE(bus.undo()); // no step of its own: undo is the giving of the map
+        CHECK(t.midiScale == model::MidiScale {});
+        CHECK(t.plugin.id == "org.example.kit");
+    }
+    SECTION("the next plug-in takes them away again")
+    {
+        REQUIRE(domain::plugins::setTrackPlugin(bus, 1, 6, "org.example.synth", "Synth", &full));
+        CHECK(t.midiScale == model::MidiScale {});
+        REQUIRE(bus.undo()); // with the plug-in, one step
+        CHECK(t.midiScale == full);
+        CHECK(t.plugin.id == "org.example.kit");
+        REQUIRE(domain::plugins::setTrackPlugin(bus, 1, 6, "com.hdslave.foundry", "Foundry", &full));
+        CHECK(t.midiScale == model::drums::foundryPadMap());
+    }
+    SECTION("a scale the player changed stays")
+    {
+        const auto where = base::Scope::ofTrack(base::SceneIndex {1}, base::TrackIndex {6});
+        REQUIRE(bus.execute(std::make_unique<edit::SetParam>(params::ParamId::MidiScaleDegreeOffset, where, 8)));
+        const auto own = t.midiScale;
+        CHECK_FALSE(domain::plugins::givePadMap(bus, 1, 6, few));
+        CHECK_FALSE(domain::plugins::followPadMap(bus, 1, 6, full, few));
+        REQUIRE(domain::plugins::setTrackPlugin(bus, 1, 6, "org.example.synth", "Synth", &full));
+        CHECK(t.midiScale == own);
+    }
 }
 
 TEST_CASE("domain: swapping instruments brings Foundry's pads and takes them away again", "[domain][plugin][foundry]")

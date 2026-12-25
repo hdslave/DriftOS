@@ -1,6 +1,6 @@
 // The Ducker's trigger path through the whole engine (ported from v1 test_fx_ducker "ducker_trigger_path"): the
 // router's block events become the FX context's trigger mask and offsets (FX-1240…1242) — unmuted On / Half hits
-// only, the later one in frame order wins, LockOnly never ducks — and a MIDI-track Source never ducks (FX-1241).
+// only, the later one in frame order wins, LockOnly never ducks — whatever the type of the Source track.
 // Six Duckers on that context duck exactly at block start + offset.
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
@@ -122,7 +122,7 @@ TEST_CASE("engine.ducker: 16-track schedule, 6 Duckers, duck start = block start
     {
         INFO("source track " << u.source + 1);
         std::vector<int> want;
-        if (u.source != 7 && u.source != 9) // muted / MIDI sources never duck
+        if (u.source != 7) // a muted source never ducks
             for (int b = 0; b < blocks; ++b)
             {
                 int last = -1;
@@ -137,7 +137,7 @@ TEST_CASE("engine.ducker: 16-track schedule, 6 Duckers, duck start = block start
             if (u.out[i] == 0.0f && (i == 0 || u.out[i - 1] != 0.0f))
                 got.push_back(static_cast<int>(i));
         CHECK(got == want);
-        if (u.source == 7 || u.source == 9)
+        if (u.source == 7)
             CHECK(*std::min_element(u.out.begin(), u.out.end()) == 1.0f);
     }
 }

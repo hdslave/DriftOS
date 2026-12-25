@@ -12,8 +12,9 @@
 //                 tracks, PAD-020). SHIFT + pad (not MUTE mode) pauses that track: its sounding note stops (Choke;
 //                 note tracks turn it into note offs) — A p.89. A pad's release goes to the track its press played.
 //   trigger mode  GATE: live notes are gated (released by their Off); TOGGLE: the first press starts a gated note,
-//                 the next press on that track releases it, lifts leave it latched; a step's TRIGGER MODE lock overrides
-//                 for its note. Sequencer notes are ONE SHOT unless the producer gated them (SEQ-015).
+//                 the next press on that track releases it, lifts leave it latched (a held pad's REPEAT takes the note
+//                 over and ends with the lift); a step's TRIGGER MODE lock overrides for its note. Sequencer notes are
+//                 ONE SHOT unless the producer gated them (SEQ-015).
 //   choke         an On stops every other track of its choke group in the current scene with the voice's 2 ms fade
 //                 (TRK-020) — except that a muted track never chokes (MUTE MODE STOP SOUND and STOP STEPS, A p.23)
 //   mute          MUTE MODE STOP STEPS: a muted track's sequencer steps become lock-only events without locks
@@ -78,7 +79,7 @@ public:
     virtual void push(const NoteEvent&) noexcept = 0;              // in frame order, after the rules
     virtual void setType(int track, TrackType) noexcept = 0;       // TRK-002: the old source fades out
     virtual void setInput(int track, int inputCode) noexcept = 0;  // THRU SOURCE
-    virtual void setSynthInput(int track, int mode) noexcept = 0;  // External Synth AUDIO IN (model/InputCodes.h)
+    virtual void setSynthInput(int track, int mode) noexcept = 0;  // EXTERNAL MIDI AUDIO IN (model/InputCodes.h)
 };
 
 class LiveHitSink
@@ -140,6 +141,9 @@ public:
     // controller's earlier message of this block (same track, port and channel), false = none is queued.
     bool replaceMidi(const NoteEvent& e) noexcept;
     std::int32_t newNoteId() noexcept;       // for producers that pair their own On / Off
+    // Another router whose notes end up here counts on from this one's ids, and this one from its (DrumMachine.h).
+    std::int32_t lastNoteId() const noexcept { return nextId_; }
+    void countNoteIdsFrom(std::int32_t id) noexcept { nextId_ = id; }
 
     bool muted(int track) const noexcept;
     bool stepAudible(int track, const LockSet* locks) const noexcept;
@@ -173,7 +177,13 @@ public:
         changedPreview_ = true;
     }
     void setAttacks(const AttackSource* source, double rate) noexcept { attacks_ = source; rate_ = rate; }
-    int strumFrames(int scene, const NoteEvent& e) const noexcept;
+    // How long after its step the last note of a chord sounds: the step's gate lasts that much longer.
+    struct LastNote
+    {
+        int frames = 0;     // a STRUM's
+        float steps = 0.0f; // or, in 1/16 notes, the latest start of its own (model::kNoteDelaySlots)
+    };
+    LastNote lastNote(int scene, const NoteEvent& e) const noexcept;
     void process(class TouchArp* arp = nullptr, double bpm = 120.0) noexcept; // sort by frame, apply the rules, drive the sinks
     // Before process: drops the pending events `take(e)` claims (the strip's REPEAT quantising pad presses); the
     // others keep their order. Returns how many were taken.
@@ -209,6 +219,19 @@ public:
         return settings_[scene & (kScenes - 1)][track & (kTracks - 1)];
     }
     const PadState& padState() const noexcept { return pads_; }
+    // The current scene's tracks whose pads sound until they are lifted: TRIGGER MODE GATE or TOGGLE. Note tracks
+    // are left out, because their LENGTH ends a note.
+    std::uint16_t gatedTracks() const noexcept
+    {
+        unsigned tracks = 0;
+        for (int t = 0; t < kTracks; ++t)
+        {
+            const auto& s = settings(scene_, t);
+            if (! isNoteTrack(s.type) && s.triggerMode != TriggerMode::OneShot)
+                tracks |= 1u << t;
+        }
+        return static_cast<std::uint16_t>(tracks);
+    }
     int scene() const noexcept { return scene_; }
     std::uint16_t chokeMask(int scene, int group) const noexcept
     {

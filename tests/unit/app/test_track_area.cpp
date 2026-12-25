@@ -184,22 +184,64 @@ TEST_CASE("track area: seq.quantizeNotes snaps the roll's notes and seq.confirmC
           "[app][track]")
 {
     Area a;
+    a.edit().scenes[0].tracks[0].type = model::TrackType::Midi;
     auto& pat = a.edit().scenes[0].patterns[0];
     pat.length = 32;
     pat.cells[0][1].trig = model::Trig::Full;
     pat.cells[0][1].offset = 18; // nearest 1/32 line: +24
     pat.cells[0][17].trig = model::Trig::Full;
-    // b = grid in 1/48 step | ((swing + 50) << 8), c = (bar << 16) | mask.
-    CHECK(a.cmd("seq.quantizeNotes", 0, 24 | (50 << 8), 0b10));
+    // b = grid ticks & 255 | (swing + 50) << 8 | (grid ticks >> 8) << 16, 0 = ORIGINAL; c = (bar << 16) | mask.
+    CHECK(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10));
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].offset == 24);
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].offset == 0);
-    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 24 | (50 << 8), 0b10)); // already on the grid: no undo step
+    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 60 | (50 << 8), 0b10)); // already on the grid: no undo step
     CHECK(a.cmd("seq.confirmClear", 0, -1, 0)); // SHIFT + CLEAR: every bar of the track's pattern
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].empty());
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].empty());
     CHECK_FALSE(a.cmd("seq.confirmClear", 0, -1, 0)); // nothing left to clear
     REQUIRE(a.bus.undo()); // the all-bars clear was one undo step
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][17].trig == model::Trig::Full);
+}
+
+TEST_CASE("track area: the roll moves notes in ticks and steps, by pitch, and back to where they were played",
+          "[app][track][roll]")
+{
+    Area a;
+    a.edit().scenes[0].tracks[0].type = model::TrackType::Midi;
+    auto& pat = a.edit().scenes[0].patterns[0];
+    pat.length = 32;
+    pat.cells[0][4].trig = pat.cells[0][20].trig = model::Trig::Full;
+    pat.cells[0][20].offset = 18;
+    pat.setLock({4, 0, model::LockSlot::Note2, 4.0});
+    using Shown = std::vector<std::array<int, 4>>; // step, slot, pitch, start in ticks
+    const auto shown = [&] {
+        Shown notes;
+        for (const auto& n : a.view<gui::screens::SequenceView>("sequence")->notes)
+            notes.push_back({n.step, n.slot, n.note, n.start});
+        return notes;
+    };
+    REQUIRE(shown() == Shown {{4, 0, 60, 480}, {4, 1, 64, 480}, {20, 0, 60, 2445}});
+    // b = the step | (the chord slot + 1) << 8, bit 16 = c counts ticks.
+    CHECK(a.cmd("seq.rollShift", 0, 4 | 2 << 8 | 1 << 16, 1));
+    CHECK(shown() == Shown {{4, 0, 60, 480}, {4, 1, 64, 481}, {20, 0, 60, 2445}});
+    CHECK(a.cmd("seq.rollShift", 0, 4 | 2 << 8, 1)); // out of its chord
+    CHECK(shown() == Shown {{4, 0, 60, 480}, {5, 0, 64, 601}, {20, 0, 60, 2445}});
+    CHECK(a.cmd("seq.rollPitch", 0, 5 | 1 << 8, -1));
+    CHECK(shown() == Shown {{4, 0, 60, 480}, {5, 0, 63, 601}, {20, 0, 60, 2445}});
+    CHECK(a.cmd("seq.transposeNotes", 0, 0, 12));
+    CHECK(shown() == Shown {{4, 0, 72, 480}, {5, 0, 75, 601}, {20, 0, 72, 2445}});
+    // One bar's selected step on a grid wider than 255 ticks, then every bar.
+    CHECK(a.cmd("seq.quantizeNotes", 0, (480 & 255) | 50 << 8 | (480 >> 8) << 16, 1 << 16 | 1 << 4));
+    CHECK(shown() == Shown {{4, 0, 72, 480}, {5, 0, 75, 601}, {20, 0, 72, 2400}});
+    CHECK(a.cmd("seq.quantizeNotes", 0, 120 | 50 << 8, -1));
+    CHECK(shown() == Shown {{4, 0, 72, 480}, {5, 0, 75, 600}, {20, 0, 72, 2400}});
+    CHECK(a.cmd("seq.quantizeNotes", 0, 50 << 8, -1)); // ORIGINAL
+    CHECK(shown() == Shown {{4, 0, 72, 480}, {5, 0, 75, 601}, {20, 0, 72, 2445}});
+    CHECK_FALSE(a.cmd("seq.quantizeNotes", 0, 50 << 8, -1));
+    CHECK_FALSE(a.cmd("seq.rollShift", 0, 9 | 1 << 8, 1)); // no note there
+    CHECK_FALSE(a.cmd("seq.rollPitch", 0, 9 | 1 << 8, 1));
+    a.router.command({"seq.confirmClear", 0, -1, 0});
+    CHECK_FALSE(a.cmd("seq.transposeNotes", 0, 0, 1));
 }
 
 TEST_CASE("track area: the roll shows and edits each chord note's own velocity and length", "[app][track][chord-notes]")
@@ -232,7 +274,18 @@ TEST_CASE("track area: the roll shows and edits each chord note's own velocity a
     CHECK(a.cmd("seq.rollVelocity", 0, 4, 50)); // the whole chord, its balance kept
     CHECK(shown() == Shown {{0, 50, 90}, {1, 25, 480}, {2, 15, 180}});
     CHECK_FALSE(a.cmd("seq.rollVelocity", 0, 4 | 5 << 8, 50)); // no note there
-    CHECK_FALSE(a.cmd("seq.rollLength", 0, 4, 8));             // a length is one note's
+    CHECK(a.cmd("seq.rollLength", 0, 4, 10)); // the longest note's; the others go as far down, to a quarter step
+    CHECK(shown() == Shown {{0, 50, 30}, {1, 25, 300}, {2, 15, 30}});
+    CHECK_FALSE(a.cmd("seq.rollLength", 0, 5, 8)); // no note on that step
+    CHECK(a.cmd("seq.rollPitch", 0, 4, 1));
+    CHECK(a.cmd("seq.rollShift", 0, 4, 1));
+    CHECK(a.view<gui::screens::SequenceView>("sequence")->notes[2].step == 5);
+    CHECK(a.cmd("seq.rollDelete", 0, 5, -1));
+    CHECK(shown().empty());
+    REQUIRE(a.bus.undo());
+    REQUIRE(a.bus.undo());
+    REQUIRE(a.bus.undo());
+    REQUIRE(a.bus.undo());
     REQUIRE(a.bus.undo());
     REQUIRE(a.bus.undo());
     REQUIRE(a.bus.undo()); // both turns of the third note's velocity are one step
@@ -240,7 +293,7 @@ TEST_CASE("track area: the roll shows and edits each chord note's own velocity a
     CHECK_FALSE(a.bus.canUndo());
 }
 
-TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app][track][midi-guide]")
+TEST_CASE("EXTERNAL MIDI: a synth preset fills named CC pages and can be undone", "[app][track][midi-guide]")
 {
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "synth-presets";
     fs::create_directories(dir);
@@ -261,18 +314,18 @@ TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app]
     const auto& track = bus.project().scenes[0].tracks[0];
     const auto originalType = track.type;
     const auto originalMidi = track.midi;
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::As1));
-    REQUIRE(track.type == model::TrackType::As1);
-    CHECK(track.midi.synthPreset == model::kAs1SynthPreset);
-    CHECK(track.usesAs1());
-    CHECK(track.midi.cc1[0] == model::MidiCc {70, 64, false, {}});
-    CHECK(track.midi.cc2[0] == model::MidiCc {47, 64, false, {}});
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi));
+    REQUIRE(track.type == model::TrackType::Midi); // a new EXTERNAL MIDI track is Generic MIDI
+    CHECK(track.midi == originalMidi);
+    const auto* preset = shell.viewAs<gui::screens::SynthPresetView>(gui::screens::kSynthPresetView);
+    REQUIRE(preset != nullptr);
+    CHECK(preset->name == "Generic MIDI");
+    CHECK_FALSE(preset->as1);
     const auto before = track.midi;
     REQUIRE(bus.undo());
     CHECK(track.type == originalType);
-    CHECK(track.midi == originalMidi);
     REQUIRE(bus.redo());
-    CHECK(track.type == model::TrackType::As1);
+    CHECK(track.type == model::TrackType::Midi);
     CHECK(track.midi == before);
     REQUIRE(shell.open("track.menu"));
     gui::DrawList draw;
@@ -329,6 +382,8 @@ TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app]
     tapKey(done, 1511);
     REQUIRE(shell.topPopup() == nullptr);
     REQUIRE(track.midi.synthPreset == "Maker/Device");
+    CHECK(track.type == model::TrackType::As1);
+    CHECK(shell.values().get("track.type", scope) == static_cast<float>(model::TrackType::Midi)); // one type on screen
     CHECK_FALSE(track.usesAs1());
     CHECK(track.midi.cc1[0] == model::MidiCc {74, 42, false, {}});
     CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Cc14, 1, 1024, false, {}});
@@ -342,9 +397,11 @@ TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app]
     shell.frame(draw, 1513);
     REQUIRE(shell.strip().model().columns[3].spec != nullptr);
     CHECK(shell.strip().model().columns[3].spec->label == "NOTE 2");
-    REQUIRE(bus.undo());
+    REQUIRE(bus.undo()); // the preset, its controllers and the stored type in one step
+    CHECK(track.type == model::TrackType::Midi);
     CHECK(track.midi == before);
     REQUIRE(bus.redo());
+    CHECK(track.type == model::TrackType::As1);
     CHECK(track.midi.synthPreset == "Maker/Device");
 
     auto& values = shell.values();
@@ -377,8 +434,14 @@ TEST_CASE("Track Menu routes all four CC cards to the strip and guide actions as
     auto& shell = host.shell();
     auto& values = shell.values();
     const auto scope = shell.state().trackScope();
-    values.set("track.type", scope, static_cast<float>(model::TrackType::As1));
+    values.set("track.type", scope, static_cast<float>(model::TrackType::Midi));
     const auto& track = bus.project().scenes[0].tracks[0];
+    REQUIRE(shell.command({gui::screens::kSynthPresetCommand}));
+    REQUIRE(shell.typeText("as-1"));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(track.usesAs1());
+    CHECK(track.midi.cc1[0] == model::MidiCc {70, 64, false, {}});
+    CHECK(track.midi.cc2[0] == model::MidiCc {47, 64, false, {}});
     REQUIRE(shell.open("track.menu"));
     gui::DrawList draw;
     double now = 1000;
@@ -400,7 +463,7 @@ TEST_CASE("Track Menu routes all four CC cards to the strip and guide actions as
     for (int page = 1; page <= 4; ++page)
     {
         CAPTURE(page);
-        // CC1–CC4: 2 × 2 tiles, 139 × 80, from the External Synth row's second place (the DEVICE CHAIN beside them).
+        // CC1–CC4: 2 × 2 tiles, 139 × 80, from the EXTERNAL MIDI row's second place (the DEVICE CHAIN beside them).
         const auto place = gui::ModuleCard::rect(1, true);
         tap(place.x + ((page - 1) % 2 == 0 ? 69.0f : 216.0f), place.y + ((page - 1) / 2 == 0 ? 40.0f : 128.0f));
         REQUIRE(shell.current().id == "track.menu");
@@ -476,7 +539,11 @@ TEST_CASE("Instrument Guide names follow their assigned address through undo and
     context.synthPresetFile = fs::path(APP_SOURCE_DIR) / "resources/midi-guide/presets.tsv";
     app::GuiHost host {bus, nullptr, "", {}, context};
     auto& shell = host.shell();
-    shell.values().set("track.type", shell.state().trackScope(), static_cast<float>(model::TrackType::As1));
+    shell.values().set("track.type", shell.state().trackScope(), static_cast<float>(model::TrackType::Midi));
+    REQUIRE(shell.command({gui::screens::kSynthPresetCommand}));
+    samples.workers().drain();
+    REQUIRE(shell.typeText("toraiz"));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
 
     const auto assignCutoff = [&] {
         REQUIRE(shell.command({"midi.guide", 2, 0}));
@@ -514,7 +581,9 @@ TEST_CASE("Instrument Guide names follow their assigned address through undo and
     CHECK(track.midi.cc2[0] == model::MidiCc {40, 71, true, {}});
     CHECK(label() == "Filter 1 Cutoff");
 
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi));
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Sample));
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi)); // back as it was
+    REQUIRE(track.usesAs1());
     CHECK(label() == "Filter 1 Cutoff");
     REQUIRE(shell.command({"midi.guide", 2, 0}));
     REQUIRE(shell.typeText("Pioneer AS-1"));
@@ -525,7 +594,8 @@ TEST_CASE("Instrument Guide names follow their assigned address through undo and
     REQUIRE(bus.undo());
     CHECK(label() == "Filter 1 Cutoff");
 
-    REQUIRE(shell.command({"midi.guide", 3, 0}));
+    REQUIRE(shell.command({"midi.guide", 3, 0})); // opens on the track's preset, the TORAIZ AS-1
+    REQUIRE(shell.textKey(gui::TextKey::Up));
     REQUIRE(shell.textKey(gui::TextKey::Return)); // Library / USB Guides
     samples.workers().drain();
     REQUIRE(shell.textKey(gui::TextKey::Return)); // Device.csv
@@ -539,7 +609,7 @@ TEST_CASE("Instrument Guide names follow their assigned address through undo and
     CHECK(track.midi.cc3[0] == model::MidiControl {});
 }
 
-TEST_CASE("External Synth can cancel or finish a cold catalog load", "[app][track][midi-guide]")
+TEST_CASE("EXTERNAL MIDI can cancel or finish a cold catalog load", "[app][track][midi-guide]")
 {
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "synth-catalog-load";
     fs::create_directories(dir);
@@ -552,7 +622,7 @@ TEST_CASE("External Synth can cancel or finish a cold catalog load", "[app][trac
                                             "0\t74\t42\tFilter\tCutoff\n";
     auto project = model::newProject();
     project->scenes[0].tracks[0].type = model::TrackType::As1;
-    project->scenes[0].tracks[1].type = model::TrackType::As1;
+    project->scenes[0].tracks[1].type = model::TrackType::Midi;
     edit::CommandBus bus {std::move(project)};
     app::GuiHost host {bus, nullptr, "", {}, context};
     auto& shell = host.shell();
@@ -592,7 +662,7 @@ TEST_CASE("External Synth can cancel or finish a cold catalog load", "[app][trac
     CHECK(bus.project().scenes[0].tracks[track].midi.synthPreset == "Manufacturer/Model-8");
 }
 
-TEST_CASE("External Synth retains a stock AS-1 profile when switching track types", "[app][track][midi-guide]")
+TEST_CASE("EXTERNAL MIDI retains a stock AS-1 profile when switching track types", "[app][track][midi-guide]")
 {
     auto project = model::newProject();
     project->scenes[0].tracks[0].type = model::TrackType::As1;
@@ -603,11 +673,61 @@ TEST_CASE("External Synth retains a stock AS-1 profile when switching track type
     const auto scope = shell.state().trackScope();
     const auto& track = bus.project().scenes[0].tracks[0];
     REQUIRE(track.usesAs1());
+    CHECK(shell.values().get("track.type", scope) == static_cast<float>(model::TrackType::Midi));
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi)); // already one
+    CHECK_FALSE(bus.canUndo());
+    CHECK(track.usesAs1());
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Sample));
+    REQUIRE(track.type == model::TrackType::Sample);
     shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi));
-    REQUIRE(track.type == model::TrackType::Midi);
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::As1));
     CHECK(track.usesAs1());
     CHECK(track.midi.cc1[0] == model::MidiCc {70, 80, true, {}});
+}
+
+TEST_CASE("EXTERNAL MIDI: a stock MIDI track shows as Generic MIDI and the screens leave it as it is", "[app][track][external-midi]")
+{
+    auto project = model::newProject();
+    auto& stored = project->scenes[0].tracks[0];
+    stored.type = model::TrackType::Midi;
+    stored.midi.synthPreset = "Maker/Device"; // left by an older version: neither is played
+    stored.synthInput = 2;
+    edit::CommandBus bus {std::move(project)};
+    const auto before = bus.project();
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    const auto scope = shell.state().trackScope();
+    gui::DrawList draw;
+    for (const auto* screen : {"home", "track.menu", "track.note", "track.cc1", "mixer"})
+    {
+        REQUIRE(shell.open(screen));
+        draw.clear();
+        shell.frame(draw, 1000);
+    }
+    const auto* preset = shell.viewAs<gui::screens::SynthPresetView>(gui::screens::kSynthPresetView);
+    REQUIRE(preset != nullptr);
+    CHECK(preset->name == "Generic MIDI");
+    CHECK(shell.values().get("track.synthInput", scope) == 0.0f);
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi));
+    shell.values().set("track.synthInput", scope, 0.0f);
+    CHECK_FALSE(bus.canUndo());
+    CHECK(bus.project() == before);
+
+    // AUDIO IN through the parameter source, alone and in a group of edits (a parameter page's reset or paste).
+    const auto& track = bus.project().scenes[0].tracks[0];
+    SECTION("alone") { shell.values().set("track.synthInput", scope, 1.0f); }
+    SECTION("in a group")
+    {
+        const gui::ParamSource::ParamEdit edits[] = {{"track.synthInput", 1.0f}};
+        shell.values().setParams(scope, edits);
+    }
+    CHECK(track.type == model::TrackType::As1);
+    CHECK(shell.values().get("track.type", scope) == static_cast<float>(model::TrackType::Midi));
+    CHECK(shell.values().get("track.synthInput", scope) == 1.0f);
+    preset = shell.viewAs<gui::screens::SynthPresetView>(gui::screens::kSynthPresetView);
+    REQUIRE(preset != nullptr);
+    CHECK(preset->name == "Generic MIDI");
+    REQUIRE(bus.undo());
+    CHECK(bus.project() == before);
 }
 
 TEST_CASE("track area: SEQUENCE randomizes only targeted slice locks in the displayed bar", "[app][track][slice]")
@@ -2557,11 +2677,11 @@ TEST_CASE("track area: BROWSE dispatches Trash for the selected file and refresh
 
 TEST_CASE("MIXER binds MIDI track and SHIFT controller assignments on the first turn", "[app][midi-mix]")
 {
-    edit::CommandBus bus;
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
+    edit::CommandBus bus {std::move(project)};
     app::GuiHost guiHost {bus, nullptr, ""};
     auto& shell = guiHost.shell();
-    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
-    shell.values().set("track.type", 0, static_cast<float>(type));
     REQUIRE(shell.open("mixer"));
     gui::DrawList draw;
     shell.frame(draw, 1000);

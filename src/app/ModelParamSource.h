@@ -39,6 +39,8 @@ public:
     void setTrackTypeGuard(std::function<bool(int, int)> guard) { trackTypeGuard_ = std::move(guard); }
     void setFallback(gui::ParamSource* f) noexcept { fallback_ = f; }
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // GENERATE's beats: true while the screen sets only the selected track's part of the kit.
+    std::function<bool()> generatePart;
     // MUTE / SOLO MEMORY: where track.mute / track.solo edits go (unset: the tracks' own flags). Either way they read
     // as the engine plays them in the current pattern: the track's flag or the pattern's.
     std::function<model::mutes::Memory()> muteMemory;
@@ -55,6 +57,7 @@ public:
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
     void setLock(std::string_view key, std::uint16_t scope, int step, float value) override; // keeps the end mode
     void setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture = 0) override;
+    int clearLocks(std::string_view key, std::uint16_t scope, base::StepMask steps, bool apply = true) override;
     // Lock end modes (model/LockEnds.h): VOLUME, PAN, SEND AMOUNT and MUTE locks are STEP or LATCH.
     int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
     unsigned lockEnds(std::string_view key) const override;
@@ -76,6 +79,7 @@ public:
     int motionLane(std::string_view key, std::uint16_t scope, int& mark) const override;
 
 private:
+    void setKit(const params::ParamSpec&, base::Scope, double value, std::uint64_t gesture = 0);
     // The catalogue parameter's lock at a 1-based step of the current pattern (null: none, or not a track lock).
     const model::StepLock* lockAt(const params::ParamSpec&, std::uint16_t scope, int step) const;
     edit::CommandBus& bus_;

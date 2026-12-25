@@ -597,6 +597,30 @@ TEST_CASE("package: a project edited or renamed in stock firmware finds its pack
         save(*make("", "snare.wav", 3), "New", "[Imported]/New/"); // no package has this sample
         CHECK(nameIn(open("New")).empty());
     }
+    SECTION("another project under the package's name gets none of its notes' values")
+    {
+        const auto chord = [](model::Project& project, bool own) {
+            project.scenes[0].tracks[7].type = model::TrackType::Midi;
+            auto& pattern = project.scenes[0].patterns[1];
+            pattern.cells[7][0].trig = model::Trig::Full;
+            if (own)
+                pattern.setLock({0, 7, model::LockSlot::NoteVel1, 0.5});
+        };
+        const auto velocityIn = [](const PrjBundleImport& opened) {
+            return opened.project->scenes[0].patterns[1].lock(0, 7, model::LockSlot::NoteVel1);
+        };
+        auto live = make("LIVE", "", 3);
+        chord(*live, true);
+        pack(*live, "Live");
+        save(*live, "Live", "");
+        CHECK(velocityIn(open("Live")) != nullptr);
+        auto unrelated = make("", "", 1); // the step is the same: it plays the track's own NOTE
+        chord(*unrelated, false);
+        save(*unrelated, "Live", "");
+        const auto opened = open("Live");
+        CHECK(velocityIn(opened) == nullptr);
+        CHECK(opened.report.toText().find("their notes are unchanged") == std::string::npos);
+    }
     SECTION("the stock project that DriftOS imported stays as it is")
     {
         save(*edited, "Song", "[Imported]/Song/");
@@ -685,6 +709,84 @@ TEST_CASE("package: IMPORT SCENE names the scene after its folder and reuses a f
     REQUIRE(second);
     CHECK(second.value().folder == "Breaks (1)");
     CHECK(second.value().project->scenes[0].name == "Breaks (1)");
+}
+
+namespace
+{
+// A scene file that names its samples in uid.spid only: EMBER16 writes every one like this, stock firmware those with
+// its factory samples.
+StockPackage sceneWithoutSamples(const std::map<int, std::string>& urls)
+{
+    std::map<std::pair<int, int>, std::string> none;
+    for (const auto& [track, url] : urls)
+        none[{0, track}] = "";
+    StockPackage p;
+    p.projectEntry = "Set.prj";
+    p.project = tree(none);
+    std::erase_if(p.project.children, [](const Node& c) { return c.type.starts_with("SceneData") && c.type != "SceneData0"; });
+    Node id {"ScenePackId", {}, {}};
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto it = urls.find(t);
+        id.children.push_back({"SourceId" + std::to_string(t),
+                               {{"size", Var::ofInt(0)}, {"adjunctSize", Var::ofInt(0)},
+                                {"url", Var::ofString(it == urls.end() ? "" : it->second)}},
+                               {}});
+    }
+    p.scenePack = std::move(id);
+    return p;
+}
+} // namespace
+
+TEST_CASE("package: a scene file without samples uses the ones uid.spid names", "[package][ember16]")
+{
+    const fs::path disk = interop_test::runDir() / "pkg-scene-links";
+    const auto internal = disk / "internal", stick = disk / "stick" / "PIONEER DJ SAMPLER", boot = disk / "boot";
+    for (const auto& folder : {internal / "Samples" / "Factory", stick / "Samples", stick / "Scenes", boot / "Samples"})
+        fs::create_directories(folder);
+    REQUIRE(base::os::writeFileSynced((internal / "Samples" / "Factory" / "kick.wav").string(), noise(300, 1)));
+    REQUIRE(base::os::writeFileSynced((stick / "Samples" / "snare.wav").string(), noise(300, 2)));
+    REQUIRE(base::os::writeFileSynced((boot / "Samples" / "gone.wav").string(), noise(300, 3)));
+    const auto scn = stick / "Scenes" / "Linked.scn";
+    REQUIRE(base::os::writeFileSynced(
+        scn.string(), writePackage(sceneWithoutSamples({{0, "$Int0/%Smp/Factory/kick.wav"}, {3, "$Ext0/%Smp/snare.wav"},
+                                                        {5, "$Int0/%Smp/gone.wav"}})).value()));
+    const auto im = importScenePackageFile(scn, boot, {{"$Int0", internal}, {"$Ext0", stick}});
+    REQUIRE(im);
+    const auto& project = *im->project;
+    const auto sample = [&](std::size_t track) { return project.sample(project.scenes[0].tracks[track].playback.sample); };
+    REQUIRE(sample(0) != nullptr);
+    CHECK(fs::equivalent(sample(0)->path, internal / "Samples" / "Factory" / "kick.wav"));
+    REQUIRE(sample(3) != nullptr);
+    CHECK(fs::equivalent(sample(3)->path, stick / "Samples" / "snare.wav"));
+    // Not there: named as missing and counted. A file of the same name on another disk is not taken for it.
+    REQUIRE(sample(5) != nullptr);
+    CHECK(sample(5)->path == "$Int0/%Smp/gone.wav");
+    CHECK(im->report.counts.samplesMissing == 1);
+    CHECK(sample(1) == nullptr); // a track that has no sample has none missing
+
+    // Without a list of disks, all paths are read on the one the scenes are unpacked to.
+    const auto alone = importScenePackageFile(scn, internal);
+    REQUIRE(alone);
+    CHECK(alone->report.counts.samplesMissing == 2);
+}
+
+TEST_CASE("package: a scene's own copy of a sample is used before the path in uid.spid", "[package][ember16]")
+{
+    const fs::path disk = interop_test::runDir() / "pkg-scene-mixed";
+    fs::create_directories(disk / "Samples");
+    fs::create_directories(disk / "Scenes");
+    REQUIRE(base::os::writeFileSynced((disk / "Samples" / "kick.wav").string(), noise(300, 1)));
+    auto package = sceneWithoutSamples({{0, "$Int0/%Smp/kick.wav"}});
+    package.files.push_back({"KICK.wav", noise(200, 9), 1});
+    const auto scn = disk / "Scenes" / "Mixed.scn";
+    REQUIRE(base::os::writeFileSynced(scn.string(), writePackage(package).value()));
+    const auto im = importScenePackageFile(scn, disk);
+    REQUIRE(im);
+    const auto* kick = im->project->sample(im->project->scenes[0].tracks[0].playback.sample);
+    REQUIRE(kick != nullptr);
+    CHECK(fs::equivalent(kick->path, disk / "Samples" / "[Imported]" / "Mixed" / "KICK.wav"));
+    CHECK(im->report.counts.samplesMissing == 0);
 }
 
 TEST_CASE("package: a zip without a project is refused, a damaged tree too")

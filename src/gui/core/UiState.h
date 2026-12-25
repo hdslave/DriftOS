@@ -26,7 +26,7 @@ struct TrackSummary
     std::string_view ownName{};                  // the track's own name (TRACK NAME, freesp16); empty = none
     std::string_view sampleName{};               // the sample / source name (shown after an own name)
     std::string_view pluginName{};               // the assigned instrument's name on HOME
-    std::string_view typeBadge = "SMPL";         // SMPL / THRU / MIDI / SYNTH / PLUG
+    std::string_view typeBadge = "SMPL";         // SMPL / THRU / MIDI / PLUG
     std::string_view stretchBadge = "OFF";       // OFF / RSMPL / M.TMP / GRAIN / WAVE / 2BAND
     std::string_view loopGlyph = "\xE2\x86\x92"; // → one shot (home.md "Tile status glyphs")
     bool hasContent = false;
@@ -107,8 +107,13 @@ struct UiState
     std::uint64_t stepGesture = 0;
     int stepHeld = 0;   // 1–16 for the held step shown in the knob strip, 0 = none
     bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
+    bool sequenceOnStep = false;      // the next SEQUENCE opens on STEP, whatever NOTE TRACKS OPEN IN says
     base::BarSelection bars;
     int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
+    int generateTab = 0;       // GENERATE's last tab: the screen opens on it again
+    bool generatePart = false; // its beats go to the selected track's part of the kit, not to all of it
+    int generateSeed = 0;      // the kit seed its KIT SEED key brings back
+    int generateDrum = 0;      // the drum its ring and steps show on a DRUM MACHINE track
     // BYPASS mode (UI-221): lit by the context bar's BYPASS; while on, a tap or push on a bypassable module toggles
     // its bypass instead of focusing or opening it. Ends with a second BYPASS tap or when the screen changes.
     bool bypassMode = false;
@@ -144,6 +149,8 @@ struct UiState
     enum class PadMuteView : std::uint8_t { None, Mute, Solo, Latch, Armed } padMuteView = PadMuteView::None;
     // Which THRU / sampling SOURCE the running devices deliver: the view "audio.inputs" (gui/popups/InputSourcesView.h);
     // a THRU track's `missing` is set by the app from it.
+
+    base::StepMask quantizeSteps; // the steps a `seq.quantizeNotes` of more than one bar takes (sequence/Commands.md)
 
     int heldPatternStep() const noexcept { return focusedStep_; }
     base::StepMask heldPatternSteps() const noexcept

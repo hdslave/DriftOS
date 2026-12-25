@@ -13,9 +13,11 @@
 #include "edit/SetValue.h"
 #include "model/Project.h"
 #include "params/Params.h"
+#include "platform/shared/system/OlderData.h"
 #include "services/library/Locations.h"
 #include "services/store/Bundle.h"
 #include "services/store/FreezeFiles.h"
+#include "unit/app/SlowDrive.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -56,6 +58,18 @@ void setTempo(app::Document& d, double bpm)
 }
 
 double tempo(app::Document& d) { return d.bus().project().settings.tempo; }
+
+// Frames until `done`, as the UI loop runs them while a worker writes.
+template<class Done>
+bool framesUntil(app::Document& d, double nowMs, Done done)
+{
+    for (int i = 0; i < 2000 && ! done(); ++i)
+    {
+        d.frame(nowMs, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return done();
+}
 } // namespace
 
 TEST_CASE("document: new, save, resume at the next start", "[app][document]")
@@ -213,6 +227,43 @@ TEST_CASE("document: unsaved changes at shutdown come back at the next start", "
     d.start(0);
     CHECK(tempo(d) == 150);
     CHECK_FALSE(d.bus().dirty());
+}
+
+TEST_CASE("document: another launcher's new data folder still opens the last project with its unsaved changes",
+          "[app][document][older-data]")
+{
+    const auto dir = scratch("another-launcher");
+    const auto stick = dir / "stick", bound = dir / "root-data"; // the start menu binds a folder of the stick here
+    fs::create_directories(stick / "driftos-data");
+    fs::create_directory_symlink(stick / "driftos-data", bound);
+    {
+        app::Document d(config(bound / "driftos")); // an earlier version
+        d.start(0);
+        setTempo(d, 101);
+        REQUIRE(d.save().ok());
+        setTempo(d, 150);
+        d.shutdown();
+    }
+    fs::remove(bound);
+    fs::create_directories(stick / "data");
+    fs::create_directory_symlink(stick / "data", bound);
+    const auto data = (bound / "driftos").string();
+    const auto older = platform::shared::olderDataFolders(stick.string(), "driftos", data);
+    REQUIRE(platform::shared::takeOverData(data, older));
+
+    auto options = config(data);
+    options.bootUsbRoot = stick;
+    options.olderData.assign(older.begin(), older.end());
+    app::Document d(options);
+    d.start(0);
+    const auto project = stick / "driftos-data/driftos/Projects/Untitled.sixteen";
+    CHECK(d.startNotice().empty());
+    CHECK(d.bundle() == project); // read and saved where it is
+    CHECK(tempo(d) == 150);
+    CHECK(d.bus().dirty());
+    REQUIRE(d.save().ok());
+    CHECK(services::store::openBundle(project)->project->settings.tempo == 150);
+    CHECK(fs::is_regular_file(stick / "driftos-data/driftos/System/resume.cbor")); // the older folder keeps its own
 }
 
 TEST_CASE("document: resume=0 starts a new project, frame() settles the resume watch", "[app][document]")
@@ -875,6 +926,440 @@ TEST_CASE("document: standby resumes the current untitled project", "[app][docum
 }
 
 
+// The boot stick pulled out, or the power cut: the program ends without shutdown() or a standby.
+TEST_CASE("document: a project never saved comes back from its autosave when the program was cut off",
+          "[app][document][cut-off]")
+{
+    const auto dir = scratch("cut-off");
+    const auto other = dir / "Projects" / "Other.sixteen";
+    auto options = config(dir);
+    options.autosaveIdleMs = 1000;
+    const bool savedBefore = GENERATE(false, true);
+    CAPTURE(savedBefore);
+    {
+        app::Document d(options);
+        d.start(0);
+        if (savedBefore) // the last project with a file, which the start opened before this one had a copy
+        {
+            setTempo(d, 101);
+            REQUIRE(d.saveAs(other));
+            d.newProject();
+        }
+        setTempo(d, 138);
+        d.frame(10000, false);
+        d.frame(10999, false);
+        CHECK(d.snapshotSerial() == (savedBefore ? 1 : 0)); // a second has not passed
+        const auto before = d.snapshotSerial();
+        REQUIRE(framesUntil(d, 11000, [&] { return d.snapshotSerial() > before; }));
+        setTempo(d, 150); // after the copy: lost
+    }
+    {
+        app::Document d(options);
+        d.start(0);
+        CHECK(d.bundle().empty());
+        CHECK(tempo(d) == 138);
+        CHECK(d.bus().dirty()); // restored, not saved
+
+        SECTION("saved, it is that file's from then on")
+        {
+            setTempo(d, 141);
+            REQUIRE(d.save());
+            const auto file = d.bundle();
+            REQUIRE_FALSE(file.empty());
+            app::Document next(options);
+            next.start(0);
+            CHECK(next.bundle() == file);
+            CHECK(tempo(next) == 141);
+            CHECK_FALSE(next.bus().dirty());
+        }
+        SECTION("cut off again before the next copy, it is still there")
+        {
+            setTempo(d, 160);
+            app::Document next(options);
+            next.start(0);
+            CHECK(tempo(next) == 138);
+        }
+        SECTION("another project opened after it is the one that comes back")
+        {
+            REQUIRE(services::store::saveBundle(*model::newProject(), dir / "Projects" / "Third.sixteen"));
+            REQUIRE(d.open(dir / "Projects" / "Third.sixteen"));
+            app::Document next(options);
+            next.start(0);
+            CHECK(next.bundle() == dir / "Projects" / "Third.sixteen");
+        }
+    }
+    if (savedBefore)
+        CHECK(services::store::openBundle(other).value().project->settings.tempo == 101);
+}
+
+TEST_CASE("document: a project never saved comes back after an ordinary exit", "[app][document][cut-off]")
+{
+    const auto dir = scratch("untitled-shutdown");
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        setTempo(d, 133);
+        d.shutdown(); // a termination signal: no standby
+    }
+    app::Document d(config(dir));
+    d.start(0);
+    CHECK(tempo(d) == 133);
+    CHECK(d.bus().dirty());
+}
+
+TEST_CASE("document: a project never saved that stops the program at every start is set aside",
+          "[app][document][cut-off]")
+{
+    const auto dir = scratch("cut-off-guard");
+    auto options = config(dir);
+    // Started from the boot menu, new projects go to the stick, another mount than the data folder: nothing there can be
+    // renamed into it.
+    const bool fromMenu = GENERATE(false, true);
+    CAPTURE(fromMenu);
+    if (fromMenu)
+        options.bootUsbRoot = dir / "stick";
+    options.autosaveIdleMs = 1000;
+    {
+        app::Document d(options);
+        d.start(0);
+        setTempo(d, 138);
+        d.frame(10000, false);
+        REQUIRE(framesUntil(d, 11000, [&] { return d.snapshotSerial() > 0; }));
+        d.shutdown();
+    }
+    {
+        app::Document d(options); // an early exit: before the settle time, though a copy was written again
+        d.start(0);
+        REQUIRE(tempo(d) == 138);
+        setTempo(d, 139);
+        d.frame(100, false);
+        REQUIRE(framesUntil(d, 1100, [&] { return d.snapshotSerial() > 0; }));
+    }
+    {
+        app::Document d(options);
+        d.start(0);
+        CHECK(tempo(d) == 139);
+    }
+    const auto state = dir / "System" / "plugin-session" / "ab" / "state.bin"; // what one of its plug-ins holds
+    fs::create_directories(state.parent_path());
+    std::ofstream(state) << "a synth's sound";
+    REQUIRE(services::store::saveBundle(*model::newProject(), dir / "Projects" / "Recovered.sixteen")); // of last time
+    {
+        app::Document d(options);
+        d.start(0);
+        CHECK(tempo(d) == model::ProjectSettings {}.tempo);
+        CHECK_FALSE(d.bus().dirty());
+        CHECK(d.startNotice() == "The last project was not reopened because DriftOS stopped twice soon after opening "
+                                 "it. It was never saved, so it is in the project list as \"Recovered 2\".");
+        d.frame(0, false); // the new project's first frame drops the copy that is not its own
+        REQUIRE(d.open(dir / "Projects" / "Recovered 2.sixteen"));
+        CHECK(tempo(d) == 139);
+        CHECK(fs::exists(d.bundle() / "plugins" / "ab" / "state.bin"));
+        CHECK_FALSE(fs::exists(dir / "System" / "plugin-session")); // moved, with no copy to run out of room
+        CHECK_FALSE(fs::exists(d.bundle() / "autosave.cbor"));
+        setTempo(d, 140);
+        REQUIRE(d.save());
+    }
+    app::Document d(options);
+    d.start(0);
+    CHECK(d.startNotice().empty());
+    CHECK(tempo(d) == 140);
+}
+
+TEST_CASE("document: a saved project set aside is named as one to open; a copy that does not open says why",
+          "[app][document][cut-off]")
+{
+    const auto dir = scratch("set-aside-notice");
+    const auto options = config(dir);
+    const bool saved = GENERATE(true, false);
+    {
+        app::Document d(options);
+        d.start(0);
+        setTempo(d, 138);
+        if (saved)
+            REQUIRE(d.save());
+        else
+            d.shutdown();
+    }
+    if (saved)
+    {
+        fs::create_directories(dir / "System" / "resuming"); // cut off while it loaded
+        app::Document d(options);
+        d.start(0);
+        CHECK(d.bundle().empty());
+        CHECK(d.startNotice() == "The last project was not reopened because DriftOS stopped while loading it. You can "
+                                 "open it from the project list, as it was last saved.");
+
+        const auto file = dir / "Projects" / "Untitled.sixteen";
+        REQUIRE(d.open(file));
+        fs::rename(file, dir / "Projects" / "Elsewhere.sixteen");
+        fs::create_directories(dir / "System" / "resuming");
+        app::Document next(options);
+        next.start(0);
+        CHECK(next.startNotice() == "The last project was not reopened because DriftOS stopped while loading it.");
+        return;
+    }
+    std::ofstream(dir / "System" / "autosave" / "untitled" / "Untitled.sixteen" / "manifest.cbor") << "torn";
+    app::Document d(options);
+    d.start(0);
+    CHECK(tempo(d) == model::ProjectSettings {}.tempo);
+    CHECK(d.startNotice().starts_with("The last project did not open: "));
+    CHECK(d.startNotice().ends_with("It was never saved. Its copy is in the System/crashed folder of DriftOS's data."));
+    CHECK(fs::exists(dir / "System" / "crashed" / "resume.sixteen" / "manifest.cbor"));
+}
+
+TEST_CASE("document: unsaved changes that cannot be read back are named at the start", "[app][document][cut-off]")
+{
+    const auto dir = scratch("unreadable-recovery");
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        setTempo(d, 101);
+        REQUIRE(d.save());
+        setTempo(d, 157);
+        d.shutdown();
+    }
+    std::ofstream(dir / "System" / "autosave" / "Untitled.sixteen" / "manifest.cbor") << "torn";
+    app::Document d(config(dir));
+    d.start(0);
+    CHECK(tempo(d) == 101);
+    CHECK(d.startNotice() == "The unsaved changes of the last session could not be read.");
+}
+
+TEST_CASE("document: a stick pulled out while the recovery copy was replaced still brings the project back",
+          "[app][document][cut-off]")
+{
+    const auto dir = scratch("cut-off-in-copy");
+    const bool saved = GENERATE(false, true);
+    CAPTURE(saved);
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        if (saved)
+            REQUIRE(d.save());
+        setTempo(d, 138);
+        d.shutdown();
+    }
+    // AtomicWriter had moved the old copy out of the way and not yet put the new one there.
+    const auto copy = dir / "System" / "autosave" / (saved ? "" : "untitled") / "Untitled.sixteen";
+    REQUIRE(fs::exists(copy));
+    fs::rename(copy, copy.string() + ".bak");
+    app::Document d(config(dir));
+    d.start(0);
+    CHECK(tempo(d) == 138);
+    CHECK(d.bus().dirty());
+}
+
+TEST_CASE("document: unsaved changes keep their recovery copy when the project is renamed", "[app][document][cut-off]")
+{
+    const auto dir = scratch("rename-recovery");
+    const auto renamed = dir / "Projects" / "Renamed.sixteen";
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        setTempo(d, 101);
+        REQUIRE(d.save());
+        setTempo(d, 157);
+        d.frame(0, false);
+        fs::rename(d.bundle(), renamed);
+        d.moved(renamed);
+        bool done = false;
+        d.writeRecovery([&](const base::Result<void>& r) { done = r.ok(); });
+        REQUIRE(framesUntil(d, 100, [&] { return done; }));
+    }
+    app::Document d(config(dir));
+    d.start(0);
+    CHECK(d.bundle() == renamed);
+    CHECK(tempo(d) == 157);
+    CHECK(d.bus().dirty());
+}
+
+TEST_CASE("document: changes undone after their recovery copy do not come back", "[app][document][cut-off]")
+{
+    const auto dir = scratch("undone-recovery");
+    auto options = config(dir);
+    options.autosave = GENERATE(true, false);
+    const bool saved = GENERATE(true, false);
+    const int exit = GENERATE(0, 1, 2); // cut off, a signal, POWER
+    CAPTURE(options.autosave, saved, exit);
+    const double before = saved ? 101 : model::ProjectSettings {}.tempo;
+    {
+        app::Document d(options);
+        d.start(0);
+        if (saved)
+        {
+            setTempo(d, 101);
+            REQUIRE(d.save());
+        }
+        setTempo(d, 157);
+        bool done = false;
+        d.writeRecovery([&](const base::Result<void>& r) { done = r.ok(); });
+        if (exit == 0)
+            REQUIRE(framesUntil(d, 100, [&] { return done; }));
+        // At an exit the copy may still be in flight.
+        while (d.bus().dirty())
+            REQUIRE(d.bus().undo());
+        if (exit == 0)
+            d.frame(200, false);
+        else if (exit == 1)
+            d.shutdown();
+        else
+            REQUIRE(d.prepareStandby());
+    }
+    app::Document d(options);
+    d.start(0);
+    CHECK(tempo(d) == before);
+    CHECK_FALSE(d.bus().dirty());
+}
+
+TEST_CASE("document: the recovery copy an export asks for holds the plug-ins' states of now", "[app][document][cut-off]")
+{
+    const auto dir = scratch("write-recovery-states");
+    const bool written = GENERATE(true, false);
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        setTempo(d, 101);
+        d.setBeforeSave([&](const fs::path&) -> base::Result<void> { // PluginHost puts the states' ids in the project
+            setTempo(d, 120);
+            if (! written)
+                return base::Result<void>::failure("no room for a state");
+            return {};
+        });
+        std::optional<base::Result<void>> told;
+        d.writeRecovery([&](const base::Result<void>& r) { told = r; });
+        REQUIRE(framesUntil(d, 100, [&] { return told.has_value(); }));
+        CHECK(told->ok() == written);
+        d.setBeforeSave({});
+    }
+    app::Document d(config(dir));
+    d.start(0);
+    CHECK(tempo(d) == 120); // whatever a state's write said
+}
+
+TEST_CASE("document: writeRecovery puts the unsaved changes on the disk and then says so", "[app][document][cut-off]")
+{
+    const auto dir = scratch("write-recovery");
+    auto options = config(dir);
+    options.autosave = GENERATE(true, false); // the timed copies off: this one is asked for
+    const bool saved = GENERATE(true, false);
+    CAPTURE(options.autosave, saved);
+    const auto folder = dir / "System" / "autosave";
+    std::optional<base::Result<void>> told;
+    const auto done = [&](const base::Result<void>& r) { told = r; };
+    {
+        app::Document d(options);
+        d.start(0);
+        d.writeRecovery(done);
+        REQUIRE(told); // nothing unsaved: at once
+        CHECK(told->ok());
+        if (saved)
+        {
+            setTempo(d, 101);
+            REQUIRE(d.save());
+        }
+        setTempo(d, 157);
+
+        fs::remove_all(folder);
+        fs::create_directories(folder.parent_path());
+        std::ofstream(folder) << "a file where the autosave folder goes";
+        told.reset();
+        d.writeRecovery(done);
+        CHECK_FALSE(told); // from a later frame
+        REQUIRE(framesUntil(d, 100, [&] { return told.has_value(); }));
+        CHECK_FALSE(told->ok());
+        REQUIRE(fs::remove(folder));
+
+        told.reset();
+        d.writeRecovery(done);
+        CHECK_FALSE(told);
+        REQUIRE(framesUntil(d, 100, [&] { return told.has_value(); }));
+        CHECK(told->ok());
+
+        told.reset();
+        d.writeRecovery(done);
+        REQUIRE(told); // it is all there
+        CHECK(told->ok());
+    }
+    app::Document d(options);
+    d.start(0);
+    CHECK(d.bundle().empty() != saved);
+    CHECK(tempo(d) == 157);
+    CHECK(d.bus().dirty());
+}
+
+// A copy made while music plays rests between its pieces, and a drive may hold it up: whoever waited would stand still.
+TEST_CASE("document: writeRecovery does not wait for an older copy, it follows it", "[app][document][cut-off][slow-drive]")
+{
+    if (! slowdrive::Hold::works())
+        SKIP("the drive cannot be held up here");
+    const bool moving = GENERATE(false, true); // files are moved by the time the older copy is there
+    CAPTURE(moving);
+    const auto dir = scratch("write-recovery-behind");
+    const auto options = config(dir);
+    {
+        app::Document d(options);
+        d.start(0);
+        setTempo(d, 101);
+        d.frame(1000, false);
+        slowdrive::Hold drive;
+        double now = 1000 + 61'000;
+        for (int i = 0; i < 5000 && drive.waiting() == 0; ++i) // the timed copy: taken over some frames, then written
+        {
+            d.frame(now++, false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE(drive.waiting() == 1);
+        setTempo(d, 157);
+        int first = 0, second = 0;
+        d.writeRecovery([&](const base::Result<void>& r) { first += r.ok() ? 1 : 100; });
+        d.writeRecovery([&](const base::Result<void>& r) { second += r.ok() ? 1 : 100; });
+        for (int i = 0; i < 20; ++i)
+            d.frame(now++, false);
+        CHECK(first + second == 0);
+        CHECK(drive.waiting() == 1);
+        drive.release();
+        if (moving)
+        {
+            d.setFileEditInProgress(true);
+            const slowdrive::Hold during; // whoever writes among them is seen waiting
+            for (int i = 0; i < 200; ++i)
+            {
+                d.frame(now++, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            CHECK(slowdrive::Hold::waiting() == 0);
+            CHECK(first + second == 0);
+            d.setFileEditInProgress(false);
+        }
+        REQUIRE(framesUntil(d, now, [&] { return first != 0 && second != 0; }));
+        CHECK(first == 1);
+        CHECK(second == 1);
+    }
+    app::Document d(options);
+    d.start(0);
+    CHECK(tempo(d) == 157);
+    CHECK(d.bus().dirty());
+}
+
+TEST_CASE("document: a stick taken out soon after every start is no crash once the recovery copy was asked for",
+          "[app][document][cut-off]")
+{
+    const auto dir = scratch("write-recovery-watch");
+    const auto options = config(dir);
+    for (int session = 0; session < 4; ++session) // each well under Resume::kSettleMs
+    {
+        CAPTURE(session);
+        app::Document d(options);
+        d.start(0);
+        REQUIRE(tempo(d) == (session == 0 ? model::ProjectSettings {}.tempo : 100 + session));
+        setTempo(d, 101 + session);
+        bool done = false;
+        d.writeRecovery([&](const base::Result<void>& r) { done = r.ok(); });
+        REQUIRE(framesUntil(d, 100, [&] { return done; }));
+    }
+}
+
 TEST_CASE("document: a recovery copy waits longer while music plays, and is made once it stops", "[app][document]")
 {
     const auto dir = scratch("autosave-playing");
@@ -1166,7 +1651,7 @@ TEST_CASE("document: a SAVE while music plays is copied in pieces, and rests unt
         other->settings.tempo = 77;
         const auto path = d.projectsDir() / "Other.sixteen";
         REQUIRE(services::store::saveBundle(*other, path));
-        auto prepared = app::Document::readProject(path, d.projectsDir());
+        auto prepared = app::Document::readProject(path, d.projectFolders());
         REQUIRE(prepared);
         REQUIRE(d.applyOpen(std::move(prepared).value()));
         CHECK(tempo(d) == 77);

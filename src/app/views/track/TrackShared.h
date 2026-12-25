@@ -100,6 +100,7 @@ void registerEffects(UiRouter&, Shared&);
 void registerPluginFreeze(UiRouter&, Shared&);
 void registerPlugins(UiRouter&, Shared&);
 void registerPluginPage(UiRouter&, Shared&); // the PLUGIN page and a PLUGIN track's encoders (PluginPage.cpp)
+void exportSlink(Shared&); // plugin.slinkExport: the selected Slink's own line as steps (SlinkExport.cpp)
 void registerBrowse(UiRouter&, Shared&);
 void registerMotion(UiRouter&, Shared&);
 void registerPluginClips(UiRouter&, Shared&);

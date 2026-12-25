@@ -86,7 +86,7 @@ constexpr InputChoice decode(int code) noexcept
     return c;
 }
 
-// External Synth AUDIO IN (track.synthInput): the unit's INPUT 1-2 played through the track, as THRU plays them.
+// EXTERNAL MIDI's AUDIO IN (track.synthInput): the unit's INPUT 1-2 played through the track, as THRU plays them.
 //   0 OFF, 1 IN 1-2 (stereo: LINE IN L/R), 2 IN 1 (mono: LINE IN L on both sides), 3 IN 2 (mono: LINE IN R)
 inline constexpr int kSynthInputOff = 0, kSynthInputStereo = 1, kSynthInputIn1 = 2, kSynthInputIn2 = 3;
 inline constexpr int kSynthInputMax = kSynthInputIn2;

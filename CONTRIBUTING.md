@@ -3,16 +3,14 @@
 Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in this repository to discuss larger changes.
 
 - **Bugs:** open an issue here with the app version, the platform (SP-16 or Linux), and steps to reproduce it.
-  For an SP-16 report, attach `bootmenu.log` from the stick. It includes the app's output.
+  For an SP-16 report, attach `data/bootmenu/log.txt` from the stick (`bootmenu.log` up to 0.0.7). It includes the app's output.
 - **Pull requests:** small, focused changes with tests are easiest to review. Pushes to `main` and `v2/**` branches
   and pull requests run lint, the CLAP SDK check, focused app, plug-in and sync tests, boot smoke tests, a Linux
   Release build, and the unit build and stick packager. Headless CI also checks project recovery, interchange,
   audio files and queue counters. The stick job checks the executable and runs selected OS, panel and codec tests
   under QEMU with a Cortex-A9 CPU. Version tags and manual runs add the full host and ARM test suites.
-  The desktop Setup matrix runs on pull requests, `main`, version tags and manual runs. In the sanitizer builds
-  (`linux-gcc`, `headless`), a sanitizer report fails the test that triggers it. For local unit checks,
-  run `scripts/unit-build.sh`
-  followed by `scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke`.
+  In the sanitizer builds (`linux-gcc`, `headless`), a sanitizer report fails the test that triggers it. For local
+  unit checks, run `scripts/unit-build.sh` followed by `scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke`.
 - **Audio thread:** new audio-path code adds a benchmark under `tests/bench/` and stays within its time budget. No
   allocation, locks or I/O on the audio thread: the tests and `tools/lint/rt-lint.py` check this.
 - **Modules:** a module only depends on the modules below it (`tools/lint/check-deps.py`). New screens, effects and
@@ -35,61 +33,72 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 2. Verify the ZIP and the single ARM `.clap` inside it. Record both SHA-256 digests, the version, tag,
    asset name and documentation folder in [the bundle manifest](tools/bundled-plugins.tsv).
    Verify the license file too. A separate notices file needs its own digest in the final column.
+   Add the version and the `.clap` digest to [the list of shipped versions](tools/shipped-plugins.tsv) and never remove a
+   line from it: the launcher tells its own copies on a stick from the user's by it.
    If the release renames its `.clap` or its documentation folder, add each old file to
    [the list of retired files](tools/retired-plugins.tsv) with its replacement: one line for every released version
-   whose SHA-256 you can verify. Setup keeps an unlisted version unless it installed that file or `PLUGINS.txt` on the
-   stick identifies it. Add the old `.clap` name to `kRetiredFiles` in `src/plugin/scan/Scanner.cpp`. Check that the
-   new ZIP contains every replacement you list.
+   whose SHA-256 you can verify. The packager refuses a ZIP that holds both, and copies of DriftOS Setup already
+   installed read the list from older ZIPs. Add the old `.clap` name to `kRetiredFiles` in `src/plugin/scan/Scanner.cpp`.
 3. Update the [release table](README.md#install-clap-plug-ins) and any affected license references.
    For roster changes, check chapters 01 and 05 and the summary table in [Quest](docs/quest/README.md)
    and the [web manual](docs/quest/index.html). Keep the release and development lists distinct.
 4. Run `python3 tests/unit/app/test_stick_package.py` and package a matching unit executable with
-   `scripts/stick-package.sh`. Check `driftos-data/driftos-docs/PLUGINS.txt` inside the stick ZIP
+   `scripts/stick-package.sh`. Check `PLUGINS.txt` in the `-docs.zip` and `app/LICENSES.txt` in the ZIP
    against the downloaded binaries and notices.
 
 ## Before tagging a release
 
+A release needs `boot/autoexec.bin` made from the current `boot/`, and that takes the unit's key. The tag's run stops
+without it. [How to make it](boot/README.md#build-autoexecbin)
+
 1. Check the version in `CMakeLists.txt` and the intended tag suffix. Run `scripts/stick-package.sh --identity`
-   with that suffix in `SP16_RELEASE_SUFFIX`. Compare the README, both versions of Quest, the Setup guide and
+   with that suffix in `SP16_RELEASE_SUFFIX`. Compare the README, both versions of Quest, the manual and
    the download links with the candidate. Keep development builds and published versions distinct. Leave
    screenshot captions tied to the revisions that produced them.
 2. Record the candidate commit SHA. In GitHub Actions, run the **ci** workflow manually on its branch.
 3. Check `gh run view RUN_ID --json headSha,event,conclusion` for that run. Confirm the exact SHA,
-   a `workflow_dispatch` event and a successful result, including the full host and ARM suites and Setup.
+   a `workflow_dispatch` event and a successful result, including the full host and ARM suites.
    A branch push runs a smaller set of tests.
-4. Extract the run’s **stick-package** artifact and verify its versioned checksum file. Compare the ZIP’s
-   `INSTALL.txt` and `PLUGINS.txt` with the candidate docs and [manifest](tools/bundled-plugins.tsv).
-   Check both ISC notices in the stick ZIP and the standalone executable’s `driftos-<version>-lv2-notices.txt`.
+4. Extract the run’s **stick-package** artifact and verify its versioned checksum file. Its ZIP must not be a
+   `-without-launcher.zip`: that run found `boot/autoexec.bin` missing or old, and the tag's would stop. Compare
+   `INSTALL.txt` and `PLUGINS.txt` in the `-docs.zip` with the candidate docs and [manifest](tools/bundled-plugins.tsv).
+   Check both ISC notices in the ZIP's `app/LICENSES.txt` and the standalone executable’s `driftos-<version>-lv2-notices.txt`.
    The manual run uses the base version. The tag workflow supplies any `-alpha` or `-experimental` suffix.
 5. Tag the verified commit by SHA. If the candidate changes, run the checks again before tagging.
    Wait for the tag workflow to finish release packaging and create the draft.
 
-## Release requirement: DriftOS Setup
+## What a release contains
 
-Every new sampler release (including previews) must ship the desktop Setup applications alongside the stick ZIP:
+Every new sampler release, including previews, has exactly four files. More files confused people.
 
-- `DriftOS-Setup-macOS-universal.zip` (Intel and Apple Silicon in one app)
-- `DriftOS-Setup-Windows-x64.exe`
-- `DriftOS-Setup-Linux-x64.tar.gz`
-
-Each one carries the stick ZIP from the same run and must install it with no network. Beside them the release holds
-only these files:
-
-- `driftos-<version>-stick.zip`
-- `driftos-<version>.sha256` (checksums for every other file). Setup skips a release without it.
+- `driftos-<version>.zip`, the one file people need. [The release ZIP](docs/release-zip.md) says what is in it. It has to
+  work in two ways: unpacked onto an empty stick, and unopened in the folder `updates` of a stick in use. So nothing goes
+  into it that DriftOS does not need to run, no manual, and never a folder that can hold a user's files, like
+  `PIONEER DJ SAMPLER` or `data`. The packager refuses anything else in every build, and
+  `scripts/stick-package.sh --check-zip <zip>` does again before a release.
+- `driftos-<version>-docs.zip`: the manual, `INSTALL.txt`, the plug-ins' manuals and the audio check. For the computer, not
+  for the stick.
 - `driftos-<version>-source.tar.gz`. The sampler's Web Display and `INSTALL.txt` link to it.
+- `driftos-<version>.sha256`, the checksums of the other three.
 
-The boot menu's source archive is only in the boot menu's own release, which `BOOTMENU.txt` on every stick links to.
-Never delete a boot menu release that a published DriftOS stick has pinned in `tools/bundled-bootmenu.tsv`.
+DriftOS never writes to its own folder in `apps`, because an update replaces all of it. When `boot/` changes, raise
+`LAUNCHER_VERSION` ([why](boot/README.md#build-autoexecbin)).
 
-The tag's CI builds and tests these downloads and blocks the draft release if any are missing. The standalone
-executable, its notices and the boot menu files stay in the run's **stick-package** artifact. Run the
-[installer tests](tools/driftos-setup/README.md#maintenance) when changing the installer or stick package layout.
-Before publishing, check the draft contains exactly those six files, test fresh and populated disposable sticks,
-verify interrupted-update recovery and boot on real SP-16 hardware, and document platform signing status.
-Keep the [Quest Markdown manual](docs/quest/README.md), [web manual](docs/quest/index.html), and generated stick
-`INSTALL.txt` aligned with the Setup workflow. Do not publish an incomplete asset set or silently fall back to
-replacing entire folders.
+The launcher's source is `boot/` in the source archive. The sticks up to 0.0.7 carry an earlier boot menu, whose source is
+in its own release, as `BOOTMENU.txt` on those sticks says. Never delete a boot menu release.
+
+The tag's CI builds and tests the ZIPs and creates the draft release. The standalone
+executable and its notices stay in the run's **stick-package** artifact.
+Before publishing, check the draft contains exactly those four files. Follow the README's steps for a new stick
+and for an update on disposable sticks, and boot both on real SP-16 hardware.
+Keep the [README steps](README.md#run-on-the-sp-16), the [manual](docs/manual/Manual.md), the
+[Quest Markdown manual](docs/quest/README.md), the [web manual](docs/quest/index.html) and the generated
+`INSTALL.txt` aligned.
+
+DriftOS Setup, the desktop installer that came with 0.0.7 and earlier releases, is no longer built or shipped. Its
+[source](tools/driftos-setup/README.md) stays in the repository, and CI still runs its file safety tests, because people
+still have copies. Those refuse later ZIPs before they write anything. Say so in the notes of the next release:
+an old copy offers the new version and then refuses it.
 
 ## License of contributions
 

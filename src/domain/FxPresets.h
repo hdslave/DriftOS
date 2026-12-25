@@ -6,7 +6,7 @@
 //             option and knob of the slot kind's knob set, knobs as steps of their grid (the SYNC grid while SYNC is
 //             on), so a preset means the same values on an insert and on a bus slot whose grids differ (a step
 //             beyond the slot's grid is clamped to it). The payload is what a user preset file keeps (presets::
-//             PresetFiles under <data>/Presets/FX/<family>/, id member "effect") and the snapshot a slot's
+//             PresetFiles, one folder per family, id member "effect") and the snapshot a slot's
 //             PresetMark compares with to say it was modified.
 //   factory   each effect's bundled presets (a few per effect, made here): a payload of the keys they set, applied
 //             over the slot kind's defaults; on a SEND slot they leave MIX at its default (send effects run fully
@@ -42,7 +42,6 @@ struct FxFactoryPreset
     std::string_view payload; // the keys it sets, without the "fx-v1;effect=…" head (fxPresetPayload's form)
 };
 
-inline constexpr std::string_view kFxPresetsFolder = "FX";      // <data>/Presets/FX
 inline constexpr std::string_view kFxPresetIdMember = "effect"; // the preset file's id member
 
 // The family of an effect type ("" for OFF and PLUGIN: no built-in presets).

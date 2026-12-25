@@ -16,7 +16,7 @@
 // The place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill, no dashes.
 //   - First tap / rotary focus binds the strip to the focused item (UI-223, UID-155), the second tap or a push opens
 //     it; BACK from a module page returns with the focus on that module (UI-009).
-//   - Opened: focus on BROWSE (SAMPLE, UI-222), SAMPLING/EDIT (THRU), SELECT CH (MIDI / AS-1), SELECT PLUGIN (PLUGIN,
+//   - Opened: focus on BROWSE (SAMPLE, UI-222), SAMPLING/EDIT (THRU), SELECT CH (EXTERNAL MIDI), SELECT PLUGIN (PLUGIN,
 //     freesp16 PR #16: the PLUGIN card names the track's CLAP instrument, view plugin.select; SELECT PLUGIN opens the
 //     list. The card opens the PLUGIN page or the list for an empty slot. It binds the encoders to
 //     the plug-in's parameters, gui/screens/plugin/PluginKnobs.h. PRESETS, left of SELECT
@@ -31,7 +31,7 @@
 //     its own, the sample's name follows in text-3) ends in a pencil. A tap on the row, or the rotary on it (after the
 //     MUTE MODE button) and a push, opens the TRACK NAME dialog (≤ 16 characters, empty = the sample's name again;
 //     the view track.name, one undo step). Every track type has the row.
-//   - MIDI FX (MIDI, AS-1 and PLUGIN tracks, the view midiFx.slots): the SEQUENCE card leaves room for three tiles
+//   - MIDI FX (EXTERNAL MIDI and PLUGIN tracks, the view midiFx.slots): the SEQUENCE card leaves room for three tiles
 //     MIDI FX1–FX3 (the slot's effect and its values in short; BYPASS; OFF while the current pattern plays the steps
 //     dry). The first tap binds the strip to the slot's values (gui/screens/midifx/MidiFxKnobs.h), the second opens the
 //     MIDI FX page on that slot (midiFx.select, track.midiFx); BYPASS mode: a tap toggles the slot's bypass.
@@ -92,21 +92,22 @@ namespace env = ::params::display::ampenv;
 using Kind = hal::ControlEvent::Kind;
 using Thumb = ModuleCardModel::Thumb;
 constexpr int kCardSlots = base::kKnobs + 1; // the places across the row
-// The cards of a chain: one per place, and one more for the External Synth row, whose CC1–CC4 share a place (2 × 2).
+// The cards of a chain: one per place, and one more for the EXTERNAL MIDI row, whose CC1–CC4 share a place (2 × 2).
 constexpr int kCards = kCardSlots + 1;
 constexpr float kMixerFloorDb = -60.0f;
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
-constexpr RectF kSequence {32, 448, 1216, 88}, kMotion {32, 544, 1216, 64};
-// With MIDI FX: SEQUENCE on the left, the three MIDI FX tiles on its right (8 lpx apart).
-constexpr RectF kSequenceMidiFx {32, 448, 568, 88};
+constexpr RectF kSequenceRow{32, 448, 1216, 88}, kMotion{32, 544, 1216, 64};
+constexpr RectF kSequence{32, 448, 1016, 88}, kGenerate{1056, 448, 192, 88};
+// With MIDI FX: SEQUENCE and GENERATE on the left, the three MIDI FX tiles on their right (8 lpx apart).
+constexpr RectF kSequenceMidiFx{32, 448, 416, 88}, kGenerateMidiFx{456, 448, 144, 88};
 constexpr int kMidiFxSlots = params::midifx::kSlots;
 constexpr RectF midiFxTile(int slot) noexcept
 {
     return {608 + 216 * static_cast<float>(slot), 448, 208, 88};
 }
 constexpr RectF kSynthPreset {156, 168, 284, 32};
-// Four devices fit the card (8 lpx inside its edges; three on the External Synth row, synthCardRect). Only the top-left grip starts a reorder.
+// Four devices fit the card (8 lpx inside its edges; three on the EXTERNAL MIDI row, midiCardRect). Only the top-left grip starts a reorder.
 constexpr float kChipWidth = 118, kChipHeight = ModuleCard::kThumbH, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
 constexpr float kChipGripWidth = 74, kChipGripHeight = 44;
 // A finger on the SP-16's resistive panel wanders while it rests and as it lifts, and the unit reports every move of
@@ -121,9 +122,9 @@ constexpr RectF kMuteModeHit {448, 160, 128, 48};
 // The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
 // the hit area reaches down to the separator (the MUTE MODE button's hit area, checked first, keeps its overlap).
 constexpr RectF kNameRow {28, 208, 544, 32}, kNameHit {24, 206, 552, 48};
-// External Synth: AUDIO IN (track.synthInput) under MUTE MODE at the name row's right end; the row ends before it.
+// EXTERNAL MIDI: AUDIO IN (track.synthInput) under MUTE MODE at the name row's right end; the row ends before it.
 constexpr RectF kAudioIn {456, 210, 112, 28}, kAudioInHit {448, 208, 128, 44};
-constexpr RectF kNameRowSynth {28, 208, 412, 32}, kNameHitSynth {24, 206, 420, 48};
+constexpr RectF kNameRowMidi {28, 208, 412, 32}, kNameHitMidi {24, 206, 420, 48};
 constexpr RectF actionRect(int slot) noexcept
 {
     return {kActionX[slot], 168, 160, 72};
@@ -134,9 +135,12 @@ constexpr StripSpec kPlaybackStrip {"PLAYBACK",
                                     {"playback.pitch", "playback.start", "playback.loopStart", "playback.length",
                                      "playback.loop", "track.triggerMode"}};
 // The SEQUENCE card puts the track's trig PROBABILITY (seq.probability) on knob 6, where users' notes on the custom
-// stock firmware place trig chance (its 6th encoder); a held step locks that step's chance instead.
+// stock firmware place trig chance (its 6th encoder). With a step held knob 6 is that step's chance on every card
+// (from mtslp's openSP): 0–100 %, then the pass conditions (1ST, !1ST, 1:2 … 8:8). SHIFT keeps the card's own knob 6.
 constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
     kSeqStrip {"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
+    kGenerateStrip {"GENERATE",
+                    {"seq.gen.on", "seq.gen.style", "seq.gen.feel", "seq.gen.roll", "seq.gen.woggle", "seq.gen.route"}},
     kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kNoteStrip {"NOTE", {"chords.lock", "chords.set", "chords.transpose", "chords.invert",
                                          "chords.voices", "chords.strum"}};
@@ -147,7 +151,7 @@ constexpr std::array<ColumnSpec, base::kKnobs> kChordColumns {{
 }};
 constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}}, kEditStrip {"SAMPLING/EDIT", {}},
     kSelectChStrip {"SELECT CH", {}}, kAs1BankStrip {"BANK SELECT", {}}, kAs1ProgStrip {"PROG CHANGE", {}},
-    // The MIDI track's BANK SELECT / PROG CHANGE values (midi.*)
+    // BANK SELECT / PROG CHANGE of every other synth preset (midi.*)
     kBankStrip {"BANK SELECT", {"midi.bankMsb", "midi.bankLsb", "", "", "", ""}},
     kProgStrip {"PROG CHANGE", {"midi.program", "", "", "", "", ""}},
     kScaleStrip {"SET SCALE", {"midi.scale.area", "", "midi.scale.root", "", "", ""}},
@@ -157,8 +161,8 @@ constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}
     // The plug-in's encoders' page (PluginKnobs::strip, bound in its place).
     kPluginStrip {"PLUGIN", {}}, kSelectPluginStrip {"SELECT PLUGIN", {}}, kPresetsStrip {"PRESETS", {}},
     kMuteModeStrip {"MUTE MODE", {"track.muteMode", "", "", "", "", ""}}, kNameStrip {"TRACK NAME", {}},
-    // External Synth AUDIO IN: OFF, IN 1-2 (stereo), IN 1 or IN 2 (mono) played through the track, and that audio's
-    // level, pan, send and output (the MIXER screen shows an External Synth's MIDI MIXER, CC7 / CC10 / CC91, instead).
+    // EXTERNAL MIDI's AUDIO IN: OFF, IN 1-2 (stereo), IN 1 or IN 2 (mono) played through the track, and that audio's
+    // level, pan, send and output (while it is OFF the MIXER screen has the MIDI MIXER, CC7 / CC10 / CC91, instead).
     kAudioInStrip {"AUDIO IN", {"track.synthInput", "track.volume", "track.pan", "send.amount", "track.output", ""}},
     // THRU SOURCE: LINE IN (stereo, L, R, L+R) or a USB interface's pair / channel.
     kSourceStrip {"SOURCE", {"track.input", "", "", "", "", ""}};
@@ -213,25 +217,25 @@ constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Instrument, "track.plu
 // row, starts that much earlier and is that much wider.
 constexpr float kMixerW = 112, kMixerFreed = 160 - kMixerW;
 
-// An External Synth track's cards: NOTE, CC1–CC4 (2 × 2 in one block), DEVICE CHAIN (three devices wide), MIDI MIXER,
+// An EXTERNAL MIDI track's cards: NOTE, CC1–CC4 (2 × 2 in one block), DEVICE CHAIN (three devices wide), MIDI MIXER,
 // LFO. While AUDIO IN plays, the regular MIXER (the track's own level and meters) takes MIDI MIXER's place.
-constexpr std::array<Card, kCards> kSynthCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMidiMixer, kLfo};
-constexpr std::array<Card, kCards> kSynthAudioCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMixer, kLfo};
-constexpr int kSynthRackCard = 5;
-// Where each of kSynthCards is drawn. NOTE keeps place 0, MIXER starts at place 5 and LFO fills the rest of the row;
+constexpr std::array<Card, kCards> kMidiCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMidiMixer, kLfo};
+constexpr std::array<Card, kCards> kMidiAudioCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMixer, kLfo};
+constexpr int kMidiRackCard = 5;
+// Where each of kMidiCards is drawn. NOTE keeps place 0, MIXER starts at place 5 and LFO fills the rest of the row;
 // between them the DEVICE CHAIN shows three devices (kChipPitch) and CC1–CC4 take the room left, 2 × 2 tiles 8 lpx apart.
-constexpr float kSynthChainW = 2 * ModuleCard::kInset + 2 * kChipPitch + kChipWidth;
-inline RectF synthCardRect(int card) noexcept
+constexpr float kMidiChainW = 2 * ModuleCard::kInset + 2 * kChipPitch + kChipWidth;
+inline RectF midiCardRect(int card) noexcept
 {
     constexpr float gap = ModuleCard::gap(true);
     const auto note = ModuleCard::rect(0, true), mixer = ModuleCard::rect(5, true), last = ModuleCard::rect(6, true);
-    const float ccX = note.right() + gap, chainX = mixer.x - gap - kSynthChainW, ccW = chainX - gap - ccX;
+    const float ccX = note.right() + gap, chainX = mixer.x - gap - kMidiChainW, ccW = chainX - gap - ccX;
     switch (card)
     {
     case 0:
         return note;
-    case kSynthRackCard:
-        return {chainX, note.y, kSynthChainW, note.h};
+    case kMidiRackCard:
+        return {chainX, note.y, kMidiChainW, note.h};
     case 6:
         return {mixer.x, mixer.y, kMixerW, mixer.h};
     case 7:
@@ -246,10 +250,10 @@ inline RectF synthCardRect(int card) noexcept
     }
 }
 
-// By v1's track mode (TrackInfo trackMode: Sample 0, Midi 1, Thru 2, Instrument 3, Plugin 4), then an External Synth
-// on another synth preset (the MIDI track's header, the External Synth's cards).
-constexpr int kModes = 5, kSynthMidiChain = kModes, kAs1AudioChain = kModes + 1, kSynthMidiAudioChain = kModes + 2;
-constexpr Chain kChains[kModes + 3] = {
+// By v1's track mode (TrackInfo trackMode: Sample 0, External MIDI 1, Thru 2, Plugin 4). An EXTERNAL MIDI track has
+// four: with the TORAIZ AS-1's header (its bank and program names) or not, and with AUDIO IN playing or not.
+constexpr int kModes = 5, kAs1Chain = 3, kAs1AudioChain = kModes, kMidiAudioChain = kModes + 1;
+constexpr Chain kChains[kModes + 2] = {
     // Sample
     {{kPlayback, kAmp, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNoCard},
      0b10011,
@@ -259,9 +263,10 @@ constexpr Chain kChains[kModes + 3] = {
       Action {AK::Button, "BROWSE", "track.browse", {}, &kBrowseStrip},
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      2},
-    // Midi
-    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo, kNoCard},
-     0b011111,
+    // External MIDI. CC1–CC4 are 2 × 2 tiles beside a three-device DEVICE CHAIN: it holds the inserts AUDIO IN plays
+    // through (midiCardRect).
+    {kMidiCards,
+     0,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
       Action {AK::Value, "BANK SELECT", "midi.bankSelect", "M000 L000", &kBankStrip},
@@ -276,9 +281,8 @@ constexpr Chain kChains[kModes + 3] = {
       Action {AK::Toggle, "SOFT LIMITER", {}, {}, &kLimiterStrip, "project.softLimiter"},
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      3},
-    // Instrument (AS-1 profile, MID-060). CC1–CC4 are 2 × 2 tiles beside a three-device DEVICE CHAIN: it holds the
-    // inserts AUDIO IN plays through (synthCardRect).
-    {kSynthCards,
+    // External MIDI on the TORAIZ AS-1 preset (MID-060)
+    {kMidiCards,
      0,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -295,17 +299,8 @@ constexpr Chain kChains[kModes + 3] = {
       Action {AK::Button, "SELECT PLUGIN", "plugin.select", {}, &kSelectPluginStrip},
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      2},
-    // External Synth, another synth preset: the MIDI track's header
-    {kSynthCards,
-     0,
-     true,
-     {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
-      Action {AK::Value, "BANK SELECT", "midi.bankSelect", "M000 L000", &kBankStrip},
-      Action {AK::Value, "PROG CHANGE", "midi.progChange", "000", &kProgStrip},
-      Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
-     0},
-    // External Synth (AS-1 profile) while AUDIO IN plays: the regular MIXER in MIDI MIXER's place.
-    {kSynthAudioCards,
+    // External MIDI on the AS-1 preset while AUDIO IN plays: the regular MIXER in MIDI MIXER's place.
+    {kMidiAudioCards,
      0,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -313,8 +308,8 @@ constexpr Chain kChains[kModes + 3] = {
       Action {AK::Value, "PROG CHANGE", "as1.progChange", "P01", &kAs1ProgStrip},
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
-    // External Synth, another synth preset, while AUDIO IN plays.
-    {kSynthAudioCards,
+    // External MIDI while AUDIO IN plays.
+    {kMidiAudioCards,
      0,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -323,7 +318,7 @@ constexpr Chain kChains[kModes + 3] = {
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
 };
-constexpr std::string_view kTypeBadges[kModes] = {"SMPL", "MIDI", "THRU", "SYNTH", "PLUG"};
+constexpr std::string_view kTypeBadges[kModes] = {"SMPL", "MIDI", "THRU", "", "PLUG"};
 constexpr int modeIndex(int mode) noexcept
 {
     return mode >= 0 && mode < kModes ? mode : 0;
@@ -337,9 +332,11 @@ constexpr int kAs1Programs = 99;
 // The rotary visits the available header controls, actions, cards and sequence controls in screen order.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
               kNameItem = kMuteItem + 1, kSynthItem = kNameItem + 1, kFreezeItem = kSynthItem + 1,
-              kAudioInItem = kFreezeItem + 1, kMidiFx0 = kAudioInItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
-constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, kAudioInItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8,
-                               9, 10, 11, kSeqItem, kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
+              kAudioInItem = kFreezeItem + 1, kGenerateItem = kAudioInItem + 1, kMidiFx0 = kGenerateItem + 1,
+              kLastItem = kMidiFx0 + kMidiFxSlots - 1;
+constexpr int kFocusOrder[] = {
+    kFreezeItem, kMuteItem,     kNameItem, kAudioInItem, kSynthItem,   0,          1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    kSeqItem,    kGenerateItem, kMidiFx0,  kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner, public HoldOwner
 {
@@ -349,8 +346,8 @@ public:
         if (host_ != nullptr)
         {
             mode_ = trackMode(*host_, host_->state().selectedTrack);
-            as1_ = mode_ == 3 && usesAs1(*host_);
-            audio_ = mode_ == 3 && audioIn(host_->state().selectedTrack) != 0;
+            as1_ = usesAs1(*host_);
+            audio_ = mode_ == kExternalMidi && audioIn(host_->state().selectedTrack) != 0;
             focus_ = returnFocus();
             settleFocus();
             if (rackFocused()) // BACK from the rack: the selector resumes on the device it opened
@@ -370,8 +367,8 @@ public:
         const auto& p = ctx.palette;
         const int t = h.state().selectedTrack;
         const int mode = trackMode(h, t);
-        const bool as1 = mode == 3 && usesAs1(h);
-        const bool audio = mode == 3 && audioIn(t) != 0; // AUDIO IN swaps MIDI MIXER for the regular MIXER
+        const bool as1 = usesAs1(h);
+        const bool audio = mode == kExternalMidi && audioIn(t) != 0; // AUDIO IN swaps MIDI MIXER for the regular MIXER
         if (mode != mode_ || as1 != as1_ || audio != audio_)
         {
             const bool modeChanged = mode != mode_;
@@ -399,17 +396,17 @@ public:
         const auto lockMask = lockedCards();
         drawnMixerLevel_ = mixerLevel();
         drawnMidi_ = h.feeds().midi(t);
-        if (hasRack())
-            fxFrame(ctx.nowMs); // ANIMATED FX ICONS: this frame's poses of the FX cards' icons
+        fxFrame(ctx.nowMs); // ANIMATED FX ICONS: this frame's poses of the FX cards' icons
         for (int s = 0; s < kCards; ++s)
             if (drawsCard(s))
                 ModuleCard::draw(dl, ctx, card(s, colour, lockMask));
         for (int s = 0; s < kCardSlots - 1; ++s)
             if (c.links & (1u << s))
                 ModuleCard::connector(dl, ctx, s, compactCards());
-        if (hasRack())
-            drawRack(dl, ctx, colour);
+        drawRack(dl, ctx, colour);
         sequence(dl, ctx, c.sequence);
+        if (c.sequence)
+            generate(dl, ctx, colour);
         if (const auto* v = midiFx())
         {
             drawnMidiFx_ = v->changes + 1;
@@ -423,10 +420,10 @@ public:
     {
         if (host_ == nullptr)
             return false;
-        if (hasRack() && fxDirty(nowMs))
+        if (fxDirty(nowMs))
             return true;
         const auto& st = host_->state();
-        if (mode_ == 3 && (audioIn(st.selectedTrack) != 0) != audio_)
+        if (mode_ == kExternalMidi && (audioIn(st.selectedTrack) != 0) != audio_)
             return true; // AUDIO IN turned on or off: MIXER and MIDI MIXER swap
         const auto& feeds = host_->feeds();
         const auto& level = feeds.track(st.selectedTrack);
@@ -443,6 +440,20 @@ public:
     }
 
     // --- StripOwner: the focused card's encoders ---------------------------------------------------------------
+    const StripSpec* heldStrip() const override
+    {
+        if (! chanceHeld())
+            return nullptr;
+        if (heldSource_ != boundStrip_) // the shell binds a new strip object
+        {
+            heldSource_ = boundStrip_;
+            heldIndex_ ^= 1u;
+        }
+        auto& strip = heldStrips_[heldIndex_];
+        strip = boundStrip_ != nullptr ? *boundStrip_ : kSeqStrip;
+        strip.columns[kChanceColumn] = kProbability;
+        return &strip;
+    }
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
         if (boundStrip_ == &kNoteStrip)
@@ -455,6 +466,15 @@ public:
     }
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
+        if (column0 == kChanceColumn && chanceHeld())
+        {
+            const int step = state().heldPatternStep();
+            float lock = 0;
+            c.locked = c.locked || host_->values().lockOf(kCondition, state().trackScope(), step, lock);
+            chanceText(chanceOf(step), chanceText_);
+            c.valueText = chanceText_.view();
+            return;
+        }
         if (boundStrip_ == &kNoteStrip && host_ != nullptr)
         {
             if (const auto* v = host_->viewAs<ChordView>("chords"))
@@ -479,6 +499,11 @@ public:
     }
     bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
     {
+        if (column0 == kChanceColumn && chanceHeld())
+        {
+            turnChance(detents);
+            return true;
+        }
         if (boundStrip_ == &kNoteStrip && host_ != nullptr)
             return host_->command({"chords.edit", static_cast<int>(ChordAction::MenuTurn), column0, detents});
         if (boundStrip_ == &amp::kStrip && host_ != nullptr)
@@ -522,21 +547,23 @@ public:
         const float x = touch::x(e), y = touch::y(e);
         if (e.value == touch::kDown)
             rackTouch_ = {}; // each touch starts afresh
-        if (rackTouch_.active || (hasRack() && e.value == touch::kDown && contains(rackRect(), x, y)))
+        if (rackTouch_.active || (e.value == touch::kDown && contains(rackRect(), x, y)))
             return touchRack(e.value, x, y);
         if (e.value != touch::kDown)
             return false;
         for (int i = 0; i <= kLastItem; ++i)
             if (frozenHeld(i) && contains(itemRect(i), x, y))
             {
-                host_->showToast(i == kSeqItem || isNoteCard(i) || i >= kMidiFx0 ? "Unfreeze to edit the notes"
-                                                                                   : "Unfreeze to edit the instrument");
+                host_->showToast(i == kSeqItem || isNoteCard(i) || i >= kGenerateItem
+                                     ? "Unfreeze to edit the notes"
+                                     : "Unfreeze to edit the instrument");
                 return true;
             }
             else if (focusable(i) && contains(itemRect(i), x, y))
             {
-                // The AUTOMATION bar and the name row (its dialog) open on the first tap.
-                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kSynthItem && i != kFreezeItem;
+                // GENERATE, the AUTOMATION bar and the name row (its dialog) open on the first tap.
+                const bool card = i >= kCard0 && i != kGenerateItem && i != kMotionItem && i != kNameItem &&
+                                  i != kSynthItem && i != kFreezeItem;
                 if (toggleBypass(i, state().shift))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
@@ -555,7 +582,7 @@ public:
 private:
     static inline int s_returnFocus = -1; // rt-ok: message thread; the module page opened last (BACK lands on it)
     // rt-ok: message thread. That item's card id when it is a card: a track picked on the page may lay its cards out
-    // differently (an External Synth's MIDI MIXER and DEVICE CHAIN sit at other indexes), so BACK finds the card by id.
+    // differently (an EXTERNAL MIDI track's MIXER and DEVICE CHAIN sit at other indexes), so BACK finds the card by id.
     static inline std::string_view s_returnCard {};
 
     static void rememberReturn(int item, std::string_view card = {}) noexcept
@@ -593,28 +620,26 @@ private:
 
     const Chain& chain() const noexcept
     {
-        if (mode_ != 3)
+        if (mode_ != kExternalMidi)
             return kChains[modeIndex(mode_)];
         if (host_ != nullptr && audioIn(state().selectedTrack) != 0) // AUDIO IN plays: the regular MIXER
-            return kChains[as1_ ? kAs1AudioChain : kSynthMidiAudioChain];
-        return kChains[as1_ ? modeIndex(mode_) : kSynthMidiChain];
+            return kChains[as1_ ? kAs1AudioChain : kMidiAudioChain];
+        return kChains[as1_ ? kAs1Chain : kExternalMidi];
     }
-    // The MIXER card shows the MIDI mixer (a MIDI track, an External Synth without AUDIO IN), else the track's meters.
+    // The MIXER card shows the MIDI mixer (an EXTERNAL MIDI track without AUDIO IN), else the track's meters.
     bool midiMix() const noexcept
     {
         const auto& cards = chain().cards;
-        return mode_ == 1 ||
-               std::any_of(cards.begin(), cards.end(), [](const Card& cd) { return cd.strip == &kMidiMixStrip; });
+        return std::any_of(cards.begin(), cards.end(), [](const Card& cd) { return cd.strip == &kMidiMixStrip; });
     }
     UiState& state() const noexcept { return host_->state(); }
     bool compactCards() const noexcept { return ! chain().cards[kCardSlots - 1].id.empty(); }
-    bool hasRack() const noexcept { return mode_ == 0 || mode_ == 2 || mode_ == 3 || mode_ == kPluginMode; }
     // The DEVICE CHAIN: its card (kCard0 + rackCard() is its item) and the first of the three places it spans.
-    int rackCard() const noexcept { return mode_ == 3 ? kSynthRackCard : 2; }
+    int rackCard() const noexcept { return mode_ == kExternalMidi ? kMidiRackCard : 2; }
     RectF rackRect() const noexcept
     {
-        if (mode_ == 3)
-            return synthCardRect(kSynthRackCard);
+        if (mode_ == kExternalMidi)
+            return midiCardRect(kMidiRackCard);
         const auto first = ModuleCard::rect(rackCard(), compactCards());
         const auto last = ModuleCard::rect(rackCard() + 2, compactCards());
         return {first.x, first.y, last.right() - first.x, first.h};
@@ -622,8 +647,8 @@ private:
     // Where card `s` is drawn and touched (w 0: nowhere, a place past the row).
     RectF cardRect(int s) const noexcept
     {
-        if (mode_ == 3)
-            return synthCardRect(s);
+        if (mode_ == kExternalMidi)
+            return midiCardRect(s);
         if (s >= kCardSlots)
             return {};
         auto r = ModuleCard::rect(s, compactCards());
@@ -641,10 +666,10 @@ private:
     bool drawsCard(int s) const noexcept
     {
         const auto r = cardRect(s);
-        if (r.w <= 0 || (hasRack() && s == rackCard()))
+        if (r.w <= 0 || s == rackCard())
             return false;
         const auto rack = rackRect();
-        return ! hasRack() || ! chain().cards[static_cast<std::size_t>(s)].id.empty() || r.right() <= rack.x ||
+        return ! chain().cards[static_cast<std::size_t>(s)].id.empty() || r.right() <= rack.x ||
                r.x >= rack.right();
     }
 
@@ -657,18 +682,19 @@ private:
 
     RectF itemRect(int i) const noexcept
     {
-        if (hasRack() && i == kCard0 + rackCard())
+        if (i == kCard0 + rackCard())
             return rackRect();
-        return i < kCard0          ? actionRect(i)
-               : i == kSeqItem    ? sequenceRect()
-               : i >= kMidiFx0    ? midiFxTile(i - kMidiFx0)
-               : i == kMotionItem ? kMotion
-               : i == kMuteItem   ? kMuteModeHit
-               : i == kFreezeItem ? kFreeze
-               : i == kNameItem   ? (mode_ == 3 ? kNameHitSynth : kNameHit)
-               : i == kAudioInItem ? kAudioInHit
-               : i == kSynthItem  ? kSynthPreset
-                                  : cardRect(i - kCard0);
+        return i < kCard0           ? actionRect(i)
+               : i == kSeqItem      ? sequenceRect()
+               : i == kGenerateItem ? generateRect()
+               : i >= kMidiFx0      ? midiFxTile(i - kMidiFx0)
+               : i == kMotionItem   ? kMotion
+               : i == kMuteItem     ? kMuteModeHit
+               : i == kFreezeItem   ? kFreeze
+               : i == kNameItem     ? (mode_ == kExternalMidi ? kNameHitMidi : kNameHit)
+               : i == kAudioInItem  ? kAudioInHit
+               : i == kSynthItem    ? kSynthPreset
+                                    : cardRect(i - kCard0);
     }
     bool focusable(int i) const noexcept
     {
@@ -680,12 +706,12 @@ private:
         if (i == kMuteItem || i == kNameItem)
             return true;
         if (i == kSynthItem || i == kAudioInItem)
-            return mode_ == 3;
+            return mode_ == kExternalMidi;
         if (i >= kMidiFx0)
             return midiFx() != nullptr;
         if (i < kCard0)
             return c.actions[static_cast<std::size_t>(i)].kind != AK::None;
-        if (i == kSeqItem || i == kMotionItem)
+        if (i == kSeqItem || i == kGenerateItem || i == kMotionItem)
             return c.sequence;
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
         return ! cd.id.empty() && ! cd.disabled;
@@ -743,6 +769,8 @@ private:
         }
         if (i == kSeqItem)
             return &kSeqStrip;
+        if (i == kGenerateItem)
+            return &kGenerateStrip;
         if (i == kMotionItem)
             return &kMotionStrip;
         if (i == kMuteItem)
@@ -895,9 +923,10 @@ private:
         }
         if (bypassedCard(i))
             return; // BYPASS OFF: a bypassed module's setting screen does not open (the manual's BYPASS button, p.36)
-        auto opens = i == kSeqItem      ? std::string_view("track.sequence")
-                     : i == kMotionItem ? std::string_view("track.motion")
-                                        : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
+        auto opens = i == kSeqItem        ? std::string_view("track.sequence")
+                     : i == kGenerateItem ? std::string_view("track.generate")
+                     : i == kMotionItem   ? std::string_view("track.motion")
+                                          : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
         if (opens == "track.plugin" && ! holdsPlugin())
         {
             host_->open("plugin.select"); // the picker stays on this screen, with no return focus to save
@@ -924,7 +953,7 @@ private:
     const FxSlotsView* rackView() const { return host_->viewAs<FxSlotsView>("fx.slots"); }
 
     // --- The rotary on the DEVICE CHAIN: a cursor on one of its places ----------------------------------------------
-    bool rackFocused() const noexcept { return hasRack() && focus_ == kCard0 + rackCard(); }
+    bool rackFocused() const noexcept { return focus_ == kCard0 + rackCard(); }
     int rackStops() const
     {
         const auto* v = rackView();
@@ -1062,7 +1091,7 @@ private:
         }
         if (! rackTouch_.active)
             return false;
-        if (! hasRack() || state().scene != rackTouch_.scene || state().selectedTrack != rackTouch_.track ||
+        if (state().scene != rackTouch_.scene || state().selectedTrack != rackTouch_.track ||
             revision != rackTouch_.revision)
         {
             rackTouch_ = {};
@@ -1211,15 +1240,16 @@ private:
     RackTouch rackTouch_{};
     float rackScroll_ = 0;
 
-    // The MIDI FX tiles' view: MIDI, AS-1 and PLUGIN tracks (null: another type, or no app behind the screen).
+    // The MIDI FX tiles' view: EXTERNAL MIDI and PLUGIN tracks (null: another type, or no app behind the screen).
     const MidiFxSlotsView* midiFx() const
     {
-        if (host_ == nullptr || (mode_ != 1 && mode_ != 3 && mode_ != kPluginMode) || ! chain().sequence)
+        if (host_ == nullptr || (mode_ != kExternalMidi && mode_ != kPluginMode) || ! chain().sequence)
             return nullptr;
         const auto* v = host_->viewAs<MidiFxSlotsView>(kMidiFxView);
         return v != nullptr && v->takes ? v : nullptr;
     }
     RectF sequenceRect() const { return midiFx() != nullptr ? kSequenceMidiFx : kSequence; }
+    RectF generateRect() const { return midiFx() != nullptr ? kGenerateMidiFx : kGenerate; }
 
     // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in
     // warn at the right (the name in text-3 then); BYPASS mode: the warn outline on a slot that holds an effect.
@@ -1275,15 +1305,16 @@ private:
     }
 
     // A frozen track's print holds its instrument and its notes until UNFREEZE: the PLUGIN card, PRESETS, SELECT
-    // PLUGIN, SET SCALE, NOTE, SEQUENCE and the MIDI FX tiles are drawn disabled, the focus passes them and a tap says why.
-    // FX, MIXER, LFO, MOTION, MOTION RECORD, MUTE MODE and the name stay live: they act on the print.
+    // PLUGIN, SET SCALE, NOTE, SEQUENCE, GENERATE and the MIDI FX tiles are drawn disabled, the focus passes them and a
+    // tap says why. FX, MIXER, LFO, MOTION, MOTION RECORD, MUTE MODE and the name stay live: they act on the print.
     bool frozenHeld(int i) const
     {
         if (mode_ != kPluginMode || ! hasFrozenClip())
             return false;
         const bool instrument = i >= kCard0 && i < kSeqItem &&
                                 chain().cards[static_cast<std::size_t>(i - kCard0)].strip == &kPluginStrip;
-        if (instrument || i == kSeqItem || isNoteCard(i) || (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
+        if (instrument || i == kSeqItem || i == kGenerateItem || isNoteCard(i) ||
+            (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
             return true;
         if (i < 0 || i >= kCard0)
             return false;
@@ -1498,10 +1529,10 @@ private:
                 dl.fill({x, 174 + 12.0f * static_cast<float>(k), w, 6}, p.surface3, 3);
             dl.text(x + w + 8, 183, Align::Left, TextStyleId::Caption, p.text3, "IN");
         }
-        if (mode_ == 3)
+        if (mode_ == kExternalMidi)
         {
             const auto* v = host_->viewAs<SynthPresetView>(kSynthPresetView);
-            const auto name = v != nullptr ? v->name : std::string_view("TORAIZ AS-1");
+            const auto name = v != nullptr ? v->name : std::string_view(as1_ ? "TORAIZ AS-1" : "Generic MIDI");
             constexpr std::string_view label = "SYNTH PRESET";
             const auto roomForName = kSynthPreset.w - textW(label) - 36;
             char nameBuffer[128];
@@ -1526,7 +1557,7 @@ private:
                 {label, ButtonStyle::Plain, drawnFreeze_ == PluginFreezeState::Empty, false, focus_ == kFreezeItem});
         }
         muteModeButton(dl, ctx, t);
-        if (mode_ == 3)
+        if (mode_ == kExternalMidi)
             audioInButton(dl, ctx, t);
         if (s.loading >= 0) // UI-410: keep the measured progress below the wave
         {
@@ -1550,7 +1581,7 @@ private:
         const auto& p = ctx.palette;
         const bool focused = focus_ == kNameItem;
         constexpr float kPencil = 24, kGap = 12;
-        const float kPencilX = mode_ == 3 ? kNameRowSynth.right() - 32 : 540.0f; // before AUDIO IN on an External Synth
+        const float kPencilX = mode_ == kExternalMidi ? kNameRowMidi.right() - 32 : 540.0f; // before AUDIO IN
         const float room = kPencilX - kGap - 32; // the name and the sample's name end before the pencil
         const auto measure = [&ctx](TextStyleId st, std::string_view x)
         { return ctx.measure ? ctx.measure(st, x) : 9.0f * static_cast<float>(x.size()); };
@@ -1571,7 +1602,7 @@ private:
         }
         glyph::draw(dl, glyph::Kind::Edit, kPencilX, 224 - kPencil / 2, kPencil, focused ? p.accent : p.text2);
         if (focused)
-            draw::focusRing(dl, p, mode_ == 3 ? kNameRowSynth : kNameRow, tk::radiusS);
+            draw::focusRing(dl, p, mode_ == kExternalMidi ? kNameRowMidi : kNameRow, tk::radiusS);
     }
 
     // MUTE MODE: "MUTE" and the mode, SOUND (default) in text-1, STEPS in accent (the MIXER's MUTE colour); the focus
@@ -1601,7 +1632,7 @@ private:
             draw::focusRing(dl, p, r, tk::radiusS);
     }
 
-    // AUDIO IN (External Synth): the unit's INPUT 1-2 played through the track. "AUDIO" and the choice, OFF in text-1,
+    // AUDIO IN (EXTERNAL MIDI): the unit's INPUT 1-2 played through the track. "AUDIO" and the choice, OFF in text-1,
     // an input in accent (it sounds); drawn like MUTE MODE above it.
     static constexpr int kAudioInMax = 3; // params catalogue track.synthInput (model/InputCodes.h kSynthInputMax)
     int audioIn(int t) const noexcept
@@ -1755,31 +1786,89 @@ private:
         return out.view();
     }
 
+    // A held step's chance on knob 6: its PROBABILITY and, above 100 %, its CONDITION.
+    static constexpr int kChanceColumn = base::kKnobs - 1;
+    static constexpr std::string_view kProbability = "seq.probability", kCondition = "seq.condition";
+    struct Chance
+    {
+        int percent = 100, condition = 0; // 0 = ALWAYS
+        // The knob's position: 0–100 %, then the conditions in their order.
+        int position() const noexcept { return percent < 100 ? percent : 100 + condition; }
+    };
+    bool chanceHeld() const
+    {
+        return host_ != nullptr && state().stepHeld > 0 && ! state().shift && chain().sequence &&
+               ! frozenHeld(kSeqItem);
+    }
+    int lastCondition() const
+    {
+        const auto* spec = host_->values().spec(kCondition);
+        return spec != nullptr ? static_cast<int>(std::lround(spec->maxValue)) : 0;
+    }
+    Chance chanceOf(int step) const // step 0: the track's own
+    {
+        const auto scope = state().trackScope();
+        const auto value = [&](std::string_view key) {
+            float v = 0;
+            if (step <= 0 || ! host_->values().lockOf(key, scope, step, v))
+                v = host_->values().get(key, scope);
+            return static_cast<int>(std::lround(v));
+        };
+        return {std::clamp(value(kProbability), 0, 100), std::clamp(value(kCondition), 0, lastCondition())};
+    }
+    template <std::size_t N> void chanceText(Chance c, FixedText<N>& text) const
+    {
+        char condition[8]{}; // lint-ok: text size. "!1ST", "8:8"
+        if (const auto* spec = host_->values().spec(kCondition); spec != nullptr && c.condition > 0)
+            spec->formatValue(static_cast<float>(c.condition), condition, sizeof condition);
+        if (condition[0] == 0)
+            text.format("%d%%", c.percent);
+        else if (c.percent == 100)
+            text.set(condition);
+        else
+            text.format("%d%% %s", c.percent, condition);
+    }
+    void turnChance(int detents)
+    {
+        const auto steps = state().heldPatternSteps();
+        std::array<ParamSource::LockEdit, 2 * base::kStepsPerPattern> edits {};
+        std::size_t count = 0;
+        const int last = 100 + lastCondition();
+        for (int s = 0; s < base::kStepsPerPattern; ++s)
+        {
+            if (! steps[static_cast<std::size_t>(s)])
+                continue;
+            const int before = chanceOf(s + 1).position();
+            const int after = std::clamp(before + detents, 0, last);
+            if (after == before)
+                continue;
+            edits[count++] = {kProbability, s + 1, static_cast<float>(std::min(after, 100))};
+            if (before > 100 || after > 100)
+                edits[count++] = {kCondition, s + 1, static_cast<float>(std::max(after - 100, 0))};
+        }
+        if (count > 0)
+            host_->values().setLocks(state().trackScope(), {edits.data(), count}, state().stepGesture);
+    }
+
     void sequence(DrawList& dl, const UiContext& ctx, bool present) const
     {
         const auto& p = ctx.palette;
         const auto r = sequenceRect();
         if (! present)
         {
-            ModuleCard::emptyPlace(dl, ctx, r, tk::radiusM);
+            ModuleCard::emptyPlace(dl, ctx, kSequenceRow, tk::radiusM);
             return;
         }
         const bool held = frozenHeld(kSeqItem); // disabled: the print holds the notes
         draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kSeqItem);
         dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "SEQUENCE");
-        if (! held) // the track's trig PROBABILITY (knob 6 while the card has the focus)
+        if (! held) // the held step's chance, else the track's (knob 6)
         {
-            char prob[16]; // lint-ok: text size. "PROB 100%"
-            std::snprintf(prob, sizeof prob, "PROB %d%%",
-                          static_cast<int>(std::lround(trackParam(*host_, "seq.probability", state().selectedTrack, 100))));
-            dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, p.text2, prob);
-        }
-        if (const auto* sv = host_->viewAs<SequenceView>("sequence"); ! held && sv != nullptr && sv->generative)
-        {
-            const RectF badge {r.right() - 78, r.y + 5, 62, 18};
-            dl.fill(badge, p.noir ? p.text2 : theme::trackColour(state().selectedTrack), tk::radiusXs);
-            dl.text(badge.x + badge.w / 2, CapMid {badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption,
-                    theme::trackLabelInk(p), "GEN ON");
+            FixedText<16> chance; // lint-ok: text size. "100% !1ST"
+            chanceText(chanceOf(state().heldPatternStep()), chance);
+            FixedText<24> prob;
+            prob.format("PROB %.*s", static_cast<int>(chance.view().size()), chance.view().data());
+            dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, p.text2, prob.view());
         }
         dl.fill({r.x + 16, r.y + 26, r.w - 32, 54}, p.surface1, tk::radiusS);
         const float ix = r.x + 32, iw = r.w - 64;
@@ -1807,6 +1896,36 @@ private:
                     dl.fill({ix + iw * static_cast<float>(i) / kSteps + 2, r.y + 75, iw / kSteps - 4, 2}, p.accent);
         }
         if (focus_ == kSeqItem)
+        {
+            draw::focusRing(dl, p, r, tk::radiusM);
+            ModuleCard::cornerTriangle(dl, r, p.accent);
+        }
+    }
+
+    // The way into GENERATE: whether the track generates its hits, and from which rhythm.
+    void generate(DrawList& dl, const UiContext& ctx, std::uint32_t colour) const
+    {
+        const auto& p = ctx.palette;
+        const auto r = generateRect();
+        const bool held = frozenHeld(kGenerateItem);
+        const auto* v = host_->viewAs<SequenceView>("sequence");
+        const bool on = ! held && v != nullptr && (v->generative || v->genFrozen);
+        draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kGenerateItem);
+        const float mid = r.x + r.w / 2;
+        dl.text(mid, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "GENERATE");
+        const RectF well{r.x + 12, r.y + 26, r.w - 24, 54};
+        dl.fill(well, p.surface1, tk::radiusS);
+        const std::string_view rhythm = ! on ? "" : v->genFrozen ? "FROZEN" : v->genCell;
+        const float line = on ? well.y + 17 : well.y + well.h / 2;
+        draw::toggleLamp(dl, p, {mid - 28, line - 6, 22, 12}, on, colour, held);
+        dl.text(mid + 4, CapMid{line}, Align::Left, TextStyleId::Label,
+                on     ? p.text1
+                : held ? p.text3
+                       : p.text2,
+                on ? "ON" : "OFF");
+        if (on)
+            dl.text(mid, CapMid{well.y + 39}, Align::Centre, TextStyleId::Caption, p.text2, rhythm);
+        if (focus_ == kGenerateItem)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
             ModuleCard::cornerTriangle(dl, r, p.accent);
@@ -1997,6 +2116,10 @@ private:
     mutable std::uint32_t drawnMidiFx_ = 0;
     mutable std::array<std::array<char, 40>, kMidiFxSlots> midiFxSummary_ {};
     mutable const StripSpec* boundStrip_ = nullptr;
+    mutable std::array<StripSpec, 2> heldStrips_ {}; // boundStrip_ with the held step's chance on knob 6
+    mutable const StripSpec* heldSource_ = nullptr;
+    mutable std::size_t heldIndex_ = 0;
+    mutable FixedText<16> chanceText_ {}; // lint-ok: text size. "100% !1ST"
     mutable std::uint64_t pluginChanges_ = 0;
     mutable std::array<char, 96> pluginTitle_ {};
     mutable MidiMeter drawnMidi_ {};

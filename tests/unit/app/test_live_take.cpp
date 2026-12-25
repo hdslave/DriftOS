@@ -2428,10 +2428,10 @@ TEST_CASE("live take: SAMPLING/EDIT and LIVE SAMPLING get LINE IN's level for th
     }
 }
 
-TEST_CASE("live take: recordings and named sample copies go in Samples on the boot stick", "[usb-folders]")
+TEST_CASE("live take: recordings and named sample copies go in the sampler's folder on the boot stick", "[usb-folders]")
 {
     const auto stick = scratch("boot-usb-recording");
-    const auto lib = stick / "app-data";
+    const auto lib = stick / "data" / "driftos";
     app::Document::Config cfg;
     cfg.dataDir = lib;
     cfg.bootUsbRoot = stick;
@@ -2441,7 +2441,7 @@ TEST_CASE("live take: recordings and named sample copies go in Samples on the bo
     (void) doc.start(0);
     Rig r(lib, &doc.bus(), &doc);
     r.sampleTake(0, 1);
-    const auto recording = stick / "Samples" / "Recordings" / "REC S01 T02 001.wav";
+    const auto recording = stick / "PIONEER DJ SAMPLER" / "Samples" / "Recordings" / "REC S01 T02 001.wav";
     REQUIRE(fs::is_regular_file(recording));
     REQUIRE(r.cmd("sampling.saveRecording.USB COPY", 1, 0, 1));
     r.samples.edits().drain();
@@ -2449,8 +2449,9 @@ TEST_CASE("live take: recordings and named sample copies go in Samples on the bo
     CHECK(fs::is_regular_file(recording.parent_path() / "USB COPY.wav"));
     const auto* ref = r.bus().project().sample(r.track(0, 1).playback.sample);
     REQUIRE(ref != nullptr);
-    CHECK(ref->path == "$Ext:DriftOSBootSamples/Recordings/USB COPY.wav");
-    CHECK(fs::is_empty(lib / "Recordings"));
+    CHECK(ref->path == "$Ext:DriftOSSamples/Recordings/USB COPY.wav");
+    CHECK_FALSE(fs::exists(stick / "Samples"));
+    CHECK_FALSE(fs::exists(lib / "Recordings")); // no second folder for the same thing
 }
 
 TEST_CASE("live take: SAVE RECORDING under the take's own name keeps its file; another name writes and loads a copy")

@@ -121,6 +121,7 @@ constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::Wave
 constexpr std::string_view kRecOffLane[] = {"TURN ON", "LEAVE OFF"}; // domain::Recorder::setOffLaneTurnsOn
 constexpr std::string_view kSequenceFollow[] = {"AUTO", "OFF", "ON"}; // base::SequenceFollow
 constexpr std::string_view kBarMode[] = {"4 BARS", "8 BARS"}; // model::BarMode
+constexpr std::string_view kNoteStart[] = {"STEP", "ROLL"}; // the SEQUENCE screen's own two views
 constexpr std::string_view kTouchResponse[] = {"ON TOUCH", "ON RELEASE"}; // gui::UiContext::touchOnRelease
 constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHONES"}; // Engine::setPreviewPhonesOnly
 
@@ -157,6 +158,10 @@ constexpr std::string_view kRepeatVelocity[] = {"PRESSURE", "FIXED"};
 APP_LABELS(lRepeatVelocity, kRepeatVelocity)
 constexpr std::string_view kScratchLaw[] = {"VELOCITY", "DIRECT"};
 APP_LABELS(lScratchLaw, kScratchLaw)
+constexpr std::string_view kCodecBuffer[] = {"64 x 2", "64 x 3", "128 x 2", "128 x 3"}; // app::kCodecBuffers
+APP_LABELS(lCodecBuffer, kCodecBuffer)
+constexpr std::string_view kFxRest[] = {"OFF", "-100 dB", "-90 dB", "-80 dB"};
+APP_LABELS(lFxRest, kFxRest)
 constexpr std::string_view kNetTransport[] = {"DriftNet", "VBAN / EMBERLINE"};
 APP_LABELS(lNetTransport, kNetTransport)
 constexpr std::string_view kDriftNet[] = {"OFF", "MAC IP", "MULTICAST", "AUTO"};
@@ -175,6 +180,7 @@ APP_LABELS(lWaveStyle, kWaveStyle)
 APP_LABELS(lRecOffLane, kRecOffLane)
 APP_LABELS(lBarMode, kBarMode)
 APP_LABELS(lSequenceFollow, kSequenceFollow)
+APP_LABELS(lNoteStart, kNoteStart)
 APP_LABELS(lTouchResponse, kTouchResponse)
 APP_LABELS(lPreviewMonitor, kPreviewMonitor)
 #undef APP_LABELS
@@ -299,10 +305,10 @@ constexpr Setting kSettings[] = {
     // like every lamp (surface::mutedPadLevel; app/SurfaceHost).
     choice("lamps.mutedBrightness", "MUTE LED BRIGHTNESS", lMutedBrightness, 0),
     choice("lamps.motionSteps", "MOTION STEP LEDS", lOffOn, 0, Kind::Bool),
-    // SLICE PAD COLOR (own, requested: "some users dont like the colored slices"): in SLICE pad mode each pad lights in
-    // its slice's colour (PER SLICE, the default and what older settings files get) or all in the track's colour
-    // (TRACK COLOR). The slices' saved colours stay in the project either way (surface::LampModel; app/SurfaceHost).
-    choice("lamps.slicePadColour", "SLICE PAD COLOR", lSlicePadColour, 0),
+    // SLICE PAD COLOR (own): in SLICE pad mode each pad lights in the track's colour (TRACK COLOR, the default: as
+    // stock, and a palette of sixteen would look like TRACK mode's pads) or in its slice's (PER SLICE). A slice given a
+    // PAD COLOR of its own shows it either way (surface::LampModel; app/SurfaceHost).
+    choice("lamps.slicePadColour", "SLICE PAD COLOR", lSlicePadColour, 1),
     // Flash on steps and MIDI notes as well as presses in PLAY, TRACK and MUTE (surface::LampModel).
     choice("lamps.trigFlash", "PAD TRIG FLASH", lOffOn, 1, Kind::Bool),
     // ---- the display and power (manual p.43–44; app/PowerHost, domain/PowerPolicy)
@@ -361,6 +367,8 @@ constexpr Setting kSettings[] = {
     // stock, every pattern plays and shows at most its first 64 steps (a longer LENGTH is kept for 8 BARS).
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
+    // The view SEQUENCE opens in on a MIDI, AS-1 or PLUGIN track. A drum plug-in's track opens in ROLL either way.
+    choice("seq.noteStart", "NOTE TRACKS OPEN IN", lNoteStart, 0),
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
     choice("driftnet.transport", "PROTOCOL", lNetTransport, 0),
     choice("driftnet.mode", "CONNECTION", lDriftNet, 3),
@@ -382,6 +390,10 @@ constexpr Setting kSettings[] = {
     choice("dsp_adaptive", "ADAPTIVE DSP SPLIT", lOffOn, 1),
     choice("dither", "PLAYBACK DITHER", lOffOn, 0),
     choice("audio_diagnostics", "AUDIO DIAGNOSTICS", lOffOn, 0),
+    // BUFFER SIZE of the SP-16's codecs, frames x periods (app::codecBuffer, at launch)
+    choice("audio_buffer", "BUFFER SIZE", lCodecBuffer, 0),
+    // ---- DEBUG: experimental, all OFF by default (fx::FxProcessor::setRestLevel)
+    choice("dsp.fxRest", "EFFECTS REST BELOW", lFxRest, 0),
     // ---- OUTPUT CHANNEL MAP (MIX-032): the interface channel pair of each port
     choice("audio.out.main", "MAIN", lPairs, 1),
     choice("audio.out.assign34", "ASSIGN 3/4", lPairs, 2),

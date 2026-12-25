@@ -21,10 +21,12 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -110,14 +112,19 @@ struct Rig
         return false;
     }
     // One UI frame starts the builds, the workers run them, the next engine block installs them.
-    void settle(app::WaveTables& waves, const model::Project& project)
+    void settle(app::WaveTables& waves)
     {
         for (int i = 0; i < 200 && (i < 3 || waves.building() != 0); ++i)
         {
-            waves.frame(project);
+            waves.frame(bus);
             samples.workers().drain();
             run(1);
         }
+    }
+    void settle(app::WaveTables& waves, const model::Project& project) // after an edit of the test's own copy
+    {
+        bus.replaceProject(std::make_unique<model::Project>(project));
+        settle(waves);
     }
     app::SampleHost samples; // before the engine: the pool outlives the engine's references
     app::EngineHost engine;
@@ -148,7 +155,7 @@ TEST_CASE("app: a WAVE track's table is built off the audio thread, installed, s
     CHECK(e.waveTable(0, 0) == nullptr); // nothing until the host builds one
     {
         const auto applied = rig.engine.bridge().applied();
-        waves.frame(rig.bus.project()); // a project without WAVE tracks: nothing to build or send
+        waves.frame(rig.bus); // a project without WAVE tracks: nothing to build or send
         rig.run(2);
         CHECK(waves.building() == 0);
         CHECK(rig.engine.bridge().applied() == applied);
@@ -296,7 +303,7 @@ TEST_CASE("app: the RENDER AUDIO screen plays the tables the live engine has", "
     scene.tracks[0].playback.stretch = model::StretchMode::Wave;
     rig.bus.replaceProject(std::move(project));
     REQUIRE(rig.waitLoaded());
-    rig.settle(waves, rig.bus.project());
+    rig.settle(waves);
 
     app::AppContext context;
     context.bus = &rig.bus;
@@ -329,13 +336,19 @@ TEST_CASE("app: the RENDER AUDIO screen plays the tables the live engine has", "
     req.mix = true;
     req.tracks = 1u;
     REQUIRE(host.start(req));
-    bool shared = true; // by the mix and by the stem, from their first block to their last
+    // Shared by the mix and by the stem, one after the other, until its last block (the file is completed after that).
+    bool one = true;
+    int users = 0;
     for (int frame = 0; frame < 10000 && host.status().busy; ++frame)
     {
-        shared = shared && table.use_count() == held + 1;
+        const auto count = table.use_count();
+        one = one && (count == held + 1 || count == held);
+        users = std::max(users, static_cast<int>(count - held));
         router.frame(frame);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    CHECK(shared);
+    CHECK(one);
+    CHECK(users == 1);
     CHECK(table.use_count() == held); // each file lets go of it
     CHECK_FALSE(host.status().failed);
     CHECK(host.status().written == 2);

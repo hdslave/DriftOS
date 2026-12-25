@@ -34,6 +34,15 @@ const model::StepLock* ownLock(const model::Pattern& pat, int step, std::size_t 
 }
 } // namespace
 
+bool oneVoice(const model::Pattern& pat, const model::MidiTrack& midi, model::TrackType type, int track,
+              int step) noexcept
+{
+    // Mono only where the engine sends the AS-1 profile (MidiStage: as1Profile, the AS-1 synth preset); an AS-1 track
+    // set to another synth plays its chords.
+    return type == model::TrackType::As1 && model::isAs1SynthPreset(midi.synthPreset) &&
+           lockPitch(pat, step, track, model::LockSlot::Strum, midi.strum) == 0;
+}
+
 int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::TrackType type, int track, int step,
               std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept
 {
@@ -49,11 +58,8 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
     if (type != model::TrackType::Plugin && vel != nullptr && std::lround(vel->value) == 0)
         return 0;
     const int root = lockPitch(pat, step, static_cast<int>(t), model::LockSlot::MidiNote, midi.notes[0]);
-    // Mono only where the engine sends the AS-1 profile (MidiStage: as1Profile, the AS-1 synth preset); an AS-1 track
-    // set to another synth plays its chords.
-    const bool mono = type == model::TrackType::As1 && model::isAs1SynthPreset(midi.synthPreset) &&
-                      lockPitch(pat, step, track, model::LockSlot::Strum, midi.strum) == 0;
-    const int count = mono ? 1 : static_cast<int>(base::kMidiNotesPerStep);
+    const int count =
+        oneVoice(pat, midi, type, static_cast<int>(t), step) ? 1 : static_cast<int>(base::kMidiNotesPerStep);
     int n = 0;
     for (int i = 0; i < count; ++i)
     {
@@ -73,6 +79,20 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
         ++n;
     }
     return n;
+}
+
+int keptNotes(const model::Pattern& pat, const model::Track& trk, int track, int step,
+              std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept
+{
+    const auto notes = std::span(out).first(
+        static_cast<std::size_t>(stepNotes(pat, trk.midi, trk.type, track, step, out)));
+    const int shift = lockPitch(pat, step, track, model::LockSlot::Pitch, 0);
+    for (auto& n : notes)
+        n.pitch += shift;
+    const auto& note = params::spec(params::ParamId::MidiNote);
+    const auto lost = std::ranges::remove_if(notes, [&](int p) { return p < note.minValue || p > note.maxValue; },
+                                             &StepNote::pitch);
+    return static_cast<int>(notes.size() - lost.size());
 }
 
 int recordedPitch(const model::Track& trk, int semitones, bool ownTranspose) noexcept
@@ -124,7 +144,8 @@ std::optional<int> stepKeyOf(const model::Track& track, int semitones, bool ownT
 
 double stepPitchOf(const model::Project& project, base::Scope track, int semitones)
 {
-    return std::clamp(params::get(project, params::ParamId::PlaybackPitch, track).value_or(0.0) + semitones, -kMaxPitch,
+    const auto of = [&](params::ParamId id) { return params::get(project, id, track).value_or(0.0); };
+    return std::clamp(of(params::ParamId::PlaybackPitch) + semitones - of(params::ParamId::SeqTranspose), -kMaxPitch,
                       kMaxPitch);
 }
 

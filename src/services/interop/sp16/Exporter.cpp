@@ -50,6 +50,15 @@ struct Ctx
 
 bool isMidi(TrackType t) { return t == TrackType::Midi || t == TrackType::As1; }
 
+// Stock has two types for an EXTERNAL MIDI track, and stock and EMBER16 read them from the same field (midimode). An AS-1
+// track there plays one note at a time, so only the AS-1 preset is written as one, while its AUDIO IN is on. Generic MIDI
+// and every other preset are MIDI tracks, which play chords, with AUDIO IN on too. An empty key is an AS-1 track that
+// stock made: it stays AS-1, also as a copy or in a scene of its own. A type or preset picked in DriftOS writes a key.
+bool stockAs1(const model::Track& t)
+{
+    return t.usesAs1() && (t.synthInput != 0 || t.midi.synthPreset.empty());
+}
+
 // The original track's kind as the importer reads it (the lock slots' meanings follow it).
 bool irMidi(const std::optional<ir::Track>& t)
 {
@@ -282,7 +291,7 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
                As);
     if (in.type == TrackType::As1 && in.synthInput != 0)
         c.lost(path + ".synthInput", std::to_string(in.synthInput), "",
-               "External Synth AUDIO IN uses the native sidecar", As);
+               "EXTERNAL MIDI AUDIO IN uses the native sidecar", As);
     if (! in.motion.empty())
         c.lost(path + ".motion", std::to_string(in.motion.size()) + " lanes", "", "motion lanes have no stock counterpart", As);
 
@@ -507,13 +516,17 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         c2.active[k] = m.cc2[k].active;
     }
     auto& o = out.midiOther ? *out.midiOther : out.midiOther.emplace();
+    const bool as1 = stockAs1(in);
     if (in.type == TrackType::As1 && ! in.usesAs1())
-        c.lost(path + kArrow + "Synth preset", m.synthPreset, "MIDI", "the preset name and CC3/CC4 use the project sidecar", As);
+        c.lost(path + kArrow + "Synth preset", m.synthPreset, "MIDI",
+               "the preset name and CC3/CC4 use the project sidecar", As);
+    else if (in.usesAs1() && ! as1)
+        c.approx(path + ".midimode", "TORAIZ AS-1", "MIDI", "AUDIO IN is off: a MIDI track on stock", As);
     o.bankMsb = m.bankMsb;
     o.bankLsb = m.bankLsb;
     o.program = m.program;
     auto& mm = out.midiMode ? *out.midiMode : out.midiMode.emplace();
-    mm.mode = in.usesAs1() ? 1 : isMidi(in.type) ? 0 : -1;
+    mm.mode = as1 ? 1 : isMidi(in.type) ? 0 : -1;
 }
 
 // ── patterns ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -522,7 +535,8 @@ struct Tally
     std::map<std::pair<bool, int>, int> noSlot; // (midi kind, LockSlot) → locks the stock cannot hold
     int changes = 0, cellExtras = 0, clamped = 0, sampleVelocity = 0, invalidTracks = 0;
     int unheld = 0;   // every lock the stock file has no word for; the counts below and noSlot say which
-    int ownNotes = 0; // locks of one chord note's velocity or length
+    int moved = 0;    // steps whose own start is written as an OFFSET lock
+    int ownNotes = 0; // locks of one chord note's velocity, length or start
     int upperNotes = 0, strums = 0, sampleNotes = 0; // chord locks: NOTE5–NOTE8, STRUM, any note on a sample track
 };
 
@@ -600,8 +614,12 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
             }
             if (! midi && cell.velocity != 127)
                 ++tally.sampleVelocity;
-            if (cell.offset != 0 || cell.retrig != 0)
+            if (cell.retrig != 0)
                 ++tally.cellExtras;
+            // A step recorded or moved off the grid holds its start itself, as the stock file's OFFSET does.
+            const model::StepLock moved {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),
+                                         LockSlot::Offset, static_cast<double>(cell.offset),
+                                         model::LockChange::Revert};
 
             // Editing one step re-encodes the entire matrix. Preserve an untouched lock's raw word even if
             // its imported value was clamped or rounded, including any high word paired with it.
@@ -630,6 +648,11 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
                     continue;
                 }
                 const auto* lk = in.lock(step, t, rule.target);
+                if (lk == nullptr && rule.target == LockSlot::Offset && cell.offset != 0 && ! cell.empty())
+                {
+                    lk = &moved;
+                    ++tally.moved;
+                }
                 if (lk == nullptr)
                 {
                     // Older native imports never read these MIDI words. An absent lock there is not a deletion.
@@ -685,7 +708,7 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
                     }
                     case LockCodec::LegacyFlag: break; // only used for reading older files
                     case LockCodec::Fx: setWord(w, std::llround(std::clamp(v, 0.0, 1.0) * kValueFull), tally); break;
-                    case LockCodec::QuarterSteps: setWord(w, std::llround(v * 4.0), tally); break;
+                    case LockCodec::QuarterSteps: setWord(w, std::max(1LL, std::llround(v * 4.0)), tally); break;
                     case LockCodec::Offset:
                     {
                         // 1/48 step. A lock that still holds an earlier import's halved reading keeps the original's
@@ -781,7 +804,7 @@ void afsToIr(const model::AfsSettings& a, ir::B& enabled, ir::S& route, ir::S& s
 {
     const ir::S oRoute = route, oSend = send;
     enabled = a.enabled;
-    route = styled(*spelling(a.routeMode, kAfsRoutes), "DaveSmithRouteMode_", oRoute, true);
+    route = styled(*spelling(a.route(), kAfsRoutes), "DaveSmithRouteMode_", oRoute, true);
     send = styled(*spelling(std::clamp(a.sendMode, 0, 1), kAfsSends), "DaveSmithSendMode_", oSend, true);
     track = a.sendTrack;
 }
@@ -1015,7 +1038,7 @@ void reportTally(Ctx& c, const Tally& t)
                std::string("no stock slot for this parameter on a ") + (key.first ? "MIDI" : "sample") + " track",
                Fw);
     if (t.ownNotes > 0)
-        c.lost("Step locks", std::to_string(t.ownNotes) + " chord-note velocities / lengths", "",
+        c.lost("Step locks", std::to_string(t.ownNotes) + " chord-note velocities, lengths and starts", "",
                "a stock step has one velocity and one length", Fw);
     if (t.upperNotes > 0)
         c.lost("Step locks", std::to_string(t.upperNotes) + " chord notes", "NOTE–NOTE4 only",
@@ -1032,36 +1055,38 @@ void reportTally(Ctx& c, const Tally& t)
         c.lost("Steps", std::to_string(t.sampleVelocity) + " step velocities on sample tracks", "",
                "the stock keeps no per-step velocity there", Fw);
     if (t.cellExtras > 0)
-        c.lost("Steps", std::to_string(t.cellExtras) + " micro-timing / per-step retrigger values", "",
+        c.lost("Steps", std::to_string(t.cellExtras) + " per-step retrigger values", "",
                "these step settings have no stock counterpart", As);
     if (t.clamped > 0)
         c.approx("Step locks", std::to_string(t.clamped) + " values", "nearest stock value",
                  "outside the stock encoding", Fw);
 }
 // What the file holds, in the importer's terms: every scene, track and pattern is written; steps are the trigs
-// that sound (not PARAM), notes those on MIDI tracks; locks without a stock slot are counted as dropped.
-void countWritten(MigrationReport& r, const model::Project& p, const Samples& samples, const Tally& t)
+// that sound (not PARAM), notes those on MIDI and AS-1 tracks; locks without a stock slot are counted as dropped.
+void countWritten(MigrationReport& r, const model::Project& p, const ir::Project& written, const Samples& samples,
+                  const Tally& t)
 {
+    const auto as1 = [&written](std::size_t scene, std::size_t track) {
+        const auto& sc = written.scenes[scene];
+        return sc && sc->tracks[track] && sc->tracks[track]->midiMode && sc->tracks[track]->midiMode->mode == 1;
+    };
     auto& n = r.counts;
     r.exported = true;
     std::set<std::string> ids;
-    for (const auto& sc : p.scenes)
+    for (std::size_t s = 0; s < p.scenes.size(); ++s)
     {
+        const auto& sc = p.scenes[s];
         ++n.scenes;
-        for (const auto& tr : sc.tracks)
+        for (std::size_t k = 0; k < sc.tracks.size(); ++k)
         {
+            const auto& tr = sc.tracks[k];
             ++n.tracks;
             switch (tr.type)
             {
                 case model::TrackType::Sample: ++n.sampleTracks; break;
                 case model::TrackType::Thru: ++n.thruTracks; break;
-                case model::TrackType::Midi: ++n.midiTracks; break;
-                case model::TrackType::As1:
-                    if (tr.usesAs1())
-                        ++n.as1Tracks;
-                    else
-                        ++n.midiTracks;
-                    break;
+                case model::TrackType::Midi:
+                case model::TrackType::As1: ++(as1(s, k) ? n.as1Tracks : n.midiTracks); break;
                 default: break;
             }
             if (! tr.playback.sample.empty())
@@ -1072,7 +1097,7 @@ void countWritten(MigrationReport& r, const model::Project& p, const Samples& sa
             ++n.patterns;
             for (std::size_t k = 0; k < pat.cells.size(); ++k)
             {
-                const bool midi = sc.tracks[k].type == model::TrackType::Midi;
+                const bool midi = isMidi(sc.tracks[k].type);
                 for (int step = 0; step < kStepCount; ++step)
                     if (const auto& cell = pat.cells[k][step]; ! cell.empty() && cell.trig != model::Trig::Param)
                     {
@@ -1088,7 +1113,7 @@ void countWritten(MigrationReport& r, const model::Project& p, const Samples& sa
         }
     }
     n.droppedLocks += t.unheld;
-    n.locks -= t.unheld;
+    n.locks += t.moved - t.unheld;
     for (const auto& id : ids)
     {
         ++n.samples;
@@ -1184,7 +1209,7 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
         }
     }
     reportTally(c, tally);
-    countWritten(out.report, project, Samples {project, options}, tally);
+    countWritten(out.report, project, ir, Samples {project, options}, tally);
     ir::write(ir, out.tree);
     return out;
 }

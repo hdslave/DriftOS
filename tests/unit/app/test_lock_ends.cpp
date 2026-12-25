@@ -175,6 +175,14 @@ TEST_CASE("lock ends in the app: an insert knob's lock cycles STEP, LATCH and RI
     REQUIRE(a.bus.undo());
     CHECK(change(2) == model::LockChange::Revert);
     CHECK(change(4) == model::LockChange::Revert);
+    values.setLockEnd(time, 0, 3, gui::ParamSource::kLockRing);
+    CHECK(values.clearLocks(time, 0, held) == 2); // SHIFT + tap: off all of them, one undo step with the end modes
+    CHECK(values.lockEndOf(time, 0, 3) == -1);
+    CHECK(values.lockEndOf(time, 0, 5) == -1);
+    CHECK(values.clearLocks(time, 0, held) == 0);
+    REQUIRE(a.bus.undo());
+    CHECK(change(2) == model::LockChange::Ring);
+    CHECK(change(4) == model::LockChange::Revert);
 }
 
 TEST_CASE("lock ends in the app: a tap with several held steps is one undo step", "[app][lockend]")

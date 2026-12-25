@@ -11,6 +11,7 @@
 #include "base/Limits.h"
 #include "base/PluginClips.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/seq/KitSteps.h"
 #include "model/Enums.h"
 #include "model/FollowRule.h"
 #include "model/PatternMidiProgram.h"
@@ -49,6 +50,7 @@ struct StepCell // velocity 0 = empty step (SEQ-010)
     std::uint8_t rollShape() const noexcept { return flags >> 2; }
     bool ownOffset() const noexcept { return (flags & kOwnOffset) != 0; }
     bool zeroVelocity() const noexcept { return (flags & kZeroVelocity) != 0; }
+    friend bool operator==(const StepCell&, const StepCell&) = default;
 };
 static_assert(sizeof(StepCell) == 8, "a step cell is 8 bytes");
 
@@ -86,6 +88,7 @@ struct PatternData
     std::uint16_t clipTracks = 0;
     std::array<std::span<const base::PluginLane>, base::kTracks> clips {};
     std::uint16_t tracksWithSteps = 0;
+    KitSteps steps{}; // the same triggers folded into one bar, for MY PARTS
 
     const notes::LockSet* lockOf(const StepCell& c) const noexcept
     {

@@ -1,6 +1,8 @@
 #include "base/os/Fpu.h"
 #include "base/simd/F32x4.h"
 #include "base/simd/Stream.h"
+#include "base/simd/U16x4.h"
+#include "base/simd/U16x8.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -194,6 +196,206 @@ TEST_CASE("F32x4: comparisons, select, integer lanes, truncation and gather matc
     REQUIRE((s.lane(0) == 1.0f && s.lane(1) == 2.0f && s.lane(2) == 3.0f && s.lane(3) == 4.0f));
     const auto si = I32x4::set(5, 6, 7, 8);
     REQUIRE((si.lane(0) == 5 && si.lane(3) == 8));
+}
+
+TEST_CASE("U16x4, I16x4: the greater of each two over all 16 bits, sums, and none for what is below zero")
+{
+    INFO("backend " << backendName());
+    std::mt19937 rng(11);
+    std::uniform_int_distribution<int> light(0, 65535), part(-16000, 16000), scale(-16000, 16000), sign(-1, 1);
+    for (int round = 0; round < 10'000; ++round)
+    {
+        std::uint16_t a[5], b[5], out[6] = {7, 7, 7, 7, 7, 7};
+        std::int16_t base[4], more[4];
+        for (int i = 0; i < 5; ++i)
+        {
+            a[i] = static_cast<std::uint16_t>(light(rng));
+            b[i] = static_cast<std::uint16_t>(light(rng));
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            base[i] = static_cast<std::int16_t>(part(rng));
+            more[i] = static_cast<std::int16_t>(sign(rng));
+        }
+        max(U16x4::load(a + 1), U16x4::load(b)).store(out + 1); // from any place, and no more than four
+        for (int i = 0; i < 4; ++i)
+            REQUIRE(out[i + 1] == std::max(a[i + 1], b[i]));
+        REQUIRE((out[0] == 7 && out[5] == 7));
+        const int x = scale(rng);
+        const auto sum = I16x4::load(base) + scaled(I16x4::load(more), x), less = I16x4::load(base) - I16x4::splat(x);
+        floored(sum).store(out);
+        for (int i = 0; i < 4; ++i)
+            REQUIRE(static_cast<int>(out[i]) == std::max(base[i] + more[i] * x, 0));
+        floored(min(sum, less)).store(out);
+        for (int i = 0; i < 4; ++i)
+            REQUIRE(static_cast<int>(out[i]) == std::max(std::min(base[i] + more[i] * x, base[i] - x), 0));
+        fourTimesFloored(I16x4::load(base)).store(out);
+        for (int i = 0; i < 4; ++i)
+            REQUIRE(static_cast<int>(out[i]) == 4 * std::max<int>(base[i], 0));
+    }
+}
+
+TEST_CASE("I32x4: a difference over all 32 bits goes on from the other end")
+{
+    std::mt19937 rng(12);
+    for (int round = 0; round < 1000; ++round)
+    {
+        int a[4], b[4], out[4];
+        for (int i = 0; i < 4; ++i)
+        {
+            a[i] = std::bit_cast<int>(static_cast<std::uint32_t>(rng()));
+            b[i] = std::bit_cast<int>(static_cast<std::uint32_t>(rng()));
+        }
+        minusWrapped(I32x4::load(a), I32x4::load(b)).store(out);
+        for (int i = 0; i < 4; ++i)
+            REQUIRE(std::bit_cast<std::uint32_t>(out[i]) ==
+                    std::bit_cast<std::uint32_t>(a[i]) - std::bit_cast<std::uint32_t>(b[i]));
+    }
+}
+
+TEST_CASE("I16x8, U16x8: sums and products go on from the other end, parts are to the nearest")
+{
+    INFO("backend " << backendName());
+    std::mt19937 rng(13);
+    std::uniform_int_distribution<int> any16(-32768, 32767), small(-8191, 8191);
+    const auto wrapped = [](int x) { return static_cast<std::int16_t>(static_cast<std::uint16_t>(x)); };
+    for (int round = 0; round < 10'000; ++round)
+    {
+        std::int16_t a[8], b[8], c[8];
+        std::uint16_t ua[8], ub[8], out[10];
+        for (int i = 0; i < 8; ++i)
+        {
+            a[i] = static_cast<std::int16_t>(round == 0 ? -32768 : any16(rng));
+            b[i] = static_cast<std::int16_t>(round == 0 ? 32767 : any16(rng));
+            c[i] = static_cast<std::int16_t>(small(rng));
+            ua[i] = static_cast<std::uint16_t>(a[i]);
+            ub[i] = static_cast<std::uint16_t>(b[i]);
+        }
+        const auto va = I16x8::load(a), vb = I16x8::load(b);
+        const auto ga = U16x8::load(ua), gb = U16x8::load(ub);
+        const auto is = [&](U16x8 found, auto wanted) {
+            std::fill_n(out, 10, std::uint16_t {7});
+            found.store(out + 1);
+            REQUIRE((out[0] == 7 && out[9] == 7));
+            for (int i = 0; i < 8; ++i)
+                REQUIRE(int {out[i + 1]} == (int {wanted(i)} & 0xFFFF));
+        };
+        is(unsignedOf(va + vb), [&](int i) { return wrapped(a[i] + b[i]); });
+        is(unsignedOf(va - vb), [&](int i) { return wrapped(a[i] - b[i]); });
+        is(unsignedOf(va * vb), [&](int i) { return wrapped(a[i] * b[i]); });
+        is(unsignedOf(partOf(va, vb)), [&](int i) { return (a[i] * b[i] + 0x4000) >> 15; });
+        is(unsignedOf(min(va, vb)), [&](int i) { return std::min(a[i], b[i]); });
+        is(sizeOf(va), [&](int i) { return std::abs(int {a[i]}); });
+        is(floored(va), [&](int i) { return std::max(int {a[i]}, 0); });
+        is(eightTimesFloored(I16x8::load(c)), [&](int i) { return 8 * std::max(int {c[i]}, 0); });
+        is(unsignedOf(splatLane<3>(I16x4::load(a)) + I16x8::splat(b[2])), [&](int) { return wrapped(a[3] + b[2]); });
+        is(unsignedOf(plusLane<1>(va, vb, I16x4::load(c))), [&](int i) { return wrapped(a[i] + b[i] * c[1]); });
+        is(ga + U16x8::splat(ub[5]), [&](int i) { return (ua[i] + ub[5]) & 0xFFFF; });
+        is(max(ga, gb), [&](int i) { return std::max(ua[i], ub[i]); });
+        is(lessOf(ga, gb), [&](int i) { return std::max(ua[i] - ub[i], 0); });
+        is(highOf(ga, gb), [&](int i) { return static_cast<int>(unsigned {ua[i]} * ub[i] >> 16); });
+        is(ga & gb, [&](int i) { return ua[i] & ub[i]; });
+        is(shiftedUp<4>(ga), [&](int i) { return ua[i] << 4 & 0xFFFF; });
+        is(shiftedDown<1>(ga), [&](int i) { return ua[i] >> 1; });
+        is(unsignedOf(signedOf(ga)), [&](int i) { return ua[i]; });
+        std::uint16_t two[12];
+        std::fill_n(two, 12, std::uint16_t {9});
+        U16x8::load(ua + 1, ub + 4).store(two + 7, two + 1);
+        for (int i = 0; i < 4; ++i)
+            REQUIRE((two[7 + i] == ua[1 + i] && two[1 + i] == ub[4 + i]));
+        REQUIRE((two[0] == 9 && two[5] == 9 && two[6] == 9 && two[11] == 9));
+    }
+}
+
+TEST_CASE("F32x4, I32x4: what a curve's points are worked out with")
+{
+    INFO("backend " << backendName());
+    std::mt19937 rng(14);
+    std::uniform_real_distribution<float> place(-500.0f, 500.0f), size(0.001f, 60.0f);
+    std::uniform_int_distribution<int> whole(-32768, 32767), bits(-2147483647, 2147483647);
+    for (int round = 0; round < 10'000; ++round)
+    {
+        float a[4], b[4], c[4], d[4], big[4], out[16];
+        int m[4], n[4], w[4], whats[4];
+        for (int i = 0; i < 4; ++i)
+        {
+            a[i] = place(rng);
+            b[i] = place(rng);
+            c[i] = place(rng);
+            d[i] = place(rng);
+            big[i] = std::exp2(size(rng) - 30.0f);
+            m[i] = whole(rng);
+            n[i] = whole(rng);
+            w[i] = bits(rng);
+        }
+        const auto va = F32x4::load(a), vb = F32x4::load(b), vc = F32x4::load(c), vd = F32x4::load(d);
+        inverse(F32x4::load(big)).store(out);
+        oneOverRoot(F32x4::load(big)).store(out + 4);
+        for (int i = 0; i < 4; ++i)
+        {
+            REQUIRE(std::abs(out[i] * big[i] - 1.0f) < 5e-5f);
+            REQUIRE(std::abs(out[4 + i] * std::sqrt(big[i]) - 1.0f) < 5e-5f);
+        }
+        const auto lane = [&]<int N>(std::integral_constant<int, N>) {
+            splatLane<N>(va).store(out);
+            plusLane<N>(va, vb, vc).store(out + 4);
+            for (int i = 0; i < 4; ++i)
+                REQUIRE((out[i] == a[N] && out[4 + i] == a[i] + b[i] * c[N]));
+        };
+        lane(std::integral_constant<int, 0> {});
+        lane(std::integral_constant<int, 1> {});
+        lane(std::integral_constant<int, 2> {});
+        lane(std::integral_constant<int, 3> {});
+        storeInTurn(out, va, vb, vc, vd);
+        for (int i = 0; i < 4; ++i)
+            REQUIRE((out[4 * i] == a[i] && out[4 * i + 1] == b[i] && out[4 * i + 2] == c[i] && out[4 * i + 3] == d[i]));
+        storeInTurn(out, vd, vc);
+        for (int i = 0; i < 4; ++i)
+            REQUIRE((out[2 * i] == d[i] && out[2 * i + 1] == c[i]));
+        REQUIRE((out[8] == a[2] && out[15] == d[3])); // eight floats and no more
+        withSign(va, vb).store(out);
+        withSign(lessThan(va, vc), vb).store(whats);
+        for (int i = 0; i < 4; ++i)
+        {
+            REQUIRE(out[i] == std::copysign(a[i], b[i]));
+            REQUIRE(static_cast<std::uint32_t>(whats[i]) ==
+                    ((a[i] < c[i] ? 0x7FFFFFFFu : 0u) | (b[i] < 0.0f ? 0x80000000u : 0u)));
+        }
+        const auto vm = I32x4::load(m), vn = I32x4::load(n), vw = I32x4::load(w);
+        const auto is = [&](I32x4 found, auto wanted) {
+            found.store(whats);
+            for (int i = 0; i < 4; ++i)
+                REQUIRE(whats[i] == wanted(i));
+        };
+        is(vw ^ vm, [&](int i) { return w[i] ^ m[i]; });
+        is(before(vm, vn), [&](int i) { return i == 0 ? m[3] : n[i - 1]; });
+        is(max(vm, vn), [&](int i) { return std::max(m[i], n[i]); });
+        is(min(vm, vn), [&](int i) { return std::min(m[i], n[i]); });
+        is(timesSmall(vm, vn), [&](int i) { return m[i] * n[i]; });
+        is(shiftedDown<3>(vm), [&](int i) { return m[i] >> 3; });
+        is(shiftedUp<1>(vw), [&](int i) { return std::bit_cast<int>(std::bit_cast<std::uint32_t>(w[i]) << 1); });
+        is(truncToFixed<11>(va), [&](int i) { return static_cast<int>(a[i] * 2048.0f); });
+        int turns[16];
+        std::int16_t low[18];
+        std::fill_n(low, 18, std::int16_t {3});
+        storeInTurn(turns, vm, vn, vw, vw ^ vm);
+        storeLowInTurn(low + 1, vw, vm, vw ^ vn, vn);
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto k = static_cast<std::size_t>(4 * i);
+            REQUIRE((turns[k] == m[i] && turns[k + 1] == n[i] && turns[k + 2] == w[i] && turns[k + 3] == (w[i] ^ m[i])));
+            REQUIRE((low[k + 1] == static_cast<std::int16_t>(w[i]) && low[k + 2] == m[i]));
+            REQUIRE((low[k + 3] == static_cast<std::int16_t>(w[i] ^ n[i]) && low[k + 4] == n[i]));
+        }
+        REQUIRE((low[0] == 3 && low[17] == 3));
+        for (int i = 0; i < 4; ++i)
+        {
+            int one[4] = {0, 0, 0, 0};
+            REQUIRE_FALSE(anyBits(I32x4::load(one)));
+            one[i] = round % 2 == 0 ? 1 << round % 31 : -2147483647 - 1;
+            REQUIRE(anyBits(I32x4::load(one)));
+        }
+    }
 }
 
 TEST_CASE("Stream: eight floats in and out leave each pointer behind them and touch nothing else")

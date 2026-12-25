@@ -226,6 +226,12 @@ TEST_CASE("fx plugin panel: the header names the plug-in or says it is unavailab
     p.changed();
     CHECK(p.drew("PLUGIN UNAVAILABLE"));
     CHECK(p.drew("Stereo gain"));
+
+    v.loaded = true; // mounted, and its start_processing refused
+    v.refused = true;
+    p.changed();
+    CHECK(p.drew("PLUGIN COULD NOT START"));
+    CHECK_FALSE(p.drew("PLUGIN UNAVAILABLE"));
 }
 
 TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK returns to its device", "[snapshot][device-rack]")
@@ -1244,7 +1250,7 @@ TEST_CASE("fx plugin panel: FX MENU REMOVE keeps the track it was opened on",
     CHECK(removed->b == openedScope);
 }
 
-TEST_CASE("fx plugin panel: the first editor frame already has the FX key",
+TEST_CASE("fx plugin panel: the first editor frame already has the REPLACE key",
           "[snapshot][fx][plugin][presets]")
 {
     Panel p;
@@ -1260,14 +1266,14 @@ TEST_CASE("fx plugin panel: the first editor frame already has the FX key",
     p.now += 1;
     p.dl.clear();
     p.shell->frame(p.dl, p.now); // no settle(): inspect the first frame
-    CHECK(p.texts("FX").size() == 1);
+    CHECK(p.texts("REPLACE").size() == 1);
     CHECK_FALSE(p.drew("FACTORY"));
     p.settle();
-    CHECK(p.texts("FX").size() == 1);
+    CHECK(p.texts("REPLACE").size() == 1);
     CHECK_FALSE(p.drew("FACTORY"));
 }
 
-TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card carries an FX key in its origin "
+TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card carries a REPLACE key in its origin "
           "badge's place; a long plug-in name scrolls (SCROLL NAMES)",
           "[snapshot][fx][plugin][presets]")
 {
@@ -1291,7 +1297,7 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     REQUIRE_FALSE(p.texts("SELECT FX").empty());
     for (const auto* t : p.texts("SELECT FX"))
         CHECK(t->rect.y > gui::layout::bodyY);
-    CHECK(p.texts("FX").empty());
+    CHECK(p.texts("REPLACE").empty());
 
     v.screen = true; // the plug-in's screen fills the page
     p.changed();
@@ -1301,7 +1307,7 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     REQUIRE(v.editor);
     CHECK(p.drew("Soft Pad")); // the card stays
     const auto key = gui::ContextBar::presetKeyRect(), prev = gui::ContextBar::presetPrevRect();
-    const auto label = p.texts("FX");
+    const auto label = p.texts("REPLACE");
     REQUIRE(label.size() == 1);
     CHECK(label[0]->rect.x == key.x + key.w / 2);
     CHECK(label[0]->rect.y == key.y + key.h / 2 + gui::capMidAboveCentre(label[0]->style));
@@ -1311,7 +1317,7 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     CHECK(key.h == prev.h);
     CHECK(key.x + key.w == prev.x - 8);
     CHECK(gui::ContextBar::presetNextRect().x - (prev.x + prev.w) == 8);
-    CHECK(key.w == 64); // a short key: "FX"
+    CHECK(key.w == 88); // sp16plugins 9.8 names it: "REPLACE"
     CHECK(key.y + key.h <= gui::layout::slotE.y + gui::layout::slotE.h);
     const auto hit = gui::ContextBar::presetKeyHit();
     CHECK(hit.h >= 44);

@@ -431,23 +431,62 @@ Result<void> writeSamples(const StockPackage& package, const fs::path& folder)
     return {};
 }
 
+std::string unpackedPrefix(const fs::path& folder)
+{
+    return "$Int0/%Smp/" + std::string(kImportedFolder) + "/" + folder.filename().string() + "/";
+}
+
+// Where the sample of a scene file's track came from: uid.spid keeps it. A scene file may hold no samples and clear the
+// tracks' own paths (EMBER16 writes them all like that, stock firmware those with its factory samples).
+struct SceneSource
+{
+    std::string url;
+    std::int64_t size = 0; // 0: not in the file
+};
+SceneSource sceneSource(const StockPackage& package, int track)
+{
+    if (package.scenePack)
+        for (const auto& source : package.scenePack->children)
+            if (source.type == "SourceId" + std::to_string(track))
+            {
+                const auto* url = source.prop("url");
+                const auto* size = source.prop("size");
+                if (url != nullptr && url->t == Var::T::String)
+                    return {url->s, size != nullptr && size->isNumber() ? static_cast<std::int64_t>(size->number()) : 0};
+            }
+    return {};
+}
+
 Node linkedTree(const StockPackage& package, const fs::path& folder)
 {
-    std::map<std::string, std::string_view> present;
+    std::map<std::string, const ZipEntry*> present;
     for (const auto& f : package.files)
         if (! endsWithNoCase(f.name, kSidecarSuffix))
-            present.emplace(lower(f.name), f.name);
+            present.emplace(lower(f.name), &f);
     Node tree = package.project;
-    const std::string prefix = "$Int0/%Smp/" + std::string(kImportedFolder) + "/" + folder.filename().string() + "/";
-    auto visit = [&](Node& n, int) {
-        if (Var* url = urlOf(n); url != nullptr && ! url->s.empty())
+    const auto prefix = unpackedPrefix(folder);
+    auto visit = [&](Node& n, int track) {
+        Var* url = urlOf(n);
+        if (url != nullptr && ! url->s.empty())
         {
             const auto file = fileNameOf(url->s);
             const auto found = present.find(lower(file));
             // Keep missing samples scoped to the package. Never substitute a file from the main Samples folder.
-            url->s = prefix + (found != present.end() ? std::string(found->second) : file);
+            url->s = prefix + (found != present.end() ? found->second->name : file);
             url->unterminated = false;
+            return;
         }
+        auto source = sceneSource(package, track);
+        if (source.url.empty())
+            return;
+        const auto found = present.find(lower(fileNameOf(source.url)));
+        if (found != present.end() &&
+            (source.size == 0 || source.size == static_cast<std::int64_t>(found->second->data.size())))
+            source.url = prefix + found->second->name;
+        if (url == nullptr)
+            n.props.emplace_back(std::string(kUrlProp), Var::ofString(std::move(source.url)));
+        else
+            *url = Var::ofString(std::move(source.url));
     };
     visitPlayback(tree, visit);
     return tree;
@@ -511,7 +550,8 @@ Result<PrjBundleImport> openPackageFile(const fs::path& tpkg, const fs::path& di
                           package.projectSidecar, &package.project);
 }
 
-Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path& diskRoot)
+Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path& diskRoot,
+                                             const std::vector<StockVolume>& volumes)
 {
     StockPackage package;
     auto u = unpackFile(scn, diskRoot, package);
@@ -520,13 +560,27 @@ Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path
     StockDiskOptions d;
     d.diskRoot = diskRoot;
     d.searchByName = false;
-    StockDisk disk(d);
+    StockDisk unpacked(d);
+    // A sample that is not in the scene file stays where uid.spid says it is: on the internal disk or on a stick.
+    d.volumes = volumes;
+    StockDisk original(std::move(d));
     ImportOptions io;
-    io.samples = disk.resolver();
+    io.samples = [prefix = unpackedPrefix(u.value().folder), inFile = unpacked.resolver(),
+                  elsewhere = original.resolver()](const std::string& url, MigrationReport& report) {
+        return url.starts_with(prefix) ? inFile(url, report) : elsewhere(url, report);
+    };
     auto im = importTree(u.value().tree, io);
     if (! im)
         return im.error();
     restoreProjectExtras(package.project, package.projectSidecar, *im.value().project, im.value().report);
+    for (auto& track : im.value().project->scenes[0].tracks) // a scene has no folder of its own for a plug-in's state
+        if (! track.plugin.state.empty())
+        {
+            track.plugin.state.clear();
+            im.value().report.add(Severity::Lost, "EMBER16", "sp16xPluginState", "the plug-in's defaults",
+                                  "IMPORT SCENE does not bring a plug-in's sound", Evidence::Observed);
+            im.value().report.unused("the sound of a plug-in");
+        }
     ImportedScene out;
     out.folder = u.value().folder.filename().string();
     out.project = std::move(im.value().project);

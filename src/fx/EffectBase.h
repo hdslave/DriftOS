@@ -21,7 +21,7 @@ struct ProcessContext {
     double sampleRate; double bpm; bool transportRunning;
     std::uint32_t triggerMask;                       // tracks triggered in this block (Ducker feed)
     std::array<std::int16_t, 16> triggerOffset;      // in-block sample offset per triggered track (FX-1242), -1 = none
-    std::uint16_t midiTrackMask;                     // tracks in MIDI mode (FX-1263)
+    std::uint16_t midiTrackMask;                     // tracks in MIDI mode: their inserts are off (FX-002)
     double ppqStart = 0.0;                           // the transport's position at the block start (PLUGIN slots)
     std::uint64_t blockIndex = 0;                    // blocks elapsed, including when a PLUGIN slot is bypassed
     bool transportStarted = false;
@@ -41,6 +41,9 @@ public:
     virtual void alignDryForMix(float*, float*, bool /*active*/, bool /*usesDry*/) noexcept {}
     // Sidechain events and unfinished envelopes may require processing even when the input is silent.
     virtual bool needsSilentInput(const ProcessContext&) const noexcept { return false; }
+    // The same for a slot that rests below `level` (FxProcessor::setRestLevel). A gain on its way back to 1 also counts,
+    // or the first sound after the rest would start with the old reduction.
+    virtual bool needsQuietInput(float /*level*/, const ProcessContext& ctx) const noexcept { return needsSilentInput(ctx); }
     virtual int latencySamples() const noexcept { return 0; }     // non-zero only with look-ahead (2 ms)
     virtual void retrigger() noexcept {}                          // FX-089/090: transport start, pad/step retrigger
     // FX sleep (FxProcessor): frames of silent output this instance can hold before more sound is due (an echo, a

@@ -329,6 +329,55 @@ TEST_CASE("strip kit: the vector filter, the pair and the cascade give the scala
     }
 }
 
+TEST_CASE("strip kit: a cascade over a whole block gives its sub-blocks' bits", "[fx][channeleq][simd]")
+{
+    using dsp::strip::Svf;
+    constexpr int kSub = dsp::strip::kSub;
+    const base::os::ScopedDenormalsOff ftz;
+    std::mt19937 rng(77);
+    std::uniform_real_distribution<float> sample(-1.0f, 1.0f);
+    constexpr int kMost = 5;
+    int flushed = 0; // states that a sub-block inside a block flushed: the block must do it at the same frame
+    for (int trial = 0; trial < 400; ++trial)
+    {
+        const int count = trial % (kMost + 1);
+        Svf got[kMost], want[kMost];
+        Svf* gotList[kMost];
+        Svf* wantList[kMost];
+        for (int k = 0; k < kMost; ++k)
+        {
+            designAny(got[k], rng);
+            want[k] = got[k];
+            gotList[k] = &got[k];
+            wantList[k] = &want[k];
+        }
+        for (int block = 0; block < 40; ++block)
+        {
+            // Noise, then the tail through the flush level: silence after a last block close above it.
+            const float level = block < 6 ? 1.0f : (block % 8 < 2 ? 2e-14f : 0.0f);
+            float gl[N], gr[N], wl[N], wr[N];
+            for (int i = 0; i < N; ++i)
+            {
+                gl[i] = wl[i] = level * sample(rng);
+                gr[i] = wr[i] = level * sample(rng);
+            }
+            Svf::cascadeBlock(gotList, count, gl, gr);
+            for (int s = 0; s < N; s += kSub)
+            {
+                Svf::cascadeScalar(wantList, count, wl + s, wr + s, kSub);
+                for (int k = 0; k < count && s + kSub < N; ++k)
+                    flushed += want[k].l1 == 0.0f && want[k].stateMax() != 0.0f;
+            }
+            INFO("trial " << trial << " filters " << count << " block " << block);
+            REQUIRE(sameBits(gl, wl, N));
+            REQUIRE(sameBits(gr, wr, N));
+            for (int k = 0; k < count; ++k)
+                REQUIRE(sameState(got[k], want[k]));
+        }
+    }
+    CHECK(flushed > 100);
+}
+
 TEST_CASE("strip kit: the vector gain ramp gives the scalar reference's bits", "[fx][channeleq][simd]")
 {
     std::mt19937 rng(32);
@@ -377,7 +426,7 @@ TEST_CASE("fx.channeleq, fx.parameq: process gives the scalar reference's bits w
     {
         for (int b = 0; b < 6000; ++b)
         {
-            if (b % 3 != 2)
+            if (b % 3 != 2 && b / 40 % 2 == 0) // then 40 blocks at rest: the filters stand still
             {
                 const int index = static_cast<int>(rnd() * static_cast<float>(params));
                 const float value = b % 11 == 0 ? 0.5f : rnd(); // 0.5 = a gain of exactly 0 dB (the band goes off)

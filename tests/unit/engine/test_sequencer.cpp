@@ -400,6 +400,8 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     CHECK(rec[0].track == 0);
     CHECK(rec[0].step == 4);
     CHECK(rec[0].offset48 == 0);
+    CHECK(rec[0].plays == 0.0f); // on the line, and where it was played
+    CHECK(rec[0].played == Catch::Approx((r.clock.ppqAt(r.clock.block - 2) - 1.0) / 0.25).margin(0.0001));
     CHECK(rec[0].value == 90);
     CHECK_FALSE(rec[0].pitched);
     CHECK(r.seq.recordedThisPass(0)[4]);
@@ -420,6 +422,8 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     const double pos = (r.clock.ppqAt(r.clock.block - 1) - 4.0) / 0.25;
     CHECK(rec[0].step == static_cast<int>(std::floor(pos + 0.5)));
     CHECK(rec[0].offset48 == static_cast<int>(std::lround((pos - rec[0].step) * 48)));
+    CHECK(rec[0].played == Catch::Approx(pos - rec[0].step).margin(0.0001)); // exact, not in 1/48 steps
+    CHECK(rec[0].plays == rec[0].played);
     r.seq.setRecordArmed(false);
     r.events.events.clear();
     r.step({{.pad = 1, .track = 1, .velocity = 80}});
@@ -647,6 +651,68 @@ TEST_CASE("seq.record: PAD STARTS SEQ — the first hit while stopped and armed 
         CHECK(h.e.source == NoteSource::Pad); // the two live hits; no sequencer step
 }
 
+TEST_CASE("seq.record: a stop forgets the hits recorded ahead of their steps, take after take", "[seq][record][idle]")
+{
+    // On the pattern's grid and on a track's own.
+    const bool own = GENERATE(false, true);
+    Rig r;
+    auto p = pattern(16, 0, {}); // lint-ok: steps
+    if (own)
+        p.loops.length[0] = 12; // lint-ok: the loop's steps
+    auto written = p;
+    written.cells[0][4].trig = model::Trig::Full;
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    for (int take = 0; take < 3; ++take)
+    {
+        INFO("own grid " << own << " take " << take);
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(1.0 - 3 * engine::kBlockFrames * r.clock.ppqPerFrame());
+        r.events.events.clear();
+        r.step({{.pad = 0, .track = 0, .velocity = 90}}); // goes onto step 5, just ahead
+        r.step({{.pad = 0, .track = 0, .velocity = 0}});
+        const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+        REQUIRE(rec.size() == 1);
+        REQUIRE(rec[0].step == 4);
+        r.clock.stop();
+        r.run(5);
+        // The next pass is a new one: the recorded step sounds in it.
+        r.setPattern(0, 0, written);
+        r.clock.play();
+        const auto before = r.of(NoteKind::On, 0).size();
+        r.runUntilPpq(1.2);
+        CHECK(r.of(NoteKind::On, 0).size() == before + 1);
+        r.clock.stop();
+        r.run(3);
+    }
+}
+
+TEST_CASE("seq.record: a pad's start that never comes leaves step 1 to the next PLAY", "[seq][record][idle]")
+{
+    // The engine leaves the start to an external clock. On the pattern's grid and on a track's own.
+    const bool own = GENERATE(false, true);
+    INFO("own grid " << own);
+    Rig r;
+    auto p = pattern(16, 2, {}); // lint-ok: steps
+    if (own)
+        p.loops.length[2] = 12; // lint-ok: the loop's steps
+    r.setPattern(0, 0, p);
+    r.seq.setRecordArmed(true);
+    r.seq.setPadStartsSequence(true);
+    r.run(3); // stopped blocks: nothing is waiting any more
+    r.step({{.pad = 2, .track = 2, .velocity = 90}});
+    REQUIRE(r.seq.takeStartRequest());
+    p.cells[2][0].trig = model::Trig::Full; // the recorder's step
+    r.setPattern(0, 0, p);
+    r.run(3); // still stopped
+    r.clock.play();
+    r.run(4);
+    const auto ons = r.of(NoteKind::On, 2);
+    CHECK(std::count_if(ons.begin(), ons.end(),
+                        [](const auto& h) { return h.e.source == NoteSource::Sequencer; }) == 1);
+}
+
 TEST_CASE("seq.gate: a gated track pairs every On with an Off of its noteId LENGTH steps later", "[seq][gate]")
 {
     Rig r;
@@ -801,8 +867,10 @@ TEST_CASE("seq.gate: a step's LENGTH lock overrides the track's; overlapping not
     Rig r;
     auto p = pattern(16, 1, {0, 1, 2}); // lint-ok: steps
     p.setLock({.step = 1, .track = 1, .slot = model::LockSlot::MidiLength, .value = 0.5});
+    p.setLock(
+        {.step = 2, .track = 1, .slot = model::LockSlot::MidiLength, .value = 0.1}); // a take's, under the knob's least
     r.setPattern(0, 0, p);
-    r.seq.setGateSteps(0, 1, 8.0f); // 2 quarters: every note overlaps the next
+    r.seq.setGateSteps(0, 1, 8.0f); // 2 quarters: the first note overlaps the others
     r.clock.play();
     r.runUntilPpq(3.0);
     const auto ons = r.of(NoteKind::On, 1);
@@ -814,7 +882,7 @@ TEST_CASE("seq.gate: a step's LENGTH lock overrides the track's; overlapping not
     const double ppf = r.clock.ppqPerFrame();
     CHECK(offAt[ons[0].e.noteId] == ons[0].frame + std::llround(8 * 0.25 / ppf));
     CHECK(offAt[ons[1].e.noteId] == ons[1].frame + std::llround(0.5 * 0.25 / ppf));
-    CHECK(offAt[ons[2].e.noteId] == ons[2].frame + std::llround(8 * 0.25 / ppf));
+    CHECK(std::abs(offAt[ons[2].e.noteId] - ons[2].frame - std::llround(0.1 * 0.25 / ppf)) <= 1);
 }
 
 TEST_CASE("seq.gate: the imported 135 BPM groove keeps MIDI note-offs on the straight grid",
@@ -979,6 +1047,53 @@ TEST_CASE("seq.gate: a full Off heap sends its earliest Off early; every On stil
         unpaired += n != 0;
     CHECK(unpaired == 0);
     CHECK(ons.size() == offs.size());
+}
+
+TEST_CASE("seq.gate: a full Off heap beside a full router loses no Off", "[seq][gate]")
+{
+    Rig r;
+    model::Pattern p;
+    p.length = 64; // lint-ok: steps
+    for (int t = 0; t < engine::kTracks; ++t)
+    {
+        for (int s = 0; s < p.length; ++s)
+            p.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(s)].trig = model::Trig::Full;
+        r.seq.setGateSteps(0, t, 64.0f); // lint-ok: steps
+    }
+    r.setPattern(0, 0, p);
+    r.clock.bpm = 300.0;
+    r.clock.play();
+    // Other senders leave the sequencer an odd number of places in each block: its last On finds none for the Off it
+    // forces.
+    int most = 0;
+    const auto crowded = [&]
+    {
+        for (int k = 0; k <= engine::notes::NoteRouter::kMaxEvents - engine::kTracks; ++k)
+        {
+            NoteEvent e;
+            e.kind = NoteKind::Expr;
+            REQUIRE(r.router.push(e));
+        }
+        r.step();
+        most = std::max(most, r.seq.pendingOffs());
+    };
+    while (r.clock.ppqAt(r.clock.block) < 12.0) // 48 steps x 16 tracks = 768 overlapping notes
+        crowded();
+    CHECK(most > engine::seq::Sequencer::kMaxPendingOffs);
+    CHECK(most <= engine::seq::Sequencer::kMaxPendingOffs + engine::seq::Sequencer::kSpareOffs);
+    r.clock.stop();
+    r.run(40);
+    CHECK(r.seq.pendingOffs() == 0);
+    std::map<std::int32_t, int> paired;
+    for (const auto& h : r.of(NoteKind::On))
+        ++paired[h.e.noteId];
+    CHECK(paired.size() > static_cast<std::size_t>(engine::seq::Sequencer::kMaxPendingOffs));
+    for (const auto& h : r.of(NoteKind::Off))
+        --paired[h.e.noteId];
+    int unpaired = 0;
+    for (const auto& [id, n] : paired)
+        unpaired += n != 0;
+    CHECK(unpaired == 0);
 }
 
 TEST_CASE("seq.record: a bar 8 overdub suppresses the same step for the current pass", "[seq][record]")

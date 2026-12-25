@@ -1,14 +1,18 @@
 // SEQUENCE (sequence/Commands.md): view "sequence" (the selected track's cells of the current pattern, the playing
 // step, and on note tracks the piano roll's notes) and the commands seq.triggerType, seq.shift, seq.confirmClear,
-// seq.quantize, seq.quantizeNotes, seq.randomizeSlices, the roll's seq.rollAdd, seq.rollMove, seq.rollDelete,
-// seq.rollVelocity, seq.rollLength, and POLYMETER's seq.loop, seq.rate, seq.reset over domain/StepEdits.
+// seq.quantize, seq.quantizeNotes, seq.transposeNotes, seq.randomizeSlices, the roll's seq.rollAdd, seq.rollShift,
+// seq.rollPitch, seq.rollDelete, seq.rollVelocity, seq.rollLength, and POLYMETER's seq.loop, seq.rate, seq.reset over
+// domain/StepEdits and domain/RollEdits.
+#include "app/views/track/PluginNotes.h"
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
 #include "domain/GenerateContext.h"
+#include "domain/GenerateKitSteps.h"
 #include "domain/NoteSteps.h"
 #include "domain/Performer.h"
 #include "domain/PluginState.h"
+#include "domain/RollEdits.h"
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
 #include "domain/StepLfo.h"
@@ -23,6 +27,7 @@
 #include "gui/screens/sequence/GenerateView.h"
 #include "gui/screens/sequence/SequenceView.h"
 #include "model/GenerateKit.h"
+#include "model/KitNotes.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
 #include "model/StepCondition.h"
@@ -61,17 +66,17 @@ gui::StepKind kindOf(model::Trig t) noexcept
 
 std::string_view cellName(const engine::seq::GenSpec& spec)
 {
-    if (spec.kitHits)
+    if (spec.kit.now.hits)
         return model::kit::names[spec.role];
     if (const auto* rhythm = model::genRhythm(spec.cell))
         return rhythm->name;
     return spec.cell == model::kGenCellRandom ? "RANDOM" : "EUCLID";
 }
 
-int cellHits(const engine::seq::GenSpec& spec, int steps, int delta)
+int cellHits(const engine::seq::GenSpec& spec, int steps, int delta, engine::seq::GenClock clock)
 {
-    if (spec.kitHits)
-        return std::popcount(spec.kitHits);
+    if (spec.kit.now.hits)
+        return std::popcount(engine::seq::kitBar(spec, clock).part);
     if (const auto* rhythm = model::genRhythm(spec.cell))
         return std::popcount(rhythm->hits);
     return std::clamp(spec.hits + delta, 0, steps);
@@ -79,13 +84,16 @@ int cellHits(const engine::seq::GenSpec& spec, int steps, int delta)
 
 struct SequencePart
 {
-    explicit SequencePart(Shared& s) : sh(s) {}
+    explicit SequencePart(Shared& s) : sh(s), pluginNotes(s) {}
     Shared& sh;
+    PluginNotes pluginNotes;
+    edit::Subscription edits; // GENERATE turned on or off, from anywhere
     gui::screens::SequenceView view;
     gui::screens::SequenceControls stepControls;
     gui::screens::GenerateControls genControls;
     gui::screens::GenerateView genView;
     gui::screens::GenerateKitView kitView;
+    gui::screens::GenerateDrumsView drumsView;
     base::StepMask stepSpeeds; // explicit RETRIGGER SPEED locks
     base::StepMask stepCounts; // explicit counts from stored cells or RETRIGGER CNT locks
     base::StepMask ownSteps;   // a chord's note has a velocity or length of its own
@@ -173,7 +181,8 @@ struct SequencePart
             if (l.track != t)
                 continue;
             auto& v = view.cells[l.step & (base::kStepsPerPattern - 1)];
-            v.locked = true;
+            // A note's own start of 0 locks nothing: it remembers where the note was played (takeAt).
+            v.locked |= l.takeAt == model::StepLock::kNoTake || l.value > 0.0;
             if (l.slot == model::LockSlot::Offset)
             {
                 v.offset48 = static_cast<int>(std::lround(l.value));
@@ -202,7 +211,8 @@ struct SequencePart
         view.sliceCount = std::max(0, slices);
         view.playStep = sh.playStep(view.length, &view.playFraction);
         fillFromFeed(pat, track, t);
-        if (! pat.generatorFrozen(static_cast<std::size_t>(t)))
+        view.genFrozen = seq.gen.enabled && pat.generatorFrozen(static_cast<std::size_t>(t));
+        if (! view.genFrozen)
             paintGenerative(seq);
         fillRollNotes(pat, track, t);
         return &view;
@@ -220,13 +230,15 @@ struct SequencePart
             return;
         }
         std::array<domain::StepNote, base::kMidiNotesPerStep> sounding {};
+        // OFF SET and the notes' own starts are 1/16 notes; the roll's steps are the track's RATE.
+        const double stepsPer16th = 0.25 / model::trackloop::quartersPerStep(model::trackloop::rateOf(view.rate));
         for (int s = 0; s < view.length; ++s)
         {
+            const auto first = static_cast<std::ptrdiff_t>(noteBuf.size());
             const int n = domain::stepNotes(pat, track.midi, track.type, t, s, sounding);
             if (n == 0)
                 continue;
-            const int off = view.cells[static_cast<std::size_t>(s)].offset48;
-            const int start = s * 120 + (off * 120 + (off >= 0 ? 24 : -24)) / 48;
+            const double off = view.cells[static_cast<std::size_t>(s)].offset48 / 48.0;
             const int stepVel = domain::stepNoteVelocity(pat, track, t, s);
             const int stepLen = domain::stepNoteLengthTicks(pat, track.midi, t, s);
             const bool own = ownSteps[static_cast<std::size_t>(s)];
@@ -235,9 +247,16 @@ struct SequencePart
                 const auto& sn = sounding[static_cast<std::size_t>(k)];
                 const int vel = own ? domain::stepNoteVelocity(pat, track, t, s, sn.slot) : stepVel;
                 const int len = own ? domain::stepNoteLengthTicks(pat, track.midi, t, s, sn.slot) : stepLen;
+                double at = off;
+                if (own)
+                    if (const auto* later = pat.lock(s, t, model::kNoteDelaySlots[static_cast<std::size_t>(sn.slot)]))
+                        at += later->value;
+                const int start = s * 120 + static_cast<int>(std::lround(at * stepsPer16th * 120.0));
                 noteBuf.push_back(gui::RollNote {static_cast<std::uint8_t>(sn.pitch), static_cast<std::uint8_t>(vel),
                                                  start, len, s, sn.slot});
             }
+            if (own)
+                std::ranges::stable_sort(noteBuf.begin() + first, noteBuf.end(), {}, &gui::RollNote::start);
         }
         view.notes = noteBuf;
     }
@@ -269,8 +288,8 @@ struct SequencePart
         view.generative = seq.gen.enabled;
         if (! seq.gen.enabled)
             return;
-        const domain::GenerateContext context(sh.project(), at(sh.track()), tempo());
-        const auto& spec = context.selected();
+        const domain::GenerateContext context(sh.project(), at(sh.track()), tempo(), sh.maxSteps());
+        const auto& spec = context.kit.on ? context.machine : context.selected();
         const auto pos = position();
         const int span = view.loopLength;
         const auto rate = model::trackloop::rateOf(view.rate);
@@ -281,12 +300,14 @@ struct SequencePart
         view.genLength = engine::seq::cellSteps(spec, span);
         const auto now = engine::seq::masterStep(pos.heard, pos.runStart);
         const int delta = spec.woggle == 0 ? 0 : engine::seq::woggleAt(spec, view.genLength, now, pos.seed, pos.starts).hitDelta;
-        view.genHits = cellHits(spec, view.genLength, delta);
+        view.genHits = cellHits(spec, view.genLength, delta, cycle);
         view.genPart = spec.part;
         view.genRoute = spec.route;
         view.genWoggle = spec.woggle;
         view.genGroove = spec.groove;
         view.genBurst = spec.roll != 0 ? spec.roll : spec.burst;
+        if (context.kit.on)
+            return paintDrums(context, pos, cycle, oddStart);
         engine::seq::RandomHalf half;
         for (int phase = 0; phase < view.loopLength; ++phase)
         {
@@ -302,7 +323,7 @@ struct SequencePart
                                                &half, parts);
             if (! d.play)
                 cell.kind = StepKind::Empty;
-            else if (d.bare || (d.hit && spec.route != 1 && cell.kind == StepKind::Param))
+            else if (d.bare || (d.hit && ! d.kept && spec.route != 1 && cell.kind == StepKind::Param))
             {
                 cell.kind = StepKind::Full;
                 if (d.burst >= 2 && ! stepCounts[static_cast<std::size_t>(s)])
@@ -318,6 +339,48 @@ struct SequencePart
         }
     }
 
+    // DRUM MACHINE: a step is lit while any of its drums plays on it.
+    void paintDrums(const domain::GenerateContext& context, const engine::seq::GenPosition& pos,
+                    engine::seq::GenClock cycle, bool oddStart)
+    {
+        view.genCell = "DRUM MACHINE";
+        view.genHits = 0;
+        view.genLength = view.loopLength;
+        view.genPart = 0;
+        for (int phase = 0; phase < view.loopLength; ++phase)
+        {
+            const int s = view.loopStart + phase;
+            if (s < 0 || s >= base::kStepsPerPattern)
+                continue;
+            const auto drums = context.drumsAt(pos, cycle.advance(phase), view.length, phase, oddStart);
+            auto& cell = view.cells[static_cast<std::size_t>(s)];
+            const bool written = context.writtenPlays(s, drums);
+            const bool plays =
+                written || std::ranges::any_of(drums, [](const engine::seq::GenDecision& d) { return d.play; });
+            view.genHits += plays;
+            if (! plays && cell.kind != StepKind::Param)
+                cell.kind = StepKind::Empty;
+            else if (plays && ! written)
+            {
+                cell.kind = StepKind::Full;
+                cell.retrigCount = 1;
+                for (const auto& d : drums)
+                    if (d.play && d.burst > cell.retrigCount)
+                    {
+                        cell.retrigCount = d.burst;
+                        cell.retrigSpeed = d.rollSpeed >= 0 ? d.rollSpeed : cell.retrigSpeed;
+                        cell.rollShape = d.rollShape;
+                    }
+            }
+        }
+    }
+
+    int selectedDrum() const
+    {
+        const auto* state = sh.ctx.state();
+        return state != nullptr ? std::clamp(state->generateDrum, 0, model::kGenDrums - 1) : 0;
+    }
+
     engine::seq::GenSpec fillControls(gui::screens::GenerateControls& v, const model::Scene& scene,
                                       const model::Pattern& pat, std::size_t ti,
                                       const domain::GenerateContext& context) const
@@ -330,8 +393,20 @@ struct SequencePart
         v.loopLength = loop.length;
 
         const auto& spec = context.selected();
-        v.kit = model::kit::checked(scene.tracks[ti].seq.gen.kitRole);
-        v.kitCell = spec.kitCell;
+        const auto& track = scene.tracks[ti];
+        static_assert(gui::screens::GenerateControls::kDrums == model::kGenDrums &&
+                      gui::screens::GenerateControls::kPerc == model::kit::Perc - model::kit::Kick);
+        v.drumsFit = model::drums::canPlayKit(track);
+        v.drums = context.kit.on;
+        if (v.drums)
+        {
+            v.drum = context.voice;
+            v.drumsOff = context.kit.off;
+            v.drumNote = context.kit.notes[static_cast<std::size_t>(v.drum)];
+            v.drumName = model::kit::names[spec.role];
+        }
+        v.kit = v.drums ? 0 : model::kit::checked(track.seq.gen.kitRole);
+        v.kitCell = v.drums ? track.seq.gen.kitCell : spec.kitCell;
         v.fixed = spec.fixed;
         v.activity = spec.activity;
         v.pocket = spec.pocket;
@@ -346,21 +421,58 @@ struct SequencePart
         v.hitDepth = spec.hitDepth;
         v.turnDepth = spec.turnDepth;
         v.velDepth = spec.velDepth;
+        v.feel = spec.amount;
+        v.phraseReact = spec.phraseReact;
+        v.style = spec.style;
+        v.beat = spec.beat;
+        v.nextBeat = spec.nextBeat;
+        v.morph = v.morphNow = spec.morph;
+        v.travel = spec.travel;
+        v.mine = spec.mine;
+        v.keeps = spec.kit.own != 0;
+        v.section = domain::kitSectionName(sh.project(), scene.tracks[ti]);
+        static_assert(gui::screens::GenerateControls::kBeats == model::kGenBeats &&
+                      gui::screens::GenerateControls::kSeeds == model::kGenKitSeeds);
+        namespace style = engine::seq::style;
+        if (spec.style != style::Original)
+        {
+            const auto shown = [&](int beat) -> gui::screens::GenerateControls::Beat
+            {
+                return {style::beatName(spec.style, beat), style::figure(spec.style, beat, model::kit::Kick).still(),
+                        style::backbeat(spec.style, beat)};
+            };
+            for (int i = 0; i < model::kGenBeats; ++i)
+                v.beats[static_cast<std::size_t>(i)] = shown(i);
+            v.ends = {shown(spec.beat), shown(spec.nextBeat)};
+        }
+        for (std::size_t i = 0; i < context.tracks.size(); ++i)
+        {
+            const auto& g = context.tracks[i];
+            const bool plays = g.kit.keeps || ! g.enabled || (! v.drums && pat.generatorFrozen(i));
+            v.partsAround += context.steps.any[i] != 0 && plays && ! (context.steps.loose >> i & 1u);
+        }
+        v.single = engine::seq::staysSingle(spec);
+        v.turns = spec.turns();
         if (sh.ctx.engine)
         {
             const auto& feed = sh.ctx.engine->feed();
             const bool playing = feed.playing && feed.scene == sh.scene() && feed.pattern == sh.pattern();
+            v.performancesEnded = feed.genPerformancesEnded;
             v.performance = playing ? feed.genPerformance : 0;
             v.barReady = playing && feed.genBarReady;
+            if (playing)
+                v.morphNow = engine::seq::morphAt(spec, engine::seq::GenClock::at(feed.heardPpq - feed.runStartPpq));
             v.currentBar =
                 playing ? static_cast<int>(engine::seq::masterStep(feed.heardPpq, feed.runStartPpq) / 16 % 4) : 0;
         }
-        v.roleName = spec.kitHits ? model::kit::names[spec.role] : std::string_view{};
-        v.linked = context.linked;
+        v.roleName =
+            spec.kit.now.hits || (v.drums && ! spec.kitCell) ? model::kit::names[spec.role] : std::string_view{};
+        v.linked = v.drums ? 0 : context.linked;
         const int span = std::max(1, v.loopLength);
         const int effLen = engine::seq::cellSteps(spec, span);
-        v.enabled = spec.enabled;
+        v.enabled = v.drums ? context.machine.enabled : spec.enabled;
         v.frozen = pat.generatorFrozen(ti);
+        v.clip = track.isFrozen();
         v.hits = spec.hits;
         v.length = spec.length;
         v.effectiveLength = effLen;
@@ -385,7 +497,7 @@ struct SequencePart
         v.clock = spec.clock;
         v.freeRate = spec.freeRate;
 
-        v.liveHits = cellHits(spec, effLen, 0);
+        v.liveHits = cellHits(spec, effLen, 0, {});
         return spec;
     }
 
@@ -393,8 +505,11 @@ struct SequencePart
     {
         const auto& scene = sh.project().scenes[static_cast<std::size_t>(sh.scene())];
         const auto& pat = scene.patterns[static_cast<std::size_t>(sh.pattern())];
-        const domain::GenerateContext context(sh.project(), at(sh.track()), tempo(), false);
+        domain::GenerateContext context(sh.project(), at(sh.track()), tempo(), sh.maxSteps(), false);
+        context.pick(selectedDrum());
+        genControls = {};
         fillControls(genControls, scene, pat, static_cast<std::size_t>(sh.track()), context);
+        genControls.ownPattern = pluginNotes.playsItself();
         return &genControls;
     }
 
@@ -414,7 +529,7 @@ struct SequencePart
                 kitView.played = true;
             }
         }
-        const domain::GenerateContext context(project, at(sh.track()), tempo(), false);
+        const domain::GenerateContext context(project, at(sh.track()), tempo(), sh.maxSteps(), false, false);
         for (std::size_t i = 0; i < context.tracks.size(); ++i)
         {
             const auto& g = context.tracks[i];
@@ -422,10 +537,27 @@ struct SequencePart
             kitView.chance[i] = tr.seq.probability;
             kitView.muted[i] = tr.mute || pat.trackMutes[i] || (context.solo && ! (context.solo & (1u << i)));
             kitView.enabled[i] = g.enabled && ! pat.generatorFrozen(i);
+            kitView.keeps[i] = g.kit.own != 0;
             const auto role = g.role ? g.role : model::kit::detect(project, tr);
-            kitView.names[i] = role ? model::kit::names[role] : kitView.enabled[i] ? cellName(g) : "STEPS";
+            kitView.drums[i] = g.drums && kitView.enabled[i];
+            kitView.names[i] = kitView.drums[i]     ? "DRUMS"
+                               : role               ? model::kit::names[role]
+                               : kitView.enabled[i] ? cellName(g)
+                                                    : "STEPS";
             if (kitView.played)
                 continue;
+            if (kitView.drums[i])
+            {
+                const domain::GenerateContext kit(project, at(static_cast<int>(i)), tempo(), sh.maxSteps(), false);
+                for (int s = 0; s < std::min(base::kStepsPerBar, static_cast<int>(pat.length)); ++s)
+                {
+                    const auto drums = kit.drumsAt({}, engine::seq::GenClock{}.advance(s), pat.length, s);
+                    const bool hit =
+                        kit.writtenPlays(s, drums) || std::ranges::any_of(drums, [](const auto& d) { return d.play; });
+                    kitView.notes[i] = static_cast<std::uint16_t>(kitView.notes[i] | (hit ? 1u << s : 0u));
+                }
+                continue;
+            }
             // While stopped show source steps, before probability or live interaction.
             for (int s = 0; s < std::min(16, static_cast<int>(pat.length)); ++s)
             {
@@ -440,6 +572,58 @@ struct SequencePart
         return &kitView;
     }
 
+    // KIT's tiles: every drum over the bar on show, as it will play this pass.
+    const gui::screens::GenerateDrumsView* drums()
+    {
+        const auto& project = sh.project();
+        const auto& scene = project.scenes[static_cast<std::size_t>(sh.scene())];
+        const auto& pat = scene.patterns[static_cast<std::size_t>(sh.pattern())];
+        const auto ti = static_cast<std::size_t>(sh.track());
+        const auto& track = scene.tracks[ti];
+        drumsView = {};
+        domain::GenerateContext context(project, at(sh.track()), tempo(), sh.maxSteps());
+        if (! context.kit.on)
+            return &drumsView;
+        if (track.type == model::TrackType::Plugin)
+            drumsView.plugin = track.plugin.name;
+        drumsView.channel = project.midi.output.channels[ti];
+        for (std::size_t d = 0; d < drumsView.drums.size(); ++d)
+        {
+            auto& v = drumsView.drums[d];
+            v.name = model::kit::names[static_cast<std::size_t>(model::kit::Kick) + d];
+            v.note = context.kit.notes[d];
+            v.sound = model::drums::kitNoteName(track, v.note);
+        }
+        namespace tl = model::trackloop;
+        const int length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
+        const auto loop = tl::effectiveLoop(length, pat.loops.start[ti], pat.loops.length[ti]);
+        const auto* state = sh.ctx.state();
+        const int first = state != nullptr ? state->bars.shown() * base::kStepsPerBar : 0;
+        const auto pos = position();
+        bool oddStart = false;
+        const auto cycle = pos.cycle(length, loop, pat.loops.rate[ti], pat.loops.reset, &oddStart);
+        const bool printed = pat.generatorFrozen(ti);
+        for (int i = 0; i < base::kStepsPerBar; ++i)
+        {
+            const int phase = first + i - loop.start;
+            if (phase < 0 || phase >= loop.length || first + i >= length)
+                continue;
+            const auto bit = 1u << i;
+            const auto now = printed ? domain::GenerateContext::DrumSteps{}
+                                     : context.drumsAt(pos, cycle.advance(phase), length, phase, oddStart);
+            for (std::size_t d = 0; d < now.size(); ++d)
+            {
+                auto& v = drumsView.drums[d];
+                context.pick(static_cast<int>(d));
+                if (now[d].play || (printed && context.written(first + i)))
+                    v.notes = static_cast<std::uint16_t>(v.notes | bit);
+                if (now[d].play && now[d].burst >= 2)
+                    v.rolls = static_cast<std::uint16_t>(v.rolls | bit);
+            }
+        }
+        return &drumsView;
+    }
+
     const gui::screens::GenerateView* fillGenerate()
     {
         const auto& p = sh.project();
@@ -449,11 +633,25 @@ struct SequencePart
         const auto& track = scene.tracks[static_cast<std::size_t>(t)];
         const auto ti = static_cast<std::size_t>(t);
         genView = {};
-        const domain::GenerateContext context(p, at(t), tempo());
+        domain::GenerateContext context(p, at(t), tempo(), sh.maxSteps());
+        context.pick(selectedDrum());
+        const bool machine = context.kit.on;
         const auto spec = fillControls(genView, scene, pat, ti, context);
+        genView.ownPattern = pluginNotes.playsItself();
         genView.preStepLfo = genView.enabled && domain::stepLfoRoutes(pat, track, ti, genView.patternLength).active();
         namespace tl = model::trackloop;
-        if (spec.reacts() && spec.route != 1)
+        const auto varies = [](const engine::seq::GenSpec& g) {
+            return g.turns() || (! g.kit.now.hits && g.cell == model::kGenCellRandom) ||
+                   (! g.groove && g.woggle && g.dest);
+        };
+        if (machine && spec.reacts() && spec.route != 1)
+            for (int d = 0; d < model::kGenDrums; ++d) // the drums step together, and nothing else is in their kit
+            {
+                const auto& g = context.tracks[static_cast<std::size_t>(d)];
+                genView.kitPeers |= d != context.voice && g.enabled;
+                genView.kitVaries |= d != context.voice && g.enabled && varies(g);
+            }
+        else if (spec.reacts() && spec.route != 1)
         {
             unsigned peers = context.candidates & ~(1u << ti);
             genView.kitPeers = peers != 0;
@@ -494,10 +692,9 @@ struct SequencePart
                 if (domain::stepLfoRoutes(pat, other, i, genView.patternLength).active())
                     genView.preStepLfo = true;
                 genView.kitVaries |= (variable & (1u << i)) || selectedTicks % cycleTicks(i) != 0 ||
-                    (other.seq.probability > 0 && other.seq.probability < 100) ||
-                    other.seq.condition != model::condition::kAlways ||
-                    (g.enabled && ! pat.generatorFrozen(i) &&
-                     ((! g.kitHits && g.cell == model::kGenCellRandom) || (! g.groove && g.woggle && g.dest)));
+                                     (other.seq.probability > 0 && other.seq.probability < 100) ||
+                                     other.seq.condition != model::condition::kAlways ||
+                                     (g.enabled && ! pat.generatorFrozen(i) && varies(g));
             }
         }
         const tl::Loop loop{genView.loopStart, genView.loopLength};
@@ -530,7 +727,7 @@ struct SequencePart
         const auto heardAt = engine::seq::GenClock::at(pos.heard - pos.runStart);
         genView.liveDrift = engine::seq::driftAt(spec, heardAt, seed, starts);
         static_assert(gui::screens::GenerateView::kDriftUnits == engine::seq::kGenDriftUnits);
-        genView.liveHits = cellHits(spec, effLen, live.hitDelta);
+        genView.liveHits = cellHits(spec, effLen, live.hitDelta, cycle);
         genView.liveRotate = static_cast<int>(spec.rotate) + live.rotDelta;
         genView.liveVelocity = live.velocity;
         genView.liveBurst = live.burstRatchet;
@@ -568,12 +765,13 @@ struct SequencePart
         // Pattern stored triggers
         const auto& cells = pat.cells[ti];
         for (int s = 0; s < base::kStepsPerPattern; ++s)
-            if (cells[static_cast<std::size_t>(s)].trig != model::Trig::Off)
+            if (const auto trig = cells[static_cast<std::size_t>(s)].trig;
+                machine ? trig == model::Trig::Param || context.written(s) : trig != model::Trig::Off)
                 genView.stored.set(static_cast<std::size_t>(s));
 
         // Preview spec (always evaluate with enabled=true for wheel/scope preview so user sees what turning ON will do)
         auto previewSpec = spec;
-        previewSpec.enabled = true;
+        previewSpec.enabled = ! machine || context.kit.plays(context.voice);
 
         // Euclidean ring & 4 Zularic parts (up to 32 steps)
         const int wheelN = std::clamp(effLen, 1, gui::screens::GenerateView::kMaxWheelSteps);
@@ -597,11 +795,11 @@ struct SequencePart
             const int phase = wheelStart + i;
             const auto clock = cycle.advance(phase);
             // Where each part's hits land once WOGGLE has moved them.
-            for (int part = 0; part < 4; ++part)
+            for (int part = 0; previewSpec.enabled && part < 4; ++part)
                 if (engine::seq::landAt<true>(spec, part, phase, span, clock, seed, starts, &wheelHalf).hit)
                     genView.partMasks[static_cast<std::size_t>(part)] |= std::uint32_t{1} << i;
-            if (engine::seq::cellHit(baseSpec, spec.hits, effLen, spec.rotate, spec.part, phase, clock, seed, starts,
-                                     &baseHalf))
+            if (previewSpec.enabled && engine::seq::cellHit(baseSpec, spec.hits, effLen, spec.rotate, spec.part, phase,
+                                                            clock, seed, starts, &baseHalf))
                 genView.basePartMask |= std::uint32_t {1} << i;
         }
 
@@ -615,24 +813,31 @@ struct SequencePart
             if (s < 0 || s >= base::kStepsPerPattern)
                 continue;
             const auto su = static_cast<std::size_t>(s);
-            const bool st = genView.stored[su];
+            const bool st = genView.stored[su], struck = machine ? context.stored(s) : st;
             const auto clock = cycle.advance(phase);
             const auto parts = (spec.roll || spec.reacts())
                                    ? context.rolls(pos, clock, genView.patternLength, phase, oddStart)
                                    : engine::seq::RollContext{};
-            const auto d = engine::seq::decide(previewSpec, st, phase, span, clock, seed, starts, &outputHalf, parts);
+            const auto d =
+                engine::seq::decide(previewSpec, struck, phase, span, clock, seed, starts, &outputHalf, parts);
             const bool param = cells[su].trig == model::Trig::Param;
-            const bool voiced = d.bare || (d.hit && spec.route != 1 && param);
+            const bool voiced = d.bare || (d.hit && ! d.kept && spec.route != 1 && param);
             genView.param.set(su, param);
-            genView.gated.set(su, st && ! d.play);
-            genView.added.set(su, voiced);
+            const bool rests = st && ! d.play && ! (machine && param); // a kit's PARAM steps always play
+            genView.gated.set(su, rests);
+            genView.added.set(su, voiced && ! (machine && st && ! param)); // the drum's note is written there already
             // Keep the edit marks even when the note is gated, conditional or loses its probability roll.
             const int index = phase - wheelStart;
             const bool onWheel = index >= 0 && index < genView.wheelSteps;
             const auto bit = onWheel ? std::uint32_t{1} << index : 0u;
             if (st)
                 genView.wheelStored |= bit;
-            if (! genView.frozen && st && ! d.play)
+            if (d.kept && ! param) // the player's own hit is one of the part's
+            {
+                genView.partMasks[spec.part] |= bit;
+                genView.basePartMask |= bit;
+            }
+            if (! genView.frozen && rests)
                 genView.wheelGated |= bit;
             // WRITE STEPS still previews the edit. OUT follows the printed notes until MIDI FX is re-enabled.
             const bool generated = voiced && ! genView.frozen;
@@ -642,12 +847,14 @@ struct SequencePart
 
             int condition = track.seq.condition;
             int chance = track.seq.probability;
-            bool canRoll = generated && ! d.option && cells[su].retrig == 0;
-            int repeats = cells[su].retrig != 0       ? cells[su].retrig
-                          : generated && d.burst >= 2 ? d.burst
-                                                      : track.seq.retriggerCount;
+            // The step's own settings are its written note's. A drum plays beside it.
+            const bool ownStep = ! machine || genView.frozen || d.kept;
+            bool canRoll = generated && ! d.option && (! ownStep || cells[su].retrig == 0);
+            int repeats = ownStep && cells[su].retrig != 0 ? cells[su].retrig
+                          : generated && d.burst >= 2      ? d.burst
+                                                           : track.seq.retriggerCount;
             // Locks for one step and track are contiguous. Find them once, only for a possible note.
-            if (! pat.locks.empty())
+            if (ownStep && ! pat.locks.empty())
             {
                 const model::StepLock key {static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(t)};
                 auto it = std::lower_bound(pat.locks.begin(), pat.locks.end(), key, model::StepLock::before);
@@ -673,7 +880,7 @@ struct SequencePart
                     continue;
             }
             const auto grid = own ? run.tick + clock.tick : engine::seq::GenClock{run.tick + clock.tick}.sixteenth();
-            if (! engine::seq::Sequencer::chanceWins(seed, starts, grid, t, chance))
+            if (! engine::seq::Sequencer::chanceWins(seed, starts, grid, ownStep ? t : context.voice, chance))
                 continue;
             if (canRoll && (genView.legacyBurst || effLen == 1 || phase % effLen != 0 || d.burst >= 2))
             {
@@ -753,6 +960,27 @@ struct SequencePart
         return true;
     }
 
+    // The QUANTIZE dialog: b = grid ticks & 255 | (swing + 50) << 8 | (grid ticks >> 8) << 16, a grid of 0 = ORIGINAL;
+    // c = (bar << 16) | mask, −1 = every bar that plays, −2 = UiState::quantizeSteps.
+    bool quantizeNotes(const gui::UiCommand& c)
+    {
+        const auto where = at(c.a);
+        const auto& pat = sh.project().scenes[static_cast<std::size_t>(where.scene)]
+                              .patterns[static_cast<std::size_t>(where.pattern)];
+        const int grid = (c.b & 0xFF) | (c.b >> 16 & 0xFF) << 8;
+        const auto* state = sh.ctx.state();
+        const auto steps = c.c == -2 && state != nullptr ? state->quantizeSteps
+                         : c.c < 0                       ? playedSteps(pat)
+                                   : domain::barSteps(c.c >> 16 & (base::kBarsPerPattern - 1),
+                                                      static_cast<std::uint32_t>(c.c) & 0xFFFFu);
+        const auto done = domain::quantizeNotes(sh.bus(), where, steps, grid, (c.b >> 8 & 0xFF) - 50, sh.maxSteps());
+        const bool original = grid == domain::kOriginalTiming;
+        sh.toast(done.kept > 0    ? "Occupied steps kept"
+                 : done.moved > 0 ? (original ? "Original timing" : "Quantized notes")
+                                  : (original ? "No original timing" : "No change"));
+        return done.moved > 0;
+    }
+
     base::StepMask playedSteps(const model::Pattern& pat) const
     {
         base::StepMask steps;
@@ -806,11 +1034,21 @@ struct SequencePart
 void registerSequence(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<SequencePart>(sh);
+    if (sh.ctx.bus != nullptr)
+        part->edits = sh.ctx.bus->subscribe(
+            [self = std::weak_ptr<SequencePart>(part)](const edit::ChangeSet& c)
+            {
+                if (const auto p = self.lock())
+                    p->pluginNotes.changed(c);
+            });
+    r.addCommand("seq.gen.playNotes", [part](const gui::UiCommand& c)
+                 { return c.a >= 0 && c.a < base::kTracks && part->pluginNotes.playNotes(part->sh.scene(), c.a); });
     r.addView("sequence.controls", [part] { return static_cast<const void*>(part->sequenceControls()); });
     r.addView("sequence", [part] { return static_cast<const void*>(part->fill()); });
     r.addView("generate.controls", [part] { return static_cast<const void*>(part->controls()); });
     r.addView("generate", [part] { return static_cast<const void*>(part->fillGenerate()); });
     r.addView("generate.kit", [part] { return static_cast<const void*>(part->kit()); });
+    r.addView("generate.drums", [part] { return static_cast<const void*>(part->drums()); });
     r.addCommand("seq.gen.perform",
                  [part](const gui::UiCommand& c)
                  {
@@ -840,15 +1078,22 @@ void registerSequence(UiRouter& r, Shared& sh)
                 return false;
             const auto s = part->sh.scene();
             const auto scope = base::Scope::ofTrack(base::SceneIndex{s}, base::TrackIndex{c.a});
-            const auto& g =
-                part->sh.project().scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(c.a)].seq.gen;
+            const auto& track =
+                part->sh.project().scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(c.a)];
+            const auto& g = track.seq.gen;
             using Id = params::ParamId;
             auto change = std::make_unique<edit::CommandGroup>("GENERATE");
+            bool changes = false;
             const auto add = [&](Id id, int value)
-            { change->add(std::make_unique<edit::SetParam>(id, scope, value, edit::Coalesce::No)); };
+            {
+                changes = changes || params::get(part->sh.project(), id, scope) != static_cast<double>(value);
+                change->add(std::make_unique<edit::SetParam>(id, scope, value, edit::Coalesce::No));
+            };
+            for (const auto& first : domain::firstGenerateEdits(part->sh.project(), scope))
+                add(first.id, first.value);
             if (c.b == 0 && c.c >= 0 && c.c < model::kGenCells)
             {
-                if (g.kitRole)
+                if (g.kitRole || (g.drums && model::drums::canPlayKit(track)))
                     add(Id::SeqGenKitCell, 1);
                 add(Id::SeqGenCell, c.c);
             }
@@ -865,13 +1110,14 @@ void registerSequence(UiRouter& r, Shared& sh)
             }
             else if (c.b == 3 && c.c >= 0 && c.c <= 255)
             {
+                // The phrase plays in REACT and EVOLVE. FIXED repeats one bar, so a phrase moves it to REACT.
                 add(Id::SeqGenPhrase, c.c);
-                add(Id::SeqGenGroove, 0);
+                add(Id::SeqGenPhraseReact, 1);
                 add(Id::SeqGenFixed, 0);
             }
             else
                 return false;
-            return part->sh.bus().execute(std::move(change));
+            return ! changes || part->sh.bus().execute(std::move(change)); // the lit key leaves no undo step
         });
     r.addCommand("seq.toggleStep", [part](const gui::UiCommand& c) {
         const auto where = part->at(c.a);
@@ -891,6 +1137,24 @@ void registerSequence(UiRouter& r, Shared& sh)
                            performer != nullptr ? performer->entryPitches(where.scene, where.track) : domain::PadPitches {});
         return true;
     });
+    r.addCommand("seq.gen.drumStep",
+                 [part](const gui::UiCommand& c)
+                 {
+                     const auto where = part->at(c.a);
+                     const auto& pat = part->sh.project()
+                                           .scenes[static_cast<std::size_t>(where.scene)]
+                                           .patterns[static_cast<std::size_t>(where.pattern)];
+                     const auto t = static_cast<std::size_t>(where.track);
+                     const auto loop = model::trackloop::effectiveLoop(part->sh.playedSteps(pat.length),
+                                                                       pat.loops.start[t], pat.loops.length[t]);
+                     if (c.b < loop.start || c.b >= loop.start + loop.length)
+                         return false;
+                     const int entry =
+                         part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;
+                     const auto trig =
+                         entry == 1 ? model::Trig::Half : (entry == 2 ? model::Trig::Param : model::Trig::Full);
+                     return domain::toggleKitStep(part->sh.bus(), where, c.b, c.c, trig);
+                 });
     r.addCommand("seq.triggerType", [part](const gui::UiCommand& c) {
         if (auto* host = part->sh.ctx.host)
             host->state().stepEntry = std::clamp(c.a, 0, 2);
@@ -920,28 +1184,26 @@ void registerSequence(UiRouter& r, Shared& sh)
         domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, base::kBarsPerPattern - 1), mask));
         return true;
     });
-    // The ROLL's QUANTIZE dialog: a = track, b = grid (1/48 step) | ((swing + 50) << 8), c = (bar << 16) | mask.
-    r.addCommand("seq.quantizeNotes", [part](const gui::UiCommand& c) {
-        const int track = c.a & (base::kTracks - 1);
-        const int grid = c.b & 0xFF;
-        const int swing = ((c.b >> 8) & 0xFF) - 50;
-        const int bar = (c.c >> 16) & (base::kBarsPerPattern - 1);
-        const std::uint32_t mask = static_cast<std::uint32_t>(c.c) & 0xFFFFu;
-        return domain::quantizeNoteStarts(part->sh.bus(), part->at(track), domain::barSteps(bar, mask), grid, swing) >
-               0;
+    r.addCommand("seq.quantizeNotes", [part](const gui::UiCommand& c) { return part->quantizeNotes(c); });
+    r.addCommand("seq.transposeNotes", [part](const gui::UiCommand& c) {
+        return domain::transposeNotes(part->sh.bus(), part->at(c.a), c.c, part->sh.maxSteps());
     });
     r.addCommand("seq.rollAdd", [part](const gui::UiCommand& c) {
         const int entry = part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;
         const auto trig = entry == 1 ? model::Trig::Half : model::Trig::Full; // PARAM would voice nothing
         return domain::addStepNote(part->sh.bus(), part->at(c.a), c.b, c.c, trig);
     });
-    r.addCommand("seq.rollMove", [part](const gui::UiCommand& c) {
-        return domain::moveStep(part->sh.bus(), part->at(c.a), c.b, c.c);
-    });
     r.addCommand("seq.rollDelete", [part](const gui::UiCommand& c) {
         return domain::removeStepNote(part->sh.bus(), part->at(c.a), c.b, c.c);
     });
-    // b = step | ((chord slot + 1) << 8), 0 for the slot = the whole chord (rollVelocity).
+    // b = step | ((chord slot + 1) << 8), 0 for the slot = the whole chord.
+    r.addCommand("seq.rollShift", [part](const gui::UiCommand& c) { // c = steps, or ticks with bit 16 of b
+        const auto move = (c.b >> 16 & 1) != 0 ? &domain::moveNoteTicks : &domain::moveNoteSteps;
+        return move(part->sh.bus(), part->at(c.a), {c.b & 0xFF, (c.b >> 8 & 0xFF) - 1}, c.c, part->sh.maxSteps());
+    });
+    r.addCommand("seq.rollPitch", [part](const gui::UiCommand& c) { // c = semitones
+        return domain::moveNotePitch(part->sh.bus(), part->at(c.a), {c.b & 0xFF, (c.b >> 8) - 1}, c.c);
+    });
     r.addCommand("seq.rollVelocity", [part](const gui::UiCommand& c) {
         return domain::setNoteVelocity(part->sh.bus(), part->at(c.a), c.b & 0xFF, (c.b >> 8) - 1, c.c);
     });
@@ -982,24 +1244,18 @@ void registerSequence(UiRouter& r, Shared& sh)
         part->sh.toast(text);
         return true;
     });
-    // A module can affect two controls. Restore the plain rhythm as one undoable edit, keeping
-    // the shared seed, clock settings, underlying Euclidean values and all programmed steps.
-    r.addCommand("seq.gen.remove",
+    // MOTION's CLEAR: everything that moves or rolls the hits goes to zero as one undoable edit. The rhythm, the
+    // destinations and their depths, the shared seed, the clock and all programmed steps stay.
+    r.addCommand("seq.gen.clearMotion",
                  [part](const gui::UiCommand& c)
                  {
-                     if (c.a < 0 || c.a >= base::kTracks || (c.b != 0 && c.b != 1))
+                     if (c.a < 0 || c.a >= base::kTracks)
                          return false;
-                     const bool zularic = c.b == 0;
                      const auto scope = base::Scope::ofTrack(base::SceneIndex{part->sh.scene()}, base::TrackIndex{c.a});
-                     auto change = std::make_unique<edit::CommandGroup>(zularic ? "REMOVE ZULARIC" : "REMOVE WOGGLE");
-                     for (const auto id : {zularic ? params::ParamId::SeqGenCell : params::ParamId::SeqGenWoggle,
-                                           zularic ? params::ParamId::SeqGenPart : params::ParamId::SeqGenBurst})
+                     auto change = std::make_unique<edit::CommandGroup>("CLEAR MOTION");
+                     for (const auto id : {params::ParamId::SeqGenWoggle, params::ParamId::SeqGenDrift,
+                                           params::ParamId::SeqGenRoll, params::ParamId::SeqGenBurst})
                          change->add(std::make_unique<edit::SetParam>(id, scope, 0.0, edit::Coalesce::No));
-                     if (zularic)
-                         change->add(std::make_unique<edit::SetParam>(params::ParamId::SeqGenKit, scope, 0.0, edit::Coalesce::No));
-                     if (! zularic)
-                         for (const auto id : {params::ParamId::SeqGenDrift, params::ParamId::SeqGenRoll})
-                             change->add(std::make_unique<edit::SetParam>(id, scope, 0.0, edit::Coalesce::No));
                      return part->sh.bus().execute(std::move(change));
                  });
     r.addCommand("seq.gen.print", [part](const gui::UiCommand& c) {

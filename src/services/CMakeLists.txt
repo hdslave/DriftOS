@@ -34,6 +34,7 @@ app_module(services
         interop/sp16/ProjectSidecar.cpp
         interop/sp16/PropDesc.cpp
         interop/sp16/StepMatrix.cpp
+        interop/sp16/StepNotes.cpp
         interop/sp16/StockDisk.cpp
         interop/sp16/StockEdits.cpp
         interop/sp16/StockPackage.cpp
@@ -47,6 +48,8 @@ app_module(services
         universal/sources/Freesp16.cpp
         universal/sources/Freesp16Family.cpp
         universal/sources/LiveSp16.cpp
+        universal/sp16app/TristanPlugins.cpp
         universal/sp16app/TristanSidecar.cpp
+        universal/sp16app/TristanUpdate.cpp
     DEPS app::base app::dsp app::model app::params app::edit
     LIBS app::zlib app::dr_codecs)

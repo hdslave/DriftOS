@@ -582,30 +582,87 @@ TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across activ
     CHECK(fj.forks() > 0);
 }
 
-TEST_CASE("forkjoin.wake: only a crowd of tracks about to start a note wakes the helper before they are routed",
+TEST_CASE("forkjoin.expect: a fork, or release(), ends the announcement, and a wait for nothing ends by itself",
           "[engine][forkjoin]")
 {
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    std::atomic<std::uint32_t> got {0};
+    const auto job = [](void* ctx, std::uint32_t mask) noexcept
+    { static_cast<std::atomic<std::uint32_t>*>(ctx)->fetch_or(mask); };
+    CHECK_FALSE(fj.expecting());
+    fj.expect();
+    CHECK(fj.expecting());
+    fj.share(job, &got, 0x1u, 0x2u, 0xCu, 1);
+    CHECK_FALSE(fj.expecting());
+    CHECK(got.exchange(0) == 0xFu);
+    fj.expect();
+    fj.run(job, &got, 0x3u, 0xCu);
+    CHECK_FALSE(fj.expecting());
+    CHECK(got.exchange(0) == 0xFu);
+    fj.expect();
+    fj.release();
+    CHECK_FALSE(fj.expecting());
+    fj.stop();
+    helper.join();
+
+    // The work never comes and nobody says so: the helper gives up and hears the next bell. One that waited for ever
+    // would count a single idle wake, stop()'s end of it. A loaded machine gets more time.
+    std::uint64_t idle = 0;
+    for (int ms = 5; ms <= 640 && idle < 2; ms *= 2)
+    {
+        ForkJoin alone;
+        std::thread waiting([&] { alone.workerLoop(); });
+        while (! alone.hasWorker())
+            std::this_thread::yield();
+        for (int bell = 0; bell < 2; ++bell)
+        {
+            alone.expect();
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        }
+        alone.stop();
+        waiting.join();
+        idle = alone.idleWakes();
+    }
+    CHECK(idle == 2);
+}
+
+TEST_CASE("forkjoin.wake: notes that will bring the helper work wake it before they are routed", "[engine][forkjoin]")
+{
     using engine::notes::NoteKind;
+    voicetest::TestBuffer buf(noise(4096, 7u), noise(4096, 13u));
+    Side side(buf);
     std::vector<engine::notes::NoteEvent> pending;
     const auto add = [&](int track, NoteKind kind)
     { pending.push_back(Rig::event(track, kind, 0, engine::notes::NoteSource::Sequencer, 0)); };
-    constexpr int kEnough = 70 / static_cast<int>(TrackSlots::kNoteStartUs) + 1;
-    static_assert(kEnough <= engine::kTracks);
-    CHECK_FALSE(TrackSlots::notesNeedHelper(pending));
-    for (int t = 0; t < kEnough - 1; ++t)
-        add(t, NoteKind::On);
-    CHECK_FALSE(TrackSlots::notesNeedHelper(pending));
+    // Out of silence, tracks never timed: each counts its note's allowance and 20 us.
+    constexpr int kEnough = 70 / static_cast<int>(TrackSlots::kNoteStartUs + 20) + 1;
+    static_assert(kEnough == 3);
+    CHECK_FALSE(side.slots.notesNeedHelper(pending));
     for (int i = 0; i < 8; ++i)
         add(0, NoteKind::On); // the same track again: a stutter, not a crowd
-    for (int t = kEnough; t < engine::kTracks; ++t)
+    add(1, NoteKind::On);
+    for (int t = 2; t < engine::kTracks; ++t)
         add(t, NoteKind::LockOnly);
-    CHECK_FALSE(TrackSlots::notesNeedHelper(pending));
-    add(engine::kTracks - 1, NoteKind::On);
-    CHECK(TrackSlots::notesNeedHelper(pending));
+    CHECK_FALSE(side.slots.notesNeedHelper(pending));
+    side.rig->sources.setType(2, engine::notes::TrackType::Midi);
+    add(2, NoteKind::On); // a MIDI track renders nothing
+    CHECK_FALSE(side.slots.notesNeedHelper(pending));
+    add(3, NoteKind::On);
+    CHECK(side.slots.notesNeedHelper(pending));
+    // MUTE MODE = STOP STEPS: the router drops a muted track's steps.
+    engine::mix::StripParams muted;
+    muted.mute = true;
+    muted.stopSteps = true;
+    side.rig->mixer.setStrip(0, 3, muted, 0);
+    REQUIRE(side.rig->mixer.stepsMuted(3));
+    CHECK_FALSE(side.slots.notesNeedHelper(pending));
+    add(4, NoteKind::On);
+    CHECK(side.slots.notesNeedHelper(pending));
 
-    // Without a helper, or with another split, nothing is woken.
-    voicetest::TestBuffer buf(noise(4096, 7u), noise(4096, 13u));
-    Side side(buf);
+    // Without a helper, or with another split, nothing is announced.
     side.slots.wakeForNotes(pending);
     ForkJoin fj;
     std::thread helper([&] { fj.workerLoop(); });
@@ -614,14 +671,27 @@ TEST_CASE("forkjoin.wake: only a crowd of tracks about to start a note wakes the
     side.slots.setForkJoin(&fj);
     side.slots.setHelperSplit(TrackSlots::HelperSplit::Fixed);
     side.slots.wakeForNotes(pending);
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    CHECK_FALSE(fj.expecting());
     side.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
+    side.slots.wakeForNotes({});
+    CHECK_FALSE(fj.expecting());
     side.slots.wakeForNotes(pending);
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(fj.expecting());
+    // The notes never reach the tracks: the block that finds nothing to share lets the helper go.
+    side.slots.process(*side.b, side.hooks);
+    CHECK(fj.forks() == 0);
+    CHECK_FALSE(fj.expecting());
+    bool letGo = true;
+    for (int block = 0; block < 64; ++block) // an idle block too, once the strips have settled
+    {
+        side.slots.wakeForNotes(pending);
+        letGo &= fj.expecting();
+        side.slots.process(*side.b, side.hooks, true);
+        letGo &= ! fj.expecting();
+    }
+    CHECK(letGo);
     fj.stop();
     helper.join();
-    CHECK(fj.idleWakes() >= 1);
-    CHECK(fj.idleWakes() <= 2); // the crowd's and stop()'s
 }
 
 TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, though the blocks before needed none",
@@ -635,7 +705,7 @@ TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, 
         std::this_thread::yield();
     two.slots.setForkJoin(&fj);
     two.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
-    bool identical = true, asked = false;
+    bool identical = true, asked = false, early = false, agree = true;
     // One block on both sides, `notes` of the tracks starting (or cutting off) a note; true = the helper was called.
     const auto run = [&](int notes, engine::notes::NoteKind kind = engine::notes::NoteKind::On)
     {
@@ -643,10 +713,13 @@ TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, 
         {
             for (int t = 0; t < notes; ++t)
                 side->rig->router.push(Rig::event(t, kind, 3 * t, engine::notes::NoteSource::Sequencer, 40 + 5 * t));
+            if (side == &two)
+                early = two.slots.notesNeedHelper(side->rig->router.pendingEvents());
             base::rt::ScopedRealtimeThread rt;
             side->rig->router.process();
         }
         asked = two.slots.startsNeedHelper();
+        agree &= early == asked; // the notes still to be routed give the same answer as the queued starts
         const auto before = fj.forks();
         for (auto* side : {&one, &two})
         {
@@ -686,8 +759,11 @@ TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, 
         CHECK(run(8));
         CHECK(asked);
     }
+    for (int block = 0; block < 256; ++block) // some notes over whatever still plays
+        run((block * 7) % 5 == 0 ? (block * 11) % (engine::kTracks + 1) : 0);
     fj.stop();
     helper.join();
+    CHECK(agree);
     CHECK(identical);
 }
 
@@ -1518,13 +1594,12 @@ TEST_CASE("tracks: settled silence and the first note match rendering every stri
 TEST_CASE("tracks: THRU wakes before its first nonzero sample and stays awake through its fade", "[engine][idle]")
 {
     auto rig = notetest::makeRig();
-    auto& thru = rig->sources.thru(14);
     REQUIRE(rig->sources.renderIdle());
-    thru.setActive(true);
+    rig->sources.thru(14).setActive(true);
     CHECK_FALSE(rig->sources.renderIdle());
     const auto input = notetest::dc(engine::kBlockFrames);
     rig->block(input.data());
-    thru.setActive(false);
+    rig->sources.thru(14).setActive(false);
     CHECK_FALSE(rig->sources.renderIdle());
     for (int i = 0; i < 4; ++i)
         rig->block(input.data());

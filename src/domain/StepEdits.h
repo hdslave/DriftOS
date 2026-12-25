@@ -7,7 +7,8 @@
 //                   clipped to the pattern length, ALL = the whole pattern), circularly; the track's step locks
 //                   travel with their cells
 //   clearTriggers   the masked steps of a bar lose their trigger and their locks (v1 clearCell)
-//   quantizeOffsets the masked steps' micro timing (the cell's OFF SET and an OFF SET lock) back to the grid
+//   quantizeOffsets the masked steps' micro timing (the cell's OFF SET, an OFF SET lock, the notes' own starts) back to
+//                   the grid (a note track's QUANTIZE: RollEdits.h)
 //   toggleStep      a step key in STEP entry: an empty step gets a trigger of the entry type, a set one is cleared
 //   setStepPitches  steps take the pitches of SCALE pads, stored as REC stores the same pads
 //
@@ -19,6 +20,7 @@
 
 #include "base/Types.h"
 #include "model/Enums.h"
+#include "params/ParamSpec.h"
 
 #include <array>
 #include <cstdint>
@@ -73,12 +75,6 @@ bool shiftSteps(edit::CommandBus&, TrackPattern, int bar, int detents, int maxSt
 // The number of steps cleared / quantized.
 int clearTriggers(edit::CommandBus&, TrackPattern, base::StepMask steps);
 int quantizeOffsets(edit::CommandBus&, TrackPattern, base::StepMask steps);
-// ROLL QUANTIZE (the note track's dialog): each triggered step moves to the nearest line of `grid` within its OFF SET
-// range, the later of two as near. `grid` counts 1/48 of a 1/16 step: 48 = 1/16, 24 = 1/32, 32 = 1/16T. Its lines
-// start with the track's loop and keep their note value at every RATE, so straight sixteenths on 1/16T become a
-// shuffle. swingPercent −50…+50 moves every odd line later (+) or earlier (−) by swing% × grid / 2. A moved step's
-// OFF SET lock is dropped and the new offset lives in its cell. Returns the steps moved (0 = no undo step).
-int quantizeNoteStarts(edit::CommandBus&, TrackPattern, base::StepMask steps, int grid, int swingPercent);
 // Slice index selected by a valid slice lock on a playing FULL step, or -1.
 int sequencedSlice(const model::Pattern&, const model::StepLock&, int sliceCount) noexcept;
 // Replace only existing slice numbers. All replacements in a bar share one undo step.
@@ -120,24 +116,22 @@ bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry, co
 
 // ROLL (sequence/Commands.md; the piano roll's edits of a note track's steps, NoteSteps.h): each edit is one undo
 // step on the CommandBus. Steps are 0-based pattern steps; slots are chord slots (0 = the root).
-// moveStep: the trigger and its locks move from one step to another (false: the target holds a trigger already; the
-// target's own locks give way to the moved ones).
-// Consecutive moves of one pattern coalesce into one step, as SHIFT detents do.
 // addStepNote: pitch 0–127 sounds on the step (an empty or PARAM step gets a trigger of the entry type and a NOTE
 // lock, a silenced trigger the NOTE lock, and the step loses any NOTE2–8 lock and a MidiVelocity lock of 0; a sounding
-// step takes the pitch as a chord member when a slot is free — false when the step is full, the pitch already sounds
-// there, or the track plays the AS-1 profile with a note already).
-// removeStepNote: the slot's note stops sounding (a chord member takes a NOTE lock of 0 = OFF, the root of an
-// otherwise silent step clears the step's trigger and locks — false for the root of a sounding chord: clear the
-// step instead).
-bool moveStep(edit::CommandBus&, TrackPattern, int from, int to);
+// step takes the pitch as a chord member when a slot is free, starting on the step's line whatever the others do —
+// false when the step is full, the pitch already sounds there, or the track plays the AS-1 profile with a note
+// already).
+// removeStepNote: the slot's note stops sounding (a chord member takes a NOTE lock of 0 = OFF; without its root, a
+// chord's lowest note becomes its NOTE; the last note, or kWholeChord, clears the step's trigger and locks).
+inline constexpr int kWholeChord = -1; // in place of a slot: every note of the step
 bool addStepNote(edit::CommandBus&, TrackPattern, int step, int pitch, model::Trig entry);
 bool removeStepNote(edit::CommandBus&, TrackPattern, int step, int slot);
 // One sounding note's own velocity (1–127) or length (0.25–64 steps); the others keep what they sound with. The step's
 // VELOCITY and LENGTH become its loudest and its longest note's (model::kNoteVelSlots), so on a step of one note they
-// are the note's. Velocity with slot −1: the whole chord, its balance kept. The changes of one knob turn or drag are
-// one undo step. False when nothing changed: the slot is silent, or every note of the track plays at 127 (a PLUGIN
-// track with TRACK SETTING VELOCITY OFF).
+// are the note's. With kWholeChord the value is the loudest or the longest note's, and the others keep their share of
+// its velocity or stay as much shorter as they were. The changes of one knob turn or drag are one undo step. False when
+// nothing changed: the slot is silent, or every note of the track plays at 127 (a PLUGIN track with TRACK SETTING
+// VELOCITY OFF).
 bool setNoteVelocity(edit::CommandBus&, TrackPattern, int step, int slot, int velocity);
 bool setNoteLength(edit::CommandBus&, TrackPattern, int step, int slot, double steps);
 // LENGTH set on a step by hand: adds the edits that move the notes with a length of their own as far as the step's
@@ -148,6 +142,8 @@ void moveNoteLengths(const model::Project&, const edit::StepAt&, double length,
 // MOTION (motion/Commands.md): one step's lock of a slot, a slot's every lock, or every lock of the track (no slot)
 // in the pattern. These operations and lockedSlots skip sequencer note data. Returns the number removed.
 int clearLocks(edit::CommandBus&, TrackPattern, int slot, int step = -1);
+// The same for the steps of `steps`. `apply` false only counts them.
+int clearLocks(edit::CommandBus&, TrackPattern, int slot, const base::StepMask& steps, bool apply = true);
 int clearAllLocks(edit::CommandBus&, TrackPattern);
 // Bit s = lock slot s holds a lock of the track on a step < length (as BAR MODE plays it); steps: bit n = step n holds
 // one; high: bit s − 64 = slot s (64–127, the GRAIN knobs) holds one.
@@ -173,5 +169,30 @@ int writeGenerative(edit::CommandBus&, TrackPattern, const engine::seq::GenPosit
 void rotateTrack(model::Pattern&, int track, StepRange, int detents) noexcept;
 int clearSteps(model::Pattern&, int track, base::StepMask steps);
 int zeroOffsets(model::Pattern&, int track, base::StepMask steps);
-int snapNoteOffsets(model::Pattern&, int track, base::StepMask steps, int grid, int swingPercent);
+
+// Edits that belong to a generator's GROOVE, for the caller to run as one undo step.
+struct GenerateEdit
+{
+    base::Scope track;
+    params::ParamId id{};
+    int value = 0;
+};
+// What the first edit of an untouched generator brings: the groove, style, beats and rolls of the kit already playing
+// in the scene, and its MY PARTS. Empty without one, and once the generator has been used: it then plays ORIGINAL,
+// without GROOVE.
+std::vector<GenerateEdit> firstGenerateEdits(const model::Project&, base::Scope track);
+// KIT STYLE belongs to the whole kit: every generating track of the scene takes it, and so does one whose generator is
+// off but has a style. GROOVE and a few rolls come on where GROOVE was off on the selected track, and on all of them
+// when none of them had any, with MY PARTS. ORIGINAL takes away what is still as it came on.
+std::vector<GenerateEdit> kitStyleEdits(const model::Project&, base::Scope track, int style);
+// So do BEAT, MORPH TO, MORPH, AUTO MORPH and MY PARTS. `part`: only the selected track's own part of the kit (the
+// kick; snare and clap; the hats; shaker, percussion and toms).
+struct KitBeatEdits
+{
+    std::vector<GenerateEdit> first; // what has to change before it: GROOVE comes up, AUTO MORPH hands over to MORPH
+    std::vector<GenerateEdit> kit;   // the value, the same tracks each time, so a turn of the knob is one undo step
+};
+bool isKitBeat(params::ParamId) noexcept;
+std::string_view kitSectionName(const model::Project&, const model::Track&) noexcept; // the part `part` changes
+KitBeatEdits kitBeatEdits(const model::Project&, base::Scope track, params::ParamId, int value, bool part);
 } // namespace domain

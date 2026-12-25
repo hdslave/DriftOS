@@ -11,6 +11,12 @@
 #include "services/interop/sp16/MigrationReport.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
 namespace services::interop::sp16
 {
 inline constexpr std::size_t kTristanSidecarMaxChildren = 16384;
@@ -21,4 +27,33 @@ inline constexpr std::size_t kTristanSidecarMaxChildren = 16384;
 Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project&,
                                   MigrationReport* report = nullptr);
 int restoreTristanInline(const Node& stock, model::Project&, MigrationReport* report = nullptr);
+
+// Only its patterns longer than 64 steps, where the project has none of its own (restoreTristanInline calls it too).
+int restoreTristanSequence(const Node& stock, model::Project&);
+// Reports which of its settings are not used here (restoreTristanInline does it too).
+void noteTristanSettings(const Node& stock, const model::Project&, MigrationReport& report);
+
+// `stock` with what an SP-16 APP sidecar keeps for it, back in its places: all that belongs to the project as a whole, and
+// what belongs to the scenes, tracks and patterns that are still as SP-16 APP saved them. `project`: read from `stock`.
+Result<Node> withTristanExtras(std::span<const std::byte> bytes, const Node& stock, const model::Project& project);
+
+// Stock firmware saved `saved` from `package`. It removes SP-16 APP's settings, and that app cannot give them back to a
+// track or pattern that was edited: they are taken out of such parts of `package` too, so they do not look switched off.
+void dropMissingExtras(Node& package, const Node& saved);
+// Before DriftOS writes a package: SP-16 APP's settings in `tree` (the project just exported over its original) that
+// differ from `project` get its values, or are removed when they cannot hold them (reported). It adds none.
+Result<void> updateTristanExtras(Node& tree, const model::Project&, MigrationReport& report);
+
+// Whether any part of a project has a setting of SP-16 APP's.
+bool holdsTristanSettings(const Node&);
+
+// PLUGIN tracks (TristanPlugins.cpp). Read last, after either app's other settings: DriftOS's own do not hold a track's type.
+int restoreTristanPlugins(const Node& stock, model::Project&, MigrationReport* report = nullptr);
+// The states that the project's PLUGIN tracks name, from the project or its sidecar, as files of its bundle.
+std::vector<std::pair<std::string, std::vector<std::byte>>> tristanPluginStates(const Node& stock,
+                                                                                std::span<const std::byte> sidecar,
+                                                                                const model::Project&);
+// For a package, as updateTristanExtras. `states`: the folder of the project's plug-in states.
+void updateTristanPlugins(Node& tree, const model::Project&, const std::filesystem::path& states, MigrationReport& report);
+inline constexpr std::string_view kPluginStateFolder = "plugins"; // in a bundle (app/PluginHost)
 }

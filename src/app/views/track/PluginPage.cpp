@@ -14,6 +14,7 @@
 #include "app/PluginPresets.h"
 #include "app/SampleHost.h"
 #include "app/views/track/PluginParam.h"
+#include "app/views/track/SlinkReader.h"
 #include "app/views/track/TrackShared.h"
 
 #include "domain/PluginState.h"
@@ -260,8 +261,11 @@ struct Page
             sh.project().scenes[static_cast<std::size_t>(sh.scene())].tracks[static_cast<std::size_t>(sh.track())];
         const bool chosen = track.type == model::TrackType::Plugin && ! track.plugin.id.empty();
         Status status = Status::None;
-        if (chosen && node != nullptr)
+        const bool refused = node != nullptr && node->instance().startRefused(); // mounted, but it would not start
+        if (chosen && node != nullptr && ! refused)
             status = Status::Live;
+        else if (chosen && refused)
+            status = Status::Missing;
         else if (chosen)
             status = ! host->scanned() || host->scanning() ||
                              (host->tracks().mounted(sh.scene(), sh.track()) &&
@@ -271,6 +275,7 @@ struct Page
         if (status != view.status)
             ++changes;
         view.status = status;
+        view.slink = status == Status::Live && node->instance().info().id == slink::kId;
         view.error = {};
         if (status == Status::Missing)
             view.error = host->scanner() != nullptr && host->scanner()->plugin(track.plugin.id) != nullptr
@@ -285,6 +290,12 @@ struct Page
             {
                 name = shownName;
                 vendor = shownVendor;
+                ++changes;
+            }
+            // An instrument has a main input only when it asked for the live one (plugin::clap::Instance).
+            if (const bool hears = node->instance().ports().mainIn >= 0; hears != view.lineIn)
+            {
+                view.lineIn = hears;
                 ++changes;
             }
             texts(track.plugin.homePins);
@@ -307,7 +318,7 @@ struct Page
             view.pageName = {};
             view.slots = {};
             view.home = {};
-            view.shiftSlots = view.hasScreen = view.screenOpen = false;
+            view.shiftSlots = view.hasScreen = view.screenOpen = view.lineIn = false;
         }
         view.name = name;
         view.vendor = vendor;
@@ -426,6 +437,12 @@ void registerPluginPage(UiRouter& r, Shared& sh)
     auto presets = std::make_shared<Presets>(sh);
     r.addView("plugin.presets", [presets] { return static_cast<const void*>(presets->fill()); });
     auto part = std::make_shared<Page>(sh);
+    r.addCommand("plugin.slinkExport",
+                 [&sh](const gui::UiCommand&)
+                 {
+                     exportSlink(sh);
+                     return true;
+                 });
     r.addView("plugin.page", [part] { return static_cast<const void*>(part->fill()); });
     r.addFrame([part](double nowMs) { part->frame(nowMs); });
     for (const char* id :

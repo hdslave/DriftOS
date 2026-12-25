@@ -62,6 +62,7 @@
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/Arranger.h"
 #include "engine/seq/ChainPlayer.h"
+#include "engine/seq/DrumMachine.h"
 #include "engine/seq/FollowPlayer.h"
 #include "engine/seq/LiveQuant.h"
 #include "engine/seq/PerfStage.h"
@@ -78,6 +79,7 @@
 #include <array>
 #include <optional>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <type_traits>
@@ -138,37 +140,48 @@ struct EngineConfig
     // the fading and one prefetched instance per slot (the unit) — the bridge then makes the instances (collect()).
     ::fx::Instances fxInstances = ::fx::Instances::AllTypes;
     bool fxSleep = false;
+    // The frames between two whole UI snapshots (UiFeed). 0 = every device period (tests, renders). The unit asks for a
+    // few blocks (EngineHost): a screen frame lasts about eleven of its 1.45 ms periods, and collecting everything the
+    // screens can show for each of them is work nobody sees. The feed's clock is stored in every period all the same.
+    int feedFrames = 0;
 };
 
-// What the UI shows of the engine (meters, play positions, transport), published once per device period through a
-// SeqLock (wait-free for the audio thread; the UI's load() retries over a concurrent store). Peaks are the max |x|
-// since the snapshot the UI took last (mix::PeakCarry, Engine::peaksTaken; tracks post-fader, the send return, the
-// master after the limiter; mix::MeterBlock order), clip bit m = meter m reached 1.0 in the period.
+// What the UI shows of the engine (meters, play positions, transport), published through a SeqLock (wait-free for the
+// audio thread; the UI's load() retries over a concurrent store). Two parts: the clock, first, is stored once per device
+// period; everything after it when EngineConfig::feedFrames have passed since the last whole snapshot, and at once when
+// PLAY, STOP or a scene or pattern switch changes the clock's state. What the second part gathers (peaks, clips, hits)
+// accumulates over the periods between, so nothing falls through. Peaks are the max |x| since the snapshot the UI took
+// last (mix::PeakCarry, Engine::peaksTaken; tracks post-fader, the send return, the master after the limiter;
+// mix::MeterBlock order), clip bit m = meter m reached 1.0 since the snapshot before.
 struct UiFeed
 {
-    std::uint32_t publishes = 0; // this snapshot's number
-    float peak[mix::kMeters][2] {};
-    // MIXER's peak readouts (freesp16, mix::PeakHold): the recent peak per meter, linear — held 2 s, then falling
-    // 20 dB/s.
-    float peakHold[mix::kMeters][2] {};
-    std::uint32_t clip = 0;
-    std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
-    std::int64_t auditionFrame = -1;        // the frame the wave screens' audition plays, −1 none
+    // ---- the clock: every period ----
+    std::uint64_t blocks = 0;               // engine blocks since prepare
     double ppq = 0.0;                       // the transport's position (the render's)
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
     double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
-    long long patternPass = 0;              // zero-based pass since the pattern began to play
     double runStartPpq = 0.0;               // where the current pattern's run began to play (a switch's boundary, a start)
-    std::array<std::uint16_t, base::kTracks> genPlayed{}, genRolls{};
-    bool genBarReady = false;
-    int genPerformance = 0; // 1 queued, 2 fill playing, 3 caught
-    std::uint64_t genSeed = 0, genStarts = 0; // GENERATE's chaos: the session seed and the transport starts since prepare
+    long long patternPass = 0;              // zero-based pass since the pattern began to play
+    std::int64_t auditionFrame = -1;        // the frame the wave screens' audition plays, −1 none
+    std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
+    std::uint32_t publishes = 0;            // the whole snapshot's number (a clock alone keeps it)
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
     std::int8_t pendingScene = -1, pendingPattern = -1; // the switch the switcher has queued (−1 none)
     std::uint8_t patternStep = 0;           // the rendered step within the active pattern (0-based)
+    // ---- the rest: a whole snapshot ----
+    alignas(std::uintptr_t) float peak[mix::kMeters][2] {};
+    // MIXER's peak readouts (freesp16, mix::PeakHold): the recent peak per meter, linear — held 2 s, then falling
+    // 20 dB/s.
+    float peakHold[mix::kMeters][2] {};
+    std::uint32_t clip = 0;
+    std::array<std::uint16_t, base::kTracks> genPlayed{}, genRolls{};
+    bool genBarReady = false;
+    int genPerformance = 0; // 1 queued, 2 fill playing, 3 caught
+    std::uint32_t genPerformancesEnded = 0;   // goes up when STOP, a scene or a pattern ends JAM's gestures
+    std::uint64_t genSeed = 0, genStarts = 0; // GENERATE's chaos: the session seed and the transport starts since prepare
     // The current pattern's notes being recorded from keys and pads still held (seq::Sequencer::heldNotes): track and
     // step 0-based, which key, how long so far in 1/16 steps. The roll grows them.
     struct HeldNote
@@ -187,7 +200,6 @@ struct UiFeed
     std::uint8_t arrangerRepeats = 0;       // of its repeats
     bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)
     std::int8_t chainNext = -1;             // SHIFT + a pattern key: the pattern the chain plays next (−1 none)
-    std::uint64_t blocks = 0;               // engine blocks since prepare
     float afsOver = 0.0f;                   // the analog filter's OVER peak, held (OVER ≥ afs::kOverThreshold)
     std::int32_t afsLatency = 0;            // the loop's measured latency in frames (0 none, −1 failed)
     std::uint32_t afsPings = 0;             // measurements finished so far
@@ -297,6 +309,7 @@ public:
     seq::Arranger& arranger() noexcept { return arranger_; }
     seq::Sequencer& sequencer() noexcept { return sequencer_; }
     seq::PerfStage& perf() noexcept { return perf_; }
+    const seq::DrumMachines& drumMachines() const noexcept { return drums_; }
     seq::LiveQuant& liveQuant() noexcept { return liveQuant_; }
     notes::NoteRouter& router() noexcept { return router_; }
     sources::SourceBank& sources() noexcept { return sources_; }
@@ -360,6 +373,10 @@ public:
     void setInsertOrder(int scene, int track, const base::InsertOrder& order) noexcept;
     void setBusOrder(int scene, const base::SendOrder& send, const base::MasterOrder& master) noexcept;
     void setPluginKey(int scene, int track, std::uint64_t key) noexcept;
+    // DRUM MACHINE: the drums of a GENERATE track and their notes. makeDrumMachine (message thread) comes first.
+    void setDrumKit(int scene, int track, const seq::drums::Kit& kit) noexcept;
+    void makeDrumMachine(int track) { drums_.make(track); }
+    void performGenerators(int key, int value) noexcept; // JAM's gestures, on every track that generates
     void setAnalogFilter(int scene, const afs::AfsConfig& config) noexcept;
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
@@ -466,7 +483,14 @@ public:
     // ---- the UI feed (any thread) ----
     // Independent of display refresh; the board's CV writer samples the latest block.
     int analogFxHighpass() const noexcept { return analogFxHighpass_.load(std::memory_order_relaxed); }
+    // Moves when an insert takes the high-pass DAC or lets go of it, so its writer can sleep in between. The panel's
+    // knob moves it too (AnalogFilterCv).
+    std::atomic<std::uint32_t>& analogFxTurns() noexcept { return analogFxTurns_; }
     UiFeed uiFeed() const noexcept { return feed_.load(); }
+    void uiFeed(UiFeed& into) const noexcept { feed_.load(into); }
+    // One field of the feed's clock, for a caller that needs nothing else of it.
+    bool uiPlaying() const noexcept { return feed_.loadField<offsetof(UiFeed, playing), bool>(); }
+    std::uint64_t uiBlocks() const noexcept { return feed_.loadField<offsetof(UiFeed, blocks), std::uint64_t>(); }
     // The UI shows this snapshot's peaks: the next ones hold what comes after it (GuiHost, once a UI frame).
     void peaksTaken(const UiFeed& f) noexcept { peaksTaken_.store(f.publishes, std::memory_order_relaxed); }
 
@@ -492,6 +516,7 @@ private:
     void exchangeStageTracks(int s, int a, int b) noexcept;
     void accumulateFeed() noexcept; // end of every block
     void publishFeed() noexcept;    // end of every process(), but for a held one
+    bool collectClock() noexcept;   // the feed's first part; true: PLAY, STOP or a switch changed its state
     static constexpr int kFeedHoldStarts = 8; // tracks starting a note in one block: hold its feed for one block
     bool feedHeld_ = false;                   // the last process() left its feed to this one (never two in a row)
     base::rt::SeqLock<UiFeed> feed_ {};
@@ -504,7 +529,9 @@ private:
     std::atomic<std::uint32_t> peaksTaken_ {0};
     int carriedXy_ = 0, carriedSlot_ = -1; // what otherCarry_ holds peaks of
     bool peaksSettled_ = true; // all accumulated, carried and held mixer peaks are zero
-    int feedFrames_ = 0; // frames accumulated into feedAcc_ since the last publish
+    int feedFrames_ = 0; // frames accumulated into feedAcc_ since the last whole snapshot
+    bool sourcesIdle_ = false;   // no track source ran in the last block (stepTracks)
+    bool positionsIdle_ = false; // and the feed's play positions say so
     std::unique_ptr<base::capture::CaptureRing> inputTap_;
     std::atomic<int> inputTapUsers_ {0};
     std::atomic<int> inputTapSource_ {0}; // LINE IN
@@ -521,7 +548,8 @@ private:
     std::uint16_t stepProducers() noexcept;
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
-    void midiFxPluginOut(const notes::mfx::Ev&) noexcept;
+    // transpose: how much of the key is TRANSPOSE that the plug-in adds itself.
+    void midiFxPluginOut(const notes::mfx::Ev&, int transpose) noexcept;
     int midiFxPluginTranspose(int track) const noexcept;
     void midiFxEndDue(int track, int frame) noexcept; // −1 = every track
     void midiFxEndPluginNotes(int track, int frame, bool heldOnly = false) noexcept; // −1 = every track
@@ -555,6 +583,7 @@ private:
     seq::FollowPlayer follow_; // FOLLOW ACTIONS (step 5, before the chain)
     seq::Sequencer sequencer_;
     seq::PerfStage perf_;
+    seq::DrumMachines drums_;
     seq::LiveQuant liveQuant_;
     sources::SourceBank sources_;
     bool stockPlayback_ = false;
@@ -579,6 +608,7 @@ private:
     mix::Hooks hooks_ {};
     afs::AnalogFilterSlot afs_;
     std::atomic<int> analogFxHighpass_ {-1};
+    std::atomic<std::uint32_t> analogFxTurns_ {0};
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
     std::uint8_t directPresent_ = 0;
     bool filterTransportHealthy_ = true;

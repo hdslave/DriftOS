@@ -111,7 +111,9 @@ TEST_CASE("snapshot.mixer: one thin outline follows the selected strip in every 
         if (t == 10) // Solo the MIDI strip, then move selection to the dimmed tracks.
             fx.values.set("track.solo", state.trackScope(t), 1);
         fx.shell->selectTrack(t);
-        const auto strip = gui::ChannelStrip::mixerLayout(t, true, true).strip;
+        auto strip = gui::ChannelStrip::mixerLayout(t, true, true).strip;
+        if (state.skin == gui::theme::Skin::Classic)
+            strip.h -= 4 * gui::touch::kToCanvas; // ends above the lifted strip tab
         int outlines = 0;
         for (const auto& c : fx.settle().commands())
         {
@@ -179,14 +181,14 @@ TEST_CASE("snapshot.mixer: the touch fader covers the whole 0-127 volume range",
     }
 }
 
-TEST_CASE("snapshot.mixer: an External Synth track's fader is the MIDI mixer's, or the track's own while AUDIO IN is on",
+TEST_CASE("snapshot.mixer: an EXTERNAL MIDI track's fader is the MIDI mixer's, or the track's own while AUDIO IN is on",
           "[snapshot][synthInput]")
 {
     snapshot::ShellFixture fx;
     const int t = 3;
     const auto scope = fx.shell->state().trackScope(t);
-    fx.values.set("track.type", scope, 3.0f); // EXTERNAL SYNTH
-    fx.shell->state().tracks[static_cast<std::size_t>(t - 1)].typeBadge = "SYNTH";
+    fx.values.set("track.type", scope, GENERATE(2.0f, 3.0f)); // EXTERNAL MIDI
+    fx.shell->state().tracks[static_cast<std::size_t>(t - 1)].typeBadge = "MIDI";
     REQUIRE(fx.shell->open("mixer"));
     fx.settle();
     const auto r = gui::ChannelStrip::mixerLayout(t, true, true).meter;

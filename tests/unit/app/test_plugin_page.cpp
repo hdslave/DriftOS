@@ -10,27 +10,30 @@
 #include "app/GuiHost.h"
 #include "app/MidiHost.h"
 #include "app/ModelParamSource.h"
-#include "app/SettingsValues.h"
-#include "base/threads/ThreadMap.h"
-#include "platform/shared/display/MemorySurface.h"
-#include "platform/shared/midi/LoopbackMidi.h"
 #include "app/PluginHost.h"
 #include "app/PowerHost.h"
 #include "app/SampleHost.h"
+#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/track/TrackShared.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
+#include "base/threads/ThreadMap.h"
 #include "domain/PluginState.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "gui/core/Layout.h"
+#include "gui/core/Touch.h"
 #include "gui/screens/browse/BrowseView.h"
-#include "gui/screens/plugin/PluginView.h"
 #include "gui/screens/motion/ClipEditor.h"
 #include "gui/screens/motion/MatrixView.h"
 #include "gui/screens/motion/MotionView.h"
+#include "gui/screens/plugin/PluginView.h"
+#include "gui/screens/sequence/GenerateView.h"
 #include "model/Project.h"
 #include "params/Params.h"
+#include "platform/shared/display/MemorySurface.h"
+#include "platform/shared/midi/LoopbackMidi.h"
 #include "plugin/clap/PluginScreen.h"
 #include "plugin/clap/RemoteControls.h"
 #include "plugin/clap/StateFiles.h"
@@ -366,6 +369,36 @@ TEST_CASE("plugin clips: held encoders, SHIFT, editing and undo never edit the p
     CHECK(inst.value(sp16example::Width) == 0.5);
     CHECK_FALSE(shell.midiMap->active());
     CHECK(pat.cells[0][0].empty());
+    // SHIFT + tap on a readout. Where SHIFT brings the upper bank's control (Width), it sets how that lock ends …
+    const auto lanes = pat.pluginClips;
+    const auto shiftTap = [&](int knob0, double ms) {
+        const int x =
+            static_cast<int>((gui::layout::columnX(knob0) + gui::layout::columnW / 2) / gui::touch::kToCanvas);
+        gui.touch({hal::TouchEvent::Kind::Down, x, 450}, ms);
+        gui.touch({hal::TouchEvent::Kind::Up, x, 450}, ms + 0.1);
+    };
+    gui.control({Kind::Press, Key::Step1}, 41);
+    gui.control({Kind::Press, Key::Shift}, 41.1);
+    shiftTap(0, 41.2);
+    REQUIRE(pat.pluginClips.size() == 2);
+    REQUIRE(pat.pluginClips[1].points.size() == 1);
+    CHECK(pat.pluginClips[1].points[0].latch);
+    REQUIRE(rig.bus->undo());
+    CHECK(pat.pluginClips == lanes);
+    // … and where the knob keeps its control (Attack), it takes the lock off. The same hold may set it anew.
+    gui.control({Kind::Turn, Key::Knob3, 1}, 42);
+    CHECK(pat.pluginClips.size() == 3);
+    shiftTap(2, 42.2);
+    CHECK(pat.pluginClips == lanes);
+    CHECK(inst.value(sp16example::Width) == 0.5);
+    gui.control({Kind::Turn, Key::Knob3, 1}, 42.6);
+    CHECK(pat.pluginClips.size() == 3);
+    for (int n = 0; n < 3; ++n)
+        REQUIRE(rig.bus->undo());
+    CHECK(pat.pluginClips == lanes);
+    gui.control({Kind::Release, Key::Step1}, 43);
+    gui.control({Kind::Release, Key::Shift}, 43.5);
+    CHECK(pat.cells[0][0].empty());
     gui.control({Kind::Press, Key::Step7}, 45);
     CHECK(pat.cells[0][6].empty());
     gui.control({Kind::Release, Key::Step7}, 50);
@@ -482,6 +515,87 @@ TEST_CASE("Touch-n-Turn: plug-in targets keep parameter identity across SHIFT pa
     send(127, 530, [&] { return inst.value(sp16example::Cutoff) == 16000.0; });
 }
 
+TEST_CASE("GENERATE hands its notes to a plug-in that was playing its own pattern", "[app][plugin][generative]")
+{
+    Rig rig;
+    auto host = rig.host();
+    Page page(*rig.bus, *host);
+    app::track::registerSequence(*page.router, *page.shared);
+    const auto own = [&]
+    { return static_cast<const gui::screens::GenerateControls*>(page.router->view("generate.controls"))->ownPattern; };
+    const auto settle = [&] // the screen hears an edit once per frame, the plug-in in the next block
+    {
+        rig.bus->flush();
+        rig.blocks();
+    };
+    const auto generate = [&](bool on)
+    {
+        rig.bus->execute(std::make_unique<edit::SetParam>(
+            params::ParamId::SeqGenOn, base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{0}), on ? 1.0 : 0.0,
+            edit::Coalesce::No));
+        settle();
+    };
+    makePlugin(*rig.bus, rig.engine, kTestSynth, "Synth");
+    host->frame(0, 0, -1);
+    generate(true);
+    CHECK(own().empty()); // it has no sequencer: there is nothing to hand over
+    CHECK_FALSE(page.command("seq.gen.playNotes"));
+    generate(false);
+
+    REQUIRE(domain::plugins::setTrackPlugin(*rig.bus, 0, 0, "test.synth.sequencer", "Sequencer"));
+    host->frame(16, 0, -1);
+    REQUIRE(host->tracks().live(0, 0));
+    auto& inst = host->tracks().node(0, 0)->instance();
+    constexpr clap_id kMode = 7;
+    REQUIRE(inst.value(kMode) == 0.0);
+    CHECK(own() == "Synth (own sequencer)");
+    generate(true);
+    CHECK(inst.value(kMode) == 1.0);
+    CHECK(own().empty());
+    generate(false); // nothing else plays it: its own pattern comes back
+    CHECK(inst.value(kMode) == 0.0);
+
+    generate(true);
+    REQUIRE(rig.bus->undo());
+    settle();
+    CHECK(inst.value(kMode) == 0.0);
+    REQUIRE(rig.bus->redo());
+    settle();
+    CHECK(inst.value(kMode) == 1.0);
+
+    // Put back by hand, as an older project has it: the key on the screen hands the notes over again.
+    REQUIRE(inst.setValue(kMode, 0.0));
+    rig.blocks();
+    CHECK(own() == "Synth (own sequencer)");
+    REQUIRE(page.command("seq.gen.playNotes"));
+    CHECK(own().empty());
+    CHECK_FALSE(page.command("seq.gen.playNotes"));
+    CHECK_FALSE(page.command("seq.gen.playNotes", base::kTracks));
+
+    // With steps on the track the plug-in keeps the notes, so what WRITE STEPS left behind is heard.
+    REQUIRE(page.command("seq.toggleStep", 0, 4));
+    generate(false);
+    CHECK(inst.value(kMode) == 1.0);
+
+    // UNDO past the steps gives it back all the same.
+    REQUIRE(rig.bus->undo());
+    settle();
+    CHECK(inst.value(kMode) == 1.0);
+    REQUIRE(rig.bus->undo()); // the step
+    settle();
+    CHECK(inst.value(kMode) == 1.0);
+    REQUIRE(rig.bus->undo()); // GENERATE on
+    settle();
+    CHECK(inst.value(kMode) == 0.0);
+
+    // Notes chosen by hand before GENERATE stay chosen.
+    REQUIRE(inst.setValue(kMode, 1.0));
+    rig.blocks();
+    generate(true);
+    generate(false);
+    CHECK(inst.value(kMode) == 1.0);
+}
+
 TEST_CASE("plugin page: a plug-in opens BROWSE for a file, gets the one the player loads and is returned to",
           "[app][plugin][page][sample-menu]")
 {
@@ -491,12 +605,12 @@ TEST_CASE("plugin page: a plug-in opens BROWSE for a file, gets the one the play
     const bool unit = GENERATE(false, true);
     CAPTURE(unit);
     Rig rig;
-    const auto stick = rig.dir / "stick", onStick = stick / "driftos-data" / "driftos";
+    const auto stick = rig.dir / "stick", onStick = stick / "data" / "driftos";
     const auto lib = unit ? rig.dir / "data" / "driftos" : rig.dir / "lib";
     if (unit)
     {
         fs::create_directories(onStick);
-        fs::create_directory_symlink(stick / "driftos-data", rig.dir / "data"); // (a bind mount there)
+        fs::create_directory_symlink(stick / "data", rig.dir / "data"); // (a bind mount there)
     }
     fs::create_directories(lib / "Samples" / "Drums");
     const auto wav = [](const fs::path& file) { // 100 frames, mono, 16 bits, 44.1 kHz
@@ -958,6 +1072,41 @@ TEST_CASE("plugin page: the canvas opens with the page, renders on request with 
     CHECK_FALSE(v->screenOpen);
     CHECK(v->screen.pixels == nullptr);
     CHECK_FALSE(page.command("plugin.selector", 1));
+}
+
+TEST_CASE("plugin page: the program closes with the page and its presets open", "[app][plugin][page][shutdown]")
+{
+    // Bootstrap's order. An open page closes its canvas through the plug-in host, so the GUI goes first.
+    for (const bool presets : {false, true})
+    {
+        Rig rig;
+        auto host = rig.host();
+        makePlugin(*rig.bus, rig.engine, kSynth, "Example Synth");
+        host->frame(0, 0, -1);
+        app::SettingsValues settings;
+        settings.attachProject(rig.bus);
+        app::AppContext ctx;
+        ctx.settings = &settings;
+        ctx.plugins = host.get();
+        auto gui = std::make_unique<app::GuiHost>(*rig.bus, nullptr, APP_SOURCE_DIR "/resources/atlas",
+                                                  fs::path {}, ctx);
+        auto& shell = gui->shell();
+        REQUIRE(shell.open("track.plugin"));
+        platform::shared::MemorySurface screen({800, 480});
+        gui->frame(screen, 1);
+        const auto* v = static_cast<const PluginPageView*>(gui->router().view("plugin.page"));
+        REQUIRE(v != nullptr);
+        REQUIRE(v->status == Status::Live);
+        REQUIRE(v->screenOpen);
+        if (presets)
+        {
+            REQUIRE(shell.open("plugin.presets"));
+            gui->frame(screen, 40);
+            REQUIRE(shell.popupOpen());
+        }
+        gui.reset();
+        host.reset();
+    }
 }
 
 TEST_CASE("plugin page: a busy audio period slows painting without deferring encoder edits",

@@ -43,12 +43,11 @@ std::vector<std::byte> encodeWavDat(const WavDat&);
 // "…/PIONEER DJ SAMPLER/Projects/x.prj" → "…/PIONEER DJ SAMPLER" (a TORAIZ folder likewise); else the parent of a
 // containing Projects/ or System/ folder; else the file's folder.
 fs::path inferDiskRoot(const fs::path& projectFile);
-// Where stock firmware's SAVE TO USB puts projects and packages, and where its OPEN lists them.
-inline constexpr std::string_view kStockProjectsFolder = "PIONEER DJ SAMPLER/Projects";
 // The volume itself and any standard stock disk directories directly inside it.
 std::vector<fs::path> stockDiskRoots(const fs::path& volume);
 
-// The stock projects on a disk: every *.prj in its Projects/ folders (their subfolders included), the resume file
+// The stock projects on a disk: every *.prj in its Projects/ folders (their subfolders included, but for DriftOS's
+// *.sixteen bundles, which can hold a copy of a stock project), the resume file
 // System/data.rsm, and *.prj files at the disk's root, sorted by path. `root` is a volume, its "PIONEER DJ SAMPLER"
 // or "TORAIZ" folder (whatever their case), or any folder kept like a disk (a backup with Projects/ + System/).
 // Only those folders are entered: the firmware saves its projects there, and walking a whole volume (its samples

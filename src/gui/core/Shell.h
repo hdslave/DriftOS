@@ -33,6 +33,7 @@
 #include "gui/widgets/RailItem.h"
 #include "gui/widgets/StatusRow.h"
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <limits>
@@ -67,6 +68,8 @@ public:
     Shell& operator=(const Shell&) = delete;
 
     void frame(DrawList&, double nowMs, float textScale = 0.625f, std::optional<TextScrollTick> scrollTick = {});
+    // The time now, also on a tick that draws nothing: a toast or popup raised before the next frame opens at it.
+    void setNow(double nowMs) noexcept { nowMs_ = std::max(nowMs_, nowMs); }
     void setRefresh(double ms) noexcept { refreshMs_ = ms; } // UiContext::refreshMs for the frames to come
     void dispatch(const hal::ControlEvent&, double nowMs);
     bool dirty(double nowMs, std::optional<TextScrollTick> scrollTick = {}) const;
@@ -154,6 +157,8 @@ private:
     std::string_view muteModeSummary();
     void turnEncoder(int n0, int detents, double nowMs);
     bool tapLockEnd(int n0); // a tap on a held step's locked column: its lock end mode cycles (true = changed)
+    // The held steps' locks of the parameter column n0 shows: how many there are; `clear` takes them off, one undo step.
+    int heldLocks(int n0, bool clear);
     void resetColumn(int n0);
     bool shiftTapHeld() const noexcept; // a SHIFT + tap on a column is under the finger
     void finishShiftTap();
@@ -280,6 +285,7 @@ private:
     // column's encoder turned under it, or the step whose lock it was on was let go of.
     bool stripDragged_ = false;
     bool stripShiftTap_ = false; // SHIFT was already held when the column touch started
+    bool stripLockTap_ = false; // a SHIFT touch that landed on a held step's lock: its tap clears the lock
     int stripTouchQuickSource_ = 0;
     std::uint16_t stripTouchScope_ = 0;
     UiCommand stripTap_{};

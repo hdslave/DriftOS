@@ -5,6 +5,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <random>
+#include <utility>
 #include <vector>
 
 using edit::CommandBus;
@@ -47,6 +48,31 @@ TEST_CASE("edit: a parameter edit undoes and redoes", "[edit]")
     REQUIRE(f.bus.redo());
     CHECK(f.track(1, 2).volume == 90);
     CHECK_FALSE(f.bus.redo());
+}
+
+TEST_CASE("edit: changes() moves with every edit, undo, redo and document, and only then", "[edit]")
+{
+    Fixture f;
+    auto seen = f.bus.changes();
+    const auto moved = [&]
+    {
+        const auto now = f.bus.changes();
+        return std::exchange(seen, now) != now;
+    };
+    f.set(ParamId::TrackVolume, at(1, 2), 90);
+    CHECK(moved());
+    f.set(ParamId::ProjectTempo, base::Scope::project(), 133); // a setting of no scene
+    CHECK(moved());
+    REQUIRE(f.bus.undo());
+    CHECK(moved());
+    REQUIRE(f.bus.redo());
+    CHECK(moved());
+    f.bus.flush();
+    f.bus.checkpoint();
+    CHECK_FALSE(f.bus.redo());
+    CHECK_FALSE(moved());
+    f.bus.replaceProject(model::newProject());
+    CHECK(moved());
 }
 
 TEST_CASE("edit: undo restores a value between the knob's steps exactly", "[edit]")

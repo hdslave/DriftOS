@@ -220,7 +220,7 @@ TEST_CASE("model codec: a new project is almost empty on disk", "[services][code
     CHECK(*back == *p);
 }
 
-TEST_CASE("model codec: External Synth AUDIO IN is tag 33, absent while OFF", "[services][codec][synthInput]")
+TEST_CASE("model codec: EXTERNAL MIDI AUDIO IN is tag 33, absent while OFF", "[services][codec][synthInput]")
 {
     DecodeReport report;
     model::Track off;
@@ -325,6 +325,67 @@ TEST_CASE("model codec: GENERATE DRIFT saves as tag 19, and a project without it
         fromCbor(saved, copy, report);
         CHECK(copy == seq);
     }
+    CHECK(report.warnings.empty());
+}
+
+TEST_CASE("model codec: GENERATE's role GROOVE and REACT phrase stay off in a project saved before them",
+          "[services][codec][generative]")
+{
+    DecodeReport report;
+    cbor::Value old(cbor::Map{});
+    old.map().emplace_back(1, cbor::Value(true));
+    model::GenerativeSettings gen;
+    fromCbor(old, gen, report);
+    CHECK(gen.feel == 0);
+    CHECK_FALSE(gen.phraseReact);
+    model::SequencerSettings seq;
+    seq.gen.enabled = true;
+    CHECK(toCbor(seq).find(7)->find(41) == nullptr); // an older project writes nothing new
+    CHECK(toCbor(seq).find(7)->find(42) == nullptr);
+    for (int tag = 43; tag <= 48; ++tag)
+        CHECK(toCbor(seq).find(7)->find(tag) == nullptr);
+    seq.gen.feel = 50;
+    seq.gen.phraseReact = true;
+    seq.gen.style = 4;
+    seq.gen.beat = 3;
+    seq.gen.nextBeat = model::kGenBeatPicks - 1; // the last kit seed
+    seq.gen.morph = 35;
+    seq.gen.travel = 2;
+    seq.gen.mine = true;
+    seq.gen.cell = model::kGenCells - 1;
+    const auto saved = toCbor(seq);
+    REQUIRE(saved.find(7)->find(41) != nullptr);
+    CHECK(saved.find(7)->find(41)->asInt() == 50);
+    REQUIRE(saved.find(7)->find(42) != nullptr);
+    REQUIRE(saved.find(7)->find(43) != nullptr);
+    CHECK(saved.find(7)->find(43)->asInt() == 4);
+    model::SequencerSettings copy;
+    fromCbor(saved, copy, report);
+    CHECK(copy == seq);
+    CHECK(report.warnings.empty());
+}
+
+TEST_CASE("model codec: DRUM MACHINE is off in a project saved before it, and saves its drums and notes",
+          "[services][codec][generative][drums]")
+{
+    DecodeReport report;
+    cbor::Value old(cbor::Map{});
+    old.map().emplace_back(1, cbor::Value(true));
+    model::GenerativeSettings gen;
+    fromCbor(old, gen, report);
+    CHECK_FALSE(gen.drums);
+    CHECK(gen.drumsOff == 0);
+    CHECK(gen.drumNotes == model::GenerativeSettings::everyDrum(model::kGenDrumAuto));
+    model::SequencerSettings seq;
+    seq.gen.enabled = true;
+    for (int tag = 49; tag <= 51; ++tag)
+        CHECK(toCbor(seq).find(7)->find(tag) == nullptr); // an older project writes nothing new
+    seq.gen.drums = true;
+    seq.gen.drumNotes = {0, 119, model::kGenDrumAuto, 42, 46, 70, 63, 45};
+    seq.gen.drumsOff = 0b10100001;
+    model::SequencerSettings copy;
+    fromCbor(toCbor(seq), copy, report);
+    CHECK(copy == seq);
     CHECK(report.warnings.empty());
 }
 
@@ -589,7 +650,7 @@ TEST_CASE("model enums: every named value is accepted, and no other number", "[s
     check(model::OutputAssign::Mono8, "OutputAssign");
     check(model::DirectOut::Ch8, "DirectOut");
     check(model::AfsRouteMode::Master, "AfsRouteMode");
-    check(model::LockSlot::NoteLen8, "LockSlot");
+    check(model::LockSlot::NoteDelay8, "LockSlot");
     check(model::TrackRate::Quarter, "TrackRate");
     check(model::PhaseReset::Bars16, "PhaseReset");
     check(model::FollowAction::Stop, "FollowAction");
@@ -806,7 +867,8 @@ TEST_CASE("model codec: a list entry is left out when the enum that says what it
     CHECK(report.damaged == 0);
 }
 
-TEST_CASE("model codec: a chord note's own velocity and length come back exactly", "[services][codec][chord-notes]")
+TEST_CASE("model codec: a chord note's own velocity, length and start come back exactly",
+          "[services][codec][chord-notes]")
 {
     auto p = model::newProject();
     auto& pat = p->scenes[1].patterns[4];
@@ -816,7 +878,18 @@ TEST_CASE("model codec: a chord note's own velocity and length come back exactly
     {
         pat.setLock({0, 3, model::kNoteVelSlots[i], static_cast<double>(i + 1) / 9.0});
         pat.setLock({0, 3, model::kNoteLenSlots[i], 0.25 * static_cast<double>(i + 1)});
+        // Where the note was played before a QUANTIZE: up to two steps away, or nowhere.
+        model::StepLock start {0, 3, model::kNoteDelaySlots[i], static_cast<double>(i) / 240.0};
+        if (i % 2 != 0)
+        {
+            start.takeAt = static_cast<std::int16_t>(-235 + 60 * static_cast<int>(i));
+            start.takeStep = static_cast<std::int16_t>(static_cast<int>(i) - 4);
+        }
+        pat.setLock(start);
     }
+    pat.setLock({0, 3, model::LockSlot::MidiBankMsb, 5.0});
+    pat.setLock({0, 3, model::LockSlot::MidiBankLsb, 7.0});
+    pat.setLock({0, 3, model::LockSlot::MidiProgram, 127.0});
     DecodeReport report;
     const auto back = roundTrip(*p, report);
     CHECK(back->scenes[1].patterns[4].locks == pat.locks);

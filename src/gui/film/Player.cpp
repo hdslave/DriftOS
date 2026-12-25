@@ -84,17 +84,37 @@ void Player::run(void (Player::*body)())
 
 // --- the UI thread ---
 
+// The program still has much to do while the film plays: right after the first picture it attaches the MIDI ports and
+// the audio interfaces, and no frame comes until that is done. The film goes on from where it was instead of leaving
+// out what would have been seen in that time. Only the repeats of its static go by, for the launcher's lasts no longer.
+void Player::waitOutPause(double nowMs)
+{
+    const double since = nowMs - askedMs_;
+    const int before = clock_.due(askedMs_);
+    askedMs_ = nowMs;
+    if (! clock_.started() || since < kPauseMs)
+        return;
+    const int due = clock_.due(nowMs);
+    const int next = std::max(before + 1, std::min(due, repeats_));
+    const double ms = std::min((due - next) * 1000.0 / film_->rate(), kMostPausedMs - pausedMs_);
+    if (ms <= 0)
+        return;
+    pausedMs_ += ms;
+    clock_.hold(ms);
+}
+
 Player::Show Player::frame(double nowMs)
 {
     if (stop_.load(std::memory_order_acquire))
         return Show::Over;
     if (! firstAskedMs_)
         firstAskedMs_ = nowMs;
+    waitOutPause(nowMs);
     const double pictureMs = 1000.0 / film_->rate();
     const int due = clock_.due(nowMs);
     if (due >= shown())
     {
-        APP_LOG_INFO("film", "over: %d of %d pictures shown", seen_, shown());
+        APP_LOG_INFO("film", "over: %d of %d pictures shown, %.0f ms of pauses", seen_, shown(), pausedMs_);
         stop();
         return Show::Over;
     }

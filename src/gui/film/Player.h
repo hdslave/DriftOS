@@ -52,6 +52,8 @@ public:
         if (std::abs(lateMs) <= kNearMs)
             startedMs_ += lateMs / 4; // softly: a tick is never quite on time
     }
+    // Leaves so much time out: the pictures come that much later.
+    void hold(double ms) noexcept { startedMs_ += ms; }
 
 private:
     static constexpr double kNearMs = 3;
@@ -101,6 +103,8 @@ public:
     static constexpr int kWidth = 800, kHeight = 480; // the only size played: the unit's canvas
     static constexpr double kFirstWaitMs = 250;       // how long the first picture may take
     static constexpr double kStallMs = 500;           // how far the film may fall behind
+    static constexpr double kPauseMs = 100;           // a frame that comes this late was a pause of the program
+    static constexpr double kMostPausedMs = 2000;     // and the film waits for so much of those
 
 private:
     // The splash is the most work: these are made before it, so that it may take longer than it lasts.
@@ -137,6 +141,7 @@ private:
     template <typename Ready> bool mixUntil(Mixer& mixer, std::unique_lock<std::mutex>& lock, Ready ready);
     bool takeHome(const HomeView& view, Mixer& mixer);
     void fail(const char* what);
+    void waitOutPause(double nowMs);
     int shown() const noexcept { return repeats_ + film_->pictures(); }
     // The first view of Home is made from here on. Earlier, Home may still change.
     bool homeIsDue() const noexcept;
@@ -167,6 +172,7 @@ private:
     Image image_;
     int seen_ = 0;
     std::optional<double> firstAskedMs_;
+    double askedMs_ = 0, pausedMs_ = 0;
     PictureClock clock_;
 
     std::array<base::os::Thread, 2> threads_; // last: they use everything above

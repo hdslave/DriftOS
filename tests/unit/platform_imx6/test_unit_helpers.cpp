@@ -71,7 +71,7 @@ TEST_CASE("imx6 USB STOP protects aliases and checks mount identity again after 
     const Table before {{8, 1, path, "rw", "vfat", "/dev/sda1", 42}};
     CHECK(sameEjectTarget(before, before, path));
     CHECK_FALSE(holdsAppStorage(before, path, "/media/usb10", "/root/data/driftos"));
-    CHECK(holdsAppStorage(before, path, "", path + "/driftos-data"));
+    CHECK(holdsAppStorage(before, path, "", path + "/data"));
     CHECK_FALSE(sameEjectTarget(before, {}, path));
     auto after = before;
     after.front().mountId++;
@@ -92,6 +92,19 @@ TEST_CASE("imx6 USB STOP protects aliases and checks mount identity again after 
     after.back().minor = 2;
     CHECK_FALSE(holdsAppStorage(after, path, "/mnt/stick", ""));
     CHECK(sameEjectTarget(before, after, path));
+}
+
+TEST_CASE("imx6: started from the internal storage, a USB stick is an ordinary one")
+{
+    using namespace platform::imx6;
+    const std::string boot = "/mnt/emmc/sp16boot", data = "/root/data/driftos", stick = "/media/usb1/sda1";
+    const std::vector<platform::shared::linux_sys::MountEntry> mounts {
+        {179, 1, "/mnt/emmc", "rw", "vfat", "/dev/mmcblk0p1", 40}, {8, 1, stick, "rw", "vfat", "/dev/sda1", 41},
+        {179, 1, "/root/data", "rw", "vfat", "/dev/mmcblk0p1", 42}}; // <boot>/data over /root/data
+    CHECK_FALSE(holdsAppStorage(mounts, stick, boot, data));
+    CHECK(holdsAppStorage(mounts, "/mnt/emmc", boot, data));
+    CHECK(sameEjectTarget(mounts, mounts, stick));
+    CHECK(holdsAppStorage(mounts, stick, stick, data)); // started from the stick
 }
 
 TEST_CASE("imx6 codec: the TDM map carries both halves of the DAC words")

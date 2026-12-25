@@ -3,6 +3,7 @@
 #include "model/Reflect.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StepMatrix.h"
+#include "services/interop/sp16/StepNotes.h"
 #include "services/store/ModelCodec.h"
 
 #include <algorithm>
@@ -139,22 +140,44 @@ bool sameChord(const Pattern& a, const Pattern& b, int step, int track) // NOTE 
            (a.lock(step, track, LockSlot::MidiNote) == nullptr) == (b.lock(step, track, LockSlot::MidiNote) == nullptr);
 }
 
-// The settings only DriftOS has for one track of a pattern.
-void forgetTrack(Pattern& ours, std::size_t t)
+// Drops the settings only DriftOS has for one track of a pattern: what the saved project says is left.
+void forgetTrack(Pattern& ours, const Pattern& saved, std::size_t t)
 {
-    const Pattern fresh;
-    ours.cells[t] = fresh.cells[t];
+    ours.cells[t] = saved.cells[t];
     std::erase_if(ours.locks, [t](const auto& lock) { return lock.track == t; });
-    ours.loops.length[t] = fresh.loops.length[t];
-    ours.loops.start[t] = fresh.loops.start[t];
-    ours.loops.rate[t] = fresh.loops.rate[t];
-    ours.loops.conditionLength[t] = fresh.loops.conditionLength[t];
-    ours.trackFollow[t] = fresh.trackFollow[t];
-    ours.midiFxOff[t] = fresh.midiFxOff[t];
-    ours.midiPrograms[t] = fresh.midiPrograms[t];
-    ours.printedGenerator[t] = fresh.printedGenerator[t];
-    ours.printedStepLfo[t] = fresh.printedStepLfo[t];
+    for (const auto& lock : saved.locks)
+        if (lock.track == t)
+            ours.setLock(lock);
+    ours.loops.length[t] = saved.loops.length[t];
+    ours.loops.start[t] = saved.loops.start[t];
+    ours.loops.rate[t] = saved.loops.rate[t];
+    ours.loops.conditionLength[t] = saved.loops.conditionLength[t];
+    ours.trackFollow[t] = saved.trackFollow[t];
+    ours.midiFxOff[t] = saved.midiFxOff[t];
+    ours.midiPrograms[t] = saved.midiPrograms[t];
+    ours.printedGenerator[t] = saved.printedGenerator[t];
+    ours.printedStepLfo[t] = saved.printedStepLfo[t];
     std::erase_if(ours.pluginClips, [t](const auto& clip) { return clip.track == static_cast<int>(t); });
+}
+
+// What stock firmware cannot show and another app can: the steps after bar 4 and a lock's end mode.
+void takeBeyondStock(Pattern& ours, const Pattern& package, const Pattern& saved)
+{
+    for (std::size_t t = 0; t < ours.cells.size(); ++t)
+        for (std::size_t s = kStockSteps; s < ours.cells[t].size(); ++s)
+            if (package.cells[t][s] != saved.cells[t][s])
+                ours.cells[t][s] = saved.cells[t][s];
+    for (const auto& lock : package.locks)
+        if (lock.step >= kStockSteps && saved.lock(lock.step, lock.track, lock.slot) == nullptr)
+            std::erase_if(ours.locks, [&](const auto& l) {
+                return l.step == lock.step && l.track == lock.track && l.slot == lock.slot;
+            });
+    for (const auto& lock : saved.locks)
+    {
+        const auto* was = package.lock(lock.step, lock.track, lock.slot);
+        if (lock.step >= kStockSteps ? was == nullptr || *was != lock : lock.change != (was ? was->change : model::LockChange::Revert))
+            ours.setLock(lock);
+    }
 }
 
 bool hasSteps(const Pattern& p)
@@ -165,6 +188,27 @@ bool hasSteps(const Pattern& p)
 }
 
 using Tracks = std::array<bool, base::kTracks>;
+
+// Recorded motion is not in a stock file. Another app that keeps it changes one lane at a time.
+void takeMotion(std::vector<model::MotionLane>& ours, const std::vector<model::MotionLane>& package,
+                const std::vector<model::MotionLane>& saved)
+{
+    const auto find = [](const auto& lanes, const model::MotionLane& like) {
+        return std::ranges::find_if(lanes, [&](const auto& l) { return l.pattern == like.pattern && l.param == like.param; });
+    };
+    const auto drop = [&](const model::MotionLane& like) {
+        std::erase_if(ours, [&](const auto& l) { return l.pattern == like.pattern && l.param == like.param; });
+    };
+    for (const auto& lane : package)
+        if (find(saved, lane) == saved.end())
+            drop(lane);
+    for (const auto& lane : saved)
+        if (const auto was = find(package, lane); was == package.end() || *was != lane)
+        {
+            drop(lane);
+            ours.push_back(lane);
+        }
+}
 
 // Returns the tracks whose DriftOS settings are gone.
 Tracks takePattern(Pattern& ours, const Pattern& package, const Pattern& saved)
@@ -189,7 +233,7 @@ Tracks takePattern(Pattern& ours, const Pattern& package, const Pattern& saved)
         }
         gone[t] = had && ! kept; // cleared, or other steps altogether: the bars stock cannot show go too
         if (gone[t])
-            forgetTrack(ours, t);
+            forgetTrack(ours, saved, t);
         std::ranges::copy(is, ours.cells[t].begin());
     }
     std::erase_if(ours.locks, [&](const auto& lock) {
@@ -197,6 +241,8 @@ Tracks takePattern(Pattern& ours, const Pattern& package, const Pattern& saved)
             return false;
         const int step = lock.step, track = lock.track;
         if (package.cells[lock.track][lock.step].empty() != saved.cells[lock.track][lock.step].empty())
+            return true;
+        if (stepLength(lock.slot) && ! sameLock(package, saved, step, track, LockSlot::MidiLength))
             return true;
         const bool chord = model::noteSlot(lock.slot) && lock.slot != LockSlot::MidiNote;
         return chord ? ! sameChord(package, saved, step, track)
@@ -207,6 +253,7 @@ Tracks takePattern(Pattern& ours, const Pattern& package, const Pattern& saved)
                       ! std::is_same_v<std::remove_cvref_t<decltype(ours.*(f.member))>, decltype(Pattern::locks)>)
             take(ours.*(f.member), package.*(f.member), saved.*(f.member));
     });
+    takeBeyondStock(ours, package, saved);
     return gone;
 }
 
@@ -264,7 +311,7 @@ void takeScene(Scene& ours, const Scenes& full, const Scenes& package, std::size
         for (std::size_t t = 0; t < ours.tracks.size(); ++t)
             if (package[scene].tracks[t].type != saved.tracks[t].type)
             {
-                forgetTrack(ours.patterns[p], t);
+                forgetTrack(ours.patterns[p], now, t);
                 sources[p].gone[t] = true;
             }
     }
@@ -278,9 +325,8 @@ void takeScene(Scene& ours, const Scenes& full, const Scenes& package, std::size
                         ! sources[p].gone[t])
                         lanes.emplace_back(lane).pattern = static_cast<int>(p);
         ours.tracks[t].motion = std::move(lanes);
+        takeMotion(ours.tracks[t].motion, before.tracks[t].motion, saved.tracks[t].motion);
     }
-    if (before.afs != saved.afs) // a route stock had set by itself is a choice once the filter is in use
-        ours.afs = saved.afs;
     model::forEachField<Scene>([&](const auto& f) {
         if constexpr (! kTracksOrPatterns<std::remove_cvref_t<decltype(ours.*(f.member))>>)
             take(ours.*(f.member), before.*(f.member), saved.*(f.member));

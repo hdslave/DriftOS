@@ -29,7 +29,7 @@ STILLS = [  # (output name, frame, crop box or None)
     ("shot-device-chain", "device-chain.png", None),
     ("shot-track-type", "track-type.png", None),
     ("shot-grain", "grain.png", None),
-    ("shot-wave-knobs", "wave.png", (0, 646, 1280, 768)),  # the knob row only
+    ("shot-wave-knobs", "wave.png", (0, 638, 1280, 768)),  # the knob row only
     ("shot-chop", "chop.png", None),
     ("shot-track-slice", "track-slice.png", None),
     ("shot-motion-slice", "motion-slice.png", None),

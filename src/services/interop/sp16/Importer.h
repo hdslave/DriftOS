@@ -35,7 +35,10 @@ inline constexpr int kStockOffsetImporterVersion = 13;
 // fractions of a whole note, as earlier releases' exports wrote them (StockTransportLayout::Legacy).
 inline constexpr int kStockTransportImporterVersion = 14;
 inline constexpr int kStockCompressorOptionsImporterVersion = 16;
-inline constexpr int kImporterVersion = kStockCompressorOptionsImporterVersion;
+// EMBER16's patterns of more than 64 steps, and the options of its FX3 and bus effects. Earlier importers left them out:
+// updateTristanExtras leaves what EMBER16 saved there alone in the packages of a project they imported.
+inline constexpr int kEmberSequenceImporterVersion = 17;
+inline constexpr int kImporterVersion = kEmberSequenceImporterVersion;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path

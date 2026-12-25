@@ -9,8 +9,8 @@
 //     cards with the encoders' parameters (SHIFT: slots 7–8 on the first two when the page has them); the rotary steps
 //     the page, a touch on a card turns its parameter by dragging (UI-123). PRESETS opens the plug-in's presets
 //     (popup plugin.presets, PluginPresets.h).
-//   - SHIFT + push opens the PLUGIN menu (SELECT PLUGIN, PRESETS, BYPASS) on both pages: over a canvas the only way
-//     to them.
+//   - SHIFT + push opens the PLUGIN menu (SELECT PLUGIN, PRESETS, BYPASS and Slink's export) on both pages: over a
+//     canvas the only way to them.
 //   - The six encoders: PluginKnobs (plugin.turn, through the plug-in's remote-controls pages).
 //   - No plug-in on the track: NO PLUGIN and SELECT PLUGIN; one that does not run: its name, why, SELECT PLUGIN.
 #include "gui/screens/plugin/PluginCanvas.h"
@@ -232,21 +232,25 @@ private:
         return true;
     }
 
-    // The PLUGIN menu: SELECT PLUGIN, PRESETS and BYPASS.
+    // The PLUGIN menu: SELECT PLUGIN, PRESETS, BYPASS and, on Slink, EXPORT TO PIANO ROLL.
     void menu()
     {
         enum : int
         {
             kSelectItem,
             kPresetsItem,
-            kBypassItem
+            kBypassItem,
+            kSlinkItem
         };
         ListRequest req;
-        req.title = "PLUGIN";
+        const auto* v = view();
+        req.title = v != nullptr && v->lineIn ? "PLUGIN \xC2\xB7 LINE IN" : "PLUGIN"; // (over a canvas too)
         req.items.push_back({"SELECT PLUGIN", {}, {}, kSelectItem});
         req.items.push_back({"PRESETS", {}, {}, kPresetsItem});
         req.items.push_back(
             {bypassed() ? std::string_view("BYPASS: ON") : std::string_view("BYPASS: OFF"), {}, {}, kBypassItem});
+        if (v != nullptr && v->slink)
+            req.items.push_back({"EXPORT TO PIANO ROLL", {}, {}, kSlinkItem});
         req.current = -1;
         req.onChoose = [this](int, const ListItem& item)
         {
@@ -254,6 +258,8 @@ private:
                 host_->open("plugin.select");
             else if (item.value == kPresetsItem)
                 host_->open("plugin.presets");
+            else if (item.value == kSlinkItem)
+                host_->command({"plugin.slinkExport"});
             else
                 toggleBypass();
         };
@@ -303,8 +309,14 @@ private:
         dl.text(40, 184, Align::Left, TextStyleId::Title, p.text1,
                 TrackTile::middleTruncate(v.name.empty() ? std::string_view("CLAP PLUGIN") : v.name, kPrev.x - 56,
                                           TextStyleId::Title, ctx.measure, buf, sizeof buf));
+        float creditX = 40;
         if (! v.vendor.empty())
-            dl.text(40, 214, Align::Left, TextStyleId::Caption, p.text2, v.vendor);
+        {
+            dl.text(creditX, 214, Align::Left, TextStyleId::Caption, p.text2, v.vendor);
+            creditX += (ctx.measure ? ctx.measure(TextStyleId::Caption, v.vendor) : 0.0f) + 16;
+        }
+        if (v.lineIn) // what it plays is not only its own
+            dl.text(creditX, 214, Align::Left, TextStyleId::Caption, p.warn, "LINE IN");
         const int pages = std::max(1, v.pages);
         const int page = std::clamp(v.page, 0, pages - 1);
         Button::draw(dl, ctx, kPrev, {"\xE2\x80\xB9", ButtonStyle::Plain, page <= 0, false, false});         // ‹

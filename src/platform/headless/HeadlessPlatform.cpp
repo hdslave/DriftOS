@@ -5,6 +5,10 @@
 #include "platform/shared/audio/SoftwareDevices.h"
 #include "platform/shared/system/VirtualClock.h"
 
+#include <algorithm>
+#include <cstdlib>
+#include <string_view>
+
 namespace platform::headless
 {
 namespace
@@ -35,6 +39,25 @@ HeadlessPlatform::HeadlessPlatform(const hal::PlatformSettings& settings)
 {
     if (shared::setting(settings, "display") == "offscreen")
         display_ = std::make_unique<shared::MemoryDisplay>();
+    // "keys", for whole-program tests: controls (hal::nameOf) pressed and released before the first frame, in this order,
+    // or turned by a number of steps ("sel:2").
+    const std::string keys = shared::setting(settings, "keys");
+    for (std::string_view rest = keys; ! rest.empty();)
+    {
+        const auto comma = std::min(rest.find(','), rest.size());
+        const auto key = rest.substr(0, comma);
+        const auto colon = std::min(key.find(':'), key.size());
+        rest.remove_prefix(std::min(comma + 1, rest.size()));
+        const auto control = hal::controlFromName(key.substr(0, colon));
+        if (! control)
+            continue;
+        if (colon == key.size())
+            panel_.tap(*control);
+        else
+            panel_.inject({hal::ControlEvent::Kind::Turn, *control,
+                           static_cast<std::int16_t>(std::atoi(std::string(key.substr(colon + 1)).c_str())),
+                           hal::kSourceScript, 0});
+    }
 }
 
 std::string HeadlessPlatform::describe() const
@@ -47,6 +70,7 @@ hal::Capabilities HeadlessPlatform::caps() const noexcept
 {
     hal::Capabilities c;
     c.multiDevice = true;
+    c.standby = shared::setting(settings_, "standby") == "1"; // the POWER key asks for the standby, as on the unit
     return c;
 }
 

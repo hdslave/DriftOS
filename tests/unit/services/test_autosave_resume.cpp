@@ -134,6 +134,47 @@ TEST_CASE("autosave: a copy of edits on an older save is not offered", "[service
     CHECK_FALSE(fs::exists(a2.file()));
 }
 
+TEST_CASE("resume: the last project is found again when another start menu gives its folder another path",
+          "[services][resume][older-data]")
+{
+    const auto dir = scratch("moved");
+    const auto recorded = dir / "was" / "Song.sixteen";
+    const auto now = dir / "now" / "Song.sixteen";
+    const std::vector<fs::path> folders {dir / "none", dir / "other", dir / "now"};
+    edit::CommandBus bus;
+    REQUIRE(saveBundle(bus.project(), recorded).ok());
+    const Resume::Config config {.systemDir = dir / "System", .autosaveDir = dir / "System" / "autosave"};
+    Resume resume(config);
+    REQUIRE(resume.markLoaded(recorded, {2, 5, 9, "seq"}).ok());
+    Autosave autosave(bus, {.folder = config.autosaveDir});
+    autosave.setTarget("Song", recorded);
+    volume(bus, 0, 0, 3);
+    REQUIRE(autosave.writeBlocking().ok());
+    fs::create_directories(now.parent_path());
+    fs::rename(recorded, now);
+    auto other = model::newProject(); // one of the same name with other content is another project
+    other->settings.tempo = 99;
+    REQUIRE(saveBundle(*other, dir / "other" / "Song.sixteen").ok());
+
+    auto d = resume.atStartup(true, folders);
+    CHECK(d.kind == StartupDecision::Kind::Resume);
+    CHECK(d.source == now);
+    CHECK(d.identity == now);
+    CHECK(d.selection == Selection {2, 5, 9, "seq"});
+    CHECK(d.newerAutosave == autosave.file()); // with its unsaved changes
+    CHECK(d.message.empty());
+
+    d = resume.atStartup(true, {dir / "other"});
+    CHECK(d.source == resume.copyBundle());
+    CHECK(d.identity == recorded);
+
+    // A project on another stick waits for that stick.
+    REQUIRE(resume.markLoaded(recorded, {}, now, bundleManifestId(now)).ok());
+    d = resume.atStartup(true, folders);
+    CHECK(d.source == resume.copyBundle());
+    CHECK(d.identity == recorded);
+}
+
 TEST_CASE("resume: the last project reopens with its selection, from its copy when gone", "[services][resume]")
 {
     const auto dir = scratch("resume");
@@ -176,6 +217,8 @@ TEST_CASE("resume: a load that never finished, or two early exits, quarantine th
     CHECK(d.crashed);
     CHECK(d.kind == StartupDecision::Kind::NewProject);
     CHECK(fs::exists(resume.crashedDir() / "resume.cbor"));
+    CHECK(d.identity == project);
+    CHECK(d.setAside.empty()); // it has a file
     CHECK_FALSE(fs::exists(resume.guardDir()));
     CHECK_FALSE(resume.read());
 
@@ -204,6 +247,103 @@ TEST_CASE("resume: a load that never finished, or two early exits, quarantine th
     resume.settle();
     CHECK(resume.read()->earlyExits == 0);
     CHECK(resume.atStartup(true).kind == StartupDecision::Kind::Resume);
+}
+
+TEST_CASE("resume: the only copy of a project without a file is kept when it is set aside", "[services][resume]")
+{
+    const auto dir = scratch("set-aside-untitled");
+    const auto kept = dir / "System" / "crashed" / "resume.sixteen";
+    Resume resume({.systemDir = dir / "System", .autosaveDir = dir / "System" / "autosave"});
+    edit::CommandBus bus;
+    Autosave autosave(bus, {.folder = dir / "System" / "autosave",
+                            .recordUntitled = [&] { return resume.recordUntitled(); }});
+    autosave.setTarget("Untitled", {});
+    volume(bus, 1, 1, 11);
+    REQUIRE(autosave.writeBlocking().ok());
+    REQUIRE(resume.beginLoad().ok());
+    auto d = resume.atStartup(true); // cut off while it loaded
+    CHECK(d.crashed);
+    CHECK(d.setAside == kept);
+    CHECK(load(kept)->scenes[1].tracks[1].volume == 11);
+    CHECK_FALSE(fs::exists(autosave.file()));
+
+    // Recorded again, but the copy is gone: what an older session set aside is not this project.
+    REQUIRE(resume.recordUntitled().ok());
+    REQUIRE(resume.beginLoad().ok());
+    d = resume.atStartup(true);
+    CHECK(d.crashed);
+    CHECK(d.setAside.empty());
+
+    // No room to move it: it stays, and the caller learns where.
+    volume(bus, 1, 1, 12);
+    REQUIRE(autosave.writeBlocking().ok());
+    fs::remove_all(dir / "System" / "crashed");
+    std::ofstream(dir / "System" / "crashed") << "a file where the folder goes";
+    REQUIRE(resume.beginLoad().ok());
+    d = resume.atStartup(true);
+    CHECK(d.setAside == autosave.file());
+    CHECK(load(autosave.file())->scenes[1].tracks[1].volume == 12);
+}
+
+TEST_CASE("resume: a recorded untitled project keeps its selection and its early exits", "[services][resume]")
+{
+    const auto dir = scratch("record-untitled");
+    const auto project = dir / "Song.sixteen";
+    REQUIRE(saveBundle(*model::newProject(), project).ok());
+    Resume resume({.systemDir = dir / "System", .autosaveDir = dir / "System" / "autosave"});
+    REQUIRE(resume.markLoaded(project, {2, 5, 9, "seq"}).ok());
+    REQUIRE(resume.recordUntitled().ok());
+    CHECK(resume.read()->project.empty());
+    CHECK(resume.read()->untitledAutosave);
+    CHECK(resume.read()->selection == Selection {}); // not the other project's
+    REQUIRE(resume.updateSelection({1, 2, 3, "mixer"}).ok());
+
+    // The next copies of the same project write nothing here.
+    edit::CommandBus bus;
+    Autosave autosave(bus, {.folder = dir / "System" / "autosave",
+                            .recordUntitled = [&] { return resume.recordUntitled(); }});
+    autosave.setTarget("Untitled", {});
+    volume(bus, 1, 1, 11);
+    REQUIRE(autosave.writeBlocking().ok());
+    REQUIRE(resume.beginLoad().ok());
+    resume.endLoad(true);
+    CHECK(resume.atStartup(true).kind == StartupDecision::Kind::Resume);
+    volume(bus, 1, 1, 12);
+    REQUIRE(autosave.writeBlocking().ok());
+    CHECK(resume.read()->earlyExits == 1);
+    CHECK(resume.read()->selection == Selection {1, 2, 3, "mixer"});
+}
+
+TEST_CASE("autosave: only a project without a file is recorded, and a failure to is a failed write",
+          "[services][autosave]")
+{
+    const auto dir = scratch("record");
+    edit::CommandBus bus;
+    int records = 0;
+    bool fails = true;
+    Autosave autosave(bus, {.folder = dir / "autosave", .recordUntitled = [&]() -> base::Result<void> {
+                                ++records;
+                                if (fails)
+                                    return base::Result<void>::failure("no room");
+                                return {};
+                            }});
+    autosave.setTarget("Untitled", {});
+    volume(bus, 1, 1, 11);
+    CHECK_FALSE(autosave.writeBlocking().ok());
+    CHECK(records == 1);
+    CHECK(autosave.writes() == 0);
+    fails = false;
+    REQUIRE(autosave.writeBlocking().ok()); // still to write
+    CHECK(records == 2);
+    CHECK(autosave.writes() == 1);
+    CHECK(load(autosave.file())->scenes[1].tracks[1].volume == 11);
+
+    const auto project = dir / "Song.sixteen";
+    REQUIRE(saveBundle(bus.project(), project).ok());
+    autosave.setTarget("Song", project);
+    volume(bus, 1, 1, 12);
+    REQUIRE(autosave.writeBlocking().ok());
+    CHECK(records == 2);
 }
 
 TEST_CASE("resume: a newer autosave of the resumed project is offered", "[services][resume][autosave]")

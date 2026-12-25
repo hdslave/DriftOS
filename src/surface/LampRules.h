@@ -44,7 +44,7 @@ struct LampState
     std::uint32_t rgb = 0xFFFFFF;   // 0xRRGGBB (mono lamps: any non-zero colour = lit)
     double sinceMs = 0;             // flash start; blink phase origin
     std::uint8_t level = 255;       // Level: the level; Pulse: the lowest level; Flash: the level it settles at
-    LampMode settle = LampMode::On; // Flash: the state it fades back to
+    LampMode settle = LampMode::On; // Flash: the state it fades back to; BlinkSlow: Dim = dim between blinks
     bool operator== (const LampState&) const noexcept = default;
 };
 
@@ -106,9 +106,9 @@ bool apply(const LampFrame&, double nowMs, LampBrightness, hal::Panel&);
 enum class LampPadMode : std::uint8_t { Play, Track, Mute, Slice, Scale, Solo }; // Solo: MUTE held
 enum class StripMode : std::uint8_t { Pitch, Repeat, User1, User2, Scratch = 4 };
 
-// UI-156: pad-mode keys white while on; REC red while armed, blinking during the pre-count; PLAY green while running,
-// blinking while paused; STOP white while stopped (neither running, paused nor counting in; own); SCENE / PATTERN white
-// while on; HOLD lit; ACTIVE red; strip MODE indicators one-hot; OVER.
+// UI-156: pad-mode keys white while on; REC red while armed, blinking during the pre-count, dim otherwise; PLAY green
+// while running, blinking while paused; STOP white while stopped, dim otherwise (own); SCENE / PATTERN white while on;
+// HOLD lit; ACTIVE red; strip MODE indicators one-hot; OVER.
 struct ModeLamps
 {
     LampPadMode padMode = LampPadMode::Play;

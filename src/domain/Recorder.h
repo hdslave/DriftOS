@@ -5,7 +5,8 @@
 // one CommandGroup labelled "RECORD" — one undo step (EDT-U3), the one SHIFT + REC undoes (A p.23, p.89). The pass
 // closes when the transport stops or REC goes off (update()).
 //
-//   RecordedHit   the step's cell: FULL, the hit's velocity, its offset (−47…+47 of 1/48 step); a pitched hit on a
+//   RecordedHit   the step's cell: FULL, the hit's velocity, its offset (−47…+47 of 1/48 step; a note track's notes
+//                 hold what is finer than that, below, so they play when they were played); a pitched hit on a
 //                 sample track also locks PITCH to the track's pitch + the semitones played (SEQ-041: the step replays
 //                 what was heard); a SLICE-mode pad's hit also locks SLICE to the slice it played
 //   ErasedStep    the step's trigger is removed (its locks stay)
@@ -16,9 +17,13 @@
 //                 semitones, less the track's TRANSPOSE, which playback adds again, or as played for a plug-in that
 //                 adds TRANSPOSE to live notes too), NOTE2–8 = the others above it (0 = OFF); a MIDI track keeps
 //                 eight keys (a ninth replaces the softest when louder), an AS-1 track the latest one. VELOCITY =
-//                 the loudest key (cell and lock). RecordedLength sets LENGTH to the longest key's hold, in quarter
-//                 steps (0.25–64); a key held past the pass's end keeps the track's LENGTH. A softer key and one
+//                 the loudest key (cell and lock). RecordedLength sets LENGTH to the longest key's hold, as played (up
+//                 to 64 steps); a key held past the pass's end keeps the track's LENGTH. A softer key and one
 //                 released sooner keep their own velocity and length (model::kNoteVelSlots, kNoteLenSlots).
+//                 The step's OFF SET is its first key's start, rounded down; each key holds the rest and what it comes
+//                 later (kNoteDelaySlots), so a chord plays as it was rolled. PAD QUANTIZE puts them all on its line,
+//                 and each remembers where it was played (model::StepLock::takeAt), which the piano roll's ORIGINAL
+//                 brings back (RollEdits.h).
 //   SCALE pads    (pitched; a pad or the strip's REPEAT) on a MIDI / AS-1 / PLUGIN track: each pad is a key of its step's
 //                 chord, as MIDI IN keys are (so a chord played on several pads records every pad, not the track's
 //                 NOTE alone). Unlike a key: VELOCITY is not locked (a pad plays at the track's VELOCITY, its own when
@@ -69,12 +74,14 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "domain/StepChord.h"
 
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -82,6 +89,7 @@
 
 namespace edit
 {
+struct StepAt;
 class CommandBus;
 }
 namespace engine
@@ -230,17 +238,21 @@ private:
     {
         int note = 0, velocity = 0;
         float length = 0.0f; // steps, its longest hold so far (0 = not released yet)
+        double at = 0.0;     // its start, in 1/16 notes after the step's grid point
+        std::optional<Take> take {}; // where it was played, when a QUANTIZE moved it
     };
     struct Chord
     {
         std::array<Key, base::kMidiNotesPerStep> keys {}; // NOTE + NOTE2–8, as they came
         int count = 0;
         bool locksVelocity = false; // a MIDI IN key set the step's VELOCITY lock
+        double line = 0.0; // where its hits' grid point plays: at the track's OFF SET when the first is right on it
         Chord sorted() const;       // lowest first, as the step's NOTE … NOTE8
         // The step still holds these notes: nothing but this pass's keys has changed them.
         bool isOn(const model::Pattern&, int step, int track, bool mono) const;
     };
     void writeOwnValues(const StepKey&, const Chord&);
+    void writeStarts(const edit::StepAt&, const Chord& sorted, int offset48);
     std::map<StepKey, Chord> chords_;
     // The steps this pass recorded a key or a pad on, on a note track: the longest hold so far, in steps (0 = none
     // released).

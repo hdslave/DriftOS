@@ -132,7 +132,7 @@ private:
 
     void drawPad(DrawList& dl, const UiContext& ctx, const View& v, int t, bool pressed) const
     {
-        static constexpr std::array<std::string_view, 5> kTypes {"SAMPLE", "THRU", "MIDI", "AS-1", "PLUGIN"}; // "track.type"
+        static constexpr std::array<std::string_view, 5> kTypes {"SAMPLE", "THRU", "MIDI", "MIDI", "PLUGIN"}; // "track.type"
         const auto& p = ctx.palette;
         const auto r = padCell(t);
         const auto what = pad(v, t);

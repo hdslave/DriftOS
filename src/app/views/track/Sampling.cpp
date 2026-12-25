@@ -1554,8 +1554,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 
     bool hasRoom(const SampleRender& render)
     {
-        auto& pool = sh.ctx.samples->pool();
-        const auto available = pool.limitBytes() - pool.residentBytes() + pool.cachedBytes();
+        const auto available = sh.ctx.samples->pool().availableBytes();
         if (render.fits(available))
             return true;
         if (! render.wavBytes())
@@ -1920,7 +1919,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     {
         const auto& slot = liveSlots[static_cast<std::size_t>(t)];
         const auto* l = lane(t);
-        return l != nullptr && liveOpen && sh.ctx.engine != nullptr && sh.ctx.engine->feed().playing &&
+        return l != nullptr && liveOpen && sh.ctx.engine != nullptr && sh.ctx.engine->playing() &&
                slot.scene >= 0 && sh.scene() == slot.scene && ! slot.sample.empty() && ! namingLive && ! normalizing && ! editing &&
                ! overdubBuilding && overdubbing() < 0 && plays(slot.scene, t, slot.sample) &&
                static_cast<cap::LiveState>(l->liveState.load(std::memory_order_acquire)) == cap::LiveState::Looping &&

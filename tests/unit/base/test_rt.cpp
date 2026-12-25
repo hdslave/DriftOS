@@ -259,6 +259,32 @@ TEST_CASE("SeqLock: publishing a prefix retains the last complete suffix", "[bas
     CHECK(lock.load() == next);
 }
 
+TEST_CASE("SeqLock: one field is read as it lies in the value", "[base][seqlock]")
+{
+    struct Mixed
+    {
+        std::uint64_t count = 0;
+        float level = 0;
+        bool on = false;
+        std::uint8_t scene = 0;
+        double at = 0;
+        std::uint8_t last = 0;
+    };
+    SeqLock<Mixed> lock;
+    lock.store({.count = 0x1122334455667788ull, .level = 0.25f, .on = true, .scene = 9, .at = -3.5, .last = 7});
+    CHECK(lock.loadField<offsetof(Mixed, count), std::uint64_t>() == 0x1122334455667788ull);
+    CHECK(lock.loadField<offsetof(Mixed, level), float>() == 0.25f);
+    CHECK(lock.loadField<offsetof(Mixed, on), bool>());
+    CHECK(lock.loadField<offsetof(Mixed, scene), std::uint8_t>() == 9);
+    CHECK(lock.loadField<offsetof(Mixed, at), double>() == -3.5);
+    CHECK(lock.loadField<offsetof(Mixed, last), std::uint8_t>() == 7);
+    Mixed into;
+    lock.load(into);
+    CHECK(into.count == 0x1122334455667788ull);
+    CHECK(into.at == -3.5);
+    CHECK(into.last == 7);
+}
+
 TEST_CASE("SeqLock: grouped writes preserve a partial last word and an unaligned source", "[base][seqlock]")
 {
     constexpr auto prefix = 5 * sizeof(std::uintptr_t);

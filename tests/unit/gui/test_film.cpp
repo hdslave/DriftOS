@@ -457,10 +457,12 @@ TEST_CASE("film: behind the clock, pictures are left out and the film still ends
     REQUIRE(nextFrame(player, 0) == Player::Show::Next);
     player.setHome(std::vector<std::uint32_t>(800 * 480, 0xFF8C5AC6u));
     int shown = 1;
+    double now = 0;
     for (int due = 13; due < kPictures; due += 13) // further than what is ready ahead
     {
         CAPTURE(due);
-        const double now = (due + 0.5) * 1000.0 / 30;
+        for (const double then = (due + 0.5) * 1000.0 / 30; now < then;)
+            shown += player.frame(now = std::min(now + 90, then)) == Player::Show::Next; // the program makes no pause
         while (player.onScreen() < due) // the one whose time it is always comes
         {
             REQUIRE(nextFrame(player, now) == Player::Show::Next);
@@ -469,7 +471,45 @@ TEST_CASE("film: behind the clock, pictures are left out and the film still ends
         CHECK(player.onScreen() == due);
     }
     CHECK(shown < kPictures);
+    player.frame(now += 90);
     CHECK(player.frame((kPictures + 1) * 1000.0 / 30) == Player::Show::Over);
+}
+
+TEST_CASE("film: it waits out a pause of the program, but for a launcher's static", "[film][player]")
+{
+    const base::threads::ThreadMap map;
+    const auto showUntil = [](Player& player, int number, double nowMs)
+    {
+        while (player.onScreen() < number)
+            REQUIRE(nextFrame(player, nowMs) == Player::Show::Next);
+        CHECK(player.frame(nowMs) == Player::Show::Same);
+        CHECK(player.onScreen() == number);
+    };
+    constexpr double kPicture = 1000.0 / 30;
+    SECTION("the next picture comes after it, up to two seconds in all")
+    {
+        Player player(kBoot, map, {});
+        REQUIRE(nextFrame(player, 0) == Player::Show::Next);
+        showUntil(player, 1, 400);
+        showUntil(player, 2, 400 + kPicture);
+        double now = 400 + kPicture;
+        for (int i = 0; i < 3; ++i) // no pause: a slow machine leaves pictures out
+            player.frame(now += 90);
+        showUntil(player, 10, now);
+        showUntil(player, 11, now += 1000);
+        constexpr double kLeft = 2000 - (400 - kPicture) - (1000 - kPicture);
+        showUntil(player, 20, now + kLeft + 9 * kPicture);
+    }
+    SECTION("the static's repeats go by")
+    {
+        Player::Options options;
+        options.stillRepeats = 20;
+        Player player(kBoot, map, options);
+        REQUIRE(nextFrame(player, 0) == Player::Show::Next);
+        showUntil(player, 12, 400);
+        showUntil(player, 20, 1200); // the film's own first picture
+        showUntil(player, 21, 1200 + kPicture);
+    }
 }
 
 TEST_CASE("film: under a launcher the static lasts, and never stands still", "[film][player]")
@@ -531,8 +571,11 @@ TEST_CASE("film: whatever goes wrong, HOME comes", "[film][player]")
         double now = 0;
         for (int i = 0; i < kSplash; ++i)
             REQUIRE(nextFrame(player, now = i * 1000.0 / 30) == Player::Show::Next);
-        CHECK(player.frame(now + 400) == Player::Show::Same);
-        CHECK(player.frame(now + 600) == Player::Show::Over);
+        for (int i = 0; i < 8; ++i)
+            CHECK(player.frame(now += 50) == Player::Show::Same);
+        for (int i = 0; i < 4; ++i)
+            player.frame(now += 50);
+        CHECK(player.frame(now) == Player::Show::Over);
     }
     SECTION("stopped at any moment")
     {

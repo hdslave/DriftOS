@@ -102,10 +102,13 @@ struct Part
                 }
             host->keepTrackState(scene, track); // the one leaving: its turns go into the step undo brings back
         }
-        if (c.c < 0)
-            return domain::plugins::setTrackPlugin(sh.bus(), scene, track, {}, {});
-        const auto& o = owned[static_cast<std::size_t>(c.c)];
-        return domain::plugins::setTrackPlugin(sh.bus(), scene, track, o.id, o.name);
+        const std::string name = c.c < 0 ? std::string {} : owned[static_cast<std::size_t>(c.c)].name;
+        const auto* given = sh.ctx.plugins != nullptr ? sh.ctx.plugins->padMap(scene, track) : nullptr;
+        if (! domain::plugins::setTrackPlugin(sh.bus(), scene, track, id, name, given))
+            return false;
+        if (sh.ctx.plugins != nullptr && ! id.empty())
+            sh.ctx.plugins->trackPluginChosen(scene, track);
+        return true;
     }
 };
 } // namespace

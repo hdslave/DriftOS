@@ -4,11 +4,13 @@
 // ui/screens/project (where it was laid out behind flag `render`) and wired to the offline render through
 // RenderHost (the RenderService in the product).
 //   - RENDERED TARGET: the four stereo output pairs (OUT1-2 MASTER on by default) and INDIVIDUAL TRACKS
-//     1–16 in pad order (empty tracks disabled). Each enabled pair captures the pattern or arrangement through
-//     its scene routing. Individual tracks render the pattern through their own inserts (REN-001).
+//     1–16 in pad order (empty tracks disabled: in the current scene, or with ARRANGEMENT in every scene of the song).
+//     Each enabled pair captures the pattern or arrangement through its scene routing. Individual tracks render the
+//     same pattern or arrangement through their own inserts (REN-001).
 //   - RENDER MODE PATTERN | ARRANGEMENT (disabled while the arrangement is empty), REMAINDER CUT | WRAP | LEAVE
 //     (render.remainder, REN-002), DESTINATION LIBRARY | EXTERNAL | TO TRACK (REN-003/004; TO TRACK needs one empty
-//     track per file: the summary says so in `warn` and RENDER is disabled).
+//     track per file: the summary says so in `warn` and RENDER is disabled. EXTERNAL is a USB stick: RENDER says when
+//     none is in, and asks which one when there are several).
 //   - Knobs: REPEATS (render.repeats walked 1×, 2×, 4×, 8×; disabled in ARRANGEMENT), BIT DEPTH (render.bitDepth,
 //     `16-bit` / `24-bit` / `32-bit float`), NORMALIZE (render.normalize, REN-010).
 //   - RENDER → the blocking Progress with CANCEL (live output muted meanwhile, REN-005); the end is a Toast with the
@@ -34,8 +36,10 @@
 #include "base/Limits.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -68,6 +72,7 @@ constexpr const char* kTrackLabels[] = {"TRACK 1",  "TRACK 2",  "TRACK 3",  "TRA
                                         "TRACK 7",  "TRACK 8",  "TRACK 9",  "TRACK 10", "TRACK 11", "TRACK 12",
                                         "TRACK 13", "TRACK 14", "TRACK 15", "TRACK 16"};
 // Focus order (project.md "Interactions"): the tracks in pad order, then MIX, then the right column, then RENDER.
+constexpr double kClipShown = 0.05; // dB: less than the message's one decimal
 constexpr int kFocusCount = base::kTracks + 4 + 3 + 1, kFocusMix = base::kTracks, kFocusMode = 20, kFocusRemainder = 21,
               kFocusDestination = 22, kFocusRender = 23;
 constexpr int trackAtFocus(int f) noexcept // focus 0–15 → track 1–16 in pad order
@@ -118,31 +123,33 @@ public:
             ledToggle(dl, ctx, mixToggle(i), mix[i][0], mix[i][1], (mem.mix >> i & 1u) != 0,
                       false, focus == kFocusMix + i);
         caption(dl, ctx, 32, 300, 744, "INDIVIDUAL TRACKS", p.surface1);
+        const auto usable = usableTracks();
         for (int f = 0; f < base::kTracks; ++f)
         {
             const int t = trackAtFocus(f);
-            ledToggle(dl, ctx, trackToggle(t), kTrackLabels[t - 1], {}, (mem.tracks >> (t - 1) & 1u) != 0, empty(t),
-                      focus == f);
+            ledToggle(dl, ctx, trackToggle(t), kTrackLabels[t - 1], {}, (mem.tracks >> (t - 1) & 1u) != 0,
+                      (usable >> (t - 1) & 1u) == 0, focus == f);
         }
         static constexpr std::string_view captions[3] = {"RENDER MODE", "REMAINDER", "DESTINATION"};
         const std::span<const std::string_view> items[3] = {kModes, kRemainders, kDestinations};
         const int selected[3] = {mem.mode, remainder(), mem.destination};
+        const std::uint32_t disabled[3] = {arrangementAvailable() ? 0u : 2u, wraps() ? 0u : 2u, 0u};
         for (int k = 0; k < 3; ++k)
         {
             caption(dl, ctx, 808, kSegments[k].y - 16, 456, captions[k], p.bg);
-            SegmentedModel m {items[k], selected[k], k == 0 && ! arrangementAvailable() ? 2u : 0u, {}, 0,
+            SegmentedModel m {items[k], selected[k], disabled[k], {}, 0,
                               focus == kFocusMode + k};
             Segmented::draw(dl, ctx, kSegments[k], m);
         }
         const int files = targets();
-        const int free = freeTracks();
+        const int free = mem.destination == 2 ? freeTracks() : 0;
         bool blocked = files == 0;
         std::uint32_t ink = p.text2;
         if (files == 0)
             summary_.set("Choose at least one target");
         else if (mem.destination == 2 && free < files)
         {
-            summary_.format("Needs %d empty track%s, %d free", files, files == 1 ? "" : "s", free);
+            summary_.format("Needs %d empty track%s without steps, %d free", files, files == 1 ? "" : "s", free);
             ink = p.warn;
             blocked = true;
         }
@@ -246,7 +253,13 @@ private:
         const int r = static_cast<int>(std::lround(value("render.repeats")));
         return r >= 8 ? 3 : r >= 4 ? 2 : r >= 2 ? 1 : 0;
     }
-    int remainder() const { return std::clamp(static_cast<int>(std::lround(value("render.remainder"))), 0, 2); }
+    // WRAP puts a loop's tail on its start. A song does not loop: its tail stays at its end, as LEAVE keeps it.
+    static bool wraps() { return memory().mode == 0; }
+    int remainder() const
+    {
+        const int r = std::clamp(static_cast<int>(std::lround(value("render.remainder"))), 0, 2);
+        return r == 1 && ! wraps() ? 2 : r;
+    }
     bool arrangementAvailable() const
     {
         const auto* v = shell_ != nullptr ? shell_->viewAs<ArrangerView>("arranger") : nullptr;
@@ -261,33 +274,37 @@ private:
     {
         const auto* h = renderHost();
         if (h == nullptr)
-            return memory().destination == 1 ? std::string_view("the chosen folder")
+            return memory().destination == 1 ? std::string_view("USB / RenderedAudio")
                                              : std::string_view("Library / RenderedAudio");
         return h->destinationName(memory().destination == 1);
     }
-    bool empty(int t) const
+    // The tracks with something to render (bit t-1): of the current scene, or of the song's scenes with ARRANGEMENT.
+    std::uint16_t usableTracks() const
     {
-        return shell_ != nullptr && ! shell_->state().tracks[static_cast<std::size_t>(t - 1)].hasContent;
+        if (shell_ == nullptr)
+            return 0xFFFF;
+        if (const auto* h = renderHost(); h != nullptr && memory().mode == 1)
+            return h->songTracks();
+        std::uint16_t tracks = 0;
+        for (int t = 0; t < base::kTracks; ++t)
+            if (shell_->state().tracks[static_cast<std::size_t>(t)].hasContent)
+                tracks = static_cast<std::uint16_t>(tracks | 1u << t);
+        return tracks;
     }
+    std::uint16_t chosenTracks() const { return static_cast<std::uint16_t>(memory().tracks & usableTracks()); }
     int targets() const
     {
         auto& mem = memory();
         int n = 0;
         for (int i = 0; i < 4; ++i)
             n += static_cast<int>(mem.mix >> i & 1u);
-        for (int t = 1; t <= base::kTracks; ++t)
-            n += (mem.tracks >> (t - 1) & 1u) != 0 && ! empty(t) ? 1 : 0;
-        return n;
+        return n + std::popcount(chosenTracks());
     }
-    // Empty SAMPLE tracks of the current scene: where TO TRACK puts the files (REN-004).
+    // The tracks of the current scene TO TRACK may put the files on (REN-004).
     int freeTracks() const
     {
-        if (shell_ == nullptr)
-            return 0;
-        int n = 0;
-        for (int t = 1; t <= base::kTracks; ++t)
-            n += empty(t) && trackMode(*shell_, t) == 0 ? 1 : 0;
-        return n;
+        const auto* h = renderHost();
+        return h != nullptr ? h->freeTracks((shell_->state().scene - 1) & (base::kScenes - 1)) : 0;
     }
     void activate(int f, int segment)
     {
@@ -296,7 +313,7 @@ private:
         if (f < base::kTracks)
         {
             const int t = trackAtFocus(f);
-            if (! empty(t))
+            if ((usableTracks() >> (t - 1) & 1u) != 0)
                 mem.tracks = static_cast<std::uint16_t>(mem.tracks ^ (1u << (t - 1)));
         }
         else if (f < kFocusMode)
@@ -310,9 +327,13 @@ private:
         }
         else if (f == kFocusRemainder)
         {
+            if (segment == 1 && ! wraps())
+                return;
+            int want = segment >= 0 ? segment : (remainder() + 1) % 3;
+            if (want == 1 && ! wraps())
+                want = 2;
             if (shell_->values().spec("render.remainder") != nullptr)
-                shell_->values().set("render.remainder", 0,
-                                     static_cast<float>(segment >= 0 ? segment : (remainder() + 1) % 3));
+                shell_->values().set("render.remainder", 0, static_cast<float>(want));
         }
         else if (f == kFocusDestination)
             mem.destination = segment >= 0 ? segment : (mem.destination + 1) % 3;
@@ -320,8 +341,35 @@ private:
             render();
     }
 
-    // The batch: MIX first, then the tracks in number order; one job each (REN-001). The domain builds the jobs.
+    // EXTERNAL asks for its stick first: none says why, one is used, several are a choice.
     void render()
+    {
+        auto* host = renderHost();
+        if (host == nullptr || memory().destination != 1 || targets() == 0 || busy())
+            return start();
+        std::string why;
+        auto places = std::make_shared<std::vector<std::string>>(host->usbTargets(why));
+        if (places->empty())
+            return toast(std::move(why));
+        const auto choose = [this](int index)
+        {
+            if (auto* h = renderHost())
+                h->chooseUsbTarget(index);
+            start();
+        };
+        if (places->size() == 1)
+            return choose(0);
+        ListRequest r;
+        r.title = "RENDER TO";
+        for (std::size_t i = 0; i < places->size(); ++i)
+            r.items.push_back({.label = (*places)[i], .value = static_cast<int>(i)});
+        r.current = 0;
+        r.onChoose = [choose, places](int index, const ListItem&) { choose(index); }; // keep the labels alive
+        shell_->showList(std::move(r));
+    }
+
+    // The batch: MIX first, then the tracks in number order; one job each (REN-001). The domain builds the jobs.
+    void start()
     {
         auto& mem = memory();
         const int files = targets();
@@ -339,9 +387,7 @@ private:
         req.mix = (mem.mix & 1u) != 0;
         req.directOutputs = static_cast<std::uint8_t>(mem.mix >> 1u);
         req.arrangement = mem.mode == 1;
-        for (int t = 1; t <= base::kTracks; ++t)
-            if ((mem.tracks >> (t - 1) & 1u) != 0 && ! empty(t))
-                req.tracks |= 1u << (t - 1);
+        req.tracks = chosenTracks();
         req.repeats = kRepeats[repeatIndex()];
         req.destination = mem.destination;
         req.scene = (shell_->state().scene - 1) & (base::kScenes - 1);
@@ -373,7 +419,12 @@ private:
         const auto& s = host->status();
         if (progress_ != nullptr && s.busy)
         {
-            detail_.format("File %d of %d", s.index + 1, s.count);
+            if (s.loading)
+                detail_.set("Loading samples");
+            else if (s.index < s.count)
+                detail_.format("File %d of %d", s.index + 1, s.count);
+            else
+                detail_.set("Backing up the project"); // the files are written
             progress_->set(s.fraction, detail_.view());
         }
         if (s.finished == seenFinished_)
@@ -386,16 +437,45 @@ private:
         }
         if (shell_ == nullptr)
             return;
+        if (! s.cancelled && ! s.failed && ! s.missing.empty())
+        {
+            constexpr std::size_t kNamed = 3;
+            MessageRequest m;
+            m.icon = glyph::Kind::Caution;
+            m.title = "RENDERED WITH GAPS";
+            m.lines.emplace_back(s.written == 1 ? "Missing from the file:" : "Missing from the files:");
+            for (std::size_t i = 0; i < std::min(s.missing.size(), kNamed); ++i)
+                m.lines.push_back(s.missing[i]);
+            if (s.missing.size() > kNamed)
+                m.lines.push_back("and " + std::to_string(s.missing.size() - kNamed) + " more");
+            if (s.clippedDb >= kClipShown)
+            {
+                char clipped[48];
+                std::snprintf(clipped, sizeof clipped, "The loudest peak is clipped by %.1f dB.", s.clippedDb);
+                m.lines.emplace_back(clipped);
+            }
+            m.buttons = {{"OK", ButtonStyle::Primary}};
+            return shell_->showMessage(std::move(m));
+        }
         std::string text;
         if (s.cancelled)
             text = "Render cancelled";
-        else if (s.failed)
-            text = "Render failed: " + s.error;
+        else if (s.failed) // a box that stays: the reason, and what there is of the batch
+        {
+            MessageRequest m;
+            m.icon = glyph::Kind::Caution;
+            m.title = "RENDER FAILED";
+            m.lines = {s.error};
+            if (s.written > 0)
+                m.lines.push_back(std::to_string(s.written) + " of " + std::to_string(s.count) + " files were written.");
+            m.buttons = {{"OK", ButtonStyle::Primary}};
+            return shell_->showMessage(std::move(m));
+        }
         else
         {
             char buf[160];
             char clipped[40] = "";
-            if (s.clippedDb >= 0.05)
+            if (s.clippedDb >= kClipShown)
                 std::snprintf(clipped, sizeof clipped, " (clipped by %.1f dB)", s.clippedDb);
             std::snprintf(buf, sizeof buf, "%d file%s rendered \xC2\xB7 peak %.1f dBFS%s \xC2\xB7 %.2f bars %.1f BPM",
                           s.written, s.written == 1 ? "" : "s", s.peakDb, clipped, s.bars, s.bpm);

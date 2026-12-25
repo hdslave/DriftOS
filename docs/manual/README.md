@@ -31,6 +31,6 @@ The layout stops when it cannot fit a page within its type and margin limits. Sh
 
 **REVISION** identifies the release source revision. Check the controls, bundle roster, boot icon, build links and version labels in the manuscript and cover when advancing the snapshot. Retake the screenshots in **SP-16 CLASSIC** and refresh **images.sha256** after checking the captures.
 
-The 19 screenshots come from the Linux ARM64 desktop build running the X11 software renderer at 1280 × 768. The display settings showed SP-16 CLASSIC. The application's screenshot command supplied the original frames. The PNG files preserve their pixels. The examples use generated test sounds. The cover and teaching diagrams are illustrations.
+Fifteen of the 20 screenshots come from the Linux ARM64 desktop build running the X11 software renderer at 1280 × 768. The display settings showed SP-16 CLASSIC. The application's screenshot command supplied the original frames. **track.png**, **types.png**, **sequence.png**, **generate.png** and **drummachine.png** are newer than that build: a small program drew the application's own screens with the same renderer, size and theme. The PNG files preserve their pixels. The examples use generated test sounds. The cover and teaching diagrams are illustrations.
 
 The book, artwork and source files use the project licence in **LICENSE**. See **resources/fonts/INTER-LICENSE.txt** and **resources/fonts/JETBRAINSMONO-LICENSE.txt** for the font notices.

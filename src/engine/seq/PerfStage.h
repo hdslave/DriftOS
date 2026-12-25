@@ -51,6 +51,18 @@ public:
     // ---- audio thread ----
     void setRetrig(int scene, int track, int count, int speedIndex) noexcept;
     void setRetriggerSwing(bool on) noexcept { retriggerSwing_ = on; }
+    // DRUM MACHINE (Sequencer::followTrack): the rolls of one of `main`'s tracks on every track here.
+    void followTrack(const PerfStage& main, int track, int scene, bool join) noexcept
+    {
+        const auto s = static_cast<std::size_t>(scene & kSceneMask);
+        retriggerSwing_ = main.retriggerSwing_;
+        tracks_[s].fill(main.tracks_[s][static_cast<std::size_t>(track & kTrackMask)]);
+        if (! join)
+            return;
+        sampleRate_ = main.sampleRate_;
+        scene_ = main.scene_;
+        retrig.reset(main.retrig.clock());
+    }
 
     void process(const BlockContext& ctx, const BlockBuffers::Timing& timing, notes::NoteRouter& router) noexcept;
     void afterRouter(const notes::NoteRouter& router) noexcept;

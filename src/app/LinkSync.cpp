@@ -57,7 +57,7 @@ void LinkSync::frame(double tempo, bool startStop)
     const auto linkNow = link.clock().micros();
     const auto after = base::os::monotonicNs();
     const auto monoNow = before + (after - before) / 2;
-    const bool playing = engine_.feed().playing;
+    const bool playing = engine_.playing();
 
     auto state = link.captureAppSessionState();
     const auto changeNs = (state.timeForIsPlaying() - linkNow).count() * kNsPerUs;

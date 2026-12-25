@@ -937,7 +937,7 @@ TEST_CASE("TRACK MENU's chain follows a swipe from where it became one, and a dr
     }
 }
 
-TEST_CASE("an External Synth track's DEVICE CHAIN opens its own inserts", "[app][device-rack][synthInput]")
+TEST_CASE("an EXTERNAL MIDI track's DEVICE CHAIN opens its own inserts", "[app][device-rack][synthInput]")
 {
     using base::FxSlot;
     using model::EffectType;

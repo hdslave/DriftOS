@@ -3,6 +3,7 @@
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/track/TrackShared.h"
+#include "domain/StepChord.h"
 #include "edit/CommandBus.h"
 #include "engine/seq/Generative.h"
 #include "gui/core/Shell.h"
@@ -14,7 +15,11 @@
 #include "params/Params.h"
 #include "unit/engine/SeqRig.h"
 
+#include <array>
 #include <cmath>
+#include <memory>
+#include <set>
+#include <utility>
 
 #include <catch_amalgamated.hpp>
 
@@ -218,7 +223,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE and STEP agree on offsets and repeat ov
     CHECK(step.cells[4].offset48 == 0);
 }
 
-TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and keeps their edits independent",
+TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from seven tabs, and each edit undoes alone",
                  "[app][generative]")
 {
     using hal::Control;
@@ -241,6 +246,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
                           return router.view(key);
                       }});
     ctx.host = &shell;
+    values.generatePart = [&] { return shell.state().generatePart; };
     gui::DrawList dl;
     double now = 1000;
     auto frame = [&]
@@ -280,12 +286,31 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
     CHECK(gen.woggle == 0);
     CHECK(preview().output.count() == 4);
     CHECK(preview().stepBurst[0] == 5);
-    CHECK(bound(1));
-    CHECK(bound(2));
-    CHECK(bound(3));
-    CHECK_FALSE(bound(4));
-    CHECK_FALSE(bound(5));
-    CHECK_FALSE(bound(6));
+    enum Tab
+    {
+        Rhythm,
+        Motion,
+        Beat,
+        Feel,
+        Kit,
+        Tracks,
+        Jam
+    };
+    auto open = [&](Tab tab) { tap(269 + 690 * tab / 7, 180); };
+    auto drag = [&](int x0, int x1, int y)
+    {
+        for (const auto& [action, x] : {std::pair{gui::touch::kDown, x0}, std::pair{gui::touch::kDrag, (x0 + x1) / 2},
+                                        std::pair{gui::touch::kDrag, x1}, std::pair{gui::touch::kUp, x1}})
+        {
+            hal::ControlEvent e{Kind::Touch, Control::Screen, action};
+            e.x = static_cast<std::int16_t>(std::lround(static_cast<float>(x) / gui::touch::kToCanvas));
+            e.y = static_cast<std::int16_t>(std::lround(static_cast<float>(y) / gui::touch::kToCanvas));
+            shell.dispatch(e, now += 400); // slower than the bus joins separate edits
+        }
+        frame();
+    };
+    for (int knob = 1; knob <= base::kKnobs; ++knob)
+        CHECK(bound(knob));
 
     SECTION("Knobs see the latest controls between frames without rebuilding the rhythm")
     {
@@ -294,6 +319,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         CHECK(previews == 1);
         previews = 0;
         gen.cell = 7; // fixed rhythm, even before the next frame
+        shell.dispatch({Kind::Turn, Control::Knob2, 1}, now += 1);
         shell.dispatch({Kind::Turn, Control::Knob1, 1}, now += 1);
         CHECK(gen.hits == 4);
         CHECK(gen.cell == 8);
@@ -321,54 +347,52 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         pat.length = original->length;
     }
 
-    SECTION("GROOVE keeps the patch while browsing Zularic and printing a cycle")
+    SECTION("A groove keeps the destinations through a new rhythm and a printed cycle")
     {
-        tap(840, 460); // Woggle
-        tap(1120, 406); // patch VEL off
+        open(Motion);
+        tap(987, 411); // VEL off
         REQUIRE_FALSE(gen.toVel);
-        tap(1004, 242); // GROOVE
+        tap(592, 250); // REACT
         REQUIRE(gen.groove);
-        tap(1120, 406); // the hidden jacks no longer take touches
-        tap(1210, 406);
+        REQUIRE_FALSE(gen.fixed);
+        tap(987, 411); // a groove always accents: its VEL key is inert
         CHECK_FALSE(gen.toVel);
         turn(Control::Knob5, 45);
         REQUIRE(gen.woggle > 0);
         const auto saved = gen;
-        tap(530, 234); // show Zularic too
-        tap(66, 242);  // LIBRARY
-        CHECK(bound(5)); // browsing does not reassign the knobs
-        tap(1170, 234); // back without removing Woggle
-        CHECK(bound(5));
+        open(Rhythm);
         CHECK(gen == saved);
-        tap(66, 242);
-        tap(860, 300); // SON
-        CHECK(bound(5));
+        tap(463, 511); // LIBRARY
+        tap(751, 287); // CARIBBEAN
+        tap(463, 255); // SON
         REQUIRE(gen.cell == 1);
         CHECK(gen.groove);
         CHECK(gen.woggle == saved.woggle);
-        tap(840, 242); // PATCH
+        open(Motion);
+        tap(724, 250); // EVOLVE
         CHECK_FALSE(gen.groove);
-        tap(1120, 298); // fixed HITS is inert
+        tap(987, 307); // a fixed rhythm's HITS is inert
         CHECK(gen.toHits);
         CHECK_FALSE(gen.toVel);
-        tap(1004, 242); // GROOVE
+        tap(592, 250);
         const auto before = gen;
         const auto v = preview();
         CHECK(v.groove);
         CHECK(v.output.count() == 5);
         CHECK(v.partMasks[0] == model::kGenRhythms[0].hits);
         CHECK(v.stepTiming[0] == 0);
-        tap(910, 180); // WRITE STEPS
+        tap(1027, 180); // WRITE STEPS
         REQUIRE(gen.woggle == 0);
         CHECK(gen.groove);
         for (std::size_t s = 0; s < 16; ++s)
         {
-            const auto& c = pat.cells[0][s];
-            CHECK(v.output[s] == ! c.empty());
-            if (! c.empty())
+            const auto& cell = pat.cells[0][s];
+            CHECK(v.output[s] == ! cell.empty());
+            if (! cell.empty())
             {
-                CHECK(c.velocity == v.stepVel[s]);
-                CHECK(c.offset == std::lround(static_cast<double>(v.stepTiming[s]) / engine::seq::kGenDriftPerOffset));
+                CHECK(cell.velocity == v.stepVel[s]);
+                CHECK(cell.offset ==
+                      std::lround(static_cast<double>(v.stepTiming[s]) / engine::seq::kGenDriftPerOffset));
             }
         }
         REQUIRE(bus.undo());
@@ -380,160 +404,728 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         gen.burst = 42;
         frame();
         CHECK(preview().legacyBurst);
-        turn(Control::Knob4);
+        open(Feel);
+        turn(Control::Knob2);
         CHECK(gen.burst == 0);
         CHECK(gen.roll == 43);
         REQUIRE(bus.undo());
         frame();
         CHECK(gen.burst == 42);
         CHECK(gen.roll == 0);
-        tap(1000, 476);
+        tap(1110, 353); // 50
         CHECK(gen.burst == 0);
         CHECK(gen.roll == 50);
-        tap(1000, 476);
-        tap(1000, 476);
-        tap(1000, 476);
+        tap(995, 353);
         CHECK(gen.roll == 0);
-        CHECK(bound(4));
     }
 
-    SECTION("Plain controls and hidden knobs")
+    SECTION("A new generator plays ORIGINAL, and a KIT STYLE brings GROOVE and takes it away again")
+    {
+        const model::GenerativeSettings untouched;
+        gen = untouched;
+        frame();
+        tap(80, 180); // GEN ON
+        auto on = untouched;
+        on.enabled = true;
+        CHECK(gen == on);
+        open(Beat);
+        tap(534, 273); // HATS
+        CHECK(gen.style == 1);
+        CHECK(gen.feel == model::kGenFeelStart);
+        CHECK(gen.roll == model::kGenRollStart);
+        CHECK(gen.mine); // the kit listens to what you wrote
+        tap(627, 273);   // DRIVE
+        CHECK(gen.style == 2);
+        CHECK(gen.feel == model::kGenFeelStart);
+        tap(440, 273); // ORIGINAL
+        CHECK(gen == on);
+        tap(536, 273);
+        open(Feel);
+        turn(Control::Knob1); // a GROOVE of your own stays, for the next kit you pick
+        open(Beat);
+        tap(440, 273);
+        CHECK(gen.style == model::kGenStyleOriginal);
+        CHECK(gen.feel == model::kGenFeelStart + 1);
+        gen = untouched;
+        open(Feel);
+        turn(Control::Knob1, 3); // GROOVE itself
+        CHECK(gen.feel == 3);
+
+        // An older project's plain generator keeps its sound through GEN OFF and ON.
+        gen = untouched;
+        gen.enabled = true;
+        frame();
+        tap(80, 180);
+        CHECK_FALSE(gen.enabled);
+        tap(80, 180);
+        CHECK(gen.enabled);
+        CHECK(gen.feel == 0);
+        gen = untouched;
+        gen.cell = 7;
+        frame();
+        tap(80, 180);
+        CHECK(gen.enabled);
+        CHECK(gen.feel == 0);
+        tap(1168, 273); // GROOVE 75
+        CHECK(gen.feel == 75);
+        CHECK(preview().feel == 75);
+    }
+
+    SECTION("KIT STYLE belongs to every generating track and a new track joins the kit's groove")
+    {
+        auto& tracks = const_cast<model::Project&>(bus.project()).scenes[0].tracks;
+        auto& second = tracks[1].seq.gen;
+        auto& idle = tracks[2].seq.gen;
+        second.enabled = true;
+        second.feel = 100;
+        second.roll = 50;
+        gen = {};
+        gen.enabled = true;
+        gen.cell = 7;
+        const auto first = gen, other = second, untouched = idle;
+        frame();
+        open(Beat);
+        tap(722, 273); // SHUFFLE
+        CHECK(gen.style == 3);
+        CHECK(gen.feel == model::kGenFeelStart); // its GROOVE was off
+        CHECK(second.style == 3);
+        CHECK(second.feel == 100);
+        CHECK(idle == untouched);
+        CHECK(preview().style == 3);
+        const auto styled = gen;
+        tap(722, 273); // it is chosen already
+        CHECK(gen == styled);
+        REQUIRE(bus.undo()); // one step for the kit
+        CHECK(gen == first);
+        CHECK(second == other);
+        CHECK_FALSE(bus.canUndo());
+        turn(Control::Knob1, 4);
+        CHECK(gen.style == 4);
+        CHECK(second.style == 4);
+
+        gen = {}; // an untouched track takes the kit's groove, style and rolls with its first edit
+        frame();
+        tap(80, 180);
+        CHECK(gen.enabled);
+        CHECK(gen.feel == 100);
+        CHECK(gen.style == 4);
+        CHECK(gen.roll == 50);
+        REQUIRE(bus.undo());
+        CHECK(gen == model::GenerativeSettings{});
+
+        gen.kitRole = model::kit::Kick; // the FEEL tab says why FUNKY ROLL is silent on a kick
+        gen.feel = 50;
+        gen.style = 1;
+        frame();
+        CHECK(preview().single);
+        gen.kitRole = model::kit::Closed;
+        frame();
+        CHECK_FALSE(preview().single);
+    }
+
+    SECTION("BEAT, MORPH TO and MORPH move the whole kit in one undo step, or THIS PART of it")
+    {
+        auto& tracks = const_cast<model::Project&>(bus.project()).scenes[0].tracks;
+        constexpr model::kit::Role roles[] = {model::kit::Kick, model::kit::Snare, model::kit::Closed,
+                                              model::kit::Open};
+        for (std::size_t i = 0; i < std::size(roles); ++i)
+        {
+            auto& g = tracks[i].seq.gen;
+            g = {};
+            g.enabled = true;
+            g.kitRole = roles[i];
+            g.kitCell = false;
+        }
+        frame();
+        open(Beat);
+        tap(908, 320); // ELECTRO
+        for (std::size_t i = 0; i < std::size(roles); ++i)
+        {
+            CHECK(tracks[i].seq.gen.style == 11);
+            CHECK(tracks[i].seq.gen.mine);
+        }
+        const auto styled = tracks;
+        const auto beats = [&](auto field)
+        {
+            std::array<int, 4> all{};
+            for (std::size_t i = 0; i < all.size(); ++i)
+                all[i] = static_cast<int>(tracks[i].seq.gen.*field);
+            return all;
+        };
+        using All = std::array<int, 4>;
+        tap(627, 380); // the second beat
+        CHECK(beats(&model::GenerativeSettings::beat) == All{1, 1, 1, 1});
+        REQUIRE(bus.undo());
+        CHECK(tracks == styled);
+        frame();
+
+        tap(1180, 433); // THIS PART: the kick's
+        CHECK(preview().section == "KICK");
+        tap(785, 380);
+        CHECK(beats(&model::GenerativeSettings::beat) == All{2, 0, 0, 0});
+        shell.state().selectedTrack = 3; // both hats are one part
+        frame();
+        CHECK(preview().section == "HATS");
+        tap(469, 442);
+        CHECK(beats(&model::GenerativeSettings::beat) == All{2, 0, 3, 3});
+        tap(1040, 433); // WHOLE KIT again
+        shell.state().selectedTrack = 1;
+        frame();
+
+        drag(410, 674, 507); // one drag, one undo step for the kit
+        CHECK(beats(&model::GenerativeSettings::morph) == All{50, 50, 50, 50});
+        CHECK(preview().morphNow == 50);
+        REQUIRE(bus.undo());
+        CHECK(beats(&model::GenerativeSettings::morph) == All{0, 0, 0, 0});
+        CHECK(beats(&model::GenerativeSettings::beat) == All{2, 0, 3, 3});
+        frame();
+
+        tap(1168, 353); // AUTO MORPH over 16 bars, and a hand on MORPH takes it back
+        CHECK(beats(&model::GenerativeSettings::travel) == All{3, 3, 3, 3});
+        turn(Control::Knob4, 7);
+        CHECK(beats(&model::GenerativeSettings::travel) == All{0, 0, 0, 0});
+        CHECK(beats(&model::GenerativeSettings::morph) == All{7, 7, 7, 7});
+        open(Feel); // the same knobs beside GROOVE
+        turn(Control::Knob5, 3);
+        CHECK(beats(&model::GenerativeSettings::morph) == All{10, 10, 10, 10});
+
+        // KIT SEED writes every part another beat in one tap and one undo step.
+        open(Beat);
+        const auto before = tracks;
+        tap(911, 410);
+        CHECK(beats(&model::GenerativeSettings::beat) == All{6, 6, 6, 6});
+        tap(911, 410); // quick taps are one undo step
+        CHECK(beats(&model::GenerativeSettings::beat) == All{7, 7, 7, 7});
+        CHECK(preview().beat == 7);
+        CHECK(preview().ends[0].name == "S2");
+        CHECK(preview().ends[0].kick != preview().beats[0].kick);
+        REQUIRE(bus.undo());
+        CHECK(tracks == before);
+        frame();
+        tap(1180, 433); // THIS PART: the kick's
+        tap(911, 410);  // the key kept S2
+        CHECK(beats(&model::GenerativeSettings::beat) == All{7, 0, 3, 3});
+        tap(1040, 433);
+    }
+
+    SECTION("MY PARTS plays the steps on a track as its part and shows the kit fitted around them")
+    {
+        auto& tracks = const_cast<model::Project&>(bus.project()).scenes[0].tracks;
+        for (auto& row : pat.cells)
+            for (auto& cell : row)
+                cell = {};
+        for (int i = 0; i < 2; ++i)
+        {
+            auto& g = tracks[static_cast<std::size_t>(i)].seq.gen;
+            g = {};
+            g.enabled = true;
+            g.kitRole = i ? model::kit::Snare : model::kit::Kick;
+            g.kitCell = false;
+        }
+        for (const std::size_t s : {0u, 3u, 10u})
+            pat.cells[0][s].trig = model::Trig::Full;
+        frame();
+        open(Beat);
+        tap(908, 320); // ELECTRO switches MY PARTS on
+        CHECK(preview().keeps);
+        CHECK(preview().partsAround == 1);
+        CHECK(preview().output.to_ulong() == 0b0000'0100'0000'1001u);
+        CHECK(preview().partMasks[0] == 0b0000'0100'0000'1001u);
+        CHECK(preview().added.none());
+        tap(1040, 513); // OFF: the kit's own kick
+        CHECK_FALSE(preview().keeps);
+        CHECK(preview().partsAround == 0);
+        CHECK(preview().output.to_ulong() != 0b0000'0100'0000'1001u);
+        tap(1180, 513);
+        CHECK(preview().keeps);
+        tap(310, 246); // ADD: the steps stay and the beat fills in around them, so MORPH starts from the beat
+        REQUIRE(gen.route == model::GenRoute::Add);
+        CHECK_FALSE(preview().keeps);
+        CHECK(preview().partsAround == 1);
+        CHECK((preview().output.to_ulong() & 0b0000'0100'0000'1001u) == 0b0000'0100'0000'1001u);
+        CHECK(preview().added.any());
+        for (auto& row : pat.cells)
+            for (auto& cell : row)
+                cell = {};
+        pat = *original;
+    }
+
+    SECTION("CLEAR takes every movement off in one undo and leaves the rest")
+    {
+        open(Motion);
+        tap(1194, 250); // nothing to clear
+        CHECK_FALSE(bus.canUndo());
+        gen.woggle = 40;
+        gen.drift = 20;
+        gen.roll = 25;
+        gen.cell = 7;
+        gen.seed = 5;
+        gen.hitDepth = 60;
+        const auto moving = gen;
+        frame();
+        tap(1194, 250);
+        auto still = moving;
+        still.woggle = still.drift = still.roll = 0;
+        CHECK(gen == still);
+        REQUIRE(bus.undo());
+        CHECK(gen == moving);
+        CHECK_FALSE(bus.canUndo());
+    }
+
+    SECTION("One drag is one undo step, across both of the pad's axes")
     {
         const auto initial = gen;
-        turn(Control::Knob4);
-        turn(Control::Knob5);
-        turn(Control::Knob6);
-        shift(true);
-        turn(Control::Knob1);
-        turn(Control::Knob3);
-        turn(Control::Knob6);
-        shift(false);
-        tap(334, 230); // no hidden CELL arrow
+        open(Motion);
+        drag(520, 760, 466);
+        CHECK(gen.woggle > 50);
+        REQUIRE(bus.undo());
         CHECK(gen == initial);
         CHECK_FALSE(bus.canUndo());
-        tap(580, 300);
-        tap(386, 387);
-        tap(580, 474);
+        open(Feel);
+        drag(674, 900, 310);
+        CHECK(gen.pocket > 10);
+        CHECK(gen.activity > 60);
+        REQUIRE(bus.undo());
+        CHECK(gen == initial);
+        CHECK_FALSE(bus.canUndo());
+    }
+
+    SECTION("Opening tabs edits nothing, and the steppers and tiles set the rhythm")
+    {
+        const auto initial = gen;
+        for (const auto tab : {Motion, Beat, Feel, Kit, Tracks, Jam, Rhythm})
+            open(tab);
+        CHECK(gen == initial);
+        CHECK_FALSE(bus.canUndo());
+        tap(742, 511);
+        tap(812, 511);
+        tap(1222, 511);
         CHECK(gen.hits == 5);
         CHECK(gen.length == 15);
         CHECK(gen.rotate == 1);
-    }
-
-    SECTION("Add Zularic first, combine with modulation, remove each and undo")
-    {
-        const auto initial = gen;
-        tap(835, 290);
-        CHECK(bound(4));
-        CHECK_FALSE(bound(5));
-        CHECK(gen == initial);
-        tap(1180, 490); // RANDOM
-        CHECK(gen.cell == model::kGenCellRandom);
-        shift(true);
-        CHECK(bound(5)); // RANDOM has a seed even without Woggle
-        CHECK(bound(6));
-        turn(Control::Knob5);
-        shift(false);
-        tap(1180, 355); // BEMBE
-        tap(470, 350);  // ECHO
+        tap(463, 511); // LIBRARY
+        tap(607, 287); // AFRICA
+        CHECK(gen.cell == model::kGenCellEuclid);
+        tap(895, 255);  // BEMBE
+        tap(1100, 319); // ECHO
         CHECK(gen.cell == 7);
         CHECK(gen.part == model::GenPart::Echo);
-        REQUIRE(shell.strip().model().columns[0].spec->label == "CELL");
-        turn(Control::Knob1);
+        CHECK_FALSE(bound(2));
+        CHECK_FALSE(bound(3));
+        tap(742, 511); // the preset keeps its own count
+        CHECK(gen.hits == 5);
+        turn(Control::Knob1); // the knob goes through the library as it is shown
         CHECK(gen.cell == 8);
-        CHECK(gen.hits == initial.hits);
+        turn(Control::Knob1, -4);
+        CHECK(gen.cell == 4); // GAHU opens AFRICA
         turn(Control::Knob1, -1);
-        const auto rhythm = gen;
-        tap(1170, 234);
-        REQUIRE(bound(5));
-        REQUIRE(bound(6));
-        CHECK(gen == rhythm);
-        turn(Control::Knob5);
-        turn(Control::Knob2);
+        CHECK(gen.cell == 31); // JAZZ RIDE closes BASICS
+        turn(Control::Knob1, -100);
+        CHECK(gen.cell == model::kGenCellEuclid);
+        turn(Control::Knob1);
+        CHECK(gen.cell == model::kGenCellRandom);
+        turn(Control::Knob1, 100);
+        CHECK(gen.cell == 85); // the last page's last rhythm
+        tap(463, 511);
+        tap(463, 287); // BASICS
+        CHECK(gen.cell == 85);
+        tap(607, 255); // RANDOM
+        CHECK(gen.cell == model::kGenCellRandom);
+        CHECK(bound(2));
+        CHECK(bound(3));
         shift(true);
-        CHECK(shell.strip().model().columns[2].spec->label == "INPUT");
-        CHECK(shell.strip().model().columns[5].spec->label == "CLOCK");
+        turn(Control::Knob5);
         shift(false);
-        const auto combined = gen;
-        REQUIRE(gen.woggle > 0);
-        REQUIRE(gen.roll > 0);
-        tap(1170, 234);
-        CHECK(gen == rhythm);
-        CHECK_FALSE(bound(5));
-        REQUIRE(bus.undo());
-        frame();
-        CHECK(bound(5));
-        CHECK(gen == combined);
-        REQUIRE(bus.redo());
-        frame();
-        CHECK_FALSE(bound(5));
-        REQUIRE(bus.undo());
-        frame();
-        tap(530, 234);
-        CHECK(bound(4)); // Woggle alone puts FUNKY ROLL here
-        CHECK(bound(5));
-        CHECK(gen.cell == 0);
-        CHECK(gen.part == model::GenPart::Body);
         CHECK(gen.seed == 1);
-        CHECK(gen.woggle == combined.woggle);
-        CHECK(gen.roll == combined.roll);
-        REQUIRE(bus.undo());
-        CHECK(gen == combined);
     }
 
-    SECTION("A project change clears panel choices, and turning through zero keeps the active knob")
+    SECTION("A chosen rhythm replaces the kit role's beat in one undo")
     {
-        gen.woggle = 1;
+        open(Kit);
+        tap(824, 273); // KICK
+        REQUIRE(gen.kitRole == model::kit::Kick);
+        CHECK_FALSE(gen.kitCell);
+        open(Rhythm);
+        CHECK(shell.strip().model().columns[0].valueText == "ROLE BEAT");
+        const auto role = gen;
+        tap(751, 255); // FOUR FLOOR
+        CHECK(gen.kitCell);
+        CHECK(gen.cell == 11);
+        REQUIRE(bus.undo());
+        CHECK(gen == role);
+        turn(Control::Knob1); // the knob leaves the role for the rhythm it had, EUCLID here
+        CHECK(gen.kitCell);
+        CHECK(gen.cell == 0);
+        open(Kit);
+        tap(470, 402); // ROLE BEAT
+        CHECK_FALSE(gen.kitCell);
+    }
+
+    SECTION("A lead track answers at once, in one undo")
+    {
+        gen.fixed = gen.groove = true;
         frame();
-        turn(Control::Knob5, -1);
+        const auto before = gen;
+        open(Kit);
+        tap(815, 402); // LISTEN TO track 2
+        CHECK(gen.listen == 2);
+        CHECK(gen.relation == 2); // ANSWER
+        CHECK_FALSE(gen.fixed);   // REACT
+        CHECK(gen.groove);
+        REQUIRE(bus.undo());
+        CHECK(gen == before);
+    }
+
+    SECTION("JAM's one tap writes a bar's shape and moves FIXED to REACT")
+    {
+        gen.fixed = gen.groove = true;
+        frame();
+        open(Jam);
+        tap(761, 447); // BAR 4 = FILL
+        CHECK(gen.phrase == 0b11'00'00'00);
+        CHECK(gen.groove);
+        CHECK_FALSE(gen.fixed);
+        CHECK(gen.phraseReact);
+        REQUIRE(bus.undo());
+        CHECK(gen.phrase == 0);
+        CHECK(gen.fixed);
+        CHECK_FALSE(gen.phraseReact);
+    }
+
+    // The selector's push, and its release.
+    const auto push = [&]
+    {
+        shell.dispatch({Kind::Press, Control::SelectorPush, 1}, now += 40);
+        frame();
+        shell.dispatch({Kind::Release, Control::SelectorPush, 0}, now += 40);
+        frame();
+    };
+    const auto move = [&](int by) { turn(Control::Selector, static_cast<std::int16_t>(by)); };
+
+    SECTION("The selector goes round the top row and flips the tabs in hand")
+    {
+        move(-1); // from the tabs to GEN
+        push();
+        CHECK(gen.enabled == false);
+        push();
+        CHECK(gen.enabled);
+        move(1);
+        push(); // the tabs in hand
+        move(1);
+        CHECK(shell.state().generateTab == Motion);
+        move(4);
+        CHECK(shell.state().generateTab == Tracks);
+        move(-9);
+        CHECK(shell.state().generateTab == Rhythm);
+        push(); // let go: the next turn moves on
+        while (bus.canUndo())
+            REQUIRE(bus.undo());
+        move(1);
+        CHECK(shell.state().generateTab == Rhythm);
+        push(); // WRITE STEPS
+        CHECK(pat.cells[0][4].trig == model::Trig::Full);
+        REQUIRE(bus.undo());
+        move(1);
+        push();
+        CHECK(shell.current().id == "track.sequence");
+    }
+
+    SECTION("The selector presses and sets what RHYTHM shows")
+    {
+        move(3); // the library
+        push();
+        move(1);
+        CHECK(gen.cell == model::kGenCellRandom);
+        move(1);
+        CHECK(gen.cell == 11); // FOUR FLOOR
+        push();
+        move(1); // LIBRARY's region: looking changes nothing
+        push();
+        move(2);
+        push();
+        CHECK(gen.cell == 11);
+        move(-1);
+        push();
+        move(1); // CARIBBEAN, the page on show, from its first rhythm
+        CHECK(gen.cell == 1);
+        move(1);
+        CHECK(gen.cell == 2);
+        push();
+        move(2);
+        push();
+        move(1); // the parts
+        CHECK(gen.part == model::GenPart::Echo);
+        push();
+        move(1); // SON's hits and length are its own: straight on to ROTATE
+        push();
+        move(3);
+        CHECK(gen.rotate == 3);
+        CHECK(gen.hits == 4);
+        CHECK(gen.length == 16);
+        shift(true);
+        shell.dispatch({Kind::Press, Control::Back, 1}, now += 40); // one hold is one step back
+        shift(false);
+        REQUIRE(bus.undo());
+        CHECK(gen.rotate == 0);
+        CHECK(gen.part == model::GenPart::Echo);
+        move(1); // and undo let go of it
+        CHECK(gen.rotate == 0);
+    }
+
+    SECTION("The selector goes round to the steps and the wheel's side")
+    {
+        move(-2); // STEP's place is two back; one back is GEN, so go on from there
+        move(1);
+        move(-1);
+        push(); // ROUTE, the last place before GEN, in hand
+        move(1);
+        CHECK(gen.route == model::GenRoute::Gate);
+        CHECK(shell.current().id == "track.generate");
+        push();
+        move(-1); // the wheel has no place of its own on RHYTHM: step 16
+        push();
+        CHECK(pat.cells[0][15].trig == model::Trig::Full);
+        move(-3);
+        push();
+        CHECK(pat.cells[0][12].trig == model::Trig::Full);
+        shift(true);
+        move(-1); // the group before: the library
+        shift(false);
+        push();
+        move(1);
+        CHECK(gen.cell == model::kGenCellRandom);
+        push();
+        shift(true);
+        move(3); // steps, wheel's side, top row
+        shift(false);
+        push(); // GEN
+        CHECK_FALSE(gen.enabled);
+        while (bus.canUndo())
+            REQUIRE(bus.undo());
+    }
+
+    SECTION("The selector sets MOTION, in round steps and with SHIFT in single ones")
+    {
+        open(Motion);
+        gen.fixed = false;
+        gen.groove = false;
+        frame();
+        move(3);
+        push();
+        move(-1);
+        CHECK(gen.groove); // REACT
+        move(1);
+        CHECK_FALSE(gen.groove);
+        push();
+        move(1); // CLEAR has nothing to clear: HITS' switch
+        const bool toHits = gen.toHits;
+        push();
+        CHECK(gen.toHits != toHits);
+        move(1);
+        push();
+        const int depth = gen.hitDepth;
+        move(depth > 50 ? -1 : 1);
+        CHECK(gen.hitDepth % 5 == 0);
+        CHECK(gen.hitDepth != depth);
+        push();
+        move(5); // ROTATE and VEL, then WOGGLE
+        push();
+        move(3);
+        CHECK(gen.woggle == 15);
+        shift(true);
+        move(2);
+        CHECK(gen.woggle == 17);
+        shift(false);
+        move(1);
+        CHECK(gen.woggle == 20);
+        shell.dispatch({Kind::Press, Control::Back, 1}, now += 40); // BACK lets go and stays
+        frame();
+        CHECK(shell.current().id == "track.generate");
+        move(-7);
+        push(); // CLEAR
         CHECK(gen.woggle == 0);
-        CHECK(bound(5));
+    }
+
+    SECTION("Each hold of the selector is one undo step")
+    {
+        open(Motion);
+        gen.fixed = gen.groove = false;
+        gen.woggle = 0;
+        frame();
+        move(10); // WOGGLE
+        push();
+        move(3);
+        move(1);
+        CHECK(gen.woggle == 20);
+        push();
+        push();
+        move(1);
+        CHECK(gen.woggle == 25);
+        push();
+        REQUIRE(bus.undo());
+        CHECK(gen.woggle == 20);
+        REQUIRE(bus.undo());
+        CHECK(gen.woggle == 0);
+    }
+
+    SECTION("A page picked for one rhythm is forgotten once another one plays")
+    {
+        gen.kitCell = true;
+        gen.cell = 1; // SON
+        frame();
+        tap(460, 510); // LIBRARY
+        tap(608, 306); // AFRICA: only a look
+        CHECK(gen.cell == 1);
+        gen.cell = 2; // RUMBA, by undo or from another screen: its own page is back
+        frame();
+        turn(Control::Knob1, -1);
+        CHECK(gen.cell == 1);
+        turn(Control::Knob1, 1);
+        CHECK(gen.cell == 2);
+    }
+
+    SECTION("The selector sets BEAT, FEEL and KIT")
+    {
+        open(Beat);
+        move(3);
+        push();
+        move(1); // HATS brings GROOVE and FUNKY ROLL
+        CHECK(gen.style == 1);
+        CHECK(gen.feel == 50);
+        CHECK(gen.roll == 25);
+        push();
+        open(Feel);
+        move(3);
+        push();
+        move(1); // ACTIVITY
+        CHECK(gen.activity == 55);
+        push();
+        move(1);
+        push();
+        move(-4); // POCKET
+        CHECK(gen.pocket == -4);
+        push();
+        move(1);
+        push();
+        move(1); // GROOVE
+        CHECK(gen.feel == 75);
+        move(5);
+        CHECK(gen.feel == 100);
+        push();
+        open(Kit);
+        move(2);
+        move(1);
+        push();
+        move(2); // KICK
+        CHECK(gen.kitRole == model::kit::Kick);
+        push();
+        move(1);
+        push(); // ROLE BEAT <-> MY RHYTHM
+        CHECK(gen.kitCell);
+        push();
+        CHECK_FALSE(gen.kitCell);
+        scene.tracks[2].seq.gen.enabled = true; // track 3 plays no steps to listen to
+        frame();
+        move(3); // LISTEN TO, past LINK and UNLINK
+        push();
+        move(1);
+        CHECK(gen.listen == 2);
+        CHECK(gen.relation == 2); // ANSWER
+        move(1);
+        CHECK(gen.listen == 4);
+        move(-9);
+        CHECK(gen.listen == 0);
+        CHECK(gen.relation == 0);
+        move(1);
+        push();
+        move(1);
+        push();
+        move(1);
+        CHECK(gen.relation == 3); // AVOID
+    }
+
+    SECTION("The selector plays JAM and reaches every track")
+    {
+        open(Jam);
+        move(3);
+        move(3); // the phrase's fourth bar
+        push();
+        move(3);
+        CHECK(gen.phrase == 0b11'00'00'00);
+        push();
+        move(1);
+        push();
+        const int balance = gen.balance;
+        move(1);
+        CHECK(gen.balance == (balance / 5 + 1) * 5);
+        push();
+        move(-2);
+        push();
+        move(-1); // the hold is over: BAR 3 in hand keeps BAR 4
+        CHECK(gen.phrase == 0b11'00'00'00);
+        open(Tracks);
+        move(3);
+        push(); // the other bank
+        move(2);
+        push(); // track 9's name
+        CHECK(shell.state().selectedTrack == 9);
+        move(1);
+        push();
+        move(-2);
+        CHECK(scene.tracks[8].seq.probability == 90);
+        CHECK(scene.tracks[0].seq.probability == 100);
+        shift(true);
+        move(1); // a jump is a step of one while the value is in hand
+        shift(false);
+        CHECK(scene.tracks[8].seq.probability == 91);
+        push();
+        shift(true);
+        move(1);
+        shift(false);
+        push(); // track 10's MUTE
+        CHECK(scene.tracks[9].mute);
+    }
+
+    SECTION("A value in the selector's hand belongs to its track, and a touch takes over")
+    {
+        open(Motion);
+        move(-2);
+        push();
+        move(3);
+        tap(700, 466); // WOGGLE by finger
+        const int woggle = gen.woggle;
+        REQUIRE(woggle > 0);
+        push(); // the focus went with the finger
+        move(1);
+        CHECK(gen.woggle == (woggle / 5 + 1) * 5);
+        const auto held = gen.woggle;
+        shell.state().selectedTrack = 2;
+        frame();
+        move(1); // another track: only the focus moves
+        CHECK(gen.woggle == held);
+        CHECK(scene.tracks[1].seq.gen.woggle == 0);
+        CHECK(scene.tracks[1].seq.gen.drift == 0);
+    }
+
+    SECTION("The tab stays when the track or the project changes")
+    {
+        open(Motion);
+        shell.state().selectedTrack = 2;
+        frame();
         turn(Control::Knob5);
-        CHECK(gen.woggle == 1);
-        tap(530, 234);
-        CHECK(bound(4));
+        CHECK(scene.tracks[1].seq.gen.woggle == 1);
+        CHECK(gen.woggle == 0);
+        shell.state().selectedTrack = 1;
         const auto old = bus.replaceProject(model::newProject());
         frame();
-        CHECK_FALSE(bound(4));
-        CHECK_FALSE(bound(5));
-        tap(100, 176);
+        CHECK(shell.state().generateTab == Motion);
+        tap(80, 176);
         const auto& fresh = bus.project().scenes[0].tracks[0].seq.gen;
         CHECK(fresh.enabled);
         CHECK(fresh.woggle == 0);
-        CHECK(fresh.burst == 0);
         CHECK(preview().output.count() == 4);
         CHECK(pat == *original);
         return;
-    }
-
-    SECTION("Selector opens Woggle first and scope follows the selected track")
-    {
-        turn(Control::Selector, 3);
-        shell.dispatch({Kind::Press, Control::SelectorPush, 1}, now += 40);
-        frame();
-        CHECK(bound(4));
-        CHECK(bound(5));
-        CHECK_FALSE(bus.canUndo());
-        tap(530, 234);
-        CHECK(bound(4));
-        CHECK(bound(5));
-        CHECK_FALSE(bus.canUndo());
-        shell.state().selectedTrack = 2;
-        frame();
-        CHECK_FALSE(bound(4));
-        CHECK_FALSE(bound(5));
-        auto& saved = scene.tracks[1].seq.gen;
-        saved.burst = 63;
-        saved.part = model::GenPart::Ghost;
-        frame();
-        CHECK(bound(4));
-        CHECK(bound(5));
-        CHECK_FALSE(bus.canUndo());
-        tap(1170, 234);
-        CHECK(saved.burst == 0);
-        CHECK(saved.part == model::GenPart::Ghost);
-        CHECK_FALSE(bound(5));
-        CHECK(gen.part == model::GenPart::Body);
-        CHECK(gen.burst == 0);
     }
     CHECK(pat == *original);
 }
@@ -1199,9 +1791,10 @@ TEST_CASE_METHOD(GenerateArea, "Performance edits are reversible and leave progr
     CHECK(gen.groove);
     REQUIRE(router.command({"seq.gen.edit", 0, 3, 208}));
     CHECK(gen.phrase == 208);
-    CHECK_FALSE(gen.groove);
+    CHECK(gen.groove); // REACT plays the phrase
+    CHECK(gen.phraseReact);
     REQUIRE(bus.undo());
-    CHECK(gen.groove);
+    CHECK_FALSE(gen.phraseReact);
     CHECK(gen.phrase == 0);
     REQUIRE(router.command({"seq.gen.edit", 0, 2, 15}));
     CHECK(gen.pins == 32768);
@@ -1214,6 +1807,528 @@ TEST_CASE_METHOD(GenerateArea, "Performance edits are reversible and leave progr
     REQUIRE(bus.undo());
     CHECK(gen.rests == 32768);
     CHECK(pat == original);
+    // The key that is lit already leaves no undo step, and REDO stays.
+    REQUIRE(bus.canRedo());
+    gen.phraseReact = true; // the first shape tapped on REACT turns the phrase on there
+    const auto before = gen;
+    REQUIRE(router.command({"seq.gen.edit", 0, 3, gen.phrase}));
+    REQUIRE(router.command({"seq.gen.edit", 0, 1, gen.fixed ? 0 : gen.groove ? 1 : 2}));
+    REQUIRE(router.command({"seq.gen.edit", 0, 0, gen.cell}));
+    CHECK(gen == before);
+    CHECK(bus.canRedo());
     CHECK_FALSE(router.command({"seq.gen.edit", -1, 2, 15}));
     CHECK_FALSE(router.command({"seq.gen.edit", 0, 2, 16}));
+}
+
+TEST_CASE_METHOD(GenerateArea, "One turn or one hold of GENERATE's controls is one undo step", "[app][generative][kit]")
+{
+    double now = 10;
+    bus.setClock([&] { return now; });
+    int pattern = 0;
+    app::ModelParamSource values(bus, &pattern);
+    auto& tracks = scene.tracks;
+    constexpr model::kit::Role roles[] = {model::kit::Kick, model::kit::Snare, model::kit::Closed};
+    for (std::size_t i = 0; i < std::size(roles); ++i)
+    {
+        tracks[i].seq.gen.enabled = true;
+        tracks[i].seq.gen.kitRole = roles[i];
+    }
+    // A knob keeps its step open for a second. The selector and a finger name their hold, however long they rest.
+    const auto turn = [&](const char* key, std::initializer_list<float> path, std::uint64_t hold = 0)
+    {
+        for (const float v : path)
+        {
+            const gui::ParamSource::ParamEdit edit{key, v};
+            if (hold)
+                values.setParams(0, {&edit, 1}, hold);
+            else
+                values.set(key, 0, v);
+            now += hold ? 4000 : 40;
+        }
+    };
+    const auto oneStep = [&](const auto& before)
+    {
+        CHECK_FALSE(tracks == before);
+        REQUIRE(bus.undo());
+        CHECK(tracks == before);
+        CHECK_FALSE(bus.canUndo());
+        now += 5000;
+    };
+
+    for (const std::uint64_t hold : {0u, 7u})
+    {
+        CAPTURE(hold);
+        const auto plain = tracks;
+        turn("seq.gen.style", {1, 2, 3, 11}, hold); // GROOVE, FUNKY ROLL and MY PARTS come with the first
+        CHECK(tracks[2].seq.gen.style == 11);
+        CHECK(tracks[2].seq.gen.feel == model::kGenFeelStart);
+        oneStep(plain);
+
+        for (std::size_t i = 0; i < std::size(roles); ++i)
+            tracks[i].seq.gen.style = 11;
+        const auto silent = tracks;
+        turn("seq.gen.beat", {1, 2, 3}, hold); // a beat is heard through GROOVE, which comes up with it
+        CHECK(tracks[1].seq.gen.beat == 3);
+        CHECK(tracks[1].seq.gen.feel == model::kGenFeelStart);
+        oneStep(silent);
+
+        for (std::size_t i = 0; i < std::size(roles); ++i)
+        {
+            tracks[i].seq.gen.feel = 60;
+            tracks[i].seq.gen.travel = 3;
+        }
+        const auto travelling = tracks;
+        turn("seq.gen.morph", {40, 45, 50}, hold); // takes over from AUTO MORPH
+        CHECK(tracks[1].seq.gen.morph == 50);
+        CHECK(tracks[1].seq.gen.travel == 0);
+        oneStep(travelling);
+
+        turn("seq.gen.mine", {1}, hold);
+        CHECK(tracks[1].seq.gen.mine);
+        oneStep(travelling);
+
+        // The first edit of an untouched track joins it to the kit.
+        tracks[3].seq.gen = {};
+        const auto untouched = tracks;
+        const auto scope = base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{3});
+        for (const float v : {10.0f, 20.0f, 30.0f})
+        {
+            const gui::ParamSource::ParamEdit edit{"seq.gen.woggle", v};
+            if (hold)
+                values.setParams(static_cast<std::uint16_t>(scope.track.value()), {&edit, 1}, hold);
+            else
+                values.set("seq.gen.woggle", static_cast<std::uint16_t>(scope.track.value()), v);
+            now += hold ? 4000 : 40;
+        }
+        CHECK(tracks[3].seq.gen.style == 11);
+        CHECK(tracks[3].seq.gen.woggle == 30);
+        oneStep(untouched);
+        tracks = plain;
+    }
+
+    // An encoder at its end stop leaves no step behind.
+    const auto plain = tracks;
+    turn("seq.gen.style", {11, 11, 11});
+    // One click at a time: a second one in the same turn would take an empty step back out by itself.
+    for (const char* key : {"seq.gen.style", "seq.gen.beat", "seq.gen.morph"})
+    {
+        CAPTURE(key);
+        now += 5000;
+        turn(key, {key == std::string_view("seq.gen.style") ? 11.0f : 0.0f});
+    }
+    oneStep(plain);
+
+    // Nor does it bring GROOVE up on a kit that has it at 0, and switching AUTO MORPH off asks for none.
+    const auto grooving = tracks;
+    for (std::size_t i = 0; i < std::size(roles); ++i)
+    {
+        tracks[i].seq.gen.feel = 0;
+        tracks[i].seq.gen.style = 11;
+        tracks[i].seq.gen.morph = 0;
+        tracks[i].seq.gen.travel = 0;
+    }
+    const auto silent = tracks;
+    for (const std::uint64_t hold : {0u, 8u})
+        for (const char* key : {"seq.gen.beat", "seq.gen.nextBeat", "seq.gen.morph", "seq.gen.travel", "seq.gen.mine"})
+        {
+            CAPTURE(key, hold);
+            now += 5000;
+            turn(key, {values.get(key, 0)}, hold);
+            CHECK(tracks == silent);
+            CHECK_FALSE(bus.canUndo());
+        }
+    for (std::size_t i = 0; i < std::size(roles); ++i)
+        tracks[i].seq.gen.travel = 2;
+    const auto travelling = tracks;
+    now += 5000;
+    turn("seq.gen.travel", {0});
+    CHECK(tracks == silent);
+    oneStep(travelling);
+    // MORPH takes over from AUTO MORPH also at the value it was left on.
+    turn("seq.gen.morph", {0});
+    CHECK(tracks[1].seq.gen.travel == 0);
+    oneStep(travelling);
+
+    // A track that joins a grooving kit keeps its steps only if the kit does.
+    for (const bool mine : {false, true})
+    {
+        CAPTURE(mine);
+        tracks = grooving;
+        for (std::size_t i = 0; i < std::size(roles); ++i)
+        {
+            tracks[i].seq.gen.feel = i == 0 ? 0 : 60;
+            tracks[i].seq.gen.style = 4;
+            tracks[i].seq.gen.mine = i == 0 ? ! mine : mine;
+        }
+        const auto joining = tracks;
+        now += 5000;
+        turn("seq.gen.style", {5});
+        CHECK(tracks[0].seq.gen.feel == model::kGenFeelStart);
+        CHECK(tracks[0].seq.gen.mine == mine);
+        CHECK(tracks[1].seq.gen.mine == mine);
+        oneStep(joining);
+    }
+    tracks = grooving;
+
+    // A BURST of an old project goes to 0 in one turn, although FUNKY ROLL is there already.
+    tracks[0].seq.gen.burst = 20;
+    const auto low = tracks;
+    turn("seq.gen.roll", {0}, 10);
+    CHECK(tracks[0].seq.gen.burst == 0);
+    CHECK(tracks[0].seq.gen.roll == 0);
+    oneStep(low);
+
+    // A hold on FUNKY ROLL takes an old project's BURST off in the same step.
+    tracks[0].seq.gen.burst = 40;
+    const auto old = tracks;
+    turn("seq.gen.roll", {25, 50}, 9);
+    CHECK(tracks[0].seq.gen.roll == 50);
+    CHECK(tracks[0].seq.gen.burst == 0);
+    oneStep(old);
+}
+
+TEST_CASE_METHOD(GenerateArea, "A generator of the kit that is off follows the kit's style and beats",
+                 "[app][generative][kit]")
+{
+    int pattern = 0;
+    app::ModelParamSource values(bus, &pattern);
+    auto& tracks = scene.tracks;
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        tracks[i].seq.gen.enabled = i == 0;
+        tracks[i].seq.gen.style = 11;
+        tracks[i].seq.gen.feel = 60;
+    }
+    tracks[2].seq.gen = {}; // never used
+    values.set("seq.gen.style", 0, 3);
+    values.set("seq.gen.beat", 0, 4);
+    values.set("seq.gen.morph", 0, 30);
+    CHECK(tracks[1].seq.gen.style == 3);
+    CHECK(tracks[1].seq.gen.beat == 4);
+    CHECK(tracks[1].seq.gen.morph == 30);
+    CHECK_FALSE(tracks[1].seq.gen.enabled);
+    CHECK(tracks[2].seq.gen == model::GenerativeSettings{});
+}
+
+TEST_CASE_METHOD(GenerateArea, "SEQUENCE's view tells a frozen take from a generator that is off", "[app][generative]")
+{
+    const auto view = [&]() -> const gui::screens::SequenceView&
+    { return *static_cast<const gui::screens::SequenceView*>(router.view("sequence")); };
+    CHECK(view().generative);
+    CHECK_FALSE(view().genFrozen);
+    pat.midiFxOff[0] = pat.printedGenerator[0] = true;
+    CHECK_FALSE(view().generative);
+    CHECK(view().genFrozen);
+    gen.enabled = false;
+    CHECK_FALSE(view().genFrozen);
+}
+
+TEST_CASE_METHOD(GenerateArea, "A track that joins the kit with a turn of any knob is undone to what it was",
+                 "[app][generative][undo]")
+{
+    gen.feel = 40;
+    gen.style = 9;
+    gen.beat = 3;
+    gen.nextBeat = 5;
+    gen.morph = 20;
+    gen.travel = 2;
+    gen.roll = 35;
+    gen.mine = true;
+    double now = 1000;
+    bus.setClock([&] { return now; });
+    const int index = 0;
+    app::ModelParamSource values(bus, &index);
+    constexpr std::uint16_t kJoining = 1; // the track beside the kit's, untouched so far
+    for (const char* key : {"seq.gen.style", "seq.gen.beat", "seq.gen.nextBeat", "seq.gen.morph", "seq.gen.travel",
+                            "seq.gen.mine", "seq.gen.roll", "seq.gen.feel", "seq.gen.hits"})
+    {
+        CAPTURE(key);
+        const auto before = std::make_unique<model::Project>(bus.project());
+        now += 5000;
+        values.set(key, 0, 2.0f);
+        for (const float value : {1.0f, 0.0f, 1.0f})
+        {
+            now += 40; // one turn of the knob, right after the same one on the track beside it
+            values.set(key, kJoining, value);
+        }
+        for (const std::uint16_t untouched : {2, 3}) // and one gesture on two settings that goes on to another track
+            for (const float value : {2.0f, 3.0f})
+            {
+                now += 40;
+                const std::array<gui::ParamSource::ParamEdit, 2> both{
+                    {{"seq.gen.roll", value}, {"seq.gen.feel", value}}};
+                values.setParams(untouched, both, 77);
+            }
+        const auto after = std::make_unique<model::Project>(bus.project());
+        int undone = 0;
+        while (bus.undo())
+            ++undone;
+        CHECK(undone > 0);
+        CHECK(bus.project() == *before);
+        while (bus.redo())
+        {
+        }
+        CHECK_FALSE(bus.project() == *before);
+        CHECK(bus.project() == *after);
+        while (bus.undo())
+        {
+        }
+    }
+}
+
+TEST_CASE_METHOD(GenerateArea, "MORPH by hand takes over from AUTO MORPH on a track that joins with it too",
+                 "[app][generative][beat]")
+{
+    gen.feel = 40;
+    gen.style = 9;
+    gen.travel = 2;
+    const int index = 0;
+    app::ModelParamSource values(bus, &index);
+    values.set("seq.gen.morph", 1, 60.0f);
+    for (const int t : {0, 1})
+    {
+        CAPTURE(t);
+        CHECK(scene.tracks[static_cast<std::size_t>(t)].seq.gen.morph == 60);
+        CHECK(scene.tracks[static_cast<std::size_t>(t)].seq.gen.travel == 0);
+    }
+}
+
+namespace
+{
+// Track 1 as a DRUM MACHINE on MIDI, with GENERATE open on its KIT tab.
+struct DrumArea : GenerateArea
+{
+    const int pattern = 0;
+    app::ModelParamSource values{bus, &pattern};
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    std::unique_ptr<gui::Shell> shell;
+    DrumArea()
+    {
+        values.setFallback(&router.values());
+        gui::screens::registerAll(screens, bodies);
+        shell = std::make_unique<gui::Shell>(
+            gui::ShellConfig{.screens = &screens,
+                             .bodies = &bodies,
+                             .values = &values,
+                             .commands = [this](const gui::UiCommand& c) { return router.command(c); },
+                             .views = [this](std::string_view key) { return router.view(key); }});
+        ctx.host = shell.get();
+        scene.tracks[0].type = model::TrackType::Midi;
+        gen.drums = gen.groove = true;
+        gen.style = 11;
+        gen.feel = model::kGenFeelStart;
+        gen.roll = 60;
+    }
+    const gui::screens::GenerateView& drum(int d)
+    {
+        shell->state().generateDrum = d;
+        return preview();
+    }
+    const gui::screens::GenerateDrumsView& tiles()
+    {
+        return *static_cast<const gui::screens::GenerateDrumsView*>(router.view("generate.drums"));
+    }
+    const gui::screens::GenerateKitView& rows()
+    {
+        return *static_cast<const gui::screens::GenerateKitView*>(router.view("generate.kit"));
+    }
+    // The notes written on a step.
+    std::set<int> notes(int step) const
+    {
+        std::set<int> out;
+        const auto chord = domain::chordOf(pat, scene.tracks[0], 0, step, scene.tracks[0].seq.offset);
+        for (int i = 0; ! pat.cells[0][static_cast<std::size_t>(step)].empty() && i < chord.count; ++i)
+            out.insert(chord.notes[static_cast<std::size_t>(i)].pitch);
+        return out;
+    }
+};
+constexpr int kDrums = gui::screens::GenerateControls::kDrums;
+} // namespace
+
+TEST_CASE_METHOD(DrumArea, "DRUM MACHINE shows the kit it writes on the ring, the steps, the tiles and TRACKS",
+                 "[app][generative][drums]")
+{
+    gen.style = GENERATE(0, 3, 11);
+    gen.roll = GENERATE(0, 60);
+    gen.drumsOff = 1 << 2;
+    pat.length = 32;
+    std::array<gui::screens::GenerateView, kDrums> shown;
+    for (int d = 0; d < kDrums; ++d)
+    {
+        shown[static_cast<std::size_t>(d)] = drum(d);
+        const auto& v = shown[static_cast<std::size_t>(d)];
+        CAPTURE(d);
+        CHECK(v.drums);
+        CHECK(v.drum == d);
+        CHECK(v.drumRests() == (d == 2));
+        CHECK(v.output.any() == (d != 2 && (tiles().drums[static_cast<std::size_t>(d)].notes != 0 || v.output.any())));
+        if (d == 2)
+            CHECK((v.output.none() && v.added.none() && v.wheelOut == 0));
+    }
+    const auto drums = tiles();
+    const auto row = rows();
+    CHECK(row.drums[0]);
+    CHECK_FALSE(row.drums[1]);
+    CHECK(row.names[0] == "DRUMS");
+    const auto steps = *static_cast<const gui::screens::SequenceView*>(router.view("sequence"));
+    CHECK(steps.genCell == "DRUM MACHINE");
+    REQUIRE(router.command({"seq.gen.print", 0, 0, 0}));
+    int strokes = 0, rolls = 0;
+    for (int s = 0; s < 32; ++s)
+    {
+        CAPTURE(gen.style, s);
+        const auto written = notes(s);
+        bool any = false;
+        for (int d = 0; d < kDrums; ++d)
+        {
+            const auto su = static_cast<std::size_t>(s), du = static_cast<std::size_t>(d);
+            const bool out = shown[du].output[su];
+            CAPTURE(d, drums.drums[du].note);
+            strokes += out;
+            any |= out;
+            if (out)
+                CHECK(written.contains(drums.drums[du].note));
+            else if (gen.roll == 0) // a roll's repeats are written on the steps around it
+                CHECK_FALSE(written.contains(drums.drums[du].note));
+            if (s < 16)
+            {
+                CHECK(((drums.drums[du].notes >> s & 1) != 0) == out);
+                CHECK(((drums.drums[du].rolls >> s & 1) != 0) == (out && shown[du].stepBurst[su] >= 2));
+                rolls += (drums.drums[du].rolls >> s & 1) != 0;
+            }
+        }
+        CHECK((steps.cells[static_cast<std::size_t>(s)].kind == gui::StepKind::Full) == any);
+        if (s < 16)
+            CHECK(((row.notes[0] >> s & 1) != 0) == any);
+    }
+    CHECK(strokes > 20);
+    CHECK((rolls > 0) == (gen.roll > 0));
+    for (int d = 0; d < kDrums; ++d) // what plays is written now, and nothing more would be
+    {
+        CAPTURE(d);
+        const auto& v = drum(d);
+        CHECK(v.added.none());
+        CHECK(v.output == shown[static_cast<std::size_t>(d)].output);
+        CHECK((v.output & ~v.stored).none());
+    }
+    REQUIRE(bus.undo());
+    CHECK(notes(0).empty());
+}
+
+TEST_CASE_METHOD(DrumArea, "A tap on a DRUM MACHINE's step writes that drum's note", "[app][generative][drums]")
+{
+    gen.route = model::GenRoute::Add;
+    gen.enabled = false;
+    const auto tap = [&](int step, int d) { return router.command({"seq.gen.drumStep", 0, step, d}); };
+    REQUIRE(tap(4, 1));
+    REQUIRE(tap(4, 0));
+    CHECK(notes(4) == std::set{36, 38});
+    CHECK(drum(1).stored[4]);
+    CHECK(drum(0).stored[4]);
+    CHECK_FALSE(drum(3).stored[4]);
+    REQUIRE(tap(4, 1)); // and takes it out again
+    CHECK(notes(4) == std::set{36});
+    CHECK_FALSE(drum(1).stored[4]);
+    REQUIRE(tap(4, 0));
+    CHECK(pat.cells[0][4].empty());
+    REQUIRE(bus.undo());
+    CHECK(notes(4) == std::set{36});
+    CHECK_FALSE(tap(16, 0)); // outside the loop
+    CHECK_FALSE(tap(4, kDrums));
+    CHECK_FALSE(tap(4, -1));
+
+    // In GATE a step opens every drum, so a tap closes it.
+    gen.enabled = true;
+    gen.route = model::GenRoute::Gate;
+    REQUIRE(tap(4, 5));
+    CHECK(pat.cells[0][4].empty());
+
+    // Every drum hears the note AUTO, or the player, gives it.
+    gen.route = model::GenRoute::Add;
+    gen.drumNotes[1] = 61;
+    REQUIRE(tap(8, 1));
+    CHECK(notes(8) == std::set{61});
+    CHECK(drum(1).drumNote == 61);
+    CHECK(tiles().drums[1].note == 61);
+}
+
+TEST_CASE_METHOD(DrumArea, "DRUM MACHINE names what it plays and leaves other tracks as they are",
+                 "[app][generative][drums]")
+{
+    CHECK(tiles().plugin.empty());
+    CHECK(tiles().channel == 1);
+    const auto& v = drum(6);
+    CHECK(v.drumName == "PERC");
+    CHECK(v.roleName == "PERC");
+    REQUIRE(router.command({"seq.gen.edit", 0, 0, 14})); // a rhythm: PERC's
+    CHECK(gen.cell == 14);
+    CHECK(gen.kitCell);
+    CHECK(drum(6).roleName.empty());
+    CHECK(drum(1).roleName == "SNARE");
+    gen.kitCell = false;
+
+    // LINK GEN passes it by: its drums are a kit already.
+    scene.tracks[0].playback.sample = "Kick.wav";
+    scene.tracks[1].playback.sample = "Snare.wav";
+    scene.tracks[1].seq.gen.enabled = true;
+    REQUIRE(router.command({"seq.gen.linkKit", 0, 1, 0}));
+    CHECK(gen.kitRole == 0);
+    CHECK(scene.tracks[1].seq.gen.kitRole != 0);
+
+    // A track with one sound has no DRUM MACHINE, whatever its settings say.
+    scene.tracks[0].type = model::TrackType::Sample;
+    REQUIRE(router.command({"seq.gen.edit", 0, 0, 15}));
+    CHECK_FALSE(gen.kitCell);
+    REQUIRE(router.command({"seq.gen.linkKit", 0, 1, 0}));
+    CHECK(gen.kitRole != 0);
+    const auto& one = drum(1);
+    CHECK_FALSE(one.drumsFit);
+    CHECK_FALSE(one.drums);
+    CHECK_FALSE(rows().drums[0]);
+    CHECK(tiles().drums[0].note == -1);
+}
+
+TEST_CASE_METHOD(DrumArea, "Every DRUM MACHINE control on KIT is one edit, and undoes alone",
+                 "[app][generative][drums]")
+{
+    gen.drums = false;
+    gui::DrawList dl;
+    double now = 1000;
+    const auto frame = [&]
+    {
+        dl.clear();
+        shell->frame(dl, now += 500);
+    };
+    shell->state().generateTab = 4;
+    REQUIRE(shell->open("track.generate"));
+    frame();
+    const auto tap = [&](float x, float y)
+    {
+        hal::ControlEvent e{hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown};
+        e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
+        e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
+        shell->dispatch(e, now += 40);
+        e.value = gui::touch::kUp;
+        shell->dispatch(e, now += 20);
+        frame();
+    };
+    bus.setClock([&] { return now; });
+    const auto before = gen;
+    tap(547, 512);
+    CHECK(gen.drums);
+    tap(1148, 290); // CLOSED HAT
+    CHECK(shell->state().generateDrum == 3);
+    tap(547, 456); // off
+    CHECK(gen.drumsOff == 1 << 3);
+    tap(1096, 456); // NOTE +
+    CHECK(gen.drumNotes[3] == 43);
+    now += 1000;
+    tap(1194, 456); // AUTO
+    CHECK(gen.drumNotes[3] == model::kGenDrumAuto);
+    tap(547, 512);
+    CHECK_FALSE(gen.drums);
+    for (int i = 0; i < 5; ++i)
+        REQUIRE(bus.undo());
+    CHECK(gen == before);
 }
