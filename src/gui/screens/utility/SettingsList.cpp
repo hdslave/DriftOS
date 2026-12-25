@@ -19,10 +19,11 @@
 // ribbon.pitchBottom) and AUDIO INTERFACE (the view's options) are resolved here. A row whose key the ParamSource does
 // not know is disabled and shows "—".
 //
-// Input: turn = row focus (headers and disabled rows skipped); SHIFT + turn = first row of the next / previous section
-// (UID-170); push on a value = edit: turn = change, live for preferences (BACK restores the value), shown only for
-// project values (written on commit, one undo step); push = commit; BACK = cancel (a LeaveGuard: BACK stays on the
-// page). v1 opened a ListPopup for a list of more than eight values (UID-878); PITCH RANGE opens its popup by id
+// Input: turn = row focus (headers and disabled rows skipped); SHIFT + turn = a screenful on, stopping at the first
+// row of each section (UID-170, gui/core/FastScroll.h); push on a value = edit: turn = change, live for preferences
+// (BACK restores the value), shown only for project values (written on commit, one undo step); push = commit; BACK =
+// cancel (a LeaveGuard: BACK stays on the page). v1 opened a ListPopup for a list of more than eight values (UID-878);
+// PITCH RANGE opens its popup by id
 // (utility.touchStrip.pitchRange), the other long lists edit inline until the popup layer takes list requests. Push on
 // a › row opens its page (the focus is remembered: BACK returns to that row, UID-879); on an action row asks the
 // popup layer (Commands.md); on an info row does nothing. Touch: tap a row = focus; tap the focused row = push; in
@@ -32,6 +33,7 @@
 #include "base/BarSelection.h"
 #include "gui/screens/utility/Categories.h"
 
+#include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
@@ -69,6 +71,7 @@ constexpr int kSyncProDjLink = -1; // syncPorts_ of the PRO DJ LINK option (midi
 constexpr int kSyncLink = -3;      // syncPorts_ of the ABLETON LINK option (midi.syncSource 4)
 constexpr int kSyncAudioIn = -2;   // syncPorts_ of the AUDIO IN option (midi.syncSource 3, v2)
 constexpr float kX = 16, kW = 1240, kTitleW = 1248, kListY = 200, kListBottom = 608, kRowH = 44, kHeaderH = 36;
+constexpr int kPageRows = static_cast<int>((kListBottom - kListY) / kRowH);
 constexpr float kValueX = 664, kDividerX = 640, kCellX = 648, kCellW = 600;
 constexpr int kInlineMax = 8;  // UID-878: more values than this open a ListPopup
 constexpr int kMaxPorts = 8;   // MIDI ports (DIN + USB on the unit; 8 is v1's)
@@ -931,7 +934,7 @@ public:
             if (editing_)
                 editTurn(e.value, shift);
             else if (shift)
-                jumpSection(e.value);
+                moveFast(e.value);
             else
                 moveFocus(e.value);
             return true;
@@ -1557,40 +1560,12 @@ private:
         scroll();
     }
     bool isHeader(int i) const { return rows_[static_cast<std::size_t>(i)].kind == SettingsRow::Kind::Header; }
-    void jumpSection(int detents)
+    void moveFast(int detents)
     {
-        // The first focusable row of the next (previous) section.
-        const int dir = detents > 0 ? 1 : -1;
-        for (int k = 0; k < std::abs(detents); ++k)
-        {
-            int h = focus_;
-            if (dir < 0)
-            {
-                // the header of the focused row's section, then the one before it
-                while (h >= 0 && ! isHeader(h))
-                    --h;
-                if (next(h, 1) != focus_ && h >= 0)
-                {
-                    focusRow(next(h, 1));
-                    continue;
-                }
-                --h;
-                while (h >= 0 && ! isHeader(h))
-                    --h;
-                const int n = next(std::max(-1, h), 1);
-                if (n >= 0)
-                    focusRow(n);
-            }
-            else
-            {
-                ++h;
-                while (h < static_cast<int>(rows_.size()) && ! isHeader(h))
-                    ++h;
-                const int n = next(h, 1);
-                if (n >= 0)
-                    focusRow(n);
-            }
-        }
+        const auto takesFocus = [this](int i) { return focusable(i); };
+        const auto header = [this](int i) { return isHeader(i); };
+        focusRow(fastScroll(focus_, detents, 0, static_cast<int>(rows_.size()), kPageRows, takesFocus,
+                            [&](int i) { return firstUnderHeader(i, takesFocus, header); }));
         scroll();
     }
     void numberRows()

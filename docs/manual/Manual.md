@@ -92,7 +92,7 @@ Strike a square pad to play a sound. Press a narrow step key to decide when it p
 
 | Pads | The square bank starts at 1 in the bottom left. In ordinary PLAY mode each pad plays its track. Pressing a pad can make sound without changing the track you are editing. |
 | Step keys | The row of 16 runs left to right. In normal use each key places or removes a hit for the selected track. Other modes borrow the row to choose patterns, scenes and lengths. |
-| Rotary selector | Turn to move the highlight or change the focused value. Push to open or confirm. BACK returns one level. HOME brings you to the track grid. |
+| Rotary selector | Turn to move the highlight or change the focused value. Hold SHIFT and turn to go through a long list a screenful at a time. Push to open or confirm. BACK returns one level. HOME brings you to the track grid. |
 | Six knobs | The strip along the bottom of the display tells you what each encoder does now. Try holding SHIFT for finer control or a second row. SHIFT + tap an editable knob or readout to reset it. A small slip of the finger still counts as a tap. A longer drag edits the value. |
 | Transport | PLAY starts time moving. REC arms recording in the sequencer. STOP halts playback. Press STOP again to clear lingering sounds. |
 
@@ -991,7 +991,7 @@ The calculation applies extension, voice count, inversion, spread, transpose and
 
 Use **CHORD PADS** to audition a whole chord with one finger or keep a voicing you’ve just built.
 
-1. Tap the set name to browse 12 built-in sets and 272 Reverie sets in Original, Factory and Mood. Drag the list or scrollbar, or hold SHIFT and turn the selector to jump sections. Search by set name, category or chord.
+1. Tap the set name to browse 12 built-in sets and 272 Reverie sets in Original, Factory and Mood. Drag the list or scrollbar, or hold SHIFT and turn the selector to go a screenful at a time, stopping at each section. Search by set name, category or chord.
 2. Use the hardware pads to play chords. In TRACK MENU, focus **NOTE** and enable **CHORD LOCK** with knob 1 to keep playing the set while you edit the instrument on **PLUGIN**.
 3. Choose **KEEP** and a slot from 9 to 16 to store a voicing for this session. Tap again to replace it. **ORIGINAL** resets your edits. **MORE > TRANSPOSE ON KEYS** moves the voicing to the root you tap.
 
@@ -1643,6 +1643,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | Held step, then SHIFT + tap a locked readout | Take that lock off. |
 | SLICE: held step then pad | Put that slice on the step. |
 | SCALE: held step then pad | Put that pitch on the step. |
+| SHIFT + turn the selector in a list | Go a screenful at a time. It stops at each section and at the ends. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / SLICE screen. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |

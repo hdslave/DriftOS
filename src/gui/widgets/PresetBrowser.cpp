@@ -1,6 +1,7 @@
 #include "gui/widgets/PresetBrowser.h"
 
 #include "base/Names.h"
+#include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -260,38 +261,27 @@ bool PresetBrowser::enabled(Action a) const
     return false;
 }
 
-void PresetBrowser::moveSelection(int detents, bool byGroup)
+void PresetBrowser::moveSelection(int detents, bool fast)
 {
     const int n = static_cast<int>(rows_.size());
-    const int dir = detents > 0 ? 1 : -1;
-    for (int d = std::abs(detents); d > 0; --d)
+    const auto preset = [this](int r) { return rows_[static_cast<std::size_t>(r)].item >= 0; };
+    if (fast)
     {
-        int t = selected_ + dir;
-        if (byGroup) // the first preset of the next / previous group
+        const auto header = [&](int r) { return ! preset(r); };
+        selected_ = fastScroll(selected_, detents, 0, n, static_cast<int>(kListH / L::rowH), preset,
+                               [&](int r) { return firstUnderHeader(r, preset, header); });
+    }
+    else
+    {
+        const int dir = detents > 0 ? 1 : -1;
+        for (int d = std::abs(detents); d > 0; --d)
         {
-            const int r0 = selected_;
-            int h = -1;
-            if (dir > 0)
-            {
-                for (int k = r0 + 1; k < n && h < 0; ++k)
-                    h = rows_[static_cast<std::size_t>(k)].item < 0 ? k : -1;
-            }
-            else
-            {
-                int own = -1;
-                for (int k = r0 - 1; k >= 0 && own < 0; --k)
-                    own = rows_[static_cast<std::size_t>(k)].item < 0 ? k : -1;
-                for (int k = own - 1; k >= 0 && h < 0; --k)
-                    h = rows_[static_cast<std::size_t>(k)].item < 0 ? k : -1;
-            }
-            if (h < 0 && dir > 0)
-                continue;
-            t = h + 1;
+            int t = selected_ + dir;
+            while (t >= 0 && t < n && ! preset(t))
+                t += dir;
+            if (t >= 0 && t < n)
+                selected_ = t; // no wrap
         }
-        while (t >= 0 && t < n && rows_[static_cast<std::size_t>(t)].item < 0)
-            t += dir;
-        if (t >= 0 && t < n)
-            selected_ = t; // no wrap
     }
     scrollToSelection();
 }

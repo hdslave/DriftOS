@@ -27,6 +27,7 @@ using std::to_string;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr SV modes[] = {"PITCH", "REPEAT", "USER 1", "USER 2", "SCRATCH"};
+constexpr int kPickerPage = 9; // choices on a page of the parameter picker; SHIFT + turn goes by the page
 constexpr SV axes[] = {"GATE", "RATE", "PITCH"};
 constexpr SV curves[] = {"LINEAR", "SLOW", "FAST", "8 STEPS"};
 struct ScaleChoice
@@ -695,7 +696,8 @@ public:
             if (page_ == Scales)
                 turnScale(view().arp[ix(bank())][a::Scale], e.value);
             else if (page_ == Picker)
-                cursor_ = std::clamp(cursor_ + e.value, 0, std::max(0, static_cast<int>(choices_.size()) - 1));
+                cursor_ = std::clamp(cursor_ + e.value * (host_->state().shift ? kPickerPage : 1), 0,
+                                     std::max(0, static_cast<int>(choices_.size()) - 1));
             else if (page_ == Assign)
             {
                 place_ = std::clamp(place_ + e.value, 0, kPlaces - 1);
@@ -1060,7 +1062,7 @@ public:
                     Style::Body, p.text2);
         if (! n && group_ == 1 && v.noteTrack)
             b.button({500, 440, 480, 76}, "OPEN MIDI FX", OpenMidiFx);
-        constexpr int perPage = 9;
+        constexpr int perPage = kPickerPage;
         const int start = cursor_ / perPage * perPage;
         for (int i = start; i < std::min(n, start + perPage); ++i)
         {

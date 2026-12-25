@@ -303,12 +303,12 @@ public:
         button(kClear, "CLEAR STEP", false, r.points[static_cast<unsigned>(step_)].value < 0);
         button(kDetails, "DETAILS");
     }
-    bool handle(const hal::ControlEvent& e)
+    bool handle(const hal::ControlEvent& e, bool shift)
     {
         using Kind = hal::ControlEvent::Kind;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            selected_ = std::clamp(selected_ + e.value, 0, std::max(0, total() - 1));
+            selected_ = std::clamp(selected_ + e.value * (shift ? kRows : 1), 0, std::max(0, total() - 1));
             return true;
         }
         const bool push = e.control == hal::Control::SelectorPush && e.kind == Kind::Press;
