@@ -15,12 +15,13 @@ namespace hal
 {
 struct StoragePaths
 {
-    std::string data;    // projects, samples, rendered audio (the unit: <stick>/driftos-data; desktop: XDG data)
+    std::string data;    // projects, samples, rendered audio (the unit: <stick>/data; desktop: XDG data)
     std::string config;  // machine settings, controller profiles
     std::string cache;   // plugin scan cache, waveform peaks, frozen tracks' working recordings (freeze/)
     std::string logs;
     std::string temp;
     std::string shared; // Plugins/, shared by every app on the stick (platform/shared/system/SharedFolder.h); "" = data
+    std::vector<std::string> older {}; // earlier data folders, read in place (platform/shared/system/OlderData.h)
 };
 
 struct Volume
@@ -57,12 +58,10 @@ public:
     }
     // Flushes everything written so far to the media (before power-off).
     virtual void syncAll() noexcept {}
-    // Check whether the launcher can take control of the boot volume for power-off.
-    virtual base::Result<void> checkStandby() { return {}; }
 };
 
 // The standby itself is no platform call: on the unit the boot menu that started the program switches it off once the
-// program has saved and quit (app/StandbyHandoff.h), so nothing here can cut the power with the stick still mounted.
+// program has saved and quit (app/StandbyHandoff.h). Without such a menu the program asks hal::Panel::switchOff.
 class Power
 {
 public:

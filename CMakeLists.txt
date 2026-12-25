@@ -83,6 +83,12 @@ if(APP_PLATFORM STREQUAL "imx6")
         COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
             "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-panel-usb.patch"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
+            "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-panel-power.patch"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
+            "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-panel-switch-off.patch"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
     )
     FetchContent_MakeAvailable(deck)
     set_property(DIRECTORY "${deck_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)

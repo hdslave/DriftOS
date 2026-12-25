@@ -27,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace services::store
 {
@@ -62,7 +63,9 @@ public:
     };
     explicit Resume(Config config);
 
-    StartupDecision atStartup(bool resumeEnabled);
+    // `folders`: where projects are now. A project of another path (another start menu names the stick or the data
+    // folder otherwise) is the one there with the same name and content.
+    StartupDecision atStartup(bool resumeEnabled, const std::vector<std::filesystem::path>& folders = {});
     base::Result<void> beginLoad(); // creates the guard
     void endLoad(bool ok);          // removes the guard; ok → starts the early-exit watch
     void settle();                  // ends the watch
@@ -96,6 +99,7 @@ public:
 
 private:
     base::Result<void> write(const Record& r) const;
+    std::filesystem::path projectNow(const Record& r, const std::vector<std::filesystem::path>& folders) const;
     std::filesystem::path quarantine(); // StartupDecision::setAside
 
     Config config_;

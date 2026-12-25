@@ -115,9 +115,11 @@ public:
     static std::optional<Header> readHeader(const std::filesystem::path& copy);
     // The CRC-32C of the bundle's manifest (0 when there is none): changes with every save that changes anything.
     static std::uint32_t stampOf(const std::filesystem::path& bundle);
-    // The copy of `name` when it holds edits made on `bundle` as it is now.
+    // The copy of `name` when it holds edits made on `bundle` as it is now. `before`: another path that the bundle had
+    // when the copy was written.
     static std::optional<std::filesystem::path> newerThan(const std::filesystem::path& folder, const std::string& name,
-                                                          const std::filesystem::path& bundle);
+                                                          const std::filesystem::path& bundle,
+                                                          const std::filesystem::path& before = {});
 
 private:
     struct Job;

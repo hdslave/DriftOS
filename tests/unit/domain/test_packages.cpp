@@ -384,8 +384,9 @@ TEST_CASE("packages: clearing imported settings survives repacking with the orig
     auto pkg = sp::readPackage(bytes.value());
     REQUIRE(pkg);
     CHECK(pkg->projectSidecar == foreign);
-    REQUIRE(pkg->project.prop("masterKey"));
-    CHECK(pkg->project.prop("masterKey")->s == "8B");
+    // What EMBER16 would read is not left at the old value.
+    CHECK(pkg->project.prop("masterKey") == nullptr);
+    CHECK(pkg->project.prop("sp16BusFx") == nullptr);
     auto reopened = sp::openPackageFile(saved->file, disk, disk / "Reopened.sixteen");
     REQUIRE(reopened);
     const auto& after = *reopened->project;
@@ -407,7 +408,7 @@ TEST_CASE("packages: clearing imported settings survives repacking with the orig
     CHECK_FALSE(stripped->project->scenes[0].tracks[0].send.postFader);
     CHECK(stripped->project->scenes[0].tracks[0].playback.stretch == model::StretchMode::Off);
 
-    // Once the stock content changes, the unverified copy cannot suppress the other app's fields.
+    // Once the stock content changes, the unverified copy is not used, and the other app's fields say the same.
     REQUIRE(pkg->project.prop("projectBpm"));
     for (auto& [key, value] : pkg->project.props)
         if (key == "projectBpm")
@@ -416,8 +417,8 @@ TEST_CASE("packages: clearing imported settings survives repacking with the orig
                                      {}, native);
     REQUIRE(edited);
     CHECK(edited->project->settings.tempo == 163);
-    CHECK(edited->project->settings.masterKey == 16);
-    CHECK(edited->project->scenes[0].tracks[0].send.postFader);
+    CHECK(edited->project->settings.masterKey == 0);
+    CHECK_FALSE(edited->project->scenes[0].tracks[0].send.postFader);
 }
 
 TEST_CASE("packages: DriftOS extras survive a stock re-save, but never a fingerprint mismatch", "[shared][packages]")

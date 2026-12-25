@@ -1,10 +1,25 @@
-/* The VHS launch transition's renderer (vhs.h, README.md): a recorded menu frame torn by a rolling tracking band,
- * then full tape static, drawn into an RGB565 surface each display refresh. */
-#include "vhs.h"
+/* DriftOS's own start animation (animation=vhs in its app.ini): the picture on the screen is recorded once and drawn with
+ * a worn tape's noise, torn by a rolling tracking band, for each refresh of the display. When the program is ready the
+ * tape breaks up into static, which fades over the program's first picture. DriftOS, AGPL-3.0-only. */
+#include "animation.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+enum
+{
+    TAPE_W = SCREEN_W,
+    TAPE_H = SCREEN_H,
+    SNOW_PERIOD = 8192
+};
+typedef struct
+{
+    uint16_t snow[3][SNOW_PERIOD + TAPE_W];
+    /* The low-bandwidth chroma trail is baked once. Under RF loss only luma survives. */
+    uint16_t colour[3][TAPE_H][TAPE_W], luma[TAPE_H][TAPE_W];
+} Tape;
+static Tape* tape;
 
 static int clamp8(int x)
 {
@@ -47,7 +62,8 @@ static void record_snow(Tape* t)
         memcpy(t->snow[i] + SNOW_PERIOD, t->snow[i], TAPE_W * sizeof(uint16_t));
 }
 
-void tape_record(Tape* t, const uint8_t* rgba)
+/* One 800x480 RGBA picture, its bottom line first */
+static void record(Tape* t, const uint8_t* rgba)
 {
     record_snow(t);
     unsigned rnd = 0xc94f2a17u;
@@ -100,12 +116,11 @@ static double loss_start(double ready_age)
 }
 static const double breakup = 0.30, snow_hold = 0.10, reveal = 0.54;
 
-int tape_opacity(double age, double ready_age)
+static int opacity(const Moment* m)
 {
-    if (ready_age < 0)
+    if (m->ready < 0)
         return 255;
-    const double start = loss_start(ready_age) + breakup + snow_hold;
-    const double u = (age - start) / reveal;
+    const double u = (m->age - (loss_start(m->ready) + breakup + snow_hold)) / reveal;
     if (u <= 0)
         return 255;
     if (u >= 1)
@@ -113,7 +128,7 @@ int tape_opacity(double age, double ready_age)
     return (int)(255 * (1 - u * u * (3 - 2 * u)) + 0.5);
 }
 
-void tape_frame_with_ready(const Tape* t, double age, double ready_age, uint16_t* pixels, int stride)
+static void play(const Tape* t, double age, double ready_age, uint16_t* pixels, int stride)
 {
     /* Two fields per NTSC frame. Adjacent lines belong to different head passes. */
     const int field = (int)(fmax(0.0, age) * 60000.0 / 1001.0);
@@ -189,8 +204,32 @@ void tape_frame_with_ready(const Tape* t, double age, double ready_age, uint16_t
     }
 }
 
-void tape_frame(const Tape* t, double age, uint16_t* pixels, int stride)
+static int open_tape(const Program* p)
 {
-    /* Age-only launchers follow the fast-boot sequence. */
-    tape_frame_with_ready(t, age, 0, pixels, stride);
+    uint8_t* before = calloc(1, (size_t) SCREEN_W * SCREEN_H * 4); /* black when it cannot be read */
+    (void) p;
+    tape = malloc(sizeof *tape);
+    if (tape && before)
+    {
+        (void) screen_capture(before);
+        record(tape, before);
+    }
+    free(before);
+    return tape && before ? 0 : -1;
 }
+
+static void draw(const Moment* m)
+{
+    int stride;
+    uint16_t* px = screen_draw(&stride);
+    if (px)
+        play(tape, m->age, m->ready, px, stride);
+    screen_show();
+}
+
+static void close_tape(void)
+{
+    free(tape), tape = NULL;
+}
+
+const Animation vhs_animation = {open_tape, draw, opacity, close_tape};

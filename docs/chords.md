@@ -41,7 +41,7 @@ Choose **CHORD PADS**, tap the set name and search by name, category or chord. P
 
 On a plug-in track, hold a pad or a key on the screen to sustain the audition. A new chord replaces the previous one. Releasing the previous pad leaves the new chord playing. A quick touchscreen tap plays a timed preview. The **Length** control sets the length written to the step.
 
-DriftOS has 12 built-in sets. The stick package adds all 272 pad sets from
+DriftOS has 12 built-in sets. The release ZIP adds all 272 pad sets from
 [Reverie 0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29)
 in three categories, **Reverie Original** (46), **Reverie Factory** (208) and **Reverie Mood** (18).
 Each matches Reverie’s 16-pad layout. The two progression banks use the default Neo Soul voicing
@@ -53,14 +53,14 @@ in C at octave 0, including the lifted pads 9–16. Mood uses transpose 0.
 | G major, A minor, C Dorian, F# Phrygian, D Lydian, C Mixolydian, E Locrian | Triads on 1–8 and the matching seventh chords on 9–16. Each half ends on the octave. |
 | Velvet, Afterglow, Suspended, Turnaround | Eight voicings each for soul, house, ambient and blues. Pads 9–16 are free for kept chords. |
 
-To add a set, create `Chords` beside `System` in the active library. On a fresh stick the file goes at `driftos-data/driftos/Chords/User.tsv`. Save it as UTF-8 with LF or CRLF line endings before launching DriftOS. The first line is `DriftOS Chords 1`. Each following line has a name, a category and exactly eight or sixteen pad fields separated by tabs. Each pad field has a symbol, root pitch class (0–11, C = 0, −1 for automatic) and 1–8 distinct MIDI pitches (0–127). Use ASCII punctuation. An empty symbol requests automatic naming.
+To add a set, create `Chords` beside `System` in the active library. On the stick the file goes at `data/driftos/Chords/User.tsv` (`driftos-data/driftos/Chords/User.tsv` up to 0.0.7). Save it as UTF-8 with LF or CRLF line endings before launching DriftOS. The first line is `DriftOS Chords 1`. Each following line has a name, a category and exactly eight or sixteen pad fields separated by tabs. Each pad field has a symbol, root pitch class (0–11, C = 0, −1 for automatic) and 1–8 distinct MIDI pitches (0–127). Use ASCII punctuation. An empty symbol requests automatic naming.
 
 ```text
 DriftOS Chords 1
 Example	Studio	C|0|48,52,55	Dm|2|50,53,57	Em|4|52,55,59	F|5|53,57,60	G|7|55,59,62	Am|9|57,60,64	Bdim|11|59,62,65	C|0|60,64,67
 ```
 
-Turn the selector or drag the list or scrollbar to scroll through the sets. Hold **SHIFT** and turn the selector to jump between categories. Search by set name, category or chord. The bundled Reverie bank is `driftos-system/Chords/MIDI.tsv`, uses the same format and is replaced by every update. A `MIDI.tsv` of your own beside `User.tsv` takes its place. Each file accepts up to 512 sets and 1 MiB. Malformed rows are skipped. Identical rows in both files are shown once. The project stores the resulting pitches and timing. It can play the steps without the bank. A stock project has four note fields a step, so the SP-16's own software plays the first four notes. SAVE AS PACKAGE keeps the other notes, STRUM and SAMPLE CHORD inside the `.tpkg`, and DriftOS restores them from there.
+Turn the selector or drag the list or scrollbar to scroll through the sets. Hold **SHIFT** and turn the selector to jump between categories. Search by set name, category or chord. The bundled Reverie bank is `apps/driftos/Chords/MIDI.tsv`, uses the same format and is replaced by every update. A `MIDI.tsv` of your own beside `User.tsv` takes its place. Each file accepts up to 512 sets and 1 MiB. Malformed rows are skipped. Identical rows in both files are shown once. The project stores the resulting pitches and timing. It can play the steps without the bank. A stock project has four note fields a step, so the SP-16's own software plays the first four notes. SAVE AS PACKAGE keeps the other notes, STRUM and SAMPLE CHORD inside the `.tpkg`, and DriftOS restores them from there.
 
 ## Instrument limits
 

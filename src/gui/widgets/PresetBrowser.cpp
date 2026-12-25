@@ -1,5 +1,6 @@
 #include "gui/widgets/PresetBrowser.h"
 
+#include "base/Names.h"
 #include "gui/core/Layout.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -362,6 +363,16 @@ void PresetBrowser::saveAs(std::string suggested)
     host->showDialog(std::move(d));
 }
 
+// What to add when a name went from the list and is still there: an earlier version's preset had it too
+// (presets::Root::older). It is the user's, so it stays.
+std::string PresetBrowser::olderNote(std::string_view name) const
+{
+    for (const auto& item : items_)
+        if (item.kind == PresetKind::User && base::sameName(item.name, name))
+            return ". An older " + item.name + " is in the list now";
+    return {};
+}
+
 void PresetBrowser::renameSelected()
 {
     const int it = selectedItem();
@@ -394,9 +405,9 @@ void PresetBrowser::renameSelected()
             toast("A preset named " + to + " exists");
         else if (r == Saved::Failed)
             toast(message.empty() ? std::string("Could not rename the preset") : message);
-        else
-            toast("Renamed to " + to);
         refresh();
+        if (r == Saved::Done)
+            toast("Renamed to " + to + (base::sameName(from, to) ? std::string() : olderNote(from)));
         if (r == Saved::Done)
             for (std::size_t i = 0; i < items_.size(); ++i)
                 if (items_[i].kind == PresetKind::User && items_[i].name == to)
@@ -426,11 +437,12 @@ void PresetBrowser::deleteSelected()
             if (items_[i].kind == PresetKind::User && items_[i].name == name)
                 index = static_cast<int>(i);
         std::string message;
-        if (index >= 0 && source_->remove(token_, static_cast<std::size_t>(index), message))
-            toast("Deleted " + name);
+        const bool deleted = index >= 0 && source_->remove(token_, static_cast<std::size_t>(index), message);
+        refresh();
+        if (deleted)
+            toast("Deleted " + name + olderNote(name));
         else
             toast(message.empty() ? std::string("Could not delete the preset") : message);
-        refresh();
     };
     host->showMessage(std::move(confirm));
 }

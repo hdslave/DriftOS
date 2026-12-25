@@ -60,6 +60,38 @@ TEST_CASE("preset files: save, list, read, replace, delete and rename in one fam
     CHECK_FALSE(lib.save("delay", "Empty", "", false).ok());
 }
 
+TEST_CASE("preset files: presets in an earlier version's folder are listed once and stay where they are", "[presets]")
+{
+    const auto dir = scratch("older");
+    const auto path = dir / "new", older = dir / "old";
+    const presets::PresetFiles before(older.string(), "effect", presets::PresetFiles::Folder::Plain);
+    REQUIRE(before.save("delay", "Both", "old both", false).value());
+    REQUIRE(before.save("delay", "Kept", "old kept", false).value());
+    const presets::PresetFiles lib({path.string(), older.string()}, "effect", presets::PresetFiles::Folder::Plain);
+    CHECK(lib.names("delay") == std::vector<std::string>{"Both", "Kept"});
+    CHECK_FALSE(fs::exists(path)); // reading makes no folder
+    CHECK(lib.read("delay", "Kept").value() == "old kept");
+
+    // Replaced, renamed and deleted in place: no second file of the same name can come up later.
+    CHECK_FALSE(lib.save("delay", "kept", "x", false).value());
+    REQUIRE(lib.save("delay", "Kept", "changed", true).value());
+    CHECK(before.read("delay", "Kept").value() == "changed");
+    REQUIRE(lib.rename("delay", "Kept", "Renamed").value());
+    CHECK(before.exists("delay", "Renamed"));
+    REQUIRE(lib.remove("delay", "Renamed").ok());
+    CHECK(before.names("delay") == std::vector<std::string>{"Both"});
+    CHECK_FALSE(fs::exists(path));
+
+    REQUIRE(lib.save("delay", "New", "new", false).value());
+    CHECK(fs::is_regular_file(path / "delay" / "p-New.preset"));
+    CHECK_FALSE(lib.rename("delay", "New", "both").value()); // an older one has it
+    // The same name in both places: the new one counts, and it is listed once.
+    const presets::PresetFiles only(path.string(), "effect", presets::PresetFiles::Folder::Plain);
+    REQUIRE(only.save("delay", "BOTH", "new both", false).value());
+    CHECK(lib.names("delay") == std::vector<std::string>{"BOTH", "New"});
+    CHECK(lib.read("delay", "Both").value() == "new both");
+}
+
 TEST_CASE("preset files: another family's, damaged and unknown files are refused; hashed folders", "[presets]")
 {
     const auto root = scratch("refuse");

@@ -163,6 +163,62 @@ TEST_CASE("lib.library: text search across every location, hidden names skipped;
     CHECK(resolveSamplePath("$Ext:Stick/deep/er/KICK.aiff", roots) == file); // the pool resolves the same strings
 }
 
+TEST_CASE("lib.library: a search leaves out project folders and the ones a location names", "[library][tree]")
+{
+    Fixture f;
+    const fs::path stick = f.tmp.dir() / "Stick";
+    for (const auto* file : {"kick 1.wav", "Music/data/kick 2.wav", "DATA/driftos/Samples/kick 3.wav", "apps/x/kick 4.wav",
+                             "Sets/Live.SIXTEEN/samples/kick 5.wav"})
+        writeSample(stick / file, 10);
+    services::library::Location location {"$Ext:Stick", stick, {}, true, true};
+    location.notSearched = {"apps", "data"};
+    f.library.addLocation(std::move(location));
+    CHECK(names(f.library.searchNow("kick")) == std::vector<std::string> {"kick 1.wav", "kick 2.wav"});
+    CHECK(f.library.listNow("$Ext:Stick", SortOrder::AToZ).size() == 5); // BROWSE still opens them
+}
+
+TEST_CASE("lib.library: the folders the library had before are listed, counted and searched with it",
+          "[library][tree][older-data]")
+{
+    libtest::TempDir tmp {"older"};
+    const auto now = tmp / "data", before = tmp / "driftos-data";
+    writeSample(before / "Samples" / "Drums" / "kick 1.wav", 10);
+    writeSample(before / "Samples" / "Drums" / "kick 2.wav", 20);
+    writeSample(before / "Samples" / "bass kick.wav", 10);
+    writeSample(before / "Recordings" / "take.wav", 10);
+    Workers workers {1};
+    SampleLibrary library {workers};
+    REQUIRE(library.setRoot(now, true, {before}).ok()); // a new folder: only System
+    library.addLocation({"$Ext:Stick", tmp.dir(), {}, true, true});
+
+    auto rows = library.listNow("", SortOrder::AToZ);
+    REQUIRE(names(rows) == std::vector<std::string> {"Library", "Stick"});
+    CHECK(SampleLibrary::countChildren(rows[0].file, true, rows[0].older) == 2);
+    CHECK(names(library.listNow("$Lib", SortOrder::AToZ)) == std::vector<std::string> {"Samples", "Recordings"});
+
+    // A name in both is the newer file, the one its reference means.
+    writeSample(now / "Samples" / "Drums" / "kick 2.wav", 99);
+    writeSample(now / "Samples" / "Drums" / "kick 3.wav", 10);
+    rows = library.listNow("$Lib/Samples", SortOrder::AToZ);
+    REQUIRE(names(rows) == std::vector<std::string> {"Drums", "bass kick.wav"});
+    CHECK(rows[0].file == now / "Samples" / "Drums");
+    CHECK(SampleLibrary::countChildren(rows[0].file, false, rows[0].older) == 3);
+    CHECK(rows[1].file == before / "Samples" / "bass kick.wav");
+    CHECK(rows[1].aliasPath == "$Lib/Samples/bass kick.wav");
+    rows = library.listNow("$Lib/Samples/Drums", SortOrder::ZToA);
+    REQUIRE(names(rows) == std::vector<std::string> {"kick 3.wav", "kick 2.wav", "kick 1.wav"});
+    CHECK(rows[1].frames == 99);
+    for (const auto& row : rows)
+    {
+        CHECK(library.resolve(row.aliasPath) == row.file);
+        CHECK(library.aliasPathOf(row.file) == row.aliasPath);
+        CHECK_FALSE(library.isReadOnly(row.file));
+    }
+    library.removeLocation("$Ext:Stick");
+    const auto found = library.searchNow("kick");
+    CHECK(names(found) == std::vector<std::string> {"bass kick.wav", "kick 1.wav", "kick 2.wav", "kick 3.wav"});
+}
+
 TEST_CASE("lib.library: removable volumes come and go; read-only roots", "[library][tree]")
 {
     Fixture f;
