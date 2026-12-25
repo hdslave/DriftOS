@@ -292,14 +292,17 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
 TEST_CASE("scanner: a check that did not finish is repeated once at the next start", "[plugin][scan]")
 {
     TempDir t;
-    const std::string folder = t.path + "/Plugins", file = folder + "/synth.clap", trouble = t.path + "/trouble";
+    const std::string folder = t.path + "/Plugins", file = folder + "/synth.clap";
     fs::create_directories(folder);
     fs::copy_file(plugintest::exampleSynth(), file);
-    auto o = options(t);
-    o.probeExe = "/bin/sh"; // the probe, unless there is trouble
-    o.probeArgs = {"-c", "[ ! -e '" + trouble + "' ] || kill -SEGV $$; exec '" + CLAP_PROBE_TOOL + "' " + kProbeFlag + " \"$@\"",
-                   "probe"};
+    bool trouble = false;
     const auto start = [&](std::size_t probes) { // an app start; true: the plug-in can be used
+        auto o = options(t);
+        if (trouble) // a probe that dies. (Under qemu the shell does not even start, which is as good)
+        {
+            o.probeExe = "/bin/sh";
+            o.probeArgs = {"-c", "kill -SEGV $$", "probe"};
+        }
         Scanner s(o);
         (void) s.loadCache(); // none before the first start
         s.scanAll({folder});
@@ -309,18 +312,18 @@ TEST_CASE("scanner: a check that did not finish is repeated once at the next sta
     };
     const auto touch = [&] { fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(5)); };
 
-    std::ofstream(trouble).put('1');
+    trouble = true;
     CHECK_FALSE(start(1));
-    fs::remove(trouble);
+    trouble = false;
     CHECK(start(1));
     CHECK(start(0));
 
     // Failed twice: not tried at every start, a plug-in that hangs would hold each one up. A new file is.
     touch();
-    std::ofstream(trouble).put('1');
+    trouble = true;
     CHECK_FALSE(start(1));
     CHECK_FALSE(start(1));
-    fs::remove(trouble);
+    trouble = false;
     CHECK_FALSE(start(0));
     touch();
     CHECK(start(1));
