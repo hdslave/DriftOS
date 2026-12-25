@@ -61,8 +61,10 @@ fs::path scratch(const std::string& name)
 // The Frame and Track areas on one bus, as the app registers them.
 struct Rig
 {
-    explicit Rig(const fs::path& lib, edit::CommandBus* external = nullptr, app::Document* doc = nullptr)
-        : samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }, doc ? doc->bootUsbRoot() : fs::path {})
+    explicit Rig(const fs::path& lib, edit::CommandBus* external = nullptr, app::Document* doc = nullptr,
+                 std::shared_ptr<const app::SavePlace> place = {})
+        : samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }, doc ? doc->bootUsbRoot() : fs::path {}, {},
+                  std::move(place))
     {
         ctx.bus = external != nullptr ? external : &own;
         ctx.samples = &samples;
@@ -2452,6 +2454,47 @@ TEST_CASE("live take: recordings and named sample copies go in the sampler's fol
     CHECK(ref->path == "$Ext:DriftOSSamples/Recordings/USB COPY.wav");
     CHECK_FALSE(fs::exists(stick / "Samples"));
     CHECK_FALSE(fs::exists(lib / "Recordings")); // no second folder for the same thing
+}
+
+TEST_CASE("live take: without SAVE TO's stick no recording starts, and a stick pulled meanwhile loses no take",
+          "[save-to]")
+{
+    const auto root = scratch("save-to");
+    const auto emmc = root / "emmc", inside = emmc / "sp16boot", stick = root / "usb1";
+    const auto lib = inside / "data" / "driftos";
+    fs::create_directories(stick);
+    bool in = false;
+    const auto place = std::make_shared<const app::SavePlace>(inside, [&] {
+        std::vector<hal::Volume> all {{"internal", "INTERNAL", emmc.string(), "vfat"}};
+        if (in)
+            all.push_back({"sda1", "STICK", stick.string(), "vfat", true});
+        return all;
+    }, [] { return false; }, stick);
+    app::Document::Config cfg;
+    cfg.dataDir = lib;
+    cfg.bootUsbRoot = inside;
+    cfg.place = place;
+    cfg.resume = false;
+    cfg.autosave = false;
+    app::Document doc(cfg);
+    (void) doc.start(0);
+    Rig r(lib, &doc.bus(), &doc, place);
+    CHECK_FALSE(r.cmd("live.arm", 0, 1));
+    CHECK_FALSE(r.cmd("sampling.record", 1, 0));
+    in = true;
+    CHECK(r.cmd("live.arm", 0, 1));
+    REQUIRE(r.cmd("live.disarm", 0, 1));
+    r.sampleTake(0, 1);
+    const auto name = fs::path("PIONEER DJ SAMPLER") / "Samples" / "Recordings" / "REC S01 T02 001.wav";
+    CHECK(fs::is_regular_file(stick / name));
+    CHECK_FALSE(fs::exists(inside / "PIONEER DJ SAMPLER"));
+    in = false; // pulled while the next one is recorded
+    r.sampleTake(0, 2);
+    const auto kept = inside / "PIONEER DJ SAMPLER" / "Samples" / "Recordings" / "REC S01 T03 001.wav";
+    CHECK(fs::is_regular_file(kept));
+    const auto* ref = r.bus().project().sample(r.track(0, 2).playback.sample);
+    REQUIRE(ref != nullptr);
+    CHECK(ref->path == "$Ext:DriftOSInternalSamples/Recordings/REC S01 T03 001.wav");
 }
 
 TEST_CASE("live take: SAVE RECORDING under the take's own name keeps its file; another name writes and loads a copy")

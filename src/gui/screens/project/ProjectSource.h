@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace gui::screens
@@ -45,9 +46,10 @@ enum class ProjectSort : std::uint8_t
 void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool reverse = false);
 enum class SaveTarget : std::uint8_t
 {
-    Save,   // the current file (an unsaved project takes `name`)
-    SaveAs, // `name` in the projects folder
-    SaveTo  // `name` on an external location (SAVE TO USB, PRJ-060)
+    Save,    // the current file (an unsaved project takes `name`)
+    SaveAs,  // `name` in the projects folder
+    SaveTo,  // `name` on an external location (SAVE TO USB, PRJ-060)
+    Internal // `name` on the internal storage, whatever SAVE TO says: offered when saveProblem() has something to say
 };
 
 enum class PackageTarget : std::uint8_t
@@ -80,6 +82,8 @@ public:
         return {};
     }
     virtual void chooseUsbTarget(int index) { (void)index; }
+    // Why nothing can be saved where UTILITY's SAVE TO points, and INTERNAL would do: no USB stick is in. Empty: it can.
+    virtual std::string saveProblem() { return {}; }
     // PRJ-004 (UTF-8 in): empty = valid, else the reason in UI wording.
     virtual std::string validateName(std::string_view utf8) const = 0;
     // Why the open project may not be replaced now (CREATE NEW, OPEN): a take still armed, recording or finishing.
@@ -94,6 +98,12 @@ public:
     // The project has takes not saved yet. Replacing it leaves their files in Recordings/.
     virtual bool unsavedTakes() const { return false; }
     virtual void create(const std::string& name, std::function<void(bool ok, std::string error)> done) = 0;
+    // The same, in SaveAs's place or in Internal's.
+    virtual void createIn(SaveTarget target, const std::string& name, std::function<void(bool ok, std::string error)> done)
+    {
+        (void)target;
+        create(name, std::move(done));
+    }
     virtual void open(const ProjectEntry&, std::function<void(float)> progress,
                       std::function<void(bool ok, std::string message, std::vector<std::string> missing)> done) = 0;
     // `done`: why it failed, or, when it saved, what the user should know (empty: nothing; the screen shows "Saved").

@@ -13,6 +13,7 @@
 // detach() before the engine goes. Message thread only.
 #pragma once
 
+#include "app/SavePlace.h"
 #include "model/SliceTable.h"
 #include "model/Track.h"
 #include "services/library/PreviewService.h"
@@ -24,6 +25,8 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace app
@@ -35,11 +38,19 @@ class SampleHost
 public:
     SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
                std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot = {},
-               std::vector<std::filesystem::path> olderLibraries = {});
+               std::vector<std::filesystem::path> olderLibraries = {}, std::shared_ptr<const SavePlace> place = {});
     ~SampleHost();
+    // Where new files go (SAVE TO, app/SavePlace.h). Empty while the stick they go to is out.
     const std::filesystem::path& samplesDirectory() const noexcept { return samplesFolder_; }
     std::filesystem::path recordingsDirectory() const;
     const std::filesystem::path& rendersDirectory() const noexcept { return rendersFolder_; } // RENDER AUDIO
+    // Why nothing can be saved there now (empty: it can). Asked before a write: it looks for the stick, and the folders
+    // above are right after it.
+    std::string cannotSave();
+    // For a take whose stick went out while it was recorded: the Recordings folder of the internal storage.
+    std::filesystem::path recordingsInside() const;
+    // The folders above, after SAVE TO or the sticks changed.
+    void followPlace();
     // On the unit the data root is the boot stick's data/driftos (an older menu's: driftos-data/driftos) under another
     // name, for as long as this app runs. A path that something else keeps (a plug-in's file) is the stick's own; here
     // it is the library's again. Any other path stays as it is.
@@ -77,11 +88,14 @@ public:
 
 private:
     void installSlices(int scene, int track);
+    void addOwnLocations();
     void exchange(int scene, int a, int b); // EngineSync's exchange hook: the two tracks' slots and slice tables move
 
     std::filesystem::path library_;
     std::filesystem::path bootUsbRoot_;
-    std::filesystem::path samplesFolder_, rendersFolder_; // the boot stick's, else the library's
+    std::shared_ptr<const SavePlace> place_; // never null
+    std::optional<std::filesystem::path> saveRoot_;       // the place's root that the two below are in
+    std::filesystem::path samplesFolder_, rendersFolder_; // SAVE TO's, else the library's
     std::filesystem::path stickLibrary_; // the data root by its place on the boot stick; empty: it is not there
     std::function<std::filesystem::path()> bundle_;
     base::threads::ThreadMap threadMap_;

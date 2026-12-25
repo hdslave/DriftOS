@@ -622,6 +622,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             return {};
         return sh.ctx.samples->recordingsDirectory();
     }
+    // A recording or an edit makes a file. Where SAVE TO's stick is missing it does not start, and says why.
+    bool nowhereToSave() const
+    {
+        const auto why = sh.ctx.samples != nullptr ? sh.ctx.samples->cannotSave() : std::string();
+        if (! why.empty())
+            sh.toast(why);
+        return ! why.empty();
+    }
 
     // A live take's file, named as the stock unit's LIVE SAMPLING names its takes: bpm<tempo>_<length>_<n>.wav, the
     // tempo rounded to a whole BPM (120.3 → 120, 121.5 → 122), the length Qbeat (1/4 beat), Hbeat (1/2 beat), 1beat …
@@ -810,7 +818,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     fs::path writeTake(int scene, int track, std::int64_t from, std::int64_t frames, int channels,
                        const cap::FinishedTake* live = nullptr, int side = 0)
     {
-        const auto dir = recordings();
+        // The stick may have gone out since the recording started. The take is not lost for that.
+        const bool inside = sh.ctx.samples != nullptr && ! sh.ctx.samples->cannotSave().empty();
+        const auto dir = inside ? sh.ctx.samples->recordingsInside() : recordings();
         if (dir.empty() || frames <= 0)
             return {};
         std::error_code ec;
@@ -837,6 +847,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         });
         if (ok && live != nullptr && ! writeTempo(file, static_cast<double>(live->bpm), frames, hub->sampleRate, true))
             sh.toast("Take recorded without tempo data");
+        if (ok && inside)
+            sh.toast("No USB stick: the take is on INTERNAL");
         return ok ? file : fs::path {};
     }
 
@@ -1320,6 +1332,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const base::SceneIndex scene {slot.scene};
         const base::TrackIndex track {t};
         auto& samples = *sh.ctx.samples;
+        if (nowhereToSave())
+            return false;
         auto buffer = lib::SampleHandle::retain(samples.tracks().current(scene, track));
         const auto dir = recordings();
         if (! buffer || dir.empty() || slot.length <= 0 || samples.tracks().loading(scene, track))
@@ -1441,6 +1455,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             sh.toast("The last edit is still being written");
             return false;
         }
+        if (nowhereToSave())
+            return false;
         scene &= base::kScenes - 1;
         track &= base::kTracks - 1;
         const auto dir = op == Edit::Save ? savedSelections() : recordings();
@@ -2007,6 +2023,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const base::SceneIndex scene {slot.scene};
         const base::TrackIndex track {t};
         auto sample = lib::SampleHandle::retain(samples.tracks().current(scene, track));
+        if (nowhereToSave())
+            return;
         const auto dir = recordings();
         const auto start = slot.margin + nudge;
         if (! sample || start < 0 || slot.length > sample->frames - start || dir.empty())
@@ -2494,7 +2512,7 @@ void registerSampling(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("sampling.record", [part](const gui::UiCommand& c) {
-        if (part->takeBusy() || part->takeEnded() || ! part->ready())
+        if (part->takeBusy() || part->takeEnded() || ! part->ready() || part->nowhereToSave())
             return false;
         if (part->sh.auditionTrack >= 0) // it would sound through the take, and into it with RESAMPLE
         {
@@ -2627,7 +2645,7 @@ void registerSampling(UiRouter& r, Shared& sh)
         const int scene = c.a & (base::kScenes - 1), track = c.b & (base::kTracks - 1);
         const auto t = static_cast<std::size_t>(track);
         if (part->overdubActive(track) || (part->overdubBuilding && part->overdubTrack == track) || part->takeBusy() ||
-            ! part->ready())
+            ! part->ready() || part->nowhereToSave())
             return false;
         const int input = part->liveSources[t];
         if (part->otherPairBusy(track, input))

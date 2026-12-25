@@ -19,8 +19,10 @@ namespace stick = base::stick;
 
 SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
                        std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot,
-                       std::vector<std::filesystem::path> olderLibraries)
-    : library_(std::move(library)), bootUsbRoot_(std::move(bootUsbRoot)), bundle_(std::move(bundle)), threadMap_(threads),
+                       std::vector<std::filesystem::path> olderLibraries, std::shared_ptr<const SavePlace> place)
+    : library_(std::move(library)), bootUsbRoot_(std::move(bootUsbRoot)),
+      place_(place ? std::move(place) : std::make_shared<const SavePlace>(bootUsbRoot_)), bundle_(std::move(bundle)),
+      threadMap_(threads),
       sliceSettings_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesSent_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesValid_(static_cast<std::size_t>(base::kScenes * base::kTracks), false)
@@ -34,16 +36,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     workers_ = std::make_unique<lib::Workers>(libraryThreads);
     pool_ = std::make_unique<lib::SamplePool>(*workers_);
     browser_ = std::make_unique<lib::SampleLibrary>(*workers_);
-    if (! bootUsbRoot_.empty())
-    {
-        samplesFolder_ = stick::player(bootUsbRoot_, stick::kSamples);
-        rendersFolder_ = stick::player(bootUsbRoot_, stick::kRenders);
-    }
-    else if (! library_.empty())
-    {
-        samplesFolder_ = library_ / stick::kSamples;
-        rendersFolder_ = library_ / stick::kRenders;
-    }
+    followPlace();
     if (! library_.empty())
         if (auto r = browser_->setRoot(library_, ! bootUsbRoot_.empty(), std::move(olderLibraries)); ! r)
             APP_LOG_WARN("samples", "library %s: %s", library_.string().c_str(), r.error().message.c_str());
@@ -54,12 +47,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
             if (const auto data = bootUsbRoot_ / folder / library_.filename();
                 stickLibrary_.empty() && std::filesystem::equivalent(data, library_, ec) && data != library_)
                 stickLibrary_ = data;
-        // An alias keeps its folder for good, so the references of every earlier version still resolve: $Lib is the
-        // data directory, $Ext:DriftOSBootSamples the stick's own Samples folder. BROWSE shows those that exist.
-        browser_->addLocation({"$Ext:DriftOSSamples", samplesDirectory(), "USB SAMPLES", false, false});
-        browser_->addLocation({"$Ext:DriftOSRenders", rendersDirectory(), "USB RENDERS", false, false});
-        browser_->addLocation(
-            {"$Ext:DriftOSBootSamples", stick::listed(bootUsbRoot_, stick::kSamples), "OLDER USB SAMPLES", false, false});
+        addOwnLocations();
     }
     auto roots = browser_->roots();
     roots.library = library_;
@@ -67,6 +55,54 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     pool_->onReplaced = [t = tracks_.get()](const dsp::SampleBuffer* o, const dsp::SampleBuffer* n)
     { t->replace(o, n); };
     preview_ = std::make_unique<lib::PreviewService>(*pool_, *workers_, base::kEngineRate);
+}
+
+// An alias keeps its folder for good, so the references of every earlier version still resolve: $Lib is the data
+// directory, $Ext:DriftOSBootSamples the stick's own Samples folder. The stick's are the stick's and the internal
+// storage's are its own whichever of the two DriftOS was started from, so a project finds its samples from both. BROWSE
+// shows those that exist.
+void SampleHost::addOwnLocations()
+{
+    const auto& usb = place_->stickRoot();
+    browser_->addLocation({"$Ext:DriftOSSamples", stick::player(usb, stick::kSamples), "USB SAMPLES", false, false});
+    browser_->addLocation({"$Ext:DriftOSRenders", stick::player(usb, stick::kRenders), "USB RENDERS", false, false});
+    browser_->addLocation(
+        {"$Ext:DriftOSBootSamples", stick::listed(usb, stick::kSamples), "OLDER USB SAMPLES", false, false});
+    if (! place_->offered())
+        return;
+    const auto& inside = place_->inside();
+    browser_->addLocation(
+        {"$Ext:DriftOSInternalSamples", stick::player(inside, stick::kSamples), "INTERNAL SAMPLES", false, false});
+    browser_->addLocation(
+        {"$Ext:DriftOSInternalRenders", stick::player(inside, stick::kRenders), "INTERNAL RENDERS", false, false});
+}
+
+void SampleHost::followPlace()
+{
+    if (bootUsbRoot_.empty())
+    {
+        samplesFolder_ = library_.empty() ? library_ : library_ / stick::kSamples;
+        rendersFolder_ = library_.empty() ? library_ : library_ / stick::kRenders;
+        return;
+    }
+    const auto root = place_->root();
+    if (saveRoot_ == root)
+        return; // the folders' names are read from the disk
+    saveRoot_ = root;
+    samplesFolder_ = root.empty() ? root : stick::player(root, stick::kSamples);
+    rendersFolder_ = root.empty() ? root : stick::player(root, stick::kRenders);
+}
+
+std::string SampleHost::cannotSave()
+{
+    if (place_->offered())
+        followPlace();
+    return std::string(place_->problem());
+}
+
+std::filesystem::path SampleHost::recordingsInside() const
+{
+    return place_->insideReady() ? stick::player(place_->inside(), stick::kSamples) / "Recordings" : std::filesystem::path {};
 }
 
 std::filesystem::path SampleHost::recordingsDirectory() const
@@ -225,6 +261,8 @@ bool SampleHost::setVolumes(std::vector<lib::Location> volumes, const model::Pro
 {
     if (! browser_->setRemovable(std::move(volumes)))
         return false;
+    if (place_->startedInside()) // another stick can name its folders in other letters
+        addOwnLocations();
     auto roots = browser_->roots();
     roots.library = library_;
     roots.bundle = tracks_->roots().bundle;

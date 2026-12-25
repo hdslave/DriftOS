@@ -53,7 +53,7 @@ public:
     };
 
     explicit UserPresets(presets::Root root) : files_(std::move(root), std::string(kIdMember)) {}
-    const std::string& root() const noexcept { return files_.root(); }
+    std::string root() const { return files_.root(); }
     const presets::PresetFiles& files() const noexcept { return files_; }
 
     // Why `name` cannot be a preset name ("" = it can).

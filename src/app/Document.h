@@ -25,6 +25,7 @@
 // another save, create, shutdown, standby, a file operation) first waits for a save in flight.
 #pragma once
 
+#include "app/SavePlace.h"
 #include "base/Result.h"
 #include "base/os/File.h"
 #include "base/threads/ThreadMap.h"
@@ -59,6 +60,7 @@ public:
         const base::threads::ThreadMap* threads = nullptr;
         std::filesystem::path bootUsbRoot {};
         std::vector<std::filesystem::path> olderData {}; // hal::StoragePaths::older
+        std::shared_ptr<const SavePlace> place {}; // SAVE TO; null: bootUsbRoot, else the data folder
     };
 
     explicit Document(Config config);
@@ -114,7 +116,8 @@ public:
     // Writes every chunk to `bundle` and makes it the document's file (SAVE AS; SAVE of a never-saved project).
     base::Result<void> saveAs(const std::filesystem::path& bundle);
     // CREATE NEW (PRJ-002): a new default project, saved at once as `bundle`.
-    base::Result<void> create(const std::filesystem::path& bundle);
+    // `volume`: the stick it is made on, when that can come out while DriftOS runs.
+    base::Result<void> create(const std::filesystem::path& bundle, std::optional<UsbVolume> volume = {});
     // The document's bundle was renamed on disk: the document, the autosave and the resume state follow it.
     void moved(const std::filesystem::path& bundle);
     // Leaving: unsaved changes go to the autosave copy, the resume state keeps the selection, the watch ends.
@@ -166,9 +169,13 @@ public:
     const std::filesystem::path& dataDir() const noexcept { return config_.dataDir; }
     const std::filesystem::path& bootUsbRoot() const noexcept { return config_.bootUsbRoot; }
     const std::vector<std::filesystem::path>& olderData() const noexcept { return config_.olderData; }
-    // Where new projects go.
-    std::filesystem::path projectsDir() const { return projectFolders().front(); }
-    // projectsDir(), then the folders earlier versions used on the stick: read and saved to in place, never moved.
+    // Where new projects go. Empty: to a stick that is not in (SavePlace::problem()). On a stick that can come out
+    // while DriftOS runs a new project is a USB project: placeVolume().
+    std::filesystem::path projectsDir() const;
+    std::optional<UsbVolume> placeVolume() const;
+    const SavePlace& place() const noexcept { return *place_; }
+    // The folders of this session's own disk and of the internal storage, with those that earlier versions used: read
+    // and saved to in place, never moved.
     std::vector<std::filesystem::path> projectFolders() const;
     static bool isIn(const std::filesystem::path& bundle, const std::vector<std::filesystem::path>& folders);
     // The data folder's own, on every kind of set-up.
@@ -200,7 +207,9 @@ private:
     void imported(TemporaryFolder folder, std::filesystem::path bundle);
 
     Config config_;
+    std::shared_ptr<const SavePlace> place_; // never null
     std::vector<std::filesystem::path> stickProjects_; // the boot stick's, as it lists them; empty: no boot stick
+    std::filesystem::path insideProjects_;             // the internal storage's; empty: SAVE TO is not offered
     edit::CommandBus bus_;
     services::store::Resume resume_;
     // An import not saved yet, until it is or another project is open. It outlives the autosave, which reads it.

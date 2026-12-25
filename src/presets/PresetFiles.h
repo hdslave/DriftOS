@@ -29,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -38,12 +39,24 @@
 
 namespace presets
 {
-// New presets go to `path` ("" = none can be saved). `older`, the place an earlier version kept them, is read too, and
-// a preset there is replaced, renamed and deleted where it is.
+// New presets go to `path` ("" = none can be saved). `others`, such as the place an earlier version kept them, are read
+// too, in this order, and a preset there is replaced, renamed and deleted where it is. `missing`: why `path` is "".
+struct Places
+{
+    std::string path;
+    std::vector<std::string> others {};
+    std::string missing {};
+};
+// The places, or a function that says where they are now.
 struct Root
 {
-    Root(std::string newer = {}, std::string old = {}) : path(std::move(newer)), older(std::move(old)) {}
-    std::string path, older;
+    Root(std::string newer = {}, std::string old = {})
+        : now([at = Places {std::move(newer), old.empty() ? std::vector<std::string> {} : std::vector {std::move(old)}}]
+              { return at; })
+    {
+    }
+    explicit Root(std::function<Places()> places) : now(std::move(places)) {}
+    std::function<Places()> now;
 };
 
 class PresetFiles
@@ -63,9 +76,10 @@ public:
         : root_(std::move(root)), idMember_(std::move(idMember)), folder_(folder)
     {
     }
-    const std::string& root() const noexcept { return root_.path; }
+    std::string root() const { return root_.now().path; }
     const std::string& idMember() const noexcept { return idMember_; }
-    bool usable() const noexcept { return ! root_.path.empty(); }
+    bool usable() const { return ! root().empty(); }
+    std::string missing() const { return root_.now().missing; } // why it is not usable(); empty: there is no reason to give
 
     // Why `name` cannot be a preset name ("" = it can).
     static std::string nameError(std::string_view name);
@@ -73,7 +87,7 @@ public:
     static bool sameName(std::string_view a, std::string_view b) noexcept;
 
     // The family's folder under the root's path.
-    std::string folderOf(const std::string& family) const { return folderIn(root_.path, family); }
+    std::string folderOf(const std::string& family) const { return folderIn(root(), family); }
     // The names of the family's presets, sorted (ASCII case ignored, then byte order); files whose name breaks the
     // rule are left out.
     std::vector<std::string> names(const std::string& family) const;
@@ -98,8 +112,9 @@ public:
 
 private:
     std::string folderIn(const std::string& root, const std::string& family) const;
-    // The folder that holds preset `name`: folderOf(), or the older place's when only that one has it.
+    // The folder that holds preset `name`: folderOf(), or the first other place's that has it when that one has not.
     std::string folderWith(const std::string& family, const std::string& name) const;
+    std::string noFolder() const; // the message
 
     Root root_;
     std::string idMember_;

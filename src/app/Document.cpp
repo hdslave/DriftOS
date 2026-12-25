@@ -79,9 +79,12 @@ Document::Document(Config config)
                        .threads = config_.threads,
                        .recordUntitled = [this] { return resume_.recordUntitled(); }})
 {
+    place_ = config_.place ? config_.place : std::make_shared<const SavePlace>(config_.bootUsbRoot);
     if (const auto& stick = config_.bootUsbRoot; ! stick.empty())
         stickProjects_ = {base::stick::player(stick, base::stick::kProjects),
                           base::stick::listed(stick, base::stick::kProjects)};
+    if (place_->offered())
+        insideProjects_ = base::stick::player(place_->inside(), base::stick::kProjects);
     bus_.history().setMaxEntries(edit::UndoStack::kAppMaxEntries);
     autosave_.setEnabled(config_.autosave);
     autosave_.onWritten = [this](const base::Result<void>& r)
@@ -199,8 +202,29 @@ std::vector<fs::path> Document::projectFolders() const
     if (! folders.empty())
         for (const auto& data : config_.olderData)
             folders.push_back(data / base::stick::kProjects);
+    if (! place_->startedInside() && ! insideProjects_.empty())
+        folders.push_back(insideProjects_);
     folders.push_back(dataProjectsDir());
     return folders;
+}
+
+fs::path Document::projectsDir() const
+{
+    const auto root = place_->root();
+    if (root == place_->session()) // also without a start menu: both are empty
+        return projectFolders().front();
+    return root.empty() ? root : base::stick::player(root, base::stick::kProjects);
+}
+
+std::optional<Document::UsbVolume> Document::placeVolume() const
+{
+    const auto stick = place_->now().stick;
+    if (! stick)
+        return std::nullopt;
+    UsbVolume volume {stick->mountPoint, std::nullopt};
+    if (auto directory = base::os::OpenDirectory::open(stick->mountPoint))
+        volume.identity = directory->identity();
+    return volume;
 }
 
 bool Document::isIn(const fs::path& bundle, const std::vector<fs::path>& folders)
@@ -293,7 +317,10 @@ std::vector<std::string> Document::start(double nowMs)
     std::error_code ec;
     if (config_.bootUsbRoot.empty()) // on the stick the first save makes it
         fs::create_directories(projectsDir(), ec);
-    for (const auto& folder : projectFolders())
+    auto folders = projectFolders();
+    if (auto place = projectsDir(); ! place.empty() && std::ranges::find(folders, place) == folders.end())
+        folders.push_back(std::move(place)); // the stick, for a DriftOS started inside
+    for (const auto& folder : folders)
         store::AtomicWriter::recoverLeftovers(folder); // a save the last session did not finish
     for (const auto& copies : {systemDir() / "autosave", systemDir() / "autosave" / "untitled"})
         store::AtomicWriter::recoverLeftovers(copies); // cut off while it replaced a copy
@@ -530,10 +557,20 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     job->bundle = as ? bundle : bundle_;
     if (job->bundle.empty()) // never saved: Projects/<name>.sixteen, a free name
     {
-        job->bundle = projectsDir() / (name_ + ".sixteen");
+        const auto folder = projectsDir();
+        if (folder.empty())
+        {
+            const auto why = place_->problem(); // empty: it has just come back
+            return base::Result<void>::failure(why.empty() ? "Try again" : std::string(why));
+        }
+        job->bundle = folder / (name_ + ".sixteen");
         for (int n = 2; fs::exists(job->bundle); ++n)
-            job->bundle = projectsDir() / (name_ + " " + std::to_string(n) + ".sixteen");
+            job->bundle = folder / (name_ + " " + std::to_string(n) + ".sixteen");
+        if ((volume = placeVolume()))
+            job->as = as = true;
     }
+    if (! insideProjects_.empty() && job->bundle.parent_path() == insideProjects_ && ! place_->insideReady())
+        return base::Result<void>::failure(SavePlace::kInsideGone);
     job->volume = as ? std::move(volume) : usbVolume_;
     job->writeBundle = job->bundle;
     job->openBundle = sourceBundle();
@@ -717,27 +754,43 @@ void Document::startSave()
         job_->run(resume_); // no thread: written here, finished by the next frame()
 }
 
-base::Result<void> Document::create(const fs::path& bundle)
+base::Result<void> Document::create(const fs::path& bundle, std::optional<UsbVolume> volume)
 {
     waitForSave();
     using R = base::Result<void>;
     if (fileEditInProgress_)
         return R::failure("A file operation is still in progress");
+    auto written = bundle;
+    std::optional<base::os::OpenDirectory> held; // the write stays on this stick if another one takes its place
+    if (volume)
+    {
+        auto directory = openUsbVolume(*volume);
+        if (! directory)
+            return directory.error();
+        written = onUsb(directory.value(), *volume, bundle);
+        if (written.empty())
+            return R::failure("The project is outside the selected USB folder");
+        held.emplace(std::move(directory).value());
+    }
     std::error_code ec;
-    if (fs::exists(bundle, ec) || ec)
+    if (fs::exists(written, ec) || ec)
         return R::failure("Cannot create the project at this path", bundle.string());
     auto project = model::newProject();
-    if (auto saved = store::saveBundle(*project, bundle); ! saved)
+    if (auto saved = store::saveBundle(*project, written); ! saved)
         return saved;
+    auto manifest = volume ? store::bundleManifestId(written) : std::string {};
+    if (volume)
+        if (const auto still = openUsbVolume(*volume); ! still)
+            return still.error();
     protection_ = {};
     unread_ = {};
     unreadFiles_.reset();
     restored({});
     unknownValues_ = {};
     selection_ = {};
-    target(bundle);
+    target(bundle, std::move(volume), std::move(manifest));
     bus_.replaceProject(std::move(project));
-    (void) resume_.markLoaded(bundle_, selection_);
+    (void) resume_.markLoaded(bundle_, selection_, {}, usbManifest_);
     return {};
 }
 

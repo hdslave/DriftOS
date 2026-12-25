@@ -184,7 +184,9 @@ FxPresetSource::Saved FxPresetSource::save(std::uint64_t token, const std::strin
         return plugin_->save(pluginToken_, name, replace, message);
     if (! files_.usable())
     {
-        message = "No data drive to save presets on";
+        message = files_.missing();
+        if (message.empty())
+            message = "No data drive to save presets on";
         return Saved::Failed;
     }
     const auto& s = domain::fxSlotOf(bus_.project(), slot_, scene_, track_);

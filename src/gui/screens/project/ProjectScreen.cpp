@@ -211,6 +211,21 @@ void savePackageToChosenUsb(ScreenHost& shell, const std::string& name)
             });
 }
 
+// Goes on with `target`. Where UTILITY's SAVE TO points to a stick that is not in, it says so and offers INTERNAL.
+void withPlace(ScreenHost& shell, std::string_view title, SaveTarget target, std::function<void(SaveTarget)> go)
+{
+    auto why = projectSource(&shell).saveProblem();
+    if (why.empty())
+        return go(target);
+    message(shell, glyph::Kind::Caution, std::string(title), {std::move(why), "Save this project on INTERNAL?"},
+            {{"CANCEL", ButtonStyle::Plain}, {"SAVE TO INTERNAL", ButtonStyle::Primary}}, -1,
+            [go = std::move(go)](int b)
+            {
+                if (b == 1)
+                    go(SaveTarget::Internal);
+            });
+}
+
 // SAVE TO USB: no stick says why, one stick saves there, several ask which one first.
 void saveToUsb(ScreenHost& shell, const std::string& name, bool package = false)
 {
@@ -248,7 +263,8 @@ void saveAs(ScreenHost& shell, std::string proposal)
                    if (button == 2)
                        saveToUsb(shell, name);
                    else if (button == 1)
-                       saveChecked(shell, SaveTarget::SaveAs, name);
+                       withPlace(shell, "SAVE AS", SaveTarget::SaveAs,
+                                 [&shell, name](SaveTarget target) { saveChecked(shell, target, name); });
                });
 }
 
@@ -275,16 +291,16 @@ void createNew(ScreenHost& shell)
                    {
                        if (button != 1)
                            return;
-                       projectSource(&shell).create(name,
-                                                       [&shell](bool ok, std::string why)
-                                                       {
-                                                           if (! ok)
-                                                               return error(shell, std::move(why));
-                                                           // A new project starts on track 1: the selection is the
-                                                           // UI's and would otherwise stay on the old project's track.
-                                                           shell.selectTrack(1);
-                                                           shell.home(); // after CREATE NEW: HOME
-                                                       });
+                       withPlace(shell, "CREATE NEW", SaveTarget::SaveAs, [&shell, name](SaveTarget target) {
+                           projectSource(&shell).createIn(target, name, [&shell](bool ok, std::string why) {
+                               if (! ok)
+                                   return error(shell, std::move(why));
+                               // A new project starts on track 1: the selection is the UI's and would otherwise stay on
+                               // the old project's track.
+                               shell.selectTrack(1);
+                               shell.home(); // after CREATE NEW: HOME
+                           });
+                       });
                    });
     };
     if (! src.dirty())
@@ -315,7 +331,8 @@ void save(ScreenHost& shell)
                        if (button == 2)
                            saveToUsb(shell, name);
                        else if (button == 1)
-                           saveChecked(shell, SaveTarget::Save, name);
+                           withPlace(shell, "SAVE", SaveTarget::Save,
+                                     [&shell, name](SaveTarget target) { saveChecked(shell, target, name); });
                    });
         return;
     }

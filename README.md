@@ -1259,6 +1259,20 @@ the old data folder where they are.
 The [SP-16 stick layout](https://github.com/hdslave/sp16plugins/blob/main/STICK.md) says where every kind of file goes and
 which program opens what. [The release ZIP](docs/release-zip.md) says how to make a ZIP for `updates/`.
 
+### Save on the stick or inside the SP-16
+
+What you make goes to the USB stick. That is so too when a start menu installed DriftOS on the SP-16's internal storage.
+**UTILITY › SYSTEM › SAVE TO** changes it to **INTERNAL**: new projects, recordings, samples, slices, renders, scenes and
+presets then go to `sp16boot/` on the internal storage, in the same folders as on a stick. DriftOS never writes in the
+stock software's own folder there. The row is shown when a start menu started DriftOS and the internal storage can be
+written.
+
+- Projects, samples and presets from both places are always listed. A project stays where it is, and SAVE writes it there.
+- A project can use samples from both. Without the stick, those on the stick are missing until you put it in again.
+- With SAVE TO on **USB STICK** and no stick in, SAVE, SAVE AS and CREATE NEW say so and offer INTERNAL for that project.
+  Recording, slices, renders and presets ask for the stick. If you pull it while you record, the take is kept on INTERNAL.
+- DriftOS's settings and recovery copies stay where DriftOS was started from. POWER never asks for the stick.
+
 ### More about the launcher and shutdown
 
 The launcher is EMBER16's, extended with DriftOS's loading screens and safe power-off. Each program chooses its start

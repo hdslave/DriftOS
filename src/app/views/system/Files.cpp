@@ -10,6 +10,7 @@
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "base/Log.h"
+#include "base/StickFolders.h"
 #include "base/ZeroCrossing.h"
 #include "base/os/File.h"
 #include "domain/LibraryFiles.h"
@@ -114,6 +115,8 @@ public:
         const auto root = ctx_.document->dataDir();
         emptyOldTrash();
         std::vector<Entry> entries {{"LIBRARY", [this, root] { folder(root, root, false); }}};
+        if (const auto inside = insideRoot(); ! inside.empty())
+            entries.push_back({"SAVED TO INTERNAL", [this, inside] { folder(inside, inside, false); }});
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
             {
@@ -199,6 +202,15 @@ private:
                    : libfiles::DriveKind::Usb;
     }
 
+    // What DriftOS saved on the internal storage (SAVE TO), which is not in the sampler folder that the volume shows.
+    fs::path insideRoot() const
+    {
+        const auto& inside = ctx_.document->place().inside();
+        std::error_code ec;
+        const auto root = inside.empty() ? inside : base::stick::listed(inside, base::stick::kPlayer);
+        return ! root.empty() && fs::is_directory(fs::symlink_status(root, ec)) ? root : fs::path {};
+    }
+
     libfiles::DriveKind driveKind(const fs::path& root) const
     {
         if (ctx_.platform != nullptr)
@@ -211,7 +223,7 @@ private:
     bool canChange(const fs::path& root, const fs::path& path, const fs::path& source = {}) const
     {
         const auto data = ctx_.document->dataDir();
-        bool available = root == data;
+        bool available = root == data || (! root.empty() && root == insideRoot());
         auto kind = libfiles::DriveKind::Library;
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
@@ -267,6 +279,7 @@ private:
                 roots.push_back(root);
         };
         add(ctx_.document->dataDir());
+        add(insideRoot());
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
                 if (! volume.readOnly)
@@ -305,6 +318,8 @@ private:
         const auto data = ctx_.document->dataDir();
         if (canChange(data, file))
             return data;
+        if (const auto inside = insideRoot(); canChange(inside, file))
+            return inside;
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
             {
@@ -1884,12 +1899,16 @@ private:
 
     void renderChop(const fs::path& file, chop::Options options, const Load& batch, const Session& session)
     {
+        if (const auto why = ctx_.samples ? ctx_.samples->cannotSave() : std::string(); ! why.empty())
+            return ctx_.host->showToast(why);
         const auto directory = ctx_.samples ? ctx_.samples->samplesDirectory() : ctx_.document->dataDir() / "Samples";
         job<chop::Output>("EXPORT CHOPS", [directory, file, options](chop::Progress& progress) {
             return chop::exportSlices(file, directory, options, progress);
         }, [this, file, options, batch, session](auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
+            if (const auto why = ctx_.samples ? ctx_.samples->cannotSave() : std::string(); ! why.empty())
+                return ctx_.host->showToast(why); // it went out meanwhile
             auto status = std::to_string(result->files) + (result->files == 1 ? " slice exported" : " slices exported");
             if (session)
             {

@@ -53,6 +53,10 @@ Your work is in one folder, and it is the one the original SP-16 software uses. 
 | PIONEER DJ SAMPLER/ | What you make: **Projects**, **Samples** with **Recordings**, **RenderedAudio** and **Scenes**. DriftOS makes each folder when you first save into it. |
 | kernel/ | Kept for the launcher. Most sticks don't have it. |
 
+### Save inside the SP-16
+
+What you make goes to the stick, also when a start menu installed DriftOS inside the SP-16. Set **UTILITY › SYSTEM › SAVE TO** to **INTERNAL** to keep new projects, recordings, samples, renders, scenes and presets on the internal storage. Projects and samples from both places are listed, and a project stays where it is. If DriftOS runs from the internal storage and the stick isn't in, SAVE says so and offers INTERNAL.
+
 ### Samples from a computer
 
 Put a folder or a ZIP of sounds in **updates/**. The launcher asks at the next start, then adds them to the samples in BROWSE and never replaces a sound. You can also bring them on a second stick. Leave **PIONEER DJ SAMPLER** alone on the computer: Finder on a Mac replaces a folder of the same name, with everything in it.
@@ -1549,7 +1553,7 @@ Open the gear on HOME. Read **INFORMATION** for build and disk space before repo
 | PADS & STRIP | Velocity response, sensitivity, mode select timing, lamps, slice colours, aftertouch and strip settings. |
 | AUDIO | Sound Mode, stretch backend, input latency, per-scene master, audio device, USB map, SP-16 audio and network audio. |
 | DISPLAY | Theme, brightness, screen saver, waveform, activity, calibration and Web Display. |
-| SYSTEM | Resume, autosave, standby, date and time, library, files, trash, keyboard map and boot menu exit. |
+| SYSTEM | Resume, autosave, save to stick or internal, standby, date and time, library, files, trash, keyboard map and boot menu exit. |
 
 Theme, pad feel and stop behaviour live on the machine. Live sampler inputs and waveform zoom belong to the session. Keep a native project when transferring stored musical settings.
 

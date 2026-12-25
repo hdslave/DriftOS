@@ -450,12 +450,20 @@ std::string PresetFiles::folderIn(const std::string& root, const std::string& fa
     return root + "/" + base::Sha256::hex(base::Sha256::of({b, family.size()}));
 }
 
+std::string PresetFiles::noFolder() const
+{
+    auto why = missing();
+    return why.empty() ? "There is no preset folder" : why;
+}
+
 std::string PresetFiles::folderWith(const std::string& family, const std::string& name) const
 {
-    auto folder = folderOf(family);
-    if (! root_.older.empty() && existingFile(folder, name).empty())
-        if (auto older = folderIn(root_.older, family); ! existingFile(older, name).empty())
-            return older;
+    const auto at = root_.now();
+    auto folder = folderIn(at.path, family);
+    if (existingFile(folder, name).empty())
+        for (const auto& other : at.others)
+            if (auto there = folderIn(other, family); ! existingFile(there, name).empty())
+                return there;
     return folder;
 }
 
@@ -476,10 +484,11 @@ std::vector<std::string> PresetFiles::names(const std::string& family) const
                 out.emplace_back(name);
         }
     };
-    if (usable())
-        add(root_.path);
-    if (! root_.older.empty())
-        add(root_.older);
+    const auto at = root_.now();
+    if (! at.path.empty())
+        add(at.path);
+    for (const auto& other : at.others)
+        add(other);
     auto lower = [](std::string s)
     {
         for (auto& c : s)
@@ -514,7 +523,7 @@ base::Result<std::string> PresetFiles::read(const std::string& family, const std
     if (auto why = nameError(name); ! why.empty())
         return R::failure(why, name);
     if (! usable())
-        return R::failure("There is no preset folder");
+        return R::failure(noFolder());
     const std::string path = existingFile(folderWith(family, name), name);
     if (path.empty())
         return R::failure("The preset is missing", folderOf(family) + "/" + fileOf(name));
@@ -537,7 +546,7 @@ base::Result<bool> PresetFiles::save(const std::string& family, const std::strin
     if (family.empty() || family.find('\0') != std::string::npos || payload.empty())
         return R::failure("There is no state to save", family);
     if (! usable())
-        return R::failure("There is no preset folder");
+        return R::failure(noFolder());
     const std::string dir = folderWith(family, name);
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -565,7 +574,7 @@ base::Result<void> PresetFiles::remove(const std::string& family, const std::str
     if (auto why = nameError(name); ! why.empty())
         return R::failure(why, name);
     if (! usable())
-        return R::failure("There is no preset folder");
+        return R::failure(noFolder());
     const std::string dir = folderWith(family, name);
     auto lock = base::os::FolderLock::acquire(dir);
     if (! lock)
@@ -587,7 +596,7 @@ base::Result<bool> PresetFiles::rename(const std::string& family, const std::str
     if (auto why = nameError(to); ! why.empty())
         return R::failure(why, to);
     if (! usable())
-        return R::failure("There is no preset folder");
+        return R::failure(noFolder());
     const std::string dir = folderWith(family, from);
     auto lock = base::os::FolderLock::acquire(dir);
     if (! lock)

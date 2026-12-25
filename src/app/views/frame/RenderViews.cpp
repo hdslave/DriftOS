@@ -86,12 +86,22 @@ public:
         {
             if (! choice_)
                 return refuse(kNoStick);
-            auto there = openStick(*choice_);
+            stick = choice_;
+        }
+        else if (c_.document != nullptr)
+        {
+            auto saving = savingStick(c_.document->place()); // SAVE TO's, for a DriftOS started inside
+            if (! saving)
+                return refuse(saving.error().message);
+            stick = std::move(saving).value();
+        }
+        if (stick)
+        {
+            auto there = openStick(*stick);
             if (! there)
                 return refuse(there.error().message);
-            if (choice_->readOnly)
-                return refuse("The USB stick is read-only");
-            stick = choice_;
+            if (stick->readOnly)
+                return refuse(SavePlace::kReadOnly);
             held.emplace(std::move(there.value()));
         }
         const auto dir = stick ? base::stick::player(stick->root, base::stick::kRenders) : folder();
@@ -171,8 +181,12 @@ public:
     {
         if (external)
             return "USB / RenderedAudio";
-        const bool stick = c_.document != nullptr && ! c_.document->bootUsbRoot().empty();
-        return stick ? "This stick / RenderedAudio" : "Library / RenderedAudio";
+        if (c_.document == nullptr || c_.document->bootUsbRoot().empty())
+            return "Library / RenderedAudio";
+        const auto& place = c_.document->place(); // SAVE TO
+        return place.toInternal()       ? "Internal / RenderedAudio"
+               : place.startedInside() ? "USB / RenderedAudio"
+                                       : "This stick / RenderedAudio";
     }
     std::vector<std::string> usbTargets(std::string& why) override
     {
@@ -427,7 +441,7 @@ private:
     std::unique_ptr<rd::OfflineRender> job_;
     fs::path dir_;
     std::vector<UsbStick> choices_; // usbTargets()
-    std::optional<UsbStick> choice_, stick_; // the one chosen; the running batch's (EXTERNAL)
+    std::optional<UsbStick> choice_, stick_; // the one chosen; the running batch's (EXTERNAL, SAVE TO)
     std::optional<base::os::OpenDirectory> held_; // stick_'s folder while the batch runs
     std::vector<model::SampleRef> placed_; // TO TRACK: the batch's files so far
     int scene_ = 0;
