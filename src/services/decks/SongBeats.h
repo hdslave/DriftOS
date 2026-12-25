@@ -14,8 +14,9 @@
 //   5. for that last one it also counts where parts of the song begin.
 // A song whose rises do not repeat, or whose beats drift apart from one steady tempo, gets no grid.
 //
-// It is made to be cheap: a column costs some 800 instructions, an answer after five minutes of music about
-// three milliseconds on the SP-16. What an answer adds up over the song it keeps for the next one.
+// It is made to be cheap: a column costs some 800 instructions, an answer after five minutes of music some seven
+// million: ten to twenty milliseconds of the SP-16, in pieces of 0.3 with rests between them (Pace). The song's answers
+// come to a twentieth of what reading an MP3 for them takes at most.
 // One thread; no allocation after the constructor.
 #pragma once
 

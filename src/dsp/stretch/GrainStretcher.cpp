@@ -91,6 +91,7 @@ void GrainStretcher::reset() noexcept
     warm_ = geo_.window / geo_.hop - 1;
     fifoRead_ = fifoWrite_ = 0;
     firstGrainIndex_ = grains_;
+    part_ = partsLeft_ = 0;
     resetCore();
 }
 
@@ -137,7 +138,7 @@ int GrainStretcher::process(const float* const* in, int inFrames, float* const* 
     const int target = outFrames > 0 ? outFrames + ahead() : 0;
     while (fifoLevel() < target)
     {
-        if (floorOf(anaPos_) + geo_.window + inputPadding() > coreWritten_)
+        if (part_ == 0 && ! grainReady())
             break;
         emitGrain();
     }
@@ -152,6 +153,11 @@ int GrainStretcher::process(const float* const* in, int inFrames, float* const* 
         std::fill(out[c] + m, out[c] + outFrames, 0.0f);
     }
     fifoRead_ += m;
+    // 5  parts of the next grain, until the calls that the FIFO still serves have no more than one each to do
+    if (spread_ && outFrames > 0 && fifoLevel() <= geo_.hop && (part_ > 0 || grainReady()))
+        do
+            emitPart();
+        while (partsLeft_ * outFrames > fifoLevel() - ahead());
     return outFrames;
 }
 
@@ -275,10 +281,27 @@ void GrainStretcher::addHalfOverlap(int c, const float* frame, const float* wind
 
 void GrainStretcher::emitGrain() noexcept
 {
+    do
+        emitPart();
+    while (part_ > 0);
+}
+
+void GrainStretcher::emitPart() noexcept
+{
     const std::int64_t a = floorOf(anaPos_);
     const int hop = firstGrain() ? 0 : static_cast<int>(a - prevAna_);
-    wroteHop_ = false;
-    synthesise(a, hop);
+    if (part_ == 0)
+        wroteHop_ = false;
+    if (spread_)
+        partsLeft_ = synthesisePart(part_, a, hop);
+    else
+        synthesise(a, hop);
+    if (partsLeft_ > 0)
+    {
+        ++part_;
+        return;
+    }
+    part_ = 0;
     prevAna_ = a;
     anaPos_ += anaHop_;
     ++grains_;

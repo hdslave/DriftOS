@@ -198,7 +198,7 @@ private:
     bool scratch(float* l, float* r, int n) noexcept;
     void letGo() noexcept;
     void copyOut(float* l, float* r, int n) noexcept; // from pos_, in its key
-    void resample(Fixed pos, Fixed step, float* l, float* r, int n) noexcept;
+    void resample(Fixed pos, Fixed step, float* l, float* r, int n, bool quick = false) noexcept;
     bool playPad(const BlockContext&, std::int64_t from, float* l, float* r, bool sounds) noexcept;
     void publish() noexcept;
 
@@ -258,6 +258,10 @@ private:
     // the key
     int key_ = 0;
     int ratioKey_ = 0; // the shifter is set to
+    int lead_ = 0;     // … and gets so many frames before their place, to spread its work over the blocks
+    int fed_ = 0;      // how many it is ahead now
+    double ratio_ = 1; // … of the pitch
+    bool splice_ = false; // the key changed while it ran: what it gets next is elsewhere
     std::unique_ptr<dsp::stretch::GrainStretcher> shifter_;
     std::vector<float> shiftIn_[2];
     Fixed shiftPos_ = 0;       // what it reads next: ahead of pos_

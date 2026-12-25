@@ -45,6 +45,7 @@ DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t fra
         cue.store(kNoCue, std::memory_order_relaxed);
     auto shifter = dsp::stretch::WsolaStretcher::make();
     shifter_.reset(static_cast<dsp::stretch::GrainStretcher*>(shifter.release()));
+    shifter_->setSpread(true);
     shifter_->prepare(base::kEngineRate, kBlockFrames, 2);
     for (auto& in : shiftIn_)
         in.resize(static_cast<std::size_t>(shifter_->maxInputFrames())); // rt-ok: as above
@@ -421,7 +422,7 @@ void DeckSource::jump() noexcept
         window_->want(from);
 }
 
-void DeckSource::resample(Fixed pos, Fixed step, float* l, float* r, int n) noexcept
+void DeckSource::resample(Fixed pos, Fixed step, float* l, float* r, int n, bool quick) noexcept
 {
     const auto end = window_->end();
     const auto fetch = [&](std::int64_t first, int count, float* a, float* b) {
@@ -438,7 +439,8 @@ void DeckSource::resample(Fixed pos, Fixed step, float* l, float* r, int n) noex
     fetch(first, count, left_.data(), right_.data());
     const float* const src[2] = {left_.data(), right_.data()};
     float* const dst[2] = {l, r};
-    kernels::sinc16Checked(src, 2, count, 0, pos - (first << kernels::kFracBits), step, dst, n);
+    (quick ? kernels::hermite4Checked : kernels::sinc16Checked)(src, 2, count, 0, pos - (first << kernels::kFracBits),
+                                                                step, dst, n);
 }
 
 void DeckSource::copyOut(float* l, float* r, int n) noexcept
@@ -454,17 +456,52 @@ void DeckSource::copyOut(float* l, float* r, int n) noexcept
     {
         shifter_->reset();
         shiftPos_ = pos_;
+        fed_ = 0;
+        splice_ = false;
         shifting_ = true;
     }
     if (key_ != 0 && std::exchange(ratioKey_, key_) != key_)
-        shifter_->setRatios(1.0, std::exp2(static_cast<double>(key_) / 12.0));
-    const int need = std::min(shifter_->framesNeeded(n), static_cast<int>(shiftIn_[0].size()));
+    {
+        // Its first two grains take a window and as much times the ratio, less what lies before the first frame; the
+        // third comes half a window later. That and the resampler's taps ahead, its work is the same in every block.
+        const double ratio = std::exp2(static_cast<double>(key_) / 12.0);
+        if (fed_ > 0)
+        {
+            fed_ -= static_cast<int>(std::lround(shifter_->readAhead() * (ratio_ - ratio)));
+            splice_ = true;
+        }
+        ratio_ = ratio;
+        shifter_->setRatios(1.0, ratio);
+        lead_ = static_cast<int>(shifter_->geometry().window * (ratio + 1.0)) + 8;
+    }
+    const int asked = shifter_->framesNeeded(n);
+    const int need = std::min(std::max(asked, std::min(lead_ + n - fed_, 2 * n)), static_cast<int>(shiftIn_[0].size()));
+    // After a start or a jump it wants some thirty blocks' frames at once: those are read with four taps, not sixteen.
+    const bool refill = asked > 4 * kBlockFrames;
+    // It reads ahead, so a change of speed leaves it a little off the playhead. It makes up for that in a fifth of a second.
+    const Fixed run = run_ + (splice_ ? 0 : (pos_ + run_ * fed_ - shiftPos_) >> 13);
     for (int i = 0; i < need; i += kBlockFrames)
     {
         const int m = std::min(kBlockFrames, need - i);
-        resample(shiftPos_, run_, shiftIn_[0].data() + i, shiftIn_[1].data() + i, m);
-        shiftPos_ += run_ * m;
+        float* const a = shiftIn_[0].data() + i;
+        float* const b = shiftIn_[1].data() + i;
+        resample(shiftPos_, run, a, b, m, refill);
+        if (splice_ && m == kBlockFrames)
+        {
+            alignas(16) float toL[kBlockFrames], toR[kBlockFrames];
+            shiftPos_ = pos_ + run_ * (fed_ + i);
+            resample(shiftPos_, run, toL, toR, m, refill);
+            for (int k = 0; k < m; ++k)
+            {
+                const float to = static_cast<float>(k + 1) / kBlockFrames;
+                a[k] += (toL[k] - a[k]) * to;
+                b[k] += (toR[k] - b[k]) * to;
+            }
+            splice_ = false;
+        }
+        shiftPos_ += run * m;
     }
+    fed_ += need - n;
     const float* const in[2] = {shiftIn_[0].data(), shiftIn_[1].data()};
     alignas(16) float outL[kBlockFrames], outR[kBlockFrames];
     float* const out[2] = {shifted_ == 1.0f && key_ != 0 ? l : outL, shifted_ == 1.0f && key_ != 0 ? r : outR};

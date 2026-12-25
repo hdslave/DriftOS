@@ -12,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <random>
 #include <string>
@@ -442,6 +443,96 @@ TEST_CASE("stretch: the grouped resampler and search give the reference paths' o
         }
         CHECK(differing == 0);
         CHECK(energy > 100.0); // it sounded
+    }
+}
+
+TEST_CASE("stretch: a WSOLA grain made in parts gives the output of one made in one go, bit for bit", "[stretch][wsola]")
+{
+    constexpr int kIn = 200000;
+    std::vector<float> l(kIn), r(kIn);
+    std::mt19937 rng(8);
+    std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
+    for (int i = 0; i < kIn; ++i)
+    {
+        // Bass alone, tones with drums, and opposite channels: the ways a grain's place is found.
+        const auto t = static_cast<float>(i);
+        const int what = (i / 20000) % 3;
+        const float hit = what == 1 ? std::exp(-static_cast<float>(i % 7000) / 600.0f) * uni(rng) : 0.0f;
+        const float x = 0.4f * std::sin((what == 0 ? 0.006f : 0.031f) * t) + 0.4f * hit;
+        l[static_cast<std::size_t>(i)] = x;
+        r[static_cast<std::size_t>(i)] = what == 2 ? -x : 0.8f * x + 0.1f * std::sin(0.047f * t);
+    }
+    for (const int tier : {0, 1})
+        for (const int key : {-12, -5, 1, 7, 12})
+        {
+            CAPTURE(tier, key);
+            const double ratio = std::exp2(key / 12.0);
+            std::vector<float> out[2];
+            for (const bool early : {false, true})
+            {
+                dsp::stretch::WsolaStretcher s;
+                s.setSpread(true);
+                s.setQuality(tier);
+                s.prepare(44100.0, 64, 2);
+                s.setRatios(1.0, ratio);
+                s.reset();
+                const int lead = static_cast<int>(1024 * (ratio + 1.0)) + 8;
+                int ahead = 0;
+                std::size_t at = 0;
+                std::mt19937 cut(3);
+                for (int made = 0; made < 90000;)
+                {
+                    const int n = cut() % 8 == 0 ? 1 + static_cast<int>(cut() % 64) : 64;
+                    int need = s.framesNeeded(n);
+                    if (early)
+                        need = std::max(need, std::min(lead + n - ahead, 2 * n));
+                    const float* const in[2] = {l.data() + at, r.data() + at};
+                    float a[64], b[64];
+                    float* const to[2] = {a, b};
+                    REQUIRE(s.process(in, need, to, n) == n);
+                    at += static_cast<std::size_t>(need);
+                    ahead += need - n;
+                    made += n;
+                    out[early ? 1 : 0].insert(out[early ? 1 : 0].end(), a, a + n);
+                    out[early ? 1 : 0].insert(out[early ? 1 : 0].end(), b, b + n);
+                }
+                REQUIRE(at < l.size());
+            }
+            CHECK(std::memcmp(out[0].data(), out[1].data(), out[0].size() * sizeof(float)) == 0);
+        }
+}
+
+TEST_CASE("stretch: a grain's parts are shared out evenly over the blocks before it is needed", "[stretch]")
+{
+    struct Parts final : dsp::stretch::GrainStretcher
+    {
+        int now = 0;
+        Geometry geometryFor(int, double) const noexcept override { return {1024, 512, 0, 0}; }
+        void allocateCore(int) override {}
+        void resetCore() noexcept override {}
+        void synthesise(std::int64_t, int) noexcept override { now += 8; }
+        int synthesisePart(int part, std::int64_t, int) noexcept override { return ++now, 7 - part; }
+    };
+    for (const bool spread : {false, true})
+    {
+        CAPTURE(spread);
+        Parts s;
+        s.setSpread(spread);
+        s.prepare(44100.0, 64, 2);
+        int most = 0, all = 0;
+        for (int block = 0; block < 400; ++block)
+        {
+            const std::vector<float> silence(4096, 0.0f);
+            const float* const in[2] = {silence.data(), silence.data()};
+            float a[64], b[64];
+            float* const to[2] = {a, b};
+            s.now = 0;
+            s.process(in, std::max(s.framesNeeded(64), block < 9 ? 128 : 64), to, 64);
+            if (block >= 16)
+                most = std::max(most, s.now), all += s.now;
+        }
+        CHECK(most == (spread ? 1 : 8));
+        CHECK(std::abs(all - 384) <= 8); // eight parts every eight blocks either way
     }
 }
 

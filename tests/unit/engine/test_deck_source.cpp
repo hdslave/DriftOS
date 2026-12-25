@@ -971,6 +971,57 @@ TEST_CASE("deck: SCALE pads move the pitch and leave the tempo", "[engine][deck]
     CHECK(frequency(fast, 0) == Catch::Approx(330.0 * std::exp2(5 / 12.0)).epsilon(0.015));
 }
 
+TEST_CASE("deck: with the key moved the song stays at its playhead when the speed changes", "[engine][deck][key]")
+{
+    // A hit every half second: each has to sound when the playhead passes it.
+    constexpr std::int64_t kEvery = 22050;
+    Song song(4000000, 44100, [](std::int64_t f) {
+        const auto t = static_cast<double>(f % kEvery);
+        return 0.02 * std::sin(0.03 * static_cast<double>(f)) + 0.8 * std::exp(-t / 300.0) * std::cos(0.5 * t);
+    });
+    Player player(song);
+    auto& deck = *song.deck;
+    (void) player.run(10);
+    deck.setPlaying(true);
+    (void) player.run(20);
+    for (const int key : {5, -7})
+    {
+        player.pad(DeckPad::Key, key);
+        double tempo = 0;
+        for (const double percent : {0.0, 10.0, -10.0, 10.0, -10.0, 0.0})
+        {
+            CAPTURE(key, percent);
+            for (; tempo != percent; tempo += tempo < percent ? 0.5 : -0.5) // turned, not switched
+            {
+                deck.setTempo(tempo);
+                (void) player.run(3);
+            }
+            deck.setTempo(percent);
+            (void) player.run(500);
+            int hits = 0;
+            std::int64_t quiet = 0;
+            for (int block = 0; block < 1400; ++block)
+            {
+                const auto from = deck.state().position;
+                const auto out = player.run(1);
+                const auto passed = static_cast<double>(deck.state().position - from) / kBlockFrames;
+                for (std::size_t i = 0; i < out.size(); ++i, ++quiet)
+                    if (std::abs(out[i]) > 0.3f)
+                    {
+                        const double place = static_cast<double>(from) + passed * static_cast<double>(i);
+                        if (quiet > 9000)
+                        {
+                            ++hits;
+                            CHECK(std::abs(std::remainder(place, static_cast<double>(kEvery))) < 44.0); // a millisecond
+                        }
+                        quiet = 0;
+                    }
+            }
+            CHECK(hits >= 3);
+        }
+    }
+}
+
 TEST_CASE("deck: its XY pad plays the song only while it is touched", "[engine][deck][xy]")
 {
     using engine::fxbank::XyField;

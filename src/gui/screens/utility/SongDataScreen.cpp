@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace gui::screens
 {
@@ -204,19 +205,27 @@ private:
     }
     void ask()
     {
-        const auto* v = view();
-        const int n = marked();
+        int n = 0;
+        bool lost = false; // one of them is NOT FOUND
+        std::string_view name;
+        if (const auto* v = view())
+            for (const auto& s : v->songs)
+                if (s.marked)
+                {
+                    ++n;
+                    name = s.name;
+                    lost = lost || ! s.found;
+                }
         MessageRequest r;
         r.icon = glyph::Kind::Caution;
         r.title = "DELETE SONG DATA";
         if (n == 1)
-            r.lines.push_back("Delete the data of " +
-                              std::ranges::find_if(v->songs, &SongDataView::Song::marked)->name + "?");
+            r.lines.push_back("Delete the data of " + std::string(name) + "?");
         else
             r.lines.push_back("Delete the data of " + std::to_string(n) + " songs?");
         r.lines.emplace_back("The waveforms, beats and hot cues kept here are forgotten.");
         r.lines.emplace_back("The songs stay, and so do the hot cues saved in projects.");
-        if (std::ranges::any_of(v->songs, [](const auto& s) { return s.marked && ! s.found; }))
+        if (lost)
             r.lines.emplace_back("A song on a stick that is not plugged in is also NOT FOUND.");
         r.buttons = {{"CANCEL", ButtonStyle::Plain}, {"DELETE", ButtonStyle::Destructive}};
         r.onResult = [host = host_](int button) {

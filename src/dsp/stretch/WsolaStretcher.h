@@ -41,6 +41,12 @@ constexpr int corrSize(int delta, int step) noexcept
     return coarse > fine ? coarse : fine;
 }
 int bestOffset(const float* tmpl, const float* region, int overlap, int delta, int step, const Scratch& s) noexcept;
+// bestOffset() in parts: beginSearch(), every coarse candidate once with coarseRun(), endSearch(). The arguments and the
+// arrays stay the same between them.
+constexpr int coarseCandidates(int delta, int step) noexcept { return 2 * delta / step + 1; }
+void beginSearch(const float* tmpl, const float* region, int overlap, int delta, const Scratch& s) noexcept;
+void coarseRun(int first, int count, int overlap, int step, const Scratch& s) noexcept;
+int endSearch(const float* tmpl, const float* region, int overlap, int delta, int step, const Scratch& s) noexcept;
 int bestOffsetDirect(const float* tmpl, const float* region, int overlap, int delta, int step,
                      const Scratch& s) noexcept;
 } // namespace wsola
@@ -56,20 +62,30 @@ protected:
     void allocateCore(int channels) override;
     void resetCore() noexcept override;
     void synthesise(std::int64_t anaStart, int anaHop) noexcept override;
+    int synthesisePart(int part, std::int64_t anaStart, int anaHop) noexcept override;
 
 private:
     static constexpr int kAttackTile = 128;
+    static constexpr int kCoarseParts = 4; // of a grain that is made in parts
+    enum Part { kPlace, kBass, kRegion, kCoarse, kAdd = kCoarse + kCoarseParts };
     static constexpr int stepFor(int tier) noexcept { return tier <= 0 ? 4 : 8; }
     static int searchRadius(int hop, int tier) noexcept { return tier <= 0 ? hop / 2 : hop / 4; }
     int coarseStep() const noexcept { return stepFor(quality()); }
     void scanAttacks(std::int64_t center, int hop, int radius) noexcept;
     bool matchBass(std::int64_t nominal, bool single, float energy, std::int64_t& actual, int& stepSize) noexcept;
+    bool place(std::int64_t anaStart, int anaHop) noexcept; // true: actual_ is yet to be searched for
+    wsola::Scratch scratch() noexcept;
     const float* readMid(std::int64_t start, int n, float* mid) noexcept;
 
     std::vector<float> win_, frame_, tmp_;
     std::vector<float> region_, tmpl_, regionD_, tmplD_, corr_;
     std::vector<double> energy_, energyD_;
     std::int64_t prevActual_ = 0;
+    // The grain in the making: its start, and what the search for it goes by.
+    std::int64_t actual_ = 0;
+    float energyOfTmpl_ = 0;
+    int step_ = 4;
+    bool cancelled_ = false;
     std::int64_t scanned_ = 0, attack_ = -1, outputAttack_ = 0;
     std::int64_t previousAttack_ = -1, previousOutput_ = 0;
     float prevEdge_ = 0, olderEdge_ = 0, attackPeak_ = 0;

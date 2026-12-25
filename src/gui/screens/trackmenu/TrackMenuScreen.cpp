@@ -1069,7 +1069,8 @@ private:
             setTrackParam(*host_, "track.synthInput", t, static_cast<float>((audioIn(t) + 1) % (kAudioInMax + 1)));
             return;
         }
-        const bool noSong = mode_ == kDeckMode && (deck() == nullptr || deck()->state == DeckView::State::Empty);
+        const DeckView* const song = deck();
+        const bool noSong = mode_ == kDeckMode && (song == nullptr || song->state == DeckView::State::Empty);
         if (i == kDeckItem || i == kDeckPadItem || (noSong && i < kCard0)) // a page; without a song, one is chosen first
         {
             if (host_->open(i == kDeckPadItem ? kDeckXyScreen : noSong ? std::string_view("track.browse") : kDeckScreen))
@@ -1089,7 +1090,7 @@ private:
             if (a.kind == AK::Toggle && ! a.binds.empty())
                 setTrackParam(*host_, a.binds, t, trackFlag(*host_, a.binds, t) ? 0.0f : 1.0f);
             else if (a.runs.id == kDeckSyncKey)
-                host_->command({kDeckSyncKey, deck() != nullptr && deck()->sync ? 0 : 1});
+                host_->command({kDeckSyncKey, song != nullptr && song->sync ? 0 : 1});
             else if (! a.runs.id.empty())
                 cueHeld_ = host_->command(a.runs) && a.runs.id == kDeckCue; // until it is let go
             else if (! a.opens.empty())

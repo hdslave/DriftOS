@@ -14,29 +14,31 @@ namespace wsola
 {
 namespace
 {
-// Run: every candidate's correlation from one kernels::dotRun call per pass. Not Run: one kernels::dot per candidate.
-template <bool Run>
-int search(const float* t, const float* r, int overlap, int delta, int step, const Scratch& x) noexcept
+// The sums of neighbours: half the rate.
+void halve(const float* x, float* out, int n) noexcept
 {
-    const int span = 2 * delta + overlap;
-    // Coarse pass on the 2× decimated mid signal.
-    float* rd = x.regionD;
-    float* td = x.tmplD;
-    const int halfSpan = span / 2, halfOverlap = overlap / 2;
-    for (int i = 0; i < halfSpan; ++i)
-        rd[i] = r[2 * i] + r[2 * i + 1];
-    for (int i = 0; i < halfOverlap; ++i)
-        td[i] = t[2 * i] + t[2 * i + 1];
-    double* ed = x.energyD;
-    ed[0] = 0.0;
-    for (int i = 0; i < halfSpan; ++i)
-        ed[i + 1] = ed[i] + static_cast<double>(rd[i]) * static_cast<double>(rd[i]);
+    int i = 0;
+#if APP_SIMD_NEON
+    for (; i + 4 <= n; i += 4)
+    {
+        const auto pairs = vld2q_f32(x + 2 * i);
+        vst1q_f32(out + i, vaddq_f32(pairs.val[0], pairs.val[1]));
+    }
+#endif
+    for (; i < n; ++i)
+        out[i] = x[2 * i] + x[2 * i + 1];
+}
+
+// Run: every candidate's correlation from kernels::dotRun. Not Run: one kernels::dot per candidate. `made`: the coarse
+// ones are in x.corr already.
+template <bool Run>
+int choose(const float* t, const float* r, int overlap, int delta, int step, const Scratch& x, bool made) noexcept
+{
+    const float* rd = x.regionD;
+    const float* td = x.tmplD;
+    const double* ed = x.energyD;
+    const int halfOverlap = overlap / 2;
     const double eps = 1.0e-9 * overlap;
-    // The candidates d = −delta + m·step read the decimated region from m·step/2: a run of offsets step/2 apart
-    // (step is even: 4 or 8).
-    const bool coarseRun = Run && step % 2 == 0;
-    if (coarseRun)
-        k::dotRun(rd, step / 2, td, halfOverlap, x.corr, 2 * delta / step + 1);
     auto coarseDot = [&](int d) { return k::dot(rd + (d + delta) / 2, td, halfOverlap); };
     auto coarseScore = [&](int d, float correlation)
     {
@@ -49,7 +51,7 @@ int search(const float* t, const float* r, int overlap, int delta, int step, con
     int m = 0; // the candidate's place in the run (counted, not divided out: a division is a library call on the unit)
     for (int d = -delta; d <= delta; d += step, ++m)
     {
-        const double s = coarseScore(d, coarseRun ? x.corr[m] : coarseDot(d));
+        const double s = coarseScore(d, made ? x.corr[m] : coarseDot(d));
         if (s > bestScore)
         {
             bestScore = s;
@@ -89,15 +91,44 @@ int search(const float* t, const float* r, int overlap, int delta, int step, con
 }
 } // namespace
 
+void beginSearch(const float* t, const float* r, int overlap, int delta, const Scratch& x) noexcept
+{
+    // Coarse pass on the 2× decimated mid signal.
+    const int halfSpan = delta + overlap / 2;
+    halve(r, x.regionD, halfSpan);
+    halve(t, x.tmplD, overlap / 2);
+    double* ed = x.energyD;
+    ed[0] = 0.0;
+    for (int i = 0; i < halfSpan; ++i)
+        ed[i + 1] = ed[i] + static_cast<double>(x.regionD[i]) * static_cast<double>(x.regionD[i]);
+}
+
+void coarseRun(int first, int count, int overlap, int step, const Scratch& x) noexcept
+{
+    // The candidates d = −delta + m·step read the decimated region from m·step/2: a run of offsets step/2 apart
+    // (step is even: 4 or 8).
+    k::dotRun(x.regionD + first * (step / 2), step / 2, x.tmplD, overlap / 2, x.corr + first, count);
+}
+
+int endSearch(const float* t, const float* r, int overlap, int delta, int step, const Scratch& x) noexcept
+{
+    return choose<true>(t, r, overlap, delta, step, x, true);
+}
+
 int bestOffset(const float* tmpl, const float* region, int overlap, int delta, int step, const Scratch& s) noexcept
 {
-    return search<true>(tmpl, region, overlap, delta, step, s);
+    beginSearch(tmpl, region, overlap, delta, s);
+    const bool even = step % 2 == 0; // (the stretcher's are)
+    if (even)
+        coarseRun(0, coarseCandidates(delta, step), overlap, step, s);
+    return choose<true>(tmpl, region, overlap, delta, step, s, even);
 }
 
 int bestOffsetDirect(const float* tmpl, const float* region, int overlap, int delta, int step,
                      const Scratch& s) noexcept
 {
-    return search<false>(tmpl, region, overlap, delta, step, s);
+    beginSearch(tmpl, region, overlap, delta, s);
+    return choose<false>(tmpl, region, overlap, delta, step, s, false);
 }
 } // namespace wsola
 
@@ -239,7 +270,10 @@ const float* WsolaStretcher::readMid(std::int64_t start, int n, float* mid) noex
     }
     const float* l = coreSpan(0, start, n, mid);
     const float* r = coreSpan(1, start, n, tmp_.data());
-    for (int i = 0; i < n; ++i)
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
+        (base::simd::F32x4::load(l + i) + base::simd::F32x4::load(r + i)).store(mid + i);
+    for (; i < n; ++i)
         mid[i] = l[i] + r[i];
     return r;
 }
@@ -339,9 +373,20 @@ bool WsolaStretcher::matchBass(std::int64_t nominal, bool single, float energy, 
 
 void WsolaStretcher::synthesise(std::int64_t anaStart, int anaHop) noexcept
 {
+    for (int part = 0; synthesisePart(part, anaStart, anaHop) > 0;)
+        ++part;
+}
+
+wsola::Scratch WsolaStretcher::scratch() noexcept
+{
+    return {regionD_.data(), tmplD_.data(), energyD_.data(), energy_.data(), corr_.data()};
+}
+
+bool WsolaStretcher::place(std::int64_t anaStart, int anaHop) noexcept
+{
     const Geometry& g = geometry();
     const int w = g.window, hs = g.hop, overlap = w - hs, delta = searchRadius(hs, quality());
-    std::int64_t actual = anaStart;
+    actual_ = anaStart;
     // A correlation match alone can replay a drum hit in both grains at different times.
     // Align the entire overlap, including a grain that could otherwise play it early.
     bool anchored = false;
@@ -371,7 +416,7 @@ void WsolaStretcher::synthesise(std::int64_t anaStart, int anaHop) noexcept
                     const auto earliest = std::min(latest, previousAttack_ + kAttackTile);
                     desired = std::clamp(desired, earliest, latest);
                 }
-                actual = std::clamp(desired, anaStart - padding, anaStart + padding);
+                actual_ = std::clamp(desired, anaStart - padding, anaStart + padding);
                 anchored = true;
             }
         }
@@ -379,43 +424,73 @@ void WsolaStretcher::synthesise(std::int64_t anaStart, int anaHop) noexcept
     // If the previous grain continues inside the normal search window it is already
     // an exact match, including the whole run when time ratio times pitch is one.
     const auto natural = prevActual_ + hs;
-    if (! anchored && anaHop > 0 && std::abs(anaStart - natural) <= delta)
-        actual = natural;
+    const bool second = spreads() && grainIndex() == 1; // its search would come on top of the refill
+    if (! anchored && anaHop > 0 && (second || std::abs(anaStart - natural) <= delta))
+        actual_ = natural;
     else if (! anchored && anaHop > 0 && delta > 0)
     {
         // The template: the natural continuation of the previous grain over the overlap.
         float* t = tmpl_.data();
         const float* right = readMid(prevActual_ + hs, overlap, t);
-        float tmplEnergy = k::dot(t, t, overlap);
+        energyOfTmpl_ = k::dot(t, t, overlap);
         // The mid can vanish in wide stereo. Use the same channel for both sides of
         // the correlation when that happens. Both output channels retain one offset.
-        const bool cancelled = channels() == 2 && tmplEnergy < 0.01f * k::dot(right, right, overlap);
-        if (cancelled)
+        cancelled_ = channels() == 2 && energyOfTmpl_ < 0.01f * k::dot(right, right, overlap);
+        if (cancelled_)
         {
             std::copy_n(right, overlap, t);
-            tmplEnergy = k::dot(t, t, overlap);
+            energyOfTmpl_ = k::dot(t, t, overlap);
         }
-        int step = coarseStep();
-        if (tmplEnergy > 1.0e-12f && ! matchBass(anaStart, cancelled, tmplEnergy, actual, step))
-        {
-            const int span = 2 * delta + overlap;
-            float* r = region_.data();
-            if (cancelled)
-                readCore(1, anaStart - delta, span, r);
+        step_ = coarseStep();
+        return energyOfTmpl_ > 1.0e-12f;
+    }
+    return false;
+}
+
+int WsolaStretcher::synthesisePart(int part, std::int64_t anaStart, int anaHop) noexcept
+{
+    const Geometry& g = geometry();
+    const int w = g.window, overlap = w - g.hop, delta = searchRadius(g.hop, quality());
+    const auto x = scratch();
+    float* const r = region_.data();
+    switch (part)
+    {
+        case kPlace:
+            if (place(anaStart, anaHop))
+                return kAdd - kPlace;
+            break;
+        case kBass:
+            if (! matchBass(anaStart, cancelled_, energyOfTmpl_, actual_, step_))
+                return kAdd - kBass;
+            break;
+        case kRegion:
+            if (cancelled_)
+                readCore(1, anaStart - delta, 2 * delta + overlap, r);
             else
-                readMid(anaStart - delta, span, r);
-            const wsola::Scratch scratch {regionD_.data(), tmplD_.data(), energyD_.data(), energy_.data(),
-                                          corr_.data()};
-            actual = anaStart + (referencePaths() ? wsola::bestOffsetDirect(t, r, overlap, delta, step, scratch)
-                                                  : wsola::bestOffset(t, r, overlap, delta, step, scratch));
+                readMid(anaStart - delta, 2 * delta + overlap, r);
+            if (! referencePaths())
+            {
+                wsola::beginSearch(tmpl_.data(), r, overlap, delta, x);
+                return kAdd - kRegion;
+            }
+            actual_ = anaStart + wsola::bestOffsetDirect(tmpl_.data(), r, overlap, delta, step_, x);
+            break;
+        case kAdd: actual_ = anaStart + wsola::endSearch(tmpl_.data(), r, overlap, delta, step_, x); break;
+        default:
+        {
+            const int all = wsola::coarseCandidates(delta, step_), i = part - kCoarse;
+            const int from = all * i / kCoarseParts, to = all * (i + 1) / kCoarseParts;
+            wsola::coarseRun(from, to - from, overlap, step_, x);
+            return kAdd - part;
         }
     }
-    prevActual_ = actual;
+    prevActual_ = actual_;
     for (int c = 0; c < channels(); ++c)
     {
-        const float* frame = coreSpan(c, actual, w, frame_.data());
+        const float* frame = coreSpan(c, actual_, w, frame_.data());
         addHalfOverlap(c, frame, win_.data());
     }
+    return 0;
 }
 
 std::unique_ptr<TimeStretcher> makeWsola() { return WsolaStretcher::make(); }

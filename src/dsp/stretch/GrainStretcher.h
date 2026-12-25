@@ -55,6 +55,13 @@ public:
     // needed (modulo the hop), so voices started in the same block do not all synthesise in the same block. The
     // output timing is unchanged; only when the work happens moves.
     void setComputeAhead(int frames) noexcept override { ahead_ = frames < 0 ? 0 : frames; }
+    // A grain's work in shares (DECK tracks, whose two can need theirs in the same block): once the next grain's input
+    // is there, every process() does a part of it, so many that none is left when it is needed. A caller who feeds no
+    // more than framesNeeded() gets the same output with the grains in one go. The grain after a reset() does not search.
+    void setSpread(bool on) noexcept { spread_ = on; }
+    // The core frames that are read already, from the next grain's centre on. They were read at the pitch until now: a
+    // new ratio r plays them in r times as many output frames, so what follows them comes that much sooner or later.
+    int readAhead() const noexcept { return static_cast<int>(coreWritten_ - floorOf(anaPos_)) - geo_.window / 2; }
     int quality() const noexcept { return tier_; }
     const Geometry& geometry() const noexcept { return geo_; }
     std::uint64_t grains() const noexcept { return grains_; } // frames synthesised since prepare (bench, tests)
@@ -74,6 +81,14 @@ protected:
     // previous grain's nominal start (0 for the first). The backend reads core frames with readCore and adds `window`
     // windowed samples per channel into acc(c), or uses addHalfOverlap for a two-hop window.
     virtual void synthesise(std::int64_t anaStart, int anaHop) noexcept = 0;
+    // The same grain in parts, 0, 1, 2 ...: how many may still follow, 0 when it is done. The ratios may change between
+    // two of them, the input and the grains before may not.
+    virtual int synthesisePart(int /*part*/, std::int64_t anaStart, int anaHop) noexcept
+    {
+        synthesise(anaStart, anaHop);
+        return 0;
+    }
+    bool spreads() const noexcept { return spread_; }
 
     // A two-hop grain can finish the outgoing hop in place and save only
     // the next overlap. Use this for every channel or use acc() for all.
@@ -113,6 +128,8 @@ private:
     static Fixed toFixed(double v) noexcept { return static_cast<Fixed>(v * 4294967296.0); }
 
     void emitGrain() noexcept;
+    void emitPart() noexcept;
+    bool grainReady() const noexcept { return floorOf(anaPos_) + geo_.window + inputPadding() <= coreWritten_; }
     void shiftOverlap() noexcept;
     void resample() noexcept;
     int fifoLevel() const noexcept { return static_cast<int>(fifoWrite_ - fifoRead_); }
@@ -121,7 +138,8 @@ private:
     double sampleRate_ = 44100.0;
     int channels_ = 2, maxBlock_ = 64, maxIn_ = 0;
     int tier_ = 0, pendingTier_ = 0, ahead_ = 0;
-    bool reference_ = false, wroteHop_ = false;
+    bool reference_ = false, wroteHop_ = false, spread_ = false;
+    int part_ = 0, partsLeft_ = 0; // of the next grain: done, and how many may follow
     Geometry geo_ {};
     double timeRatio_ = 1.0, pitch_ = 1.0, ratio_ = 1.0;
     Fixed anaHop_ = 0, step_ = kOne; // Ha (core frames), resampler step (input frames per core frame)
