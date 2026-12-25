@@ -55,7 +55,7 @@ Your work is in one folder, and it is the one the original SP-16 software uses. 
 
 ### Save inside the SP-16
 
-What you make goes to the stick, also when a start menu installed DriftOS inside the SP-16. Set **UTILITY › SYSTEM › SAVE TO** to **INTERNAL** to keep new projects, recordings, samples, renders, scenes and presets on the internal storage. Projects and samples from both places are listed, and a project stays where it is. If DriftOS runs from the internal storage and the stick isn't in, SAVE says so and offers INTERNAL.
+What you make goes to the stick, also when DriftOS itself is installed inside. Set **UTILITY › SYSTEM › SAVE TO** to **INTERNAL** to keep new work on the internal storage. Projects and samples from both are listed, and a project stays where it is. Without the stick, SAVE offers INTERNAL.
 
 ### Samples from a computer
 
