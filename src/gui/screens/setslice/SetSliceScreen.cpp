@@ -497,7 +497,7 @@ private:
     // A track without slices: what it is, and the way to get some.
     void drawNone(DrawList& dl, const UiContext& ctx, const View& v) const
     {
-        static constexpr std::array<std::string_view, 5> kTypes {"", "a MIDI", "a THRU", "an AS-1", "a PLUGIN"}; // trackMode
+        static constexpr std::array<std::string_view, 5> kTypes {"", "an EXTERNAL MIDI", "a THRU", "", "a PLUGIN"}; // trackMode
         const auto& p = ctx.palette;
         const auto type = kTypes[static_cast<std::size_t>(trackMode(desk_.host, v.track + 1))];
         FixedText<64> what, more;

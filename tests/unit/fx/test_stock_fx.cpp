@@ -65,13 +65,11 @@ TEST_CASE("stock DUCKER follows its source at the exact sample in every slot", "
         CHECK(next.l[0] < 0.01f);
         CHECK(next.l[0] == -next.r[0]);
     }
-    SECTION("a MIDI source is ignored and the next audio hit ducks both channels")
+    SECTION("a hit of an audio or a MIDI source ducks both channels")
     {
-        ctx.midiTrackMask = 1u << 3;
-        Block midi(0.25f);
-        slot.process(midi.l, midi.r, ctx);
-        CHECK(midi.l[offset] == 0.25f);
-        ctx.midiTrackMask = 0;
+        const bool midi = GENERATE(false, true);
+        CAPTURE(midi);
+        ctx.midiTrackMask = midi ? 1u << 3 : 0;
         Block audio(0.25f);
         slot.process(audio.l, audio.r, ctx);
         CHECK(audio.l[offset - 1] == 0.25f);

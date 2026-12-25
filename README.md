@@ -29,7 +29,7 @@ the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which s
 
 In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and a pale outline marks the other unmuted tracks.
 
-- Sixteen tracks: Sample, Thru (the audio input through the track's effects), MIDI, External Synth and PLUGIN tracks.
+- Sixteen tracks: Sample, Thru (the audio input through the track's effects), External MIDI and PLUGIN tracks.
 - Up to 128 steps per pattern, with a piano roll, parameter locks, retriggers, micro-offsets, swing and live recording.
 - 16 scenes of 16 patterns, pattern chains and an arranger.
 - A mixer with sends, separate outputs, headphone cue and the analog-filter loop.
@@ -319,12 +319,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 
 ### Mixer and MIDI controls
 
-- **MIDI mixer**. On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send over MIDI.
+- **MIDI mixer**. On EXTERNAL MIDI tracks with AUDIO OFF, the first three MIXER encoders send volume, pan and send over MIDI.
   They default to CC 7, 10 and 91. Hold SHIFT to reassign a CC or turn it OFF. Each scene recalls its own settings.
   A control showing `--` stays silent until its first edit. The TRACK MENU tile and MIXER strip show note velocity and
   active pitches. Mirrored DIN and USB output counts once. The note bar turns red after four seconds held while stopped.
 - **MIDI Program Change per pattern**. Under UTILITY › MIDI › PROJECT SETTING (MIDI OUT), set PROGRAM CHANGE to
-  PATTERN. Use BANK SELECT and PROG CHANGE in TRACK MENU to set a MIDI or External Synth track's patch for the pattern.
+  PATTERN. Use BANK SELECT and PROG CHANGE in TRACK MENU to set an EXTERNAL MIDI track's patch for the pattern.
   Unedited values use the scene settings. Choose USE SCENE in either picker to restore inheritance. The patch is
   recalled on pattern entry or when you press PLAY. SCENE is the default, and the choice is saved with the project.
   Hold a step and turn the knobs of BANK SELECT or PROG CHANGE to lock a patch to that step. It goes out just before
@@ -332,7 +332,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   the track's own patch back. A lock passed while the track is muted goes out before its next note that sounds;
   with MUTE MODE on STOP STEPS a muted track's steps do nothing, patch locks included.
 - **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or
-  solo. Muting a MIDI or External Synth track in STOP SOUND mode ends its external notes immediately, as does soloing another
+  solo. Muting an EXTERNAL MIDI track in STOP SOUND mode ends its external notes immediately, as does soloing another
   track. The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output
   pairs. INDIVIDUAL TRACKS writes one file per track: the pattern, or the whole song with ARRANGEMENT. SELECT FX
   offers one DELAY per slot.
@@ -347,7 +347,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   or draw step locks directly on its graph. Push the rotary to zoom a lockable lane and press BACK to return.
   Open MOTION to switch individual recordings on or off without losing their curves.
   Step pitches, velocity, length and strum stay in the sequencer when you clear automation.
-- **Piano roll**. On a MIDI, External Synth or PLUGIN track, open **TRACK MENU › SEQUENCE › ROLL**.
+- **Piano roll**. On an EXTERNAL MIDI or PLUGIN track, open **TRACK MENU › SEQUENCE › ROLL**.
   Tap an empty cell to add a pitch. Tap a note to select it, and again for its whole chord. A step key selects
   the chord first, then each of its notes. The rotary walks the notes in time. Knob 2 changes the velocity of the
   selected note or chord, knob 4 moves it by a step (with SHIFT by a tick, 480 to the quarter note), knob 5 changes
@@ -362,11 +362,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Recorded motion** from tristantinus's EMBER16: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
   record as lanes. WAVE FRAME SIZE is excluded. So do the parameters of a track's plug-ins, the instrument and those in
-  its rack ([below](#motion-record-with-plug-ins)). On a MIDI or External Synth track, PITCH BEND, AFTER TOUCH and
+  its rack ([below](#motion-record-with-plug-ins)). On an EXTERNAL MIDI track, PITCH BEND, AFTER TOUCH and
   CC1–CC4 rows record while ACTIVE. The touch strip records too: PITCH
-  writes PITCH (PITCH BEND on a MIDI track), USER1 and USER2 write their items' parameters, HOLD included, and on
+  writes PITCH (PITCH BEND on an EXTERNAL MIDI track), USER1 and USER2 write their items' parameters, HOLD included, and on
   release the lane returns to the parameter's own value. Each 1/8 step keeps the first value of a move, and the lane
-  rests while you move the control, so you hear what you play. On a MIDI or External Synth track a PITCH BEND, AFTER TOUCH or CC
+  rests while you move the control, so you hear what you play. On an EXTERNAL MIDI track a PITCH BEND, AFTER TOUCH or CC
   row goes out with the track's triggers: a turn is heard at the next trigger, and the strip's moves on those rows only
   when the lane plays back. An M badge in the theme's accent marks anything with a lane in the current pattern: knob
   columns, HOME tiles, and MIXER and OUTPUT SETTING strips. It is grey when the lane is OFF and red while recording. Tap
@@ -422,7 +422,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   sets it. With a step held on TRACK MENU, knob 6 sets that step's chance whichever card has the focus: 0 to 100 %,
   then the CONDITIONs from 1ST to 8:8 (from mtslp's [opensp](https://github.com/mtslp/opensp)). A step that loses
   plays nothing: no note, locks or ratchets.
-  This works on sample, THRU, MIDI, External Synth and PLUGIN tracks, and on a POLYMETER track's own steps. Every
+  This works on SAMPLE, THRU, EXTERNAL MIDI and PLUGIN tracks, and on a POLYMETER track's own steps. Every
   start rolls again. RENDER AUDIO rolls the same way on every render, so stems match the mix. Native projects and exported packages keep both values for DriftOS.
 - **GENERATE**, a rhythm generator for each track. Tap the **GENERATE card on TRACK MENU**, which also shows whether it
   is on and what it plays (a THRU track has none), or GENERATE beside STEP or ROLL on SEQUENCE, or the knob strip tab
@@ -519,7 +519,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   and ANALOG FILTER CTRL end as STEP). A value edit keeps the mode, and each tap is one undo step. To take a lock off,
   hold the step, then hold SHIFT and tap the locked column: only that parameter's lock goes, from every held step.
   The step's own notes stay. On a second page of knobs that SHIFT opens, a lock with end modes, such as DYNAMIC EQ's
-  MIX, changes its mode instead. AUTOMATION clears that one, except on External Synth tracks, whose effects have no
+  MIX, changes its mode instead. AUTOMATION clears that one, except on EXTERNAL MIDI tracks, whose effects have no
   lanes there.
   When an insert knob's lock ends, a continuous knob glides back over about 11 ms instead of jumping.
 - **MUTE / SOLO MEMORY** in UTILITY, from tristantinus's EMBER16: PATTERN, the
@@ -533,8 +533,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   and move a MIDI knob or fader. Repeat for more controls. Tap a linked parameter to unlink it. Triple-tap
   **SHIFT** again to apply the map, then save the project to keep it. The top bar switches between absolute CCs
   and two relative encoder formats. A link remembers the input, channel, CC and track across page changes.
-- **MIDI IN to MIDI and External Synth tracks** from tristantinus's EMBER16. A keyboard on
-  a MIDI or External Synth track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
+- **MIDI IN to EXTERNAL MIDI tracks** from tristantinus's EMBER16. A keyboard on
+  an EXTERNAL MIDI track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
   from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE SETTING › MIDI IN
   TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, each with its own velocity and the
   length you held it, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
@@ -559,10 +559,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   under **CONTROLLERS**. In **UTILITY → MIDI → PROJECT SETTING (MIDI IN)** turn **NOTE/CC** on and set the track's
   **CHANNEL MAPPING** to the keyboard's channel: track 1 defaults to channel 1, track 2 to channel 2, and so on, and
   OFF stops it. The instrument decides how many voices sound. On such a channel notes 0–15 trigger no track and CC0 /
-  CC32 select no scene or pattern; a SAMPLE, MIDI or External Synth track on the same channel still gets its own notes. A held
+  CC32 select no scene or pattern; a SAMPLE or EXTERNAL MIDI track on the same channel still gets its own notes. A held
   key keeps playing through a scene switch until you let go, and the sustain pedal is lifted on the instrument you
   leave. A key plays from the track's NOTE: at its default of 60 it plays itself.
-- **[Chord Mode](docs/chords.md)** previews and writes up to eight pitches on plug-in, MIDI, External Synth and pitched
+- **[Chord Mode](docs/chords.md)** previews and writes up to eight pitches on plug-in, EXTERNAL MIDI and pitched
   sample tracks. Choose **TRACK MENU › NOTE › CHORD MODE**. For samples set TIME STRETCH to OFF and
   open **PLAYBACK › SET SCALE › CHORDS**. Strum up or down over 5–200 ms in 5 ms increments.
   Choose from the built-in sets, Reverie’s bundled pad sets, or your own. Hold a chord pad to sustain a plug-in preview.
@@ -574,8 +574,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   play on each step, each note with its own velocity and the length you held it. SCALE pads record their pitch too.
   Steps imported from a MIDI file play the same way, a chord at its lowest note's velocity and length.
 - **Pitches on steps from the SCALE pads.** With SCALE lit, hit a pad and press a step key to put that pitch on the
-  step, or hold a step key and hit the pad. Pads held together write a chord on a PLUGIN or MIDI track. It works on
-  SAMPLE, PLUGIN, MIDI and External Synth tracks, and the step holds the notes REC would store for the same pads.
+  step, or hold a step key and hit the pad. Pads held together write a chord on a PLUGIN or EXTERNAL MIDI track. It works on
+  SAMPLE, PLUGIN and EXTERNAL MIDI tracks, and the step holds the notes REC would store for the same pads.
 - **PLUGIN velocity** starts ON. Use knob 4 on HOME, knob 2 on TRACK MENU › NOTE or knob 1 on TRACK SETTING.
   OFF sends steps, pads and keys at 127 before MIDI FX. REC keeps the velocities you played either way, so turning
   VELOCITY back ON restores the dynamics.
@@ -583,13 +583,13 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Turning LOOP on sets VELOCITY to OFF for a fixed level set by AMP ENVELOPE. Turning LOOP off sets VELOCITY to
   ON. One UNDO restores both settings. You can override VELOCITY in TRACK SETTING. Loading another sample leaves
   that choice alone. Old machine-wide PAD VELOCITY settings are ignored. PAD CURVE still shapes the pads.
-- **MIDI and External Synth velocity** defaults to 100 for pads and steps. Set the track's NOTE velocity to OFF
+- **EXTERNAL MIDI velocity** defaults to 100 for pads and steps. Set the track's NOTE velocity to OFF
   to follow the pad or step velocity. Set a step's own VELOCITY lock to OFF to silence its notes.
-- **MIDI FX** from tristantinus's EMBER16: three slots in series on MIDI, External Synth
+- **MIDI FX** from tristantinus's EMBER16: three slots in series on EXTERNAL MIDI
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
   SELECT FX, BYPASS, PATTERN OFF and FREEZE TO PATTERN. Hold SHIFT for values past the sixth. PATTERN OFF plays the
-  current pattern's steps dry. FREEZE TO PATTERN (MIDI and External Synth tracks) writes what the effects play into the next
+  current pattern's steps dry. FREEZE TO PATTERN (EXTERNAL MIDI tracks) writes what the effects play into the next
   empty pattern as steps and locks, and queues it. UNDO in its report restores both. With no empty pattern, or with
   SHIFT held, it asks before replacing the shown pattern. Freeze captures whole A:B cycles starting on pass one.
   Freeze keeps 1ST and !1ST notes on their intended passes. Other tracks keep counting their original passes.
@@ -597,7 +597,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   allows, or if different first and later chords need the same step. With GENERATE on, Freeze writes its rhythm
   into the steps too.
   Tap PATTERN OFF again to hear the live generator and effects.
-  Live MIDI IN keys on a MIDI or External Synth track play through its effects too.
+  Live MIDI IN keys on an EXTERNAL MIDI track play through its effects too.
   REC records the keys as you played them. Native projects and exported packages keep MIDI FX for DriftOS.
   EMBER16's MIDI FX load with its projects.
 
@@ -710,14 +710,14 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   UTILITY › PADS & STRIP › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON
   chooses held pads, the selected track or all tracks. XFADER and XY FX take priority when assigned to the strip.
 - **Touch strip quick map**. Hold strip **MODE** and turn a control that ASSIGN offers, on its usual page: a
-  track's VOLUME, PAN, PITCH, VELOCITY or SEND AMOUNT, a MIDI track's CC1 and CC2 controls, or a MIDI FX knob.
+  track's VOLUME, PAN, PITCH, VELOCITY or SEND AMOUNT, an EXTERNAL MIDI track's CC1 and CC2 controls, or a MIDI FX knob.
   It joins the next free place on USER 1, and the strip switches to USER 1 so you can play it right away. When
   the strip is already on USER 2, it joins USER 2. Hold MODE and turn a mapped control again to remove it. Each
   control maps once per hold, so you can map several in one hold. Let go of MODE without turning anything to open
   the editor, or to clear a place when a bank already has all eight. MIDI-learned CCs coming in from outside do
   not map. UNDO takes back each mapping.
 - **Touch strip and MIDI FX**. Hold strip **MODE** and let go to open the editor. Tap USER 1 or USER 2,
-  select a MIDI, AS-1 or plug-in track, then choose **PRESETS › GATE ARP**. Set the track's NOTE and NOTE2–4
+  select an EXTERNAL MIDI or PLUGIN track, then choose **PRESETS › GATE ARP**. Set the track's NOTE and NOTE2–4
   to a chord, or switch NOTES to HELD KEYS and hold scale pads or keys on the track's MIDI input. Touch the
   strip to start. Slide up for longer notes, turn knob 1 to move the phrase in scale, and press HOLD to keep
   it playing after lift. Tap STRIP to change between gate, rate and pitch. Touch Arp plays directly to the
@@ -828,7 +828,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Set ENV DECAY to AMP to follow the volume envelope instead.
 - **Envelope and aftertouch routing** is also available under LFO → SETTING. Audio tracks have ENV DEST and AT DEST
   with independent bipolar depths.
-  MIDI and External Synth tracks offer live pad pressure under AT MODE (OFF, CHANNEL, or POLY).
+  EXTERNAL MIDI tracks offer live pad pressure under AT MODE (OFF, CHANNEL, or POLY).
 - **TRACK MENU MIXER** shows the track meter and puts VOLUME, PAN and SEND on the encoders. Tap the focused
   card to open MIXER.
 - **Master Key** is on BPM/QUANTIZE. Each track can use AUTO, FOLLOW or OFF in SET SCALE. A key change updates
@@ -898,14 +898,27 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Follow an audio input**. In UTILITY › SYNC, set SYNC SOURCE SELECT to AUDIO IN and choose the input
   under AUDIO IN SOURCE. Play a steady beat. Once BPM/QUANTIZE shows the tempo, tap **BEAT 1** on a downbeat
   to align the bar. AUDIO IN OFFSET shifts DriftOS up to 50 ms earlier (−) or later (+).
-- **External Synth audio**. To hear the synth through the SP-16, plug its output into INPUT 1-2 and set AUDIO in
-  the External Synth's TRACK MENU (under MUTE MODE): IN 1-2 for stereo, IN 1 or IN 2 for a mono synth (played on
+- **EXTERNAL MIDI tracks** play any synth or drum machine over MIDI. Set TRACK TYPE to EXTERNAL MIDI. A new one starts
+  on Generic MIDI: standard CC names, chords, bank and program messages. Pick your instrument under SYNTH PRESET if you
+  want its control names. This one type replaces the MIDI and EXTERNAL SYNTH types of 0.0.7 and earlier. Projects
+  saved with those, and stock projects with MIDI or TORAIZ AS-1 tracks, open and play as they did, with one difference:
+  a DUCKER whose SOURCE is a MIDI track now ducks. It follows the track's hits, from steps, pads and MIDI IN, not its
+  audio.
+- **EXTERNAL MIDI audio**. To hear the synth through the SP-16, plug its output into INPUT 1-2 and set AUDIO in
+  the track's TRACK MENU (under MUTE MODE): IN 1-2 for stereo, IN 1 or IN 2 for a mono synth (played on
   both sides), OFF by default. The input then plays through the track like a THRU track: its MUTE, SOLO, level, pan,
   send and OUT ASSIGN, which the AUDIO knobs set, and through the track's DEVICE CHAIN, in the middle of the TRACK
-  MENU row (CC1–CC4 share one place there, 2 × 2). The MIXER screen still shows the synth's MIDI MIXER.
-- **External Synth presets**. Set TRACK TYPE to EXTERNAL SYNTH, then choose SYNTH PRESET in TRACK MENU. The offline
-  catalog includes 473 device profiles from MIDI Guide and Access Virus controller tables. New External
-  Synth tracks start with the dedicated TORAIZ AS-1 profile. Search for `Access Virus` to find the A, B, Classic,
+  MENU row (CC1–CC4 share one place there, 2 × 2). While AUDIO is on, the MIXER fader and TRACK MENU's MIXER card set that
+  audio's level. With AUDIO OFF they are the MIDI mixer.
+- **EXTERNAL MIDI on stock and EMBER16**. Both read the same project file, which has two types: MIDI and TORAIZ AS-1.
+  SAVE AS PACKAGE writes a track as TORAIZ AS-1 only when its SYNTH PRESET is TORAIZ AS-1 and its AUDIO is on. That
+  type plays one note at a time there and shows the AS-1's control names. Generic MIDI and every other preset are
+  written as MIDI, with AUDIO on too, so chords of up to four notes play there. A track that stock made as AS-1 stays
+  AS-1 until you change its synth preset or type, also as a copy and in EXPORT SCENE. DriftOS gets its own preset and
+  AUDIO setting back from the package.
+- **EXTERNAL MIDI synth presets**. Choose SYNTH PRESET in TRACK MENU. The list opens with TORAIZ AS-1 and Generic MIDI,
+  and the AS-1 also comes first in searches such as `as` or `toraiz`. The offline catalog includes 473 device profiles
+  from MIDI Guide and Access Virus controller tables. Search for `Access Virus` to find the A, B, Classic,
   C, Rack, Rack XL, Indigo, TI, TI2 and Snow families and their keyboard and limited editions. The Virus presets
   use standard MIDI CC. Set MIDI CONTROL LoPage to CONTR on older models or Page A to Controller Data on the TI series.
   Type any part of the manufacturer or device name on the on-screen keyboard. Separate terms with spaces to
@@ -925,7 +938,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   SHIFT or tap a focused card to configure it. INSTRUMENT GUIDE searches the bundled device profiles and assigns one
   control at a time. For custom [midi.guide](https://midi.guide) CSVs, choose LIBRARY / USB GUIDES and place the files in
   `MIDI/Guides/<Maker>/` in the app library or under `PIONEER DJ SAMPLER` on a stick.
-- **Drum Maps** are available in SET SCALE on MIDI, External Synth and PLUGIN tracks. MAP lists GM and device trigger
+- **Drum Maps** are available in SET SCALE on EXTERNAL MIDI and PLUGIN tracks. MAP lists GM and device trigger
   CSVs in the MIDI guide folders.
   The project keeps each pad's note and sound name. Choose a pad with encoder 1 or touch, then set its MIDI note
   with encoder 3. In SCALE pad mode it plays the assigned note. A step key pressed before any pad enters the track's
@@ -943,7 +956,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   be put back at their original paths. FIND UNUSED SAMPLES checks the open project, saved projects, and
   stock projects on mounted storage. IMPORT TO TRACK inserts a MIDI file into the selected track.
 - **MISSING SAMPLES** after OPEN lists a sample only when a SAMPLE track in one of the project's scenes plays it and
-  its file is gone. Samples the project loaded once and has since replaced, and samples a THRU, MIDI, External Synth
+  its file is gone. Samples the project loaded once and has since replaced, and samples a THRU, EXTERNAL MIDI
   or PLUGIN track only names, are left out.
 - **Stock projects, packages and scenes** recognise mixed-case names on copied disks, including sample tempo
   files. If the original sample path is missing and two files share the name, OPEN leaves the sample missing
@@ -1843,7 +1856,7 @@ Save a copy before changing the sequence.
 - Set **CONDITION** to **ALWAYS** and **PROBABILITY** to **100%** on the instrument’s active steps
   and notes that choke it. Check step locks as well as track defaults.
 - Enable the instrument and bypass its MIDI FX where they process notes. **FREEZE TO PATTERN** on
-  MIDI and External Synth tracks is a separate command that writes notes.
+  EXTERNAL MIDI tracks is a separate command that writes notes.
 
 Freeze follows the current BAR MODE. In 4 BARS it records up to 64 steps and keeps the remaining steps in the
 project. To include those steps in the recording, unfreeze the track, select 8 BARS and freeze it again.

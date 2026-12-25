@@ -89,7 +89,7 @@ struct MidiFxPart
         out.source = sh.pattern();
         if (! mfx::takesMidiFx(track().type))
         {
-            out.why = "MIDI / EXTERNAL SYNTH TRACKS ONLY";
+            out.why = "EXTERNAL MIDI TRACKS ONLY";
             return false;
         }
         auto f = mfx::freezeToPattern(sh.project(), sh.scene(), sh.pattern(), sh.track(), replace, sh.maxSteps(),

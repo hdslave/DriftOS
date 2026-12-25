@@ -1,6 +1,6 @@
 # Chord Mode
 
-On a plug-in, MIDI or External Synth track, open **TRACK MENU → NOTE → CHORD MODE**. On a pitched sample, open **PLAYBACK → SET SCALE → CHORDS** with TIME STRETCH set to OFF. The MIDI scale screen has the same shortcut. The six usual NOTE controls still work outside the editor.
+On an EXTERNAL MIDI or PLUGIN track, open **TRACK MENU → NOTE → CHORD MODE**. On a pitched sample, open **PLAYBACK → SET SCALE → CHORDS** with TIME STRETCH set to OFF. The MIDI scale screen has the same shortcut. The six usual NOTE controls still work outside the editor.
 
 ## Play while editing the instrument
 

@@ -386,7 +386,7 @@ TEST_CASE("snapshot.track_menu: CC pages are reached from a MIDI track's module 
 
     snapshot::selectFixtureTrack(fx, "track.cc2");
     REQUIRE(hasLabel("CC2"));
-    const auto card = gui::ModuleCard::rect(2, true);
+    const gui::RectF card {355, 268, 139, 80}; // the 2 × 2 tiles' top right
     tapAt(fx, card.x + card.w / 2, card.y + card.h / 2);
     tapAt(fx, card.x + card.w / 2, card.y + card.h / 2);
     CHECK(fx.shell->current().id == "track.cc2");
@@ -605,13 +605,13 @@ struct ChainFixture
     gui::screens::FxSlotsView slots;
     std::array<std::array<std::string, 6>, 5> keys;
 
-    // `type`: the track's TRACK TYPE (3: EXTERNAL SYNTH).
+    // `type`: the track's stored type (model::TrackType: 2 and 3 are EXTERNAL MIDI, 3 with the TORAIZ AS-1's header).
     explicit ChainFixture(float type = 0)
     {
         if (type != 0)
             fx.values.set("track.type", fx.shell->state().trackScope(), type);
-        if (type == 3) // the header's TRACK TYPE reads the track's badge
-            fx.shell->state().tracks[static_cast<std::size_t>(fx.shell->state().selectedTrack - 1)].typeBadge = "SYNTH";
+        if (type == 2 || type == 3) // the header's TRACK TYPE reads the track's badge
+            fx.shell->state().tracks[static_cast<std::size_t>(fx.shell->state().selectedTrack - 1)].typeBadge = "MIDI";
         static constexpr std::string_view names[] = {"DELAY", "REVERB", "CHORUS", "FILTER", "LO-FI"};
         for (int i = 0; i < 5; ++i)
         {
@@ -741,7 +741,7 @@ TEST_CASE("snapshot.track_menu: the chain's cursor in every skin", "[.][chain-ga
     }
 }
 
-TEST_CASE("snapshot.track_menu: an External Synth track's AUDIO chip cycles OFF, IN 1-2, IN 1, IN 2",
+TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track's AUDIO chip cycles OFF, IN 1-2, IN 1, IN 2",
           "[snapshot][synthInput]")
 {
     snapshot::ShellFixture fx;
@@ -759,7 +759,7 @@ TEST_CASE("snapshot.track_menu: an External Synth track's AUDIO chip cycles OFF,
     REQUIRE(fx.shell->open("track.menu"));
     CHECK_FALSE(drawn("AUDIO", false)); // a SAMPLE track has no AUDIO IN
     fx.shell->open("home");
-    fx.values.set("track.type", scope, 3.0f); // EXTERNAL SYNTH
+    fx.values.set("track.type", scope, GENERATE(2.0f, 3.0f)); // EXTERNAL MIDI
     REQUIRE(fx.shell->open("track.menu"));
     CHECK(drawn("AUDIO", true));
     CHECK(drawn("OFF", true)); // a new or old project: OFF
@@ -787,7 +787,7 @@ TEST_CASE("snapshot.track_menu: an External Synth track's AUDIO chip cycles OFF,
 
 namespace
 {
-// The External Synth row: NOTE, CC1–CC4 as 2 × 2 tiles, a DEVICE CHAIN of three devices, MIDI MIXER (112 wide), LFO.
+// The EXTERNAL MIDI row: NOTE, CC1–CC4 as 2 × 2 tiles, a DEVICE CHAIN of three devices, MIDI MIXER (112 wide), LFO.
 constexpr gui::RectF kCcTiles[] = {{208, 268, 139, 80}, {355, 268, 139, 80}, {208, 356, 139, 80}, {355, 356, 139, 80}};
 constexpr gui::RectF kMixerCard {912, 268, 112, 168};
 constexpr gui::RectF kLfoCard {1040, 268, 208, 168};
@@ -811,11 +811,14 @@ bool textAt(const gui::DrawList& dl, std::string_view text, gui::RectF r)
 }
 } // namespace
 
-TEST_CASE("snapshot.track_menu: an External Synth track shows CC1-CC4 as 2 x 2 tiles and a DEVICE CHAIN",
+TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track shows CC1-CC4 as 2 x 2 tiles and a DEVICE CHAIN",
           "[snapshot][synthInput][device-rack]")
 {
-    ChainFixture c(3.0f);
+    const float type = GENERATE(2.0f, 3.0f);
+    ChainFixture c(type);
     const auto& dl = c.fx.settle();
+    CHECK(textAt(dl, type == 3.0f ? "TORAIZ AS-1" : "Generic MIDI", {156, 168, 284, 32}));
+    CHECK(textAt(dl, "EXTERNAL MIDI", {0, 0, 1280, 260}));
     CHECK(textAt(dl, "NOTE", gui::ModuleCard::rect(0, true)));
     const char* ccs[] = {"CC1", "CC2", "CC3", "CC4"};
     for (int k = 0; k < 4; ++k)
@@ -842,7 +845,7 @@ TEST_CASE("snapshot.track_menu: an External Synth track shows CC1-CC4 as 2 x 2 t
     CHECK(c.tab() == "MIDI MIXER");
 }
 
-TEST_CASE("snapshot.track_menu: on an External Synth track the selector steps NOTE, CC1-CC4, the chain, MIDI MIXER",
+TEST_CASE("snapshot.track_menu: on an EXTERNAL MIDI track the selector steps NOTE, CC1-CC4, the chain, MIDI MIXER",
           "[snapshot][synthInput][device-rack]")
 {
     ChainFixture c(3.0f);
@@ -881,7 +884,7 @@ TEST_CASE("snapshot.track_menu: on an External Synth track the selector steps NO
 TEST_CASE("snapshot.track_menu: BACK finds its card by name when the track's type changed on the page",
           "[snapshot][synthInput][device-rack]")
 {
-    // LFO is the 8th card on an External Synth track, the 7th on a Sample track; the DEVICE CHAIN the 6th and 3rd.
+    // LFO is the 8th card on an EXTERNAL MIDI track, the 7th on a Sample track; the DEVICE CHAIN the 6th and 3rd.
     for (const auto& [from, to] : {std::pair {3.0f, 0.0f}, std::pair {0.0f, 3.0f}})
     {
         CAPTURE(from, to);
@@ -925,7 +928,7 @@ TEST_CASE("snapshot.track_menu: the MIXER card is 112 wide with upright meters i
     }
 }
 
-TEST_CASE("snapshot.track_menu: an External Synth track with AUDIO IN on shows the regular MIXER in place of MIDI MIXER",
+TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track with AUDIO IN on shows the regular MIXER in place of MIDI MIXER",
           "[snapshot][synthInput][device-rack]")
 {
     ChainFixture c(3.0f);
@@ -956,9 +959,9 @@ TEST_CASE("snapshot.track_menu: an External Synth track with AUDIO IN on shows t
         CHECK(textAt(c.fx.settle(), std::string("CC") + std::to_string(k + 1), kCcTiles[k]));
 }
 
-// For a person to judge (hidden: `tests_snapshot '[synth-chain-gallery]'`): an External Synth track's TRACK MENU with
+// For a person to judge (hidden: `tests_snapshot '[synth-chain-gallery]'`): an EXTERNAL MIDI track's TRACK MENU with
 // the selector on the chain's second device, in each skin, written as <artifacts>/synth-chain-<skin>.ppm.
-TEST_CASE("snapshot.track_menu: the External Synth row in every skin", "[.][synth-chain-gallery]")
+TEST_CASE("snapshot.track_menu: the EXTERNAL MIDI row in every skin", "[.][synth-chain-gallery]")
 {
     using gui::theme::Skin;
     const std::pair<Skin, std::string_view> skins[] = {
