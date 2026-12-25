@@ -28,6 +28,8 @@
 //   sequencer_generate_euclid  16 EUCLID HALF tracks on the shared grid
 //   sequencer_generate_groove  16 Zularic GHOST tracks, GROOVE and FUNKY ROLL on the two fastest grids
 //   sequencer_generate_kit     two sets of kit roles with ACTIVITY, GROOVE and FUNKY ROLL on the shared grid
+//   sequencer_drum_machine     eight kit voices beside eight silent tracks, as sequencer_drum_machine_* play them:
+//   sequencer_drum_machine_one   one DRUM MACHINE track, _stopped with the transport still, _all on all 16 tracks
 //   sequencer_generate_peers   linked RANDOM HALF parts predicting their neighbours for FUNKY ROLL
 //   sequencer_shift_one        EUCLID with MIDI FX SHIFT on one track
 //   sequencer_shift_all        EUCLID with MIDI FX SHIFT on every track
@@ -88,7 +90,9 @@
 #include "engine/bridge/EngineBridge.h"
 #include "engine/scene/SceneImage.h"
 #include "engine/mix/TrackSlot.h"
+#include "engine/seq/DrumMachine.h"
 #include "engine/seq/PatternData.h"
+#include "engine/seq/PerfStage.h"
 #include "engine/seq/Retrigger.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "engine/mix/MasterMeter.h"
@@ -359,6 +363,79 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
     engine::seq::destroyPattern(data);
 }
 
+// GENERATE's kit on eight tracks (kits = 0), or on `kits` tracks with DRUM MACHINE. Everything Engine runs for it.
+void drumMachineBench(bench::State& state, int kits, bool playing = true)
+{
+    using namespace engine::seq;
+    model::Pattern pattern;
+    pattern.length = base::kStepsPerPattern;
+    const auto* data = buildPattern(pattern);
+    auto sequencer = std::make_unique<Sequencer>();
+    auto router = std::make_unique<engine::notes::NoteRouter>();
+    auto rolls = std::make_unique<PerfStage>();
+    auto machines = std::make_unique<DrumMachines>();
+    sequencer->prepare(base::kEngineRate);
+    router->prepare();
+    rolls->prepare(base::kEngineRate);
+    rolls->setSequencer(sequencer.get());
+    machines->prepare(base::kEngineRate);
+    machines->setStepKeys({[](const void*, int, int, const engine::notes::LockSet*, int velocity) noexcept
+                           { return StepNotes{{60, -1, -1, -1, -1, -1, -1, -1}, velocity}; },
+                           nullptr});
+    sequencer->setDrumMachines(machines.get());
+    sequencer->install(0, 0, data);
+    model::GenerativeSettings groove;
+    groove.enabled = groove.groove = true;
+    groove.feel = 60;
+    groove.roll = 50;
+    groove.style = 1;
+    auto spec = specFrom(groove);
+    const drums::Kit kit{true, 0, {36, 38, 39, 42, 46, 70, 63, 45}};
+    for (int t = 0; t < (kits > 0 ? kits : drums::kDrums); ++t)
+    {
+        spec.drums = kits > 0;
+        if (kits > 0)
+        {
+            machines->make(t);
+            machines->setKit(0, t, kit);
+        }
+        sequencer->setGenerative(0, t, kits > 0 ? spec : drums::voiceOf(spec, kit, t));
+    }
+    engine::BlockContext ctx{};
+    ctx.playing = ctx.startedThisBlock = playing;
+    ctx.bpm = 160.0;
+    ctx.frames = N;
+    engine::BlockBuffers::Timing timing{};
+    constexpr double pass = base::kStepsPerPattern * model::musictime::kQuartersPerStep;
+    const double blockPpq = ctx.bpm * N / (60.0 * base::kEngineRate);
+    state.run(
+        [&]
+        {
+            if (playing)
+            {
+                ctx.ppqStart = ctx.ppqEnd;
+                ctx.ppqEnd = ++ctx.blockIndex * blockPpq;
+                if (ctx.ppqStart >= timing.patternStartPpq + pass)
+                    timing.patternStartPpq += pass;
+            }
+            const bool runs = machines->begin(*sequencer, *rolls, timing, ctx.playing);
+            if (runs)
+            {
+                machines->collect(ctx, timing, *router);
+                machines->sendEnds(*router);
+            }
+            sequencer->collect(ctx, timing, *router);
+            rolls->process(ctx, timing, *router);
+            if (runs)
+                machines->send(*router);
+            router->process();
+            bench::doNotOptimize(router->blockEvents().size());
+            rolls->afterRouter(*router);
+            ctx.startedThisBlock = false;
+        });
+    destroyPattern(data);
+}
+
 // An entire row in one block. Isolate the decision cost from event routing and audio rendering.
 void stepDecisionBench(bench::State& state, bool enabled)
 {
@@ -621,6 +698,26 @@ BENCH(sequencer_generate_groove, 18000)
 BENCH(sequencer_generate_kit, 18000)
 {
     sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 0, false, false, Groove::Kit);
+}
+
+BENCH(sequencer_drum_machine, 18000)
+{
+    drumMachineBench(state, 0);
+}
+
+BENCH(sequencer_drum_machine_one, 18000)
+{
+    drumMachineBench(state, 1);
+}
+
+BENCH(sequencer_drum_machine_stopped, 6000)
+{
+    drumMachineBench(state, 1, false);
+}
+
+BENCH(sequencer_drum_machine_all, 180000)
+{
+    drumMachineBench(state, base::kTracks);
 }
 
 BENCH(sequencer_generate_peers, 18000)

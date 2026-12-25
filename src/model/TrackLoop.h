@@ -105,6 +105,7 @@ struct Grid
     long long points = 0;  // grid points per segment, 0 = unbounded
     int conditionPasses = 1; // source passes in a pattern expanded by FREEZE
     bool swings = true;    // straight rates swing their odd grid points; triplets play straight
+    friend constexpr bool operator== (const Grid&, const Grid&) = default;
 
     constexpr int stepOf(long long k) const noexcept
     {

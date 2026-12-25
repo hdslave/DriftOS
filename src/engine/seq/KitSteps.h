@@ -17,19 +17,24 @@ struct KitSteps
     std::uint16_t loose = 0;   // tracks whose loop is not in step with the bar: the kit does not lean on them
     std::uint16_t printed = 0; // tracks whose steps are a freeze of their generator
 
+    // A loop of `length` steps is in step with the bar.
+    static constexpr bool inBars(int length) noexcept
+    {
+        return length % base::kStepsPerBar == 0 || (length > 0 && base::kStepsPerBar % length == 0);
+    }
     // `sounds(i)`: step i of the track's loop of `length` steps has a note. `straight`: it steps in sixteenths.
     template <class Sounds> void fold(int track, int length, bool straight, Sounds sounds) noexcept
     {
         constexpr int kBar = base::kStepsPerBar;
         const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
-        const bool whole = length % kBar == 0, part = length > 0 && kBar % length == 0;
+        const bool part = length > 0 && kBar % length == 0;
         unsigned some = 0, missing = 0;
         for (int i = 0; i < (part ? kBar : length); ++i)
             (sounds(part ? i % length : i) ? some : missing) |= 1u << (i % kBar);
         any[t] = static_cast<std::uint16_t>(some);
         every[t] = static_cast<std::uint16_t>(some & ~missing);
         const auto bit = 1u << t;
-        loose = static_cast<std::uint16_t>(straight && (whole || part) ? loose & ~bit : loose | bit);
+        loose = static_cast<std::uint16_t>(straight && inBars(length) ? loose & ~bit : loose | bit);
     }
     // One track's strokes from another pattern.
     void take(const KitSteps& other, std::size_t track) noexcept

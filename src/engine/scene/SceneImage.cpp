@@ -3,6 +3,7 @@
 #include "engine/fx/FxModel.h"
 #include "engine/notes/TrackSettings.h"
 #include "model/BarMode.h"
+#include "model/KitNotes.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
 #include "model/GenerateKit.h"
@@ -29,6 +30,21 @@ template <class T> T clampTo(double v, int lo, int hi) noexcept
 constexpr int kEnvAttackMax = 127, kEnvTimeMax = 128; // hold / release 128 = INFINITY (model/EnvTime.h)
 constexpr int kKnobMax = 127;
 } // namespace
+
+// DRUM MACHINE: the drums of the track's kit and the note each plays. Off without the mode, or on a track that cannot
+// play a kit.
+seq::drums::Kit drumKitOf(const model::Track& track) noexcept
+{
+    seq::drums::Kit kit;
+    if (! track.seq.gen.drums || ! model::drums::canPlayKit(track))
+        return kit;
+    kit.on = true;
+    kit.off = static_cast<std::uint8_t>(track.seq.gen.drumsOff);
+    kit.transpose = clampTo<std::int8_t>(track.seq.transpose, -kKnobMax, kKnobMax);
+    for (int d = 0; d < seq::drums::kDrums; ++d)
+        kit.notes[static_cast<std::size_t>(d)] = static_cast<std::int8_t>(model::drums::kitNote(track, d));
+    return kit;
+}
 
 // FNV-1a over the strings PluginHost mounts a PLUGIN track's plug-in from (reconcile: the preset is the sound only
 // without a state), each ended by a zero byte.
@@ -227,6 +243,8 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     im.probability = clampTo<std::uint8_t>(t.seq.probability, 0, 100); // lint-ok: a percentage
     // FREE RATE's period is worked out at the project's tempo (bpm); the sequencer re-times it as the tempo moves.
     im.generative = seq::specFrom(t.seq.gen, bpm);
+    im.drumKit = drumKitOf(t);
+    im.generative.drums = im.drumKit.on;
     if (t.isFrozen())
     {
         const auto& loop = *t.plugin.frozen;

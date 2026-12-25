@@ -365,6 +365,30 @@ TEST_CASE("model codec: GENERATE's role GROOVE and REACT phrase stay off in a pr
     CHECK(report.warnings.empty());
 }
 
+TEST_CASE("model codec: DRUM MACHINE is off in a project saved before it, and saves its drums and notes",
+          "[services][codec][generative][drums]")
+{
+    DecodeReport report;
+    cbor::Value old(cbor::Map{});
+    old.map().emplace_back(1, cbor::Value(true));
+    model::GenerativeSettings gen;
+    fromCbor(old, gen, report);
+    CHECK_FALSE(gen.drums);
+    CHECK(gen.drumsOff == 0);
+    CHECK(gen.drumNotes == model::GenerativeSettings::everyDrum(model::kGenDrumAuto));
+    model::SequencerSettings seq;
+    seq.gen.enabled = true;
+    for (int tag = 49; tag <= 51; ++tag)
+        CHECK(toCbor(seq).find(7)->find(tag) == nullptr); // an older project writes nothing new
+    seq.gen.drums = true;
+    seq.gen.drumNotes = {0, 119, model::kGenDrumAuto, 42, 46, 70, 63, 45};
+    seq.gen.drumsOff = 0b10100001;
+    model::SequencerSettings copy;
+    fromCbor(toCbor(seq), copy, report);
+    CHECK(copy == seq);
+    CHECK(report.warnings.empty());
+}
+
 TEST_CASE("model codec: GENERATE saves CLOCK, FREE RATE and GROOVE and keeps older projects on SYNC and PATCH",
           "[services][codec][generative]")
 {

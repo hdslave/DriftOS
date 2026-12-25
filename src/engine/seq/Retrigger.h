@@ -80,11 +80,12 @@ public:
     static constexpr int kTracks = engine::kTracks;
     static constexpr int kMaxRepeats = kMaxRetrigCount - 1;
 
-    // Drops everything pending and restarts the clock (message thread or audio thread).
-    void reset() noexcept
+    // Drops everything pending and restarts the clock, at another scheduler's to run beside it (message thread or audio
+    // thread).
+    void reset(std::int64_t clock = 0) noexcept
     {
         active_ = 0;
-        blockStart_ = 0;
+        blockStart_ = clock;
         unlatchAt_ = kNever;
     }
 
@@ -151,6 +152,7 @@ public:
             }
             e.semitones = p.semitones;
             e.key = p.key;
+            e.restNotes = p.rests;
             e.kind = p.kind;
             e.source = notes::NoteSource::Retrigger;
             e.frame = static_cast<std::uint8_t>(rel < 0 ? 0 : rel);
@@ -227,7 +229,7 @@ private:
         std::int64_t origin = 0, nextAt = 0; // absolute frames: the step, the next repeat
         double step = 0.0, divisor = 1.0, swing = 0.0;
         std::uint8_t next = 0, count = 0;    // index of the next repeat (1 …), the step's count
-        std::uint8_t velocity = 0, rollShape = 0;
+        std::uint8_t velocity = 0, rollShape = 0, rests = 0; // rests: NoteEvent::restNotes of the step
         std::int8_t semitones = 0;
         std::uint8_t key = 60;
         notes::NoteKind kind = notes::NoteKind::On;
