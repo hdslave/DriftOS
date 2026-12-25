@@ -50,6 +50,16 @@ struct Ctx
 
 bool isMidi(TrackType t) { return t == TrackType::Midi || t == TrackType::As1; }
 
+// Stock has two types for an EXTERNAL MIDI track, and stock and EMBER16 read them from the same field (midimode). An AS-1
+// track there plays one note at a time, so only the AS-1 preset is written as one, while its AUDIO IN is on. Generic MIDI
+// and every other preset are MIDI tracks, which play chords, with AUDIO IN on too. An AS-1 track of the stock original
+// that is still the one stock made (its key is empty; a preset picked here has one) stays as it was.
+bool stockAs1(const model::Track& t, const model::Track* baseline)
+{
+    return t.usesAs1() &&
+           (t.synthInput != 0 || (baseline != nullptr && baseline->usesAs1() && t.midi.synthPreset.empty()));
+}
+
 // The original track's kind as the importer reads it (the lock slots' meanings follow it).
 bool irMidi(const std::optional<ir::Track>& t)
 {
@@ -282,7 +292,7 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
                As);
     if (in.type == TrackType::As1 && in.synthInput != 0)
         c.lost(path + ".synthInput", std::to_string(in.synthInput), "",
-               "External Synth AUDIO IN uses the native sidecar", As);
+               "EXTERNAL MIDI AUDIO IN uses the native sidecar", As);
     if (! in.motion.empty())
         c.lost(path + ".motion", std::to_string(in.motion.size()) + " lanes", "", "motion lanes have no stock counterpart", As);
 
@@ -507,13 +517,17 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         c2.active[k] = m.cc2[k].active;
     }
     auto& o = out.midiOther ? *out.midiOther : out.midiOther.emplace();
+    const bool as1 = stockAs1(in, baseline);
     if (in.type == TrackType::As1 && ! in.usesAs1())
-        c.lost(path + kArrow + "Synth preset", m.synthPreset, "MIDI", "the preset name and CC3/CC4 use the project sidecar", As);
+        c.lost(path + kArrow + "Synth preset", m.synthPreset, "MIDI",
+               "the preset name and CC3/CC4 use the project sidecar", As);
+    else if (in.usesAs1() && ! as1)
+        c.approx(path + ".midimode", "TORAIZ AS-1", "MIDI", "AUDIO IN is off: a MIDI track on stock", As);
     o.bankMsb = m.bankMsb;
     o.bankLsb = m.bankLsb;
     o.program = m.program;
     auto& mm = out.midiMode ? *out.midiMode : out.midiMode.emplace();
-    mm.mode = in.usesAs1() ? 1 : isMidi(in.type) ? 0 : -1;
+    mm.mode = as1 ? 1 : isMidi(in.type) ? 0 : -1;
 }
 
 // ── patterns ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1049,29 +1063,31 @@ void reportTally(Ctx& c, const Tally& t)
                  "outside the stock encoding", Fw);
 }
 // What the file holds, in the importer's terms: every scene, track and pattern is written; steps are the trigs
-// that sound (not PARAM), notes those on MIDI tracks; locks without a stock slot are counted as dropped.
-void countWritten(MigrationReport& r, const model::Project& p, const Samples& samples, const Tally& t)
+// that sound (not PARAM), notes those on MIDI and AS-1 tracks; locks without a stock slot are counted as dropped.
+void countWritten(MigrationReport& r, const model::Project& p, const ir::Project& written, const Samples& samples,
+                  const Tally& t)
 {
+    const auto as1 = [&written](std::size_t scene, std::size_t track) {
+        const auto& sc = written.scenes[scene];
+        return sc && sc->tracks[track] && sc->tracks[track]->midiMode && sc->tracks[track]->midiMode->mode == 1;
+    };
     auto& n = r.counts;
     r.exported = true;
     std::set<std::string> ids;
-    for (const auto& sc : p.scenes)
+    for (std::size_t s = 0; s < p.scenes.size(); ++s)
     {
+        const auto& sc = p.scenes[s];
         ++n.scenes;
-        for (const auto& tr : sc.tracks)
+        for (std::size_t k = 0; k < sc.tracks.size(); ++k)
         {
+            const auto& tr = sc.tracks[k];
             ++n.tracks;
             switch (tr.type)
             {
                 case model::TrackType::Sample: ++n.sampleTracks; break;
                 case model::TrackType::Thru: ++n.thruTracks; break;
-                case model::TrackType::Midi: ++n.midiTracks; break;
-                case model::TrackType::As1:
-                    if (tr.usesAs1())
-                        ++n.as1Tracks;
-                    else
-                        ++n.midiTracks;
-                    break;
+                case model::TrackType::Midi:
+                case model::TrackType::As1: ++(as1(s, k) ? n.as1Tracks : n.midiTracks); break;
                 default: break;
             }
             if (! tr.playback.sample.empty())
@@ -1082,7 +1098,7 @@ void countWritten(MigrationReport& r, const model::Project& p, const Samples& sa
             ++n.patterns;
             for (std::size_t k = 0; k < pat.cells.size(); ++k)
             {
-                const bool midi = sc.tracks[k].type == model::TrackType::Midi;
+                const bool midi = isMidi(sc.tracks[k].type);
                 for (int step = 0; step < kStepCount; ++step)
                     if (const auto& cell = pat.cells[k][step]; ! cell.empty() && cell.trig != model::Trig::Param)
                     {
@@ -1194,7 +1210,7 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
         }
     }
     reportTally(c, tally);
-    countWritten(out.report, project, Samples {project, options}, tally);
+    countWritten(out.report, project, ir, Samples {project, options}, tally);
     ir::write(ir, out.tree);
     return out;
 }

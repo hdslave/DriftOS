@@ -6,6 +6,7 @@
 #include "base/os/File.h"
 #include "base/os/Process.h"
 #include "domain/Packages.h"
+#include "model/InputCodes.h"
 #include "model/Project.h"
 #include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/Importer.h"
@@ -408,6 +409,93 @@ TEST_CASE("EMBER16 exchange: DriftOS's settings come back from EMBER16's sidecar
     CHECK(edited.project->scenes[0].tracks[1].volume == 55);
     CHECK(edited.project->scenes[0].tracks[0].name == "Drift");
     CHECK(edited.project->scenes[0].patterns[0] == project->scenes[0].patterns[0]);
+}
+
+TEST_CASE("EMBER16 exchange: an EXTERNAL MIDI track is AS-1 there only on the AS-1 preset with AUDIO IN on", "[ember16][external-midi]")
+{
+    using enum model::TrackType;
+    namespace in = model::input;
+    const struct
+    {
+        model::TrackType type;
+        std::string_view preset;
+        int audio;
+        int midimode; // what EMBER16 reads: 0 MIDI, 1 TORAIZ AS-1
+    } cases[] {
+        {Midi, "", in::kSynthInputOff, 0},
+        {As1, "Maker/Device", in::kSynthInputOff, 0},
+        {As1, "Maker/Device", in::kSynthInputIn2, 0},
+        {As1, model::kGenericSynthPreset, in::kSynthInputStereo, 0}, // plays chords there too
+        {As1, "", in::kSynthInputOff, 0}, // the TORAIZ AS-1
+        {As1, model::kAs1SynthPreset, in::kSynthInputIn1, 1},
+    };
+    constexpr std::size_t kFirst = 8;
+    const auto project = driftProject();
+    auto& tracks = project->scenes[0].tracks;
+    for (std::size_t i = 0; i < std::size(cases); ++i)
+    {
+        auto& t = tracks[kFirst + i];
+        t.type = cases[i].type;
+        t.midi.synthPreset = cases[i].preset;
+        t.synthInput = cases[i].audio;
+        t.midi.notes = {50, 4, 7};
+        project->scenes[0].patterns[0].cells[kFirst + i][3].trig = model::Trig::Full;
+    }
+    const auto from = packaged("external-midi", *project);
+    auto tree = from.tree;
+    const auto mode = [&](std::size_t track) -> Node& {
+        return at(tree, "SceneData0/TrackData" + std::to_string(track) + "/MidiTrackData/MidiModeData");
+    };
+    for (std::size_t i = 0; i < std::size(cases); ++i)
+    {
+        INFO("track " << kFirst + i + 1);
+        const auto* read = mode(kFirst + i).prop("midimode");
+        REQUIRE(read != nullptr);
+        CHECK(read->i == cases[i].midimode);
+    }
+    const auto same = [&](const model::Project& after, std::size_t i) {
+        INFO("track " << kFirst + i + 1);
+        const auto &back = after.scenes[0].tracks[kFirst + i], &was = tracks[kFirst + i];
+        CHECK(back.type == was.type);
+        CHECK(back.usesAs1() == was.usesAs1());
+        if (! was.usesAs1())
+            CHECK(back.midi.synthPreset == was.midi.synthPreset);
+        CHECK(back.synthInput == was.synthInput);
+        CHECK(back.midi.notes == was.midi.notes);
+        CHECK(after.scenes[0].patterns[0].cells[kFirst + i] == project->scenes[0].patterns[0].cells[kFirst + i]);
+    };
+
+    // An edit of something else leaves the tracks as DriftOS had them, also when only the sidecar kept its settings.
+    set(tree, "projectBpm", Var::ofDouble(98));
+    set(at(tree, "SceneData0/TrackData9"), "volume", Var::ofInt(55));
+    {
+        const auto opened = openSaved(from, tree, ember_test::sidecar(tree));
+        CHECK(opened.project->settings.tempo == 98);
+        CHECK(opened.project->scenes[0].tracks[9].volume == 55);
+        for (std::size_t i = 0; i < std::size(cases); ++i)
+            same(*opened.project, i);
+    }
+    {
+        auto bare = tree;
+        ember_test::stripForStock(bare);
+        fs::remove_all(from.disk / "Opened.sixteen");
+        const auto opened = openSaved(from, bare, ember_test::sidecar(tree));
+        for (std::size_t i = 0; i < std::size(cases); ++i)
+            same(*opened.project, i);
+    }
+
+    // Another type picked in EMBER16 is an edit: it counts, and the preset and AUDIO IN of the old one go.
+    set(mode(kFirst + 1), "midimode", Var::ofInt(1));
+    set(mode(kFirst + 5), "midimode", Var::ofInt(0));
+    fs::remove_all(from.disk / "Opened.sixteen");
+    const auto opened = openSaved(from, tree, ember_test::sidecar(tree));
+    const auto& now = opened.project->scenes[0].tracks;
+    CHECK(now[kFirst + 1].usesAs1());
+    CHECK(now[kFirst + 1].synthInput == in::kSynthInputOff);
+    CHECK(now[kFirst + 5].type == Midi);
+    CHECK(now[kFirst + 5].synthInput == in::kSynthInputOff);
+    for (const std::size_t i : {0u, 2u, 3u, 4u})
+        same(*opened.project, i);
 }
 
 TEST_CASE("EMBER16 exchange: a package of an earlier release is matched with the project beside it", "[ember16][shared]")

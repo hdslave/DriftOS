@@ -181,14 +181,14 @@ TEST_CASE("snapshot.mixer: the touch fader covers the whole 0-127 volume range",
     }
 }
 
-TEST_CASE("snapshot.mixer: an External Synth track's fader is the MIDI mixer's, or the track's own while AUDIO IN is on",
+TEST_CASE("snapshot.mixer: an EXTERNAL MIDI track's fader is the MIDI mixer's, or the track's own while AUDIO IN is on",
           "[snapshot][synthInput]")
 {
     snapshot::ShellFixture fx;
     const int t = 3;
     const auto scope = fx.shell->state().trackScope(t);
-    fx.values.set("track.type", scope, 3.0f); // EXTERNAL SYNTH
-    fx.shell->state().tracks[static_cast<std::size_t>(t - 1)].typeBadge = "SYNTH";
+    fx.values.set("track.type", scope, GENERATE(2.0f, 3.0f)); // EXTERNAL MIDI
+    fx.shell->state().tracks[static_cast<std::size_t>(t - 1)].typeBadge = "MIDI";
     REQUIRE(fx.shell->open("mixer"));
     fx.settle();
     const auto r = gui::ChannelStrip::mixerLayout(t, true, true).meter;

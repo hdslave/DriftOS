@@ -1,7 +1,7 @@
 #pragma once
 
 #include "base/Limits.h"
-#include "gui/core/ScreenHost.h"
+#include "gui/screens/TrackInfo.h"
 
 #include <array>
 #include <string_view>
@@ -23,11 +23,15 @@ struct SynthPresetView
 
 using SynthCcNames = std::array<std::array<std::string_view, base::kKnobs>, 4>;
 
-// Without an app view (e.g. the renderer harness), track mode 3 has its original AS-1 layout.
-inline bool usesAs1(const ScreenHost& host)
+// The selected track is an EXTERNAL MIDI track on the TORAIZ AS-1 preset. Without an app view (e.g. the renderer
+// harness) the stored type says it: 3 is AS-1.
+inline bool usesAs1(ScreenHost& host)
 {
+    const int track = host.state().selectedTrack;
+    if (trackMode(host, track) != kExternalMidi)
+        return false;
     const auto* preset = host.viewAs<SynthPresetView>(kSynthPresetView);
-    return preset == nullptr || preset->as1;
+    return preset != nullptr ? preset->as1 : std::lround(trackParam(host, "track.type", track)) == 3;
 }
 } // namespace screens
 } // namespace gui

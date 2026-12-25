@@ -1055,7 +1055,7 @@ public:
         b.button({1070, 152, 194, 68}, "CANCEL", Tab, Assign);
         if (! n)
             b.label({224, 245, 1040, 270},
-                    group_ == 1 ? "Choose a MIDI FX slot on a MIDI, AS-1 or plug-in track."
+                    group_ == 1 ? "Choose a MIDI FX slot on an EXTERNAL MIDI or plug-in track."
                                 : "Turn an assignable control on its own page first.",
                     Style::Body, p.text2);
         if (! n && group_ == 1 && v.noteTrack)
@@ -1188,7 +1188,7 @@ public:
             b.panel({224, 320, 1040, 240});
             b.label({224, 350, 1040, 164},
                     v.taken ? "Release the strip in XFADER or XY FX first."
-                            : "Select a MIDI, AS-1 or plug-in track above.",
+                            : "Select an EXTERNAL MIDI or plug-in track above.",
                     Style::BodyStrong, p.text1);
         }
         else if (range.high < 0)

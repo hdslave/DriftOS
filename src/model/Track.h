@@ -308,7 +308,7 @@ struct MidiTrack // MidiTrackData (plan §9.5)
     std::array<int, 3> mixCc {7, 10, 91};       // volume, pan, reverb send; -1 disables a control
     int bankMsb = 0, bankLsb = 0, program = 0; // 0–127, always sent (no OFF, as the firmware)
     Unknown unknown {};
-    // Stable manufacturer/device key. An empty key on an External Synth track means the stock TORAIZ AS-1.
+    // Stable manufacturer/device key. An empty key on a TrackType::As1 track means the stock TORAIZ AS-1.
     std::string synthPreset {};
     std::vector<MidiGuideLabel> guideLabels {}; // only slots explicitly assigned from a guide or parameter list
     friend bool operator== (const MidiTrack&, const MidiTrack&) = default;
@@ -410,9 +410,9 @@ struct Track
     std::string name {};
     int inputSource = 0; // THRU input code (LINE IN, L, R, MONO, USB pairs and channels)
     bool thruBypass = false;
-    // External Synth AUDIO IN (model/InputCodes.h kSynthInput*): 0 OFF, 1 IN 1-2, 2 IN 1, 3 IN 2. The synth's audio
-    // from the unit's INPUT plays through the track (its mixer strip, inserts and output) while it is an External
-    // Synth track; other track types ignore it. Older projects have none: OFF.
+    // EXTERNAL MIDI's AUDIO IN (model/InputCodes.h kSynthInput*): 0 OFF, 1 IN 1-2, 2 IN 1, 3 IN 2. The synth's audio
+    // from the unit's INPUT plays through the track (its mixer strip, inserts and output) while it is a
+    // TrackType::As1 track; other track types ignore it. Older projects have none: OFF.
     int synthInput = 0;
     bool motionRec = false;
     OutputAssign output = OutputAssign::Master; // TrackRoutingData.assignableOutCh

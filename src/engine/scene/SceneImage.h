@@ -64,7 +64,7 @@ struct TrackImage
     model::TriggerMode triggerMode = model::TriggerMode::OneShot;
     std::uint8_t chokeGroup = 0;
     std::uint8_t input = 0; // model/InputCodes.h
-    std::uint8_t synthInput = 0; // External Synth AUDIO IN (model/InputCodes.h kSynthInput*)
+    std::uint8_t synthInput = 0; // EXTERNAL MIDI AUDIO IN (model/InputCodes.h kSynthInput*)
     std::uint8_t scaleType = 0, midiScaleType = 0, midiScaleRoot = 60;
     std::int8_t keyShift = 0, scaleArea = 0, midiScaleArea = 0, midiScaleDegreeOffset = 0, transpose = 0;
     std::uint8_t midiNote = 60;

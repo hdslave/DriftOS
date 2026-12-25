@@ -268,7 +268,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     }
     to.insertOrder = base::validInsertOrder(from.insertOrder);
     to.sendB = from.sendB;
-    to.synthInput = from.synthInput; // External Synth AUDIO IN: the stock format has no place for it
+    to.synthInput = from.synthInput; // EXTERNAL MIDI AUDIO IN: the stock format has no place for it
     if (! from.name.empty())
         to.name = from.name;
     if (from.send.postFader)
@@ -859,7 +859,6 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         }
     }
 
-    auto data = store::toCbor(*extras);
     auto reading = layout;
     reading.delayOption = true; // the hash keeps the reading that earlier releases verify
     auto read = importTree(stock, {.layout = reading});
@@ -872,6 +871,17 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         alone->scenes.front() = project.scenes[static_cast<std::size_t>(sourceScene)];
     }
     const auto& ours = alone ? *alone : project;
+    // An EXTERNAL MIDI track on the stock TORAIZ AS-1 (an empty key) that the file holds as MIDI, because its AUDIO IN is
+    // off: without its key it would come back as Generic MIDI.
+    for (std::size_t s = 0; s < ours.scenes.size(); ++s)
+        for (std::size_t t = 0; t < ours.scenes[s].tracks.size(); ++t)
+            if (ours.scenes[s].tracks[t].type == model::TrackType::As1 && ours.scenes[s].tracks[t].midi.synthPreset.empty() &&
+                read.value().project->scenes[s].tracks[t].type == model::TrackType::Midi)
+            {
+                extras->scenes[s].tracks[t].type = model::TrackType::As1;
+                extras->scenes[s].tracks[t].midi.synthPreset = model::kAs1SynthPreset;
+            }
+    auto data = store::toCbor(*extras);
     auto beside = std::make_unique<model::Project>(), said = std::make_unique<model::Project>();
     copyBesideStock(ours, *beside);
     copyBesideStock(*read->project, *said);
