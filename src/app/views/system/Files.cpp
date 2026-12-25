@@ -2191,6 +2191,19 @@ private:
         ctx_.host->showDialog(std::move(request));
     }
 
+    static constexpr const char* kSticksUnseen = "Projects on a USB stick that is out are not checked";
+    // Projects on a stick can use samples of the internal storage: nobody knows which while it is out.
+    bool sticksUnseen(const fs::path& path) const
+    {
+        if (! ctx_.document->place().offered() || ctx_.platform == nullptr)
+            return false;
+        const auto volumes = ctx_.platform->storage().volumes();
+        return std::none_of(volumes.begin(), volumes.end(), [&](const hal::Volume& volume) {
+            const auto below = path.lexically_relative(volume.mountPoint);
+            return volume.removable && ! below.empty() && *below.begin() != "..";
+        });
+    }
+
     libfiles::Catalog catalog() const
     {
         libfiles::Catalog c;
@@ -2507,7 +2520,10 @@ private:
                 const auto& names = ! refs.native.empty() ? refs.native : ! refs.stock.empty() ? refs.stock : refs.recovery;
                 return info("FILE IN USE", {names.front().filename().string()});
             }
-            confirm("MOVE TO TRASH", {selected.source.filename().string()}, "MOVE TO TRASH", [this, root, selected, source, done] {
+            std::vector<std::string> lines {selected.source.filename().string()};
+            if (sticksUnseen(selected.source))
+                lines.push_back(kSticksUnseen);
+            confirm("MOVE TO TRASH", std::move(lines), "MOVE TO TRASH", [this, root, selected, source, done] {
                 if (! canChange(root, selected.source))
                     return ctx_.host->showToast("This location is no longer writable");
                 const auto current = catalog();
@@ -2571,6 +2587,8 @@ private:
             for (const auto& file : result.value())
                 entries.push_back({file.lexically_relative(path).string(), [this, file] { fileInfo(file); }});
             list("UNUSED SAMPLES", std::move(entries));
+            if (sticksUnseen(path))
+                ctx_.host->showToast(kSticksUnseen);
         });
     }
 

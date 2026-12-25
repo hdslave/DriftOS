@@ -127,8 +127,8 @@ bool FxPresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& toke
     family_ = std::string(domain::fxPresetFamily(s.type));
     if (family_.empty() || s.type == model::EffectType::Off)
         return false;
-    for (auto& n : files_.names(family_))
-        entries_.push_back({Kind::User, std::move(n), {}});
+    for (auto& preset : files_.listed(family_))
+        entries_.push_back({Kind::User, std::move(preset.name), {}, std::move(preset.file)});
     for (const auto& f : domain::fxFactoryPresets(family_))
         entries_.push_back({Kind::Factory, std::string(f.name), std::string(f.payload)});
     entries_.push_back({Kind::Init, "INIT", {}});
@@ -140,7 +140,7 @@ bool FxPresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& toke
             current = e.kind == Kind::User ? mark.origin == model::PresetOrigin::User &&
                                                  presets::PresetFiles::sameName(mark.name, e.name)
                                            : mark.origin == originOf(e.kind) && mark.name == e.name;
-        out.push_back({e.name, e.kind, current});
+        out.push_back({e.name, e.kind, current, e.file});
     }
     token = token_;
     return true;
@@ -253,7 +253,7 @@ bool FxPresetSource::remove(std::uint64_t token, std::size_t index, std::string&
         message = "Only your own presets can be deleted";
         return false;
     }
-    auto r = files_.remove(family_, entries_[index].name);
+    auto r = files_.remove(family_, entries_[index].name, entries_[index].file);
     if (! r)
         message = r.error().message;
     return r.ok();
@@ -277,7 +277,7 @@ FxPresetSource::Saved FxPresetSource::rename(std::uint64_t token, std::size_t in
         return Saved::Failed;
     }
     const std::string from = entries_[index].name;
-    auto r = files_.rename(family_, from, to);
+    auto r = files_.rename(family_, from, to, entries_[index].file);
     if (! r)
     {
         message = r.error().message;

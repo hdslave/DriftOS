@@ -194,6 +194,8 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
         fs::remove(staging, ec);
         return R::failure("Could not write the package", ec.message());
     }
+    if (auto named = base::os::syncDirectory(folder.string()); ! named) // its name is on the medium too
+        return named.error();
     return out;
 }
 } // namespace

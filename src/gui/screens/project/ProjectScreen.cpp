@@ -197,17 +197,19 @@ void savePackage(ScreenHost& shell, const std::string& name, PackageTarget targe
     }, target);
 }
 
-void savePackageToChosenUsb(ScreenHost& shell, const std::string& name)
+// Asks REPLACE first when there is a package of that name.
+void savePackageChecked(ScreenHost& shell, const std::string& name, bool usb)
 {
     if (const auto why = projectSource(&shell).validateName(name); ! why.empty())
         return error(shell, why);
-    if (! projectSource(&shell).wouldReplaceUsbPackage(name))
-        return savePackage(shell, name, PackageTarget::Usb);
+    const auto target = usb ? PackageTarget::Usb : PackageTarget::Projects;
+    if (! projectSource(&shell).wouldReplacePackage(target, name))
+        return savePackage(shell, name, target);
     message(shell, glyph::Kind::Caution, "SAVE AS PACKAGE", {"Replace the existing package " + name + "?"},
             {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
-            [&shell, name](int b) {
+            [&shell, name, usb](int b) {
                 if (b == 1)
-                    savePackage(shell, name, PackageTarget::ReplaceUsb);
+                    savePackage(shell, name, usb ? PackageTarget::ReplaceUsb : PackageTarget::ReplaceProjects);
             });
 }
 
@@ -239,7 +241,7 @@ void saveToUsb(ScreenHost& shell, const std::string& name, bool package = false)
     const auto choose = [&shell, name, package](int index) {
         projectSource(&shell).chooseUsbTarget(index);
         if (package)
-            savePackageToChosenUsb(shell, name);
+            savePackageChecked(shell, name, true);
         else
             saveChecked(shell, SaveTarget::SaveTo, name);
     };
@@ -482,7 +484,7 @@ public:
                            if (button == 2)
                                saveToUsb(shell, name, true);
                            else if (button == 1)
-                               savePackage(shell, name, PackageTarget::Projects);
+                               savePackageChecked(shell, name, false);
                        });
             break;
         case 6:

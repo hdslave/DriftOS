@@ -33,11 +33,12 @@ std::vector<PluginPresets::Entry> PluginPresets::entries(PresetSlot& slot) const
     if (live == nullptr)
         return out;
     const auto& info = live->info();
-    for (auto& name : users_.names(info.id))
+    for (auto& preset : users_.listed(info.id))
     {
         Entry e;
         e.kind = Kind::User;
-        e.name = std::move(name);
+        e.name = std::move(preset.name);
+        e.file = std::move(preset.file);
         out.push_back(std::move(e));
     }
     bool factory = false;
@@ -100,15 +101,16 @@ base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name
     return true;
 }
 
-base::Result<void> PluginPresets::remove(PresetSlot& slot, const std::string& name) const
+base::Result<void> PluginPresets::remove(PresetSlot& slot, const std::string& name, const std::string& file) const
 {
     auto* live = slot.instance();
     if (live == nullptr)
         return base::Result<void>::failure("No plug-in is loaded");
-    return users_.remove(live->info().id, name);
+    return users_.remove(live->info().id, name, file);
 }
 
-base::Result<bool> PluginPresets::rename(PresetSlot& slot, const std::string& from, const std::string& to) const
+base::Result<bool> PluginPresets::rename(PresetSlot& slot, const std::string& from, const std::string& to,
+                                         const std::string& file) const
 {
     using R = base::Result<bool>;
     if (auto why = nameError(to); ! why.empty())
@@ -116,7 +118,7 @@ base::Result<bool> PluginPresets::rename(PresetSlot& slot, const std::string& fr
     auto* live = slot.instance();
     if (live == nullptr)
         return R::failure("No plug-in is loaded");
-    auto r = users_.rename(live->info().id, from, to);
+    auto r = users_.rename(live->info().id, from, to, file);
     if (! r || ! r.value())
         return r;
     auto m = slot.mark();
@@ -287,7 +289,7 @@ bool PresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& token)
                        e.kind == Kind::User      ? Item::Kind::User
                        : e.kind == Kind::Factory ? Item::Kind::Factory
                                                  : Item::Kind::Init,
-                       PluginPresets::current(*bound_, e)});
+                       PluginPresets::current(*bound_, e), e.file});
     token = token_;
     return true;
 }
@@ -332,7 +334,7 @@ bool PresetSource::remove(std::uint64_t token, std::size_t index, std::string& m
         message = "Only your own presets can be deleted";
         return false;
     }
-    auto r = library_.remove(*slot, entries_[index].name);
+    auto r = library_.remove(*slot, entries_[index].name, entries_[index].file);
     if (! r)
         message = r.error().message;
     return r.ok();
@@ -349,7 +351,7 @@ PresetSource::Saved PresetSource::rename(std::uint64_t token, std::size_t index,
         message = "Only your own presets can be renamed";
         return Saved::Failed;
     }
-    auto r = library_.rename(*slot, entries_[index].name, to);
+    auto r = library_.rename(*slot, entries_[index].name, to, entries_[index].file);
     if (! r)
     {
         message = r.error().message;

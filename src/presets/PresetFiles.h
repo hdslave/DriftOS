@@ -90,6 +90,12 @@ public:
     std::string folderOf(const std::string& family) const { return folderIn(root(), family); }
     // The names of the family's presets, sorted (ASCII case ignored, then byte order); files whose name breaks the
     // rule are left out.
+    struct Listed
+    {
+        std::string name;
+        std::string file; // which file it is: its path and when it was written
+    };
+    std::vector<Listed> listed(const std::string& family) const; // names(), with their files
     std::vector<std::string> names(const std::string& family) const;
     // The file of `name`: the existing one (same name first, else case ignored), else the one a save would create.
     std::string pathOf(const std::string& family, const std::string& name) const;
@@ -101,10 +107,12 @@ public:
     base::Result<bool> save(const std::string& family, const std::string& name, std::string_view payload,
                             bool replace) const;
     // Deletes preset `name` (a missing one is a failure). An older place's preset of that name then counts; the browser
-    // says so. The same goes for rename().
-    base::Result<void> remove(const std::string& family, const std::string& name) const;
+    // says so. The same goes for rename(). With `file` (Listed::file) only that file: when its stick went out, another
+    // place's preset of the same name is a different one.
+    base::Result<void> remove(const std::string& family, const std::string& name, const std::string& file = {}) const;
     // Renames preset `from` to `to` (a change of case only is allowed). False: another preset is named `to`.
-    base::Result<bool> rename(const std::string& family, const std::string& from, const std::string& to) const;
+    base::Result<bool> rename(const std::string& family, const std::string& from, const std::string& to,
+                              const std::string& file = {}) const;
 
     // The file's text for `payload` / the payload in a file's text (refused: not a preset of `family`).
     std::string encode(const std::string& family, std::string_view payload) const;

@@ -62,6 +62,7 @@ public:
     std::string folderOf(const std::string& pluginId) const { return files_.folderOf(pluginId); }
     // The names of the plug-in's presets, sorted; files whose name breaks the rule are left out.
     std::vector<std::string> names(const std::string& pluginId) const { return files_.names(pluginId); }
+    std::vector<presets::PresetFiles::Listed> listed(const std::string& pluginId) const { return files_.listed(pluginId); }
     // The file of `name`: the existing one (same name first, else case ignored), else the one a save would create.
     std::string pathOf(const std::string& pluginId, const std::string& name) const
     {
@@ -74,13 +75,14 @@ public:
     // `replace` is false, nothing was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& pluginId, const std::string& name, std::span<const std::byte> state,
                             bool replace, bool nativeState = false) const;
-    base::Result<void> remove(const std::string& pluginId, const std::string& name) const
+    base::Result<void> remove(const std::string& pluginId, const std::string& name, const std::string& file = {}) const
     {
-        return files_.remove(pluginId, name);
+        return files_.remove(pluginId, name, file);
     }
-    base::Result<bool> rename(const std::string& pluginId, const std::string& from, const std::string& to) const
+    base::Result<bool> rename(const std::string& pluginId, const std::string& from, const std::string& to,
+                              const std::string& file = {}) const
     {
-        return files_.rename(pluginId, from, to);
+        return files_.rename(pluginId, from, to, file);
     }
 
     // The file's text for `state` / the state in a file's text (refused: not a preset of `pluginId`).

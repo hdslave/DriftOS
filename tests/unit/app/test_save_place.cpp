@@ -502,24 +502,52 @@ TEST_CASE("SAVE TO: a sample keeps its name in the project from both starts", "[
         CHECK(library.resolve("$Ext:DriftOSInternalSamples/kick.wav") == in);
         CHECK(library.resolve("$Ext:DriftOSBootSamples/kick.wav") == rig.stick / "Samples" / "kick.wav"); // from before
     }
-    // An earlier DriftOS that was started inside kept these there, under the stick's names.
+}
+
+TEST_CASE("SAVE TO: a sample whose stick is out is missing, whatever has its name on the internal storage", "[save-to]")
+{
+    PlaceRig rig("same-name");
     const auto player = rig.inside / kPlayer;
-    const std::vector<std::pair<std::string, fs::path>> kept {
-        {"$Ext:DriftOSSamples/snare.wav", player / "Samples" / "snare.wav"},
+    const std::vector<std::pair<std::string, fs::path>> inside {
+        {"$Ext:DriftOSSamples/Recordings/LIVE 1.wav", player / "Samples" / "Recordings" / "LIVE 1.wav"},
         {"$Ext:DriftOSRenders/mix.wav", player / "RenderedAudio" / "mix.wav"},
         {"$Ext:DriftOSBootSamples/hat.wav", rig.inside / "Samples" / "hat.wav"}};
-    for (const auto& [alias, file] : kept)
+    for (const auto& [alias, file] : inside)
     {
         fs::create_directories(file.parent_path());
-        std::ofstream(file) << alias;
+        std::ofstream(file) << "another recording";
     }
-    for (const bool startedInside : {false, true})
+    rig.start(GENERATE(false, true));
+    for (const bool in : {true, false})
     {
-        CAPTURE(startedInside);
-        rig.start(startedInside);
-        for (const auto& [alias, file] : kept)
-            CHECK(rig.samples->library().resolve(alias) == file);
+        CAPTURE(in);
+        rig.insert(in ? std::vector {rig.stick} : std::vector<fs::path> {});
+        for (const auto& [alias, file] : inside)
+        {
+            CAPTURE(alias);
+            const auto found = rig.samples->library().resolve(alias);
+            CHECK(found != file);
+            std::error_code ec;
+            const bool exists = found && fs::exists(*found, ec);
+            CHECK_FALSE(exists);
+        }
     }
+    CHECK(rig.samples->library().resolve("$Ext:DriftOSInternalSamples/Recordings/LIVE 1.wav") == inside.front().second);
+}
+
+TEST_CASE("SAVE TO: a REPLACE that was cancelled says nothing about the next save", "[save-to]")
+{
+    PlaceRig rig("replace-cancelled");
+    rig.start(true);
+    rig.save("On stick");
+    REQUIRE(rig.ok);
+    rig.save("Inside", SaveTarget::Internal);
+    REQUIRE(rig.ok);
+    REQUIRE(rig.src->wouldReplace(SaveTarget::SaveAs, "On stick")); // the question, and CANCEL
+    rig.insert({});
+    rig.save({}, SaveTarget::Save);
+    INFO(rig.why);
+    CHECK(rig.ok);
 }
 
 TEST_CASE("SAVE TO: started inside, the stick's names follow the port it is in", "[save-to]")
@@ -593,6 +621,33 @@ TEST_CASE("SAVE TO: presets are saved in the chosen place and read from both", "
     CHECK(fs::is_regular_file(file(rig.inside, "Cave")));
     REQUIRE(files.remove("reverb", "Cave"));
     CHECK_FALSE(files.exists("reverb", "Cave"));
+}
+
+TEST_CASE("SAVE TO: DELETE and RENAME touch only the preset that was listed", "[save-to]")
+{
+    PlaceRig rig("preset-listed");
+    rig.start(true);
+    const presets::PresetFiles files(app::presetsRoot(rig.session, rig.place, "FX"), "effect",
+                                     presets::PresetFiles::Folder::Plain);
+    REQUIRE(files.save("reverb", "Hall", "stick", false));
+    rig.platform->insert({});
+    rig.internal = true;
+    REQUIRE(files.save("reverb", "Hall", "inside", false));
+    rig.internal = false;
+    rig.platform->insert({rig.stick});
+    const auto listed = files.listed("reverb");
+    REQUIRE(listed.size() == 1);
+    CHECK(files.read("reverb", "Hall").value() == "stick");
+    rig.platform->insert({}); // out while the question is open: INTERNAL's Hall has the name now
+    CHECK_FALSE(files.remove("reverb", "Hall", listed.front().file));
+    CHECK_FALSE(files.rename("reverb", "Hall", "Mine", listed.front().file));
+    CHECK(files.read("reverb", "Hall").value() == "inside");
+    rig.platform->insert({rig.stick});
+    CHECK(files.rename("reverb", "Hall", "Mine", listed.front().file).value());
+    CHECK(files.read("reverb", "Mine").value() == "stick");
+    CHECK(files.read("reverb", "Hall").value() == "inside");
+    CHECK(files.remove("reverb", "Hall", files.listed("reverb").front().file));
+    CHECK(files.names("reverb") == std::vector<std::string> {"Mine"});
 }
 
 TEST_CASE("SAVE TO: a preset is not reported as saved when its place went out", "[save-to]")

@@ -165,7 +165,22 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
     INFO(text);
     REQUIRE(ok);
     CHECK(text == "Saved Live Set.tpkg");
-    CHECK(fs::is_regular_file(doc.projectsDir() / "Live Set.tpkg"));
+    const auto package = doc.projectsDir() / "Live Set.tpkg";
+    REQUIRE(fs::is_regular_file(package));
+    // One of that name stays until the player says REPLACE.
+    using gui::screens::PackageTarget;
+    CHECK(src.wouldReplacePackage(PackageTarget::Projects, "Live Set"));
+    CHECK_FALSE(src.wouldReplacePackage(PackageTarget::Projects, "Other Set"));
+    const auto size = fs::file_size(package);
+    std::ofstream(package) << "theirs";
+    const auto done = [&](bool k, std::string t) { ok = k, text = std::move(t); };
+    src.savePackage("Live Set", done);
+    CHECK_FALSE(ok);
+    CHECK(text == "There is a package with this name already");
+    CHECK(fs::file_size(package) == 6);
+    src.savePackage("Live Set", done, PackageTarget::ReplaceProjects);
+    CHECK(ok);
+    CHECK(fs::file_size(package) == size);
     src.savePackage("a:b", [&](bool k, std::string) { ok = k; });
     CHECK_FALSE(ok);
 
@@ -223,7 +238,21 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     INFO(text);
     REQUIRE(ok);
     CHECK(text == "Saved Intro.scn");
-    CHECK(fs::is_regular_file(dir / "Scenes" / "Intro.scn"));
+    const auto written = dir / "Scenes" / "Intro.scn";
+    REQUIRE(fs::is_regular_file(written));
+    const auto size = fs::file_size(written);
+    // One of that name stays until the player says REPLACE.
+    CHECK(src.wouldReplaceScene("Intro"));
+    CHECK_FALSE(src.wouldReplaceScene("Outro"));
+    std::ofstream(written) << "theirs";
+    for (const bool replace : {false, true})
+    {
+        src.exportScene("Intro", [&](bool k, std::string t) { ok = k, text = std::move(t); }, -1, replace);
+        samples.workers().drain();
+        CHECK(ok == replace);
+        CHECK(text == (replace ? "Saved Intro.scn" : "There is a scene with this name already"));
+        CHECK(fs::file_size(written) == (replace ? size : 6));
+    }
     const auto packs = src.scenePacks();
     REQUIRE(packs.size() == 1);
     CHECK(packs[0].name == "Intro");
@@ -758,7 +787,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     const auto listed = rig.src->list(gui::screens::ProjectSort::Name);
     CHECK(std::ranges::count(listed, "My Set", &gui::screens::ProjectEntry::name) == 1); // and DriftOS's OPEN too
     CHECK_FALSE(fs::exists(rig.doc->projectsDir() / "My Set.tpkg"));
-    CHECK(rig.src->wouldReplaceUsbPackage("My Set"));
+    CHECK(rig.src->wouldReplacePackage(PackageTarget::Usb, "My Set"));
 
     rig.src->savePackage("My Set", done, PackageTarget::Usb);
     CHECK_FALSE(ok);
@@ -778,7 +807,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE uses the stick's own stock folder, whatev
     std::string why;
     REQUIRE(rig.src->usbTargets(why).size() == 1);
     rig.src->chooseUsbTarget(0);
-    CHECK_FALSE(rig.src->wouldReplaceUsbPackage("Set"));
+    CHECK_FALSE(rig.src->wouldReplacePackage(PackageTarget::Usb, "Set"));
     bool ok = false;
     rig.src->savePackage(
         "Set",
@@ -1021,7 +1050,8 @@ TEST_CASE("Frame area: an export is done once the project it came from can come 
                 std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), tempo));
         };
         const auto exportIt = [&](std::function<void(bool, std::string)> done) {
-            scene ? src.exportScene("Beat", std::move(done)) : src.savePackage("Beat", std::move(done));
+            scene ? src.exportScene("Beat", std::move(done), -1, true)
+                  : src.savePackage("Beat", std::move(done), gui::screens::PackageTarget::ReplaceProjects);
         };
         edit(101);
         if (saved)

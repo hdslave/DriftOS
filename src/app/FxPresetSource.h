@@ -51,6 +51,7 @@ private:
     {
         gui::PresetKind kind = gui::PresetKind::User;
         std::string name, payload; // payload: factory (its keys) and INIT ("")
+        std::string file {};       // User: which file it is (PresetFiles::Listed)
     };
     gui::PresetSource* plugin() const;                           // the plug-in's source while the slot is PLUGIN
     bool bound(std::uint64_t token, std::string& message) const; // the listed slot still holds the listed effect

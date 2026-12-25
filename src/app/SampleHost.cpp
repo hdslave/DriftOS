@@ -59,24 +59,19 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
 
 // An alias keeps its folder for good, so the references of every earlier version still resolve: $Lib is the data
 // directory, $Ext:DriftOSBootSamples the stick's own Samples folder. The stick's are the stick's and the internal
-// storage's are its own whichever of the two DriftOS was started from, so a project finds its samples from both. BROWSE
-// shows those that exist.
+// storage's are its own whichever of the two DriftOS was started from, so a project finds its samples from both. Neither
+// stands in for the other: takes are numbered in each, so the same name there is another recording. BROWSE shows those
+// that exist.
 void SampleHost::addOwnLocations()
 {
     const auto usb = place_->stickRoot();
-    // An earlier DriftOS that was started inside kept its files there under the stick's names.
-    const auto older = [this](const std::filesystem::path& folder) {
-        return place_->offered() ? std::vector {folder} : std::vector<std::filesystem::path> {};
-    };
-    const auto& inside = place_->inside();
-    browser_->addLocation({"$Ext:DriftOSSamples", stick::player(usb, stick::kSamples), "USB SAMPLES", false, false,
-                           older(stick::player(inside, stick::kSamples))});
-    browser_->addLocation({"$Ext:DriftOSRenders", stick::player(usb, stick::kRenders), "USB RENDERS", false, false,
-                           older(stick::player(inside, stick::kRenders))});
-    browser_->addLocation({"$Ext:DriftOSBootSamples", stick::listed(usb, stick::kSamples), "OLDER USB SAMPLES", false,
-                           false, older(inside / stick::kSamples)});
+    browser_->addLocation({"$Ext:DriftOSSamples", stick::player(usb, stick::kSamples), "USB SAMPLES", false, false});
+    browser_->addLocation({"$Ext:DriftOSRenders", stick::player(usb, stick::kRenders), "USB RENDERS", false, false});
+    browser_->addLocation(
+        {"$Ext:DriftOSBootSamples", stick::listed(usb, stick::kSamples), "OLDER USB SAMPLES", false, false});
     if (! place_->offered())
         return;
+    const auto& inside = place_->inside();
     browser_->addLocation(
         {"$Ext:DriftOSInternalSamples", stick::player(inside, stick::kSamples), "INTERNAL SAMPLES", false, false});
     browser_->addLocation(

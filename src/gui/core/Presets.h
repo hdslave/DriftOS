@@ -43,6 +43,7 @@ struct PresetItem
     std::string name;
     PresetKind kind = PresetKind::User;
     bool current = false; // the preset the slot names
+    std::string file {};  // one of the player's: which file it is. Another place can have a preset of the same name
 };
 
 struct PresetInfo

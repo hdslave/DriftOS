@@ -56,6 +56,7 @@ enum class PackageTarget : std::uint8_t
 {
     Projects,
     Usb,
+    ReplaceProjects, // the player said so
     ReplaceUsb
 };
 
@@ -120,7 +121,7 @@ public:
     }
     // SAVE AS PACKAGE (PRJ-007, manual A p.74): the project with its samples as one stock .tpkg named `name`. `done`
     // gets the message to show (what was written, or why not).
-    virtual bool wouldReplaceUsbPackage(std::string_view) { return false; }
+    virtual bool wouldReplacePackage(PackageTarget, std::string_view) { return false; }
     virtual void savePackage(const std::string& name, std::function<void(bool ok, std::string message)> done,
                              PackageTarget target = PackageTarget::Projects)
     {
@@ -130,9 +131,12 @@ public:
     }
     // Export or import a stock .scn. PROJECT defaults to the current scene. SCENE MANAGER passes its focused slot.
     virtual std::string sceneExportName(int scene = -1) const { return "SCENE " + std::to_string(scene < 0 ? 1 : scene + 1); }
-    virtual void exportScene(const std::string& name, std::function<void(bool ok, std::string message)> done, int scene = -1)
+    // One of that name stays unless `replace`: the screen asks first.
+    virtual bool wouldReplaceScene(std::string_view) { return false; }
+    virtual void exportScene(const std::string& name, std::function<void(bool ok, std::string message)> done, int scene = -1,
+                             bool replace = false)
     {
-        (void) name, (void) scene;
+        (void) name, (void) scene, (void) replace;
         done(false, "EXPORT SCENE is not available yet");
     }
     virtual std::vector<ProjectEntry> scenePacks() { return {}; }

@@ -6,8 +6,10 @@
 #include "base/os/File.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <ratio>
 #include <system_error>
 
 namespace presets
@@ -349,6 +351,18 @@ std::string existingFile(const std::string& dir, std::string_view name)
     return match;
 }
 
+constexpr const char* kOtherFile = "That preset is not there any more: another one has its name";
+
+// PresetFiles::Listed::file
+std::string whichFile(const fs::path& path)
+{
+    using TwoSeconds = std::chrono::duration<long long, std::ratio<2>>; // what FAT keeps
+    std::error_code ec;
+    const auto written = fs::last_write_time(path, ec);
+    return path.string() + '\n' +
+           std::to_string(ec ? 0 : std::chrono::floor<TwoSeconds>(written.time_since_epoch()).count());
+}
+
 // A plain family names its folder itself: nothing that could leave the root or trouble FAT.
 bool plainFamily(std::string_view f) noexcept
 {
@@ -465,9 +479,9 @@ std::string PresetFiles::folderWith(const Places& at, const std::string& family,
     return folder;
 }
 
-std::vector<std::string> PresetFiles::names(const std::string& family) const
+std::vector<PresetFiles::Listed> PresetFiles::listed(const std::string& family) const
 {
-    std::vector<std::string> out;
+    std::vector<Listed> out;
     const auto add = [&](const std::string& root)
     {
         const auto before = static_cast<std::ptrdiff_t>(out.size());
@@ -478,8 +492,8 @@ std::vector<std::string> PresetFiles::names(const std::string& family) const
             const auto name = nameOfFile(file);
             if (! name.empty() && nameError(name).empty() && it->is_regular_file(ec) &&
                 std::none_of(out.begin(), out.begin() + before,
-                             [&](const std::string& other) { return sameName(other, name); }))
-                out.emplace_back(name);
+                             [&](const Listed& other) { return sameName(other.name, name); }))
+                out.push_back({std::string(name), whichFile(it->path())});
         }
     };
     const auto at = root_.now();
@@ -495,11 +509,19 @@ std::vector<std::string> PresetFiles::names(const std::string& family) const
         return s;
     };
     std::sort(out.begin(), out.end(),
-              [&](const std::string& a, const std::string& b)
+              [&](const Listed& a, const Listed& b)
               {
-                  const auto la = lower(a), lb = lower(b);
-                  return la != lb ? la < lb : a < b;
+                  const auto la = lower(a.name), lb = lower(b.name);
+                  return la != lb ? la < lb : a.name < b.name;
               });
+    return out;
+}
+
+std::vector<std::string> PresetFiles::names(const std::string& family) const
+{
+    std::vector<std::string> out;
+    for (auto& preset : listed(family))
+        out.push_back(std::move(preset.name));
     return out;
 }
 
@@ -576,7 +598,8 @@ base::Result<bool> PresetFiles::save(const std::string& family, const std::strin
     return true;
 }
 
-base::Result<void> PresetFiles::remove(const std::string& family, const std::string& name) const
+base::Result<void> PresetFiles::remove(const std::string& family, const std::string& name,
+                                       const std::string& file) const
 {
     using R = base::Result<void>;
     if (auto why = nameError(name); ! why.empty())
@@ -591,13 +614,16 @@ base::Result<void> PresetFiles::remove(const std::string& family, const std::str
     const std::string path = existingFile(dir, name);
     if (path.empty())
         return R::failure("The preset is missing", dir + "/" + fileOf(name));
+    if (! file.empty() && whichFile(path) != file)
+        return R::failure(kOtherFile, path);
     std::error_code ec;
     if (! fs::remove(path, ec) || ec)
         return R::failure("The preset could not be deleted", path + (ec ? ": " + ec.message() : std::string()));
     return base::os::syncDirectory(dir);
 }
 
-base::Result<bool> PresetFiles::rename(const std::string& family, const std::string& from, const std::string& to) const
+base::Result<bool> PresetFiles::rename(const std::string& family, const std::string& from, const std::string& to,
+                                       const std::string& file) const
 {
     using R = base::Result<bool>;
     if (auto why = nameError(from); ! why.empty())
@@ -614,6 +640,8 @@ base::Result<bool> PresetFiles::rename(const std::string& family, const std::str
     const std::string source = existingFile(dir, from);
     if (source.empty())
         return R::failure("The preset is missing", dir + "/" + fileOf(from));
+    if (! file.empty() && whichFile(source) != file)
+        return R::failure(kOtherFile, source);
     const std::string targetDir = folderWith(at, family, to);
     const std::string target = targetDir.empty() ? targetDir : existingFile(targetDir, to);
     if (! target.empty() && target != source)

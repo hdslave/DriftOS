@@ -1276,9 +1276,9 @@ which program opens what. [The release ZIP](docs/release-zip.md) says how to mak
 
 What you make goes to the USB stick. That is so too when a start menu installed DriftOS on the SP-16's internal storage.
 **UTILITY › SYSTEM › SAVE TO** changes it to **INTERNAL**: new projects, recordings, samples, slices, renders, scenes and
-presets then go to `sp16boot/` on the internal storage, in the same folders as on a stick. DriftOS never writes in the
-stock software's own folder there. The row is shown when a start menu started DriftOS and the internal storage can be
-written.
+presets then go to `sp16boot/` on the internal storage, in the same folders as on a stick. DriftOS saves nothing in the
+stock software's own folder there. Files in it change only when you change them in FILES. The row is shown when a start
+menu started DriftOS and the internal storage can be written.
 
 - Projects, samples and presets from both places are always listed. A project stays where it is, and SAVE writes it there.
 - A project can use samples from both. Without the stick, those on the stick are missing until you put it in again.

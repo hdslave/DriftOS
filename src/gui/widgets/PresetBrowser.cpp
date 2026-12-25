@@ -378,7 +378,7 @@ void PresetBrowser::renameSelected()
     const int it = selectedItem();
     if (host == nullptr || source_ == nullptr || it < 0)
         return;
-    const std::string from = items_[static_cast<std::size_t>(it)].name;
+    const std::string from = items_[static_cast<std::size_t>(it)].name, file = items_[static_cast<std::size_t>(it)].file;
     DialogRequest d;
     d.title = "RENAME PRESET";
     d.prompt = "New name for " + from;
@@ -388,14 +388,14 @@ void PresetBrowser::renameSelected()
     d.primary = 1;
     d.cancel = 0;
     d.validate = [source = source_](std::string_view t) { return source->validateName(t); };
-    d.onResult = [this, alive = alive_, from](int button, std::string_view text)
+    d.onResult = [this, alive = alive_, from, file](int button, std::string_view text)
     {
         if (! *alive || button != 1 || source_ == nullptr)
             return;
         // The list may have changed under the dialog: find the preset by its name again.
         int index = -1;
         for (std::size_t i = 0; i < items_.size() && index < 0; ++i)
-            if (items_[i].kind == PresetKind::User && items_[i].name == from)
+            if (items_[i].kind == PresetKind::User && items_[i].name == from && items_[i].file == file)
                 index = static_cast<int>(i);
         std::string message;
         const std::string to(text);
@@ -421,20 +421,20 @@ void PresetBrowser::deleteSelected()
     const int it = selectedItem();
     if (host == nullptr || source_ == nullptr || it < 0)
         return;
-    const std::string name = items_[static_cast<std::size_t>(it)].name;
+    const std::string name = items_[static_cast<std::size_t>(it)].name, file = items_[static_cast<std::size_t>(it)].file;
     MessageRequest confirm;
     confirm.icon = glyph::Kind::Caution;
     confirm.title = "DELETE PRESET";
     confirm.lines = {"Delete " + name + " from the data drive?", "Every project loses it. This cannot be undone."};
     confirm.buttons = {{"CANCEL", ButtonStyle::Plain}, {"DELETE", ButtonStyle::Destructive}};
     confirm.defaultButton = 0;
-    confirm.onResult = [this, alive = alive_, name](int button)
+    confirm.onResult = [this, alive = alive_, name, file](int button)
     {
         if (! *alive || button != 1 || source_ == nullptr)
             return;
         int index = -1;
         for (std::size_t i = 0; i < items_.size() && index < 0; ++i)
-            if (items_[i].kind == PresetKind::User && items_[i].name == name)
+            if (items_[i].kind == PresetKind::User && items_[i].name == name && items_[i].file == file)
                 index = static_cast<int>(i);
         std::string message;
         const bool deleted = index >= 0 && source_->remove(token_, static_cast<std::size_t>(index), message);
