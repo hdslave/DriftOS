@@ -115,7 +115,7 @@ struct Document::SaveJob
     std::uint64_t state = 0;     // the bus's state in the snapshot: the clean one once written
     store::Selection selection {};
     bool fresh = false, as = false, installed = false, replacedOpenUsb = false;
-    bool withoutOpen = false; // SAVE AS while the open project's stick is out: what only that stick holds is left out
+    bool withoutOpen = false; // saved inside while the open project's stick is out: what only that stick holds is left out
     SaveDone done;
     base::Result<void> result;
     // Someone waits for a SAVE: it works in the pieces of an autosave, a fifth of the time instead of a tenth.
@@ -571,7 +571,8 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
         if ((volume = placeVolume()))
             job->as = as = true;
     }
-    if (! insideProjects_.empty() && job->bundle.parent_path() == insideProjects_ && ! place_->insideReady())
+    const bool inside = ! insideProjects_.empty() && job->bundle.parent_path() == insideProjects_;
+    if (inside && ! place_->insideReady())
         return base::Result<void>::failure(SavePlace::kInsideGone);
     job->volume = as ? std::move(volume) : usbVolume_;
     job->writeBundle = job->bundle;
@@ -579,7 +580,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     if (usbVolume_)
     {
         auto directory = openUsbProject();
-        if (! directory && ! as)
+        if (! directory && ! (as && inside)) // INTERNAL is what is offered when that stick is out; else it has to come back
             return directory.error();
         job->withoutOpen = ! directory;
         job->openBundle = directory ? onUsb(directory.value(), *usbVolume_, bundle_) : fs::path {};

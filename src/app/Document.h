@@ -164,8 +164,8 @@ public:
     // How many values the last save replaced by their defaults (0 when it failed): values this build does not name (a
     // newer version's) that the file held in the chunks the save rewrote. SAVE says so.
     int replacedByLastSave() const noexcept { return replacedByLastSave_; }
-    // The last save was a SAVE AS of a project whose stick is out: the samples, recordings and plug-in states that only
-    // that stick holds are not in it. SAVE says so.
+    // The last save put a project whose stick is out on the internal storage: the samples, recordings and plug-in states
+    // that only that stick holds are not in it. SAVE says so.
     bool leftByLastSave() const noexcept { return leftByLastSave_; }
     std::string describe() const;
 

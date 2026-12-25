@@ -344,6 +344,12 @@ TEST_CASE("SAVE TO: a project whose stick went out is saved inside with SAVE AS"
         rig.insert({});
     }
     rig.doc->bus().markModified(edit::DirtyChunks::all());
+    if (! in) // anywhere else it waits for its stick
+    {
+        CHECK_FALSE(rig.doc->saveAs(rig.dir / "Elsewhere.sixteen"));
+        CHECK_FALSE(fs::exists(rig.dir / "Elsewhere.sixteen"));
+        CHECK(rig.doc->bus().dirty());
+    }
     rig.save("Live", SaveTarget::Internal);
     INFO(rig.why);
     REQUIRE(rig.ok);
