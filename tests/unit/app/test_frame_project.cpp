@@ -244,6 +244,7 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     const auto tempo = [&](double value) {
         doc.bus().execute(
             std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), value));
+        doc.bus().checkpoint(); // nothing unsaved: an export's answer waits for no copy
     };
     tempo(90);
     src.exportScene("Intro", [&](bool k, std::string t) { ok = k, text = std::move(t); });

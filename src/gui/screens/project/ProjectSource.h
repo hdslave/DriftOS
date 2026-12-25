@@ -33,6 +33,7 @@ struct ProjectEntry
     bool v1 = false;              // saved by freesp16 v1 (V1 badge): OPEN imports its stock project again
     std::array<std::uint64_t, 3> volumeId {}; // USB volume identity at scan time
     std::string mount {}; // the removable volume it is on: native projects and scene packages
+    std::string seen {};  // a native project on a removable volume: what was there at scan time (app::Document::seenAt)
 };
 
 enum class ProjectSort : std::uint8_t

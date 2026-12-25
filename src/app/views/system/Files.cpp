@@ -205,9 +205,9 @@ private:
     // What DriftOS saved on the internal storage (SAVE TO), which is not in the sampler folder that the volume shows.
     fs::path insideRoot() const
     {
-        const auto& inside = ctx_.document->place().inside();
+        const auto& place = ctx_.document->place();
         std::error_code ec;
-        const auto root = inside.empty() ? inside : base::stick::listed(inside, base::stick::kPlayer);
+        const auto root = place.insideReady() ? base::stick::listed(place.inside(), base::stick::kPlayer) : fs::path {};
         return ! root.empty() && fs::is_directory(fs::symlink_status(root, ec)) ? root : fs::path {};
     }
 

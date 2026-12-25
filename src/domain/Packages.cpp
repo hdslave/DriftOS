@@ -187,7 +187,10 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
     fs::create_directories(folder, ec);
     const fs::path staging = out.file.string() + ".new";
     if (auto w = base::os::writeFileSynced(staging.string(), bytes.value()); ! w)
+    {
+        fs::remove(staging, ec); // a part of it would only take room
         return R::failure("Could not write the package", w.error().detail);
+    }
     fs::rename(staging, out.file, ec);
     if (ec)
     {

@@ -731,6 +731,30 @@ Result<void> trash(const fs::path& root, const fs::path& file)
     return source ? trash(source.value()) : Result<void>(source.error());
 }
 
+// A new entry of root's Trash for `file`, with the record of where it was. The path that `file` gets in it.
+static Result<fs::path> trashPlace(const fs::path& root, const fs::path& file)
+{
+    using R = Result<fs::path>;
+    const auto relative = normalized(file).lexically_relative(normalized(root)).generic_string();
+    std::error_code ec;
+    const auto storage = root / kTrash;
+    fs::create_directories(storage, ec);
+    if (ec || ! fs::is_directory(fs::symlink_status(storage, ec)))
+        return R::failure("Could not open this location's Trash");
+    const lib::FileOps ops({});
+    const auto entry = ops.newFolder(storage, "Item");
+    if (! entry)
+        return entry.error();
+    const auto data = entry.value() / std::string(kData) / file.filename();
+    fs::create_directory(data.parent_path(), ec);
+    if (ec)
+        return R::failure("Could not create the Trash entry", ec.message());
+    const auto bytes = std::as_bytes(std::span(relative.data(), relative.size()));
+    if (auto result = store::AtomicWriter::writeFileAtomically(entry.value() / kOrigin, bytes); ! result)
+        return result.error();
+    return data;
+}
+
 Result<void> trash(const TrashSource& source)
 {
     const auto& root = source.root;
@@ -741,28 +765,44 @@ Result<void> trash(const TrashSource& source)
     };
     if (! unchanged())
         return Result<void>::failure("The file changed. Review the move to Trash again.");
-    const auto relative = normalized(file).lexically_relative(normalized(root)).generic_string();
-    std::error_code ec;
-    const auto storage = root / kTrash;
-    fs::create_directories(storage, ec);
-    if (ec || ! fs::is_directory(fs::symlink_status(storage, ec)))
-        return Result<void>::failure("Could not open this location's Trash");
-    const lib::FileOps ops({});
-    const auto entry = ops.newFolder(storage, "Item");
-    if (! entry)
-        return entry.error();
-    const auto data = entry.value() / std::string(kData) / file.filename();
-    fs::create_directory(data.parent_path(), ec);
-    if (ec)
-        return Result<void>::failure("Could not create the Trash entry", ec.message());
-    const auto bytes = std::as_bytes(std::span(relative.data(), relative.size()));
-    if (auto result = store::AtomicWriter::writeFileAtomically(entry.value() / kOrigin, bytes); ! result)
-        return result;
-    if (auto result = copy({file, data}); ! result)
+    const auto data = trashPlace(root, file);
+    if (! data)
+        return data.error();
+    if (auto result = copy({file, data.value()}); ! result)
         return result;
     if (! unchanged())
         return Result<void>::failure("The file changed during copying. The original was kept.");
     return removePair(file);
+}
+
+// A folder's own move is one step on its disk.
+static Result<void> moveFolder(const fs::path& from, const fs::path& to, const char* failed)
+{
+    std::error_code ec;
+    if (fs::exists(fs::symlink_status(to, ec)))
+        return Result<void>::failure("There is a project with this name already");
+    fs::create_directories(to.parent_path(), ec);
+    fs::rename(from, to, ec);
+    if (ec)
+        return Result<void>::failure(failed, ec.message());
+    (void) base::os::syncDirectory(to.parent_path().string());
+    (void) base::os::syncDirectory(from.parent_path().string());
+    return {};
+}
+
+Result<void> trashProject(const fs::path& root, const fs::path& bundle)
+{
+    std::error_code ec;
+    if (! safeOrigin(root, bundle) || ! projects::extensionIs(bundle, projects::kExtension) ||
+        ! fs::is_directory(fs::symlink_status(bundle, ec)))
+        return Result<void>::failure("Project not found: " + bundle.stem().string());
+    const auto data = trashPlace(root, bundle);
+    if (! data)
+        return data.error();
+    auto moved = moveFolder(bundle, data.value(), "Could not delete the project");
+    if (! moved)
+        fs::remove_all(data->parent_path().parent_path(), ec); // the entry just made, which is empty
+    return moved;
 }
 
 Result<std::vector<TrashItem>> trashed(const fs::path& root)
@@ -784,8 +824,10 @@ Result<std::vector<TrashItem>> trashed(const fs::path& root)
             continue;
         const auto relative = std::string(reinterpret_cast<const char*>(b.value().data()), b.value().size());
         const auto original = root / relative;
+        const auto saved = fs::symlink_status(it->path() / kData / original.filename(), e);
         if (lib::safeRelativePath(relative) && safeOrigin(root, original) &&
-            fs::is_regular_file(fs::symlink_status(it->path() / kData / original.filename(), e)))
+            (fs::is_regular_file(saved) ||
+             (fs::is_directory(saved) && projects::extensionIs(original, projects::kExtension))))
             items.push_back({it->path(), original});
     }
     if (ec)
@@ -804,10 +846,18 @@ Result<void> restore(const fs::path& root, const TrashItem& item)
     if (! fs::is_directory(fs::symlink_status(item.entry, ec)) ||
         ! fs::is_directory(fs::symlink_status(saved.parent_path(), ec)))
         return Result<void>::failure("The Trash entry is unavailable");
-    if (auto result = copy({saved, item.original}); ! result)
-        return result;
-    if (auto result = removePair(saved); ! result)
-        return result;
+    if (fs::is_directory(fs::symlink_status(saved, ec))) // a project
+    {
+        if (auto result = moveFolder(saved, item.original, "Could not restore the project"); ! result)
+            return result;
+    }
+    else
+    {
+        if (auto result = copy({saved, item.original}); ! result)
+            return result;
+        if (auto result = removePair(saved); ! result)
+            return result;
+    }
     fs::remove(saved.parent_path(), ec);
     fs::remove(item.entry / kOrigin, ec);
     fs::remove(item.entry, ec);

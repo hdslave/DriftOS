@@ -21,6 +21,7 @@
 #include "platform/shared/audio/WavWriter.h"
 #include "services/interop/sp16/Exporter.h"
 #include "services/library/Locations.h"
+#include "services/store/AtomicWriter.h"
 #include "services/store/Bundle.h"
 #include "HeldWorkers.h"
 #include "StickPlatform.h"
@@ -28,9 +29,11 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -140,6 +143,18 @@ struct PlaceRig
         doc->waitForSave();
     }
     void create(const std::string& name, SaveTarget target = SaveTarget::SaveAs) { src->createIn(target, name, result()); }
+    void tempo(double value)
+    {
+        doc->bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), value));
+    }
+    double tempo() const { return doc->bus().project().settings.tempo; }
+    std::optional<gui::screens::ProjectEntry> row(const std::string& name) const
+    {
+        const auto rows = src->list(gui::screens::ProjectSort::Name);
+        const auto found = std::ranges::find(rows, name, &gui::screens::ProjectEntry::name);
+        return found == rows.end() ? std::nullopt : std::optional(*found);
+    }
     void scene(const std::string& name)
     {
         src->exportScene(name, result());
@@ -152,11 +167,10 @@ struct PlaceRig
     }
     void open(const std::string& name)
     {
-        const auto rows = src->list(gui::screens::ProjectSort::Name);
-        const auto row = std::ranges::find(rows, name, &gui::screens::ProjectEntry::name);
-        REQUIRE(row != rows.end());
+        const auto listed = row(name);
+        REQUIRE(listed);
         ok = false;
-        src->open(*row, {}, [this](bool k, std::string w, std::vector<std::string>) { ok = k, why = std::move(w); });
+        src->open(*listed, {}, [this](bool k, std::string w, std::vector<std::string>) { ok = k, why = std::move(w); });
         samples->workers().drain();
     }
     fs::path project(const fs::path& root, const std::string& name) const
@@ -421,8 +435,8 @@ TEST_CASE("SAVE TO: REPLACE for a package or a scene is for the stick it was ask
     const bool scene = GENERATE(false, true), swapped = GENERATE(false, true);
     CAPTURE(scene, swapped);
     const auto tempo = [&](double value) {
-        rig.doc->bus().execute(
-            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), value));
+        rig.tempo(value);
+        rig.doc->bus().checkpoint(); // nothing unsaved: an export's answer waits for no copy
     };
     tempo(90);
     scene ? rig.scene("Beat") : rig.package("Beat");
@@ -445,6 +459,204 @@ TEST_CASE("SAVE TO: REPLACE for a package or a scene is for the stick it was ask
     INFO(rig.why);
     CHECK(rig.ok == ! swapped);
     CHECK((bytes() == first) == swapped);
+}
+
+// An older kernel can give the next stick in a port the first one's numbers: here the same folder stays.
+TEST_CASE("SAVE TO: another stick with the same numbers is known by what is on it", "[save-to]")
+{
+    PlaceRig rig("same-numbers");
+    rig.start(true);
+    rig.tempo(90);
+    rig.save("One");
+    rig.save("Two");
+    REQUIRE(rig.ok);
+    const auto one = rig.project(rig.stick, "One");
+    const auto tempoOf = [](const fs::path& bundle) { return services::store::openBundle(bundle)->project->settings.tempo; };
+    const auto swap = [&] {
+        auto other = model::newProject();
+        other->settings.tempo = 77;
+        fs::remove_all(one);
+        REQUIRE(services::store::saveBundle(*other, one));
+    };
+    SECTION("REPLACE")
+    {
+        REQUIRE(rig.src->wouldReplace(SaveTarget::SaveAs, "One"));
+        swap();
+        rig.save("One");
+        CHECK_FALSE(rig.ok);
+        CHECK(rig.why == "The project on the USB stick changed. Save again.");
+        CHECK(tempoOf(one) == 77);
+        REQUIRE(rig.src->wouldReplace(SaveTarget::SaveAs, "One")); // asked again, about that one
+        rig.save("One");
+        INFO(rig.why);
+        CHECK(rig.ok);
+        CHECK(tempoOf(one) == 90);
+        rig.save({}, SaveTarget::Save); // the open project now, whatever was replaced
+        CHECK(rig.ok);
+    }
+    SECTION("DELETE, RENAME and DUPLICATE")
+    {
+        const auto row = rig.row("One");
+        REQUIRE(row);
+        swap();
+        std::string error;
+        const auto refused = [&](bool done) {
+            CHECK_FALSE(done);
+            CHECK(error == "The USB stick changed. Refresh the project list.");
+        };
+        refused(rig.src->remove(*row, error));
+        refused(rig.src->rename(*row, "Other", error));
+        refused(rig.src->duplicate(*row, error));
+        CHECK(tempoOf(one) == 77);
+        const auto now = rig.row("One");
+        REQUIRE(now);
+        CHECK(rig.src->rename(*now, "Other", error));
+        CHECK(tempoOf(rig.project(rig.stick, "Other")) == 77);
+    }
+    SECTION("REPLACE for a package and a scene")
+    {
+        rig.doc->bus().checkpoint();
+        for (const bool scene : {false, true})
+        {
+            CAPTURE(scene);
+            const auto file = rig.stick / kPlayer / (scene ? "Scenes/Beat.scn" : "Projects/Beat.tpkg");
+            using gui::screens::PackageTarget;
+            const auto replace = [&] {
+                scene ? rig.src->exportScene("Beat", rig.result(), -1, true)
+                      : rig.src->savePackage("Beat", rig.result(), PackageTarget::ReplaceProjects);
+                rig.samples->workers().drain();
+            };
+            const auto asked = [&] {
+                return scene ? rig.src->wouldReplaceScene("Beat")
+                             : rig.src->wouldReplacePackage(PackageTarget::Projects, "Beat");
+            };
+            scene ? rig.scene("Beat") : rig.package("Beat");
+            REQUIRE(rig.ok);
+            REQUIRE(asked());
+            fs::remove(file);
+            std::ofstream(file) << "another stick's";
+            replace();
+            CHECK_FALSE(rig.ok);
+            CHECK(rig.why == (scene ? "The scene to replace changed. Try again." : "The package to replace changed. Try again."));
+            CHECK(fs::file_size(file) == 15);
+            REQUIRE(asked());
+            replace();
+            INFO(rig.why);
+            CHECK(rig.ok);
+            CHECK(fs::file_size(file) > 15);
+        }
+    }
+}
+
+TEST_CASE("SAVE TO: a save that was cut off on a stick is put right before its name counts as free", "[save-to]")
+{
+    PlaceRig rig("cut-off");
+    rig.start(true);
+    rig.tempo(90);
+    rig.save("One");
+    rig.save("Two");
+    REQUIRE(rig.ok);
+    rig.tempo(120);
+    const auto one = rig.project(rig.stick, "One");
+    fs::rename(one, services::store::AtomicWriter::backupOf(one)); // the power went between two renames
+    const auto kept = [&] {
+        REQUIRE(fs::exists(one));
+        CHECK(services::store::openBundle(one)->project->settings.tempo == 90);
+    };
+    SECTION("OPEN lists it")
+    {
+        CHECK(rig.row("One"));
+        kept();
+    }
+    SECTION("SAVE AS asks")
+    {
+        CHECK(rig.src->wouldReplace(SaveTarget::SaveAs, "One"));
+        kept();
+    }
+    SECTION("SAVE AS without the question")
+    {
+        rig.save("One");
+        CHECK_FALSE(rig.ok);
+        CHECK(rig.why == "There is a project with this name already");
+        kept();
+    }
+    SECTION("CREATE NEW")
+    {
+        rig.create("One");
+        CHECK_FALSE(rig.ok);
+        CHECK(rig.why == "A project named One already exists");
+        kept();
+        fs::rename(one, services::store::AtomicWriter::backupOf(one));
+        CHECK_FALSE(rig.doc->create(one, rig.doc->placeVolume()));
+        kept();
+    }
+    SECTION("a save whose plug-in states cannot be written")
+    {
+        rig.doc->setBeforeSave([](const fs::path&) { return base::Result<void>::failure("no"); });
+        CHECK_FALSE(rig.doc->saveAs(one));
+        rig.doc->setBeforeSave({});
+        kept();
+    }
+    SECTION("not while a file operation writes there")
+    {
+        rig.doc->setFileEditInProgress(true);
+        CHECK_FALSE(rig.row("One"));
+        CHECK_FALSE(fs::exists(one));
+        rig.doc->setFileEditInProgress(false);
+    }
+}
+
+TEST_CASE("SAVE TO: a deleted project goes into the Trash of its own disk, and FILES can restore it", "[save-to]")
+{
+    namespace files = domain::libraryFiles;
+    PlaceRig rig("delete");
+    const bool startedInside = GENERATE(true, false); // then the project is on the stick, else on INTERNAL
+    CAPTURE(startedInside);
+    rig.start(startedInside);
+    const auto target = startedInside ? SaveTarget::SaveAs : SaveTarget::Internal;
+    rig.save("One", target);
+    rig.save("Two", target);
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    const auto disk = startedInside ? rig.stick : rig.inside;
+    const auto root = startedInside ? disk : disk / kPlayer; // as FILES shows it
+    const auto one = rig.project(disk, "One");
+    const auto id = services::store::bundleManifestId(one);
+    const auto row = rig.row("One");
+    REQUIRE(row);
+    std::string error;
+    REQUIRE(rig.src->remove(*row, error));
+    CHECK_FALSE(fs::exists(one));
+    CHECK_FALSE(rig.row("One"));
+    CHECK_FALSE(fs::exists(rig.doc->systemDir() / "trash")); // no copy on the other disk
+    const auto items = files::trashed(root);
+    REQUIRE(items);
+    REQUIRE(items->size() == 1);
+    CHECK(items->front().original == one);
+    CHECK(services::store::bundleManifestId(items->front().savedFile()) == id);
+    SECTION("restored")
+    {
+        REQUIRE(files::restore(root, items->front()));
+        CHECK(services::store::bundleManifestId(one) == id);
+        CHECK(files::trashed(root)->empty());
+        CHECK(rig.row("One"));
+    }
+    SECTION("its name is taken now")
+    {
+        rig.save("One", target);
+        REQUIRE(rig.ok);
+        rig.tempo(99);
+        rig.save({}, SaveTarget::Save);
+        CHECK_FALSE(files::restore(root, items->front()));
+        CHECK(services::store::openBundle(one)->project->settings.tempo == 99);
+        CHECK(files::trashed(root)->size() == 1);
+    }
+    SECTION("emptied")
+    {
+        const auto later = std::chrono::system_clock::now() + std::chrono::hours {24 * 8};
+        CHECK(files::emptyTrashOlderThan(root, 7, later)->removed.size() == 1);
+        CHECK(files::trashed(root)->empty());
+    }
 }
 
 TEST_CASE("SAVE TO: a project is replaced only after the question about that one", "[save-to]")
@@ -565,6 +777,55 @@ TEST_CASE("SAVE TO: the last project comes back from either place", "[save-to]")
     rig.save({}, SaveTarget::Save);
     INFO(rig.why);
     CHECK(rig.ok);
+}
+
+TEST_CASE("SAVE TO: unsaved changes survive a start without the project's stick", "[save-to]")
+{
+    PlaceRig rig("unsaved-without");
+    rig.start(true, true);
+    rig.save("Live");
+    REQUIRE(rig.ok);
+    rig.tempo(150);
+    REQUIRE(rig.doc->prepareStandby());
+    const bool swapped = GENERATE(false, true); // another stick, with a project of the same name
+    CAPTURE(swapped);
+    rig.pull();
+    if (swapped)
+    {
+        auto other = model::newProject();
+        other->settings.tempo = 77;
+        fs::create_directories(rig.stick / kPlayer / "Projects");
+        REQUIRE(services::store::saveBundle(*other, rig.project(rig.stick, "Live")));
+        rig.insert({rig.stick});
+    }
+    const auto session = [&](double before) {
+        rig.start(true, true);
+        CHECK(rig.doc->bundle() == rig.project(rig.stick, "Live"));
+        CHECK(rig.tempo() == before);
+        CHECK(rig.doc->bus().dirty());
+        for (int i = 0; i < 5; ++i)
+            rig.doc->frame(i * 20.0, false);
+        CHECK(fs::exists(rig.doc->autosaveCopy()));
+        rig.doc->setFileEditInProgress(true); // FILES moved something: the same-named project is still another one
+        rig.doc->setFileEditInProgress(false);
+    };
+    session(150);
+    rig.tempo(160);
+    REQUIRE(rig.doc->prepareStandby());
+    session(160);
+    rig.tempo(170);
+    REQUIRE(rig.doc->prepareStandby());
+    if (swapped)
+    {
+        fs::remove_all(rig.stick);
+        CHECK(rig.tempo() == 170);
+    }
+    rig.putBack();
+    session(170);
+    rig.save({}, SaveTarget::Save);
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    CHECK(services::store::openBundle(rig.project(rig.stick, "Live"))->project->settings.tempo == 170);
 }
 
 TEST_CASE("SAVE TO: a sample keeps its name in the project from both starts", "[save-to]")

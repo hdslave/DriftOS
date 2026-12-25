@@ -124,6 +124,8 @@ base::Result<TrashSource> inspectTrashSource(const fs::path& root, const fs::pat
 base::Result<void> trash(const TrashSource&);
 // Inspect and move in a single operation when the caller has no separate confirmation step.
 base::Result<void> trash(const fs::path& root, const fs::path& file);
+// DELETE of the project `bundle` below `root`: the whole folder moves into root's Trash, on the same disk.
+base::Result<void> trashProject(const fs::path& root, const fs::path& bundle);
 base::Result<std::vector<TrashItem>> trashed(const fs::path& root);
 base::Result<void> restore(const fs::path& root, const TrashItem&);
 

@@ -2555,6 +2555,23 @@ TEST_CASE("live take: an edit whose stick goes out is not reported as saved", "[
     CHECK_FALSE(fs::exists(t.inside / "PIONEER DJ SAMPLER"));
 }
 
+TEST_CASE("live take: a take whose file is gone is not reported as saved, and SAVE in EDIT writes it again", "[save-to]")
+{
+    InsideRig t("save-to-lost");
+    auto& r = *t.rig;
+    r.sampleTake(0, 1);
+    const auto file = t.stick / "PIONEER DJ SAMPLER" / "Samples" / "Recordings" / "REC S01 T02 001.wav";
+    REQUIRE(fs::is_regular_file(file));
+    REQUIRE(r.view().unsaved == 1);
+    fs::remove(file); // it never reached the stick
+    (void) r.cmd("sampling.keep", 1, 0);
+    CHECK(r.view().unsaved == 1); // still a take that needs saving
+    REQUIRE(r.cmd("sampling.saveRecording.REC S01 T02 001", 1, 0, 1));
+    t.edits();
+    CHECK(t.wavs(t.stick).size() == 1);
+    CHECK(r.view().unsaved == 0);
+}
+
 TEST_CASE("live take: a take on the internal storage gets its name there while the stick is out", "[save-to]")
 {
     InsideRig t("save-to-named");

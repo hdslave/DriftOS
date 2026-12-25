@@ -83,7 +83,12 @@ public:
     {
         std::filesystem::path directory;
         std::optional<base::os::OpenDirectory::Identity> identity;
+        // What the player agreed to write over there, as seenAt() gave it: "" = nothing. Not set: whatever there is.
+        std::optional<std::string> over {};
     };
+    // What is at `path`, to know it again: another stick can have a project or a file of the same name, and an older
+    // kernel does not tell two sticks in one port apart. A project by its content, a file by its size and time. "": nothing.
+    static std::string seenAt(const std::filesystem::path& path);
     void saveInBackground(const std::filesystem::path& bundle, SaveDone done,
                           std::optional<UsbVolume> volume = {});
     bool saving() const noexcept { return request_.has_value() || job_ != nullptr; }

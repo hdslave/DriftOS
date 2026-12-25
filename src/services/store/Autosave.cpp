@@ -125,12 +125,12 @@ std::optional<Autosave::Header> Autosave::readHeader(const fs::path& copy)
 }
 
 std::optional<fs::path> Autosave::newerThan(const fs::path& folder, const std::string& name, const fs::path& bundle,
-                                            const fs::path& before)
+                                            const fs::path& before, const fs::path& saved)
 {
     const auto copy = fileFor(folder, name, bundle.empty());
     const auto header = readHeader(copy);
     if (! header || (header->project != bundle && (before.empty() || header->project != before)) ||
-        header->base != stampOf(bundle))
+        header->base != stampOf(saved.empty() ? bundle : saved))
         return std::nullopt;
     std::error_code ec;
     if (! fs::is_regular_file(copy / "manifest.cbor", ec))
@@ -320,13 +320,20 @@ void Autosave::hurry(bool on) noexcept
         job_->pace.hurry(on);
 }
 
-void Autosave::refreshBase() { base_ = stampOf(bundle_); }
+void Autosave::refreshBase(const fs::path& saved)
+{
+    if (const auto stamp = stampOf(saved); stamp != 0)
+        base_ = stamp;
+}
 
-void Autosave::onSaved(const edit::DirtyChunks& since)
+void Autosave::onSaved(const edit::DirtyChunks& since, std::uint32_t stamp)
 {
     waitForWrite();
     discardCopy();
-    refreshBase();
+    if (stamp != 0)
+        base_ = stamp;
+    else
+        refreshBase(bundle_);
     pending_ = since;
     pendingSinceMs_.reset();
 }

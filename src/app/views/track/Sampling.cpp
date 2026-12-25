@@ -980,17 +980,39 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         // Copy the take's own selection into the async request. Another take may finish before decoding does.
         assignFile(scene, track, file, true, false, live != nullptr ? std::optional {*live} : std::nullopt);
         // Closing a WAV makes it readable immediately. Large media flushes must not stall taps or the next take.
-        sh.ctx.samples->workers().run([file] {
+        auto written = std::make_shared<bool>(true);
+        sh.ctx.samples->workers().run([file, written] {
             std::error_code ec;
             const auto flush = [&](const fs::path& path) {
-                if (! base::os::syncFile(path.string()) && fs::exists(path, ec))
+                if (base::os::syncFile(path.string()))
+                    return true;
+                if (fs::exists(path, ec))
                     APP_LOG_WARN("sampling", "Could not sync %s", path.c_str());
+                return false;
             };
-            flush(file);
-            flush(file.string() + ".dat");
+            *written = flush(file);
+            flush(file.string() + ".dat"); // not every take has one
             if (! base::os::syncDirectory(file.parent_path().string()))
+            {
+                *written = false;
                 APP_LOG_WARN("sampling", "Could not sync the recordings folder");
+            }
+        }, [weak = weak_from_this(), file, written] {
+            const auto part = weak.lock();
+            if (part && ! *written && std::ranges::find(part->takes, file, &Take::file) != part->takes.end())
+                part->sh.toast(file.filename().string() + kNotWritten);
         });
+    }
+
+    // The stick went out before a take was on it: the sound is still on its track, and EDIT writes it again.
+    static constexpr const char* kNotWritten = " is not on the disk. SAVE it in EDIT to keep it";
+    bool onDisk(const fs::path& take) const // else says so
+    {
+        std::error_code ec;
+        if (fs::is_regular_file(take, ec))
+            return true;
+        sh.toast(take.filename().string() + kNotWritten);
+        return false;
     }
 
     // ---- SAMPLING/EDIT's selection ----
@@ -1329,7 +1351,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             return false;
         }
         const auto file = lib::resolveSamplePath(ref->path, sh.ctx.samples->tracks().roots());
-        if (! file || (! live && take->file != *file))
+        if (! file || (! live && take->file != *file) || ! onDisk(*file))
             return false;
         const auto weak = weak_from_this();
         auto current = [weak, scene, track, id = *id, live, generation = sh.bus().generation(), path = ref->path] {
@@ -1469,7 +1491,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (sh.ctx.samples == nullptr || take == nullptr || ! unsaved(*take) || editing || namingLive || pendingAt(scene, track) ||
             ! gui::popups::sampleNameError(name).empty())
             return false;
-        if (take->file.stem().string() == name)
+        if (std::error_code ec; take->file.stem().string() == name && fs::is_regular_file(take->file, ec)) // else written again
             return keep(scene, track);
 
         const base::SceneIndex s {scene};
@@ -2502,6 +2524,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto* take = takeOf(scene, track);
         if (take == nullptr || ! unsaved(*take))
             return false;
+        if (! onDisk(take->file))
+            return true;
         const auto id = take->sample;
         kept(scene, track, id);
         sh.toast("Saved to Recordings/");
@@ -2805,7 +2829,7 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("live.undoLayer", [part](const gui::UiCommand& c) { return part->undoLayer(part->targetOf(c.a)); });
     r.addCommand("live.saveAll", [part](const gui::UiCommand&) {
         const auto saved = std::erase_if(part->takes, [&](const Take& t) {
-            return t.live && ! t.sample.empty() && part->unsaved(t);
+            return t.live && ! t.sample.empty() && part->unsaved(t) && part->onDisk(t.file);
         });
         if (saved == 0)
             return false;
@@ -2827,6 +2851,8 @@ void registerSampling(UiRouter& r, Shared& sh)
             return false;
         // The take is already in Recordings/ (every live take is written there): it is no longer unsaved.
         auto& slot = part->liveSlots[static_cast<std::size_t>(part->newest)];
+        if (const auto* take = part->takeOf(slot.scene, part->newest); take != nullptr && take->live && ! part->onDisk(take->file))
+            return true;
         std::erase_if(part->takes, [&](const Take& t) {
             return t.live && t.scene == slot.scene && t.track == part->newest;
         });

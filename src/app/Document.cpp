@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <system_error>
@@ -37,7 +38,7 @@ bool fresh(const fs::path& bundle)
 void dropFresh(bool wasFresh, const fs::path& bundle)
 {
     std::error_code ec;
-    if (wasFresh)
+    if (wasFresh && ! fs::exists(bundle / "manifest.cbor", ec) && ! ec) // never a project
         fs::remove_all(bundle, ec);
 }
 // Of a project that was never saved and that OPEN does not list.
@@ -107,6 +108,7 @@ struct Document::SaveJob
     std::optional<base::os::OpenDirectory> directory;
     std::optional<base::os::OpenDirectory> sourceDirectory;
     std::string manifest;
+    std::uint32_t stamp = 0; // Autosave::stampOf the bundle written
     fs::path openBundle;
     Companions companions;
     store::SaveOptions options;
@@ -133,6 +135,8 @@ struct Document::SaveJob
             result = checkVolume();
         if (result)
             result = store::saveBundle(*snapshot, writeBundle, options, &installed);
+        if (installed)
+            stamp = store::Autosave::stampOf(writeBundle);
         if (installed && volume)
         {
             manifest = store::bundleManifestId(writeBundle);
@@ -160,6 +164,20 @@ struct Document::SaveJob
         return {};
     }
 };
+
+std::string Document::seenAt(const fs::path& path)
+{
+    std::error_code ec;
+    const auto status = fs::status(path, ec);
+    if (! fs::exists(status))
+        return {};
+    if (fs::is_directory(status))
+        if (auto id = store::bundleManifestId(path); ! id.empty())
+            return id;
+    const auto time = std::chrono::duration_cast<std::chrono::microseconds>(fs::last_write_time(path, ec).time_since_epoch());
+    const auto bytes = fs::is_regular_file(status) ? fs::file_size(path, ec) : 0;
+    return std::to_string(bytes) + " bytes, " + std::to_string(time.count());
+}
 
 void Document::RemoveFolder::operator()(const fs::path* folder) const
 {
@@ -365,6 +383,8 @@ std::vector<std::string> Document::start(double nowMs)
     auto volume = externalVolume(d.identity, d.source == d.identity);
     auto manifest = volume ? store::bundleManifestId(d.source) : std::string {};
     target(d.identity, std::move(volume), std::move(manifest)); // before loading $Bundle samples
+    if (! d.identity.empty())
+        autosave_.refreshBase(d.source); // the resume copy's state while the project's stick is out
     const auto& home = d.identity.empty() ? place_->session() : d.identity;
     samplesOfInsideStart(*opened->project, home, disks());
     bus_.replaceProject(std::move(opened.value().project));
@@ -600,10 +620,17 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
             return base::Result<void>::failure(why.empty() ? "Try again" : std::string(why));
         }
         job->bundle = folder / (name_ + ".sixteen");
-        for (int n = 2; fs::exists(job->bundle); ++n)
+        const auto taken = [](const fs::path& there) { // also by a save that was cut off on this stick
+            store::AtomicWriter::recover(there);
+            return fs::exists(there);
+        };
+        for (int n = 2; taken(job->bundle); ++n)
             job->bundle = folder / (name_ + " " + std::to_string(n) + ".sixteen");
         if ((volume = placeVolume()))
+        {
+            volume->over = "";
             job->as = as = true;
+        }
     }
     const bool inside = ! insideProjects_.empty() && job->bundle.parent_path() == insideProjects_;
     if (inside && ! place_->insideReady())
@@ -636,6 +663,12 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
             return base::Result<void>::failure("The project is outside the selected USB folder");
         job->directory = std::move(directory).value();
     }
+    if (as) // what a save that was cut off left there, before anything is taken for new
+        store::AtomicWriter::recover(job->writeBundle);
+    if (as && job->volume)
+        if (const auto over = std::exchange(job->volume->over, std::nullopt); over && seenAt(job->writeBundle) != *over)
+            return base::Result<void>::failure(over->empty() ? "There is a project with this name already"
+                                                             : "The project on the USB stick changed. Save again.");
     job->fresh = fresh(job->writeBundle);
     if (protection_.damagedChunks.any() && (! as || ! job->fresh))
         return base::Result<void>::failure("Use SAVE AS with a new name to keep the original project.");
@@ -702,7 +735,7 @@ base::Result<void> Document::finishSave(bool notify)
             unreadFiles_.reset();
         restored({});
         bus_.checkpointAt(job->state);
-        autosave_.onSaved(bus_.dirty() ? bus_.dirtyChunks() : edit::DirtyChunks {}); // edits made meanwhile
+        autosave_.onSaved(bus_.dirty() ? bus_.dirtyChunks() : edit::DirtyChunks {}, job->stamp); // edits made meanwhile
         replacedByLastSave_ = job->replaced;
         leftByLastSave_ = job->withoutOpen;
         for (std::size_t i = 0; i < unknownValues_.size(); ++i) // the written chunks hold the defaults now
@@ -812,6 +845,7 @@ base::Result<void> Document::create(const fs::path& bundle, std::optional<UsbVol
             return R::failure("The project is outside the selected USB folder");
         held.emplace(std::move(directory).value());
     }
+    store::AtomicWriter::recover(written); // a save that was cut off there: its project is not written over
     std::error_code ec;
     if (fs::exists(written, ec) || ec)
         return R::failure("Cannot create the project at this path", bundle.string());
@@ -902,8 +936,8 @@ void Document::setFileEditInProgress(bool active)
         waitForSave(); // the file operation must not meet a save's writes
         autosave_.waitForWrite();
     }
-    else
-        autosave_.refreshBase();
+    else if (! usbVolume_ || openUsbProject()) // not another stick's project of the same name
+        autosave_.refreshBase(bundle_);
     fileEditInProgress_ = active;
 }
 
@@ -916,6 +950,8 @@ void Document::sampleLinksUpdated(const fs::path& bundle, const std::string& bef
         if (usbManifest_ != before)
             return;
         usbManifest_ = after;
+        if (openUsbProject())
+            autosave_.refreshBase(bundle_);
         (void) resume_.markLoaded(bundle_, selection_, {}, usbManifest_);
     }
     unknownValues_[0] = 0; // scene chunks were carried over unchanged

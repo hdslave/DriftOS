@@ -198,7 +198,9 @@ int run(hal::PlatformSettings settings)
 
     const bool unit = platform.id() == "imx6";
     const auto bootStick = base::os::environment("BOOTMENU_STICK").value_or("");
-    const auto mount = std::filesystem::path(bootStick).lexically_normal();
+    auto mount = std::filesystem::path(bootStick).lexically_normal();
+    if (! mount.has_filename()) // "/mnt/emmc/sp16boot/" is the same folder
+        mount = mount.parent_path();
     const auto bootUsbRoot = unit && mount.is_absolute() && mount != mount.root_path()
                                  ? mount : std::filesystem::path {};
     // SAVE TO (UTILITY › SYSTEM): what follows asks it where new files go.
