@@ -31,7 +31,6 @@
 #include <fstream>
 #include <memory>
 #include <string>
-#include <tuple>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -666,42 +665,55 @@ TEST_CASE("SAVE TO: FILES changes a project's link only for the recording it has
         return services::library::contentIdOfFile(file).value();
     };
     const auto old = rig.inside / "Samples" / "LIVE 1.wav", oldStick = rig.stick / "Samples" / "LIVE 1.wav";
-    const auto take = rig.stick / kPlayer / "Samples" / "LIVE 1.wav";
+    const auto take = rig.stick / kPlayer / "Samples" / "LIVE 1.wav", kick = rig.stick / "Packs" / "kick.wav";
     const auto mine = write(old, "inside");
     write(oldStick, "stick b");
-    const auto taken = write(take, "stick b, new");
-    const auto sample = GENERATE_REF(table<std::string, std::string, fs::path>({
-        {"$Ext:DriftOSBootSamples/LIVE 1.wav", mine, old},             // made inside by 0.0.7
-        {"$Ext:DriftOSSamples/LIVE 1.wav", taken + "#2", take},        // this stick's
-        {"$Ext:DriftOSSamples/LIVE 1.wav", "sha256:a", fs::path {}},   // another stick's
-    }));
-    const std::string path = std::get<0>(sample), id = std::get<1>(sample);
-    const fs::path used = std::get<2>(sample);
-    CAPTURE(path, id);
+    const auto taken = write(take, "stick b, new"), kicked = write(kick, "kick");
     rig.start(true);
-    const auto project = [&] {
-        auto p = model::newProject();
-        p->samples.push_back({id, path, "LIVE 1", {}});
-        return p;
-    };
-    const auto bundle = rig.inside / kPlayer / "Projects" / "Set.sixteen";
-    fs::create_directories(bundle.parent_path());
-    REQUIRE(services::store::saveBundle(*project(), bundle));
     files::Catalog catalog;
-    catalog.projects = bundle.parent_path();
     catalog.roots = rig.samples->library().roots();
     catalog.stick = rig.stick;
-    for (const auto& file : {old, oldStick, take})
+    const auto kickPath = services::library::modelPathOf(kick, catalog.roots); // named after the drive
+    REQUIRE(kickPath.starts_with("$Ext:"));
+
+    // The project's sample, the file that its name means now, and the one that it has.
+    enum { Older, Mine, Others, MyKick, OthersKick };
+    const int which = GENERATE(+Older, +Mine, +Others, +MyKick, +OthersKick);
+    const std::string path = which == Older                          ? "$Ext:DriftOSBootSamples/LIVE 1.wav" // by 0.0.7, inside
+                             : which == Mine || which == Others ? "$Ext:DriftOSSamples/LIVE 1.wav"
+                                                                : kickPath;
+    const std::string id = which == Older ? mine : which == Mine ? taken + "#2" : which == MyKick ? kicked : "sha256:a";
+    const auto named = which == Older ? oldStick : which == Mine || which == Others ? take : kick;
+    const auto used = which == Older ? old : which == Mine || which == MyKick ? named : fs::path {};
+    CAPTURE(which, path);
+    auto project = model::newProject();
+    project->samples.push_back({id, path, "LIVE 1", {}});
+    const auto bundle = rig.inside / kPlayer / "Projects" / "Set.sixteen";
+    fs::create_directories(bundle.parent_path());
+    REQUIRE(services::store::saveBundle(*project, bundle));
+    catalog.projects = bundle.parent_path();
+    catalog.roots.bundle = bundle;
+    for (const auto& file : {old, oldStick, take, kick})
     {
-        CAPTURE(file);
+        CAPTURE(file.string());
         const files::Change rename {file, file.parent_path() / "Mine.wav"}, trash {file, {}};
         const auto refs = files::references(catalog, {&rename, 1});
         REQUIRE(refs);
         CHECK(refs->native.size() == (file == used ? 1u : 0u));
+        CHECK(refs->others.size() == (file == named && file != used ? 1u : 0u));
+
+        // The open project, which has no older name: opening it changes that
+        auto open = project->samples;
+        const auto others = files::otherRecordings(catalog, open, {&rename, 1});
+        CHECK(others.size() == (file == named && file != used ? 1u : 0u));
+        const auto other = [&](const model::SampleRef& ref) { return ! others.empty() && others.front() == ref; };
+        CHECK(files::uses(open, catalog.roots, {&rename, 1}, other) == (which != Older && file == used));
+        CHECK(files::rebind(open, catalog.roots, {&rename, 1}, other) == (file == named && file == used));
+
         // Nothing that could be a project's goes to the Trash.
         const auto kept = files::references(catalog, {&trash, 1});
         REQUIRE(kept);
-        CHECK(kept->native.size() == ((path.find("Boot") != std::string::npos) == (file != take) ? 1u : 0u));
+        CHECK(kept->native.size() == (file == named || file == used ? 1u : 0u));
         const auto unused = files::unused(catalog, file.parent_path(), {});
         REQUIRE(unused);
         CHECK(unused->empty() == (kept->native.size() == 1));
@@ -716,24 +728,28 @@ TEST_CASE("SAVE TO: FILES changes a project's link only for the recording it has
     REQUIRE(after);
     const auto& ref = after.value().project->samples.front();
     CHECK(rig.samples->library().resolve(ref.path) == rename.target);
-    CHECK(ref.name == "Mine");
+    CHECK(ref.name == (which == MyKick ? "LIVE 1" : "Mine"));
 }
 
 TEST_CASE("SAVE TO: another stick's recording of the same name is loaded and named", "[save-to]")
 {
     PlaceRig rig("other-stick");
-    const auto take = rig.stick / kPlayer / "Samples" / "LIVE 1.wav";
+    const bool own = GENERATE(true, false); // DriftOS's folder, or one of the player's
+    const auto take = (own ? rig.stick / kPlayer / "Samples" : rig.stick / "Packs") / "LIVE 1.wav";
     fs::create_directories(take.parent_path());
     writeWav(take, 441);
     const auto id = services::library::contentIdOfFile(take);
     REQUIRE(id);
     const bool different = GENERATE(false, true), onStick = GENERATE(false, true), startedInside = GENERATE(true, false);
-    CAPTURE(different, onStick, startedInside);
+    CAPTURE(own, different, onStick, startedInside);
     if (different)
         writeWav(take, 882);
     rig.start(startedInside);
     auto project = model::newProject();
-    project->samples.push_back({id.value() + "#2", "$Ext:DriftOSSamples/LIVE 1.wav", "LIVE 1", {}});
+    const auto path = services::library::modelPathOf(take, rig.samples->library().roots());
+    CHECK(path.starts_with("$Ext:"));
+    CHECK(path.starts_with("$Ext:DriftOSSamples/") == own);
+    project->samples.push_back({id.value() + "#2", path, "LIVE 1", {}});
     project->scenes[0].tracks[0].playback.sample = project->samples.front().id;
     rig.doc->bus().replaceProject(std::move(project));
     rig.save("Set", onStick ? SaveTarget::SaveAs : SaveTarget::Internal);
@@ -749,16 +765,6 @@ TEST_CASE("SAVE TO: another stick's recording of the same name is loaded and nam
     CHECK(rig.samples->differentSamples() ==
           (different && ! onStick ? "Not the recording this project used: LIVE 1" : ""));
     CHECK(rig.samples->differentSamples().empty()); // once
-    const auto& ref = rig.doc->bus().project().samples.front();
-    CHECK(rig.samples->different(ref) == (different && ! onStick));
-
-    writeWav(take, 441); // the project's own stick is back
-    tracks.clear(base::SceneIndex(0), base::TrackIndex(0));
-    tracks.sync(rig.doc->bus().project(), base::SceneIndex(0), base::TrackIndex(0), base::kEngineRate);
-    rig.samples->workers().drain();
-    rig.samples->frame();
-    CHECK_FALSE(rig.samples->different(ref));
-    CHECK(rig.samples->differentSamples().empty());
 }
 
 TEST_CASE("SAVE TO: a REPLACE that was cancelled says nothing about the next save", "[save-to]")

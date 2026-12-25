@@ -188,8 +188,8 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
                 return;
             }
             x.error.clear();
-            if (! expected.empty() && ! info.contentId.empty() && onVerified)
-                onVerified({expected, x.path, {}, {}}, x.file.stem().string(), info.contentId == expected);
+            if (! expected.empty() && ! info.contentId.empty() && info.contentId != expected && onDifferent)
+                onDifferent(x.file.stem().string());
             install(scene, track, r.value());
             if (done)
                 done(scene, track, std::move(r), info);

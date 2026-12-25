@@ -106,9 +106,9 @@ public:
 
     std::function<void(base::SceneIndex, base::TrackIndex, const dsp::SampleBuffer*)> onInstalled;
     // True: compare the file at this model path with the content id that the project has of the sample. It costs a read
-    // of the file. One that differs is loaded all the same (the player may have changed it) and named to onVerified.
+    // of the file. One that differs is loaded all the same (the player may have changed it) and named to onDifferent.
     std::function<bool(const std::string& modelPath)> verify;
-    std::function<void(const model::SampleRef& ref, const std::string& name, bool same)> onVerified;
+    std::function<void(const std::string& name)> onDifferent;
 
 private:
     struct Slot

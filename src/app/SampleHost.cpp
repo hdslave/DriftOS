@@ -64,16 +64,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
         const auto below = project.lexically_relative(place_->stickRoot());
         return below.empty() || *below.begin() == "..";
     };
-    tracks_->onVerified = [this](const model::SampleRef& ref, const std::string& name, bool same)
-    {
-        if (same)
-            differentRefs_.erase({ref.path, ref.id});
-        else
-        {
-            differentRefs_.emplace(ref.path, ref.id);
-            different_.insert(name);
-        }
-    };
+    tracks_->onDifferent = [this](const std::string& name) { different_.insert(name); };
     pool_->onReplaced = [t = tracks_.get()](const dsp::SampleBuffer* o, const dsp::SampleBuffer* n)
     { t->replace(o, n); };
     preview_ = std::make_unique<lib::PreviewService>(*pool_, *workers_, base::kEngineRate);
@@ -125,11 +116,6 @@ std::string SampleHost::differentSamples()
     const auto names = std::exchange(different_, {});
     return names.size() == 1 ? "Not the recording this project used: " + *names.begin()
                              : std::to_string(names.size()) + " samples are not the recordings this project used";
-}
-
-bool SampleHost::different(const model::SampleRef& ref) const
-{
-    return differentRefs_.contains({ref.path, ref.id.substr(0, ref.id.find('#'))});
 }
 
 std::string SampleHost::cannotSave()

@@ -77,6 +77,7 @@ struct References
     std::vector<FileSource> sources;
     std::vector<base::os::OpenDirectory::Identity> destinations;
     std::vector<fs::path> native, stock, recovery;
+    std::vector<fs::path> others; // native projects with another recording by the name of a source: not changed
     // Values this build does not name (a newer version's) in the project.cbor of `native`: a move rewrites that chunk
     // with the defaults (the scenes are carried over), and the review says so.
     int replaced = 0;
@@ -93,7 +94,9 @@ struct TrashItem
 base::Result<bool> recordingNameFree(const fs::path& file);
 base::Result<FileSource> inspectRecording(const fs::path& file);
 base::Result<References> references(const Catalog&, std::span<const Change>);
-// For the open project. `other`: samples whose file is known to be another recording.
+// For the open project. `other`: its samples that otherRecordings() gave. That reads the files.
+std::vector<model::SampleRef> otherRecordings(const Catalog&, std::span<const model::SampleRef> open,
+                                              std::span<const Change>);
 using SampleTest = std::function<bool(const model::SampleRef&)>;
 bool rebind(std::vector<model::SampleRef>&, const services::library::SampleRoots&, std::span<const Change>,
             const SampleTest& other = {});

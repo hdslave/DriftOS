@@ -177,6 +177,20 @@ public:
         });
     }
 
+    // Those that name a file of `changes` which is another recording: they stay as they are.
+    std::vector<model::SampleRef> others(std::span<const model::SampleRef> samples, const fs::path& bundle)
+    {
+        auto roots = catalog_.roots;
+        roots.bundle = bundle;
+        std::vector<model::SampleRef> out;
+        const auto file = in(bundle);
+        std::copy_if(samples.begin(), samples.end(), std::back_inserter(out), [&](const auto& ref) {
+            const auto named = lib::resolveSamplePath(ref.path, roots);
+            return source(named) != sources_.end() && file(ref) != named;
+        });
+        return out;
+    }
+
     FileOf in(const fs::path& bundle)
     {
         auto roots = catalog_.roots;
@@ -185,7 +199,7 @@ public:
         const bool onStick = ! below.empty() && *below.begin() != "..";
         return [this, roots = std::move(roots), onStick](const model::SampleRef& ref) -> std::optional<fs::path> {
             const auto named = lib::resolveSamplePath(ref.path, roots), older = olderInside(ref, roots);
-            if (! base::stick::ofStick(ref.path) || ! ref.id.starts_with("sha256:"))
+            if (catalog_.stick.empty() || ! base::stick::ofStick(ref.path) || ! ref.id.starts_with("sha256:"))
                 return named;
             const auto first = source(named), second = source(older);
             if (first == sources_.end() && second == sources_.end())
@@ -503,6 +517,12 @@ bool rebind(std::vector<model::SampleRef>& samples, const lib::SampleRoots& root
     });
 }
 
+std::vector<model::SampleRef> otherRecordings(const Catalog& catalog, std::span<const model::SampleRef> open,
+                                              std::span<const Change> changes)
+{
+    return SavedSamples(catalog, changes).others(open, catalog.roots.bundle);
+}
+
 Result<FileSource> inspectRecording(const fs::path& file)
 {
     return inspectSource(file, true);
@@ -556,6 +576,8 @@ Result<References> references(const Catalog& catalog, std::span<const Change> ch
             found.native.push_back(path);
             found.replaced += project.value().unknownValues[0]; // relocate rewrites project.cbor only
         }
+        if (! samples.others(project.value().project->samples, path).empty())
+            found.others.push_back(path);
     }
     const auto recovery = recoverableProjects(catalog);
     if (! recovery)
