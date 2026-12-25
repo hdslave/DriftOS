@@ -3,6 +3,7 @@
 // the same path back.
 #include "domain/EngineSync.h"
 #include "domain/Arrangement.h"
+#include "domain/ExternalMidi.h"
 #include "domain/FrameOps.h"
 #include "domain/MidiFxEdits.h"
 #include "domain/ModelSlots.h"
@@ -25,6 +26,7 @@
 #include "engine/seq/ChainPlan.h"
 #include "base/Limits.h"
 #include "engine/sources/InstrumentSource.h"
+#include "model/InputCodes.h"
 #include "model/Project.h"
 #include "params/MidiFx.h"
 #include "params/Params.h"
@@ -503,6 +505,47 @@ TEST_CASE("domain.sync: an edit and its undo reach the engine as parameter messa
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(r.engine->mixer().strip(0, 7).volume == 100);
+}
+
+TEST_CASE("domain.sync: a track that leaves Generic MIDI never plays as the AS-1 on the way", "[domain][external-midi]")
+{
+    // The type goes to the engine one message before the preset: what the engine holds while the track is Generic MIDI
+    // is what it plays by in between.
+    namespace em = domain::externalMidi;
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[0].tracks[1].type = model::TrackType::Midi; // from a file
+    p->scenes[0].tracks[2].type = model::TrackType::Midi;
+    p->scenes[0].tracks[2].midi.synthPreset = model::kAs1SynthPreset; // a key it does not play
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    const auto& project = r.bus.project();
+    const auto as1 = [&](int track) { return r.engine->midi().track(0, track).as1Profile; };
+    int dropped = 0;
+    REQUIRE(r.bus.execute(em::changeType(project, 0, 0, model::TrackType::Midi, dropped))); // SAMPLE before
+    r.settle();
+    for (const int track : {0, 1, 2})
+    {
+        INFO("track " << track + 1);
+        CHECK(project.scenes[0].tracks[static_cast<std::size_t>(track)].type == model::TrackType::Midi);
+        CHECK_FALSE(as1(track));
+        REQUIRE(r.bus.execute(em::setAudioIn(project, 0, track, model::input::kSynthInputStereo)));
+        r.settle();
+        CHECK(r.engine->router().settings(0, track).type == model::TrackType::As1);
+        CHECK_FALSE(as1(track));
+        REQUIRE(r.bus.undo());
+        r.settle();
+        CHECK_FALSE(as1(track));
+        // The AS-1's own preset does bring its profile, and undo takes it back.
+        auto next = project.scenes[0].tracks[static_cast<std::size_t>(track)].midi;
+        next.synthPreset = model::kAs1SynthPreset;
+        REQUIRE(r.bus.execute(em::setPreset(project, 0, track, std::move(next))));
+        r.settle();
+        CHECK(as1(track));
+        REQUIRE(r.bus.undo());
+        r.settle();
+        CHECK_FALSE(as1(track));
+    }
 }
 
 TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips untouched", "[domain][local-controls]")

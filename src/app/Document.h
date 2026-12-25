@@ -130,8 +130,9 @@ public:
     // operation still running is a failure, but not for `powerOff`: the unit goes off whatever it does.
     base::Result<void> prepareStandby(bool powerOff = false);
     // Writes the unsaved changes to the recovery copy now, on a worker, without waiting for the autosave interval.
-    // `done` runs on the UI thread: at once when there is nothing to write, else from a later frame(). Ends the resume
-    // watch: being cut off after this is no early exit.
+    // `done` runs on the UI thread: at once when there is nothing to write, else from a later frame(). An older copy that
+    // is still being written is not waited for here: this one follows it, and a file edit that began meanwhile. Ends the
+    // resume watch: being cut off after this is no early exit.
     void writeRecovery(std::function<void(const base::Result<void>&)> done);
     // File moves and Trash check recovery copies before changing paths or saved references.
     void setFileEditInProgress(bool active);
@@ -223,6 +224,7 @@ private:
     bool fileEditInProgress_ = false;
     std::string startNotice_;
     std::function<void(const base::Result<void>&)> recoveryDone_; // of writeRecovery, while its copy is written
+    std::function<void(const base::Result<void>&)> recoveryNext_; // while an older copy is
     BeforeSave beforeSave_;
     Companions companions_;
     double startedMs_ = 0;

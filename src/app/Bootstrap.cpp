@@ -21,6 +21,7 @@
 #include "app/SampleVolumes.h"
 #include "app/SettingsValues.h"
 #include "app/StandbyHandoff.h"
+#include "app/StickPlugins.h"
 #include "app/ThermalWatch.h"
 #include "app/StripLive.h"
 #include "app/Loop.h"
@@ -462,16 +463,25 @@ int run(hal::PlatformSettings settings)
         o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
         o.scan.abi.unit = unit;
         // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
-        // /root/data; the desktop's data folder), then the CLAP paths. On the stick the boot menu files DriftOS's
-        // own plug-ins there.
+        // /root/data; the desktop's data folder), then the other storage's (a stick's when DriftOS runs from the internal
+        // storage, and the other way round), then the CLAP paths. A plug-in in both is the first one's. On the stick the boot menu files DriftOS's own plug-ins there.
         if (! shared.empty())
         {
             const auto folder = shared / "Plugins";
             std::error_code ec;
             std::filesystem::create_directories(folder, ec);
             o.installFolder = folder.string();
-            o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
-            o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
+            std::vector<std::string> folders {o.installFolder};
+            if (unit)
+                for (auto& onStick : stickPluginFolders(platform.storage()))
+                    folders.push_back(std::move(onStick));
+            if (folders.size() > 1)
+                o.installFolder = folders[1]; // the pickers name the one a computer can fill
+            if (unit)
+                if (auto inside = internalPluginFolder(platform.storage()); ! inside.empty())
+                    folders.push_back(std::move(inside));
+            o.searchPaths.insert(o.searchPaths.begin(), folders.begin(), folders.end());
+            o.lv2Paths.insert(o.lv2Paths.begin(), folders.begin(), folders.end());
             o.scan.documentationFolder = shared / "PluginDocs";
             o.presetsFolder = presetsRoot(shared, bootUsbRoot, "Plugins");
         }

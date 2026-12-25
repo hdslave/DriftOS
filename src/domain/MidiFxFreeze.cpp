@@ -766,7 +766,7 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     const auto& src = sc.patterns[at(pattern)];
     if (tr.type != model::TrackType::Midi && tr.type != model::TrackType::As1)
     {
-        f.why = "MIDI / EXTERNAL SYNTH TRACKS ONLY";
+        f.why = "EXTERNAL MIDI TRACKS ONLY";
         return f;
     }
     if (! activeChain(tr))

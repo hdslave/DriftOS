@@ -220,7 +220,7 @@ TEST_CASE("model codec: a new project is almost empty on disk", "[services][code
     CHECK(*back == *p);
 }
 
-TEST_CASE("model codec: External Synth AUDIO IN is tag 33, absent while OFF", "[services][codec][synthInput]")
+TEST_CASE("model codec: EXTERNAL MIDI AUDIO IN is tag 33, absent while OFF", "[services][codec][synthInput]")
 {
     DecodeReport report;
     model::Track off;

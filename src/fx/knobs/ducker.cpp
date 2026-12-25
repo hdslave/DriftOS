@@ -5,8 +5,7 @@
 // DuckerAttack / DuckerRelease families of fx. Curves are shown −100 … +100 (0 = linear), Depth in %.
 //
 // Options (model fields): sync (Bool), type1 Source (TRACK 1 … TRACK 16 → 0 … 15; FX-1262: SelectFxType sets a new
-// insert Ducker's Source to its own track). FX-1263 "Follow MIDI track" (flag fx.ducker.followMidi) is an engine option only
-// (Ducker::kOptFollowMidi): the model has no field for an effect's own options yet.
+// insert Ducker's Source to its own track).
 #include "fx/Knobs.h"
 
 #include <cstdio>

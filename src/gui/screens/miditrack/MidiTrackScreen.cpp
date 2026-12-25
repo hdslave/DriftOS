@@ -41,7 +41,6 @@ namespace
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 constexpr int kCards = base::kKnobs;
-constexpr int kAs1 = 3;    // trackMode: Instrument (TORAIZ AS-1)
 constexpr int kPlugin = 4; // trackMode: PLUGIN
 constexpr int kChordNotes = base::kMidiNotesPerStep;
 
@@ -108,7 +107,7 @@ public:
         const int mode = trackMode(*host_, host_->state().selectedTrack);
         if (mode == kPlugin)
             return &kPluginNoteStrip;
-        return mode == kAs1 && usesAs1(*host_) ? &kAs1NoteStrip : &kNoteStrip;
+        return usesAs1(*host_) ? &kAs1NoteStrip : &kNoteStrip;
     }
     void build(DrawList& dl, const UiContext& ctx) const override
     {
@@ -193,7 +192,7 @@ private:
 
     bool as1() const
     {
-        return trackMode(*host_, host_->state().selectedTrack) == kAs1 && usesAs1(*host_);
+        return usesAs1(*host_);
     }
     ScreenHost* host_;
     mutable int window_ = -1, lastNote_ = -1;

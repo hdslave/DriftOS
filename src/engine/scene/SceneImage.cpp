@@ -216,6 +216,10 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     im.retrig.speedIndex = clampTo<std::uint8_t>(t.seq.retriggerSpeed, 0, seq::kRetrigSpeeds - 1);
     im.gateSteps = notes::gateStepsOf(t.type, t.midi.length);
     im.midi = midi_rt::txTrackOf(t.midi);
+    // Generic MIDI, whatever key is stored. A track that leaves it takes its new type one message before its preset, and
+    // must not play as the AS-1, one note at a time, in between.
+    if (t.type == model::TrackType::Midi)
+        im.midi.as1Profile = false;
     im.midi.velocitySensitive = t.ampEnv.velocitySensitive; // TRACK SETTING VELOCITY of a PLUGIN track
     im.offset48 = clampTo<std::int16_t>(t.seq.offset, -model::musictime::kMaxOffset, model::musictime::kMaxOffset);
     im.midiFx = midiFxOf(t);

@@ -28,6 +28,10 @@
 // (domain/WaveSource.h) and builds only those that are missing, one for all the tracks that play the same region of the
 // same sample. It lets go of them when it ends. A job without WAVE needs none.
 //
+// Memory: the engine holds the effects of the scenes the job plays, not one of every type. With a Sink the audio leaves
+// as soon as nothing later can change it, so a song takes no more memory than a bar; only a tail that WRAP puts on the
+// start keeps the job's audio until the end.
+//
 // Message thread: step() runs a bounded number of blocks so a UI frame stays responsive (the RENDER screen's
 // progress); a missing table is built in a call of its own, which can take longer than a UI frame. Deterministic for a
 // given project, samples and job. The thread that constructs the render and steps it is its plug-ins' main thread and,
@@ -38,6 +42,7 @@
 #include "base/Result.h"
 #include "edit/Command.h"
 #include "model/Project.h"
+#include "services/store/AtomicWriter.h"
 
 #include <span>
 #include <cstddef>
@@ -164,6 +169,9 @@ using WaveLookup = std::function<std::shared_ptr<const engine::voice::wave::Wave
 // The same rounded, bounded BPM the pattern transport plays, for both the print and its loop metadata.
 double printTempo(const model::Project& project, int scene, bool ignoreSceneBpm = false) noexcept;
 
+// Takes the job's frames in order while they are made; Rendered then holds none. False ends the job as cancelled.
+using Sink = std::function<bool(std::vector<float> left, std::vector<float> right)>;
+
 class OfflineRender
 {
 public:
@@ -171,7 +179,7 @@ public:
     static constexpr double kMaxTailSeconds = 10.0;
 
     OfflineRender(const model::Project&, const Job&, const SampleLookup& samples, const Plugins& plugins = {},
-                  const WaveLookup& waves = {});
+                  const WaveLookup& waves = {}, Sink sink = {});
     ~OfflineRender();
     OfflineRender(const OfflineRender&) = delete;
     OfflineRender& operator= (const OfflineRender&) = delete;
@@ -192,8 +200,11 @@ private:
     void buildWave();
     void hostPlugins(const model::Project& project, const Plugins& plugins);
     void finish();
+    bool deliver();
 
     std::unique_ptr<Rig> rig_;
+    Sink sink_;
+    std::int64_t sent_ = 0; // the frames sink_ has: out_ holds those after them
     Job job_;
     Rendered out_;
     std::int64_t nominal_ = 0; // 0 = until the transport stops (a song)
@@ -211,8 +222,39 @@ std::vector<std::byte> encodeWav(const Rendered&, int bitDepth, bool normalize, 
 // Each unique print includes a millisecond before its downbeat. The writer consumes these buffers in order.
 inline constexpr std::size_t kPrintSeamFrames = static_cast<std::size_t>(base::kEngineRate / 1000);
 base::Result<std::vector<std::byte>> encodePrintWav(std::vector<Rendered> passes);
-// Writes the file through the store's atomic single-file writer.
-base::Result<void> writeWav(const std::filesystem::path& file, const Rendered&, int bitDepth, bool normalize, double& peakDb);
+// The same file, byte for byte, written while its audio is made, so that its length takes no memory. It has its name once
+// it is whole and on the medium (services::store::StagedFile); one that is not committed is removed. NORMALIZE needs the
+// loudest sample first: the file is written as 32-bit float and then scaled in place.
+class WavStream
+{
+public:
+    WavStream(const std::filesystem::path& file, int bitDepth, bool normalize); // makes the folder and the staged file
+    bool add(std::span<const float> left, std::span<const float> right);        // stereo; false once the disk refused
+    bool settle(); // after the last frame: scales the next piece of the file; false when there is nothing (more) to do
+    float settled() const noexcept; // 0…1 of settle()'s work
+    // The rest of settle(), the header, and all of it on the medium.
+    base::Result<void> seal(double sampleRate);
+    // Sealed if it is not yet, and under its name (in the folder it was opened in).
+    base::Result<void> commit(const std::filesystem::path& file, double sampleRate, double& peakDb);
+    const std::optional<base::Error>& error() const noexcept { return error_; } // the first refusal
+
+    // The bytes of a file of `frames`, and the room it takes on the disk until it is committed.
+    static std::uint64_t bytesFor(std::int64_t frames, int bitDepth) noexcept;
+    static std::uint64_t roomFor(std::int64_t frames, int bitDepth, bool normalize) noexcept;
+
+private:
+    bool check(const base::Result<void>& r);
+    double gain() const noexcept;
+
+    int bitDepth_;
+    bool normalize_;
+    std::optional<services::store::StagedFile> staged_;
+    std::optional<base::Error> error_;
+    std::int64_t frames_ = 0, scaled_ = 0;
+    float peak_ = 0;
+    bool sealed_ = false;
+    std::vector<std::byte> bytes_; // the piece on its way
+};
 // REN-003 names in `dir`: "<project>_<scene>_<pattern>_<n>.wav" (1-based, stems add "_T<track>"), the song
 // "<project>_ARR_<n>.wav", a track of it "<project>_ARR_T<track>_<n>.wav"; n = the first free number from 1.
 std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view project, const Job&);

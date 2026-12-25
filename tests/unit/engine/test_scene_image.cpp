@@ -10,6 +10,7 @@
 
 #include <array>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 using engine::Engine;
@@ -75,6 +76,23 @@ model::Project makeProject()
     return p;
 }
 } // namespace
+
+TEST_CASE("engine.scene_image: only an AS-1 track on the AS-1 preset plays one note at a time", "[scene][external-midi]")
+{
+    // A track that leaves Generic MIDI is As1 one message before its new preset arrives: until then it plays chords.
+    const auto mono = [](model::TrackType type, std::string_view preset) {
+        model::Track track;
+        track.type = type;
+        track.midi.synthPreset = preset;
+        return engine::scene::trackImageOf(track).midi.as1Profile;
+    };
+    CHECK_FALSE(mono(model::TrackType::Midi, ""));
+    CHECK_FALSE(mono(model::TrackType::Midi, model::kAs1SynthPreset));
+    CHECK_FALSE(mono(model::TrackType::As1, model::kGenericSynthPreset));
+    CHECK(mono(model::TrackType::As1, ""));
+    CHECK(mono(model::TrackType::As1, model::kAs1SynthPreset));
+    CHECK(mono(model::TrackType::Sample, model::kAs1SynthPreset)); // the type alone brings it back
+}
 
 TEST_CASE("matrix: track oscillator and followed pressure combine once, via works, scene changes clear", "[matrix]")
 {

@@ -18,6 +18,7 @@
 #include "base/Result.h"
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -86,6 +87,7 @@ std::string modelPathOf(const std::filesystem::path& file, const SampleRoots& ro
 // trailing dots/spaces, at most 64 bytes (never splitting a UTF-8 sequence), never empty.
 std::string safeFileName(std::string_view name);
 
-// "sha256:<hex>" of a file's bytes (a new SampleRef's id), streamed; an error names the file.
-base::Result<std::string> contentIdOfFile(const std::filesystem::path& file);
+// "sha256:<hex>" of a file's bytes (a new SampleRef's id), streamed; an error names the file. `cancelled` is asked a few
+// times a megabyte: once it says yes, that is the error.
+base::Result<std::string> contentIdOfFile(const std::filesystem::path& file, const std::function<bool()>& cancelled = {});
 } // namespace services::library

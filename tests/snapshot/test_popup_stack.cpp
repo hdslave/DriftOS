@@ -70,7 +70,7 @@ TEST_CASE("popup stack: a ListPopup opens on the current value, chooses on push,
     bool cancelled = false;
     gui::ListRequest r;
     r.title = "TRACK TYPE";
-    r.items = {{"SAMPLE", {}, {}, 0}, {"THRU", {}, {}, 1}, {"MIDI", {}, {}, 2}, {"AS-1", {}, {}, 3}};
+    r.items = {{"SAMPLE", {}, {}, 0}, {"THRU", {}, {}, 1}, {"EXTERNAL MIDI", {}, {}, 2}, {"PLUGIN", {}, {}, 4}};
     r.current = 1;
     r.onChoose = [&](int i, const gui::ListItem&) { chosen = i; };
     r.onCancel = [&] { cancelled = true; };
@@ -479,7 +479,7 @@ TEST_CASE("popup stack: a registered list popup writes its bound parameter; a cl
     Harness h;
     REQUIRE(h.shell->open("track.type"));
     h.frame();
-    h.turn(Control::Selector, 2); // SAMPLE → THRU → MIDI
+    h.turn(Control::Selector, 2); // SAMPLE → THRU → EXTERNAL MIDI
     h.press(Control::SelectorPush);
     CHECK(h.value("track.type") == 2.0f);
     CHECK(h.shell->popupDepth() == 0);
