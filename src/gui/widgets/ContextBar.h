@@ -1,13 +1,15 @@
 // ContextBar (components/frame.md "ContextBar", "ContextItem", "MenuButton", "TrackContextBox", "TrackTypeBypass";
 // UID-002, UID-115, UID-305, UI-206/207, UI-343): shared key bounds in layout::contextBar. Slot A =
-// PROJECT or BACK, B = BPM | QUANTIZE, C = SCENE | PATTERN, D = BAR:BEAT:STEP, E = five menu buttons (TRACKS, MIXER, XY FX,
-// ARRANGER, UTILITY) on top-level screens, the selected track's box on track screens, or TRACK TYPE + BYPASS on the
-// TRACK MENU, or the PRESET card of a slot with presets (track screens' FX and PLUGIN pages, MASTER/SEND FX).
+// PROJECT or BACK, B = BPM | QUANTIZE, C = SCENE | PATTERN, D = BAR:BEAT:STEP over the pattern's bars (BarCounter),
+// E = five menu buttons (TRACKS, MIXER, XY FX, ARRANGER, UTILITY) on top-level screens, the selected track's box on
+// track screens, or TRACK TYPE + BYPASS on the TRACK MENU, or the PRESET card of a slot with presets (track screens' FX
+// and PLUGIN pages, MASTER/SEND FX).
 // Hit-testing returns which item a touch lands on; the shell decides what it opens.
 #pragma once
 
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/Widget.h"
+#include "gui/widgets/BarCounter.h"
 #include "gui/widgets/NoirNumber.h"
 
 #include <string_view>
@@ -19,6 +21,7 @@ struct ContextBarModel
     ContextBarKind kind = ContextBarKind::Menu;
     bool back = false; // slot A shows BACK (PROJECT pages and track screens, UI-343)
     std::string_view bpm = "120.0", quantize = "1/16", scene = "01", pattern = "01", position = "001:01:01";
+    BarCounterModel bars{};
     bool playing = false;
     bool showSources = false;
     int activeSource = 0; // 1 = pad pressure, 2 = track LFO

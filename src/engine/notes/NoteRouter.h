@@ -141,6 +141,9 @@ public:
     // controller's earlier message of this block (same track, port and channel), false = none is queued.
     bool replaceMidi(const NoteEvent& e) noexcept;
     std::int32_t newNoteId() noexcept;       // for producers that pair their own On / Off
+    // Another router whose notes end up here counts on from this one's ids, and this one from its (DrumMachine.h).
+    std::int32_t lastNoteId() const noexcept { return nextId_; }
+    void countNoteIdsFrom(std::int32_t id) noexcept { nextId_ = id; }
 
     bool muted(int track) const noexcept;
     bool stepAudible(int track, const LockSet* locks) const noexcept;

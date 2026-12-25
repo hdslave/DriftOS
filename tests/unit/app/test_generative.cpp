@@ -3,6 +3,7 @@
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/track/TrackShared.h"
+#include "domain/StepChord.h"
 #include "edit/CommandBus.h"
 #include "engine/seq/Generative.h"
 #include "gui/core/Shell.h"
@@ -14,7 +15,10 @@
 #include "params/Params.h"
 #include "unit/engine/SeqRig.h"
 
+#include <array>
 #include <cmath>
+#include <memory>
+#include <set>
 #include <utility>
 
 #include <catch_amalgamated.hpp>
@@ -2087,4 +2091,244 @@ TEST_CASE_METHOD(GenerateArea, "MORPH by hand takes over from AUTO MORPH on a tr
         CHECK(scene.tracks[static_cast<std::size_t>(t)].seq.gen.morph == 60);
         CHECK(scene.tracks[static_cast<std::size_t>(t)].seq.gen.travel == 0);
     }
+}
+
+namespace
+{
+// Track 1 as a DRUM MACHINE on MIDI, with GENERATE open on its KIT tab.
+struct DrumArea : GenerateArea
+{
+    const int pattern = 0;
+    app::ModelParamSource values{bus, &pattern};
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    std::unique_ptr<gui::Shell> shell;
+    DrumArea()
+    {
+        values.setFallback(&router.values());
+        gui::screens::registerAll(screens, bodies);
+        shell = std::make_unique<gui::Shell>(
+            gui::ShellConfig{.screens = &screens,
+                             .bodies = &bodies,
+                             .values = &values,
+                             .commands = [this](const gui::UiCommand& c) { return router.command(c); },
+                             .views = [this](std::string_view key) { return router.view(key); }});
+        ctx.host = shell.get();
+        scene.tracks[0].type = model::TrackType::Midi;
+        gen.drums = gen.groove = true;
+        gen.style = 11;
+        gen.feel = model::kGenFeelStart;
+        gen.roll = 60;
+    }
+    const gui::screens::GenerateView& drum(int d)
+    {
+        shell->state().generateDrum = d;
+        return preview();
+    }
+    const gui::screens::GenerateDrumsView& tiles()
+    {
+        return *static_cast<const gui::screens::GenerateDrumsView*>(router.view("generate.drums"));
+    }
+    const gui::screens::GenerateKitView& rows()
+    {
+        return *static_cast<const gui::screens::GenerateKitView*>(router.view("generate.kit"));
+    }
+    // The notes written on a step.
+    std::set<int> notes(int step) const
+    {
+        std::set<int> out;
+        const auto chord = domain::chordOf(pat, scene.tracks[0], 0, step, scene.tracks[0].seq.offset);
+        for (int i = 0; ! pat.cells[0][static_cast<std::size_t>(step)].empty() && i < chord.count; ++i)
+            out.insert(chord.notes[static_cast<std::size_t>(i)].pitch);
+        return out;
+    }
+};
+constexpr int kDrums = gui::screens::GenerateControls::kDrums;
+} // namespace
+
+TEST_CASE_METHOD(DrumArea, "DRUM MACHINE shows the kit it writes on the ring, the steps, the tiles and TRACKS",
+                 "[app][generative][drums]")
+{
+    gen.style = GENERATE(0, 3, 11);
+    gen.roll = GENERATE(0, 60);
+    gen.drumsOff = 1 << 2;
+    pat.length = 32;
+    std::array<gui::screens::GenerateView, kDrums> shown;
+    for (int d = 0; d < kDrums; ++d)
+    {
+        shown[static_cast<std::size_t>(d)] = drum(d);
+        const auto& v = shown[static_cast<std::size_t>(d)];
+        CAPTURE(d);
+        CHECK(v.drums);
+        CHECK(v.drum == d);
+        CHECK(v.drumRests() == (d == 2));
+        CHECK(v.output.any() == (d != 2 && (tiles().drums[static_cast<std::size_t>(d)].notes != 0 || v.output.any())));
+        if (d == 2)
+            CHECK((v.output.none() && v.added.none() && v.wheelOut == 0));
+    }
+    const auto drums = tiles();
+    const auto row = rows();
+    CHECK(row.drums[0]);
+    CHECK_FALSE(row.drums[1]);
+    CHECK(row.names[0] == "DRUMS");
+    const auto steps = *static_cast<const gui::screens::SequenceView*>(router.view("sequence"));
+    CHECK(steps.genCell == "DRUM MACHINE");
+    REQUIRE(router.command({"seq.gen.print", 0, 0, 0}));
+    int strokes = 0, rolls = 0;
+    for (int s = 0; s < 32; ++s)
+    {
+        CAPTURE(gen.style, s);
+        const auto written = notes(s);
+        bool any = false;
+        for (int d = 0; d < kDrums; ++d)
+        {
+            const auto su = static_cast<std::size_t>(s), du = static_cast<std::size_t>(d);
+            const bool out = shown[du].output[su];
+            CAPTURE(d, drums.drums[du].note);
+            strokes += out;
+            any |= out;
+            if (out)
+                CHECK(written.contains(drums.drums[du].note));
+            else if (gen.roll == 0) // a roll's repeats are written on the steps around it
+                CHECK_FALSE(written.contains(drums.drums[du].note));
+            if (s < 16)
+            {
+                CHECK(((drums.drums[du].notes >> s & 1) != 0) == out);
+                CHECK(((drums.drums[du].rolls >> s & 1) != 0) == (out && shown[du].stepBurst[su] >= 2));
+                rolls += (drums.drums[du].rolls >> s & 1) != 0;
+            }
+        }
+        CHECK((steps.cells[static_cast<std::size_t>(s)].kind == gui::StepKind::Full) == any);
+        if (s < 16)
+            CHECK(((row.notes[0] >> s & 1) != 0) == any);
+    }
+    CHECK(strokes > 20);
+    CHECK((rolls > 0) == (gen.roll > 0));
+    for (int d = 0; d < kDrums; ++d) // what plays is written now, and nothing more would be
+    {
+        CAPTURE(d);
+        const auto& v = drum(d);
+        CHECK(v.added.none());
+        CHECK(v.output == shown[static_cast<std::size_t>(d)].output);
+        CHECK((v.output & ~v.stored).none());
+    }
+    REQUIRE(bus.undo());
+    CHECK(notes(0).empty());
+}
+
+TEST_CASE_METHOD(DrumArea, "A tap on a DRUM MACHINE's step writes that drum's note", "[app][generative][drums]")
+{
+    gen.route = model::GenRoute::Add;
+    gen.enabled = false;
+    const auto tap = [&](int step, int d) { return router.command({"seq.gen.drumStep", 0, step, d}); };
+    REQUIRE(tap(4, 1));
+    REQUIRE(tap(4, 0));
+    CHECK(notes(4) == std::set{36, 38});
+    CHECK(drum(1).stored[4]);
+    CHECK(drum(0).stored[4]);
+    CHECK_FALSE(drum(3).stored[4]);
+    REQUIRE(tap(4, 1)); // and takes it out again
+    CHECK(notes(4) == std::set{36});
+    CHECK_FALSE(drum(1).stored[4]);
+    REQUIRE(tap(4, 0));
+    CHECK(pat.cells[0][4].empty());
+    REQUIRE(bus.undo());
+    CHECK(notes(4) == std::set{36});
+    CHECK_FALSE(tap(16, 0)); // outside the loop
+    CHECK_FALSE(tap(4, kDrums));
+    CHECK_FALSE(tap(4, -1));
+
+    // In GATE a step opens every drum, so a tap closes it.
+    gen.enabled = true;
+    gen.route = model::GenRoute::Gate;
+    REQUIRE(tap(4, 5));
+    CHECK(pat.cells[0][4].empty());
+
+    // Every drum hears the note AUTO, or the player, gives it.
+    gen.route = model::GenRoute::Add;
+    gen.drumNotes[1] = 61;
+    REQUIRE(tap(8, 1));
+    CHECK(notes(8) == std::set{61});
+    CHECK(drum(1).drumNote == 61);
+    CHECK(tiles().drums[1].note == 61);
+}
+
+TEST_CASE_METHOD(DrumArea, "DRUM MACHINE names what it plays and leaves other tracks as they are",
+                 "[app][generative][drums]")
+{
+    CHECK(tiles().plugin.empty());
+    CHECK(tiles().channel == 1);
+    const auto& v = drum(6);
+    CHECK(v.drumName == "PERC");
+    CHECK(v.roleName == "PERC");
+    REQUIRE(router.command({"seq.gen.edit", 0, 0, 14})); // a rhythm: PERC's
+    CHECK(gen.cell == 14);
+    CHECK(gen.kitCell);
+    CHECK(drum(6).roleName.empty());
+    CHECK(drum(1).roleName == "SNARE");
+    gen.kitCell = false;
+
+    // LINK GEN passes it by: its drums are a kit already.
+    scene.tracks[0].playback.sample = "Kick.wav";
+    scene.tracks[1].playback.sample = "Snare.wav";
+    scene.tracks[1].seq.gen.enabled = true;
+    REQUIRE(router.command({"seq.gen.linkKit", 0, 1, 0}));
+    CHECK(gen.kitRole == 0);
+    CHECK(scene.tracks[1].seq.gen.kitRole != 0);
+
+    // A track with one sound has no DRUM MACHINE, whatever its settings say.
+    scene.tracks[0].type = model::TrackType::Sample;
+    REQUIRE(router.command({"seq.gen.edit", 0, 0, 15}));
+    CHECK_FALSE(gen.kitCell);
+    REQUIRE(router.command({"seq.gen.linkKit", 0, 1, 0}));
+    CHECK(gen.kitRole != 0);
+    const auto& one = drum(1);
+    CHECK_FALSE(one.drumsFit);
+    CHECK_FALSE(one.drums);
+    CHECK_FALSE(rows().drums[0]);
+    CHECK(tiles().drums[0].note == -1);
+}
+
+TEST_CASE_METHOD(DrumArea, "Every DRUM MACHINE control on KIT is one edit, and undoes alone",
+                 "[app][generative][drums]")
+{
+    gen.drums = false;
+    gui::DrawList dl;
+    double now = 1000;
+    const auto frame = [&]
+    {
+        dl.clear();
+        shell->frame(dl, now += 500);
+    };
+    shell->state().generateTab = 4;
+    REQUIRE(shell->open("track.generate"));
+    frame();
+    const auto tap = [&](float x, float y)
+    {
+        hal::ControlEvent e{hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown};
+        e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
+        e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
+        shell->dispatch(e, now += 40);
+        e.value = gui::touch::kUp;
+        shell->dispatch(e, now += 20);
+        frame();
+    };
+    bus.setClock([&] { return now; });
+    const auto before = gen;
+    tap(547, 512);
+    CHECK(gen.drums);
+    tap(1148, 290); // CLOSED HAT
+    CHECK(shell->state().generateDrum == 3);
+    tap(547, 456); // off
+    CHECK(gen.drumsOff == 1 << 3);
+    tap(1096, 456); // NOTE +
+    CHECK(gen.drumNotes[3] == 43);
+    now += 1000;
+    tap(1194, 456); // AUTO
+    CHECK(gen.drumNotes[3] == model::kGenDrumAuto);
+    tap(547, 512);
+    CHECK_FALSE(gen.drums);
+    for (int i = 0; i < 5; ++i)
+        REQUIRE(bus.undo());
+    CHECK(gen == before);
 }

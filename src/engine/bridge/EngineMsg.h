@@ -18,6 +18,7 @@
 #include "base/Types.h"
 #include "engine/BlockContext.h"
 #include "engine/notes/Strum.h"
+#include "engine/seq/DrumKit.h"
 #include "params/Params.h"
 
 #include <cstdint>
@@ -238,6 +239,11 @@ struct PluginKeyMsg
     int scene, track;
     std::uint64_t key;
 };
+struct DrumKitMsg // DRUM MACHINE (seq/DrumMachine.h)
+{
+    int scene, track;
+    seq::drums::Kit kit;
+};
 struct AnalogFilterMsg
 {
     int scene;
@@ -248,6 +254,6 @@ struct AnalogFilterMsg
 
 using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg,
                                MuteArmMsg, notes::Preview, InsertOrderMsg, BusOrderMsg, PluginKeyMsg,
-                               AnalogFilterMsg>;
+                               DrumKitMsg, AnalogFilterMsg>;
 static_assert(std::is_trivially_copyable_v<EngineMsg>);
 } // namespace engine::bridge

@@ -490,6 +490,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
     the same role get different parts. Choose a role yourself for an unfamiliar sample. ROLE BEAT plays the suggested
     part and MY RHYTHM the cell you chose. Under **LISTEN TO**, pick a drum that has programmed steps: the part answers
     it at once. OFF removes the role from one track. **UNLINK ALL** clears the scene's roles in one undoable edit.
+    **DRUM MACHINE** on KIT plays the whole kit from one PLUGIN or EXTERNAL MIDI track, each drum on a note of
+    its own: for Foundry, or a drum machine on a MIDI cable. AUTO finds the notes by the plug-in's pad names or uses
+    the General MIDI drum map. Tap a drum to hear it, see its part, change its note or switch it off. It is off by
+    default.
   - **TRACKS** shows eight tracks at a time with their mutes, steps and chance.
   - **JAM** shapes a four-bar phrase in one tap per bar and holds or latches live gestures. STRIP BACK leaves the kick,
     the backbeat and an offbeat hat. LAY BACK drops the kit behind the kick. TRADE HITS keeps the closed hat's time
@@ -1743,6 +1747,13 @@ Mac would replace your whole `Plugins/` with it. On Linux, install the CLAP buil
 On the SP-16 and DJS-1000, DriftOS scans for CLAP and LV2 plug-ins before audio starts. Both pickers use
 the list in memory. Restart DriftOS to pick up changes to `Plugins/`. The first start after installing or
 updating plug-ins can take longer. Loading a selected plug-in or preset can still read the stick.
+
+A start menu can also install DriftOS on the SP-16's internal storage. DriftOS then finds the plug-ins on the stick too,
+so have it in when DriftOS starts. The plug-ins you use then run from it: leave the stick in until you quit. USB STOP
+doesn't eject it while one is loaded.
+
+Plug-ins can be installed there as well, in `sp16boot/Plugins/`. DriftOS finds those whether it was started from the
+internal storage or from the stick. With a plug-in in both places, the one beside the DriftOS that is running is used.
 
 To scan in the background on first use, set `plugin_scan=lazy` in `driftos.conf`. This is the desktop
 default. Set `plugin_scan=boot` to scan at startup or `plugins=0` to disable plug-ins entirely.

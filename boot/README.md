@@ -123,7 +123,7 @@ lines, `#` at the start of a line for a comment, and values of up to 255 bytes. 
 | `name`, `description`, `version` | shown in the menu |
 | `exe` | the program's file in this folder, or a script that ends in `.sh`. `official`: the unit's own software |
 | `args`, `env` | arguments, and `VARIABLE=value`, one a line. `${STICK}` and `${APP_DIR}` are filled in |
-| `data` | the folder of the stick that becomes `/root/data`. Without it: `data/<id>`. `data/<id>` and the earlier `<id>-data` count as one place: the earlier folder is used for as long as it has settings. `none`: no folder |
+| `data` | the folder of the stick that becomes `/root/data`. Without it: `data/<id>`. `data/<id>` and the earlier `<id>-data` count as one place: the earlier folder is used for as long as it has settings. `none`: 16 MB in RAM, and nothing in it is kept; with `exe=official` it is the unit's own |
 | `conf`, `prefix` | a file at the top of the stick whose `key=value` lines become variables with this prefix |
 | `run_from` | `ram` (the default: the stick can go while it runs) or `stick` |
 | `preload` | a library in this folder for `LD_PRELOAD` |
@@ -180,8 +180,8 @@ The animation is drawn on the overlay `/dev/fb1`, above a program that draws on 
 `BOOTMENU_STICK` (the top of the stick), `BOOTMENU_APP_DIR` (its folder), `BOOTMENU_APP_ID`, `BOOTMENU_UNIT=sp16`, `HOME`
 and `/root/data` (its data folder), `BOOTMENU_FRAME_READY`, `BOOTMENU_STANDBY_READY`, `BOOTMENU_STANDBY_KEEP_TIMER=2`, and
 `BOOTMENU_POWER_ON=1` when the POWER switch was last seen on: a program that then finds it off was switched off while it
-started. It runs in a process group of its own. What is left of that when the unit's own software comes back is ended,
-because `/root/data` is the unit's own again from then on. `/tmp/bootmenu/runner.caps` holds `release-log`: a program that unmounts the stick itself creates
+started. It runs in a process group of its own. What is left of that when the program has ended is ended too, because
+`/root/data` is the unit's own again from then on. `/tmp/bootmenu/runner.caps` holds `release-log`: a program that unmounts the stick itself creates
 `/tmp/bootmenu/release_log` and waits for `log_moved`, as EMBER16 does.
 
 ### Linux 6.12

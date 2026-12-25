@@ -1,6 +1,7 @@
 #include "domain/StepEdits.h"
 
 #include "domain/GenerateContext.h"
+#include "domain/GenerateKitSteps.h"
 #include "domain/ModelSlots.h"
 #include "domain/NoteSteps.h"
 #include "domain/PluginState.h"
@@ -8,14 +9,15 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
+#include "engine/scene/SceneImage.h"
 #include "engine/seq/Generative.h"
 #include "engine/seq/KitWindow.h"
 #include "engine/seq/Sequencer.h"
 #include "model/BarMode.h"
 #include "model/GenerateKit.h"
-#include "model/StepCondition.h"
 #include "model/Project.h"
 #include "model/Scales.h"
+#include "model/StepCondition.h"
 #include "model/Track.h"
 #include "model/TrackLoop.h"
 
@@ -191,11 +193,27 @@ bool bakeTiming(model::Pattern& p, int s, int track, int trackOffset, double by)
 }
 } // namespace
 
+bool strikes(const model::Pattern& pat, int track, int step) noexcept
+{
+    const auto& cell = pat.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)];
+    if (cell.empty() || cell.trig == model::Trig::Param)
+        return false;
+    const auto* velocity = pat.lock(step, track, model::LockSlot::Velocity);
+    return velocity == nullptr || velocity->value != 0 || cell.trig == model::Trig::Half;
+}
+
+bool GenerateContext::stored(int step) const noexcept
+{
+    if (kit.on)
+        return strokes[static_cast<std::size_t>(voice)].test(static_cast<std::size_t>(step));
+    const auto& pat = project.scenes[static_cast<std::size_t>(at.scene)].patterns[static_cast<std::size_t>(at.pattern)];
+    return ! pat.cells[static_cast<std::size_t>(at.track)][static_cast<std::size_t>(step)].empty();
+}
+
 // The strokes written in a pattern, as the engine folds them (PatternBuilder), and the role of each track that has
 // some.
-static engine::seq::KitSteps writtenSteps(const model::Project& project, const model::Scene& scene,
-                                          const model::Pattern& pat, int maxSteps,
-                                          std::array<engine::seq::GenSpec, base::kTracks>& tracks)
+engine::seq::KitSteps writtenSteps(const model::Project& project, const model::Scene& scene, const model::Pattern& pat,
+                                   int maxSteps, std::array<engine::seq::GenSpec, base::kTracks>& tracks)
 {
     namespace tl = model::trackloop;
     engine::seq::KitSteps steps;
@@ -206,15 +224,7 @@ static engine::seq::KitSteps writtenSteps(const model::Project& project, const m
             tl::gridOf(length, pat.loops.start[i], pat.loops.length[i], pat.loops.rate[i], pat.loops.reset);
         const int lane = static_cast<int>(i);
         steps.fold(lane, grid.length, grid.step == model::musictime::kQuartersPerStep,
-                   [&](int phase)
-                   {
-                       const int s = grid.stepOf(phase);
-                       const auto& cell = pat.cells[i][static_cast<std::size_t>(s)];
-                       if (cell.empty() || cell.trig == model::Trig::Param)
-                           return false;
-                       const auto* velocity = pat.lock(s, lane, model::LockSlot::Velocity);
-                       return velocity == nullptr || velocity->value != 0 || cell.trig == model::Trig::Half;
-                   });
+                   [&](int phase) { return strikes(pat, lane, grid.stepOf(phase)); });
         if (pat.generatorFrozen(i))
             steps.printed = static_cast<std::uint16_t>(steps.printed | 1u << i);
         if (steps.any[i] && ! tracks[i].role)
@@ -224,8 +234,8 @@ static engine::seq::KitSteps writtenSteps(const model::Project& project, const m
 }
 
 GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, double bpm, int maxSteps,
-                                 bool inspectSteps)
-    : project(p), at(where)
+                                 bool inspectSteps, bool asKit)
+    : project(p), at(where), voice(where.track)
 {
     const auto& scene = project.scenes[static_cast<std::size_t>(at.scene)];
     const auto& pat = scene.patterns[static_cast<std::size_t>(at.pattern)];
@@ -237,6 +247,7 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
         if (tr.solo || pat.trackSolos[i])
             solo |= 1u << i;
         g = engine::seq::specFrom(tr.seq.gen, bpm);
+        g.drums = tr.seq.gen.drums && engine::scene::drumKitOf(tr).on;
         if (g.role == model::kit::Auto)
             g.role = model::kit::detect(project, tr);
         if (tr.isFrozen())
@@ -244,9 +255,14 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
         // GROOVE leans an unlinked voice by what its sample is, as the engine does.
         if (i == static_cast<std::size_t>(at.track) && g.feel && ! g.role)
             g.sampleRole = model::kit::detect(project, tr);
-        linked += g.enabled && g.linked();
-        responding = responding || (g.enabled && g.reacts());
-        mine = mine || (g.enabled && g.mine && ! pat.generatorFrozen(i));
+        linked += g.plays() && g.linked();
+        responding = responding || (g.plays() && g.reacts());
+        mine = mine || (g.plays() && g.mine && ! pat.generatorFrozen(i));
+    }
+    if (asKit && selected().drums)
+    {
+        drums(maxSteps);
+        return;
     }
     if (mine)
         steps = writtenSteps(project, scene, pat, maxSteps, tracks);
@@ -260,6 +276,8 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
         if (i != static_cast<std::size_t>(at.track) && ! g.enabled &&
             std::none_of(pat.cells[i].begin(), pat.cells[i].end(), [](const auto& cell) { return ! cell.empty(); }))
             continue;
+        if (g.drums && g.enabled && ! pat.generatorFrozen(i))
+            continue; // a kit of its own
         candidates |= 1u << i;
         // GROOVE gives each role its own rolls, so who takes one depends on what the others are.
         if ((responding || selectedTrack.reacts() || g.feel) && ! g.role)
@@ -270,47 +288,70 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
 engine::seq::RollContext GenerateContext::rolls(const engine::seq::GenPosition& pos, engine::seq::GenClock clock,
                                                 int length, int phase, bool oddStart) const noexcept
 {
+    return row(pos, clock, length, phase).forTrack(voice, swing(length, phase, oddStart));
+}
+
+int GenerateContext::swing(int length, int phase, bool oddStart) const noexcept
+{
+    const auto& loops =
+        project.scenes[static_cast<std::size_t>(at.scene)].patterns[static_cast<std::size_t>(at.pattern)].loops;
+    const auto t = static_cast<std::size_t>(at.track);
+    const auto grid = model::trackloop::gridOf(length, loops.start[t], loops.length[t], loops.rate[t], loops.reset);
+    const bool late = grid.swings && (((phase & 1) != 0) != oddStart);
+    return late ? std::clamp(project.settings.swing, 0, model::musictime::kMaxSwing) : 0;
+}
+
+engine::seq::RollRow GenerateContext::row(const engine::seq::GenPosition& pos, engine::seq::GenClock clock, int length,
+                                          int phase) const noexcept
+{
     namespace tl = model::trackloop;
     using model::LockSlot;
     const auto& scene = project.scenes[static_cast<std::size_t>(at.scene)];
     const auto& pat = scene.patterns[static_cast<std::size_t>(at.pattern)];
     const auto& loops = pat.loops;
-    const auto t = static_cast<std::size_t>(at.track);
+    const auto t = static_cast<std::size_t>(voice);
+    // A drum steps, rests and is muted with its track.
+    const auto laneOf = [&](std::size_t i) { return kit.on ? static_cast<std::size_t>(at.track) : i; };
     const auto grid = [&](std::size_t i) {
         return tl::gridOf(length, loops.start[i], loops.length[i], loops.rate[i], loops.reset);
     };
-    const auto main = grid(t);
+    const auto main = grid(laneOf(t));
     const auto run = engine::seq::GenClock::at(pos.runStart);
-    const bool liveKit = responding || selected().reacts();
+    const bool liveKit = responding || (! kit.on && selected().reacts());
     const auto pass = engine::seq::GenClock::at(pos.patternStart - pos.runStart).tick;
     const auto origin = engine::seq::GenClock::at(pos.phaseOrigin - pos.runStart).tick;
     engine::seq::RollRow row;
     engine::seq::KitWindow window;
-    if (! tl::ownGrid(length, {main.start, main.length}, loops.rate[t]))
+    if (liveKit && ! memory_)
+        memory_.emplace();
+    if (! tl::ownGrid(length, {main.start, main.length}, loops.rate[laneOf(t)]))
         window.mainPhase = phase;
     for (unsigned bits = candidates; bits; bits &= bits - 1)
     {
         const auto i = static_cast<std::size_t>(std::countr_zero(bits));
-        const auto& tr = scene.tracks[i];
-        if ((solo && !(solo & (1u << i))) || pat.trackMutes[i] ||
+        const auto source = laneOf(i);
+        const auto& tr = scene.tracks[source];
+        if ((solo && ! (solo & (1u << source))) || pat.trackMutes[source] ||
             (tr.mute && tr.muteMode == model::MuteMode::Steps))
             continue;
-        const auto other = grid(i);
+        const auto other = grid(source);
         auto peer = tracks[i];
-        if (i == t)
+        if (i == t && ! kit.on)
             peer.enabled = true; // GEN OFF previews the selected track
-        else if (pat.generatorFrozen(i))
+        else if (pat.generatorFrozen(source))
             peer.enabled = false;
-        const bool own = tl::ownGrid(length, {other.start, other.length}, loops.rate[i]);
+        const bool own = tl::ownGrid(length, {other.start, other.length}, loops.rate[source]);
         const int lane = static_cast<int>(i);
-        const auto read = [&](int s, engine::seq::GenClock point, engine::seq::KitStep& info) {
-            const auto& cell = pat.cells[i][static_cast<std::size_t>(s)];
-            info.param = cell.trig == model::Trig::Param;
-            info.stored = ! cell.empty() && ! info.param;
+        const auto read = [&](int s, engine::seq::GenClock point, engine::seq::KitStep& info)
+        {
+            const auto& cell = pat.cells[source][static_cast<std::size_t>(s)];
+            info.param = ! kit.on && cell.trig == model::Trig::Param;
+            info.stored = kit.on ? strokes[i].test(static_cast<std::size_t>(s)) : ! cell.empty() && ! info.param;
             if (! info.stored && ! peer.enabled)
                 return false;
-            const auto lock = [&](LockSlot slot) { return pat.lock(s, lane, slot); };
-            info.manual = cell.retrig != 0 || lock(LockSlot::RetriggerCount) != nullptr;
+            // The kit reads a written step without its locks.
+            const auto lock = [&](LockSlot slot) { return kit.on ? nullptr : pat.lock(s, lane, slot); };
+            info.manual = ! kit.on && (cell.retrig != 0 || lock(LockSlot::RetriggerCount) != nullptr);
             const auto* mute = lock(LockSlot::Mute);
             if (mute ? mute->value >= 0.5 : tr.mute)
                 return false;
@@ -318,7 +359,7 @@ engine::seq::RollContext GenerateContext::rolls(const engine::seq::GenPosition& 
                 return false;
             const auto* cond = lock(LockSlot::Condition);
             const int rule = cond ? model::condition::fromLock(cond->value) : tr.seq.condition;
-            if (! model::condition::plays(rule, pos.passAt(point, length, loops.conditionLength[i])))
+            if (! model::condition::plays(rule, pos.passAt(point, length, loops.conditionLength[source])))
                 return false;
             const auto* probability = lock(LockSlot::Probability);
             const int chance = probability ? static_cast<int>(std::lround(probability->value)) : tr.seq.probability;
@@ -329,7 +370,7 @@ engine::seq::RollContext GenerateContext::rolls(const engine::seq::GenPosition& 
         if (liveKit)
             window.observe(lane, peer, other, own, clock,
                            ! own || loops.reset == model::PhaseReset::Pattern ? pass : origin,
-                           pos.seed, pos.starts, read, &half_[i]);
+                           pos.seed, pos.starts, read, &half_[i], &(*memory_)[i]);
         else if (other.length == main.length && other.step == main.step)
             row.observe(lane, peer, phase, main.length, clock, pos.seed, pos.starts,
                 [&](int delta, bool& stored, bool& manual) {
@@ -342,8 +383,7 @@ engine::seq::RollContext GenerateContext::rolls(const engine::seq::GenPosition& 
     }
     if (liveKit)
         row = window.finish(tracks);
-    const bool late = main.swings && (((phase & 1) != 0) != oddStart);
-    return row.forTrack(at.track, late ? std::clamp(project.settings.swing, 0, model::musictime::kMaxSwing) : 0);
+    return row;
 }
 
 int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::GenPosition& pos, int maxSteps,
@@ -355,8 +395,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     if (! settings.enabled)
         return 0;
     // CLOCK FREE must use the same tempo as the preview, including a scene tempo or external clock.
-    const GenerateContext context(bus.project(), at, liveBpm > 0.0 ? liveBpm : bus.project().settings.tempo, maxSteps);
-    const auto& spec = context.selected();
+    GenerateContext context(bus.project(), at, liveBpm > 0.0 ? liveBpm : bus.project().settings.tempo, maxSteps);
+    const auto& spec = context.kit.on ? context.machine : context.selected();
     const auto& now = patternOf(bus.project(), at);
     const int length = model::playedSteps(now.length, maxSteps);
     const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[track], now.loops.length[track]);
@@ -373,7 +413,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     base::StepMask clear;
     int changed = 0;
     engine::seq::RandomHalf half;
-    for (int phase = 0; phase < loop.length; ++phase)
+    if (context.kit.on)
+        changed = writeKit(next, context, pos, cycle, oddStart, stepScale, maxSteps);
+    for (int phase = 0; ! context.kit.on && phase < loop.length; ++phase)
     {
         const int s = loop.start + phase;
         if (s < 0 || s >= length)
@@ -1031,6 +1073,8 @@ static bool kitKeepsSteps(const model::Scene& scene) noexcept
 static int kitSection(const model::Project& project, const model::Track& track, int lane) noexcept
 {
     using namespace model::kit;
+    if (engine::scene::drumKitOf(track).on)
+        return 4 + lane; // DRUM MACHINE: the whole kit
     const auto wanted = checked(track.seq.gen.kitRole);
     switch (wanted > Auto ? wanted : detect(project, track))
     {
