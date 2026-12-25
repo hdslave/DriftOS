@@ -278,7 +278,7 @@ TEST_CASE("engine.direct: whole aligned blocks written straight to the device eq
         }
 }
 
-TEST_CASE("engine.synth_audio_in: an External Synth track plays LINE IN through its strip; its inserts stay on",
+TEST_CASE("engine.synth_audio_in: an EXTERNAL MIDI track plays LINE IN through its strip; its inserts stay on",
           "[engine][synthInput]")
 {
     auto e = makeEngine();
@@ -290,7 +290,7 @@ TEST_CASE("engine.synth_audio_in: an External Synth track plays LINE IN through 
     REQUIRE(delay >= 0);
     std::int64_t pos = 0;
     run(*e, 4096, kBlockFrames, pos);
-    // The External Synth's audio reaches MAIN one block late, as a THRU track's does.
+    // The synth's audio reaches MAIN one block late, as a THRU track's does.
     const auto main = run(*e, 4096, kBlockFrames, pos);
     for (std::int64_t f = 0; f < 4096; ++f)
         REQUIRE(main[static_cast<std::size_t>(f)] == inputAt(4096 + f - kBlockFrames));

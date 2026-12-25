@@ -114,7 +114,7 @@ def parallel(c, name):
         "inputs": [("LINE IN L","Track 12","Mono take A"), ("LINE IN R","Track 13","Mono take B")],
         "midipath": [("Press a pad","DriftOS MIDI OUT","Synth MIDI IN"),
                      ("Synth AUDIO OUT","DriftOS AUDIO IN","Monitor the return")],
-        "external": [("External Synth track","MIDI output","Synth MIDI IN"),
+        "external": [("EXTERNAL MIDI track","MIDI output","Synth MIDI IN"),
                      ("Synth AUDIO OUT","SP-16 INPUT","Track AUDIO IN")],
         "learn": [("Fader 1","First CC number","Track 1 volume"),
                   ("Fader 2","Second CC number","Track 2 volume")],

@@ -151,7 +151,8 @@ TEST_CASE("export: edits survive; unknown properties, nodes and lock slots of th
     sc.tracks[0].insertFx[0].type = model::EffectType::MultiModeFilter;
     sc.tracks[0].insertFx[0].type1 = 2;
     sc.tracks[0].insertFx[0].params[0] = 0.75;
-    sc.tracks[4].type = model::TrackType::As1; // a sample track becomes AS-1
+    sc.tracks[4].type = model::TrackType::As1; // a sample track becomes AS-1: it plays AUDIO IN
+    sc.tracks[4].synthInput = model::input::kSynthInputStereo;
     sc.tracks[4].midi.notes[0] = 36;
     sc.tracks[4].midi.length = 2.5;
     auto& pat = sc.patterns[0];
@@ -166,6 +167,7 @@ TEST_CASE("export: edits survive; unknown properties, nodes and lock slots of th
 
     const auto e = exportOf(*p, &tree);
     const auto q = importOf(e.tree);
+    sc.tracks[4].synthInput = model::input::kSynthInputOff; // the sidecar's: no stock field
     sameProject(*p, *q);
     CHECK(q->scenes[0].tracks[4].type == model::TrackType::As1);
     const auto* velocity = q->scenes[0].patterns[0].lock(0, 4, LockSlot::MidiVelocity);
@@ -566,7 +568,7 @@ TEST_CASE("external synths export as stock MIDI and recover their preset from th
     CHECK(result[0].type == model::TrackType::Midi);
     CHECK(result[0].midi.notes[1] == 7);
     CHECK(result[0].midi.cc1[0] == tracks[0].midi.cc1[0]);
-    CHECK(result[1].usesAs1());
+    CHECK(result[1].usesAs1()); // no key: as stock made it
     CHECK(result[1].midi.bankLsb == 5);
     const auto extra = makeProjectSidecar(*source, stock.tree);
     REQUIRE(extra);
@@ -1785,7 +1787,7 @@ TEST_CASE("stock sidecars keep SEND's and MASTER's device order, and the report 
     CHECK(project->scenes[3].masterOrder == source->scenes[3].masterOrder);
 }
 
-TEST_CASE("stock sidecars keep an External Synth track's AUDIO IN", "[services][sp16x][synthInput]")
+TEST_CASE("stock sidecars keep an EXTERNAL MIDI track's AUDIO IN", "[services][sp16x][synthInput]")
 {
     auto source = model::newProject();
     auto& scene = source->scenes[0];
@@ -1794,7 +1796,7 @@ TEST_CASE("stock sidecars keep an External Synth track's AUDIO IN", "[services][
     scene.tracks[4].type = model::TrackType::As1; // OFF: nothing to report
     auto stock = exportOf(*source, nullptr);
     const auto report = stock.report.toText();
-    CHECK(report.find("External Synth AUDIO IN uses the native sidecar") != std::string::npos);
+    CHECK(report.find("EXTERNAL MIDI AUDIO IN uses the native sidecar") != std::string::npos);
     CHECK(report.find("tracks[4].synthInput") == std::string::npos);
     auto sidecar = makeProjectSidecar(*source, stock.tree);
     REQUIRE(sidecar);
@@ -1802,6 +1804,250 @@ TEST_CASE("stock sidecars keep an External Synth track's AUDIO IN", "[services][
     REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
     CHECK(project->scenes[0].tracks[3].synthInput == model::input::kSynthInputIn2);
     CHECK(project->scenes[0].tracks[4].synthInput == model::input::kSynthInputOff);
+}
+
+namespace
+{
+// What stock and EMBER16 read as the TRACK TYPE: trackMode "Midi" with midimode 0 is MIDI, with 1 TORAIZ AS-1. -1 = other.
+std::int64_t midimodeOf(const Node& project, int track)
+{
+    const auto* scene = child(project, "SceneData0");
+    REQUIRE(scene != nullptr);
+    const auto* data = child(*scene, "TrackData" + std::to_string(track));
+    REQUIRE(data != nullptr);
+    const auto* kind = data->prop("trackMode");
+    if (kind == nullptr || kind->s.find("Midi") == std::string::npos)
+        return -1;
+    const auto* midi = child(*data, "MidiTrackData");
+    REQUIRE(midi != nullptr);
+    const auto* mode = child(*midi, "MidiModeData");
+    REQUIRE(mode != nullptr);
+    REQUIRE(mode->prop("midimode") != nullptr);
+    return mode->prop("midimode")->i;
+}
+
+// Track 1 as stock made it: TORAIZ AS-1. Track 2: MIDI.
+Node stockMidiTracks()
+{
+    const auto track = [](int mode) {
+        return Node {"MidiTrackData", {}, {{"MidiModeData", {{"midimode", Var::ofInt(mode)}}, {}}}};
+    };
+    return {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData0", {{"trackMode", Var::ofString("Midi")}}, {track(1)}},
+        {"TrackData1", {{"trackMode", Var::ofString("Midi")}}, {track(0)}},
+    }}}};
+}
+} // namespace
+
+TEST_CASE("export: only the AS-1 preset with AUDIO IN on is AS-1 on stock, every other EXTERNAL MIDI track is MIDI",
+          "[services][interop][sp16x][external-midi]")
+{
+    using enum model::TrackType;
+    namespace in = model::input;
+    struct Case
+    {
+        model::TrackType type;
+        std::string_view preset;
+        int audio;
+        std::int64_t midimode;
+    };
+    constexpr std::string_view kSynth = "KORG/minilogue xd";
+    constexpr Case cases[] = {
+        {Midi, "", in::kSynthInputOff, 0},
+        {Midi, kSynth, in::kSynthInputIn1, 0}, // neither plays on this type
+        {As1, model::kGenericSynthPreset, in::kSynthInputOff, 0},
+        {As1, model::kGenericSynthPreset, in::kSynthInputStereo, 0}, // an AS-1 track on stock would play one note
+        {As1, kSynth, in::kSynthInputOff, 0},
+        {As1, kSynth, in::kSynthInputIn2, 0},
+        {As1, model::kAs1SynthPreset, in::kSynthInputOff, 0},
+        {As1, model::kAs1SynthPreset, in::kSynthInputIn1, 1},
+        {As1, "", in::kSynthInputOff, 1}, // stock's own AS-1
+        {As1, "", in::kSynthInputStereo, 1},
+        {Sample, "", in::kSynthInputStereo, -1},
+        {Thru, "", in::kSynthInputStereo, -1},
+        {Plugin, "", in::kSynthInputStereo, -1},
+    };
+    auto source = model::newProject();
+    auto& scene = source->scenes[0];
+    for (std::size_t t = 0; t < std::size(cases); ++t)
+    {
+        scene.tracks[t].type = cases[t].type;
+        scene.tracks[t].midi.synthPreset = cases[t].preset;
+        scene.tracks[t].midi.notes = {60, 4, 7};
+        scene.tracks[t].synthInput = cases[t].audio;
+        scene.patterns[0].cells[t][0].trig = model::Trig::Full;
+        scene.patterns[0].setLock({0, static_cast<std::uint8_t>(t), LockSlot::MidiNote, 50.0});
+    }
+    const auto stock = exportOf(*source, nullptr);
+    auto project = importOf(stock.tree);
+    const auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    int as1 = 0;
+    for (std::size_t t = 0; t < std::size(cases); ++t)
+    {
+        INFO("track " << t + 1);
+        const auto& c = cases[t];
+        CHECK(midimodeOf(stock.tree, static_cast<int>(t)) == c.midimode);
+        as1 += c.midimode == 1 ? 1 : 0;
+        if (! model::isExternalMidi(c.type))
+            continue;
+        // DriftOS gets its own track back, whichever of the two stock was given.
+        const auto& back = project->scenes[0].tracks[t];
+        const auto& was = scene.tracks[t];
+        CHECK(back.type == was.type);
+        CHECK(back.usesAs1() == was.usesAs1());
+        if (! was.usesAs1())
+            CHECK(back.midi.synthPreset == was.midi.synthPreset);
+        CHECK(back.synthInput == was.synthInput);
+        CHECK(back.midi.notes == was.midi.notes);
+        const auto* note = project->scenes[0].patterns[0].lock(0, static_cast<int>(t), LockSlot::MidiNote);
+        REQUIRE(note != nullptr);
+        CHECK(note->value == 50.0);
+    }
+    // The report counts what stock reads.
+    const auto read = importTree(stock.tree);
+    REQUIRE(read);
+    CHECK(stock.report.counts.as1Tracks == as1);
+    CHECK(stock.report.counts.as1Tracks == read->report.counts.as1Tracks);
+    CHECK(stock.report.counts.midiTracks == read->report.counts.midiTracks);
+    CHECK(stock.report.counts.notes == read->report.counts.notes);
+    // Without the sidecar, as stock reads it: a MIDI track with its whole chord.
+    for (std::size_t t = 0; t < std::size(cases); ++t)
+        if (cases[t].midimode == 0)
+        {
+            INFO("track " << t + 1);
+            CHECK(read->project->scenes[0].tracks[t].type == Midi);
+            CHECK(read->project->scenes[0].tracks[t].midi.notes == scene.tracks[t].midi.notes);
+        }
+    const auto report = stock.report.toText();
+    CHECK(report.find("AUDIO IN is off: a MIDI track on stock") != std::string::npos);
+}
+
+TEST_CASE("export: stock's own AS-1 track stays AS-1 until its synth preset or type changes",
+          "[services][interop][sp16x][external-midi]")
+{
+    using enum model::TrackType;
+    namespace in = model::input;
+    const auto stock = stockMidiTracks();
+    auto project = importOf(stock);
+    auto& tracks = project->scenes[0].tracks;
+    REQUIRE(tracks[0].usesAs1());
+    REQUIRE(tracks[1].type == Midi);
+    CHECK(firstDiff(stock, exportOf(*project, &stock).tree).empty());
+    const auto modes = [&](const Node* original) {
+        const auto e = exportOf(*project, original);
+        return std::pair(midimodeOf(e.tree, 0), midimodeOf(e.tree, 1));
+    };
+    tracks[0].volume = 90; // another edit
+    CHECK(modes(&stock) == std::pair<std::int64_t, std::int64_t>(1, 0));
+    CHECK(modes(nullptr) == std::pair<std::int64_t, std::int64_t>(1, 0)); // EXPORT SCENE has no original
+    {
+        // It goes where the track goes: a copy, and an exchange of two tracks.
+        auto moved = std::make_unique<model::Project>(*project);
+        auto& to = moved->scenes[0].tracks;
+        to[4] = to[0];
+        std::swap(to[0], to[1]);
+        const auto e = exportOf(*moved, &stock);
+        CHECK(midimodeOf(e.tree, 0) == 0);
+        CHECK(midimodeOf(e.tree, 1) == 1);
+        CHECK(midimodeOf(e.tree, 4) == 1);
+        const auto none = makeProjectSidecar(*moved, e.tree);
+        REQUIRE(none);
+        CHECK(none.value().empty()); // the stock file holds all of it
+        // With a setting that needs the sidecar the track still has no key, so it is stock's own the next time too.
+        to[4].synthInput = in::kSynthInputStereo;
+        const auto withAudio = exportOf(*moved, &stock);
+        const auto extra = makeProjectSidecar(*moved, withAudio.tree);
+        REQUIRE(extra);
+        REQUIRE_FALSE(extra.value().empty());
+        auto again = importOf(withAudio.tree);
+        REQUIRE(restoreProjectSidecar(extra.value(), withAudio.tree, *again));
+        auto& copy = again->scenes[0].tracks[4];
+        CHECK(copy.usesAs1());
+        CHECK(copy.midi.synthPreset.empty());
+        CHECK(copy.synthInput == in::kSynthInputStereo);
+        copy.synthInput = in::kSynthInputOff;
+        CHECK(midimodeOf(exportOf(*again, &withAudio.tree).tree, 4) == 1);
+    }
+    tracks[0].synthInput = in::kSynthInputStereo; // AUDIO on, and off again
+    CHECK(modes(&stock).first == 1);
+    tracks[0].synthInput = in::kSynthInputOff;
+    CHECK(modes(&stock).first == 1);
+    tracks[0].midi.synthPreset = "KORG/minilogue xd"; // another synth, AUDIO off
+    CHECK(modes(&stock).first == 0);
+    tracks[0].synthInput = in::kSynthInputIn1; // and on: it plays chords
+    CHECK(modes(&stock).first == 0);
+    tracks[0].midi.synthPreset = model::kGenericSynthPreset;
+    CHECK(modes(&stock).first == 0);
+    tracks[0].midi.synthPreset = model::kAs1SynthPreset;
+    CHECK(modes(&stock).first == 1);
+
+    // Stock's MIDI track on the AS-1 preset with AUDIO on, saved as a package. That package is the original the next
+    // time, and says AS-1 because of AUDIO: turning AUDIO off makes the track MIDI again.
+    tracks[1].type = As1;
+    tracks[1].midi.synthPreset = model::kAs1SynthPreset;
+    tracks[1].synthInput = in::kSynthInputStereo;
+    const auto package = exportOf(*project, &stock);
+    CHECK(midimodeOf(package.tree, 1) == 1);
+    const auto sidecar = makeProjectSidecar(*project, package.tree);
+    REQUIRE(sidecar);
+    project = importOf(package.tree);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), package.tree, *project));
+    auto& reopened = project->scenes[0].tracks[1];
+    REQUIRE(reopened.synthInput == in::kSynthInputStereo);
+    REQUIRE(reopened.usesAs1());
+    reopened.synthInput = in::kSynthInputOff;
+    CHECK(midimodeOf(exportOf(*project, &package.tree).tree, 1) == 0);
+}
+
+TEST_CASE("an EXTERNAL MIDI track keeps its synth preset and AUDIO IN when the project is edited on stock",
+          "[services][interop][sp16x][external-midi]")
+{
+    using enum model::TrackType;
+    namespace in = model::input;
+    auto source = model::newProject();
+    auto& tracks = source->scenes[0].tracks;
+    tracks[0].type = tracks[1].type = tracks[2].type = tracks[3].type = As1;
+    tracks[0].midi.synthPreset = model::kGenericSynthPreset; // AUDIO on: stock's MIDI, with its chord
+    tracks[0].midi.notes = {48, 3, 7};
+    tracks[0].synthInput = in::kSynthInputStereo;
+    tracks[1].midi.synthPreset = "KORG/minilogue xd"; // AUDIO off: stock's MIDI
+    tracks[2].midi.synthPreset = model::kAs1SynthPreset; // the AS-1 with AUDIO off: stock's MIDI
+    tracks[3].midi.synthPreset = model::kAs1SynthPreset; // the AS-1 with AUDIO on: stock's AS-1
+    tracks[3].synthInput = in::kSynthInputIn1;
+    for (int t = 0; t < 6; ++t) // enough in common to know the project again
+        tracks[static_cast<std::size_t>(t)].pan = 10 + t;
+    const auto package = exportOf(*source, nullptr);
+    const auto sidecar = makeProjectSidecar(*source, package.tree);
+    REQUIRE(sidecar);
+
+    auto onStock = importOf(package.tree); // stock knows nothing of the sidecar
+    for (std::size_t t = 0; t < 4; ++t)
+        onStock->scenes[0].tracks[t].volume = 70;
+    const auto saved = exportOf(*onStock, &package.tree);
+    for (int t = 0; t < 4; ++t)
+        CHECK(midimodeOf(saved.tree, t) == midimodeOf(package.tree, t));
+    const auto merged = editedSidecar(sidecar.value(), package.tree, saved.tree, {});
+    REQUIRE(merged);
+    auto back = importOf(saved.tree);
+    REQUIRE(restoreProjectSidecar(merged.value(), saved.tree, *back));
+    const auto& result = back->scenes[0].tracks;
+    for (std::size_t t = 0; t < 4; ++t)
+    {
+        INFO("track " << t + 1);
+        CHECK(result[t].volume == 70);
+        CHECK(result[t].type == As1);
+        CHECK(result[t].synthInput == tracks[t].synthInput);
+    }
+    CHECK(result[0].midi.synthPreset == model::kGenericSynthPreset);
+    CHECK(result[1].midi.synthPreset == tracks[1].midi.synthPreset);
+    CHECK(result[0].midi.notes == tracks[0].midi.notes);
+    CHECK(result[2].usesAs1());
+    CHECK(result[3].usesAs1());
+    CHECK(midimodeOf(package.tree, 0) == 0);
+    CHECK(midimodeOf(package.tree, 2) == 0);
+    CHECK(midimodeOf(package.tree, 3) == 1);
 }
 
 TEST_CASE("stock project sidecar restores a moved slice 1 start", "[services][interop][sp16x]")

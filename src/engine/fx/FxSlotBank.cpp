@@ -640,7 +640,7 @@ const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& c
 {
     ++blockIndex_;
     // A display frame spans many blocks. Hold only the SOURCE lamp, never the DSP trigger or its offset.
-    const auto hits = ctx.triggerMask & ~static_cast<std::uint32_t>(ctx.midiTrackMask) & ((1u << base::kTracks) - 1u);
+    const auto hits = ctx.triggerMask & ((1u << base::kTracks) - 1u);
     for (std::uint32_t m = hits; m != 0; m &= m - 1)
         flashUntil_[static_cast<std::size_t>(std::countr_zero(m))] = blockIndex_ + flashBlocks_;
     tickGlides();

@@ -1,4 +1,4 @@
-// External Synth AUDIO IN (track.synthInput): an External Synth track plays the unit's INPUT 1-2 through its own
+// EXTERNAL MIDI AUDIO IN (track.synthInput): an EXTERNAL MIDI track plays the unit's INPUT 1-2 through its own
 // strip, as a THRU track does: OFF by default, IN 1-2 stereo, IN 1 or IN 2 on both sides, 2 ms fades on every change,
 // the scene's setting installed on a scene change and carried by a track exchange.
 #include "NoteRig.h"
@@ -13,7 +13,7 @@ using namespace notetest;
 
 namespace
 {
-constexpr float kAs1 = 3.0f; // TrackField::Type: External Synth (TORAIZ AS-1 / synth preset)
+constexpr float kAs1 = 3.0f; // TrackField::Type: EXTERNAL MIDI with a synth preset or AUDIO IN
 
 struct Input
 {
@@ -58,7 +58,7 @@ TEST_CASE("synth audio in: the modes map to LINE IN codes; anything else is OFF"
     CHECK(trackFieldOf(params::ParamId::TrackSynthInput) == TrackField::SynthInput);
 }
 
-TEST_CASE("synth audio in: OFF (the default) keeps an External Synth track silent", "[notes][synthInput]")
+TEST_CASE("synth audio in: OFF (the default) keeps an EXTERNAL MIDI track silent", "[notes][synthInput]")
 {
     const Input in;
     auto r = makeRig();
@@ -104,7 +104,7 @@ TEST_CASE("synth audio in: IN 1-2 passes LINE IN through bit-exactly; IN 1 / IN 
     CHECK((r->active & (1u << 5)) == 0);
 }
 
-TEST_CASE("synth audio in: only an External Synth track plays it; type changes fade", "[notes][synthInput]")
+TEST_CASE("synth audio in: only an EXTERNAL MIDI track plays it; type changes fade", "[notes][synthInput]")
 {
     const Input in;
     auto r = makeRig();
@@ -114,7 +114,7 @@ TEST_CASE("synth audio in: only an External Synth track plays it; type changes f
     r->param(3, TrackField::Type, 2.0f); // MIDI: no audio either
     settle(*r, in);
     CHECK((r->active & (1u << 3)) == 0);
-    r->param(3, TrackField::Type, kAs1); // External Synth: the input plays
+    r->param(3, TrackField::Type, kAs1); // EXTERNAL MIDI: the input plays
     settle(*r, in);
     CHECK(exact(*r, 3, in.l, in.r));
     r->param(3, TrackField::Type, 0.0f); // back to SAMPLE: fades out
@@ -140,7 +140,7 @@ TEST_CASE("synth audio in: a THRU track keeps its own SOURCE; two tracks on one 
     CHECK(exact(*r, 1, in.r, in.r));
     CHECK(exact(*r, 2, in.l, in.l));
     CHECK(exact(*r, 4, in.l, in.l));
-    // THRU back from External Synth: its SOURCE is the one it had.
+    // THRU back from EXTERNAL MIDI: its SOURCE is the one it had.
     r->param(1, TrackField::Type, kAs1);
     settle(*r, in);
     CHECK(exact(*r, 1, in.l, in.r)); // AUDIO IN IN 1-2

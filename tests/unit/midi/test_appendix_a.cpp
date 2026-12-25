@@ -2032,7 +2032,7 @@ TEST_CASE("MIDI patch recall covers all scene and pattern slots, with all AS-1 p
         r.midi().setTrack(scene, 0, tx);
         r.midi().setTrack(scene, 1, tx);
         tx.as1Profile = false;
-        r.setType(2, TrackType::As1, scene); // External Synth with a non-AS-1 profile
+        r.setType(2, TrackType::As1, scene); // EXTERNAL MIDI with a non-AS-1 profile
         r.midi().setTrack(scene, 2, tx);
         for (int pattern = 0; pattern < base::kPatterns; ++pattern)
         {

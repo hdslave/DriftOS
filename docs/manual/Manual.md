@@ -18,7 +18,7 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 **Tap** the display. **Press** a physical button. **SHIFT + BACK** means hold SHIFT, press and release BACK, then release SHIFT. In a menu path like **PROJECT > SAVE**, choose the items in order. Number the six knobs below the screen from left to right.
 
-> **About this edition.** This guide covers DriftOS 0.0.7. The GENERATE chapter describes main, which is newer. The screenshots show SP-16 CLASSIC on development revision 4a1e4eec, and those of TRACK MENU, SEQUENCE and GENERATE are newer. Check **UTILITY > INFORMATION > Version No.** on your sampler.
+> **About this edition.** This guide covers DriftOS 0.0.7. The GENERATE chapter describes main, which is newer. The screenshots show SP-16 CLASSIC on development revision 4a1e4eec, and those of TRACK MENU, TRACK TYPE, SEQUENCE and GENERATE are newer. Check **UTILITY > INFORMATION > Version No.** on your sampler.
 
 ## Prepare the stick {install}
 
@@ -198,8 +198,7 @@ Tap TRACK TYPE in TRACK MENU. Choose by what must travel into and out of the tra
 
 | SAMPLE | Play recorded audio. Load a file, record a take or cut a loop into slices. Start at [[load]]. |
 | THRU | Process an incoming sound continuously. Use it to mix a synth you play by hand. See [[thru]]. |
-| MIDI | Send performance messages to another instrument. Its sound still needs a path to your speakers. See [[midi]]. |
-| External Synth | Send notes and optionally return the instrument's audio through this same track. See [[external]]. |
+| EXTERNAL MIDI | Play another instrument over MIDI. See [[midi]]. It can also bring that instrument's audio back through the same track. See [[external]]. |
 | PLUGIN | Run an installed instrument inside DriftOS. Use a plug-in effect in a rack for processing instead. See [[plugin]]. |
 
 > Changing type drops that track's recorded motion lanes in this scene. Decide on the source before automating it.
@@ -313,7 +312,7 @@ A hit can sit on step 13 in the score and still arrive slightly before beat four
 
 ### Repair a loose performance
 
-On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. On a MIDI, External Synth or PLUGIN track QUANTIZE opens a dialog instead: choose the grid (1/1 to 1/32, 1/8T to 1/32T) and SWING, then tap APPLY. With no targets it covers every bar. 1/16T moves straight sixteenths onto the beat's triplets, a shuffle. ORIGINAL brings back the timing you played. Hold SHIFT and tap CLEAR to clear every bar of the track's pattern. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
+On SEQUENCE select just the hits to straighten and tap **QUANTIZE**. It zeros offsets immediately. With no targets the operation covers the displayed bar. On an EXTERNAL MIDI or PLUGIN track QUANTIZE opens a dialog instead: choose the grid (1/1 to 1/32, 1/8T to 1/32T) and SWING, then tap APPLY. With no targets it covers every bar. 1/16T moves straight sixteenths onto the beat's triplets, a shuffle. ORIGINAL brings back the timing you played. Hold SHIFT and tap CLEAR to clear every bar of the track's pattern. Compare with a quick SHIFT + BACK to undo. Redo with SHIFT + HOME.
 
 > For a roll that grows into the last beat, give the earlier hat two strokes and the next four faster strokes. Listen for the next kick. Too many repeats can obscure its attack.
 
@@ -332,7 +331,7 @@ Hold SHIFT first and tap a source step on HOME or SEQUENCE. Keep holding SHIFT w
 
 **SEQUENCE FOLLOW** uses AUTO for following in eight-bar mode and staying put in four. ON follows in either and OFF holds the page. When following, select a bar to pin it and select again to release. A held step keeps the page steady while you edit.
 
-**NOTE TRACKS OPEN IN** in the same list picks STEP or ROLL as the view SEQUENCE opens in on MIDI, External Synth and PLUGIN tracks. A drum plug-in's track always opens in ROLL.
+**NOTE TRACKS OPEN IN** in the same list picks STEP or ROLL as the view SEQUENCE opens in on EXTERNAL MIDI and PLUGIN tracks. A drum plug-in's track always opens in ROLL.
 
 ## Track loops and polymeter {poly}
 
@@ -372,7 +371,7 @@ A parameter lock recalls a control value at a particular step. The ordinary knob
 
 1. Select the snare on HOME. **Hold its occupied step 13 first** and turn PITCH a little higher. Release. Let the bar run twice. Step 5 should keep its original pitch.
 2. Open TRACK MENU > AUTOMATION. Find the pitch lane. Push the selector to enlarge a lockable lane. Select the point and use **CLEAR STEP** to remove it. A push on an occupied point clears it. BACK returns to the lanes.
-3. To take off one lock from any page, hold its step, then hold SHIFT and tap the locked readout on the knob strip. With several steps held, that control's lock comes off each of them. The other locks, the trigger and the step's own notes stay. On a second page of knobs that SHIFT opens, a lock with end modes, such as MIX of DYNAMIC EQ, changes its mode instead. Clear that one in AUTOMATION, as in step 2. External Synth tracks have no lanes for their effects there.
+3. To take off one lock from any page, hold its step, then hold SHIFT and tap the locked readout on the knob strip. With several steps held, that control's lock comes off each of them. The other locks, the trigger and the step's own notes stay. On a second page of knobs that SHIFT opens, a lock with end modes, such as MIX of DYNAMIC EQ, changes its mode instead. Clear that one in AUTOMATION, as in step 2. EXTERNAL MIDI tracks have no lanes for their effects there.
 4. For a longer change, hold a step with a mixer lock and tap its locked strip column. Read the end mode under the value. Each tap cycles the available choices.
 
 | STEP | Return at the next local step without a lock for that control. Note-specific changes use this behaviour. |
@@ -399,7 +398,7 @@ Record volume, pan, send, pitch, envelope, insert, GRAIN and WAVE movements exce
 
 ## Edit notes in the piano roll {roll}
 
-Use ROLL on a MIDI, External Synth or PLUGIN track. Time runs across the page and pitch runs upwards. A vertical stack of notes is a chord.
+Use ROLL on an EXTERNAL MIDI or PLUGIN track. Time runs across the page and pitch runs upwards. A vertical stack of notes is a chord.
 
 ![Read the three notes at step 1 vertically. They start together. The yellow bar below shows velocity.](images/roll.png)
 
@@ -938,7 +937,7 @@ With SCALE on, all sixteen pads address the selected track. Start by finding two
 
 ### Put a pad's pitch on a step
 
-With SCALE lit, open HOME, hit a pad, then press a step key. The step plays that pitch. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. A Foundry step adds the drum to the ones it has. On a PLUGIN or MIDI track hold several pads together for a chord. The step holds the notes REC would store for the same pads, all at the step's velocity. While REC runs, a pad hit under a held step goes to that step only.
+With SCALE lit, open HOME, hit a pad, then press a step key. The step plays that pitch. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. A Foundry step adds the drum to the ones it has. On a PLUGIN or EXTERNAL MIDI track hold several pads together for a chord. The step holds the notes REC would store for the same pads, all at the step's velocity. While REC runs, a pad hit under a held step goes to that step only.
 
 ### Map drum sounds
 
@@ -1001,7 +1000,7 @@ MIDI carries messages for playing an instrument. Connect an audio cable from tha
 @midipath
 
 1. Connect a MIDI output to the receiver's MIDI input. Check **UTILITY > MIDI > MIDI PORTS**. Enable the intended port. In the project's MIDI OUT settings enable **NOTE/CC**.
-2. Set a track to **MIDI** and use **SELECT CH** to match the receiver. Press its pad. Check the receiving instrument before adding a second port or a second track on the same channel.
+2. Set TRACK TYPE to **EXTERNAL MIDI** and use **SELECT CH** to match the receiver. Press its pad. Check the receiving instrument before adding a second port or a second track on the same channel.
 3. Open **NOTE** for root pitch, velocity, gate length and chord intervals. Use NOTE touch keys to audition. Drag the overview through octaves. Hold a step to set individual notes, or use [[roll]].
 4. Use **BANK SELECT** and **PROG CHANGE** for patches. Under MIDI OUT, PROGRAM CHANGE selects SCENE or PATTERN scope. In PATTERN, untouched settings inherit the scene. Choose **USE SCENE** to return a picker to inheritance. Hold a step and turn the knobs of either one to lock a patch to that step. It goes out just before the step's notes and stays until another step locks a patch. PLAY and a change of pattern or scene bring the track's own patch back. A lock passed while the track is muted goes out before its next note that sounds. With MUTE MODE on STOP STEPS, a muted track's locks do nothing. Many synths need a moment to load a patch, so try it on a step with space before it.
 
@@ -1013,16 +1012,16 @@ The MIDI MIXER defaults to CC 7 for volume, 10 for pan and 91 for send. SHIFT ed
 
 ## Connect an external synth {external}
 
-Choose **EXTERNAL SYNTH** if you want a profile for the instrument and a return for its audio in the same track.
+An **EXTERNAL MIDI** track can use a profile made for your instrument and bring its audio back into the same track.
 
 @external
 
-1. Open **SYNTH PRESET** and search by maker or model. The initial profile is TORAIZ AS-1. Select the actual device for its CC names and addresses. Focus a CC card, then tap again or use SHIFT + selector push to change its parameters.
+1. Open **SYNTH PRESET** and search by maker or model. A new track uses Generic MIDI, and TORAIZ AS-1 is first in the list. Select the actual device for its CC names and addresses. Focus a CC card, then tap again or use SHIFT + selector push to change its parameters.
 2. Connect the synth's outputs to the SP-16 INPUT jacks. In TRACK MENU tap **AUDIO** below MUTE MODE and select IN 1-2, IN 1 or IN 2. OFF leaves the return silent. A mono input is heard on both sides.
-3. Play a note. Use the AUDIO knobs for volume, pan, send and OUT ASSIGN. Insert effects process the return. The MIXER still shows the MIDI mixer for this track.
+3. Play a note. Use the AUDIO knobs for volume, pan, send and OUT ASSIGN. Insert effects process the return. While AUDIO is on, the track's MIXER fader sets its level. With AUDIO OFF it sends MIDI volume.
 4. If pitch changes work and knobs do nothing, inspect the hardware synth's CC receive setting. Access Virus profiles, for example, expect controller data on LoPage or Page A according to model.
 
-A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **data/driftos/** (**driftos-data/driftos/** up to 0.0.7). Compare it with the one in **apps/driftos/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour.
+A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **data/driftos/** (**driftos-data/driftos/** up to 0.0.7). Compare it with the one in **apps/driftos/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour. In 0.0.7 this was two types, MIDI and EXTERNAL SYNTH. Projects made with either open as they were. In a package, stock and EMBER16 read a track with the TORAIZ AS-1 preset and AUDIO on as TORAIZ AS-1, which plays one note at a time. A track that stock made as AS-1 stays one. They read every other one as MIDI, which plays chords.
 
 ## Play from a MIDI keyboard {keyboard}
 
@@ -1031,11 +1030,11 @@ Use a keyboard to play a plug-in, send notes to an external synth or record a pa
 Enable the port in **UTILITY > MIDI > MIDI PORTS**. In **CONTROLLERS** choose **INSTRUMENT** for a keyboard driving a plug-in. AUTO handles mixed use. CONTROLLER gives a control surface its own role and profile.
 
 1. Enable **NOTE/CC** under MIDI IN. Set **CHANNEL MAPPING** for the target track. Initial channels follow track numbers. OFF disables that track's input. Check **TRACK n SENDS HERE** if there may be a return loop.
-2. For MIDI or External Synth, enable **MIDI IN TO MIDI TRACKS**. Incoming notes are relative to MIDI 60 and the track NOTE. They pass through MIDI FX and follow mute and solo. For PLUGIN, bend, sustain, pressure, CC and program changes go to the instrument too.
+2. For EXTERNAL MIDI, enable **MIDI IN TO MIDI TRACKS**. Incoming notes are relative to MIDI 60 and the track NOTE. They pass through MIDI FX and follow mute and solo. For PLUGIN, bend, sustain, pressure, CC and program changes go to the instrument too.
 3. Arm REC. Play a short chord, release, then disarm. Each recorded note keeps its pitch, its velocity and the length you held it. QUANTIZE affects placement. SHIFT + REC undoes the pass.
 4. Use the controller page for a supported profile or **LEARN** to bind logical panel functions. Test transport and pads before assigning the rest.
 
-**Velocity.** For MIDI or External Synth, NOTE velocity of 100 gives an even strike. Set it to OFF to use played velocity. A step VELOCITY lock of OFF silences its notes. A PLUGIN track's velocity switch defaults on. Off sends 127 before MIDI FX, while recording retains your original dynamics.
+**Velocity.** For EXTERNAL MIDI, NOTE velocity of 100 gives an even strike. Set it to OFF to use played velocity. A step VELOCITY lock of OFF silences its notes. A PLUGIN track's velocity switch defaults on. Off sends 127 before MIDI FX, while recording retains your original dynamics.
 
 ## Map a hardware fader {learn}
 
@@ -1052,7 +1051,7 @@ Waveform markers, envelope handles, modulation controls and plug-in parameter bo
 
 ## MIDI effects {midifx}
 
-MIDI FX change the notes on MIDI, External Synth and PLUGIN tracks. Each track processes three slots in order.
+MIDI FX change the notes on EXTERNAL MIDI and PLUGIN tracks. Each track processes three slots in order.
 
 In TRACK MENU tap a slot once for its knobs and again to open the page. Choose **SELECT FX**. Hold SHIFT for controls beyond the sixth.
 
@@ -1065,7 +1064,7 @@ In TRACK MENU tap a slot once for its knobs and again to open the page. Choose *
 | SWING | Choose the grid and a swing or groove shape, including Laid Back, Shuffle and Drunk. Check against the original. |
 | PITCH | Transpose by up to two octaves, quantize to the scale or randomize pitches within range. |
 
-**BYPASS** skips one slot. **PATTERN OFF** makes the pattern play its dry steps. On MIDI and External Synth use **FREEZE TO PATTERN** to write the result to the next empty pattern and queue it. Holding SHIFT or having no empty slot asks before replacing. Whole conditional cycles and echoes must fit BAR MODE. Incompatible pass-specific notes can be refused. Read the results before confirming. This writes events and includes a running generator.
+**BYPASS** skips one slot. **PATTERN OFF** makes the pattern play its dry steps. On EXTERNAL MIDI use **FREEZE TO PATTERN** to write the result to the next empty pattern and queue it. Holding SHIFT or having no empty slot asks before replacing. Whole conditional cycles and echoes must fit BAR MODE. Incompatible pass-specific notes can be refused. Read the results before confirming. This writes events and includes a running generator.
 
 # Plug-in instruments
 
@@ -1220,7 +1219,7 @@ Choose a job first. EQ changes particular frequencies. Dynamics change level acc
 | COMPRESSOR | Reduces peaks above a threshold. Set attack to keep or soften the hit, release to recover before the next one. Match output by ear when comparing. |
 | LIMITER | Restrains high peaks. Reduce the incoming level if it has to work all the time. |
 | TRANSIENT | Reshape the hit and its body. Pull tail energy out of a roomy drum without cutting its start. |
-| DUCKER | One track's triggers can lower another signal. Choose the trigger source, then tune the timing and depth against a kick. |
+| DUCKER | One track's triggers can lower another signal, an EXTERNAL MIDI track's too. Choose the trigger source, then tune the timing and depth against a kick. |
 
 ## Echo, space and modulation {timefx}
 
@@ -1374,7 +1373,7 @@ Aftertouch begins once the note is held. A light tap can start an ordinary sound
 1. Under **UTILITY > PADS & STRIP > AFTERTOUCH SETTING**, assign one destination and set its low and high values. Enable **AT MAPPINGS** on the Sample track's LFO settings. Try a narrow range first.
 2. Press the pad and keep it down. Add pressure. In AFTERTOUCH FEEL set sensitivity, curve, threshold and attack until small deliberate moves are easy. These feel settings belong to the machine.
 3. Set **AT RELEASE** for how the sound settles after lift. The project stores a release time and mappings can override it. Incoming channel or poly pressure can feed a track's routes.
-4. On MIDI and External Synth, choose OFF, CHANNEL or POLY for AT MODE. Match the receiver. Channel pressure changes one channel together. Poly pressure addresses individual held notes.
+4. On EXTERNAL MIDI, choose OFF, CHANNEL or POLY for AT MODE. Match the receiver. Channel pressure changes one channel together. Poly pressure addresses individual held notes.
 
 > For MIDI CC, volume or send that moves on the display without a change in sound, check the receiving control or bus. A post-fader send at zero track volume has no signal to move.
 
@@ -1414,7 +1413,7 @@ REPEAT PRIORITY determines whether held pads or STRIP ACTS ON wins. In plug-in S
 
 Touch Arp plays directly into the selected instrument without using a MIDI FX slot.
 
-1. Hold MODE and release. Select USER1 or USER2, a MIDI, External Synth or PLUGIN track and **PRESETS > GATE ARP**. Use NOTE intervals for a chord or set **NOTES > HELD KEYS** and hold scale pads or input keys.
+1. Hold MODE and release. Select USER1 or USER2, an EXTERNAL MIDI or PLUGIN track and **PRESETS > GATE ARP**. Use NOTE intervals for a chord or set **NOTES > HELD KEYS** and hold scale pads or input keys.
 2. Touch the strip. With STRIP set to gate, slide up for longer notes. Switch STRIP to rate or pitch to change that dimension. Turn knob 1 to move in scale. HOLD sustains after you lift.
 3. Tap **SCALES** on PLAY. Choose a root and scale, or use knobs 5 and 6. The next arp hit uses it, even under HOLD. Choose TRACK to follow the track root again. BACK or PIANO ROLL returns to PLAY and knob 5 resumes octave control.
 4. **LINK PADS** gives SCALE pads the same root and scale. Drum Map keeps its assignments. With HELD KEYS, HOME shows ARP KEYS and the inputs feed the arp. REC keeps the input notes. The generated phrase is live.
@@ -1580,7 +1579,7 @@ Use one simple sound, transport stopped and the volume low. Begin at the earlies
 | Pad switches modes or tracks | Check TRACK and MUTE. SCALE and SLICE address the selected track. Return to PLAY. |
 | Pad works, sequence silent | Check track, bar, pattern, FULL trigger, chance, condition, loop, mute and GENERATE route. |
 | Track meter moves, MAIN quiet | Check OUT ASSIGN, USB OUT, fader, mute, solo, XFADER and PHONES cue. |
-| MIDI moves, no sound | Match port and channel and connect audio. In External Synth set AUDIO IN and return volume. |
+| MIDI moves, no sound | Match port and channel and connect audio. On the EXTERNAL MIDI track set AUDIO and the return volume. |
 | Very short 2000 sound silent | Lengthen the region, lower pitch or compare using Drift Sound Mode. |
 | Plug-in or frozen sound missing | Check the installed platform build or the project's frozen files. Save before DETACH or substitution. |
 
@@ -1730,7 +1729,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Envelopes | [[amp]], [[modenv]] |
 | Euclidean rhythm | [[generate]] |
 | Export | [[exportcuts]], [[interop]], [[render]] |
-| External Synth | [[external]] |
+| External MIDI | [[midi]], [[external]] |
 | Files and Trash | [[storage]] |
 | Follow actions | [[chain]] |
 | Freeze | [[midifx]], [[freeze]] |
