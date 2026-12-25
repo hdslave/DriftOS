@@ -62,6 +62,7 @@
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/Arranger.h"
 #include "engine/seq/ChainPlayer.h"
+#include "engine/seq/DrumMachine.h"
 #include "engine/seq/FollowPlayer.h"
 #include "engine/seq/LiveQuant.h"
 #include "engine/seq/PerfStage.h"
@@ -308,6 +309,7 @@ public:
     seq::Arranger& arranger() noexcept { return arranger_; }
     seq::Sequencer& sequencer() noexcept { return sequencer_; }
     seq::PerfStage& perf() noexcept { return perf_; }
+    const seq::DrumMachines& drumMachines() const noexcept { return drums_; }
     seq::LiveQuant& liveQuant() noexcept { return liveQuant_; }
     notes::NoteRouter& router() noexcept { return router_; }
     sources::SourceBank& sources() noexcept { return sources_; }
@@ -371,6 +373,10 @@ public:
     void setInsertOrder(int scene, int track, const base::InsertOrder& order) noexcept;
     void setBusOrder(int scene, const base::SendOrder& send, const base::MasterOrder& master) noexcept;
     void setPluginKey(int scene, int track, std::uint64_t key) noexcept;
+    // DRUM MACHINE: the drums of a GENERATE track and their notes. makeDrumMachine (message thread) comes first.
+    void setDrumKit(int scene, int track, const seq::drums::Kit& kit) noexcept;
+    void makeDrumMachine(int track) { drums_.make(track); }
+    void performGenerators(int key, int value) noexcept; // JAM's gestures, on every track that generates
     void setAnalogFilter(int scene, const afs::AfsConfig& config) noexcept;
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
@@ -577,6 +583,7 @@ private:
     seq::FollowPlayer follow_; // FOLLOW ACTIONS (step 5, before the chain)
     seq::Sequencer sequencer_;
     seq::PerfStage perf_;
+    seq::DrumMachines drums_;
     seq::LiveQuant liveQuant_;
     sources::SourceBank sources_;
     bool stockPlayback_ = false;

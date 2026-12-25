@@ -490,6 +490,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
     the same role get different parts. Choose a role yourself for an unfamiliar sample. ROLE BEAT plays the suggested
     part and MY RHYTHM the cell you chose. Under **LISTEN TO**, pick a drum that has programmed steps: the part answers
     it at once. OFF removes the role from one track. **UNLINK ALL** clears the scene's roles in one undoable edit.
+    **DRUM MACHINE** on KIT plays the whole kit from one PLUGIN or EXTERNAL MIDI track, each drum on a note of
+    its own: for Foundry, or a drum machine on a MIDI cable. AUTO finds the notes by the plug-in's pad names or uses
+    the General MIDI drum map. Tap a drum to hear it, see its part, change its note or switch it off. It is off by
+    default.
   - **TRACKS** shows eight tracks at a time with their mutes, steps and chance.
   - **JAM** shapes a four-bar phrase in one tap per bar and holds or latches live gestures. STRIP BACK leaves the kick,
     the backbeat and an offbeat hat. LAY BACK drops the kit behind the kick. TRADE HITS keeps the closed hat's time
