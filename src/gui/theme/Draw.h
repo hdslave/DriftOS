@@ -62,7 +62,7 @@ inline bool flatFaces(const tk::Palette& p) noexcept
 // Key geometry is shared with hit testing. A rounded edge stays inside those same bounds.
 void controlFace(DrawList&, const tk::Palette&, RectF, std::uint32_t fill, float radius, bool selected = false);
 
-// A readout set into a key, with a fine lower lip (DARK: none, the readout sits on the key).
+// A readout set into a key (DARK and NOIR: none, the readout sits on the key). Only DRIFTOS adds a fine lower lip.
 void readoutWell(DrawList&, const tk::Palette&, RectF);
 
 // A toggle's lamp in its slot. DRIFTOS tells on from off by length as well as colour (a short low bar when off).

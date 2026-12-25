@@ -145,4 +145,13 @@ APP_ALWAYS_INLINE F32x2 zeroBelow(F32x2 x, F32x2 limit) noexcept
     return r;
 #endif
 }
+// The same on four lanes. A lane whose limit is 0 keeps its value.
+APP_ALWAYS_INLINE F32x4 zeroBelow(F32x4 x, F32x4 limit) noexcept
+{
+#if APP_SIMD_NEON
+    return {vreinterpretq_f32_u32(vbicq_u32(vreinterpretq_u32_f32(x.v), vcaltq_f32(x.v, limit.v)))};
+#else
+    return join(zeroBelow(lowHalf(x), lowHalf(limit)), zeroBelow(highHalf(x), highHalf(limit)));
+#endif
+}
 } // namespace base::simd

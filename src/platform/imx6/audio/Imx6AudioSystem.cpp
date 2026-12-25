@@ -76,6 +76,7 @@ void Imx6AudioSystem::configure(const hal::PlatformSettings& settings)
     codec_.diagnostics = shared::setting(settings, "audio_diagnostics") == "1";
     codec_.auxPlaybackHeadroom = shared::settingBool(settings, "audio_aux_headroom", codec_.auxPlaybackHeadroom);
     codec_.filterReturnHeadroom = shared::settingBool(settings, "audio_filter_return_headroom", codec_.filterReturnHeadroom);
+    codec_.loopRest = shared::settingBool(settings, "audio_filter_loop_rest", codec_.loopRest);
 }
 
 hal::AudioDeviceInfo Imx6AudioSystem::internal() const

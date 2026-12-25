@@ -55,13 +55,17 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
   sh toolchain/check-glibc.sh build/armel-headless/src/app/driftos
   status=0
   ulimit -c 0 # the crash-isolation tests crash a probe on purpose: no qemu core files in the tree
-  # tests_golden runs every committed golden case bit-exact (parity) on the NEON build.
-  for t in build/armel-headless/tests/tests_* build/armel-headless/tests/golden/tests_golden; do
+  # tests_golden runs every committed golden case bit-exact (parity) on the NEON build. The programs run side by side,
+  # the longest first: one after another they took up to two hours on a GitHub runner. One processor stays free, because
+  # some tests watch the clock.
+  jobs=$(($(nproc) - 1))
+  [ "$jobs" -le 3 ] || jobs=3
+  [ "$jobs" -ge 1 ] || jobs=1
+  tests=build/armel-headless/tests
+  for t in "$tests"/tests_audio "$tests"/tests_app "$tests"/tests_engine "$tests"/tests_domain "$tests"/tests_* "$tests"/golden/tests_golden; do
     case "$t" in *.cmake) continue;; esac
-    sh toolchain/check-glibc.sh "$t"
-    printf "%-48s " "$t"
-    qemu-arm -L /opt/sp16/sysroot "$t" >/tmp/out.txt 2>&1 && grep -E "^(All tests passed|test cases:)" /tmp/out.txt || { status=1; cat /tmp/out.txt; }
-  done
+    echo "$t"
+  done | awk "!seen[\$0]++" | xargs -P "$jobs" -n 1 sh toolchain/run-arm-test.sh || status=1
   if qemu-arm -L /opt/sp16/sysroot build/armel-headless/src/app/driftos --run_seconds=1 --audio_device=null >/tmp/out.txt 2>&1; then
     tail -1 /tmp/out.txt
   else

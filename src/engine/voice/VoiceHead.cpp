@@ -456,6 +456,15 @@ APP_ALWAYS_INLINE void copyFrames(const float* l, const float* r, float* toL, fl
     const int rest = count & 3;
     count >>= 2;
     using base::simd::loadNext, base::simd::storeNext;
+    for (; count >= 4; count -= 4)
+    {
+        APP_PREFETCH_AHEAD(l, 128);
+        APP_PREFETCH_AHEAD(l, 160);
+        APP_PREFETCH_AHEAD(r, 128);
+        APP_PREFETCH_AHEAD(r, 160);
+        storeNext(toL, loadNext(l)), storeNext(toL, loadNext(l));
+        storeNext(toR, loadNext(r)), storeNext(toR, loadNext(r));
+    }
     for (; count >= 2; count -= 2)
         storeNext(toL, loadNext(l)), storeNext(toR, loadNext(r));
     for (; count > 0; --count)

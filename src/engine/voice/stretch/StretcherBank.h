@@ -115,6 +115,8 @@ private:
     std::uint32_t generation_ = 0;
 
     GovernorDecision decision_ {};
+    int lanesTier_ = -1;                // the tier every lane was last told (−1 none)
+    std::uint32_t lanesGeneration_ = 0; // of the set they are in
     std::atomic<int> players_ {0};
     int primes_ = kMaxPrimesPerBlock;
     std::atomic<bool> holdFlag_ {false};

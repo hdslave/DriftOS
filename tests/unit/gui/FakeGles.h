@@ -23,6 +23,8 @@ struct Record
     int texImageCalls = 0;          // texImage2D calls, data or not
     std::size_t texSubImageBytes = 0;
     std::size_t bufferBytes = 0;    // bufferSubData, plus bufferData with data
+    int bufferUploads = 0;          // the calls that brought them
+    std::vector<std::array<int, 4>> scissors; // the rectangles set, in GL's bottom-up coordinates
     int texturesMade = 0;           // names genTextures handed out
     int texturesDeleted = 0;        // names given to deleteTextures
     // The backend draws its batches with drawElements (always, with these stubs), and only the stored copy's
@@ -124,13 +126,20 @@ inline hal::Gles2Api api()
     table.bufferData = [](unsigned target, std::ptrdiff_t size, const void* data, unsigned)
     {
         if (data != nullptr && target == hal::gl::kArrayBuffer)
+        {
             record().bufferBytes += static_cast<std::size_t>(size);
+            ++record().bufferUploads;
+        }
     };
     table.bufferSubData = [](unsigned target, std::ptrdiff_t, std::ptrdiff_t size, const void*)
     {
         if (target == hal::gl::kArrayBuffer)
+        {
             record().bufferBytes += static_cast<std::size_t>(size);
+            ++record().bufferUploads;
+        }
     };
+    table.scissor = [](int x, int y, int w, int h) { record().scissors.push_back({x, y, w, h}); };
 #pragma GCC diagnostic pop
     return table;
 }

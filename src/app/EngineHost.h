@@ -58,11 +58,13 @@ public:
     int outputPairs() const noexcept { return static_cast<int>(pairs_.size()); } // device channel pairs with an engine port
     int inputChannels() const noexcept { return inputs_; }
     engine::UiFeed feed() const noexcept { return engine_->uiFeed(); }
+    bool playing() const noexcept { return engine_->uiPlaying(); }          // feed().playing, without the rest
+    std::uint64_t blocks() const noexcept { return engine_->uiBlocks(); }   // feed().blocks, as cheaply
     // Message thread. Once a UI frame: the snapshot the frame shows; the engine's peaks start anew after it, so every
     // bar and lamp reads them from this one (shownFeed), never from a newer feed().
     const engine::UiFeed& takeFeed() noexcept
     {
-        shown_ = engine_->uiFeed();
+        engine_->uiFeed(shown_);
         engine_->peaksTaken(shown_);
         return shown_;
     }
@@ -92,6 +94,7 @@ public:
     // hal::AudioCallback
     void prepare(const hal::AudioFormat& format) override;
     void process(const hal::AudioIO& io) noexcept override;
+    bool filterLoopInUse() const noexcept override { return engine_->analogFilter().loopInUse(); }
 
 private:
     std::unique_ptr<engine::Engine> engine_;

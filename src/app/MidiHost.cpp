@@ -88,12 +88,20 @@ void MidiHost::frame(double nowMs)
         lastChange_ = change;
         lastScanMs_ = nowMs;
         rescan();
+        gate_.again(); // the ports are part of what is wanted
     }
-    const auto c = wanted();
-    if (! applied_ || ! (*applied_ == c))
-        apply(c);
+    if (gate_.due({bus_ != nullptr ? bus_->changes() : 0, settings_.revision()}))
+    {
+        const auto c = wanted();
+        linkStartStop_ = c.linkStartStop;
+        if (! applied_ || ! (*applied_ == c))
+        {
+            apply(c);
+            gate_.again(); // it may attach ports, or the bridge was full: compared once more next frame
+        }
+    }
     if (link_)
-        link_->frame(bus_ != nullptr ? bus_->project().settings.tempo : 120.0, c.linkStartStop);
+        link_->frame(bus_ != nullptr ? bus_->project().settings.tempo : 120.0, linkStartStop_);
 }
 
 void MidiHost::rescan()

@@ -1350,6 +1350,7 @@ For a comparison, change one option at a time and repeat the same project and wo
 | `audio_filter_return_headroom=0` | Compare FILTER RETURN capture at the configured period count. Headroom is ON by default and requests at least four periods. |
 | `audio_period=128` and `audio_periods=3` | Try a 128-frame period and three periods on MAIN and LINE IN. FILTER RETURN, PHONES and FILTER SEND still request at least four periods with headroom enabled. |
 | `audio_aux_headroom=0` | Use the configured period count on PHONES and FILTER SEND (64 × 2 with the defaults) for comparison. |
+| `audio_filter_loop_rest=1` | Stop serving FILTER SEND and FILTER RETURN while the analog filter is off. Both streams keep running on silence. OFF by default: compare the period timing and listen for clicks when ACTIVE turns on. |
 | `dsp_adaptive=0` | Restore the alternating track split to check for dropouts or scheduling problems. `dsp_threads=0` also allows a one-core comparison. |
 | `dither=1` | Restore dithered playback packing to check changes in playback noise or output conversion. |
 | `-DAPP_LTO=OFF` | Rebuild without LTO to isolate a SP-16 Release build or runtime issue. Pass the option to `cmake --preset unit-armel` in the cross-toolchain container before building. |
@@ -1358,9 +1359,20 @@ On the unit, open **UTILITY → AUDIO → SP-16 AUDIO (AFTER RELAUNCH)**. FILTER
 HEADROOM, DSP HELPER and ADAPTIVE DSP SPLIT default to ON. PLAYBACK DITHER and AUDIO DIAGNOSTICS default to OFF.
 Press the selector on a row, turn it to ON or OFF, and press to save. Relaunch DriftOS to apply the selection.
 A row marked **CONFIG** shows an explicit launch setting. Remove that key from the stick configuration, command
-line or environment and relaunch to edit the row in UTILITY. Buffer sizes remain available in `driftos.conf`. If the stick
+line or environment and relaunch to edit the row in UTILITY. BUFFER SIZE offers 64 x 2 (the default), 64 x 3, 128 x 2 and
+128 x 3 frames x periods. `audio_period` or `audio_periods` in `driftos.conf` replaces it and takes other sizes. If the stick
 still uses `hdslaveos-sp16.conf`, copy it to `driftos.conf` before changing its settings.
 When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP_LTO=ON` to enable it.
+
+**UTILITY → SYSTEM → DEBUG** holds experimental features. Each one is OFF until you choose it and works at once.
+
+- EFFECTS REST BELOW: insert and SEND effects stop working once their input and their tail stay below the chosen level,
+  so the hiss of an input does not keep them awake. OFF rests them in digital silence only. MASTER effects never rest.
+  A resting insert passes its quiet input on without the effect, and a resting SEND effect leaves it out. A sound that
+  fades in through an effect with a lot of gain can step in level where the effect starts, and gain after an effect
+  raises the end of its tail. Choose the lowest level that works.
+
+The log has one `start:` line with the milliseconds each step of the start took.
 
 Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
 MAIN queue depth before writes, MAIN errors and recovery counts, and the number of tracks rendered

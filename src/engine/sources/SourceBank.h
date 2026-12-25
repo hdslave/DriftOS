@@ -119,11 +119,34 @@ public:
 
     notes::TrackType type(int track) const noexcept { return types_[idx(track)]; }
     bool sounding(int track) const noexcept;
-    bool renderIdle() const noexcept; // no source needs this block, including handovers and pending events
-    SampleInstrument& sample(int track) noexcept { return sample_[idx(track)]; }
+    // No source needs this block, including handovers and pending events. Once true it stays so, without asking the
+    // tracks again, until something reaches one of them: a note, a change of type or input, or any of the accessors
+    // below that can change a source. The engine's thread, outside the tracks' parallel render.
+    bool renderIdle() noexcept;
+    SampleInstrument& sample(int track) noexcept
+    {
+        settled_ = false;
+        return sample_[idx(track)];
+    }
     const SampleInstrument& sample(int track) const noexcept { return sample_[idx(track)]; }
-    ThruSource& thru(int track) noexcept { return thru_[idx(track)]; }
-    mod::AmpEnvelopeBank& envelopes() noexcept { return envelopes_; }
+    ThruSource& thru(int track) noexcept
+    {
+        settled_ = false;
+        return thru_[idx(track)];
+    }
+    const ThruSource& thru(int track) const noexcept { return thru_[idx(track)]; }
+    mod::AmpEnvelopeBank& envelopes() noexcept
+    {
+        settled_ = false;
+        return envelopes_;
+    }
+    const mod::AmpEnvelopeBank& envelopes() const noexcept { return envelopes_; }
+    // SCALE's pads over one block (SampleInstrument): they listen to the track's notes and wake nothing themselves.
+    void beginScalePadHits(int track, std::span<const std::int8_t> padSemitones) noexcept
+    {
+        sample_[idx(track)].beginScalePadHits(padSemitones);
+    }
+    std::uint16_t endScalePadHits(int track) noexcept { return sample_[idx(track)].endScalePadHits(); }
 
     static constexpr int kFading = 2; // instruments fading out per track (an older one is dropped: drop())
 
@@ -148,7 +171,11 @@ private:
     void endCarry(int track) noexcept; // at once (cancelCarry)
     void withhold(int track, std::int32_t id) noexcept;
     bool withheld(int track, std::int32_t id) noexcept; // and forgets it
+    bool tracksIdle() const noexcept;                  // renderIdle's question, asked of every track
+    bool holds(int track) const noexcept;              // held_'s question, asked of one track
     std::uint16_t divert_ = 0, stepsMuted_ = 0;
+    bool settled_ = false; // every track said it is idle, and nothing has reached one since
+    bool held_ = true;     // a held print, a thaw, a carry, a handover or a withheld note may exist (chaseThaws)
     // A sounding note of a PLUGIN track: the trigger that started it (the router's noteId), its own id and pitch, and
     // the frame a chord note shorter than its trigger ends on (kWithTrigger: the trigger's Off ends it).
     static constexpr std::int64_t kWithTrigger = INT64_MAX;
