@@ -820,25 +820,43 @@ TEST_CASE("GlowPicture: a curve cut into any pieces lights every pixel by its di
             curves.add({cx - c.bend * dy, half * dx, c.bend * dy, 0.0, 0.0, 0.0},
                        {cy + c.bend * dx, half * dy, -c.bend * dx, 0.0, 0.0, 0.0}, c.cuts);
             const auto lights = curves.drawn(kSide, 1000.0f);
+            constexpr int kPoints = 2001;
+            constexpr double kFar = 1.8; // from here on a pixel is dark
+            std::array<double, kPoints> wayX {}, wayY {};
+            for (int k = 0; k < kPoints; ++k)
+            {
+                const double s = k / 1000.0 - 1.0, b = c.bend * (1.0 - s * s);
+                wayX[static_cast<std::size_t>(k)] = cx + half * dx * s - b * dy;
+                wayY[static_cast<std::size_t>(k)] = cy + half * dy * s + b * dx;
+            }
+            const auto [left, right] = std::minmax_element(wayX.begin(), wayX.end());
+            const auto [top, bottom] = std::minmax_element(wayY.begin(), wayY.end());
             double off = 0.0, stray = 0.0;
             for (int y = 0; y < kSide; ++y)
                 for (int x = 0; x < kSide; ++x)
                 {
                     double least = 99.0, along = 0.0;
-                    for (int k = 0; k <= 2000; ++k)
+                    // Only for pixels the way may be near: the ARM suite's emulator needs half an hour for all of them.
+                    if (x > *left - kFar && x < *right + kFar && y > *top - kFar && y < *bottom + kFar)
                     {
-                        const double s = k / 1000.0 - 1.0, b = c.bend * (1.0 - s * s);
-                        const double d = std::hypot(cx + half * dx * s - b * dy - x, cy + half * dy * s + b * dx - y);
-                        if (d < least)
+                        std::size_t nearest = 0;
+                        double square = 1e9;
+                        for (std::size_t k = 0; k < wayX.size(); ++k)
                         {
-                            least = d;
-                            along = s;
+                            const double ax = wayX[k] - x, ay = wayY[k] - y, d = ax * ax + ay * ay;
+                            if (d < square)
+                            {
+                                square = d;
+                                nearest = k;
+                            }
                         }
+                        least = std::sqrt(square);
+                        along = static_cast<double>(nearest) / 1000.0 - 1.0;
                     }
                     const double found = lights[static_cast<std::size_t>(y * kSide + x)] / kAll;
                     if (std::abs(along) < 1.0 - 2.0 / c.length) // its ends are the next one's as well
                         off = std::max(off, std::abs(found - std::max(1.0 - least, 0.0)));
-                    if (least > 1.8)
+                    if (least > kFar)
                         stray = std::max(stray, found);
                 }
             CHECK(off < c.off);
